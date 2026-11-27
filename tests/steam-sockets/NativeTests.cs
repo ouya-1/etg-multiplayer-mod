@@ -130,7 +130,7 @@ namespace EtgMultiplayer.SteamSocketsTests
             "EgmNet_CreateListenSocketP2P", "EgmNet_CloseListenSocket", "EgmNet_ConnectP2P",
             "EgmNet_AcceptConnection", "EgmNet_GetConnectionInfo",
             "EgmNet_AllocateConnectionToken", "EgmNet_ClaimIncomingConnection",
-            "EgmNet_CloseConnectionChecked", "EgmNet_GetLocalTimestamp",
+            "EgmNet_CloseConnectionChecked", "EgmNet_GetLocalTimestamp", "EgmNet_FlushMessagesOnConnection",
         };
 
         private static void AssertExportNameSet(EgmNetExports exports)
@@ -164,7 +164,7 @@ namespace EtgMultiplayer.SteamSocketsTests
                     Assert.Equal(Path.GetFullPath(BridgePath), bridge.ModulePath, "bound module path");
                     int resolved = ResolvedExportCount(bridge.Exports);
                     Assert.Equal(EgmNetExports.AllNames.Length, resolved, "resolved export delegate fields");
-                    Assert.Equal(27, resolved, "the bridge exports 27 functions");
+                    Assert.Equal(28, resolved, "the bridge exports 28 functions");
                     AssertExportNameSet(bridge.Exports);
                     string detail;
                     Assert.True(bridge.VerifyDtoLayouts(out detail), "dto layout mismatch: " + detail);

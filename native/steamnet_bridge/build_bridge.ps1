@@ -105,7 +105,7 @@ $requiredExports = @(
     'EgmNet_SetConnectionPollGroup', 'EgmNet_GetConnectionStats', 'EgmNet_GetMessageCounters',
     'EgmNet_CreateListenSocketP2P', 'EgmNet_CloseListenSocket', 'EgmNet_ConnectP2P', 'EgmNet_AcceptConnection',
     'EgmNet_GetConnectionInfo', 'EgmNet_AllocateConnectionToken', 'EgmNet_ClaimIncomingConnection',
-    'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp'
+    'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp', 'EgmNet_FlushMessagesOnConnection'
 )
 $exports = Invoke-BuildTool $dumpbin @('/nologo', '/exports', $dllPath) (Join-Path $OutputDirectory 'exports.log')
 $exportNames = @([regex]::Matches($exports, '(?m)^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]{8}\s+(EgmNet_\w+)\s*$') |

@@ -86,13 +86,36 @@ namespace EtgMultiplayer
             using (var sockets = new SteamSocketsTransport(fake.Exports, FakeBridge.Token, () => 0.0))
             {
                 var p = new EtgMultiplayerPlugin { activeTransport = sockets };
-                string error; Check(sockets.BeginListen(17, 1, out error), error);
+                string error;
+#if !BEFORE_BATCH
+                var listen = fake.Exports.EgmNet_CreateListenSocketP2P;
+                fake.Exports.EgmNet_CreateListenSocketP2P = delegate(ref EgmNetListenRequest req, ref EgmNetListenResult res) {
+                    Check(req.minBytesPerSecond == 120000 && req.maxBytesPerSecond == 300000, "listener rate DTO");
+                    return listen(ref req, ref res);
+                };
+                sockets.SetConnectionPolicy(120000,300000,false);
+#endif
+                Check(sockets.BeginListen(17, 1, out error), error);
                 var ids = new List<PeerHandle>(); var conns = new List<FakeBridge.Conn>();
                 for (int n=1; n<=3; ++n)
                 {
                     var conn = fake.OfferIncoming(fake.LastListener(), 76561198000000100UL + (ulong)n);
                     sockets.PumpEvents(); SteamPeerEvent e;
                     Check(sockets.TryDequeueEvent(out e) && e.Kind == SteamPeerEventKind.IncomingConnection, "incoming");
+#if !BEFORE_BATCH
+                    if (n == 1) {
+                        Check(!sockets.HasIcePermittedPeer, "pending request cannot enable ICE");
+                        var accept = fake.Exports.EgmNet_AcceptConnection;
+                        fake.Exports.EgmNet_AcceptConnection = delegate(ref EgmNetAcceptRequest req, ref EgmNetAcceptResult res) {
+                            Check(req.allowIce == 1 && req.expectedToken == (ulong)conn.UserData && req.connection == conn.Handle,
+                                "ICE admission must address only the claimed friend");
+                            return accept(ref req, ref res);
+                        };
+                        Check(sockets.TryAcceptIncoming(e.Peer, true, out error), error);
+                        fake.Exports.EgmNet_AcceptConnection = accept;
+                        Check(sockets.HasIcePermittedPeer, "accepted friend must block public conversion before Connected");
+                    } else
+#endif
                     Check(sockets.TryAcceptIncoming(e.Peer, out error), error);
                     fake.MakeConnected(conn); sockets.PumpEvents();
                     Check(sockets.TryDequeueEvent(out e) && e.Kind == SteamPeerEventKind.Connected, "connected");
@@ -134,6 +157,16 @@ namespace EtgMultiplayer
                     && BitConverter.ToUInt32(heartbeat.Data,32) == 123u, "heartbeat must send immediately, unchanged");
 
 #if !BEFORE_BATCH
+                var flushes = new List<uint>();
+                int flushResult = 1;
+                fake.Exports.EgmNet_FlushMessagesOnConnection = delegate(ulong ctx, uint handle, ulong token, ref int sdk) {
+                    Check(ctx == FakeBridge.Token && (ulong)fake.Find(handle).UserData == token, "flush must use the live owner");
+                    flushes.Add(handle); sdk = flushResult; return 0;
+                };
+                sockets.FlushFrame(); sockets.FlushFrame();
+                Check(flushes.OrderBy(h => h).SequenceEqual(conns.Select(c => c.Handle).OrderBy(h => h)),
+                    "frame flush each previously queued peer once; no empty-frame flush");
+                flushes.Clear();
                 var counts = ids.Select(id => p.peers[id].datagramsSentTo).ToArray();
                 long attempted = p.sendAttempts, emitted = p.packetsOut;
                 fake.SendOutcomes.Enqueue(FakeBridge.SendOutcome.Queued);
@@ -146,6 +179,9 @@ namespace EtgMultiplayer
                     && sockets.SendsWouldBlock == 1 && sockets.SendsNotAttempted == 0 && sockets.SendsFailed == 1, "mixed batch accounting");
                 Check(p.peers[ids[0]].datagramsSentTo == counts[0]+1 && p.peers[ids[1]].datagramsSentTo == counts[1]
                     && p.peers[ids[2]].datagramsSentTo == counts[2], "mixed batch success credited to wrong peer");
+                sockets.FlushFrame();
+                Check(flushes.SequenceEqual(new[] { conns[0].Handle }), "refused send must not cause a flush");
+                flushes.Clear();
                 // The middle peer is now congested. Bulk admission rejects only that peer.
                 callsBefore = fake.SendCalls; at = fake.SentCount;
                 var bulk = BoundaryPacket(52,0x0E); p.BroadcastPacket(bulk);
@@ -192,9 +228,27 @@ namespace EtgMultiplayer
                 CheckDto(fake.SentAt(at),conns[0].Handle,2,9,control); CheckDto(fake.SentAt(at+1),conns[2].Handle,2,9,control);
                 fake.Exports.EgmNet_SendMessages = submit;
                 p.MeshCase(fake,sockets,ids[0],conns[0].Handle,148,true);
+                long accepted = sockets.SendsSent;
+                sockets.Close(ids[0], DisconnectReason.LocalClose);
+                Check(!sockets.HasIcePermittedPeer, "closing last ICE peer must unblock public conversion");
+                var connect = fake.Exports.EgmNet_ConnectP2P;
+                fake.Exports.EgmNet_ConnectP2P = delegate(ref EgmNetConnectRequest req, ref EgmNetConnectResult res) {
+                    Check(req.allowIce == 1 && req.minBytesPerSecond == 0 && req.maxBytesPerSecond == 0,
+                        "next dial must use its new policy, not stale listener rates");
+                    return connect(ref req, ref res);
+                };
+                sockets.SetConnectionPolicy(0,0,true);
+                PeerHandle pending;
+                Check(sockets.BeginConnect(76561198000000120UL,17,2,3,out pending,out error), error);
+                Check(sockets.HasIcePermittedPeer, "an outbound friend has ICE permission from creation");
+                sockets.Close(pending, DisconnectReason.LocalClose);
+                flushResult = 3; // SDK NoConnection is not a send failure or an acknowledgement.
+                sockets.FlushFrame(); sockets.FlushFrame();
+                Check(flushes.SequenceEqual(new[] { conns[2].Handle }) && sockets.LastError.Contains("sdk=3")
+                    && sockets.SendsSent == accepted, "closed peer or failed flush was retried or altered accepted sends");
 #endif
             }
-            return BeforeBatch ? "PASS measured pre-batch world and mesh calls; control and heartbeat immediate" : "PASS managed DTO: 1/2/3 ready recipients each used one bridge call; immediate Control and heartbeat, partial admission, SDK outcomes including zero, original caller slots and unaffected peers.";
+            return BeforeBatch ? "PASS measured pre-batch world and mesh calls; control and heartbeat immediate" : "PASS managed DTO: 1/2/3 ready recipients, immediate control/heartbeat, creation and admission ICE policy, partial batch outcomes and one frame flush per live accepted peer.";
         }
     }
 }

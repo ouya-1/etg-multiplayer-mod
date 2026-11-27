@@ -27,7 +27,8 @@ $bridgeExports = @('EgmNet_GetAbiLayout', 'EgmNet_ProbeCapabilities', 'EgmNet_Ge
     'EgmNet_SetConnectionPollGroup', 'EgmNet_GetConnectionStats', 'EgmNet_GetMessageCounters',
     'EgmNet_CreateListenSocketP2P', 'EgmNet_CloseListenSocket', 'EgmNet_ConnectP2P',
     'EgmNet_AcceptConnection', 'EgmNet_GetConnectionInfo', 'EgmNet_AllocateConnectionToken',
-    'EgmNet_ClaimIncomingConnection', 'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp')
+    'EgmNet_ClaimIncomingConnection', 'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp',
+    'EgmNet_FlushMessagesOnConnection')
 $results = [Collections.Generic.List[object]]::new()
 
 function Assert([bool]$Condition, [string]$Description) {
@@ -144,8 +145,8 @@ function Run-Case([string]$Name, [hashtable]$Arguments, [string]$Failure = '') {
     return $report
 }
 
-$oldStamp = $utf8.GetBytes("buildId=2026100101`nabiVersion=4`nsdkHeaderId=offline-fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n")
-$newStamp = $utf8.GetBytes("buildId=2026112001`r`nabiVersion=4`r`nsdkHeaderId=offline-fixture`r`nmoduleBytes=5120`r`nmoduleSha256=offline-fixture`r`n")
+$oldStamp = $utf8.GetBytes("buildId=2026100101`nabiVersion=5`nsdkHeaderId=offline-fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n")
+$newStamp = $utf8.GetBytes("buildId=2026112001`r`nabiVersion=5`r`nsdkHeaderId=offline-fixture`r`nmoduleBytes=5120`r`nmoduleSha256=offline-fixture`r`n")
 $oldBridge = New-PeFixture ($bridgeExports + 'OldFixtureExport')
 $newBridge = New-PeFixture ($bridgeExports + 'NewFixtureExport')
 $priorEntries = @{
@@ -209,16 +210,16 @@ $null = Run-Case 'build-id-mismatch' $wrongBuild '*bridge build ID mismatch*'
 $verifyInputs = $verify.Clone(); $verifyInputs.NativeBridgeDll = $nativeDll; $verifyInputs.NativeBridgeStamp = $nativeStamp
 $null = Run-Case 'verify-inputs-rejected' $verifyInputs '*are Build inputs*'
 $runtimeStampCases = @(
-    @{ name = 'no-module-bytes'; text = "buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`nmoduleSha256=offline-fixture`n"; failure = '*requires one moduleBytes field*' },
-    @{ name = 'no-module-sha'; text = "buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`nmoduleBytes=5120`n"; failure = '*requires one moduleSha256 field*' }
+    @{ name = 'no-module-bytes'; text = "buildId=2026112001`nabiVersion=5`nsdkHeaderId=fixture`nmoduleSha256=offline-fixture`n"; failure = '*requires one moduleBytes field*' },
+    @{ name = 'no-module-sha'; text = "buildId=2026112001`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=5120`n"; failure = '*requires one moduleSha256 field*' }
 )
 foreach ($invalid in @('0', '-1', 'bytes', '9223372036854775808')) {
-    $runtimeStampCases += @{ name = "invalid-bytes-$invalid"; text = "buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`nmoduleBytes=$invalid`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
+    $runtimeStampCases += @{ name = "invalid-bytes-$invalid"; text = "buildId=2026112001`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=$invalid`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
 }
 foreach ($invalid in @('0', '4294967296')) {
-    $runtimeStampCases += @{ name = "invalid-build-$invalid"; text = "buildId=$invalid`nabiVersion=4`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
+    $runtimeStampCases += @{ name = "invalid-build-$invalid"; text = "buildId=$invalid`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
 }
-$runtimeStampCases += @{ name = 'empty-module-sha'; text = "buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=   `n"; failure = '*runtime metadata is invalid*' }
+$runtimeStampCases += @{ name = 'empty-module-sha'; text = "buildId=2026112001`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=   `n"; failure = '*runtime metadata is invalid*' }
 foreach ($case in $runtimeStampCases) {
     $invalidStamp = Join-Path $outputRoot ($case.name + '.build.txt')
     [IO.File]::WriteAllText($invalidStamp, $case.text, $utf8)
@@ -232,10 +233,10 @@ foreach ($kind in @('plugin', 'full')) {
         @{ name = 'missing-dll'; remove = $target; failure = $(if ($kind -eq 'plugin') { '*requires bridge DLL and build stamp together*' } else { '*Missing inherited dependency/license*' }) },
         @{ name = 'missing-stamp'; remove = "$target.build.txt"; failure = $(if ($kind -eq 'plugin') { '*requires bridge DLL and build stamp together*' } else { '*Missing inherited dependency/license*' }) },
         @{ name = 'old-id'; stamp = $oldStamp; failure = '*bridge build ID mismatch*' },
-        @{ name = 'abi3'; stamp = $utf8.GetBytes("buildId=2026112001`nabiVersion=3`nsdkHeaderId=fixture`n"); failure = '*wrong ABI*' },
-        @{ name = 'no-sdk'; stamp = $utf8.GetBytes("buildId=2026112001`nabiVersion=4`n"); failure = '*requires one sdkHeaderId field*' },
-        @{ name = 'duplicate-id'; stamp = $utf8.GetBytes("buildId=2026112001`nbuildId=2026100101`nabiVersion=4`nsdkHeaderId=fixture`n"); failure = '*requires one buildId field*' },
-        @{ name = 'missing-export'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_GetLocalTimestamp' })); failure = '*missing callable bridge export: EgmNet_GetLocalTimestamp*' }
+        @{ name = 'abi4'; stamp = $utf8.GetBytes("buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`n"); failure = '*wrong ABI*' },
+        @{ name = 'no-sdk'; stamp = $utf8.GetBytes("buildId=2026112001`nabiVersion=5`n"); failure = '*requires one sdkHeaderId field*' },
+        @{ name = 'duplicate-id'; stamp = $utf8.GetBytes("buildId=2026112001`nbuildId=2026100101`nabiVersion=5`nsdkHeaderId=fixture`n"); failure = '*requires one buildId field*' },
+        @{ name = 'missing-export'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_FlushMessagesOnConnection' })); failure = '*missing callable bridge export: EgmNet_FlushMessagesOnConnection*' }
     )
     foreach ($case in $runtimeStampCases) {
         $cases += @{ name = $case.name; stamp = $utf8.GetBytes($case.text); failure = $case.failure }
@@ -260,7 +261,7 @@ Write-Zip $unexpectedZip $unexpected
 $unexpectedVerify = $verify.Clone(); $unexpectedVerify.PluginZip = $unexpectedZip
 $null = Run-Case 'unexpected-plugin-entry' $unexpectedVerify '*plugin unexpected installation entry*'
 $optionalVerify = $verify.Clone(); $optionalVerify.Remove('RequireBridgeBuildId')
-$optionalVerify.PluginZip = Join-Path $outputRoot 'plugin-abi3.zip'
+$optionalVerify.PluginZip = Join-Path $outputRoot 'plugin-abi4.zip'
 $null = Run-Case 'optional-bridge-still-checked' $optionalVerify '*wrong ABI*'
 [IO.File]::WriteAllText((Join-Path $outputRoot 'summary.json'), (@{
     passed = $true; cases = $results; nativeExecution = $false

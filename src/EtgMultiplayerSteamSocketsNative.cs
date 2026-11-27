@@ -34,7 +34,7 @@ namespace EtgMultiplayer
     // bridge 头文件里的常量，名字与 native 侧逐字一致（便于跨语言 grep）。
     internal static class EgmtConstants
     {
-        internal const uint EGMT_ABI_VERSION = 4u;
+        internal const uint EGMT_ABI_VERSION = 5u;
         internal const int EGMT_MAX_PATH = 260;
         internal const int EGMT_MAX_TEXT = 512;
         internal const int EGMT_MAX_VERSION_TEXT = 24;
@@ -601,7 +601,8 @@ namespace EtgMultiplayer
         public uint abiVersion;
         public ulong contextToken;
         public int virtualPort;
-        public int reserved0;
+        public int minBytesPerSecond;
+        public int maxBytesPerSecond;
         public long listenerTag;
     }
 
@@ -628,8 +629,10 @@ namespace EtgMultiplayer
         public ulong remoteSteamId;
         public long connectionTag;
         public int virtualPort;
-        public int reserved0;
+        public int allowIce;
         public EgmNetLaneConfigRequest lanes;
+        public int minBytesPerSecond;
+        public int maxBytesPerSecond;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 8)]
@@ -656,8 +659,9 @@ namespace EtgMultiplayer
         public uint abiVersion;
         public ulong contextToken;
         public uint connection;
-        public int reserved0;
+        public int allowIce;
         public EgmNetLaneConfigRequest lanes;
+        public ulong expectedToken;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 8)]
@@ -765,8 +769,10 @@ namespace EtgMultiplayer
     internal delegate int EgmNet_CloseConnectionCheckedDelegate(ulong contextToken, uint connection, ulong expectedToken, int endReason, int enableLinger);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int EgmNet_GetLocalTimestampDelegate(ulong contextToken, ref long outUsec);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int EgmNet_FlushMessagesOnConnectionDelegate(ulong contextToken, uint connection, ulong expectedToken, ref int outSdkResult);
 
-    // 导出面：27 个导出全部按名字解析，缺任何一个都算加载失败（计划 4.4）。
+    // 导出面：28 个导出全部按名字解析，缺任何一个都算加载失败（计划 4.4）。
     internal sealed class EgmNetExports
     {
         internal EgmNet_GetAbiLayoutDelegate EgmNet_GetAbiLayout;
@@ -796,6 +802,7 @@ namespace EtgMultiplayer
         internal EgmNet_ClaimIncomingConnectionDelegate EgmNet_ClaimIncomingConnection;
         internal EgmNet_CloseConnectionCheckedDelegate EgmNet_CloseConnectionChecked;
         internal EgmNet_GetLocalTimestampDelegate EgmNet_GetLocalTimestamp;
+        internal EgmNet_FlushMessagesOnConnectionDelegate EgmNet_FlushMessagesOnConnection;
 
         internal static readonly string[] AllNames = new string[]
         {
@@ -826,6 +833,7 @@ namespace EtgMultiplayer
             "EgmNet_ClaimIncomingConnection",
             "EgmNet_CloseConnectionChecked",
             "EgmNet_GetLocalTimestamp",
+            "EgmNet_FlushMessagesOnConnection",
         };
 
         internal static bool TryResolve(IntPtr module, out EgmNetExports exports, out string error)
@@ -895,6 +903,8 @@ namespace EtgMultiplayer
                 SteamSocketsPlatform.GetProcAddress(module, "EgmNet_CloseConnectionChecked"), typeof(EgmNet_CloseConnectionCheckedDelegate));
             exports.EgmNet_GetLocalTimestamp = (EgmNet_GetLocalTimestampDelegate)Marshal.GetDelegateForFunctionPointer(
                 SteamSocketsPlatform.GetProcAddress(module, "EgmNet_GetLocalTimestamp"), typeof(EgmNet_GetLocalTimestampDelegate));
+            exports.EgmNet_FlushMessagesOnConnection = (EgmNet_FlushMessagesOnConnectionDelegate)Marshal.GetDelegateForFunctionPointer(
+                SteamSocketsPlatform.GetProcAddress(module, "EgmNet_FlushMessagesOnConnection"), typeof(EgmNet_FlushMessagesOnConnectionDelegate));
             return true;
         }
     }

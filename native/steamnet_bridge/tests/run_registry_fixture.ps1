@@ -71,6 +71,9 @@ try {
     $labels = if ($NegativeControl) { @('candidate', 'baseline') } else { @('candidate') }
     foreach ($label in $labels) {
         if ($label -eq 'baseline') {
+            $header = @(& git -C $project show ($Baseline + ':native/steamnet_bridge/include/etgm_steamnet_bridge.h'))
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot read matching baseline ABI header.' }
+            [IO.File]::WriteAllText((Join-Path $includeRoot 'etgm_steamnet_bridge.h'), ($header -join "`n"))
             $text = @(& git -C $project show ($Baseline + ':native/steamnet_bridge/src/etgm_steamnet_bridge.cpp'))
             if ($LASTEXITCODE -ne 0) { throw 'Cannot read baseline bridge source.' }
             [IO.File]::WriteAllText($source, ($text -join "`n"))

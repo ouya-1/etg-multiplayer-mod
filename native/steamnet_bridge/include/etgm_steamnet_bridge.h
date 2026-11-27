@@ -53,8 +53,9 @@ extern "C" {
  * 3 -> 4: added the connection-token surface (EgmNet_AllocateConnectionToken,
  *         EgmNet_ClaimIncomingConnection, EgmNet_CloseConnectionChecked,
  *         EgmNet_GetLocalTimestamp) and the EGMT_ERR_CONNECTION_MISMATCH /
- *         EGMT_ERR_TOKEN_EXHAUSTED results.  No existing DTO layout changed. */
-#define EGMT_ABI_VERSION 4u
+ *         EGMT_ERR_TOKEN_EXHAUSTED results.  No existing DTO layout changed.
+ * 4 -> 5: P2P rate/ICE policy in listen/connect/accept requests and owned-connection flush. */
+#define EGMT_ABI_VERSION 5u
 
 /* Bound on the fixed diagnostic text fields, mirrored in managed code. */
 #define EGMT_MAX_PATH 260
@@ -702,7 +703,8 @@ typedef struct EgmNetListenRequest
     uint32_t abiVersion;
     uint64_t contextToken;
     int32_t  virtualPort;      /* nLocalVirtualPort passed to CreateListenSocketP2P */
-    int32_t  reserved0;
+    int32_t  minBytesPerSecond; /* 0 leaves the corresponding SDK option unset */
+    int32_t  maxBytesPerSecond;
     int64_t  listenerTag;      /* ConnectionUserData the listen socket hands its connections */
 } EgmNetListenRequest;
 
@@ -726,8 +728,10 @@ typedef struct EgmNetConnectRequest
     uint64_t remoteSteamId;    /* the peer's SteamID64; the identity is built from it */
     int64_t  connectionTag;    /* ConnectionUserData, i.e. the caller's connection token */
     int32_t  virtualPort;
-    int32_t  reserved0;
+    int32_t  allowIce;         /* only for a known friend in a friends room */
     EgmNetLaneConfigRequest lanes;
+    int32_t  minBytesPerSecond;
+    int32_t  maxBytesPerSecond;
 } EgmNetConnectRequest;
 
 typedef struct EgmNetConnectResult
@@ -754,8 +758,9 @@ typedef struct EgmNetAcceptRequest
     uint32_t abiVersion;
     uint64_t contextToken;
     uint32_t connection;
-    int32_t  reserved0;
+    int32_t  allowIce;         /* enable only on this admitted friend, before AcceptConnection */
     EgmNetLaneConfigRequest lanes;
+    uint64_t expectedToken;    /* identifies the admitted connection when enabling ICE */
 } EgmNetAcceptRequest;
 
 typedef struct EgmNetAcceptResult
@@ -1137,6 +1142,11 @@ EGMT_API int32_t EGMT_CALL EgmNet_CloseConnectionChecked( uint64_t contextToken,
  * EGMT_ERR_CONTEXT_NOT_OPEN when the token does not name the open context.
  */
 EGMT_API int32_t EGMT_CALL EgmNet_GetLocalTimestamp( uint64_t contextToken, int64_t *outUsec );
+
+/* Flush queued sends on this owned connection. outSdkResult is the SDK EResult
+ * (0 if not called); neither a flush nor an accepted send confirms receipt. */
+EGMT_API int32_t EGMT_CALL EgmNet_FlushMessagesOnConnection( uint64_t contextToken, uint32_t connection,
+                                                           uint64_t expectedToken, int32_t *outSdkResult );
 
 #ifdef __cplusplus
 }

@@ -67,7 +67,8 @@ $bridgeNames = @('EgmNet_GetAbiLayout', 'EgmNet_ProbeCapabilities', 'EgmNet_GetD
     'EgmNet_SetConnectionPollGroup', 'EgmNet_GetConnectionStats', 'EgmNet_GetMessageCounters',
     'EgmNet_CreateListenSocketP2P', 'EgmNet_CloseListenSocket', 'EgmNet_ConnectP2P',
     'EgmNet_AcceptConnection', 'EgmNet_GetConnectionInfo', 'EgmNet_AllocateConnectionToken',
-    'EgmNet_ClaimIncomingConnection', 'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp')
+    'EgmNet_ClaimIncomingConnection', 'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp',
+    'EgmNet_FlushMessagesOnConnection')
 $bridgePath = 'BepInEx/plugins/etgm_native/etgm_steamnet_bridge.dll'
 $pluginBridgePath = 'etgm_native/etgm_steamnet_bridge.dll'
 $fullProductPath = 'BepInEx/plugins/EtgMultiplayerMod.dll'
@@ -232,7 +233,7 @@ function Check-Package([string]$Path, [string]$Kind, [string[]]$Inherited) {
                 Require ($fieldMatches.Count -eq 1) "$Kind bridge stamp requires one $field field"
                 $stampFields[$field] = $fieldMatches[0].Groups[1].Value.Trim()
             }
-            Require ($stampFields.abiVersion -ceq '4' -and $stampFields.buildId -match '^\d+$' -and
+            Require ($stampFields.abiVersion -ceq '5' -and $stampFields.buildId -match '^\d+$' -and
                 $stampFields.sdkHeaderId -match '^\S+$') "$Kind bridge build stamp metadata missing or wrong ABI"
             foreach ($field in @('moduleBytes', 'moduleSha256')) {
                 $fieldMatches = [regex]::Matches($stamp, "(?m)^${field}=([^\r\n]*)\r?$")

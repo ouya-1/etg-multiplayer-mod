@@ -1181,6 +1181,107 @@ static void Case12(StubSockets* sockets)
 #include "probe_pair_requests.h"
 #endif
 
+#if EGMT_ABI_VERSION >= 5
+// Capture options at the SDK call boundary, before the bridge can change the handle.
+struct PolicySockets : public StubSockets
+{
+    int ice, minRate, maxRate, accepts = 0, flushes = 0;
+    int64_t tag;
+    void Capture(int n, const SteamNetworkingConfigValue_t* options)
+    {
+        ice = minRate = maxRate = -1;
+        tag = 0;
+        for (int i = 0; i < n; ++i) {
+            const SteamNetworkingConfigValue_t& opt = options[i];
+            if (opt.m_eValue == k_ESteamNetworkingConfig_ConnectionUserData && opt.m_eDataType == k_ESteamNetworkingConfig_Int64)
+                tag = opt.m_val.m_int64;
+            if (opt.m_eDataType != k_ESteamNetworkingConfig_Int32) continue;
+            if (opt.m_eValue == k_ESteamNetworkingConfig_SendRateMin) minRate = opt.m_val.m_int32;
+            if (opt.m_eValue == k_ESteamNetworkingConfig_SendRateMax) maxRate = opt.m_val.m_int32;
+            if (opt.m_eValue == k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable) ice = opt.m_val.m_int32;
+        }
+    }
+    HSteamListenSocket CreateListenSocketP2P(int, int n, const SteamNetworkingConfigValue_t* options) override
+    { Capture(n, options); return 15; }
+    bool CloseListenSocket(HSteamListenSocket handle) override { return handle == 15; }
+    HSteamNetConnection ConnectP2P(const SteamNetworkingIdentity&, int, int n, const SteamNetworkingConfigValue_t* options) override
+    { Capture(n, options); add(++connectHandle, tag, k_ESteamNetworkingConnectionState_Connected); return connectHandle; }
+    EResult AcceptConnection(HSteamNetConnection) override { ++accepts; return k_EResultOK; }
+    EResult FlushMessagesOnConnection(HSteamNetConnection handle) override
+    { CheckEq("flush targets owned handle", handle, 1); ++flushes; return k_EResultNoConnection; }
+};
+
+struct PolicyUtils : public StubUtils
+{
+    PolicySockets* sockets;
+    bool permit = true;
+    int changes = 0;
+    bool SetConfigValue(ESteamNetworkingConfigValue key, ESteamNetworkingConfigScope scope, intptr_t target,
+                        ESteamNetworkingConfigDataType type, const void* value) override
+    {
+        Check("enable direct ICE on admitted connection before accept", key == k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable &&
+              scope == k_ESteamNetworkingConfig_Connection && target == 3 && type == k_ESteamNetworkingConfig_Int32 &&
+              *(const int*)value == (k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Private | k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Public) &&
+              sockets->accepts == 0);
+        ++changes;
+        return permit;
+    }
+};
+
+static void CaseConnectionPolicy()
+{
+    ClearRegistry();
+    PolicySockets sockets;
+    PolicyUtils utils;
+    utils.sockets = &sockets;
+    OpenFakeContext(&sockets, kCtxToken, &utils);
+    EgmNetListenRequest listener = {};
+    listener.structSize = sizeof(listener); listener.abiVersion = EGMT_ABI_VERSION; listener.contextToken = kCtxToken;
+    listener.listenerTag = -23; listener.maxBytesPerSecond = 900000;
+    EgmNetListenResult listening = {}; listening.structSize = sizeof(listening);
+    CheckEq("listener succeeds", EgmNet_CreateListenSocketP2P(&listener, &listening), EGMT_OK);
+    Check("listener always disables ICE and forwards only configured max", sockets.ice == 0 && sockets.tag == -23 &&
+          sockets.minRate == -1 && sockets.maxRate == 900000);
+    CheckEq("close listener", EgmNet_CloseListenSocket(kCtxToken, listening.listener), EGMT_OK);
+    EgmNetConnectRequest dial = {};
+    dial.structSize = sizeof(dial); dial.abiVersion = EGMT_ABI_VERSION; dial.contextToken = kCtxToken;
+    dial.remoteSteamId = 123; dial.connectionTag = 30;
+    EgmNetConnectResult connected = {}; connected.structSize = sizeof(connected);
+    CheckEq("public dial succeeds", EgmNet_ConnectP2P(&dial, &connected), EGMT_OK);
+    Check("public dial disables ICE and leaves SDK rates unset", sockets.ice == 0 && sockets.tag == 30 &&
+          sockets.minRate == -1 && sockets.maxRate == -1);
+    dial.connectionTag = 31; dial.allowIce = 1; dial.minBytesPerSecond = dial.maxBytesPerSecond = 650000;
+    CheckEq("friend dial succeeds", EgmNet_ConnectP2P(&dial, &connected), EGMT_OK);
+    Check("friend dial enables private/public candidates and fixed rate", sockets.ice == 6 && sockets.tag == 31 &&
+          sockets.minRate == 650000 && sockets.maxRate == 650000);
+    EgmNetAcceptRequest request = {};
+    request.structSize = sizeof(request); request.abiVersion = EGMT_ABI_VERSION; request.contextToken = kCtxToken;
+    request.connection = 3; request.allowIce = 1; request.expectedToken = 35;
+    sockets.add(3, 34, k_ESteamNetworkingConnectionState_Connecting); EgmTrackConnection(3, 34);
+    EgmNetAcceptResult result = {}; result.structSize = sizeof(result);
+    CheckEq("no ICE for stale admission", EgmNet_AcceptConnection(&request, &result), EGMT_ERR_CONNECTION_MISMATCH);
+    CheckEq("stale admission did not set ICE", utils.changes, 0);
+    request.expectedToken = 34; utils.permit = false;
+    CheckEq("refused override is reported and not accepted", EgmNet_AcceptConnection(&request, &result), EGMT_ERR_INTERNAL);
+    CheckEq("failed override did not accept", sockets.accepts, 0);
+    utils.permit = true;
+    CheckEq("friend admitted", EgmNet_AcceptConnection(&request, &result), EGMT_OK);
+    Check("only explicit permits touched connection ICE", utils.changes == 2 && sockets.accepts == 1);
+    sockets.add(4, 36, k_ESteamNetworkingConnectionState_Connecting); EgmTrackConnection(4, 36);
+    request.connection = 4; request.allowIce = 0; request.expectedToken = 36;
+    CheckEq("default admission succeeds", EgmNet_AcceptConnection(&request, &result), EGMT_OK);
+    Check("default admission leaves listener prohibition in place", utils.changes == 2 && sockets.accepts == 2);
+    int sdk = 0;
+    CheckEq("flush bridge call", EgmNet_FlushMessagesOnConnection(kCtxToken, 1, 30, &sdk), EGMT_OK);
+    CheckEq("raw flush EResult preserved", sdk, k_EResultNoConnection);
+    CheckEq("stale token cannot flush", EgmNet_FlushMessagesOnConnection(kCtxToken, 1, 31, &sdk), EGMT_ERR_CONNECTION_MISMATCH);
+    sockets.find(1)->state = k_ESteamNetworkingConnectionState_ClosedByPeer;
+    CheckEq("terminal handle skipped", EgmNet_FlushMessagesOnConnection(kCtxToken, 1, 30, &sdk), EGMT_OK);
+    Check("no SDK flush on stale or terminal handle", sdk == 0 && sockets.flushes == 1);
+    CheckEq("context cleanup", EgmNet_CloseContext(kCtxToken), EGMT_OK);
+}
+#endif
+
 /* ------------------------------------------------------------------ main */
 
 int main(void)
@@ -1213,6 +1314,9 @@ int main(void)
     Case10(&sockets);
     Case11(&sockets);
     Case12(&sockets);
+#if EGMT_ABI_VERSION >= 5
+    CaseConnectionPolicy();
+#endif
 #ifdef PROBE_REQUEST_FIXTURE
     CaseProbeRequests(&sockets);
 #endif

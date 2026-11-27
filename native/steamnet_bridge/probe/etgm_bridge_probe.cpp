@@ -807,7 +807,8 @@ static const EgmNetAbiField kMirrorListenRequest[] =
     PROBE_DTO_FIELD(EgmNetListenRequest, abiVersion),
     PROBE_DTO_FIELD(EgmNetListenRequest, contextToken),
     PROBE_DTO_FIELD(EgmNetListenRequest, virtualPort),
-    PROBE_DTO_FIELD(EgmNetListenRequest, reserved0),
+    PROBE_DTO_FIELD(EgmNetListenRequest, minBytesPerSecond),
+    PROBE_DTO_FIELD(EgmNetListenRequest, maxBytesPerSecond),
     PROBE_DTO_FIELD(EgmNetListenRequest, listenerTag),
 };
 
@@ -831,8 +832,10 @@ static const EgmNetAbiField kMirrorConnectRequest[] =
     PROBE_DTO_FIELD(EgmNetConnectRequest, remoteSteamId),
     PROBE_DTO_FIELD(EgmNetConnectRequest, connectionTag),
     PROBE_DTO_FIELD(EgmNetConnectRequest, virtualPort),
-    PROBE_DTO_FIELD(EgmNetConnectRequest, reserved0),
+    PROBE_DTO_FIELD(EgmNetConnectRequest, allowIce),
     PROBE_DTO_FIELD(EgmNetConnectRequest, lanes),
+    PROBE_DTO_FIELD(EgmNetConnectRequest, minBytesPerSecond),
+    PROBE_DTO_FIELD(EgmNetConnectRequest, maxBytesPerSecond),
 };
 
 static const EgmNetAbiField kMirrorConnectResult[] =
@@ -856,8 +859,9 @@ static const EgmNetAbiField kMirrorAcceptRequest[] =
     PROBE_DTO_FIELD(EgmNetAcceptRequest, abiVersion),
     PROBE_DTO_FIELD(EgmNetAcceptRequest, contextToken),
     PROBE_DTO_FIELD(EgmNetAcceptRequest, connection),
-    PROBE_DTO_FIELD(EgmNetAcceptRequest, reserved0),
+    PROBE_DTO_FIELD(EgmNetAcceptRequest, allowIce),
     PROBE_DTO_FIELD(EgmNetAcceptRequest, lanes),
+    PROBE_DTO_FIELD(EgmNetAcceptRequest, expectedToken),
 };
 
 static const EgmNetAbiField kMirrorAcceptResult[] =
@@ -1274,6 +1278,7 @@ struct BridgeApi
     Pfn_AllocateConnectionToken AllocateConnectionToken;
     Pfn_ClaimIncomingConnection ClaimIncomingConnection;
     Pfn_CloseConnectionChecked  CloseConnectionChecked;
+    decltype(&EgmNet_FlushMessagesOnConnection) FlushMessagesOnConnection;
     Pfn_GetLocalTimestamp       GetLocalTimestamp;
 };
 
@@ -4175,6 +4180,8 @@ static void ResolveBridgeApi(HMODULE bridge, BridgeApi* api, Pfn_GetAbiLayout* g
     api->CloseConnectionChecked =
         (Pfn_CloseConnectionChecked)(void*)GetProcAddress(bridge,
                                                           "EgmNet_CloseConnectionChecked");
+    api->FlushMessagesOnConnection = (decltype(api->FlushMessagesOnConnection))(void*)
+        GetProcAddress(bridge, "EgmNet_FlushMessagesOnConnection");
     api->GetLocalTimestamp =
         (Pfn_GetLocalTimestamp)(void*)GetProcAddress(bridge, "EgmNet_GetLocalTimestamp");
 
@@ -4188,7 +4195,7 @@ static void ResolveBridgeApi(HMODULE bridge, BridgeApi* api, Pfn_GetAbiLayout* g
                    api->CloseListenSocket && api->ConnectP2P && api->AcceptConnection &&
                    api->GetConnectionInfo &&
                    api->AllocateConnectionToken && api->ClaimIncomingConnection &&
-                   api->CloseConnectionChecked && api->GetLocalTimestamp;
+                   api->CloseConnectionChecked && api->GetLocalTimestamp && api->FlushMessagesOnConnection;
 }
 
 /* N14: the lobby half of the same runtime.  The migration deliberately leaves Steam
