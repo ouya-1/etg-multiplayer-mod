@@ -34,6 +34,11 @@ internal static class CompatDiscoveryTests
         var db = new List<PickupObject> { Item(0,"ambig"), null, Item(2,"ambig"), Item(300,"invalid-slot"), Item(4,"overridden"), fallback, Item(6,""), Item(7,new string('x', 91)), Item(8,new string('x',90)), Item(9,"\ud800"), Item(10,"�") };
         var c = CompatPickupDiscovery.Build(db, CompatApi.Pickups);
         Check(!c.TryGetKey(0,out pKey) && !c.TryGetKey(2,out pKey), "duplicate-neither-bound");
+        var regA = new CompatPickupCatalog(); var regB = new CompatPickupCatalog();
+        regA.Register("one:manual", 0); regB.Register("two:manual", 2);
+        var mixedA = CompatPickupDiscovery.Build(db, regA); var mixedB = CompatPickupDiscovery.Build(db, regB);
+        Check(Resolves(mixedA,"one:manual",0) && !mixedA.TryGetKey(2,out pKey)
+            && Resolves(mixedB,"two:manual",2) && !mixedB.TryGetKey(0,out pKey), "explicit-does-not-hide-duplicate-guid");
         Check(!c.TryGetKey(1,out pKey) && !c.TryGetKey(300,out pKey) && !c.TryGetKey(3,out pKey), "hole-and-wrong-slot");
         Check(Resolves(c,"demo:manual",4) && !c.TryGetKey(99,out pKey), "explicit-installed-only");
         Check(c.TryGetKey(5,out pKey) && Resolves(c,pKey,5), "component-fallback");

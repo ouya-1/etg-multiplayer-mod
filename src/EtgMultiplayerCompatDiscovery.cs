@@ -17,11 +17,9 @@ namespace EtgMultiplayer
                 PickupObject item = items[i];
                 if (item == null || item.PickupObjectId != i) continue;
                 string key;
-                if (registrations.TryGetKey(i, out key))
-                {
-                    catalog.Register(key, i);
-                    continue;
-                }
+                if (registrations.TryGetKey(i, out key)) catalog.Register(key, i);
+                // Explicitly named items still participate in GUID uniqueness. Otherwise
+                // different adapters on the peers can give the same automatic key two meanings.
                 EncounterTrackable trackable = item.encounterTrackable;
                 if (trackable == null) trackable = item.GetComponent<EncounterTrackable>();
                 if (trackable == null || string.IsNullOrEmpty(trackable.EncounterGuid)) continue;
