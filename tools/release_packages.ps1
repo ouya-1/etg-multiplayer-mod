@@ -137,13 +137,15 @@ function Read-Managed([byte[]]$Data) {
         $wireType = $assembly.MainModule.Types | Where-Object { $_.FullName -ceq 'EtgMultiplayer.WireProtocol' }
         $constants = @{}
         foreach ($field in $wireType.Fields) { if ($field.HasConstant) { $constants[$field.Name] = $field.Constant } }
+        $bridgeType = $assembly.MainModule.GetType('EtgMultiplayer.SteamGameBridge')
+        $buildField = $bridgeType.Fields | Where-Object { $_.Name -ceq 'RequiredBuild' -and $_.IsLiteral }
         $sprites = @($assembly.MainModule.Resources | Where-Object {
             $_ -is [Mono.Cecil.EmbeddedResource] -and $_.Name -cmatch '^EtgmSprites\.(sprites|browser-sprites)\..+\.png$'
         })
         return [pscustomobject]@{
             name = $assembly.Name.Name; assemblyVersion = $assembly.Name.Version.ToString()
             pluginVersion = $pluginVersion; pluginId = $pluginId; constants = $constants
-            spriteCount = $sprites.Count; references = $references
+            requiredBuild = $buildField.Constant; spriteCount = $sprites.Count; references = $references
         }
     } finally {
         if ($null -ne $assembly) { $assembly.Dispose() }
@@ -192,6 +194,8 @@ function Check-Package([string]$Path, [string]$Kind, [string[]]$Inherited) {
         $product = Read-Managed (Read-Entry $index[$productName])
         Require ($product.pluginId -ceq 'com.local.etg.multiplayer' -and $product.pluginVersion -ceq $Version) "$Kind BepInPlugin metadata mismatch"
         Require ($product.constants['Revision'] -eq 255 -and $product.constants['CompatibilityRevision'] -eq $Compat) "$Kind wire/compat constants mismatch"
+        Require ($product.requiredBuild -is [uint32] -and $product.requiredBuild -eq [uint32]$sourceBuildId) `
+            "$Kind plugin SteamGameBridge.RequiredBuild must be the current native build ID $sourceBuildId"
         Require ($product.spriteCount -eq 63) "$Kind expected 63 embedded sprite resources"
         $coreCount = 0
         if ($Kind -eq 'full') {

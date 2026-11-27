@@ -73,7 +73,7 @@ function New-PeFixture([string[]]$Exports, [uint32]$BuildId = 0) {
     } finally { $writer.Dispose(); $memory.Dispose() }
 }
 
-function New-ManagedFixture([string]$Name, [switch]$Product) {
+function New-ManagedFixture([string]$Name, [switch]$Product, [Nullable[uint32]]$RequiredBuild) {
     $assembly = [Mono.Cecil.AssemblyDefinition]::CreateAssembly(
         [Mono.Cecil.AssemblyNameDefinition]::new($Name, [version]'1.0.0.0'), $Name, [Mono.Cecil.ModuleKind]::Dll)
     $memory = [IO.MemoryStream]::new()
@@ -97,6 +97,13 @@ function New-ManagedFixture([string]$Name, [switch]$Product) {
                 $field = [Mono.Cecil.FieldDefinition]::new($fieldName, [Mono.Cecil.FieldAttributes]'Public,Static,Literal,HasDefault', $module.TypeSystem.Int32)
                 $field.Constant = if ($fieldName -eq 'Revision') { 255 } else { 325 }
                 $wire.Fields.Add($field)
+            }
+            $bridge = [Mono.Cecil.TypeDefinition]::new('EtgMultiplayer', 'SteamGameBridge', [Mono.Cecil.TypeAttributes]::NotPublic, $module.TypeSystem.Object)
+            $module.Types.Add($bridge)
+            if ($null -ne $RequiredBuild) {
+                $field = [Mono.Cecil.FieldDefinition]::new('RequiredBuild', [Mono.Cecil.FieldAttributes]'Assembly,Static,Literal,HasDefault', $module.TypeSystem.UInt32)
+                $field.Constant = $RequiredBuild
+                $bridge.Fields.Add($field)
             }
             foreach ($sprite in 1..63) {
                 $module.Resources.Add([Mono.Cecil.EmbeddedResource]::new("EtgmSprites.sprites.fixture$sprite.png", [Mono.Cecil.ManifestResourceAttributes]::Public, [byte[]]@(1)))
@@ -186,7 +193,7 @@ Write-Zip $previousZip $priorEntries
 $productDll = Join-Path $outputRoot 'product-fixture.dll'
 $nativeDll = Join-Path $outputRoot 'bridge-fixture.dll'
 $nativeStamp = Join-Path $outputRoot 'bridge-fixture.dll.build.txt'
-[IO.File]::WriteAllBytes($productDll, (New-ManagedFixture 'EtgMultiplayerMod' -Product))
+[IO.File]::WriteAllBytes($productDll, (New-ManagedFixture 'EtgMultiplayerMod' -Product -RequiredBuild $currentId))
 [IO.File]::WriteAllBytes($nativeDll, $newBridge)
 [IO.File]::WriteAllBytes($nativeStamp, $newStamp)
 $notesRoot = Join-Path $outputRoot 'notes'
@@ -225,6 +232,24 @@ foreach ($install in @('fresh', 'overlay')) {
     Assert ("buildId=$currentId" -cin [IO.File]::ReadAllLines("$installed.build.txt")) "$install must contain the current stamp"
     Assert ([IO.File]::Exists((Join-Path $root 'BepInEx/plugins/EtgMultiplayerMod.dll'))) "$install plugin DLL missing"
     Write-Host "PASS $install layout"
+}
+# Same plugin version, wire, compat and complete current bridge in all six cases.
+foreach ($candidate in @('missing-required-build', 'stale-required-build')) {
+    $id = if ($candidate -eq 'stale-required-build') { [uint32]$oldId }
+    $dll = New-ManagedFixture 'EtgMultiplayerMod' -Product -RequiredBuild $id
+    $badProduct = Join-Path $outputRoot "$candidate.dll"
+    [IO.File]::WriteAllBytes($badProduct, $dll)
+    $badBuild = $upgrade.Clone(); $badBuild.ProductDll = $badProduct
+    $null = Run-Case "build-$candidate" $badBuild '*plugin SteamGameBridge.RequiredBuild*'
+    foreach ($kind in @('plugin', 'full')) {
+        $entries = if ($kind -eq 'plugin') { $pluginEntries.Clone() } else { $fullEntries.Clone() }
+        $target = if ($kind -eq 'plugin') { 'EtgMultiplayerMod.dll' } else { 'BepInEx/plugins/EtgMultiplayerMod.dll' }
+        $entries[$target] = $dll
+        $zip = Join-Path $outputRoot "$kind-$candidate.zip"
+        Write-Zip $zip $entries
+        $badVerify = $verify.Clone(); $badVerify[$kind + 'Zip'] = $zip
+        $null = Run-Case "$kind-$candidate" $badVerify "$kind plugin SteamGameBridge.RequiredBuild*"
+    }
 }
 $null = Run-Case 'require-build-inputs' $build '*Build requires NativeBridgeDll and NativeBridgeStamp*'
 foreach ($inputName in @('NativeBridgeDll', 'NativeBridgeStamp')) {
