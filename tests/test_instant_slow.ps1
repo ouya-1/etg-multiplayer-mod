@@ -213,8 +213,11 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     $policy = Generated 'TransportPolicy.cs' (Product 'EtgMultiplayerTransportPolicy.cs')
     $gunSoulWire = Generated 'GunSoulResetWire.cs' (Product 'EtgMultiplayerGunSoulResetWire.cs')
     $transportRoot = Syntax (Product 'EtgMultiplayerTransport.cs')
-    $transportTypes = foreach ($name in @('TransportState','ChannelId','SendResult','ReceiveResult','DeliveryKind',
-            'TransportSendPolicy','DisconnectReason','ReceivedPacket','ITransport')) {
+    $transportNames = @('TransportState','ChannelId','SendResult','ReceiveResult','DeliveryKind',
+        'TransportSendPolicy','DisconnectReason','ReceivedPacket','ITransport')
+    $hasReadyBatch = @($transportRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InterfaceDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IReadySendBatch' }).Count -gt 0
+    if ($hasReadyBatch) { $transportNames += 'SteamSocketSend','IReadySendBatch' }
+    $transportTypes = foreach ($name in $transportNames) {
         $nodes = @($transportRoot.DescendantNodes() | Where-Object {
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
         })
@@ -226,7 +229,12 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
         (Member 'EtgMultiplayerWorld.cs' $name).ToString()
     }
     $members += (Member 'EtgMultiplayerPlayerShotLease.cs' 'PlayerShotPeer').ToString()
-    foreach ($name in @('SendTo','TrySendTo','InnerTypeOf','ChannelIdOf','BroadcastPacket')) {
+    $sendMethods = @('SendTo','TrySendTo','InnerTypeOf','ChannelIdOf','BroadcastPacket')
+    if ($hasReadyBatch) {
+        $sendMethods += 'RejectSendTo','CompleteSendTo','SubmitReadySends'
+        $members += 'private long sendNotAttempted; private readonly SteamSocketSend[] broadcastSends = new SteamSocketSend[MaxPeers];'
+    }
+    foreach ($name in $sendMethods) {
         $members += (Member 'EtgMultiplayerMod.cs' $name).ToString()
     }
     $complete = Member 'EtgMultiplayerMod.cs' 'IsCompletePacket'

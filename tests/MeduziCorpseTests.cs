@@ -159,6 +159,12 @@ namespace EtgMultiplayer
         private void NoteUntoleratedDrop(Peer peer, byte message, string where) { }
         private byte[] WrapWorldPacket(byte[] packet) { return sessionStarted ? packet : null; }
         private void SendTo(byte[] packet, PeerHandle target) { sent.Add(packet); sentTargets.Add(target); }
+        // This fixture records ordinary per-peer sends; Sockets submissions are exercised in the adapter suite.
+        private ITransport activeTransport;
+        private SteamSocketSend[] broadcastSends;
+        private ChannelId ChannelIdOf(byte[] packet) { throw new NotSupportedException(); }
+        private SendResult? RejectSendTo(byte[] packet, PeerHandle target, out TransportSendPolicy policy) { throw new NotSupportedException(); }
+        private void SubmitReadySends(IReadySendBatch batch, SteamSocketSend[] sends, int count, bool continueSkipped) { throw new NotSupportedException(); }
         private void LogBoth(string message) { }
         private void ObserveOldKingRetireEntry(int token) { }
         private void ObserveOldKingRetired(int token, RetiringVisualReason reason) { }
