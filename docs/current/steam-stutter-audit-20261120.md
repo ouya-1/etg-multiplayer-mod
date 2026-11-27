@@ -4,6 +4,10 @@
 
 基线 `dea93db3`，2026-11-20；关联 #377 / #8。默认后端为 LegacyP2P，Sockets 仅显式启用。开场已 fetch，核对 main、39 张开放功能票、开放 PR 列表与3个里程碑；相关 #377/#8/#23/#248/#860 正文和全部评论另核。父目录 AGENTS 实际缺失，继续使用现行 PowerShell7/禁profile、CodeGraph优先规则。根工作区已有修改保留，本轮在隔离 worktree 编辑。
 
+## 2026-11-27：公开房预测 Ping 与不兼容提示（9c，#1922 在制）
+
+基线 `f94fe9a7`。目录原来可以构造 `Compatible=false` 的行，但默认 SDK 查询按 `etgm_proto` 等值过滤，呈现又默认只留可加入/兼容房，正常浏览因此看不到这些行。`GetLocalPingLocation` 返回样本年龄，负数代表不可用；两个官方标记之间的估计不需与房主发包，负估计不是零延迟。SDK（1.65，`isteamnetworkingutils.h:101–154`）要求用自己的转换和解析函数：结果预测的是 Valve 网络的往返延迟，不能当作已建连心跳 RTT 或 ICE 直连实测。基线目录/准入套 52/52；未验证新功能或 UI 像素。未改默认后端。
+
 ## 2026-11-27：主菜单 SDR 预热（9b，#1920 / PR #1921）
 
 基线 `1a61f2b2`。Sockets 已在正常 `Update → TickSteamBridge → InstallSteamBridge → InstallSteamSocketsBackend` 路径调用原生 `EgmNet_InitRelay`，不用先建房；原生入口分别启动中继和认证，随后只读状态，不把 `Waiting` 当失败。未就绪时的安装探测原为五秒重试；Legacy 不安装 Sockets context，不能为了预热把回退路径变成依赖 Sockets 整体安装。SDK 1.65 `isteamnetworkingutils.h:63–71,449` 指定异步启动、状态另查；本票不阻塞等待线路，也不以 SDK 启动调用推断建连省时。独立复跑基线的可用性/邀请夹具 34/34；历史对照在内容尚未就绪、内容刷新和空邀请队列等五处按预期失败。这个基线覆盖既有菜单与回调行为，未测 9b 候选。

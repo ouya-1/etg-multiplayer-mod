@@ -20,7 +20,7 @@
 
 - **9a #1918**：Sockets 每连接速率、帧末 Flush、公开与好友房分档 ICE；不改默认。
 - **9b #1920**：主菜单在游戏 Steam 就绪后唤醒既有 Sockets 预热；Legacy 可选借用 Utils，不等线路。
-- **下一项 9c**：浏览器用 Steam 位置零建连估计 Ping 并排序；不兼容房灰显，不能加入。
+- **当前 9c #1922**：公开房浏览器零建连估计 Ping 并排序；不兼容房灰显，不能加入。
 - 9d. Rich Presence 发布 `steam_player_group`、`steam_player_group_size`、`connect`；满员/禁入清 `connect`，退房清除。
 - **9d 后紧接默认切换 PR（已确认，仅测试候选）**：无参数 Sockets、显式 `-etgm-steam-backend p2p`、不静默回退；双包强绑当版桥，缺/旧桥中英修复提示及文档同步。不发布、不部署。
 
