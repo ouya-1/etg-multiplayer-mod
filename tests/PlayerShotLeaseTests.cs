@@ -295,7 +295,8 @@ namespace EtgMultiplayer
         private void ProfileInvalidPacket(byte type) { }
         private void TraceFloorTransitionPacket(byte type, FloorPacketTraceGate gate) { }
         private void ViewportGateRejected(string gate, string detail) { }
-        // Body presentation retirement is outside this shot/identity fixture.
+        // Body and HUD presentations are outside this shot/identity fixture.
+        private readonly HashSet<int> coopSignals = new HashSet<int>();
         private void ReleasePresentation(int slot) { }
         private void ClearPlayerCigaretteSlot(int slot) { }
         private void ClearPlayerDownwellAfterImageSlot(int slot) { }
