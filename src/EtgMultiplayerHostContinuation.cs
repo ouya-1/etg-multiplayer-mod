@@ -576,7 +576,8 @@ namespace EtgMultiplayer
             {
                 if (!peer.hostResumeRequired || peer.lastRx >= PeerTimeout || peer.processIdentity == Guid.Empty) continue;
                 if (peer.hostResumeSender == null)
-                    peer.hostResumeSender = new CheckpointSender(EncodeHostCheckpoint(continuingHostCheckpoint));
+                    peer.hostResumeSender = new CheckpointSender(EncodeHostCheckpoint(continuingHostCheckpoint),
+                        peer.checkpointDeflate, MaxRecoveryBytes);
                 SendCheckpointChunks(peer.hostResumeSender, CheckpointRestore, (byte)peer.assignedSlot,
                     sessionEpoch, hostFloorCounter, continuingHostCheckpoint.id, participantId, peer.processIdentity, peer.handle);
             }
