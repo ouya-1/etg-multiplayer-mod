@@ -1476,6 +1476,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Moving hazard physics hooks failed: " + e); }
                 try { InstallPlayerShotHooks(h); }
                 catch (Exception e) { LogBoth("Player shot hooks failed: " + e); }
+                try { InstallShooterContactHook(h); }
+                catch (Exception e) { LogBoth("Shooter contact hook failed: " + e); }
                 try { InstallPlayerMeshHooks(h); }
                 catch (Exception e) { LogBoth("Player mesh hooks failed: " + e); }
                 try { InstallPlayerCheeseHooks(h); }
@@ -5606,6 +5608,7 @@ namespace EtgMultiplayer
         }
         private void ClearEnemies()
         {
+            shooterContactCue.Clear();
             ClearCoopPastDuel();
             playerDustCaptures.Clear();
             playerDustOwner = null;
@@ -9241,6 +9244,7 @@ namespace EtgMultiplayer
             DrawSystemClock();
             if (!IsBlockingOverlayUiOpen())
             {
+                DrawShooterContactCue();
                 DrawTeamVitals();
                 DrawDropInfoPanel();   // 左侧掉落物信息卡（用户需求 2026-09-20 第②项）；实现见 src/EtgMultiplayerDropInfoPanel.cs
                 DrawExitGateHint();
