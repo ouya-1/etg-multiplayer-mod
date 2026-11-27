@@ -33,7 +33,7 @@ namespace EtgMultiplayer
                 using (bridge)
                 {
                     bool old = mode == "old";
-                    Check(bridge.BuildId == (old ? 2026112702u : 2026112703u), "named bridge build");
+                    Check(bridge.BuildId == (old ? 2026112702u : uint.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture)), "named bridge build");
                     IntPtr module = SteamSocketsPlatform.GetModuleHandleW(SteamSocketsNative.ModuleFileName);
                     foreach (string name in new[] { "EgmNet_GetLocalPingMarker", "EgmNet_EstimateDirectoryPing" })
                         Check((SteamSocketsPlatform.GetProcAddress(module, name) != IntPtr.Zero) != old, name);
