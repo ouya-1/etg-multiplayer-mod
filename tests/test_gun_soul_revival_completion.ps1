@@ -56,7 +56,8 @@ $selectedSourcePaths = @('src/EtgMultiplayerGunSoulRecovery.cs',
     'src/EtgMultiplayerGunSoulReset.cs', 'src/EtgMultiplayerGunSoulWorld.cs', 'src/EtgMultiplayerGunSoulResetWire.cs',
     'src/EtgMultiplayerReconnect.cs', 'src/EtgMultiplayerSession.cs', 'src/EtgMultiplayerIdentity.cs',
     'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerTransport.cs', 'src/EtgMultiplayerProjectileDescriptor.cs',
-    'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerGhostForm.cs', 'src/EtgMultiplayerGhostExploration.cs')
+    'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerGhostForm.cs', 'src/EtgMultiplayerGhostExploration.cs',
+    'src/EtgMultiplayerCompatCatalogHello.cs')
 $sourceChanges = @(& git -C $sourceRoot diff HEAD --name-only -- $selectedSourcePaths)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read selected product differences.' }
 
@@ -308,7 +309,8 @@ try {
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
         "/out:$executable", $productPath, $scopedPath, $wirePath, $fixturePath,
-        (Join-Path $sourceRoot 'src/EtgMultiplayerProjectileWire.cs'))
+        (Join-Path $sourceRoot 'src/EtgMultiplayerProjectileWire.cs'), (Join-Path $sourceRoot 'src/EtgMultiplayerCompatCatalogHello.cs'),
+        (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'))
     $compiled = Invoke-Child $compiler $arguments 'compile'
     $result.compileExit = $compiled.exitCode
     if ($compiled.exitCode -ne 0) { $result.status = 'COMPILE_FAILED'; throw 'Compile failure is not behavior evidence.' }

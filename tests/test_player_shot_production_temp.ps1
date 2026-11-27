@@ -8,7 +8,8 @@ param(
     [switch]$Recovery,
     [switch]$RecoveryDelta,
     [switch]$CandidateOnly,
-    [ValidateSet('None', 'NoRecordFilter')][string]$Mutation = 'None'
+    [ValidateSet('None', 'NoRecordFilter')][string]$Mutation = 'None',
+    [string]$ProductRoot = (Split-Path -Parent $PSScriptRoot)
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
@@ -18,7 +19,7 @@ if ($CandidateOnly -and ($Relay -or $Recovery -or $RecoveryDelta -or $Mutation -
 }
 if ($Recovery -and $Relay) { throw 'Recovery is an independent focused suite; do not combine it with Relay or Admission.' }
 if ($RecoveryDelta -and -not $Recovery) { throw 'RecoveryDelta requires Recovery mode.' }
-$project = Split-Path -Parent $PSScriptRoot
+$project = (Resolve-Path -LiteralPath $ProductRoot).Path
 $issue = if ($Recovery) { 1077 } elseif ($Relay) { 1069 } else { 988 }
 if ($Recovery -and -not $PSBoundParameters.ContainsKey('BaselineRevision')) { $BaselineRevision = '3333de2a' }
 $extractAdmission = $Relay -or $Recovery
@@ -253,7 +254,13 @@ try {
                 if ($RecoveryDelta) { $defines += ',PLAYER_SHOT_RECOVERY1077_DELTA' }
                 $arguments += $defines
             }
-            if ($extractAdmission -and $suite -ne 'model') { $arguments += Join-Path $Out "$control-AdmissionMembers.cs" }
+            if ($extractAdmission -and $suite -ne 'model') {
+                $arguments += Join-Path $Out "$control-AdmissionMembers.cs"
+                if ($control -ne 'baseline') {
+                    $arguments += @((Join-Path $project 'src/EtgMultiplayerCompatCatalogHello.cs'),
+                        (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'))
+                }
+            }
             $compile = Invoke-Recorded "$name-compile" $compiler $arguments
             if ($compile.exitCode -ne 0) { throw "$name compilation failed; not a valid negative control." }
             $test = Invoke-Recorded "$name-test" $executable @()
