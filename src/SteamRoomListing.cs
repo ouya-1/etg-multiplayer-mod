@@ -14,7 +14,7 @@ namespace EtgMultiplayer
         internal static int Compare(SteamRoomListing a, SteamRoomListing b)
         {
             int n = (a.PredictedMs < 0).CompareTo(b.PredictedMs < 0);
-            if (n == 0) n = a.PredictedMs.CompareTo(b.PredictedMs);
+            if (n == 0 && a.PredictedMs >= 0) n = a.PredictedMs.CompareTo(b.PredictedMs);
             // Equal estimates (including unknowns) keep the old deterministic room order.
             if (n == 0) n = b.Joinable.CompareTo(a.Joinable);
             if (n == 0) n = b.Compatible.CompareTo(a.Compatible);

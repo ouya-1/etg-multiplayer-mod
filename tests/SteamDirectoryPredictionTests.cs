@@ -63,7 +63,8 @@ namespace Steamworks
         internal static bool SetLobbyType(CSteamID lobby, ELobbyType type) { Type = type; return true; }
         internal static CSteamID GetLobbyOwner(CSteamID lobby) { return new CSteamID(Host); }
         internal static CSteamID GetLobbyMemberByIndex(CSteamID lobby, int i) { return new CSteamID(Host); }
-        internal static int GetNumLobbyMembers(CSteamID lobby) { return 1; }
+        internal static ulong RoomWithTwoMembers;
+        internal static int GetNumLobbyMembers(CSteamID lobby) { return lobby.m_SteamID == RoomWithTwoMembers ? 2 : 1; }
         internal static int GetLobbyMemberLimit(CSteamID lobby) { return 4; }
         internal static CSteamID GetLobbyByIndex(int i) { return new CSteamID(Found[i]); }
         internal static bool RequestLobbyData(CSteamID lobby) { DataRequests++; return true; }
@@ -92,7 +93,7 @@ namespace EtgMultiplayer
         {
             if (root != "trusted") throw new Exception("root");
             LastLocal = local; Estimates++;
-            return remote == "near-loc" ? 0 : remote == "far-loc" ? 123 : -1;
+            return remote == "near-loc" ? 0 : remote == "far-loc" ? 123 : remote == "warming-loc" ? -2 : -1;
         }
         internal void Dispose() { }
     }
@@ -194,6 +195,8 @@ namespace EtgMultiplayer
             Check(Ids() == "2,4,1,3" && FixtureLocationSdk.Samples == 2 && FixtureLocationSdk.LastLocal == "second-local-loc", "stable ties on reordered results; fresh sample");
             var r = Room(5, "near-loc"); r[SteamLobbyMetadata.Key] = r[SteamLobbyMetadata.Key].Replace(";j=1", ";j=0");
             Browse(); Check(Ids() == "2,5,4,1,3", "equal known ping preserves joinability priority");
+            Room(6, "warming-loc"); Room(7, null); SteamMatchmaking.RoomWithTwoMembers = 7;
+            Browse(); Check(Ids() == "2,5,4,7,1,3,6", "unknown -1/-2 sort by descending members then ID, not error code; got " + Ids());
         }
         private void Compatibility()
         {
@@ -230,6 +233,7 @@ namespace EtgMultiplayer
                 new EtgMultiplayerPlugin().Compatibility, new EtgMultiplayerPlugin().DisplayAndMissingBridge, new EtgMultiplayerPlugin().FriendsTab }) {
                 SteamMatchmaking.Rooms.Clear(); SteamMatchmaking.Filters.Clear(); SteamMatchmaking.FailMarker = SteamMatchmaking.Reverse = false;
                 SteamMatchmaking.MarkerReads = SteamMatchmaking.MarkerWrites = SteamMatchmaking.JoinableWrites = SteamMatchmaking.DataRequests = FixtureLocationSdk.Samples = FixtureLocationSdk.Estimates = 0;
+                SteamMatchmaking.RoomWithTwoMembers = 0;
                 FixtureLocationSdk.Local = "local-loc"; Time.unscaledTime = 0; GameManager.Options.CurrentLanguage = StringTableManager.GungeonSupportedLanguages.CHINESE;
                 try { test(); Console.WriteLine("PASS " + test.Method.Name); }
                 catch (Exception e) { failed++; Console.WriteLine("FAIL " + test.Method.Name + " : " + e.Message); }
