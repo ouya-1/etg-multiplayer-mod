@@ -43,6 +43,9 @@ extern "C" {
     #define EGMT_API
 #endif
 
+/* Optional functions are bound by their feature, not by the generated mandatory ABI loader. */
+#define EGMT_OPTIONAL_API EGMT_API
+
 /* ABI version reported at runtime.  Bump on any layout or semantic change.
  *
  * 1 -> 2: added the context/event DTOs (EgmNetEvent, EgmNetContextInfo, ...) and the
@@ -895,7 +898,15 @@ EGMT_API int32_t EGMT_CALL EgmNet_GetContextStatus( EgmNetContextStatus *outStat
 
 /* Request asynchronous relay access only through the game's initialized Utils interface.
  * No Sockets context, callback, authentication or connection. OK means requested, not ready. */
-EGMT_API int32_t EGMT_CALL EgmNet_WarmRelayAccess( void );
+EGMT_OPTIONAL_API int32_t EGMT_CALL EgmNet_WarmRelayAccess( void );
+
+/* Optional directory operations, independent of the Sockets context. The local call
+ * writes the SDK's NUL-terminated UTF-8 string and returns its byte length (excluding
+ * NUL), or a negative result when unavailable/stale. Allocate at least 1024 bytes
+ * (SDK v1.65 k_cchMaxSteamNetworkingPingLocationString). The estimate consumes two
+ * NUL-terminated SDK strings and returns milliseconds or a negative unknown. */
+EGMT_OPTIONAL_API int32_t EGMT_CALL EgmNet_GetLocalPingMarker( char *marker, int32_t capacity );
+EGMT_OPTIONAL_API int32_t EGMT_CALL EgmNet_EstimateDirectoryPing( const char *localMarker, const char *remoteMarker );
 
 /*
  * Warm up relay access and authentication, and report what the runtime currently says

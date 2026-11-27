@@ -42,7 +42,7 @@
 
 /* Bump whenever the bridge's own behaviour or reported data changes.  Reported through
  * EgmNetProbeResult::buildId so a stale deployed DLL cannot masquerade as a new one. */
-#define EGMT_BUILD_ID 2026112702u
+#define EGMT_BUILD_ID 2026112703u
 
 #define EGMT_SDK_HEADERS_ID "SteamworksSDK165:013/004"
 
@@ -2421,22 +2421,68 @@ EGMT_API int32_t EGMT_CALL EgmNet_GetContextStatus(EgmNetContextStatus* outStatu
     EGMT_TRY_END(result)
 }
 
+/* Menu and directory calls run on the game thread. Bind the existing runtime once;
+ * re-read the game's current user/pipe instead of retaining an interface across sessions. */
+static int32_t EgmBorrowGameUtils(ISteamNetworkingUtils*& utils)
+{
+    HMODULE module = GetModuleHandleW(L"steam_api64.dll");
+    if (!module) return EGMT_ERR_STEAM_RUNTIME_MODULE_MISSING;
+    static EtgSteamApi api;
+    if (api.module != module)
+    {
+        EtgSteamApi loaded;
+        int32_t result = EtgSteamApiLoad(&loaded, NULL);
+        if (result != EGMT_OK) return result;
+        api = loaded;
+    }
+    int32_t user, pipe;
+    if (!EtgSteamApiLooksInitialised(&api, &user, &pipe))
+        return EGMT_ERR_STEAM_RUNTIME_NOT_INITIALIZED;
+    utils = (ISteamNetworkingUtils*)EgmRequestInterface(&api, user, pipe, kUtilsVersionRequested);
+    return utils ? EGMT_OK : EGMT_ERR_INTERFACE_UNAVAILABLE;
+}
+
 EGMT_API int32_t EGMT_CALL EgmNet_WarmRelayAccess(void)
 {
     int32_t result = EGMT_OK;
     EGMT_TRY_BEGIN
-        /* Do not load or initialize a Steam runtime on behalf of the game. */
-        if (!GetModuleHandleW(L"steam_api64.dll"))
-            return EGMT_ERR_STEAM_RUNTIME_MODULE_MISSING;
-        EtgSteamApi api;
-        result = EtgSteamApiLoad(&api, NULL);
+        ISteamNetworkingUtils* utils;
+        result = EgmBorrowGameUtils(utils);
+        if (result == EGMT_OK) utils->InitRelayNetworkAccess();
+    EGMT_TRY_END(result)
+}
+
+EGMT_API int32_t EGMT_CALL EgmNet_GetLocalPingMarker(char* marker, int32_t capacity)
+{
+    int32_t result;
+    EGMT_TRY_BEGIN
+        if (!marker || capacity < k_cchMaxSteamNetworkingPingLocationString) return EGMT_ERR_INVALID_ARGUMENT;
+        marker[0] = '\0';
+        ISteamNetworkingUtils* utils;
+        result = EgmBorrowGameUtils(utils);
         if (result != EGMT_OK) return result;
-        int32_t user, pipe;
-        if (!EtgSteamApiLooksInitialised(&api, &user, &pipe))
-            return EGMT_ERR_STEAM_RUNTIME_NOT_INITIALIZED;
-        ISteamNetworkingUtils* utils = (ISteamNetworkingUtils*)EgmRequestInterface(&api, user, pipe, kUtilsVersionRequested);
-        if (!utils) return EGMT_ERR_INTERFACE_UNAVAILABLE;
-        utils->InitRelayNetworkAccess();
+        SteamNetworkPingLocation_t location;
+        float age = utils->GetLocalPingLocation(location);
+        // Directory display policy: tolerate normal remeasurement, but don't advertise a
+        // route sample from before a long idle/network change. SDK supplies age in seconds.
+        if (!(age >= 0.0f && age <= 300.0f)) return k_nSteamNetworkingPing_Unknown;
+        utils->ConvertPingLocationToString(location, marker, k_cchMaxSteamNetworkingPingLocationString);
+        result = (int32_t)strlen(marker);
+    EGMT_TRY_END(result)
+}
+
+EGMT_API int32_t EGMT_CALL EgmNet_EstimateDirectoryPing(const char* localMarker, const char* remoteMarker)
+{
+    int32_t result;
+    EGMT_TRY_BEGIN
+        if (!localMarker || !remoteMarker) return EGMT_ERR_INVALID_ARGUMENT;
+        ISteamNetworkingUtils* utils;
+        result = EgmBorrowGameUtils(utils);
+        if (result != EGMT_OK) return result;
+        SteamNetworkPingLocation_t local, remote;
+        if (!utils->ParsePingLocationString(localMarker, local) || !utils->ParsePingLocationString(remoteMarker, remote))
+            return k_nSteamNetworkingPing_Unknown;
+        result = utils->EstimatePingTimeBetweenTwoLocations(local, remote);
     EGMT_TRY_END(result)
 }
 
