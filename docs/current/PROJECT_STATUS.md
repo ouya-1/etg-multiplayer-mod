@@ -4,9 +4,9 @@
 
 ## 检查点与发行
 
-- [排期](NEXT_GOAL.md)：第 1–9 项（含 #1926 默认切 Sockets）已合并完成 `v0.383.0` 测试版预发行；#1915 道具组尚在独立复核待合。
-- **[v0.383.0测试发行](RELEASE-v0.383.0.md)**：兼容代 383 / wire 255（前版 378），累计 378 以来 60 个 PR。**默认 Steam 后端切为 `SteamSockets`（`t=sns2`，支持 `-etgm-steam-backend p2p` 回退）并重编 ABI 5 原生桥（buildId `2026112704`，31 导出）**。660 源 0 错 48 警，Build 468 / Verify 460 及下载复验通过。恢复格式 HCP17/CJ18/NPC2。未实机，271。[证据](evidence-release383-20261127/verification.md)。
-- **[v0.378.0测试发行](RELEASE-v0.378.0.md)**（上一版）：#1804，Release17/tag`122ffb8c`，compat378/wire255（前版348）。累计348以来123个PR。ABI4/buildId `2026112601`。642源0错49警，Build458/Verify449过。未实机，271。[证据](evidence-release378-20261126/verification.md)。
+- 第 1–9 项与默认 Sockets 已合。#1915 候选为 384，复核未放行；383 主线不能作为含 #1915 的起点。[兼容路线图](mod-compat-roadmap.md)停在 PR01 前。
+- [v0.383.0](RELEASE-v0.383.0.md)：383/wire255，默认 Sockets (`sns2`)，显式 `p2p` 仅好友房；ABI5/build `2026112704`。660源0错48警；构建、验包及下载[复验](evidence-release383-20261127/verification.md)。HCP17/CJ18/NPC2；未实机，正式安装271。
+- 上一版 [v0.378.0](RELEASE-v0.378.0.md) / Release17：[编译及双包证据](evidence-release378-20261126/verification.md)，未实机。
 
 - **无伤隐藏/道具弹幕（合）**：#1646–#1790(PR1652–1792,`af2c5f6a`)；5隐藏蛋仿鼠镜匣币黄环桌瓶缩盒猫鞋瓜烟雷饵钩慢石袋D箱鸮袭绕微空贪换锤尾血焰镖热油酪触鸡转魅变刀清挡盾射索宠球召晕,**未实机**。
 - [图鉴](drop-info-details-20261114.md) #1711/1798/1810/1856/1862/1864；#1868拾取去重；#1872反引号冲突。小地图#1802。未实机。
@@ -16,7 +16,7 @@
 - **非Boss/特殊Boss与飞行员过去（已合）**：#1543–#1564入`d46341a0`/`72376a2c`；#1535–#1542入`28707590`（compat354）；#1529–#1534入`b08b3b51`/`1578c117`；离线过、**未实机**。
 - **老鼠与并行拳击（已合）**：#1517–#1527 PR1518–1528 入 `f5c303dd`（compat350），未实机。
 
-- **[v0.348.0测试发行](RELEASE-v0.348.0.md)**（上一版）：#1516，Release16/tag`d1aa85f8`，compat348；564源0错50警，Build452/Verify443，桥沿ABI4。未实机，271。[证据](evidence-release348-20261124/verification.md)。
+- 旧版 [v0.348.0 离线发行证据](evidence-release348-20261124/verification.md)。
 
 - [动画同步](animation-sync-audit-20261124.md)：六票合`cab8fb37`；#1717两版217/0；毒火#1725 339/0；Blockner#1737 148/0。未实机。
 
