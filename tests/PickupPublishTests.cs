@@ -26,6 +26,8 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private sealed class PublishGunMap
         {
+            // This fixture only publishes stock guns, so no directory trailer is written.
+            internal ulong CatalogStamp { get { return 0; } }
             internal int ToWirePickupId(int id, bool gunOnly = false)
             {
                 return id == 38 || id == 13 || id == 42 ? id : -1;
