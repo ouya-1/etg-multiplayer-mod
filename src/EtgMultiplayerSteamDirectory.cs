@@ -233,7 +233,12 @@ namespace EtgMultiplayer
             if (!SteamIsHostSide() || sessionStarted || next == SteamRoomVisibility.Unselected
                 || !SteamVisibilityChangeAvailable()
                 || lobbyStage != 0 || lobbyReturning) return false;
-            SteamRoomVisibility old = steamRoomVisibility;
+            if (next == SteamRoomVisibility.Public && steamSocketsTransport != null && steamSocketsTransport.HasIcePermittedPeer)
+            {
+                steamError = MenuText("Cannot make this room public while a friend connection permits direct routing. Open a new public room instead.",
+                    "仍有允许直连的好友连接，此房不能转公开。请重新建一个公开房。");
+                return false;
+            }
             steamError = "";
             try
             {
