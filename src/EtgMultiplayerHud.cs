@@ -4,6 +4,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private readonly TeamHudRowText[] teamRowText = new TeamHudRowText[MaxPeers + 1];
         private GUIStyle teamNameStyle;
         private GUIStyle teamValueStyle;
         // 用户需求（2026-09-21）：队伍列表里"名字后面"那一列的延迟样式（同字号，左对齐）。
@@ -45,7 +46,7 @@ namespace EtgMultiplayer
         }
 
         // 用户需求（2026-09-21）：延迟列占掉名字右侧空间后，名字要按可用宽度收紧（队伍血条传 9）。
-        private static string FitHudLabel(string name, int maxChars)
+        internal static string FitHudLabel(string name, int maxChars)
         {
             if (string.IsNullOrEmpty(name)) return name;
             if (name.Length <= maxChars) return name;
@@ -214,12 +215,8 @@ namespace EtgMultiplayer
                 if (!playerVitals.TryGetValue(slot, out vitals)) continue;
                 bool local = slot == mySlot;
                 bool connected = local || remotePlayers.ContainsKey(slot);
-                string name = FitHudLabel(DisplayName(slot));
-                // "P2 name" in the slot's own color: the number is always
-                // readable even when two players pick the same character or a
-                // name is missing, and the color matches the head marker.
-                // 名字因此收紧到 9 个字符，健康值列右移到 x+170，给延迟腾出 `x+112` 这一列。
-                string label = "P" + (slot + 1) + (name == "P" + (slot + 1) ? "" : " " + FitHudLabel(name, 9));
+                // Preserve the colored slot prefix and the nine-character name budget on every seat.
+                string label = teamRowText[slot].Label(slotLabels[slot], DisplayName(slot));
                 Color beforeRow = GUI.color;
                 GUI.color = SlotColor(slot);
                 GUI.Label(new Rect(origin.x + 12f * scale, y, 100f * scale, 19f * scale), label, teamNameStyle);
@@ -253,8 +250,7 @@ namespace EtgMultiplayer
                     76f * Mathf.Clamp01(vitals.health / Mathf.Max(0.5f, vitals.maximum)) * scale, 6f * scale),
                     Texture2D.whiteTexture);
                 GUI.color = before;
-                string value = connected ? vitals.health.ToString("0.#") + "/" + vitals.maximum.ToString("0.#") : "--";
-                if (IsCoopDown(slot)) value = "倒地";
+                string value = teamRowText[slot].Value(vitals.health, vitals.maximum, connected, IsCoopDown(slot));
                 GUI.Label(new Rect(origin.x + 112f * scale, y - 6f * scale, 60f * scale, 18f * scale), value, teamValueStyle);
                 GUI.color = new Color(0.28f, 0.78f, 0.96f);
                 for (int shield = 0; shield < Mathf.Min(12, Mathf.CeilToInt(vitals.armor)); shield++)

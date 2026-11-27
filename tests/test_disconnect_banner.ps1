@@ -22,6 +22,7 @@ $pieces = foreach ($file in $members.Keys) {
     if ($file -eq 'EtgMultiplayerNames.cs' -and $plugin.Members.Identifier.ValueText -ccontains 'WaitingForReconnect') {
         $names = $names -replace '^CoopSlotLastSeen$', 'WaitingForReconnect'
     }
+    if ($file -eq 'EtgMultiplayerNames.cs' -and $plugin.Members.Declaration.Variables.Identifier.ValueText -ccontains 'slotLabels') { $names += 'slotLabels' }
     foreach ($name in $names) {
         $nodes = @($plugin.Members | Where-Object {
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {

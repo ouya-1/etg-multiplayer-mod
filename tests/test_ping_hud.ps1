@@ -55,9 +55,9 @@ try {
     $session = [IO.File]::ReadAllText((Join-Path $source 'src/EtgMultiplayerSession.cs'))
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    $fitHeader = if ($hud.Contains('internal static string FitHudLabel(string name, int maxChars)')) { 'internal static string FitHudLabel(string name, int maxChars)' } else { 'private static string FitHudLabel(string name, int maxChars)' }
     foreach ($header in @('private void DrawTeamVitals()', 'private void LogPingRows()', 'private static string PingText(float value)',
-        'private float HudScale()', 'private static string FitHudLabel(string name)',
-        'private static string FitHudLabel(string name, int maxChars)', 'internal static Color SlotColor(int slot)')) {
+        'private float HudScale()', 'private static string FitHudLabel(string name)', $fitHeader, 'internal static Color SlotColor(int slot)')) {
         $pieces.Add((Get-Block $hud $header))
     }
     foreach ($header in @('internal float DisplayedPingMs(int slot)', 'private void ClearPingSnapshot()',
@@ -74,7 +74,14 @@ try {
         if (-not $declaration.Success) { throw "Missing product declaration: $name" }
         $pieces.Add($declaration.Value)
     }
+    $rowPath = Join-Path $source 'src/EtgMultiplayerTeamHudRowText.cs'
+    if (Test-Path -LiteralPath $rowPath) {
+        $names = [IO.File]::ReadAllText((Join-Path $source 'src/EtgMultiplayerNames.cs'))
+        $pieces.Add(([regex]::Match($names, '(?m)^        private static readonly string\[\] slotLabels = [^;]+;')).Value)
+        $pieces.Add(([regex]::Match($hud, '(?m)^        private readonly TeamHudRowText\[\] teamRowText = [^;]+;')).Value)
+    }
     $pieces.Add('} }')
+    if (Test-Path -LiteralPath $rowPath) { $pieces.Add([IO.File]::ReadAllText($rowPath)) }
     $candidate = $pieces -join "`n"
     $labelArgument = 'pingRowText[slot], teamLatencyStyle);'
     if ([regex]::Matches($candidate, [regex]::Escape($labelArgument)).Count -ne 1) { throw 'Expected one latency GUI.Label mutation site.' }
