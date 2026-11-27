@@ -4,11 +4,14 @@ param(
     # 原生存储隔离仍未验收；部署/启动按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行。
     [switch]$LaunchGame,
     [switch]$UserAuthorizedLive,
-    [switch]$SaveProtectionWaived
+    [switch]$SaveProtectionWaived,
+    # Only -BuildOnly can read installation references from outside this checkout.
+    [string]$BuildGameRoot
 )
 
 $ErrorActionPreference = 'Stop'
 if ($BuildOnly -and $DeployOnly) { throw 'Choose either -BuildOnly or -DeployOnly.' }
+if ($BuildGameRoot -and (-not $BuildOnly -or $LaunchGame)) { throw '-BuildGameRoot is for BuildOnly, never deployment or launch.' }
 # 默认（不传授权开关）仍然按原生存储隔离未验收处理：报 NATIVE_STORAGE_ISOLATION_UNVERIFIED，
 # 并由 tests/test_probe_historical_entry_block.ps1 守着。只有显式 -LaunchGame + -UserAuthorizedLive
 # + -SaveProtectionWaived 才按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行
@@ -20,7 +23,7 @@ if ($LaunchGame) {
         -SaveProtectionWaived ([bool]$SaveProtectionWaived)
 }
 Assert-ProbeNativeStorageLaunch -LaunchRequested (-not [bool]$BuildOnly) -StorageIsolationWaived:$LaunchGame
-$root = Split-Path -Parent $PSScriptRoot
+$root = if ($BuildGameRoot) { (Resolve-Path -LiteralPath $BuildGameRoot).Path } else { Split-Path -Parent $PSScriptRoot }
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $out = Join-Path $PSScriptRoot 'build\EtgMultiplayerMod.dll'
 $src = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' -File |
