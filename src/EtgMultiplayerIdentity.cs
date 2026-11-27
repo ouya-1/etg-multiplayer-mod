@@ -291,6 +291,7 @@ namespace EtgMultiplayer
             }
             byte[] packet = new byte[ContentManifest.HelloSize];
             Array.Copy(BuildPacket(MsgHello, mySlot, Vector3.zero, ProtocolRevision), packet, PacketSize);
+            packet[7] = 1; // Capability bit 0: deflated 0x0E checkpoint transfers.
             Array.Copy(participantId.ToByteArray(), 0, packet, 8, 16);
             Array.Copy(connectionProcessId.ToByteArray(), 0, packet, 24, 16);
             Array.Copy(BitConverter.GetBytes(content), 0, packet, ContentManifest.HelloFingerprintOffset, 4);
@@ -530,6 +531,12 @@ namespace EtgMultiplayer
             }
             peer.assignedSlot = assignedSlot;
             peer.contentVerified = true;
+            bool checkpointDeflate = (packet[7] & 1) != 0;
+            if (peer.checkpointDeflate != checkpointDeflate)
+            {
+                peer.hostResumeSender = null; // Rebuild the retained seat's transfer in its negotiated format.
+                peer.checkpointDeflate = checkpointDeflate;
+            }
             // 第 16 轮（会话丢失定性，纯读数）：这条 hello 回应**发往它的来源端点**（下面是
             // `SendTo(BuildSlotAssignment(peer), endpoint)`），所以"已挂上的连接的来源端点变了"
             // 会让主机从此把所有下行都发去新端点，而它原来监听的 socket 一条都收不到——
@@ -581,6 +588,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(binding), 0, packet, 40, 4);
             packet[7] = ProtocolRevision;
             packet[44] = teamEntryCommitted || !Foyer.DoMainMenu ? (byte)1 : (byte)0;
+            packet[45] = peer.checkpointDeflate ? (byte)1 : (byte)0;
             Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, packet,
                 TeamEntryWire.CompatibilityOffset, 4);
             return packet;

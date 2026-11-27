@@ -45,6 +45,8 @@ if ($Cycles) {
     $paths += @('src/EtgMultiplayerNpcMuncherCycles.cs', 'tests/NpcMuncherCycleTests.cs')
 }
 if ($Contributions) {
+    $deflate = Join-Path $SourceDirectory 'EtgMultiplayerCheckpointDeflate.cs'
+    if (Test-Path -LiteralPath $deflate) { $paths += 'src/EtgMultiplayerCheckpointDeflate.cs' }
     $paths += @('src/EtgMultiplayerNpcContributions.cs', 'tests/NpcContributionTests.cs',
         'src/EtgMultiplayerRecoveryJournal.cs', 'src/EtgMultiplayerRecoveryState.cs',
         'src/EtgMultiplayerNpcCheckpoint.cs', 'src/EtgMultiplayerHostCheckpointState.cs',
@@ -173,6 +175,8 @@ function Run-Case([string]$name, [string]$text, [string]$nativeOverride = '') {
             (Join-Path $out 'inputs/NpcContributionTests.cs'), (Join-Path $out 'inputs/NpcCheckpointTests.cs'),
             (Join-Path $out 'inputs/NpcRewardReceiptTests.cs'), (Join-Path $out 'inputs/NpcHostJournalTests.cs'),
             (Join-Path $out 'inputs/NpcTradeLedger.cs'), (Join-Path $out 'inputs/BossRushRoutes.cs'))
+        $codecPath = Join-Path $out 'inputs/EtgMultiplayerCheckpointDeflate.cs'
+        if (Test-Path -LiteralPath $codecPath) { $extra += $codecPath }
     }
     if ($Actions) {
         $extra = @('-define:NPC_ACTIONS', (Join-Path $out 'inputs/EtgMultiplayerNpcGunPayment.cs'),

@@ -167,6 +167,7 @@ namespace EtgMultiplayer
                     if (data[5] == 0 || data[5] > MaxPeers) return;
                     Guid assignedIdentity = ReadParticipantId(data, 8);
                     if (assignedIdentity != Guid.Empty && assignedIdentity != participantId) return;
+                    connection.checkpointDeflate = data[45] != 0;
                     bool firstSlotAssignment = mySlot == 0;
                     if (data.Length >= PacketSize + 20)
                     {

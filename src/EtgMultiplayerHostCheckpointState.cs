@@ -67,6 +67,8 @@ namespace EtgMultiplayer
             public ulong incomeCommit;
             public long incomeCumulative;
             public byte[] npcTransactions = new byte[0];
+            // Runtime-only wire images of this frozen restore; cursors and retry timing belong to each peer.
+            public byte[] restoreRaw, restorePreferred, restoreDigest;
             public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
             public readonly Dictionary<int, PlayerRunStats> stats = new Dictionary<int, PlayerRunStats>();
             public readonly Dictionary<int, CoopLife> lives = new Dictionary<int, CoopLife>();

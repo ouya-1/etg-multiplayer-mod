@@ -12,19 +12,20 @@ namespace EtgMultiplayer
         private const byte CheckpointPrepare = 1, CheckpointQuiet = 2, CheckpointCapture = 3,
             CheckpointUpload = 4, CheckpointReceipt = 5, CheckpointRelease = 6,
             CheckpointRestore = 7, CheckpointCancel = 8;
-        private const int CheckpointHeaderSize = 104, CheckpointChunkBytes = 896;
+        private const int CheckpointHeaderSize = CheckpointDeflate.HeaderBytes, CheckpointChunkBytes = CheckpointDeflate.ChunkBytes;
         private long checkpointSenderPasses, checkpointSenderPassSuppressed;
 
         private sealed class CheckpointReceiver
         {
-            public byte[] bytes, digest;
+            public byte[] stored, digest, bytes; // bytes is the verified plaintext; stored is kept for duplicate receipts.
             public bool[] chunks;
-            public int received;
+            public int received, rawLength;
         }
 
         private sealed class CheckpointSender
         {
             public byte[] bytes, digest;
+            public int rawLength; // zero keeps the original header and payload
             public int cursor;
             public float nextSend;
             // P4（方案 §10.5）：`passes` = 已把整份数据完整交给传输层的趟数（游标折回 0 算一趟），
@@ -34,10 +35,21 @@ namespace EtgMultiplayer
             // "没完成过"，否则在 0 时刻完成的那一趟会让 `CheckpointRetryPolicy` 的安全间隔永远不生效。
             public float passCompletedAt = -1f;
 
-            public CheckpointSender(byte[] payload)
+            public CheckpointSender(byte[] payload) : this(payload, false, 0) { }
+
+            public CheckpointSender(byte[] payload, bool allowDeflate, int maximum)
+                : this(payload, allowDeflate ? (CheckpointDeflate.TryCompress(payload, maximum) ?? payload) : payload, PlaintextDigest(payload)) { }
+
+            public CheckpointSender(byte[] payload, byte[] stored, byte[] plaintextDigest)
             {
-                bytes = payload;
-                using (SHA256 sha = SHA256.Create()) digest = sha.ComputeHash(payload);
+                bytes = stored;
+                rawLength = ReferenceEquals(stored, payload) ? 0 : payload.Length;
+                digest = plaintextDigest;
+            }
+
+            public static byte[] PlaintextDigest(byte[] payload)
+            {
+                using (SHA256 sha = SHA256.Create()) return sha.ComputeHash(payload);
             }
         }
 
@@ -89,15 +101,25 @@ namespace EtgMultiplayer
                 return packet.Length == CheckpointHeaderSize && size == 0 && offset == 0
                     && ((packet[5] != CheckpointPrepare && packet[5] != CheckpointCapture) || packet[72] <= MaxPeers + 1);
             int maximum = packet[5] == CheckpointUpload ? MaxCheckpointPlayerBytes : MaxRecoveryBytes;
+            int header = CheckpointHeaderSize;
+            if (size < 0) // negotiated Deflate: length flag + plaintext length after the existing digest
+            {
+                size &= int.MaxValue;
+                header = CheckpointDeflate.CompressedHeaderBytes;
+                if (packet.Length < header || !CheckpointDeflate.ValidLengths(size,
+                    BitConverter.ToInt32(packet, CheckpointHeaderSize), maximum)) return false;
+            }
             return size > 0 && size <= maximum && offset >= 0 && offset < size && offset % CheckpointChunkBytes == 0
-                && packet.Length == CheckpointHeaderSize + Math.Min(CheckpointChunkBytes, size - offset);
+                && packet.Length == header + Math.Min(CheckpointChunkBytes, size - offset);
         }
 
         private static byte[] BuildCheckpointPacket(byte kind, byte slot, uint epoch, int floor,
             Guid id, Guid host, Guid process, CheckpointSender sender, int offset, byte cloneSlot = 0)
         {
             int count = sender != null ? Math.Min(CheckpointChunkBytes, sender.bytes.Length - offset) : 0;
-            byte[] packet = new byte[CheckpointHeaderSize + count];
+            bool compressed = sender != null && sender.rawLength != 0;
+            int header = compressed ? CheckpointDeflate.CompressedHeaderBytes : CheckpointHeaderSize;
+            byte[] packet = new byte[header + count];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgCheckpoint; packet[5] = kind; packet[6] = slot; packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(epoch), 0, packet, 8, 4);
@@ -108,10 +130,12 @@ namespace EtgMultiplayer
             if (kind == CheckpointPrepare || kind == CheckpointCapture) packet[72] = cloneSlot;
             if (sender != null)
             {
-                Array.Copy(BitConverter.GetBytes(sender.bytes.Length), 0, packet, 64, 4);
+                int size = sender.bytes.Length | (compressed ? int.MinValue : 0);
+                Array.Copy(BitConverter.GetBytes(size), 0, packet, 64, 4);
                 Array.Copy(BitConverter.GetBytes(offset), 0, packet, 68, 4);
                 Array.Copy(sender.digest, 0, packet, 72, 32);
-                Array.Copy(sender.bytes, offset, packet, CheckpointHeaderSize, count);
+                if (compressed) Array.Copy(BitConverter.GetBytes(sender.rawLength), 0, packet, CheckpointHeaderSize, 4);
+                Array.Copy(sender.bytes, offset, packet, header, count);
             }
             return packet;
         }
@@ -120,41 +144,50 @@ namespace EtgMultiplayer
         {
             if (!IsCompleteCheckpointPacket(packet)
                 || (packet[5] != CheckpointUpload && packet[5] != CheckpointRestore)) return false;
-            int size = BitConverter.ToInt32(packet, 64), offset = BitConverter.ToInt32(packet, 68);
+            int lengthField = BitConverter.ToInt32(packet, 64), offset = BitConverter.ToInt32(packet, 68);
+            int size = lengthField & int.MaxValue;
+            int rawLength = lengthField < 0 ? BitConverter.ToInt32(packet, CheckpointHeaderSize) : 0;
+            int header = lengthField < 0 ? CheckpointDeflate.CompressedHeaderBytes : CheckpointHeaderSize;
             if (receiver == null)
             {
                 receiver = new CheckpointReceiver {
-                    bytes = new byte[size], digest = new byte[32],
+                    stored = new byte[size], digest = new byte[32], rawLength = rawLength,
                     chunks = new bool[(size + CheckpointChunkBytes - 1) / CheckpointChunkBytes]
                 };
                 Array.Copy(packet, 72, receiver.digest, 0, 32);
             }
-            if (receiver.bytes.Length != size) return false;
+            if (receiver.stored.Length != size || receiver.rawLength != rawLength) return false;
             for (int i = 0; i < 32; i++) if (receiver.digest[i] != packet[72 + i]) return false;
             int index = offset / CheckpointChunkBytes;
+            int count = packet.Length - header;
             if (receiver.chunks[index])
             {
-                for (int i = 0; i < packet.Length - CheckpointHeaderSize; i++)
-                    if (receiver.bytes[offset + i] != packet[CheckpointHeaderSize + i]) return false;
-                // A failed full check resets received to zero. An unchanged duplicate can repeat the receipt.
-                return receiver.received == receiver.chunks.Length;
+                for (int i = 0; i < count; i++)
+                    if (receiver.stored[offset + i] != packet[header + i]) return false;
+                return receiver.bytes != null;
             }
-            Array.Copy(packet, CheckpointHeaderSize, receiver.bytes, offset, packet.Length - CheckpointHeaderSize);
+            Array.Copy(packet, header, receiver.stored, offset, count);
             receiver.chunks[index] = true;
-            receiver.received++;
-            if (receiver.received != receiver.chunks.Length) return false;
-            using (SHA256 sha = SHA256.Create())
+            if (++receiver.received != receiver.chunks.Length) return false;
+            byte[] plaintext = receiver.stored;
+            bool valid = rawLength == 0 || CheckpointDeflate.TryExpand(receiver.stored, rawLength,
+                packet[5] == CheckpointUpload ? MaxCheckpointPlayerBytes : MaxRecoveryBytes, out plaintext);
+            if (valid)
             {
-                byte[] digest = sha.ComputeHash(receiver.bytes);
-                for (int i = 0; i < 32; i++)
-                    if (digest[i] != receiver.digest[i])
-                    {
-                        Array.Clear(receiver.chunks, 0, receiver.chunks.Length);
-                        receiver.received = 0;
-                        return false;
-                    }
+                using (SHA256 sha = SHA256.Create())
+                {
+                    byte[] digest = sha.ComputeHash(plaintext);
+                    for (int i = 0; i < digest.Length; i++)
+                        if (digest[i] != receiver.digest[i]) { valid = false; break; }
+                }
             }
-            return true;
+            if (valid) receiver.bytes = plaintext;
+            else
+            {
+                Array.Clear(receiver.chunks, 0, receiver.chunks.Length);
+                receiver.received = 0;
+            }
+            return valid;
         }
 
         private void SendCheckpointChunks(CheckpointSender sender, byte kind, byte slot, uint epoch, int floor,
@@ -275,6 +308,8 @@ namespace EtgMultiplayer
                     || mySlot == 0 || ParticipantForSlot(0) != host) return;
                 if (kind == CheckpointRestore)
                 {
+                    Peer hostPeer = PeerForSlot(0);
+                    if (BitConverter.ToInt32(packet, 64) < 0 && (hostPeer == null || !hostPeer.checkpointDeflate)) return;
                     HandleHostRestoreChunk(packet);
                     return;
                 }
@@ -313,6 +348,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (kind != CheckpointUpload || !pending.capturing) return;
+            if (BitConverter.ToInt32(packet, 64) < 0 && !peer.checkpointDeflate) return;
             CheckpointReceiver receiver;
             pending.receivers.TryGetValue(peer.participantId, out receiver);
             bool complete = ReceiveCheckpointChunk(ref receiver, packet);
@@ -354,7 +390,9 @@ namespace EtgMultiplayer
                     {
                         CheckpointPlayer player = CaptureCheckpointPlayer(client.floor == 1);
                         ValidateNpcCheckpoint(player, client.epoch, client.floor);
-                        client.sender = new CheckpointSender(EncodeCheckpointPlayer(player));
+                        Peer hostPeer = PeerForSlot(0);
+                        client.sender = new CheckpointSender(EncodeCheckpointPlayer(player),
+                            hostPeer != null && hostPeer.checkpointDeflate, MaxCheckpointPlayerBytes);
                     }
                     catch (Exception error) { SetRecoveryError("Cannot snapshot player: " + error.Message); }
                 }

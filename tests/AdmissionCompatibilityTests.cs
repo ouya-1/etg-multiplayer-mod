@@ -9,7 +9,7 @@ namespace UnityEngine
 }
 namespace EtgMultiplayer
 {
-    public struct PeerHandle { public int id; }
+    public struct PeerHandle { public int id; public bool IsValid { get { return id != 0; } } }
     public static class Foyer { public static bool DoMainMenu = true; }
     public partial class EtgMultiplayerPlugin
     {
@@ -22,12 +22,58 @@ namespace EtgMultiplayer
         private bool IsClient, hosting = true, teamEntryCommitted;
         private Guid participantId = Guid.NewGuid(), connectionProcessId = Guid.NewGuid(), admissionAttemptId = Guid.NewGuid();
         private Guid wireSessionId = Guid.NewGuid();
-        private PeerHandle manualPeer;
+        private PeerHandle manualPeer = new PeerHandle { id = 1 };
         private bool contentGateReadyLogged;
         private long protocolMismatchRejects, contentManifestDeferred, contentManifestRejections, contentManifestMatches;
         private uint localContent = 0x12345678u;
         private readonly List<byte[]> sent = new List<byte[]>();
-        private sealed class Peer { public int assignedSlot; public bool hostResumeRequired, recoveryRequired; public Guid participantId = Guid.NewGuid(); }
+        private sealed class Peer
+        {
+            public int assignedSlot, drillRoomReplayCursor, drillRoomAcknowledgedCursor, loadedFloor;
+            public bool hostResumeRequired, recoveryRequired, contentVerified, drillRoomReplayStarted, checkpointDeflate;
+            public Guid participantId, processIdentity, admissionAttempt;
+            public PeerHandle handle;
+            public float drillRoomRetryAt, lastRx;
+            public uint drillRoomReplayCut;
+            public object hostResumeSender;
+        }
+        private const int MaxPeers = 3;
+        private const float PeerTimeout = 8f;
+        private enum TransportKind { Udp, Steam }
+        private TransportKind activeTransportKind;
+        private bool steamAllowed = true, sessionStarted, lobbyReturning, lobbyGameplayBegun;
+        private int lobbyStage, lobbyLoadMembers, rosterRevision;
+        private long sessionFullRejections, steamUnexpectedPeers;
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
+        private readonly HashSet<Guid> lobbyRemovedIdentities = new HashSet<Guid>();
+        private readonly HashSet<ulong> lobbyRemovedSteamIds = new HashSet<ulong>();
+        private ulong SteamIdOfPeer(PeerHandle handle) { return (ulong)handle.id; }
+        private bool BindSteamParticipant(PeerHandle handle, Guid identity, int slot) { return steamAllowed; }
+        private void QueueLobbyRemoval(Guid identity, Guid attempt, PeerHandle handle, int slot, bool immediate) { }
+        private void CaptureDrillParticipantPosition(Peer peer) { }
+        private void RemoveRemotePlayer(int slot) { }
+        private void ClearLobbyHoldAndResend(int slot) { }
+        private bool LobbySeatHeld(int slot) { return false; }
+        private void BroadcastRoster() { }
+        private sealed class PlayerShotProductionTarget { }
+        private readonly PlayerShotProductionTarget[] playerShotAcceptedRecipients = new PlayerShotProductionTarget[3];
+        private PlayerShotProductionTarget CapturePlayerShotTarget(Peer peer) { return null; }
+        private bool SamePlayerShotTarget(PlayerShotProductionTarget a, PlayerShotProductionTarget b) { return a == b; }
+        private int srcMismatch, srcMismatchChunk, blankTransactionCounter, clientReadyAdvertisedFloor;
+        private byte lastSentIdentity, clientFloorWaitSlot;
+        private const byte MsgGoopChunk = 0xa0;
+        private static byte InnerTypeOf(byte[] data) { return data[4]; }
+        private bool clientTeamEntryGranted, clientRecoveryRequired, clientHostResumeRequired;
+        private uint sessionEpoch, clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch, localOriginBinding, clientReadyAdvertisedEpoch;
+        private Guid clientFloorWaitWire;
+        private object clientFloorWait, pendingClientJournal;
+        private bool AcceptWireSession(Guid id) { bool changed = wireSessionId != id; wireSessionId = id; return changed; }
+        private void ResetRatMazeRecoveryBaseline() { }
+        private void RotateLocalIncarnation(string reason) { }
+        private void ClearStatusCrystals() { }
+        private void ResetRemotePoseState(string reason) { }
+        private void BeginRecoveryBarrier(string reason, int floor) { }
         private uint LocalContentFingerprint() { return localContent; }
         private void LogBoth(string text) { }
         private void NoteContentDeferral(string side) { }
@@ -56,6 +102,78 @@ namespace EtgMultiplayer
             host.HandleParticipantHello(packet, new PeerHandle());
             return host;
         }
+        // Use actual b026502d and candidate Hello writers, admission, and assignment readers in both roles.
+        private static void CheckpointHandshake()
+        {
+            PeerHandle endpoint = new PeerHandle { id = 21 }, other = new PeerHandle { id = 22 };
+            foreach (bool oldHost in new[] { false, true })
+                foreach (bool oldClient in new[] { false, true })
+                {
+                    string pair = (oldHost ? "old" : "new") + " host / " + (oldClient ? "old" : "new") + " client";
+                    EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(), client = new EtgMultiplayerPlugin { IsClient = true };
+                    if (oldClient) client.Build380Hello(); else client.BuildProjectedHello();
+                    byte[] hello = client.sent[0];
+                    Check(hello.Length == 64 && hello[7] == (oldClient ? 0 : 1) && (oldHost ? Raw380HelloIngress(hello) : HelloIngress(hello)), pair + " advertises own capabilities");
+                    if (oldHost) host.Handle380Hello(hello, endpoint); else host.HandleParticipantHello(hello, endpoint);
+                    bool selected = !oldHost && !oldClient;
+                    Peer seat = host.peers[endpoint]; byte[] assignment = host.sent[0];
+                    Check(seat.participantId == client.participantId && seat.checkpointDeflate == selected,
+                        pair + " host selection");
+                    Check(assignment.Length == 52 && assignment[45] == (selected ? 1 : 0) && assignment[46] == 0 && assignment[47] == 0,
+                        pair + " assignment echoes selection");
+                    // A capable client must clear an earlier selection on an old host's ordinary 380 reply.
+                    if (!oldClient) client.peers[client.manualPeer] = new Peer { checkpointDeflate = !selected };
+                    if (oldClient) client.Receive380Assignment(assignment, client.manualPeer);
+                    else client.ReceiveAssignment(assignment, client.manualPeer);
+                    Peer applied;
+                    Check(client.mySlot == seat.assignedSlot && client.mySlot != 0 && client.peers.TryGetValue(client.manualPeer, out applied) && applied.checkpointDeflate == selected,
+                        pair + " client accepts and records selection");
+                }
+
+            EtgMultiplayerPlugin h = new EtgMultiplayerPlugin(), c = new EtgMultiplayerPlugin { IsClient = true };
+            c.BuildProjectedHello(); byte[] current = c.sent[0]; current[7] |= 0x80;
+            h.HandleParticipantHello(current, endpoint); Peer retained = h.peers[endpoint]; byte[] accepted = h.sent[0];
+            Check(retained.checkpointDeflate && accepted[45] == 1, "host selects only known capability bits");
+            EtgMultiplayerPlugin legacy = new EtgMultiplayerPlugin { IsClient = true }; legacy.Build380Hello();
+            PeerHandle legacyEndpoint = new PeerHandle { id = 23 };
+            h.HandleParticipantHello(legacy.sent[0], legacyEndpoint);
+            Check(h.peers[legacyEndpoint].assignedSlot != retained.assignedSlot && !h.peers[legacyEndpoint].checkpointDeflate
+                && h.sent[h.sent.Count - 1][45] == 0 && retained.checkpointDeflate && h.BuildSlotAssignment(retained)[45] == 1,
+                "one host keeps capable and legacy seats independent");
+            object sender = retained.hostResumeSender = new object();
+            h.HandleParticipantHello(current, endpoint);
+            Check(retained.hostResumeSender == sender, "repeated capable hello preserves transfer cursor");
+            byte[] raw = (byte[])current.Clone(); raw[7] = 0x80;
+            byte[] stale = (byte[])raw.Clone(); Guid.NewGuid().ToByteArray().CopyTo(stale, 24);
+            int replies = h.sent.Count;
+            h.HandleParticipantHello(stale, endpoint); h.HandleParticipantHello(raw, other);
+            Check(h.sent.Count == replies && !h.peers.ContainsKey(other) && retained.checkpointDeflate && retained.hostResumeSender == sender,
+                "stale process and unaccepted endpoint cannot change live selection or sender");
+            h.activeTransportKind = TransportKind.Steam; h.steamAllowed = false;
+            h.HandleParticipantHello(raw, endpoint);
+            Check(h.sent[h.sent.Count - 1][4] == MsgReject && retained.checkpointDeflate && retained.hostResumeSender == sender,
+                "Steam admission refusal preserves selection and sender");
+            h.activeTransportKind = TransportKind.Udp;
+            retained.lastRx = PeerTimeout; retained.hostResumeRequired = true;
+            h.HandleParticipantHello(raw, other); byte[] downgraded = h.sent[h.sent.Count - 1];
+            Check(h.peers[other] == retained && !h.peers.ContainsKey(endpoint) && !retained.checkpointDeflate
+                && retained.hostResumeSender == null && downgraded[45] == 0 && downgraded[6] == 2,
+                "retained seat drops old transfer and echoes raw for unknown-only offer");
+            retained.hostResumeSender = new object(); h.HandleParticipantHello(current, other);
+            Check(retained.checkpointDeflate && retained.hostResumeSender == null && h.sent[h.sent.Count - 1][45] == 1,
+                "return to deflate discards raw sender");
+
+            c.ReceiveAssignment(accepted, c.manualPeer); Peer connection = c.peers[c.manualPeer];
+            c.ReceiveAssignment(downgraded, other);
+            Check(!c.peers.ContainsKey(other) && connection.checkpointDeflate, "other source cannot change selected connection");
+            byte[] foreign = (byte[])downgraded.Clone(); Guid.NewGuid().ToByteArray().CopyTo(foreign, 8);
+            c.ReceiveAssignment(foreign, c.manualPeer);
+            Check(connection.checkpointDeflate, "foreign assignment identity preserves selection");
+            byte[] invalid = (byte[])downgraded.Clone(); invalid[5] = 0; c.ReceiveAssignment(invalid, c.manualPeer);
+            Check(connection.checkpointDeflate, "invalid assignment slot preserves selection");
+            invalid = (byte[])downgraded.Clone(); invalid[48] ^= 1; c.ReceiveAssignment(invalid, c.manualPeer);
+            Check(connection.checkpointDeflate, "foreign assignment compatibility preserves selection");
+        }
         public static int Main()
         {
             EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin();
@@ -68,7 +186,7 @@ namespace EtgMultiplayer
             Check(HelloIngress(encoded), "new hello reaches current gate");
             Check(!LegacyHelloIngress(encoded), "new hello cannot reach old host gate");
             EtgMultiplayerPlugin same = Host(encoded);
-            Check(same.contentManifestMatches == 1 && same.sent.Count == 0, "same compatibility and content reach identity boundary");
+            Check(same.contentManifestMatches == 1 && same.sent.Count == 1 && same.sent[0][4] == MsgSlotAssign, "same compatibility and content admit identity");
             foreach (int size in new[] { 40, 44, 60 })
             {
                 byte[] old = Hello(0x12345678u, 255, size, ProtocolRevision);
@@ -111,6 +229,7 @@ namespace EtgMultiplayer
             byte[] legacyAssignment = Copy(assigned, 0, 48);
             Check(LegacyAssignmentValid(legacyAssignment, ProtocolRevision), "legacy assignment input is valid for old client");
             Check(!TeamEntryWire.Valid(legacyAssignment, ProtocolRevision), "new client rejects legacy assignment");
+            CheckpointHandshake();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }

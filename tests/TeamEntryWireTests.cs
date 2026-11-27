@@ -30,7 +30,12 @@ internal static class TeamEntryWireTests
         for (int length = 0; length <= TeamEntryWire.AssignmentSize + 1; length++)
             if (length != TeamEntryWire.AssignmentSize)
                 Check(!TeamEntryWire.Valid(new byte[length], revision), "wrong size " + length);
-        for (int i = 45; i < 48; i++)
+        assignment[45] = 1;
+        Check(TeamEntryWire.Valid(assignment, revision), "selected checkpoint deflate is valid");
+        assignment[45] = 2;
+        Check(!TeamEntryWire.Valid(assignment, revision), "unknown checkpoint selection is rejected");
+        assignment[45] = 0;
+        for (int i = 46; i < 48; i++)
         {
             assignment[i] = 1;
             Check(!TeamEntryWire.Valid(assignment, revision), "reserved byte " + i);
