@@ -38,7 +38,8 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
     private readonly List<string> runtimeExceptions = new List<string>();
     private readonly List<string> weaponReports = new List<string>();
     private readonly List<string> enemyReports = new List<string>();
-    private int eventRows;
+    private int eventRows, processId;
+    private bool unityAudioDisabled, muteConfirmed;
 
     private int shadowPeersPeak, shadowProjPeak, shadowBeamPeak;
     private int windowProjPeak, windowBeamPeak;
@@ -93,6 +94,9 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         eventWriter.AutoFlush = true;
 
         Application.logMessageReceived += OnUnityLog;
+        unityAudioDisabled = ShadowMatrixAudio.ReadUnityDisabled(Path.Combine(Application.dataPath, "globalgamemanagers"));
+        using (System.Diagnostics.Process process = System.Diagnostics.Process.GetCurrentProcess()) processId = process.Id;
+        if (!unityAudioDisabled) AudioListener.volume = 0f;
         Application.runInBackground = true;
         QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = 60;
@@ -149,6 +153,16 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         if ((Time.frameCount & 63) == 0 && (Screen.fullScreen || Screen.width != 960 || Screen.height != 540))
             Screen.SetResolution(960, 540, false);
         if (finished || request == null) return;
+        if (muteConfirmed && !unityAudioDisabled)
+        {
+            float current = AudioListener.volume;
+            if (current != 0f)
+            {
+                ShadowMatrixAudio.Record(output, role, processId, "lost-mute", false, current, current);
+                Finish("ERROR", "Unity listener no longer muted; see mute-check.tsv.");
+                return;
+            }
+        }
         if (recordFrames) frameTimesMs.Add(Time.unscaledDeltaTime * 1000f);
         if (samplingWindow && mod != null) SampleShadowState();
         if (Time.realtimeSinceStartup >= nextHeartbeat)
@@ -201,6 +215,13 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
                 && Convert.ToBoolean(Read(menu, "Initialized"));
         }, 70f);
 
+        float listenerBefore = AudioListener.volume;
+        if (!unityAudioDisabled) AudioListener.volume = 0f;
+        float listenerAfter = AudioListener.volume;
+        Require(ShadowMatrixAudio.Record(output, role, processId, "native-menu", unityAudioDisabled, listenerBefore, listenerAfter),
+            "Per-instance mute failed; see mute-check.tsv for PID, Wwise and Unity listener readbacks.");
+        muteConfirmed = true;
+        File.WriteAllText(Path.Combine(output, "muted-pid.txt"), processId.ToString(CultureInfo.InvariantCulture));
         Invoke(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>(), "NewGameInternal");
         yield return Wait("native character selector", delegate {
             return Foyer.Instance != null && Foyer.Instance.CurrentSelectedCharacterFlag != null;

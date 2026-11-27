@@ -2,13 +2,19 @@
 param(
     [int]$TimeoutSeconds = 240,
     [int]$BasePort = 19377,
-    [int]$Seed = 17317
+    [int]$Seed = 17317,
+    [string]$GameRoot,
+    [string]$CandidateDll
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$game = Split-Path -Parent $project
+$game = if ($GameRoot) { (Resolve-Path -LiteralPath $GameRoot).Path } else { Split-Path -Parent $project }
 $build = Join-Path $project 'build'
-$candidate = Join-Path $build 'EtgMultiplayerMod.dll'
+if ($GameRoot -and -not $CandidateDll) { throw 'A separate game root requires the explicit BuildOnly candidate.' }
+$candidate = if ($CandidateDll) { (Resolve-Path -LiteralPath $CandidateDll).Path } else { Join-Path $build 'EtgMultiplayerMod.dll' }
+if ((Split-Path -Leaf $candidate) -ne 'EtgMultiplayerMod.dll' -or $candidate -notmatch '[\\/]build[\\/]') {
+    throw 'Expected a BuildOnly candidate, never an installed plugin.'
+}
 if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
     throw "Missing built candidate: $candidate. Run build_and_run.ps1 -BuildOnly first."
 }
@@ -18,6 +24,8 @@ if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {
 
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
+. (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1')
+Add-Type -AssemblyName System.Drawing
 
 $runId = 'shadow-matrix-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
 $run = Join-Path $build $runId
@@ -30,8 +38,13 @@ $mutex = [Threading.Mutex]::new($false, 'Local\EtgmGenerationProbe')
 $locked = $false
 $saveBefore = $null
 
-function Get-FileSha256([string]$Path) {
-    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+function Get-MatrixInstallation {
+    foreach ($relative in @('EtG.exe','UnityPlayer.dll','winhttp.dll','steam_appid.txt','doorstop_config.ini',
+        'EtG_Data\Managed\Assembly-CSharp.dll','BepInEx\core\BepInEx.Preloader.dll',
+        'BepInEx\plugins\EtgMultiplayerMod.dll','BepInEx\config\com.local.etg.multiplayer.cfg')) {
+        $path = Join-Path $game $relative
+        [pscustomobject]@{relative=$relative; sha256=$(if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { 'ABSENT' })}
+    }
 }
 
 try {
@@ -46,19 +59,18 @@ try {
     $saveBefore = @(Get-ProbeSaveSnapshot -Directory $formal)
     Copy-ProbeFullSaveBackup -Directory $formal -Before $saveBefore -Destination $backup
 
-    foreach ($relative in @('EtG.exe','steam_appid.txt','doorstop_config.ini',
-        'BepInEx\plugins\EtgMultiplayerMod.dll','BepInEx\config\com.local.etg.multiplayer.cfg')) {
-        $path = Join-Path $game $relative
-        if (Test-Path -LiteralPath $path) {
-            $formalFiles += [ordered]@{path=$path; sha256=(Get-FileSha256 $path)}
-        }
-    }
+    $saveBefore | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'save-before.json')
+    $formalFiles = @(Get-MatrixInstallation)
+    $formalFiles | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'installation-before.json')
+    [IO.File]::WriteAllText((Join-Path $run 'candidate-source.txt'), $candidate)
+    Copy-Item -LiteralPath $candidate -Destination $compiled
+    $candidate = Join-Path $compiled 'EtgMultiplayerMod.dll'
 
     $requestJson = [ordered]@{runId=$runId; seed=$Seed} | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $run 'matrix-request.json'), $requestJson, [Text.UTF8Encoding]::new($false))
 
-    foreach ($name in @('ShadowMatrixProbe.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs',
-        'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs')) {
+    foreach ($name in @('ShadowMatrixProbe.cs','ShadowMatrixAudio.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs',
+        'ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ShadowMatrixAudioPatcher.cs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $inputs $name)
     }
 
@@ -67,14 +79,14 @@ try {
         'Assembly-CSharp-firstpass.dll','PlayMaker.dll','UnityEngine.dll','UnityEngine.CoreModule.dll',
         'UnityEngine.PhysicsModule.dll','UnityEngine.Physics2DModule.dll','UnityEngine.AnimationModule.dll',
         'UnityEngine.ParticleSystemModule.dll','UnityEngine.JSONSerializeModule.dll',
-        'UnityEngine.ScreenCaptureModule.dll') | ForEach-Object { Join-Path $managed $_ }
+        'UnityEngine.AudioModule.dll','UnityEngine.ScreenCaptureModule.dll') | ForEach-Object { Join-Path $managed $_ }
     $references += @((Join-Path $game 'BepInEx\core\BepInEx.dll'), (Join-Path $game 'BepInEx\core\0Harmony.dll'))
 
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $probeDll = Join-Path $compiled 'ShadowMatrixProbe.dll'
     $probeArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5',
         '-target:library',"-out:$probeDll")
-    $probeArgs += @('ShadowMatrixProbe.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs') |
+    $probeArgs += @('ShadowMatrixProbe.cs','ShadowMatrixAudio.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs') |
         ForEach-Object { Join-Path $inputs $_ }
     $probeArgs += $references | ForEach-Object { "-r:$_" }
     $compileOut = @(& $compiler @probeArgs 2>&1)
@@ -85,7 +97,7 @@ try {
     $patcherArgs = @('-nologo','-noconfig','-nostdlib+','-codepage:65001','-langversion:5',
         '-target:library',"-out:$patcherDll","-r:$managed\mscorlib.dll","-r:$managed\System.dll",
         "-r:$managed\System.Core.dll","-r:$game\BepInEx\core\Mono.Cecil.dll")
-    $patcherArgs += @('ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ProbePlatformPolicy.cs') |
+    $patcherArgs += @('ProbeSaveIsolationPatcher.cs','ProbePlatformIsolationPatcher.cs','ShadowMatrixAudioPatcher.cs','ProbePlatformPolicy.cs') |
         ForEach-Object { Join-Path $inputs $_ }
     $patcherOut = @(& $compiler @patcherArgs 2>&1)
     $patcherOut | Set-Content -LiteralPath (Join-Path $run 'patcher-compile.log') -Encoding utf8NoBOM
@@ -113,11 +125,7 @@ try {
         Copy-Item -LiteralPath "$game\BepInEx\core" -Destination "$bep\core" -Recurse
         Copy-Item -LiteralPath $probeDll, $candidate -Destination "$bep\plugins"
         Copy-Item -LiteralPath $patcherDll -Destination "$bep\patchers"
-        foreach ($file in Get-ChildItem -LiteralPath $formal -Filter 'Slot*' -File -ErrorAction SilentlyContinue) {
-            if ($role -eq 'A' -and $file.Extension -ne '.options') {
-                Copy-Item -LiteralPath $file.FullName -Destination "$runtime\save"
-            }
-        }
+        # Both private save roots are empty; the formal backup is not a gameplay input.
         [IO.File]::WriteAllText((Join-Path $runtime 'generation-probe-owned.txt'), $run)
         [IO.File]::WriteAllText("$bep\config\com.local.etg.multiplayer.cfg",
             "[Network]`r`nSendRateHz = 60`r`nShadowPlayerGuns = true`r`n")
@@ -127,7 +135,7 @@ try {
         $arguments = @(
             '--doorstop-enable', 'true',
             '--doorstop-target', "`"$bep\core\BepInEx.Preloader.dll`"",
-            '-windowed', '-screen-width', '960', '-screen-height', '540', '-screen-fullscreen', '0',
+            '-popupwindow', '-windowed', '-screen-width', '960', '-screen-height', '540', '-screen-fullscreen', '0',
             '-etgm-window', '960x540', '-etgm-pos', "0,$posY",
             '-etgm-listen', "$($BasePort + $idx)", '-etgm-tag', $role,
             '-etgm-matrix-root', "`"$run`"", '-etgm-godmode', 'false',
@@ -145,6 +153,8 @@ try {
             $staggerFile = Join-Path $runtime 'matrix-events.tsv'
             $readySeen = $false
             while ((Get-Date) -lt $staggerDeadline) {
+                $fixtureError = Join-Path $runtime 'fixture-error.txt'
+                if (Test-Path -LiteralPath $fixtureError) { throw ('Matrix error in A: ' + [IO.File]::ReadAllText($fixtureError)) }
                 if ($proc.HasExited) { throw "Host A exited prematurely with code $($proc.ExitCode)." }
                 if (Test-Path -LiteralPath $staggerFile) {
                     try {
@@ -169,6 +179,19 @@ try {
             if (Test-Path -LiteralPath $errFile) {
                 throw ("Matrix error in $($o.role): " + [IO.File]::ReadAllText($errFile))
             }
+            if ((Test-Path -LiteralPath (Join-Path $run 'B-layout.ok')) -and
+                -not (Test-Path -LiteralPath (Join-Path $o.runtime 'window.json'))) {
+                $w = Get-ProbeWindowState $o.process
+                $y = if ($o.role -eq 'A') { 0 } else { 540 }
+                $w | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $o.runtime 'window.json')
+                if (-not $w -or -not $w.visible -or $w.minimized -or $w.left -ne 0 -or $w.top -ne $y -or
+                    $w.right -ne 960 -or $w.bottom -ne ($y+540) -or $w.clientWidth -ne 960 -or $w.clientHeight -ne 540) {
+                    throw ("Physical window mismatch on $($o.role): " + ($w | ConvertTo-Json -Compress))
+                }
+                if ((Get-Content -LiteralPath (Join-Path $o.runtime 'muted-pid.txt') -Raw).Trim() -ne [string]$o.pid) {
+                    throw "Missing owned process mute on $($o.role)."
+                }
+            }
             $hb = Join-Path $o.runtime 'frame-heartbeat.txt'
             if (-not $o.process.HasExited -and (Test-Path -LiteralPath $hb) -and
                 ((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $hb).LastWriteTimeUtc).TotalSeconds -gt 35) {
@@ -181,31 +204,48 @@ try {
     foreach ($o in $owners) {
         if ($o.process.ExitCode -ne 0) { throw "Process $($o.role) exited with code $($o.process.ExitCode)." }
     }
-    Write-Output "MATRIX_RUN_COMPLETE $run"
     foreach ($o in $owners) {
         $sumPath = Join-Path $o.runtime 'summary.json'
-        Write-Output "=== $($o.role) summary ==="
-        if (Test-Path -LiteralPath $sumPath) { Get-Content -LiteralPath $sumPath -Raw }
-        else { Write-Output 'MISSING summary.json' }
+        $sum = Get-Content -LiteralPath $sumPath -Raw | ConvertFrom-Json
+        if ($sum.status -ne 'PASS' -or $sum.role -ne $o.role -or $sum.runtimeExceptionCount -ne 0 -or
+            $sum.frameCount -le 0 -or $sum.frameP50Ms -le 0 -or $sum.frameP95Ms -lt $sum.frameP50Ms -or
+            -not (Test-Path -LiteralPath (Join-Path $o.runtime 'window.json'))) { throw "Incomplete or failed summary on $($o.role)." }
+        foreach ($scene in @('disintegrator','blackhole','boss-storm')) {
+            $path = Join-Path $o.runtime "shot-$scene-$($o.role).png"
+            $bmp = [Drawing.Bitmap]::new($path)
+            try {
+                if ($bmp.Width -ne 960 -or $bmp.Height -ne 540) { throw "Wrong image size: $path" }
+                $colors = [Collections.Generic.HashSet[int]]::new()
+                for ($x=10; $x -lt $bmp.Width; $x+=31) { for ($y=10; $y -lt $bmp.Height; $y+=29) { [void]$colors.Add($bmp.GetPixel($x,$y).ToArgb()) } }
+                if ($colors.Count -lt 8) { throw "Blank or near-solid image: $path" }
+            } finally { $bmp.Dispose() }
+        }
     }
 } finally {
+    $protectionFailures = @()
     foreach ($o in $owners) {
-        try { $null = Stop-ProbeOwnedProcess -Process $o.process -StartedAt $o.start -Executable $o.executable } catch { }
-        try { $o.process.Dispose() } catch { }
+        $stop = Stop-ProbeOwnedProcess -Process $o.process -StartedAt $o.start -Executable $o.executable
+        if ($stop) { $protectionFailures += "Owned process $($o.role): $stop" }
+        $o.process.Dispose()
     }
-    foreach ($row in $formalFiles) {
-        if ((Get-FileSha256 $row.path) -cne $row.sha256) {
-            Write-Warning "Formal file hash changed: $($row.path)"
+    try {
+        if ($formalFiles.Count) {
+            $after = @(Get-MatrixInstallation)
+            $after | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'installation-after.json')
+            if (Compare-Object $formalFiles $after -Property relative,sha256) { $protectionFailures += 'Formal installation changed' }
         }
-    }
-    if ($null -ne $saveBefore) {
-        $audit = Get-ProbeSaveAudit -Directory $formal -Before $saveBefore -ExcludeRelative @('Analytics') -ExcludedReason 'unity-analytics-non-save'
-        if ($audit.failures.Count) {
-            Write-Warning ("Formal save modified: " + ($audit.failures -join '; '))
-        } else {
-            Remove-Item -LiteralPath (Join-Path $run 'formal-save-backup') -Recurse -Force -ErrorAction SilentlyContinue
+        if ($null -ne $saveBefore) {
+            $raw = Get-ProbeSaveAudit -Directory $formal -Before $saveBefore
+            $raw | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'save-after-full.json')
+            $save = Get-ProbeSaveAudit -Directory $formal -Before $saveBefore -ExcludeRelative @('Analytics')
+            $save | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'save-after-game.json')
+            if ($raw.failureStage -or $save.failures.Count) { $protectionFailures += 'Formal save audit failed or non-Analytics changes observed' }
+            # Retain the protected backup until the independent audit and visual inspection finish.
         }
+    } finally {
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
     }
-    if ($locked) { try { $mutex.ReleaseMutex() } catch { } }
-    $mutex.Dispose()
+    if ($protectionFailures.Count) { throw ($protectionFailures -join '; ') }
 }
+Write-Output "MATRIX_RUN_COMPLETE $run"
