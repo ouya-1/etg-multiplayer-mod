@@ -41,7 +41,12 @@ namespace EtgMultiplayer
                 {
                     // The expanded map sets OnlyMovement; it is not the pause menu. Use its map
                     // content camera, not MinimapUIController.minimapCamera (the inventory UI).
-                    if (!Minimap.DoMinimap || minimap.MinimapMode == Minimap.MinimapDisplayMode.NEVER) return false;
+                    // The corner-map preference is not an expanded-map restriction. The Rat
+                    // floor can open the inventory here with its map camera deliberately blank.
+                    RoomHandler localRoom = gm.PrimaryPlayer.CurrentRoom;
+                    if (!Minimap.DoMinimap || minimap.TemporarilyPreventMinimap
+                        || gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.RESOURCEFUL_RAT
+                        || (localRoom != null && localRoom.PreventMinimapUpdates)) return false;
                     map = minimap;
                     camera = map.cameraRef;
                 }
