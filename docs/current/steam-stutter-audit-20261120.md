@@ -4,6 +4,12 @@
 
 基线 `dea93db3`，2026-11-20；关联 #377 / #8。默认后端为 LegacyP2P，Sockets 仅显式启用。开场已 fetch，核对 main、39 张开放功能票、开放 PR 列表与3个里程碑；相关 #377/#8/#23/#248/#860 正文和全部评论另核。父目录 AGENTS 实际缺失，继续使用现行 PowerShell7/禁profile、CodeGraph优先规则。根工作区已有修改保留，本轮在隔离 worktree 编辑。
 
+## 2026-11-27：Sockets 就绪批与 Event 等待（#1907，优先项 4）
+
+基线 `9ff4208e`。`SteamSocketsTransport.TrySend` 调用的是 `EgmNet_SendMessages`，但每次只填一条。SDK 返回正消息号表示受理，不表示对端到达。对照分开记录三件事：本地有几条报文在同一次调用前已经就绪、跨过托管/桥的提交次数、另一条 Event 到收端的时间。心跳和控制不等下一条报文或下个 tick。
+
+`0x77` 目前是 Event/ReliableNoNagle；Legacy 实际使用 Reliable，对照标志是 ReliableWithBuffering。两种都是可靠投递。基线没有同延迟三后端实测；缺少后端或接收观察不得按零等待填写，也不能用 #1901 的包长和 #1903 的分配量定因。
+
 ## 2026-11-27：四处指定热路径（#1903，优先项 2）
 
 基线为 #1901 合入后的 `abb850f0`。仅处理队伍 HUD 行文本、结算视图复用键、Goop 逐格调用与隐藏楼层资源枚举；不以局部托管分配或调用次数推断长局 GC、像素、Unity 帧耗或 Steam 卡顿。
