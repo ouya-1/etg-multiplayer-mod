@@ -61,6 +61,7 @@ namespace Steamworks
             return key == "etgm_visibility" ? "public" : "room";
         }
         public static int GetNumLobbyMembers(CSteamID lobby) { return 2; }
+        public static bool DeleteLobbyData(CSteamID lobby, string key) { return false; }
         public static bool SetLobbyJoinable(CSteamID lobby, bool joinable) { return true; }
         public static void LeaveLobby(CSteamID lobby) { Left.Add(lobby.m_SteamID); Memberships.Remove(lobby.m_SteamID); }
     }

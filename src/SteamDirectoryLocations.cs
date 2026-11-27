@@ -7,7 +7,6 @@ namespace EtgMultiplayer
     // our location once; each public result supplies only the other SDK location.
     internal sealed class SteamDirectoryLocations
     {
-        internal const string Key = "etgm_ping_location";
         private readonly SteamDirectoryPing ping = new SteamDirectoryPing();
         private string queryRoot, localMarker = "";
 
@@ -20,7 +19,7 @@ namespace EtgMultiplayer
         internal int Estimate(CSteamID lobby, string visibility)
         {
             if (visibility != "public" || localMarker.Length == 0) return -1;
-            return ping.Estimate(localMarker, SteamMatchmaking.GetLobbyData(lobby, Key), queryRoot);
+            return ping.Estimate(localMarker, SteamMatchmaking.GetLobbyData(lobby, SteamLobbyMetadata.PingLocationKey), queryRoot);
         }
 
         internal void Publish(CSteamID lobby, bool isPublic, string trustedRoot)
@@ -28,9 +27,9 @@ namespace EtgMultiplayer
             try
             {
                 string marker = isPublic ? ping.LocalMarker(trustedRoot) : "";
-                if (SteamMatchmaking.GetLobbyData(lobby, Key) == marker) return;
-                if (marker.Length == 0) SteamMatchmaking.DeleteLobbyData(lobby, Key);
-                else SteamMatchmaking.SetLobbyData(lobby, Key, marker);
+                if (SteamMatchmaking.GetLobbyData(lobby, SteamLobbyMetadata.PingLocationKey) == marker) return;
+                if (marker.Length == 0) SteamMatchmaking.DeleteLobbyData(lobby, SteamLobbyMetadata.PingLocationKey);
+                else SteamMatchmaking.SetLobbyData(lobby, SteamLobbyMetadata.PingLocationKey, marker);
             }
             catch (Exception) { } // Optional SDK metadata; retry at the next directory interval.
         }

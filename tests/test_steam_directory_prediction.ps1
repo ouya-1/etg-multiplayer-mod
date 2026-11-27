@@ -16,10 +16,10 @@ function Get-Source([string]$name) {
 }
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Get-Tree([string]$text) { [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $options) }
-function Get-Slice([object]$file, [string[]]$methods) {
+function Get-Slice([object]$file, [string[]]$methods, [switch]$MethodsOnly) {
     $class = $file.DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Members }
     foreach ($m in $class.Members) {
-        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or $m.Identifier.ValueText -cin $methods) {
+        if ((!$MethodsOnly -and $m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) -or $m.Identifier.ValueText -cin $methods) {
             if ($m.Identifier.ValueText -ceq 'IsActualSteamMember' -and !$m.Modifiers.ToString().Contains('static')) { continue }
             $m.ToString()
         }
@@ -29,6 +29,7 @@ $directory = (Get-Tree (Get-Source EtgMultiplayerSteamDirectory)).GetRoot()
 $browser = (Get-Tree (Get-Source EtgMultiplayerBrowserUi)).GetRoot()
 $members = @(
     Get-Slice $directory @('RequestSteamDirectory','ReadDirectoryRoom','ValidateSteamRoomAuthority','CompleteDirectory','OnDirectoryData','JoinDirectoryRoom','EnsureDirectoryCallback','FailDirectory','IsActualSteamMember','ChangeSteamVisibility','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery','TickSteamRoomPublication')
+    Get-Slice ((Get-Tree (Get-Source EtgMultiplayerSteamBridge)).GetRoot()) @('LeaveSteamLobby') -MethodsOnly
     Get-Slice $browser @('BrowserFilterDue','RefreshBrowserFilter','UpdateBrowser','SelectedBrowserRoom','BrowserRefreshNote','BrowserModeText','SelectBrowserRow')
 )
 $types = $directory.DescendantNodes() | Where-Object { $_.Identifier.ValueText -cin 'SteamRoomText','SteamRoomVisibility','SteamRoomListing' -and $_.Members } | ForEach-Object ToString

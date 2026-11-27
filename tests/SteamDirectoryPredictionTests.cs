@@ -57,9 +57,16 @@ namespace Steamworks
             if (key == Key) { MarkerWrites++; if (FailMarker) return false; }
             Rooms[lobby.m_SteamID][key] = value; return true;
         }
+        internal static readonly List<string> ExitEvents = new List<string>();
+        internal static bool ReturnFalseOnDelete;
         internal static bool DeleteLobbyData(CSteamID lobby, string key)
-        { if (FailMarker) throw new InvalidOperationException("optional key unavailable"); return Rooms[lobby.m_SteamID].Remove(key); }
-        internal static bool SetLobbyJoinable(CSteamID lobby, bool value) { JoinableWrites++; return true; }
+        {
+            ExitEvents.Add("delete:" + key);
+            if (FailMarker) throw new InvalidOperationException("optional key unavailable");
+            return !ReturnFalseOnDelete && Rooms[lobby.m_SteamID].Remove(key);
+        }
+        internal static void LeaveLobby(CSteamID lobby) { ExitEvents.Add("leave"); }
+        internal static bool SetLobbyJoinable(CSteamID lobby, bool value) { ExitEvents.Add(value ? "open" : "close"); JoinableWrites++; return true; }
         internal static bool SetLobbyType(CSteamID lobby, ELobbyType type) { Type = type; return true; }
         internal static CSteamID GetLobbyOwner(CSteamID lobby) { return new CSteamID(Host); }
         internal static CSteamID GetLobbyMemberByIndex(CSteamID lobby, int i) { return new CSteamID(Host); }
@@ -120,7 +127,20 @@ namespace EtgMultiplayer
         private const string ActiveSteamTransportCapability = SteamTransportCapabilities.Sockets;
         private static uint LocalContentFingerprint() { return 0xA8311B8B; }
         private static string OwnSteamId() { return "76561198000000002"; }
-        private class Lobby { internal bool SteamEntryAvailable = true; } private Lobby steamLobby = new Lobby();
+        private class Lobby { internal bool SteamEntryAvailable = true; internal void Leave(string reason) { SteamMatchmaking.ExitEvents.Add("retire"); } }
+        private Lobby steamLobby = new Lobby();
+        private void CancelSteamMembershipRecovery() { SteamMatchmaking.ExitEvents.Add("cancel-recovery"); }
+        private void ClearSteamParticipantBindings() { SteamMatchmaking.ExitEvents.Add("clear-bindings"); }
+        private void CloseSteamTransportSessions() { SteamMatchmaking.ExitEvents.Add("close-transports"); }
+        private enum TransportKind { Udp }
+        private TransportKind activeTransportKind;
+        private bool hosting, HasManualPeer;
+        private object udpTransport, activeTransport;
+        private int steamLeaves, steamOperation;
+        private float steamOperationDeadline;
+        private static void SetSteamEvent(string message) { }
+        private static void LogBoth(string message) { }
+        private static string SteamDiagnosticsLine() { return ""; }
         private CSteamID steamLobbyId = new CSteamID(1);
         private bool SteamHasLobby, host, sessionStarted, lobbyReturning, steamJoining, connectionFromBrowser;
         private string steamError, steamJoinLobbyTarget; private int lobbyStage, joins;
@@ -185,6 +205,21 @@ namespace EtgMultiplayer
             host = false; steamRoomVisibility = SteamRoomVisibility.Public; Time.unscaledTime = 60; TickSteamRoomPublication();
             Check(samples == FixtureLocationSdk.Samples && !data.ContainsKey(SteamMatchmaking.Key), "non-owner never publishes");
         }
+        private void OwnerExit()
+        {
+            foreach (string scenario in new[] { "owner", "delete-false", "delete-throws", "guest" })
+            {
+                var data = Room(1, "old-host"); SteamMatchmaking.ExitEvents.Clear();
+                host = scenario != "guest"; steamLobbyId = new CSteamID(1);
+                SteamMatchmaking.FailMarker = scenario == "delete-throws";
+                SteamMatchmaking.ReturnFalseOnDelete = scenario == "delete-false";
+                LeaveSteamLobby("local-exit");
+                string expected = "cancel-recovery,clear-bindings," + (host ? "close,delete:" + SteamMatchmaking.Key + "," : "") + "leave,close-transports,retire";
+                string actual = string.Join(",", SteamMatchmaking.ExitEvents);
+                Check(actual == expected && steamLobbyId.m_SteamID == 0 && steamError == "", scenario + " leave order or result changed: " + actual);
+                Check(data.ContainsKey(SteamMatchmaking.Key) == (scenario != "owner"), scenario + " unexpected marker after leave");
+            }
+        }
         private void DirectoryQuery()
         {
             Room(4, "far-loc"); Room(3, null); Room(2, "near-loc"); Room(1, "bad");
@@ -230,15 +265,16 @@ namespace EtgMultiplayer
         {
             int failed = 0;
             foreach (var test in new Action[] { new EtgMultiplayerPlugin().HostPublication, new EtgMultiplayerPlugin().DirectoryQuery,
-                new EtgMultiplayerPlugin().Compatibility, new EtgMultiplayerPlugin().DisplayAndMissingBridge, new EtgMultiplayerPlugin().FriendsTab }) {
+                new EtgMultiplayerPlugin().Compatibility, new EtgMultiplayerPlugin().DisplayAndMissingBridge, new EtgMultiplayerPlugin().FriendsTab, new EtgMultiplayerPlugin().OwnerExit }) {
                 SteamMatchmaking.Rooms.Clear(); SteamMatchmaking.Filters.Clear(); SteamMatchmaking.FailMarker = SteamMatchmaking.Reverse = false;
                 SteamMatchmaking.MarkerReads = SteamMatchmaking.MarkerWrites = SteamMatchmaking.JoinableWrites = SteamMatchmaking.DataRequests = FixtureLocationSdk.Samples = FixtureLocationSdk.Estimates = 0;
+                SteamMatchmaking.ReturnFalseOnDelete = false; SteamMatchmaking.ExitEvents.Clear();
                 SteamMatchmaking.RoomWithTwoMembers = 0;
                 FixtureLocationSdk.Local = "local-loc"; Time.unscaledTime = 0; GameManager.Options.CurrentLanguage = StringTableManager.GungeonSupportedLanguages.CHINESE;
                 try { test(); Console.WriteLine("PASS " + test.Method.Name); }
                 catch (Exception e) { failed++; Console.WriteLine("FAIL " + test.Method.Name + " : " + e.Message); }
             }
-            Console.WriteLine("DIRECTORY_PREDICTION cases=5 failures=" + failed + " C#5; SDK/Unity controls only, no real network or pixel test.");
+            Console.WriteLine("DIRECTORY_PREDICTION cases=6 failures=" + failed + " C#5; SDK/Unity controls only, no real network or pixel test.");
             return failed;
         }
     }
