@@ -18,12 +18,17 @@ namespace EtgMultiplayer
             0x00,0x00,0x00,0x00,0xC0,0xFF,0xFF
         };
         internal const int FirstExternal = 824;
+        internal bool HasExternal { get; private set; }
+        internal bool HasUnnamedExternal { get; private set; }
+        internal ulong CatalogStamp { get; private set; }
+        internal ulong LayoutStamp { get; private set; }
         private readonly Dictionary<int,int> toWire = new Dictionary<int,int>();
         private readonly Dictionary<int,int> fromWire = new Dictionary<int,int>();
 
         internal static CompatPickupWireMap Build(List<PickupObject> items, CompatPickupCatalog catalog)
         {
             var map = new CompatPickupWireMap();
+            ulong stamp = CompatCatalogHello.Initial;
             var external = new SortedDictionary<string,int>(StringComparer.Ordinal);
             for (int i = 0; i < items.Count; i++)
             {
@@ -34,15 +39,25 @@ namespace EtgMultiplayer
                 {
                     map.toWire.Add(i, i);
                     map.fromWire.Add(i, i);
+                    stamp = CompatCatalogHello.Mix(stamp, i);
                 }
                 else if (catalog.TryGetKey(i, out key)) external.Add(key, i);
+                else map.HasUnnamedExternal = true;
             }
             // 0xffff stays available as a no-pickup sentinel. Never install a partial
             // table: which side truncates must not affect what a received ID means.
             if (external.Count > ushort.MaxValue - FirstExternal) return null;
+            // The old fingerprint cannot see missing non-gun stock. Only an intact
+            // stock layout (688 occupied slots) is representable by a legacy short offer.
+            map.HasExternal = map.toWire.Count != 688 || external.Count != 0 || map.HasUnnamedExternal;
+            map.CatalogStamp = CompatCatalogHello.Mix(stamp, external.Count);
+            map.LayoutStamp = CompatCatalogHello.Initial;
             int wire = FirstExternal;
             foreach (KeyValuePair<string,int> entry in external)
             {
+                map.CatalogStamp = CompatCatalogHello.AddKey(map.CatalogStamp, entry.Key);
+                map.CatalogStamp = CompatCatalogHello.Mix(map.CatalogStamp, items[entry.Value] is Gun ? 1 : 0);
+                map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, entry.Value);
                 map.toWire.Add(entry.Value, wire);
                 map.fromWire.Add(wire++, entry.Value);
             }

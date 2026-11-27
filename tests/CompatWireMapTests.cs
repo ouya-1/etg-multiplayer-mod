@@ -5,6 +5,7 @@ using System.Globalization;
 using EtgMultiplayer;
 
 public class PickupObject { public int PickupObjectId; }
+public class Gun : PickupObject { }
 internal static class CompatWireMapTests
 {
     static int checks, failures;
@@ -20,11 +21,22 @@ internal static class CompatWireMapTests
         bool stockOK = true; int count = 0;
         for(int i=0;i<expected.Length;i++) { bool stock=expected[i]=='1'; if(stock) count++; int want=stock?i:-1; stockOK &= full.ToWirePickupId(i)==want && full.FromWirePickupId(i)==want; }
         Check(expected.Length==824 && count==688 && stockOK, "824-stock-slots-with-136-holes");
+        var stockTable=Slots(expected.Length); for(int i=0;i<expected.Length;i++) if(expected[i]=='1') Put(stockTable,i);
+        var stockMap=CompatPickupWireMap.Build(stockTable,new CompatPickupCatalog());
+        stockTable[73]=null;
+        var missingStock=CompatPickupWireMap.Build(stockTable,new CompatPickupCatalog());
+        Check(!stockMap.HasExternal && missingStock.HasExternal && missingStock.CatalogStamp!=stockMap.CatalogStamp,"missing-non-gun-stock-needs-trailer");
         var a=Slots(832); var b=Slots(832);
         foreach(int i in new int[]{0,11,823,827,828}) { Put(a,i); Put(b,i); }
         var ar=new CompatPickupCatalog(); var br=new CompatPickupCatalog();
         ar.Register("mod:z",11); ar.Register("mod:A",827); br.Register("mod:A",11); br.Register("mod:z",827);
         var host=CompatPickupWireMap.Build(a,ar); var peer=CompatPickupWireMap.Build(b,br);
+        Check(host.CatalogStamp==peer.CatalogStamp && host.LayoutStamp!=peer.LayoutStamp,"stable-set-but-different-raw-layout");
+        Check(host.HasExternal && host.HasUnnamedExternal,"unknown-external-not-stock");
+        var alternate=new CompatPickupCatalog(); alternate.Register("mod:A",827); alternate.Register("mod:Z",11);
+        Check(CompatPickupWireMap.Build(a,alternate).CatalogStamp!=host.CatalogStamp,"same-ids-different-keys");
+        a[827]=new Gun {PickupObjectId=827};
+        Check(CompatPickupWireMap.Build(a,ar).CatalogStamp!=host.CatalogStamp,"gun-vs-item");
         Check(host.ToWirePickupId(0)==0 && peer.FromWirePickupId(823)==823,"installed-stock-unchanged");
         Check(host.ToWirePickupId(827)==824 && host.ToWirePickupId(11)==825,"ordinal-not-slot-order");
         Check(peer.FromWirePickupId(host.ToWirePickupId(11))==827 && host.FromWirePickupId(peer.ToWirePickupId(11))==827,"both-directions-swapped");

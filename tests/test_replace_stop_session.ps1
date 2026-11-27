@@ -252,7 +252,8 @@ try {
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')", "/out:$executable", $generatedPath,
         (Join-Path $SourceDirectory 'EtgMultiplayerLobbyRules.cs'), (Join-Path $SourceDirectory 'EtgMultiplayerTeamEntryWire.cs'),
-        (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs')) + $suiteSources
+        (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs'), (Join-Path $SourceDirectory 'EtgMultiplayerCompatCatalogHello.cs'),
+        (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs')) + $suiteSources
     if ($SteamPendingSuite) { $arguments += '/define:STEAM_PENDING' }
     $compile = @(& $compiler @arguments 2>&1); $result.compileExit = $LASTEXITCODE
     [IO.File]::WriteAllLines((Join-Path $output 'compile.log'), [string[]]$compile, [Text.UTF8Encoding]::new($false))

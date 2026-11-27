@@ -210,7 +210,10 @@ try {
         $arguments = @('/nologo', '/noconfig', '/langversion:5', '/utf8output', '/codepage:65001', '/target:exe',
             '/main:EtgMultiplayer.PlayerMeshOwnerTests', "/out:$executable",
             "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
-        if ($control -eq 'candidate') { $arguments += '/define:MESH_OWNER_1089' }
+        if ($control -eq 'candidate') {
+            $arguments += @('/define:MESH_OWNER_1089', (Join-Path $project 'src/EtgMultiplayerCompatCatalogHello.cs'),
+                (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'))
+        }
         $arguments += $fixtures + @($meshPath, $leasePath, $productPath, $admissionProduct)
         foreach ($file in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs', 'EtgMultiplayerProjectileWire.cs')) {
             $arguments += Join-Path $Out "$control-$file"

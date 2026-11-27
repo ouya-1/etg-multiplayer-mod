@@ -8349,7 +8349,7 @@ namespace EtgMultiplayer
                     // Older layouts reach only the explicit version rejection;
                     // they can never allocate a slot under this protocol.
                     return data.Length == 40 || data.Length == 44 || data.Length == 60
-                        || data.Length == ContentManifest.HelloSize;
+                        || data.Length == ContentManifest.HelloSize || data.Length == ContentManifest.HelloSize + 16;
                 case MsgWeaponDescriptor:
                     return data.Length == WeaponDescriptorSize && data[6] == ProtocolRevision
                         && (data[7] == WeaponDescriptorKindGun || data[7] == WeaponDescriptorKindEmpty);
