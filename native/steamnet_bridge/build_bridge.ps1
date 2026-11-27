@@ -100,7 +100,7 @@ if (-not $SkipProbe -and (Test-Path -LiteralPath $probeSource)) {
 $requiredExports = @(
     'EgmNet_GetAbiLayout', 'EgmNet_ProbeCapabilities', 'EgmNet_GetDtoLayout',
     'EgmNet_OpenContext', 'EgmNet_CloseContext', 'EgmNet_DrainEvents', 'EgmNet_GetContextStatus',
-    'EgmNet_InitRelay', 'EgmNet_CreateSocketPair', 'EgmNet_GetConnectionState', 'EgmNet_CloseConnection',
+    'EgmNet_InitRelay', 'EgmNet_WarmRelayAccess', 'EgmNet_CreateSocketPair', 'EgmNet_GetConnectionState', 'EgmNet_CloseConnection',
     'EgmNet_SendMessages', 'EgmNet_ReceiveMessages', 'EgmNet_CreatePollGroup', 'EgmNet_DestroyPollGroup',
     'EgmNet_SetConnectionPollGroup', 'EgmNet_GetConnectionStats', 'EgmNet_GetMessageCounters',
     'EgmNet_CreateListenSocketP2P', 'EgmNet_CloseListenSocket', 'EgmNet_ConnectP2P', 'EgmNet_AcceptConnection',

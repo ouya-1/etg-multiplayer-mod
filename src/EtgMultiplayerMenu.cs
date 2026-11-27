@@ -233,6 +233,8 @@ namespace EtgMultiplayer
             InstallResultRestartHooks(harmony);
             InstallPersonalGunSelectHooks(harmony);
             InstallPersonalPauseHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(SteamManager), "Awake"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SteamManagerAwakePostfix"));
             LogBoth("Native multiplayer menu installed below New Game; pause leave hook installed.");
         }
 

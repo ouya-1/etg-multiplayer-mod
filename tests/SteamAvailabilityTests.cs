@@ -154,6 +154,27 @@ public static class dfGUIManager
 
 namespace EtgMultiplayer
 {
+    internal enum SteamSocketsNativeFailure { ModuleMissing }
+    internal enum EgmNetResult { EGMT_OK }
+    internal sealed class SteamSocketsNative : IDisposable
+    {
+        public static int Loads, Calls, Disposals, Result;
+        public static bool Missing, Throw;
+        internal static bool TryLoad(string path, string root, out SteamSocketsNative value,
+            out SteamSocketsNativeFailure failure, out string error)
+        {
+            Loads++;
+            if (path != "trusted/bridge" || root != "trusted") throw new ArgumentException("wrong root");
+            value = Missing ? null : new SteamSocketsNative();
+            error = Missing ? "missing" : null;
+            failure = SteamSocketsNativeFailure.ModuleMissing;
+            return !Missing;
+        }
+        public int WarmRelayAccess() { Calls++; if (Throw) throw new InvalidOperationException("fixture"); return Result; }
+        internal static string DescribeResult(int result) { return result.ToString(); }
+        public void Dispose() { Disposals++; }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private SteamLobbySession steamLobby;
@@ -166,17 +187,35 @@ namespace EtgMultiplayer
         private Callback<LobbyChatUpdate_t> steamChatUpdate;
         private Callback<P2PSessionRequest_t> steamSessionRequest;
         private Callback<P2PSessionConnectFail_t> steamSessionFail;
-        // 迁移期新增的 Sockets 成员：本套件验证的是 Steam 可用性（探测/注册/重试/菜单文案），
-        // 不验证 Sockets 后端接线（那是 adapter/Native 套件的职责）。这里给出与产品同形的桩，
-        // 并让 SelectedSteamBackendKind() 固定为 LegacyP2P，使抽出执行的 InstallSteamBridge
-        // 仍走本套件断言覆盖的那条注册路径（六个回调 = lobby-created/lobby-enter/join-requested/
-        // chat-update/p2p-request/p2p-fail）；Sockets 分支在该路径上不注册 P2P 回调，断言会立刻变红。
+        private static EtgMultiplayerPlugin Instance;
+        private static SteamBackendKind backend = SteamBackendKind.LegacyP2P;
+#if !PRE_RELAY_WARMUP
+        private readonly SteamRelayWarmup steamRelayWarmup = new SteamRelayWarmup();
+#endif
+        private bool steamStartupChecked;
+        private float steamNextStatusAt;
+        private int socketsInstalls;
+        private static string SteamSocketsBridgeRoot() { return "trusted"; }
+        private static string SteamSocketsBridgePath() { return "trusted/bridge"; }
+        private bool SteamProbeRequested() { return false; }
+        private void TickSteamDirectory() { }
+        private void TickSteamRoomPublication() { }
+        private void TickSteamMembershipRecovery() { }
+        private void SteamQueueColdStartInvite() { }
+        private void ConsumeSteamDecisions() { }
+        private void ConsumeSteamMenuAction() { }
+        private void TickSteamReconnect(float dt) { }
+        private void TickSteamClientEntry() { }
+        private void TickSteamRoster() { }
+        private void TickSteamNotice() { }
+        private void TickSteamProbe(float dt) { }
+        private bool MenuOpenForSteam() { return false; }
         private bool steamSocketsFaulted;
         private SteamConnectFlow steamSocketsFlow;
         private ulong steamSocketsAttemptHost, steamSocketsBoundHost;
         private PeerHandle steamSocketsBoundPeer;
         private enum TransportKind { None = 0, Udp = 1, Steam = 2 }
-        private static SteamBackendKind SelectedSteamBackendKind() { return SteamBackendKind.LegacyP2P; }
+        private static SteamBackendKind SelectedSteamBackendKind() { return backend; }
         private static string ActiveSteamTransportCapability
         {
             get { return SteamTransportCapabilities.For(SelectedSteamBackendKind()); }
@@ -190,7 +229,7 @@ namespace EtgMultiplayer
             }
             return kind == TransportKind.Udp ? "udp" : "none";
         }
-        private void InstallSteamSocketsBackend() { }
+        private void InstallSteamSocketsBackend() { socketsInstalls++; }
         private void UninstallSteamSocketsBackend() { }
         private readonly List<CallResult<LobbyCreated_t>> steamPendingCreates =
             new List<CallResult<LobbyCreated_t>>();
@@ -239,6 +278,73 @@ namespace EtgMultiplayer
             checks++;
             if (!condition) failures++;
             Console.WriteLine((condition ? "PASS " : "FAIL ") + message);
+        }
+        private void RunRelayWarmup()
+        {
+            foreach (SteamBackendKind kind in new[] { SteamBackendKind.LegacyP2P, SteamBackendKind.Sockets })
+            {
+                backend = kind;
+                Instance = new EtgMultiplayerPlugin();
+                SteamSocketsNative.Loads = SteamSocketsNative.Calls = SteamSocketsNative.Disposals = 0;
+                UnityEngine.Time.unscaledTime = 0;
+                SteamManager.Set(false, false);
+                Instance.TickSteamBridge(0f);
+                if (kind == SteamBackendKind.Sockets) Instance.OpenNativeNetworkMenu(new MainMenuFoyerController());
+                int before = SteamAPI.Probes;
+                UnityEngine.Time.unscaledTime = 1;
+                GameSteamAwake(false);
+                for (int i = 0; i < 30; i++) Instance.TickSteamBridge(0f);
+                Check(SteamAPI.Probes == before && Handles.Live == 0 && SteamSocketsNative.Loads == 0,
+                    "relay-offline-no-frame-polls-" + kind);
+                SteamManager.Set(true, true);
+                GameSteamAwake(true);
+                Check(SteamAPI.Probes == before && Handles.Live == 0, "relay-awake-only-signals-" + kind);
+                Instance.TickSteamBridge(0f);
+                bool legacy = kind == SteamBackendKind.LegacyP2P;
+                Check(Handles.Live == (legacy ? 6 : 4) && Instance.socketsInstalls == (legacy ? 0 : 1),
+                    "relay-ready-before-retry-deadline-" + kind);
+                // Keep subsequent assertions independent on the unmodified baseline.
+                UnityEngine.Time.unscaledTime = 6;
+                Instance.TickSteamBridge(0f);
+                GameSteamAwake(true);
+                Instance.TickSteamBridge(0f);
+                Check(SteamSocketsNative.Calls == (legacy ? 1 : 0) && SteamSocketsNative.Disposals == SteamSocketsNative.Calls,
+                    "relay-one-optional-utils-request-" + kind);
+                Instance.UninstallSteamBridge();
+                Instance.InstallSteamBridge();
+                Check(SteamSocketsNative.Loads == (legacy ? 1 : 0), "relay-no-extra-load-on-reinstall-" + kind);
+                Instance.UninstallSteamBridge();
+            }
+            backend = SteamBackendKind.LegacyP2P;
+            foreach (int outcome in new[] { -5, -6, 1, 2 }) // old export, missing Utils, missing DLL, loading exception
+            {
+                Instance = new EtgMultiplayerPlugin();
+                SteamSocketsNative.Missing = outcome == 1;
+                SteamSocketsNative.Throw = outcome == 2;
+                SteamSocketsNative.Result = outcome;
+                Instance.TickSteamBridge(0f); // game was ready before the mod; no Awake notification
+                Check(Instance.steamLobby.SteamEntryAvailable && Instance.steamLobby.IpEntryAvailable && Handles.Live == 6
+                    && Instance.socketsInstalls == 0 && !Instance.steamSocketsFaulted && Instance.steamError == "",
+                    "relay-optional-failure-keeps-legacy-and-ip-" + outcome);
+                Instance.UninstallSteamBridge();
+            }
+            SteamSocketsNative.Missing = SteamSocketsNative.Throw = false;
+            SteamSocketsNative.Result = 0;
+            Handles.FailChatRegistration = true;
+            Instance.InstallSteamBridge();
+            float deadline = Instance.steamAvailabilityRetryAt;
+            Handles.FailChatRegistration = false;
+            GameSteamAwake(true);
+            Instance.TickSteamBridge(0f);
+            Check(Instance.steamAvailabilityRetryAt == deadline && Handles.Live == 0,
+                "relay-awake-preserves-install-failure-backoff");
+            Instance.UninstallSteamBridge();
+            Instance.steamSocketsFaulted = true;
+            GameSteamAwake(true);
+            Instance.TickSteamBridge(0f);
+            Check(Instance.steamAvailabilityRetryAt == deadline && !Instance.steamBridgeInstalled && Handles.Live == 0,
+                "relay-awake-preserves-explicit-fault-latch");
+            Instance = null;
         }
         public static int Main()
         {
@@ -320,6 +426,9 @@ namespace EtgMultiplayer
             p.Check(Handles.Live == 0 && SteamManager.LazyPropertyReads == 0 && SteamManager.FixtureInitialized,
                 "no lazy game-owned Steam initialization and no leaked callbacks");
             p.RunEntryReview();
+#if !HISTORICAL_ENTRY_CONTROL
+            p.RunRelayWarmup();
+#endif
             Console.WriteLine("STEAM_AVAILABILITY_CHECKS " + p.checks + " FAILURES " + p.failures);
             return p.failures;
         }

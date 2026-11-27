@@ -164,7 +164,7 @@ namespace EtgMultiplayer.SteamSocketsTests
                     Assert.Equal(Path.GetFullPath(BridgePath), bridge.ModulePath, "bound module path");
                     int resolved = ResolvedExportCount(bridge.Exports);
                     Assert.Equal(EgmNetExports.AllNames.Length, resolved, "resolved export delegate fields");
-                    Assert.Equal(28, resolved, "the bridge exports 28 functions");
+                    Assert.Equal(28, resolved, "required Sockets exports (the Legacy relay export is optional at runtime)");
                     AssertExportNameSet(bridge.Exports);
                     string detail;
                     Assert.True(bridge.VerifyDtoLayouts(out detail), "dto layout mismatch: " + detail);
@@ -267,6 +267,10 @@ namespace EtgMultiplayer.SteamSocketsTests
                 SteamSocketsNative bridge = LoadBridge();
                 try
                 {
+                    Assert.Equal((int)EgmNetResult.EGMT_ERR_STEAM_RUNTIME_MODULE_MISSING, bridge.WarmRelayAccess(),
+                        "the current bridge exports Utils-only warm-up but cannot borrow an absent runtime");
+                    Assert.Equal(IntPtr.Zero, SteamSocketsPlatform.GetModuleHandleW("steam_api64.dll"),
+                        "optional warm-up must not load a Steam runtime");
                     EgmNetProbeResult result;
                     int code = bridge.ProbeCapabilities(0UL, out result);
                     Assert.True(code != (int)EgmNetResult.EGMT_OK, "probe reported success although this process has no Steam runtime");

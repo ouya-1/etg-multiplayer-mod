@@ -69,6 +69,7 @@ namespace EtgMultiplayer
         private string pendingSteamMenuAction = "";
         private bool steamProbeRequestFlag, steamProbeRequestChecked;
         private float steamAvailabilityRetryAt;
+        private readonly SteamRelayWarmup steamRelayWarmup = new SteamRelayWarmup();
         private bool steamStartupChecked;
         private readonly List<CallResult<LobbyCreated_t>> steamPendingCreates = new List<CallResult<LobbyCreated_t>>();
         private readonly List<CallResult<LobbyEnter_t>> steamPendingJoins = new List<CallResult<LobbyEnter_t>>();
@@ -812,6 +813,17 @@ namespace EtgMultiplayer
             return steamId.ToString(CultureInfo.InvariantCulture);
         }
 
+        // 游戏自己的 Awake 已完成 Steam 初始化。只唤醒下次主线程 Tick，不在菜单或
+        // Steam 回调里装桥；已安装与安装失败的退避均不重置。若 Awake 更早，首次 Tick 照旧探测。
+        private static void SteamManagerAwakePostfix(bool ___m_bInitialized)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (___m_bInitialized && plugin != null && !plugin.steamSocketsFaulted &&
+                (!plugin.steamBridgeInstalled || (plugin.steamLobby != null && !plugin.steamLobby.SteamEntryAvailable
+                    && plugin.steamAvailabilityReason != "bridge-install-failed")))
+                plugin.steamAvailabilityRetryAt = 0f;
+        }
+
         private void InstallSteamBridge()
         {
             if (steamBridgeInstalled) return;
@@ -854,6 +866,7 @@ namespace EtgMultiplayer
                     // NAT 交给 Steam；"允许 relay"只是允许，不等于已经中继（计划 16.3），
                     // 真的有没有中继要看 `GetP2PSessionState().m_bUsingRelay` 的读数。
                     SteamNetworking.AllowP2PPacketRelay(true);
+                    steamRelayWarmup.RequestOnce(SteamSocketsBridgePath(), SteamSocketsBridgeRoot(), LogBoth);
                 }
                 steamContentHash = LocalContentFingerprint().ToString("X8", CultureInfo.InvariantCulture);
                 string identity = OwnSteamId();

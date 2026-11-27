@@ -28,7 +28,7 @@ $bridgeExports = @('EgmNet_GetAbiLayout', 'EgmNet_ProbeCapabilities', 'EgmNet_Ge
     'EgmNet_CreateListenSocketP2P', 'EgmNet_CloseListenSocket', 'EgmNet_ConnectP2P',
     'EgmNet_AcceptConnection', 'EgmNet_GetConnectionInfo', 'EgmNet_AllocateConnectionToken',
     'EgmNet_ClaimIncomingConnection', 'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp',
-    'EgmNet_FlushMessagesOnConnection')
+    'EgmNet_FlushMessagesOnConnection', 'EgmNet_WarmRelayAccess')
 $results = [Collections.Generic.List[object]]::new()
 
 function Assert([bool]$Condition, [string]$Description) {
@@ -236,6 +236,7 @@ foreach ($kind in @('plugin', 'full')) {
         @{ name = 'abi4'; stamp = $utf8.GetBytes("buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`n"); failure = '*wrong ABI*' },
         @{ name = 'no-sdk'; stamp = $utf8.GetBytes("buildId=2026112001`nabiVersion=5`n"); failure = '*requires one sdkHeaderId field*' },
         @{ name = 'duplicate-id'; stamp = $utf8.GetBytes("buildId=2026112001`nbuildId=2026100101`nabiVersion=5`nsdkHeaderId=fixture`n"); failure = '*requires one buildId field*' },
+        @{ name = 'missing-relay-warmup'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_WarmRelayAccess' })); failure = '*missing callable bridge export: EgmNet_WarmRelayAccess*' },
         @{ name = 'missing-export'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_FlushMessagesOnConnection' })); failure = '*missing callable bridge export: EgmNet_FlushMessagesOnConnection*' }
     )
     foreach ($case in $runtimeStampCases) {

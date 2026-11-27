@@ -893,6 +893,10 @@ EGMT_API int32_t EGMT_CALL EgmNet_DrainEvents( uint64_t contextToken, EgmNetEven
 /* Fill `outStatus` with the live context counters.  Works with no context open. */
 EGMT_API int32_t EGMT_CALL EgmNet_GetContextStatus( EgmNetContextStatus *outStatus );
 
+/* Request asynchronous relay access only through the game's initialized Utils interface.
+ * No Sockets context, callback, authentication or connection. OK means requested, not ready. */
+EGMT_API int32_t EGMT_CALL EgmNet_WarmRelayAccess( void );
+
 /*
  * Warm up relay access and authentication, and report what the runtime currently says
  * about each (plan 6.1 step 3).  Both actions have side effects, which is why
