@@ -2013,6 +2013,7 @@ namespace EtgMultiplayer
                 SteamInviteFromGame();
             }
 
+            coopCommsHud.Tick(this);
             tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; TickGodMode(dt); TickSectionEnd(TickAllocSlotGodMode, tickMark);
             // 计划 6.6：Steam 连接事件必须**先于**业务收包泵消费。`TransportReady` 不能当作
             // "要不要处理 Connected 回调"的前置条件——Sockets 后端正是靠这个事件才从
@@ -9310,6 +9311,7 @@ namespace EtgMultiplayer
                 pingVisibleMask = 0;
                 DrawDropInfoPanel();
             }
+            coopCommsHud.Draw(this); // World and expanded-map HUD; pause and menus are gated separately.
             DrawNotices();
             DrawSteamNotice();
             DrawLobbyLoadNotice();
