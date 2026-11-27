@@ -591,7 +591,8 @@ namespace EtgMultiplayer
             if (clientHostTransfer != Guid.Empty && clientHostTransfer != id) return;
             clientHostTransfer = id;
             if (!ReceiveCheckpointChunk(ref clientHostReceiver, packet)) return;
-            HostCheckpoint checkpoint = DecodeHostCheckpoint(clientHostReceiver.bytes);
+            byte[] payload = clientHostReceiver.bytes;
+            HostCheckpoint checkpoint = DecodeHostCheckpoint(payload);
             CheckpointPlayer player;
             if (checkpoint == null || checkpoint.id != id || checkpoint.host != ParticipantForSlot(0)
                 || checkpoint.ended || checkpoint.epoch != sessionEpoch || checkpoint.floor.generation != myFloor
@@ -617,7 +618,7 @@ namespace EtgMultiplayer
             }
             clientHostCheckpoint = checkpoint;
             clientHostReceiver = null;
-            LogBoth("Received authoritative host checkpoint: slot=" + mySlot + " bytes=" + packet.Length);
+            LogBoth("Received authoritative host checkpoint: slot=" + mySlot + " bytes=" + payload.Length);
         }
 
         private bool PrepareHostContinuationForFloorLoad(bool nativeLoadFollows)
