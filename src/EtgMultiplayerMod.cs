@@ -882,7 +882,8 @@ namespace EtgMultiplayer
         // R14（计划 5.2）：`SendResult` 拆开之后，`NotConnected`/`WouldBlock`/`Dropped` 不再算"发送错误"
         // ——它们分别表示"这个对端还没有可用的连接""现在塞不进去、该由调用方稍后重试""按设计丢掉（过期/不可靠）"。
         // 混进 `sendErrors` 就再也分不出"我们连不上对端"和"socket 真的出错了"。
-        private long sendNotConnected, sendWouldBlock, sendDropped;
+        private long sendNotConnected, sendWouldBlock, sendDropped, sendNotAttempted;
+        private readonly SteamSocketSend[] broadcastSends = new SteamSocketSend[MaxPeers];
         // `InvalidPacket`（通道没有映射 / 尺寸超限 / buffer 参数非法）是**缺陷类**读数，单独记并立即报一条。
         private long sendInvalidPackets;
         // 计划 §9.3（P3）：opcode 在策略表里**没有行** = 我们不认识这个包。它和"长度非法"分开记：
@@ -8769,6 +8770,15 @@ namespace EtgMultiplayer
         //   其它                  → 原错误统计后原样返回
         private SendResult TrySendTo(byte[] pkt, PeerHandle to)
         {
+            TransportSendPolicy policy;
+            SendResult? rejection = RejectSendTo(pkt, to, out policy);
+            if (rejection.HasValue) return rejection.Value;
+            return CompleteSendTo(pkt, to, policy, activeTransport.TrySend(to, policy, pkt, 0, pkt.Length));
+        }
+
+        private SendResult? RejectSendTo(byte[] pkt, PeerHandle to, out TransportSendPolicy policy)
+        {
+            policy = default(TransportSendPolicy);
             // 规格 B②（第 24 轮，M1 的正确收口）：本端已按原生"保存并退出"离开本局 ⇒ 一切上行立即静默。
             // 原先只有 `TickSend` 一处闸门，而它是**姿态/心跳**那一路的 tick；Hello（`TickParticipantHello`
             // 每 0.5s）、检查点分片、名字、血量、救援、收入等各有自己的 tick，全都绕过它 ⇒ 离开端的
@@ -8820,7 +8830,6 @@ namespace EtgMultiplayer
                         + " result=" + SendResult.InvalidPacket + " unknownOpcodes=" + sendUnknownOpcodes);
                 return SendResult.InvalidPacket;
             }
-            TransportSendPolicy policy = default(TransportSendPolicy);
             policy.Channel = sendRow.Channel;
             policy.Delivery = sendRow.Delivery;
             // P3 §8.4/§10.2：慢端不能拖住别的 peer，也不能让 Bulk 把不可丢的东西挤掉。目标连接正被
@@ -8844,7 +8853,12 @@ namespace EtgMultiplayer
                     return SendResult.WouldBlock;
                 }
             }
-            SendResult result = activeTransport.TrySend(to, policy, pkt, 0, pkt.Length);
+            return null;
+        }
+
+        private SendResult CompleteSendTo(byte[] pkt, PeerHandle to, TransportSendPolicy policy, SendResult result)
+        {
+            if (result == SendResult.NotAttempted) { sendNotAttempted++; return result; }
             if (result == SendResult.Sent || result == SendResult.BufferConsumed)
             {
                 packetsOut++;
@@ -8999,12 +9013,24 @@ namespace EtgMultiplayer
                 if (HasManualPeer && PeerSendable(manualPeer)) SendTo(pkt, manualPeer);
                 return;
             }
+            // The same datagram is already ready for every live target. No deferred queue or
+            // frame-end flush: controls stay on SendTo, and a one-target broadcast doesn't wait.
+            IReadySendBatch batch = peers.Count > 1 ? activeTransport as IReadySendBatch : null;
+            if (batch != null && ChannelIdOf(pkt) == ChannelId.Control) batch = null;
+            int ready = 0;
             foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
             {
                 if (kv.Value.assignedSlot > 0 && kv.Value.lastRx < PeerTimeout && PeerSendable(kv.Key))
                 {
                     broadcastPeerSends++;
-                    SendTo(pkt, kv.Key);
+                    if (batch == null) SendTo(pkt, kv.Key);
+                    else
+                    {
+                        TransportSendPolicy policy;
+                        if (!RejectSendTo(pkt, kv.Key, out policy).HasValue)
+                            broadcastSends[ready++] = new SteamSocketSend {
+                                Peer = kv.Key, Policy = policy, Buffer = pkt, Count = pkt.Length };
+                    }
                     continue;
                 }
                 broadcastPeerSkips++;
@@ -9025,6 +9051,28 @@ namespace EtgMultiplayer
                         + " lastRx=" + kv.Value.lastRx.ToString("0.0") + "s peers=" + peers.Count);
                 }
             }
+            if (ready > 0) SubmitReadySends(batch, broadcastSends, ready, false);
+        }
+
+        private void SubmitReadySends(IReadySendBatch batch, SteamSocketSend[] sends, int count, bool continueSkipped)
+        {
+            try
+            {
+                batch.TrySendBatch(sends, count);
+                for (int i = 0; i < count; i++)
+                {
+                    SteamSocketSend item = sends[i];
+                    // The mesh sender used to try every chunk independently. SDK zero is the
+                    // only definite skip; never replay an accepted, rejected or ambiguous entry.
+                    if (continueSkipped && item.Result == SendResult.NotAttempted)
+                    {
+                        sendNotAttempted++;
+                        item.Result = activeTransport.TrySend(item.Peer, item.Policy, item.Buffer, item.Offset, item.Count);
+                    }
+                    CompleteSendTo(item.Buffer, item.Peer, item.Policy, item.Result);
+                }
+            }
+            finally { Array.Clear(sends, 0, count); }
         }
 
         // host-only: every descent derives this floor's seed and syncs clients.
@@ -9767,7 +9815,7 @@ namespace EtgMultiplayer
                 .Append(":animOn").Append(replicaAnimatorEnabled).Append(":nudge").Append(replicaFrameNudges)
                 .Append(":resync").Append(replicaBodyResyncs).Append(":fauOff").Append(replicaForceUpdateCleared);
             sb.Append(", send=try" + sendAttempts + ":err" + sendErrors
-                + ":notConn" + sendNotConnected + ":wouldBlk" + sendWouldBlock
+                + ":notConn" + sendNotConnected + ":wouldBlk" + sendWouldBlock + ":notAttempted" + sendNotAttempted
                 + ":badPkt" + sendInvalidPackets + ":drop" + sendDropped
                 + ":unknown" + sendUnknownOpcodes + ":bcast" + broadcastPeerSends + "/skip" + broadcastPeerSkips
                 // P3 §8.4：`untolDrop` = 本地丢掉的**不可丢**数据报（SDK 不补发），`untolEsc` = 由此
@@ -9918,6 +9966,7 @@ namespace EtgMultiplayer
                 .Append(" deferred=").Append(udpTransport == null ? 0 : udpTransport.DeferredDrains)
                 .Append(" sendTry=").Append(sendAttempts).Append(" sendErr=").Append(sendErrors)
                 .Append(" sendNotConn=").Append(sendNotConnected).Append(" sendWouldBlk=").Append(sendWouldBlock)
+                .Append(" sendNotAttempted=").Append(sendNotAttempted)
                 .Append(" sendBadPkt=").Append(sendInvalidPackets).Append(" sendDrop=").Append(sendDropped)
                 .Append(" sendUnknown=").Append(sendUnknownOpcodes)
                 // P3 §8.4：`sendBulkPaused` = 因目标连接被 SDK 回压而暂停的新 Bulk（返回 WouldBlock，

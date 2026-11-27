@@ -37,7 +37,7 @@ using System.Text;
 
 namespace EtgMultiplayer
 {
-    internal sealed class SteamSocketsTransport : ISteamPeerTransport
+    internal sealed class SteamSocketsTransport : ISteamPeerTransport, IReadySendBatch
     {
         // ---- SDK 连接状态（`steamnetworkingtypes.h` 的 `ESteamNetworkingConnectionState` 数值）----
         private const int StateNone = 0;
@@ -280,8 +280,8 @@ namespace EtgMultiplayer
         }
 
         private readonly EgmNetEvent[] eventBuffer = new EgmNetEvent[PumpBatchEvents];
-        private readonly EgmNetSendEntry[] sendEntries = new EgmNetSendEntry[1];
-        private readonly EgmNetSendResultEntry[] sendResultEntries = new EgmNetSendResultEntry[1];
+        private readonly SendBatch sendBatch;
+        private readonly SteamSocketSend[] singleSend = new SteamSocketSend[1];
         private readonly EgmNetReceivedMessage[] receiveSlots = new EgmNetReceivedMessage[ReceiveBatchSlots];
         private readonly byte[][] receiveBuffers = new byte[ReceiveBatchSlots][];
         private readonly GCHandle[] receiveBufferPins = new GCHandle[ReceiveBatchSlots];
@@ -291,8 +291,6 @@ namespace EtgMultiplayer
         // 常驻固定：这些缓冲在 adapter 的生命周期里被 native 写入/读取，逐次 pin/unpin 是白花钱，
         // 而一次 pin 住的只是 8 × DatagramBudget 字节 + 几十字节的 DTO 数组。
         private readonly GCHandle slotsPin;
-        private readonly GCHandle sendEntriesPin;
-        private readonly GCHandle sendResultEntriesPin;
 
         private int laneCount;
         private uint listener;
@@ -339,7 +337,7 @@ namespace EtgMultiplayer
         public long SendsAttempted, SendsSent, SendsFailed, SendsNotConnected, SendsInvalidPackets, SendsWouldBlock;
         // R06（细则 §7.1）：SDK 的 `-k_EResultIgnored`（不可靠 NoDelay 消息被丢弃）不是故障，单独记账；
         // 同时保留原始 `messageNumberOrResult` 最近一次读数，便于把"哪条 EResult 被映射成了什么"从读数里复原。
-        public long SendsDropped;
+        public long SendsDropped, SendsNotAttempted;
         public long LastSdkSendResult;
         public long ReceiveCalls, ReceiveMessagesReceived, ReceiveTruncated, ReceiveRefused;
         public long OwnershipMismatches;   // bridge 的释放对账不符 / 队列标志与消息号矛盾
@@ -395,8 +393,7 @@ namespace EtgMultiplayer
                 receiveBufferPins[i] = GCHandle.Alloc(receiveBuffers[i], GCHandleType.Pinned);
             }
             slotsPin = GCHandle.Alloc(receiveSlots, GCHandleType.Pinned);
-            sendEntriesPin = GCHandle.Alloc(sendEntries, GCHandleType.Pinned);
-            sendResultEntriesPin = GCHandle.Alloc(sendResultEntries, GCHandleType.Pinned);
+            sendBatch = new SendBatch();
         }
 
         // ------------------------------------------------------------------ 接口实现
@@ -1114,8 +1111,7 @@ namespace EtgMultiplayer
         // 语义对照：native/steamnet_bridge/include/steam/isteamnetworkingsockets.h:260-266（SendMessageToConnection
         // 的失败原因表：InvalidParam=句柄不合法/单条过大，InvalidState，NoConnection，Ignored=用了 NoDelay 且
         // 消息被丢弃，LimitExceeded=队列已满）与同文件 :296-298（SendMessages 每条返回消息号或负 EResult）。
-        // `0`：当前每次 entryCount = 1，`0` 只可能是"同批次前面已失败导致本条未尝试"，是契约异常 ⇒ Failed；
-        // 将来真正批量发送时，"后续未尝试"必须由批次结果独立表达，不能混成普通队列满。
+        // 单条提交的 0 是契约异常；实际多条提交中的 0 表示 SDK 没尝试该条，由批送另行记账。
         internal static SendResult MapSdkSendResult(long value, DeliveryKind delivery)
         {
             if (value > 0) return SendResult.Sent;
@@ -1130,10 +1126,33 @@ namespace EtgMultiplayer
 
         public SendResult TrySend(PeerHandle peer, TransportSendPolicy policy, byte[] buffer, int offset, int count)
         {
-            SendsAttempted++;
-            // 溢出安全的边界检查：`offset + count` 在溢出后会变成负数，先比 `buffer.Length - offset`。
-            if (buffer == null || offset < 0 || offset > buffer.Length || count < 0
-                || count > buffer.Length - offset || count > MaxDatagramBytes)
+            singleSend[0] = new SteamSocketSend { Peer = peer, Policy = policy, Buffer = buffer, Offset = offset, Count = count };
+            try
+            {
+                TrySendBatch(singleSend, 1);
+                return singleSend[0].Result;
+            }
+            finally { singleSend[0] = default(SteamSocketSend); }
+        }
+
+        public void TrySendBatch(SteamSocketSend[] entries, int count)
+        {
+            if (entries == null) throw new ArgumentNullException("entries");
+            if (count < 0 || count > entries.Length) throw new ArgumentOutOfRangeException("count");
+            for (int start = 0; start < count; )
+            {
+                int n = Math.Min(count - start, EgmtConstants.EGMT_MAX_SEND_ENTRIES);
+                sendBatch.Send(this, entries, start, n);
+                start += n;
+            }
+        }
+
+        private SendResult? RejectSend(ref SteamSocketSend item, out PeerRecord record, out int flags)
+        {
+            record = null;
+            flags = 0;
+            if (item.Buffer == null || item.Offset < 0 || item.Offset > item.Buffer.Length || item.Count < 0
+                || item.Count > item.Buffer.Length - item.Offset || item.Count > MaxDatagramBytes)
             {
                 SendsInvalidPackets++;
                 return SendResult.InvalidPacket;
@@ -1142,8 +1161,7 @@ namespace EtgMultiplayer
             // R01：泵故障后不再向这条 native context 发任何东西；lastError 保留诊断。
             if (transportFatal) { SendsNotConnected++; return SendResult.NotConnected; }
 
-            PeerRecord record;
-            if (!TryGetRecord(peer, out record) || record.State != StateConnected)
+            if (!TryGetRecord(item.Peer, out record) || record.State != StateConnected)
             {
                 // Connecting/FindingRoute/终态都算"这个对端现在没有可用连接"：计划 §5.2/§5.3 明确
                 // Connecting 期间不得发游戏流量，而重试是否有意义由上层按 NotConnected 判断。
@@ -1156,115 +1174,135 @@ namespace EtgMultiplayer
                 return SendResult.NotConnected;
             }
 
-            int flags;
-            try
+            try { flags = SteamSocketsSendFlags.For(item.Policy.Delivery); }
+            catch (ArgumentOutOfRangeException) { SendsInvalidPackets++; return SendResult.InvalidPacket; }
+            return null;
+        }
+
+        private SendResult RecordSdkSend(ref SteamSocketSend item, PeerRecord record, EgmNetSendResultEntry slot, int submitted)
+        {
+            long number = slot.messageNumberOrResult;
+            LastSdkSendResult = number;
+            if ((number > 0) != (slot.queued != 0) || (slot.keptBack != 0 && slot.releasedByBridge == 0))
+                OwnershipMismatches++;
+            if (number == 0 && submitted > 1 && slot.attempted == 0 && slot.queued == 0)
+            { SendsNotAttempted++; return SendResult.NotAttempted; }
+            SendResult result = MapSdkSendResult(number, item.Policy.Delivery);
+            switch (result)
             {
-                flags = SteamSocketsSendFlags.For(policy.Delivery);
+                case SendResult.Sent:
+                    SendsSent++;
+                    MessagesSent++;
+                    BytesSent += item.Count;
+                    CountMessageTraffic(item.Buffer, item.Offset, item.Count, true);
+                    record.WouldBlockStreak = 0;
+                    break;
+                case SendResult.WouldBlock:
+                    SendsWouldBlock++;
+                    record.WouldBlockStreak++;
+                    record.LastWouldBlockSeconds = clock();
+                    break;
+                case SendResult.NotConnected: SendsNotConnected++; break;
+                case SendResult.InvalidPacket: SendsInvalidPackets++; break;
+                case SendResult.Dropped: SendsDropped++; break;
+                default: SendsFailed++; break;
             }
-            catch (ArgumentOutOfRangeException)
+            return result;
+        }
+
+        // The bridge consumes the data synchronously (allocateMode=0) and releases any
+        // unsuccessful SDK messages (deleteFailedMessages=0). Keep no native message pointers.
+        private sealed class SendBatch : IDisposable
+        {
+            private const int Capacity = EgmtConstants.EGMT_MAX_SEND_ENTRIES;
+            private readonly EgmNetSendEntry[] entries = new EgmNetSendEntry[Capacity];
+            private readonly EgmNetSendResultEntry[] results = new EgmNetSendResultEntry[Capacity];
+            private readonly int[] source = new int[Capacity];
+            private readonly PeerRecord[] records = new PeerRecord[Capacity];
+            private readonly GCHandle[] dataPins = new GCHandle[Capacity];
+            private readonly GCHandle entriesPin, resultsPin;
+
+            internal SendBatch()
             {
-                SendsInvalidPackets++;
-                return SendResult.InvalidPacket;
+                entriesPin = GCHandle.Alloc(entries, GCHandleType.Pinned);
+                resultsPin = GCHandle.Alloc(results, GCHandleType.Pinned);
             }
 
-            GCHandle dataPin = default(GCHandle);
-            try
+            internal void Send(SteamSocketsTransport owner, SteamSocketSend[] items, int start, int count)
             {
-                dataPin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+                int ready = 0;
+                try
+                {
+                    for (int i = start; i < start + count; i++)
+                    {
+                        owner.SendsAttempted++;
+                        PeerRecord peer;
+                        int flags;
+                        SendResult? rejected = owner.RejectSend(ref items[i], out peer, out flags);
+                        if (rejected.HasValue) { items[i].Result = rejected.Value; continue; }
+                        int slot = ready++;
+                        source[slot] = i;
+                        records[slot] = peer;
+                        dataPins[slot] = GCHandle.Alloc(items[i].Buffer, GCHandleType.Pinned);
+                        entries[slot] = new EgmNetSendEntry { connection = peer.Native,
+                            lane = (int)EtgMultiplayerTransportPolicy.LaneOf(items[i].Policy.Channel), flags = flags,
+                            data = new IntPtr(dataPins[slot].AddrOfPinnedObject().ToInt64() + items[i].Offset),
+                            size = items[i].Count, tag = ++owner.sendTag };
+                    }
+                    if (ready == 0) return;
+                    int native = Submit(owner, 0, ready);
+                    // The bridge's dedicated ownership refusal guarantees it released *every*
+                    // message before calling the SDK. Isolate each peer in this case only;
+                    // an ambiguous bridge failure must never cause a replay of accepted data.
+                    bool isolate = ready > 1 && native == (int)EgmNetResult.EGMT_ERR_CONNECTION_MISMATCH;
+                    for (int j = 0; j < ready; j++)
+                    {
+                        int i = source[j];
+                        PeerRecord peer = records[j];
+                        if (isolate)
+                        {
+                            if (peer.State != StateConnected || !owner.RefreshOwnershipForOperation(peer) || peer.State != StateConnected)
+                            { owner.SendsNotConnected++; items[i].Result = SendResult.NotConnected; continue; }
+                            native = Submit(owner, j, 1);
+                        }
+                        if (native == (int)EgmNetResult.EGMT_OK)
+                            items[i].Result = owner.RecordSdkSend(ref items[i], peer, results[j], isolate ? 1 : ready);
+                        else { owner.SendsFailed++; items[i].Result = SendResult.Failed; }
+                    }
+                }
+                finally
+                {
+                    for (int j = 0; j < ready; j++)
+                    {
+                        entries[j].data = IntPtr.Zero;
+                        if (dataPins[j].IsAllocated) dataPins[j].Free();
+                        records[j] = null;
+                    }
+                }
+            }
 
-                sendEntries[0].connection = record.Native;
-                sendEntries[0].lane = (int)EtgMultiplayerTransportPolicy.LaneOf(policy.Channel);
-                sendEntries[0].flags = flags;
-                // .NET 3.5 没有 IntPtr.Add（游戏侧 mscorlib 是 3.5，这是构建实测边界）：用 Int64 加偏移。
-                IntPtr dataAddress = dataPin.AddrOfPinnedObject();
-                if (offset != 0) dataAddress = new IntPtr(dataAddress.ToInt64() + (long)offset);
-                sendEntries[0].data = dataAddress;
-                sendEntries[0].size = count;
-                sendEntries[0].tag = ++sendTag;
-
-                EgmNetSendRequest request = new EgmNetSendRequest();
-                request.structSize = (uint)SendRequestSize;
-                request.abiVersion = EgmtConstants.EGMT_ABI_VERSION;
-                request.contextToken = contextToken;
-                request.entries = sendEntriesPin.AddrOfPinnedObject();
-                request.entryCount = 1;
-                // 失败条目由 bridge 自己释放（`releasedByBridge`）：adapter 不留任何消息指针，
-                // 于是"谁负责释放"只有一个答案。
-                request.deleteFailedMessages = 0;
-                // 运行时分配（高效路径）：bridge 用 AllocateMessage 建消息并在返回前 memcpy 走数据。
-                request.allocateMode = 0;
-
-                sendResultEntries[0] = default(EgmNetSendResultEntry);
-                EgmNetSendResult result = new EgmNetSendResult();
-                result.structSize = (uint)SendResultSize;
-                result.entries = sendResultEntriesPin.AddrOfPinnedObject();
-                result.entriesCapacity = 1;
-
-                int native = exports.EgmNet_SendMessages(ref request, ref result);
+            private int Submit(SteamSocketsTransport owner, int start, int count)
+            {
+                Array.Clear(results, start, count);
+                EgmNetSendRequest request = new EgmNetSendRequest { structSize = (uint)SendRequestSize,
+                    abiVersion = EgmtConstants.EGMT_ABI_VERSION, contextToken = owner.contextToken,
+                    entries = new IntPtr(entriesPin.AddrOfPinnedObject().ToInt64() + start * SendEntrySize), entryCount = count,
+                    deleteFailedMessages = 0, allocateMode = 0 };
+                EgmNetSendResult result = new EgmNetSendResult { structSize = (uint)SendResultSize,
+                    entries = new IntPtr(resultsPin.AddrOfPinnedObject().ToInt64() + start * SendResultEntrySize), entriesCapacity = count };
+                int native = owner.exports.EgmNet_SendMessages(ref request, ref result);
                 if (native != (int)EgmNetResult.EGMT_OK)
                 {
-                    BridgeErrors++;
-                    lastError = Describe("SendMessages", native, result.detail);
-                    SendsFailed++;
-                    return SendResult.Failed;
+                    owner.BridgeErrors++;
+                    owner.lastError = owner.Describe("SendMessages", native, result.detail);
                 }
-
-                // SDK 的答复：> 0 是消息号（已入队），= 0 是"没尝试"（同连接上前面失败导致跳过），
-                // < 0 是 -EResult。0 永远不会是消息号，所以这三个区间不重叠。
-                // R06（细则 §7.1）：数值 → 判定只走 MapSdkSendResult 一个纯函数（上面有 SDK 头行号对照），
-                // 分类后再分账：WouldBlock（队列满）与 Dropped（NoDelay 被丢弃）都不是 SendsFailed。
-                long number = sendResultEntries[0].messageNumberOrResult;
-                LastSdkSendResult = number;
-                if (number > 0)
-                {
-                    if (sendResultEntries[0].queued == 0) OwnershipMismatches++;
-                }
-                else if (number < 0)
-                {
-                    if (sendResultEntries[0].keptBack != 0 && sendResultEntries[0].releasedByBridge == 0)
-                        OwnershipMismatches++;
-                }
-
-                SendResult mapped = MapSdkSendResult(number, policy.Delivery);
-                switch (mapped)
-                {
-                    case SendResult.Sent:
-                        SendsSent++;
-                        MessagesSent++;
-                        BytesSent += count;
-                        CountMessageTraffic(buffer, offset, count, true);
-                        // P3 §8.4：只要有一条真的进了 SDK 队列，就说明压力退掉了 —— 恢复判定是
-                        // "最后一次背压之后一直发得出去"，不是一个时间窗口内的累计次数。
-                        record.WouldBlockStreak = 0;
-                        return SendResult.Sent;
-                    case SendResult.WouldBlock:
-                        SendsWouldBlock++;
-                        // `-k_EResultLimitExceeded` 与队列满都归这里（R06 的 MapSdkSendResult）：
-                        // 两者都是"这条连接现在收不下更多消息"，正是暂停新 Bulk 的信号。
-                        record.WouldBlockStreak++;
-                        record.LastWouldBlockSeconds = clock();
-                        return SendResult.WouldBlock;
-                    case SendResult.NotConnected:
-                        SendsNotConnected++;
-                        return SendResult.NotConnected;
-                    case SendResult.InvalidPacket:
-                        SendsInvalidPackets++;
-                        return SendResult.InvalidPacket;
-                    case SendResult.Dropped:
-                        SendsDropped++;
-                        return SendResult.Dropped;
-                    default:
-                        // 契约异常（单条 0）与未列出的 EResult 都落这里。
-                        SendsFailed++;
-                        return SendResult.Failed;
-                }
+                return native;
             }
-            finally
+
+            public void Dispose()
             {
-                if (dataPin.IsAllocated) dataPin.Free();
-                // 返回前清掉本地条目里的指针：即使以后有人误读这个数组，也不会看到一个已经解除固定的地址。
-                sendEntries[0].data = IntPtr.Zero;
-                sendEntries[0].size = 0;
+                entriesPin.Free();
+                resultsPin.Free();
             }
         }
 
@@ -1293,8 +1331,7 @@ namespace EtgMultiplayer
                     if (receiveBufferPins[i].IsAllocated) receiveBufferPins[i].Free();
                 }
                 if (slotsPin.IsAllocated) slotsPin.Free();
-                if (sendEntriesPin.IsAllocated) sendEntriesPin.Free();
-                if (sendResultEntriesPin.IsAllocated) sendResultEntriesPin.Free();
+                sendBatch.Dispose();
 
                 state = TransportState.Closed;
             }

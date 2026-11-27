@@ -14,6 +14,8 @@ namespace EtgMultiplayer
         private const int PlayerMeshVertexSize = 14;
         private const int PlayerMeshChunkVertices = 72;
         private const int MaxPlayerMeshVertices = 2048;
+        private readonly SteamSocketSend[] meshChunkSends = new SteamSocketSend[
+            (MaxPlayerMeshVertices + PlayerMeshChunkVertices - 1) / PlayerMeshChunkVertices];
         // Plan 6.6: reassembly is bounded by bytes as well as by frame count.
         // One vertex costs 12B position + 8B uv + 4B color.
         private const int PlayerMeshVertexBytes = 24;
@@ -1003,15 +1005,32 @@ namespace EtgMultiplayer
                     return;
                 }
             }
-            // Atomic frame: once started, all of its chunks go out in this tick.
+            // Atomic frame: all chunks and the frame's budget reservation already exist here.
+            IReadySendBatch batch = IsClient && local.sendQueue.Count - local.sentChunks > 1
+                ? activeTransport as IReadySendBatch : null;
+            int ready = 0;
             while (local.sentChunks < local.sendQueue.Count)
             {
                 byte[] packet = local.sendQueue[local.sentChunks];
-                if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                if (batch != null)
+                {
+                    byte[] wrapped = WrapWorldPacket(packet);
+                    if (wrapped == null) worldPacketsDroppedNoSession++;
+                    else
+                    {
+                        TransportSendPolicy policy;
+                        if (!RejectSendTo(wrapped, manualPeer, out policy).HasValue)
+                            meshChunkSends[ready++] = new SteamSocketSend { Peer = manualPeer,
+                                Policy = policy, Buffer = wrapped, Count = wrapped.Length };
+                    }
+                }
+                else if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                // Producer counters count chunks offered, not SDK admissions, just as for the single path.
                 playerMeshBytesSent += packet.Length * (IsClient ? 1 : CountAssigned());
                 meshChunksSent++;
                 local.sentChunks++;
             }
+            if (ready > 0) SubmitReadySends(batch, meshChunkSends, ready, true);
             local.lastFullSendAttemptAt = Time.unscaledTime;
             meshQueuedSendBytes -= local.queuedBytes;
             local.sendQueue.Clear();

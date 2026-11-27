@@ -152,7 +152,7 @@ try {
         $generated.Add($exe)
         $slice = if ($control -eq 'candidate') { $candidateSlice } else { $negativeSlice }
         $ownerLease = if ($control -eq 'candidate') { $candidateOwnerLease } else { $negativeOwnerLease }
-        $sources = @($slice, $result.fixture)
+        $sources = @($slice, $result.fixture, (Join-Path $PSScriptRoot 'NonBatchMeshTransport.cs'))
         if ($ownerLease) {
             if ($control -eq 'candidate') { $leaseText = [IO.File]::ReadAllText((Join-Path $source 'src/EtgMultiplayerPlayerShotLease.cs')) }
             else {

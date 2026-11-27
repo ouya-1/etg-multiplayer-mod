@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 # PS7 适配（2026-09-29，迁移方案要求 agent 侧命令一律 pwsh 7）：不再拒绝 PSEdition 'Core'。
 # 本脚本只依赖 .NET Framework 的 csc.exe 与 Diagnostics.Process，两代 PowerShell 行为一致；
 # 已知差异只有一处：`Out-File -Encoding UTF8` 在 5.1 写 BOM、在 7 不写 BOM（本脚本自己的
-# compile.log/run.log/inputs.csv 消费方都能读两种，不构成证据差异）。
+# compile.log/run.log 消费方都能读两种，不构成证据差异）。
 $project = Split-Path -Parent $PSScriptRoot
 $root = [IO.Path]::GetFullPath((Join-Path $project 'build\next-round'))
 if (-not $OutputDirectory) {
@@ -61,44 +61,20 @@ try {
             (Join-Path $fixture 'ReviewFixTests.cs'), (Join-Path $fixture 'ConnectFlowTests.cs'),
             (Join-Path $project 'src\EtgMultiplayerSteamConnectFlow.cs')) + $CandidateSources
     }
-    $manifest = New-Object System.Collections.Generic.List[object]
-    $compiled = New-Object System.Collections.Generic.List[string]
-    $index = 0
-    foreach ($source in $sources) {
+    $compiled = foreach ($source in $sources) {
         $original = (Resolve-Path -LiteralPath $source).Path
         if ([IO.Path]::GetExtension($original) -ne '.cs') { throw "Not a C# source: $original" }
-        $before = (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash
-        $snapshot = Join-Path $run ('{0:D3}-{1}' -f $index, [IO.Path]::GetFileName($original))
-        Copy-Item -LiteralPath $original -Destination $snapshot
-        $copied = (Get-FileHash -LiteralPath $snapshot -Algorithm SHA256).Hash
-        $after = (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash
-        if ($before -ne $copied -or $after -ne $copied) {
-            throw "Source changed while snapshotting this invocation; retry without freezing other work: $original"
-        }
-        $manifest.Add([pscustomobject]@{ kind = 'compiled-source'; original = $original; snapshot = $snapshot; sha256 = $copied })
-        $compiled.Add($snapshot)
-        $index++
+        $original
     }
-    $referenceArgs = New-Object System.Collections.Generic.List[string]
-    foreach ($reference in $References) {
+    $referenceArgs = foreach ($reference in $References) {
+        # The executable runs in $run; keep runtime references next to it, not source snapshots.
         $original = (Resolve-Path -LiteralPath $reference).Path
-        $snapshot = Join-Path $run ([IO.Path]::GetFileName($original))
-        if (Test-Path -LiteralPath $snapshot) { throw "Duplicate reference filename: $snapshot" }
-        $before = (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash
-        Copy-Item -LiteralPath $original -Destination $snapshot
-        $copied = (Get-FileHash -LiteralPath $snapshot -Algorithm SHA256).Hash
-        if ($before -ne $copied -or $before -ne (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash) {
-            throw "Reference changed while snapshotting: $original"
-        }
-        $manifest.Add([pscustomobject]@{ kind = 'reference'; original = $original; snapshot = $snapshot; sha256 = $copied })
-        $referenceArgs.Add("-reference:$snapshot")
+        $runtimeCopy = Join-Path $run ([IO.Path]::GetFileName($original))
+        if (Test-Path -LiteralPath $runtimeCopy) { throw "Duplicate reference filename: $runtimeCopy" }
+        Copy-Item -LiteralPath $original -Destination $runtimeCopy
+        "-reference:$runtimeCopy"
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    $manifest.Add([pscustomobject]@{ kind = 'compiler'; original = $compiler; snapshot = ''; sha256 = (Get-FileHash -LiteralPath $compiler -Algorithm SHA256).Hash })
-    $runnerSnapshot = Join-Path $run 'runner.ps1'
-    Copy-Item -LiteralPath $PSCommandPath -Destination $runnerSnapshot
-    $manifest.Add([pscustomobject]@{ kind = 'runner'; original = $PSCommandPath; snapshot = $runnerSnapshot; sha256 = (Get-FileHash -LiteralPath $runnerSnapshot -Algorithm SHA256).Hash })
-    $manifest | Export-Csv -LiteralPath (Join-Path $run 'inputs.csv') -NoTypeInformation -Encoding UTF8
 
     $exe = Join-Path $run 'SteamSocketsTests.exe'
     # -platform:x64 is required: the bridge is a native x64 DLL, and the product's

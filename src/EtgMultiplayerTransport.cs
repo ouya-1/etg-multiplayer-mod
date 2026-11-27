@@ -54,6 +54,7 @@ namespace EtgMultiplayer
         WouldBlock = 4,     // 队列暂时满：调用方稍后重试，不是失败
         NotConnected = 5,   // 该对端当前没有可用的连接状态（客户端 Connecting/Closed，或对端已断）
         InvalidPacket = 6,  // 调用方给的包本身不合法（越界/超限/没有对应的投递策略）
+        NotAttempted = 7,   // SDK skipped this entry after a preceding batch failure; no message number
     }
 
     // 一次接收尝试的结果。计划 5.2 的硬规则：
@@ -86,6 +87,22 @@ namespace EtgMultiplayer
     {
         public ChannelId Channel;
         public DeliveryKind Delivery;
+    }
+
+    // Independent datagrams which the caller can submit now, without waiting for another result.
+    // Only Sockets implements this optional, synchronous operation; Result is filled at the same index.
+    internal struct SteamSocketSend
+    {
+        internal PeerHandle Peer;
+        internal TransportSendPolicy Policy;
+        internal byte[] Buffer;
+        internal int Offset, Count;
+        internal SendResult Result;
+    }
+
+    internal interface IReadySendBatch
+    {
+        void TrySendBatch(SteamSocketSend[] entries, int count);
     }
 
     public enum DisconnectReason

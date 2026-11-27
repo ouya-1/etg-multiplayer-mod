@@ -56,15 +56,9 @@ $members += Read-Members $projectiles 'EtgMultiplayerPlugin' @('TryFindEnemyActo
 $members += Read-Members $mod 'EtgMultiplayerPlugin' @('BroadcastPacket')
 $world = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerWorld.cs') -Raw
 $members += Read-Members $world 'EtgMultiplayerPlugin' @('SendWorldPacket')
-$transport = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerTransport.cs') -Raw
-$transportTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($transport)
-$peerHandle = @($transportTree.GetRoot().DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'PeerHandle'
-})
-if ($peerHandle.Count -ne 1) { throw "PEER_HANDLE_TYPE_COUNT: $($peerHandle.Count)" }
 $arguments = if ($BaselineReplayRevision) { 'actor, controller, actor.gameObject.GetInstanceID()' } else { 'actor, actor.gameObject.GetInstanceID(), id' }
 $generated = "using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using System.Net; using UnityEngine; namespace EtgMultiplayer {" +
-    $peerHandle[0].ToFullString() + "`npublic partial class EtgMultiplayerPlugin {`n" +
+    "`npublic partial class EtgMultiplayerPlugin {`n" +
     ($members -join "`n") + "`nprivate void BeginMeduziForTest(AIActor actor, Component controller, ushort id) { retiringVisuals.Begin(actor.gameObject.GetInstanceID(), Time.unscaledTime); ReplayMeduziDeathShow($arguments); }" +
     "`nprivate void TickReplicaDiscardForTest() {" + $discard[0].ToFullString() + "`n} } }"
 $pedestal = Get-Content -LiteralPath (Join-Path $NativeRoot 'RewardPedestal.cs') -Raw
@@ -99,6 +93,7 @@ try {
         '/nowarn:0649', '/reference:System.dll', '/reference:System.Core.dll',
         "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable") +
         @($scratch | Where-Object { $_.EndsWith('.cs') }) + @(
+        (Join-Path $project 'src/EtgMultiplayerTransport.cs'),
         (Join-Path $project 'src/EtgMultiplayerMeduziCorpse.cs'),
         (Join-Path $project 'src/EtgMultiplayerMeduziCorpseWire.cs'),
         (Join-Path $project 'src/EtgMultiplayerRetiring.cs'),
