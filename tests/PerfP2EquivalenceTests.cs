@@ -171,6 +171,9 @@ namespace EtgMultiplayer
             return projectile == null ? null : projectile.body;
         }
 
+        // This equivalence fixture measures sprite enumeration, not native shadow replay.
+        private static bool ShadowDrawsPlayerShot(PlayerController player, Projectile projectile) { return false; }
+
         private void CaptureLocalPlayerMesh(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description)
         {
             if (sprite == null) return;

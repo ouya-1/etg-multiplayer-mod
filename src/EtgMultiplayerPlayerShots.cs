@@ -404,7 +404,7 @@ namespace EtgMultiplayer
 
         private NetworkProjectile DescribePlayerShot(Projectile projectile)
         {
-            Gun gun = projectile.PossibleSourceGun;
+            Gun gun = PlayerShotSourceGun(projectile);
             if (gun == null) gun = GameManager.Instance.PrimaryPlayer.CurrentGun;
             string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name
                 + ":" + PlayerShotSprite(projectile).Collection.name;
@@ -455,11 +455,7 @@ namespace EtgMultiplayer
             if (projectile.Owner != GameManager.Instance.PrimaryPlayer) { playerShotForeignOwner++; return; }
             // Split/secondary shots may bypass the player's post-process callback.
             projectile.SkipDistanceElapsedCheck = true;
-            if (ShadowPlayerGunsEnabled && GameManager.Instance != null
-                && GameManager.Instance.PrimaryPlayer != null
-                && !(GameManager.Instance.PrimaryPlayer is PlayerSpaceshipController)
-                && GameManager.Instance.PrimaryPlayer.CurrentGun != null)
-                return;
+            if (ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile)) return;
             // Beams are carried by the mesh channel (0x79/0x7A) on purpose, so they are skipped
             // here to avoid drawing the same thing twice - counted so "why is my shot missing
             // from 0x77" is answerable.
@@ -1303,7 +1299,8 @@ namespace EtgMultiplayer
             shot.trailResolved = true;   // 只尝试一次；失败结构化 skip，不每帧重试
             try
             {
-                Projectile prefab = shot.frame == null ? null : ResolvePlayerShotPrefab(shot.frame);
+                if (shot.frame == null || pickupWireMap == null || pickupWireMap.ShadowGun(pickupWireMap.FromWirePickupId(shot.frame.template, true)) == null) return;
+                Projectile prefab = ResolvePlayerShotPrefab(shot.frame);
                 ProjectileSpawnedTrailModifier modifier = prefab == null ? null
                     : prefab.GetComponent<ProjectileSpawnedTrailModifier>();
                 if (modifier == null) { TeammateTrailZoneSkip(shot, "no-modifier", ""); return; }

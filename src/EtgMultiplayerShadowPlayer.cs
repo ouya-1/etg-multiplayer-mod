@@ -65,10 +65,10 @@ namespace EtgMultiplayer
             public GameObject root;
             public byte charIdentity;
             public Gun activeGun;
-            public ushort activeGunId;
+            public ushort activeGunId = NoRemoteGun;
             public bool wasFiring;
             public Gun secondaryGun;
-            public ushort secondaryGunId;
+            public ushort secondaryGunId = NoRemoteGun;
             public bool secondaryWasFiring;
             public IntVector2 lastRoomCell;
             public bool hasRoomCell;
@@ -323,6 +323,9 @@ namespace EtgMultiplayer
             if (__instance == null) return;
             if (shadowActionDepth > 0 || IsShadowPlayer(__0))
                 NeutralizeShadowProjectile(__instance);
+            else if (Instance != null && Instance.secondaryShotSources.Count != 0 &&
+                (!(__0 is PlayerController) || __0 != GameManager.Instance.PrimaryPlayer))
+                Instance.secondaryShotSources.Remove(__instance);
         }
 
         private static void NeutralizeShadowProjectile(Projectile p)
@@ -580,7 +583,7 @@ namespace EtgMultiplayer
             if (secondary)
             {
                 rig.secondaryGun = null;
-                rig.secondaryGunId = 0;
+                rig.secondaryGunId = gunId;
                 rig.secondaryWasFiring = false;
                 if (rig.pc != null && rig.pc.inventory != null && ShadowInvSecondaryGunField != null)
                     ShadowInvSecondaryGunField.SetValue(rig.pc.inventory, null);
@@ -588,14 +591,14 @@ namespace EtgMultiplayer
             else
             {
                 rig.activeGun = null;
-                rig.activeGunId = 0;
+                rig.activeGunId = gunId;
                 rig.wasFiring = false;
                 if (rig.pc != null && rig.pc.inventory != null && ShadowInvCurrentGunField != null)
                     ShadowInvCurrentGunField.SetValue(rig.pc.inventory, null);
             }
 
-            if (gunId == NoRemoteGun || gunId == 0 || rig.pc == null || rig.root == null) return;
-            Gun prefab = PickupObjectDatabase.GetById(gunId) as Gun;
+            if (gunId == NoRemoteGun || rig.pc == null || rig.root == null || pickupWireMap == null) return;
+            Gun prefab = pickupWireMap.ShadowGun(gunId);
             if (prefab == null) return;
 
             shadowActionDepth++;
@@ -643,14 +646,10 @@ namespace EtgMultiplayer
                 if (secondary)
                 {
                     rig.secondaryGun = gun;
-                    rig.secondaryGunId = gunId;
-                    rig.secondaryWasFiring = false;
                 }
                 else
                 {
                     rig.activeGun = gun;
-                    rig.activeGunId = gunId;
-                    rig.wasFiring = false;
                 }
             }
             finally { shadowActionDepth--; }

@@ -168,6 +168,7 @@ namespace EtgMultiplayer
 
         private sealed class GunVisualResource
         {
+            public Gun spriteSource; // May supply an atlas without permission to run native effects.
             public Gun nativeGun;
             public tk2dSpriteCollectionData collection;
             public int spriteId;
@@ -1578,7 +1579,7 @@ namespace EtgMultiplayer
             if (peer == null || slot < 0 || slot > MaxPeers) return;
             ushort gunId = secondary ? overrideGunId : peer.remoteGunId;
             ushort operation = secondary ? overrideOperation : peer.remoteOperationId;
-            Gun gun = gunId != NoRemoteGun ? PickupObjectDatabase.GetById(gunId) as Gun : null;
+            Gun gun = pickupWireMap != null ? pickupWireMap.ShadowGun(gunId) : null;
             GameObject shellPrefab = gun != null ? gun.shellCasing : null;
             GameObject clipPrefab = gun != null ? gun.clipObject : null;
             int shellCount = gun != null ? gun.shellsToLaunchOnReload : 0;
@@ -2577,12 +2578,17 @@ namespace EtgMultiplayer
                 tk2dBaseSprite gunSprite = gun != null ? gun.GetSprite() : null;
                 if (gun != null && gunSprite != null && gunSprite.Collection != null)
                 {
+                    Gun approved = pickupWireMap != null ? pickupWireMap.ShadowGun(gunId) : null;
                     GunVisualResource cached;
                     if (gunVisualResources.TryGetValue(gunId, out cached) && cached != null
-                        && object.ReferenceEquals(cached.nativeGun, gun)
-                        && object.ReferenceEquals(cached.collection, gunSprite.Collection)) return cached;
+                        && object.ReferenceEquals(cached.spriteSource, gun)
+                        && object.ReferenceEquals(cached.collection, gunSprite.Collection))
+                    {
+                        cached.nativeGun = approved == gun ? gun : null;
+                        return cached;
+                    }
                     GunVisualResource resource = new GunVisualResource {
-                        nativeGun = gun, collection = gunSprite.Collection };
+                        spriteSource = gun, nativeGun = approved == gun ? gun : null, collection = gunSprite.Collection };
                     // 与原版死亡页和本机运行时路径保持一致；模板刚载入时 DefaultSpriteID
                     // 可能仍是 0，此时才退回模板 sprite id，不能把它当成当前枪的唯一来源。
                     resource.spriteId = gun.DefaultSpriteID;
@@ -2773,7 +2779,10 @@ namespace EtgMultiplayer
                 }
                 if (formCollection == null) return null;
                 GunVisualResource resource = new GunVisualResource {
-                    nativeGun = formGun, collection = formCollection, spriteId = baseSprite };
+                    spriteSource = formGun,
+                    nativeGun = pickupWireMap != null && pickupWireMap.ShadowGun(gunId) == template
+                        && pickupWireMap.ShadowGun(formGun.PickupObjectId) == formGun ? formGun : null,
+                    collection = formCollection, spriteId = baseSprite };
                 if (provenFormGunVisuals.Count >= GunVisualCacheCapacity) provenFormGunVisuals.Clear();
                 provenFormGunVisuals[key] = resource;
                 return resource;

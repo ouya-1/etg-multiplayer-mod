@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace EtgMultiplayer
 {
     // Created once per installed content snapshot. No string lookup on gameplay paths.
-    internal sealed class CompatPickupWireMap
+    internal sealed partial class CompatPickupWireMap
     {
         // Vanilla Objects slots, not a blanket range: 136 of 824 are empty. Source and
         // executable table cross-check: gun-sync-discovery-20261017/resource-verification.json.

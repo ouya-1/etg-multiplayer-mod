@@ -1284,6 +1284,8 @@ namespace EtgMultiplayer
         {
             Log = Logger;
             Instance = this;
+            new Harmony(PluginGuid).Patch(AccessTools.PropertyGetter(typeof(PickupObjectDatabase), "Instance"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveStockPickupLoad"));
             // #82: the native two-process run never emitted BeholsterChildBootstrap's log.
             // Install the additive boss-child hooks from the actual plugin lifecycle instead of
             // relying on that standalone Unity runtime attribute; both methods are idempotent.

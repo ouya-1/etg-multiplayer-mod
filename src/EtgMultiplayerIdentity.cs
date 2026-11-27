@@ -355,7 +355,10 @@ namespace EtgMultiplayer
                         CompatPickupCatalog catalog = CompatPickupDiscovery.Build(pickupDb.Objects, CompatApi.Pickups);
                         pickupWireMap = CompatPickupWireMap.Build(pickupDb.Objects, catalog);
                         if (pickupWireMap != null && !pickupWireMap.HasUnnamedExternal && !pickupWireMap.HasWideLocalIds)
+                        {
+                            pickupWireMap.BindShadowGuns(pickupDb.Objects, stockShadowGuns, catalog, CompatApi.ShadowSafeGunIds);
                             CompatApi.InstalledPickups = catalog;
+                        }
                         else
                         {
                             // The installed table cannot be represented. Cache the refusal
