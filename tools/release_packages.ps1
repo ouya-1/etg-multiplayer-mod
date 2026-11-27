@@ -3,15 +3,13 @@
 .SYNOPSIS
 Build or inspect release ZIPs without installing, launching, or fetching anything.
 .DESCRIPTION
-Build requires ProductDll and NotesDirectory. Verify requires PluginZip and FullZip.
-Build optionally accepts NativeBridgeDll and NativeBridgeStamp together to replace
-the inherited full-package bridge and add etgm_native/ to the plugin upgrade ZIP.
-Install that directory alongside the root plugin DLL under BepInEx/plugins.
-For a release whose bridge was rebuilt, pass RequireBridgeBuildId with that
-bridge's build stamp ID in both Build and Verify (v0.378.0 used 2026112601): it
-requires a bridge upgrade in both packages with that build stamp ID. Without it,
-legacy plugin ZIPs without a bridge remain supported. ABI/build ID checks read
-the stamp; PE checks inspect callable exports without executing the bridge.
+Build requires ProductDll, NotesDirectory, NativeBridgeDll and NativeBridgeStamp.
+Verify requires PluginZip and FullZip. Both packages must supply this source tree's
+x64 bridge and build stamp. The full ZIP replaces the previous bridge; extract the
+plugin ZIP (including etgm_native/) into BepInEx/plugins, overwriting older files.
+RequireBridgeBuildId is optional: it asserts the source build ID, not an override.
+Use the script at the historical release tag to reproduce its packaging rules.
+PE/stamp checks inspect package data without loading or executing the bridge.
 Both modes require the actual previous full ZIP, Version, Compat, CecilAssembly,
 and a new OutputDirectory. Build creates EtG-Multiplayer-v<Version>.zip and
 EtG-Multiplayer-v<Version>-full-<ReleaseDate>.zip; ReleaseDate defaults to today (yyyyMMdd);
@@ -52,7 +50,7 @@ $packages = [Collections.Generic.List[object]]::new()
 $report = [ordered]@{
     mode = $Mode; version = $Version; compat = $Compat; wire = 255
     previousFullZip = [IO.Path]::GetFullPath($PreviousFullZip)
-    requiredBridgeBuildId = $RequireBridgeBuildId
+    requiredBridgeBuildId = $null
     ok = $false; checks = 0; packages = $packages; failure = $null
     boundary = 'Package inspection only; no native execution, installation, network or byte-identity certification'
 }
@@ -207,51 +205,43 @@ function Check-Package([string]$Path, [string]$Kind, [string[]]$Inherited) {
                 }
                 $coreCount++
             }
-            foreach ($name in @('winhttp.dll', 'doorstop_config.ini', $bridgePath, "$bridgePath.build.txt", 'THIRD-PARTY-LICENSES.txt')) {
+            foreach ($name in @('winhttp.dll', 'doorstop_config.ini', 'THIRD-PARTY-LICENSES.txt')) {
                 Require ($index.ContainsKey($name)) "Missing runtime/license: $name"
             }
             $doorstop = $utf8.GetString((Read-Entry $index['doorstop_config.ini']))
             Require ($doorstop -match '(?im)^\s*enabled\s*=\s*true\s*$' -and
                 $doorstop -match '(?im)^\s*targetAssembly\s*=\s*BepInEx[\\/]core[\\/]BepInEx\.Preloader\.dll\s*$') 'Doorstop preloader configuration mismatch'
-            $loaderExports = [EtgmReleasePe]::CallableExports((Read-Entry $index['winhttp.dll']))
+            $loader = [EtgmReleasePe]::new((Read-Entry $index['winhttp.dll']))
             foreach ($name in @('WinHttpOpen', 'WinHttpOpenRequest', 'WinHttpConnect', 'WinHttpSendRequest', 'WinHttpReceiveResponse', 'WinHttpCloseHandle')) {
-                Require ($loaderExports.Contains($name)) "Missing loader export: $name"
+                Require ($loader.Exports.Contains($name)) "Missing loader export: $name"
             }
             $licenses = $utf8.GetString((Read-Entry $index['THIRD-PARTY-LICENSES.txt']))
             foreach ($name in @('Bepis', 'Andreas Pardeike', 'Jb Evain', '0x0ade', 'CC0')) {
                 Require ($licenses.Contains($name)) "Missing third-party license notice: $name"
             }
         }
-        $bridgeBuildId = $null
-        if ($RequireBridgeBuildId -or $index.ContainsKey($packageBridgePath) -or $index.ContainsKey("$packageBridgePath.build.txt")) {
-            Require ($index.ContainsKey($packageBridgePath) -and $index.ContainsKey("$packageBridgePath.build.txt")) `
-                "$Kind requires bridge DLL and build stamp together"
-            $stamp = $utf8.GetString((Read-Entry $index["$packageBridgePath.build.txt"]))
-            $stampFields = @{}
-            foreach ($field in @('abiVersion', 'buildId', 'sdkHeaderId')) {
-                $fieldMatches = [regex]::Matches($stamp, "(?m)^${field}=([^\r\n]*)\r?$")
-                Require ($fieldMatches.Count -eq 1) "$Kind bridge stamp requires one $field field"
-                $stampFields[$field] = $fieldMatches[0].Groups[1].Value.Trim()
-            }
-            Require ($stampFields.abiVersion -ceq '5' -and $stampFields.buildId -match '^\d+$' -and
-                $stampFields.sdkHeaderId -match '^\S+$') "$Kind bridge build stamp metadata missing or wrong ABI"
-            foreach ($field in @('moduleBytes', 'moduleSha256')) {
-                $fieldMatches = [regex]::Matches($stamp, "(?m)^${field}=([^\r\n]*)\r?$")
-                Require ($fieldMatches.Count -eq 1) "$Kind bridge stamp requires one $field field"
-                $stampFields[$field] = $fieldMatches[0].Groups[1].Value.Trim()
-            }
-            [uint32]$parsedBuildId = 0
-            [long]$parsedModuleBytes = 0
-            Require ([uint32]::TryParse($stampFields.buildId, [ref]$parsedBuildId) -and $parsedBuildId -gt 0 -and
-                [long]::TryParse($stampFields.moduleBytes, [ref]$parsedModuleBytes) -and $parsedModuleBytes -gt 0 -and
-                $stampFields.moduleSha256.Length -gt 0) "$Kind bridge stamp runtime metadata is invalid"
-            $bridgeBuildId = $stampFields.buildId
-            if ($RequireBridgeBuildId) {
-                Require ($bridgeBuildId -ceq $RequireBridgeBuildId) "$Kind bridge build ID mismatch: expected $RequireBridgeBuildId, got $bridgeBuildId"
-            }
-            $bridgeExports = [EtgmReleasePe]::CallableExports((Read-Entry $index[$packageBridgePath]))
-            foreach ($name in $bridgeNames) { Require ($bridgeExports.Contains($name)) "$Kind missing callable bridge export: $name" }
+        Require ($index.ContainsKey($packageBridgePath) -and $index.ContainsKey("$packageBridgePath.build.txt")) `
+            "$Kind requires bridge DLL and build stamp together"
+        $stamp = $utf8.GetString((Read-Entry $index["$packageBridgePath.build.txt"]))
+        $stampFields = @{}
+        foreach ($field in @('abiVersion', 'buildId', 'sdkHeaderId', 'moduleBytes', 'moduleSha256')) {
+            $fieldMatches = [regex]::Matches($stamp, "(?m)^${field}=([^\r\n]*)\r?$")
+            Require ($fieldMatches.Count -eq 1) "$Kind bridge stamp requires one $field field"
+            $stampFields[$field] = $fieldMatches[0].Groups[1].Value.Trim()
         }
+        Require ($stampFields.abiVersion -ceq '5' -and $stampFields.sdkHeaderId -match '^\S+$') "$Kind bridge build stamp metadata missing or wrong ABI"
+        [uint32]$parsedBuildId = 0
+        [long]$parsedModuleBytes = 0
+        Require ([uint32]::TryParse($stampFields.buildId, [ref]$parsedBuildId) -and $parsedBuildId -gt 0 -and
+            [long]::TryParse($stampFields.moduleBytes, [ref]$parsedModuleBytes) -and $parsedModuleBytes -gt 0 -and
+            $stampFields.moduleSha256.Length -gt 0) "$Kind bridge stamp runtime metadata is invalid"
+        $bridgeBuildId = $stampFields.buildId
+        Require ($bridgeBuildId -ceq $sourceBuildId) "$Kind bridge build ID mismatch: expected $sourceBuildId, got $bridgeBuildId"
+        $bridgeEntry = $index[$packageBridgePath]
+        Require ($bridgeEntry.Length -eq $parsedModuleBytes) "$Kind bridge DLL size differs from its stamp"
+        $bridge = [EtgmReleasePe]::new((Read-Entry $bridgeEntry))
+        Require ($bridge.ImageVersion -eq $parsedBuildId) "$Kind bridge PE ImageVersion $($bridge.ImageVersion) differs from stamp build ID $bridgeBuildId"
+        foreach ($name in $bridgeNames) { Require ($bridge.Exports.Contains($name)) "$Kind missing callable bridge export: $name" }
         $packages.Add([ordered]@{ kind = $Kind; path = $Path; pluginVersion = $product.pluginVersion
             wire = $product.constants['Revision']; compat = $product.constants['CompatibilityRevision']
             spriteResources = $product.spriteCount; coreAssemblies = $coreCount; bridgeBuildId = $bridgeBuildId })
@@ -260,10 +250,17 @@ function Check-Package([string]$Path, [string]$Kind, [string[]]$Inherited) {
 
 $previous = $null
 try {
-    Require ([bool]$NativeBridgeDll -eq [bool]$NativeBridgeStamp) 'NativeBridgeDll and NativeBridgeStamp must be supplied together'
-    Require ($Mode -eq 'Build' -or -not $NativeBridgeDll) 'NativeBridgeDll and NativeBridgeStamp are Build inputs; Verify inspects packaged bridges'
-    if ($Mode -eq 'Build' -and $RequireBridgeBuildId) {
-        Require ([bool]$NativeBridgeDll) 'Build with RequireBridgeBuildId requires NativeBridgeDll and NativeBridgeStamp'
+    $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../native/steamnet_bridge/src/etgm_steamnet_bridge.cpp') -Raw
+    $buildIdMatch = [regex]::Match($source, '(?m)^#define[ \t]+EGMT_BUILD_ID[ \t]+(\d+)u?\s*$')
+    Require $buildIdMatch.Success 'Native source is missing EGMT_BUILD_ID'
+    $sourceBuildId = $buildIdMatch.Groups[1].Value
+    $report.requiredBridgeBuildId = $sourceBuildId
+    Require (-not $RequireBridgeBuildId -or $RequireBridgeBuildId -ceq $sourceBuildId) `
+        "RequireBridgeBuildId cannot override the native source build ID $sourceBuildId"
+    if ($Mode -eq 'Build') {
+        Require ([bool]$NativeBridgeDll -and [bool]$NativeBridgeStamp) 'Build requires NativeBridgeDll and NativeBridgeStamp'
+    } else {
+        Require (-not $NativeBridgeDll -and -not $NativeBridgeStamp) 'NativeBridgeDll and NativeBridgeStamp are Build inputs; Verify inspects packaged bridges'
     }
     Add-Type -Path (Resolve-Path -LiteralPath $CecilAssembly).Path
     if (-not ('EtgmReleasePe' -as [type])) {
@@ -272,9 +269,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-public static class EtgmReleasePe
+public sealed class EtgmReleasePe
 {
-    public static HashSet<string> CallableExports(byte[] data)
+    public readonly HashSet<string> Exports = new HashSet<string>(StringComparer.Ordinal);
+    public readonly uint ImageVersion;
+    public EtgmReleasePe(byte[] data)
     {
         if (data[0] != 77 || data[1] != 90) throw new InvalidDataException("Missing DOS header");
         int header = BitConverter.ToInt32(data, 60);
@@ -283,6 +282,9 @@ public static class EtgmReleasePe
         int count = BitConverter.ToUInt16(data, header + 6);
         int optional = header + 24;
         if (BitConverter.ToUInt16(data, optional) != 0x20b) throw new InvalidDataException("Expected PE32+");
+        if ((BitConverter.ToUInt16(data, header + 22) & 0x2000) == 0) throw new InvalidDataException("Expected PE DLL");
+        // build_bridge.ps1 links /VERSION:<buildId high 16>.<low 16>.
+        ImageVersion = ((uint)BitConverter.ToUInt16(data, optional + 44) << 16) | BitConverter.ToUInt16(data, optional + 46);
         int sections = optional + BitConverter.ToUInt16(data, header + 20);
         Func<uint, int> locate = address => {
             for (int index = 0; index < count; index++) {
@@ -296,8 +298,7 @@ public static class EtgmReleasePe
         };
         uint exportAddress = BitConverter.ToUInt32(data, optional + 112);
         uint exportSize = BitConverter.ToUInt32(data, optional + 116);
-        var result = new HashSet<string>(StringComparer.Ordinal);
-        if (exportAddress == 0) return result;
+        if (exportAddress == 0) return;
         int table = locate(exportAddress);
         uint functionCount = BitConverter.ToUInt32(data, table + 20);
         uint nameCount = BitConverter.ToUInt32(data, table + 24);
@@ -318,24 +319,24 @@ public static class EtgmReleasePe
                 uint size = Math.Max(BitConverter.ToUInt32(data, section + 8), BitConverter.ToUInt32(data, section + 16));
                 callable = target >= start && target - start < size && (BitConverter.ToUInt32(data, section + 36) & 0x20000000) != 0;
             }
-            if (callable) result.Add(name);
+            if (callable) Exports.Add(name);
         }
-        return result;
     }
 }
 '@
     }
     $previous = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $PreviousFullZip).Path)
     $priorIndex = Read-ZipIndex $previous
-    $inherited = @($priorIndex.Keys | Where-Object { (Is-Runtime $_) -or (Is-License $_) })
+    # These two entries always come from the new build, never the previous full ZIP.
+    $inherited = @($priorIndex.Keys | Where-Object {
+        $_ -notin @($bridgePath, "$bridgePath.build.txt") -and ((Is-Runtime $_) -or (Is-License $_))
+    })
     if ($Mode -eq 'Build') {
         Require ([bool]$ProductDll -and [bool]$NotesDirectory) 'Build requires ProductDll and NotesDirectory'
         $productPath = (Resolve-Path -LiteralPath $ProductDll).Path
         $notesRoot = (Resolve-Path -LiteralPath $NotesDirectory).Path
-        if ($NativeBridgeDll) {
-            $nativeDllPath = (Resolve-Path -LiteralPath $NativeBridgeDll).Path
-            $nativeStampPath = (Resolve-Path -LiteralPath $NativeBridgeStamp).Path
-        }
+        $nativeDllPath = (Resolve-Path -LiteralPath $NativeBridgeDll).Path
+        $nativeStampPath = (Resolve-Path -LiteralPath $NativeBridgeStamp).Path
         $notes = @(Get-ChildItem -LiteralPath $notesRoot -File | Where-Object { $_.Extension -in @('.txt', '.md') })
         foreach ($name in $requiredNotes) { Require ($name -cin $notes.Name) "Missing note input: $name" }
         $PluginZip = Join-Path $outputRoot "EtG-Multiplayer-v$Version.zip"
@@ -346,7 +347,6 @@ public static class EtgmReleasePe
             try {
                 if ($kind -eq 'full') {
                     foreach ($name in $inherited) {
-                        if ($NativeBridgeDll -and $name -in @($bridgePath, "$bridgePath.build.txt")) { continue }
                         $stream = $priorIndex[$name].Open()
                         try { Copy-ZipEntry $destination $name $stream } finally { $stream.Dispose() }
                     }
@@ -354,13 +354,11 @@ public static class EtgmReleasePe
                 $productName = if ($kind -eq 'plugin') { 'EtgMultiplayerMod.dll' } else { $fullProductPath }
                 $stream = [IO.File]::OpenRead($productPath)
                 try { Copy-ZipEntry $destination $productName $stream } finally { $stream.Dispose() }
-                if ($NativeBridgeDll) {
-                    $packageBridgePath = if ($kind -eq 'plugin') { $pluginBridgePath } else { $bridgePath }
-                    $stream = [IO.File]::OpenRead($nativeDllPath)
-                    try { Copy-ZipEntry $destination $packageBridgePath $stream } finally { $stream.Dispose() }
-                    $stream = [IO.File]::OpenRead($nativeStampPath)
-                    try { Copy-ZipEntry $destination "$packageBridgePath.build.txt" $stream } finally { $stream.Dispose() }
-                }
+                $packageBridgePath = if ($kind -eq 'plugin') { $pluginBridgePath } else { $bridgePath }
+                $stream = [IO.File]::OpenRead($nativeDllPath)
+                try { Copy-ZipEntry $destination $packageBridgePath $stream } finally { $stream.Dispose() }
+                $stream = [IO.File]::OpenRead($nativeStampPath)
+                try { Copy-ZipEntry $destination "$packageBridgePath.build.txt" $stream } finally { $stream.Dispose() }
                 foreach ($note in $notes) {
                     if ($kind -eq 'full') { Require ($note.Name -notin $inherited) "New notes collide with inherited license: $($note.Name)" }
                     $stream = [IO.File]::OpenRead($note.FullName)
