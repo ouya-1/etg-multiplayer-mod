@@ -398,6 +398,7 @@ namespace EtgMultiplayer
         // is monotonic across floors by design.
         private void ResetRemotePoseState(string reason)
         {
+            coopSignals.Clear();
             ClearSuperhotClock();
             ClearCompanionPetting();
             ClearPlayerBurnBurst();
@@ -881,6 +882,7 @@ namespace EtgMultiplayer
         private void DiscardConnectionWork(Peer connection)
         {
             if (connection == null) return;
+            if (IsClient) coopSignals.Clear(); // Losing the host route also retires signals relayed from other seats.
             connection.lastSentStamp = 0u;
             connection.lastPeerStamp = 0u;
             connection.rttMs = -1f;
@@ -935,6 +937,7 @@ namespace EtgMultiplayer
 
         private void RemoveRemotePlayer(int slot)
         {
+            coopSignals.Remove(slot);
             ClearPlayerCigaretteSlot(slot);
             ClearPlayerDownwellAfterImageSlot(slot);
             ClearPlayerBurnBurstSlot(slot);
@@ -1008,6 +1011,7 @@ namespace EtgMultiplayer
 
         private void ClearRemotePlayers()
         {
+            coopSignals.Clear();
             foreach (int slot in remotePlayers.Keys) ClearPlayerCigaretteSlot(slot);
             foreach (int slot in remotePlayers.Keys) ClearPlayerDownwellAfterImageSlot(slot);
             ClearCompanionPetting();

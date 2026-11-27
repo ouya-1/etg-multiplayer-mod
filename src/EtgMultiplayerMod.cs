@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.381.0";
+        public const string PluginVersion = "0.382.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -7463,6 +7463,7 @@ namespace EtgMultiplayer
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
             // #639：玩家着火跨阈值红径向爆点（主机 → 全体；客机只调原生同一串粒子调用）。
             else if (type == PlayerBurnBurstWire.Message) { if (IsClient) HandlePlayerBurnBurst(data); }
+            else if (type == CoopSignalWire.Message) { if (IsClient) HandleCoopSignal(data); }
             // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
             else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
             else if (type == PlayerDustWire.Message) { if (IsClient) HandlePlayerDust(data); }
@@ -7629,6 +7630,7 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case CoopSignalWire.Message: return CoopSignalWire.ValidPayload(data);
                 case ProjectileDestroyAudioWire.Message: return ProjectileDestroyAudioWire.Valid(data, ProtocolRevision);
                 case NpcOxSourceWire.Message:
                     return NpcOxSourceWire.IsValid(data, ProtocolRevision);

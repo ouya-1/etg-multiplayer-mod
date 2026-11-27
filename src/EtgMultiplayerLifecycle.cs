@@ -1733,6 +1733,7 @@ namespace EtgMultiplayer
 
         private void PrepareCoopFloorLoad(int floor)
         {
+            coopSignals.Clear();
             ClearBossRevival();
             ClearChestRevival();
             SetCoopChestMode(false);
@@ -1783,6 +1784,7 @@ namespace EtgMultiplayer
 
         private void ResetCoopSession()
         {
+            coopSignals.Clear();
             ClearBossRevival();
             ClearChestRevival();
             SetCoopChestMode(false);
