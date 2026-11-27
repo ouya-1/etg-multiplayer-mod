@@ -1,0 +1,26 @@
+using System;
+using System.Collections.Generic;
+using EtgMultiplayer;
+public class PickupObject { public int PickupObjectId; public EncounterTrackable encounterTrackable; public T GetComponent<T>() where T:class { return null; } }
+public class Gun : PickupObject { }
+public class EncounterTrackable { public string EncounterGuid; }
+public class EnemyDatabaseEntry { public string myGuid; }
+public class EnemyDatabase { public static EnemyDatabase Instance = new EnemyDatabase(); public List<EnemyDatabaseEntry> Entries=new List<EnemyDatabaseEntry>(); }
+public class PickupObjectDatabase { public static int Touches; static readonly PickupObjectDatabase Db=new PickupObjectDatabase(); public static PickupObjectDatabase Instance { get { Touches++; return Db; } } public List<PickupObject> Objects=new List<PickupObject>(); }
+namespace EtgMultiplayer {
+    public static class ContentManifest { public static uint Fingerprint(IList<string> e,IList<int> g){return 42u;} }
+    public partial class EtgMultiplayerPlugin {
+        CompatPickupWireMap pickupWireMap; bool contentFingerprintReady; uint contentFingerprint; string contentFingerprintError,contentFingerprintDetail;
+        static void LogBoth(string s) { }
+        static int Main() {
+            var plugin=new EtgMultiplayerPlugin();
+            if(plugin.LocalContentFingerprint()!=0u) return 1;
+            var db=PickupObjectDatabase.Instance; EnemyDatabase.Instance.Entries.Add(new EnemyDatabaseEntry{myGuid="enemy"});
+            for(int i=0;i<=65535;i++){ db.Objects.Add(i==0 ? new Gun{PickupObjectId=0} : new PickupObject{PickupObjectId=i}); if(i>=824) CompatApi.RegisterPickup("m:"+i,i); }
+            int before=PickupObjectDatabase.Touches;
+            if(plugin.LocalContentFingerprint()!=0u || PickupObjectDatabase.Touches!=before+1 || plugin.contentFingerprintDetail.IndexOf("exceeds",StringComparison.Ordinal)<0 || plugin.pickupWireMap!=null) {Console.WriteLine("FAIL initial-retry-and-refusal"); return 1;}
+            if(plugin.LocalContentFingerprint()!=0u || PickupObjectDatabase.Touches!=before+1){Console.WriteLine("FAIL permanent-capacity-refusal-rescanned"); return 1;}
+            Console.WriteLine("PASS deferred-db-retried; oversized-table-refused-once"); return 0;
+        }
+    }
+}

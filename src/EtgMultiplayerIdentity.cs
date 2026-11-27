@@ -304,6 +304,7 @@ namespace EtgMultiplayer
         // The content this install can serve/resolve: enemy prefabs it can load
         // and guns it can spawn bullets from.  Computed once; both sides of a
         // matching install derive the same value because the order is canonical.
+        private CompatPickupWireMap pickupWireMap;
         private bool contentFingerprintReady;
         private uint contentFingerprint;
         // Why the manifest is not ready yet (`enemies=N guns=M` plus the load
@@ -349,7 +350,19 @@ namespace EtgMultiplayer
                     foreach (PickupObject item in pickupDb.Objects)
                         if (item is Gun) guns.Add(item.PickupObjectId);
                     if (guids.Count != 0 && guns.Count != 0)
-                        CompatApi.InstalledPickups = CompatPickupDiscovery.Build(pickupDb.Objects, CompatApi.Pickups);
+                    {
+                        CompatPickupCatalog catalog = CompatPickupDiscovery.Build(pickupDb.Objects, CompatApi.Pickups);
+                        pickupWireMap = CompatPickupWireMap.Build(pickupDb.Objects, catalog);
+                        if (pickupWireMap != null) CompatApi.InstalledPickups = catalog;
+                        else
+                        {
+                            // The installed table cannot fit on the wire. Cache the refusal
+                            // (zero), not a partial map, so Hello retries don't rebuild it.
+                            contentFingerprintDetail = "pickup table exceeds wire ID range";
+                            contentFingerprintReady = true;
+                            return 0u;
+                        }
+                    }
                 }
             }
             catch (Exception e) { contentFingerprintError = e.Message; }
@@ -357,7 +370,7 @@ namespace EtgMultiplayer
             // would freeze a fingerprint that differs from the peer's - a real run
             // showed exactly that, every hello refused because the host answered
             // before the content databases existed.
-            if (guids.Count == 0 || guns.Count == 0 || CompatApi.InstalledPickups == null)
+            if (guids.Count == 0 || guns.Count == 0 || pickupWireMap == null)
             {
                 contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count
                     + (string.IsNullOrEmpty(contentFingerprintError)

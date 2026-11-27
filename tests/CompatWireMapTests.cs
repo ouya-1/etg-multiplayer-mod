@@ -1,0 +1,44 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Globalization;
+using EtgMultiplayer;
+
+public class PickupObject { public int PickupObjectId; }
+internal static class CompatWireMapTests
+{
+    static int checks, failures;
+    static void Check(bool ok, string label) { ++checks; if (!ok) { ++failures; Console.WriteLine("FAIL " + label); } }
+    static List<PickupObject> Slots(int count) { var list = new List<PickupObject>(count); for(int i=0;i<count;i++) list.Add(null); return list; }
+    static void Put(List<PickupObject> slots,int i) { slots[i] = new PickupObject { PickupObjectId=i }; }
+    static int Main(string[] args)
+    {
+        // Independent stock-slot oracle from the checked-in native asset survey.
+        string expected = File.ReadAllText(args[0]).Trim();
+        var table = Slots(expected.Length); for(int i=0;i<table.Count;i++) Put(table,i);
+        var full = CompatPickupWireMap.Build(table, new CompatPickupCatalog());
+        bool stockOK = true; int count = 0;
+        for(int i=0;i<expected.Length;i++) { bool stock=expected[i]=='1'; if(stock) count++; int want=stock?i:-1; stockOK &= full.ToWirePickupId(i)==want && full.FromWirePickupId(i)==want; }
+        Check(expected.Length==824 && count==688 && stockOK, "824-stock-slots-with-136-holes");
+        var a=Slots(832); var b=Slots(832);
+        foreach(int i in new int[]{0,11,823,827,828}) { Put(a,i); Put(b,i); }
+        var ar=new CompatPickupCatalog(); var br=new CompatPickupCatalog();
+        ar.Register("mod:z",11); ar.Register("mod:A",827); br.Register("mod:A",11); br.Register("mod:z",827);
+        var host=CompatPickupWireMap.Build(a,ar); var peer=CompatPickupWireMap.Build(b,br);
+        Check(host.ToWirePickupId(0)==0 && peer.FromWirePickupId(823)==823,"installed-stock-unchanged");
+        Check(host.ToWirePickupId(827)==824 && host.ToWirePickupId(11)==825,"ordinal-not-slot-order");
+        Check(peer.FromWirePickupId(host.ToWirePickupId(11))==827 && host.FromWirePickupId(peer.ToWirePickupId(11))==827,"both-directions-swapped");
+        Check(host.ToWirePickupId(828)==-1 && host.FromWirePickupId(828)==-1 && host.FromWirePickupId(11)==-1,"unknown-external-and-hole-refused");
+        Check(host.FromWirePickupId(1)==-1 && host.ToWirePickupId(1)==-1,"absent-stock-refused");
+        foreach(int bad in new int[]{-1,int.MinValue,65535,65536,int.MaxValue}) Check(peer.FromWirePickupId(bad)==-1,"wire-out-of-range");
+        b[823].PickupObjectId=12; Check(CompatPickupWireMap.Build(b,br).FromWirePickupId(823)==-1,"forged-local-slot");
+        // Exercise the exact capacity, then one excess key. No partial table or ID wrap.
+        var huge=Slots(65536); var r=new CompatPickupCatalog();
+        for(int i=824;i<65535;i++) { Put(huge,i); r.Register("m:"+i.ToString("D5",CultureInfo.InvariantCulture),i); }
+        var limit=CompatPickupWireMap.Build(huge,r);
+        Check(limit!=null && limit.FromWirePickupId(65534)==65534 && limit.ToWirePickupId(65534)==65534,"final-representable-id");
+        Put(huge,65535); r.Register("m:last",65535);
+        Check(CompatPickupWireMap.Build(huge,r)==null,"excess-capacity-no-partial-map");
+        Console.WriteLine("checks="+checks+" failures="+failures); return failures==0 ? 0 : 1;
+    }
+}

@@ -1,0 +1,64 @@
+using System;
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    // Created once per installed content snapshot. No string lookup on gameplay paths.
+    internal sealed class CompatPickupWireMap
+    {
+        // Vanilla Objects slots, not a blanket range: 136 of 824 are empty. Source and
+        // executable table cross-check: gun-sync-discovery-20261017/resource-verification.json.
+        private static readonly byte[] StockSlots = {
+            0xFF,0xF7,0xFF,0xFF,0xFB,0xAF,0xFE,0xFF,0xFF,0xF7,0xFF,0xFF,0x5F,0xFF,0xDF,0xFF,
+            0xFF,0xD7,0xFE,0xFF,0xFF,0xF7,0xFF,0xCD,0xF2,0xFF,0x77,0xE9,0xFB,0xA5,0xFF,0xFF,
+            0xDD,0xE9,0xFF,0xF3,0xFF,0xBF,0xFF,0x5F,0xEF,0xFF,0xFF,0xFF,0xFF,0xFD,0xF7,0xFF,
+            0x4B,0xFF,0xDF,0xFE,0xE7,0xAF,0xFF,0xBF,0x7F,0xF7,0xFF,0xFF,0xFF,0xFF,0xFA,0xDF,
+            0xFF,0xFB,0xBF,0xFF,0xC7,0x40,0xFC,0xFF,0x1F,0x00,0xFE,0xBF,0xFF,0xFF,0xCF,0x77,
+            0xBB,0xDF,0xFF,0xDF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFB,0xFF,0x0F,
+            0x00,0x00,0x00,0x00,0xC0,0xFF,0xFF
+        };
+        internal const int FirstExternal = 824;
+        private readonly Dictionary<int,int> toWire = new Dictionary<int,int>();
+        private readonly Dictionary<int,int> fromWire = new Dictionary<int,int>();
+
+        internal static CompatPickupWireMap Build(List<PickupObject> items, CompatPickupCatalog catalog)
+        {
+            var map = new CompatPickupWireMap();
+            var external = new SortedDictionary<string,int>(StringComparer.Ordinal);
+            for (int i = 0; i < items.Count; i++)
+            {
+                PickupObject item = items[i];
+                if (item == null || item.PickupObjectId != i) continue;
+                string key;
+                if (i < FirstExternal && (StockSlots[i >> 3] & (1 << (i & 7))) != 0)
+                {
+                    map.toWire.Add(i, i);
+                    map.fromWire.Add(i, i);
+                }
+                else if (catalog.TryGetKey(i, out key)) external.Add(key, i);
+            }
+            // 0xffff stays available as a no-pickup sentinel. Never install a partial
+            // table: which side truncates must not affect what a received ID means.
+            if (external.Count > ushort.MaxValue - FirstExternal) return null;
+            int wire = FirstExternal;
+            foreach (KeyValuePair<string,int> entry in external)
+            {
+                map.toWire.Add(entry.Value, wire);
+                map.fromWire.Add(wire++, entry.Value);
+            }
+            return map;
+        }
+
+        internal int ToWirePickupId(int localId)
+        {
+            int wire;
+            return toWire.TryGetValue(localId, out wire) ? wire : -1;
+        }
+
+        internal int FromWirePickupId(int wireId)
+        {
+            int local;
+            return fromWire.TryGetValue(wireId, out local) ? local : -1;
+        }
+    }
+}
