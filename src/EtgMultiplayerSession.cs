@@ -89,6 +89,8 @@ namespace EtgMultiplayer
                     if (InnerTypeOf(data) == MsgGoopChunk) srcMismatchChunk++;
                     return;
                 }
+                if (type == MsgSlotAssign && (LocalContentFingerprint() == 0u || !CompatCatalogHello.Matches(data,
+                    TeamEntryWire.AssignmentSize, pickupWireMap.HasExternal, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp))) return;
                 if (type == MsgIdentity)
                 {
                     HandleIdentityAnnouncement(data, from);

@@ -5,6 +5,7 @@ using System.Globalization;
 using EtgMultiplayer;
 
 public class PickupObject { public int PickupObjectId; }
+public class Gun : PickupObject { }
 internal static class CompatWireMapTests
 {
     static int checks, failures;
@@ -25,6 +26,12 @@ internal static class CompatWireMapTests
         var ar=new CompatPickupCatalog(); var br=new CompatPickupCatalog();
         ar.Register("mod:z",11); ar.Register("mod:A",827); br.Register("mod:A",11); br.Register("mod:z",827);
         var host=CompatPickupWireMap.Build(a,ar); var peer=CompatPickupWireMap.Build(b,br);
+        Check(host.CatalogStamp==peer.CatalogStamp && host.LayoutStamp!=peer.LayoutStamp,"stable-set-but-different-raw-layout");
+        Check(host.HasExternal && host.HasUnnamedExternal,"unknown-external-not-stock");
+        var alternate=new CompatPickupCatalog(); alternate.Register("mod:A",827); alternate.Register("mod:Z",11);
+        Check(CompatPickupWireMap.Build(a,alternate).CatalogStamp!=host.CatalogStamp,"same-ids-different-keys");
+        a[827]=new Gun {PickupObjectId=827};
+        Check(CompatPickupWireMap.Build(a,ar).CatalogStamp!=host.CatalogStamp,"gun-vs-item");
         Check(host.ToWirePickupId(0)==0 && peer.FromWirePickupId(823)==823,"installed-stock-unchanged");
         Check(host.ToWirePickupId(827)==824 && host.ToWirePickupId(11)==825,"ordinal-not-slot-order");
         Check(peer.FromWirePickupId(host.ToWirePickupId(11))==827 && host.FromWirePickupId(peer.ToWirePickupId(11))==827,"both-directions-swapped");

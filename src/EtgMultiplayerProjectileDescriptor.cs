@@ -311,7 +311,7 @@ namespace EtgMultiplayer
         public static bool IsHelloShape(byte[] data, byte revision)
         {
             if (data == null) return false;
-            if (data.Length != HelloSize) return false;
+            if (data.Length != HelloSize && data.Length != HelloSize + 16) return false;
             return data[6] == revision;
         }
 

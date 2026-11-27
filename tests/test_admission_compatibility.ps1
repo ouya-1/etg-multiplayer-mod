@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$SourceRoot,
     [Parameter(Mandatory)][string]$Out,
     [string]$ParserDirectory,
-    [ValidateSet('none','hello-compatibility','assignment-compatibility','ignore-offer')][string]$NegativeControl='none'
+    [ValidateSet('none','hello-compatibility','assignment-compatibility','ignore-offer','ignore-catalog-layout')][string]$NegativeControl='none'
 )
 $ErrorActionPreference='Stop'
 if($PSVersionTable.PSVersion.Major -lt 7){throw 'POWERSHELL_7_REQUIRED'}
@@ -50,17 +50,19 @@ try{
     $rawTeam=Raw380 $rawTeam
     function HelloWriter([string]$source,[string]$name){
         $hello=(Member $source 'MethodDeclarationSyntax' 'TickParticipantHello').Body.ToString()
-        $start=$hello.IndexOf('byte[] packet = new byte[ContentManifest.HelloSize];')
+        $start=$hello.IndexOf('byte[] packet = new byte[ContentManifest.HelloSize')
         $end=$hello.IndexOf('SendTo(packet, manualPeer);',$start)
         if($start -lt 0 -or $end -lt 0){throw 'HELLO_CONSTRUCTION_SHAPE'}
         return 'private void '+$name+'(){uint content = LocalContentFingerprint();'+$hello.Substring($start,$end-$start+'SendTo(packet, manualPeer);'.Length)+'}'
     }
     function AssignmentReader([string]$source,[string]$name,[string]$wire){
         $client=(Member $source 'MethodDeclarationSyntax' 'HandlePacket').Body.Statements | Where-Object { $_.Condition -and $_.Condition.ToString() -ceq 'IsClient' }
+        $wireGate = @($client.Statement.Statements | Where-Object { $_.Condition -and $_.Condition.ToString().StartsWith('type == MsgSlotAssign && (LocalContentFingerprint()') })
+        if ($name -ceq 'ReceiveAssignment' -and $wireGate.Count -ne 1) {throw 'MISSING_CATALOG_RECEIPT_GATE'}
         $steps=@($client.Statement.Statements | Where-Object {
-            $_.ToString() -ceq 'Peer connection;' -or ($_.Condition -and $_.Condition.ToString() -cin @('!manualPeer.Equals(from)','!peers.TryGetValue(from, out connection)','type == MsgSlotAssign'))
+            ($_.Condition -and ($_.Condition.ToString().StartsWith('type == MsgSlotAssign && (LocalContentFingerprint()') -or $_.Condition.ToString() -cin @('!manualPeer.Equals(from)','!peers.TryGetValue(from, out connection)','type == MsgSlotAssign'))) -or $_.ToString() -ceq 'Peer connection;'
         })
-        if($steps.Count -ne 4){throw 'CLIENT_ASSIGNMENT_BOUNDARY_SHAPE'}
+        if($steps.Count -ne 4+$wireGate.Count){throw 'CLIENT_ASSIGNMENT_BOUNDARY_SHAPE'}
         return 'private void '+$name+'(byte[] data, PeerHandle from){if(!'+$wire+'.Valid(data, ProtocolRevision))return; byte type=data[4];'+(($steps | ForEach-Object { $_.ToString() }) -join "`n")+'}'
     }
     $hostHello=(Member $identity 'MethodDeclarationSyntax' 'HandleParticipantHello').ToString()
@@ -99,12 +101,22 @@ try{
         (Raw380 (Member $rawMod 'MethodDeclarationSyntax' 'BuildPacket').ToString()),(Raw380 (Member $rawMod 'MethodDeclarationSyntax' 'WritePacketHeader').ToString()),
         (Ingress $mod 'HelloIngress' $false),(Ingress $oldMod 'LegacyHelloIngress' $true),(Raw380 (Ingress $rawMod 'Raw380HelloIngress' $false)),
         'private static bool LegacyAssignmentValid(byte[] data,byte revision){return LegacyTeamEntryWire.Valid(data,revision);}')
+    $preCatalog='73f585e08a5126cb34cc797681f24ee2757ce2af'
+    $parts+= (Ingress (Old 'EtgMultiplayerMod.cs' $preCatalog) 'PreCatalog383Ingress' $false)
+    $preTeam=(Old 'EtgMultiplayerTeamEntryWire.cs' $preCatalog).Replace('class TeamEntryWire','class PreCatalog383Team').Replace('WireProtocol.CompatibilityRevision','383')
     $content=(Member $descriptor 'ClassDeclarationSyntax' 'ContentManifest').ToString()
     $oldContent=(Member $oldDescriptor 'ClassDeclarationSyntax' 'ContentManifest').ToString().Replace('class ContentManifest','class LegacyContentManifest')
     $oldTeam=$oldTeam.Replace('class TeamEntryWire','class LegacyTeamEntryWire')
     $fixture=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'AdmissionCompatibilityTests.cs'))
     $rawTypes='public static class Raw380Protocol {'+($rawFields -join "`n")+'}'+$rawDescriptor.ToString().Replace('class ContentManifest','class Raw380ContentManifest')
     $text=$fixture+"`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"+($parts -join "`n")+"`n} "+$content+"`n"+$oldContent+"`n"+$rawTypes+"`n}"+"`n"+$team+"`n"+$oldTeam+"`n"+$rawTeam
+    $catalogSource = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerCompatCatalogHello.cs'))
+    if($NegativeControl -eq 'ignore-catalog-layout') {
+        $needle = ' && BitConverter.ToUInt64(packet, offset+8) == layout'
+        if(!$catalogSource.Contains($needle)){throw 'CATALOG_LAYOUT_CONTROL_SHAPE'}
+        $catalogSource=$catalogSource.Replace($needle,'')
+    }
+    $text += "`n"+$preTeam+"`n"+$catalogSource.Replace('using System;','').Replace('BitConverter.','System.BitConverter.')
     [IO.File]::WriteAllText($generated,$text,[Text.UTF8Encoding]::new($false))
     $result.members=@('TickParticipantHello construction','HandleParticipantHello','BuildSlotAssignment','HandlePacket client source, connection and MsgSlotAssign','BuildPacket','WritePacketHeader','IsCompletePacket hello sections','ContentManifest','TeamEntryWire')
     $compiler=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -122,12 +134,13 @@ try{
     $foreignVersions=@(0,($compatibility-2),($compatibility-1),($compatibility+1))
     $sameGeneration=$compatibility -eq 380 # pre-capability peer compiled from $preCapability above
     $wanted=switch($NegativeControl){
+        'ignore-catalog-layout' { 'wrong offer before seat 72'; 'wrong receipt before binding 60' }
         'hello-compatibility' { $foreignVersions|ForEach-Object{"foreign compatibility refused $_"}; if(!$sameGeneration){'new host / old client refuses foreign hello before seat allocation'} }
         'assignment-compatibility' { $foreignVersions|ForEach-Object{"assignment foreign compatibility $_"}; if(!$sameGeneration){'old host / new client refuses foreign host assignment'}; 'foreign assignment compatibility preserves selection' }
         'ignore-offer' { if($sameGeneration){'new host / old client host selection'; 'new host / old client assignment echoes selection'; 'new host / old client client accepts and records selection'}; 'one host keeps capable and raw-only seats independent'; 'retained seat drops old transfer and echoes raw for unknown-only offer'; 'return to deflate discards raw sender' }
     }
     $expectedExit=if($wanted.Count){1}else{0}
-    $checkCount=if($sameGeneration){59}else{57}
+    $checkCount=if($sameGeneration){72}else{70}
     $summary='SUMMARY checks='+$checkCount+' failures='+$wanted.Count+' native=false'
     $ok=$rows.Count -eq $checkCount -and @($rows.name|Select-Object -Unique).Count -eq $checkCount -and $result.testExit -eq $expectedExit -and ($result.failures -join "`n") -ceq ($wanted -join "`n") -and @($lines|Where-Object{$_.ToString() -ceq $summary}).Count -eq 1
     $result.status=if($ok){'passed'}else{'failed'}

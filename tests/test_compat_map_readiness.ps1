@@ -9,5 +9,5 @@ $member=@($tree.GetRoot().DescendantNodes()|Where-Object{$_ -is [Microsoft.CodeA
 if($member.Count -ne 1){throw 'Product member not unique'}
 $path=Join-Path $out 'Member.cs'; [IO.File]::WriteAllText($path,('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'+$member[0].ToString()+'} }'))
 $exe=Join-Path $out 'ready.exe'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /target:exe "/out:$exe" $path (Join-Path $src 'EtgMultiplayerCompatPickups.cs') (Join-Path $src 'EtgMultiplayerCompatWireMap.cs') (Join-Path $src 'EtgMultiplayerCompatDiscovery.cs') (Join-Path $PSScriptRoot 'CompatMapReadinessTests.cs'); if($LASTEXITCODE){throw 'Readiness compile failed'}
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /target:exe "/out:$exe" $path (Join-Path $src 'EtgMultiplayerCompatCatalogHello.cs') (Join-Path $src 'EtgMultiplayerCompatPickups.cs') (Join-Path $src 'EtgMultiplayerCompatWireMap.cs') (Join-Path $src 'EtgMultiplayerCompatDiscovery.cs') (Join-Path $PSScriptRoot 'CompatMapReadinessTests.cs'); if($LASTEXITCODE){throw 'Readiness compile failed'}
 & $exe; exit $LASTEXITCODE

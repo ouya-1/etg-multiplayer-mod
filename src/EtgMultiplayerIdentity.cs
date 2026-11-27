@@ -289,7 +289,7 @@ namespace EtgMultiplayer
                 contentHelloHeld = false;
                 LogBoth("Hello released: content manifest 0x" + content.ToString("X8"));
             }
-            byte[] packet = new byte[ContentManifest.HelloSize];
+            byte[] packet = new byte[ContentManifest.HelloSize + (pickupWireMap.HasExternal ? CompatCatalogHello.TrailerBytes : 0)];
             Array.Copy(BuildPacket(MsgHello, mySlot, Vector3.zero, ProtocolRevision), packet, PacketSize);
             packet[7] = 1; // Capability bit 0: deflated 0x0E checkpoint transfers.
             Array.Copy(participantId.ToByteArray(), 0, packet, 8, 16);
@@ -298,6 +298,7 @@ namespace EtgMultiplayer
             Array.Copy(admissionAttemptId.ToByteArray(), 0, packet, ContentManifest.HelloAttemptOffset, 16);
             Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, packet,
                 ContentManifest.HelloCompatibilityOffset, 4);
+            CompatCatalogHello.Write(packet, ContentManifest.HelloSize, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp);
             SendTo(packet, manualPeer);
         }
 
@@ -353,12 +354,13 @@ namespace EtgMultiplayer
                     {
                         CompatPickupCatalog catalog = CompatPickupDiscovery.Build(pickupDb.Objects, CompatApi.Pickups);
                         pickupWireMap = CompatPickupWireMap.Build(pickupDb.Objects, catalog);
-                        if (pickupWireMap != null) CompatApi.InstalledPickups = catalog;
+                        if (pickupWireMap != null && !pickupWireMap.HasUnnamedExternal) CompatApi.InstalledPickups = catalog;
                         else
                         {
-                            // The installed table cannot fit on the wire. Cache the refusal
+                            // The installed table cannot be represented. Cache the refusal
                             // (zero), not a partial map, so Hello retries don't rebuild it.
-                            contentFingerprintDetail = "pickup table exceeds wire ID range";
+                            contentFingerprintDetail = pickupWireMap == null ? "pickup table exceeds wire ID range"
+                                : "external pickup has no unique stable key; register it before content discovery";
                             contentFingerprintReady = true;
                             return 0u;
                         }
@@ -428,7 +430,7 @@ namespace EtgMultiplayer
         private void HandleParticipantHello(byte[] packet, PeerHandle endpoint)
         {
             if (IsClient || !hosting) return;
-            if (packet[6] != ProtocolRevision || packet.Length != ContentManifest.HelloSize
+            if (packet[6] != ProtocolRevision || (packet.Length != ContentManifest.HelloSize && packet.Length != ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes)
                 || BitConverter.ToInt32(packet, ContentManifest.HelloCompatibilityOffset)
                     != WireProtocol.CompatibilityRevision)
             {
@@ -458,7 +460,8 @@ namespace EtgMultiplayer
             }
             uint peerContent = packet.Length >= ContentManifest.HelloSize
                 ? BitConverter.ToUInt32(packet, ContentManifest.HelloFingerprintOffset) : 0u;
-            if (peerContent != localContent)
+            if (peerContent != localContent || !CompatCatalogHello.Matches(packet, ContentManifest.HelloSize,
+                pickupWireMap.HasExternal, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp))
             {
                 contentManifestRejections++;
                 SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), endpoint);
@@ -595,7 +598,9 @@ namespace EtgMultiplayer
         private byte[] BuildSlotAssignment(Peer peer)
         {
             EnsureWireSession();
-            byte[] packet = new byte[TeamEntryWire.AssignmentSize];
+            bool extended = pickupWireMap != null && pickupWireMap.HasExternal;
+            byte[] packet = new byte[TeamEntryWire.AssignmentSize + (extended ? CompatCatalogHello.TrailerBytes : 0)];
+            if (extended) CompatCatalogHello.Write(packet, TeamEntryWire.AssignmentSize, pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp);
             Array.Copy(BuildPacket(MsgSlotAssign, (byte)peer.assignedSlot, Vector3.zero,
                 peer.hostResumeRequired ? (byte)2 : peer.recoveryRequired ? (byte)1 : (byte)0),
                 packet, PacketSize);

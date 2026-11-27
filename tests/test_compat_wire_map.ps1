@@ -16,7 +16,7 @@ if($InvertOrder){
     $map=Join-Path $out 'Reversed.cs'; [IO.File]::WriteAllText($map,$text.Replace($from,'new SortedDictionary<string,int>(new ReverseOrder())').Replace('internal const int FirstExternal','private sealed class ReverseOrder : IComparer<string> { public int Compare(string x,string y) { return string.CompareOrdinal(y,x); } } internal const int FirstExternal'))
 }
 $exe=Join-Path $out 'wiremap.exe'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /target:exe "/out:$exe" $map (Join-Path $src 'EtgMultiplayerCompatPickups.cs') (Join-Path $PSScriptRoot 'CompatWireMapTests.cs')
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /target:exe "/out:$exe" $map (Join-Path $src 'EtgMultiplayerCompatCatalogHello.cs') (Join-Path $src 'EtgMultiplayerCompatPickups.cs') (Join-Path $PSScriptRoot 'CompatWireMapTests.cs')
 if($LASTEXITCODE){throw "Compile failed: $LASTEXITCODE"}
 & $exe $oracle
 exit $LASTEXITCODE

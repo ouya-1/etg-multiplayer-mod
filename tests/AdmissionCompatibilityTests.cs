@@ -25,6 +25,8 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer = new PeerHandle { id = 1 };
         private bool contentGateReadyLogged;
         private long protocolMismatchRejects, contentManifestDeferred, contentManifestRejections, contentManifestMatches;
+        private sealed class FixtureMap { public bool HasExternal; public ulong CatalogStamp, LayoutStamp; }
+        private FixtureMap pickupWireMap = new FixtureMap();
         private uint localContent = 0x12345678u;
         private readonly List<byte[]> sent = new List<byte[]>();
         private sealed class Peer
@@ -189,6 +191,41 @@ namespace EtgMultiplayer
             invalid = (byte[])downgraded.Clone(); invalid[48] ^= 1; c.ReceiveAssignment(invalid, c.manualPeer);
             Check(connection.checkpointDeflate, "foreign assignment compatibility preserves selection");
         }
+        private static void CatalogHandshake()
+        {
+            PeerHandle ep = new PeerHandle { id = 73 };
+            var client = new EtgMultiplayerPlugin { IsClient = true }; var host = new EtgMultiplayerPlugin();
+            client.pickupWireMap = new FixtureMap { HasExternal = true, CatalogStamp = 0x1020304050607080UL, LayoutStamp = 9 };
+            host.pickupWireMap = new FixtureMap { HasExternal = true, CatalogStamp = client.pickupWireMap.CatalogStamp, LayoutStamp = 9 };
+            client.BuildProjectedHello(); byte[] offer = client.sent[0];
+            Check(offer.Length == 80 && HelloIngress(offer), "catalog hello ingress");
+            host.HandleParticipantHello(offer,ep); byte[] receipt = host.sent[0];
+            Check(host.peers.ContainsKey(ep) && receipt.Length == 68 && TeamEntryWire.Valid(receipt,ProtocolRevision), "catalog host accepts identical layout");
+            client.ReceiveAssignment(receipt,client.manualPeer);
+            Check(client.mySlot != 0, "catalog client accepts matching receipt");
+            var legacy = new EtgMultiplayerPlugin(); legacy.BuildProjectedHello();
+            Check(!PreCatalog383Ingress(offer) && PreCatalog383Ingress(legacy.sent[0]), "old 383 host only admits stock shape");
+            Check(!PreCatalog383Team.Valid(receipt,ProtocolRevision) && PreCatalog383Team.Valid(legacy.BuildSlotAssignment(new Peer{assignedSlot=1}),ProtocolRevision),"old 383 client only accepts stock shape");
+            var missing = new EtgMultiplayerPlugin(); missing.pickupWireMap = host.pickupWireMap;
+            missing.HandleParticipantHello(legacy.sent[0],ep);
+            Check(missing.peers.Count == 0 && missing.sent[0][6] == RejectReasonContentManifest,"stock offer cannot enter modded host");
+            var stockHost = Host(offer);
+            Check(stockHost.peers.Count == 0 && stockHost.contentManifestRejections == 1,"modded offer cannot enter stock host");
+            foreach(int index in new int[]{64,72}) {
+                var wrong = new EtgMultiplayerPlugin(); wrong.pickupWireMap = host.pickupWireMap;
+                byte[] bad = (byte[])offer.Clone(); bad[index] ^= 1; wrong.HandleParticipantHello(bad,ep);
+                Check(wrong.peers.Count == 0 && wrong.contentManifestRejections == 1,"wrong offer before seat " + index);
+            }
+            foreach(int index in new int[]{52,60}) {
+                var wrong = new EtgMultiplayerPlugin { IsClient=true, participantId=client.participantId, pickupWireMap=client.pickupWireMap };
+                byte[] bad = (byte[])receipt.Clone(); bad[index] ^= 1; wrong.ReceiveAssignment(bad,wrong.manualPeer);
+                Check(wrong.mySlot == 0 && wrong.peers.Count == 0,"wrong receipt before binding " + index);
+            }
+            var stripped=new EtgMultiplayerPlugin { IsClient=true, participantId=client.participantId, pickupWireMap=client.pickupWireMap };
+            stripped.ReceiveAssignment(Copy(receipt,0,52),stripped.manualPeer);
+            Check(stripped.mySlot==0 && stripped.peers.Count==0,"stripped receipt cannot downgrade");
+            Check(!HelloIngress(Copy(offer,0,79)) && !TeamEntryWire.Valid(Copy(receipt,0,67),ProtocolRevision),"partial trailers refused");
+        }
         public static int Main()
         {
             EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin();
@@ -244,6 +281,7 @@ namespace EtgMultiplayer
             byte[] legacyAssignment = Copy(assigned, 0, 48);
             Check(LegacyAssignmentValid(legacyAssignment, ProtocolRevision), "legacy assignment input is valid for old client");
             Check(!TeamEntryWire.Valid(legacyAssignment, ProtocolRevision), "new client rejects legacy assignment");
+            CatalogHandshake();
             CheckpointHandshake();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
