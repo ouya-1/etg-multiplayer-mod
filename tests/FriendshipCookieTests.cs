@@ -249,6 +249,8 @@ namespace EtgMultiplayer
         private void ClearGhostExploration() { }
         private void ReleaseGhostCorpse(int slot) { }
         private sealed class GunSoulResetPlan { }
+        private struct WaitBoundary { public byte Slot; }
+        private WaitBoundary reconnectWait; // This revival fixture models a running world.
         private GunSoulResetPlan gunSoulReset;
         private void ClearGunSoulReset() { gunSoulReset = null; }
         private int preparedCloneFloor = -1;

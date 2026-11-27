@@ -1156,7 +1156,8 @@ namespace EtgMultiplayer
 
         private void ApplyLocalCoopRevival()
         {
-            if (gunSoulReset != null) return;
+            // 0x60 installs its receipt even while paused. The first running lifecycle tick consumes it.
+            if (gunSoulReset != null || reconnectWait.Slot != 0) return;
             if (!localDowned || settlementFinalized || !LocalVitalsReady()) return;
             CoopLife life;
             if (coopLives.TryGetValue(mySlot, out life) && life.revival == CoopRevivalKind.HeroSacrifice
@@ -1690,6 +1691,16 @@ namespace EtgMultiplayer
             if (localDowned && coopProtectedPlayer != null && !localHeroFinished)
             {
                 coopProtectedPlayer.healthHaver.PreventAllDamage = true;
+            }
+            if (reconnectWait.Slot != 0)
+            {
+                // A returning client still needs the host's life snapshot for its recovery handshake.
+                if (hosting && !IsClient && (coopLifeSendTimer -= dt) <= 0f)
+                {
+                    coopLifeSendTimer = 0.1f;
+                    BroadcastCoopLife();
+                }
+                return; // Rescue progress, wipe hold and revival transitions are gameplay, not keepalives.
             }
             ApplyLocalCoopRevival();
             UpdateLocalRecovery();

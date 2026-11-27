@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.382.0";
+        public const string PluginVersion = "0.383.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -2022,6 +2022,7 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("net");
             TickGunSoulReset();
+            reconnectWait.Tick(this);
             if (gunSoulReset != null && gunSoulReset.frame.phase < 3)
             {
                 TickNativeSessionExit();
@@ -5625,6 +5626,7 @@ namespace EtgMultiplayer
         }
         private void ClearEnemies()
         {
+            reconnectWait.Clear(this);
             shooterContactCue.Clear();
             ClearCoopPastDuel();
             playerDustCaptures.Clear();
@@ -7737,7 +7739,7 @@ namespace EtgMultiplayer
                     return TeamEntryWire.Valid(data, ProtocolRevision);
                 case MsgRoster:
                     return data.Length == PacketSize + 16 && data[5] == 0 && data[7] == ProtocolRevision
-                        && (data[6] & 1) != 0 && (data[6] & 0xF0) == 0
+                        && (data[6] & 1) != 0 && (data[6] & 0xF0) == 0 && data[16] <= MaxPeers
                         && ReadParticipantId(data, 24) != Guid.Empty;
                 case MsgLobbyReady:
                 case MsgLobbyState:
@@ -9297,7 +9299,7 @@ namespace EtgMultiplayer
                 DrawDropInfoPanel();
             }
             coopCommsHud.Draw(this); // World and expanded-map HUD; pause and menus are gated separately.
-            DrawNotices();
+            if (!reconnectWait.Draw(this)) DrawNotices();
             DrawSteamNotice();
             DrawLobbyLoadNotice();
             DrawClientFloorWaitNotice();   // #243：客机等待主机加载楼层的提示（实现见 src/EtgMultiplayerFloors.cs）

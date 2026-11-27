@@ -403,6 +403,8 @@ namespace EtgMultiplayer
             if (boardingLock) player.ClearInputOverride("etgm-boss-assembly");
             if (gunSelectLock) player.ClearInputOverride("metal gear");
             if (pauseLock) player.ClearInputOverride(PersonalPauseSource);
+            bool waiting = Instance != null && Instance.reconnectWait.LockedPlayer == player;
+            if (waiting) player.ClearInputOverride(ReconnectWait.InputKey);
             try
             {
                 PlayerInputState input = player.CurrentInputState;
@@ -430,6 +432,7 @@ namespace EtgMultiplayer
             }
             finally
             {
+                if (waiting) player.SetInputOverride(ReconnectWait.InputKey);
                 if (pauseLock) player.SetInputOverride(PersonalPauseSource);
                 if (gunSelectLock) player.SetInputOverride("metal gear");
                 if (boardingLock) player.SetInputOverride("etgm-boss-assembly");

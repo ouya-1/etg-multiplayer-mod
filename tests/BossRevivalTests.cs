@@ -382,6 +382,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, PlayerRunStats> runStats = new Dictionary<int, PlayerRunStats>();
         private bool localCloneWaiting, localGunSoulWaiting;
+        private struct WaitBoundary { public byte Slot; }
+        private WaitBoundary reconnectWait; // This revival fixture models a running world.
         private object gunSoulReset;
         private bool coopChestMode;
         private PlayerVitals localVitals = new PlayerVitals();

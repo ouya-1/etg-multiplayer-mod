@@ -336,6 +336,8 @@ namespace EtgMultiplayer
             IntVector2 current, ref bool valid) { }
         private void ReleaseGhostCorpse(int slot) { }
         private sealed class GunSoulResetPlan { }
+        private struct WaitBoundary { public byte Slot; }
+        private WaitBoundary reconnectWait; // This revival fixture models a running world.
         private GunSoulResetPlan gunSoulReset;
         private bool coopChestMode;
         private PlayerController chestRevivingPlayer;

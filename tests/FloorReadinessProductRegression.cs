@@ -113,6 +113,8 @@ namespace EtgMultiplayer
         private const int MaxPeers = 3, GenAuthorityHeaderSize = 56, GenAuthorityChunkBytes = 1100;
         private const float PeerTimeout = 15f, GenAuthorityWaitSeconds = 90f;
         private const string RecoveryInput = "etgm-reconnect", DungeonLayoutKey = "DL:1";
+        private readonly ReconnectWait reconnectWait = new ReconnectWait(); // No in-run wait in this floor-load fixture.
+        private sealed class ReconnectWait { public const string InputKey = "etgm-reconnect-wait"; public PlayerController LockedPlayer { get { return null; } } }
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, sessionStarted = true, hosting, followingHostLoad, nextFloorRestartsRun;
         // #237：boss 门集合是我们自己的输入锁，抽取的就绪探测读这个键；夹具默认「没有 boarding」。

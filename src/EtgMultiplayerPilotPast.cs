@@ -49,7 +49,7 @@ namespace EtgMultiplayer
                     clientPilotBoundsBody.MovementRestrictor,
                     new SpeculativeRigidbody.MovementRestrictorDelegate(ClientPilotCameraBoundsRestrictor));
             }
-            TickClientRogueBeamDamage(player);
+            if (reconnectWait.Slot == 0) TickClientRogueBeamDamage(player);
         }
 
         private void ClearClientPilotPastPlay()

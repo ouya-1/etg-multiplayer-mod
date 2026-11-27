@@ -110,6 +110,8 @@ namespace EtgMultiplayer
         private const int MaxPeers = 3, GenAuthorityHeaderSize = 56, GenAuthorityChunkBytes = 1100;
         private const float PeerTimeout = 15f, GenAuthorityWaitSeconds = 90f;
         private const string RecoveryInput = "etgm-reconnect", DungeonLayoutKey = "DL:1";
+        private readonly ReconnectWait reconnectWait = new ReconnectWait(); // First-floor barrier: no in-run wait.
+        private sealed class ReconnectWait { public const string InputKey = "etgm-reconnect-wait"; public PlayerController LockedPlayer { get { return null; } } }
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, sessionStarted = true, hosting, followingHostLoad, nextFloorRestartsRun;
         // #237/#282：抽取的 NativePlayerInputReady 读这些产品状态；夹具只声明字段，判定仍由产品方法做。

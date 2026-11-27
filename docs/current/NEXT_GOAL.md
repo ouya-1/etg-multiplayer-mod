@@ -14,9 +14,9 @@
 5. [#1909 房门](level-flow-review-20261121.md)：原生入场规则、房主门态与远端解封动作分开，周期重发不开门。
 6. [#1911 四人协作](team-signals.md)：屏外席位方向、`H` 标点、`T` 六句双语轮盘。
 7. [#1913 运行时减负](steam-stutter-audit-20261120.md)：姿态缓冲、切层容量、枪身击音按听者裁剪、主机死亡挂钩按需安装。
-8. **下一项：韧性与连接。** 掉线保座与可选暂停、热加入可行性、LAN+Steam 混联评估。热加入需确认后才实现。
+8. [#1916 韧性与连接](connection-resilience.md)：掉线保座和可选暂停；晚加入及 LAN+Steam 混联仅评估。晚加入需确认后才实现。
 
-## 第 9 项：Steam 官方能力（第 8 项之后，按规范与实测逐项评估）
+## 第 9 项：Steam 官方能力（从 9a 开始，按规范与实测逐项落地）
 
 - 9a. 原生桥 Sockets 可调 `SendRateMin/Max`，帧末显式 `FlushMessagesOnConnection()`；按房型配置 `P2P_Transport_ICE_Enable`：公开房强制 SDR、不暴露公网 IP，好友房允许 ICE 直连。控制和心跳不等帧末。
 - 9b. 主菜单 Steam 就绪时尽早异步预热 `InitRelayNetworkAccess`。

@@ -22,6 +22,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // This identity-only fixture models a host continuing; the pause consumer is exercised by ReconnectWaitTests.
+        private readonly IdleWait reconnectWait = new IdleWait();
+        private sealed class IdleWait { public byte Slot { get { return 0; } } public void Accept(EtgMultiplayerPlugin p, byte[] packet) { } }
+        private const int hostFloorCounter = 1;
         private sealed class Peer
         {
             public PeerHandle handle;

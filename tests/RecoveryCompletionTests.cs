@@ -302,6 +302,8 @@ namespace EtgMultiplayer
         private bool clientRecoveryInventoryPrepared = true, receiptCurrent = true, admitted = true, floorReady = true;
         private bool clientRecoveryArkFactoryReset;
         private uint clientGunSoulRecoverySequence, gunSoulWorldOnlineStartSequence, drillRoomAppliedSequence;
+        private struct WaitBoundary { public byte Slot; }
+        private WaitBoundary reconnectWait; // A restoring client has not taken the reconnect clock.
         private object gunSoulReset;
         private sealed class GunSoulRecovery { public bool waiting; public uint personalSequence; }
         private static class GunSoulResetWire

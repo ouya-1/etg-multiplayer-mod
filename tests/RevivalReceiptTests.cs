@@ -71,6 +71,8 @@ public sealed class RevivalReceiptTests
     private List<string> logs = new List<string>();
     private PlayerController cookieRevivingPlayer, heroSacrificePlayer, chestRevivingPlayer, bossRevivingPlayer;
     private System.Collections.IEnumerator cookieRevival, heroSacrificeRoutine, chestRevival, bossRevival;
+    private struct WaitBoundary { public byte Slot; }
+    private WaitBoundary reconnectWait; // This receipt fixture models a running world.
     private object gunSoulReset;
     private void SetCoopChestMode(bool value) { }
     private void ApplyHeroSacrificePause() { }

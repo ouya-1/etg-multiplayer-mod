@@ -264,6 +264,8 @@ namespace EtgMultiplayer
         private SpeculativeRigidbody ghostMovementBody;
         private RoomHandler ghostDepartureRoom;
         private IEnumerator heroSacrificeRoutine, cookieRevival, chestRevival, bossRevival;
+        private struct WaitBoundary { public byte Slot; }
+        private WaitBoundary reconnectWait; // This revival fixture models a running world.
         private object gunSoulReset;
         private readonly HashSet<PlayerController> godModePlayers = new HashSet<PlayerController>();
         private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
