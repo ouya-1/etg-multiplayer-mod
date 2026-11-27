@@ -132,15 +132,16 @@ namespace EtgMultiplayer
             if (receiver.bytes.Length != size) return false;
             for (int i = 0; i < 32; i++) if (receiver.digest[i] != packet[72 + i]) return false;
             int index = offset / CheckpointChunkBytes;
-            if (!receiver.chunks[index])
+            if (receiver.chunks[index])
             {
-                Array.Copy(packet, CheckpointHeaderSize, receiver.bytes, offset, packet.Length - CheckpointHeaderSize);
-                receiver.chunks[index] = true;
-                receiver.received++;
-            }
-            else
                 for (int i = 0; i < packet.Length - CheckpointHeaderSize; i++)
                     if (receiver.bytes[offset + i] != packet[CheckpointHeaderSize + i]) return false;
+                // A failed full check resets received to zero. An unchanged duplicate can repeat the receipt.
+                return receiver.received == receiver.chunks.Length;
+            }
+            Array.Copy(packet, CheckpointHeaderSize, receiver.bytes, offset, packet.Length - CheckpointHeaderSize);
+            receiver.chunks[index] = true;
+            receiver.received++;
             if (receiver.received != receiver.chunks.Length) return false;
             using (SHA256 sha = SHA256.Create())
             {
