@@ -13,8 +13,9 @@ function Get-GroundMembers([string]$file,[string[]]$names) {
         $nodes | ForEach-Object {$_.ToString()}
     }
 }
-$members=@(Get-GroundMembers 'EtgMultiplayerPickupState.cs' @('PickupState','PassivePickedThisRun','ActivePickedThisRun','EquipmentKind','CapturePickupStateCore','EncodePickupState','DecodePickupState'))
+$members=@(Get-GroundMembers 'EtgMultiplayerPickupState.cs' @('PickupState','PassivePickedThisRun','ActivePickedThisRun','EquipmentKind','CapturePickupState','CapturePickupStateCore','EncodePickupState','DecodePickupState'))
 if(!$PreMapBaseline){$members+=@(Get-GroundMembers 'EtgMultiplayerPickupState.cs' @('PickupStateEncodedSize','EncodePickupStateCore','DecodePickupStateCore'))}
+$members+=@(Get-GroundMembers 'EtgMultiplayerRecoveryState.cs' @('RecoveryEquipment','CaptureRecoveryEquipment','WriteRecoveryEquipment','ReadRecoveryEquipment','RequireRecovery'))
 $members+=@(Get-GroundMembers 'EtgMultiplayerPickups.cs' @('BuildPickupMessage','ReadPickupMessage'))
 $members+='private byte[] BuildForGroundTest(byte op,PickupState state,Guid owner){return BuildPickupMessage(op,17,state,new Vector2(2,3),owner,1);}'
 $members+='private PickupState ReadForGroundTest(byte[] packet,out int id,out Vector2 pos){return ReadPickupMessage(packet,out id,out pos);}'

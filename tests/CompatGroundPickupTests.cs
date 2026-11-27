@@ -18,11 +18,12 @@ namespace EtgMultiplayer
         static bool IsFinite(float x){return !float.IsNaN(x) && !float.IsInfinity(x);}
         static int checks, failures;
         static void Check(bool value,string name){checks++; if(!value){failures++;Console.WriteLine("FAIL "+name);}}
-        static EtgMultiplayerPlugin End(int primary,int merge)
+        static EtgMultiplayerPlugin End(int primary,int merge,bool addEarlierKey=false)
         {
             var items=new List<PickupObject>(); for(int i=0;i<=Math.Max(primary,merge);i++) items.Add(null);
             items[0]=new Gun{PickupObjectId=0}; items[73]=new PickupObject{PickupObjectId=73}; items[primary]=new Gun {PickupObjectId=primary}; items[merge]=new Gun{PickupObjectId=merge};
             var keys=new CompatPickupCatalog(); keys.Register("example:b",primary);keys.Register("example:a",merge);
+            if(addEarlierKey){items[11]=new Gun{PickupObjectId=11};keys.Register("example:0",11);}
             var map=CompatPickupWireMap.Build(items,keys);
             var old=PreGroundWireMap.Build(items,keys);
             byte[] oldOffer=new byte[80]; CompatCatalogHello.Write(oldOffer,64,old.CatalogStamp,old.LayoutStamp);
@@ -84,6 +85,30 @@ namespace EtgMultiplayer
             try {captured=CapturePickupStateCore(gun);} catch(System.IO.InvalidDataException) { }
             Check(captured!=null && captured.pickupId==70003 && captured.mergedGunIds.Count==16 && captured.mergedGunIds[0]==70004,"native-capture-preserves-wide-merge-ids");
             Instance=host;
+            byte[] saved = host.BuildForGroundTest(MsgPickupDrop,state,owner);
+            var changed=End(830,837,true); Instance=changed;
+            Check(saved!=null && changed.ReadForGroundTest(saved,out num,out xy)==null,"saved-external-packet-refuses-changed-directory");
+            Instance=host;
+            if (saved!=null) {
+                int n=BitConverter.ToUInt16(saved,20); Check(n==disk.Length+8 && saved.Length==40+n,"external-stamp-inside-state-length");
+                var broken=(byte[])saved.Clone();broken[40+n-1]^=1;
+                Check(host.ReadForGroundTest(broken,out num,out xy)==null,"damaged-directory-stamp");
+            }
+            foreach(int n in new int[]{17,32}) {
+                var many=new Gun{PickupObjectId=830,DuctTapeMergedGunIDs=new List<int>()};
+                for(int j=0;j<n;j++)many.DuctTapeMergedGunIDs.Add(837);
+                bool groundRejected=false, recoveryOK=false;
+                try {groundRejected=CapturePickupState(many)==null;} catch(System.IO.InvalidDataException){groundRejected=true;}
+                try {
+                    var items=new List<RecoveryEquipment>{CaptureRecoveryEquipment(many)};
+                    using(var buf=new System.IO.MemoryStream()) {
+                        var writer=new System.IO.BinaryWriter(buf);WriteRecoveryEquipment(writer,items,1);writer.Flush();buf.Position=0;
+                        var restored=new List<RecoveryEquipment>();ReadRecoveryEquipment(new System.IO.BinaryReader(buf),restored,1,1);
+                        recoveryOK=restored.Count==1 && restored[0].mergedGuns.Count==n && restored[0].state.mergedGunIds.Count==16 && restored[0].mergedGuns[n-1]==837;
+                    }
+                } catch(System.IO.InvalidDataException) { }
+                Check(groundRejected && recoveryOK,"ground-limit-does-not-break-disk-"+n);
+            }
             var unknown = new PickupState{pickupId=5031,kind=1};
             Check(host.BuildForGroundTest(MsgPickupSpawn,unknown,owner)==null,"no-send-unregistered-primary");
             unknown.pickupId=830;unknown.mergedGunIds.Add(837);unknown.mergedGunIds.Add(5031);
