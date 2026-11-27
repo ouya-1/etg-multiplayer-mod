@@ -24,7 +24,7 @@ namespace EtgMultiplayer
         private sealed class Peer
         {
             public int assignedSlot;
-            public uint originBinding;
+            public uint originBinding, highestPlayerShotId;
             public bool recoveryRequired, transportRecoveryPending;
         }
 

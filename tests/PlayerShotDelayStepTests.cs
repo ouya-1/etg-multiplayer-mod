@@ -73,7 +73,8 @@ public class ProjectileModule
     public ProjectileVolleyData finalVolley;
 }
 public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
-public class Gun
+public class PickupObject { public int PickupObjectId; }
+public class Gun : PickupObject
 {
     public ProjectileVolleyData Volley, alternateVolley;
     public ProjectileModule DefaultModule;
@@ -90,6 +91,26 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        // Session and recipient availability are fixture inputs. Batch admission, relay and queue insertion are product slices.
+        private bool hosting=true;
+        private readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
+        private sealed class PlayerShotProductionContext { }
+        private readonly PlayerShotProductionContext playerShotProductionContext=new PlayerShotProductionContext();
+        private bool PreparePlayerShotProduction(){return true;}
+        private PlayerShotProductionTarget CapturePlayerShotTarget(Peer peer){return new PlayerShotProductionTarget {peer=peer,slot=peer.assignedSlot};}
+        private bool PlayerShotTargetIdentityCurrent(PlayerShotProductionTarget target){return target!=null && remotePlayers[target.slot]==target.peer;}
+        private void CapturePlayerShotTargets(PlayerShotProductionEntry entry,Peer except){ }
+        private bool PlayerShotProductionEntryCurrent(PlayerShotProductionEntry e){return PlayerShotOwnerCurrent(e.owner);}
+        private void RemovePlayerShotProduction(PlayerShotProductionEntry e){throw new InvalidOperationException("unexpected retirement");}
+        private static bool SamePlayerShotTarget(PlayerShotProductionTarget a,PlayerShotProductionTarget b){return a.peer==b.peer;}
+        private static readonly CompatPickupWireMap pickupWireMap=FixtureGunMap();
+        private static CompatPickupWireMap FixtureGunMap() {
+            var slots=new List<PickupObject>(); for(int i=0;i<=940;i++)slots.Add(null);
+            foreach(int gunId in new[]{0,38,39,940}) slots[gunId]=new Gun{PickupObjectId=gunId};
+            slots[73]=new PickupObject{PickupObjectId=73};
+            var catalog=new CompatPickupCatalog();catalog.Register("test:remote",940);
+            return CompatPickupWireMap.Build(slots,catalog);
+        }
         // Wire DTO fields used by the unchanged receiver/render slices.
         private sealed class NetworkProjectile
         {
@@ -335,8 +356,42 @@ namespace EtgMultiplayer
                 && ended.shotEndedLatchDrops == 1, "0x78 destroys immediately and late 0x77 cannot resurrect");
         }
 
-        public static int Main()
+        private static void GunBatchChecks()
         {
+            var source = new PeerHandle { id=101 }; Time.unscaledTime=Start;
+            foreach(ushort bad in new ushort[]{73,940,65535}) {
+                var fresh=new EtgMultiplayerPlugin(); Peer origin=fresh.remotePlayers[1]; fresh.peers.Add(source,origin);
+                byte[] one=Packet(1,10000,10,false); ProjectileWire.WriteUInt16(one,PlayerShotHeaderSize+4,bad);
+                fresh.RelayPlayerShotPacket(one,source,false);
+                Check(fresh.teammateShots.Count==0 && fresh.playerShotProduction.Count==0 && origin.highestPlayerShotId==0,
+                    "0x77 invalid gun rejected before receiver and relay queue: "+bad);
+            }
+            var p=new EtgMultiplayerPlugin(); Peer peer=p.remotePlayers[1]; p.peers.Add(source,peer);
+            byte[] first=Packet(1,10000,10,false); ProjectileWire.WriteUInt16(first,PlayerShotHeaderSize+4,0);
+            byte[] batch=new byte[PlayerShotHeaderSize+3*PlayerShotRecordSize];Array.Copy(first,batch,first.Length);batch[6]=3;
+            for(int i=1;i<3;i++){int at=PlayerShotHeaderSize+i*PlayerShotRecordSize;
+                Array.Copy(first,PlayerShotHeaderSize,batch,at,PlayerShotRecordSize);ProjectileWire.WriteUInt32(batch,at,ShotId+(uint)i);
+                ProjectileWire.WriteUInt16(batch,at+4,i==1?(ushort)824:(ushort)38);}
+            p.RelayPlayerShotPacket(batch,source,false);
+            ulong key=PlayerShotKey(1,ShotId);var firstEntry=p.playerShotProduction[key];
+            Check(p.teammateShots.Count==3 && p.Current.frame.template==0 && p.playerShotProduction.Count==3 && peer.highestPlayerShotId==ShotId+2
+                && BitConverter.ToUInt16(p.playerShotProduction[PlayerShotKey(1,ShotId+1)].record,4)==824,
+                "0x77 Lamp and mapped external gun admitted, relay retains wire ID");
+            byte[] late=(byte[])batch.Clone(); ProjectileWire.WriteUInt32(late,8,2);ProjectileWire.WriteSingle(late,PlayerShotHeaderSize+12,50f);
+            // First record would update a live shot, the second would insert a new one; only the third is invalid.
+            ProjectileWire.WriteUInt32(late,PlayerShotHeaderSize+PlayerShotRecordSize,80);
+            ProjectileWire.WriteUInt16(late,PlayerShotHeaderSize+2*PlayerShotRecordSize+4,73);
+            p.RelayPlayerShotPacket(late,source,false);
+            Check(p.Current.frame.sequence==1 && p.Current.frame.position.x==10f && p.teammateShots.Count==3 && p.playerShotSnapshotsReceived==1,
+                "0x77 final non-gun rejects updates and new shots atomically");
+            Check(p.playerShotProduction.Count==3 && firstEntry.version==1 && peer.highestPlayerShotId==ShotId+2
+                && BitConverter.ToSingle(firstEntry.record,12)==10f && !p.playerShotProduction.ContainsKey(PlayerShotKey(1,80)),
+                "0x77 bad final record cannot enqueue or replace an earlier relay record");
+        }
+        public static int Main(string[] args)
+        {
+            GunBatchChecks();
+            if(args.Length==1 && args[0]=="gun-batch") {Console.WriteLine("GUN-BATCH checks="+checks+" failures="+failures);return failures==0?0:1;}
             Check(!SourceClock.Legacy && !PlayerShotModel.Legacy, "default source/model clock branches enabled");
             EtgMultiplayerPlugin low = NetworkRun("steady-40ms", 40, 40, false);
             EtgMultiplayerPlugin step = NetworkRun("step-40-to-400ms", 40, 400, false);
