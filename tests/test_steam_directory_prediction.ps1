@@ -27,7 +27,11 @@ function Get-Slice([object]$file, [string[]]$methods, [switch]$MethodsOnly) {
 }
 $directory = (Get-Tree (Get-Source EtgMultiplayerSteamDirectory)).GetRoot()
 $browser = (Get-Tree (Get-Source EtgMultiplayerBrowserUi)).GetRoot()
+$bridge = (Get-Tree (Get-Source EtgMultiplayerSteamBridge)).GetRoot()
+$pinned = $bridge.ToString().Contains('SteamGameBridge.InstallFailure')
+if ($pinned) { $options = $options.WithPreprocessorSymbols([string[]]@('GAME_BRIDGE_PIN')) }
 $members = @(
+    if ($pinned) { Get-Slice $bridge 'SteamAvailabilityDetail' -MethodsOnly }
     Get-Slice $directory @('RequestSteamDirectory','ReadDirectoryRoom','ValidateSteamRoomAuthority','CompleteDirectory','OnDirectoryData','JoinDirectoryRoom','EnsureDirectoryCallback','FailDirectory','IsActualSteamMember','ChangeSteamVisibility','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery','TickSteamRoomPublication')
     Get-Slice ((Get-Tree (Get-Source EtgMultiplayerSteamBridge)).GetRoot()) @('LeaveSteamLobby') -MethodsOnly
     Get-Slice $browser @('BrowserFilterDue','RefreshBrowserFilter','UpdateBrowser','SelectedBrowserRoom','BrowserRefreshNote','BrowserModeText','SelectBrowserRow')
@@ -43,6 +47,7 @@ if (-not ($directory.DescendantNodes() | Where-Object { $_.Identifier.ValueText 
     $trees.Add((Get-Tree (Get-Source SteamRoomListing)))
     $trees.Add((Get-Tree ("using SteamDirectoryPing = EtgMultiplayer.FixtureLocationSdk;`n" + (Get-Source SteamDirectoryLocations))))
 }
+if ($pinned) { $trees.Add((Get-Tree (Get-Source SteamGameBridge))) }
 $trees.Add((Get-Tree ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamDirectoryPredictionTests.cs')))))
 $refs = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
 foreach ($path in ([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator)) {

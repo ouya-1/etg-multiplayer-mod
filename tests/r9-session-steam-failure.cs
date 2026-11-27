@@ -52,13 +52,13 @@ namespace Steamworks
     }
     public static class SteamMatchmaking
     {
-        public static string Metadata;
+        public static string Metadata, Visibility = "friends";
         public static readonly HashSet<ulong> Memberships = new HashSet<ulong>();
         public static readonly List<ulong> Left = new List<ulong>();
         public static string GetLobbyData(CSteamID lobby, string key)
         {
             if (key == EtgMultiplayer.SteamLobbyMetadata.Key) return Metadata;
-            return key == "etgm_visibility" ? "public" : "room";
+            return key == "etgm_visibility" ? Visibility : "room";
         }
         public static int GetNumLobbyMembers(CSteamID lobby) { return 2; }
         public static bool DeleteLobbyData(CSteamID lobby, string key) { return false; }
@@ -303,6 +303,13 @@ namespace EtgMultiplayer
                     && plugin.steamSocketsBoundPeer.id == 500, label + "-recovery-failure-keeps-bound-identity");
                 Check(plugin.cancelledMembership == 0 && plugin.clearedBindings == 0, label + "-recovery-does-not-call-leave-services");
             }
+            plugin = New(SteamBackendKind.LegacyP2P, true);
+            plugin.Enter(); plugin.SeedPlayingRecovery();
+            SteamMatchmaking.Visibility = "public";
+            int acceptsBefore = SteamNetworking.AcceptCalls;
+            Time.realtimeSinceStartup = 1.5f; plugin.TickSteamReconnect(0.1f);
+            Check(SteamMatchmaking.Left.Count == 1 && plugin.steamLobby.CurrentLobbyId == "" && SteamNetworking.AcceptCalls == acceptsBefore,
+                "legacy-already-member-refuses-reconnect-after-visibility-change");
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             if (failures != 0) throw new Exception("Steam first-connect cleanup failures=" + failures);
         }

@@ -150,7 +150,10 @@ namespace EtgMultiplayer
         private void SetNetworkMenuView(NetworkMenuView view) { }
         private bool BeginSteamJoinLobby(string id) { joins++; return true; }
         private static void InstallSteamBridge() { }
+        private string steamAvailabilityReason = "";
+#if !GAME_BRIDGE_PIN
         private static string SteamAvailabilityDetail() { return "offline"; }
+#endif
         private bool SteamIsHostSide() { return host; }
         private bool SteamVisibilityChangeAvailable() { return host; }
         private static SteamBackendKind SelectedSteamBackendKind() { return SteamBackendKind.Sockets; }
@@ -255,6 +258,18 @@ namespace EtgMultiplayer
             GameManager.Options.CurrentLanguage = StringTableManager.GungeonSupportedLanguages.ENGLISH; FixtureLocationSdk.Local = ""; int estimates = FixtureLocationSdk.Estimates;
             Browse(); Check(browserColumnTitles[2].Text.Contains("Predicted") && browserCells[0,3].Text == "Unknown" && browserDetails.Text.Contains("Predicted ping: Unknown"), "English prediction and missing bridge");
             Check(browserJoin.IsEnabled && FixtureLocationSdk.Estimates == estimates && Ids() == "1,2", "missing local SDK suppresses estimates but not rooms or joining");
+#if GAME_BRIDGE_PIN
+            steamAvailabilityReason = SteamGameBridge.InstallFailure; steamLobby.SteamEntryAvailable = false;
+            foreach (var language in new[]{ StringTableManager.GungeonSupportedLanguages.CHINESE, StringTableManager.GungeonSupportedLanguages.ENGLISH }) {
+                GameManager.Options.CurrentLanguage = language; Browse();
+                Check(browserEmptyLabel.IsVisible && !browserStateIcon.IsVisible && !browserJoin.IsEnabled && !networkSteamRoomRows[0].IsVisible,
+                    "bridge repair visible even with stale rows");
+                string message = browserEmptyLabel.Text;
+                Check(message.Contains("BepInEx/plugins/etgm_native/") && message.Contains("etgm_steamnet_bridge.dll.build.txt")
+                    && message.Contains("-etgm-steam-backend p2p") && message.Contains(language == StringTableManager.GungeonSupportedLanguages.ENGLISH
+                        ? "friends-only rooms" : "仅好友房"), "language-specific install remedy reaches the browser label");
+            }
+#endif
         }
         private void FriendsTab()
         {

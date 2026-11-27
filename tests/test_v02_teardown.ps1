@@ -94,6 +94,7 @@ $sources = @(
     (Join-Path $root 'src/EtgMultiplayerProtocol.cs'),
     (Join-Path $root 'src/EtgMultiplayerReliableStream.cs'),
     (Join-Path $root 'src/EtgMultiplayerWorkScheduler.cs'),
+    (Join-Path $root 'src/SteamGameBridge.cs'),
     (Join-Path $root 'src/EtgMultiplayerSteamSocketsNative.cs'),
     (Join-Path $root 'src/EtgMultiplayerSteamSocketsTransport.cs'),
     (Join-Path $root 'src/EtgMultiplayerBaselineTransfer.cs'),

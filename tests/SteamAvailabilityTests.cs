@@ -28,8 +28,11 @@ public class SteamManager
     }
 }
 
+public static class StringTableManager { public enum GungeonSupportedLanguages { ENGLISH, CHINESE } }
 public class GameManager
 {
+    public static GameManager Options = new GameManager();
+    public StringTableManager.GungeonSupportedLanguages CurrentLanguage;
     public static bool HasInstance = true;
     public static GameManager Instance = new GameManager();
     public bool IsLoadingLevel;
@@ -63,7 +66,7 @@ namespace Steamworks
     public struct SteamAPICall_t { }
     public static class SteamMatchmaking
     {
-        public static string Metadata;
+        public static string Metadata, Visibility = "friends";
         public static int Joins, Leaves;
         public static SteamAPICall_t JoinLobby(CSteamID lobby) { Joins++; return new SteamAPICall_t(); }
         public static void LeaveLobby(CSteamID lobby) { Leaves++; }
@@ -79,7 +82,7 @@ namespace Steamworks
             switch (key)
             {
                 case SteamLobbyMetadata.Key: return Metadata;
-                case "etgm_visibility": return "public";
+                case "etgm_visibility": return Visibility;
                 case "etgm_mod": return "etg-multiplayer";
                 case "etgm_discovery": return "1";
                 case "etgm_phase": return "lobby";
@@ -147,6 +150,7 @@ namespace Steamworks
     }
 }
 
+public static class Foyer { public static bool DoMainMenu = true; }
 public class MainMenuFoyerController { }
 public class FakeControl
 {
@@ -223,7 +227,12 @@ namespace EtgMultiplayer
         private void TickSteamMembershipRecovery() { }
         private void SteamQueueColdStartInvite() { }
         private void ConsumeSteamDecisions() { }
+#if GAME_BRIDGE_PIN && !HISTORICAL_ENTRY_CONTROL
+        private bool BeginSteamHostSession() { throw new Exception("unexpected host"); }
+        private void ShowTeamRoom() { throw new Exception("unexpected host room"); }
+#else
         private void ConsumeSteamMenuAction() { }
+#endif
         private void TickSteamReconnect(float dt) { }
         private void TickSteamClientEntry() { }
         private void TickSteamRoster() { }
