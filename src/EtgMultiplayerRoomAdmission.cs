@@ -101,7 +101,11 @@ namespace EtgMultiplayer
             if (previous != null && (previous.origin.x != state.origin.x || previous.origin.y != state.origin.y))
                 previous = null;
             bool hostSealed = (state.flags & 1) != 0;
-            bool hostOpened = !hostSealed && previous != null && (previous.flags & 1) != 0;
+            // Bits 1..7 count releases: even if we missed 2 and only saw 1 -> 3, the
+            // prior occupant's door was released. Another player's entry (2 -> 3) isn't ours.
+            // A release known before this entry is its baseline, not a new action.
+            bool mirrorOpened = (state.remoteDoorRevision >> 1) != (previous == null ? 0 : previous.remoteDoorRevision >> 1);
+            bool hostOpened = !hostSealed && (mirrorOpened || (previous != null && (previous.flags & 1) != 0));
             bool live = state.enemies > 0;
             bool lateEnemies = live && (previous == null || previous.enemies == 0);
             // The host deliberately doesn't seal its own doors on a synthetic remote entry.
@@ -119,7 +123,8 @@ namespace EtgMultiplayer
             pendingClientRoomEntry = null;
             lastClientDoorState = state;
             // Clear/unseal remains available even while the occupant is standing in a doorway.
-            if (room.IsSealed == shouldSeal || (!shouldSeal && !hostOpened && live)) return;
+            bool combatCleared = state.remoteDoorRevision == 0 && !live && previous != null && previous.enemies > 0;
+            if (room.IsSealed == shouldSeal || (!shouldSeal && !hostOpened && !combatCleared)) return;
 
             bool wasApplying = applyingNetworkRoom;
             applyingNetworkRoom = true;
