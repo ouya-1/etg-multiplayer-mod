@@ -34,8 +34,9 @@ function Member($file, $name) {
     if ($nodes.Count -ne 1) { throw "Expected one $file/$name, got $($nodes.Count)" }; $nodes[0]
 }
 $w='EtgMultiplayerWorld'; $m='EtgMultiplayerMod'; $s='EtgMultiplayerSession'
-$pooled = (Product $w).Contains('class PoseBufferSlot')
+$pooled = (Product $w).Contains('private void SendLocalPose(')
 $pieces = @(
+    if ($pooled) { Product 'PoseBufferSlot' }
     foreach ($f in 'EtgMultiplayerTransport','EtgMultiplayerUdpTransport','EtgMultiplayerProjectileWire','EtgMultiplayerRoomFootprintWire','EtgMultiplayerInstantSlowWire') { Product $f }
     'namespace EtgMultiplayer {'
     foreach ($n in 'WireProtocol','WireSessionKey','WireEnvelope','EnvelopeCodec','ShotRecordLayout') { (Member EtgMultiplayerProtocol $n).ToString() }
@@ -47,7 +48,7 @@ $pieces = @(
     foreach ($n in 'WorldEnvelopeSize','WrapWorldPacket','WrapWithScope','WrapPosePacket','WrapPoseForOrigin','IsCompleteWorldEnvelope','HandleWorldEnvelope') { (Member $w $n).ToString() }
     $tick = (Member $m TickSend).DescendantNodes()
     if ($pooled) {
-        foreach ($n in 'PoseBufferSlot','poseReceiveBuffer','poseSendBuffer','SendLocalPose') { (Member $w $n).ToString() }
+        foreach ($n in 'poseReceiveBuffer','poseSendBuffer','SendLocalPose') { (Member $w $n).ToString() }
         $hook = @($tick.Where({ $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -eq 'SendLocalPose(inner, poseFloor);' }))
         if ($hook.Count -ne 1) { throw 'Missing pose send hook' }
         "void SendSample(byte[] inner, ushort poseFloor) { $($hook[0]) }"

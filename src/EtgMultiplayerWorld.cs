@@ -558,26 +558,6 @@ namespace EtgMultiplayer
             return IsCompletePacket(inner);
         }
         // Two main-thread slots: synchronous pose dispatch and wire fan-out can overlap.
-        // An outstanding slot is never shared, and fallback arrays are never retained.
-        private sealed class PoseBufferSlot
-        {
-            private readonly byte[] buffer;
-            private bool inUse;
-            internal long Hits, Fallbacks, Returns;
-
-            internal PoseBufferSlot(int length) { buffer = new byte[length]; }
-            internal byte[] Rent(int length)
-            {
-                if (length == buffer.Length && !inUse) { inUse = true; Hits++; return buffer; }
-                Fallbacks++;
-                return new byte[length];
-            }
-            internal void Return(byte[] owned)
-            {
-                if (owned == buffer) inUse = false;
-                Returns++;
-            }
-        }
         private readonly PoseBufferSlot poseReceiveBuffer = new PoseBufferSlot(PlayerStatePacketSize);
         private readonly PoseBufferSlot poseSendBuffer = new PoseBufferSlot(WorldEnvelopeSize + PlayerStatePacketSize);
 
