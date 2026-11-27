@@ -113,7 +113,7 @@ $methodGroups = @{
     'EtgMultiplayerScoreboard.cs' = @('FreezeSettlement', 'BuildSettlementPacket', 'SettlementChecksum',
         'HandleSettlement', 'SendSettlementAck', 'HandleSettlementAck', 'MaybePublishSettlementCorrection',
         'RepublishSettlement', 'TickSettlement', 'SettlementIntegrityNow', 'SettlementPendingBacklog',
-        'SettlementIntegrityText', 'SettlementSlotMaskText', 'SettlementViewInputs', 'SettlementNamesVersion',
+        'SettlementIntegrityText', 'SettlementSlotMaskText', 'SettlementViewInputs',
         'SettlementWidthBucket', 'SettlementEnsureView', 'SettlementShortName', 'SettlementParticipationText',
         'SettlementBuildView', 'BuildRoomView', 'TryRemoteRoomLedger', 'RebuildRemoteRoomLedger',
         'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber', 'BeginSettlement',
@@ -171,7 +171,7 @@ foreach ($entry in @(
     $pieces.Add($matches[0].Value)
 }
 $pieces.Add('} }')
-if ($hasEquipmentPages) { $pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_equipment_sources.ps1" $project $BaselineRevision)) }
+$pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_view_sources.ps1" $project $BaselineRevision $score $hasEquipmentPages))
 if ($hasTerminalCoordination) { $pieces.Add($sources['EtgMultiplayerTerminalCoordination.cs']) }
 $pieces.Add('namespace EtgMultiplayer {' + (& "$PSScriptRoot/extract_envelope_guid.ps1" $sources['EtgMultiplayerProtocol.cs']) + '}')
 $protocolClass = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?ms)^    public static class WireProtocol\b.*?^    \}')

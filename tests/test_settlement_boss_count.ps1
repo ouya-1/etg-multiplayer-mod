@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$BaselineRevision = '',
-    [switch]$ExpectRegression
+    [switch]$ExpectRegression,
+    [switch]$ViewKeyOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,7 +26,7 @@ while ($ancestor) {
 $null = New-Item -ItemType Directory -Path $output
 $sources = @{}
 foreach ($file in @('EtgMultiplayerScoreboard.cs', 'EtgMultiplayerCombat.cs', 'EtgMultiplayerIdentity.cs',
-    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerTeamSettlement.cs')) {
+    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerTeamSettlement.cs', 'EtgMultiplayerNames.cs')) {
     $sources[$file] = if ($BaselineRevision) {
         $text = & git -C $project show ($BaselineRevision + ':src/' + $file)
         if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline source: $file" }
@@ -39,15 +40,17 @@ $pieces.Add('using System; using System.Collections.Generic; using System.Global
 $methodGroups = @{
     'EtgMultiplayerScoreboard.cs' = @('FreezeSettlement', 'BuildSettlementPacket', 'SettlementChecksum',
         'HandleSettlement', 'RepublishSettlement', 'ResetSettlement',
-        'SettlementViewInputs',
-        'SettlementNamesVersion', 'SettlementWidthBucket', 'SettlementEnsureView', 'SettlementShortName',
+        'SettlementViewInputs', 'SettlementWidthBucket', 'SettlementEnsureView', 'SettlementShortName',
         'SettlementParticipationText', 'SettlementBuildView', 'BuildRoomView', 'TryRemoteRoomLedger',
         'RebuildRemoteRoomLedger', 'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber')
     'EtgMultiplayerCombat.cs' = @('FreezeRoomLedger', 'WriteRunStatsRecord', 'ReadRunStatsRecord',
         'WriteRunStatsShares', 'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'StatsShareCompare',
         'RoomShareHash', 'RoomShareFor', 'CloneRunStats', 'IsFinite')
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId')
+    'EtgMultiplayerNames.cs' = @('DisplayName')
 }
+$nameLabels = [regex]::Match($sources['EtgMultiplayerNames.cs'], '(?ms)^        private static readonly string\[\] slotLabels\s*=.*?;')
+if ($nameLabels.Success) { $pieces.Add($nameLabels.Value) }
 $hasEquipmentPages = $score.Contains('SendSettlementWithEquipment(BroadcastRunPacket)')
 if ($hasEquipmentPages) { $methodGroups['EtgMultiplayerScoreboard.cs'] += 'ApplyCardItemsText' }
 foreach ($name in @('RecordLocalSettlementDeath', 'ApplyReceivedSettlement')) {
@@ -82,7 +85,7 @@ foreach ($entry in @(
     $pieces.Add($matches[0].Value)
 }
 $pieces.Add('} }')
-if ($hasEquipmentPages) { $pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_equipment_sources.ps1" $project $BaselineRevision)) }
+$pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_view_sources.ps1" $project $BaselineRevision $score $hasEquipmentPages))
 $gateway = [regex]::Match($sources['EtgMultiplayerMod.cs'], '(?ms)case MsgSettlement:\s*.*?(?=\s*case MsgCoopLife:)').Value
 if ($gateway -notmatch 'data\.Length == SettlementHeaderSize \+ 4 \* SettlementRecordSize' -or
     $gateway -notmatch 'data\[SettlementProtocolOffset\] == ProtocolRevision') {
@@ -104,7 +107,11 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $fixture = Join-Path $PSScriptRoot 'SettlementBossCountTests.cs'
 $defines = @()
 if ($hasEquipmentPages) { $defines += '-define:SETTLEMENT_EQUIPMENT_PAGES' }
-$compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture $(Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') 2>&1)
+if ($BaselineRevision -and $score.Contains('private string SettlementNamesVersion()')) { $defines += '-define:LEGACY_VIEW_KEY_CONTROL' }
+if ($nameLabels.Success) { $defines += '-define:CACHED_SLOT_LABELS' }
+$keySuite = @()
+if ($ViewKeyOnly) { $keySuite = @('-main:EtgMultiplayer.SettlementViewKeyTests', (Join-Path $PSScriptRoot 'SettlementViewKeyTests.cs')) }
+$compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture $(Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') @keySuite 2>&1)
 $compileExit = $LASTEXITCODE
 [IO.File]::WriteAllText((Join-Path $output 'compile.log'), ($compilerOutput -join "`n"), [Text.UTF8Encoding]::new($false))
 if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
@@ -112,13 +119,15 @@ $testOutput = @(& $executable 2>&1)
 $testExit = $LASTEXITCODE
 [IO.File]::WriteAllText((Join-Path $output 'test.log'), ($testOutput -join "`n"), [Text.UTF8Encoding]::new($false))
 $testOutput | Write-Output
-$summary = [regex]::Match(($testOutput -join "`n"), 'SETTLEMENT_BOSSES_STATIC_CLR checks=(\d+) failures=(\d+) native=false')
+$suiteName = if ($ViewKeyOnly) { 'SETTLEMENT_VIEW_KEY' } else { 'SETTLEMENT_BOSSES' }
+$summary = [regex]::Match(($testOutput -join "`n"), ($suiteName + '_STATIC_CLR checks=(\d+) failures=(\d+) native=false'))
 if (-not $summary.Success) { throw 'Missing static CLR result' }
 $result = [ordered]@{
-    issue = 436
+    issue = $(if ($ViewKeyOnly) { 1903 } else { 436 })
     sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { (& git -C $project rev-parse HEAD) })
     sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE_FILES' })
-    scope = 'EXTRACTED_PRODUCT_FREEZE_CODEC_AND_VIEW_WITH_STUBBED_GAME_NETWORK_UI_BOUNDARIES'
+    scope = $(if ($ViewKeyOnly) { 'PRODUCT_ENSURE_BUILD_DISPLAY_NAME_AND_STABLE_THREAD_ALLOCATION_WITH_STUBBED_GAME_UI' }
+        else { 'EXTRACTED_PRODUCT_FREEZE_CODEC_AND_VIEW_WITH_STUBBED_GAME_NETWORK_UI_BOUNDARIES' })
     native = $false
     window = 'NOT_USED'
     compileExit = $compileExit
@@ -138,7 +147,7 @@ foreach ($path in @($executable, $protocol, $extracted)) {
 }
 $result.cleanup = 'REMOVED_TEST_EXECUTABLE_AND_EXTRACTED_SOURCES'
 $result | ConvertTo-Json -Depth 5 | Out-File -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
-Write-Output ('SETTLEMENT_BOSSES_RESULT ' + (Join-Path $output 'result.json'))
+Write-Output ($suiteName + '_RESULT ' + (Join-Path $output 'result.json'))
 if ($ExpectRegression) {
     if ($testExit -eq 0 -or $result.failures -eq 0) { throw 'Expected baseline regression was not observed' }
 } elseif ($testExit -ne 0 -or $result.failures -ne 0) { throw 'Settlement boss count static CLR regression failed' }

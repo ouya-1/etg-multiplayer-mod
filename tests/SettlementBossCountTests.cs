@@ -103,7 +103,7 @@ namespace EtgMultiplayer
         private void SendSettlementAck() { ackCalls++; }
         private void LogBoth(string text) { }
         private void ClearSettlementIconCache() { }
-        private string DisplayName(int slot) { return "P" + slot; }
+        private string localPlayerName; // joined with the actual DisplayName implementation
         private string FormatDuration(float seconds) { return seconds.ToString(CultureInfo.InvariantCulture); }
         private string SettlementIntegrityText(long backlog) { return "stub"; }
         private int SettlementPendingBacklog() { return deferredHostHitCount; }

@@ -105,7 +105,7 @@ try {
             'SettlementIntegrityNow', 'FinalReportsReady', 'HandleFinalStatsReady', 'RunDurationSeconds',
             'RosterAllDead', 'FreezeLocalRunControls', 'RecordLocalSettlementDeath', 'RefreshCardData',
             'ApplyCardItemsText', 'CardItemsText', 'cardRefreshDiag', 'SettlementViewModel', 'SettlementViewRow',
-            'SettlementViewRoom', 'SettlementViewInputs', 'SettlementNamesVersion', 'SettlementWidthBucket',
+            'SettlementViewRoom', 'SettlementViewInputs', 'SettlementWidthBucket',
             'SettlementEnsureView', 'SettlementShortName', 'SettlementParticipationText', 'SettlementBuildView',
             'BuildRoomView', 'TryRemoteRoomLedger', 'RebuildRemoteRoomLedger', 'CountBossRooms',
             'BuildCardStats', 'SettlementResourcesText', 'SettlementRowCompare', 'NumericOr', 'SettlementNumber',
@@ -130,6 +130,10 @@ try {
             'BeginBossDeathView', 'HandleBossDeathView', 'TickBossDeathView')
     }
     $defines = @()
+    $keySources = @()
+    $viewKey = Join-Path $SourceDirectory 'EtgMultiplayerSettlementViewKey.cs'
+    if (Test-Path -LiteralPath $viewKey -PathType Leaf) { $keySources += $viewKey }
+    else { $groups['EtgMultiplayerScoreboard.cs'] += 'SettlementNamesVersion' }
     $equipmentSources = @()
     $equipment = Join-Path $SourceDirectory 'EtgMultiplayerStatsEquipment.cs'
     $result.pagedEquipment = Test-Path -LiteralPath $equipment -PathType Leaf
@@ -324,7 +328,7 @@ try {
         (Join-Path $SourceDirectory 'EtgMultiplayerBossDeathViewWire.cs') `
         (Join-Path $SourceDirectory 'EtgMultiplayerBossPresentationLifetime.cs') `
         (Join-Path $SourceDirectory 'EtgMultiplayerTransportPolicy.cs') `
-        @equipmentSources (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') `
+        @keySources @equipmentSources (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') `
         (Join-Path $PSScriptRoot 'TerminalSettlementStubs.cs') (Join-Path $PSScriptRoot 'TerminalSettlementTests.cs') 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
