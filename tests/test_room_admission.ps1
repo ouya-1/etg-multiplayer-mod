@@ -43,6 +43,7 @@ foreach ($name in @('ResolveRemoteRoom', 'ObserveNetworkRooms', 'ObserveRemoteRo
     'ClientWillSealOnEntry', 'ClientRoomEnteredPostfix', 'TickNetworkRooms', 'HandleRoomState', 'NetworkRoomKey', 'RemoteEntrySealGuard', 'RemoteBossWalkInGuard')) {
     $pieces.Add((Extract-Method $rooms $name))
 }
+if ($rooms -match 'private void SetRemoteEntryDoorSealed\(') { $pieces.Add((Extract-Method $rooms 'SetRemoteEntryDoorSealed')) }
 foreach ($name in @('IsRemoteTargetEligible', 'IsRemoteTargetBody', 'IsRemoteEnemyTargetInRoom', 'NativeTargetHasObjectPermanence', 'SelectNetworkEnemyTarget',
     'UpdateNetworkEnemyTarget', 'LogTargetDrop')) {
     $pieces.Add((Extract-Method (Read-Input 'EtgMultiplayerTargets.cs') $name))

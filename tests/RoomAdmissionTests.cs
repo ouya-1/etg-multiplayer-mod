@@ -44,14 +44,14 @@ public struct IntVector2
     public IntVector2(int x, int y) { this.x = x; this.y = y; }
 }
 public enum VectorConversions { Floor }
-public enum RoomEventTriggerAction { SEAL_ROOM, OTHER }
-public enum RoomEventTriggerCondition { ON_ENTER, ON_ENTER_WITH_ENEMIES, ON_ENEMIES_CLEARED }
+public enum RoomEventTriggerAction { SEAL_ROOM, UNSEAL_ROOM, OTHER }
+public enum RoomEventTriggerCondition { ON_ENTER, ON_ENTER_WITH_ENEMIES, ON_ENEMIES_CLEARED, TIMER }
 public class RoomEventDefinition
 {
     public RoomEventTriggerCondition condition;
     public RoomEventTriggerAction action;
 }
-public class RuntimePrototypeRoomData { public List<RoomEventDefinition> roomEvents; }
+public partial class RuntimePrototypeRoomData { public List<RoomEventDefinition> roomEvents; }
 public class PhysicsEngine
 {
     public static PhysicsEngine Instance { get; private set; }
