@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
 using UnityEngine;
 
 // #899: complete product relay/inbox/playback path. Source input is a legal uplink wire
@@ -246,8 +248,134 @@ public static partial class AudioCaptureTests
                 "899-repeat-native-cleanup-still-once");
     }
 
+    private const string SpatialImpact = "Play_WPN_duelingpistol_impact_01";
+    private static byte[] AudioDatagram(UdpClient from, UdpClient to, byte[] packet)
+    {
+        to.Client.ReceiveTimeout = 2000;
+        from.Send(packet, packet.Length, (IPEndPoint)to.Client.LocalEndPoint);
+        IPEndPoint sender = null;
+        byte[] received = to.Receive(ref sender);
+        Require(sender.Equals(from.Client.LocalEndPoint), "actual loopback sender");
+        return received;
+    }
+
     private static void RegisterRelayEndTests()
     {
+        Test("1913-loopback-source-host-mixed-receivers-end", delegate {
+            using (var hostSocket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            using (var sourceSocket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            using (var nearSocket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            using (var farSocket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            {
+                var f = ResidualLocalUplink(1, 15); var near = Client(); Set(near, "mySlot", (byte)2);
+                var devices = new[] { hostSocket, sourceSocket, nearSocket, farSocket };
+                var incoming = new int[4];
+                f.host.fixtureDatagram = delegate(byte[] packet, EtgMultiplayer.PeerHandle peer) {
+                    var frame = ResidualRead(packet);
+                    if (EtgMultiplayer.AuthoredAudioDeliveryWire.IsDelivery(frame.Kind)) incoming[peer.id]++;
+                    return AudioDatagram(hostSocket, devices[peer.id], packet);
+                };
+                f.source.fixtureDatagram = (packet, peer) => AudioDatagram(sourceSocket, hostSocket, packet);
+                near.fixtureDatagram = (packet, peer) => AudioDatagram(nearSocket, hostSocket, packet);
+                f.host.FixturePeer(2, false); f.host.FixturePeer(3, false);
+                Pump(f.host, 0);
+                foreach (byte[] open in f.host.fixtureSent)
+                {
+                    ulong stream = ResidualRead(open).Stream;
+                    if (stream == ResidualPeerStream(f.host, 2)) { Feed(near, open); Ack(f.host, near.fixtureSent[0], 2); near.fixtureSent.Clear(); }
+                    else Ack(f.host, ResidualAckPacket(stream), stream == ResidualPeerStream(f.host, 1) ? 1 : 3);
+                }
+                f.host.fixtureSent.Clear();
+                f.host.FixtureListener(2, 32, 48, 1); f.host.FixtureListener(3, 2000, 48, 1);
+                EtgMultiplayer.EtgMultiplayerPlugin.Instance = f.source;
+                f.local.gun.transform.position = new Vector3(2, 3, -400);
+                AkSoundEngine.PostEvent(SpatialImpact, f.local.gun.gameObject);
+                for (int step = 0; step < 2; step++)
+                {
+                    if (step == 1) { f.local.gun.CurrentOwner = null; f.host.FixtureListener(2, 2000, 48, 1); }
+                    float now = 1f + step * .1f; Pump(f.source, now);
+                    Require(f.source.fixtureSent.Count == 1, "one physical uplink");
+                    ResidualUplinkExchange(f, now); Pump(f.host, now);
+                    Console.WriteLine("1913-loopback {0}: received source={1} near={2} far={3}", step == 0 ? "impact" : "through End", incoming[1], incoming[2], incoming[3]);
+                    Require(incoming[1] == 0 && incoming[3] == 0 && incoming[2] == step + 1
+                        && f.host.fixtureSent.Count == 1, "actual destination of downlink");
+                    var down = ResidualRead(f.host.fixtureSent[0]);
+                    Require(down.Kind == (step == 0 ? EtgMultiplayer.AuthoredAudioDeliveryWire.Event : EtgMultiplayer.AuthoredAudioDeliveryWire.End)
+                        && down.Site == 5 && down.Name == SpatialImpact && down.X == 2 && down.Y == 3 && down.Z == -400);
+                    Feed(near, f.host.fixtureSent[0]); Ack(f.host, near.fixtureSent[0], 2); Pump(near, now);
+                    if (step == 0) Require(AkSoundEngine.lastName == SpatialImpact && AkSoundEngine.lastEmitter.transform.position.z == -400);
+                    near.fixtureSent.Clear(); f.host.fixtureSent.Clear();
+                }
+                Require(f.hostPosts.Count == 1 && f.hostPosts[0] == SpatialImpact
+                    && ((IDictionary)Get(near, "authoredAudioPlaybackEmitters")).Count == 0);
+            }
+        });
+        foreach (string mode in new[] { "outer-pixel", "boundary", "vertical", "stale", "absent", "floor", "binding", "no-footprint" })
+        {
+            string sample = mode;
+            Test("1913-host-impact-" + sample, delegate {
+                var host = New(); host.FixturePeer(1, false);
+                var client = Client(); Set(client, "mySlot", (byte)1); Open(host, client);
+                var local = ResidualLocalGun(15);
+                local.gun.transform.position = new Vector3(2, 3, -400);
+                if (sample != "absent") host.FixtureListener(1, 32 + (sample == "vertical" ? 0 : 960 + (sample == "boundary" ? 0 : 1)),
+                    48 + (sample == "vertical" ? 43 * 16 : 0), sample == "stale" ? .749f : .75f,
+                    sample != "no-footprint", (ushort)(sample == "floor" ? 3 : 2), (uint)(sample == "binding" ? 2 : 1));
+                AkSoundEngine.ResetPlaybackFixture();
+                AkSoundEngine.PostEvent(SpatialImpact, local.gun.gameObject);
+                Pump(host, 1);
+                bool far = sample == "outer-pixel" || sample == "vertical";
+                Require(host.fixtureSent.Count == (far ? 0 : 1) && Outbox(host, 1) == (far ? 0 : 1), "per-target delivery");
+                Require(((IDictionary)Get(host, "authoredAudioGunEmitterIds")).Count == (far ? 0 : 1)
+                    && ((IDictionary)Member(RelayEndDelivery(host, 1), "emitters")).Count == (far ? 0 : 1), "no phantom lease");
+                if (!far)
+                {
+                    Feed(client, host.fixtureSent[0]); Ack(host, client.fixtureSent[0], 1); Pump(client, 1);
+                    Require(Inbox(client) == 0 && AkSoundEngine.lastName == SpatialImpact && AkSoundEngine.positions.Count == 1
+                        && AkSoundEngine.positions[0][0] == 2 && AkSoundEngine.positions[0][1] == 3
+                        && AkSoundEngine.positions[0][2] == 3 && AkSoundEngine.lastEmitter != local.gun.gameObject, "received projected post");
+                }
+                Require(AkSoundEngine.calls == (far ? 1 : 2), "source post unchanged");
+            });
+        }
+        Test("1913-relay-mixed-listeners-position-and-end", delegate {
+            var f = RelayEndConnect(true); Set(f.destination, "mySlot", (byte)2); Set(f.third, "mySlot", (byte)3);
+            f.host.FixtureListener(2, 0, 0, 1); f.host.FixtureListener(3, 0, 43 * 16, 1);
+            var frame = ResidualBuildFrame(EtgMultiplayer.AuthoredAudioDeliveryWire.Event, 5, 1, 15,
+                77, 1, 1, 101, 102, "s1:g15:t1", SpatialImpact);
+            RelayEndUplink(f, ResidualEncode(frame)); RelayEndAdvance(f);
+            Require(f.received.Count == 1 && f.thirdReceived.Count == 0 && f.posted.Count == 1 && f.posted[0] == SpatialImpact,
+                "only near receiver hears the fixture post");
+            Require(Outbox(f.host, 1) == 0 && ((IDictionary)Member(RelayEndDelivery(f.host, 3), "emitters")).Count == 0,
+                "no return to source or lease for far peer");
+            // The original listener moved away, and the peer which never had this lease moved in.
+            f.host.FixtureListener(2, 2000, 0, 1); f.host.FixtureListener(3, 0, 0, 1);
+            frame.Sequence++; frame.Kind = EtgMultiplayer.AuthoredAudioDeliveryWire.Position; frame.X = 7;
+            RelayEndUplink(f, ResidualEncode(frame)); RelayEndAdvance(f);
+            frame.Sequence++; frame.Kind = EtgMultiplayer.AuthoredAudioDeliveryWire.End;
+            RelayEndUplink(f, ResidualEncode(frame)); RelayEndAdvance(f);
+            Require(f.received.Count == 3 && f.received[1].Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Position
+                && f.received[2].Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.End && f.received[0].EmitterLease == f.received[2].EmitterLease
+                && f.posted.Count == 1 && f.postTargets[0].destroyed && f.thirdReceived.Count == 0 && Outbox(f.host, 1) == 0,
+                "existing lease retired without a second post or new lifetime on the untouched receiver");
+        });
+        Test("1913-relay-unknown-listener-and-exempt-events", delegate {
+            var f = RelayEndConnect(true); Set(f.destination, "mySlot", (byte)2); Set(f.third, "mySlot", (byte)3);
+            f.host.FixtureListener(2, 2000, 0, 1); // slot 3 has no pose
+            var frame = ResidualBuildFrame(EtgMultiplayer.AuthoredAudioDeliveryWire.Event, 5, 1, 15,
+                77, 1, 1, 101, 102, "s1:g15:t1", SpatialImpact);
+            RelayEndUplink(f, ResidualEncode(frame)); RelayEndAdvance(f);
+            Require(f.received.Count == 0 && f.thirdReceived.Count == 1 && f.thirdReceived[0].Name == SpatialImpact);
+            foreach (string name in new[] { "Play_WPN_gun_shot_01", "Play_WPN_cerebralbore_loop_01", "Stop_WPN_Gun_Shot_01", ResidualLower, ResidualStop })
+            {
+                frame.Sequence++; frame.CaptureSequence++; frame.Name = name;
+                frame.Site = (byte)(name == ResidualLower || name == ResidualStop ? 6 : 5);
+                RelayEndUplink(f, ResidualEncode(frame)); RelayEndAdvance(f);
+                Require(f.posted[f.posted.Count - 1] == name && f.thirdReceived[f.thirdReceived.Count - 1].Name == name,
+                    "exempt event reached both receivers");
+            }
+            Require(Outbox(f.host, 1) == 0 && f.posted.Count == 5 && f.thirdReceived.Count == 6);
+        });
         Test("899-relay-gun-end-after-ack-hole", delegate {
             RelayEndFixture f = RelayEndPressure(false, true, 1);
             RelayEndRetireSource(f);
