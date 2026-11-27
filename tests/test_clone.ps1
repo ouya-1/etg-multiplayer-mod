@@ -76,7 +76,7 @@ try {
     $exe = Join-Path $root 'CloneTests.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/target:exe', "/out:$exe") + $generatedPaths
     $deflate = Join-Path $sourceRoot 'src\EtgMultiplayerCheckpointDeflate.cs'
-    if (Test-Path -LiteralPath $deflate) { $arguments += $deflate }
+    if (Test-Path -LiteralPath $deflate) { $arguments += @('/reference:System.dll', $deflate) } # DeflateStream with /noconfig
     $output = @(& $csc @arguments 2>&1 | ForEach-Object { "$_" })
     $result.compileExit = $LASTEXITCODE
     $output | Set-Content -LiteralPath (Join-Path $root 'compile.log') -Encoding utf8NoBOM
