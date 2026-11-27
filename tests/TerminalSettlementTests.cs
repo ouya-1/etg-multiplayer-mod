@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
@@ -309,6 +310,7 @@ namespace EtgMultiplayer
         private static void FailedReplayFinishes(bool guide)
         {
             string name = guide ? "Guide" : "Convict";
+            foreach (bool hostFirst in new bool[] { false, true })
             foreach (BossNativePresentationDriver.Exit exit in new BossNativePresentationDriver.Exit[] {
                 BossNativePresentationDriver.Exit.Stalled, BossNativePresentationDriver.Exit.TimedOut,
                 BossNativePresentationDriver.Exit.SourceDestroyed, BossNativePresentationDriver.Exit.Failed,
@@ -318,33 +320,43 @@ namespace EtgMultiplayer
                 IEnumerator routine = exit == BossNativePresentationDriver.Exit.Failed ? BrokenRoutine() : ParkedRoutine();
                 InstallLease(client, guide, routine, () => exit != BossNativePresentationDriver.Exit.SourceDestroyed,
                     2f, exit == BossNativePresentationDriver.Exit.TimedOut ? 2f : 100f);
-                ReceiveOutcome(client, 1);
+                if (hostFirst) ReceiveOutcome(client, 1);
                 Advance(client, guide);
                 BossNativePresentationDriver driver = Driver(client, guide);
                 ConvictEndingReplayLease convictLease = client.convictEndingReplay;
                 if (exit == BossNativePresentationDriver.Exit.Aborted) driver.Abort();
                 else if (exit == BossNativePresentationDriver.Exit.Failed) Advance(client, guide);
                 else if (exit != BossNativePresentationDriver.Exit.SourceDestroyed) { Time.unscaledTime = 3f; driver.Tick(false); }
+                string scenario = name + " exit=" + exit + " hostFirst=" + hostFirst;
+                Check(driver.Result == exit && !client.ClientEndingReplayReady && client.ClientEndingReplayRequired
+                    && !client.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 0,
+                    scenario + " driver failure alone does not release the replay wait");
                 Finish(client, guide);
                 client.TickTerminalCoordination();
-                Check(driver.Result == exit && !client.ClientEndingReplayReady && AmmonomiconController.ForceInstance.opens == 0,
-                    name + " true failure cannot become Ready exit=" + exit);
+                Check(driver.Result == exit && client.clientEndingReplayAborted && !client.ClientEndingReplayReady
+                    && !client.ClientEndingReplayRequired && client.hostVictoryReceived == hostFirst
+                    && client.victorySettlementRequested == hostFirst && AmmonomiconController.ForceInstance.opens == (hostFirst ? 1 : 0),
+                    scenario + " abort is not Ready and needs host authority to open");
                 Check(client.guideEndingReplay == null && client.convictEndingReplay == null
                     && (guide ? client.guideEndingAborted : client.convictEndingAborted) == 1
                     && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
                     && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
                     && (guide || convictLease.Anchor == null),
-                    name + " failed Finish retires lease and restores original locks exit=" + exit);
+                    scenario + " failed Finish retires lease and restores original locks");
+                if (!hostFirst) ReceiveOutcome(client, 1);
+                ReceiveOutcome(client, 2);
+                client.TickTerminalCoordination();
+                Check(client.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1
+                    && !client.ClientEndingReplayReady && driver.Result == exit && (guide ? client.guideEndingCompleted : client.convictEndingCompleted) == 0,
+                    scenario + " host Outcome opens once without recording successful replay");
             }
         }
 
         private static void Review()
         {
             EtgMultiplayerPlugin victoryHost = FinalHost(2);
-            byte[] victory = victoryHost.finalSettlementPacket;
             byte[] victoryLife = victoryHost.BuildCoopLifePacket();
             EtgMultiplayerPlugin deathHost = FinalHost(1);
-            byte[] death = deathHost.finalSettlementPacket;
             byte[] deathLife = deathHost.BuildCoopLifePacket();
             foreach (bool guide in new bool[] { true, false })
             {
@@ -352,7 +364,6 @@ namespace EtgMultiplayer
                 string scene = guide ? "fs_guide" : "fs_convict";
                 EtgMultiplayerPlugin client = Fixture(true, scene);
                 InstallLease(client, guide, EmptyRoutine(), () => true, 2f, 100f);
-                ReceiveOutcome(client, 1);
                 BossNativePresentationDriver driver = Driver(client, guide);
                 Check(!Advance(client, guide) && driver.Result == BossNativePresentationDriver.Exit.Completed,
                     name + " empty native routine completes without endpoint");
@@ -360,11 +371,17 @@ namespace EtgMultiplayer
                 client.TickTerminalCoordination();
                 Check(client.guideEndingReplay == null && client.convictEndingReplay == null
                     && (guide ? client.guideEndingAborted : client.convictEndingAborted) == 1
-                    && !client.ClientEndingReplayReady && !client.victorySettlementRequested
+                    && client.clientEndingReplayAborted && !client.ClientEndingReplayReady
+                    && !client.hostVictoryReceived && !client.victorySettlementRequested
                     && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
                     && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
                     && AmmonomiconController.ForceInstance.opens == 0,
-                    name + " EmptyRoutine actual Finish aborts restores and never opens");
+                    name + " EmptyRoutine actual Finish aborts and restores without authorizing victory");
+                ReceiveOutcome(client, 1);
+                ReceiveOutcome(client, 2);
+                Check(client.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1
+                    && !client.ClientEndingReplayReady && (guide ? client.guideEndingCompleted : client.convictEndingCompleted) == 0,
+                    name + " host opens once after EmptyRoutine abort without a native endpoint");
                 FailedReplayFinishes(guide);
 
                 client = Fixture(true, scene);
@@ -372,7 +389,7 @@ namespace EtgMultiplayer
                 Advance(client, guide);
                 driver = Driver(client, guide);
                 client.HandleCoopLife(victoryLife);
-                client.HandleSettlement(victory);
+                victoryHost.DeliverSettlement(client);
                 Check(client.finalSettlementPacket != null && client.hostVictoryReceived
                     && client.terminalSettlementPhase == 2 && !client.ClientEndingReplayReady
                     && !client.settlementPending && !client.settlementFinalized,
@@ -395,7 +412,7 @@ namespace EtgMultiplayer
                 CompleteTail(client, guide);
                 driver = Driver(client, guide);
                 client.HandleCoopLife(deathLife);
-                client.HandleSettlement(death);
+                deathHost.DeliverSettlement(client);
                 Check(client.settlementFinalized && client.finalSettlementPacket != null
                     && (guide ? client.guideEndingReplay != null : client.convictEndingReplay != null),
                     name + " Finished waiter receives genuine death final before teardown");
@@ -457,6 +474,8 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin FinalHost(byte reason)
         {
             EtgMultiplayerPlugin host = Fixture(false, "tt_dragun");
+            // The last pickup is on a second equipment page, outside the fixed table's item slots.
+            for (int id = 1000; id <= 1049; id++) host.runStats[0].cardItems.Add(id);
             if (reason == 2) OpenNative(true, true);
             else host.BeginSettlement(reason);
             Time.unscaledTime = 7f;
@@ -465,43 +484,53 @@ namespace EtgMultiplayer
             return host;
         }
 
-        private static byte[] HostFinal(byte reason)
+        // Replay a captured broadcast/resend in its original order, without generating replacement pages.
+        private void ReceiveSettlementBatch(List<byte[]> batch)
         {
-            return FinalHost(reason).finalSettlementPacket;
+            foreach (byte[] packet in batch)
+            {
+                if (packet[4] == MsgRunStats) HandleStatsEquipment(packet);
+                else if (packet[4] == MsgSettlement) HandleSettlement(packet);
+            }
         }
 
         private static void Final()
         {
-            EtgMultiplayerPlugin ackHost = FinalHost(2);
-            byte[] packet = ackHost.finalSettlementPacket;
-            Check(TerminalPacketComplete(packet), "host final passes actual packet shape gate");
             foreach (bool guide in new bool[] { true, false })
             {
                 string name = guide ? "Guide" : "Convict";
+                EtgMultiplayerPlugin host = FinalHost(2);
+                byte[] firstTable = host.finalSettlementPacket;
+                Check(TerminalPacketComplete(firstTable), "host final passes actual packet shape gate");
                 EtgMultiplayerPlugin client = Fixture(true, guide ? "fs_guide" : "fs_convict");
-                client.HandleSettlement(packet);
+                client.HandleSettlement(firstTable);
+                Check(client.finalSettlementPacket == null && !client.hostVictoryReceived && client.sentRun.Count == 0,
+                    name + " final without equipment pages cannot authorize or ACK");
+                host.DeliverSettlement(client);
                 Check(client.hostVictoryReceived && client.finalSettlementPacket != null && client.sentRun.Count == 1
                     && !client.settlementPending && !client.settlementFinalized && !client.settlementVisible
                     && AmmonomiconController.ForceInstance.opens == 0 && GameManager.Instance.pauses == 0
                     && client.CanUseLocalNpc(GameManager.Instance.PrimaryPlayer), name + " final-only caches and ACKs without display");
+                Check(client.settlementStats[0].cardItems.Contains(1049), name + " applies the last pickup from paged equipment");
                 byte[] ack = client.sentRun[0];
-                Check(ack[4] == MsgSettlementAck && BitConverter.ToUInt32(ack, 8) == BitConverter.ToUInt32(packet, 8)
-                    && BitConverter.ToUInt32(ack, 12) == SettlementChecksum(packet)
-                    && ReadParticipantId(ack, SettlementAckIdOffset) == ReadParticipantId(packet, SettlementIdOffset)
-                    && ReadParticipantId(ack, SettlementAckBranchOffset) == ReadParticipantId(packet, SettlementBranchOffset)
-                    && BitConverter.ToInt64(ack, SettlementAckCutOffset) == BitConverter.ToInt64(packet, SettlementCommitCutOffset),
+                Check(ack[4] == MsgSettlementAck && BitConverter.ToUInt32(ack, 8) == BitConverter.ToUInt32(firstTable, 8)
+                    && BitConverter.ToUInt32(ack, 12) == SettlementChecksum(firstTable)
+                    && ReadParticipantId(ack, SettlementAckIdOffset) == ReadParticipantId(firstTable, SettlementIdOffset)
+                    && ReadParticipantId(ack, SettlementAckBranchOffset) == ReadParticipantId(firstTable, SettlementBranchOffset)
+                    && BitConverter.ToInt64(ack, SettlementAckCutOffset) == BitConverter.ToInt64(firstTable, SettlementCommitCutOffset),
                     name + " actual ACK preserves revision table coordinates");
-                client.HandleSettlement(packet);
+                host.DeliverSettlement(client);
                 Check(client.sentRun.Count == 2 && !client.settlementFinalized, "duplicate final ACKs while waiting");
-                byte[] correction = (byte[])packet.Clone();
-                Array.Copy(BitConverter.GetBytes(BitConverter.ToUInt32(packet, 8) + 1), 0, correction, 8, 4);
-                Array.Copy(BitConverter.GetBytes(42d), 0, correction, SettlementHeaderSize + 8, 8);
-                Array.Copy(BitConverter.GetBytes(SettlementChecksum(correction)), 0, correction, SettlementChecksumOffset, 4);
-                client.HandleSettlement(correction);
+                host.runStats[0].damageDealt = 42d;
+                host.RepublishSettlement();
+                host.DeliverSettlement(client);
                 Check(client.sentRun.Count == 3 && client.settlementCorrectionsApplied == 1 && client.settlementStats[0].damageDealt == 42d
                     && !client.settlementFinalized, "correction final ACKs while waiting");
-                client.HandleSettlement(packet);
-                Check(client.sentRun.Count == 3 && client.settlementStats[0].damageDealt == 42d, "stale final cannot replace correction");
+                // Replay the first freeze's pages and table after correction; republishing replaced both on the host.
+                client.ReceiveSettlementBatch(host.sentRun);
+                Check(client.sentRun.Count == 3 && client.settlementStats[0].damageDealt == 42d
+                    && client.settlementRevision == host.settlementRevision
+                    && client.settlementEquipment[0].revision == host.settlementRevision, "stale final cannot replace correction");
                 InstallLease(client, guide, guide ? TerminalNativeProjection.GuideTail() : TerminalNativeProjection.ConvictTail(), () => true, 2f, 100f);
                 CompleteTail(client, guide);
                 Check(client.settlementFinalized && AmmonomiconController.ForceInstance.opens == 1,
@@ -512,11 +541,9 @@ namespace EtgMultiplayer
                 long viewBuilds = client.settlementViewModelBuilds;
                 int deathWrites = GameStatsManager.Instance.deathStatWrites;
                 string oldInputs = client.settlementView.inputs;
-                byte[] displayedCorrection = (byte[])correction.Clone();
-                Array.Copy(BitConverter.GetBytes(BitConverter.ToUInt32(correction, 8) + 1), 0, displayedCorrection, 8, 4);
-                Array.Copy(BitConverter.GetBytes(55d), 0, displayedCorrection, SettlementHeaderSize + 8, 8);
-                Array.Copy(BitConverter.GetBytes(SettlementChecksum(displayedCorrection)), 0, displayedCorrection, SettlementChecksumOffset, 4);
-                client.HandleSettlement(displayedCorrection);
+                host.runStats[0].damageDealt = 55d;
+                host.RepublishSettlement();
+                host.DeliverSettlement(client);
                 client.TickSettlement(0.2f);
                 SettlementViewRow first = client.settlementView.rows.Find(row => row.slot == 0);
                 Check(client.settlementViewModelBuilds == viewBuilds + 1 && client.settlementView.inputs != oldInputs
@@ -524,26 +551,34 @@ namespace EtgMultiplayer
                     && client.settlementFinalized && GameStatsManager.Instance.deathStatWrites == deathWrites
                     && AmmonomiconController.ForceInstance.opens == 1,
                     name + " displayed correction updates real revision checksum cache without reapplying death");
-                client.HandleSettlement(displayedCorrection);
+                host.DeliverSettlement(client);
                 client.TickTerminalCoordination();
                 Check(client.sentRun.Count == 5 && AmmonomiconController.ForceInstance.opens == 1,
                     name + " displayed duplicate ACKs without reopening");
             }
+            EtgMultiplayerPlugin ackHost = FinalHost(2);
+            byte[] packet = ackHost.finalSettlementPacket;
             foreach (string invalid in new string[] { "reason", "mask", "protocol", "checksum", "duration", "revision", "duplicate-slot", "bad-record", "missing-slot" })
             {
+                EtgMultiplayerPlugin sender = invalid == "revision" ? FinalHost(2) : ackHost;
                 EtgMultiplayerPlugin client = Fixture(true, "fs_guide");
-                byte[] broken = (byte[])packet.Clone();
+                byte[] broken = (byte[])sender.finalSettlementPacket.Clone();
                 if (invalid == "reason") broken[7] = 0;
                 else if (invalid == "mask") broken[12] = 16;
                 else if (invalid == "protocol") broken[SettlementProtocolOffset]--;
                 else if (invalid == "checksum") broken[SettlementHeaderSize + 8] ^= 1;
                 else if (invalid == "duration") Array.Copy(BitConverter.GetBytes(float.NaN), 0, broken, SettlementDurationOffset, 4);
-                else if (invalid == "revision") Array.Clear(broken, 8, 4);
+                else if (invalid == "revision")
+                {
+                    // Fault the sender coordinate too: a zero-revision table must not fail merely for missing matching pages.
+                    sender.settlementRevision = 0;
+                    broken = sender.BuildSettlementPacket();
+                }
                 else if (invalid == "duplicate-slot") broken[SettlementHeaderSize + SettlementRecordSize] = 0;
                 else if (invalid == "bad-record") Array.Copy(BitConverter.GetBytes(-1d), 0, broken, SettlementHeaderSize + 8, 8);
                 else broken[6] = 3;
                 if (invalid != "checksum") Array.Copy(BitConverter.GetBytes(SettlementChecksum(broken)), 0, broken, SettlementChecksumOffset, 4);
-                client.HandleSettlement(broken);
+                sender.DeliverSettlement(client, broken);
                 Check(!client.hostVictoryReceived && client.finalSettlementPacket == null && client.sentRun.Count == 0
                     && AmmonomiconController.ForceInstance.opens == 0, "invalid final never authorizes or ACKs kind=" + invalid);
             }
@@ -583,25 +618,25 @@ namespace EtgMultiplayer
             deadWaiting.HandleCoopLife(deadLife);
             Check(deadWaiting.RosterAllDead() && deadWaiting.settlementPending && !deadWaiting.hostVictoryReceived,
                 "phase1 all-dead roster does not defer genuine death settlement");
-            byte[] duel = HostFinal(3);
+            EtgMultiplayerPlugin duelHost = FinalHost(3);
             EtgMultiplayerPlugin duelClient = Fixture(true, "fs_guide");
-            duelClient.HandleSettlement(duel);
+            duelHost.DeliverSettlement(duelClient);
             Check(duelClient.settlementFinalized && !duelClient.hostVictoryReceived && AmmonomiconController.ForceInstance.opens == 0,
                 "Coop duel custom final does not grant native victory");
-            byte[] death = HostFinal(1);
+            EtgMultiplayerPlugin deathHost = FinalHost(1);
             EtgMultiplayerPlugin deathClient = Fixture(true, "fs_guide");
-            deathClient.participantId = ReadParticipantId(death,
+            deathClient.participantId = ReadParticipantId(deathHost.finalSettlementPacket,
                 SettlementHeaderSize + deathClient.mySlot * SettlementRecordSize + SettlementIdentityOffset);
-            deathClient.HandleSettlement(death);
+            deathHost.DeliverSettlement(deathClient);
             Check(deathClient.settlementFinalized && deathClient.gameOverRequests == 1 && !deathClient.hostVictoryReceived
                 && GameStatsManager.Instance.deathStatWrites == 1 && AmmonomiconController.ForceInstance.opens == 0,
                 "death final without phase1 still uses real multiplayer death consumer");
-            deathClient.HandleSettlement(death);
+            deathHost.DeliverSettlement(deathClient);
             Check(GameStatsManager.Instance.deathStatWrites == 1 && deathClient.gameOverRequests == 1,
                 "duplicate death final does not repeat native death registration");
 
             EtgMultiplayerPlugin ackClient = Fixture(true, "fs_guide");
-            ackClient.HandleSettlement(packet);
+            ackHost.DeliverSettlement(ackClient);
             byte[] validAck = ackClient.sentRun[0];
             Check(TerminalPacketComplete(validAck), "actual settlement ACK passes source packet shape gate");
             foreach (int offset in new int[] { 8, 12, SettlementAckIdOffset, SettlementAckBranchOffset, SettlementAckCutOffset })
@@ -694,17 +729,17 @@ namespace EtgMultiplayer
             host.sentWorld.Clear();
             Time.unscaledTime = 7f;
             host.TickSettlement(7f);
+            host.sentRun.Clear(); // Lose the first final batch as well; consume only the tick's retransmission.
             host.TickSettlement(0.4f);
             Check(host.sentWorld.Count > 0, "dropped first Outcome is retransmitted by real settlement tick");
             byte[] resent = host.sentWorld[0];
-            byte[] final = host.finalSettlementPacket;
             EtgMultiplayerPlugin clientAfterLoss = Fixture(true, "tt_dragun");
             clientAfterLoss.HandlePastScene(resent);
-            clientAfterLoss.HandleSettlement(final);
+            clientAfterLoss.ReceiveSettlementBatch(host.sentRun);
             Check(AmmonomiconController.ForceInstance.opens == 1 && clientAfterLoss.settlementFinalized,
                 "Outcome retransmit and actual final receive do not lose or duplicate result");
             EtgMultiplayerPlugin finalOnly = Fixture(true, "tt_dragun");
-            finalOnly.HandleSettlement(final);
+            finalOnly.ReceiveSettlementBatch(host.sentRun);
             Check(finalOnly.hostVictoryReceived && finalOnly.settlementFinalized && AmmonomiconController.ForceInstance.opens == 1,
                 "UDP all Outcome loss still recovers through valid reason2 final");
         }
