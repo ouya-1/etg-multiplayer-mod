@@ -4,6 +4,10 @@
 
 基线 `dea93db3`，2026-11-20；关联 #377 / #8。默认后端为 LegacyP2P，Sockets 仅显式启用。开场已 fetch，核对 main、39 张开放功能票、开放 PR 列表与3个里程碑；相关 #377/#8/#23/#248/#860 正文和全部评论另核。父目录 AGENTS 实际缺失，继续使用现行 PowerShell7/禁profile、CodeGraph优先规则。根工作区已有修改保留，本轮在隔离 worktree 编辑。
 
+## 2026-11-27：主菜单 SDR 预热（9b，#1920 在制）
+
+基线 `1a61f2b2`。Sockets 已在正常 `Update → TickSteamBridge → InstallSteamBridge → InstallSteamSocketsBackend` 路径调用原生 `EgmNet_InitRelay`，不用先建房；原生入口分别启动中继和认证，随后只读状态，不把 `Waiting` 当失败。未就绪时的安装探测原为五秒重试；Legacy 不安装 Sockets context，不能为了预热把回退路径变成依赖 Sockets 整体安装。SDK 1.65 `isteamnetworkingutils.h:63–71,449` 指定异步启动、状态另查；本票不阻塞等待线路，也不以 SDK 启动调用推断建连省时。独立复跑基线的可用性/邀请夹具 34/34；历史对照在内容尚未就绪、内容刷新和空邀请队列等五处按预期失败。这个基线覆盖既有菜单与回调行为，未测 9b 候选。
+
 ## 2026-11-27：Sockets 连接策略与帧末刷送（9a，#1918 / PR #1919）
 
 基线 `2ccbd575`。旧桥创建监听和出站连接时仅设置连接标签。Steam SDK 将发送速率上下限定义为每连接的字节/秒，并支持在创建时指定配置；`P2P_Transport_ICE_Enable=0` 表示不收集或与对端共享 ICE 候选地址。监听在获知来客身份前不能授予直连。公开房、权限未知与仅为完成移除应答的连接都不应共享候选；原人的保座或邀请人是好友，也不能证明对端现在是好友房的获准好友。
