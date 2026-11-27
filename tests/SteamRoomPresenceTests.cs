@@ -25,11 +25,16 @@ namespace Steamworks
     internal static class SteamFriends
     {
         internal static readonly Dictionary<string,string> Keys = new Dictionary<string,string>();
-        internal static int Writes, Clears, FailedClears;
-        internal static bool Online = true, Friend = true;
+        internal static int Writes, Clears, FailedClears, Retracts;
+        internal static bool Online = true, Friend = true, RefuseNextRetract;
         internal static bool SetRichPresence(string key, string value)
         {
             if (!Online) return false;
+            if (key == "connect" && value == null)
+            {
+                Retracts++;
+                if (RefuseNextRetract) { RefuseNextRetract = false; return false; }
+            }
             Writes++;
             if (value == null) Keys.Remove(key); else Keys[key] = value;
             return true;
@@ -187,11 +192,30 @@ namespace EtgMultiplayer
             if (published) Check("recovered-idle-clears-once", SteamFriends.Keys.Count == 0 && SteamFriends.Clears == 1);
             else Check("unowned-idle-no-probe-or-clear", probes == 0 && SteamFriends.Clears == 0 && Key("fixture-other") == "unchanged");
         }
+        private void TransitionCases()
+        {
+            Enter(); string invite = "+connect_lobby " + Room;
+            int writes = SteamFriends.Writes, attempts = SteamFriends.Retracts;
+            Check("open-before-local-publication-failure", Key("connect") == invite);
+            // Only the host publication result changes: all remote SDK fields still describe an open room.
+            steamRoomPublicationPending = true; RefreshSteamRoster();
+            Check("local-failure-retracts-open-connect-only", Key("connect") == null && SteamFriends.Writes == writes+1 && SteamFriends.Retracts == attempts+1 && Key("steam_player_group_size") == "2");
+            steamRoomPublicationPending = false; RefreshSteamRoster();
+            Check("recovered-publication-reopens-connect", Key("connect") == invite && SteamFriends.Writes == writes+2);
+            SteamFriends.RefuseNextRetract = true; SteamMatchmaking.Metadata = Metadata(false);
+            Time.unscaledTime += 2; TickSteamRoster();
+            Check("single-retract-refused-old-value-remains", !SteamFriends.RefuseNextRetract && SteamFriends.Retracts == attempts+2 && Key("connect") == invite && SteamFriends.Writes == writes+2);
+            Time.unscaledTime += 2; TickSteamRoster();
+            Check("next-roster-retries-only-failed-key", Key("connect") == null && SteamFriends.Retracts == attempts+3 && SteamFriends.Writes == writes+3 && Key("steam_player_group") == Room.ToString() && Key("steam_player_group_size") == "2");
+            Time.unscaledTime += 2; TickSteamRoster();
+            Check("settled-retract-not-repeated", SteamFriends.Retracts == attempts+3 && SteamFriends.Writes == writes+3);
+        }
         public static int RunPresenceTests()
         {
             checks = failures = 0;
             new EtgMultiplayerPlugin(Host).RosterCases(); new EtgMultiplayerPlugin(Guest).RosterCases(); new EtgMultiplayerPlugin(Guest).Invites();
             new EtgMultiplayerPlugin(Guest).OfflineLeave(true); new EtgMultiplayerPlugin(Guest).OfflineLeave(false);
+            new EtgMultiplayerPlugin(Host).TransitionCases();
             Console.WriteLine("PRESENCE checks=" + checks + " failures=" + failures); return failures;
         }
     }
