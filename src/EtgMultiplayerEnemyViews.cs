@@ -44,13 +44,14 @@ namespace EtgMultiplayer
         private static byte[] BuildPlayerViewport(byte slot, Guid process, uint sequence, Rect bounds)
         {
             byte[] packet = new byte[PlayerViewportSize];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgPlayerViewport; packet[5] = slot; packet[7] = ProtocolRevision;
             Array.Copy(process.ToByteArray(), 0, packet, 8, 16);
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 24, 4);
-            float[] coordinates = new float[] { bounds.xMin, bounds.yMin, bounds.xMax, bounds.yMax };
-            for (int i = 0; i < coordinates.Length; i++)
-                Array.Copy(BitConverter.GetBytes(coordinates[i]), 0, packet, 28 + 4 * i, 4);
+            ProjectileWire.WriteUInt32(packet, 24, sequence);
+            ProjectileWire.WriteSingle(packet, 28, bounds.xMin);
+            ProjectileWire.WriteSingle(packet, 32, bounds.yMin);
+            ProjectileWire.WriteSingle(packet, 36, bounds.xMax);
+            ProjectileWire.WriteSingle(packet, 40, bounds.yMax);
             return packet;
         }
 
@@ -59,15 +60,12 @@ namespace EtgMultiplayer
             if (packet.Length != PlayerViewportSize || packet[5] == 0 || packet[5] > MaxPeers
                 || packet[6] != 0 || packet[7] != ProtocolRevision || ReadParticipantId(packet, 8) == Guid.Empty)
                 return false;
-            float[] coordinates = new float[4];
-            for (int i = 0; i < coordinates.Length; i++)
-            {
-                float value = BitConverter.ToSingle(packet, 28 + 4 * i);
-                if (float.IsNaN(value) || float.IsInfinity(value) || Math.Abs(value) > 1000000f) return false;
-                coordinates[i] = value;
-            }
-            float width = coordinates[2] - coordinates[0], height = coordinates[3] - coordinates[1];
-            return width >= 1f && width <= 256f && height >= 1f && height <= 256f;
+            float xMin = BitConverter.ToSingle(packet, 28), yMin = BitConverter.ToSingle(packet, 32);
+            float xMax = BitConverter.ToSingle(packet, 36), yMax = BitConverter.ToSingle(packet, 40);
+            float width = xMax - xMin, height = yMax - yMin;
+            return Math.Abs(xMin) <= 1000000f && Math.Abs(yMin) <= 1000000f
+                && Math.Abs(xMax) <= 1000000f && Math.Abs(yMax) <= 1000000f
+                && width >= 1f && width <= 256f && height >= 1f && height <= 256f;
         }
 
         private void TickPlayerViewport(float dt)

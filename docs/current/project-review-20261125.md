@@ -313,6 +313,10 @@
 
 沿视口上报、主机席位匹配与检查点逐片验形追到 `ReadParticipantId`。它仍先复制 16 字节，而信封已有直接构造 `Guid` 的读取器；私有入口现在复用后者。核对显式编入全协议、只抽身份方法和自带替身的三类夹具；详见[卡顿专题](steam-stutter-audit-20261120.md)。另完整阅读 `EtgMultiplayerEnemySpawnPosition.cs`、`EtgMultiplayerEnemyGunPose.cs`，并核拟态枪/手原生创建与变化时机；不把已有的出生重发逻辑或动态采样误报为缺失功能。
 
+### #1894：敌人使用的客机视口报告
+
+从 `TickPlayerViewport` 的相机取样沿 0x7B 追到 `HandlePlayerViewport`、`TryRemoteViewport` 和 `EnemyScopeConvergence`。报告构建器和矩形验形各有独立的临时分配；不改收件后缓存、视口过期、选点钩子或武器采样。#485 修的是原生远程选点登记；其中所述旧工作树不是当前主线。见[视口字段与分配对照](steam-stutter-audit-20261120.md)。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
