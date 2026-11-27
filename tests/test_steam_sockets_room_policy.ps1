@@ -1,0 +1,86 @@
+#requires -Version 7.0
+param([string]$ProductRoot = (Split-Path -Parent $PSScriptRoot), [string]$Revision, [switch]$NegativeControls)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+$ProductRoot = (Resolve-Path -LiteralPath $ProductRoot).Path
+if ((Split-Path -Leaf $ProductRoot) -eq 'src') { $ProductRoot = Split-Path -Parent $ProductRoot }
+if ($Revision) {
+    $commit = git -C $ProductRoot rev-parse --verify --end-of-options "$Revision^{commit}"
+    if ($LASTEXITCODE) { throw "Invalid product revision: $Revision" }
+}
+function Get-ProductText([string]$path) {
+    if (!$Revision) { return [IO.File]::ReadAllText((Join-Path $ProductRoot $path)) }
+    $lines = git -C $ProductRoot show "${commit}:$path"
+    if ($LASTEXITCODE) { throw "Missing $path at $Revision" }
+    return $lines -join "`n"
+}
+# Keep complete production members, including both SDK membership overloads. Unity-specific
+# peers of these methods are supplied by the fixture; selecting a member is not a behavior check.
+function Get-PluginMembers([string]$file, [string[]]$names) {
+    $text = Get-ProductText "src/EtgMultiplayer$file.cs"
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    $class = $root.DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Members }
+    foreach ($name in $names) {
+        $found = @($class.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if (!$found.Count) { throw "Missing product member: $file.$name" }
+        foreach ($member in $found) { $member.ToString() }
+    }
+}
+$members = @(
+    Get-PluginMembers Mod @('LateUpdate','ActiveSteamTransportCapability','SelectedSteamBackendKind','requestedSteamBackend','LinkState')
+    Get-PluginMembers SteamBridge @('BeginSteamHostListener','StartSteamClientConnect','AdmitSteamIncoming','RefuseSteamIncoming','SteamIdText','SteamIsHostSide','OwnSteamId','SteamHasLobby',
+        'SteamSocketsConnectTimeoutSeconds','SteamSocketsPendingInboundLimit','SteamSocketsVirtualPort','steamSocketsOperation','steamSocketsAttempt','steamSocketsAttemptHost','steamSocketsFlow',
+        'steamSocketsIncomingRefused','steamSocketsAttemptsStarted','steamSocketsRoomPolicy','steamError','steamLobbyId','steamLobby','BeginSteamHostLobby','HandleSteamLobbyCreated',
+        'PublishSteamMetadata','WriteSteamMetadata','VerifySteamMetadataReadback','steamContentHash','steamHostId','steamOperation','steamOperationDeadline','steamPendingCreates',
+        'steamMetadataPublished','steamCreateResults')
+    Get-PluginMembers SteamTransport @('steamSocketsTransport','steamTransport')
+    Get-PluginMembers SteamDirectory @('ValidateSteamRoomAuthority','ChangeSteamVisibility','SteamVisibilityChangeAvailable','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery',
+        'IsActualSteamMember','IsExpectedSteamMember','IsSteamControlPeer','steamRoomVisibility','steamRoomName','DiscoveryMod','steamRoomPublicationPending','steamRoomPublicationAt',
+        'steamParticipantBindings','steamMembershipFrame','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation','steamMembershipOwnId')
+    Get-PluginMembers FoyerLobby 'lobbyRemovedSteamIds'
+    Get-PluginMembers RecoveryState 'RecoveryFormat'
+)
+$plugin = "using System; using System.Collections.Generic; using System.Globalization; using System.Text; using Steamworks; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n}}"
+$policy = Get-ProductText 'src/SteamSocketsRoomPolicy.cs'
+$trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+foreach ($name in 'SteamLobby','SteamRejoinRules','SteamParticipantBindings','SteamConnectFlow','Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream') {
+    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText "src/EtgMultiplayer$name.cs")))
+}
+$trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'tests/steam-sockets/FakeBridgeExports.cs')))
+$trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamSocketsRoomPolicyTests.cs'))))
+$refs = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
+foreach ($path in ([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator)) {
+    $refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path))
+}
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary)
+$base = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('RoomPolicy', $trees.ToArray(), $refs.ToArray(), $options)
+function Invoke-Suite([string]$name, [string]$pluginText, [string]$policyText, [string]$expectedFailure) {
+    $compilation = $base.WithAssemblyName("RoomPolicy_$name").AddSyntaxTrees(
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($pluginText), [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($policyText))
+    $stream = [IO.MemoryStream]::new()
+    try {
+        $result = $compilation.Emit($stream)
+        if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq Error) -join "`n") }
+        $type = [Reflection.Assembly]::Load($stream.ToArray()).GetType('EtgMultiplayer.EtgMultiplayerPlugin')
+        try { $type::RunRoomPolicyTests($name) }
+        catch {
+            if (!$expectedFailure -or $_.Exception.GetBaseException().Message -cne $expectedFailure) { throw }
+            "EXPECTED REGRESSION $name : $expectedFailure"
+            return
+        }
+        if ($expectedFailure) { throw "Undetected negative control: $name" }
+    } finally { $stream.Dispose() }
+}
+"SPEC: send rates are per-connection bytes/second (0 = unset); listener starts relay-only, ICE only for an eligible current friend in a friends room; flush schedules buffered messages, not proof of delivery."
+"EXEC: product plugin methods, membership/room policy and managed adapter; in-memory SDK/exports. Listener DTO exposes rates, not native ICE configuration; the birth producer supplies one managed send."
+Invoke-Suite Current $plugin $policy
+if ($NegativeControls) {
+    # Mutate only the in-memory copies. A compilation failure cannot satisfy a control.
+    Invoke-Suite TrustAnyOwner $plugin ($policy.Replace('SteamMatchmaking.GetLobbyOwner(lobby).m_SteamID == remote.m_SteamID', 'true')) 'owner changed before reconnect'
+    Invoke-Suite TrustRemoved ($plugin.Replace('&& !lobbyRemovedSteamIds.Contains(id)', '&& true')) $policy 'removed friend is control-only'
+    $late = Get-PluginMembers Mod 'LateUpdate'
+    $birth = 'FlushBirthGroupBatch(false);'; $flush = 'if (steamSocketsTransport != null) steamSocketsTransport.FlushFrame();'
+    $swapped = $late.Replace($birth,'/* birth */').Replace($flush,$birth).Replace('/* birth */',$flush)
+    Invoke-Suite FlushTooEarly ($plugin.Replace($late,$swapped)) $policy 'this frame must submit birth before flushing its connection'
+}
+'UNITY/STEAM: NOT RUN. Managed adapter requests observed at fake exports, no live SDK, real route, public IP, arrival, Unity frame timing or WINDOW.'

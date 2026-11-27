@@ -42,7 +42,7 @@
 
 /* Bump whenever the bridge's own behaviour or reported data changes.  Reported through
  * EgmNetProbeResult::buildId so a stale deployed DLL cannot masquerade as a new one. */
-#define EGMT_BUILD_ID 2026112601u
+#define EGMT_BUILD_ID 2026112701u
 
 #define EGMT_SDK_HEADERS_ID "SteamworksSDK165:013/004"
 
@@ -681,7 +681,7 @@ enum
  * `g_messageLock` for the lookup only: the SDK call that follows is deliberately outside
  * the lock, which is why the exported entry points are documented as single-owner APIs. */
 static int32_t EgmVerifyConnectionOwnership(ISteamNetworkingSockets* sockets, uint32_t handle,
-                                            uint64_t* outToken)
+                                            uint64_t* outToken, ESteamNetworkingConnectionState* outState = NULL)
 {
     uint64_t token = 0;
     SteamNetConnectionInfo_t info;
@@ -709,6 +709,8 @@ static int32_t EgmVerifyConnectionOwnership(ISteamNetworkingSockets* sockets, ui
 
     if (outToken)
         *outToken = token;
+    if (outState)
+        *outState = info.m_eState;
     return EGMT_OWNERSHIP_OWNED;
 }
 
@@ -1507,7 +1509,8 @@ static const EgmNetAbiField kListenRequestDtoFields[] =
     EGMT_DTO_FIELD(EgmNetListenRequest, abiVersion),
     EGMT_DTO_FIELD(EgmNetListenRequest, contextToken),
     EGMT_DTO_FIELD(EgmNetListenRequest, virtualPort),
-    EGMT_DTO_FIELD(EgmNetListenRequest, reserved0),
+    EGMT_DTO_FIELD(EgmNetListenRequest, minBytesPerSecond),
+    EGMT_DTO_FIELD(EgmNetListenRequest, maxBytesPerSecond),
     EGMT_DTO_FIELD(EgmNetListenRequest, listenerTag),
 };
 
@@ -1531,8 +1534,10 @@ static const EgmNetAbiField kConnectRequestDtoFields[] =
     EGMT_DTO_FIELD(EgmNetConnectRequest, remoteSteamId),
     EGMT_DTO_FIELD(EgmNetConnectRequest, connectionTag),
     EGMT_DTO_FIELD(EgmNetConnectRequest, virtualPort),
-    EGMT_DTO_FIELD(EgmNetConnectRequest, reserved0),
+    EGMT_DTO_FIELD(EgmNetConnectRequest, allowIce),
     EGMT_DTO_FIELD(EgmNetConnectRequest, lanes),
+    EGMT_DTO_FIELD(EgmNetConnectRequest, minBytesPerSecond),
+    EGMT_DTO_FIELD(EgmNetConnectRequest, maxBytesPerSecond),
 };
 
 static const EgmNetAbiField kConnectResultDtoFields[] =
@@ -1556,8 +1561,9 @@ static const EgmNetAbiField kAcceptRequestDtoFields[] =
     EGMT_DTO_FIELD(EgmNetAcceptRequest, abiVersion),
     EGMT_DTO_FIELD(EgmNetAcceptRequest, contextToken),
     EGMT_DTO_FIELD(EgmNetAcceptRequest, connection),
-    EGMT_DTO_FIELD(EgmNetAcceptRequest, reserved0),
+    EGMT_DTO_FIELD(EgmNetAcceptRequest, allowIce),
     EGMT_DTO_FIELD(EgmNetAcceptRequest, lanes),
+    EGMT_DTO_FIELD(EgmNetAcceptRequest, expectedToken),
 };
 
 static const EgmNetAbiField kAcceptResultDtoFields[] =
@@ -1707,9 +1713,9 @@ typedef char EgmMessageCountersDtoCoversAllFields[
 EGMT_DTO_TAIL_GUARD(EgmNetLaneConfigRequest, laneWeights);
 EGMT_DTO_TAIL_GUARD(EgmNetListenRequest, listenerTag);
 EGMT_DTO_TAIL_GUARD(EgmNetListenResult, detail);
-EGMT_DTO_TAIL_GUARD(EgmNetConnectRequest, lanes);
+EGMT_DTO_TAIL_GUARD(EgmNetConnectRequest, maxBytesPerSecond);
 EGMT_DTO_TAIL_GUARD(EgmNetConnectResult, detail);
-EGMT_DTO_TAIL_GUARD(EgmNetAcceptRequest, lanes);
+EGMT_DTO_TAIL_GUARD(EgmNetAcceptRequest, expectedToken);
 EGMT_DTO_TAIL_GUARD(EgmNetAcceptResult, detail);
 EGMT_DTO_TAIL_GUARD(EgmNetConnectionInfo, detail);
 
@@ -3608,6 +3614,21 @@ EGMT_API int32_t EGMT_CALL EgmNet_GetConnectionInfo(uint64_t contextToken, uint3
     EGMT_TRY_END(result)
 }
 
+static const int kDirectIce = k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Private |
+                              k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Public;
+
+static int EgmP2POptions(SteamNetworkingConfigValue_t (&options)[4], int64_t tag,
+                         int32_t minRate, int32_t maxRate, bool allowIce)
+{
+    int n = 0;
+    options[n++].SetInt64(k_ESteamNetworkingConfig_ConnectionUserData, tag);
+    options[n++].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,
+                          allowIce ? kDirectIce : k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Disable);
+    if (minRate > 0) options[n++].SetInt32(k_ESteamNetworkingConfig_SendRateMin, minRate);
+    if (maxRate > 0) options[n++].SetInt32(k_ESteamNetworkingConfig_SendRateMax, maxRate);
+    return n;
+}
+
 EGMT_API int32_t EGMT_CALL EgmNet_CreateListenSocketP2P(const EgmNetListenRequest* request,
                                                         EgmNetListenResult* outResult)
 {
@@ -3663,12 +3684,11 @@ EGMT_API int32_t EGMT_CALL EgmNet_CreateListenSocketP2P(const EgmNetListenReques
                 /* The listener carries the caller's tag as connection user data, so a
                  * connection accepted from it can be attributed to this listener rather
                  * than to the SDK's default -1 (plan 6.2 / 7.2). */
-                SteamNetworkingConfigValue_t options[1];
-                HSteamListenSocket listener = k_HSteamListenSocket_Invalid;
-
-                options[0].SetInt64(k_ESteamNetworkingConfig_ConnectionUserData, request->listenerTag);
-
-                listener = sockets->CreateListenSocketP2P(request->virtualPort, 1, options);
+                SteamNetworkingConfigValue_t options[4];
+                // An incoming peer has not been admitted or identified as a friend yet.
+                int n = EgmP2POptions(options, request->listenerTag, request->minBytesPerSecond,
+                                      request->maxBytesPerSecond, false);
+                HSteamListenSocket listener = sockets->CreateListenSocketP2P(request->virtualPort, n, options);
                 if (listener == k_HSteamListenSocket_Invalid)
                 {
                     outResult->failureStage = EGMT_STAGE_LISTEN_SOCKET;
@@ -3784,7 +3804,7 @@ EGMT_API int32_t EGMT_CALL EgmNet_ConnectP2P(const EgmNetConnectRequest* request
 
             {
                 SteamNetworkingIdentity remote;
-                SteamNetworkingConfigValue_t options[1];
+                SteamNetworkingConfigValue_t options[4];
                 HSteamNetConnection connection = k_HSteamNetConnection_Invalid;
                 EgmLaneConfigOutcome laneOutcome;
 
@@ -3796,10 +3816,9 @@ EGMT_API int32_t EGMT_CALL EgmNet_ConnectP2P(const EgmNetConnectRequest* request
                 /* The connection token goes in as creation-time configuration so the very
                  * first status callback carries it; a notification that races this call
                  * can then still be attributed (plan 7.2). */
-                options[0].SetInt64(k_ESteamNetworkingConfig_ConnectionUserData,
-                                    request->connectionTag);
-
-                connection = sockets->ConnectP2P(remote, request->virtualPort, 1, options);
+                int n = EgmP2POptions(options, request->connectionTag, request->minBytesPerSecond,
+                                      request->maxBytesPerSecond, request->allowIce == 1);
+                connection = sockets->ConnectP2P(remote, request->virtualPort, n, options);
                 if (connection == k_HSteamNetConnection_Invalid)
                 {
                     outResult->failureStage = EGMT_STAGE_CONNECT;
@@ -3921,6 +3940,22 @@ EGMT_API int32_t EGMT_CALL EgmNet_AcceptConnection(const EgmNetAcceptRequest* re
             {
                 EgmLaneConfigOutcome laneOutcome;
                 uint64_t acceptToken = 0;
+                if (request->allowIce == 1)
+                {
+                    // The listener disabled ICE. Override it only on the admitted friend's
+                    // connection, while still Connecting and before accepting (Sockets013).
+                    if (EgmVerifyConnectionOwnership(sockets, request->connection, &acceptToken) != EGMT_OWNERSHIP_OWNED ||
+                        acceptToken != request->expectedToken)
+                        return EGMT_ERR_CONNECTION_MISMATCH;
+                    ISteamNetworkingUtils* utils = EgmContextUtils(request->contextToken);
+                    if (!utils || !utils->SetConnectionConfigValueInt32(request->connection,
+                            k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, kDirectIce))
+                    {
+                        outResult->failureStage = EGMT_STAGE_ACCEPT;
+                        EgmCopyText(outResult->detail, sizeof(outResult->detail), "ICE option refused before AcceptConnection");
+                        return EGMT_ERR_INTERNAL;
+                    }
+                }
                 EResult acceptResult = sockets->AcceptConnection((HSteamNetConnection)request->connection);
 
                 outResult->acceptResult = (int32_t)acceptResult;
@@ -4128,6 +4163,24 @@ EGMT_API int32_t EGMT_CALL EgmNet_CloseConnectionChecked(uint64_t contextToken,
                 return EGMT_OK;
             }
         }
+    EGMT_TRY_END(result)
+}
+
+EGMT_API int32_t EGMT_CALL EgmNet_FlushMessagesOnConnection(uint64_t contextToken, uint32_t connection,
+                                                            uint64_t expectedToken, int32_t* outSdkResult)
+{
+    int32_t result = EGMT_OK;
+    EGMT_TRY_BEGIN
+        if (!outSdkResult) return EGMT_ERR_INVALID_ARGUMENT;
+        *outSdkResult = 0;
+        ISteamNetworkingSockets* sockets = EgmContextSockets(contextToken);
+        if (!sockets) return EGMT_ERR_CONTEXT_NOT_OPEN;
+        uint64_t token = 0;
+        ESteamNetworkingConnectionState state;
+        if (EgmVerifyConnectionOwnership(sockets, connection, &token, &state) != EGMT_OWNERSHIP_OWNED ||
+            token != expectedToken) return EGMT_ERR_CONNECTION_MISMATCH;
+        if (state == k_ESteamNetworkingConnectionState_Connected)
+            *outSdkResult = (int32_t)sockets->FlushMessagesOnConnection(connection);
     EGMT_TRY_END(result)
 }
 

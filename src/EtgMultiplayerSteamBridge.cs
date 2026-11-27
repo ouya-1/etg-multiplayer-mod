@@ -85,6 +85,7 @@ namespace EtgMultiplayer
         // bridge 模块与它的 context 由 Mod 持有：加载时校验受信根目录、PE 架构、build stamp 与全部
         // 导出，任何一步失败都对称清理（第 5 步），**绝不静默回退到 Legacy**（计划 4.2/5.3）。
         // 迁移期默认后端仍是 LegacyP2P：下面这条路径只有 `-etgm-steam-backend sockets` 才走。
+        private SteamSocketsRoomPolicy steamSocketsRoomPolicy;
         private SteamSocketsNative steamSocketsNative;
         private ulong steamSocketsContextToken;
         private string steamSocketsFailure = "";
@@ -364,6 +365,8 @@ namespace EtgMultiplayer
                     return false;
                 }
                 if (steamSocketsTransport.GetStats().Listening != 0) return true;
+                // An incoming peer is not known at listener creation. Do not share ICE candidates here.
+                if (!steamSocketsRoomPolicy.Configure(steamSocketsTransport, false, out error)) return false;
                 steamSocketsOperation++;
                 if (!steamSocketsTransport.BeginListen(SteamSocketsVirtualPort, steamSocketsOperation, out error))
                     return false;
@@ -411,6 +414,12 @@ namespace EtgMultiplayer
                 return false;
             }
             string error = "";
+            bool allowIce = SteamSocketsRoomPolicy.AllowFriendIce(steamLobbyId, new CSteamID(host), true);
+            if (!steamSocketsRoomPolicy.Configure(steamSocketsTransport, allowIce, out error))
+            {
+                steamError = error;
+                return false;
+            }
             steamSocketsOperation++;
             // 计划 6.4：尝试编号与"是否恢复"一起写进**记录**；完成分支只读这条记录。
             long attempt = steamSocketsFlow.Begin(host, steamSocketsOperation, recovering, out error);
@@ -641,7 +650,9 @@ namespace EtgMultiplayer
                 return;
             }
             string error = "";
-            if (!steamSocketsTransport.TryAcceptIncoming(peer, out error))
+            bool allowIce = steamRoomVisibility == SteamRoomVisibility.Friends && !lobbyRemovedSteamIds.Contains(id)
+                && SteamSocketsRoomPolicy.AllowFriendIce(steamLobbyId, new CSteamID(ev.RemoteSteamId), false);
+            if (!steamSocketsTransport.TryAcceptIncoming(peer, allowIce, out error))
             {
                 RefuseSteamIncoming(peer, "accept-failed:" + error, DisconnectReason.LocalClose);
                 return;

@@ -170,11 +170,11 @@ namespace EtgMultiplayer
             string lobby = SteamMatchmaking.LobbyId.ToString(CultureInfo.InvariantCulture);
             SteamLobbyMetadata metadata = new SteamLobbyMetadata {
                 Protocol = 1, Recovery = 1, ContentHash = "12345678", HostSteamId = HostText,
-                SessionLabel = "phase-test", Joinable = true, TransportCapability = "sns1"
+                SessionLabel = "phase-test", Joinable = true, TransportCapability = SteamTransportCapabilities.Sockets
             };
             int generation = scene.Lobby.BeginJoinLobby(lobby);
             SteamLobbyDecision entered = scene.Lobby.HandleLobbyEnter(generation, true, lobby,
-                metadata.Serialize(), 2, 1, 1, "12345678", "sns1");
+                metadata.Serialize(), 2, 1, 1, "12345678", SteamTransportCapabilities.Sockets);
             Require(entered.OpenTransport && scene.Lobby.Phase == SteamLobbyPhase.OpeningTransport,
                 "metadata must produce OpeningTransport");
             if (recovering)

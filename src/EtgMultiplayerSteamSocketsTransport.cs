@@ -129,6 +129,7 @@ namespace EtgMultiplayer
             public uint Listener;
             public bool Outbound;              // true = 本端发起的尝试
             public bool Accepted;              // 入站请求已 accept（不等于 Connected）
+            public bool SentThisFrame;         // SDK 受理了至少一次发送；不代表对端已收
             public bool IncomingReported;      // IncomingConnection 事件已上报
             public bool ConnectedReported;     // Connected 事件已上报
             public bool TerminalReported;      // 终态事件已上报
@@ -408,6 +409,16 @@ namespace EtgMultiplayer
 
         internal bool HasFatalError { get { return transportFatal; } }
 
+        private int minSendRate, maxSendRate;
+        private bool allowOutboundIce;
+
+        internal void SetConnectionPolicy(int minBytesPerSecond, int maxBytesPerSecond, bool allowIce)
+        {
+            minSendRate = minBytesPerSecond;
+            maxSendRate = maxBytesPerSecond;
+            allowOutboundIce = allowIce;
+        }
+
         public bool BeginListen(int virtualPort, long operation, out string error)
         {
             error = "";
@@ -440,6 +451,8 @@ namespace EtgMultiplayer
             // listenerTag 会成为从该 listener accept 出来的连接的 user data：接受侧因此能认出
             // "这条连接是我的 listener 生出来的"，而不是靠句柄值猜（计划 §5.4 的代次纪律）。
             request.listenerTag = listenerTag;
+            request.minBytesPerSecond = minSendRate;
+            request.maxBytesPerSecond = maxSendRate;
 
             EgmNetListenResult result = new EgmNetListenResult();
             result.structSize = (uint)ListenResultSize;
@@ -496,6 +509,9 @@ namespace EtgMultiplayer
             request.remoteSteamId = steamId;
             request.virtualPort = virtualPort;
             request.connectionTag = checked((long)connectionToken);
+            request.minBytesPerSecond = minSendRate;
+            request.maxBytesPerSecond = maxSendRate;
+            request.allowIce = allowOutboundIce ? 1 : 0;
             request.lanes.laneCount = laneCount;
             request.lanes.lanePriorities = lanePriorities;
             request.lanes.laneWeights = laneWeights;
@@ -588,6 +604,11 @@ namespace EtgMultiplayer
 
         public bool TryAcceptIncoming(PeerHandle peer, out string error)
         {
+            return TryAcceptIncoming(peer, false, out error);
+        }
+
+        internal bool TryAcceptIncoming(PeerHandle peer, bool allowIce, out string error)
+        {
             error = "";
             if (disposed || transportFatal) { error = "transport is unavailable"; return false; }
             // R04（细则 §5.3）：CloseAll 期间不再准入任何新状态，接受请求一律拒绝。
@@ -613,6 +634,8 @@ namespace EtgMultiplayer
             request.abiVersion = EgmtConstants.EGMT_ABI_VERSION;
             request.contextToken = contextToken;
             request.connection = record.Native;
+            request.allowIce = allowIce ? 1 : 0;
+            request.expectedToken = record.Token;
             request.lanes.laneCount = laneCount;
             request.lanes.lanePriorities = lanePriorities;
             request.lanes.laneWeights = laneWeights;
@@ -1135,6 +1158,26 @@ namespace EtgMultiplayer
             finally { singleSend[0] = default(SteamSocketSend); }
         }
 
+        // Flush only accepted sends still mapped to the same live peer. Dropping the
+        // per-peer mark before calling the bridge makes each frame independent, even on error.
+        internal void FlushFrame()
+        {
+            if (disposed || transportFatal) return;
+            foreach (PeerRecord peer in byNative.Values)
+            {
+                if (!peer.SentThisFrame) continue;
+                peer.SentThisFrame = false;
+                if (peer.CloseIssued || peer.State != StateConnected) continue;
+                int sdk = 0;
+                int native = exports.EgmNet_FlushMessagesOnConnection(contextToken, peer.Native, peer.Token, ref sdk);
+                if (native != (int)EgmNetResult.EGMT_OK || (sdk != 0 && sdk != 1)) // not live / k_EResultOK
+                {
+                    BridgeErrors++;
+                    lastError = "FlushMessagesOnConnection: bridge=" + native + ", sdk=" + sdk;
+                }
+            }
+        }
+
         public void TrySendBatch(SteamSocketSend[] entries, int count)
         {
             if (entries == null) throw new ArgumentNullException("entries");
@@ -1195,6 +1238,7 @@ namespace EtgMultiplayer
                     MessagesSent++;
                     BytesSent += item.Count;
                     CountMessageTraffic(item.Buffer, item.Offset, item.Count, true);
+                    record.SentThisFrame = true;
                     record.WouldBlockStreak = 0;
                     break;
                 case SendResult.WouldBlock:

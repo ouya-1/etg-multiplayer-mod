@@ -170,9 +170,9 @@ namespace EtgMultiplayer
     // 否则会出现"房间标签与实际后端不一致"这种最坏情况：一端发 P2P、另一端只收 Sockets。
     internal static class SteamTransportCapabilities
     {
-        // 正式新格式（本次迁移目标）。
-        internal const string Sockets = "sns1";
-        // 过渡期的旧 ISteamNetworking P2P 后端。取一个与 sns1 不同的值，房间标签才分得开；
+        // sns2 requires creation-time ICE policy on both ends; an sns1 peer may still share addresses.
+        internal const string Sockets = "sns2";
+        // 过渡期的旧 ISteamNetworking P2P 后端。取一个与 Sockets 不同的值，房间标签才分得开；
         // 正式发行删除 Legacy 后端后，这个值不再被任何房间发布（计划 11.4）。
         internal const string LegacyP2P = "p2p1";
 

@@ -233,7 +233,15 @@ namespace EtgMultiplayer
             if (!SteamIsHostSide() || sessionStarted || next == SteamRoomVisibility.Unselected
                 || !SteamVisibilityChangeAvailable()
                 || lobbyStage != 0 || lobbyReturning) return false;
-            SteamRoomVisibility old = steamRoomVisibility;
+            // A friend can already be connecting before the host sees its first callback.
+            // Keep this lobby ID friends-only; a new public lobby starts with no ICE permission.
+            if (next == SteamRoomVisibility.Public && steamRoomVisibility == SteamRoomVisibility.Friends
+                && SelectedSteamBackendKind() == SteamBackendKind.Sockets)
+            {
+                steamError = MenuText("To make a public Sockets room, leave this friends-only room and create a new public room.",
+                    "要开公开房，请退出当前 Sockets 好友房，再新建公开房。");
+                return false;
+            }
             steamError = "";
             try
             {

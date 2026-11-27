@@ -1292,6 +1292,7 @@ namespace EtgMultiplayer
             // dual-boxing and for real sessions where one side alt-tabs)
             Application.runInBackground = true;
 
+            steamSocketsRoomPolicy = new SteamSocketsRoomPolicy(Config);
             cfgListenPort = Config.Bind("Network", "ListenPort", 7777,
                 "UDP port to listen on. Forward this port on your public IP to host.");
             cfgRemotePort = Config.Bind("Network", "RemotePort", 7777,
@@ -2327,6 +2328,7 @@ namespace EtgMultiplayer
             AllocLateProbe();
             // #248（GO 批准 +1 行）：帧尾 flush 出生批（Update 相位敌人生成之后、同帧末发送）。
             FlushBirthGroupBatch(false);
+            if (steamSocketsTransport != null) steamSocketsTransport.FlushFrame();
         }
 
 
