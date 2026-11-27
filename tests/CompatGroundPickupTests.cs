@@ -49,6 +49,10 @@ namespace EtgMultiplayer
             }
             var stock=new PickupState{pickupId=0,kind=1};Instance=host;var stockMessage=host.BuildForGroundTest(MsgPickupSpawn,stock,owner);int num;Vector2 xy;
             Instance=client;var stockRead=client.ReadForGroundTest(stockMessage,out num,out xy);Check(stockRead!=null && stockRead.pickupId==0,"zero-stock-id");
+            var drop=new PickupState{pickupId=940,kind=1,ammo=11};drop.mergedGunIds.Add(927);
+            Instance=client; var uplink=client.BuildForGroundTest(MsgPickupDrop,drop,owner); Instance=host;
+            var received=uplink==null ? null : host.ReadForGroundTest(uplink,out num,out xy);
+            Check(received!=null && received.pickupId==830 && received.mergedGunIds[0]==837 && received.ammo==11,"client-drop-host-resolves-own-ids");
             var wideHost=End(70003,70004); var widePeer=End(73120,73000);
             var wide=new PickupState {pickupId=70003,kind=1,ammo=5};
             for (int k=0;k<16;k++) wide.mergedGunIds.Add((k&1)==0?70004:0);
