@@ -328,17 +328,6 @@ namespace EtgMultiplayer
         private readonly HashSet<int> localMasteryCreditedFloors = new HashSet<int>();
         private readonly HashSet<int> localForgeClearCreditedFloors = new HashSet<int>();
 
-        private CrestDoorController[] cachedCrestDoors = new CrestDoorController[0];
-        private SecretFloorInteractableController[] cachedSecretInteractables = new SecretFloorInteractableController[0];
-        private FireplaceController[] cachedFireplaces = new FireplaceController[0];
-        private SellCellController[] cachedSellCells = new SellCellController[0];
-        private HellDragZoneController[] cachedHellDragZones = new HellDragZoneController[0];
-        private ResourcefulRatMinesHiddenTrapdoor[] cachedRatTrapdoors = new ResourcefulRatMinesHiddenTrapdoor[0];
-        private SimpleSecretRoomTrigger[] cachedSimpleSecretSwitches = new SimpleSecretRoomTrigger[0];
-        private BabyDragunJailController[] cachedBabyDragunJails = new BabyDragunJailController[0];
-        private DemonFaceController[] cachedDemonFaces = new DemonFaceController[0];
-        private int hiddenFloorCacheFloor = int.MinValue;
-        private float nextHiddenFloorCacheAt;
         private bool masteryHiddenFloorTransitionTriggered;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1];
         private readonly float[] secretStairsRemoteDwell = new float[MaxPeers + 1];
@@ -2339,9 +2328,7 @@ namespace EtgMultiplayer
             if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null) return;
 
             TickBossFlawlessTracking(gm.Dungeon);
-            RefreshHiddenFloorCacheIfNeeded(false);
-            WakeOccupiedHiddenFloorRooms(gm.Dungeon);
-            TickRemoteHiddenFloorEntries(gm, gm.Dungeon);
+            TickHiddenFloorForLivingRemotes(gm);
             TickRemoteYellowChamberCharmed();
             ReconcileRemoteGlobalStatPassivesOnHost();
         }
@@ -2416,22 +2403,6 @@ namespace EtgMultiplayer
                     }
                 }
             }
-        }
-
-        private void RefreshHiddenFloorCacheIfNeeded(bool force)
-        {
-            if (!force && hiddenFloorCacheFloor == hostFloorCounter && Time.unscaledTime < nextHiddenFloorCacheAt) return;
-            hiddenFloorCacheFloor = hostFloorCounter;
-            nextHiddenFloorCacheAt = Time.unscaledTime + 0.5f;
-            cachedCrestDoors = Resources.FindObjectsOfTypeAll<CrestDoorController>();
-            cachedSecretInteractables = Resources.FindObjectsOfTypeAll<SecretFloorInteractableController>();
-            cachedFireplaces = Resources.FindObjectsOfTypeAll<FireplaceController>();
-            cachedSellCells = Resources.FindObjectsOfTypeAll<SellCellController>();
-            cachedHellDragZones = Resources.FindObjectsOfTypeAll<HellDragZoneController>();
-            cachedRatTrapdoors = Resources.FindObjectsOfTypeAll<ResourcefulRatMinesHiddenTrapdoor>();
-            cachedSimpleSecretSwitches = Resources.FindObjectsOfTypeAll<SimpleSecretRoomTrigger>();
-            cachedBabyDragunJails = Resources.FindObjectsOfTypeAll<BabyDragunJailController>();
-            cachedDemonFaces = Resources.FindObjectsOfTypeAll<DemonFaceController>();
         }
 
         private void WakeOccupiedHiddenFloorRooms(Dungeon dungeon)
@@ -3034,7 +3005,6 @@ namespace EtgMultiplayer
             cachedBabyDragunJails = new BabyDragunJailController[0];
             cachedDemonFaces = new DemonFaceController[0];
             hiddenFloorCacheFloor = int.MinValue;
-            nextHiddenFloorCacheAt = 0f;
             fireplaceExtinguishRequestAt.Clear();
             clientChestFuseTimedOut.Clear();
             gungeonEggRequestAt.Clear();
@@ -3074,7 +3044,7 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
             RoomHandler remoteRoom = RemoteRoomAt(connection, gm.Dungeon);
             if (remoteRoom == null) return;
-            SellCellController[] cells = __instance.cachedSellCells != null && __instance.cachedSellCells.Length > 0
+            SellCellController[] cells = __instance.hiddenFloorCacheFloor == __instance.hostFloorCounter && __instance.cachedSellCells.Length > 0
                 ? __instance.cachedSellCells : Resources.FindObjectsOfTypeAll<SellCellController>();
             for (int i = 0; i < cells.Length; i++)
             {
