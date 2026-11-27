@@ -179,7 +179,7 @@ namespace EtgMultiplayer
             public bool restart, resume, rainbow, firstShortcutFloor;
             public byte lobbyMembers, bossRushMode, cloneSlot, pastMode, arkReset, shortcutFloor;
         }
-        private sealed class CheckpointSender { public byte[] bytes, digest; }
+        private sealed class CheckpointSender { public byte[] bytes, digest; public int rawLength; }
         private static class MeterWire
         {
             public const int StatusOffsetInCore = 3;

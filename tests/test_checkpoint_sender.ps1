@@ -86,6 +86,8 @@ $sources = @(
     $fakeSource,
     $extracted
 )
+$deflate = Join-Path $src 'EtgMultiplayerCheckpointDeflate.cs'
+if (Test-Path -LiteralPath $deflate) { $sources += $deflate }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'CheckpointSenderTests.exe'
 Write-Output "CHECKPOINT_SENDER_SOURCE $source"
