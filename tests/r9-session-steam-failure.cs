@@ -167,6 +167,12 @@ namespace EtgMultiplayer
         private void ClearSteamParticipantBindings() { clearedBindings++; }
         private static string OwnSteamId() { return "76561198000000002"; }
         private bool IsActualSteamMember(string id) { return SteamMatchmaking.Memberships.Contains(LobbyId); }
+        private void LeaveNetworkSession(string reason, bool notifyPeers)
+        {
+            if (notifyPeers) throw new Exception("Must not send a leave packet over this route");
+            HasManualPeer = sessionStarted = hosting = false; LeaveSteamLobby(reason);
+        }
+        private void SetSteamNotice(string text, float seconds) { }
         private void BeginSteamMembershipRecovery() { throw new Exception("Unexpected membership-recovery endpoint"); }
         private string TransportName(TransportKind kind) { return kind.ToString(); }
         private string SteamDiagnosticsLine() { return "boundary"; }
@@ -308,7 +314,8 @@ namespace EtgMultiplayer
             SteamMatchmaking.Visibility = "public";
             int acceptsBefore = SteamNetworking.AcceptCalls;
             Time.realtimeSinceStartup = 1.5f; plugin.TickSteamReconnect(0.1f);
-            Check(SteamMatchmaking.Left.Count == 1 && plugin.steamLobby.CurrentLobbyId == "" && SteamNetworking.AcceptCalls == acceptsBefore,
+            Check(SteamMatchmaking.Left.Count == 1 && plugin.steamLobby.CurrentLobbyId == "" && SteamNetworking.AcceptCalls == acceptsBefore
+                && SteamNetworking.Closed.Contains(HostId) && plugin.steamTransport.PeerCount == 0,
                 "legacy-already-member-refuses-reconnect-after-visibility-change");
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             if (failures != 0) throw new Exception("Steam first-connect cleanup failures=" + failures);

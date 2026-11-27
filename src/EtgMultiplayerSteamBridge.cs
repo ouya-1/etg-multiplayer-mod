@@ -1537,6 +1537,15 @@ namespace EtgMultiplayer
                 "正在进入好友邀请的 Steam 房间…"), 10f);
         }
 
+        // Do not send a final gameplay packet over the disallowed route. Reset the role/peer as
+        // well as Steam membership; merely leaving the SDK lobby would leave a live game session.
+        private void LeaveLegacyPublicRoom()
+        {
+            LeaveNetworkSession("legacy-room-became-public", false);
+            linkError = MenuText("Left the public room. Legacy P2P supports friends-only rooms.", "房间已改为公开，已离开。Legacy P2P 仅支持好友房。");
+            SetSteamNotice(linkError, 8f);
+        }
+
         private void TickSteamRoster()
         {
             if (Time.unscaledTime < steamRosterAt) return;
@@ -1564,6 +1573,13 @@ namespace EtgMultiplayer
                 {
                     // Leave may have lost Steam before it could withdraw our last published room.
                     if (steamRoomPresence.Published && SteamRuntimeReady()) steamRoomPresence.Clear();
+                    return;
+                }
+                // An older Legacy host can widen this same room ID without a new join or connection.
+                if (activeTransportKind == TransportKind.Steam && IsClient && SelectedSteamBackendKind() == SteamBackendKind.LegacyP2P
+                    && SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility") == "public")
+                {
+                    LeaveLegacyPublicRoom();
                     return;
                 }
                 int members = SteamMatchmaking.GetNumLobbyMembers(steamLobbyId);
@@ -2011,14 +2027,11 @@ namespace EtgMultiplayer
                 return;
             }
             // Already a Steam lobby member: no LobbyEnter will recheck visibility for this reconnect.
-            if (SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility") != "friends")
-            {
-                LeaveSteamLobby("legacy-needs-friends-room");
-                return;
-            }
+            string visibility = SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility");
+            if (visibility == "public") { LeaveLegacyPublicRoom(); return; }
             string error;
             ulong host;
-            if (ulong.TryParse(steamLobby.HostSteamId, out host) && steamTransport != null
+            if (visibility == "friends" && ulong.TryParse(steamLobby.HostSteamId, out host) && steamTransport != null
                 && steamTransport.Accept(new CSteamID(host), out error))
             {
                 helloTimer = 0f;
@@ -2035,10 +2048,16 @@ namespace EtgMultiplayer
         {
             NoteSteamCallback("p2p-session-request", false);
             steamSessionRequests++;
-            // 计划 16.2 第 6 条：只接受当前 lobby 的预期 peer。
+            // An old host may widen its existing Legacy room. A request can observe the change
+            // before the next roster refresh; do not accept, announce presence or send a leave packet.
             string sender = request.m_steamIDRemote.m_SteamID.ToString(CultureInfo.InvariantCulture);
-            bool expected = IsSteamControlPeer(sender)
-                && (SteamIsHostSide() || SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility") == "friends");
+            bool expected = IsSteamControlPeer(sender);
+            if (expected && !SteamIsHostSide())
+            {
+                string visibility = SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility");
+                if (visibility == "public") { LeaveLegacyPublicRoom(); return; }
+                expected = visibility == "friends";
+            }
             if (expected)
             {
                 try
