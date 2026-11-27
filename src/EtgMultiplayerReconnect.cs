@@ -24,7 +24,7 @@ namespace EtgMultiplayer
         private string recoveryDirectory, clientRecoveryPath, recoveryError = "";
         private SaveManager.SaveSlot? recoverySaveSlot;
         private ClientRecoveryJournal availableClientJournal, pendingClientJournal;
-        private byte[] lastClientJournalBytes;
+        private byte[] lastClientJournalBytes, bufferedClientJournal;
         private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;
         private bool clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
         private sealed class ClientInventoryPreparation
@@ -229,7 +229,7 @@ namespace EtgMultiplayer
             ReleaseClientCheckpoint();
             lastClientCheckpoint = Guid.Empty;
             availableClientJournal = pendingClientJournal = null;
-            lastClientJournalBytes = null;
+            lastClientJournalBytes = bufferedClientJournal = null;
             clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
             clientRecoveryCompletedEpoch = 0;
             ClearClientInventoryPreparation();
@@ -242,17 +242,8 @@ namespace EtgMultiplayer
             clientRecoveryPath = RecoverySlotPath("client", saveSlot);
             try
             {
-                byte[] payload = ReadRecoveryFile(clientRecoveryPath, 2);
-                if (payload != null)
-                {
-                    ClientRecoveryJournal journal = DecodeClientJournal(payload);
-                    if (journal == null) SetRecoveryError("Recovery journal is damaged or incompatible.");
-                    else if (journal.nativeSaveSlot != saveSlot)
-                        SetRecoveryError("这份联机续局记录不属于当前存档槽，请在原槽继续。");
-                    else if (journal.identity == participantId && !journal.ended)
-                        availableClientJournal = journal;
-                }
-                if (File.Exists(clientRecoveryPath) && payload == null)
+                bufferedClientJournal = ReadRecoveryFile(clientRecoveryPath, 2);
+                if (File.Exists(clientRecoveryPath) && bufferedClientJournal == null)
                     SetRecoveryError("Recovery file is damaged or incompatible.");
                 else if (!File.Exists(clientRecoveryPath)
                     && File.Exists(Path.Combine(recoveryDirectory, "client-" + participantId.ToString("N") + ".bin")))
@@ -260,6 +251,27 @@ namespace EtgMultiplayer
             }
             catch (Exception error) { SetRecoveryError("Cannot read recovery file: " + error.Message); }
             InitializeHostCheckpoint();
+            if (bufferedClientJournal != null) TryLoadBufferedClientJournal();
+            else if (HasManualPeer) PrepareClientRecovery(manualPeer);
+        }
+
+        // A save slot can be loaded before the first menu content prewarm. Its
+        // journal may contain wire-format drop escrows that need the installed map.
+        private void TryLoadBufferedClientJournal()
+        {
+            if (bufferedClientJournal == null || pickupWireMap == null) return;
+            byte[] payload = bufferedClientJournal;
+            bufferedClientJournal = null;
+            try
+            {
+                ClientRecoveryJournal journal = DecodeClientJournal(payload);
+                if (journal == null) SetRecoveryError("Recovery journal is damaged or incompatible.");
+                else if (journal.nativeSaveSlot != recoverySaveSlot)
+                    SetRecoveryError("这份联机续局记录不属于当前存档槽，请在原槽继续。");
+                else if (journal.identity == participantId && !journal.ended)
+                    availableClientJournal = journal;
+            }
+            catch (Exception error) { SetRecoveryError("Cannot read recovery file: " + error.Message); }
             if (HasManualPeer) PrepareClientRecovery(manualPeer);
         }
 
@@ -720,6 +732,7 @@ namespace EtgMultiplayer
 
         private void TickClientRecovery(float dt)
         {
+            TryLoadBufferedClientJournal();
             if (clientJournalRestoreActive || clientRecoveryCompletionActive) return;
             TickNpcHostJournal(dt);
             if (!recoveryRuntimeEnabled) return;
