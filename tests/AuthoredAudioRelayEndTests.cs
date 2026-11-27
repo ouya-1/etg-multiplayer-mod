@@ -261,6 +261,31 @@ public static partial class AudioCaptureTests
 
     private static void RegisterRelayEndTests()
     {
+        foreach (bool relay in new[] { false, true })
+        {
+            bool uplink = relay;
+            Test("1913-moving-boundary-" + (uplink ? "relay" : "host"), delegate {
+                var f = RelayEndConnect(false); Set(f.destination, "mySlot", (byte)2);
+                var listener = new GameObject("receiving primary listener");
+                listener.transform.position = new Vector3(961 / 16f, 0, 0);
+                f.host.FixtureListener(2, (int)(16 * listener.transform.position.x), 0, f.now);
+                // Two pixels of ordinary inward motion before the next 20 Hz pose reaches the host.
+                // Only the receiver knows this transform; the gun remains at the origin.
+                listener.transform.position = new Vector3(listener.transform.position.x - 2 / 16f, 0, 0);
+                if (uplink)
+                    RelayEndUplink(f, ResidualGunPacket(EtgMultiplayer.AuthoredAudioDeliveryWire.Event,
+                        1, 15, 77, 1, 1, 101, 102, "s1:g15:t1", SpatialImpact));
+                else
+                {
+                    EtgMultiplayer.EtgMultiplayerPlugin.Instance = f.host;
+                    AkSoundEngine.PostEvent(SpatialImpact, ResidualLocalGun(15).gun.gameObject);
+                }
+                f.now += .02f; RelayEndAdvance(f);
+                Require(f.posted.Count == 1 && f.posted[0] == SpatialImpact, "in-range moving receiver got the event");
+                Require(listener.transform.position.x - f.postTargets[0].transform.position.x == 959 / 16f,
+                    "actual listener is inside 60 before the next pose");
+            });
+        }
         Test("1913-loopback-source-host-mixed-receivers-end", delegate {
             using (var hostSocket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
             using (var sourceSocket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
@@ -310,7 +335,7 @@ public static partial class AudioCaptureTests
                     && ((IDictionary)Get(near, "authoredAudioPlaybackEmitters")).Count == 0);
             }
         });
-        foreach (string mode in new[] { "outer-pixel", "boundary", "vertical", "stale", "absent", "floor", "binding", "no-footprint" })
+        foreach (string mode in new[] { "outer-pixel", "boundary", "vertical-margin", "far-x", "far-y", "stale", "absent", "floor", "binding", "no-footprint" })
         {
             string sample = mode;
             Test("1913-host-impact-" + sample, delegate {
@@ -318,13 +343,17 @@ public static partial class AudioCaptureTests
                 var client = Client(); Set(client, "mySlot", (byte)1); Open(host, client);
                 var local = ResidualLocalGun(15);
                 local.gun.transform.position = new Vector3(2, 3, -400);
-                if (sample != "absent") host.FixtureListener(1, 32 + (sample == "vertical" ? 0 : 960 + (sample == "boundary" ? 0 : 1)),
-                    48 + (sample == "vertical" ? 43 * 16 : 0), sample == "stale" ? .749f : .75f,
+                // 961 px is beyond the bank endpoint, but still inside the network uncertainty band.
+                // On Y, 50 units project to 70.71 (within the band); 51 project to 72.12 (outside).
+                bool vertical = sample == "vertical-margin" || sample == "far-y";
+                int dx = vertical ? 0 : sample == "boundary" ? 960 : sample == "outer-pixel" ? 961 : 72 * 16;
+                int dy = vertical ? (sample == "far-y" ? 51 : 50) * 16 : 0;
+                if (sample != "absent") host.FixtureListener(1, 32 + dx, 48 + dy, sample == "stale" ? .749f : .75f,
                     sample != "no-footprint", (ushort)(sample == "floor" ? 3 : 2), (uint)(sample == "binding" ? 2 : 1));
                 AkSoundEngine.ResetPlaybackFixture();
                 AkSoundEngine.PostEvent(SpatialImpact, local.gun.gameObject);
                 Pump(host, 1);
-                bool far = sample == "outer-pixel" || sample == "vertical";
+                bool far = sample == "far-x" || sample == "far-y";
                 Require(host.fixtureSent.Count == (far ? 0 : 1) && Outbox(host, 1) == (far ? 0 : 1), "per-target delivery");
                 Require(((IDictionary)Get(host, "authoredAudioGunEmitterIds")).Count == (far ? 0 : 1)
                     && ((IDictionary)Member(RelayEndDelivery(host, 1), "emitters")).Count == (far ? 0 : 1), "no phantom lease");
@@ -340,7 +369,7 @@ public static partial class AudioCaptureTests
         }
         Test("1913-relay-mixed-listeners-position-and-end", delegate {
             var f = RelayEndConnect(true); Set(f.destination, "mySlot", (byte)2); Set(f.third, "mySlot", (byte)3);
-            f.host.FixtureListener(2, 0, 0, 1); f.host.FixtureListener(3, 0, 43 * 16, 1);
+            f.host.FixtureListener(2, 0, 0, 1); f.host.FixtureListener(3, 0, 51 * 16, 1);
             var frame = ResidualBuildFrame(EtgMultiplayer.AuthoredAudioDeliveryWire.Event, 5, 1, 15,
                 77, 1, 1, 101, 102, "s1:g15:t1", SpatialImpact);
             RelayEndUplink(f, ResidualEncode(frame)); RelayEndAdvance(f);

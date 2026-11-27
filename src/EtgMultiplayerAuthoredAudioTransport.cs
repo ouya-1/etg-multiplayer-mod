@@ -193,7 +193,12 @@ namespace EtgMultiplayer
             // Both AkGameObj.GetPosition and our site-5 emitter submit (x,y,y), ignoring render z.
             RoomFootprint box = listener.roomFootprint;
             float dx = x - (box.MinX + box.MaxX + 1) / 32f, dy = y - box.MinY / 16f;
-            return dx * dx + 2f * dy * dy > 60f * 60f;
+            // poseUpdatedAt is arrival time, not capture time. Allow the player's existing 8-unit
+            // continuous-step budget (PositionSampleHistory) in any direction before network culling.
+            // A world-space step of 8 can span 8*sqrt(2) in Wwise space; 60 remains the bank's
+            // endpoint. An unseen teleport or cumulative movement beyond 8 is not covered.
+            double networkRange = 60.0 + 8.0 * Math.Sqrt(2.0);
+            return dx * dx + 2f * dy * dy > networkRange * networkRange;
         }
 
         private void TickAuthoredAudioHostDelivery()
