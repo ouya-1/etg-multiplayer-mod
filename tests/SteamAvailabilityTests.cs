@@ -244,6 +244,8 @@ namespace EtgMultiplayer
         private int failures, checks;
         private void ConfigureNetworkMenuEntry(MainMenuFoyerController menu) { }
         private void CancelSteamDirectory() { }
+        private readonly FixtureDirectoryHandle directoryLocations = new FixtureDirectoryHandle();
+        private sealed class FixtureDirectoryHandle { internal void Dispose() { } }
         private void CancelSteamMembershipRecovery() { }
         private void CreateNativeNetworkMenu(MainMenuFoyerController menu)
         {

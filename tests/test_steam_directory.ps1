@@ -20,7 +20,10 @@ $body = [IO.File]::ReadAllText($source)
 $pieces = New-Object System.Collections.Generic.List[string]
 $pieces.Add("using System;`nusing System.Collections.Generic;`nusing System.Globalization;`nusing System.Text;`nusing Steamworks;`nnamespace EtgMultiplayer {")
 # Match the existing availability tests: execute extracted product methods, not a copy of their logic.
-foreach ($name in @('SteamRoomText', 'SteamRoomListing')) {
+$listing = Join-Path $project 'src\SteamRoomListing.cs'
+$types = @('SteamRoomText')
+if (!(Test-Path -LiteralPath $listing)) { $types += 'SteamRoomListing' }
+foreach ($name in $types) {
     $matches = [regex]::Matches($body, '(?ms)^    public (?:static|sealed) class ' + $name + '\s.*?^    \}')
     if ($matches.Count -ne 1) { throw "Type extraction mismatch: $name" }
     $pieces.Add($matches[0].Value)
@@ -47,6 +50,7 @@ $sources = @(
     (Join-Path $PSScriptRoot 'SteamDirectoryTests.cs'),
     $extracted
 )
+if (Test-Path -LiteralPath $listing) { $sources += $listing }
 $out = Join-Path $run 'SteamDirectoryTests.exe'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 `
     -langversion:5 "-out:$out" @sources

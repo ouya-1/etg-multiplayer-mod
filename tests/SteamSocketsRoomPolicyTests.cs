@@ -96,6 +96,9 @@ namespace EtgMultiplayer
         private bool sessionStarted, lobbyReturning, teamEntryCommitted, hosting, HasManualPeer;
         private readonly Guid participantId = Guid.NewGuid();
         private static void InstallSteamBridge() { }
+        private readonly UnusedDirectoryLocations directoryLocations = new UnusedDirectoryLocations();
+        private sealed class UnusedDirectoryLocations { internal void Publish(CSteamID room, bool isPublic, string root) { } }
+        private static string SteamSocketsBridgeRoot() { return "test"; }
         private static void NoteSteamCallback(string name, bool stale) { }
         private static void ReleaseStaleSteamLobby(ulong id) { throw new Exception("unexpected stale lobby"); }
         private void LeaveSteamLobby(string reason) { steamLobby.Leave(reason); }

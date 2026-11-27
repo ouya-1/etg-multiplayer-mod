@@ -897,6 +897,7 @@ namespace EtgMultiplayer
         {
             CancelSteamMembershipRecovery();
             CancelSteamDirectory();
+            directoryLocations.Dispose();
             foreach (CallResult<LobbyCreated_t> call in steamPendingCreates) call.Cancel();
             foreach (CallResult<LobbyEnter_t> call in steamPendingJoins) call.Cancel();
             steamPendingCreates.Clear();
