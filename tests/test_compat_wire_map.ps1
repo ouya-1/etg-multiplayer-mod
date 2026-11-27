@@ -1,0 +1,22 @@
+#requires -Version 7.0
+param([switch]$InvertOrder)
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+$src=Join-Path $root 'src'
+$out=Join-Path $env:TEMP ('etgm-compat-wiremap-'+[guid]::NewGuid().ToString('N'))
+$null=New-Item -ItemType Directory -Path $out
+"output=$out"
+$database=([IO.File]::ReadAllText((Join-Path $root 'docs/current/gun-sync-discovery-20261017/resource-verification.json')) | ConvertFrom-Json).database
+$bits=($database.entries | Sort-Object index | ForEach-Object {if($_.class -eq 'null' -or $null -eq $_.class){'0'}else{'1'}}) -join ''
+$oracle=Join-Path $out 'slots.txt'; [IO.File]::WriteAllText($oracle,$bits)
+$map=Join-Path $src 'EtgMultiplayerCompatWireMap.cs'
+if($InvertOrder){
+    $text=[IO.File]::ReadAllText($map); $from='new SortedDictionary<string,int>(StringComparer.Ordinal)'
+    if(!$text.Contains($from)){throw 'Control not applicable'}
+    $map=Join-Path $out 'Reversed.cs'; [IO.File]::WriteAllText($map,$text.Replace($from,'new SortedDictionary<string,int>(new ReverseOrder())').Replace('internal const int FirstExternal','private sealed class ReverseOrder : IComparer<string> { public int Compare(string x,string y) { return string.CompareOrdinal(y,x); } } internal const int FirstExternal'))
+}
+$exe=Join-Path $out 'wiremap.exe'
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /target:exe "/out:$exe" $map (Join-Path $src 'EtgMultiplayerCompatPickups.cs') (Join-Path $PSScriptRoot 'CompatWireMapTests.cs')
+if($LASTEXITCODE){throw "Compile failed: $LASTEXITCODE"}
+& $exe $oracle
+exit $LASTEXITCODE
