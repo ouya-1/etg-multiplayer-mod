@@ -1177,6 +1177,14 @@ namespace EtgMultiplayer
             if (!WireProtocol.IsKnownScope(scope))
                 throw new ArgumentException("unknown envelope scope", "scope");
             byte[] packet = new byte[WireProtocol.EnvelopeSize + inner.Length];
+            WriteInto(packet, inner, scope, floor, sessionEpoch, wireSessionId, originBindingId);
+            return packet;
+        }
+
+        // Caller owns the exact-size destination for the whole write and subsequent sends.
+        internal static void WriteInto(byte[] packet, byte[] inner, byte scope, ushort floor,
+            uint sessionEpoch, Guid wireSessionId, uint originBindingId)
+        {
             packet[WireProtocol.OffsetMagic] = (byte)(WireProtocol.Magic & 0xFF);
             packet[WireProtocol.OffsetMagic + 1] = (byte)((WireProtocol.Magic >> 8) & 0xFF);
             packet[WireProtocol.OffsetMagic + 2] = (byte)((WireProtocol.Magic >> 16) & 0xFF);
@@ -1199,7 +1207,6 @@ namespace EtgMultiplayer
             packet[WireProtocol.OffsetReserved] = (byte)WireProtocol.ReservedMustBeZero;
             packet[WireProtocol.OffsetReserved + 1] = (byte)(WireProtocol.ReservedMustBeZero >> 8);
             Array.Copy(inner, 0, packet, WireProtocol.EnvelopeSize, inner.Length);
-            return packet;
         }
     }
     // The gate the product actually uses for an incoming remote pose: envelope

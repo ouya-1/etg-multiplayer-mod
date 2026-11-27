@@ -78,6 +78,7 @@ namespace EtgMultiplayer
         private void ResetRoomCapacityState() { events.Add("capacity"); }
         private void ResetNpcContributions() { events.Add("npc"); npcResets++; fixtureNpcRecords = 0; }
         private void EndHostCheckpoint() { events.Add("start-session"); }
+        private void EnsureHostDeathHooks() { }
         private void ClearHostChestCarries() { }
         private void EnsureWireSession() { if (wireSessionId == Guid.Empty) wireSessionId = Guid.NewGuid(); }
         private void BeginRecoveryBarrier(string reason, int floor) { }

@@ -35,15 +35,31 @@ namespace EtgMultiplayer
             public PeerHandle handle;
             public int assignedSlot;
             public float lastRx;
-            public bool recoveryRequired;
+            public bool recoveryRequired, hasPos;
+            public uint originBinding;
+            public ushort floor;
+            public float poseUpdatedAt;
+            public RoomFootprint roomFootprint;
+        }
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private bool RemoteIdentityAdmitted(int slot, uint binding, Peer player)
+        { return player.originBinding == binding && binding != 0; }
+        public void FixtureListener(int slot, int xPixels, int yPixels, float sampledAt, bool footprint = true,
+            ushort floor = 2, uint binding = 1)
+        {
+            peers[new PeerHandle { id = slot }].originBinding = 1;
+            remotePlayers[slot] = new Peer { originBinding = binding, hasPos = true, floor = floor,
+                poseUpdatedAt = sampledAt, roomFootprint = new RoomFootprint { Present = footprint,
+                    MinX = xPixels - 7, MaxX = xPixels + 6, MinY = yPixels, MaxY = yPixels + 3 } };
         }
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         public readonly List<byte[]> fixtureSent = new List<byte[]>();
         public SendResult fixtureSendResult = SendResult.Sent;
         public Action fixtureDuringSend;
+        public Func<byte[], PeerHandle, byte[]> fixtureDatagram;
         private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer)
         {
-            fixtureSent.Add((byte[])packet.Clone());
+            fixtureSent.Add(fixtureDatagram == null ? (byte[])packet.Clone() : fixtureDatagram(packet, peer));
             if (fixtureDuringSend != null) fixtureDuringSend();
             return fixtureSendResult;
         }

@@ -1595,8 +1595,6 @@ namespace EtgMultiplayer
                 InstallFuselierTrapHooks(h);
                 try { InstallBashelliskDeathCapture(h); }
                 catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
-                try { InstallDemonWallDeathCapture(h); }
-                catch (Exception e) { LogBoth("DemonWall death hooks failed: " + e); }
                 try { InstallHelicopterDeathCapture(h); }
                 catch (Exception e) { LogBoth("Helicopter death hooks failed: " + e); }
                 try { InstallBossDialogueHook(h); }
@@ -1636,8 +1634,6 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
                 try { InstallReinforcementVfx(h); }
                 catch (Exception e) { LogBoth("Reinforcement VFX observation hook failed: " + e); }
-                try { InstallEnemySpawnPositionHooks(h); }
-                catch (Exception e) { LogBoth("Enemy spawn position hooks failed: " + e.Message); }
                 InstallStatusCrystalHooks(h);
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
@@ -3737,6 +3733,21 @@ namespace EtgMultiplayer
             if (recoveryReadiness.Stage == RecoveryStage.CatchingUp) recoveryReadiness.Evaluate();
         }
 
+        // Both observations start at a death in a running host session; neither needs
+        // earlier actor Start events. The patches survive leaving or restarting a run.
+        private static bool hostDeathHooksAttempted;
+
+        private void EnsureHostDeathHooks()
+        {
+            if (hostDeathHooksAttempted) return;
+            hostDeathHooksAttempted = true;
+            Harmony h = new Harmony(PluginGuid);
+            try { InstallDemonWallDeathCapture(h); }
+            catch (Exception e) { LogBoth("DemonWall death hooks failed: " + e); }
+            try { InstallEnemySpawnPositionHooks(h); }
+            catch (Exception e) { LogBoth("Enemy spawn position hooks failed: " + e.Message); }
+        }
+
         private void StartSession(bool nativeRestart = false)
         {
             EndHostCheckpoint();
@@ -3769,6 +3780,7 @@ namespace EtgMultiplayer
             lobbyLoadDeadline = Time.unscaledTime + 120f;
             lobbyLoadStartedAt = Time.unscaledTime;
             hostFloorCounter = 0;
+            EnsureHostDeathHooks();
             sessionStarted = true;
             myFloor = 0;
             ResetHeartStorageSession();
@@ -8381,8 +8393,6 @@ namespace EtgMultiplayer
                     type = MsgHeartbeat; // lobby/foyer keeps sessions warm
                     lastLocalValid = false;
                 }
-                byte[] pkt;
-                bool enveloped = false;
                 if (type == MsgPlayerState)
                 {
                     // F3: the sequence only moves forward for this process; it
@@ -8398,39 +8408,12 @@ namespace EtgMultiplayer
                     // same sample, so the receiver never infers a gun from the body pose.
                     WriteWeaponFooter(inner);
                     WriteRoomFootprint(inner);
-                    // R2: a pose no longer travels bare - it carries the wire
-                    // session and the sender's origin binding, so a datagram from
-                    // a replaced connection can be refused by identity.
-                    pkt = WrapPosePacket(inner, poseFloor);
-                    enveloped = true;
-                }
-                else
-                {
-                    // V-1②：心跳不走共用缓冲——它的尾部是**每连接**的累计发送数，
-                    // 所以每条连接各有一份复用缓冲（见 `SendHeartbeatTo`）；其余控制包仍共用 24 字节的 pkt。
-                    if (type == MsgHeartbeat) pkt = null;
-                    else
-                    {
-                        pkt = BuildPacket(type, mySlot, pos, flags, clipIdx,
-                            (ushort)(IsClient ? myFloor : hostFloorCounter));
-                        pkt[20] = frameIdx;
-                        pkt[21] = sprX;
-                    }
-                }
-                if (type == MsgHeartbeat)
-                {
-                    SendHeartbeatBatch(pos, flags, clipIdx, frameIdx, sprX);
-                }
-                else
-                {
-                    for (int i = 0; i < sendTargets.Count; i++) SendTo(pkt, sendTargets[i]);
-                    // #360：游戏中也按固定节拍发心跳。RTT 采样与主机 5 秒 Ping 表原来只在「取不到玩家位置」
-                    // 的分支里跑，进了地牢就停，延迟显示随之过期。心跳坐标接收端本来就不采用（见
-                    // ApplyRemotePlayerPacket 的心跳分支），这里发零姿态即可。
-                    if (type == MsgPlayerState && gameplayHeartbeatTimer >= GameplayHeartbeatInterval)
+                    SendLocalPose(inner, poseFloor);
+                    if (gameplayHeartbeatTimer >= GameplayHeartbeatInterval)
                         SendHeartbeatBatch(Vector3.zero, 0, 0, 0, 128);
+                    envelopedPosePacketsOut++;
                 }
-                if (enveloped) envelopedPosePacketsOut++;
+                else SendHeartbeatBatch(pos, flags, clipIdx, frameIdx, sprX);
 
                 // announce our character whenever it changes (ghost rebuild hook)
                 if (type == MsgPlayerState && (ident != lastSentIdentity || identityAnnounceTimer >= 1f))
