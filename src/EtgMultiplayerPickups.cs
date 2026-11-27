@@ -419,7 +419,7 @@ namespace EtgMultiplayer
                     DestroyGroundPickup(drop.pickup, "drop-escrow");
                     return;
                 }
-                int id = nextDropId++;
+                int id = nextDropId;
                 if (id <= 0) throw new InvalidOperationException("Drop sequence exhausted.");
                 if (drop.heartStorageTransaction != 0)
                 {
@@ -431,6 +431,8 @@ namespace EtgMultiplayer
                 pending.escrow = drop;
                 byte[] request = BuildPickupMessage(MsgPickupDrop, id, state,
                     drop.pickup.transform.position, participantId, mySlot);
+                if (request == null) return;
+                nextDropId++;
                 Array.Copy(BitConverter.GetBytes((ushort)drop.floor), 0, request, 5, 2);
                 pending.packet = WrapRunPacket(request);
                 pendingDrops[id] = pending;
@@ -495,7 +497,9 @@ namespace EtgMultiplayer
         private static byte[] BuildPickupMessage(byte type, int id, PickupState state, Vector2 position,
             Guid winner, byte slot)
         {
-            byte[] encoded = EncodePickupState(state);
+            if (Instance == null || Instance.pickupWireMap == null) return null;
+            byte[] encoded = EncodePickupStateCore(state, (value, gun) => Instance.pickupWireMap.ToWirePickupId(value, gun));
+            if (encoded == null) return null;
             byte[] packet = new byte[PickupHeaderSize + encoded.Length];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = type;
@@ -526,7 +530,9 @@ namespace EtgMultiplayer
             if (id <= 0 || !IsFinite(position.x) || !IsFinite(position.y)
                 || (packet[4] != MsgPickupSpawn && packet[23] != 0
                     && !(packet[4] == MsgPickupRemove && packet[22] == 255 && packet[23] == 1))) return null;
-            return DecodePickupState(packet, PickupHeaderSize, BitConverter.ToUInt16(packet, 20));
+            if (Instance == null || Instance.pickupWireMap == null) return null;
+            return DecodePickupStateCore(packet, PickupHeaderSize, BitConverter.ToUInt16(packet, 20),
+                (value, gun) => Instance.pickupWireMap.FromWirePickupId(value, gun));
         }
 
         private static byte[] BuildPickupControl(byte type, int id)
@@ -697,13 +703,14 @@ namespace EtgMultiplayer
         private void CommitHostPickup(NetPickup entry, byte slot)
         {
             if (entry.claimed || pickupOutcomes.ContainsKey(entry.netId)) return;
-            entry.claimed = true;
             PickupOutcome outcome = new PickupOutcome();
             outcome.state = entry.state;
             outcome.slot = slot;
             outcome.winner = slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty;
             outcome.packet = BuildPickupMessage(MsgPickupRemove, entry.netId, entry.state,
                 entry.position, outcome.winner, slot);
+            if (outcome.packet == null) return;
+            entry.claimed = true;
             if (participantId != Guid.Empty) outcome.beneficiaries.Add(participantId);
             foreach (Peer participant in participants.Values)
                 if (participant.assignedSlot > 0 && participant.participantId != Guid.Empty)

@@ -136,6 +136,7 @@ namespace EtgMultiplayer
                     if (packet == null)
                     {
                         packet = BuildPickupMessage(MsgPickupSpawn, entry.netId, entry.state, entry.position, entry.owner, 0);
+                        if (packet == null) return;
                         packet[23] = entry.pedestalVariant;
                     }
                     SendWorldPacket(packet, peer.handle);

@@ -152,8 +152,7 @@ namespace EtgMultiplayer
                     {
                         if (entry.weight <= 0f || entry.gameObject == null) continue;
                         PickupObject candidate = entry.gameObject.GetComponent<PickupObject>();
-                        if (candidate == null || candidate.PickupObjectId < 0
-                            || candidate.PickupObjectId > ushort.MaxValue) continue;
+                        if (candidate == null || candidate.PickupObjectId < 0) continue;
                         if (EquipmentKind(candidate) != original.kind) continue;
                         if (candidate is SpiceItem) continue;
                         if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
@@ -883,8 +882,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 PickupState personal = slot == 0 ? state : RollPersonalRewardState(state, slot, template.token);
-                byte[] encoded = EncodePickupState(personal);
-                personal = DecodePickupState(encoded, 0, encoded.Length);
+                personal = personal.CopyForAcquisition();
                 NetPickup copy = CreatePedestalPickup(nextPickupNetId++, personal, position, owner,
                     template.pedestalVariant, slot == 0 ? template.pedestal : null);
                 if (copy == null) { template.materializedOwners.Remove(owner); return; }
@@ -901,8 +899,7 @@ namespace EtgMultiplayer
             {
                 PickupState personal = template.rainbowGroup != null
                     ? state : RollPersonalRewardState(state, slot, template.token);
-                byte[] encoded = EncodePickupState(personal);
-                personal = DecodePickupState(encoded, 0, encoded.Length);
+                personal = personal.CopyForAcquisition();
                 int id = nextPickupNetId++;
                 NetPickup copy = CreateOwnedSharedPickup(id, personal, template.position, owner);
                 if (copy == null) { template.materializedOwners.Remove(owner); return; }

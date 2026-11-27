@@ -28,8 +28,16 @@ namespace EtgMultiplayer
             public float damageCooldown;
             public int roomCooldown;
             public int uses;
-            public readonly List<int> mergedGunIds = new List<int>();
-            public readonly List<object> extra = new List<object>();
+            public List<int> mergedGunIds = new List<int>();
+            public List<object> extra = new List<object>();
+
+            public PickupState CopyForAcquisition()
+            {
+                PickupState copy = (PickupState)MemberwiseClone();
+                copy.mergedGunIds = new List<int>(mergedGunIds);
+                copy.extra = new List<object>(extra);
+                return copy;
+            }
         }
 
         private static byte EquipmentKind(PickupObject pickup)
@@ -42,7 +50,15 @@ namespace EtgMultiplayer
 
         private static PickupState CapturePickupState(PickupObject pickup)
         {
-            return CapturePickupStateCore(pickup);
+            PickupState state = CapturePickupStateCore(pickup);
+            if (state != null && Instance != null && Instance.pickupWireMap != null)
+            {
+                CompatPickupWireMap map = Instance.pickupWireMap;
+                if (map.ToWirePickupId(state.pickupId) < 0) return null;
+                for (int i = 0; i < state.mergedGunIds.Count; i++)
+                    if (map.ToWirePickupId(state.mergedGunIds[i], true) < 0) return null;
+            }
+            return state;
         }
 
         private static PickupState CapturePickupStateCore(PickupObject pickup)
@@ -76,9 +92,11 @@ namespace EtgMultiplayer
                 // merge for each id rebuilds the identical volley (the same
                 // reconstruction the recovery codec already uses).
                 if (gun.DuctTapeMergedGunIDs != null)
-                    foreach (int id in gun.DuctTapeMergedGunIDs)
-                        if (id >= 0 && id <= ushort.MaxValue && state.mergedGunIds.Count < 16)
-                            state.mergedGunIds.Add(id);
+                {
+                    if (gun.DuctTapeMergedGunIDs.Count > 16)
+                        throw new InvalidDataException("Too many merged guns in equipment state.");
+                    state.mergedGunIds.AddRange(gun.DuctTapeMergedGunIDs);
+                }
                 if (gun.HasBeenPickedUp) state.flags |= 1;
                 if (gun.HasEverBeenAcquiredByPlayer) state.flags |= 8;
                 if (gun.IsMinusOneGun) state.flags |= 16;
@@ -99,19 +117,58 @@ namespace EtgMultiplayer
                 }
             }
             pickup.MidGameSerialize(state.extra);
-            EncodePickupState(state);
+            PickupStateEncodedSize(state);
             return state;
+        }
+
+        // Native drop authorization needs to know the payload fits before removing
+        // the item. Measure it without serializing, allocating bytes or narrowing IDs.
+        private static int PickupStateEncodedSize(PickupState state)
+        {
+            if (state == null || state.kind < 1 || state.kind > 4 || (state.flags & ~31) != 0 || state.extra.Count > 64)
+                throw new InvalidDataException("Invalid equipment state.");
+            int size = PickupStateMinimum + state.mergedGunIds.Count * 2;
+            for (int i = 0; i < state.extra.Count; i++)
+            {
+                object value = state.extra[i];
+                if (value is int || (value is float && IsFinite((float)value))) size += 5;
+                else if (value is bool) size += 2;
+                else if (value == null) size++;
+                else if (value is string)
+                {
+                    int length = Encoding.UTF8.GetByteCount((string)value);
+                    if (length > 512) throw new InvalidDataException("Equipment string exceeds 512 bytes.");
+                    size += 3 + length;
+                }
+                else throw new InvalidDataException("Equipment state contains an unsupported primitive.");
+            }
+            if (size > MaxPickupStateBytes) throw new InvalidDataException("Equipment state exceeds the datagram budget.");
+            return size;
         }
 
         private static byte[] EncodePickupState(PickupState state)
         {
-            if (state == null || state.pickupId < 0 || state.pickupId > ushort.MaxValue
-                || state.kind < 1 || state.kind > 4 || state.extra.Count > 64)
+            return EncodePickupStateCore(state, null);
+        }
+
+        // A null projection is the existing local-ID disk format. Only ground messages
+        // project their pickup references; native extra primitives are opaque to the map.
+        private static byte[] EncodePickupStateCore(PickupState state, Func<int,bool,int> toWire)
+        {
+            int size = PickupStateEncodedSize(state);
+            int id = toWire == null ? state.pickupId : toWire(state.pickupId, false);
+            if ((uint)id > ushort.MaxValue || state.mergedGunIds.Count > 16
+                || (state.kind != 1 && state.mergedGunIds.Count != 0))
+            {
+                if (toWire != null) return null;
                 throw new InvalidDataException("Invalid equipment state.");
-            using (MemoryStream stream = new MemoryStream())
+            }
+            bool external = id >= CompatPickupWireMap.FirstExternal;
+            byte[] encoded = new byte[size];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             {
-                writer.Write((ushort)state.pickupId);
+                writer.Write((ushort)id);
                 writer.Write(state.kind);
                 writer.Write(state.flags);
                 writer.Write(state.ammo);
@@ -122,35 +179,45 @@ namespace EtgMultiplayer
                 writer.Write(state.uses);
                 writer.Write((byte)state.mergedGunIds.Count);
                 for (int i = 0; i < state.mergedGunIds.Count; i++)
-                    writer.Write((ushort)state.mergedGunIds[i]);
+                {
+                    int mergedId = state.mergedGunIds[i];
+                    if (toWire != null) mergedId = toWire(mergedId, true);
+                    if ((uint)mergedId > ushort.MaxValue)
+                    {
+                        if (toWire != null) return null;
+                        throw new InvalidDataException("Invalid equipment state.");
+                    }
+                    external |= mergedId >= CompatPickupWireMap.FirstExternal;
+                    writer.Write((ushort)mergedId);
+                }
                 writer.Write((ushort)state.extra.Count);
                 for (int i = 0; i < state.extra.Count; i++)
                 {
                     object value = state.extra[i];
                     if (value is int) { writer.Write((byte)1); writer.Write((int)value); }
-                    else if (value is float && IsFinite((float)value))
-                    { writer.Write((byte)2); writer.Write((float)value); }
+                    else if (value is float) { writer.Write((byte)2); writer.Write((float)value); }
                     else if (value is bool) { writer.Write((byte)3); writer.Write((bool)value); }
                     else if (value is string)
                     {
                         byte[] text = Encoding.UTF8.GetBytes((string)value);
-                        if (text.Length > 512) throw new InvalidDataException("Equipment string exceeds 512 bytes.");
                         writer.Write((byte)4);
                         writer.Write((ushort)text.Length);
                         writer.Write(text);
                     }
-                    // Payday cache-id strings may be null before StoreData. Their
-                    // native deserializers accept null, so preserve it as a value.
-                    else if (value == null) { writer.Write((byte)5); }
-                    else throw new InvalidDataException("Equipment state contains an unsupported primitive.");
+                    // Payday cache-id strings may be null before StoreData.
+                    else writer.Write((byte)5);
                 }
-                if (stream.Length > MaxPickupStateBytes)
-                    throw new InvalidDataException("Equipment state exceeds the datagram budget.");
-                return stream.ToArray();
+                if (toWire != null && external) encoded[3] |= CompatPickupWireMap.GroundExternalIdFlag;
+                return encoded;
             }
         }
 
         private static PickupState DecodePickupState(byte[] packet, int offset, int length)
+        {
+            return DecodePickupStateCore(packet, offset, length, null);
+        }
+
+        private static PickupState DecodePickupStateCore(byte[] packet, int offset, int length, Func<int,bool,int> fromWire)
         {
             if (length < PickupStateMinimum || length > MaxPickupStateBytes
                 || offset < 0 || offset > packet.Length - length) return null;
@@ -161,6 +228,12 @@ namespace EtgMultiplayer
                 {
                     PickupState state = new PickupState();
                     state.pickupId = reader.ReadUInt16();
+                    bool external = state.pickupId >= CompatPickupWireMap.FirstExternal;
+                    if (fromWire != null)
+                    {
+                        state.pickupId = fromWire(state.pickupId, false);
+                        if (state.pickupId < 0) return null;
+                    }
                     state.kind = reader.ReadByte();
                     state.flags = reader.ReadByte();
                     state.ammo = reader.ReadInt32();
@@ -174,7 +247,18 @@ namespace EtgMultiplayer
                     for (int i = 0; i < mergedCount; i++)
                     {
                         int mergedId = reader.ReadUInt16();
+                        external |= mergedId >= CompatPickupWireMap.FirstExternal;
+                        if (fromWire != null)
+                        {
+                            mergedId = fromWire(mergedId, true);
+                            if (mergedId < 0) return null;
+                        }
                         state.mergedGunIds.Add(mergedId);
+                    }
+                    if (fromWire != null)
+                    {
+                        if (((state.flags & CompatPickupWireMap.GroundExternalIdFlag) != 0) != external) return null;
+                        state.flags &= unchecked((byte)~CompatPickupWireMap.GroundExternalIdFlag);
                     }
                     int count = reader.ReadUInt16();
                     if (state.kind < 1 || state.kind > 4 || (state.flags & ~31) != 0
