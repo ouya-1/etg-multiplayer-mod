@@ -37,6 +37,7 @@ namespace EtgMultiplayer
             {
                 EtgMultiplayerPlugin p = Setup(); p.IsClient = true; p.hosting = false;
                 RoomHandler room = new RoomHandler { name = "own" }, remote = new RoomHandler { name = "other" };
+                room.area.IsProceduralRoom = true; // This delayed-enemy case is a native combat room.
                 remote.area.basePosition = new IntVector2(8, 8);
                 GameManager.Instance.Dungeon.data.rooms.Add(room);
                 GameManager.Instance.Dungeon.data.rooms.Add(remote);

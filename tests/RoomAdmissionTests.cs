@@ -45,6 +45,13 @@ public struct IntVector2
 }
 public enum VectorConversions { Floor }
 public enum RoomEventTriggerAction { SEAL_ROOM, OTHER }
+public enum RoomEventTriggerCondition { ON_ENTER, ON_ENTER_WITH_ENEMIES, ON_ENEMIES_CLEARED }
+public class RoomEventDefinition
+{
+    public RoomEventTriggerCondition condition;
+    public RoomEventTriggerAction action;
+}
+public class RuntimePrototypeRoomData { public List<RoomEventDefinition> roomEvents; }
 public class PhysicsEngine
 {
     public static PhysicsEngine Instance { get; private set; }
@@ -84,7 +91,7 @@ public class AIActor : Component
 {
     public BehaviorSpeculator behaviorSpeculator;
     public HealthHaver healthHaver = new HealthHaver();
-    public bool enabled = true, HasBeenEngaged, CanTargetPlayers = true, CanTargetEnemies, SuppressTargetSwitch, IsGone, sight = true;
+    public bool enabled = true, HasBeenEngaged, CanTargetPlayers = true, CanTargetEnemies, SuppressTargetSwitch, IsGone, IgnoreForRoomClear, sight = true;
     public string name = "fixture-actor", EnemyGuid = "fixture-guid";
     public PlayerController CompanionOwner;
     public SpeculativeRigidbody specRigidbody, OverrideTarget;
@@ -114,8 +121,13 @@ namespace Dungeonator
         public bool isExitCell, isDoorFrameCell;
         public RoomHandler parentRoom, nearestRoom, connectedRoom1, connectedRoom2;
     }
-    public class RoomArea { public IntVector2 basePosition; }
-    public class RoomHandler
+    public class RoomArea
+    {
+        public IntVector2 basePosition;
+        public bool IsProceduralRoom;
+        public RuntimePrototypeRoomData runtimePrototypeData = new RuntimePrototypeRoomData();
+    }
+    public partial class RoomHandler
     {
         public enum ActiveEnemyType { RoomClear, All }
         public RoomArea area = new RoomArea();
@@ -126,10 +138,12 @@ namespace Dungeonator
         public Action onEntered;
         public readonly List<RoomHandler> connectedRooms = new List<RoomHandler>();
         public string GetRoomName() { return name; }
-        public int GetActiveEnemiesCount(ActiveEnemyType unused) { return 0; }
         public bool HasActiveEnemies(ActiveEnemyType type) { return GetActiveEnemiesCount(type) > 0; }
+#if !ROOM_ENTRY_SEAL
+        public int GetActiveEnemiesCount(ActiveEnemyType unused) { return 0; }
         public void SealRoom() { IsSealed = true; seals++; }
         public void UnsealRoom() { IsSealed = false; unseals++; }
+#endif
         public bool SetRoomActive(bool active) { if (active) wakes++; return active; }
         private void OnEntered(PlayerController p)
         {

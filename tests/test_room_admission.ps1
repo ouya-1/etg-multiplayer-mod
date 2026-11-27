@@ -1,6 +1,13 @@
+param([switch]$SealOnly, [string]$ProductRoot, [string]$NativeRoomSource)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
+if ($SealOnly) {
+    if (!$ProductRoot) { $ProductRoot = $project }
+    & (Join-Path $PSScriptRoot 'test_room_entry_seal.ps1') -ProductRoot $ProductRoot -NativeRoomSource $NativeRoomSource
+    return
+}
+if ($ProductRoot -or $NativeRoomSource) { throw 'Use -SealOnly when selecting the room seal inputs.' }
 $run = Join-Path $project ('build\room-admission-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory
@@ -59,6 +66,7 @@ $sources = @($extracted) + @(@('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayer
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerPlayout.cs',
     'RoomAdmissionTests.cs', 'RoomAdmissionIntegrationTests.cs', 'RoomEntryScopeTests.cs') | ForEach-Object { Join-Path $inputDirectory $_ })
 if ($names -contains 'EtgMultiplayerRoomEntryScope.cs') { $sources += Join-Path $inputDirectory 'EtgMultiplayerRoomEntryScope.cs' }
+if (Test-Path -LiteralPath (Join-Path $project 'src/RoomEntrySealRules.cs')) { $sources += Join-Path $project 'src/RoomEntrySealRules.cs' }
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 Get-ChildItem -LiteralPath $core -Filter '*.dll' -File | Copy-Item -Destination $run
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
