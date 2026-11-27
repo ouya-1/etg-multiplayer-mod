@@ -79,6 +79,7 @@ try {
     [IO.File]::WriteAllText($roomSource, $roomPieces, $utf8); $generated.Add($roomSource)
     $roomFiles = @($roomSource) + @('EtgMultiplayerRoomAdmission.cs','EtgMultiplayerRoomFootprintWire.cs','EtgMultiplayerRoomMusic.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerSampleHistory.cs','EtgMultiplayerPlayout.cs' | ForEach-Object { Join-Path $CandidateRoot "src/$_" }) + @('RoomAdmissionTests.cs','RoomAdmissionIntegrationTests.cs','RoomEntryScopeTests.cs' | ForEach-Object { Join-Path $CandidateRoot "tests/$_" })
     if (Test-Path -LiteralPath (Join-Path $CandidateRoot 'src/EtgMultiplayerRoomEntryScope.cs')) { $roomFiles += Join-Path $CandidateRoot 'src/EtgMultiplayerRoomEntryScope.cs' }
+    if (Test-Path -LiteralPath (Join-Path $CandidateRoot 'src/RoomEntrySealRules.cs')) { $roomFiles += Join-Path $CandidateRoot 'src/RoomEntrySealRules.cs' }
     foreach ($dll in Get-ChildItem -LiteralPath $CoreDirectory -Filter '*.dll' -File) {
         $copy = Join-Path $out $dll.Name; Copy-Item -LiteralPath $dll.FullName -Destination $copy; $generated.Add($copy)
     }

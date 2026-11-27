@@ -120,13 +120,14 @@ try{
     $protocolTree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerProtocol.cs')))
     $compatibility=[int](@($protocolTree.GetRoot().DescendantNodes()|Where-Object{ $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax] -and $_.Identifier.ValueText -ceq 'CompatibilityRevision' })[0].Initializer.Value.ToString())
     $foreignVersions=@(0,($compatibility-2),($compatibility-1),($compatibility+1))
+    $sameGeneration=$compatibility -eq 380 # pre-capability peer compiled from $preCapability above
     $wanted=switch($NegativeControl){
-        'hello-compatibility' { $foreignVersions|ForEach-Object{"foreign compatibility refused $_"} }
-        'assignment-compatibility' { $foreignVersions|ForEach-Object{"assignment foreign compatibility $_"}; 'foreign assignment compatibility preserves selection' }
-        'ignore-offer' { 'new host / old client host selection'; 'new host / old client assignment echoes selection'; 'new host / old client client accepts and records selection'; 'one host keeps capable and legacy seats independent'; 'retained seat drops old transfer and echoes raw for unknown-only offer'; 'return to deflate discards raw sender' }
+        'hello-compatibility' { $foreignVersions|ForEach-Object{"foreign compatibility refused $_"}; if(!$sameGeneration){'new host / old client refuses foreign hello before seat allocation'} }
+        'assignment-compatibility' { $foreignVersions|ForEach-Object{"assignment foreign compatibility $_"}; if(!$sameGeneration){'old host / new client refuses foreign host assignment'}; 'foreign assignment compatibility preserves selection' }
+        'ignore-offer' { if($sameGeneration){'new host / old client host selection'; 'new host / old client assignment echoes selection'; 'new host / old client client accepts and records selection'}; 'one host keeps capable and raw-only seats independent'; 'retained seat drops old transfer and echoes raw for unknown-only offer'; 'return to deflate discards raw sender' }
     }
     $expectedExit=if($wanted.Count){1}else{0}
-    $checkCount=59
+    $checkCount=if($sameGeneration){59}else{57}
     $summary='SUMMARY checks='+$checkCount+' failures='+$wanted.Count+' native=false'
     $ok=$rows.Count -eq $checkCount -and @($rows.name|Select-Object -Unique).Count -eq $checkCount -and $result.testExit -eq $expectedExit -and ($result.failures -join "`n") -ceq ($wanted -join "`n") -and @($lines|Where-Object{$_.ToString() -ceq $summary}).Count -eq 1
     $result.status=if($ok){'passed'}else{'failed'}

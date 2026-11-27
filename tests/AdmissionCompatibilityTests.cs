@@ -115,6 +115,20 @@ namespace EtgMultiplayer
                     byte[] hello = client.sent[0];
                     Check(hello.Length == 64 && hello[7] == (oldClient ? 0 : 1) && (oldHost ? Raw380HelloIngress(hello) : HelloIngress(hello)), pair + " advertises own capabilities");
                     if (oldHost) host.Handle380Hello(hello, endpoint); else host.HandleParticipantHello(hello, endpoint);
+                    int hostVersion = oldHost ? Raw380Protocol.CompatibilityRevision : WireProtocol.CompatibilityRevision;
+                    int clientVersion = oldClient ? Raw380Protocol.CompatibilityRevision : WireProtocol.CompatibilityRevision;
+                    if (hostVersion != clientVersion)
+                    {
+                        Check(host.sent.Count == 1 && host.sent[0][4] == MsgReject && host.sent[0][6] == RejectReasonProtocol
+                            && host.peers.Count == 0 && host.participants.Count == 0, pair + " refuses foreign hello before seat allocation");
+                        // Also exercise a validly shaped assignment from the foreign host, independent of the Hello gate.
+                        Peer target = new Peer { participantId = client.participantId, assignedSlot = 1 };
+                        byte[] foreignReply = oldHost ? host.Build380Assignment(target) : host.BuildSlotAssignment(target);
+                        if (oldClient) client.Receive380Assignment(foreignReply, client.manualPeer);
+                        else client.ReceiveAssignment(foreignReply, client.manualPeer);
+                        Check(client.mySlot == 0 && client.peers.Count == 0, pair + " refuses foreign host assignment");
+                        continue;
+                    }
                     bool selected = !oldHost && !oldClient;
                     Peer seat = host.peers[endpoint]; byte[] assignment = host.sent[0];
                     Check(seat.participantId == client.participantId && seat.checkpointDeflate == selected,
@@ -134,12 +148,13 @@ namespace EtgMultiplayer
             c.BuildProjectedHello(); byte[] current = c.sent[0]; current[7] |= 0x80;
             h.HandleParticipantHello(current, endpoint); Peer retained = h.peers[endpoint]; byte[] accepted = h.sent[0];
             Check(retained.checkpointDeflate && accepted[45] == 1, "host selects only known capability bits");
-            EtgMultiplayerPlugin legacy = new EtgMultiplayerPlugin { IsClient = true }; legacy.Build380Hello();
-            PeerHandle legacyEndpoint = new PeerHandle { id = 23 };
-            h.HandleParticipantHello(legacy.sent[0], legacyEndpoint);
-            Check(h.peers[legacyEndpoint].assignedSlot != retained.assignedSlot && !h.peers[legacyEndpoint].checkpointDeflate
+            EtgMultiplayerPlugin rawOnly = new EtgMultiplayerPlugin { IsClient = true };
+            rawOnly.BuildProjectedHello(); rawOnly.sent[0][7] = 0; // Same generation, no optional capability offered.
+            PeerHandle rawEndpoint = new PeerHandle { id = 23 };
+            h.HandleParticipantHello(rawOnly.sent[0], rawEndpoint);
+            Check(h.peers[rawEndpoint].assignedSlot != retained.assignedSlot && !h.peers[rawEndpoint].checkpointDeflate
                 && h.sent[h.sent.Count - 1][45] == 0 && retained.checkpointDeflate && h.BuildSlotAssignment(retained)[45] == 1,
-                "one host keeps capable and legacy seats independent");
+                "one host keeps capable and raw-only seats independent");
             object sender = retained.hostResumeSender = new object();
             h.HandleParticipantHello(current, endpoint);
             Check(retained.hostResumeSender == sender, "repeated capable hello preserves transfer cursor");

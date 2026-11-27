@@ -7,14 +7,21 @@
 1. **#1901 检查点 0x0E 整份 Deflate（离线验收；[分片实测](steam-stutter-audit-20261120.md)）**：客户端上传和主机恢复都按连接协商，先整份压一次再分片，重发复用；摘要覆盖展开原文，按类型限展开长度和扩展比。原文至少 256 B，含全部应用分片头净省至少 12%，否则走原格式。不压高频战斗包、不改磁盘恢复格式。
 2. **#1903 四个性能项（[离线对照与边界](steam-stutter-audit-20261120.md)）**：四人 HUD 稳定文本缓存；结算视图复用键去长串拼接；Goop 逐格安装以强类型委托代替 `Invoke`；排查并收口 Mastery 隐藏楼层每 0.5 秒九次资源枚举。按实际调用核源码，不以旧行号代替。
 3. **[#1905 射手本地接触提示](enemy-animation-status-followups-20261114.md)**：客机射手的弹丸接触当前敌怪副本时，不等回包即可绘制短暂空心框。框不表示扣血；不改材质或权威，`0x8B` 照常闪光，`0x21` 不重播本地框。
-4. **[#1907 Steam 同延迟卡顿 P0](steam-stutter-audit-20261120.md)**：Sockets 批送已就绪的多目标广播和客机网格分片；控制和心跳不等凑批。UDP 已有同向 Event 回环数据。仍缺同条件的真实 LegacyP2P（两种可靠标志）和 Sockets 双端样本；卡顿未定因，第一梯队未清空。
+4. **[#1907 Steam 同延迟卡顿 P0](steam-stutter-audit-20261120.md)**：Sockets 批送已就绪的多目标广播和客机网格分片；控制和心跳不等凑批。UDP 已有同向 Event 回环数据。仍缺同条件的真实 LegacyP2P（两种可靠标志）和 Sockets 双端样本；卡顿未定因，留 #377，不阻塞第二梯队。
 
-## 第二梯队（第一梯队完成后）
+## 第二梯队（按用户最新顺序推进）
 
-5. 对照原生 `RoomHandler` 核验并修复联机房门封门判据。
+5. [#1909 房门](level-flow-review-20261121.md)：原生入场规则、房主门态与远端解封动作分开，周期重发不开门。
 6. 四人协作：屏外队友方位指示、大地图/世界标点、无麦快捷短语轮盘。
 7. 运行时减负：高频包定长缓冲复用、切层大集合缩容、按听力距离裁剪普通近距 Wwise 音效、纯联机 Harmony 补丁按需延迟挂载。
 8. 韧性与连接：掉线保座及可选暂停等待、中途热加入可行性方案、LAN+Steam 混联独立传输层评估。晚加入实现仍须确认；新增逻辑放独立类。
+
+## 第 9 项：Steam 官方能力（第 8 项之后，按规范与实测逐项评估）
+
+- 9a. 原生桥 Sockets 可调 `SendRateMin/Max`，帧末显式 `FlushMessagesOnConnection()`；按房型配置 `P2P_Transport_ICE_Enable`：公开房强制 SDR、不暴露公网 IP，好友房允许 ICE 直连。控制和心跳不等帧末。
+- 9b. 主菜单 Steam 就绪时尽早异步预热 `InitRelayNetworkAccess`。
+- 9c. 浏览器以 `GetLocalPingLocation` / `EstimatePingTimeBetweenTwoLocations` 零建连估计延迟并排序，区分未知与实测；不兼容房灰显、不可加入。
+- 9d. Rich Presence 发布 `steam_player_group`、`steam_player_group_size`、`connect`；满员/禁入清 `connect`，离房 `ClearRichPresence`。邀请仍须正常准入。
 
 ## 基线、证据与交付
 

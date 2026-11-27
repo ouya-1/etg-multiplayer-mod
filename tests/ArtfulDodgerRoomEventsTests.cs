@@ -166,6 +166,8 @@ namespace Dungeonator
             All
         }
 
+        public enum NPCSealState { SealNone, SealAll }
+        public NPCSealState npcSealState;
         public string Name;
         public bool IsSealed;
         public bool HasRoomClearEnemies;
@@ -217,6 +219,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo NativeRoomTriggerAreas =
             typeof(RoomHandler).GetField("eventTriggerAreas",
                 BindingFlags.Instance | BindingFlags.NonPublic);
+        private readonly Dictionary<RoomHandler, byte> remoteEntryDoorRevisions = new Dictionary<RoomHandler, byte>();
         private readonly Dictionary<int, SpeculativeRigidbody> remoteTargetBodies =
             new Dictionary<int, SpeculativeRigidbody>();
         private bool localDowned;

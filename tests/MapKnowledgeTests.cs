@@ -95,7 +95,8 @@ namespace EtgMultiplayer
         private readonly HashSet<int> ownRoomClearsApplied = new HashSet<int>();
         public readonly List<byte[]> sent = new List<byte[]>();
         public int nativeEntries;
-        private sealed class NetworkRoom { public IntVector2 origin; public byte flags; public int enemies; public uint sequence; }
+        private readonly Dictionary<RoomHandler, byte> remoteEntryDoorRevisions = new Dictionary<RoomHandler, byte>();
+        private sealed class NetworkRoom { public IntVector2 origin; public byte flags, remoteDoorRevision; public int enemies; public uint sequence; }
         private bool CanCreateEnemyDummies() { return ready; }
         // Permanent-secret classification is a CLR stand-in, not the native room category lookup.
         private static bool IsPermanentSecretRoom(RoomHandler room) { return room.secret; }

@@ -18,6 +18,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo NativeRoomTriggerAreas = AccessTools.Field(typeof(RoomHandler), "eventTriggerAreas");
         private readonly Dictionary<int, NetworkRoom> networkRooms = new Dictionary<int, NetworkRoom>();
         private readonly Dictionary<int, int> publishedRoomSignatures = new Dictionary<int, int>();
+        private readonly Dictionary<RoomHandler, byte> remoteEntryDoorRevisions = new Dictionary<RoomHandler, byte>();
         private readonly Dictionary<int, RoomHandler> observedPlayerRooms = new Dictionary<int, RoomHandler>();
         private readonly Dictionary<int, RoomHandler> activatedPlayerRooms = new Dictionary<int, RoomHandler>();
         private readonly HashSet<RoomHandler> occupiedNetworkRooms = new HashSet<RoomHandler>();
@@ -61,6 +62,7 @@ namespace EtgMultiplayer
         {
             public IntVector2 origin;
             public byte flags;
+            public byte remoteDoorRevision;
             public int enemies;
             public uint sequence;
         }
@@ -294,6 +296,17 @@ namespace EtgMultiplayer
             return (origin.x << 16) | (origin.y & 65535);
         }
 
+        // 0 = no remote seal observed; odd = suppressed physical seal; even = released.
+        // Persist the revision in the periodic snapshot: it also carries a seal/open pair
+        // whose immediate publications were both lost. Repeated native no-ops don't advance it.
+        private void SetRemoteEntryDoorSealed(RoomHandler room, bool sealedNow)
+        {
+            byte previous;
+            remoteEntryDoorRevisions.TryGetValue(room, out previous);
+            if (((previous & 1) != 0) == sealedNow) return;
+            remoteEntryDoorRevisions[room] = previous == byte.MaxValue ? (byte)2 : (byte)(previous + 1);
+        }
+
         // While the host forwards a REMOTE player's room entry (to spawn that
         // room's enemies/reinforcements), the native ON_ENTER_WITH_ENEMIES
         // chain would also seal the room - locking the host out of a room
@@ -310,6 +323,8 @@ namespace EtgMultiplayer
             PlayerController local = gm == null ? null : gm.PrimaryPlayer;
             if (plugin.IsLivingLocalRoomOccupant(local) && local.CurrentRoom == __instance
                 && plugin.ResolveFootprintRoom(SampleRoomFootprint(local), null) == __instance) return true;
+            plugin.SetRemoteEntryDoorSealed(__instance, true);
+            plugin.PublishNetworkRoom(__instance);
             plugin.LogBoth("Remote entry did not seal " + __instance.GetRoomName()
                 + " for the local player.");
             return false;  // suppress sealing only; keep the rest of the native event pass
@@ -383,13 +398,8 @@ namespace EtgMultiplayer
             }
         }
 
-        // Clients freeze native AI, so a room's local activeEnemies list is
-        // empty even when the host's authoritative state says the room is
-        // occupied.  Without this, a client's local player entering a combat
-        // room takes the no-enemy path: the room never seals for them even
-        // though the host sealed it (the "only the host's entrance closes"
-        // bug).  WillSealOnEntry drives both the seal-on-enter events and the
-        // HandleRoomProcessing sealed-room branch.
+        // DungeonDoorController.Open / CheckForPlayerCollision ask about either side
+        // before entry. This is an authored prediction, not the host's current door bit.
         public static bool ClientWillSealOnEntry(RoomHandler __instance, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -399,14 +409,12 @@ namespace EtgMultiplayer
             NetworkRoom state;
             if (!plugin.networkRooms.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out state))
                 return true;  // no authoritative data yet: keep native behavior
-            __result = state.enemies > 0;
+            __result = RoomEntrySealRules.WillSealOnEntry(__instance, state.enemies > 0);
             return false;
         }
 
-        // OnEntered ran with an empty local activeEnemies list (frozen AI),
-        // so native seal-on-entry events never fired for a client's own
-        // entrance.  Re-apply the seal directly from the host's authoritative
-        // enemy count once entry completes.
+        // OnEntered processes the events directly, not through WillSealOnEntry.
+        // Native client door mutations are blocked; apply only the occupant's entry.
         public static void ClientRoomEnteredPostfix(RoomHandler __instance, PlayerController p)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -416,11 +424,16 @@ namespace EtgMultiplayer
                 && plugin.ResolveFootprintRoom(SampleRoomFootprint(p), null) == __instance
                 && !IsPermanentSecretRoom(__instance) && plugin.ghostExploredRooms.Add(__instance))
                 plugin.PublishNetworkRoom(__instance);
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
-                || plugin.applyingNetworkRoom || p == null || gm == null || gm.PrimaryPlayer != p) return;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.applyingNetworkRoom
+                || p == null || gm == null || gm.PrimaryPlayer != p || p.CurrentRoom != __instance) return;
+            plugin.pendingClientRoomEntry = __instance;
+            plugin.lastClientDoorState = null;
             NetworkRoom state;
             if (plugin.networkRooms.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out state))
+            {
+                plugin.lastClientDoorState = state; // Don't replay a release from before this entry.
                 plugin.SealClientEnteredRoom(__instance, state);
+            }
         }
 
         public static bool RemoteBossWalkInGuard(Component __instance)
@@ -588,7 +601,11 @@ namespace EtgMultiplayer
             if (enemies != null)
                 for (int i = enemies.Count - 1; i >= 0; i--)
                     if (enemies[i] == null) enemies.RemoveAt(i);
-            if (room.IsSealed && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
+            byte remoteDoorRevision;
+            remoteEntryDoorRevisions.TryGetValue(room, out remoteDoorRevision);
+            if ((room.IsSealed || (remoteDoorRevision & 1) != 0)
+                && room.npcSealState != RoomHandler.NPCSealState.SealAll
+                && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
                 && (int)NativeTimedWaves.GetValue(room) <= 0
                 && (room.area.IsProceduralRoom || room.area.runtimePrototypeData.DoesUnsealOnClear()))
             {
@@ -660,6 +677,7 @@ namespace EtgMultiplayer
                     | (room.RevealedOnMap ? 32 : 0)
                     | BossWallRoomFlag(room)
                     | (ghostExploredRooms.Contains(room) ? 16 : 0));
+                remoteEntryDoorRevisions.TryGetValue(room, out packet[offset + 5]);
                 // Publish live enemies, not the raw list length: a room unseals
                 // natively while its dead-but-not-yet-deregistered actors are still
                 // listed, and a client gates its own doors on this number.  With the
@@ -676,7 +694,7 @@ namespace EtgMultiplayer
             if (IsClient || !hosting || !sessionStarted || room == null || !CanCreateEnemyDummies()) return;
             byte[] packet = BuildRoomStatePacket(new List<RoomHandler> { room }, 0, 1, roomStateSequence + 1);
             int key = NetworkRoomKey(room.area.basePosition);
-            int signature = packet[16] | (BitConverter.ToUInt16(packet, 18) << 8);
+            int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
             int previous;
             // Only hook publications are deduped; periodic floor snapshots still repair loss.
             if (publishedRoomSignatures.TryGetValue(key, out previous) && previous == signature) return;
@@ -696,6 +714,7 @@ namespace EtgMultiplayer
                 NetworkRoom room = new NetworkRoom();
                 room.origin = new IntVector2(BitConverter.ToInt16(packet, offset), BitConverter.ToInt16(packet, offset + 2));
                 room.flags = packet[offset + 4];
+                room.remoteDoorRevision = packet[offset + 5];
                 room.enemies = BitConverter.ToUInt16(packet, offset + 6);
                 room.sequence = sequence;
                 int key = NetworkRoomKey(room.origin);
@@ -846,21 +865,9 @@ namespace EtgMultiplayer
                     }
                     if (room == gm.PrimaryPlayer.CurrentRoom)
                     {
-                        // State can arrive after OnEntered (unknown or zero at
-                        // entry). Reconcile the same guarded, idempotent seal.
+                        // Reconcile late host seals/clears and entry deferred at the doorway.
                         SealClientEnteredRoom(room, state);
                         TickClientRoomMusic(room, state);
-                        // The client's own seal (from ClientRoomEnteredPostfix)
-                        // has no native clear path: frozen dummies never fire
-                        // DeregisterEnemy's room-clear chain.  When the host's
-                        // authoritative state says the room is unsealed and
-                        // empty, release our doors the same way.
-                        if (room.IsSealed && (state.flags & 1) == 0 && state.enemies == 0)
-                        {
-                            room.UnsealRoom();
-                            LogBoth("Client unsealed own room " + room.GetRoomName()
-                                + " after authoritative clear.");
-                        }
                         // The occupant's own room-clear notification, which the same missing chain owes:
                         // natively the room's clear runs `NotifyPlayerRoomCleared` -> this player's
                         // `OnRoomCleared`, which advances every active item's own room cooldown
@@ -938,7 +945,10 @@ namespace EtgMultiplayer
             ClearRoomLightingObservation();
             ClearBossWalls();
             ClearClientRoomMusic();
+            pendingClientRoomEntry = null;
+            lastClientDoorState = null;
             networkRooms.Clear();
+            remoteEntryDoorRevisions.Clear();
             publishedRoomSignatures.Clear();
             observedPlayerRooms.Clear();
             activatedPlayerRooms.Clear();
