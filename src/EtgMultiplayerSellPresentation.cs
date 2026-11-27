@@ -60,18 +60,20 @@ namespace EtgMultiplayer
                 || plugin.sellPickupPresentations.ContainsKey(entry.netId)) return;
             SellPickupPresentation sale = new SellPickupPresentation { id = entry.netId, entry = entry,
                 state = entry.state, owner = entry.owner };
+            if (!plugin.PublishSellPickup(sale)) return;
             plugin.sellPickupPresentations.Add(sale.id, sale);
             DetachPickupInteraction(targetItem);
             (entry.debris != null ? entry.debris.gameObject : targetItem.gameObject).SetActive(true);
-            plugin.PublishSellPickup(sale);
         }
 
-        private void PublishSellPickup(SellPickupPresentation sale)
+        private bool PublishSellPickup(SellPickupPresentation sale)
         {
-            sale.position = sale.entry.pickup.transform.position;
+            Vector2 position = sale.entry.pickup.transform.position;
+            byte[] definition = BuildPickupMessage(MsgSellPickup, sale.id, sale.state, position, sale.owner, 0);
+            if (definition == null) return false;
+            sale.position = position;
             sale.scale = sale.entry.pickup.transform.localScale.x;
             sale.revision++;
-            byte[] definition = BuildPickupMessage(MsgSellPickup, sale.id, sale.state, sale.position, sale.owner, 0);
             sale.packet = new byte[definition.Length + SellPickupTailSize];
             Array.Copy(definition, sale.packet, definition.Length);
             Array.Copy(BitConverter.GetBytes(sale.revision), 0, sale.packet, definition.Length, 4);
@@ -84,6 +86,7 @@ namespace EtgMultiplayer
             }
             BroadcastWorldPacket(sale.packet);
             sale.nextSend = Time.unscaledTime + 0.1f;
+            return true;
         }
 
         private static bool IsCompleteSellPickupPacket(byte[] packet)

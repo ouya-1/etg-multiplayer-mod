@@ -22,6 +22,7 @@ namespace EtgMultiplayer
     {
         public int PickupObjectId;
         public bool HasBeenStatProcessed;
+        public bool PreventSaveSerialization;
         public bool HasProcessedStatMods;
         // The real PickupObject::MidGameSerialize/Deserialize bodies push and read
         // nothing (verified in the game assembly IL).

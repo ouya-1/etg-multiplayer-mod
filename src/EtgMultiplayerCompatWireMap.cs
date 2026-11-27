@@ -18,12 +18,17 @@ namespace EtgMultiplayer
             0x00,0x00,0x00,0x00,0xC0,0xFF,0xFF
         };
         internal const int FirstExternal = 824;
+        // In ground messages only: distinguishes stable external IDs from raw IDs
+        // in pre-PR05 escrow datagrams stored by the client journal.
+        internal const byte GroundExternalIdFlag = 0x80;
         internal bool HasExternal { get; private set; }
         internal bool HasUnnamedExternal { get; private set; }
+        internal bool HasWideLocalIds { get; private set; }
         internal ulong CatalogStamp { get; private set; }
         internal ulong LayoutStamp { get; private set; }
         private readonly Dictionary<int,int> toWire = new Dictionary<int,int>();
         private readonly Dictionary<int,int> fromWire = new Dictionary<int,int>();
+        private readonly HashSet<int> localGuns = new HashSet<int>();
 
         internal static CompatPickupWireMap Build(List<PickupObject> items, CompatPickupCatalog catalog)
         {
@@ -34,6 +39,8 @@ namespace EtgMultiplayer
             {
                 PickupObject item = items[i];
                 if (item == null || item.PickupObjectId != i) continue;
+                if (i > ushort.MaxValue) map.HasWideLocalIds = true;
+                if (item is Gun) map.localGuns.Add(i);
                 string key;
                 if (i < FirstExternal && (StockSlots[i >> 3] & (1 << (i & 7))) != 0)
                 {
@@ -61,19 +68,24 @@ namespace EtgMultiplayer
                 map.toWire.Add(entry.Value, wire);
                 map.fromWire.Add(wire++, entry.Value);
             }
+            // Under C=383, the extended handshake must distinguish each partial batch
+            // from PR04's raw-ID semantics, even on the same installation layout.
+            // Bit 0 alone was the unmerged candidate without a directory trailer.
+            const ulong groundPickupWireIds = (1UL << 0) | (1UL << 1);
+            map.LayoutStamp ^= groundPickupWireIds;
             return map;
         }
 
-        internal int ToWirePickupId(int localId)
+        internal int ToWirePickupId(int localId, bool gunOnly = false)
         {
             int wire;
-            return toWire.TryGetValue(localId, out wire) ? wire : -1;
+            return toWire.TryGetValue(localId, out wire) && (!gunOnly || localGuns.Contains(localId)) ? wire : -1;
         }
 
-        internal int FromWirePickupId(int wireId)
+        internal int FromWirePickupId(int wireId, bool gunOnly = false)
         {
             int local;
-            return fromWire.TryGetValue(wireId, out local) ? local : -1;
+            return fromWire.TryGetValue(wireId, out local) && (!gunOnly || localGuns.Contains(local)) ? local : -1;
         }
     }
 }

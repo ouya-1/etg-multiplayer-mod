@@ -23,6 +23,17 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private sealed class RainbowLootGroup { }
+        private static EtgMultiplayerPlugin Instance;
+        private sealed class PublishGunMap
+        {
+            // This fixture only publishes stock guns, so no directory trailer is written.
+            internal ulong CatalogStamp { get { return 0; } }
+            internal int ToWirePickupId(int id, bool gunOnly = false)
+            {
+                return id == 38 || id == 13 || id == 42 ? id : -1;
+            }
+        }
+        private readonly PublishGunMap pickupWireMap = new PublishGunMap();
         private sealed class Peer
         {
             public PeerHandle handle;
@@ -61,7 +72,8 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Endpoint()
         {
             publishBuildCalls = publishEncodeCalls = 0;
-            return new EtgMultiplayerPlugin();
+            Instance = new EtgMultiplayerPlugin();
+            return Instance;
         }
 
         private void AddPeer(int handle, Guid owner, int slot, float silence)

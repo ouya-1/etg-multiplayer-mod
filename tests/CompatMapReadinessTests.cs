@@ -20,7 +20,13 @@ namespace EtgMultiplayer {
             int before=PickupObjectDatabase.Touches;
             if(plugin.LocalContentFingerprint()!=0u || PickupObjectDatabase.Touches!=before+1 || plugin.contentFingerprintDetail.IndexOf("exceeds",StringComparison.Ordinal)<0 || plugin.pickupWireMap!=null) {Console.WriteLine("FAIL initial-retry-and-refusal"); return 1;}
             if(plugin.LocalContentFingerprint()!=0u || PickupObjectDatabase.Touches!=before+1){Console.WriteLine("FAIL permanent-capacity-refusal-rescanned"); return 1;}
-            Console.WriteLine("PASS deferred-db-retried; oversized-table-refused-once"); return 0;
+            Console.WriteLine("PASS deferred-db-retried; oversized-table-refused-once");
+            db.Objects.Clear();db.Objects.Add(new Gun{PickupObjectId=0});
+            while(db.Objects.Count<70000) db.Objects.Add(null);
+            db.Objects.Add(new Gun{PickupObjectId=70000,encounterTrackable=new EncounterTrackable{EncounterGuid="wide"}});
+            var wide=new EtgMultiplayerPlugin(); before=PickupObjectDatabase.Touches;
+            if(wide.LocalContentFingerprint()!=0u || !wide.contentFingerprintReady || wide.LocalContentFingerprint()!=0u || PickupObjectDatabase.Touches!=before+1){Console.WriteLine("FAIL wide-disk-id-must-not-admit");return 1;}
+            Console.WriteLine("PASS wide-disk-id-blocked-before-admission");return 0;
         }
     }
 }
