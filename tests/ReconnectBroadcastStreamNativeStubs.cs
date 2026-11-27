@@ -79,6 +79,7 @@ namespace EtgMultiplayer
         private Guid runBranchId = new Guid("66666666-7777-8888-9999-aaaaaaaaaaaa");
         private Guid admissionAttemptId = Guid.NewGuid();
         private object clientRecoveryHandshake = new object();
+        private readonly EndpointLedger coopSignals = new EndpointLedger(); // No HUD signals in this fixture.
         private readonly List<object> pendingDrillRoomEvents = new List<object>();
         private PeerHandle manualPeer = new PeerHandle(1), steamSocketsBoundPeer;
         private ulong steamSocketsBoundHost = 9001;

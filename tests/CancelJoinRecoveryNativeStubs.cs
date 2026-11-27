@@ -156,6 +156,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<Peer, int> hitHistories = new Dictionary<Peer, int>();
         private sealed class PickupOutcome { public readonly HashSet<Guid> acknowledged = new HashSet<Guid>(); }
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<int> pendingEnemyHits = new List<int>(), pendingDrillRoomEvents = new List<int>();
         private sealed class Streams { public int DropAll() { return 0; } public string Describe() { return "fixture"; } }
         private readonly Streams blankStreams = new Streams();

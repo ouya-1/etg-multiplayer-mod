@@ -24,6 +24,7 @@ namespace EtgMultiplayer
         private object gunSoulReset, clientRecoveryHandshake, pendingClientJournal, clientFloorWait;
         private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<int> pendingDrillRoomEvents = new List<int>();
         private readonly List<int> originBindings = new List<int>();
 

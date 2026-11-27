@@ -60,6 +60,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private readonly HashSet<int> ghostIdentity = new HashSet<int>();
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<int> pendingDrillRoomEvents = new List<int>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private Guid wireSessionId, participantId, admissionAttemptId;

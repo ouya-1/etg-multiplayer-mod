@@ -329,6 +329,7 @@ namespace EtgMultiplayer
         private bool NpcShopRecoveryReady(ClientRecoveryJournal journal) { return true; }
         private bool NpcWinchesterRecoveryReady(ClientRecoveryJournal journal) { return true; }
         private Guid admissionAttemptId;
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<object> pendingDrillRoomEvents = new List<object>();
         private void BeginDrillRoomReplay(Peer peer) { }
         private void SetCoopChestMode(bool value) { }

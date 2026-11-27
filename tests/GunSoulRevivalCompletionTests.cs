@@ -263,6 +263,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private readonly Dictionary<Peer, object> hitHistories = new Dictionary<Peer, object>();
         private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<object> pendingDrillRoomEvents = new List<object>(), pendingEnemyHits = new List<object>();
         private object clientRecoveryHandshake;
         private Guid admissionAttemptId = new Guid("20000000-0000-0000-0000-000000000002");
