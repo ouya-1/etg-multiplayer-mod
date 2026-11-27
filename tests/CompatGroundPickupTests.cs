@@ -8,23 +8,26 @@ using UnityEngine;
 namespace UnityEngine { public struct Vector2 { public float x,y; public Vector2(float x,float y){this.x=x;this.y=y;} } }
 namespace EtgMultiplayer
 {
-    public class PickupObject { public int PickupObjectId; }
-    public class Gun : PickupObject { }
     public partial class EtgMultiplayerPlugin
     {
         const uint Magic=0x4D475445; const byte ProtocolRevision=255;
         const byte MsgPickupDrop=0x50, MsgPickupSpawn=0x51, MsgPickupRemove=0x53, MsgSellPickup=0x5D;
         const int NpcJailKeyId=392, PickupHeaderSize=40, PickupStateMinimum=31, MaxPickupStateBytes=900;
         static EtgMultiplayerPlugin Instance; CompatPickupWireMap pickupWireMap;
+        bool IsClient; int myFloor=1,hostFloorCounter=1;
         static bool IsFinite(float x){return !float.IsNaN(x) && !float.IsInfinity(x);}
         static int checks, failures;
         static void Check(bool value,string name){checks++; if(!value){failures++;Console.WriteLine("FAIL "+name);}}
         static EtgMultiplayerPlugin End(int primary,int merge)
         {
             var items=new List<PickupObject>(); for(int i=0;i<=Math.Max(primary,merge);i++) items.Add(null);
-            items[0]=new Gun{PickupObjectId=0}; items[primary]=new Gun {PickupObjectId=primary}; items[merge]=new Gun{PickupObjectId=merge};
+            items[0]=new Gun{PickupObjectId=0}; items[73]=new PickupObject{PickupObjectId=73}; items[primary]=new Gun {PickupObjectId=primary}; items[merge]=new Gun{PickupObjectId=merge};
             var keys=new CompatPickupCatalog(); keys.Register("example:b",primary);keys.Register("example:a",merge);
-            return new EtgMultiplayerPlugin{pickupWireMap=CompatPickupWireMap.Build(items,keys)};
+            var map=CompatPickupWireMap.Build(items,keys);
+            var old=PreGroundWireMap.Build(items,keys);
+            byte[] oldOffer=new byte[80]; CompatCatalogHello.Write(oldOffer,64,old.CatalogStamp,old.LayoutStamp);
+            Check(!CompatCatalogHello.Matches(oldOffer,64,true,map.CatalogStamp,map.LayoutStamp),"pre-ground-and-mapped-layouts-do-not-negotiate");
+            return new EtgMultiplayerPlugin{pickupWireMap=map};
         }
         static bool Same(byte[] a,byte[] b){if(a==null||b==null||a.Length!=b.Length)return false;for(int i=0;i<a.Length;i++)if(a[i]!=b[i])return false;return true;}
         static int Main()
@@ -41,14 +44,26 @@ namespace EtgMultiplayer
                 byte[] copy=(byte[])packet.Clone();Instance=client;int id;Vector2 pos;var got=client.ReadForGroundTest(packet,out id,out pos);
                 Check(got!=null && got.pickupId==940 && got.mergedGunIds.Count==1 && got.mergedGunIds[0]==927,"peer-local-"+op);
                 Check(got!=null && got.ammo==21 && got.clip==3 && (int)got.extra[0]==837 && (string)got.extra[1]=="extra-not-an-id" && id==17 && pos.x==2 && pos.y==3,"opaque-state-"+op);
+                Check(got!=null && got.flags==state.flags && (packet[43]&128)!=0,"wire-marker-not-local-state-"+op);
+                byte[] untagged=(byte[])packet.Clone();untagged[43]&=127;
+                Check(client.ReadForGroundTest(untagged,out id,out pos)==null,"old-unmarked-raw-external-refused-"+op);
                 Check(Same(packet,copy) && state.pickupId==830 && state.mergedGunIds[0]==837,"borrowed-and-sender-unmodified-"+op);
                 byte[] invalid=(byte[])packet.Clone(); invalid[40]=255;invalid[41]=255;
                 Check(client.ReadForGroundTest(invalid,out id,out pos)==null,"unknown-primary-"+op);
                 invalid=(byte[])packet.Clone();invalid[69]=255;invalid[70]=255;
                 Check(client.ReadForGroundTest(invalid,out id,out pos)==null,"unknown-merge-"+op);
+                invalid=(byte[])packet.Clone();invalid[69]=73;invalid[70]=0;
+                Check(client.ReadForGroundTest(invalid,out id,out pos)==null,"valid-pickup-not-a-gun-"+op);
             }
             var stock=new PickupState{pickupId=0,kind=1};Instance=host;var stockMessage=host.BuildForGroundTest(MsgPickupSpawn,stock,owner);int num;Vector2 xy;
             Instance=client;var stockRead=client.ReadForGroundTest(stockMessage,out num,out xy);Check(stockRead!=null && stockRead.pickupId==0,"zero-stock-id");
+            var stockPayload=new byte[stockMessage.Length-PickupHeaderSize]; Array.Copy(stockMessage,PickupHeaderSize,stockPayload,0,stockPayload.Length);
+            Check(Same(stockPayload,EncodePickupState(stock)),"stock-only-payload-byte-compatible");
+            var spurious=(byte[])stockMessage.Clone();spurious[43]|=128;
+            Check(client.ReadForGroundTest(spurious,out num,out xy)==null,"stock-only-marker-refused");
+            stock.mergedGunIds.Add(837);Instance=host;var mixed=host.BuildForGroundTest(MsgPickupSpawn,stock,owner);Instance=client;
+            var mixedRead=mixed==null?null:client.ReadForGroundTest(mixed,out num,out xy);
+            Check(mixedRead!=null && mixedRead.pickupId==0 && mixedRead.mergedGunIds[0]==927 && (mixed[43]&128)!=0,"external-merge-alone-requires-marker");
             var drop=new PickupState{pickupId=940,kind=1,ammo=11};drop.mergedGunIds.Add(927);
             Instance=client; var uplink=client.BuildForGroundTest(MsgPickupDrop,drop,owner); Instance=host;
             var received=uplink==null ? null : host.ReadForGroundTest(uplink,out num,out xy);
@@ -63,11 +78,18 @@ namespace EtgMultiplayer
             if(large!=null){ Instance=widePeer;var result=widePeer.ReadForGroundTest(large,out num,out xy);wideOk=result!=null && result.pickupId==73120 && result.mergedGunIds.Count==16;
                 for(int k=0;wideOk && k<16;k++)wideOk=result.mergedGunIds[k]==((k&1)==0?73000:0); }
             Check(wideOk,"wide-local-ids-and-all-16-merge-slots");
+            Instance=wideHost;
+            var gun=new Gun {PickupObjectId=70003,ammo=5,DuctTapeMergedGunIDs=new List<int>(wide.mergedGunIds)};
+            PickupState captured=null;
+            try {captured=CapturePickupStateCore(gun);} catch(System.IO.InvalidDataException) { }
+            Check(captured!=null && captured.pickupId==70003 && captured.mergedGunIds.Count==16 && captured.mergedGunIds[0]==70004,"native-capture-preserves-wide-merge-ids");
             Instance=host;
             var unknown = new PickupState{pickupId=5031,kind=1};
             Check(host.BuildForGroundTest(MsgPickupSpawn,unknown,owner)==null,"no-send-unregistered-primary");
             unknown.pickupId=830;unknown.mergedGunIds.Add(837);unknown.mergedGunIds.Add(5031);
             Check(host.BuildForGroundTest(MsgPickupDrop,unknown,owner)==null && unknown.mergedGunIds[0]==837,"no-send-partially-mapped-merges");
+            unknown.mergedGunIds.Clear();unknown.mergedGunIds.Add(73);
+            Check(host.BuildForGroundTest(MsgPickupSpawn,unknown,owner)==null,"no-send-non-gun-merge");
             Check(Same(EncodePickupState(state),disk),"no-persistence-mutation");
             Console.WriteLine("checks="+checks+" failures="+failures);return failures==0?0:1;
         }
