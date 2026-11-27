@@ -383,13 +383,8 @@ namespace EtgMultiplayer
             }
         }
 
-        // Clients freeze native AI, so a room's local activeEnemies list is
-        // empty even when the host's authoritative state says the room is
-        // occupied.  Without this, a client's local player entering a combat
-        // room takes the no-enemy path: the room never seals for them even
-        // though the host sealed it (the "only the host's entrance closes"
-        // bug).  WillSealOnEntry drives both the seal-on-enter events and the
-        // HandleRoomProcessing sealed-room branch.
+        // DungeonDoorController.Open / CheckForPlayerCollision ask about either side
+        // before entry. This is an authored prediction, not the host's current door bit.
         public static bool ClientWillSealOnEntry(RoomHandler __instance, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -399,14 +394,12 @@ namespace EtgMultiplayer
             NetworkRoom state;
             if (!plugin.networkRooms.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out state))
                 return true;  // no authoritative data yet: keep native behavior
-            __result = state.enemies > 0;
+            __result = RoomEntrySealRules.WillSealOnEntry(__instance, state.enemies > 0);
             return false;
         }
 
-        // OnEntered ran with an empty local activeEnemies list (frozen AI),
-        // so native seal-on-entry events never fired for a client's own
-        // entrance.  Re-apply the seal directly from the host's authoritative
-        // enemy count once entry completes.
+        // OnEntered processes the events directly, not through WillSealOnEntry.
+        // Native client door mutations are blocked; apply only the occupant's entry.
         public static void ClientRoomEnteredPostfix(RoomHandler __instance, PlayerController p)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -416,8 +409,10 @@ namespace EtgMultiplayer
                 && plugin.ResolveFootprintRoom(SampleRoomFootprint(p), null) == __instance
                 && !IsPermanentSecretRoom(__instance) && plugin.ghostExploredRooms.Add(__instance))
                 plugin.PublishNetworkRoom(__instance);
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
-                || plugin.applyingNetworkRoom || p == null || gm == null || gm.PrimaryPlayer != p) return;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.applyingNetworkRoom
+                || p == null || gm == null || gm.PrimaryPlayer != p || p.CurrentRoom != __instance) return;
+            plugin.pendingClientRoomEntry = __instance;
+            plugin.lastClientDoorState = null;
             NetworkRoom state;
             if (plugin.networkRooms.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out state))
                 plugin.SealClientEnteredRoom(__instance, state);
@@ -846,21 +841,9 @@ namespace EtgMultiplayer
                     }
                     if (room == gm.PrimaryPlayer.CurrentRoom)
                     {
-                        // State can arrive after OnEntered (unknown or zero at
-                        // entry). Reconcile the same guarded, idempotent seal.
+                        // Reconcile late host seals/clears and entry deferred at the doorway.
                         SealClientEnteredRoom(room, state);
                         TickClientRoomMusic(room, state);
-                        // The client's own seal (from ClientRoomEnteredPostfix)
-                        // has no native clear path: frozen dummies never fire
-                        // DeregisterEnemy's room-clear chain.  When the host's
-                        // authoritative state says the room is unsealed and
-                        // empty, release our doors the same way.
-                        if (room.IsSealed && (state.flags & 1) == 0 && state.enemies == 0)
-                        {
-                            room.UnsealRoom();
-                            LogBoth("Client unsealed own room " + room.GetRoomName()
-                                + " after authoritative clear.");
-                        }
                         // The occupant's own room-clear notification, which the same missing chain owes:
                         // natively the room's clear runs `NotifyPlayerRoomCleared` -> this player's
                         // `OnRoomCleared`, which advances every active item's own room cooldown
@@ -938,6 +921,8 @@ namespace EtgMultiplayer
             ClearRoomLightingObservation();
             ClearBossWalls();
             ClearClientRoomMusic();
+            pendingClientRoomEntry = null;
+            lastClientDoorState = null;
             networkRooms.Clear();
             publishedRoomSignatures.Clear();
             observedPlayerRooms.Clear();

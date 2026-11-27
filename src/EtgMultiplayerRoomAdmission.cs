@@ -86,22 +86,49 @@ namespace EtgMultiplayer
                 && player.healthHaver != null && !player.healthHaver.IsDead;
         }
 
+        // A real local OnEntered arms the entry. A blocked footprint or missing snapshot can
+        // delay its first application; reading the same accepted snapshot is not a new event.
+        private RoomHandler pendingClientRoomEntry;
+        private NetworkRoom lastClientDoorState;
+
         private void SealClientEnteredRoom(RoomHandler room, NetworkRoom state)
         {
-            GameManager gm = GameManager.Instance;
-            PlayerController local = gm == null ? null : gm.PrimaryPlayer;
-            if (room == null || state == null || state.enemies <= 0 || room.IsSealed
-                || !IsLivingLocalRoomOccupant(local) || local.CurrentRoom != room
-                || BossAssemblyHolding(room)
-                || ResolveFootprintRoom(SampleRoomFootprint(local), null) != room) return;
+            bool onEntry = pendingClientRoomEntry == room;
+            if (!onEntry && state == lastClientDoorState) return;
+            // Revival can set CurrentRoom directly without an OnEntered; don't interpret
+            // the previous room's seal bit or enemy count as an edge in this one.
+            NetworkRoom previous = lastClientDoorState;
+            if (previous != null && (previous.origin.x != state.origin.x || previous.origin.y != state.origin.y))
+                previous = null;
+            bool hostSealed = (state.flags & 1) != 0;
+            bool hostOpened = !hostSealed && previous != null && (previous.flags & 1) != 0;
+            bool live = state.enemies > 0;
+            bool lateEnemies = live && (previous == null || previous.enemies == 0);
+            // The host deliberately doesn't seal its own doors on a synthetic remote entry.
+            // Repair a late first wave, but don't replay ON_ENTER on periodic broadcasts.
+            bool shouldSeal = hostSealed || (!hostOpened && (onEntry || lateEnemies)
+                && RoomEntrySealRules.WillSealOnEntry(room, live, onEntry));
+            if (shouldSeal)
+            {
+                GameManager gm = GameManager.Instance;
+                PlayerController local = gm == null ? null : gm.PrimaryPlayer;
+                if (!IsLivingLocalRoomOccupant(local) || local.CurrentRoom != room
+                    || BossAssemblyHolding(room)
+                    || ResolveFootprintRoom(SampleRoomFootprint(local), null) != room) return;
+            }
+            pendingClientRoomEntry = null;
+            lastClientDoorState = state;
+            // Clear/unseal remains available even while the occupant is standing in a doorway.
+            if (room.IsSealed == shouldSeal || (!shouldSeal && !hostOpened && live)) return;
+
             bool wasApplying = applyingNetworkRoom;
             applyingNetworkRoom = true;
             try
             {
-                room.SealRoom();
-                currentRoomSealed = true;
-                LogBoth("Client sealed own room " + room.GetRoomName()
-                    + " from network enemy count " + state.enemies);
+                if (shouldSeal) room.SealRoom(); else room.UnsealRoom();
+                currentRoomSealed = room.IsSealed;
+                LogBoth("Client " + (shouldSeal ? "sealed" : "unsealed") + " own room " + room.GetRoomName()
+                    + " (entry=" + onEntry + ", hostSealed=" + hostSealed + ", live=" + state.enemies + ")");
             }
             finally { applyingNetworkRoom = wasApplying; }
         }
