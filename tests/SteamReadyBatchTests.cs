@@ -104,7 +104,6 @@ namespace EtgMultiplayer
                     Check(sockets.TryDequeueEvent(out e) && e.Kind == SteamPeerEventKind.IncomingConnection, "incoming");
 #if !BEFORE_BATCH
                     if (n == 1) {
-                        Check(!sockets.HasIcePermittedPeer, "pending request cannot enable ICE");
                         var accept = fake.Exports.EgmNet_AcceptConnection;
                         fake.Exports.EgmNet_AcceptConnection = delegate(ref EgmNetAcceptRequest req, ref EgmNetAcceptResult res) {
                             Check(req.allowIce == 1 && req.expectedToken == (ulong)conn.UserData && req.connection == conn.Handle,
@@ -113,7 +112,6 @@ namespace EtgMultiplayer
                         };
                         Check(sockets.TryAcceptIncoming(e.Peer, true, out error), error);
                         fake.Exports.EgmNet_AcceptConnection = accept;
-                        Check(sockets.HasIcePermittedPeer, "accepted friend must block public conversion before Connected");
                     } else
 #endif
                     Check(sockets.TryAcceptIncoming(e.Peer, out error), error);
@@ -230,7 +228,6 @@ namespace EtgMultiplayer
                 p.MeshCase(fake,sockets,ids[0],conns[0].Handle,148,true);
                 long accepted = sockets.SendsSent;
                 sockets.Close(ids[0], DisconnectReason.LocalClose);
-                Check(!sockets.HasIcePermittedPeer, "closing last ICE peer must unblock public conversion");
                 var connect = fake.Exports.EgmNet_ConnectP2P;
                 fake.Exports.EgmNet_ConnectP2P = delegate(ref EgmNetConnectRequest req, ref EgmNetConnectResult res) {
                     Check(req.allowIce == 1 && req.minBytesPerSecond == 0 && req.maxBytesPerSecond == 0,
@@ -240,7 +237,6 @@ namespace EtgMultiplayer
                 sockets.SetConnectionPolicy(0,0,true);
                 PeerHandle pending;
                 Check(sockets.BeginConnect(76561198000000120UL,17,2,3,out pending,out error), error);
-                Check(sockets.HasIcePermittedPeer, "an outbound friend has ICE permission from creation");
                 sockets.Close(pending, DisconnectReason.LocalClose);
                 flushResult = 3; // SDK NoConnection is not a send failure or an acknowledgement.
                 sockets.FlushFrame(); sockets.FlushFrame();

@@ -129,7 +129,6 @@ namespace EtgMultiplayer
             public uint Listener;
             public bool Outbound;              // true = 本端发起的尝试
             public bool Accepted;              // 入站请求已 accept（不等于 Connected）
-            public bool IcePermitted;          // 连接许可，不推断 SDK 实际选路
             public bool SentThisFrame;         // SDK 受理了至少一次发送；不代表对端已收
             public bool IncomingReported;      // IncomingConnection 事件已上报
             public bool ConnectedReported;     // Connected 事件已上报
@@ -413,16 +412,6 @@ namespace EtgMultiplayer
         private int minSendRate, maxSendRate;
         private bool allowOutboundIce;
 
-        internal bool HasIcePermittedPeer
-        {
-            get
-            {
-                foreach (PeerRecord peer in byNative.Values)
-                    if (peer.IcePermitted && !peer.Released && !IsTerminalState(peer.State)) return true;
-                return false;
-            }
-        }
-
         internal void SetConnectionPolicy(int minBytesPerSecond, int maxBytesPerSecond, bool allowIce)
         {
             minSendRate = minBytesPerSecond;
@@ -543,7 +532,6 @@ namespace EtgMultiplayer
             PeerRecord record = NewRecord(result.connection, connectionToken, operation, attempt, steamId, true);
             record.Listener = 0;   // 出站连接不属于任何 listener
             record.State = StateConnecting;
-            record.IcePermitted = request.allowIce == 1;
             peer = record.Peer;
             RecomputeState();
             return true;
@@ -667,7 +655,6 @@ namespace EtgMultiplayer
             }
 
             record.Accepted = true;
-            record.IcePermitted = allowIce;
             // 返回 true 仍然**不等于** Connected：真正的可用性由后面的 Connected 事件决定（计划 §5.3）。
             return true;
         }

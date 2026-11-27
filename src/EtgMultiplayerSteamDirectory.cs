@@ -233,10 +233,13 @@ namespace EtgMultiplayer
             if (!SteamIsHostSide() || sessionStarted || next == SteamRoomVisibility.Unselected
                 || !SteamVisibilityChangeAvailable()
                 || lobbyStage != 0 || lobbyReturning) return false;
-            if (next == SteamRoomVisibility.Public && steamSocketsTransport != null && steamSocketsTransport.HasIcePermittedPeer)
+            // A friend can already be connecting before the host sees its first callback.
+            // Keep this lobby ID friends-only; a new public lobby starts with no ICE permission.
+            if (next == SteamRoomVisibility.Public && steamRoomVisibility == SteamRoomVisibility.Friends
+                && SelectedSteamBackendKind() == SteamBackendKind.Sockets)
             {
-                steamError = MenuText("Cannot make this room public while a friend connection permits direct routing. Open a new public room instead.",
-                    "仍有允许直连的好友连接，此房不能转公开。请重新建一个公开房。");
+                steamError = MenuText("To make a public Sockets room, leave this friends-only room and create a new public room.",
+                    "要开公开房，请退出当前 Sockets 好友房，再新建公开房。");
                 return false;
             }
             steamError = "";
