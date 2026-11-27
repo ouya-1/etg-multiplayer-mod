@@ -123,6 +123,10 @@ namespace EtgMultiplayer
         private uint vitalsRevision;
         private bool hasReceivedVitals, hasPlayerArmorDropSequence;
         private readonly List<int> pendingProjectileContacts = new List<int>(), localProjectileContacts = new List<int>();
+        // Only the lifecycle calls touch these; inventory assembly and heart storage are outside the speed fixture.
+        private readonly HashSet<int> vitalsEquipment = new HashSet<int>();
+        private int vitalsReportPage, vitalsSnapshotPage;
+        private void ResetHeartStorageSlot(byte slot) { }
         private void ResetMeterSession() { }
         private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private readonly Dictionary<int, Guid> statsSlotOwners = new Dictionary<int, Guid>();
