@@ -354,7 +354,14 @@ namespace EtgMultiplayer
                         CompatPickupCatalog catalog = CompatPickupDiscovery.Build(pickupDb.Objects, CompatApi.Pickups);
                         pickupWireMap = CompatPickupWireMap.Build(pickupDb.Objects, catalog);
                         if (pickupWireMap != null) CompatApi.InstalledPickups = catalog;
-                        else contentFingerprintError = "pickup table exceeds wire ID range";
+                        else
+                        {
+                            // The installed table cannot fit on the wire. Cache the refusal
+                            // (zero), not a partial map, so Hello retries don't rebuild it.
+                            contentFingerprintDetail = "pickup table exceeds wire ID range";
+                            contentFingerprintReady = true;
+                            return 0u;
+                        }
                     }
                 }
             }
