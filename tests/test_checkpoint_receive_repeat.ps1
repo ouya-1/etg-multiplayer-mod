@@ -16,6 +16,7 @@ $inputs = [ordered]@{
 if (-not $RawOnly) {
     $inputs['EtgMultiplayerCheckpointTransfer.cs'] += @('SendCheckpointChunks', 'checkpointSenderPasses')
     $inputs['EtgMultiplayerBaselineTransfer.cs'] = @('CheckpointRetryPolicy')
+    $inputs['EtgMultiplayerHostContinuation.cs'] += 'TickHostRestoreTransfers'
 }
 $parts = foreach ($file in $inputs.Keys) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $SourceDirectory $file)))
@@ -46,7 +47,7 @@ public class CheckpointReceiveChecks {
     /*PRODUCT*/
     class Floor { public string scene="tt5"; public byte bossRushMode, pastMode, shortcutFloor; public bool firstShortcutFloor; public int seed=7, generation=3, nextIndex=4; public byte[] ratSolution; }
     class CheckpointPlayer { public Guid identity; public int nativeSaveSlot; }
-    class HostCheckpoint { public Guid id, host; public bool ended; public uint epoch=7, layout=1; public Floor floor=new Floor(); public Dictionary<int,CheckpointPlayer> players=new Dictionary<int,CheckpointPlayer>(); }
+    class HostCheckpoint { public Guid id, host; public bool ended; public uint epoch=7, layout=1; public Floor floor=new Floor(); public Dictionary<int,CheckpointPlayer> players=new Dictionary<int,CheckpointPlayer>(); public byte[] restoreRaw,restorePreferred,restoreDigest; }
     static class SaveManager { public static int CurrentSaveSlot; }
     const string ResourcefulRatScene="rat";
     bool RatSolutionMatches(byte[] a, byte[] b) { throw new InvalidOperationException("outside this scene"); }
@@ -129,6 +130,40 @@ public class CheckpointReceiveChecks {
     TransportKind activeTransportKind;
     readonly List<byte[]> sent = new List<byte[]>();
     SendResult TrySendTo(byte[] packet, PeerHandle endpoint) { sent.Add(packet); return SendResult.Sent; }
+
+    class Peer { public bool hostResumeRequired=true,checkpointDeflate; public float lastRx; public Guid processIdentity=Guid.NewGuid(); public int assignedSlot; public PeerHandle handle; public CheckpointSender hostResumeSender; }
+    readonly Dictionary<int,Peer> peers=new Dictionary<int,Peer>();
+    bool IsClient, hosting=true;
+    const float PeerTimeout=10f;
+    HostCheckpoint continuingHostCheckpoint;
+    int hostFloorCounter=3, encodes;
+    byte[] sourceImage;
+    byte[] EncodeHostCheckpoint(HostCheckpoint checkpoint) { encodes++; return (byte[])sourceImage.Clone(); }
+    static void SharedRestore(bool compressible) {
+        var p=new CheckpointReceiveChecks();
+        p.sourceImage=Sample(8*896,1409);
+        if(!compressible) new Random(1901).NextBytes(p.sourceImage);
+        var frozen=p.continuingHostCheckpoint=new HostCheckpoint {id=p.transfer};
+        var old=p.peers[1]=new Peer {assignedSlot=1};
+        Time.unscaledTime=10f; p.TickHostRestoreTransfers();
+        Check(p.encodes==1 && frozen.restorePreferred==null && old.hostResumeSender.rawLength==0,"legacy first: one encode, no compression attempt");
+        var first=p.peers[2]=new Peer {assignedSlot=2,checkpointDeflate=true};
+        p.TickHostRestoreTransfers();
+        byte[] selected=first.hostResumeSender.bytes;
+        Check(ReferenceEquals(selected,frozen.restorePreferred) && (ReferenceEquals(selected,frozen.restoreRaw)==!compressible),"cache both selected Deflate and raw fallback");
+        var second=p.peers[3]=new Peer {assignedSlot=3,checkpointDeflate=true};
+        p.TickHostRestoreTransfers();
+        Check(p.encodes==1 && ReferenceEquals(second.hostResumeSender.bytes,selected) && ReferenceEquals(old.hostResumeSender.bytes,frozen.restoreRaw),"later seats reuse this snapshot and its preferred representation");
+        Check(!ReferenceEquals(first.hostResumeSender,second.hostResumeSender) && ReferenceEquals(first.hostResumeSender.digest,old.hostResumeSender.digest) && ReferenceEquals(second.hostResumeSender.digest,frozen.restoreDigest),"one plaintext digest, separate mutable senders");
+        Check(p.sent.Count(x=>x[6]==1)==(p.sourceImage.Length+895)/896 && p.sent.Count(x=>x[6]==2)==(selected.Length+895)/896 && p.sent.Count(x=>x[6]==3)==(selected.Length+895)/896,"each seat independently finishes its first pass");
+        Check(p.sent.All(x=>(BitConverter.ToInt32(x,64)<0)==(x[6]!=1 && compressible)),"mixed seats receive their negotiated representation");
+        first.hostResumeSender.nextSend=100f; Time.unscaledTime=11f; p.TickHostRestoreTransfers();
+        Check(first.hostResumeSender.passes==1 && second.hostResumeSender.passes==2,"one seat waiting does not delay another");
+        p.sourceImage=Sample(2000,197); p.continuingHostCheckpoint=new HostCheckpoint {id=Guid.NewGuid()};
+        p.peers.Clear(); var next=p.peers[1]=new Peer {assignedSlot=1,checkpointDeflate=true};
+        p.TickHostRestoreTransfers();
+        Check(p.encodes==2 && next.hostResumeSender.rawLength==2000 && !ReferenceEquals(next.hostResumeSender.digest,frozen.restoreDigest),"new checkpoint does not reuse the previous image");
+    }
 
     byte[][] SendPass(byte kind, CheckpointSender sender) {
         int first=sent.Count, pass=sender.passes;
@@ -272,6 +307,7 @@ public class CheckpointReceiveChecks {
 #if CHECKPOINT_DEFLATE
         RoundTrip(CheckpointUpload); RoundTrip(CheckpointRestore);
         Boundaries(CheckpointUpload); Boundaries(CheckpointRestore);
+        SharedRestore(true); SharedRestore(false);
 #endif
     }
 } }

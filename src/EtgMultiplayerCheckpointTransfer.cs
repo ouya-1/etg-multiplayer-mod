@@ -38,11 +38,18 @@ namespace EtgMultiplayer
             public CheckpointSender(byte[] payload) : this(payload, false, 0) { }
 
             public CheckpointSender(byte[] payload, bool allowDeflate, int maximum)
+                : this(payload, allowDeflate ? (CheckpointDeflate.TryCompress(payload, maximum) ?? payload) : payload, PlaintextDigest(payload)) { }
+
+            public CheckpointSender(byte[] payload, byte[] stored, byte[] plaintextDigest)
             {
-                byte[] compressed = allowDeflate ? CheckpointDeflate.TryCompress(payload, maximum) : null;
-                bytes = compressed ?? payload;
-                rawLength = compressed == null ? 0 : payload.Length;
-                using (SHA256 sha = SHA256.Create()) digest = sha.ComputeHash(payload);
+                bytes = stored;
+                rawLength = ReferenceEquals(stored, payload) ? 0 : payload.Length;
+                digest = plaintextDigest;
+            }
+
+            public static byte[] PlaintextDigest(byte[] payload)
+            {
+                using (SHA256 sha = SHA256.Create()) return sha.ComputeHash(payload);
             }
         }
 
