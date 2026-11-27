@@ -290,8 +290,6 @@ namespace EtgMultiplayer
         private static byte[] RewriteRecord(byte[] original, int kind)
         {
             byte[] packet = (byte[])original.Clone();
-            uint revision = BitConverter.ToUInt32(packet, 8) + 1;
-            Array.Copy(BitConverter.GetBytes(revision), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(123d), 0, packet, SettlementHeaderSize + 8, 8);
             if (kind == 0) packet[SettlementHeaderSize + StatsRecordSize] = 0;
             else Array.Copy(BitConverter.GetBytes(-1d), 0, packet, SettlementHeaderSize + StatsRecordSize + 8, 8);
@@ -345,7 +343,7 @@ namespace EtgMultiplayer
                 Check(host.settlementFinalized && host.settlementIntegrity == SettlementIntegrityDrained
                     && host.settlementId == ending && host.settlementReason == reason,
                     "stable confirmed run closes before deadline reason=" + reason);
-                client.HandleSettlement(host.finalSettlementPacket);
+                host.DeliverSettlement(client);
                 Check(client.settlementFinalized && client.settlementReason == reason
                     && client.settlementId == ending && !client.settlementPending,
                     "waiting client receives host final table reason=" + reason);
@@ -408,7 +406,7 @@ namespace EtgMultiplayer
                     + " actual=integrity:" + host.settlementIntegrity + ",missing:" + host.settlementMissingSlots
                     + ",backlog:" + host.settlementIncompleteBacklog);
                 EtgMultiplayerPlugin client = Fixture(true, 0);
-                client.HandleSettlement(host.finalSettlementPacket);
+                host.DeliverSettlement(client);
                 Check(client.settlementFinalized && client.settlementReason == reason
                     && client.settlementIntegrity == host.settlementIntegrity
                     && client.settlementMissingSlots == host.settlementMissingSlots
@@ -420,7 +418,7 @@ namespace EtgMultiplayer
                     host.deferredHostHitCount = 0;
                     host.appliedHitOrdinal++;
                     host.TickSettlement(0.35f);
-                    client.HandleSettlement(host.finalSettlementPacket);
+                    host.DeliverSettlement(client);
                     Check(host.settlementCorrectionsSent == 1 && host.settlementIncompleteBacklog == 0
                         && ((host.settlementIntegrity & SettlementIntegrityUnconfirmedEnds) != 0) == unconfirmed
                         && ((host.settlementIntegrity & SettlementIntegrityMissingEnd) != 0) == missing
@@ -579,7 +577,7 @@ namespace EtgMultiplayer
                 host.FreezeSettlement();
                 GameManager.Instance = new GameManager();
                 deathClient = Fixture(true, 1);
-                if (finalized) deathClient.HandleSettlement(host.finalSettlementPacket);
+                if (finalized) host.DeliverSettlement(deathClient);
                 else
                 {
                     byte[] lifePacket = new byte[16];
@@ -593,7 +591,7 @@ namespace EtgMultiplayer
                     && !deathClient.nativeDeathPageOwnsSettlement && deathClient.controlFreezes == 1
                     && GameManager.Instance.IsPaused && GameManager.Instance.gameOvers == 0,
                     "authoritative death announcement opens client custom result finalized=" + finalized);
-                deathClient.HandleSettlement(host.finalSettlementPacket);
+                host.DeliverSettlement(deathClient);
                 Guid receivedTable = deathClient.settlementId;
                 deathClient.RequestCoopGameOver();
                 Check(deathClient.settlementFinalized && deathClient.settlementId == receivedTable
@@ -638,7 +636,7 @@ namespace EtgMultiplayer
                     EtgMultiplayerPlugin authority = Fixture(false, 2);
                     authority.FreezeSettlement();
                     Instance = pastClient;
-                    pastClient.HandleSettlement(authority.finalSettlementPacket);
+                    authority.DeliverSettlement(pastClient);
                     table = pastClient.settlementId;
                     pastClient.TickSettlement(0.1f);
                     GameManager.Instance.PrimaryPlayer.inputs.Add("native-book");
@@ -684,7 +682,7 @@ namespace EtgMultiplayer
                 client.HandleCoopLife(lifePacket);
                 Check(client.coopLives[0].phase == LifePhaseAlive && !client.CoopTeamWiped(-1)
                     && !client.settlementPending, "final-first starts with an alive teammate reason=" + reason);
-                client.HandleSettlement(host.finalSettlementPacket);
+                host.DeliverSettlement(client);
                 client.TickTeamWipeRelease(WipeHoldSeconds);
                 bool death = reason == 1;
 #if TERMINAL_COORDINATION
@@ -709,11 +707,11 @@ namespace EtgMultiplayer
 #endif
                     "final-first opens only an authoritative victory book reason=" + reason);
                 Guid ending = client.settlementId;
-                client.HandleSettlement(host.finalSettlementPacket);
+                host.DeliverSettlement(client);
                 Check(client.settlementId == ending && client.settlementCorrectionsApplied == 0,
                     "final-first retransmit keeps the accepted table reason=" + reason);
                 host.RepublishSettlement();
-                client.HandleSettlement(host.finalSettlementPacket);
+                host.DeliverSettlement(client);
                 Check(client.settlementId == host.settlementId && client.settlementId != ending
                     && client.settlementCorrectionsApplied == 1
                     && client.gameOverRequests == (death ? 1 : 0)
@@ -766,7 +764,11 @@ namespace EtgMultiplayer
                 host.deferredHostHitCount = 2;
                 host.FreezeSettlement();
                 byte[] original = host.finalSettlementPacket;
+#if SETTLEMENT_EQUIPMENT_PAGES
                 client.HandleSettlement(original);
+                Check(client.finalSettlementPacket == null && client.sentPackets.Count == 0, "missing equipment cannot ACK a new final" + tag);
+#endif
+                host.DeliverSettlement(client);
                 client.SettlementEnsureView();
                 Check(client.settlementFinalized && client.settlementIncompleteBacklog == 2
                     && client.settlementView.summaryDamage == "86", "first final table" + tag);
@@ -784,6 +786,7 @@ namespace EtgMultiplayer
                 host.runStats[1].revives = 2;
                 host.sessionTick += 10;
                 host.appliedHitOrdinal++;
+                int correctionStart = host.sentPackets.Count;
                 host.TickSettlement(0.35f);
                 byte[] updated = host.sentPackets[host.sentPackets.Count - 1];
                 Check(updated[4] == MsgSettlement && updated.Length == original.Length
@@ -792,6 +795,12 @@ namespace EtgMultiplayer
                     && host.settlementCorrectionEvents == 2 && host.settlementIncompleteBacklog == 0,
                     "MaybePublish creates one new complete table" + tag);
                 SettlementViewModel previousView = client.settlementView;
+                // Deliver only pages actually emitted to this peer by the correction tick above.
+#if SETTLEMENT_EQUIPMENT_PAGES
+                for (int i = correctionStart; i < host.sentPackets.Count; i++)
+                    if (host.sentTargets[i].id == peer.handle.id && host.sentPackets[i][4] == MsgRunStats)
+                        client.HandleStatsEquipment(host.sentPackets[i]);
+#endif
                 client.HandleSettlement(updated);
                 client.SettlementEnsureView();
                 Check(client.settlementRevision == host.settlementRevision && client.settlementCorrectionsApplied == 1,
@@ -826,6 +835,13 @@ namespace EtgMultiplayer
                 client.HandleSettlement(original);
                 Check(client.sentPackets.Count == ackCount && client.settlementRevision == host.settlementRevision
                     && client.settlementStats[1].damageDealt == 99d, "late old table does not undo final values" + tag);
+                Time.unscaledTime += 4f;
+                int sent = host.sentPackets.Count;
+                host.TickSettlement(0.35f);
+                Check(host.sentPackets.Count == sent && host.settlementCorrectionsSent == 1,
+                    "acknowledged correction does not republish after resend period" + tag);
+                // Supply matching pages even for these bad tables: the bad row, not a missing page, must reject them.
+                host.RepublishSettlement();
                 foreach (int kind in new int[] { 0, 1 })
                 {
                     uint beforeRevision = client.settlementRevision;
@@ -835,7 +851,7 @@ namespace EtgMultiplayer
                     double secondDamage = client.settlementStats[1].damageDealt;
                     corrections = client.settlementCorrectionsApplied;
                     previousView = client.settlementView;
-                    client.HandleSettlement(RewriteRecord(updated, kind));
+                    host.DeliverSettlement(client, RewriteRecord(host.finalSettlementPacket, kind));
                     client.SettlementEnsureView();
                     Check(client.settlementFinalized && !client.settlementPending
                         && client.settlementRevision == beforeRevision && client.settlementId == beforeId
@@ -845,11 +861,9 @@ namespace EtgMultiplayer
                         && client.settlementCorrectionsApplied == corrections && client.sentPackets.Count == ackCount
                         && object.ReferenceEquals(previousView, client.settlementView), "bad new record keeps final table kind=" + kind + tag);
                 }
-                Time.unscaledTime += 4f;
-                int sent = host.sentPackets.Count;
-                host.TickSettlement(0.35f);
-                Check(host.sentPackets.Count == sent && host.settlementCorrectionsSent == 1,
-                    "acknowledged correction does not republish after resend period" + tag);
+                host.DeliverSettlement(client);
+                Check(client.settlementId == host.settlementId && client.settlementRevision == host.settlementRevision,
+                    "undamaged next table with the same pages is accepted" + tag);
             }
             Console.WriteLine("BOUNDARY synthetic_stat_inputs=true native_damage=false network_send=stub ui_renderer=stub");
             Console.WriteLine("SETTLEMENT_CORRECTION_STATIC_CLR checks=" + checks + " failures=" + failures + " native=false");

@@ -93,7 +93,8 @@ elseif ($NegativeControl -eq 'gameover-double-registers') {
     $lifecycle = $lifecycle.Replace("            if (gameOverRequested) return;", "")
 }
 elseif ($NegativeControl -eq 'final-death-skips-handoff') {
-    $score = $score.Replace('            if (settlementReason == 1) RequestCoopGameOver();', '')
+    $score = $score.Replace('            if (settlementReason == 1) RequestCoopGameOver();',
+        '            if (settlementReason == 1) { }')
 }
 elseif ($NegativeControl -eq 'final-victory-starts-death') {
     $score = $score.Replace('            if (settlementReason == 1) RequestCoopGameOver();',
@@ -125,6 +126,8 @@ $methodGroups = @{
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId')
     'EtgMultiplayerMod.cs' = @('BuildPacket', 'WritePacketHeader')
 }
+$hasEquipmentPages = $score.Contains('SendSettlementWithEquipment(BroadcastRunPacket)')
+if ($hasEquipmentPages) { $methodGroups['EtgMultiplayerScoreboard.cs'] += 'ApplyCardItemsText' }
 if ($hasTerminalCoordination) { $methodGroups['EtgMultiplayerScoreboard.cs'] += 'ApplyReceivedSettlement' }
 if ($lifecycle.Contains('private void RequestCoopGameOver()')) {
     $methodGroups['EtgMultiplayerLifecycle.cs'] += 'RequestCoopGameOver'
@@ -139,7 +142,7 @@ foreach ($file in $methodGroups.Keys) {
         $pieces.Add($matches[0].Value)
     }
 }
-foreach ($match in [regex]::Matches($combat, '(?ms)^        (?:private|public) const [^\r\n]*\bStats\w+ = [^;]+;')) {
+foreach ($match in [regex]::Matches($combat, '(?ms)^        (?:private|public) const [^\r\n]*\b(?:Stats\w+|MsgRunStats) = [^;]+;')) {
     $pieces.Add($match.Value)
 }
 foreach ($match in [regex]::Matches($score, '(?ms)^        private const [^\r\n]*\b(?:Settlement\w+|MsgSettlement\w*|MsgFinalStatsReady) = [^;]+;')) {
@@ -168,6 +171,7 @@ foreach ($entry in @(
     $pieces.Add($matches[0].Value)
 }
 $pieces.Add('} }')
+if ($hasEquipmentPages) { $pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_equipment_sources.ps1" $project $BaselineRevision)) }
 if ($hasTerminalCoordination) { $pieces.Add($sources['EtgMultiplayerTerminalCoordination.cs']) }
 $pieces.Add('namespace EtgMultiplayer {' + (& "$PSScriptRoot/extract_envelope_guid.ps1" $sources['EtgMultiplayerProtocol.cs']) + '}')
 $protocolClass = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?ms)^    public static class WireProtocol\b.*?^    \}')
@@ -185,8 +189,9 @@ $testExit = -1
 $testOutput = @()
 try {
     $defines = @()
+    if ($hasEquipmentPages) { $defines += '-define:SETTLEMENT_EQUIPMENT_PAGES' }
     if ($hasTerminalCoordination) { $defines += '-define:TERMINAL_COORDINATION' }
-    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1)
+    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1)
     $compileExit = $LASTEXITCODE
     $compilerOutput | Out-File -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
