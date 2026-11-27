@@ -6,12 +6,14 @@ using UnityEngine;
 namespace UnityEngine
 {
     public struct Rect { public float x, yMax; public Rect(float x,float y,float w,float h) { this.x=x; yMax=y+h; } }
-    public struct Vector3 { public float x,y,z; public static Vector3 zero { get { return new Vector3(); } } }
-    public class Transform { public void SetParent(Transform p,bool world) {} }
+    public struct Vector2 { public float x,y; public Vector2(float x,float y){this.x=x; this.y=y;} public float sqrMagnitude {get{return x*x+y*y;}} public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2(a.x-b.x,a.y-b.y);} public RoomHandler GetAbsoluteRoom(){return new RoomHandler();} }
+    public sealed class RoomHandler {}
+    public struct Vector3 { public float x,y,z; public static Vector3 zero { get { return new Vector3(); } } public static implicit operator Vector3(Vector2 p){return new Vector3{x=p.x,y=p.y};} public static Vector3 operator +(Vector3 a,Vector3 b){return new Vector3{x=a.x+b.x,y=a.y+b.y,z=a.z+b.z};} }
+    public class Transform { public Vector3 position; public void SetParent(Transform p,bool world) {} }
     public class GameObject { public Transform transform = new Transform(); public GameObject(string name) {} }
     public static class Screen { public const int width=1280, height=720; }
     public static class Time { public static float unscaledTime; public static float realtimeSinceStartup { get { return unscaledTime; } } }
-    public static class Mathf { public static int Max(int a,int b){return Math.Max(a,b);} public static float Min(float a,float b){return Math.Min(a,b);} public static int RoundToInt(float x){return (int)Math.Round(x);} }
+    public static class Mathf { public static int Max(int a,int b){return Math.Max(a,b);} public static float Max(float a,float b){return Math.Max(a,b);} public static float Min(float a,float b){return Math.Min(a,b);} public static int RoundToInt(float x){return (int)Math.Round(x);} }
 }
 namespace EtgMultiplayer
 {
@@ -20,7 +22,14 @@ namespace EtgMultiplayer
     {
         /* PRODUCT */
         private enum PlayerInputState { AllInput, FoyerInputOnly, NoInput }
+        private enum ColliderType { HitBox }
+        private enum CoopRevivalKind : byte { Ordinary, FriendshipCookie, HeroSacrifice, Chest, ChestImmediate, Boss }
+        private class Body { public int resets; public Vector2 GetUnitCenter(ColliderType type){return new Vector2(0,0);} public void Reinitialize(){resets++;} }
+        private class Health { public float hp; public bool PreventAllDamage; }
+        private sealed class AccessTools { public static System.Reflection.FieldInfo Field(Type t,string name){return t.GetField(name);} }
         private sealed class PlayerController {
+            public Transform transform=new Transform(); public Body specRigidbody=new Body(); public Health healthHaver=new Health();
+            public RoomHandler m_currentRoom,m_roomBeforeExit,m_previousExitLinkedRoom; public bool m_inExitLastFrame,InExitCell; public object CurrentExitCell;
             public readonly HashSet<string> keys=new HashSet<string>();
             public void SetInputOverride(string k){keys.Add(k);} public void ClearInputOverride(string k){keys.Remove(k);}
             public PlayerInputState CurrentInputState { get { return keys.Count==0 ? PlayerInputState.AllInput : PlayerInputState.NoInput; } }
@@ -62,6 +71,17 @@ namespace EtgMultiplayer
         private float noticeClickBlockUntil,peerAnnounceTimer; private int assignmentSends;
         private object currentFloorDescriptor=new object(); private PlayerController recoveryProtectedPlayer,lobbyLoadLockedPlayer,personalPausePlayer;
         private const byte ProtocolRevision=255; private const string RecoveryInput="recovery", LobbyLoadInput="lobby",PersonalPauseSource="menu",PastSceneInput="past";
+        private int restores,lifeSends,rescueTicks,wipeTicks; private bool coopChestMode,panelOpen,ClientEndingReplayRequired,victorySettlementRequested,nativeDeathPageOwnsSettlement,localHeroFinished;
+        private byte terminalSettlementPhase; private byte[] finalSettlementPacket; private object gunSoulReset,heroSacrificeRoutine,cookieRevival,chestRevival,bossRevival;
+        private PlayerController heroSacrificePlayer,cookieRevivingPlayer,chestRevivingPlayer,bossRevivingPlayer,coopProtectedPlayer;
+        private class Vitals { public int deaths; } private readonly Vitals localVitals=new Vitals();
+        private static bool IsFinite(float f){return !float.IsNaN(f)&&!float.IsInfinity(f);} private void SetCoopChestMode(bool enabled){coopChestMode=enabled;}
+        private void ApplyHeroSacrificePause(){} private bool RosterAllDead(){return false;} private bool LocalVitalsReady(){return true;}
+        private object RunHeroSacrifice(PlayerController p){throw new Exception("not hero");} private object RunCookieRevival(PlayerController p){throw new Exception("not cookie");}
+        private object RunChestRevival(PlayerController p,Vector2 at,bool chest){throw new Exception("not chest");} private object RunBossRevival(PlayerController p){throw new Exception("not boss");} private void StartCoroutine(object routine){throw new Exception("not scheduled");}
+        private void RestoreCoopPlayer(bool restore){restores++;localDowned=false;gm.PrimaryPlayer.healthHaver.hp=1;gm.PrimaryPlayer.ClearInputOverride("down");}
+        private void BeginRevivalTraversalTrace(){} private void TraceSettlementVisible(){} private void UpdateLocalRecovery(){} private void TickCoopStrandedGunHide(){} private void TickCoopDodgeEndGunHide(){} private void TickRevivalTraversalTrace(){}
+        private void TickLocalRescueInput(float dt){} private void TickTeamWipeRelease(float dt){wipeTicks++;} private void TickHostRescues(float dt){rescueTicks++;} private void UpdateCoopChestMode(){} private void BroadcastCoopLife(){lifeSends++;}
         private byte[] last, heartbeat;
         private enum SendResult { Sent, BufferConsumed }
         private readonly List<PeerHandle> sendTargets=new List<PeerHandle>();
@@ -126,6 +146,17 @@ namespace EtgMultiplayer
             a.loadedFloor=h.hostFloorCounter;a.recoveryRequired=true;h.Tick();Check(h.Rate()==0,"floor without completed recovery is insufficient");
             a.recoveryRequired=false;h.Tick();c.Rx(h.last);
             Check(h.Rate()==.5f&&c.Rate()==.25f&&h.ParticipantSlotReserved(3),"original target ready releases both, not held by another offline person");
+            // P3 is still online but down. Its committed rescue predates the pause for missing P4.
+            c.participantId=survivor.participantId;c.localDowned=true;c.localVitals.deaths=1;c.gm.PrimaryPlayer.SetInputOverride("down");
+            CoopLife life=h.GetCoopLife(c.mySlot);life.deaths=life.revivedDeaths=1;life.reviveFloor=2;life.anchor=new Vector2(9,8);
+            SetLifePhase(life,LifePhaseReviveCommitted,LifeReasonCommitted);byte[] receipt=h.BuildCoopLifePacket();
+            h.Draw("Pause for P4 · name3");c.Rx(h.last);c.HandleCoopLife(receipt);
+            Check(c.coopLives[2].lifeRevision==life.lifeRevision&&c.coopLives[2].phase==LifePhaseReviveCommitted,"late 0x60 still installs the committed receipt while paused");
+            Check(c.localDowned&&c.restores==0&&c.gm.PrimaryPlayer.transform.position.x==0&&c.gm.PrimaryPlayer.healthHaver.hp==0&&c.gm.PrimaryPlayer.keys.Contains("down"),"late 0x60 must not revive, move or unlock the downed online client during wait");
+            c.TickCoopLifecycle(.5f);h.Enter();h.TickCoopLifecycle(.5f);
+            Check(c.restores==0&&h.lifeSends==1&&h.wipeTicks==0&&h.rescueTicks==0,"wait tick defers local revival and host gameplay callbacks but still sends life state");
+            h.Draw("Continue now");c.Rx(h.last);c.TickCoopLifecycle(.1f);c.HandleCoopLife(receipt);c.TickCoopLifecycle(.1f);
+            Check(!c.localDowned&&c.restores==1&&c.gm.PrimaryPlayer.transform.position.x==9&&c.gm.PrimaryPlayer.healthHaver.hp==1&&c.gm.PrimaryPlayer.keys.Count==0&&c.gm.PrimaryPlayer.specRigidbody.resets==1,"release tick consumes the recorded ordinary rescue exactly once even with duplicate receipt");
             h.Draw("Pause for P4 · name3");b.handle=53;h.peers[b.handle]=b;h.HandlePeerLeaveRequest(b.handle);h.Tick();
             Check(h.Rate()==.5f&&!h.ParticipantSlotReserved(3)&&!h.Draw(),"explicit leave releases its seat and does not offer another wait");
             h.peers.Remove(a.handle);h.Draw("Pause for P2 · name1");c.Rx(h.last);c.mySlot=0;c.Tick();Check(c.Rate()==.25f,"loss of the host connection clears the client clock");

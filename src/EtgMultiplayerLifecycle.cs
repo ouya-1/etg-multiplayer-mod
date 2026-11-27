@@ -1156,7 +1156,8 @@ namespace EtgMultiplayer
 
         private void ApplyLocalCoopRevival()
         {
-            if (gunSoulReset != null) return;
+            // 0x60 installs its receipt even while paused. The first running lifecycle tick consumes it.
+            if (gunSoulReset != null || reconnectWait.Slot != 0) return;
             if (!localDowned || settlementFinalized || !LocalVitalsReady()) return;
             CoopLife life;
             if (coopLives.TryGetValue(mySlot, out life) && life.revival == CoopRevivalKind.HeroSacrifice

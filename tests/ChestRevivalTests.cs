@@ -516,6 +516,8 @@ namespace EtgMultiplayer
         private uint vitalsRevision;
         private float vitalsBroadcastTimer;
         private bool localCloneWaiting, localGunSoulWaiting;
+        private struct WaitBoundary { public byte Slot; }
+        private WaitBoundary reconnectWait; // This revival fixture models a running world.
         private object gunSoulReset;
         private bool localHeroEligible;
         private int heroSacrificeSlot = -1;
