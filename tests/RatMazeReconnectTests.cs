@@ -7,8 +7,10 @@ namespace EtgMultiplayer
     {
         private byte[] MazeSlotPacket(Guid wire, uint binding)
         {
-            byte[] packet = new byte[45];
-            packet[4] = MsgSlotAssign; packet[5] = 1; packet[6] = 1;
+            byte[] packet = new byte[52]; // compat 380 assignment, no checkpoint capability selected
+            BitConverter.GetBytes(0x4D475445u).CopyTo(packet, 0);
+            packet[4] = MsgSlotAssign; packet[5] = 1; packet[6] = 1; packet[7] = 255;
+            BitConverter.GetBytes(380).CopyTo(packet, 48);
             participantId.ToByteArray().CopyTo(packet, 8);
             wire.ToByteArray().CopyTo(packet, 24);
             BitConverter.GetBytes(binding).CopyTo(packet, 40);

@@ -177,7 +177,7 @@ try {
         $reconnectVariant = if ($variant.PSObject.Properties.Name -contains 'reconnect') { $variant.reconnect } else { $reconnect }
         $slotVariant = if ($variant.PSObject.Properties.Name -contains 'slot') { $variant.slot } else { $slotBranch }
         Write-Scratch 'ReconnectProduct.cs' ('using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { ' +
-            $reconnectVariant + "`nprivate void AcceptMazeSlotAssignment(byte[] data) { byte type = data[4];`n" + $slotVariant + "`n} } }")
+            $reconnectVariant + "`nprivate void AcceptMazeSlotAssignment(byte[] data) { byte type = data[4]; Peer connection; if (!peers.TryGetValue(manualPeer, out connection)) peers[manualPeer] = connection = new Peer();`n" + $slotVariant + "`n} } }")
         Write-Scratch 'Floor.cs' ("using System; using System.Text; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { " + $variant.floor + ' } }')
         $executable = Join-Path $Out ($variant.name + '.exe'); $scratch.Add($executable)
         $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',

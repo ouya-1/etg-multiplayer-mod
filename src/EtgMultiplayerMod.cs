@@ -415,6 +415,7 @@ namespace EtgMultiplayer
             public uint cloverSequence;
             public bool recoveryRequired;
             public bool hostResumeRequired;
+            public bool checkpointDeflate;
             public CheckpointSender hostResumeSender;
             public int lastDropOperation;
             public uint highestPlayerShotId, highestPlayerMeshId;

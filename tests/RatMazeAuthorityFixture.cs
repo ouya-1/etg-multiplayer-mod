@@ -237,7 +237,7 @@ namespace EtgMultiplayer
         private byte mySlot = 1;
         private bool HasManualPeer = true;
         private int manualPeer = 1;
-        private sealed class Peer { internal int assignedSlot; }
+        private sealed class Peer { internal int assignedSlot; internal bool checkpointDeflate; }
         private sealed class PlayerVitals { internal Vector2 hitboxOffset; internal bool down; }
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
         private bool CoopSlotConnected(int slot) { return slot == 0 || playerVitals.ContainsKey(slot); }
