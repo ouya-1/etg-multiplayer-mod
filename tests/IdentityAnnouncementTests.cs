@@ -6,6 +6,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // These identity-only synthetic poses have their own layout, not the game's pose slot.
+        private readonly FixturePoseCopy poseReceiveBuffer = new FixturePoseCopy();
+        private class FixturePoseCopy { public byte[] Rent(int size) { return new byte[size]; } public void Return(byte[] data) {} }
         // These branches are not identity/roster/shot behavior. Unexpected
         // dispatch into one fails the fixture instead of simulating its result.
         private const byte MsgRestartFoyer = 0x0A, MsgCheckpoint = 0x0C,

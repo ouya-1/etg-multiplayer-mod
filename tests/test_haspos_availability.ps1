@@ -56,6 +56,7 @@ function Extract-Method([string]$body, [string]$name) {
 }
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+$pooledPose = $session.Contains('poseReceiveBuffer.Rent(envelope.InnerLength)')
 $extractedNames = @('ResetRemotePoseSpatialState', 'ResetRemotePoseState', 'ReleasePeerPoseNamespace',
     'EnsurePoseNamespace', 'PayloadHash', 'PosePayloadHash', 'ApplyRemotePose', 'ApplyEnvelopedRemotePose')
 foreach ($name in $extractedNames) { $pieces.Add((Extract-Method $session $name)) }
@@ -95,6 +96,7 @@ $defines = switch ($Stage) {
     'counters' { @('/define:POSE_COUNTERS') }
     'fixed' { @('/define:POSE_COUNTERS', '/define:POSE_AVAILABILITY_FIX') }
 }
+if ($pooledPose) { $defines = @($defines) + '/define:POSE_FULL_ENVELOPE' }
 function Compile-Case([string]$name, [string[]]$files) {
     $exe = Join-Path $run ($name + '.exe')
     $arguments = @('-nologo', '-utf8output', '-codepage:65001', '-langversion:5')

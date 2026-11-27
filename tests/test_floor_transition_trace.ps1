@@ -27,7 +27,7 @@ foreach ($anchor in @('BeginFloorTransitionTrace(floor);', 'TraceFloorTransition
 }
 foreach ($pair in @(
     @('Epoch', 'envelopeSessionRejects++;'), @('Wire', 'wireSessionRejects++;'),
-    @('Floor', 'envelopeFloorRejects++;'), @('PoseRoute', 'ApplyEnvelopedRemotePose(inner, source, envelope);'),
+    @('Floor', 'envelopeFloorRejects++;'), @('PoseRoute', 'ApplyEnvelopedRemotePose(packet, source, envelope);'),
     @('Dispatch', 'HandleWorldPacket(inner, source);'))) {
     $pattern = [regex]::Escape("TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.$($pair[0]));") +
         '\s*' + [regex]::Escape($pair[1])

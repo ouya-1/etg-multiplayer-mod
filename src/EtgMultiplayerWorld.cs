@@ -557,6 +557,30 @@ namespace EtgMultiplayer
             Array.Copy(data, WorldEnvelopeSize, inner, 0, inner.Length);
             return IsCompletePacket(inner);
         }
+        // Two main-thread slots: synchronous pose dispatch and wire fan-out can overlap.
+        // An outstanding slot is never shared, and fallback arrays are never retained.
+        private sealed class PoseBufferSlot
+        {
+            private readonly byte[] buffer;
+            private bool inUse;
+            internal long Hits, Fallbacks, Returns;
+
+            internal PoseBufferSlot(int length) { buffer = new byte[length]; }
+            internal byte[] Rent(int length)
+            {
+                if (length == buffer.Length && !inUse) { inUse = true; Hits++; return buffer; }
+                Fallbacks++;
+                return new byte[length];
+            }
+            internal void Return(byte[] owned)
+            {
+                if (owned == buffer) inUse = false;
+                Returns++;
+            }
+        }
+        private readonly PoseBufferSlot poseReceiveBuffer = new PoseBufferSlot(PlayerStatePacketSize);
+        private readonly PoseBufferSlot poseSendBuffer = new PoseBufferSlot(WorldEnvelopeSize + PlayerStatePacketSize);
+
         // The scope is decided by the payload, never by the caller: a run-scoped
         // message cannot ride a floor envelope and vice versa.
         private byte[] WrapWithScope(byte[] inner, ushort floor, byte scope)
@@ -580,6 +604,23 @@ namespace EtgMultiplayer
         {
             if (wireSessionId == Guid.Empty) return inner;
             return WrapWithScope(inner, floor, WireProtocol.ScopeFloor);
+        }
+        // A local sample is replaceable: no retry queue owns it. Keep the outbound lease
+        // across every target; ITransport has finished using the bytes when each call returns.
+        private void SendLocalPose(byte[] inner, ushort floor)
+        {
+            if (wireSessionId == Guid.Empty)
+            {
+                for (int i = 0; i < sendTargets.Count; i++) SendTo(inner, sendTargets[i]);
+                return;
+            }
+            byte[] packet = poseSendBuffer.Rent(WorldEnvelopeSize + inner.Length);
+            try
+            {
+                EnvelopeCodec.WriteInto(packet, inner, WireProtocol.ScopeFloor, floor, sessionEpoch, wireSessionId, LocalOriginBinding());
+                for (int i = 0; i < sendTargets.Count; i++) SendTo(packet, sendTargets[i]);
+            }
+            finally { poseSendBuffer.Return(packet); }
         }
         // The relay keeps the original origin binding: the receiving client
         // attributes the pose to the sender's namespace, and separately checks
@@ -709,6 +750,14 @@ namespace EtgMultiplayer
                     ViewportGateRejected("world-envelope floor", "floor=" + floor + " local=" + (IsClient ? myFloor : hostFloorCounter));
                 return;
             }
+            currentEnvelopeBinding = envelope.OriginBindingId;
+            if (posePayload)
+            {
+                // Only pose dispatch borrows an inner buffer. Gameplay handlers below can retain theirs.
+                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.PoseRoute);
+                ApplyEnvelopedRemotePose(packet, source, envelope);
+                return;
+            }
             byte[] inner;
             if (ShotRecordLayout.IsPacked(packet, innerType))
                 inner = ShotRecordLayout.Expand(packet, innerType);
@@ -716,16 +765,6 @@ namespace EtgMultiplayer
             {
                 inner = new byte[envelope.InnerLength];
                 Array.Copy(packet, WorldEnvelopeSize, inner, 0, inner.Length);
-            }
-            // The relay/blank handlers attribute their namespace to this origin.
-            currentEnvelopeBinding = envelope.OriginBindingId;
-            // A pose carries the sender's origin binding and gets its own gate;
-            // everything else dispatches as before.
-            if (posePayload)
-            {
-                TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.PoseRoute);
-                ApplyEnvelopedRemotePose(inner, source, envelope);
-                return;
             }
             if (IsClient)
             {

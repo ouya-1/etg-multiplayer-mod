@@ -483,65 +483,71 @@ namespace EtgMultiplayer
         // R2 entry point for a pose that arrived inside the 36-byte identity
         // envelope.  A bare pose is not accepted any more: without the envelope
         // there is no wire session and no origin binding to attribute it to.
-        private void ApplyEnvelopedRemotePose(byte[] inner, PeerHandle source, WireEnvelope envelope)
+        private void ApplyEnvelopedRemotePose(byte[] packet, PeerHandle source, WireEnvelope envelope)
         {
-            if (!IsCompletePacket(inner) || inner[4] != MsgPlayerState)
+            byte[] inner = poseReceiveBuffer.Rent(envelope.InnerLength);
+            try
             {
-                poseDropEnvelope++;
-                envelopeRejects++;
-                return;
-            }
-            envelopedPosePacketsIn++;
-            int slot = inner[5];
-            if (slot < 0 || slot > MaxPeers) { poseDropSlot++; return; }
-            poseRxBySlot[slot]++;
-            if (IsClient)
-            {
-                // On a client every pose - direct from the host or relayed on
-                // behalf of another slot - must arrive from the host endpoint.
-                if (!source.Equals(manualPeer)) { poseDropClientNotHost++; envelopeOriginRejects++; return; }
-                if (mySlot > 0 && slot == mySlot) { poseDropClientOwnSlot++; return; }
-                Peer player;
-                if (!remotePlayers.TryGetValue(slot, out player)
-                    || !RemoteIdentityAdmitted(slot, envelope.OriginBindingId, player))
+                Array.Copy(packet, envelope.InnerOffset, inner, 0, inner.Length);
+                if (!IsCompletePacket(inner) || inner[4] != MsgPlayerState)
                 {
-                    poseDropClientIdentity++;
+                    poseDropEnvelope++;
+                    envelopeRejects++;
+                    return;
+                }
+                envelopedPosePacketsIn++;
+                int slot = inner[5];
+                if (slot < 0 || slot > MaxPeers) { poseDropSlot++; return; }
+                poseRxBySlot[slot]++;
+                if (IsClient)
+                {
+                    // On a client every pose - direct from the host or relayed on
+                    // behalf of another slot - must arrive from the host endpoint.
+                    if (!source.Equals(manualPeer)) { poseDropClientNotHost++; envelopeOriginRejects++; return; }
+                    if (mySlot > 0 && slot == mySlot) { poseDropClientOwnSlot++; return; }
+                    Peer player;
+                    if (!remotePlayers.TryGetValue(slot, out player)
+                        || !RemoteIdentityAdmitted(slot, envelope.OriginBindingId, player))
+                    {
+                        poseDropClientIdentity++;
+                        envelopeOriginRejects++;
+                        return;
+                    }
+                    ApplyRemotePose(inner, player, source, envelope.OriginBindingId);
+                    return;
+                }
+                Peer connection;
+                if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0
+                    || !connection.contentVerified || connection.recoveryRequired || connection.transportRecoveryPending)
+                {
+                    poseDropHostLink++;
                     envelopeOriginRejects++;
                     return;
                 }
-                ApplyRemotePose(inner, player, source, envelope.OriginBindingId);
-                return;
+                // The binding must be the one this connection was granted.  A late
+                // datagram from a replaced connection carries a binding that was
+                // released with it, so it cannot be applied to the new peer.
+                if (connection.originBinding == 0u || envelope.OriginBindingId != connection.originBinding)
+                {
+                    poseDropHostBinding++;
+                    envelopeOriginRejects++;
+                    return;
+                }
+                Peer remote;
+                if (!remotePlayers.TryGetValue(connection.assignedSlot, out remote)
+                    || !RemoteIdentityAdmitted(connection.assignedSlot, connection.originBinding, remote))
+                {
+                    poseDropHostIdentity++;
+                    envelopeOriginRejects++;
+                    return;
+                }
+                remote.handle = source;
+                remote.originBinding = connection.originBinding;
+                ApplyRemotePose(inner, remote, source, connection.originBinding);
+                RelayRemotePose(inner, connection.assignedSlot, source, connection.originBinding,
+                    BitConverter.ToUInt16(inner, 22));
             }
-            Peer connection;
-            if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0
-                || !connection.contentVerified || connection.recoveryRequired || connection.transportRecoveryPending)
-            {
-                poseDropHostLink++;
-                envelopeOriginRejects++;
-                return;
-            }
-            // The binding must be the one this connection was granted.  A late
-            // datagram from a replaced connection carries a binding that was
-            // released with it, so it cannot be applied to the new peer.
-            if (connection.originBinding == 0u || envelope.OriginBindingId != connection.originBinding)
-            {
-                poseDropHostBinding++;
-                envelopeOriginRejects++;
-                return;
-            }
-            Peer remote;
-            if (!remotePlayers.TryGetValue(connection.assignedSlot, out remote)
-                || !RemoteIdentityAdmitted(connection.assignedSlot, connection.originBinding, remote))
-            {
-                poseDropHostIdentity++;
-                envelopeOriginRejects++;
-                return;
-            }
-            remote.handle = source;
-            remote.originBinding = connection.originBinding;
-            ApplyRemotePose(inner, remote, source, connection.originBinding);
-            RelayRemotePose(inner, connection.assignedSlot, source, connection.originBinding,
-                BitConverter.ToUInt16(inner, 22));
+            finally { poseReceiveBuffer.Return(inner); }
         }
 
         private void ApplyRemotePose(byte[] data, Peer player, PeerHandle origin, uint binding)
@@ -680,13 +686,17 @@ namespace EtgMultiplayer
             // Relaying is identity work, not run work: the lobby relays poses
             // before the run starts, exactly like a peer's own pose.
             if (wireSessionId == Guid.Empty) return;
-            byte[] forwarded = (byte[])inner.Clone();
-            forwarded[5] = (byte)assignedSlot;
-            byte[] packet = WrapPoseForOrigin(forwarded, floor, binding);
-            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
-                if (connection.Value.assignedSlot > 0 && connection.Value.lastRx < PeerTimeout
-                    && !connection.Key.Equals(origin))
-                    SendTo(packet, connection.Key);
+            byte[] packet = poseSendBuffer.Rent(WorldEnvelopeSize + inner.Length);
+            try
+            {
+                EnvelopeCodec.WriteInto(packet, inner, WireProtocol.ScopeFloor, floor, sessionEpoch, wireSessionId, binding);
+                packet[WorldEnvelopeSize + 5] = (byte)assignedSlot;
+                foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+                    if (connection.Value.assignedSlot > 0 && connection.Value.lastRx < PeerTimeout
+                        && !connection.Key.Equals(origin))
+                        SendTo(packet, connection.Key);
+            }
+            finally { poseSendBuffer.Return(packet); }
         }
 
         private void ApplyRemotePlayerPacket(byte[] data, int slot, PeerHandle origin)

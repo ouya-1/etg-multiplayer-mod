@@ -451,7 +451,24 @@ namespace EtgMultiplayer
             Check(!quiet.hasPos, "pose-availability non-pose traffic keeps hasPos false");
         }
 
+#if POSE_FULL_ENVELOPE
+        // Availability is tested using synthetic poses, not with the product's pooled buffers.
+        private readonly FixturePoseCopy poseReceiveBuffer = new FixturePoseCopy();
+        private class FixturePoseCopy { public byte[] Rent(int size) { return new byte[size]; } public void Return(byte[] data) {} }
+#endif
 #if POSE_COUNTERS
+        private void DeliverCounterSample(byte[] sample, PeerHandle source, WireEnvelope envelope)
+        {
+#if POSE_FULL_ENVELOPE
+            byte[] packet = EnvelopeCodec.Write(sample, WireProtocol.ScopeOf(sample[4]), (ushort)hostFloorCounter,
+                sessionEpoch, wireSessionId, envelope.OriginBindingId);
+            string error;
+            if (!EnvelopeCodec.TryRead(packet, packet.Length, out envelope, out error)) throw new Exception(error);
+            ApplyEnvelopedRemotePose(packet, source, envelope);
+#else
+            ApplyEnvelopedRemotePose(sample, source, envelope);
+#endif
+        }
         private static void CounterCases()
         {
             EtgMultiplayerPlugin p = Setup();
@@ -460,33 +477,33 @@ namespace EtgMultiplayer
             WireEnvelope envelope = new WireEnvelope();
             envelope.OriginBindingId = 1u;
 
-            p.ApplyEnvelopedRemotePose(Pose(Box(0, 0, 16, 16), 1, 1000, 2, 1f, 1f, 2f, 0, 3, 4, 128), handle, envelope);
+            p.DeliverCounterSample(Pose(Box(0, 0, 16, 16), 1, 1000, 2, 1f, 1f, 2f, 0, 3, 4, 128), handle, envelope);
             CheckEq(p.poseRxBySlot[1], 1, "pose-counters rx counts per slot arrivals");
-            p.ApplyEnvelopedRemotePose(Pose(Box(0, 0, 16, 16), 2, 1050, 2, 1.1f, 1f, 2f, 0, 3, 4, 128), handle, envelope);
+            p.DeliverCounterSample(Pose(Box(0, 0, 16, 16), 2, 1050, 2, 1.1f, 1f, 2f, 0, 3, 4, 128), handle, envelope);
             CheckEq(p.poseRxBySlot[1], 2, "pose-counters rx counts second arrival");
 
             byte[] heartbeat = Pose(Box(0, 0, 16, 16), 99, 9999, 2, 9f, 9f, 9f, 0, 3, 4, 128);
             heartbeat[4] = MsgHeartbeat;
-            p.ApplyEnvelopedRemotePose(heartbeat, handle, envelope);
+            p.DeliverCounterSample(heartbeat, handle, envelope);
             CheckEq(p.poseRxBySlot[1], 2, "pose-counters rx excludes heartbeat");
             CheckEq(p.poseDropEnvelope, 1, "pose-counters envelope drop counted");
 
             byte[] badSlot = Pose(Box(0, 0, 16, 16), 3, 1100, 2, 1.2f, 1f, 2f, 0, 3, 4, 128);
             badSlot[5] = 9;
-            p.ApplyEnvelopedRemotePose(badSlot, handle, envelope);
+            p.DeliverCounterSample(badSlot, handle, envelope);
             CheckEq(p.poseDropSlot, 1, "pose-counters bad slot counted before any gate");
             CheckEq(p.poseRxBySlot[1], 2, "pose-counters bad slot not counted per slot");
 
             byte[] badFootprint = Pose(Box(0, 0, 16, 16), 3, 1100, 2, 1.2f, 1f, 2f, 0, 3, 4, 128);
             badFootprint[RoomFootprintWire.Offset] = 2;
-            p.ApplyEnvelopedRemotePose(badFootprint, handle, envelope);
+            p.DeliverCounterSample(badFootprint, handle, envelope);
             CheckEq(p.poseDropFootprint, 1, "pose-counters footprint drop counted after arrival");
             CheckEq(p.poseRxBySlot[1], 3, "pose-counters footprint drop counted after arrival at slot");
 
-            p.ApplyEnvelopedRemotePose(Pose(Box(2, 2, 16, 16), 2, 1050, 2, 1.15f, 1f, 2f, 0, 3, 5, 130), handle, envelope);
+            p.DeliverCounterSample(Pose(Box(2, 2, 16, 16), 2, 1050, 2, 1.15f, 1f, 2f, 0, 3, 5, 130), handle, envelope);
             CheckEq(p.sameRevAccepted, 1, "pose-counters same rev counted");
             CheckEq(p.poseRxBySlot[1], 4, "pose-counters revision counts as arrival");
-            p.ApplyEnvelopedRemotePose(Pose(Box(3, 3, 16, 16), 2, 1050, 2, 1.16f, 1f, 2f, 0, 3, 6, 132), handle, envelope);
+            p.DeliverCounterSample(Pose(Box(3, 3, 16, 16), 2, 1050, 2, 1.16f, 1f, 2f, 0, 3, 6, 132), handle, envelope);
             CheckEq(p.sameRevAccepted, 2, "pose-counters same rev counted twice");
             Console.WriteLine("counters rx1=" + p.poseRxBySlot[1] + " sameRev=" + p.sameRevAccepted
                 + " dropSlot=" + p.poseDropSlot + " dropFootprint=" + p.poseDropFootprint
