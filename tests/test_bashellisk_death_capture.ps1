@@ -56,7 +56,7 @@ public class BashelliskDeathController {
  public T GetComponent<T>() where T:class { return typeof(T)==typeof(AIActor) ? actor as T : head as T; }
 }
 namespace EtgMultiplayer {
- public static class BashelliskDeathWire { public class Frame {} public class MaterialState {} public class Part {} public const byte KindSprite=0, KindParticle=1; public const byte FlagRuntimePresentation=32; public const string ParticleKeyPrefix="particle/"; }
+ public static class BashelliskDeathWire { public const int MaxParts=255; public class Frame {} public class MaterialState {} public class Part {} public const byte KindSprite=0, KindParticle=1; public const byte FlagRuntimePresentation=32; public const string ParticleKeyPrefix="particle/"; }
  public class BashelliskDeathResources {
   public AIActor source;
   public BashelliskDeathResources(AIActor actor) { source = actor; }

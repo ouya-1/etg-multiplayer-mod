@@ -128,7 +128,7 @@ namespace EtgMultiplayer
                     foreach (BashelliskSegment segment in head.Body)
                     {
                         if (segment == null) continue;
-                        if (capture.segments.Count >= BossPartsWire.MaxParts + 1)
+                        if (capture.segments.Count >= BashelliskDeathWire.MaxParts)
                             throw new InvalidOperationException("Bashellisk native body exceeds capture bound");
                         capture.segments.Add(segment);
                         BashelliskBodyController body = segment as BashelliskBodyController;

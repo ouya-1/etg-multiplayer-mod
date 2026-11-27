@@ -164,6 +164,51 @@ namespace EtgMultiplayer
         static ushort PartId(BashelliskDeathWire.Frame frame, float x)
         { return frame.Parts.First(p => p.X == x).Id; }
 
+        static void LongBodyCases()
+        {
+            foreach (int length in new[] { 32, 33, 85 })
+            {
+                var plugin = Instance = new EtgMultiplayerPlugin();
+                var controller = new BashelliskDeathController();
+                plugin.enemyStates.Add(1, new EnemyState { actor = controller.actor });
+                for (int i = 0; i <= length; i++)
+                {
+                    BashelliskSegment segment = i == 0 ? (BashelliskSegment)controller.head : new BashelliskBodyController();
+                    segment.gameObject = Sprite("body");
+                    segment.gameObject.AddChild(Sprite("shadow"));
+                    segment.gameObject.AddChild(Sprite("outline"));
+                    controller.head.Body.Add(segment);
+                }
+                BashelliskDeathCapture capture;
+                try { capture = plugin.BeginBashelliskCapture(controller); }
+                catch (InvalidOperationException error)
+                {
+                    Check(false, "register head + " + length + ": " + error.Message);
+                    continue;
+                }
+                Check(capture != null && capture.segments.Count == length + 1
+                    && plugin.bashelliskDeathCaptures[1] == capture, "register head + " + length);
+                int expected = (length + 1) * 3;
+                if (expected > BashelliskDeathWire.MaxParts)
+                {
+                    try { plugin.SampleBashelliskCapture(capture, true); Check(false, "B9 must refuse 258 sprite identities"); }
+                    catch (InvalidOperationException error)
+                    { Check(error.Message.Contains("sprite identity capacity"), "B9 still bounds actual sprite identities"); }
+                    continue;
+                }
+                byte[][] packets = plugin.SampleBashelliskCapture(capture, true);
+                var assembler = new BashelliskDeathWire.Assembler(1);
+                BashelliskDeathWire.Frame frame = null;
+                for (int i = packets.Length - 1; i >= 0; --i)
+                {
+                    frame = assembler.Accept(packets[i], WireProtocol.Revision);
+                    if (i != 0) Check(frame == null, "partial first frame remains pending");
+                }
+                Check(packets.Length > 1 && frame != null && !frame.Ended && frame.Sequence == 1
+                    && frame.Parts.Length == expected && frame.Parts.Select(part => part.Id).Distinct().Count() == expected,
+                    "complete first frame for head + " + length + " has " + expected + " unique parts");
+            }
+        }
         static void LeaseCases()
         {
             for (int route = 0; route < 4; ++route)
@@ -330,7 +375,7 @@ namespace EtgMultiplayer
         }
         public static void Main()
         {
-            try { HookCases(); LeaseCases(); }
+            try { HookCases(); LeaseCases(); LongBodyCases(); }
             catch (Exception error) { failures++; Console.WriteLine("UNEXPECTED " + error); }
             Console.WriteLine("BASHELLISK-LEASE checks=" + checks + " failures=" + failures);
             Environment.ExitCode = failures == 0 ? 0 : 1;
