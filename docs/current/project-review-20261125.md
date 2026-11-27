@@ -317,6 +317,12 @@
 
 从 `TickPlayerViewport` 的相机取样沿 0x7B 追到 `HandlePlayerViewport`、`TryRemoteViewport` 和 `EnemyScopeConvergence`。报告构建器和矩形验形各有独立的临时分配；不改收件后缓存、视口过期、选点钩子或武器采样。#485 修的是原生远程选点登记；其中所述旧工作树不是当前主线。见[视口字段与分配对照](steam-stutter-audit-20261120.md)。
 
+### #1896：两套结算回归缺真实装备页
+
+在 #1892 已复现的编译错误上，沿 `FreezeSettlement` / `RepublishSettlement`、装备页发收、最终表接纳及 ACK 追踪，确认产品有实现，是补正和终局测试缺依赖。#1753 修的是首领数与时长，不覆盖这两个入口。详见[流程专题](level-flow-review-20261121.md)。另核敌人生命值、枪姿和形态的三份 wire；未知形态状态在业务接收器另有判断，不能只看结构校验就称它会应用。
+
+另读 `EtgMultiplayerEnemyBeamHold.cs` 的登记、四束创建、续期和释放，及 `EtgMultiplayerEnemyProjectileSpeed.cs` 的原生倍率后缀。机甲鼠光束普通离线入口 44/44：活动位新鲜时可跨旧时限，超时、离场或清场仍会释放；其中视图创建和时钟是替身。敌弹速度正控未能编译，缺 `vitalsEquipment`、两页游标和 `ResetHeartStorageSlot`，业务 0 项；不把该夹具失败解释为实际敌弹速度错误。光束入口已清除切片与 EXE；速度入口已清投影，未生成可执行文件。均未运行游戏。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

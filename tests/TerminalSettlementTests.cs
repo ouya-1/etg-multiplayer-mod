@@ -362,32 +362,38 @@ namespace EtgMultiplayer
             {
                 string name = guide ? "Guide" : "Convict";
                 string scene = guide ? "fs_guide" : "fs_convict";
-                EtgMultiplayerPlugin client = Fixture(true, scene);
-                InstallLease(client, guide, EmptyRoutine(), () => true, 2f, 100f);
-                BossNativePresentationDriver driver = Driver(client, guide);
-                Check(!Advance(client, guide) && driver.Result == BossNativePresentationDriver.Exit.Completed,
-                    name + " empty native routine completes without endpoint");
-                Finish(client, guide);
-                client.TickTerminalCoordination();
-                Check(client.guideEndingReplay == null && client.convictEndingReplay == null
-                    && (guide ? client.guideEndingAborted : client.convictEndingAborted) == 1
-                    && client.clientEndingReplayAborted && !client.ClientEndingReplayReady
-                    && !client.hostVictoryReceived && !client.victorySettlementRequested
-                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
-                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
-                    && AmmonomiconController.ForceInstance.opens == 0,
-                    name + " EmptyRoutine actual Finish aborts and restores without authorizing victory");
-                ReceiveOutcome(client, 1);
-                ReceiveOutcome(client, 2);
-                Check(client.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1
-                    && !client.ClientEndingReplayReady && (guide ? client.guideEndingCompleted : client.convictEndingCompleted) == 0,
-                    name + " host opens once after EmptyRoutine abort without a native endpoint");
+                foreach (bool hostFirst in new bool[] { false, true })
+                {
+                    string scenario = name + " EmptyRoutine hostFirst=" + hostFirst;
+                    EtgMultiplayerPlugin empty = Fixture(true, scene);
+                    InstallLease(empty, guide, EmptyRoutine(), () => true, 2f, 100f);
+                    if (hostFirst) ReceiveOutcome(empty, 1);
+                    BossNativePresentationDriver emptyDriver = Driver(empty, guide);
+                    Check(!Advance(empty, guide) && emptyDriver.Result == BossNativePresentationDriver.Exit.Completed
+                        && !empty.ClientEndingReplayReady && !empty.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 0,
+                        scenario + " driver completes without endpoint or victory");
+                    Finish(empty, guide);
+                    empty.TickTerminalCoordination();
+                    Check(empty.guideEndingReplay == null && empty.convictEndingReplay == null
+                        && (guide ? empty.guideEndingAborted : empty.convictEndingAborted) == 1
+                        && empty.clientEndingReplayAborted && !empty.ClientEndingReplayReady && !empty.ClientEndingReplayRequired
+                        && empty.hostVictoryReceived == hostFirst && empty.victorySettlementRequested == hostFirst
+                        && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
+                        && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
+                        && AmmonomiconController.ForceInstance.opens == (hostFirst ? 1 : 0),
+                        scenario + " Finish retires the lease and restores inputs; only the host authorizes victory");
+                    if (!hostFirst) ReceiveOutcome(empty, 1);
+                    ReceiveOutcome(empty, 2);
+                    Check(empty.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1
+                        && !empty.ClientEndingReplayReady && (guide ? empty.guideEndingCompleted : empty.convictEndingCompleted) == 0,
+                        scenario + " host opens once without successful native replay");
+                }
                 FailedReplayFinishes(guide);
 
-                client = Fixture(true, scene);
+                EtgMultiplayerPlugin client = Fixture(true, scene);
                 InstallLease(client, guide, ParkedRoutine(), () => true, 2f, 100f);
                 Advance(client, guide);
-                driver = Driver(client, guide);
+                BossNativePresentationDriver driver = Driver(client, guide);
                 client.HandleCoopLife(victoryLife);
                 victoryHost.DeliverSettlement(client);
                 Check(client.finalSettlementPacket != null && client.hostVictoryReceived
@@ -506,7 +512,7 @@ namespace EtgMultiplayer
                 client.HandleSettlement(firstTable);
                 Check(client.finalSettlementPacket == null && !client.hostVictoryReceived && client.sentRun.Count == 0,
                     name + " final without equipment pages cannot authorize or ACK");
-                host.DeliverSettlement(client);
+                client.ReceiveSettlementBatch(host.sentRun);
                 Check(client.hostVictoryReceived && client.finalSettlementPacket != null && client.sentRun.Count == 1
                     && !client.settlementPending && !client.settlementFinalized && !client.settlementVisible
                     && AmmonomiconController.ForceInstance.opens == 0 && GameManager.Instance.pauses == 0
