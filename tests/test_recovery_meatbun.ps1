@@ -77,6 +77,9 @@ if ($RecoveryContainers) {
         'ReadCheckpointBool', 'EncodeHostCheckpoint', 'DecodeHostCheckpoint')
     $classes['EtgMultiplayerHostCheckpointState.cs'] += 'HostCheckpoint'
     $members['EtgMultiplayerPickupState.cs'] = @('EncodePickupState', 'DecodePickupState')
+    if ((Read-Source 'EtgMultiplayerPickupState.cs' $SourceRevision).Contains('EncodePickupStateCore(')) {
+        $members['EtgMultiplayerPickupState.cs'] += @('PickupStateEncodedSize', 'EncodePickupStateCore', 'DecodePickupStateCore')
+    }
     $classes['EtgMultiplayerPickupState.cs'] = @('PickupState')
     $fields['EtgMultiplayerPickupState.cs'] = @('PickupStateMinimum', 'MaxPickupStateBytes')
     $members['EtgMultiplayerCrestRecovery.cs'] = @('WriteCrestRecovery', 'ReadCrestRecovery', 'ValidateCrestRecovery')
@@ -123,6 +126,14 @@ if ($RecoveryContainers) {
         'EncodeCheckpointPlayer(', 'EncodeLegacyCheckpointPlayer('))
 }
 $pieces.Add('} }')
+if ('EncodePickupStateCore' -in $members['EtgMultiplayerPickupState.cs']) {
+    $map = Read-Source 'EtgMultiplayerCompatWireMap.cs' $SourceRevision
+    $pieces.Add('namespace EtgMultiplayer { internal static class CompatPickupWireMap {')
+    foreach ($field in @('FirstExternal', 'GroundExternalIdFlag')) {
+        $pieces.Add((Read-Unique $map "(?m)^        internal const \w+ $field = [^;]+;" $field))
+    }
+    $pieces.Add('} }')
+}
 
 $player = [IO.File]::ReadAllText((Join-Path $decompiled 'PlayerController.cs'))
 $item = [IO.File]::ReadAllText((Join-Path $decompiled 'HealPlayerItem.cs'))

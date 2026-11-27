@@ -22,12 +22,13 @@ if ($SourceRevision) {
 $members = [ordered]@{
     'EtgMultiplayerSharing.cs' = @('PublishPickupDefinition')
     'EtgMultiplayerPickups.cs' = @('MsgPickupSpawn', 'PickupHeaderSize', 'NetPickup', 'BuildPickupMessage')
-    'EtgMultiplayerPickupState.cs' = @('MaxPickupStateBytes', 'PickupState', 'EncodePickupState')
+    'EtgMultiplayerPickupState.cs' = @('MaxPickupStateBytes', 'PickupState')
     'EtgMultiplayerMod.cs' = @('Magic')
     'EtgMultiplayerSession.cs' = @('PeerTimeout')
     'EtgMultiplayerIdentity.cs' = @('ProtocolRevision')
     'EtgMultiplayerCombat.cs' = @('IsFinite')
     'EtgMultiplayerProtocol.cs' = @('Revision')
+    'EtgMultiplayerCompatWireMap.cs' = @('FirstExternal', 'GroundExternalIdFlag')
 }
 $root = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
     Join-Path ([IO.Path]::GetTempPath()) ('etgm1192-publish-' + [guid]::NewGuid().ToString('N'))
@@ -49,8 +50,9 @@ $result = [ordered]@{
     status = 'INCOMPLETE'; issue = 1192; source = $source; sourceRevision = $SourceRevision;
     compileOnly = $CompileOnly.IsPresent; members = @(); compileExit = $null; testExit = $null;
     checks = $null; failures = $null; summary = $null; failedChecks = @(); error = $null;
-    instrumentation = @('BuildPickupMessage entry: publishBuildCalls++', 'EncodePickupState entry: publishEncodeCalls++');
-    boundaries = @('Only PublishPickupDefinition and its real BuildPickupMessage/EncodePickupState path execute.',
+    instrumentation = @('BuildPickupMessage entry: publishBuildCalls++');
+    boundaries = @('PublishPickupDefinition, BuildPickupMessage and the selected product state encoder execute.',
+        'Three known stock gun IDs use identity wire IDs in the fixture; external catalogs are not tested.',
         'Peer table, handles and Unity Vector2 are fixture data; SendWorldPacket is a reference-preserving sink.',
         'Repeat calls model periodic invocations; TickSharedPickups scheduling is not executed.',
         'SourceRevision selects all product members; current fixture and expectations stay identical.',
@@ -62,14 +64,24 @@ Write-Output "OUTPUT=$root"
 try {
     $projection = [Text.StringBuilder]::new('using System; using System.Collections.Generic; using System.IO; using System.Text; using UnityEngine; using PeerHandle = System.Int32; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $wireRevision = ''
+    $encoder = ''
+    $mapFields = @()
     foreach ($file in $members.Keys) {
+        if ($file -eq 'EtgMultiplayerCompatWireMap.cs' -and $encoder -ne 'EncodePickupStateCore') { continue }
         if ($SourceRevision) {
             $text = @(& git -C $sourceProject show "${SourceRevision}:src/$file")
             if ($LASTEXITCODE -ne 0) { throw "SOURCE_REVISION_UNAVAILABLE $file" }
             $text = $text -join "`n"
         } else { $text = [IO.File]::ReadAllText((Join-Path $source $file)) }
         $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
-        foreach ($name in $members[$file]) {
+        $names = $members[$file]
+        if ($file -eq 'EtgMultiplayerPickupState.cs') {
+            $encoder = if ($text.Contains('EncodePickupStateCore(')) { 'EncodePickupStateCore' } else { 'EncodePickupState' }
+            if ($encoder -eq 'EncodePickupStateCore') { $names += @('PickupStateMinimum', 'PickupStateEncodedSize') }
+            $names += $encoder
+            $result.instrumentation += "${encoder} entry: publishEncodeCalls++"
+        }
+        foreach ($name in $names) {
             $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
                 (($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or
                     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name) -or
@@ -78,17 +90,20 @@ try {
             })
             if ($nodes.Count -ne 1) { throw "SOURCE_MEMBER_NOT_UNIQUE ${file}:$name" }
             $node = $nodes[0]
-            if ($name -in @('BuildPickupMessage', 'EncodePickupState')) {
+            if ($name -eq 'BuildPickupMessage' -or $name -ceq $encoder) {
                 $counter = if ($name -eq 'BuildPickupMessage') { 'publishBuildCalls++;' } else { 'publishEncodeCalls++;' }
                 $statement = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement($counter)
                 $node = $node.WithBody($node.Body.WithStatements($node.Body.Statements.Insert(0, $statement)))
             }
             if ($file -eq 'EtgMultiplayerProtocol.cs') { $wireRevision = $node.ToFullString() }
+            elseif ($file -eq 'EtgMultiplayerCompatWireMap.cs') { $mapFields += $node.ToFullString() }
             else { $null = $projection.AppendLine($node.ToFullString()) }
             $result.members += $file + ':' + $name
         }
     }
-    $null = $projection.AppendLine('} public static class WireProtocol { ' + $wireRevision + ' }}')
+    $null = $projection.AppendLine('} public static class WireProtocol { ' + $wireRevision + ' }')
+    if ($mapFields.Count) { $null = $projection.AppendLine('internal static class CompatPickupWireMap { ' + ($mapFields -join "`n") + ' }') }
+    $null = $projection.AppendLine('}')
     [IO.File]::WriteAllText($generated[0], $projection.ToString(), [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/target:exe', "/out:$($generated[1])",
