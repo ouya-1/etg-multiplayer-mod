@@ -12,6 +12,7 @@ param(
     [switch]$PrepareOnly
 )
 $ErrorActionPreference = 'Stop'
+$Suite = $Suite.ToLowerInvariant()
 $SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
 if (-not $DecompiledDirectory) { $DecompiledDirectory = Join-Path $GameDirectory 'multiplayer_mod/decompiled' }
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
@@ -90,7 +91,7 @@ $result = [ordered]@{
     sourceDirectory = $SourceDirectory; sourceMode = 'CURRENT_WORKTREE_FILES'; prepareOnly = [bool]$PrepareOnly
     compileExit = $null; testExit = $null; expectedFailure = $(if ($NegativeControl -ne 'none') { $controls[$NegativeControl][1] } else { $null })
     nativeUnityExecution = $false; window = 'NOT_USED'
-    boundary = 'Actual terminal partial, victory entry/helper, replay advance/finish/monitor/restore/clear, settlement receive/apply/ACK/Begin/Freeze/correction/tick, stats/card codecs including host equipment pages and client assembly, and view cache/build methods. Real Driver/Scheduler, PastScene codec/assembler and Harmony. Actual DeathView Begin/Handle/Tick/Clear/lock methods use observable actor/room/dungeon/camera/UI stubs, not Unity scene geometry or full visuals. Cleanup projects only Reset/Past/DeathView/Guide/Convict calls in original ClearBossState order, excluding unrelated boss cleanup. Native ending projections retain terminal conditions and credits-yield/open statements, not full dialogue, boarding, credits or pixels. NPC recovery/checkpoint predicates and vitals snapshots remain fixed fixture inputs; driver clock and child resume/completion are explicit test inputs, not Unity evidence. PastScene Apply projects ONLY the two Outcome branches. No fake FreezeSettlement or void stats/view consumer.'
+    boundary = 'Actual terminal partial, victory entry/helper, replay advance/finish/monitor/restore/clear, settlement receive/apply/ACK/Begin/Freeze/correction/tick, stats/card codecs (inline or paged according to the selected sources), and view cache/build methods. Real Driver/Scheduler, PastScene codec/assembler and Harmony. Actual DeathView Begin/Handle/Tick/Clear/lock methods use observable actor/room/dungeon/camera/UI stubs, not Unity scene geometry or full visuals. Cleanup projects only Reset/Past/DeathView/Guide/Convict calls in original ClearBossState order, excluding unrelated boss cleanup. Native ending projections retain terminal conditions and credits-yield/open statements, not full dialogue, boarding, credits or pixels. NPC recovery/checkpoint predicates and vitals snapshots remain fixed fixture inputs; driver clock and child resume/completion are explicit test inputs, not Unity evidence. PastScene Apply projects ONLY the two Outcome branches. No fake FreezeSettlement or void stats/view consumer.'
     cleanup = 'Dedicated fresh TEMP output retained for execution/review; no local/, deployment or automatic deletion.'
 }
 try {
@@ -128,6 +129,18 @@ try {
         'EtgMultiplayerBossDeathView.cs' = @('ClearBossDeathView', 'SetBossDeathViewLocked',
             'BeginBossDeathView', 'HandleBossDeathView', 'TickBossDeathView')
     }
+    $defines = @()
+    $equipmentSources = @()
+    $equipment = Join-Path $SourceDirectory 'EtgMultiplayerStatsEquipment.cs'
+    $result.pagedEquipment = Test-Path -LiteralPath $equipment -PathType Leaf
+    if ($result.pagedEquipment) {
+        $defines += '/define:SETTLEMENT_EQUIPMENT_PAGES'
+        $equipmentSources += $equipment
+        $equipmentSources += Join-Path $SourceDirectory 'EtgMultiplayerVitalsEquipmentWire.cs'
+    }
+    $terminal = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerTerminalCoordination.cs')).Replace("`r`n", "`n")
+    $result.replayAbortReleasesWait = $terminal.Contains('private bool clientEndingReplayAborted;')
+    if ($result.replayAbortReleasesWait) { $defines += '/define:REPLAY_ABORT_RELEASES_WAIT' }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections; using System.Collections.Generic; using System.Globalization; using System.Reflection; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($file in $groups.Keys) {
@@ -194,7 +207,6 @@ try {
         (($cleanupStatements | ForEach-Object { $_.ToString() }) -join "`n") + '}')
     $result.cleanupProjection = @($cleanupStatements | ForEach-Object { $_.Expression.Expression.ToString() })
     $pieces.Add('} }')
-    $terminal = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerTerminalCoordination.cs')).Replace("`r`n", "`n")
     if ($NegativeControl -eq 'visual-gates-authority') {
         $terminal = Replace-Once $terminal 'if (hostVictoryOutcomePackets != null) return;' 'if (!pastSceneActive || hostVictoryOutcomePackets != null) return;'
     } elseif ($NegativeControl -eq 'duplicate-outcome') {
@@ -301,7 +313,7 @@ try {
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $executable = Join-Path $output 'TerminalSettlementTests.exe'
-    $compile = @(& $compiler /nologo /noconfig /langversion:5 /optimize- /utf8output /codepage:65001 /define:SETTLEMENT_EQUIPMENT_PAGES "/out:$executable" `
+    $compile = @(& $compiler /nologo /noconfig /langversion:5 /optimize- /utf8output /codepage:65001 @defines "/out:$executable" `
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')" `
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')" `
         "/reference:$(Join-Path $output '0Harmony.dll')" $productPath $nativePath `
@@ -312,9 +324,7 @@ try {
         (Join-Path $SourceDirectory 'EtgMultiplayerBossDeathViewWire.cs') `
         (Join-Path $SourceDirectory 'EtgMultiplayerBossPresentationLifetime.cs') `
         (Join-Path $SourceDirectory 'EtgMultiplayerTransportPolicy.cs') `
-        (Join-Path $SourceDirectory 'EtgMultiplayerStatsEquipment.cs') `
-        (Join-Path $SourceDirectory 'EtgMultiplayerVitalsEquipmentWire.cs') `
-        (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') `
+        @equipmentSources (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') `
         (Join-Path $PSScriptRoot 'TerminalSettlementStubs.cs') (Join-Path $PSScriptRoot 'TerminalSettlementTests.cs') 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8

@@ -242,6 +242,8 @@ namespace EtgMultiplayer
                 Check(driver.Result == BossNativePresentationDriver.Exit.Completed && driver.Steps == steps,
                     name + " Finished waiter is not reticked or timed out");
                 ReceiveOutcome(client, 1);
+                Check(client.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1,
+                    name + " first late Outcome opens the completed local replay");
                 ReceiveOutcome(client, 2);
                 client.TickTerminalCoordination();
                 Check(AmmonomiconController.ForceInstance.opens == 1 && driver.Result == BossNativePresentationDriver.Exit.Completed,
@@ -307,6 +309,33 @@ namespace EtgMultiplayer
             }
         }
 
+        // #1634 lets a host Outcome open after abort; older sources still wait for a native endpoint.
+        private static void CheckAbortedReplayOutcome(EtgMultiplayerPlugin client, bool guide, bool hostFirst, string scenario)
+        {
+#if REPLAY_ABORT_RELEASES_WAIT
+            Check(client.clientEndingReplayAborted && !client.ClientEndingReplayRequired && !client.ClientEndingReplayReady
+                && client.hostVictoryReceived == hostFirst && client.victorySettlementRequested == hostFirst
+                && AmmonomiconController.ForceInstance.opens == (hostFirst ? 1 : 0),
+                scenario + " abort is not Ready and needs host authority to open");
+            if (!hostFirst)
+            {
+                ReceiveOutcome(client, 1);
+                Check(client.hostVictoryReceived && client.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1,
+                    scenario + " first late Outcome opens after abort");
+            }
+            ReceiveOutcome(client, 2);
+            client.TickTerminalCoordination();
+            Check(client.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1,
+                scenario + " duplicate Outcome does not reopen after abort");
+#else
+            if (!hostFirst) ReceiveOutcome(client, 1);
+            Check(client.hostVictoryReceived && client.ClientEndingReplayRequired && !client.victorySettlementRequested
+                && AmmonomiconController.ForceInstance.opens == 0, scenario + " host Outcome cannot bypass the historical replay wait");
+#endif
+            Check(!client.ClientEndingReplayReady && (guide ? client.guideEndingCompleted : client.convictEndingCompleted) == 0,
+                scenario + " abort never records a successful native replay");
+        }
+
         private static void FailedReplayFinishes(bool guide)
         {
             string name = guide ? "Guide" : "Convict";
@@ -333,22 +362,14 @@ namespace EtgMultiplayer
                     scenario + " driver failure alone does not release the replay wait");
                 Finish(client, guide);
                 client.TickTerminalCoordination();
-                Check(driver.Result == exit && client.clientEndingReplayAborted && !client.ClientEndingReplayReady
-                    && !client.ClientEndingReplayRequired && client.hostVictoryReceived == hostFirst
-                    && client.victorySettlementRequested == hostFirst && AmmonomiconController.ForceInstance.opens == (hostFirst ? 1 : 0),
-                    scenario + " abort is not Ready and needs host authority to open");
-                Check(client.guideEndingReplay == null && client.convictEndingReplay == null
+                Check(driver.Result == exit && client.guideEndingReplay == null && client.convictEndingReplay == null
                     && (guide ? client.guideEndingAborted : client.convictEndingAborted) == 1
                     && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
                     && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
                     && (guide || convictLease.Anchor == null),
                     scenario + " failed Finish retires lease and restores original locks");
-                if (!hostFirst) ReceiveOutcome(client, 1);
-                ReceiveOutcome(client, 2);
-                client.TickTerminalCoordination();
-                Check(client.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1
-                    && !client.ClientEndingReplayReady && driver.Result == exit && (guide ? client.guideEndingCompleted : client.convictEndingCompleted) == 0,
-                    scenario + " host Outcome opens once without recording successful replay");
+                CheckAbortedReplayOutcome(client, guide, hostFirst, scenario);
+                Check(driver.Result == exit, scenario + " host Outcome leaves the failed driver retired");
             }
         }
 
@@ -376,17 +397,10 @@ namespace EtgMultiplayer
                     empty.TickTerminalCoordination();
                     Check(empty.guideEndingReplay == null && empty.convictEndingReplay == null
                         && (guide ? empty.guideEndingAborted : empty.convictEndingAborted) == 1
-                        && empty.clientEndingReplayAborted && !empty.ClientEndingReplayReady && !empty.ClientEndingReplayRequired
-                        && empty.hostVictoryReceived == hostFirst && empty.victorySettlementRequested == hostFirst
                         && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
-                        && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
-                        && AmmonomiconController.ForceInstance.opens == (hostFirst ? 1 : 0),
-                        scenario + " Finish retires the lease and restores inputs; only the host authorizes victory");
-                    if (!hostFirst) ReceiveOutcome(empty, 1);
-                    ReceiveOutcome(empty, 2);
-                    Check(empty.victorySettlementRequested && AmmonomiconController.ForceInstance.opens == 1
-                        && !empty.ClientEndingReplayReady && (guide ? empty.guideEndingCompleted : empty.convictEndingCompleted) == 0,
-                        scenario + " host opens once without successful native replay");
+                        && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube"),
+                        scenario + " Finish retires the empty lease and restores inputs");
+                    CheckAbortedReplayOutcome(empty, guide, hostFirst, scenario);
                 }
                 FailedReplayFinishes(guide);
 
@@ -480,8 +494,11 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin FinalHost(byte reason)
         {
             EtgMultiplayerPlugin host = Fixture(false, "tt_dragun");
+            host.runStats[0].cardItems.Add(1000);
+#if SETTLEMENT_EQUIPMENT_PAGES
             // The last pickup is on a second equipment page, outside the fixed table's item slots.
-            for (int id = 1000; id <= 1049; id++) host.runStats[0].cardItems.Add(id);
+            for (int id = 1001; id <= 1049; id++) host.runStats[0].cardItems.Add(id);
+#endif
             if (reason == 2) OpenNative(true, true);
             else host.BeginSettlement(reason);
             Time.unscaledTime = 7f;
@@ -495,8 +512,10 @@ namespace EtgMultiplayer
         {
             foreach (byte[] packet in batch)
             {
-                if (packet[4] == MsgRunStats) HandleStatsEquipment(packet);
-                else if (packet[4] == MsgSettlement) HandleSettlement(packet);
+                if (packet[4] == MsgSettlement) HandleSettlement(packet);
+#if SETTLEMENT_EQUIPMENT_PAGES
+                else if (packet[4] == MsgRunStats) HandleStatsEquipment(packet);
+#endif
             }
         }
 
@@ -509,15 +528,21 @@ namespace EtgMultiplayer
                 byte[] firstTable = host.finalSettlementPacket;
                 Check(TerminalPacketComplete(firstTable), "host final passes actual packet shape gate");
                 EtgMultiplayerPlugin client = Fixture(true, guide ? "fs_guide" : "fs_convict");
+#if SETTLEMENT_EQUIPMENT_PAGES
                 client.HandleSettlement(firstTable);
                 Check(client.finalSettlementPacket == null && !client.hostVictoryReceived && client.sentRun.Count == 0,
                     name + " final without equipment pages cannot authorize or ACK");
+#endif
                 client.ReceiveSettlementBatch(host.sentRun);
                 Check(client.hostVictoryReceived && client.finalSettlementPacket != null && client.sentRun.Count == 1
                     && !client.settlementPending && !client.settlementFinalized && !client.settlementVisible
                     && AmmonomiconController.ForceInstance.opens == 0 && GameManager.Instance.pauses == 0
                     && client.CanUseLocalNpc(GameManager.Instance.PrimaryPlayer), name + " final-only caches and ACKs without display");
+#if SETTLEMENT_EQUIPMENT_PAGES
                 Check(client.settlementStats[0].cardItems.Contains(1049), name + " applies the last pickup from paged equipment");
+#else
+                Check(client.settlementStats[0].cardItems.Contains(1000), name + " applies inline equipment from the final table");
+#endif
                 byte[] ack = client.sentRun[0];
                 Check(ack[4] == MsgSettlementAck && BitConverter.ToUInt32(ack, 8) == BitConverter.ToUInt32(firstTable, 8)
                     && BitConverter.ToUInt32(ack, 12) == SettlementChecksum(firstTable)
@@ -528,15 +553,28 @@ namespace EtgMultiplayer
                 host.DeliverSettlement(client);
                 Check(client.sentRun.Count == 2 && !client.settlementFinalized, "duplicate final ACKs while waiting");
                 host.runStats[0].damageDealt = 42d;
+#if SETTLEMENT_EQUIPMENT_PAGES
+                List<int> items = host.runStats[0].cardItems;
+                items[items.Count - 1] = 1050;
+                host.RefreshCardData(); // Republish reads the host's equipment text, not just the pickup list.
+#endif
                 host.RepublishSettlement();
                 host.DeliverSettlement(client);
                 Check(client.sentRun.Count == 3 && client.settlementCorrectionsApplied == 1 && client.settlementStats[0].damageDealt == 42d
                     && !client.settlementFinalized, "correction final ACKs while waiting");
-                // Replay the first freeze's pages and table after correction; republishing replaced both on the host.
-                client.ReceiveSettlementBatch(host.sentRun);
+#if SETTLEMENT_EQUIPMENT_PAGES
+                Check(client.settlementStats[0].cardItems.Contains(1050) && !client.settlementStats[0].cardItems.Contains(1049),
+                    name + " correction replaces the last equipment page pickup");
+#endif
+                client.ReceiveSettlementBatch(host.sentRun); // Replay the captured first freeze, not a regenerated batch.
                 Check(client.sentRun.Count == 3 && client.settlementStats[0].damageDealt == 42d
-                    && client.settlementRevision == host.settlementRevision
-                    && client.settlementEquipment[0].revision == host.settlementRevision, "stale final cannot replace correction");
+                    && client.settlementRevision == host.settlementRevision, "stale final cannot replace correction");
+#if SETTLEMENT_EQUIPMENT_PAGES
+                Check(client.settlementEquipment[0].revision == host.settlementRevision
+                    && client.settlementEquipment[0].text == host.runStats[0].cardItemsText
+                    && client.settlementStats[0].cardItems.Contains(1050) && !client.settlementStats[0].cardItems.Contains(1049),
+                    name + " stale batch cannot roll back the corrected last equipment page");
+#endif
                 InstallLease(client, guide, guide ? TerminalNativeProjection.GuideTail() : TerminalNativeProjection.ConvictTail(), () => true, 2f, 100f);
                 CompleteTail(client, guide);
                 Check(client.settlementFinalized && AmmonomiconController.ForceInstance.opens == 1,
@@ -763,6 +801,7 @@ namespace EtgMultiplayer
                 if (suite == "all" || suite == "final") Final();
                 if (suite == "all" || suite == "delivery") Delivery();
                 if (suite == "all" || suite == "review") Review();
+                if (checks == 0) throw new ArgumentException("No terminal settlement checks ran for suite: " + suite);
                 Console.WriteLine("TERMINAL_SETTLEMENT checks=" + checks + " failures=0 native=false window=NOT_USED");
                 return 0;
             }
