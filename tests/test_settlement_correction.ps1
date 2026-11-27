@@ -33,7 +33,7 @@ $null = New-Item -ItemType Directory -Path $output
 $sources = @{}
 $sourceNames = @('EtgMultiplayerScoreboard.cs', 'EtgMultiplayerCombat.cs', 'EtgMultiplayerIdentity.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerTeamSettlement.cs',
-    'EtgMultiplayerLifecycle.cs')
+    'EtgMultiplayerLifecycle.cs', 'EtgMultiplayerProjectileWire.cs')
 $hasTerminalCoordination = Test-Path -LiteralPath (Join-Path $project 'src/EtgMultiplayerTerminalCoordination.cs')
 if ($BaselineRevision) {
     & git -C $project cat-file -e ($BaselineRevision + ':src/EtgMultiplayerTerminalCoordination.cs') 2>$null
@@ -98,7 +98,7 @@ elseif ($NegativeControl -eq 'final-death-skips-handoff') {
 }
 elseif ($NegativeControl -eq 'final-victory-starts-death') {
     $score = $score.Replace('            if (settlementReason == 1) RequestCoopGameOver();',
-        '            RequestCoopGameOver();')
+        '            if (settlementReason == 1 || settlementReason == 2) RequestCoopGameOver();')
 }
 if ($NegativeControl -ne 'none') {
     if ($lifecycle -eq $originalLifecycle -and $score -eq $originalScore) {
@@ -191,7 +191,9 @@ try {
     $defines = @()
     if ($hasEquipmentPages) { $defines += '-define:SETTLEMENT_EQUIPMENT_PAGES' }
     if ($hasTerminalCoordination) { $defines += '-define:TERMINAL_COORDINATION' }
-    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1)
+    $wire = Join-Path $output 'ProjectileWire.cs'
+    [IO.File]::WriteAllText($wire, $sources['EtgMultiplayerProjectileWire.cs'])
+    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') $wire 2>&1)
     $compileExit = $LASTEXITCODE
     $compilerOutput | Out-File -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
@@ -200,7 +202,7 @@ try {
     $testOutput | Out-File -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
 } finally {
-    foreach ($path in @($executable, $protocol, $extracted)) {
+    foreach ($path in @($executable, $protocol, $extracted, $wire)) {
         $resolved = [IO.Path]::GetFullPath($path)
         if (-not $resolved.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Cleanup escapes owned output' }
         if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Force }
