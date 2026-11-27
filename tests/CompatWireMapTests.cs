@@ -21,6 +21,11 @@ internal static class CompatWireMapTests
         bool stockOK = true; int count = 0;
         for(int i=0;i<expected.Length;i++) { bool stock=expected[i]=='1'; if(stock) count++; int want=stock?i:-1; stockOK &= full.ToWirePickupId(i)==want && full.FromWirePickupId(i)==want; }
         Check(expected.Length==824 && count==688 && stockOK, "824-stock-slots-with-136-holes");
+        var stockTable=Slots(expected.Length); for(int i=0;i<expected.Length;i++) if(expected[i]=='1') Put(stockTable,i);
+        var stockMap=CompatPickupWireMap.Build(stockTable,new CompatPickupCatalog());
+        stockTable[73]=null;
+        var missingStock=CompatPickupWireMap.Build(stockTable,new CompatPickupCatalog());
+        Check(!stockMap.HasExternal && missingStock.HasExternal && missingStock.CatalogStamp!=stockMap.CatalogStamp,"missing-non-gun-stock-needs-trailer");
         var a=Slots(832); var b=Slots(832);
         foreach(int i in new int[]{0,11,823,827,828}) { Put(a,i); Put(b,i); }
         var ar=new CompatPickupCatalog(); var br=new CompatPickupCatalog();

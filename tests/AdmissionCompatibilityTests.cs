@@ -197,6 +197,13 @@ namespace EtgMultiplayer
             var client = new EtgMultiplayerPlugin { IsClient = true }; var host = new EtgMultiplayerPlugin();
             client.pickupWireMap = new FixtureMap { HasExternal = true, CatalogStamp = 0x1020304050607080UL, LayoutStamp = 9 };
             host.pickupWireMap = new FixtureMap { HasExternal = true, CatalogStamp = client.pickupWireMap.CatalogStamp, LayoutStamp = 9 };
+            var waiting = new EtgMultiplayerPlugin();
+            waiting.peers[ep] = new Peer(); waiting.RepeatAssignments();
+            Check(waiting.sent.Count == 0 && waiting.peers[ep].assignedSlot == 0, "maintenance does not allocate seats");
+            waiting.peers[ep].assignedSlot = 1; waiting.RepeatAssignments();
+            Check(waiting.sent.Count == 0,"maintenance does not confirm unverified seat");
+            waiting.peers[ep].contentVerified = true; waiting.RepeatAssignments();
+            Check(waiting.sent.Count == 1 && waiting.sent[0][4] == MsgSlotAssign,"maintenance repeats verified assignment");
             client.BuildProjectedHello(); byte[] offer = client.sent[0];
             Check(offer.Length == 80 && HelloIngress(offer), "catalog hello ingress");
             host.HandleParticipantHello(offer,ep); byte[] receipt = host.sent[0];

@@ -47,7 +47,9 @@ namespace EtgMultiplayer
             // 0xffff stays available as a no-pickup sentinel. Never install a partial
             // table: which side truncates must not affect what a received ID means.
             if (external.Count > ushort.MaxValue - FirstExternal) return null;
-            map.HasExternal = external.Count != 0 || map.HasUnnamedExternal;
+            // The old fingerprint cannot see missing non-gun stock. Only an intact
+            // stock layout (688 occupied slots) is representable by a legacy short offer.
+            map.HasExternal = map.toWire.Count != 688 || external.Count != 0 || map.HasUnnamedExternal;
             map.CatalogStamp = CompatCatalogHello.Mix(stamp, external.Count);
             map.LayoutStamp = CompatCatalogHello.Initial;
             int wire = FirstExternal;

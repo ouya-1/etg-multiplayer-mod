@@ -103,6 +103,10 @@ try{
         'private static bool LegacyAssignmentValid(byte[] data,byte revision){return LegacyTeamEntryWire.Valid(data,revision);}')
     $preCatalog='73f585e08a5126cb34cc797681f24ee2757ce2af'
     $parts+= (Ingress (Old 'EtgMultiplayerMod.cs' $preCatalog) 'PreCatalog383Ingress' $false)
+    $maintenance=(Member $session 'MethodDeclarationSyntax' 'TickPeerMaintenance').Body.Statements
+    $resend=@($maintenance|Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForEachStatementSyntax] -and $_.Expression.ToString() -ceq 'peers' -and $_.ToString().Contains('BuildSlotAssignment(') })
+    if ($resend.Count -ne 1) {throw 'MAINTENANCE_ASSIGNMENT_SHAPE'}
+    $parts+='private void RepeatAssignments(){'+$resend[0].ToString()+'}'
     $preTeam=(Old 'EtgMultiplayerTeamEntryWire.cs' $preCatalog).Replace('class TeamEntryWire','class PreCatalog383Team').Replace('WireProtocol.CompatibilityRevision','383')
     $content=(Member $descriptor 'ClassDeclarationSyntax' 'ContentManifest').ToString()
     $oldContent=(Member $oldDescriptor 'ClassDeclarationSyntax' 'ContentManifest').ToString().Replace('class ContentManifest','class LegacyContentManifest')
@@ -140,7 +144,7 @@ try{
         'ignore-offer' { if($sameGeneration){'new host / old client host selection'; 'new host / old client assignment echoes selection'; 'new host / old client client accepts and records selection'}; 'one host keeps capable and raw-only seats independent'; 'retained seat drops old transfer and echoes raw for unknown-only offer'; 'return to deflate discards raw sender' }
     }
     $expectedExit=if($wanted.Count){1}else{0}
-    $checkCount=if($sameGeneration){72}else{70}
+    $checkCount=if($sameGeneration){75}else{73}
     $summary='SUMMARY checks='+$checkCount+' failures='+$wanted.Count+' native=false'
     $ok=$rows.Count -eq $checkCount -and @($rows.name|Select-Object -Unique).Count -eq $checkCount -and $result.testExit -eq $expectedExit -and ($result.failures -join "`n") -ceq ($wanted -join "`n") -and @($lines|Where-Object{$_.ToString() -ceq $summary}).Count -eq 1
     $result.status=if($ok){'passed'}else{'failed'}

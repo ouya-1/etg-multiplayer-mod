@@ -1143,12 +1143,8 @@ namespace EtgMultiplayer
             peerAnnounceTimer = 0.5f;
             foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
             {
-                if (connection.Value.assignedSlot == 0)
-                {
-                    connection.Value.assignedSlot = NextFreeSlot();
-                    if (connection.Value.assignedSlot > 0) rosterRevision++;
-                }
-                if (connection.Value.assignedSlot > 0)
+                // Admission owns seat allocation. Maintenance only repeats its result.
+                if (connection.Value.contentVerified && connection.Value.assignedSlot > 0)
                     SendTo(BuildSlotAssignment(connection.Value), connection.Key);
             }
             BroadcastRoster();
