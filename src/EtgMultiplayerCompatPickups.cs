@@ -1,0 +1,66 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace EtgMultiplayer
+{
+    // Registration happens on the game thread after the pickup database assigns an id.
+    // The catalog belongs to this installation, not to a peer, floor or run.
+    public static partial class CompatApi
+    {
+        internal static readonly CompatPickupCatalog Pickups = new CompatPickupCatalog();
+
+        /// <summary>Bind a case-sensitive mod:item key to this process's pickup ID.
+        /// Repeat registrations of the same pair succeed; neither side can be rebound.</summary>
+        public static bool RegisterPickup(string key, int localId)
+        {
+            return Pickups.Register(key, localId);
+        }
+    }
+
+    internal sealed class CompatPickupCatalog
+    {
+        internal const int MaxKeyBytes = 128;
+        private readonly Dictionary<string, int> byKey = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly Dictionary<int, string> byId = new Dictionary<int, string>();
+
+        internal bool Register(string key, int localId)
+        {
+            if (localId < 0 || key == null || key.Length > MaxKeyBytes) return false;
+            int colon = -1;
+            for (int i = 0; i < key.Length; ++i)
+            {
+                char c = key[i];
+                if (c == ':' && colon < 0) colon = i;
+                else if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')) return false;
+            }
+            if (colon <= 0 || colon == key.Length - 1) return false;
+            int prior;
+            if (byKey.TryGetValue(key, out prior)) return prior == localId;
+            if (byId.ContainsKey(localId)) return false;
+            byKey.Add(key, localId);
+            byId.Add(localId, key);
+            return true;
+        }
+
+        internal bool TryGetKey(int localId, out string key)
+        {
+            return byId.TryGetValue(localId, out key);
+        }
+
+        // A single counted ASCII field, used at content exchange, never per shot/frame.
+        // Only a key already registered locally resolves; the sender cannot register one.
+        internal bool TryResolveField(byte[] data, int offset, int length, out int localId)
+        {
+            localId = -1;
+            if (data == null || length < 3 || length > MaxKeyBytes || offset < 0 ||
+                offset > data.Length - length) return false;
+            // Non-ASCII bytes decode to '?' which cannot occur in a registered key.
+            int found;
+            if (!byKey.TryGetValue(Encoding.ASCII.GetString(data, offset, length), out found)) return false;
+            localId = found;
+            return true;
+        }
+    }
+}
