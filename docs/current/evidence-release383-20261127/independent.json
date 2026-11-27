@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "pluginZip": {
+    "name": "EtG-Multiplayer-v0.383.0.zip",
+    "bytes": 2803957,
+    "entries": 7,
+    "sha256": "53c70868e9c59ddd07c28180cdd003e7790479bd809aec6da2052be4523b71a7"
+  },
+  "fullZip": {
+    "name": "EtG-Multiplayer-v0.383.0-full-20261127.zip",
+    "bytes": 3399731,
+    "entries": 22,
+    "sha256": "f4e5f3488ff1edc36020d8e79ad91fb8d60dabaaaefc901ab2d332c0cdf7c2a8"
+  },
+  "productDllSha256": "1482d5eac375e39a6d88d0c05ac6a922f501b6a92c0ac664d8d9d5f92b466377",
+  "bridgeDllSha256": "36de78a2d3cf1da58469409f302217ffacad1064e49e183989e158e15dad49e4",
+  "bridgeBuildId": "2026112704",
+  "bridgeAbi": "5",
+  "inheritedRuntimeAndLicenseFilesMatched": 15
+}

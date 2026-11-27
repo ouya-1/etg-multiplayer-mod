@@ -4,11 +4,15 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
-## 默认 Sockets 测试候选的双包要求（#1926，未发行）
+## 2026-11-27 v0.383.0测试发行
 
-为候选构建双包时，插件与桥是一次升级：Build 显式给出本版 x64 桥 DLL 及其 `.dll.build.txt`，上一发行整包只提供仍适用的加载器、运行库和许可，不能替代本版桥。插件升级包在根 DLL 旁携带整个 `etgm_native/`；整包把相同布局放到 `BepInEx/plugins/` 下。Verify 应分别检查两个 ZIP 中的桥与 stamp，不能因未传可选参数就接受缺桥升级包。当前候选要求 ABI 5、buildId `2026112704`。DLL 的 PE ImageVersion 直接记录构建号，包检查还要从包内插件读取 `SteamGameBridge.RequiredBuild` 并核对，不执行 ZIP 内的代码；同 ABI 的旧桥、同为 383 但默认 Legacy 的旧插件均不是本候选。
+- 默认 Sockets 测试候选（#1926 / PR #1927 合入 `2b2ff49b`），兼容代 383 / wire 255，上一实际发行 v0.378.0 / Release17 / tag `122ffb8c`。[累计说明](RELEASE-v0.383.0.md)覆盖 378 至 383 之间合入的 60 个 PR：Steam 9a–9d 与默认切换至 `SteamSockets`（`t=sns2`，支持 `-etgm-steam-backend p2p` 显式回退）、四席协作信号、掉线保座可选暂停、原生进房封门、射手接触框、检查点整份 Deflate、弹丸短记录与多处热点分配治理。
+- **本版重建 ABI 5 原生桥**：`buildId` 由 `2026112601` 升至 `2026112704`，ABI 4→5，31 个导出，x64 PE32+ `/MT`（263,168 字节，无动态 CRT 依赖）。`Build`/`Verify` 均强制传 `-RequireBridgeBuildId 2026112704`。宿主用私有 TEMP MSVC 14.44 + Windows SDK 10.0.26100 + Steamworks SDK 165 构建。
+- 完整 660 源 0 错 48 既有警告（新增警告 0）；`Build` 468 项、本地 `Verify` 460 项及独立只读校验（15 个继承文件与双包产物同哈希）均通过。恢复格式维持 HCP17/CJ18/NPC2，378/383 不能混连；降级须全员恢复旧插件、旧桥与升级前恢复资料。正式 271 不变，不部署、不实机。[发行证据](evidence-release383-20261127/verification.md)。
 
-这里的 Build/Verify 只生成或检查私有候选，不安装、不创建 tag/Release、不更新首页的下载链接。v0.378.0 的旧版桥和下列历史检查结果保持原样。
+## 默认 Sockets 测试候选双包规则（已随 v0.383.0 落地）
+
+为候选与本版及后续发行构建双包时，插件与桥是一次升级：Build 显式给出本版 x64 桥 DLL 及其 `.dll.build.txt`，上一发行整包只提供仍适用的加载器、运行库和许可，不能替代本版桥。插件升级包在根 DLL 旁携带整个 `etgm_native/`；整包把相同布局放到 `BepInEx/plugins/` 下。Verify 应分别检查两个 ZIP 中的桥与 stamp，不能因未传可选参数就接受缺桥升级包。当前要求 ABI 5、buildId `2026112704`。DLL 的 PE ImageVersion 直接记录构建号，包检查还要从包内插件读取 `SteamGameBridge.RequiredBuild` 并核对，不执行 ZIP 内的代码；同 ABI 的旧桥、同为 383 但默认 Legacy 的旧插件均不匹配。
 
 ## 2026-11-26 v0.378.0测试发行
 

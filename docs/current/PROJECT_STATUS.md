@@ -4,8 +4,9 @@
 
 ## 检查点与发行
 
-- [排期](NEXT_GOAL.md)：9a–9d 离线验收，383未发。
-- **[v0.378.0测试发行](RELEASE-v0.378.0.md)**：#1804，Release17/tag`122ffb8c`，compat378/wire255（前版348）。累计348以来123个PR。**本版重建原生桥**（#1604 接收计数，buildId 2026112001→2026112601，ABI4，54/0、负控2败）。642源0错49警，Build458/Verify449过，下载复验449与独立只读17项过。恢复格式HCP17/CJ18/NPC2。未实机，271。[证据](evidence-release378-20261126/verification.md)。
+- [排期](NEXT_GOAL.md)：第 1–9 项（含 #1926 默认切 Sockets）已合并完成 `v0.383.0` 测试版预发行；#1915 道具组尚在独立复核待合。
+- **[v0.383.0测试发行](RELEASE-v0.383.0.md)**：兼容代 383 / wire 255（前版 378），累计 378 以来 60 个 PR。**默认 Steam 后端切为 `SteamSockets`（`t=sns2`，支持 `-etgm-steam-backend p2p` 回退）并重编 ABI 5 原生桥（buildId `2026112704`，31 导出）**。660 源 0 错 48 警，Build 468 / Verify 460 及下载复验通过。恢复格式 HCP17/CJ18/NPC2。未实机，271。[证据](evidence-release383-20261127/verification.md)。
+- **[v0.378.0测试发行](RELEASE-v0.378.0.md)**（上一版）：#1804，Release17/tag`122ffb8c`，compat378/wire255（前版348）。累计348以来123个PR。ABI4/buildId `2026112601`。642源0错49警，Build458/Verify449过。未实机，271。[证据](evidence-release378-20261126/verification.md)。
 
 - **无伤隐藏/道具弹幕（合）**：#1646–#1790(PR1652–1792,`af2c5f6a`)；5隐藏蛋仿鼠镜匣币黄环桌瓶缩盒猫鞋瓜烟雷饵钩慢石袋D箱鸮袭绕微空贪换锤尾血焰镖热油酪触鸡转魅变刀清挡盾射索宠球召晕,**未实机**。
 - [图鉴](drop-info-details-20261114.md) #1711/1798/1810/1856/1862/1864；#1868拾取去重；#1872反引号冲突。小地图#1802。未实机。
@@ -28,7 +29,7 @@
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321/1411合；#1312 2/3、#332 8/33。[图像淡化](issue-displacer-image-fade-20261123.md)：#1406/PR1407合。
 - [Steam卡顿](steam-stutter-audit-20261120.md)：查表#1830/#1832；夹具#1834/1836/1846/1858，诊断#1839/1850/1851/1854。#377/#8开。[开放票](open-issue-review-20261120.md)。
 - [弹幕](issue23-projectile-motion-20261015.md)：#23仍0/0。#1818短记录、#1824遇阻12→1、#1826显示坐标、#1828缺证分列、#1866日志节流。380/wire255未发行。
-- **以上离线项均未实机**。正式安装**271**。[台账](RELEASES-LEDGER.md)。378默认 Legacy；#1926 候选 Sockets。仅楼层边界恢复。
+- **以上离线项均未实机**。正式安装**271**。[台账](RELEASES-LEDGER.md)。378默认 Legacy；383默认 Sockets（支持 `-etgm-steam-backend p2p` 回退）。仅楼层边界恢复。
 - [丢弃](player-drop-sharing-audit-20261117.md)12票合；[死亡](player-death-audit-20261117.md)#1212–#1219/#413合（3/6）；[PR1261–1264](issue1159-matter-antimatter-20261119.md)、[五项](player-five-sync-audit-20261119.md)PR1269/1271合。
 
 ## 当前优先项

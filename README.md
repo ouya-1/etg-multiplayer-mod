@@ -4,19 +4,17 @@
 
 ## 最新下载
 
-[v0.378.0 测试版 · 2026-11-26](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.378.0)。**联机的所有玩家都要用 0.378.0**；348 和 378 的内包字节都是 255，但兼容代不同，不能混用。
+[v0.383.0 测试版 · 2026-11-27](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.383.0)。**联机的所有玩家都要用 0.383.0**；378 和 383 的内包字节都是 255，但兼容代与默认传输标记不同，不能混用。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.378.0/EtG-Multiplayer-v0.378.0-full-20261126.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.378.0/EtG-Multiplayer-v0.378.0.zip)。本版重建了原生桥；退出游戏，把 `EtgMultiplayerMod.dll` 和整个 `etgm_native` 目录一起换到 `BepInEx/plugins/`，不要只换 DLL。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.383.0/EtG-Multiplayer-v0.383.0-full-20261127.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.383.0/EtG-Multiplayer-v0.383.0.zip)。本版默认切至 Steam Sockets 并重建为 ABI 5 原生桥（`2026112704`）；退出游戏，把 `EtgMultiplayerMod.dll` 和整个 `etgm_native` 目录一起换到 `BepInEx/plugins/`，不要只换 DLL。
 
-从 348 升级前请备份旧插件、桥和恢复资料：本版主机检查点为 HCP17，客机日志为 CJ18，NPC 日志仍为 NPC2；降级须全员恢复旧版及升级前资料。[累计说明与已知限制](docs/current/RELEASE-v0.378.0.md)列出了老鼠层、过去关卡、Boss、道具与界面等变化。双包已经发行并下载复验，未作 Unity/Steam 或全流程实机验收。
+从 378 升级前请备份旧插件、桥和恢复资料：本版主机检查点仍为 HCP17，客机日志为 CJ18，NPC 日志仍为 NPC2；降级须全员恢复旧版及升级前资料。[累计说明与已知限制](docs/current/RELEASE-v0.383.0.md)列出了默认 Sockets 切换、Steam 官方能力、四席协作信号、掉线保座暂停、性能减负与房间封门修复等变化。双包已经发行并下载复验，未作 Unity/Steam 或全流程实机验收。
 
-## 默认 Sockets 测试候选（#1926，未发行）
-
-上面的 **v0.378.0 下载仍默认 LegacyP2P**。以下说明只适用于默认切换候选，不要把 378 的旧桥拷进候选，也不要把两版混用。
+## 默认 Steam Sockets 使用说明（v0.383.0 起）
 
 - **正常启动：** Steam 启动选项留空即选 Sockets（`t=sns2`），无须加参数。公开房禁用 ICE；只在好友房且实际对端为好友时才允许 ICE。预测 Ping 不代表已经连上，也不证明这次连接走了哪条线路。
-- **提示缺桥或旧桥：** 退出游戏。已有 BepInEx 的安装，从同一候选的插件升级包把 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 一起复制到 `BepInEx/plugins/`。确认 `etgm_native/` 里同时有 `etgm_steamnet_bridge.dll` 和 `etgm_steamnet_bridge.dll.build.txt`，然后重启。全新安装用同一候选的整包，解压到含 `EtG.exe` 的目录。不要只补文本文件，也不要用另一个版本的桥。
+- **提示缺桥或旧桥：** 退出游戏。已有 BepInEx 的安装，从 v0.383.0 插件升级包把 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 一起复制到 `BepInEx/plugins/`。确认 `etgm_native/` 里同时有 `etgm_steamnet_bridge.dll` 和 `etgm_steamnet_bridge.dll.build.txt`，然后重启。全新安装用 v0.383.0 整包，解压到含 `EtG.exe` 的目录。不要只补文本文件，也不要用 378 或其他版本的旧桥。
 - **确需旧后端：** 全队退出游戏，在 Steam → 属性 → 启动选项填写 `-etgm-steam-backend p2p`，再重开**非公开房**（`t=p2p1`）。删除该选项并重启即可回到 Sockets。游戏不会因缺桥、连不上或掉线而自动改用 P2P；选择 IP/UDP 是另一个独立入口。旧 `sns1`、`sns2` 和 `p2p1` 房不能混连，能在浏览器看见不表示能加入。
 
 ## 新会话入口
