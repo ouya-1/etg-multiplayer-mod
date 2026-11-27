@@ -68,7 +68,7 @@ $bridgeNames = @('EgmNet_GetAbiLayout', 'EgmNet_ProbeCapabilities', 'EgmNet_GetD
     'EgmNet_CreateListenSocketP2P', 'EgmNet_CloseListenSocket', 'EgmNet_ConnectP2P',
     'EgmNet_AcceptConnection', 'EgmNet_GetConnectionInfo', 'EgmNet_AllocateConnectionToken',
     'EgmNet_ClaimIncomingConnection', 'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp',
-    'EgmNet_FlushMessagesOnConnection')
+    'EgmNet_FlushMessagesOnConnection', 'EgmNet_WarmRelayAccess')
 $bridgePath = 'BepInEx/plugins/etgm_native/etgm_steamnet_bridge.dll'
 $pluginBridgePath = 'etgm_native/etgm_steamnet_bridge.dll'
 $fullProductPath = 'BepInEx/plugins/EtgMultiplayerMod.dll'

@@ -1440,6 +1440,16 @@ namespace EtgMultiplayer
             return Exports.EgmNet_CloseContext(contextToken);
         }
 
+        // 旧桥可继续服务原有后端；缺此可选导出只表示不能单独预热中继。
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int WarmRelayAccessDelegate();
+        internal int WarmRelayAccess()
+        {
+            IntPtr address = SteamSocketsPlatform.GetProcAddress(module, "EgmNet_WarmRelayAccess");
+            if (address == IntPtr.Zero) return (int)EgmNetResult.EGMT_ERR_STEAM_EXPORT_MISSING;
+            return ((WarmRelayAccessDelegate)Marshal.GetDelegateForFunctionPointer(address, typeof(WarmRelayAccessDelegate)))();
+        }
+
         // relay / authentication 预热（计划 6.1 第 3 步）。两个 availability 只是上报，
         // 不是成功判据；副作用在进程内只发起一次，重复调用只重新读数。
         internal int InitRelay(ulong contextToken, out int relayAvailability,

@@ -104,6 +104,19 @@ try {
                     $tick -notmatch 'RefreshSteamMenuStatus\(\)' -or $tick -notmatch 'ConsumePendingSteamInvite\(\)') {
                     throw 'Product availability/invite tick wiring missing.'
                 }
+                $pieces.Add($tick)
+                $warmup = Join-Path $source 'SteamRelayWarmup.cs'
+                if (Test-Path -LiteralPath $warmup) { $sources += $warmup }
+                else { $sources += '-define:PRE_RELAY_WARMUP' } # baseline source has no helper
+                # Simulate the game's Awake returning. With an older source there is no subscription.
+                $awake = [regex]::Match($texts.Menu, 'AccessTools\.Method\(typeof\(SteamManager\), "Awake"\),\s*postfix: new HarmonyMethod\(typeof\(EtgMultiplayerPlugin\), "(\w+)"\)')
+                if ($label -eq 'candidate' -and $awake.Success) {
+                    $handler = $awake.Groups[1].Value
+                    $method = [regex]::Match($texts.SteamBridge, '(?ms)^        private static void ' + $handler + '\(.*?^        \}')
+                    if (-not $method.Success) { throw "SteamManager.Awake postfix missing: $handler" }
+                    $pieces.Add($method.Value)
+                    $pieces.Add("private static void GameSteamAwake(bool initialized) { $handler(initialized); }")
+                } else { $pieces.Add('private static void GameSteamAwake(bool initialized) { }') }
                 $sources += @((Join-Path $source 'EtgMultiplayerSteamConnectFlow.cs'),
                     (Join-Path $source 'EtgMultiplayerSteamRejoinRules.cs'),
                     (Join-Path $PSScriptRoot 'SteamAvailabilityTests.cs'), (Join-Path $PSScriptRoot 'SteamEntryTests.cs'))
@@ -130,6 +143,7 @@ try {
             [IO.File]::WriteAllText($slice, ($pieces -join "`n"))
             $executable = Join-Path $output ($prefix + '.exe')
             $generated.Add($executable)
+            if ($label -eq 'baseline' -and $currentSuite -eq 'Availability') { $sources += '-define:HISTORICAL_ENTRY_CONTROL' }
             $compile = Invoke-CheckProcess $compiler (@('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
                 '-target:exe', '-r:System.dll', '-r:System.Core.dll', "-main:$main", "-out:$executable", $slice) + $sources) ($prefix + '-compile')
             if ($compile.exitCode -ne 0) { throw "$prefix compilation failed." }

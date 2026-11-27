@@ -42,7 +42,7 @@
 
 /* Bump whenever the bridge's own behaviour or reported data changes.  Reported through
  * EgmNetProbeResult::buildId so a stale deployed DLL cannot masquerade as a new one. */
-#define EGMT_BUILD_ID 2026112701u
+#define EGMT_BUILD_ID 2026112702u
 
 #define EGMT_SDK_HEADERS_ID "SteamworksSDK165:013/004"
 
@@ -2418,6 +2418,25 @@ EGMT_API int32_t EGMT_CALL EgmNet_GetContextStatus(EgmNetContextStatus* outStatu
                     (unsigned long long)outStatus->eventsDrained,
                     (unsigned long long)outStatus->staleCallbackInvocations,
                     (unsigned long long)outStatus->eventsAbandoned);
+    EGMT_TRY_END(result)
+}
+
+EGMT_API int32_t EGMT_CALL EgmNet_WarmRelayAccess(void)
+{
+    int32_t result = EGMT_OK;
+    EGMT_TRY_BEGIN
+        /* Do not load or initialize a Steam runtime on behalf of the game. */
+        if (!GetModuleHandleW(L"steam_api64.dll"))
+            return EGMT_ERR_STEAM_RUNTIME_MODULE_MISSING;
+        EtgSteamApi api;
+        result = EtgSteamApiLoad(&api, NULL);
+        if (result != EGMT_OK) return result;
+        int32_t user, pipe;
+        if (!EtgSteamApiLooksInitialised(&api, &user, &pipe))
+            return EGMT_ERR_STEAM_RUNTIME_NOT_INITIALIZED;
+        ISteamNetworkingUtils* utils = (ISteamNetworkingUtils*)EgmRequestInterface(&api, user, pipe, kUtilsVersionRequested);
+        if (!utils) return EGMT_ERR_INTERFACE_UNAVAILABLE;
+        utils->InitRelayNetworkAccess();
     EGMT_TRY_END(result)
 }
 
