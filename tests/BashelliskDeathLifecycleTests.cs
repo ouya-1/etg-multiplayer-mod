@@ -147,6 +147,42 @@ namespace EtgMultiplayer
             Check(GameObject.created.Count == 102 && GameObject.created.All(go => go.GetComponent<tk2dSprite>().renderer.enabled),
                 "complete long-body frame creates all 102 visible sprite endpoints");
             client.ClearBashelliskDeathStreams();
+
+            // Observe actual view results, independently of transport ticks and successful assembly.
+            client.logs.Clear();
+            client.Receive(new BashelliskDeathWire.Frame { Enemy = 0, Sequence = 1, Ended = true,
+                Parts = new BashelliskDeathWire.Part[0] });
+            actor = client.Track(Actor(room, Sprite("head")));
+            Check(client.TryBeginBashelliskDeathView(0, actor) && actor.gameObject.destroyed
+                && client.bashelliskDeathStreams[0].view == null, "early end still retires replica without view");
+            int earlyCreates = client.logs.Count(line => line.StartsWith("Bashellisk death view created"));
+
+            client.ClearBashelliskDeathStreams(); client.logs.Clear();
+            Check(client.TryBeginBashelliskDeathView(0, client.Track(Actor(room, Sprite("head")))), "fresh diagnostic view admitted");
+            client.TickBashelliskDeathStreams(); // admitted, no frame yet
+            int creates = client.logs.Count(line => line.StartsWith("Bashellisk death view created"));
+            for (uint seq = 1; seq <= 4; seq++)
+            {
+                var part = Part(0, "head"); part.X = seq;
+                client.Receive(Frame(seq, part));
+                for (int tick = 0; tick < 3; tick++) client.TickBashelliskDeathStreams();
+            }
+            float fourthX = GameObject.created.Last().GetComponent<tk2dSprite>().transform.position.x;
+            Check(fourthX == 4f, "quota does not stop the fourth sprite pose: x=" + fourthX);
+            string[] applied = client.logs.Where(line => line.StartsWith("Bashellisk death view apply")).ToArray();
+
+            client.ClearBashelliskDeathStreams(); client.logs.Clear();
+            Check(client.TryBeginBashelliskDeathView(0, client.Track(Actor(room, Sprite("head")))), "failure diagnostic view admitted");
+            client.Receive(Frame(1, Part(0, "not-declared"))); client.TickBashelliskDeathStreams();
+            int failedApplies = client.logs.Count(line => line.StartsWith("Bashellisk death view apply"));
+            int errors = client.logs.Count(line => line.StartsWith("Bashellisk death draw failed"));
+            Console.WriteLine("VIEW-LOG earlyCreates=" + earlyCreates + " creates=" + creates + " failedApplies=" + failedApplies
+                + " drawErrors=" + errors + " applied=[" + string.Join("; ", applied) + "]");
+            Check(earlyCreates == 0 && creates == 1, "creation logged only for a constructed view");
+            Check(applied.Length == 3 && applied[0].Contains(" seq=1 ") && applied[1].Contains(" seq=2 ")
+                && applied[2].Contains(" seq=3 "), "apply logs are the first three distinct accepted frames");
+            Check(failedApplies == 0 && errors == 1 && client.bashelliskDeathStreams[0].view == null,
+                "failed first draw logs only the failure and releases the view");
             Console.WriteLine("BASHELLISK-LIFECYCLE PASS checks=" + checks + " nativeUnityExecution=False");
         }
         public static void Main()

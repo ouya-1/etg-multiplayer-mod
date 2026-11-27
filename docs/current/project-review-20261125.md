@@ -301,6 +301,10 @@
 
 逐文件完整读七个 `src/EtgMultiplayerBashelliskDeath{Capture,Materials,Resources,Sampler,Transport,Visual,Wire}.cs` 与相邻 `src/EtgMultiplayerReplicaParts.cs`；追原生生长、死亡和移除后专用视图。死亡分片与活体单包限额不是同一个数。实际资源、离线判据与未验项见[巨蛇死亡专题](issue347-bashellisk-death-material-20261026.md)。
 
+### #1888：巨蛇死亡日志区分收到帧、应用帧和创建视图
+
+沿 `0xB9 → HandleBashelliskDeath → TickBashelliskDeathStreams → BashelliskDeathVisual.Apply`，对照真实消费者的重复帧早退和 End 先到的移除路径；另核当前原生量具读取的是 `view`/精灵对象，不是成功日志，旧窗口不改判。旧 `analyze_ammoconda_receipts.py` 属已退役的旧收据载体，不拿它重验。对照见[巨蛇死亡专题](issue347-bashellisk-death-material-20261026.md)。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

@@ -90,15 +90,10 @@ namespace EtgMultiplayer
                 }
                 else if (stream.view != null && stream.frame != null)
                 {
-                    if (stream.applies < 3)
-                    {
-                        stream.applies++;
-                        LogBoth("Bashellisk death view apply parts=" + stream.frame.Parts.Length
-                            + " seq=" + stream.frame.Sequence + " closed=" + stream.closed);
-                    }
+                    bool applied;
                     try
                     {
-                        stream.view.Apply(stream.frame, assembled: true);
+                        applied = stream.view.Apply(stream.frame, assembled: true);
                         if (stream.frame.Ended) DisposeBashelliskView(stream);
                     }
                     catch (Exception error)
@@ -106,6 +101,13 @@ namespace EtgMultiplayer
                         stream.closed = true; stream.frame = null; stream.assembler = null;
                         DisposeBashelliskView(stream);
                         LogBoth("Bashellisk death draw failed: " + error);
+                        continue;
+                    }
+                    if (applied && stream.applies < 3)
+                    {
+                        stream.applies++;
+                        LogBoth("Bashellisk death view apply parts=" + stream.frame.Parts.Length
+                            + " seq=" + stream.frame.Sequence + " closed=" + stream.closed);
                     }
                 }
             }
@@ -188,9 +190,10 @@ namespace EtgMultiplayer
                 }
                 foreach (Renderer renderer in actor.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
                 UnityEngine.Object.Destroy(actor.gameObject);
-                LogBoth("Bashellisk death view created id=" + id + " packets=" + bashelliskDeathPackets
-                    + " invalid=" + bashelliskDeathInvalid + " frames=" + bashelliskDeathFrames
-                    + " hasFrame=" + (stream.frame != null) + " closed=" + stream.closed);
+                if (stream.view != null)
+                    LogBoth("Bashellisk death view created id=" + id + " packets=" + bashelliskDeathPackets
+                        + " invalid=" + bashelliskDeathInvalid + " frames=" + bashelliskDeathFrames
+                        + " hasFrame=" + (stream.frame != null) + " closed=" + stream.closed);
                 return true;
             }
             catch (Exception error)
