@@ -18,7 +18,7 @@
 
 ## 第 9 项：Steam 官方能力（第 8 项之后，按规范与实测逐项评估）
 
-- 9a. 原生桥 Sockets 配置 SendRateMin/Max 与帧末显式 Flush；公开房强制 SDR、不暴露公网 IP，好友房允许 ICE 直连。即时控制不等待帧末。
+- 9a. 原生桥 Sockets 可调 `SendRateMin/Max`，帧末显式 `FlushMessagesOnConnection()`；按房型配置 `P2P_Transport_ICE_Enable`：公开房强制 SDR、不暴露公网 IP，好友房允许 ICE 直连。控制和心跳不等帧末。
 - 9b. 主菜单 Steam 就绪时尽早异步预热 `InitRelayNetworkAccess`。
 - 9c. 浏览器以 `GetLocalPingLocation` / `EstimatePingTimeBetweenTwoLocations` 零建连估计延迟并排序，区分未知与实测；不兼容房灰显、不可加入。
 - 9d. Rich Presence 发布 `steam_player_group`、`steam_player_group_size`、`connect`；满员/禁入清 `connect`，离房 `ClearRichPresence`。邀请仍须正常准入。
