@@ -68,6 +68,17 @@ namespace EtgMultiplayer
         private bool hosting = true, sessionStarted = true, IsClient;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1], secretStairsRemoteDwell = new float[MaxPeers + 1];
         private int bossTicks, entryTicks, yellowTicks, passiveTicks;
+        private readonly List<int> localMasteryCreditedFloors = new List<int>(), localForgeClearCreditedFloors = new List<int>(), fireplaceExtinguishRequestAt = new List<int>(), clientChestFuseTimedOut = new List<int>(), gungeonEggRequestAt = new List<int>();
+        private void ClearMasteryTemplates() { }
+#if BASELINE || FIRST_STAGGERED
+        private HellDragZoneController[] HellInputs { get { return cachedHellDragZones; } }
+        private SecretFloorInteractableController[] SecretInputs { get { return cachedSecretInteractables; } }
+        private void ForceScan() { RefreshHiddenFloorCacheIfNeeded(true); }
+#else
+        private HellDragZoneController[] HellInputs { get { return hiddenFloorCache.HellDragZones; } }
+        private SecretFloorInteractableController[] SecretInputs { get { return hiddenFloorCache.SecretInteractables; } }
+        private void ForceScan() { hiddenFloorCache.RefreshIfNeeded(hostFloorCounter, true); }
+#endif
         private bool IsSlotDownOrDeadForMastery(int slot) { return remotePlayers[slot].down; }
         private static RoomHandler RemoteRoomAt(Peer peer, Dungeon dungeon) { return peer.hasPos ? peer.room : null; }
         private static RoomHandler ResolveHiddenFloorRoom(Component obj, Dungeon dungeon) { return obj.room; }
@@ -100,7 +111,7 @@ namespace EtgMultiplayer
             Check(Resources.Calls.All(t => t == typeof(SellCellController)), "drop searched unrelated kinds");
             return Resources.Calls.Count;
         }
-        public static void RunCacheFixture(bool baseline)
+        public static void RunCacheFixture(bool baseline, bool firstStaggered)
         {
             var p = new EtgMultiplayerPlugin(); var gm = GameManager.Instance; var room = new RoomHandler();
             gm.Dungeon.data.rooms.Add(room);
@@ -122,7 +133,7 @@ namespace EtgMultiplayer
             float start = 2f;
             Check(p.TickAt(start) == 9 && Kinds.All(t => Resources.Calls.Contains(t)), "first peer snapshot");
             Check(real.All(o => o.gameObject.active == !(o is HellDragZoneController)) && !prefabs.Any(o => o.gameObject.active), "eight asleep wake targets, not prefab or hell zone");
-            Check(p.cachedHellDragZones.Contains((HellDragZoneController)real[4]), "hell entry input");
+            Check(p.HellInputs.Contains((HellDragZoneController)real[4]), "hell entry input");
             int warmDrop = p.Drop(handle); Check(warmDrop == 0, "warm sell request");
 
             // [2,7], full snapshot at start excluded. Record actual ticks; round only when displaying.
@@ -144,7 +155,7 @@ namespace EtgMultiplayer
             Resources.Loaded.RemoveRange(0, real.Count); // removed instances must disappear from snapshots
             int lateCalls = 0; for (int f = 1; f <= 30; f++) lateCalls += p.TickAt(7f + f/60f);
             Check(lateCalls == 9 && late.All(o => o.gameObject.active == !(o is HellDragZoneController)) && !clusterSecret.gameObject.active, "same room late objects");
-            Check(p.cachedHellDragZones.Contains((HellDragZoneController)late[4]) && !p.cachedHellDragZones.Contains((HellDragZoneController)real[4]) && p.cachedSecretInteractables.Contains(clusterSecret), "late, removed and cluster entries");
+            Check(p.HellInputs.Contains((HellDragZoneController)late[4]) && !p.HellInputs.Contains((HellDragZoneController)real[4]) && p.SecretInputs.Contains(clusterSecret), "late, removed and cluster entries");
             peer.room = cluster; int onMove = p.TickAt(7.51f); Check(onMove == 0 && clusterSecret.gameObject.active, "moving peer uses cache each tick");
             int missed = p.TickAt(7.64f); Check(missed == (baseline ? 0 : 2), "two due slots caught up");
             int longGap = p.TickAt(8.25f); Check(longGap == 9 && Resources.Calls.Distinct().Count() == 9, "long gap scans once per kind");
@@ -156,10 +167,34 @@ namespace EtgMultiplayer
             if (!baseline) Check(p.abbeyRemoteDwell[2] == 0 && p.secretStairsRemoteDwell[2] == 0, "don't carry stopped dwell");
             peer.down = false; int rejoin = p.TickAt(8.27f); Check(rejoin == (baseline ? 0 : 9), "rejoin before TTL");
             p.hostFloorCounter++; peer.floor++; Check(p.TickAt(8.28f) == 9, "new floor even before prior TTL");
-            Resources.Calls.Clear(); p.RefreshHiddenFloorCacheIfNeeded(true);
+            Resources.Calls.Clear(); p.ForceScan();
             Check(Resources.Calls.Count == 9 && Resources.Calls.Distinct().Count() == 9, "explicit force");
+            p.ClearMasteryAndHiddenFloorState();
+            Check(p.HellInputs.Length == 0 && p.SecretInputs.Length == 0 && p.Drop(handle) == 1, "reset releases snapshots, sell falls back");
+            Check(p.TickAt(8.29f) == 9, "reset forces complete rediscovery before TTL");
             Console.WriteLine("late same-room/cluster 0.5s={0}, move={1}, missed slots={2}, long gap={3}, rejoin={4}, floor/force=9/9; sell cold/warm/idle={5}/{6}/{7}", lateCalls, onMove, missed, longGap, rejoin, coldDrop, warmDrop, idleDrop);
-            Console.WriteLine("PASS " + (baseline ? "baseline" : "candidate") + " CLR proxy: no Unity CPU, GC or frame-time measurement");
+            // B exists but has no scene sell cell when the staggered Sell slot first runs (~0.23s).
+            // Load its sleeping cell at 0.30s. The old all-at-once cache sees it at 0.50s;
+            // the first staggered version won't revisit Sell until ~0.73s. Drop is synchronous.
+            Resources.Loaded.Clear(); gm.Dungeon.data.rooms.Clear();
+            var q = new EtgMultiplayerPlugin(); var a = new RoomHandler(); var b = new RoomHandler();
+            gm.Dungeon.data.rooms.Add(a); gm.Dungeon.data.rooms.Add(b);
+            var buyer = new Peer { assignedSlot = 1, hasPos = true, room = a, floor = 1 };
+            q.remotePlayers.Add(1, buyer); q.peers.Add(handle, buyer);
+            var other = new SellCellController { room = a }; other.gameObject.scene.valid = true;
+            var prefab = new SellCellController { room = b };
+            Resources.Loaded.Add(other); Resources.Loaded.Add(prefab);
+            for (int f = 0; f < 18; f++) q.TickAt(f / 60f);
+            var target = new SellCellController { room = b }; target.gameObject.scene.valid = true;
+            Resources.Loaded.Add(target);
+            for (int f = 18; f <= 33; f++) q.TickAt(f / 60f);
+            Check(!target.gameObject.active, "late room B is still asleep before the request");
+            buyer.room = b;
+            int missQueries = q.Drop(handle);
+            Check(missQueries == (baseline || firstStaggered ? 0 : 1) && target.gameObject.active == !firstStaggered && !prefab.gameObject.active, "warm cache (room A + invalid B), first drop in late B");
+            Console.WriteLine("first drop at 0.55s: synchronous Sell queries={0}, late B awake={1}", missQueries, target.gameObject.active);
+            Check(q.Drop(handle) == 0 && target.gameObject.active == !firstStaggered, "next drop uses the refreshed snapshot");
+            Console.WriteLine("PASS " + (baseline ? "baseline" : firstStaggered ? "first staggered (known B miss)" : "candidate") + " CLR proxy: no Unity CPU, GC or frame-time measurement");
         }
     }
 }

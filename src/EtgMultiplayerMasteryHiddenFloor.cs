@@ -328,6 +328,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> localMasteryCreditedFloors = new HashSet<int>();
         private readonly HashSet<int> localForgeClearCreditedFloors = new HashSet<int>();
 
+        private readonly HiddenFloorSceneCache hiddenFloorCache = new HiddenFloorSceneCache();
         private bool masteryHiddenFloorTransitionTriggered;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1];
         private readonly float[] secretStairsRemoteDwell = new float[MaxPeers + 1];
@@ -2405,11 +2406,30 @@ namespace EtgMultiplayer
             }
         }
 
+        private void TickHiddenFloorForLivingRemotes(GameManager gm)
+        {
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                Peer remote;
+                if (!TryLivingRemotePos(slot, out remote)) continue;
+                hiddenFloorCache.RefreshIfNeeded(hostFloorCounter, false);
+                WakeOccupiedHiddenFloorRooms(gm.Dungeon);
+                TickRemoteHiddenFloorEntries(gm, gm.Dungeon);
+                return;
+            }
+            // No consumer until a living peer returns; don't carry partial stair dwell across the gap.
+            if (hiddenFloorCache.Invalidate())
+            {
+                Array.Clear(abbeyRemoteDwell, 0, abbeyRemoteDwell.Length);
+                Array.Clear(secretStairsRemoteDwell, 0, secretStairsRemoteDwell.Length);
+            }
+        }
+
         private void WakeOccupiedHiddenFloorRooms(Dungeon dungeon)
         {
-            for (int i = 0; i < cachedCrestDoors.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.CrestDoors.Length; i++)
             {
-                CrestDoorController door = cachedCrestDoors[i];
+                CrestDoorController door = hiddenFloorCache.CrestDoors[i];
                 if (door == null || !door.gameObject.scene.IsValid()) continue;
                 RoomHandler room = ResolveHiddenFloorRoom(door, dungeon);
                 if (AnyLivingRemoteInRoom(room, dungeon))
@@ -2418,9 +2438,9 @@ namespace EtgMultiplayer
                     RegisterCrestDoor(door, dungeon);
                 }
             }
-            for (int i = 0; i < cachedSecretInteractables.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.SecretInteractables.Length; i++)
             {
-                SecretFloorInteractableController secret = cachedSecretInteractables[i];
+                SecretFloorInteractableController secret = hiddenFloorCache.SecretInteractables[i];
                 if (secret == null || !secret.gameObject.scene.IsValid()) continue;
                 RoomHandler room = secret.GetAbsoluteParentRoom() ?? ResolveHiddenFloorRoom(secret, dungeon);
                 if (AnyLivingRemoteInRoom(room, dungeon))
@@ -2428,9 +2448,9 @@ namespace EtgMultiplayer
                     WakeHiddenFloorRoom(room, secret.transform);
                 }
             }
-            for (int i = 0; i < cachedFireplaces.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.Fireplaces.Length; i++)
             {
-                FireplaceController fp = cachedFireplaces[i];
+                FireplaceController fp = hiddenFloorCache.Fireplaces[i];
                 if (fp == null || !fp.gameObject.scene.IsValid()) continue;
                 RoomHandler room = ResolveHiddenFloorRoom(fp, dungeon);
                 if (AnyLivingRemoteInRoom(room, dungeon))
@@ -2439,9 +2459,9 @@ namespace EtgMultiplayer
                     RegisterFireplaceBinding(fp, dungeon);
                 }
             }
-            for (int i = 0; i < cachedRatTrapdoors.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.RatTrapdoors.Length; i++)
             {
-                ResourcefulRatMinesHiddenTrapdoor trapdoor = cachedRatTrapdoors[i];
+                ResourcefulRatMinesHiddenTrapdoor trapdoor = hiddenFloorCache.RatTrapdoors[i];
                 if (trapdoor == null || !trapdoor.gameObject.scene.IsValid()) continue;
                 RoomHandler room = ResolveHiddenFloorRoom(trapdoor, dungeon);
                 if (AnyLivingRemoteInRoom(room, dungeon))
@@ -2450,9 +2470,9 @@ namespace EtgMultiplayer
                     BindRatTrapdoor(trapdoor);
                 }
             }
-            for (int i = 0; i < cachedSellCells.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.SellCells.Length; i++)
             {
-                SellCellController sell = cachedSellCells[i];
+                SellCellController sell = hiddenFloorCache.SellCells[i];
                 if (sell == null || !sell.gameObject.scene.IsValid()) continue;
                 RoomHandler room = sell.GetAbsoluteParentRoom() ?? ResolveHiddenFloorRoom(sell, dungeon);
                 if (AnyLivingRemoteInRoom(room, dungeon))
@@ -2460,9 +2480,9 @@ namespace EtgMultiplayer
                     WakeHiddenFloorRoom(room, sell.transform);
                 }
             }
-            for (int i = 0; i < cachedSimpleSecretSwitches.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.SimpleSecretSwitches.Length; i++)
             {
-                SimpleSecretRoomTrigger sw = cachedSimpleSecretSwitches[i];
+                SimpleSecretRoomTrigger sw = hiddenFloorCache.SimpleSecretSwitches[i];
                 if (sw == null || !sw.gameObject.scene.IsValid()) continue;
                 RoomHandler room = ResolveHiddenFloorRoom(sw, dungeon);
                 if (AnyLivingRemoteInRoom(room, dungeon))
@@ -2470,9 +2490,9 @@ namespace EtgMultiplayer
                     WakeHiddenFloorRoom(room, sw.transform);
                 }
             }
-            for (int i = 0; i < cachedBabyDragunJails.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.BabyDragunJails.Length; i++)
             {
-                BabyDragunJailController jail = cachedBabyDragunJails[i];
+                BabyDragunJailController jail = hiddenFloorCache.BabyDragunJails[i];
                 if (jail == null || !jail.gameObject.scene.IsValid()) continue;
                 RoomHandler room = ResolveHiddenFloorRoom(jail, dungeon);
                 if (AnyLivingRemoteInRoom(room, dungeon))
@@ -2480,9 +2500,9 @@ namespace EtgMultiplayer
                     WakeHiddenFloorRoom(room, jail.transform);
                 }
             }
-            for (int i = 0; i < cachedDemonFaces.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.DemonFaces.Length; i++)
             {
-                DemonFaceController face = cachedDemonFaces[i];
+                DemonFaceController face = hiddenFloorCache.DemonFaces[i];
                 if (face == null || !face.gameObject.scene.IsValid()) continue;
                 RoomHandler room = ResolveHiddenFloorRoom(face, dungeon);
                 if (AnyLivingRemoteInRoom(room, dungeon))
@@ -2542,9 +2562,9 @@ namespace EtgMultiplayer
         {
             if (hostFloorLoading || masteryHiddenFloorTransitionTriggered) return;
 
-            for (int i = 0; i < cachedCrestDoors.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.CrestDoors.Length; i++)
             {
-                CrestDoorController door = cachedCrestDoors[i];
+                CrestDoorController door = hiddenFloorCache.CrestDoors[i];
                 if (door == null || !door.gameObject.scene.IsValid()) continue;
                 bool isOpen = MasteryCrestOpenField != null && (bool)MasteryCrestOpenField.GetValue(door);
                 FsmBool cryo = MasteryCrestCryoField != null ? MasteryCrestCryoField.GetValue(door) as FsmBool : null;
@@ -2583,9 +2603,9 @@ namespace EtgMultiplayer
                 }
             }
 
-            for (int i = 0; i < cachedSecretInteractables.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.SecretInteractables.Length; i++)
             {
-                SecretFloorInteractableController secret = cachedSecretInteractables[i];
+                SecretFloorInteractableController secret = hiddenFloorCache.SecretInteractables[i];
                 if (secret == null || !secret.gameObject.scene.IsValid() || string.IsNullOrEmpty(secret.targetLevelName)) continue;
                 bool validForUse = MasterySecretValidMethod != null && (bool)MasterySecretValidMethod.Invoke(secret, null);
                 bool hasOpened = !secret.IsResourcefulRatPit
@@ -2633,9 +2653,9 @@ namespace EtgMultiplayer
 
             if (dungeon.tileIndices != null && dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON)
             {
-                for (int i = 0; i < cachedSellCells.Length; i++)
+                for (int i = 0; i < hiddenFloorCache.SellCells.Length; i++)
                 {
-                    SellCellController sell = cachedSellCells[i];
+                    SellCellController sell = hiddenFloorCache.SellCells[i];
                     if (sell == null || !sell.gameObject.scene.IsValid()) continue;
                     bool exploded = MasterySellExplodedField != null && (bool)MasterySellExplodedField.GetValue(sell);
                     bool grateBroken = sell.CellTopSprite == null
@@ -2673,9 +2693,9 @@ namespace EtgMultiplayer
                 }
             }
 
-            for (int i = 0; i < cachedHellDragZones.Length; i++)
+            for (int i = 0; i < hiddenFloorCache.HellDragZones.Length; i++)
             {
-                HellDragZoneController hell = cachedHellDragZones[i];
+                HellDragZoneController hell = hiddenFloorCache.HellDragZones[i];
                 if (hell == null || !hell.gameObject.scene.IsValid()) continue;
                 bool holeActive = MasteryHellHoleActiveField != null && (bool)MasteryHellHoleActiveField.GetValue(hell);
                 bool hasVisited = GameStatsManager.HasInstance
@@ -2995,16 +3015,7 @@ namespace EtgMultiplayer
             ClearMasteryTemplates();
             localMasteryCreditedFloors.Clear();
             localForgeClearCreditedFloors.Clear();
-            cachedCrestDoors = new CrestDoorController[0];
-            cachedSecretInteractables = new SecretFloorInteractableController[0];
-            cachedFireplaces = new FireplaceController[0];
-            cachedSellCells = new SellCellController[0];
-            cachedHellDragZones = new HellDragZoneController[0];
-            cachedRatTrapdoors = new ResourcefulRatMinesHiddenTrapdoor[0];
-            cachedSimpleSecretSwitches = new SimpleSecretRoomTrigger[0];
-            cachedBabyDragunJails = new BabyDragunJailController[0];
-            cachedDemonFaces = new DemonFaceController[0];
-            hiddenFloorCacheFloor = int.MinValue;
+            hiddenFloorCache.Clear();
             fireplaceExtinguishRequestAt.Clear();
             clientChestFuseTimedOut.Clear();
             gungeonEggRequestAt.Clear();
@@ -3044,18 +3055,27 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
             RoomHandler remoteRoom = RemoteRoomAt(connection, gm.Dungeon);
             if (remoteRoom == null) return;
-            SellCellController[] cells = __instance.hiddenFloorCacheFloor == __instance.hostFloorCounter && __instance.cachedSellCells.Length > 0
-                ? __instance.cachedSellCells : Resources.FindObjectsOfTypeAll<SellCellController>();
+            if (__instance.hiddenFloorCache.IsCurrent(__instance.hostFloorCounter)
+                && __instance.WakeSellCellsInRoom(__instance.hiddenFloorCache.SellCells, remoteRoom, gm.Dungeon)) return;
+            // A drop is not replayed next tick. A warm cache from other rooms cannot answer a room-local miss.
+            __instance.WakeSellCellsInRoom(__instance.hiddenFloorCache.RefreshSellCells(), remoteRoom, gm.Dungeon);
+        }
+
+        private bool WakeSellCellsInRoom(SellCellController[] cells, RoomHandler remoteRoom, Dungeon dungeon)
+        {
+            bool found = false;
             for (int i = 0; i < cells.Length; i++)
             {
                 SellCellController sell = cells[i];
                 if (sell == null || !sell.gameObject.scene.IsValid()) continue;
-                RoomHandler sellRoom = sell.GetAbsoluteParentRoom() ?? ResolveHiddenFloorRoom(sell, gm.Dungeon);
+                RoomHandler sellRoom = sell.GetAbsoluteParentRoom() ?? ResolveHiddenFloorRoom(sell, dungeon);
                 if (sellRoom == remoteRoom)
                 {
-                    __instance.WakeHiddenFloorRoom(sellRoom, sell.transform);
+                    WakeHiddenFloorRoom(sellRoom, sell.transform);
+                    found = true;
                 }
             }
+            return found;
         }
 
         private static void TryResolveSleepingDoorObjectPostfix(EtgMultiplayerPlugin __instance, byte doorClass,

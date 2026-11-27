@@ -1,74 +1,86 @@
-using System;
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class HiddenFloorSceneCache
     {
-        private CrestDoorController[] cachedCrestDoors = new CrestDoorController[0];
-        private SecretFloorInteractableController[] cachedSecretInteractables = new SecretFloorInteractableController[0];
-        private FireplaceController[] cachedFireplaces = new FireplaceController[0];
-        private SellCellController[] cachedSellCells = new SellCellController[0];
-        private HellDragZoneController[] cachedHellDragZones = new HellDragZoneController[0];
-        private ResourcefulRatMinesHiddenTrapdoor[] cachedRatTrapdoors = new ResourcefulRatMinesHiddenTrapdoor[0];
-        private SimpleSecretRoomTrigger[] cachedSimpleSecretSwitches = new SimpleSecretRoomTrigger[0];
-        private BabyDragunJailController[] cachedBabyDragunJails = new BabyDragunJailController[0];
-        private DemonFaceController[] cachedDemonFaces = new DemonFaceController[0];
+        internal CrestDoorController[] CrestDoors { get; private set; }
+        internal SecretFloorInteractableController[] SecretInteractables { get; private set; }
+        internal FireplaceController[] Fireplaces { get; private set; }
+        internal SellCellController[] SellCells { get; private set; }
+        internal HellDragZoneController[] HellDragZones { get; private set; }
+        internal ResourcefulRatMinesHiddenTrapdoor[] RatTrapdoors { get; private set; }
+        internal SimpleSecretRoomTrigger[] SimpleSecretSwitches { get; private set; }
+        internal BabyDragunJailController[] BabyDragunJails { get; private set; }
+        internal DemonFaceController[] DemonFaces { get; private set; }
 
-        private const int HiddenFloorKindCount = 9;
-        private int hiddenFloorCacheFloor = int.MinValue;
-        private double hiddenFloorScanStart;
-        private int hiddenFloorScanSlot;
+        private const int KindCount = 9;
+        private int? floor;
+        private double scanStart;
+        private int scanSlot;
 
-        private void TickHiddenFloorForLivingRemotes(GameManager gm)
+        internal HiddenFloorSceneCache() { Clear(); }
+
+        internal void Clear()
         {
-            for (int slot = 1; slot <= MaxPeers; slot++)
-            {
-                Peer remote;
-                if (!TryLivingRemotePos(slot, out remote)) continue;
-                RefreshHiddenFloorCacheIfNeeded(false);
-                WakeOccupiedHiddenFloorRooms(gm.Dungeon);
-                TickRemoteHiddenFloorEntries(gm, gm.Dungeon);
-                return;
-            }
-            if (hiddenFloorCacheFloor == int.MinValue) return;
-            // No consumer until a living peer returns; don't carry partial stair dwell across the gap.
-            hiddenFloorCacheFloor = int.MinValue;
-            Array.Clear(abbeyRemoteDwell, 0, abbeyRemoteDwell.Length);
-            Array.Clear(secretStairsRemoteDwell, 0, secretStairsRemoteDwell.Length);
+            floor = null;
+            CrestDoors = new CrestDoorController[0];
+            SecretInteractables = new SecretFloorInteractableController[0];
+            Fireplaces = new FireplaceController[0];
+            SellCells = new SellCellController[0];
+            HellDragZones = new HellDragZoneController[0];
+            RatTrapdoors = new ResourcefulRatMinesHiddenTrapdoor[0];
+            SimpleSecretSwitches = new SimpleSecretRoomTrigger[0];
+            BabyDragunJails = new BabyDragunJailController[0];
+            DemonFaces = new DemonFaceController[0];
         }
 
-        private void RefreshHiddenFloorCacheIfNeeded(bool force)
+        internal bool Invalidate()
+        {
+            bool wasCurrent = floor.HasValue;
+            floor = null;
+            return wasCurrent;
+        }
+
+        internal bool IsCurrent(int currentFloor) { return floor == currentFloor; }
+
+        internal void RefreshIfNeeded(int currentFloor, bool force)
         {
             double now = Time.unscaledTime;
-            int dueSlot = (int)((now - hiddenFloorScanStart) * (HiddenFloorKindCount / 0.5));
-            if (force || hiddenFloorCacheFloor != hostFloorCounter || dueSlot - hiddenFloorScanSlot >= HiddenFloorKindCount)
+            int dueSlot = (int)((now - scanStart) * (KindCount / 0.5));
+            if (force || floor != currentFloor || dueSlot - scanSlot >= KindCount)
             {
                 // Cold floor, explicit refresh, or an entire missed cycle: one current snapshot per kind.
-                for (int kind = 0; kind < HiddenFloorKindCount; kind++) RefreshHiddenFloorKind(kind);
-                hiddenFloorCacheFloor = hostFloorCounter;
-                hiddenFloorScanStart = now;
-                hiddenFloorScanSlot = 0;
+                for (int kind = 0; kind < KindCount; kind++) RefreshKind(kind);
+                floor = currentFloor;
+                scanStart = now;
+                scanSlot = 0;
                 return;
             }
             // Split the original half-second cycle across ticks. Catch up *all* due kinds on a late tick.
-            while (hiddenFloorScanSlot < dueSlot) RefreshHiddenFloorKind(hiddenFloorScanSlot++ % HiddenFloorKindCount);
+            while (scanSlot < dueSlot) RefreshKind(scanSlot++ % KindCount);
         }
 
-        private void RefreshHiddenFloorKind(int kind)
+        internal SellCellController[] RefreshSellCells()
+        {
+            SellCells = Resources.FindObjectsOfTypeAll<SellCellController>();
+            return SellCells;
+        }
+
+        private void RefreshKind(int kind)
         {
             // Room registries/Start omit sleeping objects. The rat grate can also add rooms after generation.
             switch (kind)
             {
-                case 0: cachedCrestDoors = Resources.FindObjectsOfTypeAll<CrestDoorController>(); break;
-                case 1: cachedSecretInteractables = Resources.FindObjectsOfTypeAll<SecretFloorInteractableController>(); break;
-                case 2: cachedFireplaces = Resources.FindObjectsOfTypeAll<FireplaceController>(); break;
-                case 3: cachedSellCells = Resources.FindObjectsOfTypeAll<SellCellController>(); break;
-                case 4: cachedHellDragZones = Resources.FindObjectsOfTypeAll<HellDragZoneController>(); break;
-                case 5: cachedRatTrapdoors = Resources.FindObjectsOfTypeAll<ResourcefulRatMinesHiddenTrapdoor>(); break;
-                case 6: cachedSimpleSecretSwitches = Resources.FindObjectsOfTypeAll<SimpleSecretRoomTrigger>(); break;
-                case 7: cachedBabyDragunJails = Resources.FindObjectsOfTypeAll<BabyDragunJailController>(); break;
-                case 8: cachedDemonFaces = Resources.FindObjectsOfTypeAll<DemonFaceController>(); break;
+                case 0: CrestDoors = Resources.FindObjectsOfTypeAll<CrestDoorController>(); break;
+                case 1: SecretInteractables = Resources.FindObjectsOfTypeAll<SecretFloorInteractableController>(); break;
+                case 2: Fireplaces = Resources.FindObjectsOfTypeAll<FireplaceController>(); break;
+                case 3: RefreshSellCells(); break;
+                case 4: HellDragZones = Resources.FindObjectsOfTypeAll<HellDragZoneController>(); break;
+                case 5: RatTrapdoors = Resources.FindObjectsOfTypeAll<ResourcefulRatMinesHiddenTrapdoor>(); break;
+                case 6: SimpleSecretSwitches = Resources.FindObjectsOfTypeAll<SimpleSecretRoomTrigger>(); break;
+                case 7: BabyDragunJails = Resources.FindObjectsOfTypeAll<BabyDragunJailController>(); break;
+                case 8: DemonFaces = Resources.FindObjectsOfTypeAll<DemonFaceController>(); break;
             }
         }
     }
