@@ -1443,11 +1443,16 @@ namespace EtgMultiplayer
         // 旧桥可继续服务原有后端；缺此可选导出只表示不能单独预热中继。
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int WarmRelayAccessDelegate();
+        internal T OptionalExport<T>(string name) where T : class
+        {
+            IntPtr address = SteamSocketsPlatform.GetProcAddress(module, name);
+            return address == IntPtr.Zero ? null : (T)(object)Marshal.GetDelegateForFunctionPointer(address, typeof(T));
+        }
+
         internal int WarmRelayAccess()
         {
-            IntPtr address = SteamSocketsPlatform.GetProcAddress(module, "EgmNet_WarmRelayAccess");
-            if (address == IntPtr.Zero) return (int)EgmNetResult.EGMT_ERR_STEAM_EXPORT_MISSING;
-            return ((WarmRelayAccessDelegate)Marshal.GetDelegateForFunctionPointer(address, typeof(WarmRelayAccessDelegate)))();
+            WarmRelayAccessDelegate warm = OptionalExport<WarmRelayAccessDelegate>("EgmNet_WarmRelayAccess");
+            return warm == null ? (int)EgmNetResult.EGMT_ERR_STEAM_EXPORT_MISSING : warm();
         }
 
         // relay / authentication 预热（计划 6.1 第 3 步）。两个 availability 只是上报，

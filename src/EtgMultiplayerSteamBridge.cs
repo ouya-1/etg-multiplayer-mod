@@ -897,6 +897,7 @@ namespace EtgMultiplayer
         {
             CancelSteamMembershipRecovery();
             CancelSteamDirectory();
+            directoryLocations.Dispose();
             foreach (CallResult<LobbyCreated_t> call in steamPendingCreates) call.Cancel();
             foreach (CallResult<LobbyEnter_t> call in steamPendingJoins) call.Cancel();
             steamPendingCreates.Clear();
@@ -1732,6 +1733,9 @@ namespace EtgMultiplayer
             {
                 try { SteamMatchmaking.SetLobbyJoinable(steamLobbyId, false); }
                 catch (Exception error) { steamError = error.Message; }
+                // Steam may transfer this lobby to another owner when we leave.
+                try { SteamMatchmaking.DeleteLobbyData(steamLobbyId, SteamLobbyMetadata.PingLocationKey); }
+                catch (Exception) { } // Removing display data must never prevent LeaveLobby.
             }
             // 计划 7.4 第 7 步：清理逐步隔离——前一步抛异常不允许跳过后面的清理。
             try

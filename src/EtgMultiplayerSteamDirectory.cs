@@ -27,13 +27,6 @@ namespace EtgMultiplayer
         }
     }
 
-    public sealed class SteamRoomListing
-    {
-        public string Id, Name, Host, Phase, Visibility, Mode;
-        public int Members, Capacity, Proto;
-        public bool Compatible, Joinable;
-    }
-
     public partial class EtgMultiplayerPlugin
     {
         private const string DiscoveryMod = "etg-multiplayer";
@@ -44,8 +37,11 @@ namespace EtgMultiplayer
         private Callback<LobbyDataUpdate_t> directoryDataUpdate;
         private readonly HashSet<ulong> directoryPending = new HashSet<ulong>();
         private readonly List<SteamRoomListing> directoryIncoming = new List<SteamRoomListing>();
-        private bool directoryVisible, directoryBusy, directoryFriends, directoryOnlyJoinable = true;
-        private bool directoryOnlyCompatible = true, directoryNearby;
+        private bool directoryVisible, directoryBusy, directoryFriends, directoryOnlyJoinable;
+        private bool directoryOnlyCompatible, directoryNearby;
+        private const float DirectoryRefreshSeconds = 15f;
+        private readonly SteamDirectoryLocations directoryLocations = new SteamDirectoryLocations();
+        private float directoryMarkerAt;
         private int directoryGeneration;
         private float directoryDeadline, directoryRefreshAt, directoryNextClick;
         private string directoryError = "", directoryJoinTarget = "";
@@ -167,6 +163,12 @@ namespace EtgMultiplayer
 
         private void TickSteamRoomPublication()
         {
+            if (SteamHasLobby && Time.unscaledTime >= directoryMarkerAt)
+            {
+                directoryMarkerAt = Time.unscaledTime + DirectoryRefreshSeconds;
+                if (SteamIsHostSide()) directoryLocations.Publish(steamLobbyId,
+                    steamRoomVisibility == SteamRoomVisibility.Public, SteamSocketsBridgeRoot());
+            }
             if (!steamRoomPublicationPending || Time.unscaledTime < steamRoomPublicationAt
                 || !SteamHasLobby || !SteamIsHostSide()) return;
             // Retry the current gameplay phase, not a failed transition that may
@@ -250,6 +252,7 @@ namespace EtgMultiplayer
                 if (!SteamMatchmaking.SetLobbyType(steamLobbyId, type))
                 { SetSteamRoomJoinable(true, "lobby"); return false; }
                 steamRoomVisibility = next;
+                directoryLocations.Publish(steamLobbyId, next == SteamRoomVisibility.Public, SteamSocketsBridgeRoot());
                 if (SetSteamRoomJoinable(true, "lobby"))
                 {
                     SetSteamNotice(next == SteamRoomVisibility.Public
@@ -329,14 +332,12 @@ namespace EtgMultiplayer
             uint content = LocalContentFingerprint();
             bool compatible = content != 0 && meta.MatchesCapabilities(WireProtocol.CompatibilityRevision, RecoveryFormat,
                 content.ToString("X8"), ActiveSteamTransportCapability);
-            int proto;
-            if (!int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "etgm_proto"), NumberStyles.Integer,
-                CultureInfo.InvariantCulture, out proto)) proto = 0;
             return new SteamRoomListing {
                 Id = id.ToString(CultureInfo.InvariantCulture),
                 Name = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_name"), 64),
                 Host = SteamRoomText.Clean(SteamFriends.GetFriendPersonaName(owner), 48),
-                Members = count, Capacity = cap, Phase = phase, Visibility = visibility, Proto = proto,
+                Members = count, Capacity = cap, Phase = phase, Visibility = visibility, Proto = meta.Protocol,
+                Recovery = meta.Recovery, Backend = meta.TransportCapability, PredictedMs = directoryLocations.Estimate(lobby, visibility),
                 Mode = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_mode"), 16),
                 Compatible = compatible,
                 Joinable = compatible && SteamRejoinRules.CanJoin(meta.Joinable, phase,
@@ -362,12 +363,13 @@ namespace EtgMultiplayer
             { directoryError = SteamAvailabilityDetail(); return; }
             EnsureDirectoryCallback();
             directoryNextClick = Time.unscaledTime + 2f;
-            directoryRefreshAt = Time.unscaledTime + 15f;
+            directoryRefreshAt = Time.unscaledTime + DirectoryRefreshSeconds;
             directoryDeadline = Time.unscaledTime + 10f;
             directoryBusy = true; directoryError = ""; directoryIncoming.Clear(); directoryPending.Clear();
             int generation = ++directoryGeneration;
             try
             {
+                directoryLocations.BeginQuery(SteamSocketsBridgeRoot());
                 if (directoryFriends)
                 {
                     int count = Math.Min(SteamFriends.GetFriendCount(EFriendFlags.k_EFriendFlagImmediate), 500);
@@ -419,14 +421,7 @@ namespace EtgMultiplayer
         private void CompleteDirectory()
         {
             directoryRooms.Clear();
-            // 排序（设计 §5.2）：可加入优先 → 兼容优先 → 人数多优先 → lobby ID 稳定序。
-            directoryIncoming.Sort(delegate(SteamRoomListing a, SteamRoomListing b)
-            {
-                int n = b.Joinable.CompareTo(a.Joinable);
-                if (n == 0) n = b.Compatible.CompareTo(a.Compatible);
-                if (n == 0) n = b.Members.CompareTo(a.Members);
-                return n != 0 ? n : string.CompareOrdinal(a.Id, b.Id);
-            });
+            directoryIncoming.Sort(SteamRoomListing.Compare);
             directoryRooms.AddRange(directoryIncoming);
             directoryBusy = false; directoryError = "";
             directoryCompletedAt = Time.unscaledTime;
@@ -510,7 +505,7 @@ namespace EtgMultiplayer
         {
             steamParticipantBindings.Clear();
             steamRoomPublicationPending = false;
-            steamRoomPublicationAt = 0f;
+            steamRoomPublicationAt = directoryMarkerAt = 0f;
         }
     }
 }

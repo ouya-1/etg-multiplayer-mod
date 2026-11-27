@@ -46,6 +46,8 @@ namespace EtgMultiplayer
         private const string DiscoveryMod = "etg-multiplayer";
         private const int RecoveryFormat = 6;
         private bool directoryFriends;
+        private readonly UnavailableLocations directoryLocations = new UnavailableLocations();
+        private sealed class UnavailableLocations { internal int Estimate(CSteamID lobby, string visibility) { return -1; } }
         public uint Content = 0xA8311B8B;
         // 迁移期两种后端同时在世，所以夹具的能力串必须可设：本类型只编译
         // `EtgMultiplayerSteamDirectory.cs` 里抽出来的三个方法（不含 `EtgMultiplayerMod.cs`），

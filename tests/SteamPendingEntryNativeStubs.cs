@@ -12,6 +12,7 @@ namespace Steamworks
     public static class SteamMatchmaking
     {
         public static int leaves, closed;
+        public static bool DeleteLobbyData(CSteamID lobby, string key) { return false; }
         public static void LeaveLobby(CSteamID lobby) { leaves++; }
         public static bool SetLobbyJoinable(CSteamID lobby, bool joinable)
         { if (!joinable) closed++; return true; }
