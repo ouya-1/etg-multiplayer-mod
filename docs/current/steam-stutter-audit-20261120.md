@@ -4,9 +4,13 @@
 
 基线 `dea93db3`，2026-11-20；关联 #377 / #8。默认后端为 LegacyP2P，Sockets 仅显式启用。开场已 fetch，核对 main、39 张开放功能票、开放 PR 列表与3个里程碑；相关 #377/#8/#23/#248/#860 正文和全部评论另核。父目录 AGENTS 实际缺失，继续使用现行 PowerShell7/禁profile、CodeGraph优先规则。根工作区已有修改保留，本轮在隔离 worktree 编辑。
 
-## 2026-11-27：主菜单 SDR 预热（9b，#1920 在制）
+## 2026-11-27：主菜单 SDR 预热（9b，#1920 / PR #1921）
 
 基线 `1a61f2b2`。Sockets 已在正常 `Update → TickSteamBridge → InstallSteamBridge → InstallSteamSocketsBackend` 路径调用原生 `EgmNet_InitRelay`，不用先建房；原生入口分别启动中继和认证，随后只读状态，不把 `Waiting` 当失败。未就绪时的安装探测原为五秒重试；Legacy 不安装 Sockets context，不能为了预热把回退路径变成依赖 Sockets 整体安装。SDK 1.65 `isteamnetworkingutils.h:63–71,449` 指定异步启动、状态另查；本票不阻塞等待线路，也不以 SDK 启动调用推断建连省时。独立复跑基线的可用性/邀请夹具 34/34；历史对照在内容尚未就绪、内容刷新和空邀请队列等五处按预期失败。这个基线覆盖既有菜单与回调行为，未测 9b 候选。
+
+**实现及独立复验。** 游戏 `SteamManager.Awake` 成功只唤醒原有下一次主循环探测，不在 postfix 里装桥；游戏先就绪时仍由正常安装进入。Sockets 复用原 context；Legacy 每个插件实例最多尝试一次，借可信桥的可选入口 `EgmNet_WarmRelayAccess` 只取 Utils004，不建 Sockets context 或认证。缺桥、旧桥、接口缺失只跳过此次预热。Sockets 去重只在已加载的桥实例内成立，DLL 真正卸载/重载后可能再次请求。独立静核查了游戏原程序集的就绪字段与退出释放；未运行 Unity 或 Steam。
+
+新菜单用例同组 50 项：冻结基线两种后端的提前触发及 Legacy 可选请求计数共 4 败，候选 50/50；旧 34 项对照仍为 5 败。`native/steamnet_bridge/tests/relay_warmup_fixture.cpp` 用 MSVC 编译实际桥代码、SDK v1.65 头及可计数 Utils 替身（沿用 registry fixture；包含路径为桥的 `src`、`include` 与 SDK 头父目录，定义 `POST_FIX`）；13/13，观察到请求 `CheckPingDataUpToDate(1e10f)` 一次、未开 context，测量仍待定时没有等状态。真实托管加载器对旧/新私编桥在无 Steam 的独立进程调用，分别返回缺可选导出 `-5`、无运行时 `-3`，均未装载 Steam。MSVC x64 /MT、ABI5、buildId `2026112702`、29 导出；安装引用 655 源/63 PNG/18 引用，0 错 48 警；合成升级包与整包共 55/55。没有实测公网选路、实际 SDR 就绪时间或首连提速。未用 WINDOW。可用性/全编 scratch 由入口清理；主控临时原生夹具、私编桥和合成包目录非个人所有者，未删或改 ACL，私编桥仍用作下轮集成对照。
 
 ## 2026-11-27：Sockets 连接策略与帧末刷送（9a，#1918 / PR #1919）
 
