@@ -257,6 +257,7 @@ namespace EtgMultiplayer
         // AI 射程语义原样不动。代价：玩家弹幕会飞出原射程（房间有墙，实际表现为"能打满整间"）。
         public static void PlayerShotCreated(Projectile p)
         {
+            if (IsShadowProjectile(p) || IsShadowPlayer(p != null ? p.Owner as GameActor : null)) return;
             if (Instance != null && Instance.sessionStarted && p != null
                 && p.Owner is PlayerController && !p.SkipDistanceElapsedCheck)
             {
@@ -454,6 +455,11 @@ namespace EtgMultiplayer
             if (projectile.Owner != GameManager.Instance.PrimaryPlayer) { playerShotForeignOwner++; return; }
             // Split/secondary shots may bypass the player's post-process callback.
             projectile.SkipDistanceElapsedCheck = true;
+            if (ShadowPlayerGunsEnabled && GameManager.Instance != null
+                && GameManager.Instance.PrimaryPlayer != null
+                && !(GameManager.Instance.PrimaryPlayer is PlayerSpaceshipController)
+                && GameManager.Instance.PrimaryPlayer.CurrentGun != null)
+                return;
             // Beams are carried by the mesh channel (0x79/0x7A) on purpose, so they are skipped
             // here to avoid drawing the same thing twice - counted so "why is my shot missing
             // from 0x77" is answerable.

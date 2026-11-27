@@ -37,14 +37,14 @@ namespace EtgMultiplayer
         // budget produced 601ms frame send times and 64 uncommittable frames on the
         // three-way load).  With atomic frames the send time is bounded by one tick
         // (50ms), and the budget bounds the *throughput* of new frames.
-        private const int MeshSendBytesPerTick = 48 * 1024;
+        private const int MeshSendBytesPerTick = 12 * 1024;
         // R6-P09 calibration (measured): the three-way load asks for ~1000-1280
         // frames/s (~800KB/s) when 128 meshes churn.  Atomic frames make every
         // started frame commit inside one tick (no expiry), so the *throughput* is
         // what has to be capped: 24 frames/tick is half the measured demand, which
         // keeps the newest state ahead of the render without letting the channel
         // spend the whole budget of the link.  Both caps are re-measured below.
-        private const int MeshSendFramesPerTick = 24;
+        private const int MeshSendFramesPerTick = 8;
         private long meshFramesStartedThisTick;
         private const int MaxQueuedMeshSendBytes = 4 * 1024 * 1024;
         private long meshQueuedSendBytes;
@@ -301,6 +301,9 @@ namespace EtgMultiplayer
                 return;
             }
             PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (ShadowPlayerGunsEnabled && player != null
+                && !(player is PlayerSpaceshipController) && player.CurrentGun != null)
+                return;
             foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
             {
                 if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player) continue;
@@ -329,6 +332,9 @@ namespace EtgMultiplayer
         private void DiscoverLocalPlayerMeshesArmListReuse()
         {
             PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (ShadowPlayerGunsEnabled && player != null
+                && !(player is PlayerSpaceshipController) && player.CurrentGun != null)
+                return;
             foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
             {
                 if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player) continue;
@@ -939,7 +945,7 @@ namespace EtgMultiplayer
             if (local.sendQueue.Count == 0)
             {
                 if (local.hasSignature && local.signature == signature
-                    && Time.unscaledTime - local.lastFullSendAttemptAt < 0.25f)
+                    && Time.unscaledTime - local.lastFullSendAttemptAt < 0.35f)
                 {
                     meshSkippedUnchanged++;
                     local.dirty = false;
@@ -1059,7 +1065,7 @@ namespace EtgMultiplayer
             playerMeshTimer -= dt;
             if (playerMeshTimer <= 0f)
             {
-                playerMeshTimer = ProjectileSnapshotInterval;
+                playerMeshTimer = 0.08f;
                 if (LocalVitalsReady()) DiscoverLocalPlayerMeshes();
                 uint sequence = ++playerMeshSequence;
                 if (sequence == 0) sequence = ++playerMeshSequence;
@@ -1128,7 +1134,7 @@ namespace EtgMultiplayer
             scratchTeammateMeshSnapshot.Clear();
             foreach (KeyValuePair<ulong, RemotePlayerMesh> entry in teammateMeshes) scratchTeammateMeshSnapshot.Add(entry);
             foreach (KeyValuePair<ulong, RemotePlayerMesh> pair in scratchTeammateMeshSnapshot)
-                if (Time.unscaledTime - pair.Value.frame.shot.lastPacket > 0.75f) DestroyPlayerMesh(pair.Key);
+                if (Time.unscaledTime - pair.Value.frame.shot.lastPacket > 1.25f) DestroyPlayerMesh(pair.Key);
                 else if (pair.Value.renderer == null) ApplyPlayerMeshVisual(pair.Value);
         }
 

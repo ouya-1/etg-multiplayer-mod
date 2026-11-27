@@ -331,6 +331,7 @@ namespace EtgMultiplayer
             bool ignoreInvulnerabilityFrames, PixelCollider hitPixelCollider, bool ignoreDamageCaps, ref object __state)
         {
             if (Instance == null) return true;
+            if (ShadowPlayerSuppressesDamage(__instance, sourceName)) return false;
             if (Instance.BeforePlayerDamage(__instance, ref __state)) return true;
             return Instance.BeforeEnemyDamage(__instance, damage, direction, sourceName, damageTypes,
                 damageCategory, ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,

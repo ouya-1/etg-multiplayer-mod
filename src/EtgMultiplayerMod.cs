@@ -257,7 +257,9 @@ namespace EtgMultiplayer
             }
             return text.ToString();
         }
-        private const float EnemySnapInterval = 0.1f; // 10Hz enemy snapshots
+        private const float EnemySnapInterval = 1f / 60f; // 60Hz delta enemy snapshots
+        private const float EnemyIdleRefreshInterval = 0.4f;
+        private const float EnemyChildPoseInterval = 0.1f;
         private const float EnemySnapshotTimeout = 3f;
         private long enemyReplicasHeldInOutage;
         // #366: the downlink gap the replica hold can account for (see ReplicaHeldByOutage).
@@ -509,9 +511,10 @@ namespace EtgMultiplayer
             // position to the newest one over one send interval
             public Vector3 prevNetPos;
             public Vector3 netPos;
+            public Vector2 smoothVel;
             public float lastPacketTime = -99f; // arrival freshness, never source render time
             public float lastPoseRenderTime = -99f;
-            public readonly PositionSampleHistory history = new PositionSampleHistory();
+            public readonly PositionSampleHistory history = new PositionSampleHistory(1f / 60f);
             // 2026-10-27 播放缓冲（src/EtgMultiplayerPlayout.cs）：按发送端时间轴插值的远端身体，
             // 与它同一时刻的动画/朝向（pres*），由幽灵驱动每帧取出后交给 DriveGhostAnimation。
             public readonly PlayoutClock playoutClock = new PlayoutClock();
@@ -811,6 +814,9 @@ namespace EtgMultiplayer
         private readonly List<EnemyDeathDescriptor> scratchDeaths = new List<EnemyDeathDescriptor>();
         private readonly List<KeyValuePair<int, EnemyState>> scratchAliveEnemies =
             new List<KeyValuePair<int, EnemyState>>();
+        private readonly List<KeyValuePair<int, EnemyState>> scratchChangedEnemies =
+            new List<KeyValuePair<int, EnemyState>>();
+        private float enemyChildPoseTimer;
         private long positionPacketsIn;
         // F3: player state packets rejected by the per-connection pose
         // sequence watermark (delayed or duplicated datagrams).
@@ -1013,7 +1019,14 @@ namespace EtgMultiplayer
             // interpolation uses the real sample spacing instead of a fixed
             // send interval.  F2: enemy snapshots run at 10Hz, so same-frame
             // backlog drains keep 100ms of source spacing between samples.
-            public readonly PositionSampleHistory history = new PositionSampleHistory(0.1f);
+            public readonly PositionSampleHistory history = new PositionSampleHistory(1f / 60f);
+            public bool hostSnapMoved;
+            public Vector2 smoothVel;
+            public float hostSnapSentAt = -100f;
+            public short hostSnapQuantX, hostSnapQuantY;
+            public byte hostSnapFlags, hostSnapClip, hostSnapFrame, hostSnapShadow, hostSnapBeamHold;
+            public float hostSnapHeight, hostSnapClipFps, hostSnapTimeScale;
+            public EnemyGunPose hostSnapGunPose;
             // #207：SnakeGuy vfx 子物体的独立相位（主机 = 最后发出的采样，客机 = 最后施加的采样；
             // seq wrap-safe）。Transform/Animator/Sprite 是两端的解析缓存；x/y/z/rot/scale 是线上
             // 量化后的 last-sent/last-applied 值，也是证据里子相位行的真源。
@@ -1293,8 +1306,10 @@ namespace EtgMultiplayer
                 "UDP port to listen on. Forward this port on your public IP to host.");
             cfgRemotePort = Config.Bind("Network", "RemotePort", 7777,
                 "UDP port of the peer.");
-            cfgSendRateHz = Config.Bind("Network", "SendRateHz", 20f,
+            cfgSendRateHz = Config.Bind("Network", "SendRateHz", 60f,
                 "Player state packets per second.");
+            cfgShadowPlayerGuns = Config.Bind("Network", "ShadowPlayerGuns", true,
+                "Use isolated shadow PlayerController for remote teammates' guns, beams, and weapon VFX (0Hz player bullets/beams).");
             cfgRemotePlayerArrivalExtrapolation = Config.Bind("Network", "RemotePlayerArrivalExtrapolation", false,
                 "Experimental: use accepted pose arrival age for remote-player visual extrapolation; source velocity and prediction cap stay unchanged.");
             cfgRemotePlayout = Config.Bind("Network", "RemotePlayerPlayout", true,
@@ -1756,6 +1771,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("NPC coop fixes hooks failed: " + e); }
                 try { InstallMasteryAndHiddenFloorHooks(h); }
                 catch (Exception e) { LogBoth("Mastery and hidden floor hooks failed: " + e); }
+                try { InstallShadowPlayerHooks(h); }
+                catch (Exception e) { LogBoth("Shadow player hooks failed: " + e); }
                 InstallSuperhotHooks(h);
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
             }
@@ -2322,6 +2339,7 @@ namespace EtgMultiplayer
             TickPastScene();
             TickClientPilotPastPlay();
             AllocLateProbe();
+            DrawSmoothing.Tick();
             // #248（GO 批准 +1 行）：帧尾 flush 出生批（Update 相位敌人生成之后、同帧末发送）。
             FlushBirthGroupBatch(false);
             if (steamSocketsTransport != null) steamSocketsTransport.FlushFrame();
@@ -4084,7 +4102,7 @@ namespace EtgMultiplayer
                     // 快照只发 `alive`，所以客机永远收不到那一帧 —— 尸体会停在死亡瞬间。
                     // 快照在移除包之前发（见本函数末尾），这一具于是能带出最后一帧位置。
                     // `a.transform` 在对象已销毁时会抛，快照构建没有保护，所以这里先确认还能读。
-                    try { Vector3 last = a.transform.position; alive.Add(kv); }
+                    try { Vector3 last = a.transform.position; kv.Value.hostSnapSentAt = -100f; alive.Add(kv); }
                     catch (Exception) { }
                 }
                 else
@@ -4160,8 +4178,11 @@ namespace EtgMultiplayer
             // #94：快照必须**先于**描述符与移除包发出。这一帧的 `alive` 里包含刚判死的那几具
             // （见上面 dead 分支），客机要先把它们的最终位置记进 `EnemyState`，才能让尸体停对地方；
             // 一旦移除包先到，客机会为这个 id 建墓碑，之后所有快照都被 `IsEnemyTombstoned` 丢弃。
-            for (int start = 0; start < alive.Count; start += EnemySnapshotChunkSize)
-                BroadcastEnemySnapshotChunk(alive, start, Math.Min(EnemySnapshotChunkSize, alive.Count - start));
+            scratchChangedEnemies.Clear();
+            SampleAndFilterEnemySnapshots(alive, scratchChangedEnemies);
+            for (int start = 0; start < scratchChangedEnemies.Count; start += EnemySnapshotChunkSize)
+                BroadcastEnemySnapshotChunk(scratchChangedEnemies, start,
+                    Math.Min(EnemySnapshotChunkSize, scratchChangedEnemies.Count - start));
 
             for (int start = 0; start < removeIds.Count; start += 255)
             {
@@ -4187,7 +4208,103 @@ namespace EtgMultiplayer
                     recentEnemyRemovals.RemoveAt(0);
             }
 
-            BroadcastEnemyChildPose(alive);
+            if (Time.unscaledTime >= enemyChildPoseTimer)
+            {
+                enemyChildPoseTimer = Time.unscaledTime + EnemyChildPoseInterval;
+                BroadcastEnemyChildPose(alive);
+            }
+        }
+
+        private void SampleAndFilterEnemySnapshots(List<KeyValuePair<int, EnemyState>> alive,
+            List<KeyValuePair<int, EnemyState>> changed)
+        {
+            float now = Time.unscaledTime;
+            for (int i = 0; i < alive.Count; i++)
+            {
+                EnemyState state = alive[i].Value;
+                AIActor a = state.actor;
+                Vector3 p = a.transform.position;
+                short qx = (short)Mathf.Clamp(Mathf.Round(p.x * 16f), -32000f, 32000f);
+                short qy = (short)Mathf.Clamp(Mathf.Round(p.y * 16f), -32000f, 32000f);
+                bool flip = false;
+                try { flip = a.sprite != null && a.sprite.FlipX; } catch { }
+                byte clipIdx = 0, frameIdx = 255;
+                float clipFps = 0f;
+                try
+                {
+                    tk2dSpriteAnimator pa = state.animator;
+                    if (pa == null || pa.gameObject != a.gameObject)
+                    {
+                        pa = a.GetComponent<tk2dSpriteAnimator>();
+                        if (pa == null) pa = a.GetComponentInChildren<tk2dSpriteAnimator>();
+                        state.animator = pa;
+                    }
+                    if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
+                    {
+                        int idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
+                        if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
+                        frameIdx = (byte)Mathf.Clamp(pa.CurrentFrame, 0, 255);
+                        clipFps = pa.ClipFps;
+                    }
+                }
+                catch { }
+                bool inactive = !a.gameObject.activeInHierarchy;
+                bool hittable = !inactive && a.specRigidbody != null && a.specRigidbody.enabled
+                    && a.specRigidbody.CollideWithOthers && !a.IsGone;
+                bool visible = a.sprite != null && a.sprite.renderer != null
+                    && a.sprite.renderer.enabled && a.sprite.gameObject.activeInHierarchy;
+                bool gunDrawn, handDrawn;
+                EnemyGunPose weaponPose = SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
+                byte snapFlags = (byte)((flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)
+                    | (gunDrawn ? 0 : EnemySnapFlagGunHidden) | (handDrawn ? 0 : EnemySnapFlagHandHidden)
+                    | (a.IsGone ? EnemySnapFlagGone : 0) | (inactive ? EnemySnapFlagInactive : 0)
+                    | (a.HasBeenEngaged ? EnemySnapFlagEngaged : 0));
+                byte shadowSprite = 255;
+                try
+                {
+                    tk2dBaseSprite shadowSpriteObj = a.ShadowObject != null
+                        ? a.ShadowObject.GetComponent<tk2dBaseSprite>() : null;
+                    if (shadowSpriteObj != null) shadowSprite = (byte)Mathf.Clamp(shadowSpriteObj.spriteId, 0, 254);
+                }
+                catch { }
+                float height = a.sprite != null ? a.sprite.HeightOffGround : 0f;
+                byte beamHold = SampleEnemyBeamHoldActive(state) ? (byte)1 : (byte)0;
+                float timeScale = a.LocalTimeScale;
+
+                bool posMoved = qx != state.hostSnapQuantX || qy != state.hostSnapQuantY;
+                bool dirty = !state.hasPublishedPosition
+                    || now - state.hostSnapSentAt >= EnemyIdleRefreshInterval
+                    || posMoved || state.hostSnapMoved
+                    || snapFlags != state.hostSnapFlags || clipIdx != state.hostSnapClip
+                    || frameIdx != state.hostSnapFrame || shadowSprite != state.hostSnapShadow
+                    || beamHold != state.hostSnapBeamHold
+                    || Mathf.Abs(height - state.hostSnapHeight) > 0.001f
+                    || Mathf.Abs(clipFps - state.hostSnapClipFps) > 0.01f
+                    || Mathf.Abs(timeScale - state.hostSnapTimeScale) > 0.001f
+                    || weaponPose.flags != state.hostSnapGunPose.flags
+                    || weaponPose.rotation != state.hostSnapGunPose.rotation
+                    || weaponPose.heightTier != state.hostSnapGunPose.heightTier
+                    || weaponPose.left != state.hostSnapGunPose.left
+                    || weaponPose.right != state.hostSnapGunPose.right;
+                if (!dirty) continue;
+
+                state.hostSnapSentAt = now;
+                state.hostSnapMoved = posMoved;
+                state.hostSnapQuantX = qx;
+                state.hostSnapQuantY = qy;
+                state.hostSnapFlags = snapFlags;
+                state.hostSnapClip = clipIdx;
+                state.hostSnapFrame = frameIdx;
+                state.hostSnapShadow = shadowSprite;
+                state.hostSnapBeamHold = beamHold;
+                state.hostSnapHeight = height;
+                state.hostSnapClipFps = clipFps;
+                state.hostSnapTimeScale = timeScale;
+                state.hostSnapGunPose = weaponPose;
+                state.publishedPosition = p;
+                state.hasPublishedPosition = true;
+                changed.Add(alive[i]);
+            }
         }
 
         // #205/#212：扫描 `dead` 分支（以及 `FinalizeDeath` 的 postfix）共用的描述符装配。装配带着
@@ -4323,83 +4440,20 @@ namespace EtgMultiplayer
             for (int i = 0; i < n; i++)
             {
                 EnemyState state = alive[start + i].Value;
-                AIActor a = state.actor;
-                Vector3 p = a.transform.position;
-                bool flip = false;
-                try { flip = a.sprite != null && a.sprite.FlipX; } catch { }
-                // v3（附属 E）：`frameIdx` 默认 **255 = "主机这一刻没有当前 clip"**（哨兵）。
-                // 原来默认 0 把"没有 clip"与"clip 0 第 0 帧"在线上混成同一件事：接收端照单施加
-                // `clip 0 / frame 0`，实测 Kill Pillars 主机 `sprite=AK47 sid=77`、客户端被摆到
-                // `shadow_in` 第 0 帧 `sid=278`（恒定的 `77!=278`，见台账 F.202）。255 在真 clip 里
-                // 取不到（ETG 的 clip 帧数 ≤32），接收端见到 255 直接**不施加**（保持复制体现状）。
-                byte clipIdx = 0, frameIdx = 255;
-                float clipFps = 0f;
-                try
-                {
-                    tk2dSpriteAnimator pa = a.GetComponent<tk2dSpriteAnimator>();
-                    if (pa == null) pa = a.GetComponentInChildren<tk2dSpriteAnimator>();
-                    if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
-                    {
-                        int idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
-                        if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
-                        frameIdx = (byte)Mathf.Clamp(pa.CurrentFrame, 0, 255);
-                        clipFps = pa.ClipFps;
-                    }
-                }
-                catch { }
                 ProjectileWire.WriteUInt16(pkt, off, (ushort)alive[start + i].Key);
-                // 位置的分辨率 = **1/16 单位（原生 1 像素）**，且**四舍五入**（不是截断）。
-                // 旧写法是 `(short)Mathf.Clamp(p.x * 8f, …)` ⇒ 1/8 单位分辨率 + 向零截断：
-                // 实机读数（`run=20260923-004555-059` 的 paritysweep，6 具静止实体 × 四端）
-                // 主机 `posX=159.8125` 而 B/C/D 全是 `159.749985`（= 2557/8 截断成 2556 ⇒ 159.75），
-                // x/y 两轴同向偏 -1/16 ⇒ 客户端把每一具敌人画在主机画面的**左上 1 像素**处。
-                // 判据（goal §7.5）要求 x/y 逐位相同，所以这里把分辨率提到 1/16 并四舍五入：
-                // 可表示范围仍是 ±2000 单位（`±32000 / 16`，远超单层地牢的坐标跨度），
-                // 代价是 `MsgEnemySnap` 的既有字节语义变了 ⇒ 见 `WireProtocol.Revision` 的 65→66。
-                ProjectileWire.WriteUInt16(pkt, off + 2, unchecked((ushort)(short)Mathf.Clamp(Mathf.Round(p.x * 16f), -32000f, 32000f)));
-                ProjectileWire.WriteUInt16(pkt, off + 4, unchecked((ushort)(short)Mathf.Clamp(Mathf.Round(p.y * 16f), -32000f, 32000f)));
-                bool inactive = !a.gameObject.activeInHierarchy;
-                bool hittable = !inactive && a.specRigidbody != null && a.specRigidbody.enabled
-                    && a.specRigidbody.CollideWithOthers && !a.IsGone;
-                bool visible = a.sprite != null && a.sprite.renderer != null
-                    && a.sprite.renderer.enabled && a.sprite.gameObject.activeInHierarchy;
-                // Bits 3-4: the authority's own gun/hand renderers, sampled from the same
-                // objects the natives drive (`AIShooter.UpdateGunRenderers/UpdateHandRenderers`),
-                // so a behavior override that outlives its animation is carried too.  See the
-                // "bit3" section of EtgMultiplayerEnemyVisuals.cs for the mechanism.
-                bool gunDrawn, handDrawn;
-                EnemyGunPose weaponPose = SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
-                pkt[off + 6] = (byte)((flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)
-                    | (gunDrawn ? 0 : EnemySnapFlagGunHidden) | (handDrawn ? 0 : EnemySnapFlagHandHidden)
-                    | (a.IsGone ? EnemySnapFlagGone : 0) | (inactive ? EnemySnapFlagInactive : 0)
-                    | (a.HasBeenEngaged ? EnemySnapFlagEngaged : 0));
-                pkt[off + 7] = clipIdx;
-                pkt[off + 8] = frameIdx;
-                // [off+9] 原来是保留字节，revision 67→68 起是**权威端影子的精灵 id**
-                // （`ShadowObject.spriteId`；255 = 这一刻没有影子对象 ⇒ 接收端不动）。
-                // 为什么必须带：影子动画由**行为脚本**驱动（`AttackMoveBehavior.shadowInAnim/
-                // shadowOutAnim`、`GripMasterBehavior`、`GatlingGullIntroDoer`、`BloodbulonController`），
-                // 复制体不跑这些行为，只跟着 prefab 默认贴片 ⇒ 主机 `shadow_east`(14)、客户端恒 4，
-                // 影子形状不同（实测 Bullet Shark，`run=20260923-192633-621`）。
-                byte shadowSprite = 255;
-                try
-                {
-                    tk2dBaseSprite shadowSpriteObj = a.ShadowObject != null
-                        ? a.ShadowObject.GetComponent<tk2dBaseSprite>() : null;
-                    if (shadowSpriteObj != null) shadowSprite = (byte)Mathf.Clamp(shadowSpriteObj.spriteId, 0, 254);
-                }
-                catch { }
-                pkt[off + 9] = shadowSprite;
-                ProjectileWire.WriteSingle(pkt, off + 14, a.sprite != null ? a.sprite.HeightOffGround : 0f);
-                weaponPose.Write(pkt, off);
-                pkt[off + 22] = SampleEnemyBeamHoldActive(state) ? (byte)1 : (byte)0;
-                ProjectileWire.WriteSingle(pkt, off + 24, clipFps);
-                ProjectileWire.WriteSingle(pkt, off + 28, a.LocalTimeScale);
-                // The sequence is the sample's identity for the receiver's per-entity ordering rule.
+                ProjectileWire.WriteUInt16(pkt, off + 2, unchecked((ushort)state.hostSnapQuantX));
+                ProjectileWire.WriteUInt16(pkt, off + 4, unchecked((ushort)state.hostSnapQuantY));
+                pkt[off + 6] = state.hostSnapFlags;
+                pkt[off + 7] = state.hostSnapClip;
+                pkt[off + 8] = state.hostSnapFrame;
+                pkt[off + 9] = state.hostSnapShadow;
+                ProjectileWire.WriteSingle(pkt, off + 14, state.hostSnapHeight);
+                state.hostSnapGunPose.Write(pkt, off);
+                pkt[off + 22] = state.hostSnapBeamHold;
+                ProjectileWire.WriteSingle(pkt, off + 24, state.hostSnapClipFps);
+                ProjectileWire.WriteSingle(pkt, off + 28, state.hostSnapTimeScale);
                 state.sampleSeq++;
                 ProjectileWire.WriteUInt32(pkt, off + 10, state.sampleSeq);
-                state.publishedPosition = p;
-                state.hasPublishedPosition = true;
                 off += EnemySnapshotRecordSize;
             }
             BroadcastWorldPacket(pkt);
@@ -4689,11 +4743,12 @@ namespace EtgMultiplayer
                 // 而收包与 tick 不同步 —— 移除包一到就把 actor 销毁/交给死亡重放时，
                 // actor 很可能还停在插值中途。这里在交出身体之前把最后一个权威位置写进去，
                 // 死亡重放读 `st.actor.transform.position` 时拿到的就是主机停下的地方。
-                if (hadState && st != null && st.actor != null && st.actor.gameObject != null
-                    && st.lastPacket > -50f)
+                if (hadState && st != null && st.actor != null && st.actor.gameObject != null)
                 {
-                    try { st.actor.transform.position = st.net; }
-                    catch (Exception) { }
+                    DrawSmoothing.Clear(st.actor);
+                    if (st.lastPacket > -50f)
+                        try { st.actor.transform.position = st.net; }
+                        catch (Exception) { }
                 }
                 // The terminal descriptor is captured before anything is removed: a
                 // late projectile for this owner resolves its template from the guid,
@@ -4859,7 +4914,6 @@ namespace EtgMultiplayer
             if (enemyTickLog % 300 == 1)
                 LogBoth("enemy tick: driving " + enemyStates.Count + " frozen enemies");
             float interval = EnemySnapInterval;
-            float k = 1f - Mathf.Exp(-16f * dt);
             scratchGoneIds.Clear();
             List<int> gone = scratchGoneIds;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
@@ -4878,6 +4932,7 @@ namespace EtgMultiplayer
                     // 判定见 EnemyReplicaHeldByOutage（#366：按「断流能解释它的静默」判，不与同一时限比；
                     // 下行静默到 PeerTimeout 即视为掉线，全部冻住等恢复）。
                     if (EnemyReplicaHeldByOutage(Time.unscaledTime - lastSeen)) { enemyReplicasHeldInOutage++; continue; }
+                    DrawSmoothing.Clear(st.actor);
                     UnityEngine.Object.Destroy(st.actor.gameObject);
                     gone.Add(kv.Key);
                     continue;
@@ -4886,14 +4941,25 @@ namespace EtgMultiplayer
                 ApplyEnemyPresence(st);
                 Vector3 target = InterpEnemyHistory(st, interval);
                 Vector3 cur = st.actor.transform.position;
-                if ((cur - target).sqrMagnitude > 64f)
+                float distSq = (cur - target).sqrMagnitude;
+                st.actor.transform.position = target;
+                if (distSq >= 2.25f)
                 {
-                    // fell too far behind (floor change, teleport, lag): snap
-                    st.actor.transform.position = target;
+                    st.smoothVel = Vector2.zero;
+                    DrawSmoothing.Clear(st.actor);
+                }
+                else if (distSq > 0.000004f && dt > 0.0001f)
+                {
+                    Vector2 expected = (Vector2)cur + st.smoothVel * dt;
+                    Vector2 err = expected - (Vector2)target;
+                    if (err.sqrMagnitude > 0.0004f)
+                        DrawSmoothing.Corrected(st.actor, expected, target);
+                    Vector2 stepVel = ((Vector2)target - (Vector2)cur) / dt;
+                    st.smoothVel = Vector2.Lerp(st.smoothVel, stepVel, 0.5f);
                 }
                 else
                 {
-                    st.actor.transform.position = Vector3.Lerp(cur, target, k);
+                    st.smoothVel *= 0.5f;
                 }
                 if (st.actor.specRigidbody != null && st.actor.specRigidbody.enabled)
                 {
@@ -4966,6 +5032,7 @@ namespace EtgMultiplayer
                     AIActor doomedActor = doomedState.actor;
                     if (doomedActor == null || doomedActor.gameObject == null) continue;
                     DropReplicaBodyPartsFor(doomedActor);
+                    DrawSmoothing.Clear(doomedActor);
                     try
                     {
                         if (!SpawnManager.Despawn(doomedActor.gameObject))
@@ -5624,6 +5691,7 @@ namespace EtgMultiplayer
         }
         private void ClearEnemies()
         {
+            DrawSmoothing.ClearAll();
             reconnectWait.Clear(this);
             shooterContactCue.Clear();
             ClearCoopPastDuel();
@@ -5821,9 +5889,11 @@ namespace EtgMultiplayer
                         // The body is about to be replaced: its outline (and the material this mod
                         // owns) is released while the body still exists, not after a destroy.
                         ReleasePresentation(p.assignedSlot);
+                        DestroyShadowPeer(p.assignedSlot);
                         RetirePlayerCheeseGhost(p.assignedSlot);
                         RetirePlayerCardboardGhost(p.assignedSlot);
                         ghostBodies.Remove(kv.Key);
+                        DrawSmoothing.Clear(go.transform);
                         UnityEngine.Object.Destroy(go);
                         ghosts.Remove(kv.Key);
                         go = null;
@@ -5889,10 +5959,26 @@ namespace EtgMultiplayer
                         }
                         target.z -= 0.5f; // keep the ghost behind the local player
                         Vector3 cur = go.transform.position;
-                        // 插值播放出来的位置本身就是平滑的，直接用；旧外推路径保留轻量抖动滤波。
-                        float k = played ? 1f : 1f - Mathf.Exp(-20f * dt);
-                        go.transform.position = (cur - target).sqrMagnitude > 64f
-                            ? target : Vector3.Lerp(cur, target, k);
+                        float distSq = (cur - target).sqrMagnitude;
+                        go.transform.position = target;
+                        if (distSq >= 2.25f)
+                        {
+                            p.smoothVel = Vector2.zero;
+                            DrawSmoothing.Clear(go.transform);
+                        }
+                        else if (distSq > 0.000004f && dt > 0.0001f)
+                        {
+                            Vector2 expected = (Vector2)cur + p.smoothVel * dt;
+                            Vector2 err = expected - (Vector2)target;
+                            if (err.sqrMagnitude > 0.0004f)
+                                DrawSmoothing.Corrected(go.transform, expected, target);
+                            Vector2 stepVel = ((Vector2)target - (Vector2)cur) / dt;
+                            p.smoothVel = Vector2.Lerp(p.smoothVel, stepVel, 0.5f);
+                        }
+                        else
+                        {
+                            p.smoothVel *= 0.5f;
+                        }
                         DriveGhostAnimation(p, kv.Key, go);
                         // R8.4: the outline is created once per body (idempotent - the native
                         // manager keeps the child in step with SpriteChanged, nothing is added or
@@ -5901,6 +5987,7 @@ namespace EtgMultiplayer
                         // R8.2/R8.3: the gun uses the same sample time as the body it belongs to
                         // (both are driven from this ghost's interpolated pose in the same tick).
                         UpdateRemoteGunVisual(p, go);
+                        TickShadowPlayer(p, go);
                     }
                 }
                 else if (ghosts.TryGetValue(kv.Key, out go) && go != null)
@@ -5934,6 +6021,7 @@ namespace EtgMultiplayer
                 ghostIdentity.Remove(dead[i]);
                 // The outline and the material this mod created for that body go with it.
                 ReleasePresentation(PeerSlotForKey(dead[i]));
+                DestroyShadowPeer(PeerSlotForKey(dead[i]));
                 RetirePlayerCheeseGhost(PeerSlotForKey(dead[i]));
                 RetirePlayerCardboardGhost(PeerSlotForKey(dead[i]));
                 ghostBodies.Remove(dead[i]);
@@ -6646,6 +6734,8 @@ namespace EtgMultiplayer
 
         private void ClearGhosts()
         {
+            DrawSmoothing.ClearAll();
+            ClearShadowPlayers();
             ClearGhostShots();
             foreach (KeyValuePair<int, GameObject> kv in ghosts)
             {
@@ -10015,6 +10105,8 @@ namespace EtgMultiplayer
             ClearNativeNetworkMenu();
             ClearGhosts();
             ClearEnemies();
+            ClearShadowPlayers();
+            DrawSmoothing.ClearAll();
             // R12：关闭走 adapter（它负责释放 socket 与句柄映射）。
             try { if (udpTransport != null) udpTransport.Dispose(); } catch { }
             udpTransport = null;

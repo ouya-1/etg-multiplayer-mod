@@ -22,11 +22,13 @@ namespace UnityEngine
         public static Vector2 operator /(Vector2 a, float b) { return a * (1f / b); }
         public static implicit operator Vector2(Vector3 a) { return new Vector2(a.x, a.y); }
         public static Vector2 ClampMagnitude(Vector2 a, float b) { return a.magnitude > b ? a * (b / a.magnitude) : a; }
+        public static Vector2 Lerp(Vector2 a, Vector2 b, float t) { t = Mathf.Clamp(t, 0f, 1f); return new Vector2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t); }
     }
     public struct Vector3
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
         public static implicit operator Vector3(Vector2 a) { return new Vector3(a.x, a.y, 0); }
     }
     public struct Quaternion
@@ -49,9 +51,12 @@ namespace UnityEngine
     public static class Time { public static float unscaledTime; public static float timeScale = 1f; }
     public static class Mathf
     {
+        public static float Abs(float a) { return Math.Abs(a); }
+        public static float Max(float a, float b) { return Math.Max(a, b); }
         public static float Clamp(float a, float b, float c) { return Math.Max(b, Math.Min(c, a)); }
         public static int Clamp(int a, int b, int c) { return Math.Max(b, Math.Min(c, a)); }
         public static float Repeat(float a, float b) { return a - (float)Math.Floor(a / b) * b; }
+        public static float DeltaAngle(float current, float target) { float num = Repeat(target - current, 360f); if (num > 180f) num -= 360f; return num; }
         public static int RoundToInt(float v) { return (int)Math.Round(v); }
     }
 }
@@ -104,6 +109,11 @@ public static class StaticReferenceManager
 }
 namespace EtgMultiplayer
 {
+    internal static class DrawSmoothing
+    {
+        public static void Corrected(object c, Vector2 a, Vector2 b) { }
+        public static void Clear(object c) { }
+    }
     public sealed class ProjectileReflectionReplicaState { }
     public sealed class ProjectileReflectionObservation { }
     public sealed class ProjectileReflectionAgunimState { }
@@ -475,7 +485,7 @@ namespace EtgMultiplayer
                         p.Receive(1, (uint)f + 1, 4 * t * t, 0, f % 2 == 0 ? 260 : 0, 0, now, now);
                     }
                     p.Step(now, 1f / 60);
-                    float tDisplay = Math.Max(0, f / 60f - .075f);
+                    float tDisplay = Math.Max(0, f / 60f - ProjectileMotionHistory.Delay);
                     Require(Math.Abs(s.projectile.transform.position.x - 4 * tDisplay * tDisplay) < .004f,
                         "Accelerating bullet diverged from the delayed authoritative curve.");
                 }
@@ -493,7 +503,7 @@ namespace EtgMultiplayer
                             f % 2 == 0 ? 260 : 0, -44, now, now);
                     }
                     p.Step(now, 1f / 60);
-                    float display = Math.Max(0, f / 60f - .075f);
+                    float display = Math.Max(0, f / 60f - ProjectileMotionHistory.Delay);
                     Vector3 actual = s.projectile.transform.position;
                     Require(Math.Abs(actual.x - Math.Min(display, .5f) * 6) < .002f
                         && Math.Abs(actual.y - Math.Max(0, display - .5f) * 6) < .002f,
@@ -510,7 +520,7 @@ namespace EtgMultiplayer
                 p.Step(10.15f, 1f / 60);
                 Require(s.projectile.IsBlackBullet && s.projectile.collidesWithPlayer
                     && s.projectile.baseData.damage == .5f
-                    && Math.Abs(s.projectile.transform.position.x - 1.5f) < .002f,
+                    && Math.Abs(s.projectile.transform.position.x - 20f * (0.15f - ProjectileMotionHistory.Delay)) < .002f,
                     "Black-bullet presentation changed trajectory or combat state.");
                 s.flags &= 0xFE;
                 p.Step(10.17f, 1f / 60);
@@ -546,9 +556,9 @@ namespace EtgMultiplayer
                     float current = s.projectile.transform.position.x;
                     // #246：迟到的权威样本仍可能落在表现钟之后 → 允许 ≤120ms 有界外推
                     // （末段速度 20px/s ⇒ 上界 3 + 20*0.12 = 5.4），但不得回退/瞬移。
-                    Require(current >= previous - .001f && current <= 3f + 20f * .12f + .01f
+                    Require(current >= previous - .001f && current <= 3f + 20f * RemoteProjectileExtrapolationLimit + .01f
                         && s.projectile.specRigidbody.reinitializations == 0,
-                        "Late recovery rewound, extrapolated past 120ms, or wrote a transform teleport.");
+                        "Late recovery rewound, extrapolated past limit, or wrote a transform teleport.");
                     previous = current;
                 }
                 Require(previous >= 3f - .001f, "Late recovery never reached the last authoritative point.");
@@ -716,12 +726,51 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
                 NetworkProjectile s = p.Replica(1);
                 for (int n = 0; n < 3; n++) p.Receive(1, (uint)n + 1, n, 0, 20, 0, 10 + n * .05f, 10 + n * .05f);
-                for (int n = 0; n < 24; n++) p.Step(10.1f + n / 60f, 1f / 60);
-                // #246：短缺口有界外推（≤120ms），超限夹在 newest+120ms 并 HOLD（不飞、不无限补全）。
-                // 末段速度 20px/s ⇒ 2 + 20*0.120 = 4.4px；24 帧（400ms）后必然已到上限。
-                Require(Math.Abs(s.projectile.transform.position.x - 4.4f) < .01f, "Bounded extrapolation exceeded 120ms or kept flying.");
+                // 0Hz 直线续飞：停包 1.0 秒（60 帧）仍稳定沿直线飞到 ~20.56，不掉线也不失控。
+                for (int n = 0; n < 60; n++) p.Step(10.1f + n / 60f, 1f / 60);
+                float expected1s = 2f + 20f * (10.1f + 59f / 60f - ProjectileMotionHistory.Delay - 10.10f);
+                Require(Math.Abs(s.projectile.transform.position.x - expected1s) < .05f,
+                    "0Hz straight-line cruise diverged over 1s silence.");
+                // 超过 RemoteProjectileExtrapolationLimit 上限后封顶 HOLD。
+                s.clock.Align(10.10f + RemoteProjectileExtrapolationLimit + 1.0f);
+                float cx, cy, cz;
+                s.clock.SampleTarget(s.motion, RemoteProjectileExtrapolationLimit, out cx, out cy, out cz);
+                Require(Math.Abs(cx - (2f + 20f * RemoteProjectileExtrapolationLimit)) < .02f,
+                    "Bounded extrapolation exceeded limit.");
                 Require(s.projectile.collidesWithPlayer && s.projectile.baseData.damage == .5f,
                     "Motion smoothing changed damage or collision.");
+            });
+            Case("host-straight-bullet-zero-hz-after-seed", delegate {
+                NetworkProjectile s = new NetworkProjectile {
+                    id = 1, position = new Vector3(0, 0, 0), velocity = new Vector2(10, 0), flags = 2, scale = new Vector2(1, 1)
+                };
+                EtgMultiplayerPlugin.MarkHostProjectileSent(s, 10.00f);
+                int sends = 0;
+                for (int tick = 1; tick <= 60; tick++)
+                {
+                    float now = 10.00f + tick * 0.05f;
+                    s.position = new Vector3(10f * (now - 10.00f), 0f, 0f);
+                    if (EtgMultiplayerPlugin.HostProjectileNeedsSend(s, now))
+                    {
+                        EtgMultiplayerPlugin.MarkHostProjectileSent(s, now);
+                        sends++;
+                    }
+                }
+                Require(sends == 2, "Expected 2 seed sends then 0Hz across 3s straight flight, got " + sends);
+                // 3.05s 时突然 90 度拐弯：超漂移立即发包，下一 tick 补发 1 个测速确认包，随后再次回到 0Hz。
+                Vector3 turnOrigin = new Vector3(30.0f, 0f, 0f);
+                int turnSends = 0;
+                for (int tick = 61; tick <= 80; tick++)
+                {
+                    float now = 10.00f + tick * 0.05f;
+                    s.position = new Vector3(turnOrigin.x, 10f * (now - 13.00f), 0f);
+                    if (EtgMultiplayerPlugin.HostProjectileNeedsSend(s, now))
+                    {
+                        EtgMultiplayerPlugin.MarkHostProjectileSent(s, now);
+                        turnSends++;
+                    }
+                }
+                Require(turnSends == 2, "Expected 1 turn send + 1 reseed confirmation then 0Hz, got " + turnSends);
             });
             Case("wire-layout-remains-compatible", delegate {
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
