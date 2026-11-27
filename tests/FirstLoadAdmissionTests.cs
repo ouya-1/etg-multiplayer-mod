@@ -40,6 +40,14 @@ namespace EtgMultiplayer
         private int broadcasts, steamBinds, forgottenSteamPeers, deferrals, clearedHolds;
         private TransportKind activeTransportKind;
 
+        // Hello also retires drill replays, checkpoint transfers and shot-recipient state.
+        // These effects are outside the seat/identity checks below; do not replace any admission logic.
+        private sealed class CheckpointSender { }
+        private sealed class PlayerShotProductionTarget { }
+        private readonly PlayerShotProductionTarget[] playerShotAcceptedRecipients = new PlayerShotProductionTarget[3];
+        private PlayerShotProductionTarget CapturePlayerShotTarget(Peer peer) { return null; }
+        private bool SamePlayerShotTarget(PlayerShotProductionTarget a, PlayerShotProductionTarget b) { return a == b; }
+        private void CaptureDrillParticipantPosition(Peer peer) { }
         // Recorded boundary effects, deliberately not evidence of actual network delivery.
         private uint LocalContentFingerprint() { return localContent; }
         private void NoteContentDeferral(string side) { deferrals++; }

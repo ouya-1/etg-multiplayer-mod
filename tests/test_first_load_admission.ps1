@@ -207,7 +207,9 @@ try {
     $common = @(); foreach ($name in $constants) { $common += Get-PluginField $name }
     $common += Get-Declaration 'Mod' 'EtgMultiplayerPlugin' 'Enum' 'TransportKind'
     $peerFields = @('handle', 'participantId', 'processIdentity', 'admissionAttempt', 'assignedSlot', 'lastRx',
-        'contentVerified', 'recoveryRequired', 'hostResumeRequired', 'loadedFloor', 'originBinding')
+        'contentVerified', 'recoveryRequired', 'hostResumeRequired', 'loadedFloor', 'originBinding',
+        'drillRoomReplayCursor', 'drillRoomAcknowledgedCursor', 'drillRoomRetryAt', 'drillRoomReplayCut',
+        'drillRoomReplayStarted', 'checkpointDeflate', 'hostResumeSender')
     $peer = @(); foreach ($name in $peerFields) { $peer += Get-Declaration 'Mod' 'Peer' 'Field' $name }
     $common += "private sealed class Peer {`n$($peer -join "`n")`n}"
     foreach ($name in @('PendingLobbyRemoval')) { $common += Get-Declaration 'Removal' 'EtgMultiplayerPlugin' 'Class' $name }
