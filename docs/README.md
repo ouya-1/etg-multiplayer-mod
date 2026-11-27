@@ -9,6 +9,7 @@
 | 文档 | 用途 |
 |---|---|
 | [开发验证](current/DEVELOPMENT.md) | 构建、夹具入口及本地依赖 |
+| [四人协作](current/team-signals.md) | 未发行源码的队友方位、地图标点与无麦轮盘操作 |
 | [Gitea协作](current/GITEA_WORKFLOW.md) | 实时API、明确路径提交与同步 |
 | [实机长期授权](current/NATIVE_TEST_AUTHORIZATION.md) | 授权原话和受控测试边界；排期以当前Goal为准 |
 | [local清理入口](current/issue20-execution-20261012.md) | 现役保护边界；根AGENTS最新修订优先 |
