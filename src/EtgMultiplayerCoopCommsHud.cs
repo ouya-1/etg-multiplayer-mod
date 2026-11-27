@@ -77,7 +77,14 @@ namespace EtgMultiplayer
                     float scale = p.HudScale();
                     if ((mouse - openingMouse).sqrMagnitude >= 16f * scale * scale) moved = true;
                     Vector2 direction = mouse - camera.pixelRect.center;
-                    selected = moved && direction.sqrMagnitude > 24f * 24f * scale * scale ? Sector(direction, 6) : -1;
+                    selected = -1;
+                    if (moved)
+                    {
+                        Vector2 pointer = new Vector2(direction.x, -direction.y);
+                        selected = direction.sqrMagnitude > 24f * 24f * scale * scale ? Sector(direction, English.Length) : -1;
+                        for (int i = -1; i < English.Length; i++)
+                            if (WheelCard(i, Vector2.zero, scale).Contains(pointer)) { selected = i; break; }
+                    }
                     if (Input.GetKeyUp(KeyCode.T))
                     {
                         wheelOpen = false;
@@ -235,16 +242,22 @@ namespace EtgMultiplayer
                 UiTheme.Label(new Rect(badge.x + 23f * scale, badge.y, w - 23f * scale, h), slotLabels[slot], Mathf.RoundToInt(14f * scale), ink, TextAnchor.MiddleCenter, true);
             }
 
+            private static Rect WheelCard(int index, Vector2 center, float scale)
+            {
+                if (index < 0) return new Rect(center.x - 29f * scale, center.y - 12f * scale, 58f * scale, 24f * scale);
+                float angle = index * (2f * Mathf.PI / English.Length);
+                Vector2 at = center + new Vector2(Mathf.Sin(angle), -Mathf.Cos(angle)) * (96f * scale);
+                return new Rect(at.x - 62f * scale, at.y - 14f * scale, 124f * scale, 28f * scale);
+            }
+
             private void DrawWheel(Vector2 center, float scale, string[] phrases, bool zh)
             {
                 int font = Mathf.RoundToInt(14f * scale);
-                UiTheme.Chip(new Rect(center.x - 29f * scale, center.y - 12f * scale, 58f * scale, 24f * scale),
-                    zh ? "取消" : "Cancel", font, selected < 0 ? UiTheme.BrassDeep : UiTheme.Band, UiTheme.Ink);
+                UiTheme.Chip(WheelCard(-1, center, scale), zh ? "取消" : "Cancel", font,
+                    selected < 0 ? UiTheme.BrassDeep : UiTheme.Band, UiTheme.Ink);
                 for (int i = 0; i < phrases.Length; i++)
                 {
-                    float angle = i * (2f * Mathf.PI / 6f);
-                    Vector2 at = center + new Vector2(Mathf.Sin(angle), -Mathf.Cos(angle)) * (96f * scale);
-                    Rect choice = new Rect(at.x - 62f * scale, at.y - 14f * scale, 124f * scale, 28f * scale);
+                    Rect choice = WheelCard(i, center, scale);
                     UiTheme.Panel(choice, selected == i ? UiTheme.BrassDeep : UiTheme.Surface,
                         selected == i ? UiTheme.BrassBright : UiTheme.Border, scale);
                     UiTheme.Label(choice, phrases[i], font, UiTheme.Ink, TextAnchor.MiddleCenter, true);
