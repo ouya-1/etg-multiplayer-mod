@@ -76,6 +76,7 @@ $gateway = [regex]::Match($sources['EtgMultiplayerMod.cs'], '(?ms)case MsgSettle
 if ($gateway -notmatch 'data\.Length == SettlementHeaderSize \+ 4 \* SettlementRecordSize' -or
     $gateway -notmatch 'data\[SettlementProtocolOffset\] == ProtocolRevision') { throw 'Settlement shape does not consume layout constants' }
 if ($sources['EtgMultiplayerTeamSettlement.cs'] -notmatch '"用时", view\.summaryDuration') { throw 'Visible duration label is not connected' }
+$pieces.Add('namespace EtgMultiplayer {' + (& "$PSScriptRoot/extract_envelope_guid.ps1" $sources['EtgMultiplayerProtocol.cs']) + '}')
 $protocolClass = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?ms)^    public static class WireProtocol\b.*?^    \}')
 if ($protocolClass.Count -ne 1) { throw 'Protocol class extraction mismatch' }
 $extracted = Join-Path $output 'SettlementDurationProductMethods.cs'

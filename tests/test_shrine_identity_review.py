@@ -49,14 +49,19 @@ def read_run(directory, name, source, failure, *, result=None, manifest=None, li
                  name + ": execution status and explicit boundaries")
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     executable = directory / "shrine-identity.exe"
-    compiled = COMPLETE + ("ShrineTransactionTests.cs", "ShrineIdentityTests.cs", GENERATED)
+    compiled = [directory / item for item in COMPLETE + ("ShrineTransactionTests.cs", "ShrineIdentityTests.cs", GENERATED)]
+    runner = (directory / "test_shrine_identity.ps1").read_text(encoding="utf-8-sig")
+    if "EtgMultiplayerProjectileWire.cs" in runner:
+        compiled.append(source / "EtgMultiplayerProjectileWire.cs")
+    if "EnvelopeGuid.cs" in runner and "EnvelopeCodec.ReadGuid(" in (directory / GENERATED).read_text(encoding="utf-8-sig"):
+        compiled.append(directory / "EnvelopeGuid.cs")
     command = [str(compiler), "/nologo", "/utf8output", "/langversion:5", "/optimize-",
                "/define:SHRINE_IDENTITY_PROBE", f"/out:{executable}",
-               f"/reference:{directory / '0Harmony.dll'}",
-               *(str(directory / item) for item in compiled)]
+               f"/reference:{directory / '0Harmony.dll'}", *(str(path) for path in compiled)]
     base.require(result["compiler"] == {"path": str(compiler), "sha256": base.digest(compiler)}
                  and result["compileCommand"] == command, name + ": exact compiler identity and command")
-    base.require(result["compiledInputs"] == [base.identity(directory / item) for item in compiled]
+    # Check which files the compiler consumed, not file digests for newly projected dependencies.
+    base.require([Path(row["path"]) for row in result["compiledInputs"]] == compiled
                  and result["executable"] == base.identity(executable),
                  name + ": complete compiled inputs and executable")
     if lines is None:
@@ -298,6 +303,9 @@ def main():
                 source.mkdir()
                 for item in PRODUCT:
                     shutil.copy2(after / item, source / item)
+                # Match the two additional compiler inputs of the current identity runner.
+                shutil.copy2(PROJECT / "src/EtgMultiplayerProjectileWire.cs", source)
+                shutil.copy2(PROJECT / "src/EtgMultiplayerProtocol.cs", source)
                 changed = [shrine.mutate_file(source / TRANSACTIONS, old, new) for old, new in changes]
                 run = out / ("mutant-" + name)
                 receipt = base.shell(PROJECT / "tests/test_shrine_identity.ps1",

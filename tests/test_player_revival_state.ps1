@@ -130,6 +130,7 @@ try {
             $result.extracted += @{ file = $file; member = $name; line = $tree.GetLineSpan($matches[0].Span).StartLinePosition.Line + 1 }
         }
     }
+    $external += & "$PSScriptRoot/extract_envelope_guid.ps1" ([IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerProtocol.cs')))
     $productPath = Join-Path $output 'PlayerRevivalProduct.cs'
     $executable = Join-Path $output 'PlayerRevivalStateTests.exe'
     $scratch.Add($productPath)

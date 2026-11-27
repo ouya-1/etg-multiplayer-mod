@@ -169,6 +169,7 @@ foreach ($entry in @(
 }
 $pieces.Add('} }')
 if ($hasTerminalCoordination) { $pieces.Add($sources['EtgMultiplayerTerminalCoordination.cs']) }
+$pieces.Add('namespace EtgMultiplayer {' + (& "$PSScriptRoot/extract_envelope_guid.ps1" $sources['EtgMultiplayerProtocol.cs']) + '}')
 $protocolClass = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?ms)^    public static class WireProtocol\b.*?^    \}')
 if ($protocolClass.Count -ne 1) { throw 'Protocol class extraction mismatch' }
 $extracted = Join-Path $output 'SettlementCorrectionProductMethods.cs'

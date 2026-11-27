@@ -309,6 +309,10 @@
 
 完整读 `src/EtgMultiplayerCheckpointTransfer.cs` 与 `EtgMultiplayerNpcCheckpoint.cs`；沿主机玩家上传与客机继续两条消费路径复核。某人已就绪而主机还在等另一人时，重传相同片需要补回执，但无需再校验整份数据；反向恢复的成功日志应报组装后的载荷，不是完成时那一片连包头的长度。见[卡顿专题](steam-stutter-audit-20261120.md)。不把接纳快照计作应用存档或解决实际卡顿。
 
+### #1892：参与者身份字段的临时分配
+
+沿视口上报、主机席位匹配与检查点逐片验形追到 `ReadParticipantId`。它仍先复制 16 字节，而信封已有直接构造 `Guid` 的读取器；私有入口现在复用后者。核对显式编入全协议、只抽身份方法和自带替身的三类夹具；详见[卡顿专题](steam-stutter-audit-20261120.md)。另完整阅读 `EtgMultiplayerEnemySpawnPosition.cs`、`EtgMultiplayerEnemyGunPose.cs`，并核拟态枪/手原生创建与变化时机；不把已有的出生重发逻辑或动态采样误报为缺失功能。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

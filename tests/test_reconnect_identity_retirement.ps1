@@ -67,6 +67,7 @@ try {
     $null = $generated.AppendLine('} }')
     $null = $generated.AppendLine('namespace EtgMultiplayer {')
     $null = $generated.AppendLine((Read-Type 'EtgMultiplayerTransport.cs' 'PeerHandle').ToFullString())
+    $null = $generated.AppendLine('internal static class EnvelopeCodec {' + (Read-Member (Read-Type 'EtgMultiplayerProtocol.cs' 'EnvelopeCodec') 'ReadGuid') + '}')
     $null = $generated.AppendLine('internal enum SteamBackendKind { Sockets }')
     $null = $generated.AppendLine('public static class WireProtocol {')
     $null = $generated.AppendLine((Read-Member (Read-Type 'EtgMultiplayerProtocol.cs' 'WireProtocol') 'Revision'))

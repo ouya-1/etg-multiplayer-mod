@@ -94,6 +94,7 @@ if ($sources['EtgMultiplayerTeamSettlement.cs'] -notmatch '"击败首领", view\
 $extracted = Join-Path $output 'SettlementBossProductMethods.cs'
 $protocol = Join-Path $output 'ReviewProtocol.cs'
 $executable = Join-Path $output 'SettlementBossCountTests.exe'
+$pieces.Add('namespace EtgMultiplayer {' + (& "$PSScriptRoot/extract_envelope_guid.ps1" $sources['EtgMultiplayerProtocol.cs']) + '}')
 [IO.File]::WriteAllText($extracted, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
 $protocolClass = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?ms)^    public static class WireProtocol\b.*?^    \}')
 if ($protocolClass.Count -ne 1) { throw 'Protocol class extraction mismatch' }

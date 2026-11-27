@@ -116,6 +116,13 @@ try {
     $sources = @(foreach ($name in $complete + @('ShrineTransactionTests.cs', 'ShrineIdentityTests.cs')) {
         Join-Path $Out $name
     }) + @($generatedPath, (Join-Path $Source 'EtgMultiplayerProjectileWire.cs'))
+    # Historical slices with the inline reader do not require the protocol source.
+    if ($generated.ToString().Contains('EnvelopeCodec.ReadGuid(')) {
+        $guidPath = Join-Path $Out 'EnvelopeGuid.cs'
+        $codec = & "$PSScriptRoot/extract_envelope_guid.ps1" ([IO.File]::ReadAllText((Join-Path $Source 'EtgMultiplayerProtocol.cs')))
+        [IO.File]::WriteAllText($guidPath, ('using System; namespace EtgMultiplayer {' + $codec + '}'))
+        $sources += $guidPath
+    }
     $arguments = @('/nologo', '/utf8output', '/langversion:5', '/optimize-', '/define:SHRINE_IDENTITY_PROBE',
         "/out:$exe", "/reference:$(Join-Path $Out '0Harmony.dll')") + $sources
     $result.compiler = Identity $csc

@@ -72,6 +72,7 @@ try {
     }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer {')
+    $pieces.Add('internal static class EnvelopeCodec {' + (Extract 'src/EtgMultiplayerProtocol.cs' 'EnvelopeCodec' 'ReadGuid') + '}')
     $pieces.Add((Extract 'src/EtgMultiplayerHeroSacrifice.cs' '' 'CoopRevivalKind'))
     $pieces.Add('public partial class EtgMultiplayerPlugin {')
     $members = [ordered]@{
