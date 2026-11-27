@@ -28,6 +28,9 @@ namespace EtgMultiplayer
             var old=PreGroundWireMap.Build(items,keys);
             byte[] oldOffer=new byte[80]; CompatCatalogHello.Write(oldOffer,64,old.CatalogStamp,old.LayoutStamp);
             Check(!CompatCatalogHello.Matches(oldOffer,64,true,map.CatalogStamp,map.LayoutStamp),"pre-ground-and-mapped-layouts-do-not-negotiate");
+            var beforeStamp=PreStampWireMap.Build(items,keys);
+            CompatCatalogHello.Write(oldOffer,64,beforeStamp.CatalogStamp,beforeStamp.LayoutStamp);
+            Check(!CompatCatalogHello.Matches(oldOffer,64,true,map.CatalogStamp,map.LayoutStamp),"pre-trailer-candidate-cannot-negotiate");
             return new EtgMultiplayerPlugin{pickupWireMap=map};
         }
         static bool Same(byte[] a,byte[] b){if(a==null||b==null||a.Length!=b.Length)return false;for(int i=0;i<a.Length;i++)if(a[i]!=b[i])return false;return true;}

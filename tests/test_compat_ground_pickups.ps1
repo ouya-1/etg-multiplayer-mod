@@ -27,6 +27,10 @@ $sources=@('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','Et
 $oldMap = & git -C $SourceRoot show '8e05b9e2de4007ff595f0e04eb180fcee3c1f55b:src/EtgMultiplayerCompatWireMap.cs'
 if($LASTEXITCODE){throw 'Cannot load the pre-ground-map catalog'}
 $old=Join-Path $out 'PreGroundWireMap.cs'; [IO.File]::WriteAllText($old,(($oldMap -join "`n").Replace('CompatPickupWireMap','PreGroundWireMap')))
+$untaggedMap = & git -C $SourceRoot show '75d55d77c9ef23a710e101b1b8a4c3ec534bd1ab:src/EtgMultiplayerCompatWireMap.cs'
+if($LASTEXITCODE){throw 'Cannot load the external-ID catalog before the directory trailer'}
+$withoutStamp=Join-Path $out 'PreStampWireMap.cs'; [IO.File]::WriteAllText($withoutStamp,(($untaggedMap -join "`n").Replace('CompatPickupWireMap','PreStampWireMap')))
+$sources+= $withoutStamp
 $exe=Join-Path $out 'ground.exe'
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /target:exe "/out:$exe" @sources $old $projection (Join-Path $PSScriptRoot 'CompatGroundPickupTests.cs')
 if($LASTEXITCODE){throw 'Ground fixture compilation failed; not a behavioral negative control'}

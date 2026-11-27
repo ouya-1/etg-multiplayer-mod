@@ -70,7 +70,8 @@ namespace EtgMultiplayer
             }
             // Under C=383, the extended handshake must distinguish each partial batch
             // from PR04's raw-ID semantics, even on the same installation layout.
-            const ulong groundPickupWireIds = 1UL << 0;
+            // Bit 0 alone was the unmerged candidate without a directory trailer.
+            const ulong groundPickupWireIds = (1UL << 0) | (1UL << 1);
             map.LayoutStamp ^= groundPickupWireIds;
             return map;
         }
