@@ -13,7 +13,7 @@
 
 ## #1931（ShadowPlayer）衔接注记
 
-- **PR06 / PR11 接入点**：`PR06` 切换武器 `wireId` 映射时须同步改造 `EquipShadowGun`（`src/EtgMultiplayerShadowPlayer.cs:558,:598`）消费 `FromWirePickupId` 本地 ID 并处理未命中回退；`PR11` 放开自定义角色 `>10` 时须解除 `CreateShadowPeerRig`（`src/EtgMultiplayerShadowPlayer.cs:455`）的 `p.charIdentity > 10` 早退并支持加载自定义角色 prefab 或原版回退躯壳。
+- **PR06 / PR11 接入点**：PR06 接收姿态、枪定义时将 wire ID 换成本地 ID；`EquipShadowGun` 不再二次换号，也不在当前库按同号找替身。原版枪以首次原生加载时捕获的 prefab 为准；适配器须在首次目录快照前用 `CompatApi.RegisterShadowSafeGun(key, localId)` 声明外部枪，否则只走视觉中继。协商比较两端声明，不改变 PR05 存档目录戳。PR11 再处理 `CreateShadowPeerRig` 对自定义角色 `>10` 的原版躯壳或定制 prefab 回退。
 - **PR13 / PR14 与红灯 ③ 边界**：`EtgMultiplayerShadowPlayer.cs` 当前 22 个中和补丁仅验证覆盖原版枪械；未通过 `CompatApi` 显式声明安全的第三方内容 Mod 枪/光束不得进 `ShadowPlayer` 实例化或驱动 `BasicBeamController.FrameUpdate`（`src/EtgMultiplayerShadowPlayer.cs:768-778`），须自动回退走 `PR13 (0x77 kind=3)` 与 `PR14 (0x79)` 纯视觉外壳/网格中继。`ShadowPlayerGuns` 开启后常规原版枪 `0x77 / 0x79` 已降为 `0 Hz`，`PR13 / PR14` 定位为非枪械弹丸主路径与安全回退路径。
 - **PR18 / PR20 与 HarmonyX 约束**：后续在 `Projectile.*` 与 `Exploder.Explode` 新增补丁须尊重 `IsShadowPlayer` / `IsShadowProjectile` / `shadowActionDepth` / `shadowEffectDepth` 防止影子弹/影子爆炸触发真实效果转发或伤害统计；同一 Harmony 实例内严禁对已被补丁的方法（如 `Projectile.OnRigidbodyCollision`、`Projectile.DieInAir`、`Exploder.Explode`）声明不同类型的 `__state`（Unity 2017.4 Mono 2.0 下会触发 `InvalidProgramException`）。
 
@@ -31,7 +31,7 @@
 ### 第二批：全链引用映射与联机持久化（PR04 后；按序交付，PR05–08 彼此独立）
 
 - [x] PR05 — #1941 / PR #1942 已合并同步。地面、掉落、出售与合枪按稳定引用读写，外部包绑定发送目录；冷启动待目录就绪后读当前槽。地面 67/67、发布 52/52、恢复容器 718/718、冷槽 6/6；旧主线同夹具 56 项中 39 败。666 源、0 错 48 警无新增，未实机。PR09 前不可落盘的宽本地 ID 在分座前拒绝。
-- [ ] PR06 — 武器姿态、定义与射击所用的枪引用；影子机偶只实例化已声明安全的外部枪，未命中不取同号本地 prefab。枪声停发子项不单验音效。
+- [ ] PR06 — #1943，主副枪姿态、定义与射击引用。首个候选离线武器 38/38、影子/中继 174/174；在同机原版十枪矩阵，双端异常 0、P50/P95 在预设界内，但 BSG 在 `0x77` 出现 37 次发收，未维持基线 0，故不勾。枪声不单验。
 - [ ] PR07 — 背包、生命状态、主动/被动道具的装备引用；收端用本地物品执行原有权限检查。
 - [ ] PR08 — 商店、NPC 奖励及世界交互上下行的拾取引用；交易序号、货币数量与物品编号分域。
 - [ ] PR09 — 联机检查点、个人 journal、待重发操作保存稳定身份；恢复时重建本地引用并识别旧格式。
