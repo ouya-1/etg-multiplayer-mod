@@ -105,6 +105,9 @@ try {
                     throw 'Product availability/invite tick wiring missing.'
                 }
                 $pieces.Add($tick)
+                if ($texts.SteamBridge.Contains('steamRoomPresence.Install(')) {
+                    $sources += @((Join-Path $source 'SteamRoomPresence.cs'), '-define:RICH_PRESENCE')
+                }
                 $warmup = Join-Path $source 'SteamRelayWarmup.cs'
                 if (Test-Path -LiteralPath $warmup) { $sources += $warmup }
                 else { $sources += '-define:PRE_RELAY_WARMUP' } # baseline source has no helper

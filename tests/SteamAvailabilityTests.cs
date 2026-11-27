@@ -53,6 +53,8 @@ namespace Steamworks
     public enum EFriendRelationship { k_EFriendRelationshipFriend = 3 }
     public static class SteamFriends
     {
+        public static bool SetRichPresence(string key, string value) { throw new Exception("unexpected idle presence write"); }
+        public static void ClearRichPresence() { throw new Exception("unexpected idle presence clear"); }
         public static EFriendRelationship GetFriendRelationship(CSteamID peer)
         {
             return EFriendRelationship.k_EFriendRelationshipFriend;
@@ -65,6 +67,7 @@ namespace Steamworks
         public static int Joins, Leaves;
         public static SteamAPICall_t JoinLobby(CSteamID lobby) { Joins++; return new SteamAPICall_t(); }
         public static void LeaveLobby(CSteamID lobby) { Leaves++; }
+        public static int GetLobbyMemberLimit(CSteamID lobby) { return 4; }
         public static int GetNumLobbyMembers(CSteamID lobby) { return 2; }
         public static CSteamID GetLobbyOwner(CSteamID lobby) { return new CSteamID(76561198000000002UL); }
         public static CSteamID GetLobbyMemberByIndex(CSteamID lobby, int index)
@@ -85,6 +88,7 @@ namespace Steamworks
             }
         }
     }
+    public struct GameRichPresenceJoinRequested_t { public string m_rgchConnect; }
     public struct GameLobbyJoinRequested_t { }
     public struct LobbyChatUpdate_t { }
     public struct P2PSessionRequest_t { }
@@ -104,7 +108,7 @@ namespace Steamworks
     }
     public static class Handles
     {
-        public static int Live;
+        public static int Live, Presence;
         public static bool FailChatRegistration;
     }
     public sealed class CallResult<T>
@@ -127,9 +131,14 @@ namespace Steamworks
             if (Handles.FailChatRegistration && typeof(T) == typeof(LobbyChatUpdate_t))
                 throw new InvalidOperationException("injected registration failure");
             Handles.Live++;
+            if (typeof(T) == typeof(GameRichPresenceJoinRequested_t)) Handles.Presence++;
             return new Callback<T>();
         }
-        public void Unregister() { Handles.Live--; }
+        public void Unregister()
+        {
+            Handles.Live--;
+            if (typeof(T) == typeof(GameRichPresenceJoinRequested_t)) Handles.Presence--;
+        }
     }
     public static class SteamNetworking { public static bool AllowP2PPacketRelay(bool allowed) { return true; } }
     public static class SteamUtils
@@ -184,6 +193,17 @@ namespace EtgMultiplayer
         private CallResult<LobbyCreated_t> steamCreateResult;
         private CallResult<LobbyEnter_t> steamJoinResult;
         private Callback<GameLobbyJoinRequested_t> steamJoinRequested;
+#if RICH_PRESENCE
+        private readonly SteamRoomPresence steamRoomPresence = new SteamRoomPresence();
+        private const int PresenceHandles = 1;
+#else
+        private const int PresenceHandles = 0;
+#endif
+        private static void ReceiveSteamLobbyInvite(string id) { }
+        private static bool ReadyHandles(bool legacy)
+        {
+            return Handles.Live == (legacy ? 6 : 4) + PresenceHandles && Handles.Presence == PresenceHandles;
+        }
         private Callback<LobbyChatUpdate_t> steamChatUpdate;
         private Callback<P2PSessionRequest_t> steamSessionRequest;
         private Callback<P2PSessionConnectFail_t> steamSessionFail;
@@ -303,7 +323,7 @@ namespace EtgMultiplayer
                 Check(SteamAPI.Probes == before && Handles.Live == 0, "relay-awake-only-signals-" + kind);
                 Instance.TickSteamBridge(0f);
                 bool legacy = kind == SteamBackendKind.LegacyP2P;
-                Check(Handles.Live == (legacy ? 6 : 4) && Instance.socketsInstalls == (legacy ? 0 : 1),
+                Check(ReadyHandles(legacy) && Instance.socketsInstalls == (legacy ? 0 : 1),
                     "relay-ready-before-retry-deadline-" + kind);
                 // Keep subsequent assertions independent on the unmodified baseline.
                 UnityEngine.Time.unscaledTime = 6;
@@ -325,7 +345,7 @@ namespace EtgMultiplayer
                 SteamSocketsNative.Throw = outcome == 2;
                 SteamSocketsNative.Result = outcome;
                 Instance.TickSteamBridge(0f); // game was ready before the mod; no Awake notification
-                Check(Instance.steamLobby.SteamEntryAvailable && Instance.steamLobby.IpEntryAvailable && Handles.Live == 6
+                Check(Instance.steamLobby.SteamEntryAvailable && Instance.steamLobby.IpEntryAvailable && ReadyHandles(true)
                     && Instance.socketsInstalls == 0 && !Instance.steamSocketsFaulted && Instance.steamError == "",
                     "relay-optional-failure-keeps-legacy-and-ip-" + outcome);
                 Instance.UninstallSteamBridge();
@@ -357,11 +377,11 @@ namespace EtgMultiplayer
             p.Check(p.observedAvailableAtChoose && p.networkSteamButton.Text == "STEAM LOBBY",
                 "first browser render probes Steam before deciding availability");
             p.Check(!p.panelOpen && p.networkMenu.IsVisible, "existing menu visibility is preserved");
-            p.Check(Handles.Live == 6, "all six callbacks registered once");
+            p.Check(ReadyHandles(true), "all base callbacks and the applicable presence handler registered once");
             int writes = p.networkSteamButton.TextWrites;
             p.RefreshSteamMenuStatus();
             p.OpenNativeNetworkMenu(new MainMenuFoyerController());
-            p.Check(Handles.Live == 6 && p.networkSteamButton.TextWrites == writes,
+            p.Check(ReadyHandles(true) && p.networkSteamButton.TextWrites == writes,
                 "reopen and stable refresh do not duplicate callbacks or rewrite text");
             p.UninstallSteamBridge();
 
@@ -383,7 +403,7 @@ namespace EtgMultiplayer
             p.RefreshSteamMenuStatus();
             p.Check(p.networkMenuView == NetworkMenuView.SteamBrowser && p.networkSteamButton.Text == "STEAM LOBBY",
                 "browser updates after delayed runtime initialization without navigating away");
-            p.Check(Handles.Live == 6 && p.steamAvailabilityReason.Length == 0,
+            p.Check(ReadyHandles(true) && p.steamAvailabilityReason.Length == 0,
                 "retry registers one callback set and clears the pending reason");
             p.UninstallSteamBridge();
 
@@ -415,7 +435,7 @@ namespace EtgMultiplayer
             UnityEngine.Time.unscaledTime = 11;
             p.RetrySteamAvailability();
             p.RefreshSteamMenuStatus();
-            p.Check(Handles.Live == 6 && p.steamError == "" && p.networkSteamButton.Text == "STEAM LOBBY",
+            p.Check(ReadyHandles(true) && p.steamError == "" && p.networkSteamButton.Text == "STEAM LOBBY",
                 "registration failure can recover without stale error or leaked handles");
             p.networkMenuView = NetworkMenuView.Steam;
             p.RefreshSteamMenuStatus();

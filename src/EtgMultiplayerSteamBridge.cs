@@ -51,6 +51,7 @@ namespace EtgMultiplayer
         private CallResult<LobbyCreated_t> steamCreateResult;
         private CallResult<LobbyEnter_t> steamJoinResult;
         private Callback<GameLobbyJoinRequested_t> steamJoinRequested;
+        private readonly SteamRoomPresence steamRoomPresence = new SteamRoomPresence();
         private Callback<LobbyChatUpdate_t> steamChatUpdate;
         private Callback<P2PSessionRequest_t> steamSessionRequest;
         private Callback<P2PSessionConnectFail_t> steamSessionFail;
@@ -851,6 +852,7 @@ namespace EtgMultiplayer
                 steamCreateResult = CallResult<LobbyCreated_t>.Create(OnSteamLobbyCreated);
                 steamJoinResult = CallResult<LobbyEnter_t>.Create(OnSteamLobbyEnter);
                 steamJoinRequested = Callback<GameLobbyJoinRequested_t>.Create(OnSteamGameLobbyJoinRequested);
+                steamRoomPresence.Install(ReceiveSteamLobbyInvite);
                 steamChatUpdate = Callback<LobbyChatUpdate_t>.Create(OnSteamLobbyChatUpdate);
                 if (SelectedSteamBackendKind() == SteamBackendKind.Sockets)
                 {
@@ -874,7 +876,7 @@ namespace EtgMultiplayer
                     + " app=" + SteamUtils.GetAppID().m_AppId + " content=" + steamContentHash
                     + " backend=" + TransportName(TransportKind.Steam)
                     + " capability=" + ActiveSteamTransportCapability
-                    + " callbacks=lobby-created/lobby-enter/join-requested/chat-update"
+                    + " callbacks=lobby-created/lobby-enter/join-requested/rich-presence-join/chat-update"
                     + (SelectedSteamBackendKind() == SteamBackendKind.Sockets
                         ? "+sockets-context" : "/p2p-request/p2p-fail"));
                 steamError = "";
@@ -895,6 +897,8 @@ namespace EtgMultiplayer
 
         private void UninstallSteamBridge()
         {
+            try { steamRoomPresence.Uninstall(); }
+            catch (Exception error) { steamError = error.Message; }
             CancelSteamMembershipRecovery();
             CancelSteamDirectory();
             directoryLocations.Dispose();
@@ -1362,9 +1366,13 @@ namespace EtgMultiplayer
 
         private void OnSteamGameLobbyJoinRequested(GameLobbyJoinRequested_t request)
         {
+            ReceiveSteamLobbyInvite(request.m_steamIDLobby.m_SteamID.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private void ReceiveSteamLobbyInvite(string lobbyId)
+        {
             NoteSteamCallback("join-requested", false);
             steamInvites++;
-            string lobbyId = request.m_steamIDLobby.m_SteamID.ToString(CultureInfo.InvariantCulture);
             bool runtimeReady = SteamRuntimeReady() && GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel;
             if (hosting || HasManualPeer || sessionStarted)
             {
@@ -1588,6 +1596,10 @@ namespace EtgMultiplayer
                 List<string> actual = new List<string>();
                 foreach (SteamRosterMember member in roster) actual.Add(member.SteamId);
                 steamLobby.SetLobbyMembers(actual);
+                steamRoomPresence.Refresh(steamLobbyId, actual, members, own, steamLobby.HostSteamId,
+                    owner.m_SteamID.ToString(CultureInfo.InvariantCulture), !sessionStarted && !lobbyReturning
+                    && lobbyStage == 0 && !steamRoomPublicationPending && steamLobby.Phase != SteamLobbyPhase.Suspended
+                    && steamLobby.Phase != SteamLobbyPhase.Reconnecting && steamLobby.Phase != SteamLobbyPhase.Leaving);
             }
             catch (Exception error)
             {
