@@ -10,11 +10,25 @@ namespace EtgMultiplayer
     {
         internal static readonly CompatPickupCatalog Pickups = new CompatPickupCatalog();
 
-        /// <summary>Bind a case-sensitive mod:item key to this process's pickup ID.
-        /// Repeat registrations of the same pair succeed; neither side can be rebound.</summary>
+        internal static CompatPickupCatalog InstalledPickups { get; set; }
+
+        /// <summary>Register on the game thread during content loading, before the first
+        /// content manifest. The journal: namespace belongs to native encounter discovery.</summary>
         public static bool RegisterPickup(string key, int localId)
         {
-            return Pickups.Register(key, localId);
+            if (InstalledPickups != null)
+            {
+                string previous;
+                return Pickups.TryGetKey(localId, out previous) && previous == key;
+            }
+            return key != null && !key.StartsWith("journal:", StringComparison.Ordinal) && Pickups.Register(key, localId);
+        }
+
+        /// <summary>Look up an installed pickup after the content database is ready.</summary>
+        public static bool TryGetPickupKey(int localId, out string key)
+        {
+            key = null;
+            return InstalledPickups != null && InstalledPickups.TryGetKey(localId, out key);
         }
     }
 

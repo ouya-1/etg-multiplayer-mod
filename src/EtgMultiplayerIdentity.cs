@@ -345,15 +345,19 @@ namespace EtgMultiplayer
                         if (entry != null && !string.IsNullOrEmpty(entry.myGuid)) guids.Add(entry.myGuid);
                 PickupObjectDatabase pickupDb = PickupObjectDatabase.Instance;
                 if (pickupDb != null && pickupDb.Objects != null)
+                {
                     foreach (PickupObject item in pickupDb.Objects)
                         if (item is Gun) guns.Add(item.PickupObjectId);
+                    if (guids.Count != 0 && guns.Count != 0)
+                        CompatApi.InstalledPickups = CompatPickupDiscovery.Build(pickupDb.Objects, CompatApi.Pickups);
+                }
             }
             catch (Exception e) { contentFingerprintError = e.Message; }
             // Not loaded yet: make no claim at all.  Caching an early partial view
             // would freeze a fingerprint that differs from the peer's - a real run
             // showed exactly that, every hello refused because the host answered
             // before the content databases existed.
-            if (guids.Count == 0 || guns.Count == 0)
+            if (guids.Count == 0 || guns.Count == 0 || CompatApi.InstalledPickups == null)
             {
                 contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count
                     + (string.IsNullOrEmpty(contentFingerprintError)
