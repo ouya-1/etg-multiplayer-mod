@@ -62,7 +62,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> meduziBankCaptureLogs = new HashSet<int>();
         private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
-        private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
+        private HashSet<uint> removedProjectileIds = new HashSet<uint>();
         // #70 momus-70 B 判定（2026-10-20）：0x31 remove 是 ReliableNoNagle、0x30 create 快照是
         // UnreliableNoDelay；短命节点只活 3-4 tick（50-66ms），它的 create 可能晚于 remove 到达。
         // 原实现在确认「这个 id 本端是否真的收到过」之前就写永久墓碑（DestroyRemoteProjectile），
@@ -2581,6 +2581,13 @@ namespace EtgMultiplayer
             return scratchReferencedResources;
         }
 
+        private static void ResetFloorProjectileList<T>(List<T> list)
+        {
+            list.Clear();
+            // Keep modest floors warm; a 512-shot burst need not size every later floor.
+            if (list.Capacity > 256) list.Capacity = 128;
+        }
+
         private void ClearProjectileState()
         {
             ClearProjectileDestroyAudio();
@@ -2614,7 +2621,13 @@ namespace EtgMultiplayer
             enemyScriptOwners.Clear();
             meduziBankCaptureLogs.Clear();
             pendingProjectiles.Clear();
-            removedProjectileIds.Clear();
+            ResetFloorProjectileList(scratchLiveProjectiles);
+            ResetFloorProjectileList(scratchRemovedProjectiles);
+            ResetFloorProjectileList(scratchRemoteProjectileStates);
+            // Tombstones only accumulate until this reset. The game's Mono has no capacity
+            // constructor, and its HashSet.TrimExcess grows the backing arrays instead.
+            if (removedProjectileIds.Count > 1024) removedProjectileIds = new HashSet<uint>();
+            else removedProjectileIds.Clear();
             ClearBirthGroupState();
             lateCreateProjectileIds.Clear();
             lateCreateProjectileOrder.Clear();
