@@ -85,7 +85,7 @@ namespace EtgMultiplayer
         // （R06/R12 的分账）与 P3 §8.4 的 Bulk 暂停段。这里按同形声明，供断言。
         internal long nativeLeaveSendsBlocked, sendAttempts, sendInvalidPackets, sendUnknownOpcodes;
         internal long sendErrors, sendNotConnected, sendWouldBlock, sendDropped, packetsOut;
-        internal long packetsOutDroppedNoTransport, sendBulkPaused;
+        internal long packetsOutDroppedNoTransport, sendBulkPaused, sendNotAttempted;
         // Kept only for compiling frozen pre-S2 send-boundary methods in the regression runner.
         internal long sendBulkPausedLocal;
 

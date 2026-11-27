@@ -2,10 +2,11 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     [string]$BaselineRevision = '2fe41037',
+    [string]$ProductRoot = (Split-Path -Parent $PSScriptRoot),
     [ValidateRange(1, 120)][int]$TimeoutSeconds = 60
 )
 $ErrorActionPreference = 'Stop'
-$project = Split-Path -Parent $PSScriptRoot
+$project = (Resolve-Path -LiteralPath $ProductRoot).Path
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($Out) -ne $tempRoot) { throw 'Output must be a direct TEMP child.' }
@@ -160,7 +161,7 @@ try {
     $admissionBoundary.Add((Select-Members $admissionText @('AdmissionHello') 'tests/PlayerShotAdmissionTests.cs' $spans))
     [IO.File]::WriteAllText((Join-Path $Out 'fixture-spans.json'), ($spans | ConvertTo-Json -Depth 5))
     $admissionPath = Write-Generated 'AdmissionBoundary.cs' ((Wrap-Plugin ($admissionBoundary -join "`n")) + "`npublic static class Foyer { public static bool DoMainMenu; }`n")
-    $fixtures = @($geometryPath, $admissionPath)
+    $fixtures = @($geometryPath, $admissionPath, (Join-Path $PSScriptRoot 'NonBatchMeshTransport.cs'))
     foreach ($name in @('PlayerMeshOwnerBoundary.cs', 'PlayerMeshOwnerRecoveryBoundary.cs', 'PlayerMeshOwnerTests.cs')) {
         $fixtures += Write-Generated $name ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $name)))
     }

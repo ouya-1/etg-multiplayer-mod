@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
     [string]$BaselineRevision = '50f973a8',
+    [string]$ProductRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [string]$ParserDirectory = $PSHOME,
@@ -11,7 +12,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$project = (Resolve-Path -LiteralPath $ProductRoot).Path
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Out must be absolute.' }
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
@@ -333,6 +334,7 @@ namespace Dungeonator
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '} }')
     $boundaryText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerChainLinkMeshBoundary.cs'))
     $sources += Generated 'ChainLinkMeshBoundary.cs' $boundaryText
+    $sources += Join-Path $PSScriptRoot 'NonBatchMeshTransport.cs'
     # Real protocol + reliable-stream sources: the envelope the receiver accepts is
     # the product's own 36-byte encoding, not a fixture re-implementation.
     $sources += Generated 'Protocol.cs' (Product 'EtgMultiplayerProtocol.cs')

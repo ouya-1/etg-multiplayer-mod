@@ -202,6 +202,8 @@ namespace EtgMultiplayer.SteamSocketsTests
         internal string FailExport = "";
         internal int FailExportCode = (int)EgmNetResult.EGMT_ERR_INTERNAL;
         internal SendOutcome Script_Send = SendOutcome.Queued;
+        internal readonly List<int> SendWidths = new List<int>();
+        internal readonly Queue<SendOutcome> SendOutcomes = new Queue<SendOutcome>();
         internal bool Script_ReceiveOwnershipMismatch;
         internal bool Script_TruncateNext;
 
@@ -1051,6 +1053,7 @@ namespace EtgMultiplayer.SteamSocketsTests
         private int SendMessages(ref EgmNetSendRequest request, ref EgmNetSendResult result)
         {
             SendCalls++;
+            SendWidths.Add(request.entryCount);
             LastEntryCount = request.entryCount;
             LastEntriesCapacity = result.entriesCapacity;
             LastEntriesPointerNull = result.entries == IntPtr.Zero;
@@ -1073,7 +1076,16 @@ namespace EtgMultiplayer.SteamSocketsTests
                 result.detail = DetailBytes("entries pointer or capacity is wrong");
                 return (int)EgmNetResult.EGMT_ERR_INVALID_ARGUMENT;
             }
-            EgmNetSendEntry entry = ReadEntry(request.entries, 1);
+            for (int i = 0; i < request.entryCount; ++i)
+                RecordSend(ReadEntry(request.entries, i), ref result, i);
+            result.nativeResult = (int)EgmNetResult.EGMT_OK;
+            result.entriesAllocated = request.entryCount;
+            result.detail = DetailBytes("fake batch");
+            return (int)EgmNetResult.EGMT_OK;
+        }
+
+        private void RecordSend(EgmNetSendEntry entry, ref EgmNetSendResult result, int index)
+        {
             Sent record = new Sent();
             record.Connection = entry.connection;
             record.Lane = entry.lane;
@@ -1088,106 +1100,35 @@ namespace EtgMultiplayer.SteamSocketsTests
             slot.tag = entry.tag;
             slot.allocated = 1;
             MessagesAllocated++;
-            switch (Script_Send)
+            SendOutcome outcome = SendOutcomes.Count == 0 ? Script_Send : SendOutcomes.Dequeue();
+            if (outcome == SendOutcome.Queued)
             {
-                case SendOutcome.NotAttempted:
-                    slot.messageNumberOrResult = 0;
-                    slot.attempted = 0;
-                    result.entriesNotAttempted = 1;
-                    break;
-                case SendOutcome.FailedReleased:
-                    slot.messageNumberOrResult = -2;   // -k_EResultFail：未列入映射表的 EResult
-                    slot.attempted = 1;
-                    slot.keptBack = 1;
-                    slot.releasedByBridge = 1;
-                    MessagesKeptBack++;
-                    MessagesReleasedByBridge++;
-                    result.entriesFailed = 1;
-                    result.keptBack = 1;
-                    result.releasedByBridge = 1;
-                    break;
-                case SendOutcome.LimitExceeded:
-                    slot.messageNumberOrResult = -25;  // -k_EResultLimitExceeded：队列已满
-                    slot.attempted = 1;
-                    slot.keptBack = 1;
-                    slot.releasedByBridge = 1;
-                    MessagesKeptBack++;
-                    MessagesReleasedByBridge++;
-                    result.entriesFailed = 1;
-                    result.keptBack = 1;
-                    result.releasedByBridge = 1;
-                    break;
-                case SendOutcome.Ignored:
-                    slot.messageNumberOrResult = -41;  // -k_EResultIgnored：用了 NoDelay 且消息被丢弃
-                    slot.attempted = 1;
-                    slot.keptBack = 1;
-                    slot.releasedByBridge = 1;
-                    MessagesKeptBack++;
-                    MessagesReleasedByBridge++;
-                    result.entriesFailed = 1;
-                    result.keptBack = 1;
-                    result.releasedByBridge = 1;
-                    break;
-                case SendOutcome.NoConnection:
-                    slot.messageNumberOrResult = -3;   // -k_EResultNoConnection
-                    slot.attempted = 1;
-                    slot.keptBack = 1;
-                    slot.releasedByBridge = 1;
-                    MessagesKeptBack++;
-                    MessagesReleasedByBridge++;
-                    result.entriesFailed = 1;
-                    result.keptBack = 1;
-                    result.releasedByBridge = 1;
-                    break;
-                case SendOutcome.InvalidState:
-                    slot.messageNumberOrResult = -11;  // -k_EResultInvalidState
-                    slot.attempted = 1;
-                    slot.keptBack = 1;
-                    slot.releasedByBridge = 1;
-                    MessagesKeptBack++;
-                    MessagesReleasedByBridge++;
-                    result.entriesFailed = 1;
-                    result.keptBack = 1;
-                    result.releasedByBridge = 1;
-                    break;
-                case SendOutcome.InvalidParam:
-                    slot.messageNumberOrResult = -8;   // -k_EResultInvalidParam
-                    slot.attempted = 1;
-                    slot.keptBack = 1;
-                    slot.releasedByBridge = 1;
-                    MessagesKeptBack++;
-                    MessagesReleasedByBridge++;
-                    result.entriesFailed = 1;
-                    result.keptBack = 1;
-                    result.releasedByBridge = 1;
-                    break;
-                case SendOutcome.ZeroResult:
-                    slot.messageNumberOrResult = 0;    // entryCount = 1 时的契约异常
-                    slot.attempted = 0;
-                    result.entriesNotAttempted = 1;
-                    break;
-                case SendOutcome.FailedLeaked:
-                    slot.messageNumberOrResult = -2;   // -k_EResultFail
-                    slot.attempted = 1;
-                    slot.keptBack = 1;                 // 没释放：所有权异常
-                    MessagesKeptBack++;
-                    result.entriesFailed = 1;
-                    result.keptBack = 1;
-                    break;
-                default:
-                    slot.messageNumberOrResult = ++lastMessageNumber;
-                    slot.attempted = 1;
-                    slot.queued = 1;
-                    MessagesHandedToRuntime++;
-                    result.entriesQueued = 1;
-                    result.ownedByRuntime = 1;
-                    break;
+                slot.messageNumberOrResult = ++lastMessageNumber;
+                slot.attempted = slot.queued = 1;
+                MessagesHandedToRuntime++; result.entriesQueued++; result.ownedByRuntime++;
             }
-            result.nativeResult = (int)EgmNetResult.EGMT_OK;
-            result.entriesAllocated = request.entryCount;
-            WriteEntry(result.entries, 0, slot);
-            result.detail = DetailBytes("fake batch");
-            return (int)EgmNetResult.EGMT_OK;
+            else
+            {
+                slot.keptBack = 1; result.keptBack++; MessagesKeptBack++;
+                if (outcome != SendOutcome.FailedLeaked)
+                { slot.releasedByBridge = 1; result.releasedByBridge++; MessagesReleasedByBridge++; }
+                if (outcome == SendOutcome.NotAttempted || outcome == SendOutcome.ZeroResult)
+                    result.entriesNotAttempted++;
+                else
+                {
+                    slot.attempted = 1; result.entriesFailed++;
+                    switch (outcome)
+                    {
+                        case SendOutcome.LimitExceeded: slot.messageNumberOrResult = -25; break;
+                        case SendOutcome.Ignored:       slot.messageNumberOrResult = -41; break;
+                        case SendOutcome.NoConnection:  slot.messageNumberOrResult = -3; break;
+                        case SendOutcome.InvalidState:  slot.messageNumberOrResult = -11; break;
+                        case SendOutcome.InvalidParam:  slot.messageNumberOrResult = -8; break;
+                        default:                        slot.messageNumberOrResult = -2; break;
+                    }
+                }
+            }
+            WriteEntry(result.entries, index, slot);
         }
 
         private int ReceiveMessages(ref EgmNetReceiveRequest request, ref EgmNetReceiveResult result)
@@ -1272,9 +1213,9 @@ namespace EtgMultiplayer.SteamSocketsTests
             return new IntPtr(baseAddress.ToInt64() + (long)index * stride);
         }
 
-        private static EgmNetSendEntry ReadEntry(IntPtr entries, int count)
+        private static EgmNetSendEntry ReadEntry(IntPtr entries, int index)
         {
-            return (EgmNetSendEntry)Marshal.PtrToStructure(At(entries, 0, SendEntrySize), typeof(EgmNetSendEntry));
+            return (EgmNetSendEntry)Marshal.PtrToStructure(At(entries, index, SendEntrySize), typeof(EgmNetSendEntry));
         }
 
         private static void WriteEntry(IntPtr entries, int index, EgmNetSendResultEntry value)

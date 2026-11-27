@@ -1,7 +1,8 @@
 ﻿param(
     [string]$OutputDirectory = '',
     [string]$Case = '',
-    [string]$Source = ''
+    [string]$Source = '',
+    [string]$ProductDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src')
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -14,7 +15,8 @@ if (-not $out.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { thr
 if (Test-Path -LiteralPath $out) { throw 'Output exists, refusing overwrite.' }
 $null = New-Item -ItemType Directory -Path $out
 # 抽取源默认是当前产品源码；-Source 可换成冻结快照，用来做改前/改后对照。
-$source = if ($Source) { [IO.Path]::GetFullPath($Source) } else { Join-Path $project 'src/EtgMultiplayerMod.cs' }
+$srcDir = (Resolve-Path -LiteralPath $ProductDirectory).Path
+$source = if ($Source) { [IO.Path]::GetFullPath($Source) } else { Join-Path $srcDir 'EtgMultiplayerMod.cs' }
 if (-not (Test-Path -LiteralPath $source)) { throw "Send boundary source not found: $source" }
 # 抽取的是**上行唯一收口**（SendTo -> TrySendTo）与它用到的三个分类/闸门方法：
 # 闸门顺序、每种结果的分账、Bulk 暂停、Sent 之后的记账都在这里。传输、peer 台账、
@@ -22,6 +24,7 @@ if (-not (Test-Path -LiteralPath $source)) { throw "Send boundary source not fou
 # 结果原样返回」这些契约可以离线跑。
 $methods = @('SendTo', 'TrySendTo', 'InnerTypeOf', 'ChannelIdOf')
 $body = [IO.File]::ReadAllText($source)
+if ($body.Contains('private SendResult? RejectSendTo(')) { $methods += @('RejectSendTo', 'CompleteSendTo') }
 $pieces = New-Object System.Collections.Generic.List[string]
 $pieces.Add("using System;`nusing System.Collections.Generic;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {")
 foreach ($name in $methods) {
@@ -38,7 +41,7 @@ $foreign = @(
 )
 foreach ($entry in $foreign) {
     $foreignParts = $entry.Split('|')
-    $foreignPath = Join-Path $project $foreignParts[0]
+    $foreignPath = Join-Path $srcDir ([IO.Path]::GetFileName($foreignParts[0]))
     $foreignFound = [regex]::Matches([IO.File]::ReadAllText($foreignPath), $foreignParts[1])
     if ($foreignFound.Count -ne 1) { throw "Constant extraction mismatch: $foreignPath ($($foreignFound.Count))" }
     $pieces.Add($foreignFound[0].Value)
@@ -47,13 +50,13 @@ $pieces.Add('} }')
 $extracted = Join-Path $out 'SendBoundaryProductMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"), (New-Object Text.UTF8Encoding($false)))
 $sources = @(
-    (Join-Path $project 'src/EtgMultiplayerTransport.cs'),
-    (Join-Path $project 'src/EtgMultiplayerSteamSocketsTransport.cs'),
-    (Join-Path $project 'src/EtgMultiplayerTransportPolicy.cs'),
-    (Join-Path $project 'src/EtgMultiplayerSteamSocketsNative.cs'),
-    (Join-Path $project 'src/EtgMultiplayerProtocol.cs'),
-    (Join-Path $project 'src/EtgMultiplayerReliableStream.cs'),
-    (Join-Path $project 'src/EtgMultiplayerWorkScheduler.cs'),
+    (Join-Path $srcDir 'EtgMultiplayerTransport.cs'),
+    (Join-Path $srcDir 'EtgMultiplayerSteamSocketsTransport.cs'),
+    (Join-Path $srcDir 'EtgMultiplayerTransportPolicy.cs'),
+    (Join-Path $srcDir 'EtgMultiplayerSteamSocketsNative.cs'),
+    (Join-Path $srcDir 'EtgMultiplayerProtocol.cs'),
+    (Join-Path $srcDir 'EtgMultiplayerReliableStream.cs'),
+    (Join-Path $srcDir 'EtgMultiplayerWorkScheduler.cs'),
     (Join-Path $PSScriptRoot 'steam-sockets/FakeBridgeExports.cs'),
     (Join-Path $PSScriptRoot 'SendBoundaryTests.cs'),
     $extracted
