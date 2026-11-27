@@ -130,6 +130,7 @@ namespace EtgMultiplayer
         private class Lobby { internal bool SteamEntryAvailable = true; internal void Leave(string reason) { SteamMatchmaking.ExitEvents.Add("retire"); } }
         private Lobby steamLobby = new Lobby();
         private void CancelSteamMembershipRecovery() { SteamMatchmaking.ExitEvents.Add("cancel-recovery"); }
+        private static void RefreshSteamRoster() { }
         private void ClearSteamParticipantBindings() { SteamMatchmaking.ExitEvents.Add("clear-bindings"); }
         private void CloseSteamTransportSessions() { SteamMatchmaking.ExitEvents.Add("close-transports"); }
         private enum TransportKind { Udp }

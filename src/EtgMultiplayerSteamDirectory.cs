@@ -208,6 +208,7 @@ namespace EtgMultiplayer
             bool published = TrySetSteamRoomJoinable(joinable, phase);
             steamRoomPublicationPending = !published;
             steamRoomPublicationAt = Time.unscaledTime + 1f;
+            RefreshSteamRoster(); // Apply connect changes on the host now, without waiting for the roster tick.
             return published;
         }
 
@@ -506,6 +507,8 @@ namespace EtgMultiplayer
             steamParticipantBindings.Clear();
             steamRoomPublicationPending = false;
             steamRoomPublicationAt = directoryMarkerAt = 0f;
+            try { steamRoomPresence.Clear(); }
+            catch (Exception e) { steamError = e.Message; }
         }
     }
 }

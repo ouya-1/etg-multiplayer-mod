@@ -105,6 +105,10 @@ try {
                     throw 'Product availability/invite tick wiring missing.'
                 }
                 $pieces.Add($tick)
+                $presence = Join-Path $source 'SteamRoomPresence.cs'
+                if ($label -eq 'candidate' -and (Test-Path -LiteralPath $presence)) {
+                    $sources += @($presence, '-define:RICH_PRESENCE')
+                }
                 $warmup = Join-Path $source 'SteamRelayWarmup.cs'
                 if (Test-Path -LiteralPath $warmup) { $sources += $warmup }
                 else { $sources += '-define:PRE_RELAY_WARMUP' } # baseline source has no helper
