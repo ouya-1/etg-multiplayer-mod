@@ -1595,8 +1595,6 @@ namespace EtgMultiplayer
                 InstallFuselierTrapHooks(h);
                 try { InstallBashelliskDeathCapture(h); }
                 catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
-                try { InstallDemonWallDeathCapture(h); }
-                catch (Exception e) { LogBoth("DemonWall death hooks failed: " + e); }
                 try { InstallHelicopterDeathCapture(h); }
                 catch (Exception e) { LogBoth("Helicopter death hooks failed: " + e); }
                 try { InstallBossDialogueHook(h); }
@@ -1636,8 +1634,6 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
                 try { InstallReinforcementVfx(h); }
                 catch (Exception e) { LogBoth("Reinforcement VFX observation hook failed: " + e); }
-                try { InstallEnemySpawnPositionHooks(h); }
-                catch (Exception e) { LogBoth("Enemy spawn position hooks failed: " + e.Message); }
                 InstallStatusCrystalHooks(h);
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
@@ -3737,6 +3733,21 @@ namespace EtgMultiplayer
             if (recoveryReadiness.Stage == RecoveryStage.CatchingUp) recoveryReadiness.Evaluate();
         }
 
+        // Both observations start at a death in a running host session; neither needs
+        // earlier actor Start events. The patches survive leaving or restarting a run.
+        private static bool hostDeathHooksAttempted;
+
+        private void EnsureHostDeathHooks()
+        {
+            if (hostDeathHooksAttempted) return;
+            hostDeathHooksAttempted = true;
+            Harmony h = new Harmony(PluginGuid);
+            try { InstallDemonWallDeathCapture(h); }
+            catch (Exception e) { LogBoth("DemonWall death hooks failed: " + e); }
+            try { InstallEnemySpawnPositionHooks(h); }
+            catch (Exception e) { LogBoth("Enemy spawn position hooks failed: " + e.Message); }
+        }
+
         private void StartSession(bool nativeRestart = false)
         {
             EndHostCheckpoint();
@@ -3769,6 +3780,7 @@ namespace EtgMultiplayer
             lobbyLoadDeadline = Time.unscaledTime + 120f;
             lobbyLoadStartedAt = Time.unscaledTime;
             hostFloorCounter = 0;
+            EnsureHostDeathHooks();
             sessionStarted = true;
             myFloor = 0;
             ResetHeartStorageSession();

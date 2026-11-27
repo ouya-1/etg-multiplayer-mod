@@ -323,6 +323,7 @@ namespace EtgMultiplayer
                 ResetClientHostContinuation();
                 ClearManualPeer();
                 sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
+                EnsureHostDeathHooks();
                 hosting = sessionStarted = true;
                 hostFloorCounter = checkpoint.floor.generation - 1;
                 myFloor = 0; startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;

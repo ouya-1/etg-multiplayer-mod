@@ -26,6 +26,7 @@ namespace EtgMultiplayer
         private LinkState link;
         private object crestConversation;
         private void EndHostCheckpoint() { }
+        private void EnsureHostDeathHooks() { }
         private byte LobbySeatReservationMask() { return lobbyMembers; }
         private void EnsureWireSession() { }
         private void BeginRecoveryBarrier(string reason, int floor) { }

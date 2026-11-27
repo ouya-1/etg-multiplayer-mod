@@ -443,6 +443,7 @@ namespace EtgMultiplayer
             Instance.memoryFiles[path] = PackRecoveryFile(kind, bytes);
         }
         private void ValidateHostCheckpointAssets(HostCheckpoint checkpoint) { applications++; }
+        private void EnsureHostDeathHooks() { }
         private void RebaseNpcCheckpoint(HostCheckpoint checkpoint, uint epoch) { }
         private void ClearPeerState() { }
         private void CloseCrestConversation(object conversation) { }
