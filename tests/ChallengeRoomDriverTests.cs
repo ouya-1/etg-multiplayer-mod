@@ -182,6 +182,7 @@ namespace EtgMultiplayer
         private int localRescueTarget = -1;
         // Current shared removal dependencies are boundary stubs, not native side-effect checks.
         // Graphics, pet and inventory retirement are outside the room-driver assertions.
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in the challenge fixture.
         private void ClearPlayerCigaretteSlot(int slot) { }
         private void ClearPlayerDownwellAfterImageSlot(int slot) { }
         private void ClearPlayerBurnBurstSlot(int slot) { }

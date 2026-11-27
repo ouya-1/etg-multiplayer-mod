@@ -367,6 +367,7 @@ namespace EtgMultiplayer
                 || type == MovingHazardWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == PlayerImpactAudioWire.Message
+                || type == CoopSignalWire.Message
                 || type == ConsumablePickupVfxWire.Message
                 // #639：玩家着火跨阈值红径向爆点（楼层作用域的一次性表现事件）。少了这一行，
                 // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
@@ -808,6 +809,8 @@ namespace EtgMultiplayer
             { HandleAuthoredAudioUplink(packet, connection); return; }
             if (packet[4] == CrestOfferingWire.Message)
             { HandleCrestOfferingPacket(packet, source); return; }
+            if (packet[4] == CoopSignalWire.Message)
+            { HandleCoopSignalUplink(packet, connection); return; }
             if (packet[4] == PlayerImpactAudioWire.Message)
             { HandlePlayerImpactAudioUplink(packet, connection); return; }
             if (packet[4] == ConsumablePickupVfxWire.Message)

@@ -313,6 +313,7 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer;
         // Other presentations have no objects in this fixture. ClearRemotePlayers, the
         // cigarette slot cleanup, and the queues checked by CheckBatchDisconnect are real.
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // Signals are outside the smoke fixture.
         private void ClearPlayerDownwellAfterImageSlot(int slot) { }
         private void ClearCompanionPetting() { }
         private void ClearPlayerBurnBurst() { }

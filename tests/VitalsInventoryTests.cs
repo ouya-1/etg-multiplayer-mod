@@ -153,6 +153,7 @@ namespace EtgMultiplayer
         private int localRescueTarget = -1;
         // Seat release/removal runs in full. The heart dispenser and the following
         // presentation systems have no state in this inventory fixture; their cleanup is not tested.
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in the inventory fixture.
         private void ResetHeartStorageSlot(byte slot) { }
         private void ClearPlayerCigaretteSlot(int slot) { }
         private void ClearPlayerDownwellAfterImageSlot(int slot) { }

@@ -1,0 +1,113 @@
+using System;
+
+namespace EtgMultiplayer
+{
+    internal enum CoopSignalKind : byte { Ping, Phrase }
+
+    internal struct CoopSignal
+    {
+        internal byte Slot, PhraseId;
+        internal CoopSignalKind Kind;
+        internal uint Sequence;
+        internal float X, Y;
+    }
+
+    // The floor envelope supplies session, generation and author binding. Only a world
+    // point or a fixed vocabulary index travels here; display language is local.
+    internal static class CoopSignalWire
+    {
+        internal const byte Message = 0x37;
+        internal const int PhraseCount = 6;
+
+        internal static byte[] Build(CoopSignal signal)
+        {
+            byte[] packet = new byte[signal.Kind == CoopSignalKind.Ping ? 20 : 13];
+            BitConverter.GetBytes(WireProtocol.Magic).CopyTo(packet, 0);
+            packet[4] = Message;
+            packet[5] = signal.Slot;
+            packet[6] = (byte)signal.Kind;
+            packet[7] = WireProtocol.Revision;
+            BitConverter.GetBytes(signal.Sequence).CopyTo(packet, 8);
+            if (signal.Kind == CoopSignalKind.Ping)
+            {
+                BitConverter.GetBytes(signal.X).CopyTo(packet, 12);
+                BitConverter.GetBytes(signal.Y).CopyTo(packet, 16);
+            }
+            else packet[12] = signal.PhraseId;
+            return packet;
+        }
+
+        // IsCompletePacket already checked magic, type and the eight-byte common header.
+        internal static bool ValidPayload(byte[] packet)
+        {
+            if (packet[5] > 3 || packet[7] != WireProtocol.Revision || packet.Length < 13
+                || BitConverter.ToUInt32(packet, 8) == 0) return false;
+            switch ((CoopSignalKind)packet[6])
+            {
+                case CoopSignalKind.Ping:
+                    return packet.Length == 20 && Finite(BitConverter.ToSingle(packet, 12))
+                        && Finite(BitConverter.ToSingle(packet, 16));
+                case CoopSignalKind.Phrase:
+                    return packet.Length == 13 && packet[12] < PhraseCount;
+                default: return false;
+            }
+        }
+
+        internal static bool Finite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+
+        internal static CoopSignal ReadValidated(byte[] packet)
+        {
+            CoopSignal signal = new CoopSignal { Slot = packet[5], Kind = (CoopSignalKind)packet[6],
+                Sequence = BitConverter.ToUInt32(packet, 8) };
+            if (signal.Kind == CoopSignalKind.Ping)
+            {
+                signal.X = BitConverter.ToSingle(packet, 12);
+                signal.Y = BitConverter.ToSingle(packet, 16);
+            }
+            else signal.PhraseId = packet[12];
+            return signal;
+        }
+    }
+
+    internal sealed class CoopSignalState
+    {
+        private const float PingSeconds = 6f, PhraseSeconds = 4f, PhraseCooldown = 1.5f;
+        private struct Entry { internal CoopSignal Signal; internal int Floor; internal float Since; }
+        private readonly Entry[] pings = new Entry[4], phrases = new Entry[4];
+        private uint sequence;
+
+        internal uint NextSequence() { return ++sequence; }
+
+        // Independently keep the latest point and phrase. A duplicate must not restart
+        // its lifetime. Only the author and the host enforce cooldown, not receivers:
+        // two admitted phrases may arrive back-to-back after a transport delay.
+        internal bool Store(CoopSignal signal, int floor, float now, bool limitPhrases)
+        {
+            bool phrase = signal.Kind == CoopSignalKind.Phrase;
+            Entry[] entries = phrase ? phrases : pings;
+            Entry previous = entries[signal.Slot];
+            if (previous.Floor == floor && previous.Signal.Sequence != 0
+                && (unchecked((int)(signal.Sequence - previous.Signal.Sequence)) <= 0
+                    || (phrase && limitPhrases && now - previous.Since < PhraseCooldown))) return false;
+            entries[signal.Slot] = new Entry { Signal = signal, Since = now, Floor = floor };
+            return true;
+        }
+
+        internal bool TryGetPing(int slot, int floor, float now, out float x, out float y)
+        {
+            Entry entry = pings[slot];
+            x = entry.Signal.X; y = entry.Signal.Y;
+            return entry.Signal.Sequence != 0 && entry.Floor == floor && now - entry.Since < PingSeconds;
+        }
+
+        internal bool TryGetPhrase(int slot, int floor, float now, out byte id)
+        {
+            Entry entry = phrases[slot];
+            id = entry.Signal.PhraseId;
+            return entry.Signal.Sequence != 0 && entry.Floor == floor && now - entry.Since < PhraseSeconds;
+        }
+
+        internal void Remove(int slot) { pings[slot] = phrases[slot] = default(Entry); }
+        internal void Clear() { Array.Clear(pings, 0, pings.Length); Array.Clear(phrases, 0, phrases.Length); }
+    }
+}

@@ -82,6 +82,7 @@ namespace EtgMultiplayer
         private FloorDescriptor currentFloorDescriptor = new FloorDescriptor(), clientLoadingFloor;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
         private readonly Dictionary<Peer, HitHistory> hitHistories = new Dictionary<Peer, HitHistory>();
