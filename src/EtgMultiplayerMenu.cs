@@ -1104,6 +1104,7 @@ namespace EtgMultiplayer
                 : MenuText("CREATE STEAM ROOM", "创建 Steam 房间");
             if (creating)
                 networkSteamStatus.Text = MenuText("CREATING ROOM...", "正在创建房间…");
+            else if (steamLobby != null && !steamLobby.SteamEntryAvailable) networkSteamStatus.Text = SteamAvailabilityDetail();
             else if (!string.IsNullOrEmpty(steamError)) networkSteamStatus.Text = steamError;
             if (steamLobby != null && steamLobby.CurrentLobbyId.Length > 0
                 && steamLobby.Phase == SteamLobbyPhase.LobbyReady)
@@ -1183,9 +1184,9 @@ namespace EtgMultiplayer
             {
                 if (!BeginSteamJoinLobby(target))
                 {
-                    networkMenuStatus.Text = string.IsNullOrEmpty(steamError)
-                        ? MenuText("STEAM JOIN UNAVAILABLE", "Steam 加入不可用")
-                        : steamError;
+                    // The separate Steam status on the join page already shows the repair instructions.
+                    networkMenuStatus.Text = steamAvailabilityReason == SteamGameBridge.InstallFailure ? ""
+                        : string.IsNullOrEmpty(steamError) ? MenuText("STEAM JOIN UNAVAILABLE", "Steam 加入不可用") : steamError;
                     return;
                 }
                 steamJoining = true;

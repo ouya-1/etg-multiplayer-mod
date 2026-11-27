@@ -196,8 +196,10 @@ namespace EtgMultiplayer
                 }
             }
             LobbyPlace(browserStateIcon, 36 + listWidth / 2 - 48, 354, 96, 96, s);
-            LobbyPlace(browserEmptyLabel, 76, 466, listWidth - 80, 66, s);
-            LobbyLabelStyle(browserEmptyLabel, 20);
+            bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
+            LobbyPlace(browserEmptyLabel, 76, repair ? 326 : 466, listWidth - 80, repair ? 230 : 66, s);
+            LobbyLabelStyle(browserEmptyLabel, repair ? 18 : 20);
+            browserEmptyLabel.WordWrap = repair;
             browserEmptyLabel.Color = !string.IsNullOrEmpty(directoryError) ? LobbyCoral : LobbyMuted;
             LobbyPlace(browserDetailTitle, width - 332, 264, 278, 32, s);
             LobbyHeading(browserDetailTitle, 22);
@@ -268,6 +270,7 @@ namespace EtgMultiplayer
             RefreshBrowserFilter();
             bool english = GameManager.Options != null
                 && GameManager.Options.CurrentLanguage == StringTableManager.GungeonSupportedLanguages.ENGLISH;
+            bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
             browserColumnTitles[2].Text = english ? "Predicted ping" : "预测延迟";
             browserJoinable.Text = "仅可加入";
             browserCompatible.Text = "仅兼容版本";
@@ -279,7 +282,7 @@ namespace EtgMultiplayer
             {
                 int index = browserPage * BrowserRowsPerPage + i;
                 dfButton row = networkSteamRoomRows[i];
-                bool visible = i < BrowserRowsPerPage && index < browserFiltered.Count;
+                bool visible = !repair && i < BrowserRowsPerPage && index < browserFiltered.Count;
                 row.IsVisible = visible;
                 browserIcons[i].IsVisible = visible;
                 // 最后一行的分隔线正好落在列表框下沿，让框线自己收尾。
@@ -326,9 +329,9 @@ namespace EtgMultiplayer
                 : !string.IsNullOrEmpty(directoryError) ? "browser_stamp_error" : "browser_stamp_empty", true);
             browserStateIcon.Texture = state != null ? state : Texture2D.whiteTexture;
             browserStateIcon.Color = state != null ? Color.white : (Color)UiTheme.Faint;
-            browserStateIcon.IsVisible = browserFiltered.Count == 0;
-            browserEmptyLabel.IsVisible = browserFiltered.Count == 0;
-            browserEmptyLabel.Text = directoryBusy ? "正在查询房间..."
+            browserStateIcon.IsVisible = browserFiltered.Count == 0 && !repair;
+            browserEmptyLabel.IsVisible = repair || browserFiltered.Count == 0;
+            browserEmptyLabel.Text = repair ? SteamAvailabilityDetail() : directoryBusy ? "正在查询房间..."
                 : !string.IsNullOrEmpty(directoryError) ? "房间查询失败" : "暂无符合条件的房间";
             browserDetails.Text = selected == null ? "未选择房间"
                 : FitLobbyLabel(browserDetails, selected.Name) + "\n"
@@ -338,7 +341,7 @@ namespace EtgMultiplayer
                     + (english ? "Predicted ping: " : "预测延迟：") + selected.PingText(english) + "\n"
                     + selected.VersionText(english, ActiveSteamTransportCapability, RecoveryFormat);
             bool validating = directoryJoinTarget.Length > 0;
-            browserJoin.IsEnabled = selected != null && selected.Joinable && !directoryBusy && !validating;
+            browserJoin.IsEnabled = !repair && selected != null && selected.Joinable && !directoryBusy && !validating;
             browserJoin.Text = validating ? "验证房间..." : MenuText("JOIN SELECTED", "加入房间");
             browserPrevious.Text = "<";
             browserNext.Text = ">";
@@ -349,7 +352,8 @@ namespace EtgMultiplayer
                     + Math.Min((browserPage + 1) * BrowserRowsPerPage, browserFiltered.Count)
                     + " / " + browserFiltered.Count;
             string note = BrowserRefreshNote();
-            networkSteamStatus.Text = (directoryBusy ? MenuText("SEARCHING ROOMS...", "正在查询房间…")
+            networkSteamStatus.Text = repair ? (english ? "Steam Sockets unavailable" : "Steam Sockets 不可用")
+                : (directoryBusy ? MenuText("SEARCHING ROOMS...", "正在查询房间…")
                 : !string.IsNullOrEmpty(directoryError) ? directoryError
                 : browserFiltered.Count == 0 ? MenuText("NO ROOMS MATCH.", "没有符合条件的房间。")
                 : browserFiltered.Count + MenuText(" RESULTS IN THIS SEARCH", " 条本次查询结果")) + note;

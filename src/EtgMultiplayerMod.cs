@@ -17,7 +17,7 @@
 //   -etgm-tag NAME          log/UI label (handy when dual-boxing)
 //   -etgm-window WxH        force windowed resolution (beats game options)
 //   -etgm-pos X,Y           move the game window (arrange side-by-side)
-//   -etgm-steam-backend K    Steam backend: p2p (default, ISteamNetworking) or sockets
+//   -etgm-steam-backend K    Steam backend: sockets (default) or p2p/legacy (friends-only rooms)
 // Target runtime: Unity 2017.4 CLR 2.0 legacy profile (.NET 3.5 API).
 
 using System;
@@ -638,12 +638,8 @@ namespace EtgMultiplayer
 
         internal enum TransportKind { None = 0, Udp = 1, Steam = 2 }
 
-        // 计划 11.1/5.3：Steam 后端只有这一处选。迁移期由命令行**显式**选择
-        // （`-etgm-steam-backend p2p|sockets`），默认 `p2p` = 迁移前的 ISteamNetworking 数据 API；
-        // Sockets 侧落地后保持这个开关，直到 P5 删除 Legacy 后端（计划 11.4）。
-        // **失败后绝不回头用 Legacy**（计划 4.2）：那会让"迁移完成"失去可验证的含义，
-        // 也会让两端房间标签与实际传输不一致。
-        private static SteamBackendKind requestedSteamBackend = SteamBackendKind.LegacyP2P;
+        // The game uses Sockets unless Legacy is explicitly requested. A failed install does not select a transport.
+        private static SteamBackendKind requestedSteamBackend = SteamBackendKind.Sockets;
 
         internal static SteamBackendKind SelectedSteamBackendKind()
         {

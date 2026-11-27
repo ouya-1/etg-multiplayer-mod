@@ -986,7 +986,7 @@ namespace EtgMultiplayer
         internal const int LoadLibrarySearchSystem32 = 0x00000800;
 
         private const ushort MachineI386 = 0x014c;
-        private const ushort MachineAmd64 = 0x8664;
+        internal const ushort MachineAmd64 = 0x8664;
         private const ushort MachineArm64 = 0xaa64;
 
         [DllImport("kernel32.dll", EntryPoint = "LoadLibraryExW", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -1117,7 +1117,7 @@ namespace EtgMultiplayer
         // bridge 放在 Mod 自己的插件依赖目录里：`bridgePath` 必须在 `trustedRoot` 之下，
         // 加载时校验模块真实路径、PE 架构、build id、stamp 与全部 23 个导出。
         internal static bool TryLoad(string bridgePath, string trustedRoot,
-            out SteamSocketsNative value, out SteamSocketsNativeFailure failure, out string error)
+            out SteamSocketsNative value, out SteamSocketsNativeFailure failure, out string error, uint gameBuild = 0)
         {
             value = null;
             failure = SteamSocketsNativeFailure.None;
@@ -1171,6 +1171,13 @@ namespace EtgMultiplayer
                 return false;
             }
 
+            if (gameBuild != 0 && stamp.buildId != gameBuild)
+            {
+                failure = SteamSocketsNativeFailure.BuildIdMismatch;
+                error = string.Format("this plugin requires bridge build {0}, found {1}", gameBuild, stamp.buildId);
+                return false;
+            }
+
             long size;
             string digest;
             try
@@ -1202,12 +1209,12 @@ namespace EtgMultiplayer
                 error = "bridge is not a readable PE image: " + fullPath;
                 return false;
             }
-            if (moduleMachine != processMachine)
+            if (moduleMachine != processMachine || (gameBuild != 0 && moduleMachine != SteamSocketsPlatform.MachineAmd64))
             {
                 failure = SteamSocketsNativeFailure.ArchitectureMismatch;
-                error = string.Format("bridge is {0} but this process is {1}",
+                error = string.Format("bridge is {0}, this process is {1}{2}",
                     SteamSocketsPlatform.DescribeMachine(moduleMachine),
-                    SteamSocketsPlatform.DescribeMachine(processMachine));
+                    SteamSocketsPlatform.DescribeMachine(processMachine), gameBuild != 0 ? "; game Sockets requires x64" : "");
                 return false;
             }
 

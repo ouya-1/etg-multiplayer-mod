@@ -86,7 +86,7 @@ namespace EtgMultiplayer
         // ---- SteamNetworkingSockets 后端（计划 6.1）-------------------------
         // bridge 模块与它的 context 由 Mod 持有：加载时校验受信根目录、PE 架构、build stamp 与全部
         // 导出，任何一步失败都对称清理（第 5 步），**绝不静默回退到 Legacy**（计划 4.2/5.3）。
-        // 迁移期默认后端仍是 LegacyP2P：下面这条路径只有 `-etgm-steam-backend sockets` 才走。
+        // 游戏默认使用此后端；显式 Legacy 仅可用于好友房。
         private SteamSocketsRoomPolicy steamSocketsRoomPolicy;
         private SteamSocketsNative steamSocketsNative;
         private ulong steamSocketsContextToken;
@@ -217,8 +217,9 @@ namespace EtgMultiplayer
             SteamSocketsNativeFailure failure;
             string error;
             if (!SteamSocketsNative.TryLoad(bridgePath, SteamSocketsBridgeRoot(), out native,
-                    out failure, out error))
+                    out failure, out error, SteamGameBridge.RequiredBuild))
             {
+                steamAvailabilityReason = SteamGameBridge.InstallFailure;
                 steamSocketsFailure = "bridge-load:" + failure;
                 steamSocketsDetail = error == null ? "" : error;
                 throw new InvalidOperationException(steamSocketsFailure + ":" + steamSocketsDetail);
@@ -821,7 +822,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (___m_bInitialized && plugin != null && !plugin.steamSocketsFaulted &&
                 (!plugin.steamBridgeInstalled || (plugin.steamLobby != null && !plugin.steamLobby.SteamEntryAvailable
-                    && plugin.steamAvailabilityReason != "bridge-install-failed")))
+                    && plugin.steamAvailabilityReason != "bridge-install-failed"
+                    && plugin.steamAvailabilityReason != SteamGameBridge.InstallFailure)))
                 plugin.steamAvailabilityRetryAt = 0f;
         }
 
@@ -887,9 +889,9 @@ namespace EtgMultiplayer
                 UninstallSteamBridge();
                 steamLobby = new SteamLobbySession(false);
                 steamBridgeInstalled = true;
-                steamAvailabilityReason = "bridge-install-failed";
+                if (steamAvailabilityReason != SteamGameBridge.InstallFailure) steamAvailabilityReason = "bridge-install-failed";
                 steamAvailabilityRetryAt = Time.unscaledTime + 5f;
-                steamError = error.Message;
+                steamError = SteamAvailabilityDetail();
                 SetSteamEvent("install-failed:" + error.Message);
                 LogBoth("Steam lobby bridge install failed: " + error.Message);
             }
@@ -960,11 +962,14 @@ namespace EtgMultiplayer
             if (steamLobby == null) return false;
             if (!steamLobby.SteamEntryAvailable)
             {
+                steamError = SteamAvailabilityDetail();
                 SetSteamEvent("unavailable");
                 return false;
             }
             if (visibility == SteamRoomVisibility.Unselected || SteamRoomText.Clean(name, 64).Length == 0)
             { steamError = MenuText("Choose public or friends only.", "请选择公开或仅好友可见。"); return false; }
+            if (visibility == SteamRoomVisibility.Public && SelectedSteamBackendKind() != SteamBackendKind.Sockets)
+            { steamError = MenuText("Legacy P2P supports friends-only rooms.", "Legacy P2P 仅支持好友房。"); return false; }
             if (hosting || HasManualPeer || sessionStarted || steamPendingCreates.Count >= 4
                 || steamLobby.Phase != SteamLobbyPhase.Idle) return false;
             uint content = LocalContentFingerprint();
@@ -1156,6 +1161,7 @@ namespace EtgMultiplayer
             InstallSteamBridge();
             if (steamLobby == null || !steamLobby.SteamEntryAvailable)
             {
+                steamError = SteamAvailabilityDetail();
                 SetSteamEvent("unavailable");
                 return false;
             }
@@ -2004,6 +2010,12 @@ namespace EtgMultiplayer
                 }
                 return;
             }
+            // Already a Steam lobby member: no LobbyEnter will recheck visibility for this reconnect.
+            if (SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility") != "friends")
+            {
+                LeaveSteamLobby("legacy-needs-friends-room");
+                return;
+            }
             string error;
             ulong host;
             if (ulong.TryParse(steamLobby.HostSteamId, out host) && steamTransport != null
@@ -2025,7 +2037,8 @@ namespace EtgMultiplayer
             steamSessionRequests++;
             // 计划 16.2 第 6 条：只接受当前 lobby 的预期 peer。
             string sender = request.m_steamIDRemote.m_SteamID.ToString(CultureInfo.InvariantCulture);
-            bool expected = IsSteamControlPeer(sender);
+            bool expected = IsSteamControlPeer(sender)
+                && (SteamIsHostSide() || SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility") == "friends");
             if (expected)
             {
                 try
@@ -2081,6 +2094,7 @@ namespace EtgMultiplayer
         {
             InstallSteamBridge();
             if (steamLobby == null) return MenuText("Steam unavailable", "Steam \u4e0d\u53ef\u7528");
+            if (steamAvailabilityReason == SteamGameBridge.InstallFailure) return SteamAvailabilityDetail();
             if (!steamLobby.SteamEntryAvailable)
                 return MenuText("Steam unavailable (IP still works)", "Steam \u4e0d\u53ef\u7528\uff08IP \u65b9\u5f0f\u4ecd\u53ef\u7528\uff09")
                     + "\n" + SteamAvailabilityDetail();
@@ -2119,21 +2133,21 @@ namespace EtgMultiplayer
 
         private string SteamAvailabilityDetail()
         {
+            bool english = GameManager.Options != null && GameManager.Options.CurrentLanguage == StringTableManager.GungeonSupportedLanguages.ENGLISH;
             switch (steamAvailabilityReason)
             {
+                case SteamGameBridge.InstallFailure:
+                    return SteamGameBridge.RepairText(english);
                 case "steam-not-running":
-                    return MenuText("Start Steam and sign in.", "请启动 Steam 并登录。");
+                    return english ? "Start Steam and sign in." : "请启动 Steam 并登录。";
                 case "waiting-for-game-steam":
-                    return MenuText("Waiting for the game's Steam runtime.", "正在等待游戏初始化 Steam。");
+                    return english ? "Waiting for the game's Steam runtime." : "正在等待游戏初始化 Steam。";
                 case "game-steam-init-failed":
-                    return MenuText("Game Steam initialization failed; launch from Steam.",
-                        "游戏初始化 Steam 失败，请从 Steam 启动游戏。");
+                    return english ? "Game Steam initialization failed; launch from Steam." : "游戏初始化 Steam 失败，请从 Steam 启动游戏。";
                 case "bridge-install-failed":
-                    return MenuText("Steam bridge setup failed; retrying. See the log.",
-                        "Steam 联机组件初始化失败，正在重试；详见日志。");
+                    return english ? "Steam bridge setup failed; retrying. See the log." : "Steam 联机组件初始化失败，正在重试；详见日志。";
                 default:
-                    return MenuText("Steam runtime check failed; see the log.",
-                        "Steam 运行环境检测失败，详见日志。");
+                    return english ? "Steam runtime check failed; see the log." : "Steam 运行环境检测失败，详见日志。";
             }
         }
 

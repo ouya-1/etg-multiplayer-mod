@@ -188,7 +188,8 @@ namespace EtgMultiplayer
             {
                 networkSteamPublicButton.Text = steamRoomVisibility == SteamRoomVisibility.Public
                     ? MenuText("[x] PUBLIC", "[√] 公开") : MenuText("[ ] PUBLIC", "[ ] 公开");
-                networkSteamPublicButton.IsEnabled = SteamVisibilityChangeAvailable();
+                networkSteamPublicButton.IsEnabled = SteamVisibilityChangeAvailable()
+                    && SelectedSteamBackendKind() == SteamBackendKind.Sockets;
             }
             if (networkSteamFriendsButton != null)
             {
