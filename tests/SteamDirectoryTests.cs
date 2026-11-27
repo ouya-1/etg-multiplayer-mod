@@ -195,6 +195,7 @@ internal static class SteamDirectoryTests
         // 六键旧房间（无 v/t）也要能被列出来，但必须显示为不兼容、点不进去。
         foreach (string text in new[] {
             Metadata(Revision.ToString(), SteamTransportCapabilities.LegacyP2P),
+            Metadata(Revision.ToString(), "sns1"),
             Metadata(Revision.ToString(), "zz9"),
             "p=" + Revision + ";r=6;c=A8311B8B;h=76561199134276282;s=fc716dd0;j=1" })
         {
@@ -205,6 +206,19 @@ internal static class SteamDirectoryTests
             SteamMatchmaking.Owner = Host;
             Check(!plugin.Authorize(out recovering), "transport mismatch cannot authorize: " + text);
         }
+        // Code-level identity can match while the room still cannot admit a Legacy peer.
+        Setup();
+        SteamMatchmaking.Owner = Host;
+        plugin.Capability = SteamTransportCapabilities.LegacyP2P;
+        SteamMatchmaking.Data["etgm"] = Metadata(Revision.ToString(), plugin.Capability);
+        Check(plugin.Read(false).Compatible && !plugin.Read(false).Joinable && !plugin.Authorize(out recovering),
+            "legacy public is inspectable, never admitted");
+        SteamMatchmaking.Data["etgm_phase"] = "in_run";
+        SteamMatchmaking.Data[SteamRejoinRules.MetadataKey] = "76561198983401411";
+        Check(!plugin.Read(false).Joinable && !plugin.Authorize(out recovering), "retained legacy seat cannot authorize public");
+        SteamMatchmaking.Data["etgm_visibility"] = "friends";
+        Check(plugin.Read(true).Joinable && plugin.Authorize(out recovering) && recovering, "retained legacy friends room still recovers");
+        plugin.Capability = SteamTransportCapabilities.Sockets;
         // 半升级（只有 v 或只有 t）连解析都不该过：房间形状不合法，目录里根本不出现，
         // 免得"猜一个后端"这种默认行为在列表里发生。
         foreach (string text in new[] {

@@ -82,12 +82,34 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const ulong Host = 76561198000000001UL, Guest = Host+1, Third = Host+2, Fourth = Host+3, Room = 109775240000000001UL;
-        private ulong own; private bool IsClient { get { return own != Host; } }
-        private bool hosting, sessionStarted, lobbyReturning, HasManualPeer;
+        private ulong own;
+        private bool hosting, sessionStarted, lobbyReturning;
+        private SteamBackendKind backend = SteamBackendKind.LegacyP2P;
+        private SteamBackendKind SelectedSteamBackendKind() { return backend; }
+        private int closeCalls, sends;
+        private enum LinkState { Idle, Listening, Connected }
+        private LinkState link; private string linkError;
+        private Guid admissionAttemptId; private uint sessionEpoch;
+        private int hostFloorCounter, myFloor; private float followLoadTimer, startLoadTimer;
+        private bool pendingStartSeen, listenFailed, localSessionLeftNatively, nativeSessionExitTeardownPending, steamJoining;
+        private string steamJoinLobbyTarget; private object crestConversation;
+        private const byte MsgLeaveSession = 11, NativeLeaveSendCount = 3;
+        private class Peer { internal int assignedSlot; }
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private struct Vector3 { internal static Vector3 zero; }
+        private static byte[] BuildPacket(byte type, byte slot, Vector3 pos) { return new byte[1]; }
+        private void SendTo(byte[] data, PeerHandle peer) { sends++; }
+        // External subsystems of the real ResetLocalSessionState; the role reset and ClearManualPeer execute unchanged.
+        private void RetireSessionRecovery() { } private void ClearHostChestCarries() { } private void CloseCrestConversation(object state) { }
+        private void TickNpcResponses(bool reset) { } private void TickNpcConversationLocks(bool reset) { }
+        private void ResetNpcContributions() { } private void ResetNpcGunActions() { } private void ResetNpcShopRecovery() { }
+        private void ResetNpcWinchesterGames() { } private void ResetCombatSession() { } private void ClearEnemies() { }
+        private void ResetFloorDescriptors() { } private void ClearPeerState() { } private void ResetHeartStorageSession() { }
+        private void RefreshHuntProgressRun() { } private void RefreshEnemyKillProgressRun() { } private void RefreshBossFlagProgressRun() { }
         private int lobbyStage, probes; private string joinTarget;
         private const int RecoveryFormat = 10;
-        private const string ActiveSteamTransportCapability = "p2p1";
-        private enum TransportKind { Udp }
+        private string ActiveSteamTransportCapability { get { return SteamTransportCapabilities.For(backend); } }
+        private enum TransportKind { Udp, Steam }
         private TransportKind activeTransportKind; private object udpTransport, activeTransport;
         private static int checks, failures;
         private string OwnSteamId() { return own.ToString(); }
@@ -103,20 +125,21 @@ namespace EtgMultiplayer
         private void NoteSteamCallback(string name, bool stale) { }
         private static string SteamDiagnosticsLine() { return ""; }
         private void CancelSteamMembershipRecovery() { }
-        private void CloseSteamTransportSessions() { }
+        private void CloseSteamTransportSessions() { closeCalls++; }
         private bool BeginSteamHostSession() { return false; }
         private void ShowTeamRoom() { }
         private bool BeginSteamJoinLobby(string id) { joinTarget = id; return true; } // hand-off into the normal join path
         private static void Check(string name, bool ok) { checks++; if (!ok) failures++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name); }
         private static string Key(string key) { string value; return SteamFriends.Keys.TryGetValue(key, out value) ? value : null; }
-        private static string Metadata(bool joinable, string hash = "00001234")
+        private string Metadata(bool joinable, string hash = "00001234")
         {
             return new SteamLobbyMetadata { HostSteamId = Host.ToString(), Protocol = WireProtocol.CompatibilityRevision,
                 TransportCapability = ActiveSteamTransportCapability, Recovery = RecoveryFormat, ContentHash = hash,
                 SessionLabel = "fixture", Joinable = joinable }.Serialize();
         }
-        private EtgMultiplayerPlugin(ulong local)
+        private EtgMultiplayerPlugin(ulong local, SteamBackendKind kind = SteamBackendKind.LegacyP2P)
         {
+            backend = kind; steamBridgeInstalled = true;
             own = local; SteamFriends.Keys.Clear(); SteamFriends.Writes = SteamFriends.Clears = SteamFriends.FailedClears = 0;
             SteamFriends.Online = SteamFriends.Friend = true; Callback<GameRichPresenceJoinRequested_t>.Handler = null;
             SteamMatchmaking.Roster = new[] {Host, Guest}; SteamMatchmaking.Owner = Host;
@@ -126,6 +149,9 @@ namespace EtgMultiplayer
         }
         private void Enter()
         {
+            activeTransportKind = TransportKind.Steam; udpTransport = new object(); activeTransport = new object();
+            HasManualPeer = own != Host;
+            if (HasManualPeer) manualPeer = new PeerHandle { id = 7 };
             steamLobbyId = new CSteamID(Room);
             if (!IsClient) steamLobby.HandleLobbyCreated(steamLobby.BeginCreateLobby(OwnSteamId()),true,Room.ToString());
             else steamLobby.HandleLobbyEnter(steamLobby.BeginJoinLobby(Room.ToString()),true,Room.ToString(),SteamMatchmaking.Metadata,
@@ -210,12 +236,42 @@ namespace EtgMultiplayer
             Time.unscaledTime += 2; TickSteamRoster();
             Check("settled-retract-not-repeated", SteamFriends.Retracts == attempts+3 && SteamFriends.Writes == writes+3);
         }
+        private void ExistingMember(bool playing)
+        {
+            Enter(); TickSteamRoster();
+            Check("friends-still-bound-" + backend, IsClient && manualPeer.IsValid && Key("connect") != null);
+            sessionStarted = playing;
+            SteamMatchmaking.Visibility = "public"; // old host changes the same room ID in place, no LobbyEnter/request
+            Time.unscaledTime += 0.25f; TickSteamRoster();
+            Check("visibility-not-yet-observed", HasManualPeer && closeCalls == 0);
+            Time.unscaledTime += 1f; TickSteamRoster();
+            bool closed = backend == SteamBackendKind.LegacyP2P;
+            Check("observation-" + backend + "-presence-" + playing, closed ? SteamFriends.Keys.Count == 0
+                : Key("steam_player_group") == Room.ToString());
+            Check("observation-" + backend + "-room-" + playing, closed ? steamLobbyId.m_SteamID == 0 && steamLobby.Phase == SteamLobbyPhase.Idle && closeCalls == 1
+                : steamLobbyId.m_SteamID == Room && closeCalls == 0);
+            Check("observation-" + backend + "-gameplay-" + playing, closed ? !IsClient && !manualPeer.IsValid && !sessionStarted
+                && activeTransport == udpTransport && activeTransportKind == TransportKind.Udp : IsClient && sessionStarted == playing && activeTransportKind == TransportKind.Steam);
+            Check("no-leave-packet-over-public-legacy", sends == 0);
+        }
+        private void UdpStaysBound()
+        {
+            steamLobbyId = default(CSteamID); activeTransportKind = TransportKind.Udp;
+            HasManualPeer = sessionStarted = true; manualPeer = new PeerHandle { id = 4 };
+            SteamMatchmaking.Visibility = "public"; TickSteamRoster();
+            Check("udp-session-unaffected", HasManualPeer && sessionStarted && manualPeer.IsValid && closeCalls == 0);
+        }
         public static int RunPresenceTests()
         {
             checks = failures = 0;
             new EtgMultiplayerPlugin(Host).RosterCases(); new EtgMultiplayerPlugin(Guest).RosterCases(); new EtgMultiplayerPlugin(Guest).Invites();
             new EtgMultiplayerPlugin(Guest).OfflineLeave(true); new EtgMultiplayerPlugin(Guest).OfflineLeave(false);
             new EtgMultiplayerPlugin(Host).TransitionCases();
+            foreach (bool playing in new[]{ false, true }) {
+                new EtgMultiplayerPlugin(Guest).ExistingMember(playing);
+                new EtgMultiplayerPlugin(Guest, SteamBackendKind.Sockets).ExistingMember(playing);
+            }
+            new EtgMultiplayerPlugin(Guest).UdpStaysBound();
             Console.WriteLine("PRESENCE checks=" + checks + " failures=" + failures); return failures;
         }
     }

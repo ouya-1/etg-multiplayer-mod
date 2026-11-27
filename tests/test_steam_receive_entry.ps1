@@ -109,6 +109,13 @@ try {
                 if ($label -eq 'candidate' -and (Test-Path -LiteralPath $presence)) {
                     $sources += @($presence, '-define:RICH_PRESENCE')
                 }
+                $gameBridge = Join-Path $source 'SteamGameBridge.cs'
+                if (Test-Path -LiteralPath $gameBridge) {
+                    $sources += @($gameBridge, '-define:GAME_BRIDGE_PIN')
+                    if ($label -eq 'candidate') {
+                        $pieces.Add([regex]::Match($texts.SteamBridge, '(?ms)^        private void ConsumeSteamMenuAction\(.*?^        \}').Value)
+                    }
+                }
                 $warmup = Join-Path $source 'SteamRelayWarmup.cs'
                 if (Test-Path -LiteralPath $warmup) { $sources += $warmup }
                 else { $sources += '-define:PRE_RELAY_WARMUP' } # baseline source has no helper
@@ -125,7 +132,7 @@ try {
                     (Join-Path $source 'EtgMultiplayerSteamRejoinRules.cs'),
                     (Join-Path $PSScriptRoot 'SteamAvailabilityTests.cs'), (Join-Path $PSScriptRoot 'SteamEntryTests.cs'))
                 $main = 'EtgMultiplayer.EtgMultiplayerPlugin'
-                $marker = 'STEAM_ENTRY_RESULT pass=17 fail=0'
+                $marker = if ($label -eq 'candidate' -and (Test-Path -LiteralPath $gameBridge)) { 'STEAM_ENTRY_RESULT pass=20 fail=0' } else { 'STEAM_ENTRY_RESULT pass=17 fail=0' }
                 $expectedFailures = @('entry-zero-content-defers-before-sdk-join', 'entry-refreshes-install-time-content',
                     'entry-current-content-survives-both-validations', 'invite-empty-queue-zero-runtime-probes',
                     'invite-consumed-queue-stops-runtime-probes')

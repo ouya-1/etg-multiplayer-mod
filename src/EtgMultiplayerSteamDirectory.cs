@@ -236,6 +236,11 @@ namespace EtgMultiplayer
             if (!SteamIsHostSide() || sessionStarted || next == SteamRoomVisibility.Unselected
                 || !SteamVisibilityChangeAvailable()
                 || lobbyStage != 0 || lobbyReturning) return false;
+            if (next == SteamRoomVisibility.Public && SelectedSteamBackendKind() == SteamBackendKind.LegacyP2P)
+            {
+                steamError = MenuText("Legacy P2P supports friends-only rooms.", "Legacy P2P 仅支持好友房。");
+                return false;
+            }
             // A friend can already be connecting before the host sees its first callback.
             // Keep this lobby ID friends-only; a new public lobby starts with no ICE permission.
             if (next == SteamRoomVisibility.Public && steamRoomVisibility == SteamRoomVisibility.Friends
@@ -297,10 +302,10 @@ namespace EtgMultiplayer
                 || !SteamRejoinRules.CanJoin(meta.Joinable, phase, members, OwnSteamId())) return false;
             recovering = SteamRejoinRules.IsRecoveryPhase(phase)
                 && SteamRejoinRules.Contains(members, OwnSteamId());
-            if (visibility == "public") return true;
             ulong host;
-            return visibility == "friends" && (recovering || (ulong.TryParse(owner, out host)
-                && SteamFriends.GetFriendRelationship(new CSteamID(host)) == EFriendRelationship.k_EFriendRelationshipFriend));
+            return SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
+                && (visibility == "public" || recovering || (ulong.TryParse(owner, out host)
+                    && SteamFriends.GetFriendRelationship(new CSteamID(host)) == EFriendRelationship.k_EFriendRelationshipFriend));
         }
 
         private void EnsureDirectoryCallback()
@@ -341,7 +346,8 @@ namespace EtgMultiplayer
                 Recovery = meta.Recovery, Backend = meta.TransportCapability, PredictedMs = directoryLocations.Estimate(lobby, visibility),
                 Mode = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_mode"), 16),
                 Compatible = compatible,
-                Joinable = compatible && SteamRejoinRules.CanJoin(meta.Joinable, phase,
+                Joinable = compatible && SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
+                    && SteamRejoinRules.CanJoin(meta.Joinable, phase,
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey), OwnSteamId())
                     && (count < cap || IsActualSteamMember(lobby, OwnSteamId()))
             };

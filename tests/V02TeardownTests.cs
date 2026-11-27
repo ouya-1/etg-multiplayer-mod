@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         }
 
         internal static bool TryLoad(string bridgePath, string trustedRoot,
-            out FakeSteamSocketsNative value, out SteamSocketsNativeFailure failure, out string error)
+            out FakeSteamSocketsNative value, out SteamSocketsNativeFailure failure, out string error, uint gameBuild = 0)
         {
             TryLoadCalls++;
             LastBridgePath = bridgePath;
@@ -224,6 +224,7 @@ namespace EtgMultiplayer
         // 抽取方法用到的字段（产品里在 src/EtgMultiplayerSteamBridge.cs 声明）
         private FakeSteamSocketsNative steamSocketsNative;
         private bool steamSocketsFaulted;
+        private string steamAvailabilityReason = "";
         private string steamSocketsFailure = "";
         private string steamSocketsDetail = "";
         private string steamSocketsProbeSummary = "";

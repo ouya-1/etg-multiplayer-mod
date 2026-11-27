@@ -81,7 +81,13 @@ if ($Configuration -eq 'Debug') { $commonLink += '/DEBUG' }
 $objPath = Join-Path $objDirectory 'etgm_steamnet_bridge.obj'
 $compileArgs = $commonArgs + @(('/Fo' + $objPath), ('/Fd' + (Join-Path $OutputDirectory 'bridge-compile.pdb')), $mainSource)
 $null = Invoke-BuildTool $Compiler $compileArgs (Join-Path $OutputDirectory 'build.log')
-$linkArgs = $commonLink + @('/DLL', ('/OUT:' + $dllPath), ('/PDB:' + (Join-Path $OutputDirectory 'etgm_steamnet_bridge.pdb')),
+# Store the build ID in the PE ImageVersion so package verification need not load a DLL.
+$bridgeText = Get-Content -LiteralPath $mainSource -Raw
+$buildIdMatch = [regex]::Match($bridgeText, '#define\s+EGMT_BUILD_ID\s+(\d+)')
+if (-not $buildIdMatch.Success) { throw 'Bridge build ID missing.' }
+$buildId = [uint32]$buildIdMatch.Groups[1].Value
+$imageVersion = '/VERSION:{0}.{1}' -f ($buildId -shr 16), ($buildId -band 0xffff)
+$linkArgs = $commonLink + @('/DLL', $imageVersion, ('/OUT:' + $dllPath), ('/PDB:' + (Join-Path $OutputDirectory 'etgm_steamnet_bridge.pdb')),
     ('/IMPLIB:' + (Join-Path $OutputDirectory 'etgm_steamnet_bridge.lib')), $objPath,
     'kernel32.lib', 'user32.lib', 'version.lib', 'advapi32.lib')
 $null = Invoke-BuildTool $linker $linkArgs (Join-Path $OutputDirectory 'link.log')
@@ -121,12 +127,10 @@ if (($dependencies + "`n" + $imports) -match '(?i)\b(?:vcruntime\w*|msvcp\w*|msv
     throw 'The /MT release bridge unexpectedly imports a dynamic CRT. See imports.log and dependencies.log.'
 }
 
-$bridgeText = Get-Content -LiteralPath $mainSource -Raw
 $headerText = Get-Content -LiteralPath (Join-Path $includeDir 'etgm_steamnet_bridge.h') -Raw
-$buildIdMatch = [regex]::Match($bridgeText, '#define\s+EGMT_BUILD_ID\s+(\d+)')
 $sdkIdMatch = [regex]::Match($bridgeText, '#define\s+EGMT_SDK_HEADERS_ID\s+"([^"]+)"')
 $abiMatch = [regex]::Match($headerText, '#define\s+EGMT_ABI_VERSION\s+(\d+)')
-if (-not $buildIdMatch.Success -or -not $sdkIdMatch.Success -or -not $abiMatch.Success) { throw 'Bridge build metadata missing.' }
+if (-not $sdkIdMatch.Success -or -not $abiMatch.Success) { throw 'Bridge build metadata missing.' }
 $stampLines = @(
     'buildId=' + $buildIdMatch.Groups[1].Value
     'abiVersion=' + $abiMatch.Groups[1].Value

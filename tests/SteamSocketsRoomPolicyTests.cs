@@ -95,6 +95,7 @@ namespace EtgMultiplayer
         private string linkError;
         private bool sessionStarted, lobbyReturning, teamEntryCommitted, hosting, HasManualPeer;
         private readonly Guid participantId = Guid.NewGuid();
+        private static string SteamAvailabilityDetail() { return "offline"; }
         private static void InstallSteamBridge() { }
         private readonly UnusedDirectoryLocations directoryLocations = new UnusedDirectoryLocations();
         private sealed class UnusedDirectoryLocations { internal void Publish(CSteamID room, bool isPublic, string root) { } }
@@ -312,8 +313,13 @@ namespace EtgMultiplayer
             }
             using (var p = new EtgMultiplayerPlugin(true)) {
                 requestedSteamBackend = SteamBackendKind.LegacyP2P;
-                Require(p.ChangeSteamVisibility(SteamRoomVisibility.Public) && SteamMatchmaking.TypeWrites == 1
-                    && SteamMatchmaking.Type == ELobbyType.k_ELobbyTypePublic && SteamMatchmaking.Data["etgm_visibility"] == "public", "legacy can still switch to public");
+                Require(!p.ChangeSteamVisibility(SteamRoomVisibility.Public) && SteamMatchmaking.TypeWrites == 0
+                    && SteamMatchmaking.JoinableWrites == 0 && SteamMatchmaking.Data["etgm_visibility"] == "friends", "legacy cannot switch to public");
+                p.steamLobby.Leave("test new room");
+                Require(!p.BeginSteamHostLobby("legacy", SteamRoomVisibility.Public) && SteamMatchmaking.ActiveRoom == SteamMatchmaking.Room,
+                    "legacy cannot create public even with no current lobby");
+                Require(p.BeginSteamHostLobby("legacy", SteamRoomVisibility.Friends) && SteamMatchmaking.Type == ELobbyType.k_ELobbyTypeFriendsOnly,
+                    "legacy can create a friends room");
             }
         }
         private static void FrameEnd()

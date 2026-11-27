@@ -32,6 +32,7 @@ foreach ($name in @('HandleSteamLobbyEnter', 'OpenSteamTransport', 'StartSteamCl
     'SteamSocketsVirtualPort', 'SteamSocketsConnectTimeoutSeconds')) {
     $members.Add((Member $bridge 'EtgMultiplayerPlugin' $name))
 }
+if ($bridge.Contains('private void LeaveLegacyPublicRoom()')) { $members.Add((Member $bridge 'EtgMultiplayerPlugin' 'LeaveLegacyPublicRoom')) }
 $members.Add((Member (Source 'EtgMultiplayerSteamTransport.cs') 'EtgMultiplayerPlugin' 'SteamP2PTransport'))
 $compat = Member (Source 'EtgMultiplayerProtocol.cs') 'WireProtocol' 'CompatibilityRevision'
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'r9-session-steam-failure.cs'))

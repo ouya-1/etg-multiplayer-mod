@@ -1,14 +1,18 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-Exercise release Build/Verify with synthetic managed metadata and PE export tables.
+Exercise release Build/Verify and install layout in private fixture directories.
 .DESCRIPTION
-Requires Mono.Cecil and a fresh OutputDirectory. No native bridge is built or run.
-Fixtures are not installable products. Outputs remain for inspection and cleanup.
+With no bridge inputs, both PE/stamp pairs are synthetic. Optionally supply a
+CurrentBridgeDll and PreviousBridgeDll with their adjacent .build.txt files to
+exercise the same cases with real build outputs. No DLL from a ZIP is executed.
+Managed/core fixtures are not installable products. Use a fresh OutputDirectory.
 #>
 param(
     [Parameter(Mandatory)][string]$CecilAssembly,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$CurrentBridgeDll,
+    [string]$PreviousBridgeDll
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -35,7 +39,7 @@ function Assert([bool]$Condition, [string]$Description) {
     if (-not $Condition) { throw $Description }
 }
 
-function New-PeFixture([string[]]$Exports) {
+function New-PeFixture([string[]]$Exports, [uint32]$BuildId = 0) {
     $data = [byte[]]::new(0x1400)
     $memory = [IO.MemoryStream]::new($data, $true)
     $writer = [IO.BinaryWriter]::new($memory)
@@ -44,8 +48,9 @@ function New-PeFixture([string[]]$Exports) {
         $memory.Position = 0x3c; $writer.Write([uint32]0x80)
         $memory.Position = 0x80; $writer.Write([uint32]0x4550)
         $writer.Write([uint16]0x8664); $writer.Write([uint16]2)
-        $memory.Position = 0x94; $writer.Write([uint16]0xf0)
+        $memory.Position = 0x94; $writer.Write([uint16]0xf0); $writer.Write([uint16]0x2022)
         $memory.Position = 0x98; $writer.Write([uint16]0x20b)
+        $memory.Position = 0xc4; $writer.Write([uint16]($BuildId -shr 16)); $writer.Write([uint16]($BuildId -band 65535))
         $memory.Position = 0x108; $writer.Write([uint32]0x1000); $writer.Write([uint32]0x1000)
         $memory.Position = 0x190
         foreach ($value in @(0x1000, 0x1000, 0x1000, 0x200)) { $writer.Write([uint32]$value) }
@@ -68,7 +73,7 @@ function New-PeFixture([string[]]$Exports) {
     } finally { $writer.Dispose(); $memory.Dispose() }
 }
 
-function New-ManagedFixture([string]$Name, [switch]$Product) {
+function New-ManagedFixture([string]$Name, [switch]$Product, [Nullable[uint32]]$RequiredBuild) {
     $assembly = [Mono.Cecil.AssemblyDefinition]::CreateAssembly(
         [Mono.Cecil.AssemblyNameDefinition]::new($Name, [version]'1.0.0.0'), $Name, [Mono.Cecil.ModuleKind]::Dll)
     $memory = [IO.MemoryStream]::new()
@@ -92,6 +97,13 @@ function New-ManagedFixture([string]$Name, [switch]$Product) {
                 $field = [Mono.Cecil.FieldDefinition]::new($fieldName, [Mono.Cecil.FieldAttributes]'Public,Static,Literal,HasDefault', $module.TypeSystem.Int32)
                 $field.Constant = if ($fieldName -eq 'Revision') { 255 } else { 325 }
                 $wire.Fields.Add($field)
+            }
+            $bridge = [Mono.Cecil.TypeDefinition]::new('EtgMultiplayer', 'SteamGameBridge', [Mono.Cecil.TypeAttributes]::NotPublic, $module.TypeSystem.Object)
+            $module.Types.Add($bridge)
+            if ($null -ne $RequiredBuild) {
+                $field = [Mono.Cecil.FieldDefinition]::new('RequiredBuild', [Mono.Cecil.FieldAttributes]'Assembly,Static,Literal,HasDefault', $module.TypeSystem.UInt32)
+                $field.Constant = $RequiredBuild
+                $bridge.Fields.Add($field)
             }
             foreach ($sprite in 1..63) {
                 $module.Resources.Add([Mono.Cecil.EmbeddedResource]::new("EtgmSprites.sprites.fixture$sprite.png", [Mono.Cecil.ManifestResourceAttributes]::Public, [byte[]]@(1)))
@@ -145,10 +157,23 @@ function Run-Case([string]$Name, [hashtable]$Arguments, [string]$Failure = '') {
     return $report
 }
 
-$oldStamp = $utf8.GetBytes("buildId=2026100101`nabiVersion=5`nsdkHeaderId=offline-fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n")
-$newStamp = $utf8.GetBytes("buildId=2026112001`r`nabiVersion=5`r`nsdkHeaderId=offline-fixture`r`nmoduleBytes=5120`r`nmoduleSha256=offline-fixture`r`n")
-$oldBridge = New-PeFixture ($bridgeExports + 'OldFixtureExport')
-$newBridge = New-PeFixture ($bridgeExports + 'NewFixtureExport')
+# Name the expected candidate independently of the packager's source lookup.
+$currentId = '2026112704'
+$oldId = '2026112703'
+$oldStamp = $utf8.GetBytes("buildId=$oldId`nabiVersion=5`nsdkHeaderId=offline-fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n")
+$fixtureStamp = $utf8.GetBytes("buildId=$currentId`r`nabiVersion=5`r`nsdkHeaderId=offline-fixture`r`nmoduleBytes=5120`r`nmoduleSha256=offline-fixture`r`n")
+$newStamp = $fixtureStamp
+$oldBridge = New-PeFixture $bridgeExports ([uint32]$oldId)
+$newBridge = New-PeFixture $bridgeExports ([uint32]$currentId)
+Assert ([bool]$CurrentBridgeDll -eq [bool]$PreviousBridgeDll) 'Supply both real bridge DLLs or neither'
+if ($CurrentBridgeDll) {
+    $newBridge = [IO.File]::ReadAllBytes($CurrentBridgeDll)
+    $newStamp = [IO.File]::ReadAllBytes("$CurrentBridgeDll.build.txt")
+    $oldBridge = [IO.File]::ReadAllBytes($PreviousBridgeDll)
+    $oldStamp = [IO.File]::ReadAllBytes("$PreviousBridgeDll.build.txt")
+    $oldId = [regex]::Match($utf8.GetString($oldStamp), '(?m)^buildId=(\d+)\r?$').Groups[1].Value
+    Assert ($oldId -and $oldId -ne $currentId) 'Negative control must name an older bridge'
+}
 $priorEntries = @{
     'winhttp.dll' = (New-PeFixture @('WinHttpOpen', 'WinHttpOpenRequest', 'WinHttpConnect', 'WinHttpSendRequest', 'WinHttpReceiveResponse', 'WinHttpCloseHandle'))
     'doorstop_config.ini' = $utf8.GetBytes("enabled=true`ntargetAssembly=BepInEx/core/BepInEx.Preloader.dll`n")
@@ -168,7 +193,7 @@ Write-Zip $previousZip $priorEntries
 $productDll = Join-Path $outputRoot 'product-fixture.dll'
 $nativeDll = Join-Path $outputRoot 'bridge-fixture.dll'
 $nativeStamp = Join-Path $outputRoot 'bridge-fixture.dll.build.txt'
-[IO.File]::WriteAllBytes($productDll, (New-ManagedFixture 'EtgMultiplayerMod' -Product))
+[IO.File]::WriteAllBytes($productDll, (New-ManagedFixture 'EtgMultiplayerMod' -Product -RequiredBuild $currentId))
 [IO.File]::WriteAllBytes($nativeDll, $newBridge)
 [IO.File]::WriteAllBytes($nativeStamp, $newStamp)
 $notesRoot = Join-Path $outputRoot 'notes'
@@ -180,46 +205,84 @@ $build = @{ Mode = 'Build'; ProductDll = $productDll; NotesDirectory = $notesRoo
 $upgrade = $build.Clone()
 $upgrade.NativeBridgeDll = $nativeDll
 $upgrade.NativeBridgeStamp = $nativeStamp
-$upgrade.RequireBridgeBuildId = '2026112001'
 $built = Run-Case 'build-upgrade' $upgrade
-Assert (@($built.packages | Where-Object bridgeBuildId -CEQ '2026112001').Count -eq 2) 'Both packages must report the required bridge ID'
-$verify = @{ Mode = 'Verify'; PluginZip = $built.packages[0].path; FullZip = $built.packages[1].path; RequireBridgeBuildId = '2026112001' }
+Assert (@($built.packages | Where-Object bridgeBuildId -CEQ $currentId).Count -eq 2) 'Both packages must report the current bridge ID'
+$verify = @{ Mode = 'Verify'; PluginZip = $built.packages[0].path; FullZip = $built.packages[1].path }
 $null = Run-Case 'verify-upgrade' $verify
 $fullEntries = Read-Zip $verify.FullZip
 $pluginEntries = Read-Zip $verify.PluginZip
-Assert ($pluginEntries.ContainsKey('EtgMultiplayerMod.dll') -and $pluginEntries.ContainsKey($pluginBridgePath)) 'Upgrade plugin layout'
 Assert (-not $fullEntries.ContainsKey('BepInEx/config/personal.cfg')) 'Personal configuration must not be inherited'
 Assert ($fullEntries.ContainsKey('BepInEx/plugins/etgm_native/other-runtime.dll')) 'Other native dependencies must be retained'
-Assert ([Text.Encoding]::ASCII.GetString($fullEntries[$bridgePath]).Contains('NewFixtureExport') -and
-    -not [Text.Encoding]::ASCII.GetString($fullEntries[$bridgePath]).Contains('OldFixtureExport')) 'Full package must replace the inherited bridge DLL'
-Assert ([Text.Encoding]::ASCII.GetString($pluginEntries[$pluginBridgePath]).Contains('NewFixtureExport')) 'Plugin package must contain the new bridge DLL'
-$legacy = Run-Case 'build-legacy' $build
-$legacyVerify = @{ Mode = 'Verify'; PluginZip = $legacy.packages[0].path; FullZip = $legacy.packages[1].path }
-$null = Run-Case 'verify-legacy' $legacyVerify
-Assert ($null -eq $legacy.packages[0].bridgeBuildId -and $legacy.packages[1].bridgeBuildId -ceq '2026100101') 'Legacy bridge inheritance'
-$legacyVerify.RequireBridgeBuildId = '2026112001'
-$null = Run-Case 'require-legacy-upgrade' $legacyVerify '*plugin requires bridge DLL and build stamp together*'
-$missing = $build.Clone(); $missing.RequireBridgeBuildId = '2026112001'
-$null = Run-Case 'require-build-inputs' $missing '*Build with RequireBridgeBuildId requires*'
+# Actual extraction, but only of fixture packages into private empty directories.
+foreach ($install in @('fresh', 'overlay')) {
+    $root = Join-Path $outputRoot $install
+    if ($install -eq 'fresh') {
+        [IO.Compression.ZipFile]::ExtractToDirectory($verify.FullZip, $root)
+    } else {
+        [IO.Compression.ZipFile]::ExtractToDirectory($previousZip, $root)
+        [IO.Compression.ZipFile]::ExtractToDirectory($verify.PluginZip, (Join-Path $root 'BepInEx/plugins'), $true)
+    }
+    $installed = Join-Path $root $bridgePath
+    $file = [IO.File]::OpenRead($installed)
+    $pe = [System.Reflection.PortableExecutable.PEReader]::new($file)
+    try {
+        $header = $pe.PEHeaders.PEHeader
+        Assert (([uint32]$header.MajorImageVersion -shl 16 -bor $header.MinorImageVersion) -eq [uint32]$currentId) "$install must contain the current bridge DLL"
+    } finally { $pe.Dispose(); $file.Dispose() }
+    Assert ("buildId=$currentId" -cin [IO.File]::ReadAllLines("$installed.build.txt")) "$install must contain the current stamp"
+    Assert ([IO.File]::Exists((Join-Path $root 'BepInEx/plugins/EtgMultiplayerMod.dll'))) "$install plugin DLL missing"
+    Write-Host "PASS $install layout"
+}
+# Same plugin version, wire, compat and complete current bridge in all six cases.
+foreach ($candidate in @('missing-required-build', 'stale-required-build')) {
+    $id = if ($candidate -eq 'stale-required-build') { [uint32]$oldId }
+    $dll = New-ManagedFixture 'EtgMultiplayerMod' -Product -RequiredBuild $id
+    $badProduct = Join-Path $outputRoot "$candidate.dll"
+    [IO.File]::WriteAllBytes($badProduct, $dll)
+    $badBuild = $upgrade.Clone(); $badBuild.ProductDll = $badProduct
+    $null = Run-Case "build-$candidate" $badBuild '*plugin SteamGameBridge.RequiredBuild*'
+    foreach ($kind in @('plugin', 'full')) {
+        $entries = if ($kind -eq 'plugin') { $pluginEntries.Clone() } else { $fullEntries.Clone() }
+        $target = if ($kind -eq 'plugin') { 'EtgMultiplayerMod.dll' } else { 'BepInEx/plugins/EtgMultiplayerMod.dll' }
+        $entries[$target] = $dll
+        $zip = Join-Path $outputRoot "$kind-$candidate.zip"
+        Write-Zip $zip $entries
+        $badVerify = $verify.Clone(); $badVerify[$kind + 'Zip'] = $zip
+        $null = Run-Case "$kind-$candidate" $badVerify "$kind plugin SteamGameBridge.RequiredBuild*"
+    }
+}
+$null = Run-Case 'require-build-inputs' $build '*Build requires NativeBridgeDll and NativeBridgeStamp*'
 foreach ($inputName in @('NativeBridgeDll', 'NativeBridgeStamp')) {
     $half = $upgrade.Clone(); $half.Remove($inputName)
-    $null = Run-Case "missing-$inputName" $half '*must be supplied together*'
+    $null = Run-Case "missing-$inputName" $half '*Build requires NativeBridgeDll and NativeBridgeStamp*'
 }
-$wrongBuild = $upgrade.Clone(); $wrongBuild.RequireBridgeBuildId = '2026112002'
-$null = Run-Case 'build-id-mismatch' $wrongBuild '*bridge build ID mismatch*'
+$oldDllPath = Join-Path $outputRoot 'old-bridge.dll'
+[IO.File]::WriteAllBytes($oldDllPath, $oldBridge)
+[IO.File]::WriteAllBytes("$oldDllPath.build.txt", $oldStamp)
+$oldBuild = $upgrade.Clone(); $oldBuild.NativeBridgeDll = $oldDllPath; $oldBuild.NativeBridgeStamp = "$oldDllPath.build.txt"
+$null = Run-Case 'build-old-pair' $oldBuild '*bridge build ID mismatch*'
+$mixed = $upgrade.Clone(); $mixed.NativeBridgeDll = $oldDllPath
+$mixedFailure = if ($newBridge.Length -eq $oldBridge.Length) { '*PE ImageVersion*differs from stamp*' } else { '*DLL size differs*' }
+$null = Run-Case 'build-old-dll-current-stamp' $mixed $mixedFailure
+foreach ($argsForMode in @($oldBuild, $verify)) {
+    $override = $argsForMode.Clone(); $override.RequireBridgeBuildId = $oldId
+    $null = Run-Case ("override-" + $override.Mode) $override '*cannot override the native source build ID*'
+}
+$matching = $verify.Clone(); $matching.RequireBridgeBuildId = $currentId
+$null = Run-Case 'matching-id-option' $matching
 $verifyInputs = $verify.Clone(); $verifyInputs.NativeBridgeDll = $nativeDll; $verifyInputs.NativeBridgeStamp = $nativeStamp
 $null = Run-Case 'verify-inputs-rejected' $verifyInputs '*are Build inputs*'
 $runtimeStampCases = @(
-    @{ name = 'no-module-bytes'; text = "buildId=2026112001`nabiVersion=5`nsdkHeaderId=fixture`nmoduleSha256=offline-fixture`n"; failure = '*requires one moduleBytes field*' },
-    @{ name = 'no-module-sha'; text = "buildId=2026112001`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=5120`n"; failure = '*requires one moduleSha256 field*' }
+    @{ name = 'no-module-bytes'; text = "buildId=$currentId`nabiVersion=5`nsdkHeaderId=fixture`nmoduleSha256=offline-fixture`n"; failure = '*requires one moduleBytes field*' },
+    @{ name = 'no-module-sha'; text = "buildId=$currentId`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=5120`n"; failure = '*requires one moduleSha256 field*' }
 )
 foreach ($invalid in @('0', '-1', 'bytes', '9223372036854775808')) {
-    $runtimeStampCases += @{ name = "invalid-bytes-$invalid"; text = "buildId=2026112001`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=$invalid`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
+    $runtimeStampCases += @{ name = "invalid-bytes-$invalid"; text = "buildId=$currentId`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=$invalid`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
 }
 foreach ($invalid in @('0', '4294967296')) {
     $runtimeStampCases += @{ name = "invalid-build-$invalid"; text = "buildId=$invalid`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
 }
-$runtimeStampCases += @{ name = 'empty-module-sha'; text = "buildId=2026112001`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=   `n"; failure = '*runtime metadata is invalid*' }
+$runtimeStampCases += @{ name = 'empty-module-sha'; text = "buildId=$currentId`nabiVersion=5`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=   `n"; failure = '*runtime metadata is invalid*' }
 foreach ($case in $runtimeStampCases) {
     $invalidStamp = Join-Path $outputRoot ($case.name + '.build.txt')
     [IO.File]::WriteAllText($invalidStamp, $case.text, $utf8)
@@ -229,24 +292,29 @@ foreach ($case in $runtimeStampCases) {
 foreach ($kind in @('plugin', 'full')) {
     $entries = if ($kind -eq 'plugin') { $pluginEntries } else { $fullEntries }
     $target = if ($kind -eq 'plugin') { $pluginBridgePath } else { $bridgePath }
+    $x86 = $newBridge.Clone()
+    [BitConverter]::GetBytes([uint16]0x14c).CopyTo($x86, [BitConverter]::ToInt32($x86, 60) + 4)
     $cases = @(
-        @{ name = 'missing-dll'; remove = $target; failure = $(if ($kind -eq 'plugin') { '*requires bridge DLL and build stamp together*' } else { '*Missing inherited dependency/license*' }) },
-        @{ name = 'missing-stamp'; remove = "$target.build.txt"; failure = $(if ($kind -eq 'plugin') { '*requires bridge DLL and build stamp together*' } else { '*Missing inherited dependency/license*' }) },
-        @{ name = 'old-id'; stamp = $oldStamp; failure = '*bridge build ID mismatch*' },
-        @{ name = 'abi4'; stamp = $utf8.GetBytes("buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`n"); failure = '*wrong ABI*' },
-        @{ name = 'no-sdk'; stamp = $utf8.GetBytes("buildId=2026112001`nabiVersion=5`n"); failure = '*requires one sdkHeaderId field*' },
-        @{ name = 'duplicate-id'; stamp = $utf8.GetBytes("buildId=2026112001`nbuildId=2026100101`nabiVersion=5`nsdkHeaderId=fixture`n"); failure = '*requires one buildId field*' },
-        @{ name = 'missing-local-marker'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_GetLocalPingMarker' })); failure = '*missing callable bridge export: EgmNet_GetLocalPingMarker*' },
-        @{ name = 'missing-directory-estimate'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_EstimateDirectoryPing' })); failure = '*missing callable bridge export: EgmNet_EstimateDirectoryPing*' },
-        @{ name = 'missing-relay-warmup'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_WarmRelayAccess' })); failure = '*missing callable bridge export: EgmNet_WarmRelayAccess*' },
-        @{ name = 'missing-export'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_FlushMessagesOnConnection' })); failure = '*missing callable bridge export: EgmNet_FlushMessagesOnConnection*' }
+        @{ name = 'missing-dll'; remove = @($target); failure = '*requires bridge DLL and build stamp together*' },
+        @{ name = 'missing-stamp'; remove = @("$target.build.txt"); failure = '*requires bridge DLL and build stamp together*' },
+        @{ name = 'missing-pair'; remove = @($target, "$target.build.txt"); failure = '*requires bridge DLL and build stamp together*' },
+        @{ name = 'old-pair'; stamp = $oldStamp; dll = $oldBridge; failure = '*bridge build ID mismatch*' },
+        @{ name = 'old-dll-current-stamp'; dll = $oldBridge; failure = $mixedFailure },
+        @{ name = 'x86'; dll = $x86; failure = '*Expected Windows x64 PE*' },
+        @{ name = 'abi4'; stamp = $utf8.GetBytes($utf8.GetString($newStamp).Replace('abiVersion=5', 'abiVersion=4')); failure = '*wrong ABI*' },
+        @{ name = 'no-sdk'; stamp = $utf8.GetBytes("buildId=$currentId`nabiVersion=5`n"); failure = '*requires one sdkHeaderId field*' },
+        @{ name = 'duplicate-id'; stamp = $utf8.GetBytes("buildId=$currentId`nbuildId=$oldId`nabiVersion=5`nsdkHeaderId=fixture`n"); failure = '*requires one buildId field*' }
     )
+    foreach ($export in @('EgmNet_GetLocalPingMarker', 'EgmNet_EstimateDirectoryPing', 'EgmNet_WarmRelayAccess', 'EgmNet_FlushMessagesOnConnection')) {
+        $cases += @{ name = "missing-$export"; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne $export }) ([uint32]$currentId));
+            stamp = $fixtureStamp; failure = "*missing callable bridge export: $export*" }
+    }
     foreach ($case in $runtimeStampCases) {
         $cases += @{ name = $case.name; stamp = $utf8.GetBytes($case.text); failure = $case.failure }
     }
     foreach ($case in $cases) {
         $changed = $entries.Clone()
-        if ($case.remove) { $changed.Remove($case.remove) }
+        foreach ($key in $case['remove']) { $changed.Remove($key) }
         if ($case.stamp) { $changed["$target.build.txt"] = $case.stamp }
         if ($case.dll) { $changed[$target] = $case.dll }
         $caseName = "$kind-$($case.name)"
@@ -263,11 +331,9 @@ $unexpectedZip = Join-Path $outputRoot 'unexpected-plugin.zip'
 Write-Zip $unexpectedZip $unexpected
 $unexpectedVerify = $verify.Clone(); $unexpectedVerify.PluginZip = $unexpectedZip
 $null = Run-Case 'unexpected-plugin-entry' $unexpectedVerify '*plugin unexpected installation entry*'
-$optionalVerify = $verify.Clone(); $optionalVerify.Remove('RequireBridgeBuildId')
-$optionalVerify.PluginZip = Join-Path $outputRoot 'plugin-abi4.zip'
-$null = Run-Case 'optional-bridge-still-checked' $optionalVerify '*wrong ABI*'
 [IO.File]::WriteAllText((Join-Path $outputRoot 'summary.json'), (@{
-    passed = $true; cases = $results; nativeExecution = $false
-    boundary = 'Synthetic metadata/export fixtures only; actual release DLL, ABI execution, installation and Steam unverified; WINDOW not used'
+    passed = $true; cases = $results; nativeExecution = $false; realBridgeInputs = [bool]$CurrentBridgeDll
+    currentId = $currentId; previousId = $oldId; layouts = @('fresh', 'overlay')
+    boundary = 'Private fixture extraction and static package inspection only; no product deployment, native execution or Steam; WINDOW not used'
 } | ConvertTo-Json -Depth 5), $utf8)
 Write-Host "RELEASE_PACKAGE_TESTS PASS cases=$($results.Count) output=$outputRoot"

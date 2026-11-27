@@ -22,9 +22,12 @@ try {
         "-out:$exe", (Join-Path $project 'src/EtgMultiplayerSteamSocketsNative.cs'),
         (Join-Path $project 'src/SteamDirectoryPing.cs'), (Join-Path $PSScriptRoot 'SteamDirectoryPingBridgeTests.cs')) 'compile-managed'
     if ($result.ExitCode) { throw $result.Text }
+    $sourceText = [IO.File]::ReadAllText((Join-Path $native 'src/etgm_steamnet_bridge.cpp'))
+    $buildId = [regex]::Match($sourceText, '(?m)^#define\s+EGMT_BUILD_ID\s+(\d+)u').Groups[1].Value
+    if (!$buildId) { throw 'Expected candidate bridge build ID missing.' }
     foreach ($mode in 'old', 'candidate', 'fixture') {
         $root = if ($mode -eq 'old') { $OldBridgeDirectory } else { $CandidateBridgeDirectory }
-        $result = Invoke-OfflineFixtureProcess $run $exe @($mode, (Resolve-Path $root).Path, $fake) $mode
+        $result = Invoke-OfflineFixtureProcess $run $exe @($mode, (Resolve-Path $root).Path, $fake, $buildId) $mode
         if ($result.ExitCode -or $result.Text -notmatch "DIRECTORY_PING_BRIDGE_RESULT mode=$mode checks=\d+") { throw $result.Text }
         Write-Output $Matches[0]
     }

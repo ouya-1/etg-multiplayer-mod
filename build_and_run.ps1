@@ -78,23 +78,19 @@ if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {
     throw 'BUILD-OK NOT-DEPLOYED: close running game instances before replacing the plugin.'
 }
 
-Copy-Item -LiteralPath $out -Destination (Join-Path $root 'BepInEx\plugins\EtgMultiplayerMod.dll') -Force
-
-# Sockets 后端的 bridge 从 Mod 自己的插件依赖目录加载（受信根 BepInEx\plugins\etgm_native，
-# 见 EtgMultiplayerSteamBridge.cs 的 SteamSocketsBridgeRoot）。bridge 没构建过不算部署失败：
-# 迁移期默认后端仍是 p2p，显式选 sockets 时会以 bridge-load:ModuleMissing 明确失败。
+# 默认 Sockets 需要原生桥。先确认本地构建的两个文件都在，再替换任何已安装文件。
 $bridgeDir = Join-Path $PSScriptRoot 'native\steamnet_bridge\build\x64\Release'
 $bridgeDll = Join-Path $bridgeDir 'etgm_steamnet_bridge.dll'
 $bridgeStamp = "$bridgeDll.build.txt"
-$bridgeTarget = Join-Path $root 'BepInEx\plugins\etgm_native'
-if ((Test-Path -LiteralPath $bridgeDll) -and (Test-Path -LiteralPath $bridgeStamp)) {
-    New-Item -ItemType Directory -Path $bridgeTarget -Force | Out-Null
-    Copy-Item -LiteralPath $bridgeDll -Destination $bridgeTarget -Force
-    Copy-Item -LiteralPath $bridgeStamp -Destination $bridgeTarget -Force
-    Write-Host ('BRIDGE-DEPLOYED ' + (Split-Path -Leaf $bridgeDll))
-} else {
-    Write-Host 'BRIDGE-NOT-BUILT (the sockets backend would report bridge-load:ModuleMissing)'
+if (!(Test-Path -LiteralPath $bridgeDll -PathType Leaf) -or !(Test-Path -LiteralPath $bridgeStamp -PathType Leaf)) {
+    throw 'BUILD-OK NOT-DEPLOYED: build the current x64 Steam bridge DLL and .dll.build.txt before deploying.'
 }
+$bridgeTarget = Join-Path $root 'BepInEx\plugins\etgm_native'
+New-Item -ItemType Directory -Path $bridgeTarget -Force | Out-Null
+Copy-Item -LiteralPath $bridgeDll -Destination $bridgeTarget -Force
+Copy-Item -LiteralPath $bridgeStamp -Destination $bridgeTarget -Force
+Copy-Item -LiteralPath $out -Destination (Join-Path $root 'BepInEx\plugins\EtgMultiplayerMod.dll') -Force
+Write-Host ('BRIDGE-DEPLOYED ' + (Split-Path -Leaf $bridgeDll))
 if ($DeployOnly) {
     Write-Host 'BUILD-OK DEPLOYED-NOT-STARTED'
     return

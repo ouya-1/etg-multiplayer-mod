@@ -28,6 +28,10 @@ $install = Members $bridge 'InstallSteamBridge'
 $registration = $install.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString().Contains('steamRoomPresence.Install(') }
 $members = @(
     Members $bridge @('RefreshSteamRoster','TickSteamRoster','LeaveSteamLobby','OnSteamGameLobbyJoinRequested','ConsumePendingSteamInvite','ConsumeSteamMenuAction','SteamQueueColdStartInvite','steamLobby','steamLobbyId','steamColdStartLobby','steamColdStartQueued','steamRosterText','steamRosterCount','steamRosterMembers','steamRosterAt','steamOperation','steamOperationDeadline','steamError','steamInvites','steamLeaves','pendingSteamMenuAction')
+    if ($bridge.GetRoot().DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq 'LeaveLegacyPublicRoom' -and $_.Body }) { Members $bridge 'LeaveLegacyPublicRoom' }
+    Members $bridge @('SteamSessionTeardown','steamBridgeInstalled','steamNotice','steamNoticeUntil')
+    Members (Tree (Source EtgMultiplayerTeamEntry)) 'LeaveNetworkSession'
+    Members (Tree (Source EtgMultiplayerMod)) @('ResetLocalSessionState','ClearManualPeer','IsClient','manualPeer','HasManualPeer')
     Members $directory @('ClearSteamParticipantBindings','ValidateSteamRoomAuthority','steamRoomPublicationPending','steamRoomPublicationAt','directoryMarkerAt','steamMembershipFrame','steamParticipantBindings','DiscoveryMod')
     if ($registration) { Members $bridge @('ReceiveSteamLobbyInvite','steamRoomPresence') }
 ) | ForEach-Object ToString

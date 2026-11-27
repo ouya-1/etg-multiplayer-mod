@@ -111,6 +111,21 @@ namespace EtgMultiplayer
             steamLobby.Leave("fixture-end");
             UninstallSteamBridge();
             Check(Handles.Live == 0, "entry-invite-callbacks-clean");
+#if GAME_BRIDGE_PIN && !HISTORICAL_ENTRY_CONTROL
+            SteamMatchmaking.Visibility = "public";
+            int leavesBefore = SteamMatchmaking.Leaves;
+            InstallSteamBridge();
+            SteamMatchmaking.Metadata = metadata.Serialize().Replace("87654321", "12345678");
+            Check(BeginSteamJoinLobby("109775240000000001"), "legacy-private-policy-direct-ID-requests-SDK-membership");
+            CompleteFixtureJoin();
+            Check(openedHost == "" && steamLobby.Phase == SteamLobbyPhase.Idle && SteamMatchmaking.Leaves == leavesBefore + 1,
+                "legacy-private-policy-direct-ID-releases-public-without-opening-transport");
+            steamLobby.HandleJoinRequested("109775240000000001", false); ConsumePendingSteamInvite();
+            ConsumeSteamMenuAction(); CompleteFixtureJoin();
+            Check(openedHost == "" && steamLobby.Phase == SteamLobbyPhase.Idle && SteamMatchmaking.Leaves == leavesBefore + 2,
+                "legacy-private-policy-invite-releases-public-without-opening-transport");
+            SteamMatchmaking.Visibility = "friends"; UninstallSteamBridge();
+#endif
             Console.WriteLine("STEAM_ENTRY_RESULT pass=" + (checks - beforeChecks - failures + beforeFailures)
                 + " fail=" + (failures - beforeFailures));
         }

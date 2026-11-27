@@ -42,7 +42,7 @@
 
 /* Bump whenever the bridge's own behaviour or reported data changes.  Reported through
  * EgmNetProbeResult::buildId so a stale deployed DLL cannot masquerade as a new one. */
-#define EGMT_BUILD_ID 2026112703u
+#define EGMT_BUILD_ID 2026112704u
 
 #define EGMT_SDK_HEADERS_ID "SteamworksSDK165:013/004"
 

@@ -176,6 +176,11 @@ namespace EtgMultiplayer
         // 正式发行删除 Legacy 后端后，这个值不再被任何房间发布（计划 11.4）。
         internal const string LegacyP2P = "p2p1";
 
+        internal static bool SupportsVisibility(string capability, string visibility)
+        {
+            return visibility == "friends" || (visibility == "public" && capability == Sockets);
+        }
+
         internal static string For(SteamBackendKind kind)
         {
             if (kind == SteamBackendKind.Sockets) return Sockets;

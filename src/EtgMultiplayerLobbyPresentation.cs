@@ -567,8 +567,10 @@ namespace EtgMultiplayer
                 LobbyHeading(menuVisibilityTitle, 22);
                 LobbyPlace(networkSteamPublicButton, 68, 316, (formW - 12) / 2, 76, s);
                 LobbyPlace(networkSteamFriendsButton, 80 + (formW - 12) / 2, 316, (formW - 12) / 2, 76, s);
-                LobbyPlace(networkSteamStatus, 68, 410, formW, 48, s);
+                LobbyPlace(networkSteamStatus, 68, 405, formW, 115, s);
                 LobbyLabelStyle(networkSteamStatus, 16);
+                networkSteamStatus.WordWrap = true;
+                menuFacts.IsVisible = steamAvailabilityReason != SteamGameBridge.InstallFailure;
                 menuFacts.Text = "人数上限       4 人\n\n游戏模式       普通\n\n版本与内容     创建后校验";
                 LobbyPlace(menuFacts, 68, 472, formW, 140, s);
                 LobbyLabelStyle(menuFacts, 18);
@@ -577,7 +579,8 @@ namespace EtgMultiplayer
                     LobbyPixelsPerUnit(networkSteamRoomNameInput));
                 networkSteamRoomNameInput.Color = UiTheme.Backdrop;
                 bool busy = steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby;
-                networkSteamPublicButton.IsEnabled = networkSteamFriendsButton.IsEnabled = !busy;
+                networkSteamFriendsButton.IsEnabled = !busy;
+                networkSteamPublicButton.IsEnabled = !busy && SelectedSteamBackendKind() == SteamBackendKind.Sockets;
                 networkSteamRoomNameInput.ReadOnly = busy;
                 networkSteamPublicButton.Text = "公开";
                 networkSteamFriendsButton.Text = "仅好友可见";
@@ -593,8 +596,9 @@ namespace EtgMultiplayer
                 LobbyPlace(networkAddressInput, 68, 210, w - 540, 56, s);
                 networkAddressInput.TextScale = LobbyTextScale(20f, networkAddressInput.Font.FontSize,
                     LobbyPixelsPerUnit(networkAddressInput));
-                LobbyPlace(networkSteamStatus, 68, 300, w - 540, 72, s);
-                LobbyPlace(networkMenuStatus, 68, 384, w - 540, 130, s);
+                bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
+                LobbyPlace(networkSteamStatus, 68, 300, w - 540, repair ? 170 : 72, s);
+                LobbyPlace(networkMenuStatus, 68, repair ? 480 : 384, w - 540, 130, s);
                 LobbyLabelStyle(networkSteamStatus, 18);
                 LobbyLabelStyle(networkMenuStatus, 18);
                 networkMenuStatus.WordWrap = networkSteamStatus.WordWrap = true;
@@ -602,7 +606,9 @@ namespace EtgMultiplayer
             }
             if (!browser && !create && !choose && !board && !join)
             {
-                LobbyPlace(networkSteamStatus, 68, 142, w - 540, 92, s);
+                LobbyPlace(networkSteamStatus, 68, 142, w - 540, 120, s);
+                LobbyLabelStyle(networkSteamStatus, 16);
+                networkSteamStatus.WordWrap = true;
                 LobbyPlace(networkSteamHostButton, 68, 270, w - 540, 52, s);
                 LobbyPlace(networkSteamJoinButton, 68, 338, w - 540, 52, s);
                 LobbyPlace(networkSteamBrowseButton, 68, 406, w - 540, 52, s);
