@@ -1082,13 +1082,16 @@ namespace EtgMultiplayer
                     if (data[i] != 0) { descriptorRefused++; return false; }
             }
             ushort incomingGunId = FromWireGunId(BitConverter.ToUInt16(data, 10));
-            ushort localSecondaryGunId = incomingGunId != NoRemoteGun ? FromWireGunId(incomingSecondaryGunId) : NoRemoteGun;
+            ushort localSecondaryGunId = secondaryPresent ? FromWireGunId(incomingSecondaryGunId) : NoRemoteGun;
+            if ((data[7] == WeaponDescriptorKindGun && incomingGunId == NoRemoteGun)
+                || (secondaryPresent && localSecondaryGunId == NoRemoteGun))
+            { descriptorRefused++; return false; }
             ushort revision = BitConverter.ToUInt16(data, 8);
             int slot = peer.assignedSlot;
             var descriptor = new RemoteWeaponDescriptor {
                 owner = peer, wireSession = wireSessionId, epoch = sessionEpoch,
                 floor = BitConverter.ToInt32(data, 32), originBinding = BitConverter.ToUInt32(data, 36),
-                present = true, kind = incomingGunId != NoRemoteGun ? WeaponDescriptorKindGun : WeaponDescriptorKindEmpty,
+                present = true, kind = data[7],
                 equipmentRevision = revision,
                 gunId = incomingGunId, baseSpriteId = BitConverter.ToUInt16(data, 12),
                 collectionHash = BitConverter.ToUInt16(data, 14), contentHash = BitConverter.ToUInt16(data, 16),
@@ -3836,7 +3839,7 @@ namespace EtgMultiplayer
             if (final && critical && templateOverride == null)
             {
                 uint address = peer.remoteMuzzleOverrideAddress;
-                Gun source = ResolveWireGun((ushort)address);
+                Gun source = pickupWireMap != null ? pickupWireMap.ShadowGun(FromWireGunId((ushort)address)) : null;
                 ProjectileModule module;
                 int chargeIndex = (byte)(address >> 24);
                 if (source == null || !TryGunShotModule(source, (byte)(address >> 16), out module)

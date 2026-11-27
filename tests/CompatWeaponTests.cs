@@ -95,6 +95,9 @@ namespace EtgMultiplayer {
                 slots[73]=new PickupObject{PickupObjectId=73}; slots[999]=MakeGun(999,"unmapped decoy");
                 var catalog=new CompatPickupCatalog();catalog.Register("test:a",ai);catalog.Register("test:b",bi);
                 p.pickupWireMap=CompatPickupWireMap.Build(slots,catalog);
+#if PR06
+                p.pickupWireMap.BindShadowGuns(slots,new Gun[]{lamp,(Gun)slots[1],(Gun)slots[2],(Gun)slots[3]},catalog,new HashSet<int>{ai,bi});
+#endif
                 byte[] offer=new byte[16];var old=Pr05Map.Build(slots,catalog);CompatCatalogHello.Write(offer,0,old.CatalogStamp,old.LayoutStamp);
                 Check(!CompatCatalogHello.Matches(offer,0,true,p.pickupWireMap.CatalogStamp,p.pickupWireMap.LayoutStamp),"PR05 cannot negotiate weapon semantics");
                 p.remotePlayers.Add(1,peer);p.peers.Add(peer.handle,peer);p.peers.Add(new PeerHandle{id=2},new Peer{assignedSlot=2});
@@ -142,12 +145,12 @@ namespace EtgMultiplayer {
             left.Select(left.a,left.b);var valid=p.BuildWeaponDescriptor();
             ushort rev=30;foreach(ushort bad in new ushort[]{73,999,65534,65535}){
                 var packet=(byte[])valid.Clone();ProjectileWire.WriteUInt16(packet,8,++rev);ProjectileWire.WriteUInt16(packet,40,bad);
-                bool ingested=p.IngestWeaponDescriptor(peer,packet);var d=p.remoteGunDescriptors[1];
-                Check(bad==65535?!ingested:ingested&&d.gunId==left.a.PickupObjectId&&d.secondaryGunId==65535&&d.secondaryFlags==0,"invalid secondary "+bad);
+                var prior=p.remoteGunDescriptors[1];p.relay=null;p.HandleClientWeaponDescriptor(packet,peer);
+                Check(p.relay==null&&ReferenceEquals(prior,p.remoteGunDescriptors[1]),"invalid secondary not installed or relayed "+bad);
                 ProjectileWire.WriteUInt16(packet,8,++rev);ProjectileWire.WriteUInt16(packet,10,bad);ProjectileWire.WriteUInt16(packet,40,825);
                 ProjectileWire.WriteUInt16(pose,WeaponFooterOffset+1,bad);PickupObjectDatabase.Reads.Clear();p.IngestWeaponFooter(peer,pose);
-                ingested=p.IngestWeaponDescriptor(peer,packet);d=p.remoteGunDescriptors[1];
-                Check(peer.remoteGunId==65535&&(bad==65535?!ingested:ingested&&d.kind==WeaponDescriptorKindEmpty&&d.secondaryFlags==0),"invalid primary "+bad);
+                p.relay=null;p.HandleClientWeaponDescriptor(packet,peer);
+                Check(peer.remoteGunId==65535&&p.relay==null&&ReferenceEquals(prior,p.remoteGunDescriptors[1]),"invalid primary not installed or relayed "+bad);
                 Check(p.Resolve(new NetworkProjectile{kind=1,template=bad})==null&&PickupObjectDatabase.Reads.Count==0,"no DB access on invalid ID "+bad);
             }
 #if !PR05

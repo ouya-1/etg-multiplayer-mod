@@ -7,8 +7,11 @@ public class tk2dBaseSprite
     public tk2dSpriteCollectionData Collection;
     public int spriteId;
 }
+public class BeamController { public Gun Gun; }
 public class Projectile
 {
+    public BeamController beam;
+    public T GetComponent<T>() where T : class { return beam as T; }
     public string name;
     public tk2dBaseSprite sprite;
     public tk2dBaseSprite childSprite;

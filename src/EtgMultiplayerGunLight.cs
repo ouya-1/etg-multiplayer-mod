@@ -105,6 +105,11 @@ namespace EtgMultiplayer
             GunLightWire.Frame frame = GunLightWire.ReadValidated(packet);
             Peer owner = PlayerShotPeer(frame.Slot);
             if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return false;
+            if ((frame.Flags & GunLightWire.Present) != 0)
+            {
+                frame.GunId = FromWireGunId(frame.GunId);
+                if (frame.GunId == NoRemoteGun) return false;
+            }
             int hand = (frame.Flags & GunLightWire.Secondary) != 0 ? 1 : 0;
             GunLightView view = gunLightViews[frame.Slot, hand];
             if (view == null || view.Binding != currentEnvelopeBinding)
@@ -113,8 +118,6 @@ namespace EtgMultiplayer
                 view = gunLightViews[frame.Slot, hand] = new GunLightView { Binding = currentEnvelopeBinding };
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
-            frame.GunId = FromWireGunId(frame.GunId);
-            if (frame.GunId == NoRemoteGun) frame.Flags &= GunLightWire.Secondary;
             view.Frame = frame;
             if ((frame.Flags & GunLightWire.Present) == 0) view.Visual.Clear();
             return true;

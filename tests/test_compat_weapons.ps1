@@ -36,6 +36,11 @@ $projection=Join-Path $out 'WeaponPackets.cs'
 $old=& git -C $SourceRoot show '1672a88f:src/EtgMultiplayerCompatWireMap.cs'; if($LASTEXITCODE){throw 'PR05 baseline unavailable'}
 $oldMap=Join-Path $out 'Pr05Map.cs'; [IO.File]::WriteAllText($oldMap,(($old -join "`n").Replace('CompatPickupWireMap','Pr05Map')))
 $sources=@('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerProjectileWire.cs') | ForEach-Object {Get-ProductPath $_}
+if (!$Pr05Baseline) {
+    $policy=(Read-Syntax (Get-ProductPath 'EtgMultiplayerCompatShadowGuns.cs')).DescendantNodes() | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'CompatPickupWireMap'}
+    $policyFile=Join-Path $out 'ShadowPolicy.cs'; [IO.File]::WriteAllText($policyFile,'using System.Collections.Generic; namespace EtgMultiplayer {'+$policy.ToString()+'}')
+    $sources+= $policyFile
+}
 $defines=if($Pr05Baseline){'/define:PR05'}else{'/define:PR06'}
 $exe=Join-Path $out 'weapons.exe'
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /nowarn:0649,0169,0414 /target:exe $defines "/out:$exe" @sources $typesFile $oldMap $projection (Join-Path $PSScriptRoot 'CompatWeaponTests.cs'); if($LASTEXITCODE){throw 'Weapon fixture compile failed; not a negative control'}

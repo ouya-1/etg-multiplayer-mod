@@ -323,9 +323,9 @@ namespace EtgMultiplayer
             if (__instance == null) return;
             if (shadowActionDepth > 0 || IsShadowPlayer(__0))
                 NeutralizeShadowProjectile(__instance);
-            else if (Instance != null && Instance.secondaryShotSources.Count != 0 &&
+            else if (Instance != null && Instance.firedShotSources.Count != 0 &&
                 (!(__0 is PlayerController) || __0 != GameManager.Instance.PrimaryPlayer))
-                Instance.secondaryShotSources.Remove(__instance);
+                Instance.firedShotSources.Remove(__instance);
         }
 
         private static void NeutralizeShadowProjectile(Projectile p)

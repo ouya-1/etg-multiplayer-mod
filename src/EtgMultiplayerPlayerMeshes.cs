@@ -1150,7 +1150,7 @@ namespace EtgMultiplayer
             }
             localPlayerMeshes.Clear();
             localPlayerTrails.Clear();
-            secondaryShotSources.Clear();
+            firedShotSources.Clear();
             pendingPlayerMeshes.Clear();
             pendingPlayerMeshBytes = 0;
             supersededPlayerMeshes.Clear();

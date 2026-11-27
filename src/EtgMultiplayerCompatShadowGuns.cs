@@ -50,7 +50,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static Gun[] stockShadowGuns;
-        private readonly Dictionary<Projectile, Gun> secondaryShotSources = new Dictionary<Projectile, Gun>();
+        private readonly Dictionary<Projectile, Gun> firedShotSources = new Dictionary<Projectile, Gun>(256);
 
         // Observe the native getter's *cold* bundle load, before it returns the mutable
         // list to content adapters. If some plugin loaded it before us there is no trusted
@@ -77,31 +77,44 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++) stockShadowGuns[i] = db.Objects[i] as Gun;
         }
 
-        // Observe the gun that actually assigned LastProjectile, not both hands' last
-        // values (they can point at the same pooled object). Owner normally fills in
-        // CurrentGun; retain only the exceptions without changing gameplay fields.
-        public static void RememberFiredShot(Gun __instance, Projectile __0)
+        // Observe each actual setter call in the two native firing methods (including
+        // mirrored shots), where arg1 still identifies the module. Preserve the call.
+        public static IEnumerable<CodeInstruction> ObserveGunShotModule(IEnumerable<CodeInstruction> input)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || __0 == null) return;
-            PlayerController player = __instance.CurrentOwner as PlayerController;
-            if (player != null && player == GameManager.Instance.PrimaryPlayer &&
-                (__instance != player.CurrentGun || (__0.PossibleSourceGun != null && __0.PossibleSourceGun != __instance)))
-                plugin.secondaryShotSources[__0] = __instance;
-            else if (plugin.secondaryShotSources.Count != 0) plugin.secondaryShotSources.Remove(__0);
+            MethodInfo setter = AccessTools.PropertySetter(typeof(Gun), "LastProjectile");
+            foreach (CodeInstruction instruction in input)
+            {
+                yield return instruction;
+                if ((instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt) && Equals(instruction.operand, setter))
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Ldarg_1);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "RememberFiredShot"));
+                }
+            }
         }
 
-        public static void ForgetSecondaryShot(Projectile __instance)
+        // Owner fills PossibleSourceGun from CurrentGun even for an item-spawned shot.
+        // Only the firing event is evidence. Added modules aren't on the shadow prefab;
+        // a derived beam's inherited Gun is a visual hint, not evidence it will be drawn.
+        public static void RememberFiredShot(Gun gun, ProjectileModule module)
         {
-            if (Instance != null) Instance.secondaryShotSources.Remove(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            PlayerController player = gun.CurrentOwner as PlayerController;
+            if (player != null && player == GameManager.Instance.PrimaryPlayer)
+                plugin.firedShotSources[gun.LastProjectile] = module.IsDuctTapeModule || module.isExternalAddedModule ? null : gun;
+        }
+
+        public static void ForgetFiredShot(Projectile __instance)
+        {
+            if (Instance != null) Instance.firedShotSources.Remove(__instance);
         }
 
         private Gun PlayerShotSourceGun(Projectile projectile)
         {
-            Gun secondary;
-            if (secondaryShotSources.TryGetValue(projectile, out secondary)) return secondary;
-            BeamController beam = projectile.GetComponent<BeamController>();
-            return beam != null && beam.Gun != null ? beam.Gun : projectile.PossibleSourceGun;
+            Gun source;
+            return firedShotSources.TryGetValue(projectile, out source) ? source : null;
         }
 
         private bool ShadowDrawsPlayerShot(PlayerController player, Projectile projectile)

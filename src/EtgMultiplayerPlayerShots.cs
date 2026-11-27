@@ -405,7 +405,14 @@ namespace EtgMultiplayer
 
         private NetworkProjectile DescribePlayerShot(Projectile projectile)
         {
+            // A visual template hint is useful even for an item-spawned shot. It is
+            // not proof that the remote shadow gun will fire this projectile.
             Gun gun = PlayerShotSourceGun(projectile);
+            if (gun == null)
+            {
+                BeamController beam = projectile.GetComponent<BeamController>();
+                gun = beam != null && beam.Gun != null ? beam.Gun : projectile.PossibleSourceGun;
+            }
             if (gun == null) gun = GameManager.Instance.PrimaryPlayer.CurrentGun;
             string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name
                 + ":" + PlayerShotSprite(projectile).Collection.name;
@@ -687,6 +694,7 @@ namespace EtgMultiplayer
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, o + 36), BitConverter.ToSingle(packet, o + 40));
                 float height = BitConverter.ToSingle(packet, o + 44);
                 if (id == 0 || duplicate || kind < 1 || kind > 2 || (flags & ~(15 | PlayerShotTerminalReplay)) != 0
+                    || FromWireGunId(BitConverter.ToUInt16(packet, o + 4)) == NoRemoteGun
                     || position.sqrMagnitude > 1e10f || velocity.sqrMagnitude > 1e10f
                     || Mathf.Abs(scale.x) > 100f || Mathf.Abs(scale.y) > 100f || Mathf.Abs(height) > 1000f)
                 {
@@ -856,7 +864,7 @@ namespace EtgMultiplayer
                 return;
             }
             ushort gunId = FromWireGunId(shot.frame.template);
-            Gun gun = gunId != NoRemoteGun ? PickupObjectDatabase.GetById(gunId) as Gun : null;
+            Gun gun = pickupWireMap != null ? pickupWireMap.ShadowGun(gunId) : null;
             GameObject prefab = gun != null ? gun.shellCasing : null;
             int shells = gun != null ? gun.shellsToLaunchOnFire : 0;
             int frames = gun != null ? gun.shellCasingOnFireFrameDelay : 0;

@@ -174,7 +174,7 @@ namespace EtgMultiplayer
             KeyValuePair<uint, uint> seen;
             if (instantSingleVisualSeen.TryGetValue(frame.Slot, out seen) && seen.Key == currentEnvelopeBinding
                 && unchecked((int)(frame.Sequence - seen.Value)) <= 0) return false;
-            Gun gun = ResolveWireGun(frame.GunId);
+            Gun gun = pickupWireMap != null ? pickupWireMap.ShadowGun(FromWireGunId(frame.GunId)) : null;
             InstantDamageOneEnemyProjectile critical = gun != null && gun.CriticalReplacementProjectile != null
                 ? gun.CriticalReplacementProjectile.GetComponent<InstantDamageOneEnemyProjectile>() : null;
             if (gun == null || !gun.CanCriticalFire || critical == null
