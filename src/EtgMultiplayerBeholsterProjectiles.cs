@@ -33,15 +33,18 @@ namespace EtgMultiplayer
             if (!IsBeholsterChildActor(actor)) return null;
             BeholsterTentacleController[] found = actor.GetComponentsInChildren<BeholsterTentacleController>(true);
             if (found == null || found.Length != BeholsterChildTentacles) return null;
-            List<BeholsterTentacleController> ordered = new List<BeholsterTentacleController>(found);
-            ordered.Sort(delegate(BeholsterTentacleController a, BeholsterTentacleController b) {
-                if (a == null) return b == null ? 0 : -1;
-                if (b == null) return 1;
-                return a.GunId.CompareTo(b.GunId);
-            });
-            for (int i = 0; i < ordered.Count; i++)
-                if (ordered[i] == null || ordered[i].GunId < 0 || ordered[i].GunId > ushort.MaxValue
-                    || (i > 0 && ordered[i].GunId == ordered[i - 1].GunId)) return null;
+            // The variant byte is an index among six guns. Order by the same stable IDs
+            // carried by the template, not by the order in which each installation loaded them.
+            List<BeholsterTentacleController> ordered = new List<BeholsterTentacleController>(found.Length);
+            for (int i = 0; i < found.Length; i++)
+            {
+                ushort wireId = found[i] != null ? ToWireGunId(found[i].GunId) : NoRemoteGun;
+                if (wireId == NoRemoteGun) return null;
+                int at = ordered.Count;
+                while (at > 0 && ToWireGunId(ordered[at - 1].GunId) > wireId) at--;
+                if (at > 0 && ordered[at - 1].GunId == found[i].GunId) return null;
+                ordered.Insert(at, found[i]);
+            }
             return ordered;
         }
 
@@ -52,7 +55,8 @@ namespace EtgMultiplayer
             List<BeholsterTentacleController> ordered = BeholsterProjectileTentacles(source);
             if (ordered == null || state.variant >= ordered.Count) return null;
             BeholsterTentacleController tentacle = ordered[state.variant];
-            return tentacle.GunId == state.template ? tentacle.OverrideProjectile : null;
+            ushort localGunId = FromWireGunId(state.template);
+            return localGunId != NoRemoteGun && tentacle.GunId == localGunId ? tentacle.OverrideProjectile : null;
         }
 
         private void AttachBeholsterProjectileSources(AIActor actor)
@@ -103,8 +107,9 @@ namespace EtgMultiplayer
                 || !object.ReferenceEquals(gun.CurrentOwner, source.actor)) return;
             if (tentacle.OverrideProjectile != null && ProjectileMatches(tentacle.OverrideProjectile, shot, false))
             {
-                RegisterHostProjectile(shot, source.owner, BeholsterOverrideProjectileKind,
-                    (ushort)gun.PickupObjectId, 0, index);
+                ushort wireId = ToWireGunId(gun.PickupObjectId);
+                if (wireId == NoRemoteGun) return;
+                RegisterHostProjectile(shot, source.owner, BeholsterOverrideProjectileKind, wireId, 0, index);
                 NoteBeholsterProjectileCapture(gun, shot);
                 return;
             }

@@ -21,6 +21,26 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const ushort NoRemoteGun = 0xffff;
+
+        // Pose/descriptor views use local IDs, projectile descriptions and relay bytes use wire IDs.
+        private ushort ToWireGunId(int localId)
+        {
+            return pickupWireMap == null || (uint)localId >= NoRemoteGun ? NoRemoteGun
+                : unchecked((ushort)pickupWireMap.ToWirePickupId(localId, true));
+        }
+
+        private ushort FromWireGunId(int wireId)
+        {
+            int localId = pickupWireMap != null ? pickupWireMap.FromWirePickupId(wireId, true) : -1;
+            return (uint)localId < NoRemoteGun ? (ushort)localId : NoRemoteGun;
+        }
+
+        private Gun ResolveWireGun(int wireId)
+        {
+            ushort localId = FromWireGunId(wireId);
+            return localId != NoRemoteGun ? PickupObjectDatabase.GetById(localId) as Gun : null;
+        }
+
         // 12 bytes: the plan's 8 bytes plus the hand offset.  The offset is not an extra
         // decoration - the ghost carries no animation-driven hand anchor (MakeGhost strips every
         // child but the body sprite), so without the sampled hand position a receiver can only
@@ -441,10 +461,10 @@ namespace EtgMultiplayer
                     catch (Exception) { }
                 }
                 Gun gun = player != null ? player.CurrentGun : null;
-                gunInHand = gun;
-                if (gun != null)
+                if (gun != null) gunId = ToWireGunId(gun.PickupObjectId);
+                if (gunId != NoRemoteGun)
                 {
-                    gunId = (ushort)gun.PickupObjectId;
+                    gunInHand = gun;
                     Vector3 center = player.CenterPosition;
                     Vector2 aimPoint = player.unadjustedAimPoint;
                     Vector2 aim = aimPoint - new Vector2(center.x, center.y);
@@ -486,10 +506,10 @@ namespace EtgMultiplayer
                 // values standing in for it).  CurrentSecondaryGun is the native reading: it is null
                 // unless the native inventory is actually dual-wielding.
                 Gun secondary = player != null ? player.CurrentSecondaryGun : null;
-                if (secondary != null)
+                if (gunId != NoRemoteGun && secondary != null) secondaryGunId = ToWireGunId(secondary.PickupObjectId);
+                if (secondaryGunId != NoRemoteGun)
                 {
                     secondaryPresent = true;
-                    secondaryGunId = (ushort)secondary.PickupObjectId;
                     Vector3 center = player.CenterPosition;
                     Vector2 aimPoint = player.unadjustedAimPoint;
                     Vector2 aim = aimPoint - new Vector2(center.x, center.y);
@@ -510,7 +530,7 @@ namespace EtgMultiplayer
                             secondarySprite.Collection != null && secondarySprite.Collection.spriteDefinitions != null
                                 ? secondarySprite.Collection.spriteDefinitions.Length : 0, 0, 255);
                     }
-                    secondaryContentHash = GunContentHash(secondary);
+                    secondaryContentHash = GunContentHash(secondary, secondaryGunId);
                     secondaryPhase = GunPhase(secondary, player, true);
                     secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary, ref localSecondaryOperationId,
                         ref lastSecondaryPhase, ref secondaryPhaseStartedAt);
@@ -536,7 +556,7 @@ namespace EtgMultiplayer
             // no longer in hand are dropped here, so an old gun's muzzle flash can never be drawn
             // on the new one; one sample takes at most GunVfxEventsPerSample and the rest wait.
             phaseFlags |= DrainGunVfxEvents(gunInHand, phase);
-            Array.Copy(BitConverter.GetBytes(gunVfxOverrideAddress), 0, pkt, WeaponMuzzleOverrideOffset, 4);
+            ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset, gunVfxOverrideAddress);
             // #225: SameWeaponIdentity only names primary bytes, so a secondary-only identity change
             // (other gun, atlas, content, clip, or the pair appearing/disappearing) has to move the
             // equipment revision explicitly or the receiver would never receive the new record.
@@ -561,7 +581,7 @@ namespace EtgMultiplayer
                 secondarySwitchedThisSample = true;
             }
             if (secondaryPresent) secondaryPresenceSamples++;
-            Array.Copy(BitConverter.GetBytes(gunId), 0, pkt, WeaponFooterOffset + 1, 2);
+            ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 1, gunId);
             Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(spriteId, 0, 65535)), 0, pkt, WeaponFooterOffset + 3, 2);
             Array.Copy(BitConverter.GetBytes(angle), 0, pkt, WeaponFooterOffset + 5, 2);
             // bit6 = LifeOrb soul level (lifeOrbStateBits; see the GUN_STATE_FLAGS table above the
@@ -829,11 +849,11 @@ namespace EtgMultiplayer
         // What the gun *is*, not how it is drawn: the id, its module count and the first projectile
         // it fires.  Two builds whose gun ids agree but whose contents differ are a real content
         // mismatch, and this is the number that says so.
-        internal static ushort GunContentHash(Gun gun)
+        internal static ushort GunContentHash(Gun gun, ushort wireId)
         {
             if (gun == null) return 0;
             uint hash = 2166136261u;
-            hash ^= (uint)gun.PickupObjectId; hash *= 16777619u;
+            hash ^= wireId; hash *= 16777619u;
             int modules = gun.Volley != null && gun.Volley.projectiles != null ? gun.Volley.projectiles.Count : 0;
             hash ^= (uint)modules; hash *= 16777619u;
             // A projectile is not a pickup, so its "what it is" identity is the prefab name the
@@ -874,9 +894,9 @@ namespace EtgMultiplayer
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
                 Gun gun = player != null ? player.CurrentGun : null;
                 variant = player != null ? (byte)player.characterIdentity : (byte)0;
-                if (gun != null)
+                if (gun != null) gunId = ToWireGunId(gun.PickupObjectId);
+                if (gunId != NoRemoteGun)
                 {
-                    gunId = (ushort)gun.PickupObjectId;
                     tk2dBaseSprite gunSprite = gun.sprite;
                     if (gunSprite != null)
                     {
@@ -886,7 +906,7 @@ namespace EtgMultiplayer
                             gunSprite.Collection != null && gunSprite.Collection.spriteDefinitions != null
                                 ? gunSprite.Collection.spriteDefinitions.Length : 0, 0, 255);
                     }
-                    contentHash = GunContentHash(gun);
+                    contentHash = GunContentHash(gun, gunId);
                     Vector3 root = player.transform.position;
                     Vector3 gunPos = gun.transform.position;
                     hand = new Vector2(gunPos.x - root.x, gunPos.y - root.y);
@@ -901,10 +921,10 @@ namespace EtgMultiplayer
                 // carries the mutable sample (sprite/aim/hand/phase), so a receiver can never draw a
                 // pair member from a primary-gun stand-in.
                 Gun secondary = player != null ? player.CurrentSecondaryGun : null;
-                if (secondary != null)
+                if (gunId != NoRemoteGun && secondary != null) secondaryGunId = ToWireGunId(secondary.PickupObjectId);
+                if (secondaryGunId != NoRemoteGun)
                 {
                     secondaryPresent = true;
-                    secondaryGunId = (ushort)secondary.PickupObjectId;
                     tk2dBaseSprite secondarySprite = secondary.sprite;
                     if (secondarySprite != null)
                     {
@@ -914,7 +934,7 @@ namespace EtgMultiplayer
                             secondarySprite.Collection != null && secondarySprite.Collection.spriteDefinitions != null
                                 ? secondarySprite.Collection.spriteDefinitions.Length : 0, 0, 255);
                     }
-                    secondaryContentHash = GunContentHash(secondary);
+                    secondaryContentHash = GunContentHash(secondary, secondaryGunId);
                     Vector3 root = player.transform.position;
                     Vector3 secondaryPos = secondary.transform.position;
                     secondaryHand = new Vector2(secondaryPos.x - root.x, secondaryPos.y - root.y);
@@ -1061,25 +1081,29 @@ namespace EtgMultiplayer
                 for (int i = 42; i < WeaponDescriptorSize; i++)
                     if (data[i] != 0) { descriptorRefused++; return false; }
             }
+            ushort incomingGunId = FromWireGunId(BitConverter.ToUInt16(data, 10));
+            ushort localSecondaryGunId = incomingGunId != NoRemoteGun ? FromWireGunId(incomingSecondaryGunId) : NoRemoteGun;
             ushort revision = BitConverter.ToUInt16(data, 8);
             int slot = peer.assignedSlot;
             var descriptor = new RemoteWeaponDescriptor {
                 owner = peer, wireSession = wireSessionId, epoch = sessionEpoch,
                 floor = BitConverter.ToInt32(data, 32), originBinding = BitConverter.ToUInt32(data, 36),
-                present = true, kind = data[7], equipmentRevision = revision,
-                gunId = BitConverter.ToUInt16(data, 10), baseSpriteId = BitConverter.ToUInt16(data, 12),
+                present = true, kind = incomingGunId != NoRemoteGun ? WeaponDescriptorKindGun : WeaponDescriptorKindEmpty,
+                equipmentRevision = revision,
+                gunId = incomingGunId, baseSpriteId = BitConverter.ToUInt16(data, 12),
                 collectionHash = BitConverter.ToUInt16(data, 14), contentHash = BitConverter.ToUInt16(data, 16),
                 handAnchor = new Vector2(ReadQuantised(data, 18), ReadQuantised(data, 20)),
                 muzzleAnchor = new Vector2(ReadQuantised(data, 22), ReadQuantised(data, 24)),
                 clipCount = data[26], variant = data[27], sourceTick = BitConverter.ToUInt32(data, 28),
                 receivedAt = (long)(Time.unscaledTime * 1000f),
-                secondaryGunId = incomingSecondaryGunId,
+                secondaryGunId = localSecondaryGunId,
                 secondaryBaseSpriteId = BitConverter.ToUInt16(data, 42),
                 secondaryCollectionHash = BitConverter.ToUInt16(data, 44),
                 secondaryContentHash = BitConverter.ToUInt16(data, 46),
                 secondaryHandAnchor = new Vector2(ReadQuantised(data, 48), ReadQuantised(data, 50)),
                 secondaryMuzzleAnchor = new Vector2(ReadQuantised(data, 52), ReadQuantised(data, 54)),
-                secondaryClipCount = data[56], secondaryFlags = data[57]
+                secondaryClipCount = data[56],
+                secondaryFlags = localSecondaryGunId != NoRemoteGun ? data[57] : (byte)0
             };
             if (!WeaponDescriptorOriginCurrent(peer, descriptor)) { descriptorRefused++; return false; }
             RemoteWeaponDescriptor current;
@@ -1115,9 +1139,8 @@ namespace EtgMultiplayer
             // "current": the receiver stops drawing, re-counts the same mismatch every frame, and
             // the last good record is gone.  So an atlas this process does not have is refused here
             // (counted, with the two numbers and the gun), and the previous record stays in place.
-            ushort incomingGunId = BitConverter.ToUInt16(data, 10);
-            ushort incomingHash = BitConverter.ToUInt16(data, 14);
-            if (data[7] == WeaponDescriptorKindGun)
+            ushort incomingHash = descriptor.collectionHash;
+            if (descriptor.kind == WeaponDescriptorKindGun)
             {
                 GunVisualResource known = ResolveGunVisual(incomingGunId);
                 if (known != null && known.collection != null)
@@ -1304,7 +1327,7 @@ namespace EtgMultiplayer
                 DisposeRemoteSecondaryGunVisual(peer.assignedSlot, "footer-invalid");
                 return;
             }
-            peer.remoteGunId = BitConverter.ToUInt16(data, WeaponFooterOffset + 1);
+            peer.remoteGunId = FromWireGunId(BitConverter.ToUInt16(data, WeaponFooterOffset + 1));
             IngestDeathPresentation(peer, data);
             peer.remoteGunSprite = BitConverter.ToUInt16(data, WeaponFooterOffset + 3);
             peer.remoteGunAngle = BitConverter.ToUInt16(data, WeaponFooterOffset + 5);
@@ -2572,6 +2595,7 @@ namespace EtgMultiplayer
         // native reference so pooled/replaced templates cannot keep an old atlas.
         private GunVisualResource ResolveGunVisual(ushort gunId)
         {
+            if (gunId == NoRemoteGun) return null;
             try
             {
                 Gun gun = PickupObjectDatabase.GetById(gunId) as Gun;
@@ -2703,7 +2727,7 @@ namespace EtgMultiplayer
         // A missing type/member (offline stand-ins) or any exception is a refusal, never a crash.
         private GunVisualResource ResolveProvenFormGunVisual(ushort gunId, ushort atlasHash, ushort baseSprite)
         {
-            if (gunId == 0 || atlasHash == 0) return null;
+            if (gunId == NoRemoteGun || atlasHash == 0) return null;
             ulong key = ((ulong)gunId << 16) | atlasHash;
             try
             {
@@ -3315,7 +3339,7 @@ namespace EtgMultiplayer
                 byte kind = ClassifyGunVfxPool(gun, __instance);
                 if (kind == 0) return;
                 uint address = 0u;
-                if (kind == GunVfxFireOverride && !TryGunVfxOverrideAddress(gun, __instance, out address))
+                if (kind == GunVfxFireOverride && !plugin.TryGunVfxOverrideAddress(gun, __instance, out address))
                 {
                     plugin.gunVfxDropped++;
                     return;
@@ -3380,7 +3404,7 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static bool TryGunVfxOverrideAddress(Gun gun, VFXPool pool, out uint address)
+        private bool TryGunVfxOverrideAddress(Gun gun, VFXPool pool, out uint address)
         {
             address = 0u;
             List<int> merged = gun.DuctTapeMergedGunIDs;
@@ -3388,7 +3412,8 @@ namespace EtgMultiplayer
             for (int candidate = 0; candidate < candidates; candidate++)
             {
                 int gunId = candidate == 0 ? gun.PickupObjectId : merged[candidate - 1];
-                if (gunId < 0 || gunId >= NoRemoteGun) continue;
+                ushort wireId = ToWireGunId(gunId);
+                if (wireId == NoRemoteGun) continue;
                 Gun source = PickupObjectDatabase.GetById(gunId) as Gun;
                 if (source == null) continue;
                 for (int moduleIndex = 0; moduleIndex <= byte.MaxValue; moduleIndex++)
@@ -3402,7 +3427,7 @@ namespace EtgMultiplayer
                         ProjectileModule.ChargeProjectile charge = module.chargeProjectiles[chargeIndex];
                         if (charge == null || !charge.UsesOverrideMuzzleFlashVfxPool
                             || !GunVfxPoolConfigurationEqual(pool, charge.OverrideMuzzleFlashVfxPool)) continue;
-                        address = (uint)gunId | ((uint)moduleIndex << 16) | ((uint)chargeIndex << 24);
+                        address = wireId | ((uint)moduleIndex << 16) | ((uint)chargeIndex << 24);
                         return true;
                     }
                 }
@@ -3811,7 +3836,7 @@ namespace EtgMultiplayer
             if (final && critical && templateOverride == null)
             {
                 uint address = peer.remoteMuzzleOverrideAddress;
-                Gun source = PickupObjectDatabase.GetById((ushort)address) as Gun;
+                Gun source = ResolveWireGun((ushort)address);
                 ProjectileModule module;
                 int chargeIndex = (byte)(address >> 24);
                 if (source == null || !TryGunShotModule(source, (byte)(address >> 16), out module)

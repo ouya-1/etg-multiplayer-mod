@@ -72,12 +72,13 @@ namespace EtgMultiplayer
             GunLightWire.Frame frame = new GunLightWire.Frame { Flags = secondary ? GunLightWire.Secondary : (byte)0,
                 GunId = ushort.MaxValue, EquipmentRevision = localEquipmentRevision };
             if (gun == null || gun.light == null || !gun.transform.IsChildOf(owner.transform)) return frame;
+            frame.GunId = ToWireGunId(gun.PickupObjectId);
+            if (frame.GunId == NoRemoteGun) return frame;
             Light light = gun.light;
             Transform transform = light.transform;
             Vector3 scale = transform.lossyScale, gunScale = gun.transform.lossyScale;
             frame.Flags |= GunLightWire.Present;
             if (light.enabled && light.gameObject.activeInHierarchy) frame.Flags |= GunLightWire.Visible;
-            frame.GunId = (ushort)gun.PickupObjectId;
             frame.Position = gun.transform.InverseTransformPoint(transform.position);
             frame.Rotation = Quaternion.Inverse(gun.transform.rotation) * transform.rotation;
             frame.Scale = new Vector3(scale.x / gunScale.x, scale.y / gunScale.y, scale.z / gunScale.z);
@@ -112,6 +113,8 @@ namespace EtgMultiplayer
                 view = gunLightViews[frame.Slot, hand] = new GunLightView { Binding = currentEnvelopeBinding };
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
+            frame.GunId = FromWireGunId(frame.GunId);
+            if (frame.GunId == NoRemoteGun) frame.Flags &= GunLightWire.Secondary;
             view.Frame = frame;
             if ((frame.Flags & GunLightWire.Present) == 0) view.Visual.Clear();
             return true;

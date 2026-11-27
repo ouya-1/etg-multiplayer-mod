@@ -15,10 +15,9 @@ public class Projectile
     public Gun PossibleSourceGun;
     public T GetComponentInChildren<T>(bool includeInactive) where T : class { return childSprite as T; }
 }
-public class PickupObject { }
+public class PickupObject { public int PickupObjectId; }
 public class Gun : PickupObject
 {
-    public int PickupObjectId;
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule;
     public ProjectileVolleyData RawSourceVolley { get { return Volley; } }
@@ -61,6 +60,17 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const ushort NoRemoteGun=ushort.MaxValue;
+        private static EtgMultiplayerPlugin End() {
+            var p=new EtgMultiplayerPlugin();
+#if WEAPON_WIRE
+            p.pickupWireMap=CompatPickupWireMap.Build(PickupObjectDatabase.Instance.Objects,new CompatPickupCatalog());
+#endif
+            return p;
+        }
+#if WEAPON_WIRE
+        private CompatPickupWireMap pickupWireMap;
+#endif
         private class NetworkProjectile
         {
             public byte kind, module, variant;
@@ -88,17 +98,21 @@ namespace EtgMultiplayer
         {
             Gun gun = new Gun { PickupObjectId = id, DefaultModule = new ProjectileModule() };
             gun.DefaultModule.projectiles.Add(prefab);
-            PickupObjectDatabase.Instance.Objects.Add(gun);
+            var slots=PickupObjectDatabase.Instance.Objects;
+            while(slots.Count<=id)slots.Add(null);
+            slots[id]=gun;
             return gun;
         }
 
+        private Gun PlayerShotSourceGun(Projectile p) { return p.PossibleSourceGun; } // Native source capture has its own fixture.
+        private Projectile ResolveForTest(NetworkProjectile frame) { return ResolvePlayerShotPrefab(frame); }
         private static NetworkProjectile Describe(Gun source, string name, int frame)
         {
             GameManager.Instance.PrimaryPlayer.CurrentGun = source;
             Projectile live = Prefab(name, frame);
             live.sprite = live.childSprite;
             live.PossibleSourceGun = source;
-            return new EtgMultiplayerPlugin().DescribePlayerShot(live);
+            return End().DescribePlayerShot(live);
         }
 
         public static int Main()
@@ -134,7 +148,7 @@ namespace EtgMultiplayer
             later.Volley.projectiles.Add(later.DefaultModule);
             result = Describe(later, "Derived(Clone)", 10);
             Check(result != null && result.template == 20 && result.module == 1, "later volley module name outranks first module frame");
-            Check(ResolvePlayerShotPrefab(result) == later.DefaultModule.projectiles[0], "selected descriptor resolves to actual prefab");
+            Check(End().ResolveForTest(result) == later.DefaultModule.projectiles[0], "selected descriptor resolves to actual prefab");
             later.PickupObjectId = -1;
             result = Describe(source, "Derived(Clone)", 20);
             Check(result != null && result.template == 10, "invalid gun id cannot enter wire description");

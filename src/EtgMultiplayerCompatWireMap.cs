@@ -39,7 +39,7 @@ namespace EtgMultiplayer
             {
                 PickupObject item = items[i];
                 if (item == null || item.PickupObjectId != i) continue;
-                if (i > ushort.MaxValue) map.HasWideLocalIds = true;
+                if (i > ushort.MaxValue || (i == ushort.MaxValue && item is Gun)) map.HasWideLocalIds = true;
                 if (item is Gun) map.localGuns.Add(i);
                 string key;
                 if (i < FirstExternal && (StockSlots[i >> 3] & (1 << (i & 7))) != 0)
@@ -72,7 +72,8 @@ namespace EtgMultiplayer
             // from PR04's raw-ID semantics, even on the same installation layout.
             // Bit 0 alone was the unmerged candidate without a directory trailer.
             const ulong groundPickupWireIds = (1UL << 0) | (1UL << 1);
-            map.LayoutStamp ^= groundPickupWireIds;
+            const ulong weaponWireIds = 1UL << 2; // PR05 still used local gun IDs on these channels.
+            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds;
             return map;
         }
 
