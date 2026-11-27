@@ -1,20 +1,21 @@
 #requires -Version 7.0
 param(
-    [ValidateSet('None', 'BaseIntensity', 'NoDepth', 'NoHeartbeat')]
+    [ValidateSet('None', 'BaseIntensity', 'NoDepth', 'NoHeartbeat', 'ClearUnknownPresent')]
     [string]$Mutation = 'None',
     [string]$GameRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$ResourceFile = '',
     [string]$AnchorSource = '',
-    [string]$OutputDirectory = ''
+    [string]$OutputDirectory = '',
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src')
 )
 
 $ErrorActionPreference = 'Stop'
-$project = Split-Path -Parent $PSScriptRoot
+$productSource = (Resolve-Path -LiteralPath $SourceDirectory).Path
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $run = New-OfflineFixture $OutputDirectory 'etgm-r15-gun-light-'
-$result = [ordered]@{ status = 'blocked'; mutation = $Mutation; nativeExecution = $false; networkExecution = $false
+$result = [ordered]@{ status = 'blocked'; mutation = $Mutation; sourceDirectory = $productSource; nativeExecution = $false; networkExecution = $false
     runs = $run.Runs; extracted = @(); cleanup = 'NOT_ATTEMPTED'; compileExit = $null; testExit = $null
-    boundary = 'Extracted native charge/end, charge selection, and ObjectHeightController Start/Update execute with actual 15 prefab data. Actual product Sample/codec/Receive/visual and gun anchor helper execute. Transforms, Light, Unity scheduling, peer transport, DescriptorFor inputs, and final visual objects are substitutes; the full weapon identity gates need separate static review. No game, Steam, Unity, Wwise, pixels, or real network timing executes. No WINDOW pairing.' }
+    boundary = 'Extracted native charge/end, charge selection, and ObjectHeightController Start/Update execute with actual 15 prefab data. Actual product Sample/codec/Receive/visual, gun anchor helper and pickup map/ID conversion execute. Transforms, Light, Unity scheduling, peer transport, DescriptorFor inputs, and final visual objects are substitutes; the full weapon identity gates need separate static review. No game, Steam, Unity, Wwise, pixels, or real network timing executes. No WINDOW pairing.' }
 $failure = $null
 try {
     foreach ($assemblyName in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
@@ -61,7 +62,11 @@ try {
     [IO.File]::WriteAllText((Join-Path $run.Scratch 'ObjectHeightControllerNative.cs'),
         ('using UnityEngine; ' + $heightClass[0].ToString().Replace('public class ObjectHeightController', 'public partial class ObjectHeightController')))
     $result.extracted += 'ObjectHeightController: whole current native class'
-    $protocol = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs'))
+    $weapons = [IO.File]::ReadAllText((Join-Path $productSource 'EtgMultiplayerWeapons.cs'))
+    $gunIds = @('ToWireGunId', 'FromWireGunId') | ForEach-Object { Read-Method $weapons 'EtgMultiplayerPlugin' $_ }
+    [IO.File]::WriteAllText((Join-Path $run.Scratch 'GunIds.cs'),
+        ('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($gunIds -join "`n") + '}}'))
+    $protocol = [IO.File]::ReadAllText((Join-Path $productSource 'EtgMultiplayerProtocol.cs'))
     $protocolTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($protocol)
     $magic = @($protocolTree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
@@ -70,7 +75,7 @@ try {
     if ($magic.Count -ne 1) { throw 'Actual WireProtocol.Magic missing.' }
     [IO.File]::WriteAllText((Join-Path $run.Scratch 'WireMagic.cs'),
         ('namespace EtgMultiplayer { public static class WireProtocol {' + $magic[0].ToString() + '}}'))
-    if (!$AnchorSource) { $AnchorSource = Join-Path $project 'src/EtgMultiplayerGunEffectAnchor.cs' }
+    if (!$AnchorSource) { $AnchorSource = Join-Path $productSource 'EtgMultiplayerGunEffectAnchor.cs' }
     $result.anchorSource = (Resolve-Path -LiteralPath $AnchorSource).Path
     $result.extracted += 'Actual EtgMultiplayerGunEffectAnchor.TryGetRemoteGunEffectAnchor against fixture descriptors/final visuals'
     if (!$ResourceFile) { throw 'ResourceFile must name the actual GunEffectResources JSON with lights.' }
@@ -97,10 +102,11 @@ try {
     [IO.File]::WriteAllText((Join-Path $run.Scratch 'GunLightResources.cs'),
         ('using UnityEngine; using System.Collections.Generic; internal static class GunLightResources { internal static GunLightResource[] All = {' + ($entries -join ',') + '};}'))
     $result.extracted += '15 actual Gun.light prefabs and singleModule charge tiers; not native execution'
-    $runtimeText = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerGunLight.cs'))
-    $visualText = [IO.File]::ReadAllText((Join-Path $project 'src/GunLightVisual.cs'))
+    $runtimeText = [IO.File]::ReadAllText((Join-Path $productSource 'EtgMultiplayerGunLight.cs'))
+    $visualText = [IO.File]::ReadAllText((Join-Path $productSource 'GunLightVisual.cs'))
     $original = $runtimeText + $visualText
     switch ($Mutation) {
+        'ClearUnknownPresent' { $runtimeText = $runtimeText.Replace('if (frame.GunId == NoRemoteGun) return false;', 'if (frame.GunId == NoRemoteGun) frame.Flags &= unchecked((byte)~(GunLightWire.Present | GunLightWire.Visible));') }
         'BaseIntensity' { $runtimeText = $runtimeText.Replace('frame.Intensity = light.intensity;', 'frame.Intensity = gun.baseLightIntensity;') }
         'NoDepth' { $visualText = $visualText.Replace('position.z = position.y + frame.Depth;', 'position.z = transform.position.z;') }
         'NoHeartbeat' { $runtimeText = $runtimeText.Replace('present ? ProjectileSnapshotInterval : GameplayHeartbeatInterval', 'present ? ProjectileSnapshotInterval : float.PositiveInfinity') }
@@ -113,8 +119,10 @@ try {
     $sources = @((Join-Path $PSScriptRoot 'GunLightFixture.cs'), (Join-Path $run.Scratch 'GunNative.cs'),
         (Join-Path $run.Scratch 'ProjectileModuleNative.cs'), (Join-Path $run.Scratch 'ObjectHeightControllerNative.cs'),
         (Join-Path $run.Scratch 'WireMagic.cs'), (Join-Path $run.Scratch 'GunLightResources.cs'),
-        (Join-Path $project 'src/GunLightWire.cs'), (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'),
+        (Join-Path $productSource 'GunLightWire.cs'), (Join-Path $productSource 'EtgMultiplayerProjectileWire.cs'),
         (Join-Path $run.Scratch 'EtgMultiplayerGunLight.cs'), (Join-Path $run.Scratch 'GunLightVisual.cs'),
+        (Join-Path $run.Scratch 'GunIds.cs'), (Join-Path $productSource 'EtgMultiplayerCompatPickups.cs'),
+        (Join-Path $productSource 'EtgMultiplayerCompatWireMap.cs'), (Join-Path $productSource 'EtgMultiplayerCompatCatalogHello.cs'),
         $result.anchorSource)
     $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5', '-target:exe',
         '-nowarn:0649,0414,0169', "-out:$exe", ('-r:' + (Join-Path $framework 'System.dll')),
@@ -131,6 +139,7 @@ try {
         $result.status = 'passed'
     } else {
         $target = switch ($Mutation) {
+            'ClearUnknownPresent' { 'FAIL unknown Present is not relayed' }
             'BaseIntensity' { 'FAIL singleModule charge reaches receiver 8' }
             'NoDepth' { 'FAIL remote move restores final light depth' }
             'NoHeartbeat' { 'FAIL lost terminal repaired by absent heartbeat' }

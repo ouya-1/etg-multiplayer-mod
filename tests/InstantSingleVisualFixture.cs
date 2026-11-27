@@ -130,15 +130,42 @@ public class PickupObject : Component { public int PickupObjectId; }
 public class Gun : PickupObject
 {
     public bool CanCriticalFire;
-    public Projectile CriticalReplacementProjectile;
+    private Projectile critical;
+    public int CriticalReads;
+    public Projectile CriticalReplacementProjectile
+    {
+        get { CriticalReads++; return critical; }
+        set { critical = value; }
+    }
     public Projectile DefaultProjectile;
 }
 public class PickupObjectDatabase
 {
-    public static readonly PickupObjectDatabase Instance = new PickupObjectDatabase();
+    public static PickupObjectDatabase Instance = new PickupObjectDatabase();
     public readonly List<PickupObject> Objects = new List<PickupObject>();
     public static UnityEngine.Object GetById(int id)
-    { return Instance.Objects.Find(value => value.PickupObjectId == id); }
+    { return id >= 0 && id < Instance.Objects.Count ? Instance.Objects[id] : null; }
+    internal void Put(Gun gun)
+    {
+        while (Objects.Count <= gun.PickupObjectId) Objects.Add(null);
+        Objects[gun.PickupObjectId] = gun;
+    }
+    internal EtgMultiplayer.CompatPickupWireMap BuildMap(params Gun[] declared)
+    {
+        var catalog = new EtgMultiplayer.CompatPickupCatalog();
+        Gun[] stock = new Gun[EtgMultiplayer.CompatPickupWireMap.FirstExternal];
+        foreach (Gun gun in Objects)
+        {
+            if (gun == null) continue;
+            if (gun.PickupObjectId < stock.Length) stock[gun.PickupObjectId] = gun;
+            else catalog.Register("fixture:" + gun.gameObject.name, gun.PickupObjectId);
+        }
+        var ids = new HashSet<int>();
+        foreach (Gun gun in declared) ids.Add(gun.PickupObjectId);
+        var map = EtgMultiplayer.CompatPickupWireMap.Build(Objects, catalog);
+        map.BindShadowGuns(Objects, stock, catalog, ids);
+        return map;
+    }
 }
 public class Projectile : Component
 {
@@ -255,6 +282,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte ProtocolRevision = 255;
+        private const ushort NoRemoteGun = ushort.MaxValue;
+        private CompatPickupWireMap pickupWireMap;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient, hosting = true, ready = true;
         private byte mySlot;
@@ -295,9 +324,10 @@ namespace EtgMultiplayer
             value.DamagedEnemyVFX = ((InstantDamageOneEnemyProjectile)gun.CriticalReplacementProjectile).DamagedEnemyVFX;
             return value;
         }
-        private static EtgMultiplayerPlugin Receiver(byte slot, uint binding)
+        private static EtgMultiplayerPlugin Receiver(byte slot, uint binding, params Gun[] declared)
         {
-            EtgMultiplayerPlugin receiver = new EtgMultiplayerPlugin { currentEnvelopeBinding = binding };
+            EtgMultiplayerPlugin receiver = new EtgMultiplayerPlugin { currentEnvelopeBinding = binding,
+                pickupWireMap = PickupObjectDatabase.Instance.BuildMap(declared) };
             receiver.peers[slot] = new Peer { assignedSlot = slot, originBinding = binding, handle = slot + 10 };
             return receiver;
         }
@@ -338,6 +368,51 @@ namespace EtgMultiplayer
             Check(limit.Length == 1092 && limit.Length < 1200 && InstantSingleVisualWire.Valid(limit, ProtocolRevision), "maximum bounded frame fits Event body");
         }
 
+        private static Gun ExternalCritical(int localId, string effectName)
+        {
+            Gun gun = new GameObject("critical").Add<Gun>();
+            gun.PickupObjectId = localId; gun.CanCriticalFire = true;
+            var critical = new GameObject("replacement").Add<InstantDamageOneEnemyProjectile>();
+            critical.DamagedEnemyVFX = new GameObject(effectName); gun.CriticalReplacementProjectile = critical;
+            var ordinary = new GameObject("ordinary").Add<InstantDamageOneEnemyProjectile>();
+            ordinary.DamagedEnemyVFX = new GameObject("wrong ordinary effect"); gun.DefaultProjectile = ordinary;
+            return gun;
+        }
+
+        private static void CheckExternalCritical()
+        {
+            PickupObjectDatabase.Instance = new PickupObjectDatabase();
+            Gun source = ExternalCritical(1100, "source VFX"); PickupObjectDatabase.Instance.Put(source);
+            var sender = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1, pickupWireMap = PickupObjectDatabase.Instance.BuildMap(source) };
+            Instance = sender; ResetEndpoints(); Source(source, source).RunMove();
+            byte[] packet = sender.Sent[0];
+            var frame = InstantSingleVisualWire.ReadValidated(packet);
+            Check(frame.GunId == CompatPickupWireMap.FirstExternal && frame.Poses.Length > 0,
+                "local external critical capture sends wire ID, not local ID");
+
+            PickupObjectDatabase.Instance = new PickupObjectDatabase();
+            Gun local = ExternalCritical(1900, "receiver VFX"); PickupObjectDatabase.Instance.Put(local);
+            var expected = ((InstantDamageOneEnemyProjectile)local.CriticalReplacementProjectile).DamagedEnemyVFX;
+            var receiver = Receiver(1, 111); receiver.peers[2] = new Peer { assignedSlot = 2, handle = 12 };
+            int reads = local.CriticalReads;
+            Instance = receiver; ResetEndpoints();
+            receiver.HandleInstantSingleVisualUplink(packet, receiver.peers[1]);
+            Check(receiver.FromWireGunId(frame.GunId) == local.PickupObjectId && local.CriticalReads == reads
+                && receiver.Sent.Count == 0 && !receiver.instantSingleVisualSeen.ContainsKey(1)
+                && SpawnManager.Spawned.Count == 0 && Pixelator.Instance.Calls.Count == 0 && StickyFrictionManager.Instance.Calls.Count == 0,
+                "mapped but undeclared gun cannot read or replay native critical VFX");
+
+            receiver = Receiver(1, 111, local); ResetEndpoints();
+            frame.GunId = local.PickupObjectId;
+            Check(!Deliver(receiver, InstantSingleVisualWire.Build(frame, ProtocolRevision)) && local.CriticalReads == reads
+                && SpawnManager.Spawned.Count == 0 && !receiver.instantSingleVisualSeen.ContainsKey(1),
+                "approved local ID is not a wire address");
+            PickupObjectDatabase.Instance.Put(ExternalCritical(local.PickupObjectId, "later replacement VFX"));
+            Check(Deliver(receiver, packet) && local.CriticalReads > reads && SpawnManager.Prefabs.Count == frame.Poses.Length
+                && SpawnManager.Prefabs.TrueForAll(prefab => prefab == expected),
+                "approved external wire ID replays pre-approved receiver local critical VFX");
+        }
+
         private static void RunCases()
         {
             GameManager.Instance.PrimaryPlayer = new GameObject("local player").Add<PlayerController>();
@@ -350,7 +425,7 @@ namespace EtgMultiplayer
             InstantDamageOneEnemyProjectile template = new GameObject("replacement").Add<InstantDamageOneEnemyProjectile>();
             template.DamagedEnemyVFX = new GameObject("Firework");
             gun.CriticalReplacementProjectile = template;
-            PickupObjectDatabase.Instance.Objects.Add(gun);
+            PickupObjectDatabase.Instance.Put(gun);
             InstantDamageOneEnemyProjectile ordinary = new GameObject("ordinary module trap").Add<InstantDamageOneEnemyProjectile>();
             ordinary.DamagedEnemyVFX = new GameObject("WRONG ordinary module effect"); gun.DefaultProjectile = ordinary;
             Gun mainGun = new GameObject("ordinary main gun").Add<Gun>(); mainGun.PickupObjectId = 41;
@@ -359,12 +434,13 @@ namespace EtgMultiplayer
             mainCritical.DamagedEnemyVFX = ordinary.DamagedEnemyVFX;
             mainGun.CriticalReplacementProjectile = mainCritical;
             GameManager.Instance.PrimaryPlayer.CurrentGun = mainGun;
-            PickupObjectDatabase.Instance.Objects.Add(mainGun);
+            PickupObjectDatabase.Instance.Put(mainGun);
             Gun alternate = new GameObject("source761 actual occurrence fixture").Add<Gun>(); alternate.PickupObjectId = 761;
             alternate.CanCriticalFire = false;
             alternate.CriticalReplacementProjectile = template; alternate.DefaultProjectile = ordinary;
-            PickupObjectDatabase.Instance.Objects.Add(alternate);
-            EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1, hosting = false };
+            PickupObjectDatabase.Instance.Put(alternate);
+            EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1, hosting = false,
+                pickupWireMap = PickupObjectDatabase.Instance.BuildMap() };
             Instance = sender;
             sender.InstallInstantSingleVisualHooks(new Harmony("etgm.instant.single.visual.fixture"));
             ResetEndpoints();
@@ -499,7 +575,7 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
-            try { RunCases(); }
+            try { RunCases(); CheckExternalCritical(); }
             catch (Exception error) { failures++; Console.WriteLine("ERROR " + error); }
             Console.WriteLine("INSTANT_SINGLE_VISUAL checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;

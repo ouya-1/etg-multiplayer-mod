@@ -1,7 +1,7 @@
 #requires -Version 7.0
 param(
     [ValidateSet('None', 'DropSpawnTwo', 'DropSpawnThree', 'DropSpawnFour', 'CaptureSpawnPose',
-        'NoWhite', 'NoSticky', 'OnePose', 'WrongGun', 'TrustPossibleGun', 'NoDedup', 'WrongBinding', 'NoAddressCheck')]
+        'NoWhite', 'NoSticky', 'OnePose', 'WrongGun', 'TrustPossibleGun', 'NoDedup', 'WrongBinding', 'NoAddressCheck', 'TrustMappedGun')]
     [string]$Mutation = 'None',
     [string]$SourceDirectory = '',
     [Parameter(Mandatory)][string]$ResourceFile,
@@ -17,7 +17,7 @@ $run = New-OfflineFixture $OutputDirectory 'etgm-r18-instant-visual-'
 $result = [ordered]@{ status = 'blocked'; mutation = $Mutation; sourceDirectory = $productSource;
     nativeExecution = $false; networkExecution = $false; window = 'NOT_USED'; runs = $run.Runs;
     compileExit = $null; testExit = $null; cleanup = 'NOT_ATTEMPTED';
-    boundary = 'Both actual product files and ProjectileWire execute with installed Harmony prefix/transpiler/finalizer/postfix. Unchanged local native InstantDamageOneEnemyProjectile source and three separate SpawnManager.SpawnVFX overload bodies execute in CLR; original Move named argument syntax is lowered for C#5 only. Unity objects/math, player/enemy/room, PlayEffectOnActor placement, DieInAir hit/death endpoint placement, Spawn pooling, damage endpoint, Pixelator/StickyFriction endpoint, peer admission/envelope/transport are substitutes. No Unity/Steam/game/Wwise/native process, actual visual pixels, SDK reliability, network timing, WINDOW or gameplay acceptance.' }
+    boundary = 'Both actual product files and ProjectileWire execute with installed Harmony prefix/transpiler/finalizer/postfix. Actual pickup map, shadow approval and gun-ID conversions run on separate fixture databases. Three separate SpawnManager.SpawnVFX overload bodies and unchanged local native InstantDamageOneEnemyProjectile source execute in CLR; original Move named argument syntax is lowered for C#5 only. Unity objects/math, player/enemy/room, PlayEffectOnActor placement, DieInAir hit/death endpoint placement, Spawn pooling, damage endpoint, Pixelator/StickyFriction endpoint, peer admission/envelope/transport are substitutes. No Unity/Steam/game/Wwise/native process, actual visual pixels, SDK reliability, network timing, WINDOW or gameplay acceptance.' }
 $failure = $null
 try {
     $resource = Get-Content -Raw -LiteralPath $ResourceFile | ConvertFrom-Json
@@ -65,6 +65,14 @@ try {
     if ($magic.Count -ne 1) { throw 'Expected one product WireProtocol.Magic declaration.' }
     [IO.File]::WriteAllText((Join-Path $run.Scratch 'ProtocolMagic.cs'),
         ('namespace EtgMultiplayer { public static class WireProtocol {' + $magic[0].ToString() + '}}'))
+    $weapons = [IO.File]::ReadAllText((Join-Path $productSource 'EtgMultiplayerWeapons.cs'))
+    $gunIds = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($weapons).GetRoot().DescendantNodes() | Where-Object {
+        $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin' -and $_.Identifier.ValueText -in 'ToWireGunId', 'FromWireGunId' }
+    $policy = [IO.File]::ReadAllText((Join-Path $productSource 'EtgMultiplayerCompatShadowGuns.cs'))
+    $shadow = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($policy).GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -eq 'CompatPickupWireMap' }
+    [IO.File]::WriteAllText((Join-Path $run.Scratch 'GunIds.cs'), ('using System.Collections.Generic; namespace EtgMultiplayer {' +
+        $shadow.ToString() + 'public partial class EtgMultiplayerPlugin {' + (($gunIds | ForEach-Object ToString) -join "`n") + '}}'))
     $cecil = Join-Path $GameRoot 'BepInEx/core/Mono.Cecil.dll'
     $assemblyPath = Join-Path $GameRoot 'EtG_Data/Managed/Assembly-CSharp.dll'
     Add-Type -Path $cecil
@@ -128,8 +136,9 @@ try {
             'NoWhite' { 'wrapper = "InstantSingleVisualWhite";' }
             'NoSticky' { 'wrapper = "InstantSingleVisualFriction";' }
             'OnePose' { 'new InstantSingleVisualWire.Pose[capture.Spawned.Count]' }
+            'TrustMappedGun' { 'pickupWireMap.ShadowGun(FromWireGunId(frame.GunId))' }
             'WrongGun' { 'GameObject prefab = critical.DamagedEnemyVFX;' }
-            'TrustPossibleGun' { 'gunId = gun.PickupObjectId;' }
+            'TrustPossibleGun' { 'gunId = plugin.ToWireGunId(gun.PickupObjectId);' }
             'NoDedup' { '&& unchecked((int)(frame.Sequence - seen.Value)) <= 0) return false;' }
             'WrongBinding' { 'WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding)' }
             'NoAddressCheck' { '|| critical == null' }
@@ -142,8 +151,9 @@ try {
             'NoWhite' { 'wrapper = null;' }
             'NoSticky' { 'wrapper = null;' }
             'OnePose' { 'new InstantSingleVisualWire.Pose[Math.Min(1, capture.Spawned.Count)]' }
+            'TrustMappedGun' { '(PickupObjectDatabase.GetById(FromWireGunId(frame.GunId)) as Gun)' }
             'WrongGun' { 'GameObject prefab = gun.DefaultProjectile.GetComponent<InstantDamageOneEnemyProjectile>().DamagedEnemyVFX;' }
-            'TrustPossibleGun' { 'gunId = __instance.PossibleSourceGun != null ? __instance.PossibleSourceGun.PickupObjectId : gun.PickupObjectId;' }
+            'TrustPossibleGun' { 'gunId = plugin.ToWireGunId(__instance.PossibleSourceGun != null ? __instance.PossibleSourceGun.PickupObjectId : gun.PickupObjectId);' }
             'NoDedup' { '&& false) return false;' }
             'WrongBinding' { 'WrapPoseForOrigin(packet, (ushort)hostFloorCounter, 0)' }
             'NoAddressCheck' { '|| false' }
@@ -161,6 +171,8 @@ try {
         (Join-Path $run.Scratch 'NativeSpawnVFX.cs'),
         (Join-Path $run.Scratch 'ProtocolMagic.cs'), (Join-Path $run.Scratch 'InstantSingleResource.cs'),
         (Join-Path $run.Scratch 'EtgMultiplayerInstantSingleVisual.cs'),
+        (Join-Path $run.Scratch 'GunIds.cs'), (Join-Path $productSource 'EtgMultiplayerCompatPickups.cs'),
+        (Join-Path $productSource 'EtgMultiplayerCompatWireMap.cs'), (Join-Path $productSource 'EtgMultiplayerCompatCatalogHello.cs'),
         (Join-Path $productSource 'InstantSingleVisualWire.cs'), (Join-Path $productSource 'EtgMultiplayerProjectileWire.cs'))
     $compile = Invoke-OfflineFixtureProcess $run (Join-Path $framework 'csc.exe') (@(
         '-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5', '-target:exe',
@@ -188,6 +200,7 @@ try {
             'NoWhite' { 'FAIL only performed callbacks captured in native order' }
             'NoSticky' { 'FAIL only performed callbacks captured in native order' }
             'OnePose' { 'FAIL all three SpawnVFX overload instances captured' }
+            'TrustMappedGun' { 'FAIL mapped but undeclared gun cannot read or replay native critical VFX' }
             'WrongGun' { 'FAIL receiver resolves critical replacement prefab 0' }
             'TrustPossibleGun' { 'FAIL critical VFX resolves gun database address instead of primary PossibleSourceGun' }
             'NoDedup' { 'FAIL duplicate origin sequence rejected' }
