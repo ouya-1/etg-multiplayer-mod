@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 
@@ -38,10 +39,15 @@ namespace EtgMultiplayer
             new SpawnEnemyOnDeath().HandleSpawn(new AIActor());
             new PhysicsEngine().LateUpdate();
             new DemonWallDeathController().OnBossDeath();
-            Console.WriteLine("{0}: installs={1}/{2} spawn={3} physics={4} wall={5} finalizer={6}",
-                stage, spawnInstalls, wallInstalls, spawned, physics, wall, finished);
-            if (spawnInstalls != expected || wallInstalls != expected || spawned != expected || physics != expected
-                || wall != expected || finished != expected)
+            var tables = new[] { Harmony.GetPatchInfo(AccessTools.Method(typeof(SpawnEnemyOnDeath), "HandleSpawn")),
+                Harmony.GetPatchInfo(AccessTools.Method(typeof(PhysicsEngine), "LateUpdate")),
+                Harmony.GetPatchInfo(AccessTools.Method(typeof(DemonWallDeathController), "OnBossDeath")) };
+            int targets = tables.Count(t => t != null && t.Owners.Contains(PluginGuid));
+            int entries = tables.Where(t => t != null).Sum(t => t.Prefixes.Concat(t.Postfixes).Concat(t.Finalizers).Count(p => p.owner == PluginGuid));
+            Console.WriteLine("{0}: installers={1}/{2}; patch table targets={3} entries={4}; callbacks spawn={5} physics={6} wall={7} finalizer={8}",
+                stage, spawnInstalls, wallInstalls, targets, entries, spawned, physics, wall, finished);
+            if (spawnInstalls != expected || wallInstalls != expected || targets != 3 * expected || entries != 4 * expected
+                || spawned != expected || physics != expected || wall != expected || finished != expected)
                 throw new Exception("Expected " + expected + " installation(s) per group and callback(s) per site at " + stage);
         }
 
