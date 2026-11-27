@@ -1552,9 +1552,14 @@ namespace EtgMultiplayer
             steamRosterText = "";
             steamRosterCount = 0;
             steamRosterMembers.Clear();
-            if (steamLobby == null || steamLobbyId.m_SteamID == 0UL) return;
             try
             {
+                if (steamLobby == null || steamLobbyId.m_SteamID == 0UL)
+                {
+                    // Leave may have lost Steam before it could withdraw our last published room.
+                    if (steamRoomPresence.Published && SteamRuntimeReady()) steamRoomPresence.Clear();
+                    return;
+                }
                 int members = SteamMatchmaking.GetNumLobbyMembers(steamLobbyId);
                 if (members < 0) members = 0;
                 steamRosterCount = members;

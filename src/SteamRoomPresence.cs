@@ -59,9 +59,11 @@ namespace EtgMultiplayer
             if (connect != target && SteamFriends.SetRichPresence("connect", target)) connect = target;
         }
 
+        internal bool Published { get { return group != null || size != null || connect != null; } }
+
         internal void Clear()
         {
-            if (group == null && size == null && connect == null) return;
+            if (!Published) return;
             SteamFriends.ClearRichPresence();
             group = size = connect = null;
         }
