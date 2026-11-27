@@ -1,8 +1,10 @@
 # 当前项目状态
 
-2026-11-27。
+2026-11-28。
 
 ## 检查点与发行
+
+- **#1930（PR待合`main`）**：渲染平滑、0Hz直线敌弹与隔离影子PlayerController（0Hz `0x77`/`0x79`）；4套离线与同机双开960×540固定房间过，未部署/未公网Steam。
 
 - 第 1–9 项与默认 Sockets 已合。#1915 候选为 384，复核未放行；383 主线不能作为含 #1915 的起点。[兼容路线图](mod-compat-roadmap.md)停在 PR01 前。
 - [v0.383.0](RELEASE-v0.383.0.md)：383/wire255，默认 Sockets (`sns2`)，显式 `p2p` 仅好友房；ABI5/build `2026112704`。660源0错48警；构建、验包及下载[复验](evidence-release383-20261127/verification.md)。HCP17/CJ18/NPC2；未实机，正式安装271。
@@ -36,9 +38,9 @@
 
 | Issue | 已合入与当前边界 | 下一步/按需证据 |
 |---|---|---|
-| [#369 子动画与挂点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369) | **23/23 已收口（关闭）**。严格同seq配对16,470对，clip/帧差达标；原v7 FAIL/max12保 | [配对方法](issue369-child-anim-strict-20261102.md) |
-| [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。四色clip/帧差与碎片簇达标；失败条款保留 | [窗口](issue135-clean-window-20261102.md) |
-| [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10，已关闭（用户确认）**。`native-371n`9项迁移15–109ms、0xD4配对39/39 max78ms；末项**#213**判据1成立 | 仅本票判据，不代各族战斗。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
+| #369 子动画与挂点 | **23/23 已收口（关闭）**。严格同seq配对16,470对，clip/帧差达标；原v7 FAIL/max12保 | [配对方法](issue369-child-anim-strict-20261102.md) |
+| #370 死亡附属物 | **11/11 整票收口**。四色clip/帧差与碎片簇达标；失败条款保留 | [窗口](issue135-clean-window-20261102.md) |
+| #371 形态与材质 | **10/10，已关闭（用户确认）**。`native-371n`9项迁移15–109ms、0xD4配对39/39 max78ms；末项**#213**判据1成立 | 仅本票判据，不代各族战斗。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | **6/6，已关闭**。原版黑化血条N/A；音频/骨屑/ambient、两族phantom部件与舱盖/pop/可见排气按原票收口 | 旧204条emission统计差、FAIL及像素/枪精灵边界保。[排气](issue318-exhaust-visible-recompute-20261106.md)、[黑化](issue318-jammed-replica-parts-20261103.md) |
 | [#623 高级龙死亡材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/623) | **3/3，已关闭**。第1项A同sprite454/material-633108、alpha0.036→0.259；第3项w3双端RoarDummy alpha0→1 | 修复分支**未进PR641 head、未部署**；w4已并main复验，跨端同刻/异地四人未验。[w4](evidence-623-w4-20261110/summary.json) |
 | [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33（本轮+0）**；PR1380由PR1411整合、未部署。#613–#616/#620为2/3，#623/#612为3/3关 | #93四名震屏转发、18秒归属；离线32/0，未实机。[R3专题](enemy-animation-review-r3-20261120.md)；旧FAIL/缺证保留 |

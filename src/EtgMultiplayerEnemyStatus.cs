@@ -109,6 +109,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity =
             new Dictionary<int, EnemyFlashState>();
         private readonly Dictionary<int, byte> enemyFlashSeqSeen = new Dictionary<int, byte>();
+        private readonly Dictionary<int, float> localPredictedFlashAt = new Dictionary<int, float>();
+        private const float LocalPredictedFlashSkipSeconds = 0.25f;
         private readonly Dictionary<int, uint> enemyStatusSequenceSeen = new Dictionary<int, uint>();
         private uint enemyStatusSequence;
 
@@ -418,6 +420,22 @@ namespace EtgMultiplayer
             }
         }
 
+        private void TriggerLocalPredictedEnemyFlash(int id, int hitCollider)
+        {
+            if (!IsClient || hosting || !sessionStarted) return;
+            EnemyFlashState flash;
+            if (!enemyFlashByEntity.TryGetValue(id, out flash))
+            {
+                flash = new EnemyFlashState();
+                enemyFlashByEntity[id] = flash;
+            }
+            flash.elapsed = 0f;
+            flash.firstFrame = true;
+            flash.hitCollider = hitCollider;
+            localPredictedFlashAt[id] = Time.unscaledTime;
+            enemyStatusFlashStarted++;
+        }
+
         // 首份快照建立基线，不把迟到实体/重连收到的历史累计序号伪装成新受击。
         // 即时和待定记录走同一入口；序号回绕仍由不等比较识别。
         private void ReceiveEnemyFlashSequence(int id, byte flashSeq, int flashCollider = -1)
@@ -425,16 +443,25 @@ namespace EtgMultiplayer
             byte seen;
             if (enemyFlashSeqSeen.TryGetValue(id, out seen) && seen != flashSeq)
             {
-                EnemyFlashState flash;
-                if (!enemyFlashByEntity.TryGetValue(id, out flash))
+                float predictedAt;
+                if (localPredictedFlashAt.TryGetValue(id, out predictedAt)
+                    && Time.unscaledTime - predictedAt < LocalPredictedFlashSkipSeconds)
                 {
-                    flash = new EnemyFlashState();
-                    enemyFlashByEntity[id] = flash;
+                    localPredictedFlashAt.Remove(id);
                 }
-                flash.elapsed = 0f;
-                flash.firstFrame = true;
-                flash.hitCollider = flashCollider;
-                enemyStatusFlashStarted++;
+                else
+                {
+                    EnemyFlashState flash;
+                    if (!enemyFlashByEntity.TryGetValue(id, out flash))
+                    {
+                        flash = new EnemyFlashState();
+                        enemyFlashByEntity[id] = flash;
+                    }
+                    flash.elapsed = 0f;
+                    flash.firstFrame = true;
+                    flash.hitCollider = flashCollider;
+                    enemyStatusFlashStarted++;
+                }
             }
             enemyFlashSeqSeen[id] = flashSeq;
         }
@@ -634,6 +661,7 @@ namespace EtgMultiplayer
                 RestoreEnemyFlash(actor, flash);
             enemyFlashByEntity.Remove(id);
             enemyFlashSeqSeen.Remove(id);
+            localPredictedFlashAt.Remove(id);
         }
 
         private static void RestoreEnemyFlash(AIActor actor, EnemyFlashState flash)
@@ -1162,6 +1190,7 @@ namespace EtgMultiplayer
             }
             enemyFlashByEntity.Clear();
             enemyFlashSeqSeen.Clear();
+            localPredictedFlashAt.Clear();
             // 状态 VFX 是本端建出来的对象，换层/复位时必须自己收掉（不能留给下一层）。
             enemyStatusVfxScratch.Clear();
             foreach (KeyValuePair<int, EnemyStatusVfx> pair in enemyStatusVfxByEntity)

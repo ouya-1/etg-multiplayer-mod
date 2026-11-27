@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure,
     [string]$SourceRoot = (Split-Path $PSScriptRoot -Parent), [string]$ParserDirectory = '')
 $ErrorActionPreference = 'Stop'
@@ -35,10 +35,10 @@ try {
     foreach ($path in $parsers) { Add-Type -Path $path }
     $text = [IO.File]::ReadAllText($source)
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
-    $names = @('NetworkProjectile', 'RemoteProjectileCollision', 'MsgProjectileSnapshot', 'ProjectileHeaderSize', 'ProjectileSourceOffset', 'ProjectileRecordSize', 'MaxProjectileSnapshotRecords', 'ProjectileSnapshotInterval', 'TrapOwnerFamily',
+    $names = @('NetworkProjectile', 'RemoteProjectileCollision', 'MsgProjectileSnapshot', 'ProjectileHeaderSize', 'ProjectileSourceOffset', 'ProjectileRecordSize', 'MaxProjectileSnapshotRecords', 'ProjectileSnapshotInterval', 'HostProjectileDriftUnits', 'PendingProjectileExpirySeconds', 'RemoteProjectileExpirySeconds', 'RemoteProjectileExtrapolationLimit', 'TrapOwnerFamily',
         'hostProjectiles', 'remoteProjectiles', 'hostProjectileIds', 'remoteProjectileIds', 'pendingProjectiles',
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
-        'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'projectileTrailStoppingField', 'ReadHostProjectile', 'TickProjectileSync',
+        'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'projectileTrailStoppingField', 'HostProjectileNeedsSend', 'MarkHostProjectileSent', 'ReadHostProjectile', 'TickProjectileSync',
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
         'DestroyRemoteProjectile', 'RememberLateCreateProjectile', 'PruneLateCreateProjectiles',
         'lateCreateProjectileIds', 'lateCreateProjectileOrder', 'LateCreateProjectileCapacity', 'LateCreateProjectileSeconds', 'projectileUnknownRemovals',

@@ -686,6 +686,8 @@ function Invoke-TransportPolicyCheck {
         0x0B = 'Control'; 0x0C = 'Control'; 0x0D = 'Control'; 0x14 = 'Control'; 0x16 = 'Control'
         0x19 = 'Control'; 0x49 = 'Control'; 0x7E = 'Control'; 0x83 = 'Control'; 0x86 = 'Control'
         0xAE = 'Control'; 0x17 = 'Bulk'; 0x4B = 'Bulk'; 0x4C = 'Bulk'; 0x7B = 'State'
+        # MsgPlayerShots moved from Event/ReliableNoNagle to State/UnreliableNoDelay to prevent HOL blocking under heavy gunfire.
+        0x77 = 'State'
         # Existing revisions 84/86/87 author complete replaceable enemy warning snapshots.
         0xB0 = 'State'; 0xB1 = 'State'; 0xB2 = 'State'
         # Protocol 94: bounded, retryable NPC journal fragments share the existing Bulk lane.

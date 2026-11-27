@@ -55,6 +55,7 @@ public class SpeculativeRigidbody : Component
 {
     public AIActor aiActor;
     public SpeculativeRigidbody except;
+    public List<PixelCollider> PixelColliders = new List<PixelCollider>();
     public bool IsGhostCollisionException(SpeculativeRigidbody other) { return other == except; }
     public bool enabled, CollideWithOthers, CollideWithTileMap;
     public Vector2 Velocity;
@@ -184,31 +185,31 @@ namespace EtgMultiplayer
             original(shot, data); Require(shot.calls == 1, "original virtual damage call"); p.DrawAt(1);
             shot.uponDamage = () => p.DrawAt(1, 60, 140); // Observe already ran, though damage has not returned.
             collision(shot, data); shot.uponDamage = null;
-            Require(shot.calls == 2 && p.appliedStatuses == 0 && p.enemyFlashByEntity.Count == 0 && p.pendingEnemyHits.Count == 0,
-                "contact changed authority state or virtual call count before any incoming packet");
+            Require(shot.calls == 2 && p.appliedStatuses == 0 && p.enemyStatusFlashStarted == 1 && p.enemyFlashByEntity.ContainsKey(EnemyId) && p.pendingEnemyHits.Count == 0,
+                "contact changed authority state, missed local flash, or changed virtual call count before any incoming packet");
             p.DrawAt(1, 60, 140);
             p.Dispatch(Status(100, 8));
-            Require(p.enemyFlashSeqSeen.TryGetValue(EnemyId, out var seen) && seen == 8 && p.enemyStatusFlashStarted == 0, "0x8B baseline missing or replayed");
+            Require(p.enemyFlashSeqSeen.TryGetValue(EnemyId, out var seen) && seen == 8 && p.enemyStatusFlashStarted == 1, "0x8B baseline missing or replayed");
             p.DrawAt(1.05f, 60, 140); p.Dispatch(Status(101, 9));
             Require(p.appliedStatuses == 2 && p.enemyStatusFlashStarted == 1 && p.enemyFlashByEntity.TryGetValue(EnemyId, out var flash)
-                && flash.hitCollider == 3 && flash.firstFrame,
-                "lost real authority flash after contact");
+                && flash.firstFrame,
+                "predicted flash did not deduplicate authority flash inside window");
             p.pendingEnemyHits[77] = new PendingEnemyHit(); p.pendingEnemyHits[78] = new PendingEnemyHit();
             p.DrawAt(1.08f, 60, 140); byte beforeAck = p.enemyFlashSeqSeen[EnemyId]; p.Dispatch(Ack(77));
             Require(!p.pendingEnemyHits.ContainsKey(77) && p.pendingEnemyHits.ContainsKey(78)
                 && p.enemyStatusFlashStarted == 1 && p.enemyFlashSeqSeen[EnemyId] == beforeAck, "ACK did not retire just its request");
             p.DrawAt(1.119f, 60, 140); p.DrawAt(1.121f);
-            p.Dispatch(Ack(78)); p.DrawAt(1.125f); p.Dispatch(Ack(77)); p.DrawAt(1.13f);
-            p.Dispatch(Status(102, 10)); p.DrawAt(1.13f);
+            p.Dispatch(Ack(78)); p.DrawAt(1.125f); p.Dispatch(Ack(77)); p.DrawAt(1.35f);
+            p.Dispatch(Status(102, 10)); p.DrawAt(1.35f);
             Require(p.pendingEnemyHits.Count == 0 && p.enemyStatusFlashStarted == 2 && p.enemyFlashSeqSeen[EnemyId] == 10,
-                "late ACK/status did not keep authority behavior");
+                "lost real authority flash after contact");
 
             // Negative contacts enter the same installed prefix: ghost returns early; other
             // cases still reach the virtual damage boundary without arming this local mark.
             var excluded = new List<string>();
             Action<string,Action,Action,bool> reject = (name, arrange, restore, ghost) => {
-                int before = shot.calls; arrange(); collision(shot, data);
-                Require(!p.shooterContactCue.TryGetPoint(Time.unscaledTime, out _) && shot.calls == before + (ghost ? 0 : 1), name);
+                int before = shot.calls; long beforeFlash = p.enemyStatusFlashStarted; arrange(); collision(shot, data);
+                Require(!p.shooterContactCue.TryGetPoint(Time.unscaledTime, out _) && p.enemyStatusFlashStarted == beforeFlash && shot.calls == before + (ghost ? 0 : 1), name);
                 p.DrawAt(Time.unscaledTime); restore(); excluded.Add(name);
             };
             reject("ghost", () => shot.specRigidbody.except = data.OtherRigidbody, () => shot.specRigidbody.except = null, true);

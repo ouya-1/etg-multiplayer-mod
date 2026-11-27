@@ -6,7 +6,7 @@ namespace EtgMultiplayer
     // Keep a short position history without per-sample or per-frame allocations.
     internal struct ProjectileMotionHistory
     {
-        internal const float Delay = 0.075f;
+        internal const float Delay = 0.055f;
         // #23 (2026-10-19): 观测到的复制弹丸快照间隔中位数 50.8 ms、p90 135.5 ms、最长 503 ms
         // （issue25 g180 客机轨迹 866 个间隔）。4 个样本只覆盖约 152 ms，而「75 ms 延迟 + p90 抖动」
         // 需要 210 ms，所以插值在 ~10% 的时间里取不到目标、只能夹在最新样本上——表现就是弹丸停住，
@@ -400,6 +400,11 @@ namespace EtgMultiplayer
         // 超限夹在 newest+120ms（HOLD，不再前进）。返回本帧唯一主模式。
         internal byte SampleTarget(ProjectileMotionHistory history, out float x, out float y, out float z)
         {
+            return SampleTarget(history, ExtrapolationLimit, out x, out y, out z);
+        }
+
+        internal byte SampleTarget(ProjectileMotionHistory history, float maxExtrapolation, out float x, out float y, out float z)
+        {
             x = y = z = 0f;
             if (history.Count == 0) { holdFrames++; return ModeHold; }   // 无 target 不计数
             float newest = history.NewestTime;
@@ -407,9 +412,9 @@ namespace EtgMultiplayer
             if (displayTime > newest)
             {
                 float forward = displayTime - newest;
-                float capped = forward < ExtrapolationLimit ? forward : ExtrapolationLimit;
+                float capped = forward < maxExtrapolation ? forward : maxExtrapolation;
                 history.Extrapolate(capped, out x, out y, out z);
-                if (forward < ExtrapolationLimit) { extrapFrames++; mode = ModeExtrap; }
+                if (forward < maxExtrapolation) { extrapFrames++; mode = ModeExtrap; }
                 else { holdFrames++; mode = ModeHold; }
             }
             else if (history.TrySample(displayTime, out x, out y, out z)) { interpFrames++; mode = ModeInterp; }

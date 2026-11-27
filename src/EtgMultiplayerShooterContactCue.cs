@@ -71,7 +71,13 @@ namespace EtgMultiplayer
             EnemyState current;
             if (replica != null && plugin.enemyStates.TryGetValue(replica.wireId, out current)
                 && current.replica == replica && current.floor == plugin.myFloor)
+            {
                 plugin.shooterContactCue.Show(collision.Contact, Time.unscaledTime);
+                int hitCollider = -1;
+                if (collision.OtherPixelCollider != null && body != null && body.PixelColliders != null)
+                    hitCollider = body.PixelColliders.IndexOf(collision.OtherPixelCollider);
+                plugin.TriggerLocalPredictedEnemyFlash(replica.wireId, hitCollider);
+            }
         }
 
         private void DrawShooterContactCue()

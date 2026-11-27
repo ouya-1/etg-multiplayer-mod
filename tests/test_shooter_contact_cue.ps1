@@ -27,8 +27,8 @@ function Product($file, [string[]]$names) {
 $methods = @(
     Product EtgMultiplayerCombat @('MsgEnemyHitAck','HandleEnemyHitAck','PendingEnemyHit','pendingEnemyHits','ConfigureEnemyHitCollider')
     Product EtgMultiplayerHud 'WorldToHud'
-    Product EtgMultiplayerEnemyStatus @('HandleEnemyStatus','ReceiveEnemyFlashSequence','EnemyFlashState','enemyFlashByEntity','enemyFlashSeqSeen',
-        'enemyStatusSequenceSeen','enemyStatusPending','PendingEnemyStatus','MsgEnemyStatus','EnemyStatusRecordSize')
+    Product EtgMultiplayerEnemyStatus @('HandleEnemyStatus','ReceiveEnemyFlashSequence','TriggerLocalPredictedEnemyFlash','EnemyFlashState','enemyFlashByEntity','enemyFlashSeqSeen',
+        'localPredictedFlashAt','LocalPredictedFlashSkipSeconds','enemyStatusSequenceSeen','enemyStatusPending','PendingEnemyStatus','MsgEnemyStatus','EnemyStatusRecordSize')
     Product EtgMultiplayerPlayerShotProduction 'PlayerShotTrackedByWorld'
 )
 $onGui, $dispatch, $clearEnemies, $awake = Product EtgMultiplayerMod @('OnGUI','HandleWorldPacket','ClearEnemies','Awake')
@@ -59,7 +59,7 @@ if ($Control -eq 'NoContact') {
     $cue = $cue.Replace('plugin.shooterContactCue.Show(collision.Contact, Time.unscaledTime);','{ }')
     $expected = 'missing/misplaced hollow HUD frame at 1'
 } elseif ($Control -eq 'SuppressFlash') {
-    $product = $product.Replace('ReceiveEnemyFlashSequence(id, flashSeq, flashCollider);','if (!enemyFlashSeqSeen.ContainsKey(id) || !shooterContactCue.TryGetPoint(Time.unscaledTime, out _)) ReceiveEnemyFlashSequence(id, flashSeq, flashCollider);')
+    $product = $product.Replace('ReceiveEnemyFlashSequence(id, flashSeq, flashCollider);','if (!enemyFlashSeqSeen.ContainsKey(id)) ReceiveEnemyFlashSequence(id, flashSeq, flashCollider);')
     $expected = 'lost real authority flash after contact'
 } elseif ($Control -eq 'ReplayAck') {
     $product = $product.Replace('pendingEnemyHits.Remove(BitConverter.ToUInt32(data, 8));','if (shooterContactCue.TryGetPoint(Time.unscaledTime, out var point)) shooterContactCue.Show(point, Time.unscaledTime); pendingEnemyHits.Remove(BitConverter.ToUInt32(data, 8));')

@@ -24,6 +24,10 @@ namespace EtgMultiplayer
         // 当前 52B 记录取 22 条（16 + 22*52 = 1160 ≤ 1164）；一个采样 tick 的 live 弹丸仍由多包完整覆盖。
         private const int MaxProjectileSnapshotRecords = 22;
         private const float ProjectileSnapshotInterval = 0.05f;
+        private const float HostProjectileDriftUnits = 0.25f;
+        private const float PendingProjectileExpirySeconds = 2.0f;
+        private const float RemoteProjectileExpirySeconds = 10.0f;
+        private const float RemoteProjectileExtrapolationLimit = 10.0f;
         private readonly Dictionary<AIBulletBank, int> enemyScriptOwners = new Dictionary<AIBulletBank, int>();
         // ------------------------------------------------------------------
         // 陷阱/建筑类炮塔弹丸的唯一权威（缺陷：四端各发一份）
@@ -251,6 +255,14 @@ namespace EtgMultiplayer
             public byte terminalEffects;
             public RemoteProjectileCollision terminalCollision;
             public RemoteProjectileExplosion terminalExplosion;
+            public int hostSendCount;
+            public bool hostConfirmSend;
+            public Vector2 hostAnchorPos, hostAnchorVel, hostAnchorScale, hostLastReadPos;
+            public float hostAnchorTime, hostLastReadTime, hostAnchorAngle, hostAnchorStoppingTrail;
+            public byte hostAnchorFlags;
+            public ushort hostAnchorSpriteId;
+            public Vector2 clientSmoothVel;
+            public bool clientSnapped;
         }
 
         private sealed class RemoteProjectileExplosion
@@ -895,6 +907,7 @@ namespace EtgMultiplayer
 
         public static void NetworkProjectileReused(Projectile __instance)
         {
+            ForgetShadowProjectile(__instance);
             if (Instance == null) return;
             Instance.RetireProjectileReflectionLease(__instance);
             Instance.RetireHostProjectileReflection(__instance);
@@ -1011,9 +1024,11 @@ namespace EtgMultiplayer
                 // OFF 或 50ms 扫描补捕获（帧不可证）：保持旧逐弹单条包路径，不入组/不封口。
                 if (birthGroupScanCapture) birthGroupLateCaptures++;
                 BroadcastProjectileChunk(new List<NetworkProjectile> { state }, 0, 1, captureMillis);
+                MarkHostProjectileSent(state, Time.unscaledTime);
                 return;
             }
             CaptureBirthGroupMember(state, captureMillis);
+            MarkHostProjectileSent(state, Time.unscaledTime);
         }
 
         private void WatchProjectile(Projectile projectile)
@@ -1023,6 +1038,7 @@ namespace EtgMultiplayer
 
         private void OnNetworkProjectileDestroyed(Projectile projectile)
         {
+            ForgetShadowProjectile(projectile);
             RetireHostProjectileReflection(projectile);
             ForgetLocalPlayerShot(projectile);
             uint preparedId;
@@ -1191,6 +1207,55 @@ namespace EtgMultiplayer
             BroadcastWorldPacket(packet);
         }
 
+        private static bool HostProjectileNeedsSend(NetworkProjectile state, float now)
+        {
+            Vector2 prevReadPos = state.hostLastReadPos;
+            float prevReadTime = state.hostLastReadTime;
+            state.hostLastReadPos = (Vector2)state.position;
+            state.hostLastReadTime = now;
+            if (state.hostSendCount < 3) return true;
+            if (state.hostConfirmSend) { state.hostConfirmSend = false; return true; }
+            if (state.flags != state.hostAnchorFlags || state.spriteId != state.hostAnchorSpriteId
+                || (state.scale - state.hostAnchorScale).sqrMagnitude > 0.0001f
+                || Mathf.Abs(state.stoppingTrailLifetime - state.hostAnchorStoppingTrail) > 0.01f) return true;
+            if (Mathf.Abs(Mathf.DeltaAngle(state.angle, state.hostAnchorAngle)) > 2.0f) return true;
+            Vector2 predicted = state.hostAnchorPos + state.hostAnchorVel * (now - state.hostAnchorTime);
+            if (((Vector2)state.position - predicted).sqrMagnitude > HostProjectileDriftUnits * HostProjectileDriftUnits)
+            {
+                if (now - state.hostAnchorTime > 0.15f) state.hostConfirmSend = true;
+                return true;
+            }
+            if (prevReadTime > 0f && now - prevReadTime > 0.001f && state.hostAnchorVel.sqrMagnitude > 0.25f)
+            {
+                Vector2 instVel = ((Vector2)state.position - prevReadPos) / (now - prevReadTime);
+                if (instVel.sqrMagnitude < 0.01f)
+                {
+                    state.hostConfirmSend = true;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void MarkHostProjectileSent(NetworkProjectile state, float now)
+        {
+            Vector2 pos = (Vector2)state.position;
+            if (state.hostSendCount >= 1 && now - state.hostAnchorTime > 0.001f)
+                state.hostAnchorVel = (pos - state.hostAnchorPos) / (now - state.hostAnchorTime);
+            else
+                state.hostAnchorVel = Vector2.zero;
+            state.hostSendCount++;
+            state.hostAnchorPos = pos;
+            state.hostAnchorTime = now;
+            state.hostLastReadPos = pos;
+            state.hostLastReadTime = now;
+            state.hostAnchorAngle = state.angle;
+            state.hostAnchorStoppingTrail = state.stoppingTrailLifetime;
+            state.hostAnchorScale = state.scale;
+            state.hostAnchorFlags = state.flags;
+            state.hostAnchorSpriteId = state.spriteId;
+        }
+
         private void ReadHostProjectile(NetworkProjectile state)
         {
             Projectile projectile = state.projectile;
@@ -1324,6 +1389,7 @@ namespace EtgMultiplayer
                 List<uint> removed = scratchRemovedProjectiles;
                 scratchLiveProjectiles.Clear();
                 List<NetworkProjectile> live = scratchLiveProjectiles;
+                float now = Time.unscaledTime;
                 foreach (KeyValuePair<uint, NetworkProjectile> entry in hostProjectiles)
                 {
                     // #248：本帧未 flush 的出生批成员由 LateUpdate 首发（组包+封口），tick 普通分包不抢先，
@@ -1354,13 +1420,19 @@ namespace EtgMultiplayer
                         if (awaiting)
                         {
                             entry.Value.velocity = Vector2.zero;
+                            entry.Value.hostSendCount = 0;
+                            entry.Value.hostConfirmSend = false;
                             live.Add(entry.Value);
                         }
                         else removed.Add(entry.Key);
                         continue;
                     }
                     ReadHostProjectile(entry.Value);
-                    live.Add(entry.Value);
+                    if (HostProjectileNeedsSend(entry.Value, now))
+                    {
+                        MarkHostProjectileSent(entry.Value, now);
+                        live.Add(entry.Value);
+                    }
                 }
                 foreach (uint id in removed) RemoveHostProjectile(id);
                 // #246：本采样 tick 只取一次源时刻，该 tick 的所有分包共用（plan B.3）。
@@ -1407,7 +1479,7 @@ namespace EtgMultiplayer
                     if (!pendingProjectiles.TryGetValue(queued[i], out state)) continue;
                     if (state.birthGroupKey != 0u || preparedProjectiles.ContainsKey(state.id)) continue;
                     ordinaryProcessed++;
-                    if (Time.unscaledTime - state.lastPacket > 0.75f) { pendingProjectiles.Remove(state.id); continue; }
+                    if (Time.unscaledTime - state.lastPacket > PendingProjectileExpirySeconds) { pendingProjectiles.Remove(state.id); continue; }
                     // R5 (plan 8.2.3/8.2.6): a snapshot refresh must not extend
                     // the life of a spawn whose template never arrived.  The
                     // window is measured from the first sighting and ends with
@@ -1456,7 +1528,9 @@ namespace EtgMultiplayer
                 {
                     NetworkProjectile current;
                     if (!remoteProjectiles.TryGetValue(state.id, out current) || !ReferenceEquals(current, state)) continue;
-                    if (state.projectile == null || Time.unscaledTime - state.lastPacket > 0.75f)
+                    float silence = Time.unscaledTime - state.lastPacket;
+                    if (state.projectile == null || (state.motion.Count < 2 && silence > PendingProjectileExpirySeconds)
+                        || silence > RemoteProjectileExpirySeconds)
                     { expired.Add(state.id); continue; }
                     ApplyProjectileVisual(state);
                     Projectile projectile = state.projectile;
@@ -1483,11 +1557,11 @@ namespace EtgMultiplayer
                     if (!SourceClock.Legacy && state.motion.Count > 0)
                     {
                         // #246 共享取样合同（两通道一致）：表现钟按 BraveTime.DeltaTime 推进（本地 hit-stop
-                        // 停钟）；历史覆盖内插值，超过最新样本 ≤120ms 有界外推，超限 HOLD 不再前进。
+                        // 停钟）；历史覆盖内插值，超过最新样本有界外推，超限 HOLD 不再前进。
                         // 二次对照（ETGM_REPLICA_LEGACY_CLOCK=1）：查询用墙钟；默认按游戏时间推进。
                         if (legacyReplicaClock) state.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
                         else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, nativeDelta);
-                        byte mode = state.clock.SampleTarget(state.motion, out x, out y, out z);
+                        byte mode = state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit, out x, out y, out z);
                         SourceClockCountMode(mode);
                         SourceClockTraceRecord(0, state.owner, state.id, state.sourceMillis, state.lastPacket,
                             state.clock.DisplayTime, mode, state.flags);
@@ -1506,6 +1580,7 @@ namespace EtgMultiplayer
                         placed.x = target.x;
                         placed.y = target.y;
                         projectile.transform.position = placed;
+                        state.clientSnapped = false;
                         continue;
                     }
                     // #23：单帧修正限速。冻结/断包恢复时，目标可能一次领先好几个帧；原来直接
@@ -1537,10 +1612,30 @@ namespace EtgMultiplayer
                         float distance = delta.magnitude;
                         if (distance > limit) target = here + delta * (limit / distance);
                     }
+                    Vector2 hereNow = projectile.transform.position;
+                    if (state.clientSnapped)
+                    {
+                        state.clientSnapped = false;
+                        if (IsFinite(nativeDelta) && nativeDelta > 0.0001f)
+                        {
+                            Vector2 expected = hereNow + state.clientSmoothVel * nativeDelta;
+                            float corrSq = (expected - target).sqrMagnitude;
+                            if (corrSq > 0.0025f && corrSq < 2.25f)
+                                DrawSmoothing.Corrected(projectile, expected, target);
+                        }
+                    }
                     // Use the native step for swept collision, including slow motion
                     // and pause. Do not teleport/reinitialize to repair prediction drift.
-                    projectile.specRigidbody.Velocity = IsFinite(nativeDelta) && nativeDelta > 0f
-                        ? (target - (Vector2)projectile.transform.position) / nativeDelta : Vector2.zero;
+                    if (IsFinite(nativeDelta) && nativeDelta > 0f)
+                    {
+                        Vector2 vel = (target - hereNow) / nativeDelta;
+                        projectile.specRigidbody.Velocity = vel;
+                        state.clientSmoothVel = Vector2.Lerp(state.clientSmoothVel, vel, 0.5f);
+                    }
+                    else
+                    {
+                        projectile.specRigidbody.Velocity = Vector2.zero;
+                    }
                 }
                 if (replicaStarveDiag) ReplicaStarveObserve(starvedNow, starvedMaxAge);
                 foreach (uint id in expired) DestroyRemoteProjectile(id, false);
@@ -1763,6 +1858,7 @@ namespace EtgMultiplayer
                 state.sourceMillis = sourceMillis;
                 // TTL/新鲜度仍用到达时间（lastPacket），历史 key 用源时间映射值；两者不混。
                 state.lastPacket = arrivedAt;
+                if (existed && state.projectile != null) state.clientSnapped = true;
                 state.motion.Add(position.x, position.y, position.z, mappedTime, sequence);
                 if (!existed)
                 {
@@ -2070,6 +2166,8 @@ namespace EtgMultiplayer
                 // Register before native initialization, so failure can retire the
                 // exact projection rather than leave an untracked dangerous object.
                 state.createdAt = Time.unscaledTime;
+                state.clientSmoothVel = Vector2.zero;
+                state.clientSnapped = false;
                 state.projectile = projectile;
                 if (staged)
                 {
@@ -2408,6 +2506,7 @@ namespace EtgMultiplayer
             // is parked, so the pool only ever holds a clean object and the next borrow
             // starts from the prefab's own state rather than the previous shot's.
             Projectile retired = state.projectile;
+            DrawSmoothing.Clear(retired);
             StopRemoteProjectilePresentation(retired, tombstone, terminalEffects);
             RestoreReusedComponentState(retired);
             if (retired != null && !TryReturnProjectileToPool(retired))

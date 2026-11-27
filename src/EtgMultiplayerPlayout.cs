@@ -17,9 +17,9 @@ namespace EtgMultiplayer
     // 纯托管、不碰 Unity：tests/test_playout_temp.ps1 直接编译本文件做离线反例。
     public sealed class PlayoutClock
     {
-        public const float MinDelay = 0.06f;
-        public const float MaxDelay = 0.30f;
-        public const float Margin = 0.015f;
+        public const float MinDelay = 0.018f;
+        public const float MaxDelay = 0.15f;
+        public const float Margin = 0.008f;
         private const int WindowBuckets = 8;
         private const float BucketSeconds = 0.5f;       // 偏移下界窗口 = 8 x 0.5s = 4s
         private const float SlowFollow = 0.02f;          // 慢路径的偏移跟随率（每样本）
@@ -27,7 +27,7 @@ namespace EtgMultiplayer
         private const float DelayRise = 0.25f, DelayFall = 0.02f;
         private readonly float[] bucketMin = new float[WindowBuckets];
         private readonly int[] bucketId = new int[WindowBuckets];
-        private bool started, hasRenderTime;
+        private bool started, hasRenderTime, hasInterval;
         private uint baseTick;
         private float offset, late, interval, delay, lastSource, renderTime;
 
@@ -41,9 +41,9 @@ namespace EtgMultiplayer
 
         public void Reset()
         {
-            started = hasRenderTime = false;
+            started = hasRenderTime = hasInterval = false;
             offset = late = lastSource = renderTime = 0f;
-            interval = 0.05f;
+            interval = 1f / 60f;
             delay = MinDelay;
             for (int i = 0; i < WindowBuckets; i++) bucketId[i] = int.MinValue;
         }
@@ -63,7 +63,17 @@ namespace EtgMultiplayer
             // 有符号差：发送端时钟回绕（49 天）也按前进处理，乱序的旧样本得到更早的源时刻。
             float source = unchecked((int)(sourceTick - baseTick)) * 0.001f;
             float step = source - lastSource;
-            if (step > 0.004f && step < 0.5f) interval += (step - interval) * 0.1f;
+            if (step > 0.004f && step < 0.5f)
+            {
+                if (!hasInterval)
+                {
+                    hasInterval = true;
+                    interval = step;
+                    float seeded = Math.Max(MinDelay, Math.Min(MaxDelay, interval + Margin));
+                    if (seeded > delay) delay = seeded;
+                }
+                else interval += (step - interval) * 0.1f;
+            }
             if (source > lastSource) lastSource = source;
             float raw = arrival - source;
             RecordMin(raw, arrival);
