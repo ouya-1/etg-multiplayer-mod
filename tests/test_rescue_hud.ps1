@@ -28,7 +28,7 @@ foreach ($item in @(
     @('EtgMultiplayerHud.cs','WorldToHud'),
     @('EtgMultiplayerHud.cs','FitHudLabel'))) {
     $source = Get-Content -LiteralPath (Join-Path $inputs $item[0]) -Raw
-    $matches = [regex]::Matches($source, '(?ms)^        private [^\r\n]*\b' + $item[1] + '\([^)]*\).*?^        \}')
+    $matches = [regex]::Matches($source, '(?ms)^        (?:private|internal) [^\r\n]*\b' + $item[1] + '\([^)]*\).*?^        \}')
     if ($matches.Count -eq 0 -and -not ($PreviousManifest -and $item[1] -eq 'CoopHudRects')) { throw "Extraction missing: $($item[1])" }
     foreach ($match in $matches) { $parts.Add($match.Value) }
 }

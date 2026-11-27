@@ -83,6 +83,34 @@ namespace EtgMultiplayer
             public MethodInfo igniteCell;    // IgniteCell(IntVector2) - private instance
             public MethodInfo forceClear;    // ForceClearGoopsInCell(IntVector2) - public static
 
+            // The probe runs before the per-cell Harmony patches. Bind open/native entries on
+            // first use after installation; the same lens serves every manager and replay batch.
+            private CellCalls calls;
+            public CellCalls Calls { get { return calls ?? (calls = new CellCalls(this)); } }
+
+            public sealed class CellCalls
+            {
+                public delegate void AddCell(DeadlyDeadlyGoopManager manager, IntVector2 cell,
+                    float fraction, bool suppressSplashes, int sourceId, int sourceFrameCount);
+                public readonly AddCell Add;
+                public readonly Action<DeadlyDeadlyGoopManager, IntVector2> Remove, Dirty, Ignite;
+                public readonly Action<IntVector2> ForceClear;
+
+                public CellCalls(GoopNativeLens lens)
+                {
+                    Add = Bind<AddCell>(lens.addPosition);
+                    Remove = Bind<Action<DeadlyDeadlyGoopManager, IntVector2>>(lens.removePosition);
+                    Dirty = Bind<Action<DeadlyDeadlyGoopManager, IntVector2>>(lens.setDirty);
+                    Ignite = Bind<Action<DeadlyDeadlyGoopManager, IntVector2>>(lens.igniteCell);
+                    ForceClear = Bind<Action<IntVector2>>(lens.forceClear);
+                }
+
+                private static T Bind<T>(MethodInfo method) where T : class
+                {
+                    return method == null ? null : (T)(object)Delegate.CreateDelegate(typeof(T), method);
+                }
+            }
+
             // GoopPositionData
             public FieldInfo baseIndex, updateBin, isOnFire, isElectrified, isFrozen, eternal, selfIgnites,
                 lifespanOverridden, fireIntro, fireOutro, unfroze, hasBeenFrozen,
@@ -517,8 +545,7 @@ namespace EtgMultiplayer
             {
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
-                    goopLens.addPosition.Invoke(manager,
-                        new object[] { pair.Key, 1f, true, sourceId, sourceFrameCount });
+                    goopLens.Calls.Add(manager, pair.Key, 1f, true, sourceId, sourceFrameCount);
                     goopNativeBlockCells++;
                 }
                 // R2 (plan §4.2): one native map handle per batch, taken after the positions are
@@ -543,7 +570,7 @@ namespace EtgMultiplayer
                     }
                     for (int i = 0; i < extras.Count; i++)
                     {
-                        goopLens.removePosition.Invoke(manager, new object[] { extras[i] });
+                        goopLens.Calls.Remove(manager, extras[i]);
                         goopNativeBlockExtras++;
                     }
                 }
@@ -597,7 +624,7 @@ namespace EtgMultiplayer
             // A sweep removal is a replay of a decision this end already made: the capture gate must
             // not read it as client-authored goop.
             goopCellReplayGuard++;
-            try { goopLens.removePosition.Invoke(manager, new object[] { cell }); }
+            try { goopLens.Calls.Remove(manager, cell); }
             finally { if (goopCellReplayGuard > 0) goopCellReplayGuard--; }
             goopNativeSweepRemoves++;
             return true;
@@ -636,7 +663,7 @@ namespace EtgMultiplayer
         {
             if (goopLens == null || !goopLens.supported || manager == null || goopLens.addPosition == null)
                 return false;
-            goopLens.addPosition.Invoke(manager, new object[] { cell, fraction, false, -1, -1 });
+            goopLens.Calls.Add(manager, cell, fraction, false, -1, -1);
             // Native SetDirty owns chunk plus neighbor invalidation. Do not scan or
             // rebuild the room's mesh here; loading is rejected before this replay.
             return true;
@@ -646,7 +673,7 @@ namespace EtgMultiplayer
         {
             if (goopLens == null || !goopLens.supported || manager == null || goopLens.removePosition == null)
                 return false;
-            goopLens.removePosition.Invoke(manager, new object[] { cell });
+            goopLens.Calls.Remove(manager, cell);
             return true;
         }
 
@@ -654,7 +681,7 @@ namespace EtgMultiplayer
         {
             if (goopLens == null || !goopLens.supported || manager == null || goopLens.igniteCell == null)
                 return false;
-            goopLens.igniteCell.Invoke(manager, new object[] { cell });
+            goopLens.Calls.Ignite(manager, cell);
             return true;
         }
 
@@ -663,14 +690,14 @@ namespace EtgMultiplayer
         internal bool GoopReplayCellForceClear(int x, int y)
         {
             if (goopLens == null || !goopLens.supported || goopLens.forceClear == null) return false;
-            goopLens.forceClear.Invoke(null, new object[] { new IntVector2(x, y) });
+            goopLens.Calls.ForceClear(new IntVector2(x, y));
             return true;
         }
 
         private void MarkGoopCellDirty(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
             if (goopLens == null || goopLens.setDirty == null) return;
-            goopLens.setDirty.Invoke(manager, new object[] { cell });
+            goopLens.Calls.Dirty(manager, cell);
         }
 
         private void ClearGoopNativeCells(DeadlyDeadlyGoopManager manager)

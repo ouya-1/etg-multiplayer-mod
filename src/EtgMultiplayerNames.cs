@@ -15,6 +15,7 @@ namespace EtgMultiplayer
         private const int PlayerNameMaxBytes = 24;
         private const float DisconnectBannerGrace = 2.5f;
 
+        private static readonly string[] slotLabels = { "P1", "P2", "P3", "P4" };
         private string localPlayerName;
         private float playerNameSendTimer;
         private bool playerNameAnnounced;
@@ -217,7 +218,7 @@ namespace EtgMultiplayer
                 return localPlayerName;
             string name;
             if (playerNames.TryGetValue(slot, out name) && !string.IsNullOrEmpty(name)) return name;
-            return "P" + (slot + 1);
+            return (uint)slot < slotLabels.Length ? slotLabels[slot] : "P" + (slot + 1);
         }
 
         private void ClearPlayerNames()

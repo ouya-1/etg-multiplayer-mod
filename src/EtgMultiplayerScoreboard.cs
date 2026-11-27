@@ -120,7 +120,7 @@ namespace EtgMultiplayer
         private byte[] finalSettlementPacket;
         // ---- R12（计划 14.4）结算视图：view-model 只在一组输入变化时重建 ----
         // 输入 = 冻结表 revision/是否已冻结、页签、排序键与方向、选中的玩家、窗口宽度档、
-        // 名字表版本、完整性标志、历史参与者与世界未归属量。读数与字符串都在重建时算一次，
+        // 四席显示名、完整性标志、历史参与者与世界未归属量。读数与字符串都在重建时算一次，
         // 绘制只读；`settlementViewModelDraws` 与 `settlementViewModelBuilds` 的对比就是
         // "不在 OnGUI 每帧重建"的可读证据。
         // 一张卡片 = 一名参与者。字段对齐参考图的卡片：头像/名条、六个统计格（造成伤害/承伤/
@@ -164,7 +164,7 @@ namespace EtgMultiplayer
 
         private sealed class SettlementViewModel
         {
-            public string inputs = "";
+            public SettlementViewKeyCache.Key inputs;
             public int tab;
             public int sort;
             public bool descending = true;
@@ -1212,32 +1212,9 @@ namespace EtgMultiplayer
 
         // ---- R12（计划 14.4）view-model 的构建与输入摘要 ----
 
-        private string SettlementNamesVersion()
+        private SettlementViewKeyCache.Key SettlementViewInputs()
         {
-            StringBuilder text = new StringBuilder();
-            for (int slot = 0; slot <= MaxPeers; slot++)
-            {
-                string name;
-                text.Append(playerNames.TryGetValue(slot, out name) ? name : "").Append('|');
-            }
-            return text.ToString();
-        }
-
-        private string SettlementViewInputs()
-        {
-            return (settlementFinalized ? "F" : "P") + settlementRevision + ":" + settlementChecksum
-                + ":" + settlementTab + ":" + settlementSort + (settlementSortDescending ? "d" : "a")
-                + ":" + settlementSelectedSlot + ":" + SettlementWidthBucket()
-                + ":" + settlementIntegrity + ":" + settlementIncompleteBacklog
-                + ":" + participantHistory.Count + ":" + worldUnknownDamage.ToString("F1", CultureInfo.InvariantCulture)
-                // 房间账也是输入：新的一笔落进某个房间（或者退场那一刻的冻结）必须触发一次重建，
-                // 否则房间页签会一直显示第一笔进账时的样子。
-                + ":" + roomLedgerEvents + ":" + (settlementFinalized ? settlementBossesKilled : bossesKilled)
-                // 卡片数据（本局装备 id / 资源条）也是输入：`RefreshCardData` 每秒可能刷新一次，
-                // 不进摘要的话视图会一直停在第一次构建时的那份（甚至是空的）装备列表上——
-                // 实测 `20260918-152343-937`：实时报告 `items=4`，而断言的视图里是 `items=0`。
-                + ":" + statsCardRefreshUpdates
-                + ":" + SettlementNamesVersion();
+            return settlementViewKeys.Capture(this);
         }
 
         // 窄窗口（计划 14.4）：宽度不够就改两行记录，不把字压小。
@@ -1248,8 +1225,8 @@ namespace EtgMultiplayer
 
         private void SettlementEnsureView()
         {
-            string inputs = SettlementViewInputs();
-            if (settlementView != null && settlementView.inputs == inputs) return;
+            var inputs = SettlementViewInputs();
+            if (settlementView != null && settlementView.inputs.Equals(inputs)) return;
             settlementView = SettlementBuildView(inputs);
             settlementViewModelBuilds++;
         }
@@ -1274,7 +1251,7 @@ namespace EtgMultiplayer
             return Mathf.FloorToInt(stats.participation).ToString(CultureInfo.InvariantCulture) + "s";
         }
 
-        private SettlementViewModel SettlementBuildView(string inputs)
+        private SettlementViewModel SettlementBuildView(SettlementViewKeyCache.Key inputs)
         {
             SettlementViewModel view = new SettlementViewModel();
             view.inputs = inputs;

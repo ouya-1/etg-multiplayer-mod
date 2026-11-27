@@ -580,18 +580,18 @@ namespace EtgMultiplayer
                 Check(client.settlementFinalized && AmmonomiconController.ForceInstance.opens == 1,
                     name + " final-only authorizes after local completion");
                 client.TickSettlement(0.2f);
-                Check(client.settlementView != null && client.settlementView.inputs == client.SettlementViewInputs(),
+                Check(client.settlementView != null && client.settlementView.inputs.Equals(client.SettlementViewInputs()),
                     name + " real view cache builds from received final coordinates");
                 long viewBuilds = client.settlementViewModelBuilds;
                 int deathWrites = GameStatsManager.Instance.deathStatWrites;
-                string oldInputs = client.settlementView.inputs;
+                var oldInputs = client.settlementView.inputs;
                 host.runStats[0].damageDealt = 55d;
                 host.RepublishSettlement();
                 host.DeliverSettlement(client);
                 client.TickSettlement(0.2f);
                 SettlementViewRow first = client.settlementView.rows.Find(row => row.slot == 0);
-                Check(client.settlementViewModelBuilds == viewBuilds + 1 && client.settlementView.inputs != oldInputs
-                    && client.settlementView.inputs == client.SettlementViewInputs() && first.damageValue == 55d
+                Check(client.settlementViewModelBuilds == viewBuilds + 1 && !client.settlementView.inputs.Equals(oldInputs)
+                    && client.settlementView.inputs.Equals(client.SettlementViewInputs()) && first.damageValue == 55d
                     && client.settlementFinalized && GameStatsManager.Instance.deathStatWrites == deathWrites
                     && AmmonomiconController.ForceInstance.opens == 1,
                     name + " displayed correction updates real revision checksum cache without reapplying death");

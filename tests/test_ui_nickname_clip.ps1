@@ -19,7 +19,7 @@ try {
         }
     }
     $members = [Collections.Generic.List[string]]::new()
-    $hud = [regex]::Matches($sources['EtgMultiplayerHud.cs'], '(?ms)^        private static string FitHudLabel\([^\r\n]*\)\r?\n        \{.*?^        \}')
+    $hud = [regex]::Matches($sources['EtgMultiplayerHud.cs'], '(?ms)^        (?:private|internal) static string FitHudLabel\([^\r\n]*\)\r?\n        \{.*?^        \}')
     if ($hud.Count -ne 2) { throw 'Expected both actual HUD label overloads.' }
     foreach ($member in $hud) { $members.Add($member.Value) }
     $shortName = [regex]::Matches($sources['EtgMultiplayerScoreboard.cs'], '(?ms)^        private string SettlementShortName\([^\r\n]*\)\r?\n        \{.*?^        \}')

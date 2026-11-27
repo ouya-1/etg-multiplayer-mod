@@ -37,7 +37,7 @@ $pieces.Add('using System; using System.Collections.Generic; using System.Global
 $methodGroups = @{
     'EtgMultiplayerScoreboard.cs' = @('FreezeSettlement', 'BuildSettlementPacket', 'SettlementChecksum',
         'HandleSettlement', 'RepublishSettlement', 'ResetSettlement',
-        'SettlementViewInputs', 'SettlementNamesVersion',
+        'SettlementViewInputs',
         'SettlementWidthBucket', 'SettlementEnsureView', 'SettlementShortName', 'SettlementParticipationText',
         'SettlementBuildView', 'BuildRoomView', 'TryRemoteRoomLedger', 'RebuildRemoteRoomLedger', 'CountBossRooms',
         'RunDurationSeconds', 'SettlementNumber')
@@ -71,7 +71,7 @@ foreach ($entry in @(
     $pieces.Add($matches[0].Value)
 }
 $pieces.Add('} }')
-if ($hasEquipmentPages) { $pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_equipment_sources.ps1" $project $BaselineRevision)) }
+$pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_view_sources.ps1" $project $BaselineRevision $score $hasEquipmentPages))
 $gateway = [regex]::Match($sources['EtgMultiplayerMod.cs'], '(?ms)case MsgSettlement:\s*.*?(?=\s*case MsgCoopLife:)').Value
 if ($gateway -notmatch 'data\.Length == SettlementHeaderSize \+ 4 \* SettlementRecordSize' -or
     $gateway -notmatch 'data\[SettlementProtocolOffset\] == ProtocolRevision') { throw 'Settlement shape does not consume layout constants' }
