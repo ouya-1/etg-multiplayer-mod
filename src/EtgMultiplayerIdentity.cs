@@ -354,12 +354,14 @@ namespace EtgMultiplayer
                     {
                         CompatPickupCatalog catalog = CompatPickupDiscovery.Build(pickupDb.Objects, CompatApi.Pickups);
                         pickupWireMap = CompatPickupWireMap.Build(pickupDb.Objects, catalog);
-                        if (pickupWireMap != null && !pickupWireMap.HasUnnamedExternal) CompatApi.InstalledPickups = catalog;
+                        if (pickupWireMap != null && !pickupWireMap.HasUnnamedExternal && !pickupWireMap.HasWideLocalIds)
+                            CompatApi.InstalledPickups = catalog;
                         else
                         {
                             // The installed table cannot be represented. Cache the refusal
                             // (zero), not a partial map, so Hello retries don't rebuild it.
                             contentFingerprintDetail = pickupWireMap == null ? "pickup table exceeds wire ID range"
+                                : pickupWireMap.HasWideLocalIds ? "local pickup ID exceeds the current recovery format's uint16 range"
                                 : "external pickup has no unique stable key; register it before content discovery";
                             contentFingerprintReady = true;
                             return 0u;

@@ -23,6 +23,7 @@ namespace EtgMultiplayer
         internal const byte GroundExternalIdFlag = 0x80;
         internal bool HasExternal { get; private set; }
         internal bool HasUnnamedExternal { get; private set; }
+        internal bool HasWideLocalIds { get; private set; }
         internal ulong CatalogStamp { get; private set; }
         internal ulong LayoutStamp { get; private set; }
         private readonly Dictionary<int,int> toWire = new Dictionary<int,int>();
@@ -38,6 +39,7 @@ namespace EtgMultiplayer
             {
                 PickupObject item = items[i];
                 if (item == null || item.PickupObjectId != i) continue;
+                if (i > ushort.MaxValue) map.HasWideLocalIds = true;
                 if (item is Gun) map.localGuns.Add(i);
                 string key;
                 if (i < FirstExternal && (StockSlots[i >> 3] & (1 << (i & 7))) != 0)

@@ -50,14 +50,26 @@ namespace EtgMultiplayer
 
         private static PickupState CapturePickupState(PickupObject pickup)
         {
+            Gun gun = pickup as Gun;
+            if (gun != null && gun.DuctTapeMergedGunIDs != null && gun.DuctTapeMergedGunIDs.Count > 16)
+                return null;
             PickupState state = CapturePickupStateCore(pickup);
-            if (state != null && Instance != null && Instance.pickupWireMap != null)
+            if (state == null) return null;
+            bool external = false;
+            if (Instance != null && Instance.pickupWireMap != null)
             {
                 CompatPickupWireMap map = Instance.pickupWireMap;
-                if (map.ToWirePickupId(state.pickupId) < 0) return null;
+                int id = map.ToWirePickupId(state.pickupId);
+                if (id < 0) return null;
+                external = id >= CompatPickupWireMap.FirstExternal;
                 for (int i = 0; i < state.mergedGunIds.Count; i++)
-                    if (map.ToWirePickupId(state.mergedGunIds[i], true) < 0) return null;
+                {
+                    id = map.ToWirePickupId(state.mergedGunIds[i], true);
+                    if (id < 0) return null;
+                    external |= id >= CompatPickupWireMap.FirstExternal;
+                }
             }
+            if (PickupStateEncodedSize(state) + (external ? sizeof(ulong) : 0) > MaxPickupStateBytes) return null;
             return state;
         }
 
@@ -91,12 +103,11 @@ namespace EtgMultiplayer
                 // is a complete deterministic descriptor: replaying the native
                 // merge for each id rebuilds the identical volley (the same
                 // reconstruction the recovery codec already uses).
+                // The recovery inventory also stores its full, separate (up to 32)
+                // merged-gun list. Its embedded ground-shaped record holds the first 16.
                 if (gun.DuctTapeMergedGunIDs != null)
-                {
-                    if (gun.DuctTapeMergedGunIDs.Count > 16)
-                        throw new InvalidDataException("Too many merged guns in equipment state.");
-                    state.mergedGunIds.AddRange(gun.DuctTapeMergedGunIDs);
-                }
+                    for (int i = 0; i < gun.DuctTapeMergedGunIDs.Count && i < 16; i++)
+                        state.mergedGunIds.Add(gun.DuctTapeMergedGunIDs[i]);
                 if (gun.HasBeenPickedUp) state.flags |= 1;
                 if (gun.HasEverBeenAcquiredByPlayer) state.flags |= 8;
                 if (gun.IsMinusOneGun) state.flags |= 16;
@@ -117,7 +128,6 @@ namespace EtgMultiplayer
                 }
             }
             pickup.MidGameSerialize(state.extra);
-            PickupStateEncodedSize(state);
             return state;
         }
 

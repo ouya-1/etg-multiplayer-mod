@@ -500,17 +500,28 @@ namespace EtgMultiplayer
             if (Instance == null || Instance.pickupWireMap == null) return null;
             byte[] encoded = EncodePickupStateCore(state, (value, gun) => Instance.pickupWireMap.ToWirePickupId(value, gun));
             if (encoded == null) return null;
-            byte[] packet = new byte[PickupHeaderSize + encoded.Length];
+            bool external = (encoded[3] & CompatPickupWireMap.GroundExternalIdFlag) != 0;
+            int length = encoded.Length + (external ? sizeof(ulong) : 0);
+            if (length > MaxPickupStateBytes) return null;
+            byte[] packet = new byte[PickupHeaderSize + length];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = type;
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 16, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)encoded.Length), 0, packet, 20, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)length), 0, packet, 20, 2);
             packet[22] = slot;
             Array.Copy(winner.ToByteArray(), 0, packet, 24, 16);
             Array.Copy(encoded, 0, packet, PickupHeaderSize, encoded.Length);
+            if (external)
+            {
+                // A saved wire datagram outlives the handshake. A different stable
+                // key set can assign the same number to a different pickup.
+                ulong stamp = Instance.pickupWireMap.CatalogStamp;
+                for (int i = 0; i < sizeof(ulong); i++)
+                    packet[PickupHeaderSize + encoded.Length + i] = (byte)(stamp >> (8 * i));
+            }
             return packet;
         }
 
@@ -531,7 +542,15 @@ namespace EtgMultiplayer
                 || (packet[4] != MsgPickupSpawn && packet[23] != 0
                     && !(packet[4] == MsgPickupRemove && packet[22] == 255 && packet[23] == 1))) return null;
             if (Instance == null || Instance.pickupWireMap == null) return null;
-            return DecodePickupStateCore(packet, PickupHeaderSize, BitConverter.ToUInt16(packet, 20),
+            int length = BitConverter.ToUInt16(packet, 20);
+            if (length < PickupStateMinimum || length > MaxPickupStateBytes || length > packet.Length - PickupHeaderSize) return null;
+            if ((packet[PickupHeaderSize + 3] & CompatPickupWireMap.GroundExternalIdFlag) != 0)
+            {
+                length -= sizeof(ulong);
+                if (length < PickupStateMinimum || BitConverter.ToUInt64(packet, PickupHeaderSize + length)
+                    != Instance.pickupWireMap.CatalogStamp) return null;
+            }
+            return DecodePickupStateCore(packet, PickupHeaderSize, length,
                 (value, gun) => Instance.pickupWireMap.FromWirePickupId(value, gun));
         }
 
