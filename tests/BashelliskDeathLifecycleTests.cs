@@ -134,6 +134,19 @@ namespace EtgMultiplayer
             Check(GameObject.created.Count == count && GameObject.created.All(g => g.destroyed)
                 && client.bashelliskDeathStreams[0].closed && client.logs.Count(message => message.Contains("Bashellisk death draw failed")) == 1,
                 "bad resource closes whole actual view without partial creation");
+            // Long-body receive side: independent of the capture fixture, using declared sprite resources.
+            client.ClearBashelliskDeathStreams();
+            GameObject.created.Clear();
+            var longParts = Enumerable.Range(0, 102).Select(i => Part((ushort)i, i < 3 ? "head" : "tail")).ToArray();
+            byte[][] chunks = BashelliskDeathWire.Encode(Frame(1, longParts), ProtocolRevision);
+            Check(client.TryBeginBashelliskDeathView(0, client.Track(Actor(room, Sprite("head")))), "long-body terminal admitted");
+            for (int i = chunks.Length - 1; i > 0; --i) client.HandleBashelliskDeath(chunks[i]);
+            client.TickBashelliskDeathStreams();
+            Check(GameObject.created.Count == 0, "partial long-body frame creates no sprite");
+            client.HandleBashelliskDeath(chunks[0]); client.TickBashelliskDeathStreams();
+            Check(GameObject.created.Count == 102 && GameObject.created.All(go => go.GetComponent<tk2dSprite>().renderer.enabled),
+                "complete long-body frame creates all 102 visible sprite endpoints");
+            client.ClearBashelliskDeathStreams();
             Console.WriteLine("BASHELLISK-LIFECYCLE PASS checks=" + checks + " nativeUnityExecution=False");
         }
         public static void Main()
