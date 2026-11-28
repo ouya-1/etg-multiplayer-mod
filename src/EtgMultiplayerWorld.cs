@@ -352,7 +352,7 @@ namespace EtgMultiplayer
                 || type == EnemyChildAnimatorWire.Message
                 || type == DaggerReticleWire.Message
                 || type == TreadnaughtPresentationWire.Message
-                || type == BeholsterChargeWire.Message || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message
+                || type == BeholsterChargeWire.Message || type == EnemyExplosionWire.Message || type == CompatExploderVfxWire.Message || type == StatueEyeWire.Message
                 || type == FuselierTrapWire.Message
                 || type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose
                 || type == GullOutroWire.Message
@@ -849,6 +849,8 @@ namespace EtgMultiplayer
             // PR17：客机固定世界坐标一次性物品特效上行（0x3F）；主机本地播一次 + 转发给其余客机。
             if (packet[4] == CompatWorldPointVfxWire.Message)
             { HandleCompatWorldPointVfxUplink(packet, connection); return; }
+            if (packet[4] == CompatExploderVfxWire.Message)
+            { HandleCompatExploderVfxUplink(packet, connection); return; }
             // #643：客机自己那份围巾的网格上行；主机本地应用 + 原样转发给其余客机。
             if (packet[4] == ScarfMeshWire.Message)
             { HandleScarfMeshUplink(packet, connection); return; }

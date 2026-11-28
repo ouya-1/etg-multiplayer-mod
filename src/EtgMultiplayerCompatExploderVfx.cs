@@ -1,0 +1,608 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    // PR20: Generic Exploder.Explode visual-only presentation exit for long-tail vanilla
+    // items and external content mods.
+    //
+    // Ownership boundary with PR18:
+    //   - PR18 (ProjectileHitOrDeath) owns projectile impact / midair death VFX.
+    //   - PR20 (ExploderBlast) owns generic Exploder.Explode visual broadcasts.
+    //   - Dedicated channels (e.g. enemy ExplodeOnDeath 0xB5) retain ownership when active.
+    //
+    // Receiver contract:
+    //   - Pure visual/audio/screen-shake replay only.
+    //   - NEVER invokes Exploder.Explode, DoDefaultExplosion, DoExplode, HandleExplosion,
+    //     DoRadialDamage, DoRadialKnockback, DoRadialPush, DoRadialIgnite or
+    //     DoRadialMajorBreakableDamage.
+    public enum CompatVfxEventOwner : byte
+    {
+        None = 0,
+        ProjectileHitOrDeath = 1,
+        ExploderBlast = 2
+    }
+
+    public enum CompatExploderSuppressReason : byte
+    {
+        None = 0,
+        ShadowPlayer = 1,
+        ShadowProjectile = 2,
+        ShadowActionDepth = 3,
+        ShadowEffectDepth = 4,
+        ReplayReentrant = 5,
+        DedicatedChannel = 6,
+        OwnedByPr18 = 7,
+        DuplicateEvent = 8,
+        InvalidFrame = 9,
+        OwnSlot = 10
+    }
+
+    public static class CompatExploderVfxWire
+    {
+        public const byte Message = 0x3D;
+        public const int Size = 44;
+        public const byte MaxOwnerSlot = 3;
+        public const byte WorldOwnerSlot = 255;
+
+        public const byte FlagPlayDefaultSfx = 0x01;
+        public const byte FlagRotateToNormal = 0x02;
+        public const byte FlagDoScreenShake = 0x04;
+        public const byte FlagIsFreeze = 0x08;
+        public const byte FlagUseDefaultExplosion = 0x10;
+        public const byte ValidFlagsMask = 0x1F;
+
+        public const float MaxCoord = 65536f;
+        public const float MaxNormal = 65536f;
+        public const float MaxRadius = 64f;
+        public const float MaxShakeMagnitude = 10f;
+        public const float MaxShakeTime = 5f;
+
+        public struct Frame
+        {
+            public byte OwnerSlot;
+            public byte Flags;
+            public uint Sequence;
+            public float X;
+            public float Y;
+            public float NormalX;
+            public float NormalY;
+            public float Radius;
+            public float ShakeMagnitude;
+            public float ShakeTime;
+            public uint EffectHash;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatBits
+        {
+            [FieldOffset(0)] public float Float;
+            [FieldOffset(0)] public uint Bits;
+        }
+
+        private static bool IsFiniteBounded(float value, float maxAbs)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value) && value >= -maxAbs && value <= maxAbs;
+        }
+
+        private static bool IsFiniteNonNegativeBounded(float value, float max)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value) && value >= 0f && value <= max;
+        }
+
+        public static bool ValidFrame(ref Frame frame)
+        {
+            if (frame.Sequence == 0) return false;
+            if (frame.OwnerSlot > MaxOwnerSlot && frame.OwnerSlot != WorldOwnerSlot) return false;
+            if ((frame.Flags & ~ValidFlagsMask) != 0) return false;
+            if (!IsFiniteBounded(frame.X, MaxCoord) || !IsFiniteBounded(frame.Y, MaxCoord)) return false;
+            if (!IsFiniteBounded(frame.NormalX, MaxNormal) || !IsFiniteBounded(frame.NormalY, MaxNormal)) return false;
+            if (!IsFiniteNonNegativeBounded(frame.Radius, MaxRadius)) return false;
+            if (!IsFiniteNonNegativeBounded(frame.ShakeMagnitude, MaxShakeMagnitude)) return false;
+            if (!IsFiniteNonNegativeBounded(frame.ShakeTime, MaxShakeTime)) return false;
+            return true;
+        }
+
+        public static uint HashEffectName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return 0u;
+            uint hash = 2166136261u;
+            for (int i = 0; i < name.Length; i++)
+            {
+                hash ^= (uint)name[i];
+                hash *= 16777619u;
+            }
+            return hash == 0u ? 1u : hash;
+        }
+
+        private static void WriteUInt32(byte[] buffer, int offset, uint value)
+        {
+            buffer[offset] = (byte)(value & 0xFFu);
+            buffer[offset + 1] = (byte)((value >> 8) & 0xFFu);
+            buffer[offset + 2] = (byte)((value >> 16) & 0xFFu);
+            buffer[offset + 3] = (byte)((value >> 24) & 0xFFu);
+        }
+
+        private static uint ReadUInt32(byte[] buffer, int offset)
+        {
+            return (uint)buffer[offset]
+                | ((uint)buffer[offset + 1] << 8)
+                | ((uint)buffer[offset + 2] << 16)
+                | ((uint)buffer[offset + 3] << 24);
+        }
+
+        private static void WriteSingle(byte[] buffer, int offset, float value)
+        {
+            FloatBits fb = new FloatBits();
+            fb.Float = value;
+            WriteUInt32(buffer, offset, fb.Bits);
+        }
+
+        private static float ReadSingle(byte[] buffer, int offset)
+        {
+            FloatBits fb = new FloatBits();
+            fb.Bits = ReadUInt32(buffer, offset);
+            return fb.Float;
+        }
+
+        public static bool TryEncode(ref Frame frame, byte revision, byte[] buffer)
+        {
+            if (buffer == null || buffer.Length < Size || !ValidFrame(ref frame)) return false;
+            WriteUInt32(buffer, 0, WireProtocol.Magic);
+            buffer[4] = Message;
+            buffer[5] = frame.OwnerSlot;
+            buffer[6] = frame.Flags;
+            buffer[7] = revision;
+            WriteUInt32(buffer, 8, frame.Sequence);
+            WriteSingle(buffer, 12, frame.X);
+            WriteSingle(buffer, 16, frame.Y);
+            WriteSingle(buffer, 20, frame.NormalX);
+            WriteSingle(buffer, 24, frame.NormalY);
+            WriteSingle(buffer, 28, frame.Radius);
+            WriteSingle(buffer, 32, frame.ShakeMagnitude);
+            WriteSingle(buffer, 36, frame.ShakeTime);
+            WriteUInt32(buffer, 40, frame.EffectHash);
+            return true;
+        }
+
+        public static byte[] Encode(Frame frame, byte revision)
+        {
+            if (!ValidFrame(ref frame)) return null;
+            byte[] buffer = new byte[Size];
+            return TryEncode(ref frame, revision, buffer) ? buffer : null;
+        }
+
+        public static bool TryRead(byte[] data, byte revision, out Frame frame)
+        {
+            frame = new Frame();
+            if (data == null || data.Length != Size) return false;
+            if (ReadUInt32(data, 0) != WireProtocol.Magic) return false;
+            if (data[4] != Message || data[7] != revision) return false;
+            frame.OwnerSlot = data[5];
+            frame.Flags = data[6];
+            frame.Sequence = ReadUInt32(data, 8);
+            frame.X = ReadSingle(data, 12);
+            frame.Y = ReadSingle(data, 16);
+            frame.NormalX = ReadSingle(data, 20);
+            frame.NormalY = ReadSingle(data, 24);
+            frame.Radius = ReadSingle(data, 28);
+            frame.ShakeMagnitude = ReadSingle(data, 32);
+            frame.ShakeTime = ReadSingle(data, 36);
+            frame.EffectHash = ReadUInt32(data, 40);
+            return ValidFrame(ref frame);
+        }
+
+        public static bool Valid(byte[] data, byte revision)
+        {
+            Frame ignored;
+            return TryRead(data, revision, out ignored);
+        }
+    }
+
+    // Zero-allocation hot-path ownership, shadow-guard and deduplication gate shared
+    // between runtime Exploder.Explode capture/replay and offline CLR tests.
+    public sealed class CompatExploderVfxGate
+    {
+        public const uint SenderDedupWindowMs = 40u;
+        public const uint OwnershipWindowMs = 250u;
+        private const int SenderRingSize = 16;
+        private const int ReceiverRingSize = 64;
+        private const int OwnershipRingSize = 32;
+
+        private struct SenderDedupEntry
+        {
+            public bool Valid;
+            public uint EffectHash;
+            public int QX;
+            public int QY;
+            public int QRadius;
+            public uint TimestampMs;
+        }
+
+        private struct ReceiverDedupEntry
+        {
+            public bool Valid;
+            public byte OwnerSlot;
+            public uint Sequence;
+        }
+
+        private struct SourceClaimEntry
+        {
+            public bool Valid;
+            public int SourceKey;
+            public CompatVfxEventOwner Owner;
+            public uint TimestampMs;
+        }
+
+        private readonly SenderDedupEntry[] senderRing = new SenderDedupEntry[SenderRingSize];
+        private int senderCursor;
+        private readonly ReceiverDedupEntry[] receiverRing = new ReceiverDedupEntry[ReceiverRingSize];
+        private int receiverCursor;
+        private readonly SourceClaimEntry[] ownershipRing = new SourceClaimEntry[OwnershipRingSize];
+        private int ownershipCursor;
+
+        public static CompatVfxEventOwner ResolveEventOwner(bool hasExplosion)
+        {
+            return hasExplosion ? CompatVfxEventOwner.ExploderBlast : CompatVfxEventOwner.ProjectileHitOrDeath;
+        }
+
+        public bool TryClaimSourceOwner(int sourceKey, CompatVfxEventOwner owner, uint nowMs)
+        {
+            if (sourceKey == 0 || owner == CompatVfxEventOwner.None) return true;
+            for (int i = 0; i < OwnershipRingSize; i++)
+            {
+                if (!ownershipRing[i].Valid || ownershipRing[i].SourceKey != sourceKey) continue;
+                if (unchecked(nowMs - ownershipRing[i].TimestampMs) <= OwnershipWindowMs)
+                {
+                    if (ownershipRing[i].Owner != owner) return false;
+                    ownershipRing[i].TimestampMs = nowMs;
+                    return true;
+                }
+            }
+            ownershipRing[ownershipCursor].Valid = true;
+            ownershipRing[ownershipCursor].SourceKey = sourceKey;
+            ownershipRing[ownershipCursor].Owner = owner;
+            ownershipRing[ownershipCursor].TimestampMs = nowMs;
+            ownershipCursor = (ownershipCursor + 1) % OwnershipRingSize;
+            return true;
+        }
+
+        public bool IsSourceOwnedBy(int sourceKey, CompatVfxEventOwner owner, uint nowMs)
+        {
+            if (sourceKey == 0 || owner == CompatVfxEventOwner.None) return false;
+            for (int i = 0; i < OwnershipRingSize; i++)
+            {
+                if (!ownershipRing[i].Valid || ownershipRing[i].SourceKey != sourceKey) continue;
+                if (unchecked(nowMs - ownershipRing[i].TimestampMs) <= OwnershipWindowMs)
+                    return ownershipRing[i].Owner == owner;
+            }
+            return false;
+        }
+
+        public bool ShouldSuppressCapture(
+            bool isShadowPlayer,
+            bool isShadowProjectile,
+            int shadowActionDepth,
+            int shadowEffectDepth,
+            int replayDepth,
+            bool ownedByDedicatedChannel,
+            int sourceKey,
+            uint nowMs,
+            out CompatExploderSuppressReason reason)
+        {
+            if (isShadowPlayer) { reason = CompatExploderSuppressReason.ShadowPlayer; return true; }
+            if (isShadowProjectile) { reason = CompatExploderSuppressReason.ShadowProjectile; return true; }
+            if (shadowActionDepth > 0) { reason = CompatExploderSuppressReason.ShadowActionDepth; return true; }
+            if (shadowEffectDepth > 0) { reason = CompatExploderSuppressReason.ShadowEffectDepth; return true; }
+            if (replayDepth > 0) { reason = CompatExploderSuppressReason.ReplayReentrant; return true; }
+            if (ownedByDedicatedChannel) { reason = CompatExploderSuppressReason.DedicatedChannel; return true; }
+            if (sourceKey != 0 && IsSourceOwnedBy(sourceKey, CompatVfxEventOwner.ProjectileHitOrDeath, nowMs))
+            {
+                reason = CompatExploderSuppressReason.OwnedByPr18;
+                return true;
+            }
+            reason = CompatExploderSuppressReason.None;
+            return false;
+        }
+
+        public bool TryAcceptSend(ref CompatExploderVfxWire.Frame frame, int sourceKey, uint nowMs,
+            out CompatExploderSuppressReason reason)
+        {
+            if (!CompatExploderVfxWire.ValidFrame(ref frame))
+            {
+                reason = CompatExploderSuppressReason.InvalidFrame;
+                return false;
+            }
+            if (sourceKey != 0 && !TryClaimSourceOwner(sourceKey, CompatVfxEventOwner.ExploderBlast, nowMs))
+            {
+                reason = CompatExploderSuppressReason.OwnedByPr18;
+                return false;
+            }
+            int qx = (int)Math.Round(frame.X * 16f);
+            int qy = (int)Math.Round(frame.Y * 16f);
+            int qr = (int)Math.Round(frame.Radius * 16f);
+            for (int i = 0; i < SenderRingSize; i++)
+            {
+                if (!senderRing[i].Valid) continue;
+                if (unchecked(nowMs - senderRing[i].TimestampMs) > SenderDedupWindowMs) continue;
+                if (senderRing[i].EffectHash == frame.EffectHash
+                    && senderRing[i].QX == qx && senderRing[i].QY == qy && senderRing[i].QRadius == qr)
+                {
+                    reason = CompatExploderSuppressReason.DuplicateEvent;
+                    return false;
+                }
+            }
+            senderRing[senderCursor].Valid = true;
+            senderRing[senderCursor].EffectHash = frame.EffectHash;
+            senderRing[senderCursor].QX = qx;
+            senderRing[senderCursor].QY = qy;
+            senderRing[senderCursor].QRadius = qr;
+            senderRing[senderCursor].TimestampMs = nowMs;
+            senderCursor = (senderCursor + 1) % SenderRingSize;
+            reason = CompatExploderSuppressReason.None;
+            return true;
+        }
+
+        public bool TryAcceptReceive(ref CompatExploderVfxWire.Frame frame, byte localSlot, bool skipOwnSlot,
+            out CompatExploderSuppressReason reason)
+        {
+            if (!CompatExploderVfxWire.ValidFrame(ref frame))
+            {
+                reason = CompatExploderSuppressReason.InvalidFrame;
+                return false;
+            }
+            if (skipOwnSlot && frame.OwnerSlot == localSlot)
+            {
+                reason = CompatExploderSuppressReason.OwnSlot;
+                return false;
+            }
+            for (int i = 0; i < ReceiverRingSize; i++)
+            {
+                if (receiverRing[i].Valid && receiverRing[i].OwnerSlot == frame.OwnerSlot
+                    && receiverRing[i].Sequence == frame.Sequence)
+                {
+                    reason = CompatExploderSuppressReason.DuplicateEvent;
+                    return false;
+                }
+            }
+            receiverRing[receiverCursor].Valid = true;
+            receiverRing[receiverCursor].OwnerSlot = frame.OwnerSlot;
+            receiverRing[receiverCursor].Sequence = frame.Sequence;
+            receiverCursor = (receiverCursor + 1) % ReceiverRingSize;
+            reason = CompatExploderSuppressReason.None;
+            return true;
+        }
+
+        public void Clear()
+        {
+            Array.Clear(senderRing, 0, senderRing.Length);
+            senderCursor = 0;
+            Array.Clear(receiverRing, 0, receiverRing.Length);
+            receiverCursor = 0;
+            Array.Clear(ownershipRing, 0, ownershipRing.Length);
+            ownershipCursor = 0;
+        }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgCompatExploderVfx = CompatExploderVfxWire.Message;
+        private readonly CompatExploderVfxGate compatExploderVfxGate = new CompatExploderVfxGate();
+        private readonly Dictionary<uint, GameObject> compatExploderEffectPrefabs = new Dictionary<uint, GameObject>();
+        private uint compatExploderVfxSequence;
+        private static int compatExploderReplayDepth;
+
+        private void InstallCompatExploderVfxHooks(Harmony harmony)
+        {
+            MethodInfo explode = AccessTools.Method(typeof(Exploder), "Explode", new Type[] {
+                typeof(Vector3), typeof(ExplosionData), typeof(Vector2), typeof(Action),
+                typeof(bool), typeof(CoreDamageTypes), typeof(bool) });
+            if (explode == null) return;
+            // HarmonyX rule: Exploder.Explode is already patched by ShadowExplodePrefix without __state.
+            // CompatExploderVfxPostfix intentionally declares NO __state parameter.
+            harmony.Patch(explode, postfix: new HarmonyMethod(
+                typeof(EtgMultiplayerPlugin), "CompatExploderVfxPostfix"));
+        }
+
+        // Exposed so PR18 hit/death hooks can query/claim ownership against PR20 explosions.
+        internal bool TryClaimPr18HitOrDeathSource(int sourceKey)
+        {
+            return compatExploderVfxGate.TryClaimSourceOwner(
+                sourceKey, CompatVfxEventOwner.ProjectileHitOrDeath, unchecked((uint)Environment.TickCount));
+        }
+
+        internal bool IsCompatExploderOwned(int sourceKey)
+        {
+            return compatExploderVfxGate.IsSourceOwnedBy(
+                sourceKey, CompatVfxEventOwner.ExploderBlast, unchecked((uint)Environment.TickCount));
+        }
+
+        public static void CompatExploderVfxPostfix(Vector3 position, ExplosionData data, Vector2 sourceNormal,
+            CoreDamageTypes damageTypes)
+        {
+            if (data == null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || (!plugin.hosting && !plugin.IsClient)) return;
+            if (plugin.IsClient && plugin.mySlot <= 0) return;
+
+            ExplosionData defaultData = GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && GameManager.Instance.Dungeon.sharedSettingsPrefab != null
+                ? GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData : null;
+            // Exploder.Explode forwards useDefaultExplosion to DoDefaultExplosion -> Explode(defaultData).
+            // Skip the outer redirect so we only observe the resolved call once.
+            if (data.useDefaultExplosion && defaultData != null && !ReferenceEquals(data, defaultData)) return;
+
+            PlayerController sourcePlayer = activePlayerExplosionSource != null ? activePlayerExplosionSource.player
+                : (pendingPlayerExplosionSource != null ? pendingPlayerExplosionSource.player : null);
+            bool isShadowPlayer = sourcePlayer != null && IsShadowPlayer(sourcePlayer);
+            bool isShadowProjectile = false;
+            if (shadowEffectFrames.Count > 0)
+            {
+                Projectile activeShadowProj = shadowEffectFrames[shadowEffectFrames.Count - 1] as Projectile;
+                if (activeShadowProj != null && IsShadowProjectile(activeShadowProj))
+                    isShadowProjectile = true;
+            }
+            bool ownedByDedicated = nativeExplosionScope != null;
+            uint nowMs = unchecked((uint)Environment.TickCount);
+
+            CompatExploderSuppressReason suppressed;
+            if (plugin.compatExploderVfxGate.ShouldSuppressCapture(
+                isShadowPlayer, isShadowProjectile, shadowActionDepth, shadowEffectDepth,
+                compatExploderReplayDepth, ownedByDedicated, 0, nowMs, out suppressed))
+                return;
+
+            plugin.CaptureCompatExploderVfx(position, data, sourceNormal, damageTypes, defaultData, nowMs);
+        }
+
+        private void CaptureCompatExploderVfx(Vector3 position, ExplosionData data, Vector2 sourceNormal,
+            CoreDamageTypes damageTypes, ExplosionData defaultData, uint nowMs)
+        {
+            uint effectHash = 0u;
+            if (data.effect != null)
+            {
+                effectHash = CompatExploderVfxWire.HashEffectName(data.effect.name);
+                if (effectHash != 0u && !compatExploderEffectPrefabs.ContainsKey(effectHash))
+                    compatExploderEffectPrefabs[effectHash] = data.effect;
+            }
+
+            byte flags = 0;
+            if (data.playDefaultSFX) flags |= CompatExploderVfxWire.FlagPlayDefaultSfx;
+            if (data.rotateEffectToNormal) flags |= CompatExploderVfxWire.FlagRotateToNormal;
+            if (data.doScreenShake) flags |= CompatExploderVfxWire.FlagDoScreenShake;
+            if (data.isFreezeExplosion || (damageTypes & CoreDamageTypes.Ice) != 0)
+                flags |= CompatExploderVfxWire.FlagIsFreeze;
+            if (data.useDefaultExplosion || (defaultData != null && ReferenceEquals(data, defaultData)))
+                flags |= CompatExploderVfxWire.FlagUseDefaultExplosion;
+
+            float radius = data.damageRadius;
+            if (float.IsNaN(radius) || float.IsInfinity(radius) || radius < 0f || radius > CompatExploderVfxWire.MaxRadius)
+                return;
+
+            float shakeMag = 0f;
+            float shakeTime = 0f;
+            if (data.doScreenShake && data.ss != null)
+            {
+                shakeMag = data.ss.magnitude;
+                shakeTime = data.ss.time;
+                if (float.IsNaN(shakeMag) || float.IsInfinity(shakeMag) || shakeMag < 0f) shakeMag = 0f;
+                else if (shakeMag > CompatExploderVfxWire.MaxShakeMagnitude) shakeMag = CompatExploderVfxWire.MaxShakeMagnitude;
+                if (float.IsNaN(shakeTime) || float.IsInfinity(shakeTime) || shakeTime < 0f) shakeTime = 0f;
+                else if (shakeTime > CompatExploderVfxWire.MaxShakeTime) shakeTime = CompatExploderVfxWire.MaxShakeTime;
+            }
+
+            if (++compatExploderVfxSequence == 0u) ++compatExploderVfxSequence;
+            CompatExploderVfxWire.Frame frame = new CompatExploderVfxWire.Frame
+            {
+                OwnerSlot = IsClient ? (byte)mySlot : (byte)0,
+                Flags = flags,
+                Sequence = compatExploderVfxSequence,
+                X = position.x,
+                Y = position.y,
+                NormalX = sourceNormal.x,
+                NormalY = sourceNormal.y,
+                Radius = radius,
+                ShakeMagnitude = shakeMag,
+                ShakeTime = shakeTime,
+                EffectHash = effectHash
+            };
+
+            CompatExploderSuppressReason reason;
+            if (!compatExploderVfxGate.TryAcceptSend(ref frame, 0, nowMs, out reason)) return;
+            byte[] packet = CompatExploderVfxWire.Encode(frame, ProtocolRevision);
+            if (packet == null) return;
+
+            if (IsClient) TrySendWorldPacketToPeer(packet, manualPeer);
+            else BroadcastWorldPacket(packet);
+        }
+
+        private void HandleCompatExploderVfxUplink(byte[] data, Peer connection)
+        {
+            if (!hosting || IsClient || !sessionStarted || connection == null) return;
+            CompatExploderVfxWire.Frame frame;
+            if (!CompatExploderVfxWire.TryRead(data, ProtocolRevision, out frame)) return;
+            if (frame.OwnerSlot != connection.assignedSlot) return;
+            CompatExploderSuppressReason reason;
+            if (!compatExploderVfxGate.TryAcceptReceive(ref frame, 0, false, out reason)) return;
+            ReplayCompatExploderVisual(ref frame);
+            BroadcastWorldPacket(data);
+        }
+
+        private void HandleCompatExploderVfx(byte[] data)
+        {
+            if (!IsClient || !sessionStarted) return;
+            CompatExploderVfxWire.Frame frame;
+            if (!CompatExploderVfxWire.TryRead(data, ProtocolRevision, out frame)) return;
+            CompatExploderSuppressReason reason;
+            if (!compatExploderVfxGate.TryAcceptReceive(ref frame, (byte)mySlot, true, out reason)) return;
+            ReplayCompatExploderVisual(ref frame);
+        }
+
+        // Pure visual/audio/screen-shake replay. NEVER calls Exploder.Explode or any damage/
+        // knockback/projectile-clear/breakable-destroy helper.
+        private void ReplayCompatExploderVisual(ref CompatExploderVfxWire.Frame frame)
+        {
+            compatExploderReplayDepth++;
+            try
+            {
+                GameObject prefab = null;
+                if (frame.EffectHash != 0u)
+                    compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab);
+                if (prefab == null && GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                    && GameManager.Instance.Dungeon.sharedSettingsPrefab != null
+                    && GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData != null)
+                {
+                    prefab = GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData.effect;
+                }
+
+                Vector3 position = new Vector3(frame.X, frame.Y, frame.Y);
+                Vector2 normal = new Vector2(frame.NormalX, frame.NormalY);
+                if (prefab != null && ExplosionVisualPrefabSafe(prefab, 0))
+                {
+                    Quaternion rotation = (frame.Flags & CompatExploderVfxWire.FlagRotateToNormal) != 0 && normal != Vector2.zero
+                        ? Quaternion.Euler(0f, 0f, normal.ToAngle()) : Quaternion.identity;
+                    GameObject visual = SpawnManager.SpawnVFX(prefab, position, rotation);
+                    if (visual != null)
+                    {
+                        ExplosionDebrisLauncher[] launchers = visual.GetComponentsInChildren<ExplosionDebrisLauncher>();
+                        for (int i = 0; i < launchers.Length; i++)
+                        {
+                            if (normal == Vector2.zero) launchers[i].Launch();
+                            else launchers[i].Launch(normal);
+                        }
+                        Transform scorch = visual.transform.Find("scorch");
+                        if (scorch != null) scorch.gameObject.SetLayerRecursively(LayerMask.NameToLayer("BG_Critical"));
+                    }
+                }
+
+                if ((frame.Flags & CompatExploderVfxWire.FlagPlayDefaultSfx) != 0)
+                {
+                    GameObject soundSource = new GameObject("EtgmCompatExplosionSound");
+                    soundSource.transform.position = position;
+                    AkSoundEngine.PostEvent("Play_WPN_grenade_blast_01", soundSource);
+                    UnityEngine.Object.Destroy(soundSource, 5f);
+                }
+
+                if ((frame.Flags & CompatExploderVfxWire.FlagDoScreenShake) != 0
+                    && frame.ShakeMagnitude > 0f && frame.ShakeTime > 0f
+                    && GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
+                {
+                    GameManager.Instance.MainCameraController.DoScreenShake(
+                        frame.ShakeMagnitude, 7f, frame.ShakeTime, 0.25f, new Vector2(frame.X, frame.Y));
+                }
+            }
+            finally
+            {
+                compatExploderReplayDepth--;
+            }
+        }
+
+        private void ClearCompatExploderVfx()
+        {
+            compatExploderVfxGate.Clear();
+        }
+    }
+}
