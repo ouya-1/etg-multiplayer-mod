@@ -373,6 +373,9 @@ internal static class CompatVisualAssetsTests
             Check(deltaAlloc == 0L, "hotpath-zero-gc-allocations");
         }
 
+        Check(CompatApi.RegisterVisualAsset("test:also-stock", vanillaPoof), "allow-local-alias-for-stock-object");
+        Check(EtgMultiplayerPlugin.TestTransmogrifyWireToken(vanillaPoof) == "VFX_Item_Spawn_Poof",
+            "stock-consumer-does-not-require-peers-to-register-local-alias");
         Console.WriteLine("COMPAT-VISUAL-ASSETS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

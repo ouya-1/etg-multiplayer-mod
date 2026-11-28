@@ -146,16 +146,13 @@ namespace EtgMultiplayer
         private static string ResolveTransmogrifyVfxWireToken(GameObject effectVfx)
         {
             if (effectVfx == null) return null;
+            if (effectVfx == ResourceCache.Acquire("Global VFX/" + EnemyTransmogrifyWire.StockPoof))
+                return EnemyTransmogrifyWire.StockPoof;
             string assetKey;
-            if (CompatApi.TryGetVisualAssetKey(effectVfx, out assetKey))
-            {
-                if (assetKey.Length <= EnemyTransmogrifyWire.MaxVfxLength) return assetKey;
-                // Keep the original 96-byte field. '#' cannot begin a registered key.
-                return "#" + CompatVisualAssetRegistry.ComputeDigest(assetKey).ToString("X16");
-            }
-            return effectVfx.name == EnemyTransmogrifyWire.StockPoof
-                && effectVfx == ResourceCache.Acquire("Global VFX/" + EnemyTransmogrifyWire.StockPoof)
-                ? EnemyTransmogrifyWire.StockPoof : null;
+            if (!CompatApi.TryGetVisualAssetKey(effectVfx, out assetKey)) return null;
+            if (assetKey.Length <= EnemyTransmogrifyWire.MaxVfxLength) return assetKey;
+            // Keep the original 96-byte field. '#' cannot begin a registered key.
+            return "#" + CompatVisualAssetRegistry.ComputeDigest(assetKey).ToString("X16");
         }
 
         private static GameObject ResolveTransmogrifyVfxPrefab(string vfxName)
