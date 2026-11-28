@@ -153,6 +153,12 @@ namespace EtgMultiplayer
             public long PendingReliableBytes;      // 还在 SDK 发送队列里的可靠字节
             public long SentUnackedReliableBytes;  // 已交给 SDK、还没被确认的可靠字节
             public bool QueueCongested;            // 读数判定的拥堵（带滞后，见 PollQueueStats）
+            // Track 3: per-peer per-frame unreliable State packet cap & drop stats (anti-backlog).
+            public int UnreliableStateSentThisFrame;
+            public int UnreliableStateDroppedThisFrame;
+            public int UnreliableStateDroppedLastFrame;
+            public long UnreliableStateDroppedTotal;
+            public bool UnreliableStateFrameCapped;
         }
 
         private readonly EgmNetExports exports;
@@ -339,6 +345,9 @@ namespace EtgMultiplayer
         // R06（细则 §7.1）：SDK 的 `-k_EResultIgnored`（不可靠 NoDelay 消息被丢弃）不是故障，单独记账；
         // 同时保留原始 `messageNumberOrResult` 最近一次读数，便于把"哪条 EResult 被映射成了什么"从读数里复原。
         public long SendsDropped, SendsNotAttempted;
+        public long StateRateCapDrops;
+        internal const int DefaultMaxUnreliableStatePacketsPerFrame = 32;
+        private int maxUnreliableStatePacketsPerFrame = DefaultMaxUnreliableStatePacketsPerFrame;
         public long LastSdkSendResult;
         public long ReceiveCalls, ReceiveMessagesReceived, ReceiveTruncated, ReceiveRefused;
         public long OwnershipMismatches;   // bridge 的释放对账不符 / 队列标志与消息号矛盾
@@ -688,6 +697,27 @@ namespace EtgMultiplayer
             if (record.QueueCongested) return true;
             if (record.WouldBlockStreak <= 0) return false;
             return clock() - record.LastWouldBlockSeconds < PeerCongestionHoldSeconds;
+        }
+
+        internal int MaxUnreliableStatePacketsPerFrame
+        {
+            get { return maxUnreliableStatePacketsPerFrame; }
+            set { maxUnreliableStatePacketsPerFrame = value < 0 ? 0 : value; }
+        }
+
+        // Track 3: read-only per-peer unreliable State drop stats for upper-layer adaptive throttling.
+        internal bool TryGetPeerStateDropStats(PeerHandle peer, out int lastFrameDrops, out long totalDrops)
+        {
+            PeerRecord record;
+            if (!TryGetRecord(peer, out record))
+            {
+                lastFrameDrops = 0;
+                totalDrops = 0;
+                return false;
+            }
+            lastFrameDrops = record.UnreliableStateDroppedLastFrame;
+            totalDrops = record.UnreliableStateDroppedTotal;
+            return true;
         }
 
         // 上层（诊断/dump，以及 mod 的 Bulk 闸）要能看到"为什么慢"：排队多长、还压着多少可靠字节。
@@ -1165,6 +1195,10 @@ namespace EtgMultiplayer
             if (disposed || transportFatal) return;
             foreach (PeerRecord peer in byNative.Values)
             {
+                peer.UnreliableStateDroppedLastFrame = peer.UnreliableStateDroppedThisFrame;
+                peer.UnreliableStateSentThisFrame = 0;
+                peer.UnreliableStateDroppedThisFrame = 0;
+                peer.UnreliableStateFrameCapped = false;
                 if (!peer.SentThisFrame) continue;
                 peer.SentThisFrame = false;
                 if (peer.CloseIssued || peer.State != StateConnected) continue;
@@ -1219,6 +1253,21 @@ namespace EtgMultiplayer
 
             try { flags = SteamSocketsSendFlags.For(item.Policy.Delivery); }
             catch (ArgumentOutOfRangeException) { SendsInvalidPackets++; return SendResult.InvalidPacket; }
+
+            // Track 3: per-frame unreliable State rate-cap protection (never blocks reliable Control/Event/Bulk).
+            if (item.Policy.Channel == ChannelId.State && item.Policy.Delivery == DeliveryKind.UnreliableNoDelay)
+            {
+                if (record.UnreliableStateFrameCapped
+                    || (maxUnreliableStatePacketsPerFrame > 0
+                        && record.UnreliableStateSentThisFrame >= maxUnreliableStatePacketsPerFrame))
+                {
+                    record.UnreliableStateDroppedThisFrame++;
+                    record.UnreliableStateDroppedTotal++;
+                    StateRateCapDrops++;
+                    SendsDropped++;
+                    return SendResult.Dropped;
+                }
+            }
             return null;
         }
 
@@ -1231,6 +1280,8 @@ namespace EtgMultiplayer
             if (number == 0 && submitted > 1 && slot.attempted == 0 && slot.queued == 0)
             { SendsNotAttempted++; return SendResult.NotAttempted; }
             SendResult result = MapSdkSendResult(number, item.Policy.Delivery);
+            bool isUnreliableState = item.Policy.Channel == ChannelId.State
+                && item.Policy.Delivery == DeliveryKind.UnreliableNoDelay;
             switch (result)
             {
                 case SendResult.Sent:
@@ -1240,6 +1291,7 @@ namespace EtgMultiplayer
                     CountMessageTraffic(item.Buffer, item.Offset, item.Count, true);
                     record.SentThisFrame = true;
                     record.WouldBlockStreak = 0;
+                    if (isUnreliableState) record.UnreliableStateSentThisFrame++;
                     break;
                 case SendResult.WouldBlock:
                     SendsWouldBlock++;
@@ -1248,7 +1300,15 @@ namespace EtgMultiplayer
                     break;
                 case SendResult.NotConnected: SendsNotConnected++; break;
                 case SendResult.InvalidPacket: SendsInvalidPackets++; break;
-                case SendResult.Dropped: SendsDropped++; break;
+                case SendResult.Dropped:
+                    SendsDropped++;
+                    if (isUnreliableState)
+                    {
+                        record.UnreliableStateDroppedThisFrame++;
+                        record.UnreliableStateDroppedTotal++;
+                        record.UnreliableStateFrameCapped = true;
+                    }
+                    break;
                 default: SendsFailed++; break;
             }
             return result;

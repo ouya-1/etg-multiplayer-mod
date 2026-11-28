@@ -728,6 +728,7 @@ function Invoke-TransportPolicyCheck {
         0x28 = 'State'
         0x2A = 'State'
         0x2B = 'State'
+        0x2C = 'State'
         0x2D = 'State'
         0x2E = 'State'
         # #643: periodic scarf meshes repair a lost state sample.
