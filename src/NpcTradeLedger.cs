@@ -125,8 +125,8 @@ namespace EtgMultiplayer
             }
         }
 
-        // Disk journals and local copies omit the projection. Only the live request/reply
-        // adapter supplies it, and only equipment blobs cross the pickup-ID boundary.
+        // Only equipment blobs contain pickup template references. The result's pickupId
+        // names a world entity and stays in the same namespace on disk and on the wire.
         public static byte[] Encode(IList<NpcTrade> trades, Func<byte[], bool, byte[]> projectEquipment = null)
         {
             Validate(trades);
@@ -198,16 +198,20 @@ namespace EtgMultiplayer
         {
             return bytes == null || bytes.Length == 0 ? new List<NpcTrade>() : Decode(bytes);
         }
-        public static void WriteJournal(BinaryWriter writer, byte[] bytes)
+        public static byte[] WriteJournal(BinaryWriter writer, byte[] bytes, Func<byte[], bool, byte[]> projectEquipment = null)
         {
             byte[] value = bytes == null || bytes.Length == 0 ? Empty() : bytes;
-            Decode(value); writer.Write(value.Length); writer.Write(value);
+            List<NpcTrade> trades = Decode(value);
+            if (projectEquipment != null && trades.Count != 0) value = Encode(trades, projectEquipment);
+            writer.Write(value.Length); writer.Write(value);
+            return value;
         }
-        public static byte[] ReadJournal(BinaryReader reader)
+        public static byte[] ReadJournal(BinaryReader reader, Func<byte[], bool, byte[]> projectEquipment = null)
         {
             int length = reader.ReadInt32(); Require(length >= 4 && length <= MaxBytes, "nested journal length");
             byte[] value = reader.ReadBytes(length); Require(value.Length == length, "truncated nested journal");
-            Decode(value); return value;
+            List<NpcTrade> trades = Decode(value, projectEquipment);
+            return projectEquipment != null && trades.Count != 0 ? Encode(trades) : value;
         }
         public static void ValidateOwner(byte[] bytes, Guid participant, uint epoch, int floor)
         {

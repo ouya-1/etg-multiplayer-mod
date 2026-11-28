@@ -15,25 +15,31 @@ namespace UnityEngine
 }
 
 public class PickupObject { }
+public class MetronomeItem : PickupObject { }
+public class Gun : PickupObject { }
+public static class PickupObjectDatabase
+{
+    // The published definition and its two merged templates are three distinct stock guns.
+    private static readonly Gun main = new Gun(), first = new Gun(), second = new Gun();
+    public static PickupObject GetById(int id) { return id == 38 ? main : id == 13 ? first : id == 42 ? second : null; }
+}
 public class DebrisObject { }
 public class RewardPedestal { }
 
 namespace EtgMultiplayer
 {
+    internal sealed partial class CompatPickupWireMap
+    {
+        // Only stock guns are published here. External directory behavior has a separate fixture.
+        internal ulong CatalogStamp { get { return 0; } }
+        internal int ToWirePickupId(int id, bool gunOnly = false) { return id == 38 || id == 13 || id == 42 ? id : -1; }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private sealed class RainbowLootGroup { }
         private static EtgMultiplayerPlugin Instance;
-        private sealed class PublishGunMap
-        {
-            // This fixture only publishes stock guns, so no directory trailer is written.
-            internal ulong CatalogStamp { get { return 0; } }
-            internal int ToWirePickupId(int id, bool gunOnly = false)
-            {
-                return id == 38 || id == 13 || id == 42 ? id : -1;
-            }
-        }
-        private readonly PublishGunMap pickupWireMap = new PublishGunMap();
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
         private sealed class Peer
         {
             public PeerHandle handle;

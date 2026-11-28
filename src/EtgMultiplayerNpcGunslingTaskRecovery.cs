@@ -266,25 +266,27 @@ namespace EtgMultiplayer
             return saved;
         }
 
-        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks, RecoveryPickupRefs refs = null)
         {
             writer.Write(0x47534b31);
             writer.Write(tasks.Count);
             foreach (NpcGunslingTask task in tasks)
             {
                 writer.Write(task.source); writer.Write(task.target); writer.Write((byte)task.challenge);
-                writer.Write((byte)task.phase); writer.Write(task.kingMode); writer.Write(task.gunPrefab);
+                writer.Write((byte)task.phase); writer.Write(task.kingMode);
+                writer.Write(refs == null || task.gunPrefab == -1 ? task.gunPrefab : refs.WriteId(task.gunPrefab, 1));
                 writer.Write(task.gunIndex); writer.Write(task.rewardSteps);
-                byte[] ground = task.groundState == null ? new byte[0] : EncodePickupState(task.groundState);
+                byte[] ground = task.groundState == null ? new byte[0] : EncodeRecoveryPickupState(task.groundState, refs);
                 writer.Write(ground.Length); writer.Write(ground);
                 writer.Write(task.groundPosition.x); writer.Write(task.groundPosition.y);
             }
         }
 
-        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory,
+            RecoveryPickupRefs refs = null)
         {
             List<NpcGunslingTask> tasks = new List<NpcGunslingTask>();
-            if (reader.BaseStream.Position == reader.BaseStream.Length) return tasks;
+            if ((refs == null || !refs.Stamped) && reader.BaseStream.Position == reader.BaseStream.Length) return tasks;
             RequireRecovery(reader.ReadInt32() == 0x47534b31, "Invalid Gunsling task section.");
             int count = reader.ReadInt32();
             RequireRecovery(count >= 0 && count <= reader.BaseStream.Length - reader.BaseStream.Position,
@@ -296,12 +298,13 @@ namespace EtgMultiplayer
                     source = reader.ReadInt32(), target = reader.ReadInt32(), challenge = (GunslingChallengeType)reader.ReadByte(),
                     phase = (NpcGunslingPhase)reader.ReadByte(), kingMode = reader.ReadString(),
                     gunPrefab = reader.ReadInt32(), gunIndex = reader.ReadInt32(), rewardSteps = reader.ReadByte() };
+                if (refs != null && task.gunPrefab != -1) task.gunPrefab = refs.ReadId(task.gunPrefab, 1);
                 int length = reader.ReadInt32();
                 RequireRecovery(length >= 0 && length <= MaxPickupStateBytes, "Invalid Gunsling ground reward size.");
                 if (length != 0)
                 {
                     byte[] ground = reader.ReadBytes(length);
-                    task.groundState = DecodePickupState(ground, 0, ground.Length);
+                    task.groundState = DecodeRecoveryPickupState(ground, refs);
                     RequireRecovery(task.groundState != null, "Invalid Gunsling ground reward.");
                 }
                 task.groundPosition = new Vector2(reader.ReadSingle(), reader.ReadSingle());

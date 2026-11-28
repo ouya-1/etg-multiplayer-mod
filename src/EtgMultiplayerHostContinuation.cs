@@ -9,6 +9,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private byte[] bufferedHostCheckpoint;
         private string hostCheckpointPath, hostCheckpointError = "";
         private HostCheckpoint availableHostCheckpoint, pendingHostCheckpoint, continuingHostCheckpoint;
         private HostCheckpoint clientHostCheckpoint;
@@ -225,20 +226,30 @@ namespace EtgMultiplayer
         private void InitializeHostCheckpoint()
         {
             hostCheckpointPath = RecoverySlotPath("host", SaveManager.CurrentSaveSlot);
+            bufferedHostCheckpoint = null;
             try
             {
-                byte[] bytes = ReadRecoveryFile(hostCheckpointPath, 1);
-                if (bytes != null)
-                {
-                    HostCheckpoint checkpoint = DecodeHostCheckpoint(bytes);
-                    if (checkpoint == null || checkpoint.host != participantId || checkpoint.layout == 0)
-                        SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
-                    else if (!checkpoint.ended) availableHostCheckpoint = checkpoint;
-                }
+                bufferedHostCheckpoint = ReadRecoveryFile(hostCheckpointPath, 1);
+                if (bufferedHostCheckpoint != null) TryLoadBufferedHostCheckpoint();
                 else if (File.Exists(hostCheckpointPath))
                     SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
                 else if (File.Exists(Path.Combine(recoveryDirectory, "host-" + participantId.ToString("N") + ".bin")))
                     SetHostCheckpointError("旧主机续局记录没有存档槽信息，无法判定归属，不会自动迁移。");
+            }
+            catch (Exception error) { SetHostCheckpointError("Cannot read host checkpoint: " + error.Message); }
+        }
+
+        private void TryLoadBufferedHostCheckpoint()
+        {
+            if (bufferedHostCheckpoint == null || pickupWireMap == null) return;
+            byte[] bytes = bufferedHostCheckpoint;
+            bufferedHostCheckpoint = null;
+            try
+            {
+                HostCheckpoint checkpoint = DecodeHostCheckpoint(bytes);
+                if (checkpoint == null || checkpoint.host != participantId || checkpoint.layout == 0)
+                    SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
+                else if (!checkpoint.ended) availableHostCheckpoint = checkpoint;
             }
             catch (Exception error) { SetHostCheckpointError("Cannot read host checkpoint: " + error.Message); }
         }
@@ -537,13 +548,15 @@ namespace EtgMultiplayer
                 finally { activeCheckpointNativeRestore = null; }
                 return;
             }
+            // Keep input protected while the floor loads. Only validate the complete saved image
+            // when the native floor can actually be released, not on every loading frame.
+            if (!NativeFloorReady(currentFloorDescriptor)) return;
             if (hostCheckpointNativeRestore == null || !hostCheckpointNativeRestore.completed
                 || !CheckpointNativeRestoreMatches(hostCheckpointNativeRestore, false))
             {
                 SetHostCheckpointError("Host checkpoint native restore receipt retired; gameplay remains locked.");
                 return;
             }
-            if (!NativeFloorReady(currentFloorDescriptor)) return;
             if (CheckpointLayoutHash() != checkpoint.layout)
             {
                 SetHostCheckpointError("Restored layout differs from the checkpoint; gameplay remains locked.");

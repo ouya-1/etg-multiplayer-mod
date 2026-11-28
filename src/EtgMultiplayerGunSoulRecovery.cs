@@ -253,7 +253,7 @@ namespace EtgMultiplayer
             return saved;
         }
 
-        private static void WriteGunSoulRecovery(BinaryWriter writer, GunSoulRecovery saved)
+        private static void WriteGunSoulRecovery(BinaryWriter writer, GunSoulRecovery saved, RecoveryPickupRefs refs = null)
         {
             writer.Write(saved != null);
             if (saved == null) return;
@@ -264,14 +264,15 @@ namespace EtgMultiplayer
             {
                 writer.Write(pile.id); writer.Write(pile.currency);
                 writer.Write(pile.position.x); writer.Write(pile.position.y); writer.Write(pile.position.z);
-                WriteRecoveryEquipment(writer, pile.passives, 2);
+                WriteRecoveryEquipment(writer, pile.passives, 2, refs);
             }
             writer.Write(saved.bonfiredRooms.Count);
             foreach (IntVector2 room in saved.bonfiredRooms) { writer.Write(room.x); writer.Write(room.y); }
             writer.Write(saved.bonfires.Count);
             foreach (GunSoulBonfireRecovery fire in saved.bonfires)
             {
-                writer.Write(fire.pickupId); writer.Write(fire.room.x); writer.Write(fire.room.y);
+                writer.Write(refs == null ? fire.pickupId : refs.WriteId(fire.pickupId, 2));
+                writer.Write(fire.room.x); writer.Write(fire.room.y);
                 writer.Write(fire.position.x); writer.Write(fire.position.y); writer.Write(fire.position.z);
             }
             writer.Write(saved.lastBonfire); writer.Write(saved.bonfireSequence); writer.Write(saved.bonfirePending);
@@ -279,9 +280,10 @@ namespace EtgMultiplayer
             writer.Write(saved.personalSequence);
         }
 
-        private static GunSoulRecovery ReadGunSoulRecovery(BinaryReader reader)
+        private static GunSoulRecovery ReadGunSoulRecovery(BinaryReader reader, RecoveryPickupRefs refs = null)
         {
-            if (reader.BaseStream.Position == reader.BaseStream.Length || !ReadCheckpointBool(reader)) return null;
+            if ((refs == null || !refs.Stamped) && reader.BaseStream.Position == reader.BaseStream.Length) return null;
+            if (!ReadCheckpointBool(reader)) return null;
             GunSoulRecovery saved = new GunSoulRecovery {
                 waiting = ReadCheckpointBool(reader), pendingCursedMaximum = reader.ReadInt32(),
                 hollow = ReadCheckpointBool(reader), cursedMaximum = reader.ReadSingle()
@@ -300,7 +302,7 @@ namespace EtgMultiplayer
                 RequireRecovery(pile.id > 0 && pile.id < int.MaxValue && ids.Add(pile.id) && pile.currency >= 0
                     && IsFinite(pile.position.x) && IsFinite(pile.position.y) && IsFinite(pile.position.z),
                     "Invalid Gun Soul pile.");
-                ReadRecoveryEquipment(reader, pile.passives, 2, 256);
+                ReadRecoveryEquipment(reader, pile.passives, 2, 256, refs);
                 saved.piles.Add(pile);
             }
             count = reader.ReadInt32();
@@ -322,6 +324,7 @@ namespace EtgMultiplayer
                 GunSoulBonfireRecovery fire = new GunSoulBonfireRecovery {
                     pickupId = reader.ReadInt32(), room = new IntVector2(reader.ReadInt32(), reader.ReadInt32()),
                     position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()) };
+                if (refs != null) fire.pickupId = refs.ReadId(fire.pickupId, 2);
                 RequireRecovery(fire.pickupId >= 0 && fire.pickupId <= ushort.MaxValue
                     && rooms.Add(fire.room) && saved.bonfiredRooms.Contains(fire.room)
                     && IsFinite(fire.position.x) && IsFinite(fire.position.y) && IsFinite(fire.position.z),

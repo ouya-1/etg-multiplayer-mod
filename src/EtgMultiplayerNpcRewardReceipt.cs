@@ -89,7 +89,7 @@ namespace EtgMultiplayer
             catch (Exception e) { ReportNpcInteractionError(e); }
         }
 
-        private static void WriteNpcRewardEvidence(BinaryWriter writer, NpcContribution record)
+        private static void WriteNpcRewardEvidence(BinaryWriter writer, NpcContribution record, RecoveryPickupRefs refs)
         {
             RequireRecovery((byte)record.rewardEvidence <= (byte)NpcRewardEvidence.Uncertain,
                 "Invalid NPC reward evidence.");
@@ -106,14 +106,14 @@ namespace EtgMultiplayer
                 && record.rewardEquipment.state.pickupId == record.rewardId), "NPC reward equipment identity mismatch.");
             writer.Write((byte)record.rewardEvidence);
             WriteRecoveryEquipment(writer, hasEquipment ? new List<RecoveryEquipment> { record.rewardEquipment }
-                : new List<RecoveryEquipment>(), 1);
+                : new List<RecoveryEquipment>(), 1, refs);
         }
 
-        private static void ReadNpcRewardEvidence(BinaryReader reader, NpcContribution record)
+        private static void ReadNpcRewardEvidence(BinaryReader reader, NpcContribution record, RecoveryPickupRefs refs)
         {
             record.rewardEvidence = (NpcRewardEvidence)reader.ReadByte();
             List<RecoveryEquipment> equipment = new List<RecoveryEquipment>();
-            ReadRecoveryEquipment(reader, equipment, 1, 1);
+            ReadRecoveryEquipment(reader, equipment, 1, 1, refs);
             record.rewardEquipment = equipment.Count == 0 ? null : equipment[0];
         }
 

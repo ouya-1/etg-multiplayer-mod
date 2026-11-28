@@ -32,7 +32,7 @@ namespace EtgMultiplayer
         {
             public int slot, Sentinel;
             public uint equipmentRevision;
-            public string cardItemsText = "";
+            public string cardItemsText = "", cardResources = "";
             public readonly List<int> cardItems = new List<int>();
         }
         private const string ResourcefulRatScene = "tt_resourcefulrat";
@@ -61,22 +61,67 @@ namespace EtgMultiplayer
         {
             return new CheckpointNativeContext { Sentinel = reader.ReadInt32(), rainbow = reader.ReadBoolean() };
         }
-        private void WriteRunStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats)
+        private void WriteRunStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats, bool network = false,
+            string equipment = null, Func<int,int> recoveryCardId = null)
         {
             bytes[offset] = (byte)slot;
             Array.Copy(BitConverter.GetBytes(stats.Sentinel), 0, bytes, offset + 1, 4);
+#if RECOVERY_PICKUP_REFS
+            WriteRunStatsCard(bytes, offset + StatsCardOffset, stats, pickupWireMap, network, equipment, recoveryCardId);
+#endif
             bytes[offset + StatsRecordSize - 1] = 113;
         }
         private static PlayerRunStats ReadRunStatsRecord(byte[] bytes, int offset)
         {
             if (bytes.Length - offset < StatsRecordSize || bytes[offset + StatsRecordSize - 1] != 113)
                 throw new InvalidDataException("Fixture statistics boundary was consumed.");
-            return new PlayerRunStats { slot = bytes[offset], Sentinel = BitConverter.ToInt32(bytes, offset + 1) };
+            var row = new PlayerRunStats { slot = bytes[offset], Sentinel = BitConverter.ToInt32(bytes, offset + 1) };
+#if RECOVERY_PICKUP_REFS
+            row.cardItemsText = ReadCardText(bytes, offset + StatsCardOffset + StatsCardItemsSize, StatsCardItemsTextBytes);
+#endif
+            return row;
         }
+#if RECOVERY_PICKUP_REFS
+        private static readonly List<int> stockEquipment = new List<int>();
+        private static readonly List<int>[] stockByKind = { null, new List<int>(), new List<int>(), new List<int>() };
+        private static void InstallContainerStock()
+        {
+            foreach (string type in File.ReadAllLines("stock-classes.txt"))
+            {
+                int id = PickupObjectDatabase.Objects.Count;
+                PickupObject item;
+                switch (type)
+                {
+                    case "null": item = null; break;
+                    case "Gun": item = new Gun(); break;
+                    case "CathedralCrestItem": case "BasicStatPickup": item = new PassiveItem(); break;
+                    case "MetronomeItem": item = new MetronomeItem(); break;
+                    case "SpawnObjectPlayerItem": case "HealPlayerItem": item = new PlayerItem(); break;
+                    default: item = new PickupObject(); break; // occupied, but not used as sample equipment
+                }
+                PickupObjectDatabase.Objects.Add(item);
+                if (item == null) continue;
+                item.PickupObjectId = id;
+                byte kind = EquipmentKind(item);
+                if (id == 0 || kind == 0) continue; // Scoreboard does not list zero.
+                stockEquipment.Add(id);
+                if (id != 305) stockByKind[kind].Add(id); // inject the Crest only when requested
+            }
+            Instance.pickupWireMap = CompatPickupWireMap.Build(PickupObjectDatabase.Objects, new CompatPickupCatalog());
+            Check(!Instance.pickupWireMap.HasExternal && stockEquipment.Count >= 416, "audited stock directory and distinct equipment text IDs");
+        }
+#endif
         private static string EquipmentText(int count, int seed)
         {
             List<string> identifiers = new List<string>();
-            for (int index = 0; index < count; index++) identifiers.Add((seed + index).ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < count; index++)
+            {
+                int id = seed + index;
+#if RECOVERY_PICKUP_REFS && !HISTORICAL_CONTAINER_INPUTS
+                id = stockEquipment[id % stockEquipment.Count];
+#endif
+                identifiers.Add(id.ToString(CultureInfo.InvariantCulture));
+            }
             return string.Join(",", identifiers.ToArray());
         }
         private static RecoveryInventory ContainerInventory(int count, bool crest)
@@ -86,7 +131,11 @@ namespace EtgMultiplayer
             {
                 byte kind = count == 416 ? (index < 128 ? (byte)1 : index < 384 ? (byte)2 : (byte)3) : (byte)2;
                 List<RecoveryEquipment> items = kind == 1 ? inventory.guns : kind == 2 ? inventory.passives : inventory.actives;
-                int identifier = crest && kind == 2 && items.Count == 0 ? 305 : 1000 + index;
+                int identifier = 1000 + index;
+#if RECOVERY_PICKUP_REFS && !HISTORICAL_CONTAINER_INPUTS
+                identifier = stockByKind[kind][items.Count % stockByKind[kind].Count];
+#endif
+                if (crest && kind == 2 && items.Count == 0) identifier = 305;
                 items.Add(new RecoveryEquipment { state = new PickupState { pickupId = identifier, kind = kind } });
             }
             StatModifier permanent = StatModifier.Create(PlayerStats.StatType.Damage, StatModifier.ModifyMethod.MULTIPLICATIVE, 2f);
@@ -165,6 +214,36 @@ namespace EtgMultiplayer
             CheckCrest(saved.crest, loaded.crest, label + " crest");
             CheckContainerInventory(saved.inventory, loaded.inventory, legacy, label);
         }
+#if RECOVERY_PICKUP_REFS && !HISTORICAL_CONTAINER_INPUTS
+        // The same valid body worked immediately before this probe. Without an installed map,
+        // default arguments must not accidentally turn a whole-container write/read into raw local IDs.
+        private static void CheckMissingDirectory(string label, Func<byte[]> encode, Func<bool> accepted)
+        {
+            var installed = Instance.pickupWireMap;
+            Instance.pickupWireMap = null;
+            try
+            {
+                bool rejected = false;
+                try { encode(); } catch (InvalidDataException) { rejected = true; }
+                Check(rejected, label + " no-directory write rejected");
+                Check(!accepted(), label + " no-directory read rejected");
+            }
+            finally { Instance.pickupWireMap = installed; }
+        }
+        private static void CheckFixedEquipmentPrefixes()
+        {
+            string vitals = EquipmentText(416, 8000), card = EquipmentText(416, 12000);
+            byte[] v = new byte[VitalsRecordSize], s = new byte[StatsRecordSize];
+            WriteVitalsRecord(v, 0, 0, new PlayerVitals { equipText = vitals });
+            Instance.WriteRunStatsRecord(s, 0, 0, new PlayerRunStats { cardItemsText = card });
+            string vp = ReadVitalsRecord(v, 0).equipText, sp = ReadRunStatsRecord(s, 0).cardItemsText;
+            Check(vitals != card && new HashSet<string>(vitals.Split(',')).Count == 416
+                && new HashSet<string>(card.Split(',')).Count == 416, "distinct full equipment text: 416 IDs on both rows");
+            Check(vp.Length > 0 && vp.Length < VitalsEquipBytes && vitals.StartsWith(vp + ",", StringComparison.Ordinal)
+                && sp.Length > 0 && sp.Length < StatsCardItemsTextBytes && card.StartsWith(sp + ",", StringComparison.Ordinal),
+                "fixed Vitals/card records carry only complete-ID prefixes, not the full 416-ID tails");
+        }
+#endif
         private static void ClientContainerCase(int count, bool crest, bool legacy)
         {
             string label = "client count=" + count + " crest=" + crest + " legacy=" + legacy;
@@ -180,6 +259,10 @@ namespace EtgMultiplayer
             saved.drops.Add(new RecoveryDrop { operation = 201, rejected = true, packet = new byte[] { 7, 8, 9 } });
             byte[] payload = legacy ? EncodeLegacyClientJournal(saved) : EncodeClientJournal(saved);
             ClientRecoveryJournal loaded = DecodeClientJournal(payload);
+#if RECOVERY_PICKUP_REFS && !HISTORICAL_CONTAINER_INPUTS
+            if (!legacy && !crest && count == 0)
+                CheckMissingDirectory("client", () => EncodeClientJournal(saved), () => DecodeClientJournal(payload) != null);
+#endif
             Check(loaded != null, label + " decoded");
             if (loaded == null) return;
             string expected = legacy ? CardItemsText(RecoveryInventoryItems(saved.inventory)) : saved.vitals.equipText;
@@ -210,6 +293,10 @@ namespace EtgMultiplayer
             CheckpointPlayer saved = ContainerPlayer(count, crest, 1);
             byte[] payload = legacy ? EncodeLegacyCheckpointPlayer(saved) : EncodeCheckpointPlayer(saved);
             CheckContainerPlayer(saved, DecodeCheckpointPlayer(payload), legacy, label);
+#if RECOVERY_PICKUP_REFS && !HISTORICAL_CONTAINER_INPUTS
+            if (!legacy && !crest && count == 0)
+                CheckMissingDirectory("player", () => EncodeCheckpointPlayer(saved), () => DecodeCheckpointPlayer(payload) != null);
+#endif
             if (!legacy)
             {
                 byte[] extra = new byte[payload.Length + 1];
@@ -242,6 +329,10 @@ namespace EtgMultiplayer
             saved.host = saved.players[0].identity;
             byte[] payload = legacy ? EncodeLegacyHostCheckpoint(saved) : EncodeHostCheckpoint(saved);
             HostCheckpoint loaded = DecodeHostCheckpoint(payload);
+#if RECOVERY_PICKUP_REFS && !HISTORICAL_CONTAINER_INPUTS
+            if (!legacy && !crest && count == 0)
+                CheckMissingDirectory("host", () => EncodeHostCheckpoint(saved), () => DecodeHostCheckpoint(payload) != null);
+#endif
             Check(loaded != null, label + " decoded");
             if (loaded == null) return;
             Check(loaded.id == saved.id && loaded.host == saved.host && loaded.epoch == 7 && loaded.layout == 17
@@ -272,6 +363,12 @@ namespace EtgMultiplayer
         {
             checks = failures = 0;
             Setup(new PlayerController(), true);
+#if RECOVERY_PICKUP_REFS
+            InstallContainerStock();
+#endif
+#if RECOVERY_PICKUP_REFS && !HISTORICAL_CONTAINER_INPUTS
+            CheckFixedEquipmentPrefixes();
+#endif
             foreach (int count in new[] { 0, 80, 416 })
                 foreach (bool crest in new[] { false, true })
                     foreach (bool legacy in new[] { false, true })

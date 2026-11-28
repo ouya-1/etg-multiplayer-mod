@@ -21,6 +21,8 @@ namespace EtgMultiplayer
         // In ground messages only: distinguishes stable external IDs from raw IDs
         // in pre-PR05 escrow datagrams stored by the client journal.
         internal const byte GroundExternalIdFlag = 0x80;
+        // PR05 already stamped templates and merges, but its Metronome extra[0] was still local.
+        internal const byte GroundExternalGunLinkFlag = 0x40;
         internal bool HasExternal { get; private set; }
         internal bool HasUnnamedExternal { get; private set; }
         internal bool HasWideLocalIds { get; private set; }
@@ -82,7 +84,9 @@ namespace EtgMultiplayer
             const ulong equipmentWireIds = 1UL << 3; // PR06 still published local inventory and active-item IDs.
             // Bit 4 was advertised by a published PR08 draft still sending raw world IDs.
             const ulong worldItemWireIds = (1UL << 4) | (1UL << 5); // NPC, chest/punchout rewards and coins.
-            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds | equipmentWireIds | worldItemWireIds;
+            // PR09 first advertised bit 6 for stamped 0x0E bodies; bit 7 adds the ground Metronome gun link.
+            const ulong recoveryPickupRefs = (1UL << 6) | (1UL << 7);
+            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds | equipmentWireIds | worldItemWireIds | recoveryPickupRefs;
             return map;
         }
 

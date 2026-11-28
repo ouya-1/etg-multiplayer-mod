@@ -262,8 +262,10 @@ namespace EtgMultiplayer
             // Invoke exactly the production writer used by settlement: its PR06 form had no
             // network flag. No substitute encoding on either side of the regression.
             var write = typeof(EtgMultiplayerPlugin).GetMethod("WriteRunStatsRecord",System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            object[] args = {row,12,2,stats};
-            write.Invoke(h,write.GetParameters().Length == 5 ? args.Concat(new object[]{true}).ToArray() : args);
+            object[] args = write.GetParameters().Select(p => p.DefaultValue).ToArray();
+            args[0] = row; args[1] = 12; args[2] = 2; args[3] = stats;
+            if (args.Length > 4) args[4] = true; // settlement's network flag; recovery-only arguments keep their defaults
+            write.Invoke(h,args);
             int start = 12 + StatsCardOffset + StatsCardItemsSize;
             string prefix = wire.Substring(0,wire.LastIndexOf(','));
             Check("fixed-card-only-complete-wire-ids", Encoding.ASCII.GetString(row,start,prefix.Length) == prefix);

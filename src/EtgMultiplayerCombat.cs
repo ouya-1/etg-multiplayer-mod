@@ -1528,7 +1528,8 @@ namespace EtgMultiplayer
         // 16 字节**参与者身份**（R12 计划 14.3.2），末尾 4 字节**参战时长**（R11 计划 14.3.7）。
         // 容量**在这里**判：这条记录有好几个入口（快照、结算、checkpoint 编码），定宽缓冲漏改一次
         // 就是一次"编译通过、T06-01 也通过、只有 lifecycle 才炸"的静默回归（§11.90 实测两处）。
-        private void WriteRunStatsRecord(byte[] packet, int offset, int slot, PlayerRunStats stats, bool network = false)
+        private void WriteRunStatsRecord(byte[] packet, int offset, int slot, PlayerRunStats stats, bool network = false,
+            string recoveryText = null, Func<int, int> recoveryCardId = null)
         {
             if (packet == null || offset < 0 || offset + StatsRecordSize > packet.Length)
                 throw new ArgumentException("run stats record does not fit: length="
@@ -1557,20 +1558,21 @@ namespace EtgMultiplayer
             // 快照都抛，伤害记账整条链跟着断）。起点与容量都从常量算，不写字面量。
             WriteRunStatsShares(packet, offset + StatsSharesOffset, stats);
             WriteRunStatsCard(packet, offset + StatsCardOffset, stats, pickupWireMap, network,
-                network ? StatsWireEquipment(stats.cardItemsText) : null);
+                network ? StatsWireEquipment(stats.cardItemsText) : recoveryText, recoveryCardId);
         }
 
         // 卡片区：24 个 id（每个 2 字节，0 表示空位）+ 32 字节资源串（UTF-8，不足位补零）。
         private static void WriteRunStatsCard(byte[] packet, int offset, PlayerRunStats stats,
-            CompatPickupWireMap map = null, bool network = false, string wireText = null)
+            CompatPickupWireMap map = null, bool network = false, string wireText = null, Func<int, int> recoveryCardId = null)
         {
             for (int i = 0; i < StatsMaxCardItems; i++)
             {
                 int id = i < stats.cardItems.Count ? stats.cardItems[i] : 0;
-                if (network && id != 0) id = Math.Max(0, CompatEquipmentRefs.MapId(map, id, true));
+                if (id != 0 && recoveryCardId != null) id = recoveryCardId(id);
+                else if (network && id != 0) id = Math.Max(0, CompatEquipmentRefs.MapId(map, id, true));
                 Array.Copy(BitConverter.GetBytes((ushort)(id & 0xFFFF)), 0, packet, offset + i * 2, 2);
             }
-            string items = (network ? wireText : stats.cardItemsText) ?? "";
+            string items = wireText ?? (network ? "" : stats.cardItemsText) ?? "";
             int length = items.Length < StatsCardItemsTextBytes ? items.Length
                 : Math.Max(0, items.LastIndexOf(',', StatsCardItemsTextBytes - 1));
             int textOffset = offset + StatsCardItemsSize;

@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using EtgMultiplayer;
 using UnityEngine;
+// Old NPC stubs carry only absence or opaque sentinels; they have no pickup references.
+#if RECOVERY_PICKUP_REFS
+using NpcFixtureDirectory = EtgMultiplayer.EtgMultiplayerPlugin.RecoveryPickupRefs;
+#else
+using NpcFixtureDirectory = System.Object;
+#endif
 
 namespace UnityEngine
 {
@@ -18,7 +24,16 @@ namespace UnityEngine
     public static class Debug { public static void LogError(string message) { Console.WriteLine("NATIVE " + message); } }
 }
 
-public class PickupObject { public GameObject gameObject = new GameObject(); }
+public class PickupObject { public int PickupObjectId; public GameObject gameObject = new GameObject(); }
+#if RECOVERY_PICKUP_REFS
+public class MetronomeItem : PassiveItem { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public class HealthPickup : PickupObject { }
+public class AmmoPickup : PickupObject { }
+public class KeyBulletPickup : PickupObject { }
+public class NPCCellKeyItem : PickupObject { }
+public class SilencerItem : PickupObject { }
+#endif
 public class Gun : PickupObject
 {
     public bool HasEverBeenAcquiredByPlayer;
@@ -45,7 +60,12 @@ public static class AkSoundEngine
 }
 public static class PickupObjectDatabase
 {
+#if RECOVERY_PICKUP_REFS
+    public static readonly List<PickupObject> Objects = new List<PickupObject>();
+    public static PickupObject GetById(int id) { return (uint)id < Objects.Count ? Objects[id] : null; }
+#else
     public static PickupObject GetById(int identifier) { throw new NotSupportedException("Equipment is outside this fixture."); }
+#endif
 }
 public class HealthHaver
 {
@@ -158,7 +178,9 @@ namespace EtgMultiplayer
         private static byte[] EncodePickupState(PickupState state) { throw Outside(); }
         private static PickupState DecodePickupState(byte[] packet, int offset, int length) { throw Outside(); }
 #endif
+#if !RECOVERY_PICKUP_REFS
         private static byte EquipmentKind(PickupObject pickup) { throw Outside(); }
+#endif
         private PickupObject CreateRecoveryItem(RecoveryEquipment item, PlayerController player) { throw Outside(); }
         private static bool RecoveryItemMounted(PickupObject pickup, PlayerController player) { throw Outside(); }
         private bool MountRecoveryItem(PickupObject pickup, RecoveryEquipment item, PlayerController player) { throw Outside(); }
@@ -180,23 +202,34 @@ namespace EtgMultiplayer
             if (crest != null) throw Outside();
         }
 #endif
-        private static void WriteVitalsRecord(byte[] bytes, int offset, byte slot, PlayerVitals vitals)
+#if RECOVERY_PICKUP_REFS
+        private static void WriteVitalsCore(byte[] bytes, int offset, int slot, PlayerVitals vitals)
+#else
+        private static void WriteVitalsRecord(byte[] bytes, int offset, int slot, PlayerVitals vitals)
+#endif
         {
-            bytes[offset] = slot;
+            bytes[offset] = (byte)slot;
             Array.Copy(BitConverter.GetBytes(vitals.Sentinel), 0, bytes, offset + 1, 4);
         }
+#if RECOVERY_PICKUP_REFS
+        private static PlayerVitals ReadVitalsCore(byte[] bytes, int offset, string equipment)
+        {
+            return new PlayerVitals { Sentinel = BitConverter.ToInt32(bytes, offset + 1), equipText = equipment };
+        }
+#else
         private static PlayerVitals ReadVitalsRecord(byte[] bytes, int offset)
         {
             return new PlayerVitals { Sentinel = BitConverter.ToInt32(bytes, offset + 1) };
         }
+#endif
         private static void WriteCheckpointStats(BinaryWriter writer, GameStats stats) { writer.Write(stats.Sentinel); }
         private static GameStats ReadCheckpointStats(BinaryReader reader) { return new GameStats { Sentinel = reader.ReadInt32() }; }
-        private static void WriteNpcContributions(BinaryWriter writer, List<NpcContribution> values)
+        private static void WriteNpcContributions(BinaryWriter writer, List<NpcContribution> values, NpcFixtureDirectory refs = null)
         {
             if (values.Count != 0) throw Outside();
             writer.Write((ushort)0);
         }
-        private static List<NpcContribution> ReadNpcContributions(BinaryReader reader)
+        private static List<NpcContribution> ReadNpcContributions(BinaryReader reader, NpcFixtureDirectory refs = null)
         {
             if (reader.ReadUInt16() != 0) throw Outside();
             return new List<NpcContribution>();
@@ -206,34 +239,36 @@ namespace EtgMultiplayer
             public static void WriteJournal(BinaryWriter writer, byte[] bytes) { writer.Write(bytes.Length); writer.Write(bytes); }
             public static byte[] ReadJournal(BinaryReader reader) { return reader.ReadBytes(reader.ReadInt32()); }
         }
+        private static void WriteNpcTradeJournal(BinaryWriter writer, byte[] bytes, NpcFixtureDirectory refs) { NpcTradeCodec.WriteJournal(writer, bytes); }
+        private static byte[] ReadNpcTradeJournal(BinaryReader reader, NpcFixtureDirectory refs) { return NpcTradeCodec.ReadJournal(reader); }
         private static void WriteAbsent(BinaryWriter writer, object value) { if (value != null) throw Outside(); writer.Write(false); }
         private static void ReadAbsent(BinaryReader reader) { if (reader.ReadBoolean()) throw Outside(); }
         private static void WriteNpcJailRecovery(BinaryWriter writer, NpcJailRecovery value) { WriteAbsent(writer, value); }
         private static NpcJailRecovery ReadNpcJailRecovery(BinaryReader reader) { ReadAbsent(reader); return null; }
-        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> values)
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> values, NpcFixtureDirectory refs = null)
         {
             if (values.Count != 0) throw Outside();
             writer.Write((ushort)0);
         }
-        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory, NpcFixtureDirectory refs = null)
         {
             if (reader.ReadUInt16() != 0) throw Outside();
             return new List<NpcGunslingTask>();
         }
         private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress value) { WriteAbsent(writer, value); }
         private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { ReadAbsent(reader); return null; }
-        private static void WriteGunSoulRecovery(BinaryWriter writer, GunSoulRecovery value) { WriteAbsent(writer, value); }
-        private static GunSoulRecovery ReadGunSoulRecovery(BinaryReader reader) { ReadAbsent(reader); return null; }
-        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery value) { WriteAbsent(writer, value); }
-        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader) { ReadAbsent(reader); return null; }
+        private static void WriteGunSoulRecovery(BinaryWriter writer, GunSoulRecovery value, NpcFixtureDirectory refs = null) { WriteAbsent(writer, value); }
+        private static GunSoulRecovery ReadGunSoulRecovery(BinaryReader reader, NpcFixtureDirectory refs = null) { ReadAbsent(reader); return null; }
+        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery value, NpcFixtureDirectory refs = null) { WriteAbsent(writer, value); }
+        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader, NpcFixtureDirectory refs = null) { ReadAbsent(reader); return null; }
         private static void WriteNpcShopPersonal(BinaryWriter writer, NpcShopPersonal value) { WriteAbsent(writer, value); }
         private static NpcShopPersonal ReadNpcShopPersonal(BinaryReader reader) { ReadAbsent(reader); return null; }
-        private static void WriteNpcWinchesterGames(BinaryWriter writer, List<NpcWinchesterGame> values)
+        private static void WriteNpcWinchesterGames(BinaryWriter writer, List<NpcWinchesterGame> values, NpcFixtureDirectory refs = null)
         {
             if (values.Count != 0) throw Outside();
             writer.Write(0x574e4332); writer.Write(0);
         }
-        private static List<NpcWinchesterGame> ReadNpcWinchesterGames(BinaryReader reader, RecoveryInventory inventory)
+        private static List<NpcWinchesterGame> ReadNpcWinchesterGames(BinaryReader reader, RecoveryInventory inventory, NpcFixtureDirectory refs = null)
         {
             if (reader.ReadInt32() != 0x574e4332 || reader.ReadInt32() != 0) throw Outside();
             return new List<NpcWinchesterGame>();

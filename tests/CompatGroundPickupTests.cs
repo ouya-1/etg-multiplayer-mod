@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using EtgMultiplayer;
 using UnityEngine;
 
@@ -8,22 +9,68 @@ using UnityEngine;
 namespace UnityEngine { public struct Vector2 { public float x,y; public Vector2(float x,float y){this.x=x;this.y=y;} } }
 namespace EtgMultiplayer
 {
+    public static class PickupObjectDatabase
+    {
+        public static List<PickupObject> items;
+        public static PickupObject GetById(int id) { return id >= 0 && id < items.Count ? items[id] : null; }
+    }
+    // Native MidGameSerialize emits either no link or [cached gun ID, sequential kills].
+    public class MetronomeItem : PassiveItem
+    {
+        public int? linkedGun;
+        public int kills;
+        public override void MidGameSerialize(List<object> data)
+        {
+            if (linkedGun.HasValue) { data.Add(linkedGun.Value); data.Add(kills); }
+        }
+    }
+    public class CustomMetronome : MetronomeItem { }
+    public class OpaquePassive : PassiveItem
+    {
+        public override void MidGameSerialize(List<object> data) { data.Add(830); data.Add(830); }
+    }
+    public static class ArkController { public static bool IsResettingPlayers; }
     public partial class EtgMultiplayerPlugin
     {
+        // Out-of-scope drop gates and persistence. Count calls so a refusal after
+        // persistence cannot pass for a pre-drop refusal.
+        bool sessionStarted=true, droppingGunSoulIntoPile, localDowned, settlementPending, settlementFinalized,
+            CheckpointLocalBlocked, ClientRecoveryBlocked, shareKeyConsumed;
+        int npcShopPurchasing, persisted;
+        static bool ReadShareKey(bool held){return false;}
+        PickupObject PrivatePickupToShare(){return null;}
+        bool PersistClientRecovery(){persisted++;return true;}
+        void LogBoth(string ignored){}
         const uint Magic=0x4D475445; const byte ProtocolRevision=255;
         const byte MsgPickupDrop=0x50, MsgPickupSpawn=0x51, MsgPickupRemove=0x53, MsgSellPickup=0x5D;
         const int NpcJailKeyId=392, PickupHeaderSize=40, PickupStateMinimum=31, MaxPickupStateBytes=900;
-        static EtgMultiplayerPlugin Instance; CompatPickupWireMap pickupWireMap;
+        private List<PickupObject> installed;
+        private static EtgMultiplayerPlugin current;
+        private static EtgMultiplayerPlugin Instance { get { return current; } set { current=value; PickupObjectDatabase.items=value.installed; } }
+        CompatPickupWireMap pickupWireMap;
+        Pr05PickupWireMap pr05Map;
         bool IsClient; int myFloor=1,hostFloorCounter=1;
         static bool IsFinite(float x){return !float.IsNaN(x) && !float.IsInfinity(x);}
         static int checks, failures;
         static void Check(bool value,string name){checks++; if(!value){failures++;Console.WriteLine("FAIL "+name);}}
-        static EtgMultiplayerPlugin End(int primary,int merge,bool addEarlierKey=false)
+        static EtgMultiplayerPlugin End(int primary,int merge,bool addEarlierKey=false,int hole=-1,bool missingLinkedKey=false)
         {
             var items=new List<PickupObject>(); for(int i=0;i<=Math.Max(primary,merge);i++) items.Add(null);
             items[0]=new Gun{PickupObjectId=0}; items[73]=new PickupObject{PickupObjectId=73}; items[primary]=new Gun {PickupObjectId=primary}; items[merge]=new Gun{PickupObjectId=merge};
-            var keys=new CompatPickupCatalog(); keys.Register("example:b",primary);keys.Register("example:a",merge);
+            items[1]=new Gun{PickupObjectId=1}; items[74]=new OpaquePassive{PickupObjectId=74};
+            items[119]=new MetronomeItem{PickupObjectId=119};
+            items[829]=new Gun{PickupObjectId=829}; // installed but never registered
+            var keys=new CompatPickupCatalog(); keys.Register(missingLinkedKey?"example:replacement":"example:b",primary);keys.Register("example:a",merge);
             if(addEarlierKey){items[11]=new Gun{PickupObjectId=11};keys.Register("example:0",11);}
+            if(hole>=0){
+                items[11]=new Gun{PickupObjectId=11};items[900]=new Gun{PickupObjectId=900};
+                keys.Register("example:hole",hole);keys.Register("example:other-hole",hole==11?900:11);
+                // A legitimate PR05 directory mark on an external template of the exact native class.
+                int template=hole==11?836:938;items[template]=new MetronomeItem{PickupObjectId=template};
+                keys.Register("example:z-metronome",template);
+                items[824]=new Gun{PickupObjectId=824};keys.Register("example:r",824);
+                items[76]=new CustomMetronome{PickupObjectId=76,linkedGun=830,kills=830};
+            }
             var map=CompatPickupWireMap.Build(items,keys);
             var old=PreGroundWireMap.Build(items,keys);
             byte[] oldOffer=new byte[80]; CompatCatalogHello.Write(oldOffer,64,old.CatalogStamp,old.LayoutStamp);
@@ -31,9 +78,103 @@ namespace EtgMultiplayer
             var beforeStamp=PreStampWireMap.Build(items,keys);
             CompatCatalogHello.Write(oldOffer,64,beforeStamp.CatalogStamp,beforeStamp.LayoutStamp);
             Check(!CompatCatalogHello.Matches(oldOffer,64,true,map.CatalogStamp,map.LayoutStamp),"pre-trailer-candidate-cannot-negotiate");
-            return new EtgMultiplayerPlugin{pickupWireMap=map};
+            return new EtgMultiplayerPlugin{pickupWireMap=map,pr05Map=Pr05PickupWireMap.Build(items,keys),installed=items};
         }
         static bool Same(byte[] a,byte[] b){if(a==null||b==null||a.Length!=b.Length)return false;for(int i=0;i<a.Length;i++)if(a[i]!=b[i])return false;return true;}
+        static void DroppedMetronome(Guid owner)
+        {
+            var sender=End(830,940,false,11); var receiver=End(940,830,false,900);
+            var metro=(MetronomeItem)sender.installed[119]; metro.SetPickedThisRun(true);
+            metro.kills=830; // also a valid local ID; must never be mapped
+            int operation; Vector2 xy;
+            foreach(int local in new[]{830,11})
+            {
+                int expected=local==830?940:900;
+                Instance=sender; metro.linkedGun=local;
+                var captured=CapturePickupState(metro);
+                Check(captured!=null && captured.extra.SequenceEqual(new object[]{local,830}),"metro-capture-local-"+local);
+                int calls=sender.persisted;
+                Check(EquipmentDropAllowedPrefix(metro) && sender.persisted==calls+1,"metro-valid-passes-pre-drop-"+local);
+                if(captured==null)continue;
+                var old=Pr05.Drop(captured,owner);
+                var packet=BuildPickupMessage(MsgPickupDrop,17,captured,new Vector2(2,3),owner,1);
+                Check(packet!=null,"metro-linked-drop-produced-"+local); if(packet==null)continue;
+                var saved=(byte[])packet.Clone(); int wire=sender.pickupWireMap.ToWirePickupId(local,true);
+                Check((packet[43]&0xc0)==0xc0 && packet.Length==old.Length+8 &&
+                    BitConverter.ToUInt64(packet,packet.Length-8)==sender.pickupWireMap.CatalogStamp &&
+                    BitConverter.ToInt32(packet,72)==wire,"metro-link-alone-stamps-external-packet-"+local);
+                Instance=receiver;
+                Check(receiver.installed[local] is Gun && receiver.pickupWireMap.ToWirePickupId(local,true)!=wire &&
+                    receiver.pickupWireMap.FromWirePickupId(wire,true)==expected,"metro-old-slot-is-valid-different-gun-"+local);
+                var read=ReadPickupMessage(packet,out operation,out xy);
+                Console.WriteLine("METRO sender="+local+" peer="+(read==null?"refused":string.Join(",",read.extra))+" expected="+expected+",830");
+                Check(read!=null && read.pickupId==119 && read.kind==2 && read.flags==1 &&
+                    read.extra.SequenceEqual(new object[]{expected,830}),"metro-link-resolves-key-not-other-valid-gun-"+local);
+                Check(operation==17 && xy.x==2 && xy.y==3 && packet[4]==MsgPickupDrop && packet[22]==1 &&
+                    new Guid(packet.Skip(24).Take(16).ToArray())==owner && Same(packet,saved) &&
+                    captured.extra.SequenceEqual(new object[]{local,830}),"metro-operation-owner-and-original-packet-"+local);
+                Check(ReadPickupMessage(old,out operation,out xy)==null,"metro-refuse-real-PR05-unmarked-raw-link-"+local);
+
+                // Synthesize the previous directory-only mark on a complete, valid PR05 payload:
+                // both the suggested wire ID and stamp are valid; only provenance is missing.
+                var oldMarked=new byte[old.Length+8]; Array.Copy(old,oldMarked,old.Length);
+                oldMarked[43]|=0x80; BitConverter.GetBytes((ushort)(oldMarked.Length-PickupHeaderSize)).CopyTo(oldMarked,20);
+                BitConverter.GetBytes(sender.pickupWireMap.CatalogStamp).CopyTo(oldMarked,old.Length);
+                BitConverter.GetBytes(wire).CopyTo(oldMarked,72);
+                Check(ReadPickupMessage(oldMarked,out operation,out xy)==null,"metro-old-directory-mark-is-not-a-typed-link-"+local);
+                if(local==830){
+                    var noKey=End(940,830,false,900,true); Instance=noKey;
+                    Check(ReadPickupMessage(saved,out operation,out xy)==null,"metro-link-only-refuses-different-key-set");
+                    Instance=receiver;
+                    // Use a registered external passive: the external bits and directory still match.
+                    foreach(int bad in new[]{65000,receiver.pickupWireMap.ToWirePickupId(938)}){
+                        var wrong=(byte[])saved.Clone();BitConverter.GetBytes(bad).CopyTo(wrong,72);
+                        Check(ReadPickupMessage(wrong,out operation,out xy)==null,"metro-refuse-unknown-or-nongun-wire-"+bad);
+                    }
+                    var cut=saved.Take(saved.Length-1).ToArray();
+                    BitConverter.GetBytes((ushort)(cut.Length-PickupHeaderSize)).CopyTo(cut,20);
+                    Check(ReadPickupMessage(cut,out operation,out xy)==null,"metro-refuse-truncated-packet");
+                }
+            }
+            foreach(int? stock in new int?[]{0,1,null}){
+                Instance=sender;metro.linkedGun=stock;var captured=CapturePickupState(metro);
+                var packet=captured==null?null:BuildPickupMessage(MsgPickupDrop,17,captured,new Vector2(2,3),owner,1);
+                var old=captured==null?null:Pr05.Drop(captured,owner); Instance=receiver;
+                var read=old==null?null:ReadPickupMessage(old,out operation,out xy);
+                Check(packet!=null && Same(packet,old) && (packet[43]&0xc0)==0 && read!=null &&
+                    read.extra.SequenceEqual(stock.HasValue?new object[]{stock.Value,830}:new object[0]),"metro-old-stock-and-empty-compatible-"+(stock.HasValue?stock.ToString():"empty"));
+            }
+            Instance=sender;
+            foreach(int bad in new[]{829,74}){ // installed unnamed gun; installed named non-gun
+                metro.linkedGun=bad; int calls=sender.persisted;
+                Check(CapturePickupState(metro)==null,"metro-capture-refuses-unsendable-"+bad);
+                Check(!EquipmentDropAllowedPrefix(metro) && sender.persisted==calls,"metro-stops-before-native-drop-and-persist-"+bad);
+                var raw=CapturePickupStateCore(metro);
+                Check(BuildPickupMessage(MsgPickupDrop,17,raw,new Vector2(2,3),owner,1)==null,"metro-no-packet-for-unsendable-"+bad);
+            }
+            Instance=sender;
+            var oldTemplate=(MetronomeItem)sender.installed[836];oldTemplate.SetPickedThisRun(true);
+            foreach(int link in new[]{824,11,0}){
+                oldTemplate.linkedGun=link;oldTemplate.kills=830;Instance=sender;
+                var old=Pr05.Drop(CapturePickupStateCore(oldTemplate),owner);Instance=receiver;
+                var read=ReadPickupMessage(old,out operation,out xy);
+                Check((old[43]&0xc0)==0x80 && (link==0
+                    ? read!=null && read.pickupId==938 && read.extra.SequenceEqual(new object[]{0,830})
+                    : read==null),"PR05-template-mark-cannot-authorize-raw-external-link-"+link);
+            }
+            foreach(int id in new[]{74,76}){
+                Instance=sender;var opaque=CapturePickupState(sender.installed[id]);
+                var plain=BuildPickupMessage(MsgPickupDrop,17,opaque,new Vector2(2,3),owner,1);
+                Instance=receiver; var unchanged=plain==null?null:ReadPickupMessage(plain,out operation,out xy);
+                Check(unchanged!=null && unchanged.extra.SequenceEqual(new object[]{830,830}) && (plain[43]&0xc0)==0,"other-passive-or-subclass-same-extra-is-opaque-"+id);
+            }
+            foreach(int mainId in new[]{830,0}){ // existing PR05 mark: external template alone, external merge alone
+                Instance=sender;var gun=new PickupState{pickupId=mainId,kind=1,flags=1};if(mainId==0)gun.mergedGunIds.Add(830);
+                var old=Pr05.Drop(gun,owner);Instance=receiver;var read=ReadPickupMessage(old,out operation,out xy);
+                Check((old[43]&0xc0)==0x80 && read!=null && read.pickupId==(mainId==0?0:940) &&
+                    read.mergedGunIds.SequenceEqual(mainId==0?new[]{940}:new int[0]),"PR05-stamped-gun-template-or-merge-remains-readable-"+mainId);
+            }
+        }
         static int Main()
         {
             var host=End(830,837);var client=End(940,927); Guid owner=new Guid("10000000-0000-0000-0000-000000000019");
@@ -119,6 +260,7 @@ namespace EtgMultiplayer
             unknown.mergedGunIds.Clear();unknown.mergedGunIds.Add(73);
             Check(host.BuildForGroundTest(MsgPickupSpawn,unknown,owner)==null,"no-send-non-gun-merge");
             Check(Same(EncodePickupState(state),disk),"no-persistence-mutation");
+            DroppedMetronome(owner);
             Console.WriteLine("checks="+checks+" failures="+failures);return failures==0?0:1;
         }
     }

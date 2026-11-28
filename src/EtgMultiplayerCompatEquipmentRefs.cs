@@ -16,7 +16,7 @@ namespace EtgMultiplayer
             return item is Gun || item is PlayerItem || item is PassiveItem ? mapped : -1;
         }
 
-        internal static string MapText(CompatPickupWireMap map, string text, bool toWire)
+        internal static string MapText(CompatPickupWireMap map, string text, bool toWire, bool stockOnly = false)
         {
             if (string.IsNullOrEmpty(text)) return text;
             StringBuilder changed = null;
@@ -33,7 +33,7 @@ namespace EtgMultiplayer
                 }
                 if (at == start) return null;
                 int mapped = MapId(map, id, toWire);
-                if (mapped < 0) return null;
+                if (mapped < 0 || (stockOnly && (id >= CompatPickupWireMap.FirstExternal || id != mapped))) return null;
                 if (mapped != id)
                 {
                     if (changed == null) changed = new StringBuilder(text.Length);

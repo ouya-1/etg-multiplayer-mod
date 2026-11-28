@@ -427,7 +427,7 @@ namespace EtgMultiplayer
             return MeterWire.Read(reportPacket[8 + MeterWire.StatusOffsetInCore]);
         }
 
-        private static void WriteVitalsRecord(byte[] packet, int offset, int slot, PlayerVitals vitals)
+        private static void WriteVitalsRecord(byte[] packet, int offset, int slot, PlayerVitals vitals, string equipment = null)
         {
             // 容量在**这里**判（§11.91 给 `WriteRunStatsRecord` 立的同一条规矩）：这条记录有好几个
             // 入口（生命上报、快照广播、checkpoint/恢复日志编码、恢复握手回包），定宽缓冲漏改一次
@@ -441,7 +441,7 @@ namespace EtgMultiplayer
             // （实测 `20260918-153558-418`：B/C/D 的最终统计一直收不到）。
             // 本机自己那一槽由调用方在填记录之前保证 `equipText` 是新鲜的。
             Array.Clear(packet, offset + VitalsCoreSize, VitalsEquipBytes);
-            string text = vitals.equipText ?? "";
+            string text = equipment ?? vitals.equipText ?? "";
             if (text.Length >= VitalsEquipBytes)
             {
                 int end = text.LastIndexOf(',', VitalsEquipBytes - 1);

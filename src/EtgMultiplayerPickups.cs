@@ -498,7 +498,7 @@ namespace EtgMultiplayer
             Guid winner, byte slot)
         {
             if (Instance == null || Instance.pickupWireMap == null) return null;
-            byte[] encoded = EncodePickupStateCore(state, (value, gun) => Instance.pickupWireMap.ToWirePickupId(value, gun));
+            byte[] encoded = EncodePickupStateCore(state, Instance.pickupWireMap);
             if (encoded == null) return null;
             bool external = (encoded[3] & CompatPickupWireMap.GroundExternalIdFlag) != 0;
             int length = encoded.Length + (external ? sizeof(ulong) : 0);
@@ -550,8 +550,7 @@ namespace EtgMultiplayer
                 if (length < PickupStateMinimum || BitConverter.ToUInt64(packet, PickupHeaderSize + length)
                     != Instance.pickupWireMap.CatalogStamp) return null;
             }
-            return DecodePickupStateCore(packet, PickupHeaderSize, length,
-                (value, gun) => Instance.pickupWireMap.FromWirePickupId(value, gun));
+            return DecodePickupStateCore(packet, PickupHeaderSize, length, Instance.pickupWireMap);
         }
 
         private static byte[] BuildPickupControl(byte type, int id)

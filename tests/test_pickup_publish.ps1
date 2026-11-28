@@ -75,9 +75,11 @@ try {
         } else { $text = [IO.File]::ReadAllText((Join-Path $source $file)) }
         $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
         $names = $members[$file]
+        if ($file -eq 'EtgMultiplayerCompatWireMap.cs' -and $text.Contains('GroundExternalGunLinkFlag')) { $names += 'GroundExternalGunLinkFlag' }
         if ($file -eq 'EtgMultiplayerPickupState.cs') {
             $encoder = if ($text.Contains('EncodePickupStateCore(')) { 'EncodePickupStateCore' } else { 'EncodePickupState' }
             if ($encoder -eq 'EncodePickupStateCore') { $names += @('PickupStateMinimum', 'PickupStateEncodedSize') }
+            if ($text.Contains('TryMetronomeGun(')) { $names += @('TryMetronomeGun','TryMetronomeLayout') }
             $names += $encoder
             $result.instrumentation += "${encoder} entry: publishEncodeCalls++"
         }
@@ -102,7 +104,7 @@ try {
         }
     }
     $null = $projection.AppendLine('} public static class WireProtocol { ' + $wireRevision + ' }')
-    if ($mapFields.Count) { $null = $projection.AppendLine('internal static class CompatPickupWireMap { ' + ($mapFields -join "`n") + ' }') }
+    if ($mapFields.Count) { $null = $projection.AppendLine('internal sealed partial class CompatPickupWireMap { ' + ($mapFields -join "`n") + ' }') }
     $null = $projection.AppendLine('}')
     [IO.File]::WriteAllText($generated[0], $projection.ToString(), [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
