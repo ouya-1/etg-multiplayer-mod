@@ -97,7 +97,7 @@ namespace EtgMultiplayer
         {
             if (shadowActionDepth > 0 || shadowEffectDepth > 0 || sourceName == ShadowPlayerActorName)
                 return true;
-            return health != null && IsShadowPlayer(health.aiActor);
+            return health != null && IsShadowPlayer(health.gameActor);
         }
 
         internal static void ForgetShadowProjectile(Projectile p)
@@ -478,7 +478,6 @@ namespace EtgMultiplayer
                 pc.enabled = false;
                 go.name = "EtgmShadowPlayer_slot" + p.assignedSlot;
                 pc.ActorName = ShadowPlayerActorName;
-                pc.characterIdentity = (PlayableCharacters)p.charIdentity;
 
                 AkAudioListener[] listeners = go.GetComponentsInChildren<AkAudioListener>(true);
                 for (int i = 0; i < listeners.Length; i++)

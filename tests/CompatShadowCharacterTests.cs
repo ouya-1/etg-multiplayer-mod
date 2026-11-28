@@ -1,7 +1,6 @@
 // Offline CLR test fixture for PR11 (custom shadow character appearance fallback).
-// Compiles the real CreateShadowPeerRig / TickShadowPlayer / neutralization members
-// extracted from src/EtgMultiplayerShadowPlayer.cs together with
-// src/EtgMultiplayerCompatShadowCharacter.cs (when present; baseline lacks it).
+// Runs the actual ghost creation, costume/animation/color replay and hidden gun rig
+// members against offline scene/tk2d boundaries (see CompatShadowCharacterVisualTests.cs).
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -30,6 +29,7 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 zero;
+        public string ToString(string format) { return ToString(); }
     }
 
     public class Object
@@ -78,6 +78,8 @@ namespace UnityEngine
     public class Component : Object
     {
         public GameObject gameObject;
+        public Transform transform { get { return gameObject.transform; } }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
     }
 
     public class Behaviour : Component
@@ -85,17 +87,17 @@ namespace UnityEngine
         public bool enabled = true;
     }
 
-    public class Transform : Component
+    public partial class Transform : Component
     {
         public Vector3 position;
     }
 
-    public class Renderer : Component
+    public partial class Renderer : Component
     {
         public bool enabled = true;
     }
 
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         public readonly Transform transform = new Transform();
         public PlayerController playerController;
@@ -112,29 +114,17 @@ namespace UnityEngine
 
         public T GetComponent<T>() where T : class
         {
-            if (typeof(T) == typeof(PlayerController)) return playerController as T;
-            return null;
+            return VisualComponent<T>();
         }
 
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
         {
-            if (typeof(T) == typeof(AkAudioListener))
-            {
-                AkAudioListener[] arr = new AkAudioListener[listeners.Count];
-                for (int i = 0; i < listeners.Count; i++) arr[i] = listeners[i];
-                return arr as T[];
-            }
-            if (typeof(T) == typeof(Renderer))
-            {
-                Renderer[] arr = new Renderer[renderers.Count];
-                for (int i = 0; i < renderers.Count; i++) arr[i] = renderers[i];
-                return arr as T[];
-            }
-            return new T[0];
+            return VisualComponentsInChildren<T>().ToArray();
         }
 
         public GameObject CloneForFixture()
         {
+            if (onClone != null) onClone();
             GameObject clone = new GameObject(this.name);
             clone.sourcePrefabTag = this.sourcePrefabTag;
             if (this.playerController != null)
@@ -146,8 +136,9 @@ namespace UnityEngine
                 pc.stats = new PlayerStats();
                 pc.stats.BaseStatValues.Add(1.0f);
                 pc.stats.BaseStatValues.Add(7.0f);
-                pc.healthHaver = new HealthHaver();
-                pc.healthHaver.aiActor = pc;
+                pc.healthHaver = new HealthHaver { gameActor = pc };
+                pc.minimapIconPrefab = playerController.minimapIconPrefab;
+                pc.AlternateCostumeLibrary = playerController.AlternateCostumeLibrary;
                 pc.specRigidbody = new SpeculativeRigidbody();
                 pc.sprite = new tk2dBaseSprite();
                 clone.playerController = pc;
@@ -156,6 +147,7 @@ namespace UnityEngine
                 clone.listeners.Add(new AkAudioListener { gameObject = clone });
             for (int i = 0; i < this.renderers.Count; i++)
                 clone.renderers.Add(new Renderer { gameObject = clone, enabled = true });
+            CloneVisualChildrenInto(clone);
             return clone;
         }
     }
@@ -163,12 +155,16 @@ namespace UnityEngine
     public static class Mathf
     {
         public static float Max(float a, float b) { return a > b ? a : b; }
+        public static int Abs(int v) { return Math.Abs(v); }
+        public static float Min(float a, float b) { return Math.Min(a,b); }
+        public static int Clamp(int v, int min, int max) { return Math.Min(max,Math.Max(v,min)); }
         public static int FloorToInt(float n) { return (int)Math.Floor(n); }
     }
 
     public static class Time
     {
         public static int frameCount = 1;
+        public static float unscaledTime = 1;
     }
 }
 
@@ -226,7 +222,8 @@ public class PlayerStats
 
 public class HealthHaver : Behaviour
 {
-    public GameActor aiActor;
+    public AIActor aiActor { get { return gameActor as AIActor; } }
+    public GameActor gameActor;
     public float maxHealth;
     public float currentHealth;
     public bool IsVulnerable = true;
@@ -258,7 +255,7 @@ public class PhysicsEngine
     public void Deregister(SpeculativeRigidbody body) { Deregistered.Add(body); }
 }
 
-public class tk2dBaseSprite
+public partial class tk2dBaseSprite : MonoBehaviour
 {
     public bool FlipX;
 }
@@ -275,7 +272,8 @@ public class GunInventory
     public GunInventory(PlayerController owner) { this.owner = owner; }
 }
 
-public class GameActor : Behaviour
+public class AIActor : GameActor { }
+public class GameActor : MonoBehaviour
 {
     public string ActorName;
 }
@@ -294,6 +292,9 @@ public class PlayerController : GameActor
     public SpeculativeRigidbody specRigidbody;
     public tk2dBaseSprite sprite;
     public RoomHandler m_currentRoom;
+    public GameObject minimapIconPrefab;
+    public tk2dSpriteAnimation AlternateCostumeLibrary;
+    public tk2dSpriteAnimator spriteAnimator { get { return sprite.GetComponent<tk2dSpriteAnimator>(); } }
 }
 
 public class Projectile : UnityEngine.Object
@@ -314,6 +315,7 @@ public class GameManager
     public static bool HasInstance = true;
     public static GameManager Instance = new GameManager();
     public Dungeon Dungeon;
+    public PlayerController PrimaryPlayer;
 }
 
 public static class CharacterSelectController
@@ -355,6 +357,11 @@ namespace EtgMultiplayer
         {
             public byte assignedSlot = 1;
             public byte charIdentity;
+            public byte presClip, presFrame;
+            public float presSprX;
+            public bool remoteAltCostume, hasRemoteOverrideColor, hasRemoteFlatColor, remoteOverrideColorShown, remoteFlatColorShown;
+            public Color remoteOverrideColor, remoteFlatColor, remoteOverrideColorShownValue, remoteFlatColorShownValue;
+            public Vector3 lastPos;
             public byte remoteGunState;
             public byte remotePhase;
             public bool presGunPlayed;
@@ -416,6 +423,7 @@ namespace EtgMultiplayer
                 pc.gameObject = prefab;
                 pc.characterIdentity = id;
                 prefab.playerController = pc;
+                AddVisuals(prefab,(int)id);
             }
             prefab.listeners.Add(new AkAudioListener { gameObject = prefab });
             prefab.renderers.Add(new Renderer { gameObject = prefab, enabled = true });
@@ -450,6 +458,8 @@ namespace EtgMultiplayer
                 BraveResources.Table["PlayerVanilla_" + c.ToString()] =
                     MakeCharacterPrefab("VanillaPrefab_" + c.ToString(), c, true);
             }
+            BraveResources.Table["PlayerCoopShip"] = MakeCharacterPrefab("CoopShip", PlayableCharacters.Pilot, true);
+            GameManager.Instance.PrimaryPlayer = BraveResources.Table["PlayerVanilla_Guide"].CloneForFixture().playerController;
         }
 
         private static int passed;
@@ -483,14 +493,18 @@ namespace EtgMultiplayer
         {
             if (rig == null || rig.pc == null || rig.root == null) return "rig/pc/root is null";
             if (rig.charIdentity != expectedIdentity) return "rig.charIdentity=" + rig.charIdentity + " expected=" + expectedIdentity;
-            if ((int)rig.pc.characterIdentity != expectedIdentity) return "pc.characterIdentity=" + (int)rig.pc.characterIdentity + " expected=" + expectedIdentity;
+            if (rig.pc.characterIdentity != PlayableCharacters.Pilot) return "custom gun owner must remain Pilot";
             if (!IsShadowPlayer(rig.pc)) return "pc not in shadowPlayerSet";
             if (rig.pc.enabled) return "pc.enabled must be false";
             if (rig.pc.ActorName != ShadowPlayerActorName) return "unexpected ActorName=" + rig.pc.ActorName;
             if (ShadowPlayerStartPrefix(rig.pc)) return "StartPrefix must suppress shadow player Start";
             if (ShadowPlayerRecalculateStatsPrefix(rig.pc.stats, rig.pc)) return "RecalculateStatsPrefix must suppress shadow player stats";
             if (rig.pc.stats.StatValues == null || rig.pc.stats.StatValues.Count != 2) return "base stats not copied";
+            if (rig.pc.healthHaver.aiActor != null) return "PlayerController is not an AIActor";
             if (!ShadowPlayerSuppressesDamage(rig.pc.healthHaver, "enemy")) return "damage not suppressed on shadow player";
+            if (ShadowPlayerSuppressesDamage(new HealthHaver { gameActor = new AIActor() }, "enemy") ||
+                ShadowPlayerSuppressesDamage(new HealthHaver { gameActor = GameManager.Instance.PrimaryPlayer }, "enemy"))
+                return "unrelated enemy or local player damage suppressed";
             if (rig.pc.healthHaver.IsVulnerable) return "healthHaver.IsVulnerable must be false";
             if (!rig.pc.healthHaver.PreventAllDamage) return "healthHaver.PreventAllDamage must be true";
             if (rig.pc.healthHaver.enabled) return "healthHaver.enabled must be false";
@@ -498,8 +512,8 @@ namespace EtgMultiplayer
             if (rig.pc.specRigidbody.CollideWithTileMap) return "specRigidbody.CollideWithTileMap must be false";
             if (rig.pc.specRigidbody.enabled) return "specRigidbody.enabled must be false";
             if (!PhysicsEngine.Instance.Deregistered.Contains(rig.pc.specRigidbody)) return "specRigidbody not deregistered";
-            for (int i = 0; i < rig.root.renderers.Count; i++)
-                if (rig.root.renderers[i].enabled) return "renderer[" + i + "] still enabled";
+            foreach (Renderer renderer in rig.root.GetComponentsInChildren<Renderer>(true))
+                if (renderer.enabled) return "renderer still enabled on " + renderer.gameObject.name;
             for (int i = 0; i < rig.root.listeners.Count; i++)
                 if (!rig.root.listeners[i].destroyed) return "listener[" + i + "] not destroyed";
             if (creatingShadowPlayer || shadowActionDepth != 0) return "shadow creation depth leaked";
@@ -512,6 +526,7 @@ namespace EtgMultiplayer
         {
             string filter = args != null && args.Length > 0 ? args[0] : "all";
 
+            VisibleCases();
             // 1. Positive: Vanilla 0..10 keep original path
             Check("vanilla-all-0-to-10-original-path", delegate
             {
@@ -563,18 +578,19 @@ namespace EtgMultiplayer
                     return "expected Pilot fallback, got=" + rig.root.sourcePrefabTag;
                 if (p.charIdentity != (byte)PlayableCharacters.Ninja || rig.charIdentity != (byte)PlayableCharacters.Ninja)
                     return "real identity not preserved";
-                if (rig.pc.characterIdentity != PlayableCharacters.Ninja)
-                    return "pc.characterIdentity not preserved";
+                if (rig.pc.characterIdentity != PlayableCharacters.Pilot)
+                    return "fallback gun owner is not Pilot";
                 return null;
             });
 
-            // 4. Positive: Custom >10 registered prefab uses registered prefab (11, 42, 255)
-            Check("custom-registered-uses-custom-prefab", delegate
+            // The registered template must never become an instantiated gun owner.
+            Check("custom-registered-gun-rig-never-runs-template", delegate
             {
 #if !HAS_COMPAT_SHADOW_CHAR
                 return "CompatApi.RegisterShadowCharacterPrefab missing on baseline";
 #else
-                byte[] ids = new byte[] { 11, 42, 255 };
+                byte[] ids = new byte[] { 11, 42, 254 };
+                int awakes = 0;
                 EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
                 GameObject ghost = new GameObject("ghost");
                 for (int i = 0; i < ids.Length; i++)
@@ -582,6 +598,7 @@ namespace EtgMultiplayer
                     byte id = ids[i];
                     string tag = "CustomPrefab_" + id;
                     GameObject custom = MakeCharacterPrefab(tag, (PlayableCharacters)id, true);
+                    custom.onClone = delegate { awakes++; };
                     if (!CompatApi.RegisterShadowCharacterPrefab(id, custom))
                         return "failed to register custom id=" + id;
                     GameObject queried;
@@ -591,9 +608,10 @@ namespace EtgMultiplayer
                     Peer p = new Peer { assignedSlot = (byte)(i + 1), charIdentity = id };
                     ShadowPeerRig rig = plugin.CreateShadowPeerRig(p, ghost);
                     if (rig == null) return "null rig for registered custom id=" + id;
-                    if (rig.root.sourcePrefabTag != tag)
-                        return "id=" + id + " got=" + rig.root.sourcePrefabTag + " expected=" + tag;
-                    if (p.charIdentity != id || rig.charIdentity != id || (int)rig.pc.characterIdentity != id)
+                    if (awakes != 0) return "registered clone callback fired " + awakes + " times; owner=" + rig.root.sourcePrefabTag;
+                    if (rig.root.sourcePrefabTag != "VanillaPrefab_Pilot" || rig.pc.characterIdentity != PlayableCharacters.Pilot)
+                        return "wrong hidden gun owner for " + id;
+                    if (p.charIdentity != id || rig.charIdentity != id)
                         return "real custom identity lost for id=" + id;
                 }
                 if (CharacterSelectController.InvalidEnumCalls != 0)
@@ -646,7 +664,7 @@ namespace EtgMultiplayer
             // 7. Positive: Unregistered custom >10 falls back to vanilla Pilot shell & preserves identity
             Check("custom-unregistered-falls-back-to-vanilla-shell", delegate
             {
-                byte[] ids = new byte[] { 11, 77, 200, 255 };
+                byte[] ids = new byte[] { 11, 77, 200, 254 };
                 EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
                 GameObject ghost = new GameObject("ghost");
                 for (int i = 0; i < ids.Length; i++)
@@ -659,7 +677,7 @@ namespace EtgMultiplayer
                         return "id=" + id + " expected VanillaPrefab_Pilot, got=" + rig.root.sourcePrefabTag;
                     if (p.charIdentity != id) return "p.charIdentity mutated for id=" + id;
                     if (rig.charIdentity != id) return "rig.charIdentity lost for id=" + id;
-                    if ((int)rig.pc.characterIdentity != id) return "pc.characterIdentity lost for id=" + id;
+                    if (rig.pc.characterIdentity != PlayableCharacters.Pilot) return "gun owner is not Pilot for " + id;
                 }
                 if (CharacterSelectController.InvalidEnumCalls != 0)
                     return "GetCharacterPathFromIdentity called with invalid enum";
@@ -765,16 +783,18 @@ namespace EtgMultiplayer
 #endif
             });
 
-            // 14. Negative: Reject >255 out-of-wire-range IDs in registration & query
+            // 14. Neither the unknown sentinel nor out-of-byte values can register.
             Check("reject-over-byte-character-id-registration", delegate
             {
 #if !HAS_COMPAT_SHADOW_CHAR
                 return "CompatApi.RegisterShadowCharacterPrefab missing on baseline";
 #else
                 GameObject valid = MakeCharacterPrefab("ValidCustom", (PlayableCharacters)42, true);
+                if (CompatApi.RegisterShadowCharacterPrefab(255, valid)) return "accepted unknown sentinel 255";
                 if (CompatApi.RegisterShadowCharacterPrefab(256, valid)) return "accepted 256";
                 if (CompatApi.RegisterShadowCharacterPrefab(int.MaxValue, valid)) return "accepted int.MaxValue";
                 GameObject got;
+                if (CompatApi.TryGetShadowCharacterPrefab(255, out got) || got != null) return "TryGet accepted 255";
                 if (CompatApi.TryGetShadowCharacterPrefab(256, out got) || got != null) return "TryGet accepted 256";
                 return null;
 #endif
@@ -840,7 +860,7 @@ namespace EtgMultiplayer
                 ShadowPeerRig rig = plugin.CreateShadowPeerRig(p, new GameObject("ghost"));
                 if (rig == null || rig.root.sourcePrefabTag != "VanillaPrefab_Pilot")
                     return "destroyed custom prefab did not fall back to Pilot";
-                if (rig.charIdentity != 61 || (int)rig.pc.characterIdentity != 61)
+                if (rig.charIdentity != 61 || rig.pc.characterIdentity != PlayableCharacters.Pilot)
                     return "identity lost on destroyed-prefab fallback";
                 return null;
 #endif
@@ -863,14 +883,14 @@ namespace EtgMultiplayer
                 ShadowPeerRig rig = plugin.CreateShadowPeerRig(p, new GameObject("ghost"));
                 if (rig == null || rig.root.sourcePrefabTag != "VanillaPrefab_Pilot")
                     return "stripped custom prefab did not fall back to Pilot";
-                if (rig.charIdentity != 62 || (int)rig.pc.characterIdentity != 62)
+                if (rig.charIdentity != 62 || rig.pc.characterIdentity != PlayableCharacters.Pilot)
                     return "identity lost on stripped-prefab fallback";
                 return null;
 #endif
             });
 
-            // 20. Negative/Out-of-bounds: ResolvePrefab on negative & >255 falls back safely without invalid enum lookup
-            Check("resolve-negative-and-out-of-bounds-falls-back-safely", delegate
+            // Out-of-range values do not resolve a gun owner or reach the native enum lookup.
+            Check("out-of-range-has-no-rig", delegate
             {
 #if !HAS_COMPAT_SHADOW_CHAR
                 return "CompatShadowCharacter.ResolvePrefab missing on baseline";
@@ -879,8 +899,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < badIds.Length; i++)
                 {
                     GameObject resolved = CompatShadowCharacter.ResolvePrefab(badIds[i]);
-                    if (resolved == null || resolved.sourcePrefabTag != "VanillaPrefab_Pilot")
-                        return "badId=" + badIds[i] + " did not fall back to Pilot";
+                    if (resolved != null) return "badId=" + badIds[i] + " acquired a rig";
                 }
                 if (CharacterSelectController.InvalidEnumCalls != 0)
                     return "GetCharacterPathFromIdentity called with invalid enum";
@@ -895,7 +914,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
                 Peer p = new Peer { assignedSlot = 2, charIdentity = 77 };
                 ShadowPeerRig rig = plugin.CreateShadowPeerRig(p, new GameObject("ghost"));
-                if (rig != null) return "expected null when all resources missing";
+                if (rig != null || plugin.MakeGhost(p) != null) return "missing Pilot must not be replaced with the receiver's character";
                 if (creatingShadowPlayer || shadowActionDepth != 0) return "state leaked on null fallback";
                 return null;
             });

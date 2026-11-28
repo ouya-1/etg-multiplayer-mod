@@ -1,12 +1,19 @@
 #requires -Version 7.0
-param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [switch]$NegativeControls)
+param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [switch]$NegativeControls, [string]$SourceRevision)
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Resolve-Path -LiteralPath $SourceRoot).Path 'src'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
+function Get-Source([string]$file) {
+    if (!$SourceRevision) { return [IO.File]::ReadAllText((Join-Path $src $file)) }
+    $lines = git -C $SourceRoot show "${SourceRevision}:src/$file"
+    if ($LASTEXITCODE) { throw "Cannot read $SourceRevision $file" }
+    $lines -join "`n"
+}
+
 function Get-Members([string]$file, [string[]]$names, [string]$parent = 'EtgMultiplayerPlugin') {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src $file))).GetRoot()
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-Source $file)).GetRoot()
     $type = @($tree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $parent })
     foreach ($name in $names) {
         $nodes = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name) })
@@ -41,18 +48,20 @@ $members = @(
         'TickShadowPlayer',
         'DestroyShadowPeer'
     )
+    Get-Members 'EtgMultiplayerMod.cs' @('MakeGhost', 'MakeFallbackGhost', 'PrefabBodyAnimator', 'DriveGhostAnimation', 'ApplyRemoteCostume', 'GhostCostume', 'ghostCostumes', 'costumeSwaps', 'ghostShips', 'shipShaders', 'shipPalettes', 'loggedPlayerStructure', 'ghostPokeLogAt', 'ghostShipLogAt', 'ghostFrameNudgeAt', 'GhostFrameNudgeSeconds', 'ghostFrameNudges', 'ApplyRemoteOverrideColor', 'remoteOverrideColorApplied', 'remoteFlatColorApplied', 'RestoreRemoteGhostFormMaterial')
+    Get-Members 'EtgMultiplayerPlayerPresentation.cs' @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'FindBodySprite', 'FindBodyAnimator')
 )
 
-$compatCharPath = Join-Path $src 'EtgMultiplayerCompatShadowCharacter.cs'
-$hasCompatChar = Test-Path -LiteralPath $compatCharPath -PathType Leaf
-$compatCharSource = if ($hasCompatChar) { [IO.File]::ReadAllText($compatCharPath) } else { '' }
+$compatFile = 'EtgMultiplayerCompatShadowCharacter.cs'
+$hasCompatChar = if ($SourceRevision) { [bool](git -C $SourceRoot ls-tree $SourceRevision -- "src/$compatFile") } else { Test-Path -LiteralPath (Join-Path $src $compatFile) }
+$compatCharSource = if ($hasCompatChar) { Get-Source $compatFile } else { '' }
 $fixture = Join-Path $PSScriptRoot 'CompatShadowCharacterTests.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$projection = "using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }"
+$projection = "using System; using System.Text; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }"
 
 $out = Join-Path ([IO.Path]::GetTempPath()) ('etgm-shadow-char-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $out
-"MODE=offline-csharp5 CLR; source=$src; hasCompatChar=$hasCompatChar; output=$out"
+"MODE=offline-csharp5 CLR; source=$src; revision=$(if ($SourceRevision) { $SourceRevision } else { 'worktree' }); output=$out"
 $owner = (Get-Acl -LiteralPath $out).Owner
 $slice = Join-Path $out 'Members.cs'
 $policy = Join-Path $out 'CompatShadowCharacter.cs'
@@ -65,7 +74,7 @@ function Build-Fixture([string]$body, [string]$rules, [bool]$withCompat) {
         [IO.File]::WriteAllText($policy, $rules)
         $argsList += @('/define:HAS_COMPAT_SHADOW_CHAR', $policy)
     }
-    $argsList += @($slice, $fixture)
+    $argsList += @($slice, $fixture, (Join-Path $PSScriptRoot 'CompatShadowCharacterVisualTests.cs'))
     & $compiler @argsList
     if ($LASTEXITCODE) { throw 'Fixture compile failed; not a behavioral negative control.' }
 }
@@ -83,23 +92,24 @@ try {
     if ($NegativeControls) {
         if (-not $hasCompatChar) { throw 'NegativeControls requires candidate with EtgMultiplayerCompatShadowCharacter.cs' }
         foreach ($control in @(
-            @('Members', 'if (!ShadowPlayerGunsEnabled || GhostWantsShip() || p == null || ghost == null)', 'if (!ShadowPlayerGunsEnabled || GhostWantsShip() || p == null || ghost == null || p.charIdentity > 10)', 'custom-unregistered-falls-back-to-vanilla-shell'),
-            @('Members', 'rig.charIdentity = p.charIdentity;', 'rig.charIdentity = (byte)PlayableCharacters.Pilot;', 'custom-unregistered-tick-no-thrash'),
-            @('Members', 'pc.enabled = false;', 'pc.enabled = true;', 'shadow-neutralization-fallback-custom'),
-            @('Policy', 'if (CompatApi.TryGetShadowCharacterPrefab(characterIdentity, out registered))', 'if (CompatApi.TryGetShadowCharacterPrefab(characterIdentity, out registered) && false)', 'custom-registered-uses-custom-prefab')
+            @('if (!ShadowPlayerGunsEnabled || GhostWantsShip() || p == null || ghost == null)', 'if (!ShadowPlayerGunsEnabled || GhostWantsShip() || p == null || ghost == null || p.charIdentity > 10)', 'custom-unregistered-falls-back-to-vanilla-shell'),
+            @('rig.charIdentity = p.charIdentity;', 'rig.charIdentity = (byte)PlayableCharacters.Pilot;', 'custom-unregistered-tick-no-thrash'),
+            @('pc.enabled = false;', 'pc.enabled = true;', 'shadow-neutralization-fallback-custom'),
+            @('custom && !shipForm && CompatApi.TryGetShadowCharacterPrefab', '!custom && !shipForm && CompatApi.TryGetShadowCharacterPrefab', 'custom-visible-registered-body-and-costumes'),
+            @('costume.altLibrary = sourcePlayer.AlternateCostumeLibrary;', '/* incorrectly retained Pilot alt library */', 'custom-visible-registered-body-and-costumes'),
+            @('IsShadowPlayer(health.gameActor)', 'IsShadowPlayer(health.aiActor)', 'shadow-neutralization-fallback-custom')
         )) {
-            $original = if ($control[0] -eq 'Policy') { $compatCharSource } else { $projection }
-            $broken = $original.Replace($control[1], $control[2])
-            if ($broken -ceq $original) { throw "Control no longer applies: $($control[3])" }
-            if ($control[0] -eq 'Policy') { Build-Fixture $projection $broken $true } else { Build-Fixture $broken $compatCharSource $true }
+            $broken = $projection.Replace($control[0], $control[1])
+            if ($broken -ceq $projection) { throw "Control no longer applies: $($control[0])" }
+            Build-Fixture $broken $compatCharSource $true
             $observed = @(& $exe 'all')
             $code = $LASTEXITCODE
-            $hit = @($observed | Where-Object { $_ -like ("FAIL " + $control[3] + "*") })
+            $hit = @($observed | Where-Object { $_ -like ("FAIL " + $control[2] + "*") })
             if ($code -ne 1 -or $hit.Count -eq 0) {
                 $observed | Out-String | Write-Output
-                throw "Expected business failure '$($control[3])' (exit=$code)"
+                throw "Expected business failure '$($control[2])' (exit=$code)"
             }
-            "CONTROL caught: $($control[3])"
+            "CONTROL caught: $($hit[0])"
         }
     }
     exit 0

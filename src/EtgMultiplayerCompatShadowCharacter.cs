@@ -8,15 +8,15 @@ namespace EtgMultiplayer
         internal static readonly CompatShadowCharacterRegistry ShadowCharacters =
             new CompatShadowCharacterRegistry();
 
-        /// <summary>Register a visual presentation prefab for a custom character identity (>10).
-        /// Vanilla character slots (0..10), negative/out-of-range identities, null/destroyed
-        /// prefabs, prefabs without PlayerController, and conflicting re-registrations are rejected.</summary>
+        /// <summary>Register a local source of body artwork and animation for identity 11..254.
+        /// The template is never cloned. Vanilla slots, the unknown sentinel 255, out-of-range
+        /// IDs, null/destroyed or non-player prefabs, and conflicting registrations are rejected.</summary>
         public static bool RegisterShadowCharacterPrefab(int characterIdentity, GameObject prefab)
         {
             return ShadowCharacters.Register(characterIdentity, prefab);
         }
 
-        /// <summary>Look up a registered presentation prefab for a custom character identity (>10).</summary>
+        /// <summary>Look up a registered presentation prefab for a custom character identity (11..254).</summary>
         public static bool TryGetShadowCharacterPrefab(int characterIdentity, out GameObject prefab)
         {
             return ShadowCharacters.TryGet(characterIdentity, out prefab);
@@ -59,7 +59,6 @@ namespace EtgMultiplayer
     {
         internal const int MinVanillaCharacterIdentity = 0;
         internal const int MaxVanillaCharacterIdentity = 10;
-        internal const int MaxWireCharacterIdentity = byte.MaxValue;
         internal const PlayableCharacters FallbackVanillaCharacter = PlayableCharacters.Pilot;
 
         internal static bool IsVanillaIdentity(int characterIdentity)
@@ -71,34 +70,17 @@ namespace EtgMultiplayer
         internal static bool IsCustomIdentity(int characterIdentity)
         {
             return characterIdentity > MaxVanillaCharacterIdentity
-                && characterIdentity <= MaxWireCharacterIdentity;
+                && characterIdentity < byte.MaxValue;
         }
 
-        // Resolve the prefab used to instantiate a purely visual shadow PlayerController rig.
-        // Vanilla identities (0..10) keep the original resource lookup path; custom identities
-        // (>10) prefer a registered CompatApi presentation prefab and otherwise fall back to
-        // the standard vanilla shell (Pilot) while callers preserve the real character identity.
-        // Negative or out-of-wire-range identities also fall back safely without calling
-        // CharacterSelectController with an invalid enum value.
+        // Only controlled vanilla prefabs may be instantiated as gun owners.
         internal static GameObject ResolvePrefab(int characterIdentity)
         {
-            if (IsVanillaIdentity(characterIdentity))
-            {
-                GameObject vanilla = LoadVanillaPrefab((PlayableCharacters)characterIdentity);
-                if (vanilla != null) return vanilla;
-                return characterIdentity == (int)FallbackVanillaCharacter
-                    ? null
-                    : LoadVanillaPrefab(FallbackVanillaCharacter);
-            }
-
-            if (IsCustomIdentity(characterIdentity))
-            {
-                GameObject registered;
-                if (CompatApi.TryGetShadowCharacterPrefab(characterIdentity, out registered))
-                    return registered;
-            }
-
-            return LoadVanillaPrefab(FallbackVanillaCharacter);
+            if (!IsVanillaIdentity(characterIdentity))
+                return IsCustomIdentity(characterIdentity) ? LoadVanillaPrefab(FallbackVanillaCharacter) : null;
+            GameObject vanilla = LoadVanillaPrefab((PlayableCharacters)characterIdentity);
+            return vanilla != null || characterIdentity == (int)FallbackVanillaCharacter
+                ? vanilla : LoadVanillaPrefab(FallbackVanillaCharacter);
         }
 
         private static GameObject LoadVanillaPrefab(PlayableCharacters character)

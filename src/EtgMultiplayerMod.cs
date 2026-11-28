@@ -6151,7 +6151,9 @@ namespace EtgMultiplayer
         {
             try
             {
-                if (p.charIdentity > 10) return MakeFallbackGhost(p);
+                if (p.charIdentity == byte.MaxValue) return MakeFallbackGhost(p);
+                bool custom = CompatShadowCharacter.IsCustomIdentity(p.charIdentity);
+                bool shipForm = GhostWantsShip();
 
                 // #619：Pilot 的 Past 场景里，原版把**合作玩家**换成异色小飞机——
                 // `Dungeon.cs:1590-1601`：`LevelOverrideState == CHARACTER_PAST`
@@ -6161,11 +6163,11 @@ namespace EtgMultiplayer
                 // 就是「异色」的来源（`PlayerSpaceshipController.cs:33-36` 把调色板
                 // 塞进 `_PaletteTex`）。
                 // 不换的话，客机看到的是队友**步行常规角色**，不是小飞机。
-                string path = GhostWantsShip()
-                    ? "PlayerCoopShip"
-                    : CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)p.charIdentity);
+                string path = shipForm ? "PlayerCoopShip"
+                    : CharacterSelectController.GetCharacterPathFromIdentity(custom
+                        ? PlayableCharacters.Pilot : (PlayableCharacters)p.charIdentity);
                 GameObject prefab = BraveResources.Load(path) as GameObject;
-                if (prefab == null) return MakeFallbackGhost(p);
+                if (prefab == null) return custom ? null : MakeFallbackGhost(p);
 
                 GameObject go = UnityEngine.Object.Instantiate(prefab);
                 go.name = "EtgmGhost_slot" + p.assignedSlot;
@@ -6194,6 +6196,39 @@ namespace EtgMultiplayer
                     tk2dSpriteAnimator prefabAnimator = PrefabBodyAnimator(prefab);
                     costume.baseLibrary = prefabAnimator != null ? prefabAnimator.Library : null;
                     costume.altLibrary = prefabPlayer != null ? prefabPlayer.AlternateCostumeLibrary : null;
+                    GameObject template;
+                    if (custom && !shipForm && CompatApi.TryGetShadowCharacterPrefab(p.charIdentity, out template))
+                    {
+                        // Only the Pilot shell was cloned. Borrow the registered body's art, never
+                        // its controller, events, children or minimap prefab (also instantiated later).
+                        PlayerController sourcePlayer = template.GetComponent<PlayerController>();
+                        tk2dBaseSprite source = sourcePlayer.sprite ?? FindBodySprite(template);
+                        if (source != null && source.Collection != null)
+                        {
+                            tk2dSpriteAnimator anim = PrefabBodyAnimator(go);
+                            tk2dBaseSprite target = anim.GetComponent<tk2dBaseSprite>();
+                            tk2dSpriteAnimator sourceAnim = source.GetComponent<tk2dSpriteAnimator>();
+                            anim.Stop();
+                            anim.ForceClearCurrentClip();
+                            anim.playAutomatically = false;
+                            anim.MuteAudio = true;
+                            anim.Library = costume.baseLibrary = sourceAnim != null ? sourceAnim.Library : null;
+                            costume.altLibrary = sourcePlayer.AlternateCostumeLibrary;
+                            target.usesOverrideMaterial = false;
+                            target.SetSprite(source.Collection, source.spriteId);
+                            Material authored = source.renderer.sharedMaterial;
+                            if (authored != null && source.usesOverrideMaterial)
+                            {
+                                Material material = target.renderer.material;
+                                material.shader = authored.shader;
+                                material.CopyPropertiesFromMaterial(authored);
+                                target.OverrideMaterialMode = source.OverrideMaterialMode;
+                            }
+                            target.scale = source.scale;
+                            target.transform.localScale = source.transform.localScale;
+                            target.transform.localPosition = source.transform.localPosition;
+                        }
+                    }
                     PlayerSpaceshipController prefabShip = prefabPlayer as PlayerSpaceshipController;
                     costume.shipCorpseLibrary = prefabShip != null ? prefabShip.TimefallCorpseLibrary : null;
                     costume.altApplied = false;
@@ -6250,7 +6285,7 @@ namespace EtgMultiplayer
                 // `sprite.renderer.material.SetTexture("_PaletteTex", PaletteTex)`
                 // （`decompiled/PlayerSpaceshipController.cs:33-36`）。
                 // 组件既然被删，这里就把同一个操作直接做掉。
-                if (GhostWantsShip())
+                if (shipForm)
                 {
                     PlayerSpaceshipController ship = prefab.GetComponent<PlayerSpaceshipController>();
                     // 必须落在**机身**上。`GetComponentInChildren` 返回的是第一个，
