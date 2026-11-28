@@ -1,7 +1,7 @@
 #requires -Version 7.0
-param([switch]$InvertOrder)
+param([switch]$InvertOrder, [string]$SourceRoot=(Split-Path -Parent $PSScriptRoot))
 $ErrorActionPreference='Stop'
-$root=Split-Path -Parent $PSScriptRoot
+$root=(Resolve-Path -LiteralPath $SourceRoot).Path
 $src=Join-Path $root 'src'
 $out=Join-Path $env:TEMP ('etgm-compat-wiremap-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $out
@@ -15,8 +15,12 @@ if($InvertOrder){
     if(!$text.Contains($from)){throw 'Control not applicable'}
     $map=Join-Path $out 'Reversed.cs'; [IO.File]::WriteAllText($map,$text.Replace($from,'new SortedDictionary<string,int>(new ReverseOrder())').Replace('internal const int FirstExternal','private sealed class ReverseOrder : IComparer<string> { public int Compare(string x,string y) { return string.CompareOrdinal(y,x); } } internal const int FirstExternal'))
 }
+$prior = & git -C $root show '1356d2c1:src/EtgMultiplayerCompatWireMap.cs'
+if ($LASTEXITCODE) { throw 'PR06 source is unavailable' }
+$priorFile = Join-Path $out 'Pr06Map.cs'
+[IO.File]::WriteAllText($priorFile, (($prior -join "`n").Replace('CompatPickupWireMap','Pr06PickupWireMap')))
 $exe=Join-Path $out 'wiremap.exe'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /target:exe "/out:$exe" $map (Join-Path $src 'EtgMultiplayerCompatCatalogHello.cs') (Join-Path $src 'EtgMultiplayerCompatPickups.cs') (Join-Path $PSScriptRoot 'CompatWireMapTests.cs')
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /codepage:65001 /target:exe "/out:$exe" $map $priorFile (Join-Path $src 'EtgMultiplayerCompatCatalogHello.cs') (Join-Path $src 'EtgMultiplayerCompatPickups.cs') (Join-Path $PSScriptRoot 'CompatWireMapTests.cs')
 if($LASTEXITCODE){throw "Compile failed: $LASTEXITCODE"}
 & $exe $oracle
 exit $LASTEXITCODE
