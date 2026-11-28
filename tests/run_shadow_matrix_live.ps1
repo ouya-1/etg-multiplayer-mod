@@ -5,7 +5,10 @@ param(
     [int]$Seed = 17317,
     [string]$GameRoot,
     [string]$CandidateDll,
-    [switch]$ExternalGuns
+    [switch]$ExternalGuns,
+    [ValidateSet('Same','Swapped')][string]$ExternalLayout = 'Same',
+    # Optional successful run of the baseline DLL, made with this same runner, seed and layout.
+    [string]$CompareTo
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -29,8 +32,16 @@ if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {
 . (Join-Path $PSScriptRoot 'ShadowMatrixWindow.ps1')
 Add-Type -AssemblyName System.Drawing
 
-$prefix = if ($ExternalGuns) { 'shadow-external-' } else { 'shadow-matrix-' }
-$runId = $prefix + (Get-Date -Format 'yyyyMMdd-HHmmss')
+if (-not $ExternalGuns -and $PSBoundParameters.ContainsKey('ExternalLayout')) { throw '-ExternalLayout requires -ExternalGuns.' }
+$scenario = if ($ExternalGuns) { 'external-' + $ExternalLayout.ToLowerInvariant() } else { 'matrix' }
+$runId = "shadow-$scenario-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
+# Only completed, protected runs have a frame report. A refused lobby is never a baseline sample.
+if ($CompareTo) {
+    $baseline = Get-Content -Raw -LiteralPath (Join-Path $CompareTo 'frame-report.json') | ConvertFrom-Json
+    if ($baseline.scenario -ne $scenario -or $baseline.seed -ne $Seed -or $baseline.framePlan -ne 'fixed-fire-v1') {
+        throw 'CompareTo requires the same scenario, external slot layout, seed and sampling plan.'
+    }
+}
 $run = Join-Path $build $runId
 $compiled = Join-Path $run 'compiled'
 $inputs = Join-Path $run 'inputs'
@@ -69,7 +80,7 @@ try {
     Copy-Item -LiteralPath $candidate -Destination $compiled
     $candidate = Join-Path $compiled 'EtgMultiplayerMod.dll'
 
-    $requestJson = [ordered]@{runId=$runId; seed=$Seed} | ConvertTo-Json
+    $requestJson = [ordered]@{runId=$runId; seed=$Seed; swapExternal=($ExternalGuns -and $ExternalLayout -eq 'Swapped')} | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $run 'matrix-request.json'), $requestJson, [Text.UTF8Encoding]::new($false))
 
     foreach ($name in @('ShadowMatrixProbe.cs','ShadowMatrixAudio.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs',
@@ -210,12 +221,22 @@ try {
     foreach ($o in $owners) {
         if ($o.process.ExitCode -ne 0) { throw "Process $($o.role) exited with code $($o.process.ExitCode)." }
     }
+    $roles = [ordered]@{}
+    $expectedWindows = if ($ExternalGuns) { @('safe-A','relay-A','safe-B','relay-B') } else {
+        @('gun-15','gun-51','gun-331','gun-60','gun-107','gun-21','gun-169','gun-39','gun-196','gun-417',
+            'wave1-bulletkin','wave2-redshotgun','wave3-bulletking-storm')
+    }
     foreach ($o in $owners) {
         $sumPath = Join-Path $o.runtime 'summary.json'
         $sum = Get-Content -LiteralPath $sumPath -Raw | ConvertFrom-Json
         if ($sum.status -ne 'PASS' -or $sum.role -ne $o.role -or $sum.runtimeExceptionCount -ne 0 -or
-            (-not $ExternalGuns -and ($sum.frameCount -le 0 -or $sum.frameP50Ms -le 0 -or $sum.frameP95Ms -lt $sum.frameP50Ms)) -or
+            $sum.frameCount -le 0 -or $sum.frameP50Ms -le 0 -or $sum.frameP95Ms -lt $sum.frameP50Ms -or
+            ($sum.frameWindows.label -join ',') -ne ($expectedWindows -join ',') -or
+            @($sum.frameWindows | Where-Object { $_.count -le 0 -or $_.p50Ms -le 0 -or $_.p95Ms -lt $_.p50Ms }).Count -or
             -not (Test-Path -LiteralPath (Join-Path $o.runtime 'window.json'))) { throw "Incomplete or failed summary on $($o.role)." }
+        $roles[$o.role] = [ordered]@{count=$sum.frameCount; p50Ms=$sum.frameP50Ms; p95Ms=$sum.frameP95Ms; windows=$sum.frameWindows
+            floorLayout=(Get-Content -LiteralPath (Join-Path $run "$($o.role)-layout.txt") -Raw).Trim()
+            slotLayout=$(if ($ExternalGuns) { Get-Content -LiteralPath (Join-Path $run "$($o.role)-synthetic-layout.tsv") })}
         $scenes = if ($ExternalGuns) { @('safe-A','relay-A','safe-B','relay-B') } else { @('disintegrator','blackhole','boss-storm') }
         foreach ($scene in $scenes) {
             $path = Join-Path $o.runtime "shot-$scene-$($o.role).png"
@@ -255,4 +276,23 @@ try {
     }
     if ($protectionFailures.Count) { throw ($protectionFailures -join '; ') }
 }
+$report = [ordered]@{runId=$runId; seed=$Seed; scenario=$scenario; framePlan='fixed-fire-v1'
+    method='Stopwatch ms between consecutive LateUpdate callbacks in fixed synchronized scene windows; nearest-rank, pooled per role (not mean of percentiles). Excludes startup, admission, equip and between-scene waits.'
+    roles=$roles}
+if ($CompareTo) {
+    $delta = [ordered]@{}
+    foreach ($role in 'A','B') {
+        $before = $baseline.roles.$role
+        $now = $roles[$role]
+        if ($before.floorLayout -ne $now.floorLayout -or ($before.slotLayout -join ',') -ne ($now.slotLayout -join ',') -or
+            ($before.windows.label -join ',') -ne ($now.windows.label -join ',') -or ($before.windows.seconds -join ',') -ne ($now.windows.seconds -join ',')) {
+            throw "Cannot compare different floor, registered slots or frame windows on $role."
+        }
+        $delta[$role] = [ordered]@{baselineCount=$before.count; candidateCount=$now.count
+            baselineP50Ms=$before.p50Ms; candidateP50Ms=$now.p50Ms; deltaP50Ms=[Math]::Round($now.p50Ms-$before.p50Ms,2)
+            baselineP95Ms=$before.p95Ms; candidateP95Ms=$now.p95Ms; deltaP95Ms=[Math]::Round($now.p95Ms-$before.p95Ms,2)}
+    }
+    $report.comparison = [ordered]@{baselineRun=$baseline.runId; candidateMinusBaseline=$delta}
+}
+$report | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $run 'frame-report.json')
 Write-Output "MATRIX_RUN_COMPLETE $run"
