@@ -68,7 +68,6 @@ namespace EtgMultiplayer
             public Vector2 hitboxOffset, hitboxSize = new Vector2(1f, 1f);
             public string equipText = "";
 #if !BASELINE
-            public VitalsEquipmentWire.EncodedText encodedEquipment;
             public uint equipmentRevision;
             public VitalsEquipmentWire.Page equipmentPage;
             public bool equipmentComplete;
@@ -103,7 +102,6 @@ namespace EtgMultiplayer
         {
             public byte character;
             public uint revision;
-            public VitalsEquipmentWire.EncodedText encodedEquipment;
             public uint equipmentRevision;
             public double damageDealt, damageTaken;
             public int slot, kills, deaths, revives, bosses;

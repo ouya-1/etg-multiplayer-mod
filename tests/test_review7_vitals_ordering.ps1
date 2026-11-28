@@ -38,6 +38,9 @@ foreach ($sourceName in @($selections.Keys) + $whole) {
         throw "Source syntax errors: $sourceName"
     }
     $root = $tree.GetRoot()
+    if ($sourceName -eq 'EtgMultiplayerVitals.cs' -and $source.Contains('vitalsSendEquipment')) {
+        $selections[$sourceName] += 'vitalsSendEquipment'
+    }
     foreach ($memberName in $selections[$sourceName]) {
         $matches = @($root.DescendantNodes() | Where-Object {
             $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and

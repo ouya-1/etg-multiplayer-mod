@@ -25,16 +25,16 @@ function Method([string]$File, [string]$Name) {
     if ($matches.Count -ne 1) { throw "Expected one method: $File $Name" }
     return $matches[0].Value
 }
-function Constant([string]$File, [string]$Name) {
-    $matches = [regex]::Matches((Product $File), '(?ms)^        private const [^\r\n=]+\b' + $Name + '\s*=.*?;')
-    if ($matches.Count -ne 1) { throw "Expected one constant: $File $Name" }
+function Field([string]$File, [string]$Name) {
+    $matches = [regex]::Matches((Product $File), '(?ms)^        private (?:const|readonly) [^\r\n=]+\b' + $Name + '\s*=.*?;')
+    if ($matches.Count -ne 1) { throw "Expected one field: $File $Name" }
     return $matches[0].Value
 }
 $vitals = 'src/EtgMultiplayerVitals.cs'
 $combat = 'src/EtgMultiplayerCombat.cs'
 $parts = [Collections.Generic.List[string]]::new()
 foreach ($name in @('VitalsEquipBytes','VitalsRecordSize','VitalsCoreSize','MsgVitalsReport','MsgVitalsSnapshot')) {
-    $parts.Add((Constant $vitals $name))
+    $parts.Add((Field $vitals $name))
 }
 foreach ($name in @('BuildVitalsReportPacket','WriteVitalsRecord','ReadVitalsRecord','WriteVitalsCore','ReadVitalsCore')) {
     $parts.Add((Method $vitals $name))
@@ -43,7 +43,9 @@ $send = [regex]::Match((Method $vitals 'TickPlayerVitals'), '(?ms)^             
 if (-not $send.Success) { throw 'Missing production report-send block.' }
 $parts.Add('private void EmitReportTick() {' + "`n" + $send.Value + "`n}")
 if ($Control -eq 'Current') {
-    $parts.Add((Constant $vitals 'VitalsPagesPerTick'))
+    $parts.Add((Field $vitals 'VitalsPagesPerTick'))
+    $parts.Add((Field $vitals 'vitalsSendEquipment'))
+    $parts.Add((Field $combat 'StatsMaxHistoryRecords'))
     $parts.Add((Method 'src/EtgMultiplayerSession.cs' 'ReleaseDepartedSeat'))
     $parts.Add((Method 'src/EtgMultiplayerSession.cs' 'RemoveRemotePlayer'))
     $parts.Add((Method 'src/EtgMultiplayerIdentity.cs' 'BindPeerOrigin'))
@@ -54,7 +56,7 @@ if ($Control -eq 'Current') {
     foreach ($name in @('StatsRecordSize','StatsSharesSize','StatsCardSize','StatsMaxCardItems','StatsMaxShares',
         'StatsShareSize','StatsCardItemsSize','StatsCardItemsTextBytes','StatsCardResourceBytes','StatsIdentityOffset',
         'StatsParticipationOffset','StatsFlagDeparted','StatsFlagRetired','StatsFlagFull','StatsCardOffset','StatsSharesOffset','MsgRunStats')) {
-        $parts.Add((Constant $combat $name))
+        $parts.Add((Field $combat $name))
     }
     foreach ($name in @('WriteRunStatsRecord','WriteRunStatsShares','StatsShareCompare','RoomShareHash',
         'WriteRunStatsCard','ReadRunStatsRecord','WriteCardText','ReadCardText','CloneRunStats',
@@ -65,7 +67,7 @@ if ($Control -eq 'Current') {
     $parts.Add((Method 'src/EtgMultiplayerScoreboard.cs' 'CardItemsText'))
     $parts.Add((Method $vitals 'ReadRecoveryEquipmentText'))
     foreach ($name in @('RecoveryMagic','MaxRecoveryBytes','RecoveryFormat','HostCheckpointFormat','ClientJournalFormat')) {
-        $parts.Add((Constant 'src/EtgMultiplayerRecoveryState.cs' $name))
+        $parts.Add((Field 'src/EtgMultiplayerRecoveryState.cs' $name))
     }
     foreach ($name in @('PackRecoveryFile','UnpackRecoveryFile')) {
         $parts.Add((Method 'src/EtgMultiplayerRecoveryState.cs' $name))
