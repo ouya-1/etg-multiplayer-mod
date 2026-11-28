@@ -32,7 +32,7 @@ namespace EtgMultiplayer
         }
 
         private struct NpcTradeReceiptPair { public byte[] local, wire; }
-        private NpcTradeReceiptPair[] npcTradeReceiptPairs;
+        private List<NpcTradeReceiptPair> npcTradeReceiptPairs;
         private int npcTradeReceiptCursor;
         private CompatPickupWireMap npcTradeReceiptMap;
 
@@ -45,11 +45,11 @@ namespace EtgMultiplayer
 
         private byte[] TryMapNpcTradeEquipment(byte[] bytes, bool toWire)
         {
-            // An unclaimed ordinary muncher result polls with two payments and the same
-            // result/proposal. Keep those receipts for up to three remote payers, not whole trades.
+            // Grow on distinct, validated receipts: the evil muncher can query many more
+            // payments than the ordinary two-gun recipe. No per-peer buffer is reserved.
             if (npcTradeReceiptPairs == null || npcTradeReceiptMap != pickupWireMap)
             {
-                npcTradeReceiptPairs = new NpcTradeReceiptPair[3 * MaxPeers];
+                npcTradeReceiptPairs = new List<NpcTradeReceiptPair>();
                 npcTradeReceiptMap = pickupWireMap;
                 npcTradeReceiptCursor = 0;
             }
@@ -76,9 +76,17 @@ namespace EtgMultiplayer
             // (which takes the local IDs after projection) is an immutable cache key.
             byte[] source = (byte[])bytes.Clone();
             byte[] projected = changed ? EncodeNpcTradeEquipment(equipment) : source;
-            npcTradeReceiptPairs[npcTradeReceiptCursor] = new NpcTradeReceiptPair {
+            NpcTradeReceiptPair receipt = new NpcTradeReceiptPair {
                 local = toWire ? source : projected, wire = toWire ? projected : source };
-            npcTradeReceiptCursor = (npcTradeReceiptCursor + 1) % npcTradeReceiptPairs.Length;
+            // A complete ledger contains at most one receipt per payment and one distinct
+            // reward per trade (a committed result must equal the proposal when both exist).
+            if (npcTradeReceiptPairs.Count < NpcTradeCodec.MaxPayments + NpcTradeCodec.MaxTrades)
+                npcTradeReceiptPairs.Add(receipt);
+            else
+            {
+                npcTradeReceiptPairs[npcTradeReceiptCursor] = receipt;
+                npcTradeReceiptCursor = (npcTradeReceiptCursor + 1) % npcTradeReceiptPairs.Count;
+            }
             return changed ? projected : bytes;
         }
 
