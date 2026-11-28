@@ -26,31 +26,47 @@ namespace EtgMultiplayer
                     "NPC equipment has inconsistent merged order.");
         }
 
-        private static byte[] EncodeNpcTradeEquipment(RecoveryEquipment equipment)
+        private static byte[] EncodeNpcTradeEquipment(RecoveryEquipment equipment, RecoveryPickupRefs refs = null)
         {
             ValidateNpcTradeEquipment(equipment);
             using (MemoryStream stream = new MemoryStream())
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
-                WriteRecoveryEquipment(writer, new List<RecoveryEquipment> { equipment }, 1);
+                WriteRecoveryEquipment(writer, new List<RecoveryEquipment> { equipment }, 1, refs);
                 byte[] bytes = stream.ToArray();
                 RequireRecovery(bytes.Length <= NpcTradeCodec.MaxEquipment, "NPC equipment exceeds the wire bound.");
                 return bytes;
             }
         }
 
-        private static RecoveryEquipment DecodeNpcTradeEquipment(byte[] bytes)
+        private static RecoveryEquipment DecodeNpcTradeEquipment(byte[] bytes, RecoveryPickupRefs refs = null)
         {
             RequireRecovery(bytes != null && bytes.Length <= NpcTradeCodec.MaxEquipment, "Missing NPC equipment receipt.");
             using (MemoryStream stream = new MemoryStream(bytes, false))
             using (BinaryReader reader = new BinaryReader(stream))
             {
                 List<RecoveryEquipment> values = new List<RecoveryEquipment>();
-                ReadRecoveryEquipment(reader, values, 1, 1);
+                ReadRecoveryEquipment(reader, values, 1, 1, refs);
                 RequireRecovery(values.Count == 1 && stream.Position == stream.Length, "Malformed NPC equipment receipt.");
                 ValidateNpcTradeEquipment(values[0]);
                 return values[0];
             }
+        }
+
+        // The running ledger always owns local-ID receipts. Only the enclosing journal's
+        // reader/writer projects them; the live receipt map and its cache are independent.
+        private static void WriteNpcTradeJournal(BinaryWriter writer, byte[] bytes, RecoveryPickupRefs refs)
+        {
+            if (refs == null) NpcTradeCodec.WriteJournal(writer, bytes);
+            else NpcTradeCodec.WriteJournal(writer, bytes, (receipt, writing) =>
+                EncodeNpcTradeEquipment(DecodeNpcTradeEquipment(receipt), refs));
+        }
+
+        private static byte[] ReadNpcTradeJournal(BinaryReader reader, RecoveryPickupRefs refs)
+        {
+            if (refs == null) return NpcTradeCodec.ReadJournal(reader);
+            return NpcTradeCodec.ReadJournal(reader, (receipt, writing) =>
+                EncodeNpcTradeEquipment(DecodeNpcTradeEquipment(receipt, refs)));
         }
 
         private Guid NpcAuthorityBranch()

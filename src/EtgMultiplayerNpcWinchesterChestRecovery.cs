@@ -165,7 +165,7 @@ namespace EtgMultiplayer
             return saved;
         }
 
-        private static void WriteNpcWinchesterChest(BinaryWriter writer, NpcWinchesterChest saved)
+        private static void WriteNpcWinchesterChest(BinaryWriter writer, NpcWinchesterChest saved, RecoveryPickupRefs refs = null)
         {
             writer.Write(saved != null);
             if (saved == null) return;
@@ -178,13 +178,14 @@ namespace EtgMultiplayer
             writer.Write(saved.identifier); writer.Write(saved.chestType); writer.Write(saved.magnificence);
             writer.Write(saved.spewedContents);
             writer.Write(saved.contentIds == null ? -1 : saved.contentIds.Count);
-            if (saved.contentIds != null) foreach (int id in saved.contentIds) writer.Write(id);
+            if (saved.contentIds != null)
+                foreach (int id in saved.contentIds) writer.Write(refs == null ? id : refs.WriteId(id));
             writer.Write(saved.forceContentIds.Count);
-            foreach (int id in saved.forceContentIds) writer.Write(id);
+            foreach (int id in saved.forceContentIds) writer.Write(refs == null ? id : refs.WriteId(id));
             writer.Write(saved.ground.Count);
             foreach (NpcWinchesterChestItem item in saved.ground)
             {
-                byte[] state = EncodePickupState(item.state);
+                byte[] state = EncodeRecoveryPickupState(item.state, refs);
                 writer.Write(state.Length); writer.Write(state);
                 writer.Write(item.position.x); writer.Write(item.position.y); writer.Write(item.position.z);
                 writer.Write(item.mimic);
@@ -192,7 +193,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private static NpcWinchesterChest ReadNpcWinchesterChest(BinaryReader reader)
+        private static NpcWinchesterChest ReadNpcWinchesterChest(BinaryReader reader, RecoveryPickupRefs refs = null)
         {
             if (!reader.ReadBoolean()) return null;
             NpcWinchesterChest saved = new NpcWinchesterChest {
@@ -217,6 +218,7 @@ namespace EtgMultiplayer
                 for (int index = 0; index < count; index++)
                 {
                     int id = reader.ReadInt32();
+                    if (refs != null) id = refs.ReadId(id);
                     RequireRecovery(id >= 0 && id <= ushort.MaxValue, "Invalid Winchester chest content.");
                     saved.contentIds.Add(id);
                 }
@@ -227,6 +229,7 @@ namespace EtgMultiplayer
             for (int index = 0; index < count; index++)
             {
                 int id = reader.ReadInt32();
+                if (refs != null) id = refs.ReadId(id);
                 RequireRecovery(id >= 0 && id <= ushort.MaxValue, "Invalid Winchester forced content.");
                 saved.forceContentIds.Add(id);
             }
@@ -240,7 +243,7 @@ namespace EtgMultiplayer
                     "Invalid Winchester ground item size.");
                 byte[] bytes = reader.ReadBytes(length);
                 NpcWinchesterChestItem item = new NpcWinchesterChestItem {
-                    state = DecodePickupState(bytes, 0, bytes.Length),
+                    state = DecodeRecoveryPickupState(bytes, refs),
                     position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()),
                     mimic = reader.ReadBoolean(), ignoredByRat = reader.ReadBoolean(),
                     clearIgnoredByRatOnPickup = reader.ReadBoolean() };

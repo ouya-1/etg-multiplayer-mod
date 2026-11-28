@@ -441,7 +441,7 @@ namespace EtgMultiplayer
             return mask;
         }
 
-        private static void WriteNpcWinchesterGames(BinaryWriter writer, List<NpcWinchesterGame> games)
+        private static void WriteNpcWinchesterGames(BinaryWriter writer, List<NpcWinchesterGame> games, RecoveryPickupRefs refs = null)
         {
             writer.Write(0x574e4332);
             writer.Write(games.Count);
@@ -454,17 +454,17 @@ namespace EtgMultiplayer
                 writer.Write(game.mode);
                 writer.Write(game.silent); writer.Write(game.shouldSpawnChest);
                 writer.Write(game.victoryText); writer.Write(game.victoryText2); writer.Write(game.victoryAnim);
-                WriteNpcWinchesterChest(writer, game.rewardChest);
+                WriteNpcWinchesterChest(writer, game.rewardChest, refs);
                 writer.Write(game.waitingRemaining);
                 WriteNpcWinchesterShots(writer, game.shotsInFlight);
             }
         }
 
         private static List<NpcWinchesterGame> ReadNpcWinchesterGames(BinaryReader reader,
-            RecoveryInventory inventory)
+            RecoveryInventory inventory, RecoveryPickupRefs refs = null)
         {
             List<NpcWinchesterGame> games = new List<NpcWinchesterGame>();
-            if (reader.BaseStream.Position == reader.BaseStream.Length) return games;
+            if ((refs == null || !refs.Stamped) && reader.BaseStream.Position == reader.BaseStream.Length) return games;
             RequireRecovery(reader.ReadInt32() == 0x574e4332, "Invalid Winchester journal section.");
             int count = reader.ReadInt32();
             RequireRecovery(count >= 0 && count <= reader.BaseStream.Length - reader.BaseStream.Position,
@@ -482,7 +482,7 @@ namespace EtgMultiplayer
                 byte silent = reader.ReadByte(), shouldSpawnChest = reader.ReadByte();
                 game.victoryText = reader.ReadString(); game.victoryText2 = reader.ReadString();
                 game.victoryAnim = reader.ReadString();
-                game.rewardChest = ReadNpcWinchesterChest(reader);
+                game.rewardChest = ReadNpcWinchesterChest(reader, refs);
                 game.waitingRemaining = reader.ReadSingle();
                 game.shotsInFlight = ReadNpcWinchesterShots(reader);
                 RequireRecovery(sources.Add(game.source)

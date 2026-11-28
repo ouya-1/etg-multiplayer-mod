@@ -891,7 +891,7 @@ namespace EtgMultiplayer
             return saved;
         }
 
-        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved)
+        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved, RecoveryPickupRefs refs = null)
         {
             writer.Write(saved != null);
             if (saved == null) return;
@@ -899,12 +899,12 @@ namespace EtgMultiplayer
             writer.Write((ushort)saved.shops.Count);
             for (int index = 0; index < saved.shops.Count; index++)
             {
-                WriteNpcShopState(writer, saved.shops[index]);
-                WriteNpcShopState(writer, saved.initial[index]);
+                WriteNpcShopState(writer, saved.shops[index], refs);
+                WriteNpcShopState(writer, saved.initial[index], refs);
             }
         }
 
-        private static void WriteNpcShopState(BinaryWriter writer, NpcShopState shop)
+        private static void WriteNpcShopState(BinaryWriter writer, NpcShopState shop, RecoveryPickupRefs refs)
         {
             writer.Write(shop.position.x); writer.Write(shop.position.y); writer.Write(shop.kind); writer.Write(shop.state);
             writer.Write(shop.purchased); writer.Write(shop.stolen); writer.Write(shop.hits); writer.Write(shop.firstTypeCount);
@@ -931,14 +931,16 @@ namespace EtgMultiplayer
             writer.Write((ushort)shop.slots.Count);
             foreach (NpcShopSlot slot in shop.slots)
             {
-                writer.Write(slot.position.x); writer.Write(slot.position.y); writer.Write(slot.pickup); writer.Write(slot.index);
+                writer.Write(slot.position.x); writer.Write(slot.position.y);
+                writer.Write(refs == null || slot.pickup == -1 ? slot.pickup : refs.WriteId(slot.pickup));
+                writer.Write(slot.index);
                 writer.Write(slot.price); writer.Write(slot.overridePrice); writer.Write(slot.stealFlag); writer.Write(slot.facing); writer.Write(slot.currency);
                 writer.Write(slot.acquired); writer.Write(slot.sign); writer.Write(slot.locked); writer.Write(slot.hasOverride);
                 writer.Write(slot.setsFlag); writer.Write(slot.noDiscounts);
             }
         }
 
-        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader)
+        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader, RecoveryPickupRefs refs = null)
         {
             if (!ReadCheckpointBool(reader)) return null;
             NpcShopRecovery saved = new NpcShopRecovery { personal = ReadNpcShopPersonal(reader) };
@@ -946,8 +948,8 @@ namespace EtgMultiplayer
             RequireRecovery(saved.personal != null && count <= 128, "Invalid shop recovery count.");
             for (int shopIndex = 0; shopIndex < count; shopIndex++)
             {
-                NpcShopState shop = ReadNpcShopState(reader);
-                NpcShopState initial = ReadNpcShopState(reader);
+                NpcShopState shop = ReadNpcShopState(reader, refs);
+                NpcShopState initial = ReadNpcShopState(reader, refs);
                 RequireRecovery(initial.kind == shop.kind && initial.position == shop.position
                     && !saved.shops.Exists(value => value.kind == shop.kind && value.position == shop.position),
                     "Invalid shop recovery identity.");
@@ -957,7 +959,7 @@ namespace EtgMultiplayer
             return saved;
         }
 
-        private static NpcShopState ReadNpcShopState(BinaryReader reader)
+        private static NpcShopState ReadNpcShopState(BinaryReader reader, RecoveryPickupRefs refs)
         {
             NpcShopState shop = new NpcShopState { position = new Vector2(reader.ReadSingle(), reader.ReadSingle()),
                 kind = reader.ReadByte(), state = reader.ReadByte(), purchased = reader.ReadInt32(),
@@ -995,6 +997,7 @@ namespace EtgMultiplayer
                     overridePrice = reader.ReadInt32(), stealFlag = reader.ReadInt32(), facing = reader.ReadByte(), currency = reader.ReadByte(),
                     acquired = ReadCheckpointBool(reader), sign = ReadCheckpointBool(reader), locked = ReadCheckpointBool(reader),
                     hasOverride = ReadCheckpointBool(reader), setsFlag = ReadCheckpointBool(reader), noDiscounts = ReadCheckpointBool(reader) };
+                if (refs != null && slot.pickup != -1) slot.pickup = refs.ReadId(slot.pickup);
                 RequireRecovery(IsFinite(slot.position.x) && IsFinite(slot.position.y) && slot.position.sqrMagnitude < 1e10f
                     && positions.Add(slot.position) && slot.pickup >= -1 && slot.pickup <= ushort.MaxValue
                     && slot.price >= 0 && (!slot.hasOverride || slot.overridePrice >= 0)

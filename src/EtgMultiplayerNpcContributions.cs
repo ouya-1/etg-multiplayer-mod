@@ -222,7 +222,8 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void WriteNpcContributions(BinaryWriter writer, List<NpcContribution> records)
+        private static void WriteNpcContributions(BinaryWriter writer, List<NpcContribution> records,
+            RecoveryPickupRefs refs = null)
         {
             RequireRecovery(records != null && records.Count <= MaxNpcContributions, "Too many NPC contributions.");
             writer.Write((ushort)records.Count);
@@ -244,14 +245,15 @@ namespace EtgMultiplayer
                 writer.Write(record.originEpoch); writer.Write(record.floor);
                 writer.Write(record.service); writer.Write((byte)record.debit); writer.Write(record.inventoryIndex);
                 writer.Write(record.position.x); writer.Write(record.position.y);
-                writer.Write(record.requestedId); writer.Write(record.rewardId);
-                WriteRecoveryEquipment(writer, new List<RecoveryEquipment> { record.equipment }, 1);
-                WriteNpcRewardEvidence(writer, record);
+                writer.Write(refs == null || record.requestedId == -1 ? record.requestedId : refs.WriteId(record.requestedId));
+                writer.Write(refs == null || record.rewardId == -1 ? record.rewardId : refs.WriteId(record.rewardId));
+                WriteRecoveryEquipment(writer, new List<RecoveryEquipment> { record.equipment }, 1, refs);
+                WriteNpcRewardEvidence(writer, record, refs);
             }
             ValidateNpcRewardGroups(records);
         }
 
-        private static List<NpcContribution> ReadNpcContributions(BinaryReader reader)
+        private static List<NpcContribution> ReadNpcContributions(BinaryReader reader, RecoveryPickupRefs refs = null)
         {
             int count = reader.ReadUInt16();
             RequireRecovery(count <= MaxNpcContributions, "Too many NPC contributions.");
@@ -266,11 +268,16 @@ namespace EtgMultiplayer
                     inventoryIndex = reader.ReadInt32(),
                     position = new Vector2(reader.ReadSingle(), reader.ReadSingle()),
                     requestedId = reader.ReadInt32(), rewardId = reader.ReadInt32() };
+                if (refs != null)
+                {
+                    if (record.requestedId != -1) record.requestedId = refs.ReadId(record.requestedId);
+                    if (record.rewardId != -1) record.rewardId = refs.ReadId(record.rewardId);
+                }
                 List<RecoveryEquipment> equipment = new List<RecoveryEquipment>();
-                ReadRecoveryEquipment(reader, equipment, 1, 1);
+                ReadRecoveryEquipment(reader, equipment, 1, 1, refs);
                 RequireRecovery(equipment.Count == 1, "Missing NPC contribution equipment.");
                 record.equipment = equipment[0];
-                ReadNpcRewardEvidence(reader, record);
+                ReadNpcRewardEvidence(reader, record, refs);
                 result.Add(record);
             }
             using (MemoryStream validation = new MemoryStream())
