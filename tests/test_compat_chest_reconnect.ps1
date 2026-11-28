@@ -26,9 +26,9 @@ $wiringPresent = $envText.Contains('NotifyCompatChestReconnectOpenChanged') `
     -and $envText.Contains('HandleCompatChestReconnectSnapshot') `
     -and $envText.Contains('ClearCompatChestReconnectState') `
     -and $floorsText.Contains('ReplayCompatChestReconnectSnapshotsTo')
-$compatRevUnchanged = $protoText.Contains('CompatibilityRevision = 384;')
+$compatRevUnchanged = $protoText.Contains('CompatibilityRevision = 385;')
 
-"MODE=offline-csharp5-clr; source=$src; has_product=$hasProduct; wiring_present=$wiringPresent; compat_rev_384=$compatRevUnchanged; output=$out"
+"MODE=offline-csharp5-clr; source=$src; has_product=$hasProduct; wiring_present=$wiringPresent; compat_rev_385=$compatRevUnchanged; output=$out"
 
 try {
     if (-not $hasProduct -or -not $wiringPresent) {

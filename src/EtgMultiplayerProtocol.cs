@@ -713,7 +713,7 @@ namespace EtgMultiplayer
         // #1556: compatibility 358 adds AlarmMushroom, BabyDragunJailController, SimpleSecretRoomTrigger sync plus WarpPointHandler/PortalGun/SlideSurface guards; wire255 unchanged.
         // #1564: compatibility 359 adds deterministic InvisibleBridgeMaker seeding/regen sync, TrapEnemyConfigurator remote-room authority and GungeonEggItem sync; wire255 unchanged.
         // #1570: compatibility 360 converts dropped meta currency (Hegemony Credits) to per-player personal pickups without global removal and blocks ghost/remote-attract interference; wire255 unchanged.
-        public const int CompatibilityRevision = 384; // Mandatory content directory and stable pickup references; wire byte remains 255.
+        public const int CompatibilityRevision = 385; // PR24 compat roadmap batch finalized (PR11-PR24); wire byte remains 255.
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

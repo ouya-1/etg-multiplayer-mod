@@ -64,11 +64,11 @@ Test-Static 'Static_HarmonyStateConsistency_ExploderPatches' {
     }
 }
 
-# 2. CompatibilityRevision unchanged (384) and no 0x38-0x3A / 0xC5 opcode usage in PR20
+# 2. CompatibilityRevision finalized at 385 (PR24) and no 0x38-0x3A / 0xC5 opcode usage in PR20
 Test-Static 'Static_NoReservedOpcodes_And_RevisionUnchanged' {
     $protoText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerProtocol.cs'))
-    if ($protoText -notmatch 'public const int CompatibilityRevision = 384;') {
-        throw 'CompatibilityRevision must remain 384'
+    if ($protoText -notmatch 'public const int CompatibilityRevision = 385;') {
+        throw 'CompatibilityRevision must be 385'
     }
     $compatFile = Join-Path $src 'EtgMultiplayerCompatExploderVfx.cs'
     if (-not (Test-Path -LiteralPath $compatFile)) {

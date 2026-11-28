@@ -270,13 +270,13 @@ namespace EtgMultiplayer
             bool delivered=HelloIngress(offer) && c.destinations[0].Equals(h.address);
             if(delivered) h.HandleParticipantHello(offer,c.sources[0]);
             Peer seat=null; bool seated=h.peers.TryGetValue(c.address,out seat) && h.participants.ContainsKey(c.participantId);
-            Check(delivered && offer[4]==MsgHello && BitConverter.ToInt32(offer,60)==384 && HasTrailer(offer,64,c.pickupWireMap),label+" Hello is C384 with both directory fields");
+            Check(delivered && offer[4]==MsgHello && BitConverter.ToInt32(offer,60)==385 && HasTrailer(offer,64,c.pickupWireMap),label+" Hello is C385 with both directory fields");
             Check(seated && h.participants[c.participantId]==seat && seat.assignedSlot==1 && seat.contentVerified && seat.handle.Equals(c.address)
                 && seat.processIdentity==c.connectionProcessId && seat.admissionAttempt==c.admissionAttemptId,label+" host seats actual source and identities");
             byte[] receipt=h.sent.Count==1 ? h.sent[0] : new byte[0];
             bool assigned=seated && TeamEntryWire.Valid(receipt,ProtocolRevision) && h.destinations[0].Equals(c.address);
             if(assigned) c.ReceiveAssignment(receipt,h.sources[0]);
-            Check(assigned && BitConverter.ToInt32(receipt,48)==384 && HasTrailer(receipt,52,h.pickupWireMap),label+" host returns both fields to Hello source");
+            Check(assigned && BitConverter.ToInt32(receipt,48)==385 && HasTrailer(receipt,52,h.pickupWireMap),label+" host returns both fields to Hello source");
             Guid who, incarnation; Peer bound;
             Check(assigned && c.mySlot==seat.assignedSlot && c.peers.TryGetValue(h.address,out bound) && bound.handle.Equals(h.address) && c.wireSessionId==h.wireSessionId
                 && h.originBindings.TryResolve(c.localOriginBinding,out who,out incarnation) && who==c.participantId && incarnation==seat.incarnationId,label+" client consumes host session and real origin binding");

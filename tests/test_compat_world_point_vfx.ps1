@@ -55,8 +55,8 @@ Assert-Static 'target-spawn-site-wired' ($vfxCode.Contains('typeof(LootEngine), 
 $hasStateInVfx = $vfxCode -match '\b__state\b'
 Assert-Static 'no-harmony-state-introduced' ($vfxExists -and -not $hasStateInVfx) 'PR17 patch must not introduce __state'
 
-# 3. 禁止升 CompatibilityRevision（保持 384）
-Assert-Static 'compat-revision-unchanged-384' ($protoText -match 'CompatibilityRevision\s*=\s*384\s*;') 'CompatibilityRevision must stay 384'
+# 3. PR24 统一合升 CompatibilityRevision 至 385
+Assert-Static 'compat-revision-385' ($protoText -match 'CompatibilityRevision\s*=\s*385\s*;') 'CompatibilityRevision must be 385'
 
 # 4. 正式消息号 0x3F，不占用 0x38-0x3A 与 0xC5，且默认回退对接 PR12 CompatApi
 Assert-Static 'opcode-0x3F-declared' ($vfxCode.Contains('public const byte Message = 0x3F;')) 'missing finalized opcode 0x3F'
