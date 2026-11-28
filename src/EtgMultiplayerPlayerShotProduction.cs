@@ -53,6 +53,7 @@ namespace EtgMultiplayer
             public int slot;
             public float observedAt, replayUntil;
             public bool ended, neutralShell;
+            public bool CanPresentTo(Peer peer) { return !neutralShell || peer.playerShotShell; }
             // #247 hybrid-player-linear：本地模型弹状态。capture 后 modelPending=true，首个生产采样判定资格
             // 并锚定；此后每次成功发送重锚并刷新 sent 快照（外观/角度/偏差比较基准）。
             public bool modelPending, modelLinear, modelHasSentSnapshot;
@@ -288,13 +289,14 @@ namespace EtgMultiplayer
         {
             if (IsClient)
             {
-                if (entry.context.host != null) entry.targets.Add(CapturePlayerShotTarget(entry.context.host));
+                if (entry.context.host != null && entry.CanPresentTo(entry.context.host))
+                    entry.targets.Add(CapturePlayerShotTarget(entry.context.host));
                 return;
             }
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
                 Peer peer = FindPeerBySlot(slot);
-                if (peer == null || ReferenceEquals(peer, except)
+                if (peer == null || ReferenceEquals(peer, except) || !entry.CanPresentTo(peer)
                     || peer.recoveryRequired || peer.transportRecoveryPending) continue;
                 PlayerShotProductionTarget target = CapturePlayerShotTarget(peer);
                 if (PlayerShotTargetIdentityCurrent(target)) entry.targets.Add(target);
@@ -470,7 +472,7 @@ namespace EtgMultiplayer
                     if ((entry.record[9] & PlayerShotTerminalReplay) == 0)
                         foreach (PlayerShotProductionTarget accepted in playerShotAcceptedRecipients)
                         {
-                            if (!PlayerShotTargetIdentityCurrent(accepted) || ReferenceEquals(accepted.peer, origin)
+                            if (!PlayerShotTargetIdentityCurrent(accepted) || !entry.CanPresentTo(accepted.peer) || ReferenceEquals(accepted.peer, origin)
                                 || accepted.peer.recoveryRequired || accepted.peer.transportRecoveryPending) continue;
                             int index = 0;
                             while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
@@ -572,7 +574,7 @@ namespace EtgMultiplayer
                     if (!IsClient)
                         foreach (PlayerShotProductionTarget accepted in playerShotAcceptedRecipients)
                         {
-                            if (!PlayerShotTargetIdentityCurrent(accepted)
+                            if (!PlayerShotTargetIdentityCurrent(accepted) || !entry.CanPresentTo(accepted.peer)
                                 || accepted.peer.recoveryRequired || accepted.peer.transportRecoveryPending) continue;
                             int index = 0;
                             while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;

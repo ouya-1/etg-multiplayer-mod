@@ -13,10 +13,17 @@ namespace EtgMultiplayer
             if (neutral == null)
             {
                 Texture2D white = Texture2D.whiteTexture;
-                neutral = tk2dSpriteCollectionData.CreateFromTexture(white,
-                    tk2dSpriteCollectionSize.PixelsPerMeter(white.width * 4f), new string[] { "shot" },
-                    new Rect[] { new Rect(0, 0, white.width, white.height) },
-                    new Vector2[] { new Vector2(white.width * .5f, white.height * .5f) });
+                // tk2d draws a random buildKey while making the collection. Art creation
+                // on a receiving host must not advance the game's random sequence.
+                Random.State state = Random.state;
+                try
+                {
+                    neutral = tk2dSpriteCollectionData.CreateFromTexture(white,
+                        tk2dSpriteCollectionSize.PixelsPerMeter(white.width * 4f), new string[] { "shot" },
+                        new Rect[] { new Rect(0, 0, white.width, white.height) },
+                        new Vector2[] { new Vector2(white.width * .5f, white.height * .5f) });
+                }
+                finally { Random.state = state; }
             }
             return tk2dSprite.AddComponent(new GameObject(name), neutral, 0);
         }
