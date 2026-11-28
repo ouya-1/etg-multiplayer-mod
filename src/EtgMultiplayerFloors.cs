@@ -276,6 +276,7 @@ namespace EtgMultiplayer
             public byte shortcutFloor;
             public bool firstShortcutFloor;
             public byte[] ratSolution;
+            public string customFloorKey;
         }
 
         private static bool ValidPastRoute(FloorDescriptor floor)
@@ -552,6 +553,12 @@ namespace EtgMultiplayer
             floor.seed = DerivedSeed(hostSeed, floor.generation);
             floor.nextIndex = after;
             floor.scene = scene;
+            string customKey;
+            if (CompatApi.CustomFloors.TryGetKey(scene, out customKey))
+            {
+                floor.customFloorKey = customKey;
+                floor.nextIndex = Math.Min(Math.Max(0, after), gm.dungeonFloors.Count);
+            }
             floor.bossRushMode = gm.CurrentGameMode == GameManager.GameMode.BOSSRUSH ? BossRushRoutes.OrdinaryNormal
                 : gm.CurrentGameMode == GameManager.GameMode.SUPERBOSSRUSH ? BossRushRoutes.OrdinarySuper : (byte)0;
             floor.restart = nextFloorRestartsRun;
@@ -803,8 +810,14 @@ namespace EtgMultiplayer
         private static byte[] BuildFloorDescriptor(FloorDescriptor floor)
         {
             RequireRatSolution(floor);
-            byte[] scene = Encoding.ASCII.GetBytes(floor.scene);
-            byte[] packet = new byte[28 + scene.Length + (floor.scene == ResourcefulRatScene ? RatSolutionBytes : 0)];
+            string wireDestination;
+            bool customDestination;
+            if (!CompatCustomFloorWire.TrySelectHostWireDestination(floor.scene, floor.customFloorKey,
+                floor.bossRushMode, floor.pastMode, floor.arkReset, floor.shortcutFloor,
+                out wireDestination, out customDestination))
+                throw new InvalidOperationException("Invalid custom floor destination: " + floor.scene);
+            byte[] scene = Encoding.ASCII.GetBytes(wireDestination);
+            byte[] packet = new byte[28 + scene.Length + (!customDestination && floor.scene == ResourcefulRatScene ? RatSolutionBytes : 0)];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgFloorDescriptor;
             packet[5] = floor.cloneSlot;
@@ -815,32 +828,48 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(floor.generation), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(floor.seed), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(floor.nextIndex), 0, packet, 20, 4);
-            packet[24] = (byte)((floor.restart ? 1 : 0) | (floor.rainbow ? 2 : 0));
+            packet[24] = (byte)((floor.restart ? 1 : 0) | (floor.rainbow ? 2 : 0)
+                | (customDestination ? CompatCustomFloorWire.FlagCustomDestination : 0));
             packet[25] = floor.resume ? (byte)1 : (byte)0;
             packet[26] = floor.resume ? (byte)0 : floor.lobbyMembers;
             packet[27] = floor.bossRushMode;
             Array.Copy(scene, 0, packet, 28, scene.Length);
-            if (floor.scene == ResourcefulRatScene)
+            if (!customDestination && floor.scene == ResourcefulRatScene)
                 Array.Copy(floor.ratSolution, 0, packet, 28 + scene.Length, RatSolutionBytes);
             return packet;
         }
 
         private static bool IsFloorDescriptorPacket(byte[] data)
         {
-            if (data == null || data.Length < 28 || data[6] == 0 || data[6] > 96
-                || data.Length < 28 + data[6]) return false;
-            bool rat = Encoding.ASCII.GetString(data, 28, data[6]) == ResourcefulRatScene;
-            return data.Length == 28 + data[6] + (rat ? RatSolutionBytes : 0);
+            return CompatCustomFloorWire.IsCompletePacket(data);
         }
 
         private void AcceptFloorDescriptor(byte[] packet)
         {
+            if (!CompatCustomFloorWire.IsCompletePacket(packet)) return;
+            string resolvedScene, resolvedCustomKey;
+            bool isCustomDestination;
+            CompatCustomFloorRejectReason customReject;
+            if (!CompatCustomFloorWire.TryResolveClientWireDestination(packet, CompatApi.CustomFloors,
+                out resolvedScene, out resolvedCustomKey, out isCustomDestination, out customReject))
+            {
+                if (customReject == CompatCustomFloorRejectReason.UnregisteredDestination)
+                {
+                    linkError = "Missing local custom floor destination: " + resolvedCustomKey;
+                    LogBoth("CUSTOM-FLOOR-REFUSED key=" + resolvedCustomKey
+                        + " gen=" + BitConverter.ToInt32(packet, 12)
+                        + " epoch=" + BitConverter.ToUInt32(packet, 8)
+                        + " reason=unregistered-local-destination (no fallback; readiness remains false)");
+                }
+                return;
+            }
             FloorDescriptor floor = new FloorDescriptor();
             floor.epoch = BitConverter.ToUInt32(packet, 8);
             floor.generation = BitConverter.ToInt32(packet, 12);
             floor.seed = BitConverter.ToInt32(packet, 16);
             floor.nextIndex = BitConverter.ToInt32(packet, 20);
-            floor.scene = Encoding.ASCII.GetString(packet, 28, packet[6]);
+            floor.scene = resolvedScene;
+            floor.customFloorKey = resolvedCustomKey;
             floor.restart = (packet[24] & 1) != 0;
             floor.rainbow = (packet[24] & 2) != 0;
             floor.resume = packet[25] == 1;
@@ -851,7 +880,7 @@ namespace EtgMultiplayer
             floor.arkReset = (byte)((packet[7] >> 2) & 3);
             floor.shortcutFloor = (byte)((packet[7] >> 4) & 7);
             floor.firstShortcutFloor = (packet[7] & 128) != 0;
-            if (floor.scene == ResourcefulRatScene)
+            if (!isCustomDestination && floor.scene == ResourcefulRatScene)
             {
                 if (packet.Length != 28 + floor.scene.Length + RatSolutionBytes) return;
                 floor.ratSolution = new byte[RatSolutionBytes];
@@ -860,7 +889,8 @@ namespace EtgMultiplayer
             }
             if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
                 || floor.seed < 0 || floor.nextIndex < 0 || floor.nextIndex > 100
-                || packet[24] > 3 || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1
+                || (isCustomDestination ? packet[24] > CompatCustomFloorWire.ValidFlagsMask : packet[24] > 3)
+                || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1
                 || !BossRushRoutes.ValidDestination(floor.bossRushMode, floor.nextIndex, floor.scene)
                 || !ValidPastRoute(floor)
                 || !ValidShortcutRoute(floor)
@@ -869,10 +899,13 @@ namespace EtgMultiplayer
                 || (floor.lobbyMembers != 0 && (floor.generation != 1 || floor.resume
                     || (floor.lobbyMembers & 1) == 0 || (floor.lobbyMembers & 0xF0) != 0
                     || FoyerLobbyRules.Count(floor.lobbyMembers) < 2))) return;
-            for (int i = 0; i < floor.scene.Length; i++)
+            if (!isCustomDestination)
             {
-                char c = floor.scene[i];
-                if (!(char.IsLetterOrDigit(c) || c == '_')) return;
+                for (int i = 0; i < floor.scene.Length; i++)
+                {
+                    char c = floor.scene[i];
+                    if (!(char.IsLetterOrDigit(c) || c == '_')) return;
+                }
             }
             GameManager gm = GameManager.Instance;
             if (gm != null && gm.dungeonFloors != null && gm.dungeonFloors.Count > 0)
