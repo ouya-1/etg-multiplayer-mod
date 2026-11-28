@@ -34,8 +34,34 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
-        // 临时消息号别名（指向 CompatPersistentVisualWire.Message = 0x3E），待 PR10 后统一错峰定号。
+        // 最终消息号别名（指向 CompatPersistentVisualWire.Message = 0x3E）。
         private const byte MsgCompatPersistentVisual = CompatPersistentVisualWire.Message;
+
+        // 对接 PR12（EtgMultiplayerCompatVisualAssets.cs）的统一本地表现资源表，
+        // 未命中时回退到 PR16 内部轻量默认表（DefaultVisualAssets）。
+        private sealed class Pr12VisualAssetResolverAdapter : ICompatVisualAssetResolver
+        {
+            internal static readonly Pr12VisualAssetResolverAdapter Instance = new Pr12VisualAssetResolverAdapter();
+
+            public bool TryResolve(string key, out object asset)
+            {
+                UnityEngine.Object unityAsset;
+                if (CompatApi.TryResolveVisualAsset(key, out unityAsset) && unityAsset != null)
+                {
+                    asset = unityAsset;
+                    return true;
+                }
+                return CompatApi.DefaultVisualAssets.TryResolve(key, out asset);
+            }
+
+            public bool TryGetKey(object asset, out string key)
+            {
+                UnityEngine.Object unityAsset = asset as UnityEngine.Object;
+                if (unityAsset != null && CompatApi.TryGetVisualAssetKey(unityAsset, out key))
+                    return true;
+                return CompatApi.DefaultVisualAssets.TryGetKey(asset, out key);
+            }
+        }
 
         private sealed class UnityCompatPersistentVisualHost : ICompatPersistentVisualHost
         {
@@ -176,6 +202,8 @@ namespace EtgMultiplayer
 
         private CompatPersistentVisualController EnsureCompatPersistentVisualController()
         {
+            if (object.ReferenceEquals(CompatApi.ActiveVisualAssetResolver, CompatApi.DefaultVisualAssets))
+                CompatApi.SetVisualAssetResolver(Pr12VisualAssetResolverAdapter.Instance);
             if (compatPersistentVisualController == null)
             {
                 compatPersistentVisualHost = new UnityCompatPersistentVisualHost(this);

@@ -39,7 +39,7 @@ using System.Collections.Generic;
 namespace EtgMultiplayer
 {
     public interface ICompatVisualAssetResolver { bool TryResolve(string key, out object asset); bool TryGetKey(object asset, out string key); }
-    public sealed class CompatVisualAssetRegistry : ICompatVisualAssetResolver
+    public sealed class CompatPersistentVisualAssetRegistry : ICompatVisualAssetResolver
     {
         public bool Register(string key, object asset) { return false; }
         public bool TryResolve(string key, out object asset) { asset = null; return false; }
@@ -48,7 +48,7 @@ namespace EtgMultiplayer
     }
     public static partial class CompatApi
     {
-        internal static readonly CompatVisualAssetRegistry DefaultVisualAssets = new CompatVisualAssetRegistry();
+        internal static readonly CompatPersistentVisualAssetRegistry DefaultVisualAssets = new CompatPersistentVisualAssetRegistry();
         public static void SetVisualAssetResolver(ICompatVisualAssetResolver resolver) { }
         public static bool RegisterPersistentVisualAsset(string key, object asset) { return false; }
         public static bool TryResolvePersistentVisualAsset(string key, out object asset) { asset = null; return false; }

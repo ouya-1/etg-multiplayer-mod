@@ -19,7 +19,7 @@ namespace EtgMultiplayer
     /// Lightweight default local registry for persistent attached visual assets.
     /// Resolves ONLY locally registered stable keys; never accepts remote paths or type names.
     /// </summary>
-    public sealed class CompatVisualAssetRegistry : ICompatVisualAssetResolver
+    public sealed class CompatPersistentVisualAssetRegistry : ICompatVisualAssetResolver
     {
         internal const int MinKeyBytes = 3;
         internal const int MaxKeyBytes = 128;
@@ -131,7 +131,7 @@ namespace EtgMultiplayer
 
     public static partial class CompatApi
     {
-        internal static readonly CompatVisualAssetRegistry DefaultVisualAssets = new CompatVisualAssetRegistry();
+        internal static readonly CompatPersistentVisualAssetRegistry DefaultVisualAssets = new CompatPersistentVisualAssetRegistry();
         private static ICompatVisualAssetResolver customVisualAssetResolver;
 
         internal static ICompatVisualAssetResolver ActiveVisualAssetResolver
@@ -193,7 +193,7 @@ namespace EtgMultiplayer
     /// </summary>
     internal static class CompatPersistentVisualWire
     {
-        // 临时消息号（PR16 前置实现）：不占 0x38–0x3A，不占作废号 0xC5；待 PR10 合入后统一错峰定号。
+        // 最终定号（PR16 持续附着角色外观）：锁定 0x3E，避开 0x38–0x3A 与作废号 0xC5。
         internal const byte Message = 0x3E;
 
         internal const uint PacketMagic = 0x4D475445u; // "ETGM" LE (matches WireProtocol.Magic)
@@ -241,7 +241,7 @@ namespace EtgMultiplayer
             if (record.Slot > MaxSlot) return false;
             if (record.InstanceId == 0u) return false;
             if ((record.Flags & ~KnownFlagsMask) != 0) return false;
-            if (!CompatVisualAssetRegistry.IsValidStableKey(record.AssetKey)) return false;
+            if (!CompatPersistentVisualAssetRegistry.IsValidStableKey(record.AssetKey)) return false;
             return IsValidTransform(record.OffsetX, record.OffsetY, record.OffsetZ,
                 record.ScaleX, record.ScaleY, record.ScaleZ);
         }
@@ -382,7 +382,7 @@ namespace EtgMultiplayer
             byte keyLen = packet[offset + 2];
             byte reserved = packet[offset + 3];
             if (slot > MaxSlot || (flags & ~KnownFlagsMask) != 0 || reserved != 0) return false;
-            if (keyLen < CompatVisualAssetRegistry.MinKeyBytes || keyLen > CompatVisualAssetRegistry.MaxKeyBytes) return false;
+            if (keyLen < CompatPersistentVisualAssetRegistry.MinKeyBytes || keyLen > CompatPersistentVisualAssetRegistry.MaxKeyBytes) return false;
             if (offset + EntryFixedSize + keyLen > packet.Length) return false;
             uint instanceId = ReadUInt32(packet, offset + 4);
             if (instanceId == 0u) return false;
@@ -393,7 +393,7 @@ namespace EtgMultiplayer
             float sy = BitConverter.ToSingle(packet, offset + 24);
             float sz = BitConverter.ToSingle(packet, offset + 28);
             if (!IsValidTransform(ox, oy, oz, sx, sy, sz)) return false;
-            if (!CompatVisualAssetRegistry.IsValidStableKeyBytes(packet, offset + EntryFixedSize, keyLen)) return false;
+            if (!CompatPersistentVisualAssetRegistry.IsValidStableKeyBytes(packet, offset + EntryFixedSize, keyLen)) return false;
             nextOffset = offset + EntryFixedSize + keyLen;
             return true;
         }
