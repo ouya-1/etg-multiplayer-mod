@@ -455,10 +455,9 @@ namespace EtgMultiplayer
 
         private ShadowPeerRig CreateShadowPeerRig(Peer p, GameObject ghost)
         {
-            if (!ShadowPlayerGunsEnabled || GhostWantsShip() || p == null || ghost == null || p.charIdentity > 10)
+            if (!ShadowPlayerGunsEnabled || GhostWantsShip() || p == null || ghost == null)
                 return null;
-            string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)p.charIdentity);
-            GameObject prefab = BraveResources.Load(path) as GameObject;
+            GameObject prefab = CompatShadowCharacter.ResolvePrefab(p.charIdentity);
             if (prefab == null) return null;
 
             GameObject go = null;
@@ -479,6 +478,7 @@ namespace EtgMultiplayer
                 pc.enabled = false;
                 go.name = "EtgmShadowPlayer_slot" + p.assignedSlot;
                 pc.ActorName = ShadowPlayerActorName;
+                pc.characterIdentity = (PlayableCharacters)p.charIdentity;
 
                 AkAudioListener[] listeners = go.GetComponentsInChildren<AkAudioListener>(true);
                 for (int i = 0; i < listeners.Length; i++)
