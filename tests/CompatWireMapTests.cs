@@ -60,6 +60,12 @@ internal static class CompatWireMapTests
         Check(ready.ToWirePickupId(900)==824 && !CompatCatalogHello.Matches(offer,0,true,draft.CatalogStamp,draft.LayoutStamp),"raw-ID draft cannot deliver gun B instead of named gun A");
         CompatCatalogHello.Write(offer,0,draft.CatalogStamp,draft.LayoutStamp);
         Check(!CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"final world receiver rejects draft even with identical slots");
+        // PR08 consumes legacy 0x0E bodies. Neither peer can admit the other merely because its slots match.
+        var pr08 = Pr08PickupWireMap.Build(boxed,boxKeys);
+        CompatCatalogHello.Write(offer,0,pr08.CatalogStamp,pr08.LayoutStamp);
+        Check(pr08.CatalogStamp==ready.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"PR09 refuses legacy PR08 checkpoint semantics on the same extended layout");
+        CompatCatalogHello.Write(offer,0,ready.CatalogStamp,ready.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,pr08.CatalogStamp,pr08.LayoutStamp),"PR08 refuses PR09 stamped checkpoint semantics");
         stockTable[824]=new PlayerItem {PickupObjectId=824};
         var active=CompatPickupWireMap.Build(stockTable,named);
         stockTable[824]=new PassiveItem {PickupObjectId=824};

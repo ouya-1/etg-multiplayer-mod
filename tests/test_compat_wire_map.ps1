@@ -15,7 +15,7 @@ if($InvertOrder){
     if(!$text.Contains($from)){throw 'Control not applicable'}
     $map=Join-Path $out 'Reversed.cs'; [IO.File]::WriteAllText($map,$text.Replace($from,'new SortedDictionary<string,int>(new ReverseOrder())').Replace('internal const int FirstExternal','private sealed class ReverseOrder : IComparer<string> { public int Compare(string x,string y) { return string.CompareOrdinal(y,x); } } internal const int FirstExternal'))
 }
-$previousMaps = foreach ($previous in @(@('1356d2c1','Pr06'), @('120ca76b','Pr07'), @('f7264976','WorldDraft'))) {
+$previousMaps = foreach ($previous in @(@('1356d2c1','Pr06'), @('120ca76b','Pr07'), @('f7264976','WorldDraft'), @('f74ec9da','Pr08'))) {
     $prior = & git -C $root show "$($previous[0]):src/EtgMultiplayerCompatWireMap.cs"
     if ($LASTEXITCODE) { throw "$($previous[1]) source is unavailable" }
     $priorFile = Join-Path $out ($previous[1] + 'Map.cs')
