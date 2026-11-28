@@ -58,6 +58,22 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(GunInventory), "m_gunStowedTime");
         private static readonly FieldInfo ShadowStatValuesField =
             AccessTools.Field(typeof(PlayerStats), "StatValues");
+        private static readonly FieldInfo ShadowInputGuidedDumbfireField =
+            AccessTools.Field(typeof(InputGuidedProjectile), "m_dumbfireTimer");
+        private static readonly FieldInfo ShadowCerebralBoreExplodedField =
+            AccessTools.Field(typeof(CerebralBoreProjectile), "m_hasExploded");
+        private static readonly FieldInfo ShadowCerebralBoreTargetField =
+            AccessTools.Field(typeof(CerebralBoreProjectile), "m_targetEnemy");
+        private static readonly FieldInfo ShadowProjOnDestructionField =
+            AccessTools.Field(typeof(Projectile), "OnDestruction");
+
+        private static ExplosionData shadowSilentNoOpExplosion;
+        private static readonly List<TrailController> shadowDiscardTrailsScratch =
+            new List<TrailController>(8);
+        private static readonly List<Renderer> shadowDiscardRenderersScratch =
+            new List<Renderer>(8);
+        private static bool shadowDiscardActiveShot;
+        private const float DynamicRelayLatchSeconds = 0.75f;
 
         private sealed class ShadowPeerRig
         {
@@ -68,9 +84,15 @@ namespace EtgMultiplayer
             public ushort activeGunId = NoRemoteGun;
             public bool wasFiring;
             public ushort lastPrimaryShot, lastSecondaryShot;
+            public bool primaryFireHeld;
+            public float semiAutoTimer;
+            public float activeDynamicRelayUntil;
             public Gun secondaryGun;
             public ushort secondaryGunId = NoRemoteGun;
             public bool secondaryWasFiring;
+            public bool secondaryFireHeld;
+            public float secondarySemiAutoTimer;
+            public float secondaryDynamicRelayUntil;
             public IntVector2 lastRoomCell;
             public bool hasRoomCell;
         }
@@ -312,6 +334,40 @@ namespace EtgMultiplayer
                 count++;
             }
 
+            MethodInfo inputGuidedMove = AccessTools.Method(typeof(InputGuidedProjectile), "Move");
+            if (inputGuidedMove != null)
+            {
+                harmony.Patch(inputGuidedMove, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowInputGuidedMovePrefix")));
+                count++;
+            }
+
+            MethodInfo projOnDestroy = AccessTools.Method(typeof(Projectile), "OnDestroy");
+            if (projOnDestroy != null)
+            {
+                harmony.Patch(projOnDestroy,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowProjectileEffectEnter")),
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowProjectileOnDestroyExit")));
+                count++;
+            }
+
+            MethodInfo boreOnDestroy = AccessTools.Method(typeof(CerebralBoreProjectile), "OnDestroy");
+            if (boreOnDestroy != null)
+            {
+                harmony.Patch(boreOnDestroy,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowCerebralBoreOnDestroyPrefix")),
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowProjectileOnDestroyExit")));
+                count++;
+            }
+
+            MethodInfo explosiveExplode = AccessTools.Method(typeof(ExplosiveModifier), "Explode");
+            if (explosiveExplode != null)
+            {
+                harmony.Patch(explosiveExplode, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowExplosiveModifierExplodePrefix")));
+                count++;
+            }
+
             LogBoth("ShadowPlayer hooks installed: count=" + count);
         }
 
@@ -371,6 +427,64 @@ namespace EtgMultiplayer
             return true;
         }
 
+        public static bool ShadowInputGuidedMovePrefix(InputGuidedProjectile __instance)
+        {
+            if (__instance == null || !IsShadowProjectile(__instance)) return true;
+            bool canSteer = true;
+            if (__instance.dumbfireTime > 0f && ShadowInputGuidedDumbfireField != null)
+            {
+                float timer = (float)ShadowInputGuidedDumbfireField.GetValue(__instance);
+                if (timer < __instance.dumbfireTime)
+                {
+                    ShadowInputGuidedDumbfireField.SetValue(__instance, timer + BraveTime.DeltaTime);
+                    canSteer = false;
+                }
+            }
+            PlayerController owner = __instance.Owner as PlayerController;
+            if (canSteer && owner != null && __instance.specRigidbody != null)
+            {
+                Vector2 aim = new Vector2(owner.unadjustedAimPoint.x, owner.unadjustedAimPoint.y);
+                Vector2 delta = aim - __instance.specRigidbody.UnitCenter;
+                if (delta.sqrMagnitude > 0.0001f)
+                {
+                    float target = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+                    float z = __instance.transform.eulerAngles.z;
+                    float z2 = Mathf.MoveTowardsAngle(z, target, __instance.trackingSpeed * BraveTime.DeltaTime);
+                    __instance.transform.rotation = Quaternion.Euler(0f, 0f, z2);
+                }
+            }
+            if (__instance.specRigidbody != null && __instance.baseData != null)
+            {
+                __instance.specRigidbody.Velocity = __instance.transform.right * __instance.baseData.speed;
+                __instance.LastVelocity = __instance.specRigidbody.Velocity;
+            }
+            return false;
+        }
+
+        public static void ShadowCerebralBoreOnDestroyPrefix(CerebralBoreProjectile __instance)
+        {
+            if (__instance != null && IsShadowProjectile(__instance))
+            {
+                DisarmShadowCerebralBore(__instance, true);
+                ShadowProjectileEffectEnter(__instance);
+            }
+        }
+
+        public static void ShadowProjectileOnDestroyExit(Projectile __instance)
+        {
+            ShadowProjectileEffectExit(__instance);
+            ForgetShadowProjectile(__instance);
+        }
+
+        public static bool ShadowExplosiveModifierExplodePrefix(ExplosiveModifier __instance)
+        {
+            if (__instance != null && __instance.projectile != null && IsShadowProjectile(__instance.projectile))
+            {
+                if (!__instance.doExplosion || !__instance.enabled) return false;
+            }
+            return true;
+        }
+
         public static bool ShadowHeroSwordSlashPrefix(Gun __instance)
         {
             return __instance == null || !IsShadowPlayer(__instance.CurrentOwner);
@@ -423,13 +537,123 @@ namespace EtgMultiplayer
                 Instance.firedShotSources.Remove(__instance);
         }
 
+        internal static bool ShadowShotRequiresAuthoritativeRelay(Projectile p)
+        {
+            if (p == null) return false;
+            if (p.GetComponent<BeamController>() != null) return false;
+            if (p is InputGuidedProjectile
+                || p is RobotechProjectile
+                || p is HomingProjectile
+                || p is BeeProjectile
+                || p is BoomerangProjectile
+                || p is CerebralBoreProjectile
+                || p is SharkProjectile
+                || p is TigerProjectile
+                || p is OrbitingSubprojectile
+                || p is HelixProjectile
+                || p is WaveProjectile
+                || p is ConvergeProjectile
+                || p is ArcProjectile
+                || p is GrenadeProjectile)
+                return true;
+            if (p.OverrideMotionModule != null) return true;
+            if (p.GetComponent<HomingModifier>() != null) return true;
+            if (p.GetComponent<LockOnHomingModifier>() != null) return true;
+            BounceProjModifier bounce = p.GetComponent<BounceProjModifier>();
+            if (bounce != null && (bounce.numberOfBounces > 0 || bounce.chanceToDieOnBounce > 0f)) return true;
+            return false;
+        }
+
+        internal static bool ShouldDiscardShadowProjectile(bool intrinsicRequiresRelay, bool dynamicAuthoritativeRelayActive)
+        {
+            return intrinsicRequiresRelay || dynamicAuthoritativeRelayActive;
+        }
+
+        internal static bool StepSemiAutoHoldTimer(bool wantFire, bool sustainedHold, bool isSemiAutomatic,
+            bool isCharged, float deltaTime, float repeatCooldown, ref float timer)
+        {
+            if (!wantFire || !sustainedHold || !isSemiAutomatic || isCharged)
+            {
+                timer = 0f;
+                return false;
+            }
+            if (deltaTime > 0f) timer += deltaTime;
+            return timer > repeatCooldown;
+        }
+
+        private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot)
+        {
+            if (!ShadowPlayerGunsEnabled || shot == null || shot.shell || shot.frame == null) return;
+            ShadowPeerRig rig;
+            if (!shadowPeers.TryGetValue(slot, out rig) || rig == null) return;
+            int localGunId = FromWireGunId(shot.frame.template);
+            if (localGunId < 0) return;
+            bool matchesActive = rig.activeGun != null && rig.activeGunId == localGunId;
+            bool matchesSecondary = rig.secondaryGun != null && rig.secondaryGunId == localGunId;
+            if (!matchesActive && !matchesSecondary) return;
+            Projectile prefab = ResolvePlayerShotPrefab(shot.frame);
+            if (prefab == null || ShadowShotRequiresAuthoritativeRelay(prefab)) return;
+            float until = Time.unscaledTime + DynamicRelayLatchSeconds;
+            if (matchesActive) rig.activeDynamicRelayUntil = until;
+            if (matchesSecondary) rig.secondaryDynamicRelayUntil = until;
+        }
+
+        private static ExplosionData MakeSilentNoOpExplosion()
+        {
+            if (shadowSilentNoOpExplosion == null)
+            {
+                ExplosionData noop = new ExplosionData();
+                noop.useDefaultExplosion = false;
+                noop.doDamage = false;
+                noop.doForce = false;
+                noop.doDestroyProjectiles = false;
+                noop.doScreenShake = false;
+                noop.doExplosionRing = false;
+                noop.playDefaultSFX = false;
+                noop.damage = 0f;
+                noop.damageToPlayer = 0f;
+                noop.breakSecretWalls = false;
+                noop.doStickyFriction = false;
+                noop.effect = null;
+                shadowSilentNoOpExplosion = noop;
+            }
+            return shadowSilentNoOpExplosion;
+        }
+
+        private static void DisarmShadowCerebralBore(CerebralBoreProjectile bore, bool discard)
+        {
+            if (bore == null) return;
+            if (discard)
+            {
+                bore.explosionData = MakeSilentNoOpExplosion();
+                if (ShadowCerebralBoreExplodedField != null)
+                    ShadowCerebralBoreExplodedField.SetValue(bore, true);
+                if (ShadowCerebralBoreTargetField != null)
+                    ShadowCerebralBoreTargetField.SetValue(bore, null);
+                if (bore.SparksSystem != null)
+                    bore.SparksSystem.Stop(true);
+            }
+            else if (bore.explosionData != null)
+            {
+                bore.explosionData = MakeVisualOnlyExplosion(bore.explosionData);
+            }
+        }
+
         private static void NeutralizeShadowProjectile(Projectile p)
         {
             if (shadowProjectiles.Add(p)) shadowProjectilesCreated++;
+            bool discard = ShouldDiscardShadowProjectile(
+                ShadowShotRequiresAuthoritativeRelay(p), shadowDiscardActiveShot);
+
             if (p.baseData != null)
             {
                 p.baseData.damage = 0f;
                 p.baseData.force = 0f;
+                if (discard)
+                {
+                    p.baseData.speed = 0f;
+                    p.baseData.range = 0f;
+                }
             }
             p.collidesWithPlayer = false;
             p.pierceMinorBreakables = false;
@@ -440,15 +664,6 @@ namespace EtgMultiplayer
             p.AppliesBleed = false;
             p.AppliesCheese = false;
             p.AppliesCharm = false;
-
-            BeamController beam = p.GetComponent<BeamController>();
-            if (beam != null)
-            {
-                if (shadowBeams.Add(beam)) shadowBeamsCreated++;
-                beam.HitsPlayers = false;
-                BasicBeamController basic = beam as BasicBeamController;
-                if (basic != null) basic.angularKnockback = false;
-            }
 
             BlackHoleDoer bh = p.GetComponent<BlackHoleDoer>();
             if (bh != null)
@@ -461,11 +676,80 @@ namespace EtgMultiplayer
                 bh.damageToPlayerPerSecond = 0f;
                 bh.affectsDebris = false;
                 bh.destroysDebris = false;
+                if (discard) bh.enabled = false;
             }
 
             ExplosiveModifier ex = p.GetComponent<ExplosiveModifier>();
-            if (ex != null && ex.explosionData != null)
-                ex.explosionData = MakeVisualOnlyExplosion(ex.explosionData);
+            if (ex != null)
+            {
+                if (discard)
+                {
+                    ex.doExplosion = false;
+                    ex.doDistortionWave = false;
+                    ex.enabled = false;
+                    ex.explosionData = MakeSilentNoOpExplosion();
+                }
+                else if (ex.explosionData != null)
+                {
+                    ex.explosionData = MakeVisualOnlyExplosion(ex.explosionData);
+                }
+            }
+
+            CerebralBoreProjectile bore = p as CerebralBoreProjectile;
+            if (bore != null)
+                DisarmShadowCerebralBore(bore, discard);
+
+            if (discard)
+            {
+                SpawnProjModifier spawner = p.GetComponent<SpawnProjModifier>();
+                if (spawner != null)
+                {
+                    spawner.spawnProjectilesInFlight = false;
+                    spawner.spawnProjectilesOnCollision = false;
+                    spawner.spawnProjecitlesOnDieInAir = false;
+                    spawner.spawnCollisionProjectilesOnBounce = false;
+                    spawner.enabled = false;
+                }
+                p.enabled = false;
+                p.SuppressHitEffects = true;
+                p.collidesWithEnemies = false;
+                p.collidesWithProjectiles = false;
+                if (ShadowProjOnDestructionField != null)
+                    ShadowProjOnDestructionField.SetValue(p, null);
+                if (p.specRigidbody != null)
+                {
+                    p.specRigidbody.Velocity = Vector2.zero;
+                    p.specRigidbody.CollideWithOthers = false;
+                    p.specRigidbody.CollideWithTileMap = false;
+                    p.specRigidbody.enabled = false;
+                    if (PhysicsEngine.HasInstance) PhysicsEngine.Instance.Deregister(p.specRigidbody);
+                }
+                shadowDiscardTrailsScratch.Clear();
+                p.GetComponentsInChildren<TrailController>(true, shadowDiscardTrailsScratch);
+                for (int i = 0; i < shadowDiscardTrailsScratch.Count; i++)
+                    if (shadowDiscardTrailsScratch[i] != null) shadowDiscardTrailsScratch[i].enabled = false;
+                shadowDiscardTrailsScratch.Clear();
+
+                shadowDiscardRenderersScratch.Clear();
+                p.GetComponentsInChildren<Renderer>(true, shadowDiscardRenderersScratch);
+                for (int i = 0; i < shadowDiscardRenderersScratch.Count; i++)
+                    if (shadowDiscardRenderersScratch[i] != null) shadowDiscardRenderersScratch[i].enabled = false;
+                shadowDiscardRenderersScratch.Clear();
+
+                UnityEngine.Object.Destroy(p.gameObject);
+                return;
+            }
+
+            p.SkipDistanceElapsedCheck = true;
+
+            BeamController beam = p.GetComponent<BeamController>();
+            if (beam != null)
+            {
+                if (shadowBeams.Add(beam)) shadowBeamsCreated++;
+                beam.HitsPlayers = false;
+                BasicBeamController basic = beam as BasicBeamController;
+                if (basic != null) basic.angularKnockback = false;
+            }
         }
 
         private static ExplosionData MakeVisualOnlyExplosion(ExplosionData source)
@@ -686,6 +970,9 @@ namespace EtgMultiplayer
                 rig.secondaryGun = null;
                 rig.secondaryGunId = gunId;
                 rig.secondaryWasFiring = false;
+                rig.secondaryFireHeld = false;
+                rig.secondarySemiAutoTimer = 0f;
+                rig.secondaryDynamicRelayUntil = 0f;
                 if (rig.pc != null && rig.pc.inventory != null && ShadowInvSecondaryGunField != null)
                     ShadowInvSecondaryGunField.SetValue(rig.pc.inventory, null);
             }
@@ -694,6 +981,9 @@ namespace EtgMultiplayer
                 rig.activeGun = null;
                 rig.activeGunId = gunId;
                 rig.wasFiring = false;
+                rig.primaryFireHeld = false;
+                rig.semiAutoTimer = 0f;
+                rig.activeDynamicRelayUntil = 0f;
                 if (rig.pc != null && rig.pc.inventory != null && ShadowInvCurrentGunField != null)
                     ShadowInvCurrentGunField.SetValue(rig.pc.inventory, null);
             }
@@ -771,13 +1061,17 @@ namespace EtgMultiplayer
             Vector3 ghostPos, ushort aimQuant, Vector2 handOffset, byte state, byte phase, ushort operationId)
         {
             if (gun == null) return;
+            bool isSecondary = rig != null && object.ReferenceEquals(gun, rig.secondaryGun);
+            bool prevDiscard = shadowDiscardActiveShot;
+            shadowDiscardActiveShot = rig != null
+                && Time.unscaledTime < (isSecondary ? rig.secondaryDynamicRelayUntil : rig.activeDynamicRelayUntil);
             shadowActionDepth++;
             try
             {
                 float degrees = aimQuant * 360f / 65535f;
                 float rad = degrees * Mathf.Deg2Rad;
                 RemoteGunVisual visual;
-                Dictionary<int, RemoteGunVisual> visuals = gun == rig.secondaryGun
+                Dictionary<int, RemoteGunVisual> visuals = isSecondary
                     ? remoteSecondaryGunVisuals : remoteGunVisuals;
                 bool mirrored = visuals.TryGetValue(slot, out visual) && visual.drawReady && visual.gunId == gun.PickupObjectId
                     ? visual.mirrored : MirrorGun(gun.sprite != null && gun.sprite.FlipY, degrees);
@@ -789,7 +1083,7 @@ namespace EtgMultiplayer
                 // includes that offset, so the gun must rotate at the sampled world position.
                 gun.transform.localPosition = Vector3.zero;
                 Vector3 aimPoint = hand + new Vector3(Mathf.Cos(rad) * 100f, Mathf.Sin(rad) * 100f, 0f);
-                rig.pc.unadjustedAimPoint = aimPoint;
+                if (rig != null && rig.pc != null) rig.pc.unadjustedAimPoint = aimPoint;
                 gun.HandleAimRotation(aimPoint, false, 1f);
                 if (gun.sprite != null && gun.sprite.renderer != null && gun.sprite.renderer.enabled)
                     gun.sprite.renderer.enabled = false;
@@ -812,15 +1106,55 @@ namespace EtgMultiplayer
                             gun.CeaseAttack(false, null);
                             wasFiring = false;
                         }
-                        if (!wasFiring || (!gun.IsFiring && gun.HasShootStyle(ProjectileModule.ShootStyle.Beam)))
+                        bool beamRestart = !gun.IsFiring && gun.HasShootStyle(ProjectileModule.ShootStyle.Beam);
+                        if (!wasFiring || beamRestart)
+                        {
                             gun.Attack(null, null);
-                        else if (held) gun.ContinueAttack(true, null);
+                            if (rig != null)
+                            {
+                                if (isSecondary) rig.secondarySemiAutoTimer = 0f;
+                                else rig.semiAutoTimer = 0f;
+                            }
+                        }
+                        else if (held)
+                        {
+                            bool isSemiAuto = gun.DefaultModule != null
+                                && gun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.SemiAutomatic;
+                            bool isCharged = gun.HasShootStyle(ProjectileModule.ShootStyle.Charged);
+                            bool sustainedHold = rig != null && (isSecondary ? rig.secondaryFireHeld : rig.primaryFireHeld);
+                            float timer = rig != null ? (isSecondary ? rig.secondarySemiAutoTimer : rig.semiAutoTimer) : 0f;
+                            float fakeCooldown = BraveInput.HasInstanceForPlayer(0)
+                                ? BraveInput.ControllerFakeSemiAutoCooldown : 0.25f;
+                            if (StepSemiAutoHoldTimer(true, sustainedHold, isSemiAuto, isCharged,
+                                BraveTime.DeltaTime, fakeCooldown, ref timer))
+                            {
+                                gun.CeaseAttack(false, null);
+                                if (gun.Attack(null, null) == Gun.AttackResult.Success) timer = 0f;
+                            }
+                            else
+                            {
+                                gun.ContinueAttack(true, null);
+                            }
+                            if (rig != null)
+                            {
+                                if (isSecondary) rig.secondarySemiAutoTimer = timer;
+                                else rig.semiAutoTimer = timer;
+                            }
+                        }
                         wasFiring = true;
                     }
-                    if (!held && wasFiring)
+                    if (!held)
                     {
-                        gun.CeaseAttack(true, null);
-                        wasFiring = false;
+                        if (rig != null)
+                        {
+                            if (isSecondary) rig.secondarySemiAutoTimer = 0f;
+                            else rig.semiAutoTimer = 0f;
+                        }
+                        if (wasFiring)
+                        {
+                            gun.CeaseAttack(true, null);
+                            wasFiring = false;
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -830,7 +1164,11 @@ namespace EtgMultiplayer
                     if (!held) wasFiring = false;
                 }
             }
-            finally { shadowActionDepth--; }
+            finally
+            {
+                shadowActionDepth--;
+                shadowDiscardActiveShot = prevDiscard;
+            }
         }
 
         private void TickShadowPlayer(Peer p, GameObject ghost)
@@ -880,6 +1218,7 @@ namespace EtgMultiplayer
 
             if (rig.activeGunId != primaryGunId)
                 EquipShadowGun(rig, primaryGunId, false);
+            rig.primaryFireHeld = !primaryOut && (p.remoteGunState & 1) != 0;
             if (rig.activeGun != null)
             {
                 if (desc != null && desc.gunId == primaryGunId && primaryOffset.sqrMagnitude < 1e-6f)
@@ -898,6 +1237,7 @@ namespace EtgMultiplayer
                 secondaryGunId = desc.secondaryGunId;
             if (rig.secondaryGunId != secondaryGunId)
                 EquipShadowGun(rig, secondaryGunId, true);
+            rig.secondaryFireHeld = secondaryGunId != NoRemoteGun && hasSecSample && (secSample.state & 1) != 0;
             if (rig.secondaryGun != null)
             {
                 Vector2 offset = secSample.offset.sqrMagnitude < 1e-6f && desc != null

@@ -482,6 +482,7 @@ namespace EtgMultiplayer
         private void SyncShadowBodyPosition(PlayerController pc, Vector3 pos) { }
         private void DriveShadowGun(ShadowPeerRig rig, Gun gun, ref bool wasFiring, Vector3 ghostPos, ushort aim, Vector2 offset, bool wantFire) { }
         private void DriveShadowGun(int slot, ShadowPeerRig rig, Gun gun, ref bool wasFiring, ref ushort lastShot, Vector3 ghostPos, ushort aim, Vector2 offset, byte state, byte phase, ushort operationId) { }
+        internal static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return false; }
         private RemoteWeaponDescriptor DescriptorFor(int slot) { return null; }
 
         private Projectile ResolveProjectilePrefab(NetworkProjectile shot, object owner)
