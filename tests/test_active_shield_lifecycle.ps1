@@ -139,7 +139,7 @@ $sources += Generated 'WireProtocol.cs' ('namespace EtgMultiplayer {public stati
     (Record $wireRevision $wirePath 'WireProtocol.Revision') + '}}')
 $sources += Join-Path $PSScriptRoot 'ActiveItemShieldLifecycleTests.cs'
 foreach ($name in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $sources += Join-Path $SourceRoot "src/EtgMultiplayer$name.cs" }
-$sources += Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
+$sources += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $refs = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
 foreach ($file in @('mscorlib.dll', 'System.dll', 'System.Core.dll')) {

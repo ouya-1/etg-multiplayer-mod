@@ -52,6 +52,7 @@ public sealed class DraGunRoomPlaceable : Component
         EtgMultiplayer.EtgMultiplayerPlugin.DragunDeathBridgePostfix(this);
     }
 }
+class FlippableCover { }
 public sealed class BasicTrapController { public void Trigger() { throw new Exception("wrong replay"); } }
 public sealed class HangingObjectController { }
 
@@ -98,7 +99,8 @@ namespace EtgMultiplayer
         private bool BroadcastWorldPacket(byte[] packet) { sent.Add(packet); return true; }
         private void ClearPendingEnvironmentRequestsForObject(int id) { cleared++; }
         private void DeferEnvironmentReplay(int id, byte[] packet) { throw new Exception("bridge used bounded legacy replay"); }
-        private bool TrySpawnFoldingTable(Vector2 position) { throw new Exception("wrong replay"); }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new Exception("wrong kind"); }
+        private bool TrySpawnFoldingTable(object spawn) { throw new Exception("wrong replay"); }
         private bool TryReplayChestOpen(int id, Vector2 position) { throw new Exception("wrong replay"); }
         private bool TryReplayChestCarrySource(int id, Vector2 position) { throw new Exception("wrong replay"); }
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float health) { throw new Exception("wrong replay"); }

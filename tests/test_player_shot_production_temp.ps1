@@ -257,7 +257,7 @@ try {
             if ($extractAdmission -and $suite -ne 'model') {
                 $arguments += Join-Path $Out "$control-AdmissionMembers.cs"
                 if ($control -ne 'baseline') {
-                    $arguments += @((Join-Path $project 'src/EtgMultiplayerCompatCatalogHello.cs'),
+                    $arguments += @('/define:STOCK_CATALOG_HELLO', (Join-Path $project 'src/EtgMultiplayerCompatCatalogHello.cs'),
                         (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'))
                 }
             }

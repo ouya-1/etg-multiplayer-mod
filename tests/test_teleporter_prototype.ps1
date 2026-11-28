@@ -309,7 +309,7 @@ try {
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')", "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
         "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable", $generatedPath,
         (Join-Path $PSScriptRoot 'TeleporterPrototypeNativeStubs.cs'), (Join-Path $PSScriptRoot 'TeleporterPrototypeTests.cs'))
-    $arguments += '/define:INSTALLED_PICKUP_FIXTURE', (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs')
+    $arguments += '/define:INSTALLED_PICKUP_FIXTURE', (Join-Path $PSScriptRoot 'CompatConsumableTypes.cs')
     foreach ($name in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += Join-Path $source "EtgMultiplayer$name.cs" }
     $compile = @(& $compiler @arguments 2>&1); $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8

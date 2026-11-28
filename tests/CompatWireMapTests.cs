@@ -9,9 +9,21 @@ public class Gun : PickupObject { }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
 public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public class HealthPickup : PickupObject { }
+public class AmmoPickup : PickupObject { }
+public class KeyBulletPickup : PickupObject { }
+public class SilencerItem : PickupObject { }
+public class NPCCellKeyItem : PickupObject { }
 internal static class CompatWireMapTests
 {
     static int checks, failures;
+    static bool Matches(byte[] offer, ulong catalog, ulong layout) {
+#if PR09_MATCHES
+        return CompatCatalogHello.Matches(offer,0,true,catalog,layout);
+#else
+        return CompatCatalogHello.Matches(offer,0,catalog,layout);
+#endif
+    }
     static void Check(bool ok, string label) { ++checks; if (!ok) { ++failures; Console.WriteLine("FAIL " + label); } }
     static List<PickupObject> Slots(int count) { var list = new List<PickupObject>(count); for(int i=0;i<count;i++) list.Add(null); return list; }
     static void Put(List<PickupObject> slots,int i) { slots[i] = new PickupObject { PickupObjectId=i }; }
@@ -34,7 +46,9 @@ internal static class CompatWireMapTests
         var ar=new CompatPickupCatalog(); var br=new CompatPickupCatalog();
         ar.Register("mod:z",11); ar.Register("mod:A",827); br.Register("mod:A",11); br.Register("mod:z",827);
         var host=CompatPickupWireMap.Build(a,ar); var peer=CompatPickupWireMap.Build(b,br);
-        Check(host.CatalogStamp==peer.CatalogStamp && host.LayoutStamp!=peer.LayoutStamp,"stable-set-but-different-raw-layout");
+        var oldHost=Pr09PickupWireMap.Build(a,ar); var oldPeer=Pr09PickupWireMap.Build(b,br);
+        Check(oldHost.LayoutStamp!=oldPeer.LayoutStamp && host.CatalogStamp==oldHost.CatalogStamp && peer.CatalogStamp==oldPeer.CatalogStamp,"PR09 layout differed; persisted directory remains readable");
+        Check(host.CatalogStamp==peer.CatalogStamp && host.LayoutStamp==peer.LayoutStamp,"same stable directory and online kinds despite different local slots");
         // Same complete installation, one named external pickup. Only the equipment semantics differ.
         Put(stockTable,73); stockTable[15]=new Gun {PickupObjectId=15};
         stockTable.Add(new PickupObject {PickupObjectId=824});
@@ -43,13 +57,13 @@ internal static class CompatWireMapTests
         var prior=Pr06PickupWireMap.Build(stockTable,named);
         var offer=new byte[16];
         CompatCatalogHello.Write(offer,0,prior.CatalogStamp,prior.LayoutStamp);
-        Check(current.HasExternal && !current.HasUnnamedExternal && prior.CatalogStamp==current.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"PR07 refuses PR06 external-equipment semantics");
+        Check(current.HasExternal && !current.HasUnnamedExternal && prior.CatalogStamp==current.CatalogStamp && !Matches(offer,current.CatalogStamp,current.LayoutStamp),"PR07 refuses PR06 external-equipment semantics");
         CompatCatalogHello.Write(offer,0,current.CatalogStamp,current.LayoutStamp);
-        Check(!CompatCatalogHello.Matches(offer,0,true,prior.CatalogStamp,prior.LayoutStamp),"PR06 refuses PR07 external-equipment semantics");
+        Check(!Matches(offer,prior.CatalogStamp,prior.LayoutStamp),"PR06 refuses PR07 external-equipment semantics");
         var pr07 = Pr07PickupWireMap.Build(stockTable,named);
-        Check(pr07.CatalogStamp==current.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,pr07.CatalogStamp,pr07.LayoutStamp),"PR07 rejects PR08 external world-item semantics");
+        Check(pr07.CatalogStamp==current.CatalogStamp && !Matches(offer,pr07.CatalogStamp,pr07.LayoutStamp),"PR07 rejects PR08 external world-item semantics");
         CompatCatalogHello.Write(offer,0,pr07.CatalogStamp,pr07.LayoutStamp);
-        Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"PR08 rejects PR07 external world-item semantics");
+        Check(!Matches(offer,current.CatalogStamp,current.LayoutStamp),"PR08 rejects PR07 external world-item semantics");
         // The published draft advertised the world bit before it converted chest contents.
         var boxed = new List<PickupObject>(stockTable);
         while (boxed.Count <= 900) boxed.Add(null);
@@ -57,43 +71,43 @@ internal static class CompatWireMapTests
         var boxKeys = new CompatPickupCatalog(); boxKeys.Register("mod:a",900); boxKeys.Register("mod:b",824);
         var draft = WorldDraftPickupWireMap.Build(boxed,boxKeys); var ready = CompatPickupWireMap.Build(boxed,boxKeys);
         CompatCatalogHello.Write(offer,0,ready.CatalogStamp,ready.LayoutStamp);
-        Check(ready.ToWirePickupId(900)==824 && !CompatCatalogHello.Matches(offer,0,true,draft.CatalogStamp,draft.LayoutStamp),"raw-ID draft cannot deliver gun B instead of named gun A");
+        Check(ready.ToWirePickupId(900)==824 && !Matches(offer,draft.CatalogStamp,draft.LayoutStamp),"raw-ID draft cannot deliver gun B instead of named gun A");
         CompatCatalogHello.Write(offer,0,draft.CatalogStamp,draft.LayoutStamp);
-        Check(!CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"final world receiver rejects draft even with identical slots");
+        Check(!Matches(offer,ready.CatalogStamp,ready.LayoutStamp),"final world receiver rejects draft even with identical slots");
         // PR08 consumes legacy 0x0E bodies. Neither peer can admit the other merely because its slots match.
         var pr08 = Pr08PickupWireMap.Build(boxed,boxKeys);
         CompatCatalogHello.Write(offer,0,pr08.CatalogStamp,pr08.LayoutStamp);
-        Check(pr08.CatalogStamp==ready.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"PR09 refuses legacy PR08 checkpoint semantics on the same extended layout");
+        Check(pr08.CatalogStamp==ready.CatalogStamp && !Matches(offer,ready.CatalogStamp,ready.LayoutStamp),"PR09 refuses legacy PR08 checkpoint semantics on the same extended layout");
         CompatCatalogHello.Write(offer,0,ready.CatalogStamp,ready.LayoutStamp);
-        Check(!CompatCatalogHello.Matches(offer,0,true,pr08.CatalogStamp,pr08.LayoutStamp),"PR08 refuses PR09 stamped checkpoint semantics");
+        Check(!Matches(offer,pr08.CatalogStamp,pr08.LayoutStamp),"PR08 refuses PR09 stamped checkpoint semantics");
         // Bit-6 PR09 saved raw Metronome links: 824 was the local slot for mod:b,
         // but is the wire ID for mod:a. Keep the disk directory; change negotiation.
         var metroDraft = Pr09DraftPickupWireMap.Build(boxed,boxKeys);
         CompatCatalogHello.Write(offer,0,metroDraft.CatalogStamp,metroDraft.LayoutStamp);
-        Check(metroDraft.CatalogStamp==ready.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"current rejects PR09 raw Metronome link on identical installed directory");
+        Check(metroDraft.CatalogStamp==ready.CatalogStamp && !Matches(offer,ready.CatalogStamp,ready.LayoutStamp),"current rejects PR09 raw Metronome link on identical installed directory");
         CompatCatalogHello.Write(offer,0,ready.CatalogStamp,ready.LayoutStamp);
-        Check(!CompatCatalogHello.Matches(offer,0,true,metroDraft.CatalogStamp,metroDraft.LayoutStamp),"PR09 raw-link draft rejects new sender before drop delivery");
+        Check(!Matches(offer,metroDraft.CatalogStamp,metroDraft.LayoutStamp),"PR09 raw-link draft rejects new sender before drop delivery");
         stockTable[824]=new PlayerItem {PickupObjectId=824};
         var active=CompatPickupWireMap.Build(stockTable,named);
         stockTable[824]=new PassiveItem {PickupObjectId=824};
         var passive=CompatPickupWireMap.Build(stockTable,named);
         Check(active.CatalogStamp==passive.CatalogStamp && active.CatalogStamp==current.CatalogStamp,"PR05 disk stamp does not encode equipment class");
         CompatCatalogHello.Write(offer,0,active.CatalogStamp,active.LayoutStamp);
-        Check(!CompatCatalogHello.Matches(offer,0,true,passive.CatalogStamp,passive.LayoutStamp),"active client and passive host refuse the same external key");
+        Check(!Matches(offer,passive.CatalogStamp,passive.LayoutStamp),"active client and passive host refuse the same external key");
         CompatCatalogHello.Write(offer,0,passive.CatalogStamp,passive.LayoutStamp);
-        Check(!CompatCatalogHello.Matches(offer,0,true,active.CatalogStamp,active.LayoutStamp),"passive client and active host refuse the same external key");
-        Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"non-equipment cannot impersonate the external passive");
+        Check(!Matches(offer,active.CatalogStamp,active.LayoutStamp),"passive client and active host refuse the same external key");
+        Check(!Matches(offer,current.CatalogStamp,current.LayoutStamp),"non-equipment cannot impersonate the external passive");
         stockTable[824]=new PassiveItem {PickupObjectId=824};
         var twin=CompatPickupWireMap.Build(stockTable,named);
-        Check(CompatCatalogHello.Matches(offer,0,true,twin.CatalogStamp,twin.LayoutStamp),"same external passive still negotiates");
+        Check(Matches(offer,twin.CatalogStamp,twin.LayoutStamp),"same external passive still negotiates");
         stockTable[824]=new CurrencyPickup {PickupObjectId=824};
         var coin=CompatPickupWireMap.Build(stockTable,named);
         stockTable[824]=new CurrencyPickup {PickupObjectId=824, IsMetaCurrency=true};
         var credit=CompatPickupWireMap.Build(stockTable,named);
         CompatCatalogHello.Write(offer,0,coin.CatalogStamp,coin.LayoutStamp);
-        Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"world coin vs non-currency refused before seating");
-        Check(!CompatCatalogHello.Matches(offer,0,true,credit.CatalogStamp,credit.LayoutStamp),"team and personal currency cannot share authority");
-        Check(CompatCatalogHello.Matches(offer,0,true,coin.CatalogStamp,coin.LayoutStamp) && coin.CatalogStamp==credit.CatalogStamp && coin.CatalogStamp==current.CatalogStamp,"same coin negotiates; PR05 disk directory unaffected");
+        Check(!Matches(offer,current.CatalogStamp,current.LayoutStamp),"world coin vs non-currency refused before seating");
+        Check(!Matches(offer,credit.CatalogStamp,credit.LayoutStamp),"team and personal currency cannot share authority");
+        Check(Matches(offer,coin.CatalogStamp,coin.LayoutStamp) && coin.CatalogStamp==credit.CatalogStamp && coin.CatalogStamp==current.CatalogStamp,"same coin negotiates; PR05 disk directory unaffected");
         Check(host.HasExternal && host.HasUnnamedExternal,"unknown-external-not-stock");
         var alternate=new CompatPickupCatalog(); alternate.Register("mod:A",827); alternate.Register("mod:Z",11);
         Check(CompatPickupWireMap.Build(a,alternate).CatalogStamp!=host.CatalogStamp,"same-ids-different-keys");

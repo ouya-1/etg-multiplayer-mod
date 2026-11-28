@@ -42,7 +42,7 @@ $result = [ordered]@{
 try {
     $resource = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerFreezeResources.cs') -Raw
     $shots = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerPlayerShots.cs') -Raw
-    $helpers = [regex]::Match($shots, '(?s)        private static bool TryGunShotModule\(.*?(?=        private static NetworkProjectile DescribeGunShot\()')
+    $helpers = [regex]::Match($shots, '(?s)        private static bool TryGunShotModule\(.*?(?=        private NetworkProjectile DescribeGunShot\()')
     if (-not $helpers.Success) { throw 'Production gun helper boundaries not found.' }
     $projectiles = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerProjectiles.cs') -Raw
     $match = [regex]::Match($projectiles, '(?s)        private static bool ProjectileMatches\(.*?(?=        private void RegisterHostProjectile\()')

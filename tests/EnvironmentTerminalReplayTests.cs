@@ -96,7 +96,8 @@ class EnvironmentTerminalReplayTests
     Stopwatch profileClock = Stopwatch.StartNew();
     bool EnvironmentSceneReady() { return true; }
     bool TryReplayEnvironmentState(byte[] packet) { calls++; appliedStatus = packet[24]; return targetReady; }
-    bool TrySpawnFoldingTable(Vector2 position) { calls++; return targetReady; }
+    bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+    bool TrySpawnFoldingTable(object spawn) { calls++; return targetReady; }
     bool TryReplayChestOpen(int id, Vector2 position) { calls++; return targetReady; }
     bool TryReplayChestCarrySource(int id, Vector2 position) { throw new NotSupportedException("Chest source replay is outside this fixture"); }
     bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { calls++; appliedHp = hp; return targetReady; }

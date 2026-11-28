@@ -108,6 +108,13 @@ namespace UnityEngine
         public static int Destroyed { get { return destroyed; } }
         public static void Destroy(Object value) { if (value != null) destroyed++; }
         public static T FindObjectOfType<T>() where T : Object { return null; }
+        public static GameObject Instantiate(GameObject prefab, Vector3 position, Quaternion rotation)
+        {
+            var instance = new GameObject(prefab.name);
+            instance.transform.position = position;
+            instance.transform.rotation = rotation;
+            return instance;
+        }
         public static Object Instantiate(Object value, Vector3 position, Quaternion rotation)
         { throw new NotSupportedException("Native prefab construction is exercised by the game fixture."); }
         public static bool operator ==(Object left, Object right) { return ReferenceEquals(left, right); }
@@ -174,6 +181,8 @@ namespace UnityEngine
         public bool usesOverrideMaterial;
         public Renderer renderer { get { return gameObject != null ? gameObject.GetComponent<MeshRenderer>() : null; } }
         public int zDepthUpdates;
+        public enum Anchor { MiddleCenter }
+        public void PlaceAtLocalPositionByAnchor(Vector3 at, Anchor anchor) { transform.position = at; }
         public void SetSprite(int value) { spriteId = value; }
         public void SetSprite(tk2dSpriteCollectionData collection, int value)
         {
@@ -209,8 +218,12 @@ public class BraveBehaviour : UnityEngine.MonoBehaviour
 }
 public class tk2dSpriteAnimator : UnityEngine.MonoBehaviour { }
 public class AIAnimator : BraveBehaviour { }
-public class PickupObject : UnityEngine.Object { public int PickupObjectId; }
-public class PlayerOrbitalItem : PickupObject { public PlayerOrbital OrbitalPrefab; }
+public partial class PickupObject : UnityEngine.Object { public int PickupObjectId; }
+public class PassiveItem : PickupObject { }
+public class PlayerItem : PickupObject { }
+public class Gun : PickupObject { public tk2dBaseSprite art; public tk2dBaseSprite GetSprite() { return art; } }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public class PlayerOrbitalItem : PassiveItem { public PlayerOrbital OrbitalPrefab; public GameObject UpgradeOrbitalPrefab; }
 public class PlayerOrbital : BraveBehaviour
 {
     public PlayerOrbitalItem SourceItem;
@@ -280,13 +293,15 @@ public static class Vector3Extensions
         return new IntVector2((int)Math.Floor(value.x), (int)Math.Floor(value.y));
     }
 }
-public class PlayerController : UnityEngine.Object
+public class GameActor : UnityEngine.Object { }
+public class PlayerController : GameActor
 {
     public Dungeonator.RoomHandler CurrentRoom;
     public bool IsPrimaryPlayer;
     public PlayableCharacters characterIdentity;
     public List<PlayerOrbital> orbitals = new List<PlayerOrbital>();
-    public List<PickupObject> passiveItems = new List<PickupObject>();
+    public List<PassiveItem> passiveItems = new List<PassiveItem>();
+    public List<PlayerItem> activeItems = new List<PlayerItem>();
 }
 public enum PlayableCharacters
 {
@@ -310,6 +325,13 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private CompatPickupWireMap pickupWireMap = StockBabyMap();
+        private static CompatPickupWireMap StockBabyMap()
+        {
+            var items = new List<PickupObject>(new PickupObject[736]);
+            foreach (int id in new[] { 450, 735 }) items[id] = new PlayerOrbitalItem { PickupObjectId = id };
+            return CompatPickupWireMap.Build(items, new CompatPickupCatalog());
+        }
         private bool testClient, testHosting = true;
         private bool IsClient { get { return testClient; } }
         private bool hosting { get { return testHosting; } }
@@ -321,7 +343,7 @@ namespace EtgMultiplayer
         private const byte CompanionKindOrbital = 2;
         private const int MaxPeers = 3;
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
-        private sealed class Peer
+        private sealed partial class Peer
         {
             public bool hasIdentity;
             public byte charIdentity;

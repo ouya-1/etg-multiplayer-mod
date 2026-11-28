@@ -17,6 +17,7 @@ $null = New-Item -ItemType Directory -Path $run
 $owner = (Get-Acl -LiteralPath $run).Owner
 $generated = Join-Path $run 'ProductSlices.cs'
 $executable = Join-Path $run 'ShotTemplates.exe'
+$scratch = @($generated, $executable)
 $result = [ordered]@{ status='incomplete'; baseline=$BaselineRevision; compilerExit=$null; testExit=$null;
     nativeExecution=$false; boundary='Actual product resolver methods; game resources and Unity sprite lookup are fixtures.' }
 try {
@@ -56,12 +57,36 @@ try {
             }
         }
     }
+    if ($BaselineRevision -and ($members -match 'PlayerShotSourceGun\(projectile\)')) {
+        # PR06 briefly recorded the gun object rather than its ID. Use that revision's lookup and backing field.
+        $text = git -C $project show "${BaselineRevision}:src/EtgMultiplayerCompatShadowGuns.cs"
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot read historical shot source.' }
+        $nodes = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($text -join "`n")).GetRoot().DescendantNodes()
+        foreach ($node in $nodes) {
+            if ($node.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+                ($node.Identifier.ValueText -ceq 'PlayerShotSourceGun' -or
+                 $node.Declaration.Variables.Identifier.ValueText -in 'secondaryShotSources', 'firedShotSources')) {
+                $members.Add($node.ToString())
+            }
+        }
+    }
     $wrapper = "using System; using System.Collections.Generic;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
         ($members -join "`n") + "`n} }"
     [IO.File]::WriteAllText($generated, $wrapper, [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $catalog = if ($newGunMap) {
-        '/define:WEAPON_WIRE'; foreach($name in 'EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatPickups.cs'){Join-Path $project "src/$name"}
+        '/define:WEAPON_WIRE'
+        Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
+        foreach ($name in 'EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatPickups.cs') {
+            if ($BaselineRevision) {
+                $text = git -C $project show "${BaselineRevision}:src/$name"
+                if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline $name" }
+                $path = Join-Path $run $name
+                $scratch += $path
+                [IO.File]::WriteAllText($path, ($text -join "`n"))
+                $path
+            } else { Join-Path $project "src/$name" }
+        }
     } else { @() }
     & $compiler /noconfig /nologo /utf8output /langversion:5 /r:System.dll /r:System.Core.dll "/out:$executable" @catalog $generated (Join-Path $PSScriptRoot 'PlayerShotTemplateTests.cs') 2>&1 |
         Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8
@@ -86,7 +111,7 @@ try {
     if ((Get-Acl -LiteralPath $run).Owner -cne $owner) { throw 'Output owner changed.' }
     $active = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase) })
     if ($active.Count) { throw 'Output has active consumers.' }
-    foreach ($path in @($generated, $executable)) {
+    foreach ($path in $scratch) {
         if (Test-Path -LiteralPath $path) {
             $item = Get-Item -LiteralPath $path
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or (Get-Acl -LiteralPath $path).Owner -cne $owner) {

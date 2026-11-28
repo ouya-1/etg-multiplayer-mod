@@ -294,6 +294,14 @@ namespace EtgMultiplayer
                     "production receiver decodes configured explosive source address " + pickup);
                 Check(pair.authority.ActiveEffect.duration == (pickup == 184 ? 12 : 10), "resource effect duration survives resolution boundary " + pickup);
             }
+            Pair swapped = ExplosionPair(2.5f);
+            swapped.host.pickupWireMap = FreezeMap(true);
+            ExplosionData clientBlast = ResourceExplosion(1000), hostBlast = ResourceExplosion(1001);
+            byte[] named = ExplosionShoot(swapped, clientBlast);
+            Receive(swapped, named, true);
+            Check(BitConverter.ToUInt16(named, 33) == 824 && swapped.authority.ActiveEffects == 1 &&
+                ReferenceEquals(((GameActorFreezeEffect)swapped.authority.ActiveEffect).FreezeCrystals, hostBlast.freezeEffect.FreezeCrystals),
+                "native explosion applies the receiving gun's template rather than its same-slot neighbor");
             Pair edge = ExplosionPair(3); ExplosionData strict = ResourceExplosion(130);
             ExplosionModifier(edge, strict).Explode(Vector2.up); FinishExplosion();
             Check(edge.client.sent.Count == 0 && edge.replica.applied == 0, "native explosion strict radius excludes distance3 boundary");

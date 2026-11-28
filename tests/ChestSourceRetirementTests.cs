@@ -169,6 +169,7 @@ public class tk2dSpriteAnimator
 {
     public void Play() { throw new NotSupportedException("Special chest animation is outside this fixture."); }
 }
+class FlippableCover { }
 public class Chest : Component
 {
     // Fixture model values, not native numeric identifiers; ordinary chests default to NONE.
@@ -473,7 +474,8 @@ namespace EtgMultiplayer
         private bool RosterAllDead() { return false; }
         private bool victorySettlementRequested;
         private void TryReplayDragunBridge(EnvironmentState state) {}
-        private bool TrySpawnFoldingTable(Vector2 position) { return false; }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+        private bool TrySpawnFoldingTable(object spawn) { return false; }
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { return false; }
         private BasicTrapController FindTrap(int id, Vector2 position) { return null; }
         private HangingObjectController FindHanging(int id, Vector2 position) { return null; }

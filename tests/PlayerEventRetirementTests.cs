@@ -42,6 +42,7 @@ public class PlayerController : GameActor
     public List<PlayerItem> activeItems = new List<PlayerItem>();
 }
 public class PickupObject { public int PickupObjectId; }
+public class Gun : PickupObject { }
 public class OwnedAudioEmitter { }
 public class PassiveItem : PickupObject { }
 public class PlayerItem : PickupObject { }
@@ -87,6 +88,7 @@ namespace EtgMultiplayer
     public struct WireSessionKey { public WireSessionKey(Guid wire, uint epoch) { } }
     public partial class EtgMultiplayerPlugin
     {
+        private readonly CompatPickupWireMap pickupWireMap = InstalledPickupFixture.Build(new BlinkPassiveItem {PickupObjectId=436}, new ConsumableStealthItem {PickupObjectId=462});
         public static EtgMultiplayerPlugin Instance;
         private bool IsClient, hosting, sessionStarted = true, HasManualPeer = true, TransportReady = true;
         private int mySlot = 3, myFloor = 1, hostFloorCounter = 1;
@@ -161,6 +163,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, object> lastFlashDamage = new Dictionary<int, object>();
         private readonly Dictionary<int, object> metalSkinOriginalShader = new Dictionary<int, object>();
         private readonly Dictionary<int, object> metalSkinLast = new Dictionary<int, object>();
+        private readonly HashSet<int> coopSignals = new HashSet<int>();
+        private static class DrawSmoothing { public static void ClearAll() { } }
+        private void ClearShadowPlayers() { }
         private void ClearSuperhotClock() { }
         private void ClearCompanionPetting() { }
         private void ClearPlayerBurnBurst() { }

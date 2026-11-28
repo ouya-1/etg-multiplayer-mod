@@ -77,7 +77,6 @@ public sealed partial class Gun
     public int AdjustedMaxAmmo = 100, ammoGained;
     public void GainAmmo(int amount) { ammoGained += amount; }
 }
-public partial class PassiveItem { public int PickupObjectId; }
 public static class PickupObjectDatabase
 {
     public static readonly Dictionary<int, PassiveItem> items = new Dictionary<int, PassiveItem>();

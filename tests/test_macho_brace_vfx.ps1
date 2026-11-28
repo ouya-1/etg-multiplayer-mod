@@ -93,7 +93,8 @@ Check 'detached-non-hitbox-without-offset-recalculation' ($postfixBody.Contains(
 Check 'macho-two-fields-and-both-legacy-sources' ($sourceList.Contains('{typeof(MachoBraceItem),new[]{"DustUpVFX","BurstVFX"}}') -and
     $sourceList.Contains('{typeof(BlinkPassiveItem),new[]{"BlinkpoofVfx"}}') -and
     $sourceList.Contains('{typeof(ConsumableStealthItem),new[]{"poofVfx"}}') -and
-    ([regex]::Matches($sourceList, 'typeof\(').Count -eq 3))
+    $sourceList.Contains('{typeof(TeleporterPrototypeItem),new[]{"TelefragVFXPrefab"}}') -and
+    ([regex]::Matches($sourceList, 'typeof\(').Count -eq 4))
 Check 'three-coordinate-values-from-completed-position' ($capture.Contains('record.x=position.x;record.y=position.y;record.z=position.z;') -and
     -not ($capture -match 'WorldCenter|WorldBottom|offset|QuantizeFloor|PlaceAtPositionByAnchor'))
 Check 'resource-and-failure-cache-types-use-item-field' ((Compact $fields['playerItemPoofPrefabs']).Contains('Dictionary<KeyValuePair<int,string>,GameObject>') -and
@@ -103,7 +104,7 @@ Check 'cache-lookup-key-contains-actual-field' ($resolve.Contains('KeyValuePair<
 Check 'failure-cache-does-not-poison-other-field' ($resolve.Contains('playerItemPoofLookupFailure.TryGetValue(key,outfailure)') -and
     $resolve.Contains('playerItemPoofLookupFailure[key]=e.GetType().Name;') -and
     $resolve.Contains('playerItemPoofLookupFailure[key]="field"+field+"empty";') -and
-    $replay.Contains('newKeyValuePair<int,string>((int)record.itemId,record.field),outfailure'))
+    $replay.Contains(('newKeyValuePair<int,string>(' + $(if ($replay.Contains('FromWirePickupId(')) {'localId'} else {'(int)record.itemId'}) + ',record.field),outfailure')))
 Check 'resolved-prefab-stored-under-same-field' ($resolve.Contains('playerItemPoofPrefabs[key]=resolved;'))
 Check 'source-match-and-receiver-lookup-remain-field-bound' ((Compact $methods['PlayerItemPoofMatch']).Contains('if(value==null||!ReferenceEquals(value,effect))continue;') -and
     (Compact $methods['PlayerItemPoofMatch']).Contains('playerItemPoofSources.TryGetValue(item.GetType(),outallowed)') -and

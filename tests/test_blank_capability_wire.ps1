@@ -147,6 +147,10 @@ try {
         (Generated 'BlankWireMembers.cs' ("using System; using System.Collections.Generic; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($declarations -join "`n") + "`n}}")),
         (Generated 'BlankWireScaffold.cs' $scaffold),
         (Join-Path $PSScriptRoot 'BlankCapabilityWireTests.cs'),
+        (Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'),
+        (Join-Path $source 'EtgMultiplayerCompatPickups.cs'),
+        (Join-Path $source 'EtgMultiplayerCompatWireMap.cs'),
+        (Join-Path $source 'EtgMultiplayerCompatCatalogHello.cs'),
         (Join-Path $source 'EtgMultiplayerProtocol.cs'),
         (Join-Path $source 'EtgMultiplayerReliableStream.cs')
     )
@@ -160,7 +164,9 @@ try {
     $result.compileExit = $LASTEXITCODE
     $compileLog | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($result.compileExit -ne 0) { throw 'Compilation failed; not behavioral evidence.' }
-    $testLog = @(& $executable 2>&1 | ForEach-Object { [string]$_ })
+    $survey = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'docs/current/gun-sync-discovery-20261017/resource-verification.json')) | ConvertFrom-Json
+    $stock = ($survey.database.entries | Where-Object { $_.class -and $_.class -ne 'null' -and $_.index -gt 0 } | Sort-Object index | ForEach-Object { $_.index }) -join ','
+    $testLog = @(& $executable $stock 2>&1 | ForEach-Object { [string]$_ })
     $result.testExit = $LASTEXITCODE
     $testLog | Set-Content -LiteralPath (Join-Path $output 'tests.log') -Encoding utf8
     $testLog | Write-Output
@@ -170,7 +176,7 @@ try {
     $summary = @($testLog | Where-Object { $_ -match '^BLANK-CAPABILITY-WIRE cases=(\d+) failures=(\d+) errors=(\d+)$' })
     if ($summary.Count -ne 1 -or $result.executionErrors.Count) { throw 'Missing complete summary or unexpected fixture exception.' }
     $null = $summary[0] -match 'cases=(\d+) failures=(\d+) errors=(\d+)'
-    if ([int]$Matches[1] -ne 22 -or $result.cases -ne 22 -or [int]$Matches[2] -ne $result.failures.Count -or [int]$Matches[3] -ne 0) {
+    if ([int]$Matches[1] -ne 26 -or $result.cases -ne 26 -or [int]$Matches[2] -ne $result.failures.Count -or [int]$Matches[3] -ne 0) {
         throw 'Summary/count mismatch.'
     }
     if ($NegativeControl -eq 'none') {

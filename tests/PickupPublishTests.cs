@@ -15,7 +15,11 @@ namespace UnityEngine
 }
 
 public class PickupObject { }
-public class MetronomeItem : PickupObject { }
+public class MetronomeItem : PickupObject
+{
+    public virtual void MidGameSerialize(List<object> data) { }
+    public virtual void MidGameDeserialize(List<object> data) { }
+}
 public class Gun : PickupObject { }
 public static class PickupObjectDatabase
 {

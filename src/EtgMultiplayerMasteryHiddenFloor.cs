@@ -293,14 +293,7 @@ namespace EtgMultiplayer
         private static EnemyBulletSpeedItem cachedEnemyBulletSpeedPrefab;
         private static int[] cachedGundromedaPickupIds;
         private static int[] cachedEnemyBulletSpeedPickupIds;
-        private static DownwellBootsItem cachedDownwellBootsPrefab;
-        private static SpikedArmorItem cachedSpikedArmorPrefab;
-        private static IounStoneOrbitalItem cachedPinkGuonPrefab;
-        private static Dictionary<string, int> thrownGoopNameToPickupId;
-        private static GrapplingHookItem cachedGrapplingHookPrefab;
-        private static PuzzleBoxItem cachedPuzzleBoxPrefab;
-        private static RelodestoneItem cachedRelodestonePrefab;
-        private static FortuneFavorItem cachedFortuneFavorPrefab;
+        private static Dictionary<GoopDefinition, int> thrownGoopPickupIds;
         private static GameActorFireEffect cachedCompanionIgniteFireEffect;
         private static GameActorHealthEffect cachedSackKnightPoisonEffect;
         private static GameActorCharmEffect cachedMonsterBallCharmEffect;
@@ -6835,116 +6828,65 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private void SendCustomEnvironmentTrapRequest(int customId, Vector2 position, byte direction)
+        private int EnvironmentWirePickupId(int localId)
         {
+            return pickupWireMap != null ? pickupWireMap.ToWirePickupId(localId) : -1;
+        }
+
+        private PickupObject EnvironmentPickupPrefab(int wireId)
+        {
+            int local = pickupWireMap != null ? pickupWireMap.FromWirePickupId(wireId) : -1;
+            return local >= 0 && PickupObjectDatabase.HasInstance ? PickupObjectDatabase.GetById(local) : null;
+        }
+
+        private void SendCustomEnvironmentTrapRequest(int customId, Vector2 position, byte direction, int sourceWire = 0)
+        {
+            // Only these actions name a pickup in @8. Others name entities, native DB entries,
+            // quantities or already-packed parameters; never translate those as inventory IDs.
+            switch (direction)
+            {
+                case AuraSynergyTrapAction: case BarrageSynergyTrapAction: case BlastBootsExplosionTrapAction:
+                case ThrownGoopTrapAction: case PassiveGooperTrapAction: case PassiveGooperSynergyTrapAction:
+                case WingsRollGoopTrapAction: case ProximityMineSpawnTrapAction: case RemoteMineDetonateTrapAction:
+                case DecoySpawnTrapAction: case TargetedTransmogrifyTrapAction: case PuzzleBoxRitualTrapAction:
+                case RelodestoneStartTrapAction: case FortuneFavorTrapAction: case DodgeRollSynergyGoopTrapAction:
+                case GooperSynergyGoopTrapAction: case PlayerOrbitalExplosionTrapAction:
+                case AuraOnReloadIgniteTrapAction: case AuraOnReloadIgniteSynergyTrapAction:
+                    customId = EnvironmentWirePickupId(customId);
+                    break;
+            }
             if (customId <= 0 || !TransportReady || !HasManualPeer) return;
             if (!IsFinite(position.x) || !IsFinite(position.y)) return;
             uint txn = ++environmentRequestCounter;
             if (txn == 0) txn = ++environmentRequestCounter;
             byte[] packet = BuildEnvironmentTrapRequestPacket(customId, position, txn, direction);
+            // For these effects @8 is the enemy; @32 identifies the pickup. Only C5/DE permit no source (-1).
+            if (direction == AppliesGoopDoerTrapAction || direction == ClientBeamTransmogTrapAction
+                || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction)
+                ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);
-        }
-
-        private static DownwellBootsItem ResolveDownwellBootsPrefab(int pickupId)
-        {
-            if (pickupId > 0 && PickupObjectDatabase.HasInstance)
-            {
-                DownwellBootsItem byId = PickupObjectDatabase.GetById(pickupId) as DownwellBootsItem;
-                if (byId != null) return byId;
-            }
-            if (cachedDownwellBootsPrefab != null) return cachedDownwellBootsPrefab;
-            DownwellBootsItem[] loaded = Resources.FindObjectsOfTypeAll<DownwellBootsItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null)
-                {
-                    cachedDownwellBootsPrefab = loaded[i];
-                    return cachedDownwellBootsPrefab;
-                }
-            }
-            return null;
-        }
-
-        private static SpikedArmorItem ResolveSpikedArmorPrefab()
-        {
-            if (cachedSpikedArmorPrefab != null) return cachedSpikedArmorPrefab;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            if (db != null && db.Objects != null)
-            {
-                for (int i = 0; i < db.Objects.Count; i++)
-                {
-                    SpikedArmorItem item = db.Objects[i] as SpikedArmorItem;
-                    if (item != null && item.IgniteEffect != null)
-                    {
-                        cachedSpikedArmorPrefab = item;
-                        return cachedSpikedArmorPrefab;
-                    }
-                }
-            }
-            SpikedArmorItem[] loaded = Resources.FindObjectsOfTypeAll<SpikedArmorItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null && loaded[i].IgniteEffect != null)
-                {
-                    cachedSpikedArmorPrefab = loaded[i];
-                    return cachedSpikedArmorPrefab;
-                }
-            }
-            return null;
-        }
-
-        private static IounStoneOrbitalItem ResolvePinkGuonPrefab()
-        {
-            if (cachedPinkGuonPrefab != null) return cachedPinkGuonPrefab;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            if (db != null && db.Objects != null)
-            {
-                for (int i = 0; i < db.Objects.Count; i++)
-                {
-                    IounStoneOrbitalItem item = db.Objects[i] as IounStoneOrbitalItem;
-                    if (item != null && item.SynergyCharmsEnemiesOnDamage && item.CharmEffect != null)
-                    {
-                        cachedPinkGuonPrefab = item;
-                        return cachedPinkGuonPrefab;
-                    }
-                }
-            }
-            IounStoneOrbitalItem[] loaded = Resources.FindObjectsOfTypeAll<IounStoneOrbitalItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null && loaded[i].SynergyCharmsEnemiesOnDamage && loaded[i].CharmEffect != null)
-                {
-                    cachedPinkGuonPrefab = loaded[i];
-                    return cachedPinkGuonPrefab;
-                }
-            }
-            return null;
         }
 
         private static int ResolveThrownGoopPickupId(ThrownGoopItem thrown)
         {
-            if (thrown == null || thrown.goop == null || string.IsNullOrEmpty(thrown.goop.name)) return 0;
-            if (thrownGoopNameToPickupId == null)
+            if (thrown == null || thrown.goop == null) return 0;
+            if (thrownGoopPickupIds == null)
             {
-                thrownGoopNameToPickupId = new Dictionary<string, int>(StringComparer.Ordinal);
                 PickupObjectDatabase db = PickupObjectDatabase.Instance;
-                if (db != null && db.Objects != null)
+                if (db == null || db.Objects == null) return 0;
+                thrownGoopPickupIds = new Dictionary<GoopDefinition, int>();
+                for (int i = 0; i < db.Objects.Count; i++)
                 {
-                    for (int i = 0; i < db.Objects.Count; i++)
-                    {
-                        SpawnObjectPlayerItem spawn = db.Objects[i] as SpawnObjectPlayerItem;
-                        if (spawn == null || spawn.PickupObjectId <= 0 || spawn.objectToSpawn == null) continue;
-                        ThrownGoopItem comp = spawn.objectToSpawn.GetComponent<ThrownGoopItem>();
-                        if (comp != null && comp.goop != null && !string.IsNullOrEmpty(comp.goop.name)
-                            && !thrownGoopNameToPickupId.ContainsKey(comp.goop.name))
-                        {
-                            thrownGoopNameToPickupId[comp.goop.name] = spawn.PickupObjectId;
-                        }
-                    }
+                    SpawnObjectPlayerItem spawn = db.Objects[i] as SpawnObjectPlayerItem;
+                    if (spawn == null || spawn.PickupObjectId <= 0 || spawn.objectToSpawn == null) continue;
+                    ThrownGoopItem comp = spawn.objectToSpawn.GetComponent<ThrownGoopItem>();
+                    if (comp == null || comp.goop == null) continue;
+                    // Two pickup prefabs sharing a definition may still have different radii.
+                    thrownGoopPickupIds[comp.goop] = thrownGoopPickupIds.ContainsKey(comp.goop) ? 0 : spawn.PickupObjectId;
                 }
             }
             int pickupId;
-            return thrownGoopNameToPickupId.TryGetValue(thrown.goop.name, out pickupId) ? pickupId : 0;
+            return thrownGoopPickupIds.TryGetValue(thrown.goop, out pickupId) ? pickupId : 0;
         }
 
         private static void ClientAuraSynergyReloadPostfix(
@@ -6985,7 +6927,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            Gun gunPrefab = PickupObjectDatabase.GetById(id) as Gun;
+            Gun gunPrefab = __instance.EnvironmentPickupPrefab(id) as Gun;
             if (gunPrefab != null)
             {
                 AuraSynergyProcessor[] procs = gunPrefab.GetComponents<AuraSynergyProcessor>();
@@ -7079,7 +7021,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            Gun gunPrefab = PickupObjectDatabase.GetById(id) as Gun;
+            Gun gunPrefab = __instance.EnvironmentPickupPrefab(id) as Gun;
             RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
             if (gunPrefab != null && room != null && BarrageModuleAcquireTargetsMethod != null)
             {
@@ -7167,7 +7109,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            DownwellBootsItem prefab = ResolveDownwellBootsPrefab(id);
+            DownwellBootsItem prefab = __instance.EnvironmentPickupPrefab(id) as DownwellBootsItem;
             if (prefab != null && prefab.BlastBootsExplosion != null)
             {
                 int prevSlot = __instance.applyingEffectAttributionSlot;
@@ -7205,12 +7147,13 @@ namespace EtgMultiplayer
             if (MasteryHiddenFloorRules.ShouldSendClientSingleEnemyStatusRequest(
                 plugin.IsClient, plugin.sessionStarted, synergy, isLocal, enemyId))
             {
-                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, SpikedArmorIgniteTrapAction);
+                int wire = plugin.EnvironmentWirePickupId(__instance.PickupObjectId);
+                if (wire >= 0) plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, SpikedArmorIgniteTrapAction, wire);
             }
         }
 
         private static bool ApplySpikedArmorIgniteTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsSingleEnemyStatusTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -7229,7 +7172,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            SpikedArmorItem prefab = ResolveSpikedArmorPrefab();
+            SpikedArmorItem prefab = __instance.EnvironmentPickupPrefab(BitConverter.ToInt32(packet, 32)) as SpikedArmorItem;
             if (prefab != null && prefab.IgniteEffect != null && enemy.actor.IsNormalEnemy && !enemy.actor.IsHarmlessEnemy)
             {
                 int prevSlot = __instance.applyingEffectAttributionSlot;
@@ -7268,12 +7211,13 @@ namespace EtgMultiplayer
             if (MasteryHiddenFloorRules.ShouldSendClientSingleEnemyStatusRequest(
                 plugin.IsClient, plugin.sessionStarted, synergy, isLocal, enemyId))
             {
-                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, PinkGuonCharmTrapAction);
+                int wire = plugin.EnvironmentWirePickupId(__instance.PickupObjectId);
+                if (wire >= 0) plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, PinkGuonCharmTrapAction, wire);
             }
         }
 
         private static bool ApplyPinkGuonCharmTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsSingleEnemyStatusTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -7292,8 +7236,8 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            IounStoneOrbitalItem prefab = ResolvePinkGuonPrefab();
-            if (prefab != null && prefab.CharmEffect != null)
+            IounStoneOrbitalItem prefab = __instance.EnvironmentPickupPrefab(BitConverter.ToInt32(packet, 32)) as IounStoneOrbitalItem;
+            if (prefab != null && prefab.SynergyCharmsEnemiesOnDamage && prefab.CharmEffect != null)
             {
                 enemy.actor.ApplyEffect(prefab.CharmEffect);
             }
@@ -7330,7 +7274,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            SpawnObjectPlayerItem spawnPrefab = PickupObjectDatabase.GetById(id) as SpawnObjectPlayerItem;
+            SpawnObjectPlayerItem spawnPrefab = __instance.EnvironmentPickupPrefab(id) as SpawnObjectPlayerItem;
             ThrownGoopItem goopItem = spawnPrefab != null && spawnPrefab.objectToSpawn != null
                 ? spawnPrefab.objectToSpawn.GetComponent<ThrownGoopItem>() : null;
             if (goopItem != null && goopItem.goop != null)
@@ -7383,7 +7327,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            PassiveGooperItem prefab = PickupObjectDatabase.GetById(id) as PassiveGooperItem;
+            PassiveGooperItem prefab = __instance.EnvironmentPickupPrefab(id) as PassiveGooperItem;
             if (prefab != null)
             {
                 if (prefab.IsDegooperator)
@@ -7451,7 +7395,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            WingsItem prefab = PickupObjectDatabase.GetById(id) as WingsItem;
+            WingsItem prefab = __instance.EnvironmentPickupPrefab(id) as WingsItem;
             if (prefab != null && prefab.RollGoop != null)
             {
                 DeadlyDeadlyGoopManager mgr = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(prefab.RollGoop);
@@ -7539,54 +7483,6 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static GrapplingHookItem ResolveGrapplingHookPrefab()
-        {
-            if (cachedGrapplingHookPrefab != null) return cachedGrapplingHookPrefab;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            if (db != null && db.Objects != null)
-            {
-                for (int i = 0; i < db.Objects.Count; i++)
-                {
-                    GrapplingHookItem item = db.Objects[i] as GrapplingHookItem;
-                    if (item != null)
-                    {
-                        cachedGrapplingHookPrefab = item;
-                        return cachedGrapplingHookPrefab;
-                    }
-                }
-            }
-            GrapplingHookItem[] loaded = Resources.FindObjectsOfTypeAll<GrapplingHookItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null)
-                {
-                    cachedGrapplingHookPrefab = loaded[i];
-                    return cachedGrapplingHookPrefab;
-                }
-            }
-            return null;
-        }
-
-        private static PuzzleBoxItem ResolvePuzzleBoxPrefab(int pickupId)
-        {
-            if (pickupId > 0 && PickupObjectDatabase.HasInstance)
-            {
-                PuzzleBoxItem byId = PickupObjectDatabase.GetById(pickupId) as PuzzleBoxItem;
-                if (byId != null) return byId;
-            }
-            if (cachedPuzzleBoxPrefab != null) return cachedPuzzleBoxPrefab;
-            PuzzleBoxItem[] loaded = Resources.FindObjectsOfTypeAll<PuzzleBoxItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null)
-                {
-                    cachedPuzzleBoxPrefab = loaded[i];
-                    return cachedPuzzleBoxPrefab;
-                }
-            }
-            return null;
-        }
-
         private System.Collections.IEnumerator SendClientMineWhenLandedRoutine(GameObject spawned, int pickupId)
         {
             yield return new WaitForSeconds(0.25f);
@@ -7645,7 +7541,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            SpawnObjectPlayerItem spawnPrefab = PickupObjectDatabase.GetById(id) as SpawnObjectPlayerItem;
+            SpawnObjectPlayerItem spawnPrefab = __instance.EnvironmentPickupPrefab(id) as SpawnObjectPlayerItem;
             GameObject objPrefab = null;
             if (spawnPrefab != null)
             {
@@ -7685,7 +7581,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            SpawnObjectPlayerItem spawnPrefab = PickupObjectDatabase.GetById(id) as SpawnObjectPlayerItem;
+            SpawnObjectPlayerItem spawnPrefab = __instance.EnvironmentPickupPrefab(id) as SpawnObjectPlayerItem;
             GameObject decoyPrefab = null;
             if (spawnPrefab != null)
             {
@@ -7741,7 +7637,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            RemoteMineItem prefab = PickupObjectDatabase.GetById(id) as RemoteMineItem;
+            RemoteMineItem prefab = __instance.EnvironmentPickupPrefab(id) as RemoteMineItem;
             RemoteMineController ctrl = prefab != null && prefab.objectToSpawn != null
                 ? prefab.objectToSpawn.GetComponent<RemoteMineController>() : null;
             if (ctrl != null && ctrl.explosionData != null)
@@ -7784,12 +7680,21 @@ namespace EtgMultiplayer
             if (MasteryHiddenFloorRules.ShouldSendClientGrappleHitEnemyRequest(
                 plugin.IsClient, plugin.sessionStarted, isLocal, enemyId))
             {
-                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, GrappleHitEnemyTrapAction);
+                // Both GrapplingHookItem.InitializeModule and TrackInputDirectionalPad.Awake
+                // bind the module to the actual pickup's gameObject.
+                int wire = -1;
+                if (__instance.sourceGameObject != null)
+                {
+                    PickupObject item = __instance.sourceGameObject.GetComponent<PickupObject>();
+                    wire = item != null ? plugin.EnvironmentWirePickupId(item.PickupObjectId) : -1;
+                    if (wire < 0) return;
+                }
+                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, GrappleHitEnemyTrapAction, wire);
             }
         }
 
         private static bool ApplyGrappleHitEnemyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsGrappleHitEnemyTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -7808,9 +7713,29 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            GrapplingHookItem prefab = ResolveGrapplingHookPrefab();
-            float damage = prefab != null ? prefab.DamageToEnemies : 10f;
-            float kbForce = prefab != null ? prefab.EnemyKnockbackForce : 10f;
+            int wire = BitConverter.ToInt32(packet, 32);
+            float damage = 10f, kbForce = 10f; // Legacy module with no pickup source.
+            if (wire != -1)
+            {
+                PickupObject item = __instance.EnvironmentPickupPrefab(wire);
+                GrapplingHookItem hook = item as GrapplingHookItem;
+                if (hook != null)
+                {
+                    damage = hook.DamageToEnemies;
+                    kbForce = hook.EnemyKnockbackForce;
+                }
+                else
+                {
+                    TrackInputDirectionalPad pad = item is Gun ? item.GetComponent<TrackInputDirectionalPad>() : null;
+                    if (pad == null || pad.grappleModule == null)
+                    {
+                        __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                        return false;
+                    }
+                    damage = pad.grappleModule.DamageToEnemies;
+                    kbForce = pad.grappleModule.EnemyKnockbackForce;
+                }
+            }
             Vector2 dir = (enemy.actor.CenterPosition - (Vector2)remote.netPos).normalized;
             int prevSlot = __instance.applyingEffectAttributionSlot;
             __instance.applyingEffectAttributionSlot = slot;
@@ -7865,7 +7790,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            TargetedAttackPlayerItem prefab = PickupObjectDatabase.GetById(id) as TargetedAttackPlayerItem;
+            TargetedAttackPlayerItem prefab = __instance.EnvironmentPickupPrefab(id) as TargetedAttackPlayerItem;
             RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
             if (prefab != null && prefab.TransmogrifySurvivors && !string.IsNullOrEmpty(prefab.TransmogrifyTargetGuid) && room != null)
             {
@@ -7935,7 +7860,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            PuzzleBoxItem prefab = ResolvePuzzleBoxPrefab(id);
+            PuzzleBoxItem prefab = __instance.EnvironmentPickupPrefab(id) as PuzzleBoxItem;
             RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
             if (prefab != null && room != null)
             {
@@ -8145,26 +8070,6 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static RelodestoneItem ResolveRelodestonePrefab(int pickupId)
-        {
-            if (pickupId > 0 && PickupObjectDatabase.HasInstance)
-            {
-                RelodestoneItem byId = PickupObjectDatabase.GetById(pickupId) as RelodestoneItem;
-                if (byId != null) return byId;
-            }
-            if (cachedRelodestonePrefab != null) return cachedRelodestonePrefab;
-            RelodestoneItem[] loaded = Resources.FindObjectsOfTypeAll<RelodestoneItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null)
-                {
-                    cachedRelodestonePrefab = loaded[i];
-                    return cachedRelodestonePrefab;
-                }
-            }
-            return null;
-        }
-
         private static void ClientRelodestoneDoEffectPostfix(RelodestoneItem __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -8193,7 +8098,7 @@ namespace EtgMultiplayer
                 return;
             }
             plugin.SendCustomEnvironmentTrapRequest(
-                __instance.PickupObjectId, __0.CenterPosition, RelodestoneStopTrapAction);
+                1, __0.CenterPosition, RelodestoneStopTrapAction); // Stops the reporting slot's token; no prefab.
         }
 
         private System.Collections.IEnumerator HostRelodestonePullRoutine(
@@ -8300,10 +8205,15 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            RelodestoneItem prefab = ResolveRelodestonePrefab(id);
-            float duration = prefab != null && prefab.duration > 0f ? prefab.duration : 3f;
-            float effectRadius = prefab != null && prefab.EffectRadius > 0f ? prefab.EffectRadius : 10f;
-            float force = prefab != null && prefab.GravitationalForce > 0f ? prefab.GravitationalForce : 500f;
+            RelodestoneItem prefab = __instance.EnvironmentPickupPrefab(id) as RelodestoneItem;
+            if (prefab == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            float duration = prefab.duration > 0f ? prefab.duration : 3f;
+            float effectRadius = prefab.EffectRadius > 0f ? prefab.EffectRadius : 10f;
+            float force = prefab.GravitationalForce > 0f ? prefab.GravitationalForce : 500f;
             int prevToken = 0;
             __instance.hostRelodestoneTokens.TryGetValue(slot, out prevToken);
             int nextToken = prevToken + 1;
@@ -8328,26 +8238,6 @@ namespace EtgMultiplayer
             __instance.hostRelodestoneTokens[slot] = prevToken + 1;
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
-        }
-
-        private static FortuneFavorItem ResolveFortuneFavorPrefab(int pickupId)
-        {
-            if (pickupId > 0 && PickupObjectDatabase.HasInstance)
-            {
-                FortuneFavorItem byId = PickupObjectDatabase.GetById(pickupId) as FortuneFavorItem;
-                if (byId != null) return byId;
-            }
-            if (cachedFortuneFavorPrefab != null) return cachedFortuneFavorPrefab;
-            FortuneFavorItem[] loaded = Resources.FindObjectsOfTypeAll<FortuneFavorItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null)
-                {
-                    cachedFortuneFavorPrefab = loaded[i];
-                    return cachedFortuneFavorPrefab;
-                }
-            }
-            return null;
         }
 
         private static void ClientFortuneFavorDoEffectPostfix(FortuneFavorItem __instance, PlayerController __0)
@@ -8479,12 +8369,17 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            FortuneFavorItem prefab = ResolveFortuneFavorPrefab(id);
-            float duration = prefab != null && prefab.duration > 0f ? prefab.duration : 5f;
-            float pushRadius = prefab != null && prefab.pushRadius > 0f ? prefab.pushRadius : 4f;
-            float secondRadius = prefab != null && prefab.secondRadius > 0f ? prefab.secondRadius : 6f;
-            float finalRadius = prefab != null && prefab.finalRadius > 0f ? prefab.finalRadius : 8f;
-            float pushStrength = prefab != null && prefab.pushStrength > 0f ? prefab.pushStrength : 10f;
+            FortuneFavorItem prefab = __instance.EnvironmentPickupPrefab(id) as FortuneFavorItem;
+            if (prefab == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            float duration = prefab.duration > 0f ? prefab.duration : 5f;
+            float pushRadius = prefab.pushRadius > 0f ? prefab.pushRadius : 4f;
+            float secondRadius = prefab.secondRadius > 0f ? prefab.secondRadius : 6f;
+            float finalRadius = prefab.finalRadius > 0f ? prefab.finalRadius : 8f;
+            float pushStrength = prefab.pushStrength > 0f ? prefab.pushStrength : 10f;
             int prevToken = 0;
             __instance.hostFortuneFavorTokens.TryGetValue(slot, out prevToken);
             int nextToken = prevToken + 1;
@@ -8671,7 +8566,7 @@ namespace EtgMultiplayer
             Vector2 startPoint = center + dir * __instance.startDistance;
             float angleDeg = BraveMathCollege.Atan2Degrees(dir);
             int packed = MasteryHiddenFloorRules.PackDirectionalBarrageParams(
-                __instance.PickupObjectId, angleDeg, __instance.BarrageColumns);
+                plugin.EnvironmentWirePickupId(__instance.PickupObjectId), angleDeg, __instance.BarrageColumns);
             if (packed > 0)
             {
                 plugin.SendCustomEnvironmentTrapRequest(packed, startPoint, DirectionalBarrageStrikeTrapAction);
@@ -8720,7 +8615,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            DirectionalAttackActiveItem prefab = PickupObjectDatabase.GetById(pickupId) as DirectionalAttackActiveItem;
+            DirectionalAttackActiveItem prefab = __instance.EnvironmentPickupPrefab(pickupId) as DirectionalAttackActiveItem;
             if (prefab != null && prefab.doesBarrage && prefab.barrageExplosionData != null)
             {
                 int baseCols = prefab.BarrageColumns > 0 ? prefab.BarrageColumns : 1;
@@ -8807,7 +8702,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            PickupObject itemPrefab = PickupObjectDatabase.GetById(id);
+            PickupObject itemPrefab = __instance.EnvironmentPickupPrefab(id);
             DodgeRollSynergyProcessor proc = itemPrefab != null
                 ? itemPrefab.GetComponent<DodgeRollSynergyProcessor>() : null;
             if (proc != null && proc.GoopTrailGoop != null && proc.GoopTrailRadius > 0f)
@@ -8868,7 +8763,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            PickupObject itemPrefab = PickupObjectDatabase.GetById(id);
+            PickupObject itemPrefab = __instance.EnvironmentPickupPrefab(id);
             GooperSynergyProcessor proc = itemPrefab != null
                 ? itemPrefab.GetComponent<GooperSynergyProcessor>() : null;
             if (proc != null && proc.goopDefinition != null && proc.goopRadius > 0f)
@@ -8882,23 +8777,20 @@ namespace EtgMultiplayer
 
         private static int ResolveOrbitalTriggerExplosionItemId(PlayerOrbital orbital, PlayerController owner)
         {
-            if (orbital != null && orbital.SourceItem != null && orbital.SourceItem.PickupObjectId > 0)
-            {
-                return orbital.SourceItem.PickupObjectId;
-            }
+            if (orbital == null) return 0;
+            if (orbital.SourceItem != null) return orbital.SourceItem.PickupObjectId;
+            int candidate = 0;
             if (owner != null && owner.passiveItems != null)
             {
                 for (int i = 0; i < owner.passiveItems.Count; i++)
                 {
                     PlayerOrbitalItem item = owner.passiveItems[i] as PlayerOrbitalItem;
-                    if (item != null && item.OrbitalPrefab != null && item.OrbitalPrefab.ExplodesOnTriggerCollision
-                        && item.PickupObjectId > 0)
-                    {
-                        return item.PickupObjectId;
-                    }
+                    if (item == null || item.OrbitalPrefab == null || !item.OrbitalPrefab.ExplodesOnTriggerCollision) continue;
+                    if (item.PickupObjectId <= 0 || (candidate != 0 && candidate != item.PickupObjectId)) return 0;
+                    candidate = item.PickupObjectId;
                 }
             }
-            return 0;
+            return candidate;
         }
 
         private static void ClientPlayerOrbitalTriggerExplosionPrefix(PlayerOrbital __instance, SpeculativeRigidbody __0)
@@ -8944,27 +8836,8 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            ExplosionData rawData = null;
-            if (PickupObjectDatabase.HasInstance)
-            {
-                PlayerOrbitalItem item = PickupObjectDatabase.GetById(id) as PlayerOrbitalItem;
-                if (item != null && item.OrbitalPrefab != null && item.OrbitalPrefab.TriggerExplosionData != null)
-                {
-                    rawData = item.OrbitalPrefab.TriggerExplosionData;
-                }
-            }
-            if (rawData == null)
-            {
-                PlayerOrbital[] loaded = Resources.FindObjectsOfTypeAll<PlayerOrbital>();
-                for (int i = 0; i < loaded.Length; i++)
-                {
-                    if (loaded[i] != null && loaded[i].ExplodesOnTriggerCollision && loaded[i].TriggerExplosionData != null)
-                    {
-                        rawData = loaded[i].TriggerExplosionData;
-                        break;
-                    }
-                }
-            }
+            PlayerOrbitalItem item = __instance.EnvironmentPickupPrefab(id) as PlayerOrbitalItem;
+            ExplosionData rawData = item != null && item.OrbitalPrefab != null ? item.OrbitalPrefab.TriggerExplosionData : null;
             if (rawData != null)
             {
                 ExplosionData data = new ExplosionData();
@@ -9411,7 +9284,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            PickupObject gunObj = PickupObjectDatabase.GetById(id);
+            PickupObject gunObj = __instance.EnvironmentPickupPrefab(id);
             AuraOnReloadModifier mod = gunObj != null ? gunObj.GetComponent<AuraOnReloadModifier>() : null;
             RoomHandler room = gm.Dungeon.data != null
                 ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(position.ToIntVector2(VectorConversions.Floor))
@@ -10630,13 +10503,10 @@ namespace EtgMultiplayer
                 plugin.clientGoopDoerFloor = plugin.myFloor;
                 plugin.clientGoopDoerSentEnemies.Clear();
             }
-            if (!plugin.clientGoopDoerSentEnemies.Add(enemyId)) return;
-            int gunId = __0.PossibleSourceGun != null ? __0.PossibleSourceGun.PickupObjectId : 0;
-            int packed = MasteryHiddenFloorRules.PackEnemyIdAndGunId(enemyId, gunId);
-            if (packed > 0)
-            {
-                plugin.SendCustomEnvironmentTrapRequest(packed, actor.CenterPosition, AppliesGoopDoerTrapAction);
-            }
+            Gun gun = __0.PossibleSourceGun;
+            int wire = gun != null ? plugin.EnvironmentWirePickupId(gun.PickupObjectId) : -1;
+            if ((gun != null && wire < 0) || !plugin.clientGoopDoerSentEnemies.Add(enemyId)) return;
+            plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, AppliesGoopDoerTrapAction, wire);
         }
 
         private static AppliesGoopDoerModifier FindGoopDoerInModule(ProjectileModule mod)
@@ -10652,35 +10522,38 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private static AppliesGoopDoerModifier ResolveAppliesGoopDoerModifier(int gunPickupId)
+        private AppliesGoopDoerModifier ResolveAppliesGoopDoerModifier(int sourceWire)
         {
-            if (gunPickupId > 0 && PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null)
+            if (sourceWire != -1)
             {
-                Gun gun = PickupObjectDatabase.GetById(gunPickupId) as Gun;
-                if (gun != null)
+                Gun gun = EnvironmentPickupPrefab(sourceWire) as Gun;
+                if (gun == null) return null;
+                AppliesGoopDoerModifier fromDefault = FindGoopDoerInModule(gun.DefaultModule);
+                if (fromDefault != null) return fromDefault;
+                if (gun.Volley != null && gun.Volley.projectiles != null)
                 {
-                    AppliesGoopDoerModifier fromDefault = FindGoopDoerInModule(gun.DefaultModule);
-                    if (fromDefault != null) return fromDefault;
-                    if (gun.Volley != null && gun.Volley.projectiles != null)
+                    for (int i = 0; i < gun.Volley.projectiles.Count; i++)
                     {
-                        for (int i = 0; i < gun.Volley.projectiles.Count; i++)
-                        {
-                            AppliesGoopDoerModifier fromVolley = FindGoopDoerInModule(gun.Volley.projectiles[i]);
-                            if (fromVolley != null) return fromVolley;
-                        }
+                        AppliesGoopDoerModifier fromVolley = FindGoopDoerInModule(gun.Volley.projectiles[i]);
+                        if (fromVolley != null) return fromVolley;
                     }
                 }
+                return null;
             }
-            AppliesGoopDoerModifier[] loaded = Resources.FindObjectsOfTypeAll<AppliesGoopDoerModifier>();
-            for (int j = 0; j < loaded.Length; j++)
+            // With no source gun the native synergy gate cannot pass.
+            // Its legacy fallback is meaningful only if every usable effect is the same.
+            AppliesGoopDoerModifier unique = null;
+            foreach (AppliesGoopDoerModifier m in Resources.FindObjectsOfTypeAll<AppliesGoopDoerModifier>())
             {
-                if (loaded[j] != null && loaded[j].goopDefinitionToUse != null) return loaded[j];
+                if (m == null || m.IsSynergyContingent || m.goopDefinitionToUse == null) continue;
+                if (unique != null && (m.goopDefinitionToUse != unique.goopDefinitionToUse || m.goopRadius != unique.goopRadius)) return null;
+                unique = m;
             }
-            return null;
+            return unique;
         }
 
         private static bool ApplyAppliesGoopDoerTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsAppliesGoopDoerTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -10688,51 +10561,50 @@ namespace EtgMultiplayer
             {
                 return true;
             }
-            int enemyId;
-            int gunId;
             Peer remote;
-            if (!MasteryHiddenFloorRules.TryUnpackEnemyIdAndGunId(id, out enemyId, out gunId)
-                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
                 || !remote.hasPos || remote.floor != __instance.hostFloorCounter
                 || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f)
             {
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            AppliesGoopDoerModifier mod = ResolveAppliesGoopDoerModifier(gunId);
-            if (mod != null && mod.goopDefinitionToUse != null)
+            AppliesGoopDoerModifier mod = __instance.ResolveAppliesGoopDoerModifier(BitConverter.ToInt32(packet, 32));
+            if (mod == null)
             {
-                EnemyState state;
-                if (__instance.enemyStates.TryGetValue(enemyId, out state) && state != null
-                    && state.floor == __instance.hostFloorCounter && state.actor != null
-                    && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead)
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            EnemyState state;
+            if (__instance.enemyStates.TryGetValue(id, out state) && state != null
+                && state.floor == __instance.hostFloorCounter && state.actor != null
+                && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead)
+            {
+                GoopDoer[] existing = state.actor.gameObject.GetComponents<GoopDoer>();
+                bool alreadyHas = false;
+                for (int i = 0; i < existing.Length; i++)
                 {
-                    GoopDoer[] existing = state.actor.gameObject.GetComponents<GoopDoer>();
-                    bool alreadyHas = false;
-                    for (int i = 0; i < existing.Length; i++)
+                    if (existing[i] != null && existing[i].updateOnPreDeath
+                        && existing[i].goopDefinition == mod.goopDefinitionToUse)
                     {
-                        if (existing[i] != null && existing[i].updateOnPreDeath
-                            && existing[i].goopDefinition == mod.goopDefinitionToUse)
-                        {
-                            alreadyHas = true;
-                            break;
-                        }
-                    }
-                    if (!alreadyHas)
-                    {
-                        GoopDoer gd = state.actor.gameObject.AddComponent<GoopDoer>();
-                        gd.updateTiming = GoopDoer.UpdateTiming.TriggerOnly;
-                        gd.updateOnPreDeath = true;
-                        gd.goopDefinition = mod.goopDefinitionToUse;
-                        gd.defaultGoopRadius = mod.goopRadius;
-                        gd.isTimed = true;
+                        alreadyHas = true;
+                        break;
                     }
                 }
-                else
+                if (!alreadyHas)
                 {
-                    DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(mod.goopDefinitionToUse)
-                        .TimedAddGoopCircle(position, mod.goopRadius, 1f);
+                    GoopDoer gd = state.actor.gameObject.AddComponent<GoopDoer>();
+                    gd.updateTiming = GoopDoer.UpdateTiming.TriggerOnly;
+                    gd.updateOnPreDeath = true;
+                    gd.goopDefinition = mod.goopDefinitionToUse;
+                    gd.defaultGoopRadius = mod.goopRadius;
+                    gd.isTimed = true;
                 }
+            }
+            else
+            {
+                DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(mod.goopDefinitionToUse)
+                    .TimedAddGoopCircle(position, mod.goopRadius, 1f);
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
@@ -11107,17 +10979,14 @@ namespace EtgMultiplayer
                 plugin.clientBeamTransmogFloor = plugin.myFloor;
                 plugin.clientBeamTransmogSentEnemies.Clear();
             }
-            if (!plugin.clientBeamTransmogSentEnemies.Add(enemyId)) return true;
-            int packed = MasteryHiddenFloorRules.PackEnemyIdAndGunId(enemyId, itemId);
-            if (packed > 0)
-            {
-                plugin.SendCustomEnvironmentTrapRequest(packed, __instance.CenterPosition, ClientBeamTransmogTrapAction);
-            }
+            int wire = plugin.EnvironmentWirePickupId(itemId);
+            if (wire < 0 || !plugin.clientBeamTransmogSentEnemies.Add(enemyId)) return true;
+            plugin.SendCustomEnvironmentTrapRequest(enemyId, __instance.CenterPosition, ClientBeamTransmogTrapAction, wire);
             return true;
         }
 
         private static bool ApplyClientBeamTransmogTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsClientBeamTransmogTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -11125,14 +10994,11 @@ namespace EtgMultiplayer
             {
                 return true;
             }
-            int enemyId;
-            int itemId;
             Peer remote;
             EnemyState state;
-            if (!MasteryHiddenFloorRules.TryUnpackEnemyIdAndGunId(id, out enemyId, out itemId)
-                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
                 || !remote.hasPos || remote.floor != __instance.hostFloorCounter
-                || !__instance.enemyStates.TryGetValue(enemyId, out state) || state == null
+                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
                 || state.floor != __instance.hostFloorCounter || state.actor == null
                 || !state.actor.IsNormalEnemy || state.actor.healthHaver == null
                 || state.actor.healthHaver.IsDead || state.actor.healthHaver.IsBoss
@@ -11143,7 +11009,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            PickupObject item = PickupObjectDatabase.GetById(itemId);
+            PickupObject item = __instance.EnvironmentPickupPrefab(BitConverter.ToInt32(packet, 32));
             string guid = null;
             BulletStatusEffectItem statusItem = item as BulletStatusEffectItem;
             ChaosBulletsItem chaosItem = item as ChaosBulletsItem;
@@ -11254,7 +11120,7 @@ namespace EtgMultiplayer
                 ? target.lastIncurredDamageDirection.normalized
                 : BraveMathCollege.DegreesToVector(local.FacingDirection);
             int packed = MasteryHiddenFloorRules.PackPickupIdAndAngleDeg(
-                katanaMod.PickupObjectId, BraveMathCollege.Atan2Degrees(dir));
+                EnvironmentWirePickupId(katanaMod.PickupObjectId), BraveMathCollege.Atan2Degrees(dir));
             if (packed > 0)
             {
                 SendCustomEnvironmentTrapRequest(packed, startPos, KatanaChainExplosionTrapAction);
@@ -11283,7 +11149,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            ComplexProjectileModifier mod = PickupObjectDatabase.GetById(pickupId) as ComplexProjectileModifier;
+            ComplexProjectileModifier mod = __instance.EnvironmentPickupPrefab(pickupId) as ComplexProjectileModifier;
             if (mod != null && mod.AddsLinearChainExplosionOnKill && mod.LinearChainExplosionData != null
                 && mod.LCEChainNumExplosions > 0 && mod.LCEChainDuration > 0f)
             {

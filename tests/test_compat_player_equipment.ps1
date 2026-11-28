@@ -64,6 +64,6 @@ $sources = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','
 $refs = Join-Path $src EtgMultiplayerCompatEquipmentRefs.cs
 if (Test-Path -LiteralPath $refs) { $sources += $refs }
 $exe = Join-Path $out Equipment.exe
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /utf8output /nowarn:0649,0169,0414 /define:ACTIVE_ITEM_AUTHORITY_BOUNDARY`;ACTIVE_ITEM_RETIREMENT_WINDOW /main:EtgMultiplayer.EtgMultiplayerPlugin "/out:$exe" $generated $boundary @sources (Join-Path $PSScriptRoot CompatPlayerEquipmentTests.cs)
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /utf8output /nowarn:0649,0169,0414 /define:ACTIVE_ITEM_AUTHORITY_BOUNDARY`;ACTIVE_ITEM_RETIREMENT_WINDOW /main:EtgMultiplayer.EtgMultiplayerPlugin "/out:$exe" $generated $boundary @sources (Join-Path $PSScriptRoot CompatConsumableTypes.cs) (Join-Path $PSScriptRoot CompatPlayerEquipmentTests.cs)
 if ($LASTEXITCODE) { throw 'Fixture failed to compile; not a behavioral result.' }
 & $exe; exit $LASTEXITCODE

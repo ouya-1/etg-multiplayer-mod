@@ -13,9 +13,7 @@ public sealed partial class FourPlayerScenario
     private bool SpawnNativeFoldingTable()
     {
         if (PickupObjectDatabase.Instance == null) return false;
-        FoldingTableItem fixture = null;
-        foreach (PickupObject obj in PickupObjectDatabase.Instance.Objects)
-            if (obj is FoldingTableItem) { fixture = obj as FoldingTableItem; break; }
+        FoldingTableItem fixture = PickupObjectDatabase.GetById(644) as FoldingTableItem;
         if (fixture == null || fixture.TableToSpawn == null) return false;
         try
         {
@@ -40,7 +38,7 @@ public sealed partial class FourPlayerScenario
             if (body != null) body.Initialize();
             MethodInfo announce = typeof(EtgMultiplayerPlugin).GetMethod("PublishExistingTableForTest",
                 BindingFlags.Public | BindingFlags.Instance);
-            if (announce != null) announce.Invoke(mod, new object[] { cover });
+            if (announce != null) announce.Invoke(mod, new object[] { cover, fixture });
             return cover.sprite != null && cover.spriteAnimator != null;
         }
         catch (Exception e)

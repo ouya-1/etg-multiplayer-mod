@@ -962,7 +962,7 @@ try {
             if ($hasRetiredBits) { $defines += ';ACTIVE_ITEM_RETIREMENT_WINDOW' }
             if ($memberText.Contains('private int ActiveItemWireId(')) {
                 $defines += ';INSTALLED_PICKUP_FIXTURE'
-                $arguments += Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
+                $arguments += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
                 foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += Join-Path $sourceRoot "EtgMultiplayer$dependency.cs" }
             }
             $arguments += "-define:$defines"

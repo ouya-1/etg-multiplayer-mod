@@ -19,6 +19,7 @@ namespace EtgMultiplayer
 
         private sealed class PickupState
         {
+            internal static readonly Dictionary<Type, bool> NativeMetronomeSubclasses = new Dictionary<Type, bool>();
             public int pickupId;
             public byte kind;
             public byte flags;
@@ -60,7 +61,8 @@ namespace EtgMultiplayer
             {
                 CompatPickupWireMap map = Instance.pickupWireMap;
                 int id = map.ToWirePickupId(state.pickupId), linkedGun;
-                if (id < 0 || !TryMetronomeGun(state, out linkedGun, map)) return null;
+                Type layout;
+                if (id < 0 || !TryMetronomeGun(state, out linkedGun, out layout, map)) return null;
                 external = id >= CompatPickupWireMap.FirstExternal || linkedGun >= CompatPickupWireMap.FirstExternal;
                 for (int i = 0; i < state.mergedGunIds.Count; i++)
                 {
@@ -156,22 +158,34 @@ namespace EtgMultiplayer
             return size;
         }
 
-        // Only the exact native passive writes [cached gun ID, sequential kills], or nothing.
-        private static bool TryMetronomeLayout(PickupState state, int count, out bool linked)
+        // Only the native pair of virtual methods owns [cached gun ID, sequential kills].
+        private static bool TryMetronomeLayout(PickupState state, int count, out Type layout)
         {
-            linked = false;
+            layout = null;
             if (count == 0) return true;
-            PickupObject item = PickupObjectDatabase.GetById(state.pickupId);
-            linked = item != null && item.GetType() == typeof(MetronomeItem);
-            return !linked || (state.kind == 2 && count == 2);
+            MetronomeItem item = PickupObjectDatabase.GetById(state.pickupId) as MetronomeItem;
+            if (item == null) return true;
+            Type type = item.GetType();
+            if (type != typeof(MetronomeItem))
+            {
+                bool native;
+                if (!PickupState.NativeMetronomeSubclasses.TryGetValue(type, out native))
+                {
+                    native = new Action<List<object>>(item.MidGameSerialize).Method.DeclaringType == typeof(MetronomeItem)
+                        && new Action<List<object>>(item.MidGameDeserialize).Method.DeclaringType == typeof(MetronomeItem);
+                    PickupState.NativeMetronomeSubclasses.Add(type, native);
+                }
+                if (!native) return true;
+            }
+            layout = type;
+            return state.kind == 2 && count == 2;
         }
 
-        private static bool TryMetronomeGun(PickupState state, out int gunId, CompatPickupWireMap ground = null)
+        private static bool TryMetronomeGun(PickupState state, out int gunId, out Type layout, CompatPickupWireMap ground = null)
         {
             gunId = -1;
-            bool linked;
-            if (!TryMetronomeLayout(state, state.extra.Count, out linked)) return false;
-            if (!linked) return true;
+            if (!TryMetronomeLayout(state, state.extra.Count, out layout)) return false;
+            if (layout == null) return true;
             if (!(state.extra[0] is int) || !(state.extra[1] is int)) return false;
             gunId = (int)state.extra[0];
             if (ground != null) gunId = ground.ToWirePickupId(gunId, true);
@@ -197,7 +211,8 @@ namespace EtgMultiplayer
                 if (ground != null) return null;
                 throw new InvalidDataException("Invalid equipment state.");
             }
-            if (ground != null && !TryMetronomeGun(state, out metronomeGun, ground)) return null;
+            Type layout;
+            if (ground != null && !TryMetronomeGun(state, out metronomeGun, out layout, ground)) return null;
             bool external = id >= CompatPickupWireMap.FirstExternal || metronomeGun >= CompatPickupWireMap.FirstExternal;
             byte[] encoded = new byte[size];
             using (MemoryStream stream = new MemoryStream(encoded))
@@ -257,7 +272,8 @@ namespace EtgMultiplayer
             return DecodePickupStateCore(packet, offset, length, null);
         }
 
-        private static PickupState DecodePickupStateCore(byte[] packet, int offset, int length, CompatPickupWireMap ground)
+        private static PickupState DecodePickupStateCore(byte[] packet, int offset, int length, CompatPickupWireMap ground,
+            bool recovery = false)
         {
             if (length < PickupStateMinimum || length > MaxPickupStateBytes
                 || offset < 0 || offset > packet.Length - length) return null;
@@ -278,8 +294,9 @@ namespace EtgMultiplayer
                     byte flags = reader.ReadByte();
                     bool markedLink = (flags & CompatPickupWireMap.GroundExternalGunLinkFlag) != 0;
                     bool stamped = (flags & CompatPickupWireMap.GroundExternalIdFlag) != 0;
-                    state.flags = ground == null ? flags : (byte)(flags &
-                        ~(CompatPickupWireMap.GroundExternalIdFlag | CompatPickupWireMap.GroundExternalGunLinkFlag));
+                    state.flags = ground != null ? (byte)(flags &
+                        ~(CompatPickupWireMap.GroundExternalIdFlag | CompatPickupWireMap.GroundExternalGunLinkFlag))
+                        : recovery ? (byte)(flags & ~CompatPickupWireMap.GroundExternalGunLinkFlag) : flags;
                     state.ammo = reader.ReadInt32();
                     state.clip = reader.ReadInt32();
                     state.timeCooldown = reader.ReadSingle();
@@ -300,9 +317,10 @@ namespace EtgMultiplayer
                         state.mergedGunIds.Add(mergedId);
                     }
                     int count = reader.ReadUInt16();
-                    bool linked = false;
+                    Type layout = null;
                     if (ground != null && (stamped != (external || markedLink)
-                        || !TryMetronomeLayout(state, count, out linked) || (markedLink && !linked))) return null;
+                        || !TryMetronomeLayout(state, count, out layout) || (markedLink && layout == null))) return null;
+                    bool linked = layout != null;
                     if (state.kind < 1 || state.kind > 4 || (state.flags & ~31) != 0
                         || state.ammo < 0 || state.ammo > 1000000 || state.clip < 0 || state.clip > 1000000
                         || !IsFinite(state.timeCooldown) || state.timeCooldown < 0f || state.timeCooldown > 1e6f

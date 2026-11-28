@@ -1225,13 +1225,14 @@ namespace EtgMultiplayer
 
         // 身份定义的字节：kind=2 是 LE int32 物品 id；kind=1 是 ASCII guid（截到 `ActorGuidMax`）。
         // 只在条目出现/身份变化时算一次，发送路径两遍都读缓存。
-        private static void PrepareCompanionDefinition(LocalCompanion entry)
+        private void PrepareCompanionDefinition(LocalCompanion entry)
         {
             if (entry.kind == CompanionKindHover)
             {
                 // kind=4 的 definition 是**每拍姿态载荷**（12B），不是一次性身份：逐拍重写。
                 // 目标枪未知（登记时没读出资源）就不上线 —— 与"不认识创建点就不猜"同一判据。
-                entry.definitionUnresolved = entry.hoverTargetGunId <= 0;
+                int wireGun = pickupWireMap != null ? pickupWireMap.ToWirePickupId(entry.hoverTargetGunId, true) : -1;
+                entry.definitionUnresolved = wireGun <= 0;
                 if (entry.definitionUnresolved)
                 {
                     entry.definition = null;
@@ -1240,7 +1241,7 @@ namespace EtgMultiplayer
                 }
                 if (entry.definition == null || entry.definition.Length != CompanionsWire.HoverPoseLength)
                     entry.definition = new byte[CompanionsWire.HoverPoseLength];
-                CompanionsWire.WriteHoverPose(entry.definition, entry.hoverTargetGunId, entry.hoverSpriteId,
+                CompanionsWire.WriteHoverPose(entry.definition, wireGun, entry.hoverSpriteId,
                     entry.hoverAim, entry.hoverRelX, entry.hoverRelY, entry.hoverCreatorIndex,
                     entry.hoverCreatorKind);
                 entry.definitionLength = CompanionsWire.HoverPoseLength;
@@ -1252,8 +1253,9 @@ namespace EtgMultiplayer
                 // 变体取不出合法字节（超长/非 ASCII）时，**整条不发**：绝不能退回 4 字节旧形式 ——
                 // 那等于告诉接收端"按老规则挑一个"，与接收端"不认识就拒绝"的合同正好相反，
                 // 会把一具真实可见的环绕体静默画成另一个预制体。宁可不上线，也要保持同一个判据。
+                int wireItem = pickupWireMap != null ? pickupWireMap.ToWirePickupId(entry.itemId) : -1;
                 int extra;
-                if (!TryCompanionOrbitalVariantBytes(entry.guid, out extra))
+                if (wireItem <= 0 || !TryCompanionOrbitalVariantBytes(entry.guid, out extra))
                 {
                     entry.definition = null;
                     entry.definitionLength = 0;
@@ -1262,7 +1264,7 @@ namespace EtgMultiplayer
                 }
                 entry.definitionUnresolved = false;
                 byte[] orbitalBytes = new byte[4 + extra];
-                BitConverter.GetBytes(entry.itemId).CopyTo(orbitalBytes, 0);
+                BitConverter.GetBytes(wireItem).CopyTo(orbitalBytes, 0);
                 for (int i = 0; i < extra; i++) orbitalBytes[4 + i] = (byte)entry.guid[i];
                 entry.definition = orbitalBytes;
                 entry.definitionLength = orbitalBytes.Length;
@@ -1509,6 +1511,25 @@ namespace EtgMultiplayer
         {
             if ((babyDragunHost != null && babyDragunHost.ownerSlot == slot && babyDragunHost.companionKey == key)
                 || (babyDragunView != null && babyDragunView.ownerSlot == slot && babyDragunView.companionKey == key)) return;
+            // Resolve the definition before admitting/replacing its proxy. A rejected wire ID
+            // must not consume a slot or retire an existing companion with the same key.
+            int itemId = 0, spriteId = 0;
+            float aim = 0, relX = 0, relY = 0;
+            byte creatorIndex = 0, creatorKind = 0;
+            string variant = "";
+            if (kind == CompanionKindHover)
+            {
+                if (!CompanionsWire.HoverPose(data, defOffset, defLength, out itemId, out spriteId, out aim,
+                    out relX, out relY, out creatorIndex, out creatorKind)) return;
+            }
+            else if (IsCompanionOrbital(kind) && (flags & CompanionsWire.FlagDefinition) != 0
+                && !CompanionsWire.OrbitalDefinition(data, defOffset, defLength, out itemId, out variant))
+            { companionStateRejected++; return; }
+            if (itemId != 0)
+            {
+                itemId = pickupWireMap != null ? pickupWireMap.FromWirePickupId(itemId, kind == CompanionKindHover) : -1;
+                if (itemId < 0) { companionStateRejected++; return; }
+            }
             Dictionary<uint, CompanionProxy> map;
             if (!companionProxies.TryGetValue(slot, out map))
             {
@@ -1550,26 +1571,12 @@ namespace EtgMultiplayer
             // 不是 Actor GUID / Orbital 物品 id，绝不能落入下面的分支（也不能计 rejected）。
             if (kind == CompanionKindHover)
             {
-                ApplyCompanionHoverRecord(proxy, flags, data, defOffset, defLength);
+                ApplyCompanionHoverRecord(proxy, flags, itemId, spriteId, aim, relX, relY, creatorIndex, creatorKind);
                 return;
             }
             if ((flags & CompanionsWire.FlagDefinition) != 0)
             {
                 string guid = kind == CompanionKindActor ? ReadAscii(data, defOffset, defLength) : "";
-                int itemId;
-                string variant;
-                if (kind == CompanionKindActor)
-                {
-                    itemId = 0;
-                    variant = "";
-                }
-                else if (!CompanionsWire.OrbitalDefinition(data, defOffset, defLength, out itemId, out variant))
-                {
-                    // 环绕体定义自身不可解释（长度/物品 id/ASCII 已由 `TryReadRecord` 与它双重把关）。
-                    // 不能当成"没有身份"轻轻放过：整份状态下这一条无法还原成任何确定实例。
-                    companionStateRejected++;
-                    return;
-                }
                 // 变体也参与"身份变了"的判据：同一个 key 从 processor A 换成 processor B 时，
                 // 旧副本必须拆掉重建，否则会继续用旧预制体代表新的创建点。
                 if (proxy.hasDefinition && (proxy.guid != guid || proxy.itemId != itemId
@@ -1647,18 +1654,9 @@ namespace EtgMultiplayer
         // 视觉同一个已验证做法），sprite 资源与锚点按原生 `Initialize` 的同一套调用设置：
         // `SetSprite(targetGun.GetSprite().Collection, 上报的 spriteId)` + `PlaceAtLocalPositionByAnchor(MiddleCenter)`。
         // 不跑 Initialize/Fire/瞄准/扣弹，恒 0 碰撞体。
-        private void ApplyCompanionHoverRecord(CompanionProxy proxy, byte flags, byte[] data, int defOffset,
-            int defLength)
+        private void ApplyCompanionHoverRecord(CompanionProxy proxy, byte flags, int gunId, int spriteId,
+            float aim, float relX, float relY, byte creatorIndex, byte creatorKind)
         {
-            int gunId, spriteId;
-            float aim, relX, relY;
-            byte creatorIndex, creatorKind;
-            if (!CompanionsWire.HoverPose(data, defOffset, defLength, out gunId, out spriteId, out aim, out relX,
-                    out relY, out creatorIndex, out creatorKind))
-            {
-                // 形状闸门已拒非法定义；这里再失败只能是调用点错位 —— 不静默画一具错的对象。
-                return;
-            }
             // identity 切片 = 目标枪资源 + 实际 sprite + 创建点。只有它变化才拆掉重建；
             // aim/rel/flip/visible 是每拍姿态，**不**触发 Destroy（M2）。
             bool identityChanged = proxy.hoverGunId != gunId || proxy.hoverSpriteId != spriteId

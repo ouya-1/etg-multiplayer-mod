@@ -62,6 +62,8 @@ namespace EtgMultiplayer
             public uint revision;
             public Vector2 position;
             public float hitPoints;
+            public int tableSourceWire;
+            public FlippableCover tablePrefab;
             public bool destroyed;
             public byte lastStatus;
             public float lastPublished;
@@ -683,7 +685,7 @@ namespace EtgMultiplayer
                 if (kind == EnvironmentChest && !TryReplayBossRewardChestBirth(id)) done = false;
                 else if (status == EnvironmentSpawned && kind == EnvironmentChest) done = true;
                 else if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
-                    done = TrySpawnFoldingTable(new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
+                    done = TrySpawnFoldingTable(environmentStates[id]);
                 else if (status == EnvironmentOpened && kind == EnvironmentChest)
                     done = TryReplayChestOpen(id, new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
                 else if (status == EnvironmentAlive && kind == EnvironmentMajor)
@@ -2354,7 +2356,7 @@ namespace EtgMultiplayer
         // Host side: a client stepped on (or shot, or rolled through) a trap.  The trap's own
         // *damage* stays local to whichever end it happens on; what the authority owns here is the
         // shared visual state, so every end shows the same trap at the same moment.
-        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction = 0)
+        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             BasicTrapController trap = FindTrap(id, position);
             ForgeCrushDoorController crushDoor = trap == null ? FindCrushDoor(id, position) : null;
@@ -3137,7 +3139,7 @@ namespace EtgMultiplayer
             }
             if (packet[24] == EnvironmentTrapRequest)
             {
-                ApplyEnvironmentTrapRequest(id, slot, txn, source, position, packet[EnvironmentFlipDirectionOffset]);
+                ApplyEnvironmentTrapRequest(id, slot, txn, source, position, packet[EnvironmentFlipDirectionOffset], packet);
                 return;
             }
             if (kind == EnvironmentChest)
@@ -4229,6 +4231,9 @@ namespace EtgMultiplayer
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
                 Array.Copy(BitConverter.GetBytes(state.chestCarryToken), 0, packet, 32, 4);
             }
+            // Table births use @32 for their stable pickup source, never the environment ID at @8.
+            else if (state.kind == EnvironmentTableSpawn && status == EnvironmentSpawned)
+                BitConverter.GetBytes(state.tableSourceWire).CopyTo(packet, 32);
             if (birth != null)
             {
                 packet[40] = birth.prefab; packet[41] = birth.lootKind;
@@ -4417,6 +4422,8 @@ namespace EtgMultiplayer
                 state.chestCarryToken = old == null ? 0u : old.chestCarryToken;
                 state.chestCarryApplied = old != null && old.chestCarryApplied;
             }
+            if (kind == EnvironmentTableSpawn && status == EnvironmentSpawned
+                && !ReadFoldingTableSource(state, BitConverter.ToInt32(packet, 32))) return;
             // A newer accepted revision owns replay, even when it applies immediately.
             // Retaining the older packet would let the deferred drain undo this state.
             ClearPendingEnvironmentReplay(id);
@@ -4444,7 +4451,7 @@ namespace EtgMultiplayer
             if (status == EnvironmentSpawned && kind == EnvironmentChest) return;
             if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
             {
-                if (!TrySpawnFoldingTable(position)) DeferEnvironmentReplay(id, packet);
+                if (!TrySpawnFoldingTable(state)) DeferEnvironmentReplay(id, packet);
                 else pendingEnvironmentStates.Remove(id);
                 return;
             }
@@ -5105,33 +5112,34 @@ namespace EtgMultiplayer
             if (id > 0 && IndexEnvironmentObject(id, cover)) environmentTableReindexes++;
         }
 
-        private bool TrySpawnFoldingTable(Vector2 position)
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire)
         {
-            FlippableCover existing = FindNearestTable(position);
-            if (existing != null) return true;
-            // Hard cap on network-replica tables only: a mispublished or
-            // replayed spawn must never stack tables on one player.  Native
-            // floor tables are counted by their distinct marker name and are
-            // never limited.
+            FoldingTableItem item = ReadActiveItem(wire) as FoldingTableItem;
+            if (item == null || item.TableToSpawn == null) return false;
+            state.tableSourceWire = wire;
+            state.tablePrefab = item.TableToSpawn;
+            return true;
+        }
+
+        private bool TrySpawnFoldingTable(EnvironmentState state)
+        {
+            int id = state.id;
+            Vector2 position = state.position;
+            // Repeated births match the same table even after a push. A nearby scene table is not it.
             if (!EnvironmentScanAllowed()) return false;
             int replicaTables = 0;
             foreach (FlippableCover tableCover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
-                if (tableCover != null && tableCover.name.StartsWith("EtgmReplicaTable")) replicaTables++;
+            {
+                if (tableCover == null) continue;
+                if (TableId(tableCover) == id) return true;
+                if (tableCover.name.StartsWith("EtgmReplicaTable")) replicaTables++;
+            }
             if (replicaTables >= 4)
             {
                 LogBoth("Environment table spawn capped at " + replicaTables + " replica tables.");
                 return true;
             }
-            FoldingTableItem item = UnityEngine.Object.FindObjectOfType<FoldingTableItem>();
-            if (item == null && PickupObjectDatabase.HasInstance)
-                foreach (PickupObject obj in PickupObjectDatabase.Instance.Objects)
-                    if (obj is FoldingTableItem) { item = obj as FoldingTableItem; break; }
-            if (item == null || item.TableToSpawn == null)
-            {
-                LogBoth("Environment table spawn deferred: FoldingTableItem asset unavailable.");
-                return false;
-            }
-            GameObject go = UnityEngine.Object.Instantiate(item.TableToSpawn.gameObject, position, Quaternion.identity);
+            GameObject go = UnityEngine.Object.Instantiate(state.tablePrefab.gameObject, position, Quaternion.identity);
             // Mark this as a network replica: the cap below must only ever
             // limit replicas we spawned, never the floor's own native tables
             // (whose names are asset-defined and would not match anyway).
@@ -5164,7 +5172,10 @@ namespace EtgMultiplayer
                 }
             }
             catch { return false; }
-            return cover.sprite != null && cover.spriteAnimator != null;
+            if (cover.sprite == null || cover.spriteAnimator == null) return false;
+            environmentTableIdByInstance[cover.GetInstanceID()] = id;
+            IndexEnvironmentObject(id, cover);
+            return true;
         }
 
         // The authoritative creation of a *room object* that an active item asked for (R9.9, profile 9).
@@ -5175,22 +5186,10 @@ namespace EtgMultiplayer
         // contract: the same ledger entry, the same kind and the same stable id the flip and break paths
         // already use.  That is the point of the profile - the created object is a first-class member of
         // the contract from the moment it exists, not a special case with its own channel.
-        private FlippableCover SpawnFoldingTableAuthoritative(Vector2 cell)
+        private FlippableCover SpawnFoldingTableAuthoritative(Vector2 cell, FoldingTableItem asset)
         {
-            FoldingTableItem asset = null;
-            if (PickupObjectDatabase.HasInstance)
-                foreach (PickupObject obj in PickupObjectDatabase.Instance.Objects)
-                {
-                    FoldingTableItem candidate = obj as FoldingTableItem;
-                    if (candidate == null || candidate.TableToSpawn == null) continue;
-                    asset = candidate;
-                    break;
-                }
-            if (asset == null)
-            {
-                LogBoth("Authoritative room object failed: no folding-table asset in this build");
-                return null;
-            }
+            int wire = ActiveItemWireId(asset.PickupObjectId);
+            if (wire < 0) return null;
             GameObject go;
             try { go = UnityEngine.Object.Instantiate(asset.TableToSpawn.gameObject, cell, Quaternion.identity); }
             catch (Exception error)
@@ -5237,40 +5236,27 @@ namespace EtgMultiplayer
                 LogBoth("Authoritative room object setup failed: " + error.Message);
                 return null;
             }
-            EnvironmentState state = new EnvironmentState();
-            state.id = TableId(cover);
-            state.kind = EnvironmentTableSpawn;
-            state.revision = 1;
-            state.position = cover.transform.position;
-            environmentStates[state.id] = state;
-            PublishEnvironmentState(state, EnvironmentSpawned);
+            PublishFoldingTable(cover, wire);
             ReindexTableAfterMove(cover);
-            LogBoth("Authoritative room object created id=" + state.id + " at " + state.position
+            LogBoth("Authoritative room object created id=" + TableId(cover) + " at " + cover.transform.position
                 + " room=" + (room.area != null && room.area.PrototypeRoomName != null
                     ? room.area.PrototypeRoomName : "unknown"));
             return cover;
         }
 
-        private FlippableCover FindNearestTable(Vector2 position)
+        private void PublishFoldingTable(FlippableCover cover, int wire)
         {
-            if (!EnvironmentScanAllowed()) return null;
-            FlippableCover nearest = null;
-            float distance = 1.5f;
-            foreach (FlippableCover cover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
-            {
-                float d = ((Vector2)cover.transform.position - position).sqrMagnitude;
-                if (d <= distance * distance) { nearest = cover; distance = Mathf.Sqrt(d); }
-            }
-            return nearest;
-        }
-
-        public void PublishExistingTableForTest(FlippableCover cover)
-        {
-            if (cover == null || IsClient || !sessionStarted) return;
-            EnvironmentState state = new EnvironmentState { id = EnvironmentId(EnvironmentTableSpawn, cover),
-                kind = EnvironmentTableSpawn, revision = 1, position = cover.transform.position };
+            EnvironmentState state = new EnvironmentState { id = TableId(cover), kind = EnvironmentTableSpawn,
+                revision = 1, position = cover.transform.position, tableSourceWire = wire };
             environmentStates[state.id] = state;
             PublishEnvironmentState(state, EnvironmentSpawned);
+        }
+
+        public void PublishExistingTableForTest(FlippableCover cover, FoldingTableItem source)
+        {
+            if (cover == null || source == null || IsClient || !sessionStarted) return;
+            int wire = ActiveItemWireId(source.PickupObjectId);
+            if (wire >= 0) PublishFoldingTable(cover, wire);
         }
 
         // The old postfix picked the table nearest the player within 3
@@ -5299,15 +5285,14 @@ namespace EtgMultiplayer
                 tablesBeforeFoldingEffect.Clear();
                 return;
             }
-            foreach (FlippableCover cover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
-            {
-                if (cover == null || tablesBeforeFoldingEffect.Contains(cover)) continue;
-                EnvironmentState state = new EnvironmentState { id = EnvironmentId(EnvironmentTableSpawn, cover),
-                    kind = EnvironmentTableSpawn, revision = 1, position = cover.transform.position };
-                plugin.environmentStates[state.id] = state;
-                plugin.PublishEnvironmentState(state, EnvironmentSpawned);
-                plugin.LogBoth("Folding table spawned published at " + cover.transform.position);
-            }
+            int wire = plugin.ActiveItemWireId(__instance.PickupObjectId);
+            if (wire >= 0)
+                foreach (FlippableCover cover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
+                {
+                    if (cover == null || tablesBeforeFoldingEffect.Contains(cover)) continue;
+                    plugin.PublishFoldingTable(cover, wire);
+                    plugin.LogBoth("Folding table spawned published at " + cover.transform.position);
+                }
             tablesBeforeFoldingEffect.Clear();
         }
 
@@ -5358,10 +5343,9 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<int, byte[]> pending in new List<KeyValuePair<int, byte[]>>(pendingEnvironmentStates))
                 {
                     if (processed >= EnvironmentStatesPerTick) break;
+                    if (pending.Value[24] != EnvironmentSpawned || pending.Value[25] != EnvironmentTableSpawn) continue;
                     processed++;
-                    int id = pending.Key;
-                    Vector2 position = new Vector2(BitConverter.ToSingle(pending.Value, 16), BitConverter.ToSingle(pending.Value, 20));
-                    if (TrySpawnFoldingTable(position)) pendingEnvironmentStates.Remove(id);
+                    if (TrySpawnFoldingTable(environmentStates[pending.Key])) pendingEnvironmentStates.Remove(pending.Key);
                 }
                 foreach (KeyValuePair<int, byte[]> pending in new List<KeyValuePair<int, byte[]>>(pendingTableFlips))
                 {

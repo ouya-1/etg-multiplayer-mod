@@ -116,6 +116,7 @@ public class MajorBreakable : Component { public bool IsDestroyed; public void B
 public class BreakableObject : Component { public void Break() { throw new NotSupportedException("Object break"); } }
 public class BreakableColumn : Component { }
 public class BasicTrapController : Component { public void Trigger() { throw new NotSupportedException("Basic trap execution is outside the hanging scenarios"); } }
+class FlippableCover { }
 public class Chest : Component { }
 public class HangingObjectController : Component
 {
@@ -320,7 +321,8 @@ namespace EtgMultiplayer
         private void TryReplayDragunBridge(EnvironmentState state) { throw Outside(); }
         private bool TryReplayChestCarrySource(int id, Vector2 position) { throw Outside(); }
         private bool TryReplayTruthChestUnseal(int id) { throw Outside(); }
-        private bool TrySpawnFoldingTable(Vector2 position) { throw Outside(); }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw Outside(); }
+        private bool TrySpawnFoldingTable(object spawn) { throw Outside(); }
         private bool TryReplayChestOpen(int id, Vector2 position) { throw Outside(); }
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { throw Outside(); }
         private BreakableColumn FindColumn(int id, Vector2 position) { throw Outside(); }

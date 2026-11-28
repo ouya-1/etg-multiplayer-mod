@@ -212,9 +212,9 @@ namespace EtgMultiplayer {
         }
         static bool Accepts(CompatPickupWireMap host, CompatPickupWireMap client) {
             int header=ContentManifest.HelloSize;
-            var hello = new byte[header+(client.HasExternal?CompatCatalogHello.TrailerBytes:0)];
+            var hello = new byte[header+CompatCatalogHello.TrailerBytes];
             CompatCatalogHello.Write(hello,header,client.CatalogStamp,client.LayoutStamp);
-            return CompatCatalogHello.Matches(hello,header,host.HasExternal,host.CatalogStamp,host.LayoutStamp);
+            return CompatCatalogHello.Matches(hello,header,host.CatalogStamp,host.LayoutStamp);
         }
         void StockCase(string slots,bool warm) {
             var db=Stock(slots,warm);
@@ -222,7 +222,7 @@ namespace EtgMultiplayer {
             Check(LocalContentFingerprint()!=0 && CompatApi.InstalledPickups!=null,"stock-freeze-completes");
             var prior=CompatPickupWireMap.Build(db.Objects,new CompatPickupCatalog());
             Check(warm ? pickupWireMap.ShadowGun(0)==null : pickupWireMap.ShadowGun(0)==db.Objects[0],"cold-reference-required-even-with-alias");
-            Check(pickupWireMap.HasExternal==warm && Accepts(prior,pickupWireMap)==!warm && Accepts(pickupWireMap,prior)==!warm,"legacy-short-offer-only-for-original-stock");
+            Check(pickupWireMap.HasExternal==warm && Accepts(prior,pickupWireMap)==!warm && Accepts(pickupWireMap,prior)==!warm,"only-original-stock-shares-shadow-policy");
             Check(warm || prior.LayoutStamp==pickupWireMap.LayoutStamp,"stock-layout-unchanged");
         }
         void ReplacedCase(string slots) {

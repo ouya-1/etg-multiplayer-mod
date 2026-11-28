@@ -2,7 +2,7 @@ using System;
 
 namespace EtgMultiplayer
 {
-    // An optional, fixed-width extension. The original shape is used unchanged for stock games.
+    // Both C384 offers carry the directory, even for stock games: #1915 also uses 384 but sends short offers.
     // Catalog equality is a compatibility check, not proof of a peer's identity or authority.
     internal static class CompatCatalogHello
     {
@@ -27,7 +27,6 @@ namespace EtgMultiplayer
 
         internal static void Write(byte[] packet, int offset, ulong catalog, ulong layout)
         {
-            if (packet.Length == offset) return;
             for (int i = 0; i < 8; i++)
             {
                 packet[offset+i] = (byte)(catalog >> (8*i));
@@ -35,12 +34,9 @@ namespace EtgMultiplayer
             }
         }
 
-        internal static bool Matches(byte[] packet, int offset, bool extended, ulong catalog, ulong layout)
+        internal static bool Matches(byte[] packet, int offset, ulong catalog, ulong layout)
         {
-            if (!extended) return packet.Length == offset;
             if (packet.Length != offset + TrailerBytes) return false;
-            // Before the batch-wide wireId cutover, raw business references also require
-            // the same key-to-local-ID layout. A matching key set alone is not enough.
             return BitConverter.ToUInt64(packet, offset) == catalog && BitConverter.ToUInt64(packet, offset+8) == layout;
         }
     }

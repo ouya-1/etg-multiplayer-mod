@@ -20,7 +20,7 @@ namespace EtgMultiplayer
         internal void BindShadowGuns(List<PickupObject> items, Gun[] stock, CompatPickupCatalog catalog,
             HashSet<int> declarations)
         {
-            // Iterate in wire order. Shadow policy belongs to the handshake layout,
+            // Iterate in wire order. Shadow policy belongs to online negotiation,
             // not the stable catalog used by saved PR05 pickup messages.
             for (int wire = 0; ; wire++)
             {

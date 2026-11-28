@@ -253,6 +253,7 @@ try {
             $sourcePath, (Join-Path $Candidate 'tests/FirstLoadAdmissionTests.cs'), (Join-Path $Candidate 'src/EtgMultiplayerProjectileWire.cs'),
             (Join-Path $Candidate 'src/EtgMultiplayerCompatCatalogHello.cs'), (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'),
             (Join-Path $Candidate 'src/EtgMultiplayerTransport.cs'), (Join-Path $Candidate 'src/EtgMultiplayerLobbyRules.cs'))
+        if ($mode -eq 'current') { $args += '/define:STOCK_CATALOG_HELLO' }
         $compile = Invoke-Bounded $compiler $args $CompileTimeoutSeconds "$tag.compile" -KeepLogs
         $report[$mode].compile = $compile.receipt
         # Preserve and surface compiler warnings/errors, without promoting warnings to a pass/fail substitute.

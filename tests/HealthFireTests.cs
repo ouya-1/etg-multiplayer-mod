@@ -442,7 +442,7 @@ namespace EtgMultiplayer
             {
                 byte[] packet = (byte[])valid.Clone(); packet[32] = kind;
                 FreezeEffectSource source = new FreezeEffectSource { pickup = 722, kind = 5, projectileKind = 1, module = 2, variant = 3, component = 4 };
-                ProjectileWire.WriteUInt16(packet, 33, source.pickup); packet[35] = source.kind; packet[36] = source.projectileKind;
+                ProjectileWire.WriteUInt16(packet, 33, (ushort)source.pickup); packet[35] = source.kind; packet[36] = source.projectileKind;
                 packet[37] = source.module; packet[38] = source.variant; packet[39] = source.component;
                 ProjectileWire.WriteSingle(packet, 44, 0.125f);
                 FreezeHitAction decoded = ReadFreezeHitActions(packet)[0];

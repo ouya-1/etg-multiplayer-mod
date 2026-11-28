@@ -156,8 +156,7 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // `PickupObjectId` 是序列化在 prefab 上的稳定键，克隆时一并复制，接收端
-        // `PickupObjectDatabase.GetById(id)` 取得同一份模板。
+        // `PickupObjectId` 是克隆继承的本机模板号；入队保留本机号，组包时换成 wire ID。
         //
         // 这里**不能**再用 `PickupObjectDatabase.GetId(item)` 做交叉校验：那条实现是
         // `Objects.IndexOf(obj)`（`decompiled/ObjectDatabase.cs:9-12`），而玩家背包里放的是
@@ -273,7 +272,18 @@ namespace EtgMultiplayer
             int count = playerItemPoofQueue.Count < PlayerItemPoofWire.MaxRecords
                 ? playerItemPoofQueue.Count : PlayerItemPoofWire.MaxRecords;
             PlayerItemPoofWire.Record[] records = new PlayerItemPoofWire.Record[count];
-            for (int i = 0; i < count; i++) records[i] = playerItemPoofQueue.Dequeue();
+            // Both native capture paths (including Teleporter telefrag) queue local item IDs.
+            int ready = 0;
+            for (int i = 0; i < count; i++)
+            {
+                PlayerItemPoofWire.Record record = playerItemPoofQueue.Dequeue();
+                int wire = pickupWireMap != null ? pickupWireMap.ToWirePickupId((int)record.itemId) : -1;
+                if (wire <= 0) { playerItemPoofUnidentified++; continue; }
+                record.itemId = (uint)wire;
+                records[ready++] = record;
+            }
+            count = ready;
+            if (count == 0) return;
             byte[] packet = PlayerItemPoofWire.Build((byte)LocalPlayerItemPoofSlot(), records, 0, count,
                 ProtocolRevision);
             if (packet == null)
@@ -354,14 +364,15 @@ namespace EtgMultiplayer
                     continue;
                 }
                 playerItemPoofSeen[ownerSlot] = record.eventSeq;
-                GameObject prefab = PlayerItemPoofPrefab((int)record.itemId, record.field);
+                int localId = pickupWireMap != null ? pickupWireMap.FromWirePickupId((int)record.itemId) : -1;
+                GameObject prefab = localId > 0 ? PlayerItemPoofPrefab(localId, record.field) : null;
                 if (prefab == null)
                 {
                     playerItemPoofPrefabMissing++;
                     string failure;
                     PlayerItemPoofLog("prefab missing item=" + record.itemId + " field=" + record.field
                         + " reason=" + (playerItemPoofLookupFailure.TryGetValue(
-                            new KeyValuePair<int, string>((int)record.itemId, record.field), out failure) ? failure : "unknown"));
+                            new KeyValuePair<int, string>(localId, record.field), out failure) ? failure : "unknown"));
                     continue;
                 }
                 try

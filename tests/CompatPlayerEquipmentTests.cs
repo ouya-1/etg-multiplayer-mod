@@ -33,6 +33,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // PR06's pinned native boundary knows only the original one-argument fixture call.
+        private FlippableCover SpawnFoldingTableAuthoritative(Vector2 cell, FoldingTableItem source)
+        { return SpawnFoldingTableAuthoritative(cell); }
         private enum CoopRevivalKind { Ordinary, HeroSacrifice, Chest, ChestImmediate, Boss }
         private sealed class CoopLife { public int deaths; public byte phase; public CoopRevivalKind revival; }
         private Vector2 localDownAnchor;

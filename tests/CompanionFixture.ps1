@@ -1,6 +1,13 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 
+function Get-CompanionStockMapInputs([string]$SourceDirectory) {
+    foreach ($suffix in 'CompatCatalogHello','CompatWireMap','CompatPickups') { Join-Path $SourceDirectory "EtgMultiplayer$suffix.cs" }
+    Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
+    $types = Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
+    if (Test-Path -LiteralPath $types) { $types }
+}
+
 function Export-CompanionFixtureProduct($Run, [string]$SourceDirectory, [string]$SourceRevision,
     [string[]]$Methods, [string[]]$Classes, [string[]]$Constants, [string[]]$Fields) {
     $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
@@ -35,6 +42,7 @@ function Export-CompanionFixtureProduct($Run, [string]$SourceDirectory, [string]
     $revision = [regex]::Match($sources['EtgMultiplayerProtocol.cs'], 'public const byte Revision = (\d+);')
     if (-not $revision.Success) { throw 'Protocol revision extraction mismatch' }
     $pieces.Add('private const byte ProtocolRevision = ' + $revision.Groups[1].Value + ';')
+    $pieces.Add('private readonly CompatPickupWireMap pickupWireMap = InstalledPickupFixture.Build(new Gun {PickupObjectId=100}, new Gun {PickupObjectId=107}, new PassiveItem {PickupObjectId=260}, new PassiveItem {PickupObjectId=263});')
     $pieces.Add('} }')
     $paths = [Collections.Generic.List[string]]::new()
     $product = Join-Path $Run.Scratch 'Product.cs'
@@ -74,8 +82,8 @@ function Invoke-CompanionFixture([string]$OutputDirectory, [string]$SourceDirect
         }
         $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         $executable = Join-Path $run.Scratch 'Fixture.exe'
-        $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
-            ('-main:' + $Entry), ('-out:' + $executable)) + $files + $Fixtures
+        $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5', '/reference:System.dll', '/reference:System.Core.dll', '/define:INSTALLED_PICKUP_FIXTURE;VITALS_STOCK',
+            ('-main:' + $Entry), ('-out:' + $executable)) + $files + $Fixtures + @(Get-CompanionStockMapInputs $SourceDirectory)
         $compile = Invoke-OfflineFixtureProcess $run $compiler $arguments 'compile'
         $result.compileExit = $compile.ExitCode
         if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Companion fixture compilation failed' }

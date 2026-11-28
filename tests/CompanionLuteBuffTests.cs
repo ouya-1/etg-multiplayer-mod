@@ -182,8 +182,11 @@ public class PixelCollider
         regenerateCalls++;
     }
 }
+public enum ColliderType { HitBox }
 public class SpeculativeRigidbody
 {
+    public PixelCollider HitboxPixelCollider;
+    public Vector2 GetUnitCenter(ColliderType type) { throw new NotSupportedException("Petting geometry is outside this fixture"); }
     public Vector2 Velocity;
     public PixelCollider PrimaryPixelCollider;
     public Transform transform = new Transform();
@@ -206,6 +209,8 @@ public class CompanionFollowPlayerBehavior
 public class BehaviorSpeculator { public List<object> MovementBehaviors; }
 public class CompanionController : UnityEngine.Object
 {
+    public bool CanBePet;
+    public SpeculativeRigidbody specRigidbody;
     private GameObject m_luteOverheadVfx;
     public void Bind(GameObject effect) { m_luteOverheadVfx = effect; }
 }
@@ -311,6 +316,8 @@ namespace EtgMultiplayer
             proxy.sprite.renderer.enabled = proxy.visible;
             proxy.clips = resourceClips;
         }
+        private void ApplyCompanionHoverRecord(CompanionProxy proxy, byte flags, int gunId, int spriteId, float aim, float relX, float relY, byte index, byte kind) { }
+        // Older product projections call the wire-record overload.
         private void ApplyCompanionHoverRecord(CompanionProxy proxy, byte flags, byte[] data, int defOffset, int defLength) { }
         private uint LocalOriginBinding() { return 77; }
         private void SendWorldPacket(byte[] packet, int peer) { sent.Add(packet); }

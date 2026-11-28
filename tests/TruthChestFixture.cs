@@ -350,7 +350,8 @@ namespace EtgMultiplayer
         private void HandleTorchState(TorchEvent value) { throw new NotSupportedException(); }
         private void TryReplayDragunBridge(EnvironmentState state) { throw new NotSupportedException(); }
         private void SendSellPitSnapshot(EnvironmentState state, byte[] packet) { throw new NotSupportedException(); }
-        private bool TrySpawnFoldingTable(Vector2 position) { throw new NotSupportedException(); }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+        private bool TrySpawnFoldingTable(object spawn) { throw new NotSupportedException(); }
         private bool TryReplayChestCarrySource(int id, Vector2 position) { return true; }
         private BasicTrapController FindTrap(int id, Vector2 position) { throw new NotSupportedException(); }
         private HangingObjectController FindHanging(int id, Vector2 position) { throw new NotSupportedException(); }

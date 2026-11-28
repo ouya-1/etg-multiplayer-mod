@@ -16,7 +16,7 @@ namespace EtgMultiplayer
 
         internal struct FreezeEffectSource
         {
-            public ushort pickup;
+            public int pickup; // Local resource slot; -1 denotes an unresolved wire reference.
             public byte kind, projectileKind, module, variant, component;
         }
 
@@ -243,7 +243,7 @@ namespace EtgMultiplayer
             if (effect == null) return;
             FreezeEffectSource source = new FreezeEffectSource
             {
-                pickup = (ushort)pickup.PickupObjectId,
+                pickup = pickup.PickupObjectId,
                 kind = kind,
                 projectileKind = (byte)projectileKind,
                 module = (byte)module,

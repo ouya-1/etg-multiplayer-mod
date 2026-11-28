@@ -944,8 +944,10 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(revision), 0, packet, BlankCapabilityRevisionOffset, 4);
             int count = ids == null ? 0 : Mathf.Min(ids.Length, BlankCapabilitySlots);
             packet[BlankCapabilityCountOffset] = (byte)count;
+            // Revision identifies the sender's inventory snapshot. Map the item references,
+            // not the revision, slot or transaction. An unregistered item grants no modifier.
             for (int i = 0; i < count; i++)
-                Array.Copy(BitConverter.GetBytes(ids[i]), 0, packet, BlankCapabilityIdsOffset + i * 4, 4);
+                Array.Copy(BitConverter.GetBytes(pickupWireMap.ToWirePickupId(ids[i])), 0, packet, BlankCapabilityIdsOffset + i * 4, 4);
         }
 
         // Reads the capability block a request carries.  Returns null when the sender named nothing,
@@ -964,7 +966,7 @@ namespace EtgMultiplayer
             uint revision = BitConverter.ToUInt32(packet, BlankCapabilityRevisionOffset);
             int[] ids = new int[count];
             for (int i = 0; i < count; i++)
-                ids[i] = BitConverter.ToInt32(packet, BlankCapabilityIdsOffset + i * 4);
+                ids[i] = pickupWireMap.FromWirePickupId(BitConverter.ToInt32(packet, BlankCapabilityIdsOffset + i * 4));
             int rejected;
             BlankEffectSpec spec = ResolveBlankCapability(revision, ids, sourceSlot, out rejected);
             if (rejected > 0)

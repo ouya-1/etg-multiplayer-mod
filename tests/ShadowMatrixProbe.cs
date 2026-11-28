@@ -15,6 +15,7 @@ public sealed class ShadowMatrixRequest
 {
     public string runId;
     public int seed = 17317;
+    public bool swapExternal;
 }
 
 [BepInPlugin("com.local.etg.shadowmatrixprobe", "Shadow Matrix Probe", "1.0.0")]
@@ -34,7 +35,19 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
     private bool finished, forceHeld, previousHeld;
     private float nextHeartbeat;
     private readonly List<float> frameTimesMs = new List<float>();
-    private bool recordFrames;
+    private readonly List<FrameWindow> frameWindows = new List<FrameWindow>();
+    private FrameWindow activeWindow;
+    private long lastFrameTick, windowEndTick;
+    private int runtimeExceptionCount;
+
+    [Serializable]
+    private sealed class FrameWindow
+    {
+        public string label;
+        public float seconds, p50Ms, p95Ms;
+        public int count;
+        [NonSerialized] public int first;
+    }
     private readonly List<string> runtimeExceptions = new List<string>();
     private readonly List<string> weaponReports = new List<string>();
     private readonly List<string> enemyReports = new List<string>();
@@ -105,10 +118,17 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 
         harmony = new Harmony(HarmonyOwner);
 #if MATRIX_EXTERNAL_GUNS
-        harmony.Patch(AccessTools.Method(AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin"), "LocalContentFingerprint"),
-            prefix: new HarmonyMethod(typeof(ShadowMatrixProbe), "RegisterMatrixGuns"));
+        Type product = AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin");
+        isShadow = (Func<GameActor, bool>)Delegate.CreateDelegate(typeof(Func<GameActor, bool>), AccessTools.Method(product, "IsShadowPlayer"));
+        harmony.Patch(AccessTools.Method(product, "LocalContentFingerprint"), prefix: new HarmonyMethod(typeof(ShadowMatrixProbe), "RegisterMatrixGuns"));
         harmony.Patch(AccessTools.Method(typeof(Gun), "Initialize", new Type[] { typeof(GameActor) }),
             postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveMatrixGunOwner"));
+        HarmonyMethod observeFire = new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveMatrixFire");
+        harmony.Patch(AccessTools.Method(typeof(Gun), "Attack"), prefix: observeFire);
+        harmony.Patch(AccessTools.Method(typeof(Gun), "ContinueAttack"), prefix: observeFire);
+        harmony.Patch(AccessTools.Method(product, "TickTeammateShot"), prefix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveRenderStart"),
+            postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveRenderEnd"));
+        harmony.Patch(AccessTools.Method(product, "ResolveWireGun"), postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveRelayPrefab"));
 #endif
         harmony.Patch(AccessTools.Method(typeof(PlayerController), "Update"),
             postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ConsumeInput"));
@@ -142,6 +162,7 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
                 string first = nl > 0 ? stackTrace.Substring(0, nl) : stackTrace;
                 entry += " @ " + Clean(first);
             }
+            runtimeExceptionCount++;
             if (runtimeExceptions.Count < 40) runtimeExceptions.Add(entry);
             Note("exception", entry);
         }
@@ -169,7 +190,18 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
                 return;
             }
         }
-        if (recordFrames) frameTimesMs.Add(Time.unscaledDeltaTime * 1000f);
+        if (activeWindow != null)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (lastFrameTick != 0)
+            {
+                // Actual wall time between rendered-loop callbacks, including a stall across the deadline.
+                frameTimesMs.Add((float)((now - lastFrameTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+                activeWindow.count++;
+            }
+            lastFrameTick = now;
+            if (now >= windowEndTick) activeWindow = null;
+        }
         if (samplingWindow && mod != null) SampleShadowState();
         if (Time.realtimeSinceStartup >= nextHeartbeat)
         {
@@ -296,7 +328,6 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 #if MATRIX_EXTERNAL_GUNS
         yield return RunExternalGuns();
 #else
-        recordFrames = true;
         phase = "weapons";
         Note("floor-ready", "layout=" + layout + " shadowEnabled=" + Read(mod, "ShadowPlayerGunsEnabled"));
 
@@ -304,7 +335,7 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         for (int i = 0; i < MatrixWeapons.Length; i++)
         {
             WeaponSpec w = MatrixWeapons[i];
-            int exBefore = runtimeExceptions.Count;
+            int exBefore = runtimeExceptionCount;
             int projBefore = Convert.ToInt32(ReadStatic(productType, "shadowProjectilesCreated"));
             int beamBefore = Convert.ToInt32(ReadStatic(productType, "shadowBeamsCreated"));
             ResetWindowSampling();
@@ -324,6 +355,8 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
                 }, 20f);
             }
 
+            yield return Barrier("w-" + w.id + "-fire");
+            BeginFrameWindow("gun-" + w.id, 1.0f);
             samplingWindow = true;
             if (role == "A")
             {
@@ -376,7 +409,7 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
             }
             samplingWindow = false;
 
-            int exDelta = runtimeExceptions.Count - exBefore;
+            int exDelta = runtimeExceptionCount - exBefore;
             int projDelta = Convert.ToInt32(ReadStatic(productType, "shadowProjectilesCreated")) - projBefore;
             int beamDelta = Convert.ToInt32(ReadStatic(productType, "shadowBeamsCreated")) - beamBefore;
             if (role == "B")
@@ -452,8 +485,6 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 
         // Ensure players never drop dead during test
         player.healthHaver.ForceSetCurrentHealth(500f);
-        recordFrames = false;
-        WriteSummary("PASS", null);
 #endif
         yield return Barrier("done");
         yield return Hold(0.5f);
@@ -514,6 +545,8 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
             SetAim(7f, 0f);
         }
 
+        yield return Barrier(waveName + "-live");
+        BeginFrameWindow(waveName, 4f);
         if (stormFire)
         {
             samplingWindow = true;
@@ -659,16 +692,33 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         if (player != null) player.forceAimPoint = player.CenterPosition + new Vector2(x, y);
     }
 
+    private void BeginFrameWindow(string label, float seconds)
+    {
+        activeWindow = new FrameWindow { label = label, seconds = seconds, first = frameTimesMs.Count };
+        frameWindows.Add(activeWindow);
+        lastFrameTick = 0;
+        windowEndTick = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(seconds * System.Diagnostics.Stopwatch.Frequency);
+    }
+
+    private static float Percentile(List<float> sorted, int percent)
+    {
+        return sorted.Count == 0 ? 0f : sorted[(sorted.Count * percent + 99) / 100 - 1]; // nearest rank
+    }
+
     private void WriteSummary(string status, string error)
     {
-        float p50 = 0f, p95 = 0f, fmax = 0f;
-        if (frameTimesMs.Count > 0)
+        List<float> sorted = new List<float>(frameTimesMs);
+        sorted.Sort();
+        float p50 = Percentile(sorted, 50), p95 = Percentile(sorted, 95), fmax = sorted.Count == 0 ? 0 : sorted[sorted.Count - 1];
+        StringBuilder windows = new StringBuilder();
+        foreach (FrameWindow w in frameWindows)
         {
-            List<float> sorted = new List<float>(frameTimesMs);
+            sorted = frameTimesMs.GetRange(w.first, w.count);
             sorted.Sort();
-            p50 = sorted[(int)(sorted.Count * 0.50f)];
-            p95 = sorted[Mathf.Min(sorted.Count - 1, (int)(sorted.Count * 0.95f))];
-            fmax = sorted[sorted.Count - 1];
+            w.p50Ms = Percentile(sorted, 50);
+            w.p95Ms = Percentile(sorted, 95);
+            if (windows.Length > 0) windows.Append(", ");
+            windows.Append(JsonUtility.ToJson(w));
         }
 
         StringBuilder sb = new StringBuilder();
@@ -676,6 +726,7 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         sb.Append("  \"status\": \"").Append(status).Append("\",\n");
         sb.Append("  \"role\": \"").Append(role).Append("\",\n");
         sb.Append("  \"error\": \"").Append(EscapeJson(error)).Append("\",\n");
+        sb.Append("  \"frameWindows\": [").Append(windows).Append("],\n");
         sb.Append("  \"frameCount\": ").Append(frameTimesMs.Count).Append(",\n");
         sb.Append("  \"frameP50Ms\": ").Append(p50.ToString("F2", CultureInfo.InvariantCulture)).Append(",\n");
         sb.Append("  \"frameP95Ms\": ").Append(p95.ToString("F2", CultureInfo.InvariantCulture)).Append(",\n");
@@ -689,7 +740,7 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         sb.Append("  \"meshChunksSent\": ").Append(SafeReadLong("meshChunksSent")).Append(",\n");
         sb.Append("  \"projectileSequence\": ").Append(SafeReadLong("projectileSequence")).Append(",\n");
         sb.Append("  \"projectileSnapshotsReceived\": ").Append(SafeReadLong("projectileSnapshotsReceived")).Append(",\n");
-        sb.Append("  \"runtimeExceptionCount\": ").Append(runtimeExceptions.Count).Append(",\n");
+        sb.Append("  \"runtimeExceptionCount\": ").Append(runtimeExceptionCount).Append(",\n");
         sb.Append("  \"runtimeExceptions\": [");
         for (int i = 0; i < runtimeExceptions.Count; i++)
         {
@@ -729,7 +780,7 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         if (finished) return;
         finished = true;
         samplingWindow = false;
-        recordFrames = false;
+        activeWindow = null;
         try { ReleaseFire(); } catch { }
         try { WriteSummary(status, error); } catch { }
         Note("finish", status + " " + Clean(error));

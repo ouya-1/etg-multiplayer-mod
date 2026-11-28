@@ -69,7 +69,7 @@ try {
         'src/EtgMultiplayerCompatPickups.cs', 'src/EtgMultiplayerCompatCatalogHello.cs','src/EtgMultiplayerCompatWireMap.cs',
         'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs'
     ) | ForEach-Object { Join-Path $SourceRoot $_ }
-    $fullSources+=@(Join-Path $PSScriptRoot 'PlayerShotLegacyLeaseFixture.cs'; Join-Path $PSScriptRoot 'PlayerShotDelayStepTests.cs')
+    $fullSources += @('PlayerShotLegacyLeaseFixture.cs', 'PlayerShotDelayStepTests.cs', 'CompatConsumableTypes.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
     & $csc /noconfig /nologo /utf8output /warn:0 /langversion:5 /r:System.dll /r:System.Core.dll "/out:$exe" $generated @fullSources 2>&1 |
         Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE

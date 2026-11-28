@@ -38,6 +38,7 @@ namespace HarmonyLib
         public static FieldInfo Field(Type type, string name) { return type.GetField(name); }
     }
 }
+class FlippableCover { }
 public class Chest : Component { public string overrideOpenAnimName; }
 public class MinorBreakable : Component
 {
@@ -183,7 +184,8 @@ namespace EtgMultiplayer
         private static bool IsEnvironmentDirection(byte direction) { return direction < 4; }
         private bool IsChestCarrySourceTerminal(int id) { return false; }
         private bool OpenChestForClient(int id, Vector2 position) { throw new NotSupportedException(); }
-        private bool TrySpawnFoldingTable(Vector2 position) { throw new NotSupportedException(); }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+        private bool TrySpawnFoldingTable(object spawn) { throw new NotSupportedException(); }
         private bool TryReplayChestOpen(int id, Vector2 position) { throw new NotSupportedException(); }
         private bool TryReplayChestCarrySource(int id, Vector2 position) { throw new NotSupportedException(); }
         private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }

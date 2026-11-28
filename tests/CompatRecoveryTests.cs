@@ -14,9 +14,13 @@ namespace UnityEngine {
     public static class Mathf { public static float Abs(float n){return Math.Abs(n);} }
 }
 public struct IntVector2 { public int x,y; public IntVector2(int x,int y){this.x=x;this.y=y;} }
-public class PickupObject { public int PickupObjectId; public string Key; }
-public class Gun : PickupObject { }
-public class PassiveItem : PickupObject { } public class MetronomeItem : PassiveItem { }
+public class PickupObject {
+    public int PickupObjectId; public string Key;
+    public virtual void MidGameSerialize(List<object> data) { }
+    public virtual void MidGameDeserialize(List<object> data) { }
+}
+public partial class Gun : PickupObject { }
+public class PassiveItem : PickupObject { } public partial class MetronomeItem : PassiveItem { }
 public class PlayerItem : PickupObject { }
 public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class HealthPickup : PickupObject { } public class AmmoPickup : PickupObject { }
@@ -345,6 +349,9 @@ namespace EtgMultiplayer {
         }
     }
     public static int Main(string[] args) {
+#if METRONOME
+        if(args[0]=="write-metro" || args[0]=="check-metro")return MetroRun(args[0]);
+#endif
 #if PR09_HOT
         if(args[0]=="hot")return HotPaths();
 #endif

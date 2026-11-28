@@ -32,6 +32,12 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // This fixture has no capabilities: no pickup lookup is allowed on the ACK path.
+        private sealed class EmptyBlankDirectory
+        {
+            public int ToWirePickupId(int id) { throw new InvalidOperationException("ACK fixture named a pickup"); }
+        }
+        private readonly EmptyBlankDirectory pickupWireMap = new EmptyBlankDirectory();
         private static int checks, failures, errors;
         private sealed class AssertionFailure : Exception
         { public AssertionFailure(string message) : base(message) { } }
