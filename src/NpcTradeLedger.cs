@@ -198,12 +198,13 @@ namespace EtgMultiplayer
         {
             return bytes == null || bytes.Length == 0 ? new List<NpcTrade>() : Decode(bytes);
         }
-        public static void WriteJournal(BinaryWriter writer, byte[] bytes, Func<byte[], bool, byte[]> projectEquipment = null)
+        public static byte[] WriteJournal(BinaryWriter writer, byte[] bytes, Func<byte[], bool, byte[]> projectEquipment = null)
         {
             byte[] value = bytes == null || bytes.Length == 0 ? Empty() : bytes;
             List<NpcTrade> trades = Decode(value);
             if (projectEquipment != null && trades.Count != 0) value = Encode(trades, projectEquipment);
             writer.Write(value.Length); writer.Write(value);
+            return value;
         }
         public static byte[] ReadJournal(BinaryReader reader, Func<byte[], bool, byte[]> projectEquipment = null)
         {

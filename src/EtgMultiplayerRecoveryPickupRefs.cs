@@ -1,7 +1,13 @@
+using System;
 using System.IO;
 
 namespace EtgMultiplayer
 {
+    internal sealed partial class CompatPickupWireMap
+    {
+        internal EtgMultiplayerPlugin.RecoveryPickupRefs RecoveryWriter;
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         // Top-level recovery bodies start with an identity which was never allowed to be empty.
@@ -10,12 +16,15 @@ namespace EtgMultiplayer
         {
             private readonly CompatPickupWireMap map;
             private readonly bool stable;
+            internal readonly Func<int,byte,int> StoreId;
+            internal byte[] localTrades, storedTrades;
             internal bool Stamped { get { return stable; } }
 
             private RecoveryPickupRefs(CompatPickupWireMap map, bool stable)
             {
                 this.map = map;
                 this.stable = stable;
+                StoreId = WriteId;
             }
 
             internal static RecoveryPickupRefs WriteHeader(BinaryWriter writer)
@@ -27,7 +36,7 @@ namespace EtgMultiplayer
                     writer.Write(0UL); writer.Write(0UL);
                     writer.Write(map.CatalogStamp);
                 }
-                return new RecoveryPickupRefs(map, map.HasExternal);
+                return map.RecoveryWriter ?? (map.RecoveryWriter = new RecoveryPickupRefs(map, map.HasExternal));
             }
 
             internal static RecoveryPickupRefs ReadHeader(BinaryReader reader)

@@ -57,9 +57,17 @@ namespace EtgMultiplayer
         // reader/writer projects them; the live receipt map and its cache are independent.
         private static void WriteNpcTradeJournal(BinaryWriter writer, byte[] bytes, RecoveryPickupRefs refs)
         {
-            if (refs == null) NpcTradeCodec.WriteJournal(writer, bytes);
-            else NpcTradeCodec.WriteJournal(writer, bytes, (receipt, writing) =>
+            // The client journal runs at 2 Hz, even when only position changed. Reuse the last
+            // validated encoding for this directory, never a caller-owned mutable trade image.
+            if (refs.storedTrades != null && NpcTradeCodec.Same(bytes, refs.localTrades))
+            {
+                writer.Write(refs.storedTrades.Length); writer.Write(refs.storedTrades);
+                return;
+            }
+            byte[] snapshot = bytes == null ? null : (byte[])bytes.Clone();
+            byte[] stored = NpcTradeCodec.WriteJournal(writer, snapshot, (receipt, writing) =>
                 EncodeNpcTradeEquipment(DecodeNpcTradeEquipment(receipt), refs));
+            refs.localTrades = snapshot; refs.storedTrades = stored;
         }
 
         private static byte[] ReadNpcTradeJournal(BinaryReader reader, RecoveryPickupRefs refs)

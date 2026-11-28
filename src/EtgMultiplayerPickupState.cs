@@ -161,12 +161,14 @@ namespace EtgMultiplayer
             return EncodePickupStateCore(state, null);
         }
 
-        // A null projection is the existing local-ID disk format. Only ground messages
-        // project their pickup references; native extra primitives are opaque to the map.
-        private static byte[] EncodePickupStateCore(PickupState state, Func<int,bool,int> toWire)
+        // Ground packets mark external IDs here; recovery records share their enclosing catalog.
+        // Project directly into the writer without cloning the owner's two lists every half second.
+        private static byte[] EncodePickupStateCore(PickupState state, Func<int,bool,int> toWire,
+            Func<int,byte,int> recoveryId = null, int metronomeGun = -1)
         {
             int size = PickupStateEncodedSize(state);
-            int id = toWire == null ? state.pickupId : toWire(state.pickupId, false);
+            int id = recoveryId != null ? recoveryId(state.pickupId, state.kind)
+                : toWire == null ? state.pickupId : toWire(state.pickupId, false);
             if ((uint)id > ushort.MaxValue || state.mergedGunIds.Count > 16
                 || (state.kind != 1 && state.mergedGunIds.Count != 0))
             {
@@ -191,7 +193,8 @@ namespace EtgMultiplayer
                 for (int i = 0; i < state.mergedGunIds.Count; i++)
                 {
                     int mergedId = state.mergedGunIds[i];
-                    if (toWire != null) mergedId = toWire(mergedId, true);
+                    if (recoveryId != null) mergedId = recoveryId(mergedId, 1);
+                    else if (toWire != null) mergedId = toWire(mergedId, true);
                     if ((uint)mergedId > ushort.MaxValue)
                     {
                         if (toWire != null) return null;
@@ -204,7 +207,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < state.extra.Count; i++)
                 {
                     object value = state.extra[i];
-                    if (value is int) { writer.Write((byte)1); writer.Write((int)value); }
+                    if (value is int) { writer.Write((byte)1); writer.Write(i == 0 && metronomeGun >= 0 ? metronomeGun : (int)value); }
                     else if (value is float) { writer.Write((byte)2); writer.Write((float)value); }
                     else if (value is bool) { writer.Write((byte)3); writer.Write((bool)value); }
                     else if (value is string)
