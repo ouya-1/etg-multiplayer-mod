@@ -80,7 +80,8 @@ partial class MajorHitPointsCompletionTests
     bool EnvironmentSceneReady() { return true; }
     bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
     bool TryReplayEnvironmentState(byte[] packet) { otherCalls++; target.IsDestroyed = true; return true; }
-    bool TrySpawnFoldingTable(Vector2 position) { otherCalls++; return true; }
+    bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+    bool TrySpawnFoldingTable(object spawn) { otherCalls++; return true; }
     bool TryReplayChestOpen(Vector2 position) { otherCalls++; return true; }
     void HandlePressureDoorState(byte[] packet) {}
     void HandleFireplaceState(byte[] packet) {}

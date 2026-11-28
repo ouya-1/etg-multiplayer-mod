@@ -40,6 +40,7 @@ namespace HarmonyLib
         }
     }
 }
+class FlippableCover { }
 public sealed class BasicTrapController : Component
 {
     public int Triggers;
@@ -125,7 +126,8 @@ namespace EtgMultiplayer
         private void HandleKickableState(byte[] packet) { throw new NotSupportedException("Kickable is outside this fixture."); }
         private void HandleCrestDoorState(byte[] packet) { throw new NotSupportedException("Crest door is outside this fixture."); }
         private void TryReplayDragunBridge(EnvironmentState state) { throw new NotSupportedException("Dragun bridge is outside this fixture."); }
-        private bool TrySpawnFoldingTable(Vector2 position) { throw new NotSupportedException("Table is outside this fixture."); }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+        private bool TrySpawnFoldingTable(object spawn) { throw new NotSupportedException("Table is outside this fixture."); }
         private bool TryReplayChestOpen(Vector2 position) { throw new NotSupportedException("Chest is outside this fixture."); }
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { throw new NotSupportedException("Major HP is outside this fixture."); }
         private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source)

@@ -27,6 +27,7 @@ namespace UnityEngine
     }
 }
 public class MinorBreakable : Component { public bool IsBroken; }
+class FlippableCover { }
 public class MajorBreakable : Component { public bool IsDestroyed; }
 public class BasicTrapController { public void Trigger() { } }
 public class HangingObjectController { }
@@ -100,7 +101,8 @@ namespace EtgMultiplayer
         private bool replayingTrap;
         private bool EnvironmentReplayAllowed() { return true; }
         private void DeferEnvironmentReplay(int id, byte[] packet) { pendingEnvironmentReplays[id] = packet; }
-        private bool TrySpawnFoldingTable(Vector2 position) { return true; }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+        private bool TrySpawnFoldingTable(object spawn) { return true; }
         private bool TryReplayChestOpen(Vector2 position) { return true; }
         private BasicTrapController FindTrap(int id, Vector2 position) { return null; }
         private HangingObjectController FindHanging(int id, Vector2 position) { return null; }

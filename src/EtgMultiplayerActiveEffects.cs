@@ -2701,7 +2701,7 @@ namespace EtgMultiplayer
                     applied = false;
                     return origin;
                 }
-                FlippableCover cover = SpawnFoldingTableAuthoritative(cell.Value);
+                FlippableCover cover = SpawnFoldingTableAuthoritative(cell.Value, folding);
                 if (cover == null)
                 {
                     activeItemRoomObjectRefused++;

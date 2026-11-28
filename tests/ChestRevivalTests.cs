@@ -1047,7 +1047,8 @@ namespace EtgMultiplayer
 
         private void RestoreTruthChestUnseal(Chest chest) { }
 
-        private bool TrySpawnFoldingTable(Vector2 position) { return false; }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+        private bool TrySpawnFoldingTable(object spawn) { return false; }
 
         private BasicTrapController FindTrap(int id, Vector2 position) { return null; }
 

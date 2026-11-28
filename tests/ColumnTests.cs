@@ -342,7 +342,8 @@ namespace EtgMultiplayer
         private void EnvironmentLogThrottled(string channel,string message){}
         private void ClearPendingEnvironmentRequestsForObject(int id){}
         private void TryReplayDragunBridge(EnvironmentState state){}
-        private bool TrySpawnFoldingTable(Vector2 position){ return false; }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
+        private bool TrySpawnFoldingTable(object spawn){ return false; }
         private bool TryReplayChestOpen(int id,Vector2 position){ return false; }
         private bool TryReplayChestCarrySource(int id,Vector2 position){ throw new NotSupportedException("Chest source replay is outside the column fixture"); }
         private bool TryReplayMajorHitPoints(int id,Vector2 position,float hitPoints){ return false; }

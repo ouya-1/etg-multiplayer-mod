@@ -653,7 +653,7 @@ namespace EtgMultiplayer
         }
         private void SendCorpseBlastFx(int itemId) { corpseBlastFx++; }
         private string TableId(FlippableCover cover) { return "table-" + cover.name; }
-        private FlippableCover SpawnFoldingTableAuthoritative(Vector2 cell)
+        private FlippableCover SpawnFoldingTableAuthoritative(Vector2 cell, FoldingTableItem item = null)
         {
             FlippableCover cover = new FlippableCover();
             cover.transform.position = new Vector3(cell.x, cell.y, 0f);

@@ -220,6 +220,7 @@ public partial class AIActor : GameActor
     public RoomHandler ParentRoom;
     public RoomHandler GetAbsoluteParentRoom() { return ParentRoom; }
 }
+class FlippableCover { }
 public class PlayerController : GameActor
 {
     public RoomHandler CurrentRoom;
@@ -437,7 +438,8 @@ namespace EtgMultiplayer
         private void HandleTorchState(TorchEvent value) { throw Outside(); }
         private bool EnvironmentReplayAllowed() { return true; }
         private bool TryReplayChestCarrySource(int id, Vector2 position) { throw Outside(); }
-        private bool TrySpawnFoldingTable(Vector2 position) { throw Outside(); }
+        private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw Outside(); }
+        private bool TrySpawnFoldingTable(object spawn) { throw Outside(); }
         private bool TryReplayChestOpen(int id, Vector2 position) { throw Outside(); }
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float health) { throw Outside(); }
         private void TryReplayDragunBridge(EnvironmentState state) { throw Outside(); }
