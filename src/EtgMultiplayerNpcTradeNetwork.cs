@@ -31,8 +31,25 @@ namespace EtgMultiplayer
             get { return npcTradeEquipmentProjection ?? (npcTradeEquipmentProjection = MapNpcTradeEquipment); }
         }
 
+        private struct NpcTradeReceiptPair { public byte[] local, wire; }
+        private NpcTradeReceiptPair[] npcTradeReceiptPairs;
+        private int npcTradeReceiptCursor;
+        private CompatPickupWireMap npcTradeReceiptMap;
+
         private byte[] MapNpcTradeEquipment(byte[] bytes, bool toWire)
         {
+            // An unclaimed ordinary muncher result polls with two payments and the same
+            // result/proposal. Keep those receipts for up to three remote payers, not whole trades.
+            if (npcTradeReceiptPairs == null || npcTradeReceiptMap != pickupWireMap)
+            {
+                npcTradeReceiptPairs = new NpcTradeReceiptPair[3 * MaxPeers];
+                npcTradeReceiptMap = pickupWireMap;
+                npcTradeReceiptCursor = 0;
+            }
+            foreach (NpcTradeReceiptPair pair in npcTradeReceiptPairs)
+                if (NpcTradeCodec.Same(bytes, toWire ? pair.local : pair.wire))
+                    return pair.local == pair.wire ? bytes : (toWire ? pair.wire : pair.local);
+
             RecoveryEquipment equipment = DecodeNpcTradeEquipment(bytes);
             PickupState state = equipment.state;
             int id = toWire ? ToWireGunId(state.pickupId) : FromWireGunId(state.pickupId);
@@ -48,7 +65,14 @@ namespace EtgMultiplayer
                 changed |= id != merged;
                 state.mergedGunIds[i] = equipment.mergedGuns[i] = id;
             }
-            return changed ? EncodeNpcTradeEquipment(equipment) : bytes;
+            // Keep private snapshots: neither the caller's journal nor the receive buffer
+            // (which takes the local IDs after projection) is an immutable cache key.
+            byte[] source = (byte[])bytes.Clone();
+            byte[] projected = changed ? EncodeNpcTradeEquipment(equipment) : source;
+            npcTradeReceiptPairs[npcTradeReceiptCursor] = new NpcTradeReceiptPair {
+                local = toWire ? source : projected, wire = toWire ? projected : source };
+            npcTradeReceiptCursor = (npcTradeReceiptCursor + 1) % npcTradeReceiptPairs.Length;
+            return changed ? projected : bytes;
         }
 
         private bool QueueNpcTradeMessage(NpcTrade trade, NpcTradeCommand command, Guid payment, PeerHandle destination, byte type)

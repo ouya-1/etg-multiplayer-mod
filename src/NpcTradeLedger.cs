@@ -381,7 +381,13 @@ namespace EtgMultiplayer
             int length = reader.ReadInt32(); if (length == -1) return null;
             Require(length > 0 && length <= MaxEquipment, "equipment length");
             byte[] bytes = reader.ReadBytes(length); Require(bytes.Length == length, "truncated equipment");
-            return projectEquipment == null ? bytes : projectEquipment(bytes, false);
+            if (projectEquipment != null)
+            {
+                // Projected receipts may be shared; the decoded trade owns its ReadBytes buffer.
+                byte[] local = projectEquipment(bytes, false);
+                if (local != bytes) Buffer.BlockCopy(local, 0, bytes, 0, bytes.Length);
+            }
+            return bytes;
         }
     }
 }

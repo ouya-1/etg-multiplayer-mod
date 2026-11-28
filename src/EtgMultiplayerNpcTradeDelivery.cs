@@ -507,6 +507,7 @@ namespace EtgMultiplayer
             npcTradeRewards.Clear(); npcTradeRewardObjects.Clear(); npcTradeDeferredExports.Clear();
             npcTradeClaimInFlight = npcTradeMaterializing = null;
             npcTradeInbox.Clear(); npcTradeOutgoing.Clear(); npcTradeNextSend.Clear();
+            npcTradeReceiptPairs = null; npcTradeReceiptMap = null;
             npcTradeGrantActive = false; npcTradeMaintenanceAt = 0f; npcTradeTickCursor = 0;
         }
     }
