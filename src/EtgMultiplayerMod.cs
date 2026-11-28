@@ -1666,6 +1666,9 @@ namespace EtgMultiplayer
                 // #640/#647：玩家道具的一次性 poof（Blink 翻滚起止、SmokeBomb 潜入/解除）。
                 try { InstallPlayerItemPoofHooks(h); }
                 catch (Exception e) { LogBoth("Player item poof hooks failed: " + e); }
+                // PR17：固定世界坐标的一次性物品特效（LootEngine.DoDefaultItemPoof，临时号 0x3E）。
+                try { InstallCompatWorldPointVfxHooks(h); }
+                catch (Exception e) { LogBoth("Compat world-point VFX hooks failed: " + e); }
                 InstallPlayerDustHooks(h);
                 InstallConsumablePickupVfxHooks(h);
                 try { InstallCompatAttachedVfxHooks(h); }
@@ -2149,6 +2152,7 @@ namespace EtgMultiplayer
             TickPlayerBurnBurst();
             TickPlayerItemPoof();
             TickCompatAttachedVfx();
+            TickCompatWorldPointVfx();
             TickKickableKickAudio();
             TickCatalogRequests(dt);
             ProfileCombatMark(CombatProfilePart.PlayerShots);
@@ -7652,6 +7656,8 @@ namespace EtgMultiplayer
             // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
             else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
             else if (type == CompatAttachedVfxWire.Message) { if (IsClient) HandleCompatAttachedVfx(data); }
+            // PR17：固定世界坐标的一次性物品特效（0x3F，纯视觉只播一次）。
+            else if (type == CompatWorldPointVfxWire.Message) { if (IsClient) HandleCompatWorldPointVfx(data); }
             else if (type == PlayerDustWire.Message) { if (IsClient) HandlePlayerDust(data); }
             else if (type == ConsumablePickupVfxWire.Message) { if (IsClient) HandleConsumablePickupVfx(data); }
             // #642：可踢物 Interact 的那一声（主机 → 全体；客机在 host primary 的位置重放一次）。
@@ -8071,6 +8077,8 @@ namespace EtgMultiplayer
                     return PlayerItemPoofWire.Validate(data, ProtocolRevision);
                 case CompatAttachedVfxWire.Message:
                     return CompatAttachedVfxWire.Validate(data, ProtocolRevision);
+                case CompatWorldPointVfxWire.Message:
+                    return CompatWorldPointVfxWire.Validate(data, ProtocolRevision);
                 case MovingHazardWire.Message:
                     return MovingHazardWire.Valid(data, ProtocolRevision);
                 case PlayerDustWire.Message:

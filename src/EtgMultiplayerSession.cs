@@ -422,6 +422,7 @@ namespace EtgMultiplayer
             }
             playerItemPoofSendNotConnected += playerItemPoofQueue.Count;
             playerItemPoofQueue.Clear();
+            ResetCompatWorldPointVfxState(reason != "slot-assignment");
             WireSessionKey session = new WireSessionKey(wireSessionId, sessionEpoch);
             foreach (KeyValuePair<int, Peer> kv in remotePlayers)
             {
@@ -1052,6 +1053,7 @@ namespace EtgMultiplayer
             kickableKickAudioSeen.Clear();
             playerItemPoofSendNotConnected += playerItemPoofQueue.Count;
             playerItemPoofQueue.Clear();
+            ResetCompatWorldPointVfxState(true);
             kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count
                 + (kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count);
             kickableKickAudioQueue.Clear();
