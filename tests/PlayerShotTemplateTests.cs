@@ -19,6 +19,8 @@ public class Projectile
     public T GetComponentInChildren<T>(bool includeInactive) where T : class { return childSprite as T; }
 }
 public class PickupObject { public int PickupObjectId; }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
 public class Gun : PickupObject
 {
     public ProjectileVolleyData Volley;

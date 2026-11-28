@@ -74,6 +74,8 @@ public class ProjectileModule
 }
 public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
 public class PickupObject { public int PickupObjectId; }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
 public class Gun : PickupObject
 {
     public ProjectileVolleyData Volley, alternateVolley;

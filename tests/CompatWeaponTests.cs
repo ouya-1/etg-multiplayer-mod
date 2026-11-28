@@ -4,6 +4,8 @@ using UnityEngine;
 
 // Database calls are recorded; no native Gun, Unity coroutine, or transport is run.
 public class PickupObject { public int PickupObjectId; }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
 public class Gun : PickupObject {
     public Transform transform = new Transform(), barrelOffset;
     public tk2dBaseSprite sprite;
