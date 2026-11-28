@@ -6418,6 +6418,23 @@ namespace EtgMultiplayer
             return go;
         }
 
+        // Custom walking bodies need a common clip order: e.g. index 4 is Convict idle but Pilot death.
+        // Only an index goes over C384; names and artwork are resolved from this process's own libraries.
+        private tk2dSpriteAnimation pilotPoseLibrary;
+        private tk2dSpriteAnimation PilotPoseLibrary
+        {
+            get
+            {
+                if (pilotPoseLibrary == null)
+                {
+                    GameObject prefab = CompatShadowCharacter.ResolvePrefab((int)PlayableCharacters.Pilot);
+                    tk2dSpriteAnimator body = prefab != null ? PrefabBodyAnimator(prefab) : null;
+                    if (body != null) pilotPoseLibrary = body.Library;
+                }
+                return pilotPoseLibrary;
+            }
+        }
+
         private void DriveGhostAnimation(Peer p, int key, GameObject go)
         {
             try
@@ -6586,7 +6603,19 @@ namespace EtgMultiplayer
                 // re-sync whenever the clip changes or drift exceeds 2 frames.
                 // 2026-10-27：读 pres*（播放缓冲在渲染时刻取出的那一条），与身体位置同一时刻。
                 tk2dSpriteAnimationClip[] clips = anim.Library.clips;
-                bool clipChanged = p.presClip < clips.Length && anim.CurrentClip != clips[p.presClip];
+                tk2dSpriteAnimationClip poseClip = p.presClip < clips.Length ? clips[p.presClip] : null;
+                if (CompatShadowCharacter.IsCustomIdentity(p.charIdentity))
+                {
+                    tk2dSpriteAnimation common = PilotPoseLibrary;
+                    if (common != anim.Library)
+                    {
+                        tk2dSpriteAnimationClip named = common != null && p.presClip < common.clips.Length
+                            ? common.clips[p.presClip] : null;
+                        poseClip = named != null ? anim.GetClipByName(named.name) : null;
+                        if (poseClip == null) poseClip = anim.GetClipByName("idle") ?? anim.DefaultClip;
+                    }
+                }
+                bool clipChanged = poseClip != null && anim.CurrentClip != poseClip;
                 // 用户 2026-09-23 现场（"自从开始 3 非主机不同延迟测试，角色就一直闪烁"）：
                 // 旧代码把"相位漂移 > 2 帧"和"换 clip"一样处理 —— 都 `anim.Play(clip, startTime)`，
                 // 而 `Play` 会**重启整条 clip**。带抖动（12/30/62ms）时收到的 `clipFrame` 来回摆，
@@ -6599,11 +6628,10 @@ namespace EtgMultiplayer
                 // 对照计数：**旧逻辑**（阈值 2 帧、`Play` 重启）会触发多少次 —— 用来量化
                 // "抖动把动画打成频闪"这件事，而不是只给一句结论。
                 if (frameDrift > 2) ghostFrameWouldRestart++;
-                bool drifted = !clipChanged && anim.CurrentClip != null && p.presClip < clips.Length
-                               && frameDrift > 3;
+                bool drifted = !clipChanged && poseClip != null && frameDrift > 3;
                 if (clipChanged)
                 {
-                    tk2dSpriteAnimationClip c = clips[p.presClip];
+                    tk2dSpriteAnimationClip c = poseClip;
                     float startTime = (c.fps > 0f && p.presFrame > 0)
                         ? Mathf.Min(p.presFrame / c.fps, (c.frames.Length - 0.01f) / c.fps)
                         : 0.001f; // non-zero forces the time warp even on frame 0
@@ -6611,7 +6639,7 @@ namespace EtgMultiplayer
                 }
                 else if (drifted && Time.unscaledTime - ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
                 {
-                    tk2dSpriteAnimationClip c = clips[p.presClip];
+                    tk2dSpriteAnimationClip c = poseClip;
                     // 空帧表的 clip 不能 `SetFrame`（`Clamp(x, 0, -1)` 会把 -1 递进去）。
                     if (c == null || c.frames == null || c.frames.Length == 0) return;
                     ghostFrameNudgeAt = Time.unscaledTime;
@@ -8501,7 +8529,14 @@ namespace EtgMultiplayer
                         tk2dSpriteAnimator pa = (ps != null) ? ps.GetComponent<tk2dSpriteAnimator>() : null;
                         if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                         {
-                            int idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
+                            int idx;
+                            if (CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip())
+                            {
+                                tk2dSpriteAnimation common = PilotPoseLibrary;
+                                // Pilot clip 0 is idle; a custom-only action has no common pose.
+                                idx = common != null ? common.GetClipIdByName(pa.CurrentClip.name) : -1;
+                            }
+                            else idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
                             if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
                         }
                         frameIdx = (byte)Mathf.Clamp(pa != null ? pa.CurrentFrame : 0, 0, 255);

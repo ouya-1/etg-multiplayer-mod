@@ -52,6 +52,15 @@ $members = @(
     Get-Members 'EtgMultiplayerPlayerPresentation.cs' @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'FindBodySprite', 'FindBodyAnimator')
 )
 
+# Execute the sender's actual clip selection, not a fixture copy of its index convention.
+$send = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-Members 'EtgMultiplayerMod.cs' 'TickSend')).GetRoot()
+$sample = @($send.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().StartsWith('pa != null && pa.CurrentClip != null') })
+if ($sample.Count -ne 1) { throw 'Expected one local body clip sample in TickSend.' }
+if ($sample[0].ToString().Contains('PilotPoseLibrary')) {
+    $members += Get-Members 'EtgMultiplayerMod.cs' @('pilotPoseLibrary','PilotPoseLibrary')
+}
+$members += 'byte SampleClip(tk2dSpriteAnimator pa, int character) { byte clipIdx = 0; ' + $sample[0].ToString() + ' return clipIdx; }'
+
 $compatFile = 'EtgMultiplayerCompatShadowCharacter.cs'
 $hasCompatChar = if ($SourceRevision) { [bool](git -C $SourceRoot ls-tree $SourceRevision -- "src/$compatFile") } else { Test-Path -LiteralPath (Join-Path $src $compatFile) }
 $compatCharSource = if ($hasCompatChar) { Get-Source $compatFile } else { '' }
@@ -97,7 +106,9 @@ try {
             @('pc.enabled = false;', 'pc.enabled = true;', 'shadow-neutralization-fallback-custom'),
             @('custom && !shipForm && CompatApi.TryGetShadowCharacterPrefab', '!custom && !shipForm && CompatApi.TryGetShadowCharacterPrefab', 'custom-visible-registered-body-and-costumes'),
             @('costume.altLibrary = sourcePlayer.AlternateCostumeLibrary;', '/* incorrectly retained Pilot alt library */', 'custom-visible-registered-body-and-costumes'),
-            @('IsShadowPlayer(health.gameActor)', 'IsShadowPlayer(health.aiActor)', 'shadow-neutralization-fallback-custom')
+            @('IsShadowPlayer(health.gameActor)', 'IsShadowPlayer(health.aiActor)', 'shadow-neutralization-fallback-custom'),
+            @('common.GetClipIdByName(pa.CurrentClip.name)', 'Array.IndexOf(pa.Library.clips, pa.CurrentClip)', 'custom-convict-idle-is-not-pilot-death'),
+            @('named != null ? anim.GetClipByName(named.name) : null', 'p.presClip < clips.Length ? clips[p.presClip] : null', 'custom-distinct-registered-library-order')
         )) {
             $broken = $projection.Replace($control[0], $control[1])
             if ($broken -ceq $projection) { throw "Control no longer applies: $($control[0])" }

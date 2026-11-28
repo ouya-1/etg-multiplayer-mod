@@ -122,10 +122,17 @@ public partial class tk2dBaseSprite
 public class tk2dSprite : tk2dBaseSprite { }
 public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; public int spriteId; }
 public class tk2dSpriteAnimationClip { public string name; public float fps = 5; public tk2dSpriteAnimationFrame[] frames; }
-public class tk2dSpriteAnimation : UnityEngine.Object { public tk2dSpriteAnimationClip[] clips; }
+public class tk2dSpriteAnimation : UnityEngine.Object {
+    public tk2dSpriteAnimationClip[] clips;
+    public int GetClipIdByName(string name) {
+        for (int i=0;i<clips.Length;i++) if (clips[i].name == name) return i;
+        return -1;
+    }
+}
 public class tk2dSpriteAnimator : MonoBehaviour
 {
     public tk2dSpriteAnimation Library;
+    public tk2dSpriteAnimationClip DefaultClip { get { return Library.clips[0]; } }
     public tk2dSpriteAnimationClip CurrentClip;
     public int CurrentFrame;
     public bool playAutomatically, MuteAudio;
@@ -192,7 +199,64 @@ namespace EtgMultiplayer
             }
             return null;
         }
+        // Real base-library ordering from shared_auto_001: Convict idle=4, Pilot idle=0 / death=4,
+        // Marine idle=4. Exercise an additional registered skin with a deliberately different order.
+        private static string CrossLibraryPose(bool registered) {
+            var pilot = BraveResources.Table["PlayerVanilla_Pilot"];
+            var convict = BraveResources.Table["PlayerVanilla_Convict"];
+            var receiverSource = registered ? MakeCharacterPrefab("Costumed42", (PlayableCharacters)42, true) : pilot;
+            var pilotLib = FindBodyAnimator(pilot).Library;
+            var convictLib = FindBodyAnimator(convict).Library;
+            SetClipOrder(pilotLib, "idle", "idle_bw", "run_right", "run_right_bw", "death");
+            var convictNames = new string[76];
+            for (int i=0;i<convictNames.Length;i++) convictNames[i]="unused";
+            convictNames[0]="dodge"; convictNames[4]="idle"; convictNames[5]="idle_bw";
+            convictNames[12]="run_right"; convictNames[75]="custom_action";
+            SetClipOrder(convictLib, convictNames);
+            var localLoop = FindBodyAnimator(convict); var sender = new EtgMultiplayerPlugin();
+            var receiver = new EtgMultiplayerPlugin(); var peer = new Peer {charIdentity = registered ? (byte)42 : (byte)43};
+            if (registered) {
+#if HAS_COMPAT_SHADOW_CHAR
+                SetClipOrder(FindBodyAnimator(receiverSource).Library, "death", "idle", "run_right");
+                SetClipOrder(receiverSource.playerController.AlternateCostumeLibrary, "idle", "death", "run_right");
+                CompatApi.RegisterShadowCharacterPrefab(peer.charIdentity,receiverSource);
+#else
+                return "registration unavailable";
+#endif
+            }
+            var ghost = receiver.MakeGhost(peer); var drawn = FindBodyAnimator(ghost); var body = FindBodySprite(ghost);
+            foreach (string action in new[] {"idle", "run_right", "idle_bw", "custom_action"}) {
+                localLoop.Play(action);
+                peer.presClip = sender.SampleClip(localLoop,peer.charIdentity); peer.presFrame = 1;
+                peer.remoteAltCostume = registered && action == "run_right";
+                receiver.DriveGhostAnimation(peer,peer.assignedSlot,ghost);
+                string expected = action == "custom_action" || (registered && action == "idle_bw") ? "idle" : action;
+                if (drawn.CurrentClip == null || drawn.CurrentClip.name != expected)
+                    return action+" sourceIndex="+Array.IndexOf(convictLib.clips,localLoop.CurrentClip)+" wire="+peer.presClip+" rendered="+(drawn.CurrentClip == null ? "<none>" : drawn.CurrentClip.name);
+                var expectedFrame = drawn.CurrentClip.frames[drawn.CurrentFrame];
+                if (body.Collection != expectedFrame.spriteCollection || body.spriteId != expectedFrame.spriteId) return "body does not display the selected frame";
+            }
+            localLoop.Play("idle");
+            if (sender.SampleClip(localLoop,(int)PlayableCharacters.Convict) != 4) return "vanilla pose was recoded";
+            receiver.ghostShips.Add(peer.assignedSlot);
+            receiver.ghostWantsShip = sender.ghostWantsShip = true;
+            var ship = BraveResources.Table["PlayerCoopShip"];
+            var shipLib = FindBodyAnimator(ship).Library;
+            SetClipOrder(shipLib,"idle_e","fire_e","dodgeroll_e","idle_n","fire_n");
+            var shipGhost = receiver.MakeGhost(peer);
+            peer.presClip = sender.SampleClip(localLoop,peer.charIdentity);
+            receiver.DriveGhostAnimation(peer,peer.assignedSlot,shipGhost);
+            return peer.presClip == 4 && FindBodyAnimator(shipGhost).CurrentClip == shipLib.clips[4] ? null : "Past ship pose was recoded";
+        }
+        private static void SetClipOrder(tk2dSpriteAnimation lib, params string[] names) {
+            var art = lib.clips[0].frames[0].spriteCollection;
+            lib.clips = new tk2dSpriteAnimationClip[names.Length];
+            for (int i=0;i<names.Length;i++) lib.clips[i] = new tk2dSpriteAnimationClip {name=names[i], frames=new[] {
+                new tk2dSpriteAnimationFrame {spriteCollection=art,spriteId=i*2}, new tk2dSpriteAnimationFrame {spriteCollection=art,spriteId=i*2+1} }};
+        }
         private static void VisibleCases() {
+            Check("custom-convict-idle-is-not-pilot-death", delegate { return CrossLibraryPose(false); });
+            Check("custom-distinct-registered-library-order", delegate { return CrossLibraryPose(true); });
             Check("custom-visible-unregistered-pilot-animation", delegate {
                 var plugin = new EtgMultiplayerPlugin(); var p = new Peer { charIdentity = 11 };
                 return CheckGhostPlayback(plugin,p,plugin.MakeGhost(p),BraveResources.Table["PlayerVanilla_Pilot"]);
