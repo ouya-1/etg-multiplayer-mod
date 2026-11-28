@@ -137,9 +137,14 @@ namespace EtgMultiplayer
         private void SubmitNpcTradeAction(NpcTradeAction pending, NpcTrade request)
         {
             pending.rejected = true;
+            byte[] equipment = EncodeNpcTradeEquipment(CaptureRecoveryEquipment(pending.gun));
+            // Reserve and cancellation both carry the whole recipe. Do not append a ticket
+            // to a journal if either the new gun or an earlier payment cannot travel.
+            if (TryMapNpcTradeEquipment(equipment, true) == null) return;
+            foreach (NpcTradePayment prior in request.payments)
+                if (TryMapNpcTradeEquipment(prior.equipment, true) == null) return;
             NpcTradePayment ticket = new NpcTradePayment { id = Guid.NewGuid(),
-                inventoryIndex = pending.inventory.AllGuns.IndexOf(pending.gun),
-                equipment = EncodeNpcTradeEquipment(CaptureRecoveryEquipment(pending.gun)),
+                inventoryIndex = pending.inventory.AllGuns.IndexOf(pending.gun), equipment = equipment,
                 stage = NpcTradePaymentStage.Reserved, local = NpcTradeLocalPayment.Waiting };
             request.payments.Add(ticket);
             NpcTradeCodec.Validate(new List<NpcTrade> { request });

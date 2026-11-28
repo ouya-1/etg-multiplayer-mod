@@ -38,6 +38,13 @@ namespace EtgMultiplayer
 
         private byte[] MapNpcTradeEquipment(byte[] bytes, bool toWire)
         {
+            byte[] result = TryMapNpcTradeEquipment(bytes, toWire);
+            NpcTradeCodec.Require(result != null, "unknown gun in equipment receipt");
+            return result;
+        }
+
+        private byte[] TryMapNpcTradeEquipment(byte[] bytes, bool toWire)
+        {
             // An unclaimed ordinary muncher result polls with two payments and the same
             // result/proposal. Keep those receipts for up to three remote payers, not whole trades.
             if (npcTradeReceiptPairs == null || npcTradeReceiptMap != pickupWireMap)
@@ -53,7 +60,7 @@ namespace EtgMultiplayer
             RecoveryEquipment equipment = DecodeNpcTradeEquipment(bytes);
             PickupState state = equipment.state;
             int id = toWire ? ToWireGunId(state.pickupId) : FromWireGunId(state.pickupId);
-            NpcTradeCodec.Require(id != NoRemoteGun, "unknown receipt gun");
+            if (id == NoRemoteGun) return null;
             bool changed = id != state.pickupId;
             state.pickupId = id;
             // Decode verified that both merged lists have the same length and order.
@@ -61,7 +68,7 @@ namespace EtgMultiplayer
             {
                 int merged = equipment.mergedGuns[i];
                 id = toWire ? ToWireGunId(merged) : FromWireGunId(merged);
-                NpcTradeCodec.Require(id != NoRemoteGun, "unknown merged receipt gun");
+                if (id == NoRemoteGun) return null;
                 changed |= id != merged;
                 state.mergedGunIds[i] = equipment.mergedGuns[i] = id;
             }
