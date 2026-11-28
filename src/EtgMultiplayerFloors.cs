@@ -1769,6 +1769,7 @@ namespace EtgMultiplayer
                 ReplayRatBossRoomStateTo(peer.handle);
                 ReplayDoorLockSnapshotsTo(peer.handle);
                 ReplayParallelPunchoutTo(peer.handle);
+                ReplayCompatPersistentVisualsTo(peer.handle);
             }
             // FLOOR-TIMING：主机侧观测到的客机 MsgFloorReady 时刻（每层只记第一条）。
             if (hostFloorCounter == floorTimingHostFloor) LogHostPeerFloorTiming(peer.assignedSlot, Time.unscaledTime);

@@ -2091,6 +2091,7 @@ namespace EtgMultiplayer
             TickGhosts(dt);
             TickPlayerCosmicSource();
             TickPlayerCosmicBodies();
+            TickCompatPersistentVisuals();
             TickPlayerBattleStandard();
             TickPlayerRageFace();
             TickPlayerJetpack();
@@ -5792,6 +5793,7 @@ namespace EtgMultiplayer
             ClearPlayerDownwellAfterImage();
             ClearPlayerBurnBurst();
             ClearPlayerCosmic();
+            ClearCompatPersistentVisuals();
             ClearPlayerBattleStandard();
             ClearPlayerRageFace();
             ClearPlayerJetpack();
@@ -7583,6 +7585,7 @@ namespace EtgMultiplayer
             else if (type == MsgPlayerDownwellAfterImageState || type == MsgPlayerDownwellAfterImageEvent)
             { if (IsClient) ReceivePlayerDownwellAfterImage(data); }
             else if (type == MsgPlayerCosmic) { if (IsClient) ReceivePlayerCosmic(data); }
+            else if (type == MsgCompatPersistentVisual) { if (IsClient) ReceiveCompatPersistentVisual(data); }
             else if (type == MsgPlayerBattleStandardState) { if (IsClient) ReceivePlayerBattleStandard(data); }
             else if (type == MsgPlayerRageFaceState || type == MsgPlayerRageFaceEvent) { if (IsClient) ReceivePlayerRageFace(data); }
             else if (type == MsgPlayerJetpackState) { if (IsClient) ReceivePlayerJetpack(data); }
@@ -8006,6 +8009,8 @@ namespace EtgMultiplayer
                     return PlayerDownwellAfterImageWire.Valid(data, ProtocolRevision);
                 case MsgPlayerCosmic:
                     return PlayerCosmicWire.Valid(data, ProtocolRevision);
+                case MsgCompatPersistentVisual:
+                    return CompatPersistentVisualWire.Valid(data, ProtocolRevision);
                 case MsgPlayerBattleStandardState:
                     return PlayerBattleStandardWire.Valid(data, ProtocolRevision);
                 case MsgPlayerRageFaceState:

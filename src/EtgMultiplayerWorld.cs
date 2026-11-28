@@ -384,7 +384,7 @@ namespace EtgMultiplayer
                 || type == PlayerCardboardWire.Message
                 || type == MsgPlayerCigaretteState || type == MsgPlayerCigaretteEvent
                 || type == MsgPlayerDownwellAfterImageState || type == MsgPlayerDownwellAfterImageEvent
-                || type == MsgPlayerCosmic || type == MsgPlayerBattleStandardState
+                || type == MsgPlayerCosmic || type == MsgCompatPersistentVisual || type == MsgPlayerBattleStandardState
                 || type == MsgPlayerRageFaceState || type == MsgPlayerRageFaceEvent || type == MsgPlayerJetpackState
                 || type == MsgGunLightState
                 || type == MsgTalkingGunState
@@ -853,6 +853,8 @@ namespace EtgMultiplayer
             { HandlePlayerDownwellAfterImageUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerCosmic)
             { HandlePlayerCosmicUplink(packet, connection); return; }
+            if (packet[4] == MsgCompatPersistentVisual)
+            { HandleCompatPersistentVisualUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerBattleStandardState)
             { HandlePlayerBattleStandardUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerRageFaceState || packet[4] == MsgPlayerRageFaceEvent)

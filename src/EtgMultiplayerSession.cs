@@ -406,6 +406,7 @@ namespace EtgMultiplayer
             ClearCompanionPetting();
             ClearPlayerBurnBurst();
             ClearPlayerCosmic();
+            ClearCompatPersistentVisuals();
             ClearPlayerBattleStandard();
             ClearPlayerRageFace();
             ClearPlayerJetpack();
@@ -941,6 +942,7 @@ namespace EtgMultiplayer
             ClearCompanionPetSlot(connection.assignedSlot);
             ClearPlayerBurnBurstSlot(connection.assignedSlot);
             ClearPlayerCosmicSlot(connection.assignedSlot);
+            ClearCompatPersistentVisualSlot(connection.assignedSlot);
             ClearPlayerBattleStandardSlot(connection.assignedSlot);
             ClearPlayerRageFaceSlot(connection.assignedSlot);
             ClearPlayerJetpackSlot(connection.assignedSlot);
@@ -959,6 +961,7 @@ namespace EtgMultiplayer
             ClearPlayerDownwellAfterImageSlot(slot);
             ClearPlayerBurnBurstSlot(slot);
             ClearPlayerCosmicSlot(slot);
+            ClearCompatPersistentVisualSlot(slot);
             ClearPlayerBattleStandardSlot(slot);
             ClearPlayerRageFaceSlot(slot);
             ClearPlayerJetpackSlot(slot);
@@ -1034,6 +1037,7 @@ namespace EtgMultiplayer
             ClearCompanionPetting();
             ClearPlayerBurnBurst();
             ClearPlayerCosmic();
+            ClearCompatPersistentVisuals();
             ClearPlayerBattleStandard();
             ClearPlayerRageFace();
             ClearPlayerJetpack();

@@ -413,6 +413,8 @@ namespace EtgMultiplayer
             Row(0x25, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CompanionPetWire.Message"),
             Row(0x26, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerBattleStandardState"),
             Row(0x27, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerCosmic"),
+            // 临时消息号（PR16 持续附着角色外观），不占 0x38–0x3A 与作废号 0xC5，待 PR10 后统一错峰定号。
+            Row(0x3E, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCompatPersistentVisual"),
             Row(0x28, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerRageFaceState"),
             Row(0x29, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerRageFaceEvent"),
             Row(0x2A, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerJetpackState"),
