@@ -10,7 +10,7 @@ namespace EtgMultiplayer
     // Exact wire layout (25 + guidLen + vfxLen bytes):
     //   [0..3]   Magic (ETGM LE)
     //   [4]      Message = 0x1F
-    //   [5]      Flags: bit0=HasVfx, bit1=Chicken, bit2=HasNewEntityId (bits 3..7 must be 0)
+    //   [5]      Flags: bit0=HasVfx, bit1=Chicken, bit2=HasNewEntityId, bit3=registered VFX token
     //   [6]      guidLen (1..64)
     //   [7]      ProtocolRevision
     //   [8..9]   entityId (u16, old enemy wire id)
@@ -27,7 +27,8 @@ namespace EtgMultiplayer
         public const byte FlagHasVfx = 0x01;
         public const byte FlagChicken = 0x02;
         public const byte FlagHasNewEntityId = 0x04;
-        public const byte DefinedFlags = FlagHasVfx | FlagChicken | FlagHasNewEntityId;
+        public const byte FlagRegisteredVfx = 0x08;
+        public const byte DefinedFlags = FlagHasVfx | FlagChicken | FlagHasNewEntityId | FlagRegisteredVfx;
         public const ushort NoEntityId = 0xFFFF;
         public const int HeaderSize = 25;
         public const int MaxGuidLength = 64;
@@ -44,6 +45,7 @@ namespace EtgMultiplayer
         public const string AudioAppearEvent = "Play_ENM_wizardred_appear_01";
         public const string AudioChickenCluckEvent = "Play_PET_chicken_cluck_01";
         public const string ChickenPrefabName = "Chicken";
+        public const string StockPoof = "VFX_Item_Spawn_Poof";
 
         public static byte[] Build(ushort entityId, ushort newEntityId, bool hasNewEntityId,
             string newGuid, float posX, float posY, string vfxName, bool isChicken,
@@ -62,7 +64,11 @@ namespace EtgMultiplayer
             if (total > WireProtocol.MaxInnerPayload) return null;
 
             byte flags = 0;
-            if (hasVfx) flags |= FlagHasVfx;
+            if (hasVfx)
+            {
+                flags |= FlagHasVfx;
+                if (vfxName != StockPoof) flags |= FlagRegisteredVfx;
+            }
             if (isChicken) flags |= FlagChicken;
             if (hasNewEntityId) flags |= FlagHasNewEntityId;
 
@@ -83,6 +89,21 @@ namespace EtgMultiplayer
             return packet;
         }
 
+        // Input is our own wrapped broadcast. Keep the same event, sequence and floor envelope
+        // for a C384 recipient that only understands native prefab names; omit only the optional art.
+        internal static byte[] WithoutRegisteredVfx(byte[] wrapped)
+        {
+            int at = WireProtocol.EnvelopeSize;
+            int innerLength = HeaderSize + wrapped[at + GuidLengthOffset];
+            byte[] plain = new byte[at + innerLength];
+            Buffer.BlockCopy(wrapped, 0, plain, 0, plain.Length);
+            plain[WireProtocol.OffsetInnerLength] = (byte)innerLength;
+            plain[WireProtocol.OffsetInnerLength + 1] = (byte)(innerLength >> 8);
+            plain[at + FlagsOffset] &= unchecked((byte)~(FlagRegisteredVfx | FlagHasVfx));
+            plain[at + VfxLengthOffset] = 0;
+            return plain;
+        }
+
         public static bool Validate(byte[] data, byte revision)
         {
             if (data == null || data.Length < HeaderSize || data.Length > WireProtocol.MaxInnerPayload)
@@ -99,7 +120,7 @@ namespace EtgMultiplayer
             {
                 if (vfxLen < 1 || vfxLen > MaxVfxLength) return false;
             }
-            else if (vfxLen != 0)
+            else if (vfxLen != 0 || (flags & FlagRegisteredVfx) != 0)
             {
                 return false;
             }
@@ -133,6 +154,12 @@ namespace EtgMultiplayer
             parsed.IsChicken = (flags & FlagChicken) != 0;
             parsed.NewGuid = Encoding.ASCII.GetString(data, HeaderSize, guidLen);
             parsed.VfxName = vfxLen > 0 ? Encoding.ASCII.GetString(data, HeaderSize + guidLen, vfxLen) : null;
+            // Older hosts send Unity object names, not registry keys. Only the fixed native name is meaningful.
+            if ((flags & FlagRegisteredVfx) == 0 && parsed.VfxName != StockPoof)
+            {
+                parsed.HasVfx = false;
+                parsed.VfxName = null;
+            }
             frame = parsed;
             return true;
         }

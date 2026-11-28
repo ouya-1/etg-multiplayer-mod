@@ -346,6 +346,29 @@ public static class EnemyTransmogrifyTests
             && !EnemyTransmogrifyWire.Validate(zeroSeq, WireProtocol.Revision),
             "wire-gate: malformed/truncated/oversized/bad-rev/bad-flag/zero-seq packets rejected");
 
+        byte[] keyed = EnemyTransmogrifyWire.Build(31, 301, true, SnakeGuid, 2f, 7f,
+            "mod:poof", false, 9, WireProtocol.Revision);
+        byte[] wrapped = EnvelopeCodec.Write(keyed, WireProtocol.ScopeFloor, 3, 8, Guid.NewGuid(), 2);
+        byte[] compatible = EnemyTransmogrifyWire.WithoutRegisteredVfx(wrapped);
+        WireEnvelope envelope;
+        string why;
+        Check(EnvelopeCodec.TryRead(compatible, compatible.Length, out envelope, out why)
+            && envelope.Floor == 3 && envelope.InnerLength == EnemyTransmogrifyWire.HeaderSize + SnakeGuid.Length,
+            "old recipient receives a complete floor envelope without extension");
+        byte[] ordinary = new byte[compatible.Length - WireProtocol.EnvelopeSize];
+        Buffer.BlockCopy(compatible, WireProtocol.EnvelopeSize, ordinary, 0, ordinary.Length);
+        EnemyTransmogrifyFrame oldView;
+        Check(EnemyTransmogrifyWire.TryRead(ordinary, WireProtocol.Revision, out oldView) && !oldView.HasVfx
+            && oldView.EntityId == 31 && oldView.NewEntityId == 301 && oldView.NewGuid == SnakeGuid
+            && oldView.Sequence == 9 && oldView.PosX == 2f && oldView.PosY == 7f,
+            "old format keeps the same entity, position and sequence");
+        EnemyTransmogrifyFrame newView;
+        Check(EnemyTransmogrifyWire.TryRead(keyed, WireProtocol.Revision, out newView)
+            && newView.HasVfx && newView.VfxName == "mod:poof", "capable recipient keeps registered effect");
+        keyed[EnemyTransmogrifyWire.FlagsOffset] &= unchecked((byte)~EnemyTransmogrifyWire.FlagRegisteredVfx);
+        Check(EnemyTransmogrifyWire.TryRead(keyed, WireProtocol.Revision, out oldView) && !oldView.HasVfx
+            && oldView.NewEntityId == 301, "legacy object name is never interpreted as registry key");
+
         // 9. Floor reset allows entity id reuse on new floor
         client.Reset();
         Check(!client.HasApplied(10), "floor-reset: applied entity ledger cleared");

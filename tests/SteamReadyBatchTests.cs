@@ -15,6 +15,7 @@ namespace EtgMultiplayer
         internal sealed partial class Peer
         {
             internal float lastRx, nextPingAt;
+            internal bool stablePoof;
             internal uint lastSentStamp;
             internal byte[] heartbeatPacket;
         }
@@ -223,7 +224,8 @@ namespace EtgMultiplayer
                 };
                 at = fake.SentCount; emitted = p.packetsOut; p.BroadcastPacket(control = BoundaryPacket(14,0x77));
                 Check(fake.SentCount == at+2 && p.packetsOut == emitted+2, "one ownership mismatch lost or duplicated healthy sends");
-                CheckDto(fake.SentAt(at),conns[0].Handle,2,9,control); CheckDto(fake.SentAt(at+1),conns[2].Handle,2,9,control);
+                // MsgPlayerShots (0x77) uses State / UnreliableNoDelay, including on resubmission.
+                CheckDto(fake.SentAt(at),conns[0].Handle,0,5,control); CheckDto(fake.SentAt(at+1),conns[2].Handle,0,5,control);
                 fake.Exports.EgmNet_SendMessages = submit;
                 p.MeshCase(fake,sockets,ids[0],conns[0].Handle,148,true);
                 long accepted = sockets.SendsSent;
