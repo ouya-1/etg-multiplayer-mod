@@ -50,6 +50,16 @@ internal static class CompatWireMapTests
         Check(pr07.CatalogStamp==current.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,pr07.CatalogStamp,pr07.LayoutStamp),"PR07 rejects PR08 external world-item semantics");
         CompatCatalogHello.Write(offer,0,pr07.CatalogStamp,pr07.LayoutStamp);
         Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"PR08 rejects PR07 external world-item semantics");
+        // The published draft advertised the world bit before it converted chest contents.
+        var boxed = new List<PickupObject>(stockTable);
+        while (boxed.Count <= 900) boxed.Add(null);
+        boxed[824] = new Gun {PickupObjectId=824}; boxed[900] = new Gun {PickupObjectId=900};
+        var boxKeys = new CompatPickupCatalog(); boxKeys.Register("mod:a",900); boxKeys.Register("mod:b",824);
+        var draft = WorldDraftPickupWireMap.Build(boxed,boxKeys); var ready = CompatPickupWireMap.Build(boxed,boxKeys);
+        CompatCatalogHello.Write(offer,0,ready.CatalogStamp,ready.LayoutStamp);
+        Check(ready.ToWirePickupId(900)==824 && !CompatCatalogHello.Matches(offer,0,true,draft.CatalogStamp,draft.LayoutStamp),"raw-ID draft cannot deliver gun B instead of named gun A");
+        CompatCatalogHello.Write(offer,0,draft.CatalogStamp,draft.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"final world receiver rejects draft even with identical slots");
         stockTable[824]=new PlayerItem {PickupObjectId=824};
         var active=CompatPickupWireMap.Build(stockTable,named);
         stockTable[824]=new PassiveItem {PickupObjectId=824};
