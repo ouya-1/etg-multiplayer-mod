@@ -96,6 +96,7 @@ try {
         ("-r:" + (Join-Path $framework "System.dll")),
         ("-r:" + (Join-Path $framework "System.Core.dll")),
         (Join-Path $Out "Product.cs"), (Join-Path $Out "Fixture.cs"),
+        (Join-Path $project "src/EtgMultiplayerCompatShotShellWire.cs"),
         (Join-Path $project "src/EtgMultiplayerProjectileWire.cs"),
         (Join-Path $project "src/EtgMultiplayerAllocA1Pilot.cs"),
         (Join-Path $project "src/EtgMultiplayerProjectileMotion.cs"),
