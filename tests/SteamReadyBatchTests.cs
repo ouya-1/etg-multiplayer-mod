@@ -15,6 +15,7 @@ namespace EtgMultiplayer
         internal sealed partial class Peer
         {
             internal float lastRx, nextPingAt;
+            internal bool stablePoof;
             internal uint lastSentStamp;
             internal byte[] heartbeatPacket;
         }

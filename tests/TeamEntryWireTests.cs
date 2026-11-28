@@ -41,12 +41,14 @@ internal static class TeamEntryWireTests
         assignment[45] = 2;
         Check(!TeamEntryWire.Valid(assignment, revision), "unknown checkpoint selection is rejected");
         assignment[45] = 0;
-        for (int i = 46; i < 48; i++)
-        {
-            assignment[i] = 1;
-            Check(!TeamEntryWire.Valid(assignment, revision), "reserved byte " + i);
-            assignment[i] = 0;
-        }
+        assignment[46] = 1;
+        Check(!TeamEntryWire.Valid(assignment, revision), "unassigned byte 46");
+        assignment[46] = 0;
+        assignment[47] = 1;
+        Check(TeamEntryWire.Valid(assignment, revision), "registered poof selection");
+        assignment[47] = 2;
+        Check(!TeamEntryWire.Valid(assignment, revision), "unknown poof selection");
+        assignment[47] = 0;
         assignment[7]--;
         Check(!TeamEntryWire.Valid(assignment, revision), "old revision cannot bypass waiting");
         assignment[7] = revision;

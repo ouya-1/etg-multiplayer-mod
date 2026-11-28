@@ -133,6 +133,11 @@ namespace EtgMultiplayer
         {
             EnemyTransmogrifyFrame frame;
             if (!EnemyTransmogrifyWire.TryRead(data, ProtocolRevision, out frame)) return;
+            if ((data[EnemyTransmogrifyWire.FlagsOffset] & EnemyTransmogrifyWire.FlagRegisteredVfx) != 0)
+            {
+                Peer host;
+                if (!peers.TryGetValue(manualPeer, out host) || !host.stablePoof) frame.HasVfx = false;
+            }
             if (clientTransmogrifyView == null) clientTransmogrifyView = new ClientTransmogrifyView(this);
             enemyTransmogrifyTracker.ApplyClientFrame(frame, clientTransmogrifyView);
         }

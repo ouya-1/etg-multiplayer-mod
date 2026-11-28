@@ -56,6 +56,7 @@ if ($Control -eq 'FanOutSingles') {
 $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 function Tree([string]$text) { $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)) }
 Tree $slices
+if ($Control -ne 'Baseline') { Tree (Source 'EtgMultiplayerEnemyTransmogrifyWire') }
 foreach ($name in 'Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream','WorkScheduler','ProjectileWire','GunSoulResetWire') {
     Tree (Source "EtgMultiplayer$name")
 }

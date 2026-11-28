@@ -417,7 +417,7 @@ namespace EtgMultiplayer
             public uint cloverSequence;
             public bool recoveryRequired;
             public bool hostResumeRequired;
-            public bool checkpointDeflate;
+            public bool checkpointDeflate, stablePoof;
             public CheckpointSender hostResumeSender;
             public int lastDropOperation;
             public uint highestPlayerShotId, highestPlayerMeshId;
@@ -9099,18 +9099,27 @@ namespace EtgMultiplayer
             IReadySendBatch batch = peers.Count > 1 ? activeTransport as IReadySendBatch : null;
             if (batch != null && ChannelIdOf(pkt) == ChannelId.Control) batch = null;
             int ready = 0;
+            byte[] legacyPoof = null;
             foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
             {
                 if (kv.Value.assignedSlot > 0 && kv.Value.lastRx < PeerTimeout && PeerSendable(kv.Key))
                 {
                     broadcastPeerSends++;
-                    if (batch == null) SendTo(pkt, kv.Key);
+                    byte[] outgoing = pkt;
+                    if (!kv.Value.stablePoof && pkt[4] == MsgWorldEnvelope && pkt.Length >= WorldEnvelopeSize + EnemyTransmogrifyWire.HeaderSize
+                        && pkt[WorldEnvelopeSize + 4] == EnemyTransmogrifyWire.Message
+                        && (pkt[WorldEnvelopeSize + EnemyTransmogrifyWire.FlagsOffset] & EnemyTransmogrifyWire.FlagRegisteredVfx) != 0)
+                    {
+                        if (legacyPoof == null) legacyPoof = EnemyTransmogrifyWire.WithoutRegisteredVfx(pkt);
+                        outgoing = legacyPoof;
+                    }
+                    if (batch == null) SendTo(outgoing, kv.Key);
                     else
                     {
                         TransportSendPolicy policy;
-                        if (!RejectSendTo(pkt, kv.Key, out policy).HasValue)
+                        if (!RejectSendTo(outgoing, kv.Key, out policy).HasValue)
                             broadcastSends[ready++] = new SteamSocketSend {
-                                Peer = kv.Key, Policy = policy, Buffer = pkt, Count = pkt.Length };
+                                Peer = kv.Key, Policy = policy, Buffer = outgoing, Count = outgoing.Length };
                     }
                     continue;
                 }
