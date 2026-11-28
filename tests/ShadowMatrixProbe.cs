@@ -16,6 +16,9 @@ public sealed class ShadowMatrixRequest
     public string runId;
     public int seed = 17317;
     public bool swapExternal;
+#if MATRIX_CHARACTERS
+    public bool characterVisual;
+#endif
 }
 
 [BepInPlugin("com.local.etg.shadowmatrixprobe", "Shadow Matrix Probe", "1.0.0")]
@@ -235,6 +238,9 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
             }
             yield return next;
         }
+#if MATRIX_CHARACTERS
+        if (request.characterVisual && !characterVisualPassed) { Finish("FAIL", "See character-*.json and screenshots on both receivers."); yield break; }
+#endif
         Finish("PASS", null);
     }
 
@@ -265,13 +271,18 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
             return Foyer.Instance != null && Foyer.Instance.CurrentSelectedCharacterFlag != null;
         }, 40f);
 
+        string selectorPath = "PlayerRogue";
+#if MATRIX_CHARACTERS
+        // The generic local-body fallback must not be mistaken for the expected Pilot shell.
+        if (request.characterVisual) selectorPath = "PlayerConvict";
+#endif
         FoyerCharacterSelectFlag selected = null;
         foreach (FoyerCharacterSelectFlag flag in UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>())
         {
-            if (flag.CharacterPrefabPath == "PlayerRogue" && !flag.IsAlternateCostume && flag.CanBeSelected())
+            if (flag.CharacterPrefabPath == selectorPath && !flag.IsAlternateCostume && flag.CanBeSelected())
             { selected = flag; break; }
         }
-        Require(selected != null, "PlayerRogue selector not available.");
+        Require(selected != null, selectorPath + " selector not available.");
         Foyer.Instance.StartCoroutine(Foyer.Instance.OnSelectedCharacter(0f, selected));
 
         yield return Wait("native player", delegate {
@@ -325,7 +336,10 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         SetAim(6f, 0f);
         yield return Hold(0.5f);
 
-#if MATRIX_EXTERNAL_GUNS
+#if MATRIX_CHARACTERS
+        if (request.characterVisual) yield return RunCharacterVisuals();
+        else yield return RunCharacterCombat();
+#elif MATRIX_EXTERNAL_GUNS
         yield return RunExternalGuns();
 #else
         phase = "weapons";
