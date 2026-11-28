@@ -24,6 +24,9 @@ $types=@($stubs.DescendantNodes()|Where-Object { $_ -is [Microsoft.CodeAnalysis.
 $math=@($stubs.DescendantNodes()|Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'Mathf' })
 $projection=Join-Path $out 'Members.cs'; [IO.File]::WriteAllText($projection,('using System; using System.IO; using System.Reflection; using System.Text; using System.Collections.Generic; using UnityEngine; namespace UnityEngine {'+$math[0].ToString()+'} namespace EtgMultiplayer {'+($types -join "`n")+' public partial class EtgMultiplayerPlugin {'+($members -join "`n")+'} }'))
 $sources=@('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs')|ForEach-Object {Join-Path $src $_}
+if (Test-Path -LiteralPath (Join-Path $src 'EtgMultiplayerRecoveryPickupRefs.cs')) {
+    $sources += @('EtgMultiplayerRecoveryPickupRefs.cs','EtgMultiplayerRecoveryPickupState.cs','EtgMultiplayerCompatEquipmentRefs.cs') | ForEach-Object {Join-Path $src $_}
+}
 $oldMap = & git -C $SourceRoot show '8e05b9e2de4007ff595f0e04eb180fcee3c1f55b:src/EtgMultiplayerCompatWireMap.cs'
 if($LASTEXITCODE){throw 'Cannot load the pre-ground-map catalog'}
 $old=Join-Path $out 'PreGroundWireMap.cs'; [IO.File]::WriteAllText($old,(($oldMap -join "`n").Replace('CompatPickupWireMap','PreGroundWireMap')))

@@ -14,7 +14,15 @@ public sealed partial class RuntimeSmokeTests
 
     private static object PickupStaticCall(string name, params object[] args)
     {
-        return typeof(EtgMultiplayerPlugin).GetMethod(name, PickupStatic).Invoke(null, args);
+        MethodInfo method = typeof(EtgMultiplayerPlugin).GetMethod(name, PickupStatic);
+        ParameterInfo[] parameters = method.GetParameters();
+        int supplied = args.Length;
+        if (supplied < parameters.Length)
+        {
+            Array.Resize(ref args, parameters.Length);
+            for (int i = supplied; i < parameters.Length; ++i) args[i] = Type.Missing;
+        }
+        return method.Invoke(null, args);
     }
 
     private static bool IsComplete(byte[] packet)

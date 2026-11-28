@@ -37,11 +37,16 @@ if ($TradeAdmission) {
     $parts['EtgMultiplayerRecoveryState.cs'] += ' CaptureRecoveryEquipment'
     $parts['EtgMultiplayerPickupState.cs'] += ' CapturePickupStateCore EquipmentKind PassivePickedThisRun ActivePickedThisRun'
 }
+$withRecoveryRefs = Test-Path -LiteralPath (Join-Path $src 'EtgMultiplayerRecoveryPickupRefs.cs')
+if ($withRecoveryRefs -and !$TradeAdmission) { $parts['EtgMultiplayerPickupState.cs'] += ' EquipmentKind' }
 $members = foreach ($file in $parts.Keys) { Get-Members $file $parts[$file] }
 $wire = Get-Members EtgMultiplayerProtocol.cs 'Magic Revision DatagramBudget MaxInnerPayload EnvelopeSize' WireProtocol
 $product = Join-Path $out Product.cs
 [IO.File]::WriteAllText($product, "using System; using System.IO; using System.Text; using System.Reflection; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer {internal static class WireProtocol {`n" + ($wire -join "`n") + "} public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + '}}')
 $sources = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','NpcTradeLedger.cs','NpcTradeWire.cs','EtgMultiplayerTransactionLedger.cs','EtgMultiplayerIncome.cs','EtgMultiplayerMetaCoinRules.cs','EtgMultiplayerBelloReactionWire.cs') | ForEach-Object {Join-Path $src $_}
+if ($withRecoveryRefs) {
+    $sources += @('EtgMultiplayerRecoveryPickupRefs.cs','EtgMultiplayerRecoveryPickupState.cs','EtgMultiplayerCompatEquipmentRefs.cs') | ForEach-Object {Join-Path $src $_}
+}
 $exe = Join-Path $out WorldInteractions.exe
 $fixture = @(Join-Path $PSScriptRoot CompatWorldInteractionTests.cs)
 $entry = 'EtgMultiplayer.EtgMultiplayerPlugin'

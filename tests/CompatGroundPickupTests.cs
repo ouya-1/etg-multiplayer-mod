@@ -8,12 +8,21 @@ using UnityEngine;
 namespace UnityEngine { public struct Vector2 { public float x,y; public Vector2(float x,float y){this.x=x;this.y=y;} } }
 namespace EtgMultiplayer
 {
+    public static class PickupObjectDatabase
+    {
+        public static List<PickupObject> items;
+        public static PickupObject GetById(int id) { return id >= 0 && id < items.Count ? items[id] : null; }
+    }
+    public class MetronomeItem : PassiveItem { }
     public partial class EtgMultiplayerPlugin
     {
         const uint Magic=0x4D475445; const byte ProtocolRevision=255;
         const byte MsgPickupDrop=0x50, MsgPickupSpawn=0x51, MsgPickupRemove=0x53, MsgSellPickup=0x5D;
         const int NpcJailKeyId=392, PickupHeaderSize=40, PickupStateMinimum=31, MaxPickupStateBytes=900;
-        static EtgMultiplayerPlugin Instance; CompatPickupWireMap pickupWireMap;
+        private List<PickupObject> installed;
+        private static EtgMultiplayerPlugin current;
+        private static EtgMultiplayerPlugin Instance { get { return current; } set { current=value; PickupObjectDatabase.items=value.installed; } }
+        CompatPickupWireMap pickupWireMap;
         bool IsClient; int myFloor=1,hostFloorCounter=1;
         static bool IsFinite(float x){return !float.IsNaN(x) && !float.IsInfinity(x);}
         static int checks, failures;
@@ -31,7 +40,7 @@ namespace EtgMultiplayer
             var beforeStamp=PreStampWireMap.Build(items,keys);
             CompatCatalogHello.Write(oldOffer,64,beforeStamp.CatalogStamp,beforeStamp.LayoutStamp);
             Check(!CompatCatalogHello.Matches(oldOffer,64,true,map.CatalogStamp,map.LayoutStamp),"pre-trailer-candidate-cannot-negotiate");
-            return new EtgMultiplayerPlugin{pickupWireMap=map};
+            return new EtgMultiplayerPlugin{pickupWireMap=map,installed=items};
         }
         static bool Same(byte[] a,byte[] b){if(a==null||b==null||a.Length!=b.Length)return false;for(int i=0;i<a.Length;i++)if(a[i]!=b[i])return false;return true;}
         static int Main()

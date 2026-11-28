@@ -27,6 +27,11 @@ public static class SpawnManager { public static GameObject SpawnDebris(GameObje
 public class EphemeralObject {public enum EphemeralPriority {Critical}}
 public class DebrisObject {public bool shouldUseSRBMotion,canRotate;public float angularVelocity;public EphemeralObject.EphemeralPriority Priority;public void Trigger(Vector3 velocity,float height){}}
 public partial class Gun : PickupObject {} public class PassiveItem : PickupObject {} public partial class PlayerItem : PickupObject {}
+public class MetronomeItem : PassiveItem { }
+#if !PR08_ADMISSION
+public class HealthPickup : PickupObject {} public class AmmoPickup : PickupObject {} public class KeyBulletPickup : PickupObject {}
+public class SilencerItem : PickupObject {} public class NPCCellKeyItem : PickupObject {}
+#endif
 public class CurrencyPickup : PickupObject { public int currencyValue; public bool IsMetaCurrency, PreventPickup; }
 public static class PickupObjectDatabase { public static List<PickupObject> items; public static PickupObject GetById(int id){return id >= 0 && id < items.Count ? items[id] : null;} }
 public struct IntVector2 { public int x,y; public IntVector2(int x,int y){this.x=x;this.y=y;} }
