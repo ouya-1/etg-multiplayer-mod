@@ -18,6 +18,8 @@ internal static class TeamEntryWireTests
         assignment[4] = 3;
         assignment[5] = 1;
         assignment[7] = revision;
+        // Exercise GUIDs whose low eight bytes are all zero; the entire identity is meaningful.
+        assignment[23] = 1; assignment[39] = 2; assignment[40] = 3;
         Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, assignment,
             TeamEntryWire.CompatibilityOffset, 4);
         Check(TeamEntryWire.Valid(assignment, revision), "waiting assignment is valid");
