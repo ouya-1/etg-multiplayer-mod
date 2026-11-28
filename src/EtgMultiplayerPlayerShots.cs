@@ -855,7 +855,11 @@ namespace EtgMultiplayer
                     // 对 id 判定，而不再靠 `presented`（它分不开"从未创建"和"创建了但不可见"，见 `tests` 侧读法）。
                     ShotMakeLog(false, shot.frame);
                     shot.firstSeen = Time.unscaledTime;   // 第 26 轮：存活读数的起点 = 本端首个 0x77 帧。
-                    if (!shot.shell) SpawnRemoteFireCasing(shot);
+                    if (!shot.shell)
+                    {
+                        NoteTeammateAuthoritativeShot(slot, shot);
+                        SpawnRemoteFireCasing(shot);
+                    }
                 }
             }
             return PlayerShotOwnerCurrent(lease);

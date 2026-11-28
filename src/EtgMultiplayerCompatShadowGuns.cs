@@ -132,7 +132,8 @@ namespace EtgMultiplayer
         private bool ShadowDrawsPlayerShot(PlayerController player, Projectile projectile)
         {
             return ShadowPlayerGunsEnabled && player != null && !(player is PlayerSpaceshipController)
-                && pickupWireMap != null && pickupWireMap.ShadowGun(PlayerShotSourceId(projectile)) != null;
+                && pickupWireMap != null && pickupWireMap.ShadowGun(PlayerShotSourceId(projectile)) != null
+                && !ShadowShotRequiresAuthoritativeRelay(projectile);
         }
     }
 }

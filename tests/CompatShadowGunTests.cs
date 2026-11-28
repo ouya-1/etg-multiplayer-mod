@@ -67,7 +67,7 @@ namespace UnityEngine {
         }
         public static void Destroy(GameObject go) { go.activeInHierarchy = false; }
     }
-    public static class Time { public static int frameCount = 1; }
+    public static class Time { public static int frameCount = 1; public static float unscaledTime; }
     public static class Mathf { public const float Deg2Rad=(float)(Math.PI/180); public static float Cos(float n){return (float)Math.Cos(n);} public static float Sin(float n){return (float)Math.Sin(n);} public static float Abs(float n){return Math.Abs(n);} public static int Max(int a,int b){return Math.Max(a,b);} public static int FloorToInt(float n) { return (int)Math.Floor(n); } public static int RoundToInt(float n) { return (int)Math.Round(n); } }
 }
 public struct IntVector2 {
@@ -82,7 +82,9 @@ public class RoomHandler { }
 public class Dungeon { public Dungeon data; public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 cell) { return null; } }
 public class GameManager { public static GameManager Instance = new GameManager(); public static bool HasInstance = true; public PlayerController PrimaryPlayer; public Dungeon Dungeon;
     public PlayerController[] cached; public PlayerController[] AllPlayers {get{var args=new object[]{cached,cached};Harmony.InvokeHook(typeof(GameManager),"get_AllPlayers",true,args);cached=(PlayerController[])args[1];return (PlayerController[])args[0];}} }
-public class BraveInput { public static int created; public static BraveInput GetInstanceForPlayer(int id){if(!Harmony.Allows(typeof(BraveInput),"GetInstanceForPlayer",id))return null;created++;return new BraveInput();} }
+public static class BraveTime { public static float DeltaTime = 0.016f; }
+public class BraveInput { public static int created; public static float ControllerFakeSemiAutoCooldown = 0.25f; public static bool HasInstanceForPlayer(int id){return false;} public static BraveInput GetInstanceForPlayer(int id){if(!Harmony.Allows(typeof(BraveInput),"GetInstanceForPlayer",id))return null;created++;return new BraveInput();} }
+public class InputGuidedProjectile : Projectile {} public class CerebralBoreProjectile : Projectile {} public class ExplosiveModifier {}
 public class ScreenShakeSettings {} public class CameraController { public void DoGunScreenShake(ScreenShakeSettings s,Vector2 v,Vector2? d,PlayerController p){} }
 public class PlayerStats {} public class CollisionData {} public class KnockbackDoer {} public class MinorBreakable {} public class MajorBreakable {} public class DeadlyDeadlyGoopManager {} public class Exploder {} public class ExplosionData {} public enum CoreDamageTypes {} public enum TrackedStats {} public class GameStatsManager {} public class Component {}
 public class Renderer { public bool enabled = true; }
@@ -107,6 +109,7 @@ public class ReverseBeamController:BeamController{public void Update(){} public 
 public class Projectile {
     public string name = "fixture-bullet"; public GameActor Owner; public Gun PossibleSourceGun; public BeamController beam;
     public tk2dBaseSprite sprite = new tk2dTiledSprite(); public GameObject gameObject = new GameObject(); public bool SkipDistanceElapsedCheck;
+    public bool requiresAuthoritativeRelay;
     public T GetComponent<T>() where T:class { return beam as T; }
     public T GetComponentInChildren<T>(bool inactive) where T:class { return sprite as T; }
     public T[] GetComponentsInChildren<T>(bool inactive) where T:class { return new T[] { sprite as T }; }
@@ -152,13 +155,15 @@ public class Gun : PickupObject {
     public Vector3 lastBirth; float angle; float barrelY=0.25f;
     public void HandleSpriteFlip(bool mirror){sprite.FlipY=mirror;barrelY=mirror?-0.25f:0.25f;transform.localPosition=new Vector3(.25f,.25f,0);}
     public void HandleAimRotation(Vector3 target,bool mouse,float blend){var hand=transform.parent.position;angle=(float)Math.Atan2(target.y-hand.y,target.x-hand.x);}
-    public void Attack(object a,object b){
-        if(!gameObject.activeSelf) return;
+    public enum AttackResult { Success, Fail }
+    public AttackResult Attack(object a,object b){
+        if(!gameObject.activeSelf) return AttackResult.Fail;
         if(throwOnAttack) throw new InvalidOperationException("unexpected gun attack failure");
         if(shakeBeforeProjectile && Harmony.Allows(typeof(CameraController),"DoGunScreenShake",null,default(Vector2),null,CurrentOwner)) throw new InvalidOperationException("shadow vibration before projectile");
         attacks++; IsFiring=true;
         Vector3 origin=transform.parent.position+transform.localPosition;
         lastBirth=origin+new Vector3(Mathf.Cos(angle)-barrelY*Mathf.Sin(angle),Mathf.Sin(angle)+barrelY*Mathf.Cos(angle),0);
+        return AttackResult.Success;
     }
     public void ContinueAttack(bool held,object p){continues++;}
     public void MoveBulletsIntoClip(int amount){ClipShotsRemaining=amount;} public void ClearReloadData(){IsReloading=false;}
@@ -224,6 +229,7 @@ namespace EtgMultiplayer {
         ShadowPeerRig CreateShadowPeerRig(Peer p,GameObject ghost) { return new ShadowPeerRig { pc = new PlayerController(), root = new GameObject(), charIdentity=p.charIdentity }; }
         static void PruneDeadShadowObjects() {} static void SyncShadowBodyPosition(PlayerController pc, Vector3 position) {}
         static void NeutralizeShadowProjectile(Projectile p) { throw new Exception("unexpected shadow projectile"); }
+        static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return p != null && p.beam == null && p.requiresAuthoritativeRelay; }
         static void ForgetShadowProjectile(Projectile p) {} void RetireProjectileReflectionLease(Projectile p) {} void RetireHostProjectileReflection(Projectile p) {}
         readonly Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>(); void RemoveHostProjectile(uint id) {}
         void ForgetLocalPlayerShot(Projectile p,bool end) { localPlayerShots.Remove(p); } void ForgetReusedPlayerMeshes(Projectile p) {}
@@ -459,6 +465,15 @@ namespace EtgMultiplayer {
             Check(ShadowDrawsPlayerShot(player,inFlight),"in-flight-shot-stays-on-shadow-after-gun-destruction");
             shotsSent.Clear(); CapturePlayerShotNative(inFlight,new PlayerShotProductionContext {player=player});
             Check(shotsSent.Count==0,"gun-destruction-does-not-start-0x77");
+            // Guided / bouncing / custom-motion projectiles route to authoritative 0x77/0x78/0x79 even on an approved gun,
+            // while beams on an approved gun remain on shadow (0 Hz on 0x79).
+            var liveSafe=LiveGun(db,Safe); liveSafe.CurrentOwner=player;
+            var relayShot=new Projectile { requiresAuthoritativeRelay=true };
+            Fire(player,liveSafe,relayShot);
+            Route(player,relayShot,liveSafe,false,true,true,Safe,"authoritative-relay-shot-uses-0x77-and-0x79");
+            var safeBeam=new Projectile { beam=new BeamController { Gun=liveSafe }, requiresAuthoritativeRelay=true };
+            Fire(player,liveSafe,safeBeam);
+            Route(player,safeBeam,liveSafe,true,false,false,0,"approved-beam-stays-on-shadow-not-0x79");
         }
         void ShadowIsolation(string slots, bool old) {
             var db=Mixed(slots);

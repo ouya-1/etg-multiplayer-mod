@@ -24,6 +24,8 @@ namespace EtgMultiplayer
         private CompatPickupWireMap pickupWireMap;
         private readonly List<uint> casingCalls = new List<uint>();
         private void SpawnRemoteFireCasing(PlayerShot shot) { casingCalls.Add(shot.frame.id); }
+        private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { }
+        internal static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return false; }
         private static void TickTeammateTrailZone(PlayerShot shot, Vector3 position) { }
         private void WatchProjectile(Projectile shot) { }
         private void LogBoth(string text) { }
