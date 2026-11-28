@@ -1668,6 +1668,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Player item poof hooks failed: " + e); }
                 InstallPlayerDustHooks(h);
                 InstallConsumablePickupVfxHooks(h);
+                try { InstallCompatAttachedVfxHooks(h); }
+                catch (Exception e) { LogBoth("Compat attached VFX hooks failed: " + e); }
                 // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
                 try { InstallMagnificenceHooks(h); }
                 catch (Exception e) { LogBoth("Magnificence hooks failed: " + e); }
@@ -2145,6 +2147,7 @@ namespace EtgMultiplayer
             TickPlayerImpactAudio(dt);
             TickPlayerBurnBurst();
             TickPlayerItemPoof();
+            TickCompatAttachedVfx();
             TickKickableKickAudio();
             TickCatalogRequests(dt);
             ProfileCombatMark(CombatProfilePart.PlayerShots);
@@ -5703,6 +5706,7 @@ namespace EtgMultiplayer
             playerDustOwner = null;
             hasPlayerDustSeen = false;
             hasConsumablePickupVfxSeen = false;
+            ClearCompatAttachedVfx();
             ClearSuperhotClock();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
@@ -7645,6 +7649,7 @@ namespace EtgMultiplayer
             else if (type == CoopSignalWire.Message) { if (IsClient) HandleCoopSignal(data); }
             // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
             else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
+            else if (type == CompatAttachedVfxWire.Message) { if (IsClient) HandleCompatAttachedVfx(data); }
             else if (type == PlayerDustWire.Message) { if (IsClient) HandlePlayerDust(data); }
             else if (type == ConsumablePickupVfxWire.Message) { if (IsClient) HandleConsumablePickupVfx(data); }
             // #642：可踢物 Interact 的那一声（主机 → 全体；客机在 host primary 的位置重放一次）。
@@ -8061,6 +8066,8 @@ namespace EtgMultiplayer
                     return PlayerBurnBurstWire.Validate(data, ProtocolRevision);
                 case PlayerItemPoofWire.Message:
                     return PlayerItemPoofWire.Validate(data, ProtocolRevision);
+                case CompatAttachedVfxWire.Message:
+                    return CompatAttachedVfxWire.Validate(data, ProtocolRevision);
                 case MovingHazardWire.Message:
                     return MovingHazardWire.Valid(data, ProtocolRevision);
                 case PlayerDustWire.Message:
