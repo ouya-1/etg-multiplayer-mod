@@ -3241,6 +3241,7 @@ namespace EtgMultiplayer
             st.guid = guid;
             st.floor = myFloor;
             st.wireId = (ushort)id;
+            st.lastPoseAt = Time.unscaledTime;
             st.sampleSeq = 0;
             st.hasSampleSeq = false;
             st.positionSeq = haveSpawnSampleSequence ? spawnSampleSequence : 0;
