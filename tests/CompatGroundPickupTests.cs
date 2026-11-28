@@ -126,7 +126,8 @@ namespace EtgMultiplayer
                     var noKey=End(940,830,false,900,true); Instance=noKey;
                     Check(ReadPickupMessage(saved,out operation,out xy)==null,"metro-link-only-refuses-different-key-set");
                     Instance=receiver;
-                    foreach(int bad in new[]{65000,74}){
+                    // Use a registered external passive: the external bits and directory still match.
+                    foreach(int bad in new[]{65000,receiver.pickupWireMap.ToWirePickupId(938)}){
                         var wrong=(byte[])saved.Clone();BitConverter.GetBytes(bad).CopyTo(wrong,72);
                         Check(ReadPickupMessage(wrong,out operation,out xy)==null,"metro-refuse-unknown-or-nongun-wire-"+bad);
                     }
