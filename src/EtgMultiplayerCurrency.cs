@@ -583,14 +583,14 @@ namespace EtgMultiplayer
         private int CoinWirePickupId(CurrencyPickup coin)
         {
             int id = coin.PickupObjectId;
-            return id > 0 && pickupWireMap != null && PickupObjectDatabase.GetById(id) is CurrencyPickup
+            return pickupWireMap != null && PickupObjectDatabase.GetById(id) is CurrencyPickup
                 ? pickupWireMap.ToWirePickupId(id) : -1;
         }
 
         private CurrencyPickup CoinPickupFromWire(ushort wireId)
         {
             int local = pickupWireMap == null ? -1 : pickupWireMap.FromWirePickupId(wireId);
-            return local <= 0 ? null : PickupObjectDatabase.GetById(local) as CurrencyPickup;
+            return local < 0 ? null : PickupObjectDatabase.GetById(local) as CurrencyPickup;
         }
 
         private bool ContainsAnnouncedCoin(int instanceId)
@@ -1664,6 +1664,7 @@ namespace EtgMultiplayer
             {
                 int at = coinOffset + i * CoinBaselineCoinSize;
                 uint coinId = BitConverter.ToUInt32(packet, at);
+                if (coinId == 0u) return false; // World entity ID; the pickup slot at +4 may be zero.
                 int first;
                 if (!firstRows.TryGetValue(coinId, out first))
                 {
