@@ -133,6 +133,33 @@ namespace EtgMultiplayer
             z = last.z + (last.z - previous.z) / span * forward;
         }
 
+        // Track 2：单样本（count == 1，仅收到出生包）或合并到达（span <= 0）时使用 0x30 包内已解码的
+        // fallbackVx/fallbackVy 做连续线性外推 pos + vel * dt，消除出膛冻结与 BirthGroup 回拉抽搐。
+        internal void Extrapolate(float forward, float fallbackVx, float fallbackVy, out float x, out float y, out float z)
+        {
+            if (count < 1) { x = y = z = 0f; return; }
+            Sample last = At(count - 1);
+            x = last.x; y = last.y; z = last.z;
+            if (!(forward > 0f)) return;
+            if (count >= 2)
+            {
+                Sample previous = At(count - 2);
+                float span = last.time - previous.time;
+                if (span > 0.0001f)
+                {
+                    x = last.x + (last.x - previous.x) / span * forward;
+                    y = last.y + (last.y - previous.y) / span * forward;
+                    z = last.z + (last.z - previous.z) / span * forward;
+                    return;
+                }
+            }
+            if (Finite(fallbackVx) && Finite(fallbackVy))
+            {
+                x = last.x + fallbackVx * forward;
+                y = last.y + fallbackVy * forward;
+            }
+        }
+
         private static bool Finite(float value)
         {
             return !float.IsNaN(value) && !float.IsInfinity(value);
@@ -414,6 +441,27 @@ namespace EtgMultiplayer
                 float forward = displayTime - newest;
                 float capped = forward < maxExtrapolation ? forward : maxExtrapolation;
                 history.Extrapolate(capped, out x, out y, out z);
+                if (forward < maxExtrapolation) { extrapFrames++; mode = ModeExtrap; }
+                else { holdFrames++; mode = ModeHold; }
+            }
+            else if (history.TrySample(displayTime, out x, out y, out z)) { interpFrames++; mode = ModeInterp; }
+            else { holdFrames++; mode = ModeHold; }
+            CountTargetMotion(x, y);
+            return mode;
+        }
+
+        internal byte SampleTarget(ProjectileMotionHistory history, float maxExtrapolation,
+            float fallbackVx, float fallbackVy, out float x, out float y, out float z)
+        {
+            x = y = z = 0f;
+            if (history.Count == 0) { holdFrames++; return ModeHold; }
+            float newest = history.NewestTime;
+            byte mode;
+            if (displayTime > newest)
+            {
+                float forward = displayTime - newest;
+                float capped = forward < maxExtrapolation ? forward : maxExtrapolation;
+                history.Extrapolate(capped, fallbackVx, fallbackVy, out x, out y, out z);
                 if (forward < maxExtrapolation) { extrapFrames++; mode = ModeExtrap; }
                 else { holdFrames++; mode = ModeHold; }
             }
