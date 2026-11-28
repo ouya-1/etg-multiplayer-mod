@@ -158,13 +158,14 @@ namespace EtgMultiplayer
             using (MemoryStream stream = new MemoryStream())
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
+                RecoveryPickupRefs refs = RecoveryPickupRefs.WriteHeader(writer);
                 writer.Write(journal.host.ToByteArray()); writer.Write(journal.branch.ToByteArray());
                 writer.Write(journal.epoch); writer.Write(journal.floor);
-                byte[] inventory = EncodeRecoveryInventory(journal.inventory);
+                byte[] inventory = EncodeRecoveryInventory(journal.inventory, refs);
                 writer.Write(inventory.Length); writer.Write(inventory);
-                WriteNpcContributions(writer, journal.records);
-                NpcTradeCodec.WriteJournal(writer, journal.transactions);
-                if (journal.crest != null) WriteCrestRecovery(writer, journal.crest);
+                WriteNpcContributions(writer, journal.records, refs);
+                WriteNpcTradeJournal(writer, journal.transactions, refs);
+                if (refs.Stamped || journal.crest != null) WriteCrestRecovery(writer, journal.crest);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "NPC host journal is too large.");
                 return stream.ToArray();
             }
@@ -176,14 +177,16 @@ namespace EtgMultiplayer
             using (MemoryStream stream = new MemoryStream(payload, false))
             using (BinaryReader reader = new BinaryReader(stream))
             {
+                RecoveryPickupRefs refs = RecoveryPickupRefs.ReadHeader(reader);
                 NpcHostJournal journal = new NpcHostJournal {
                     host = new Guid(reader.ReadBytes(16)), branch = new Guid(reader.ReadBytes(16)),
                     epoch = reader.ReadUInt32(), floor = reader.ReadInt32() };
                 int length = reader.ReadInt32();
                 RequireRecovery(length >= 0 && length <= stream.Length - stream.Position, "Invalid NPC host inventory length.");
-                journal.inventory = DecodeRecoveryInventory(reader.ReadBytes(length));
-                journal.records = ReadNpcContributions(reader);
-                journal.transactions = NpcTradeCodec.ReadJournal(reader);
+                journal.inventory = DecodeRecoveryInventory(reader.ReadBytes(length), refs);
+                journal.records = ReadNpcContributions(reader, refs);
+                journal.transactions = ReadNpcTradeJournal(reader, refs);
+                RequireRecovery(!refs.Stamped || stream.Position < stream.Length, "Missing NPC host crest presence.");
                 journal.crest = ReadCrestRecovery(reader);
                 RequireRecovery(stream.Position == stream.Length, "Unexpected NPC host journal suffix.");
                 ValidateNpcHostJournal(journal);

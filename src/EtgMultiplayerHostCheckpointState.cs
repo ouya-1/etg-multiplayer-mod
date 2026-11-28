@@ -188,23 +188,25 @@ namespace EtgMultiplayer
             return result;
         }
 
-        private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player)
+        private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player, RecoveryPickupRefs refs = null)
         {
             RequireRecovery(player != null && player.identity != Guid.Empty && player.slot <= MaxPeers
                 && player.nativeSaveSlot >= SaveManager.SaveSlot.A && player.nativeSaveSlot <= SaveManager.SaveSlot.D
                 && player.vitals != null && player.synergies.Count <= 4096, "Invalid checkpoint participant.");
-            byte[] inventory = EncodeRecoveryInventory(player.inventory);
-            ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
-            ValidateCrestRecovery(player.crest, player.inventory, player.identity, 0, 0);
-            byte[] vitals = new byte[VitalsRecordSize];
-            WriteVitalsRecord(vitals, 0, player.slot, player.vitals);
-            RequireRecovery(ReadVitalsRecord(vitals, 0) != null, "Invalid checkpoint life counters.");
             using (MemoryStream stream = new MemoryStream())
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             {
+                // A standalone upload owns its header; a roster entry shares the host checkpoint's catalog.
+                if (refs == null) refs = RecoveryPickupRefs.WriteHeader(writer);
+                byte[] inventory = EncodeRecoveryInventory(player.inventory, refs);
+                ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
+                ValidateCrestRecovery(player.crest, player.inventory, player.identity, 0, 0);
+                byte[] vitals = new byte[VitalsRecordSize];
+                WriteRecoveryVitalsRecord(vitals, 0, player.slot, player.vitals, refs);
+                RequireRecovery(ReadRecoveryVitalsRecord(vitals, 0, refs) != null, "Invalid checkpoint life counters.");
                 writer.Write(player.identity.ToByteArray()); writer.Write(player.slot); writer.Write((byte)player.nativeSaveSlot);
                 writer.Write(inventory.Length); writer.Write(inventory); writer.Write(vitals);
-                WriteGunSoulRecovery(writer, player.gunSoul);
+                WriteGunSoulRecovery(writer, player.gunSoul, refs);
                 WriteCheckpointStats(writer, player.sessionStats);
                 WriteCheckpointStats(writer, player.savedStats);
                 List<int> synergies = new List<int>(player.synergies);
@@ -215,17 +217,17 @@ namespace EtgMultiplayer
                     RequireRecovery(synergy >= 0 && synergy <= 1000000, "Invalid saved synergy.");
                     writer.Write(synergy);
                 }
-                WriteNpcContributions(writer, player.npcContributions);
-                NpcTradeCodec.WriteJournal(writer, player.npcTransactions);
+                WriteNpcContributions(writer, player.npcContributions, refs);
+                WriteNpcTradeJournal(writer, player.npcTransactions, refs);
                 WriteNpcShopPersonal(writer, player.shop);
                 WriteCrestRecovery(writer, player.crest);
-                writer.Write(player.vitals.equipText ?? "");
+                writer.Write(refs.WriteText(player.vitals.equipText ?? ""));
                 RequireRecovery(stream.Length <= MaxCheckpointPlayerBytes, "Checkpoint player is too large.");
                 return stream.ToArray();
             }
         }
 
-        private static CheckpointPlayer DecodeCheckpointPlayer(byte[] payload)
+        private static CheckpointPlayer DecodeCheckpointPlayer(byte[] payload, RecoveryPickupRefs refs = null)
         {
             if (payload == null || payload.Length > MaxCheckpointPlayerBytes) return null;
             try
@@ -233,27 +235,28 @@ namespace EtgMultiplayer
                 using (MemoryStream stream = new MemoryStream(payload, false))
                 using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
                 {
+                    if (refs == null) refs = RecoveryPickupRefs.ReadHeader(reader);
                     CheckpointPlayer player = new CheckpointPlayer();
                     player.identity = new Guid(ReadCheckpointBytes(reader, 16)); player.slot = reader.ReadByte();
                     player.nativeSaveSlot = (SaveManager.SaveSlot)reader.ReadByte();
-                    player.inventory = DecodeRecoveryInventory(ReadCheckpointBytes(reader, reader.ReadInt32()));
+                    player.inventory = DecodeRecoveryInventory(ReadCheckpointBytes(reader, reader.ReadInt32()), refs);
                     byte[] vitals = ReadCheckpointBytes(reader, VitalsRecordSize);
                     RequireRecovery(vitals[0] == player.slot, "Checkpoint life record has the wrong owner.");
-                    player.vitals = ReadVitalsRecord(vitals, 0);
+                    player.vitals = ReadRecoveryVitalsRecord(vitals, 0, refs);
                     RequireRecovery(player.vitals != null, "Invalid checkpoint life counters.");
-                    player.gunSoul = ReadGunSoulRecovery(reader);
+                    player.gunSoul = ReadGunSoulRecovery(reader, refs);
                     player.sessionStats = ReadCheckpointStats(reader); player.savedStats = ReadCheckpointStats(reader);
                     int count = reader.ReadUInt16();
                     RequireRecovery(count <= 4096, "Too many saved synergies.");
                     for (int i = 0; i < count; i++)
                         RequireRecovery(player.synergies.Add(reader.ReadInt32()), "Duplicate saved synergy.");
-                    player.npcContributions.AddRange(ReadNpcContributions(reader));
-                    player.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    player.npcContributions.AddRange(ReadNpcContributions(reader, refs));
+                    player.npcTransactions = ReadNpcTradeJournal(reader, refs);
                     if (stream.Position < stream.Length) player.shop = ReadNpcShopPersonal(reader);
                     player.crest = ReadCrestRecovery(reader);
-                    player.vitals.equipText = ReadRecoveryEquipmentText(reader, player.inventory);
+                    player.vitals.equipText = ReadRecoveryEquipmentText(reader, player.inventory, refs);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected checkpoint player suffix.");
-                    EncodeCheckpointPlayer(player);
+                    EncodeCheckpointPlayer(player, refs);
                     return player;
                 }
             }
@@ -396,7 +399,7 @@ namespace EtgMultiplayer
             return context;
         }
 
-        private static byte[] EncodeHostCheckpoint(HostCheckpoint checkpoint)
+        private static byte[] EncodeHostCheckpoint(HostCheckpoint checkpoint, RecoveryPickupRefs refs = null)
         {
             ValidateNpcTradeCheckpoint(checkpoint);
             RequireRecovery(checkpoint != null && checkpoint.id != Guid.Empty && checkpoint.host != Guid.Empty
@@ -416,6 +419,7 @@ namespace EtgMultiplayer
             using (MemoryStream stream = new MemoryStream())
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             {
+                if (refs == null) refs = RecoveryPickupRefs.WriteHeader(writer);
                 writer.Write(checkpoint.id.ToByteArray()); writer.Write(checkpoint.host.ToByteArray());
                 writer.Write(checkpoint.created); writer.Write(checkpoint.ended);
                 writer.Write(checkpoint.epoch); writer.Write(checkpoint.hostSeed); writer.Write(checkpoint.layout);
@@ -453,15 +457,15 @@ namespace EtgMultiplayer
                         foreach (CrestOfferingFrame frame in player.crest.transactions)
                             RequireRecovery(frame.epoch == checkpoint.epoch && frame.floor <= checkpoint.floor.generation,
                                 "Crest transaction does not belong to the checkpoint world.");
-                    byte[] bytes = EncodeCheckpointPlayer(player);
+                    byte[] bytes = EncodeCheckpointPlayer(player, refs);
                     writer.Write(bytes.Length); writer.Write(bytes);
                     // 记录宽度跟着 `StatsRecordSize` 走：§11.89 把统计记录从 32 加到 36 之后，
                     // 这里写死的 `new byte[32]` 会让 `WriteRunStatsRecord` 直接抛
                     // "Destination array was not long enough"（实测 `r1-20260918-033504-517`：
                     // lifecycle 场景每次冻结结算都抛，四端 `infra=INVALID`）。
                     byte[] stats = new byte[StatsRecordSize];
-                    Instance.WriteRunStatsRecord(stats, 0, slot, checkpoint.stats[slot]);
-                    RequireRecovery(ReadRunStatsRecord(stats, 0) != null, "Invalid cooperative statistics.");
+                    Instance.WriteRecoveryStatsRecord(stats, 0, slot, checkpoint.stats[slot], refs);
+                    RequireRecovery(ReadRecoveryStatsRecord(stats, 0, refs) != null, "Invalid cooperative statistics.");
                     writer.Write(stats);
                     CoopLife life = checkpoint.lives[slot];
                     RequireRecovery(life.identity == player.identity && life.deaths >= 0 && life.revivedDeaths >= 0
@@ -470,12 +474,12 @@ namespace EtgMultiplayer
                     writer.Write(life.deaths); writer.Write(life.revivedDeaths); writer.Write(life.reviveFloor);
                     writer.Write(life.downed);
                 }
-                NpcTradeCodec.WriteJournal(writer, checkpoint.npcTransactions);
+                WriteNpcTradeJournal(writer, checkpoint.npcTransactions, refs);
                 writer.Write((byte)checkpoint.stats.Count);
                 foreach (var entry in checkpoint.stats)
                 {
                     writer.Write((byte)entry.Key);
-                    writer.Write(entry.Value.cardItemsText ?? "");
+                    writer.Write(refs.WriteText(entry.Value.cardItemsText ?? ""));
                 }
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Host checkpoint is too large.");
                 return stream.ToArray();
@@ -490,6 +494,7 @@ namespace EtgMultiplayer
                 using (MemoryStream stream = new MemoryStream(payload, false))
                 using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
                 {
+                    RecoveryPickupRefs refs = RecoveryPickupRefs.ReadHeader(reader);
                     HostCheckpoint checkpoint = new HostCheckpoint();
                     checkpoint.id = new Guid(ReadCheckpointBytes(reader, 16));
                     checkpoint.host = new Guid(ReadCheckpointBytes(reader, 16));
@@ -520,20 +525,20 @@ namespace EtgMultiplayer
                     RequireRecovery(count >= 1 && count <= MaxPeers + 1, "Invalid checkpoint roster size.");
                     for (int i = 0; i < count; i++)
                     {
-                        CheckpointPlayer player = DecodeCheckpointPlayer(ReadCheckpointBytes(reader, reader.ReadInt32()));
+                        CheckpointPlayer player = DecodeCheckpointPlayer(ReadCheckpointBytes(reader, reader.ReadInt32()), refs);
                         RequireRecovery(player != null && !checkpoint.players.ContainsKey(player.slot),
                             "Invalid or duplicate checkpoint player.");
                         checkpoint.players.Add(player.slot, player);
                         byte[] stats = ReadCheckpointBytes(reader, StatsRecordSize);
                         RequireRecovery(stats[0] == player.slot, "Statistics belong to a different slot.");
-                        checkpoint.stats.Add(player.slot, ReadRunStatsRecord(stats, 0));
+                        checkpoint.stats.Add(player.slot, ReadRecoveryStatsRecord(stats, 0, refs));
                         checkpoint.lives.Add(player.slot, new CoopLife {
                             identity = player.identity, deaths = reader.ReadInt32(), revivedDeaths = reader.ReadInt32(),
                             reviveFloor = reader.ReadInt32(), downed = ReadCheckpointBool(reader)
                         });
                     }
-                    checkpoint.npcTransactions = NpcTradeCodec.ReadJournal(reader);
-                    if (stream.Position < stream.Length)
+                    checkpoint.npcTransactions = ReadNpcTradeJournal(reader, refs);
+                    if (refs.Stamped || stream.Position < stream.Length)
                     {
                         int equipmentCount = reader.ReadByte();
                         RequireRecovery(equipmentCount == checkpoint.stats.Count, "Invalid checkpoint equipment count.");
@@ -543,14 +548,14 @@ namespace EtgMultiplayer
                             int slot = reader.ReadByte();
                             RequireRecovery(checkpoint.stats.ContainsKey(slot) && slots.Add(slot),
                                 "Invalid checkpoint equipment owner.");
-                            ApplyCardItemsText(checkpoint.stats[slot], reader.ReadString());
+                            ApplyCardItemsText(checkpoint.stats[slot], refs.ReadText(reader.ReadString()));
                         }
                     }
                     else
                         foreach (var entry in checkpoint.stats)
                             ApplyCardItemsText(entry.Value, checkpoint.players[entry.Key].vitals.equipText);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected host checkpoint suffix.");
-                    EncodeHostCheckpoint(checkpoint);
+                    EncodeHostCheckpoint(checkpoint, refs);
                     return checkpoint;
                 }
             }

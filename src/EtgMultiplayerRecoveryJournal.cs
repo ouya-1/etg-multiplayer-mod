@@ -110,11 +110,12 @@ namespace EtgMultiplayer
         private static byte[] EncodeClientJournal(ClientRecoveryJournal journal)
         {
             ValidateClientJournal(journal);
-            byte[] inventory = EncodeRecoveryInventory(journal.inventory);
             byte[] address = Encoding.ASCII.GetBytes(journal.address);
             using (MemoryStream stream = new MemoryStream())
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             {
+                RecoveryPickupRefs refs = RecoveryPickupRefs.WriteHeader(writer);
+                byte[] inventory = EncodeRecoveryInventory(journal.inventory, refs);
                 writer.Write(journal.identity.ToByteArray()); writer.Write(journal.host.ToByteArray());
                 writer.Write(journal.slot); writer.Write((byte)journal.nativeSaveSlot); writer.Write(journal.ended);
                 writer.Write(journal.epoch); writer.Write(journal.floor);
@@ -125,7 +126,7 @@ namespace EtgMultiplayer
                 writer.Write((byte)address.Length); writer.Write(address);
                 writer.Write(inventory.Length); writer.Write(inventory);
                 byte[] vitals = new byte[VitalsRecordSize];
-                WriteVitalsRecord(vitals, 0, journal.slot, journal.vitals);
+                WriteRecoveryVitalsRecord(vitals, 0, journal.slot, journal.vitals, refs);
                 writer.Write(vitals);
                 writer.Write(journal.grants.Count);
                 List<int> grants = new List<int>(journal.grants);
@@ -137,17 +138,17 @@ namespace EtgMultiplayer
                     writer.Write(drop.operation); writer.Write(drop.rejected);
                     writer.Write((ushort)drop.packet.Length); writer.Write(drop.packet);
                 }
-                WriteNpcContributions(writer, journal.npcContributions);
-                NpcTradeCodec.WriteJournal(writer, journal.npcTransactions);
+                WriteNpcContributions(writer, journal.npcContributions, refs);
+                WriteNpcTradeJournal(writer, journal.npcTransactions, refs);
                 WriteNpcJailRecovery(writer, journal.jail);
-                WriteNpcGunslingTasks(writer, journal.gunslingTasks);
+                WriteNpcGunslingTasks(writer, journal.gunslingTasks, refs);
                 WriteNpcOxProgress(writer, journal.ox);
-                WriteGunSoulRecovery(writer, journal.gunSoul);
-                WriteNpcShopRecovery(writer, journal.shop);
-                WriteNpcWinchesterGames(writer, journal.npcWinchesterGames);
+                WriteGunSoulRecovery(writer, journal.gunSoul, refs);
+                WriteNpcShopRecovery(writer, journal.shop, refs);
+                WriteNpcWinchesterGames(writer, journal.npcWinchesterGames, refs);
                 writer.Write(journal.gunSoulWorldSequence ?? 0u);
                 WriteCrestRecovery(writer, journal.crest);
-                writer.Write(journal.vitals.equipText ?? "");
+                writer.Write(refs.WriteText(journal.vitals.equipText ?? ""));
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -161,6 +162,7 @@ namespace EtgMultiplayer
                 using (MemoryStream stream = new MemoryStream(payload, false))
                 using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
                 {
+                    RecoveryPickupRefs refs = RecoveryPickupRefs.ReadHeader(reader);
                     ClientRecoveryJournal journal = new ClientRecoveryJournal();
                     journal.identity = new Guid(reader.ReadBytes(16)); journal.host = new Guid(reader.ReadBytes(16));
                     journal.slot = reader.ReadByte();
@@ -181,11 +183,11 @@ namespace EtgMultiplayer
                     size = reader.ReadInt32();
                     RequireRecovery(size > 0 && size <= MaxRecoveryBytes && size <= stream.Length - stream.Position,
                         "Invalid recovery inventory length.");
-                    journal.inventory = DecodeRecoveryInventory(reader.ReadBytes(size));
+                    journal.inventory = DecodeRecoveryInventory(reader.ReadBytes(size), refs);
                     RequireRecovery(journal.inventory != null, "Invalid recovery inventory payload.");
                     byte[] vitals = reader.ReadBytes(VitalsRecordSize);
                     RequireRecovery(vitals.Length == VitalsRecordSize, "Truncated recovery life counters.");
-                    journal.vitals = ReadVitalsRecord(vitals, 0);
+                    journal.vitals = ReadRecoveryVitalsRecord(vitals, 0, refs);
                     RequireRecovery(journal.vitals != null, "Invalid recovery life counters.");
                     int count = reader.ReadInt32();
                     RequireRecovery(count >= 0 && count <= 100000 && count <= (stream.Length - stream.Position) / 4,
@@ -207,17 +209,17 @@ namespace EtgMultiplayer
                         drop.packet = reader.ReadBytes(size);
                         journal.drops.Add(drop);
                     }
-                    journal.npcContributions.AddRange(ReadNpcContributions(reader));
-                    journal.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    journal.npcContributions.AddRange(ReadNpcContributions(reader, refs));
+                    journal.npcTransactions = ReadNpcTradeJournal(reader, refs);
                     if (stream.Position < stream.Length) journal.jail = ReadNpcJailRecovery(reader);
-                    journal.gunslingTasks = ReadNpcGunslingTasks(reader, journal.inventory);
+                    journal.gunslingTasks = ReadNpcGunslingTasks(reader, journal.inventory, refs);
                     journal.ox = ReadNpcOxProgress(reader);
-                    journal.gunSoul = ReadGunSoulRecovery(reader);
-                    if (stream.Position < stream.Length) journal.shop = ReadNpcShopRecovery(reader);
-                    journal.npcWinchesterGames = ReadNpcWinchesterGames(reader, journal.inventory);
+                    journal.gunSoul = ReadGunSoulRecovery(reader, refs);
+                    if (stream.Position < stream.Length) journal.shop = ReadNpcShopRecovery(reader, refs);
+                    journal.npcWinchesterGames = ReadNpcWinchesterGames(reader, journal.inventory, refs);
                     if (stream.Position < stream.Length) journal.gunSoulWorldSequence = reader.ReadUInt32();
                     journal.crest = ReadCrestRecovery(reader);
-                    journal.vitals.equipText = ReadRecoveryEquipmentText(reader, journal.inventory);
+                    journal.vitals.equipText = ReadRecoveryEquipmentText(reader, journal.inventory, refs);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
