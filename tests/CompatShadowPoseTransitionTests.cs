@@ -50,6 +50,18 @@ namespace EtgMultiplayer
         void ResetRemoteRoomState(Peer p) { }
         void LogPoseAvailability(Peer p,bool active,string reason,uint seq) { }
         float SampleArrivalTime() { return Time.unscaledTime; }
+        bool pendingStartSeen, lastLocalValid;
+        float followLoadTimer = -1f;
+        long bodyHiddenSamples, bodyHiddenInvulnSamples;
+        string poseGate;
+        Vector3 lastLocalPos;
+        bool ClientFloorEstablished() { return true; }
+        byte SampleClip(tk2dSpriteAnimator anim,int character,out byte flags) {
+            var local = GameManager.Instance.PrimaryPlayer;
+            local.characterIdentity = (PlayableCharacters)character;
+            local.sprite = anim.GetComponent<tk2dBaseSprite>();
+            byte[] sent = SampleFirstPose(); flags = sent[6]; return sent[7];
+        }
         byte SampleClip(tk2dSpriteAnimator anim,int character) { byte ignored; return SampleClip(anim,character,out ignored); }
 
         Peer Announce(Peer source,byte character,uint sequence) {
@@ -120,7 +132,50 @@ namespace EtgMultiplayer
                 if(anim.CurrentFrame!=f) return "unrelated phase nudged local fallback to "+anim.CurrentFrame; }
             return null;
         }
+        string FirstCustomPose(bool hasAnimator) {
+            var sender = new EtgMultiplayerPlugin();
+            var local = GameManager.Instance.PrimaryPlayer;
+            var go = new GameObject("SpawningBody"); go.AddComponent<MeshRenderer>();
+            local.characterIdentity = (PlayableCharacters)43; local.sprite = go.AddComponent<tk2dSprite>();
+            local.sprite.transform.localPosition = new Vector3(2,0,0);
+            if (hasAnimator) go.AddComponent<tk2dSpriteAnimator>().Library = Library("Spawning",10);
+            local.transform.position = new Vector3(17,4,0);
+            var connection = new Peer {handle=new PeerHandle {id=7},participantId=Guid.NewGuid(),originBinding=3,contentVerified=true};
+            peers.Add(connection.handle,connection); var p=Announce(connection,1,1); // new identity not announced yet
+            SetClipOrder(FindBodyAnimator(BraveResources.Table["PlayerVanilla_Convict"]).Library,"dodge","idle");
+            byte[] packet=sender.SampleFirstPose(); if(packet==null) return "missing position sample";
+            ApplyRemotePose(packet,p,connection.handle,connection.originBinding); SelectPose(p);
+            var ghost=MakeGhost(p); DriveGhostAnimation(p,1,ghost);
+            var clip=FindBodyAnimator(ghost).CurrentClip;
+            if (!p.hasPos || p.lastPos.x!=17 || clip==null || clip.name!="idle" || packet[6]!=0x40 || packet[7]!=255)
+                return "flags="+packet[6]+" clip="+packet[7]+" position="+p.lastPos.x+" rendered="+(clip==null?"none":clip.name);
+            if (packet[20]!=0 || packet[21]!=144) return "frame/anchor sampling interrupted";
+            local.characterIdentity = PlayableCharacters.Convict;
+            byte[] stock=sender.SampleFirstPose();
+            local.characterIdentity = (PlayableCharacters)43; sender.ghostWantsShip=true;
+            byte[] past=sender.SampleFirstPose();
+            int nativeAnchor = hasAnimator ? 128 : 144; // no CurrentClip: native CurrentFrame throws, legacy packet retains default anchor
+            return stock[6]==0 && stock[7]==0 && stock[21]==nativeAnchor && past[6]==0 && past[7]==0 && past[21]==nativeAnchor
+                ? null : "rewrote stock/Past defaults";
+        }
         static void TransitionCases() {
+            Check("first-custom-pose-no-animator",delegate {return new EtgMultiplayerPlugin().FirstCustomPose(false);});
+            Check("first-custom-pose-no-current-clip",delegate {return new EtgMultiplayerPlugin().FirstCustomPose(true);});
+            Check("common-clip-255-is-not-an-action",delegate {
+                var end = new EtgMultiplayerPlugin(); var p=new Peer {charIdentity=43};
+                var common=FindBodyAnimator(BraveResources.Table["PlayerVanilla_Pilot"]);
+                var names=new string[257]; for(int i=0;i<names.Length;i++) names[i]="clip"+i;
+                names[0]="idle"; SetClipOrder(common.Library,names);
+                var ghost=end.MakeGhost(p); var body=FindBodyAnimator(ghost);
+                foreach(int index in new[]{254,255,256}) {
+                    common.Play(common.Library.clips[index]);
+                    p.presClip=end.SampleClip(common,43,out p.presClipFlags); end.DriveGhostAnimation(p,1,ghost);
+                    string want=index==254 ? "clip254" : "idle";
+                    if(p.presClip!=(index==254 ? 254 : 255) || body.CurrentClip==null || body.CurrentClip.name!=want)
+                        return "source="+index+" wire="+p.presClip+" rendered="+(body.CurrentClip==null?"none":body.CurrentClip.name);
+                }
+                return null;
+            });
             foreach(bool buffered in new[]{true,false}) foreach(bool first in new[]{true,false}) {
                 bool h=buffered, i=first;
                 Check("order-"+(i?"identity-first":"pose-first")+(h?"-history":"-latest"),delegate {return new EtgMultiplayerPlugin().CrossAnnouncement(i,h);});

@@ -137,7 +137,8 @@ public class tk2dSpriteAnimator : MonoBehaviour
     public int DefaultClipId;
     public tk2dSpriteAnimationClip DefaultClip { get { return DefaultClipId >= 0 && DefaultClipId < Library.clips.Length ? Library.clips[DefaultClipId] : null; } }
     public tk2dSpriteAnimationClip CurrentClip;
-    public int CurrentFrame;
+    int currentFrame;
+    public int CurrentFrame { get { if (CurrentClip == null) throw new NullReferenceException("native CurrentFrame reads CurrentClip.wrapMode"); return currentFrame; } }
     public bool playAutomatically, MuteAudio;
     public void Stop() { }
     public void ForceClearCurrentClip() { CurrentClip = null; }
@@ -149,7 +150,7 @@ public class tk2dSpriteAnimator : MonoBehaviour
         CurrentClip = clip; SetFrame((int)(t*clip.fps), false);
     }
     public void SetFrame(int index, bool triggerEvents) {
-        var frame = CurrentClip.frames[index]; CurrentFrame = index; GetComponent<tk2dBaseSprite>().SetSprite(frame.spriteCollection, frame.spriteId);
+        var frame = CurrentClip.frames[index]; currentFrame = index; GetComponent<tk2dBaseSprite>().SetSprite(frame.spriteCollection, frame.spriteId);
     }
     public tk2dSpriteAnimationClip GetClipByName(string name) { return Library.GetClipByName(name); }
 }

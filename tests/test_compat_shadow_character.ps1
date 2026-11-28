@@ -52,14 +52,20 @@ $members = @(
     Get-Members 'EtgMultiplayerPlayerPresentation.cs' @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'FindBodySprite', 'FindBodyAnimator')
 )
 
-# Execute the sender's actual clip selection, not a fixture copy of its index convention.
+# Run the first sendable position sample as a whole, including defaults, native-body lookup,
+# missing animation state, and frame sampling. Only transport scheduling and footers are outside it.
 $send = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-Members 'EtgMultiplayerMod.cs' 'TickSend')).GetRoot()
-$sample = @($send.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().StartsWith('pa != null && pa.CurrentClip != null') })
-if ($sample.Count -ne 1) { throw 'Expected one local body clip sample in TickSend.' }
+$sample = @($send.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'TryGetLocalPlayerPosition(out pos)' })
+if ($sample.Count -ne 1) { throw 'Expected one local position/animation sample in TickSend.' }
 if ($sample[0].ToString().Contains('PilotPoseLibrary')) {
     $members += Get-Members 'EtgMultiplayerMod.cs' @('pilotPoseLibrary','PilotPoseLibrary')
 }
-$members += 'byte SampleClip(tk2dSpriteAnimator pa, int character, out byte flags) { byte clipIdx = 0; flags = 0; ' + $sample[0].ToString() + ' return clipIdx; }'
+$statements = $sample[0].Parent.Statements
+$end = $statements.IndexOf($sample[0]); $begin = @($statements | Where-Object { $_.ToString() -ceq 'Vector3 pos = Vector3.zero;' })
+if ($begin.Count -ne 1) { throw 'Expected sender position declaration.' }
+$members += 'byte[] SampleFirstPose() {' + ($statements[$statements.IndexOf($begin[0])..$end] -join "`n") + ' return type == MsgPlayerState ? BuildPlayerStatePacket(1,pos,flags,clipIdx,frameIdx,sprX,1,1,50) : null; }'
+$members += Get-Members 'EtgMultiplayerMod.cs' @('TryGetLocalPlayerPosition','LocalMetalSkinActive','MetalSkinShaderName','MsgHeartbeat')
+$members += Get-Members 'EtgMultiplayerFloors.cs' 'FloorWindowState'
 $members += Get-Members 'EtgMultiplayerMod.cs' @('FlagFlipX','FlagBodyHidden','FlagStealthed','FlagAltCostume','FlagMetalSkin','FlagPetting','BuildPlayerStatePacket','Magic','MsgPlayerState','MsgIdentity','PacketSize','MaxPeers','PlayerStatePacketSize')
 if ($sample[0].ToString().Contains('FlagPilotPose')) { $members += Get-Members 'EtgMultiplayerMod.cs' 'FlagPilotPose' }
 $members += Get-Members 'EtgMultiplayerWeapons.cs' @('WeaponFooterSize','WeaponSecondaryBlockSize')
@@ -129,7 +135,9 @@ try {
             @('player.clipFlags = data[6];', 'player.clipFlags = 0;', 'order-pose-first-latest'),
             @('anim.DefaultClipId = sourceAnim.DefaultClipId;', 'anim.DefaultClipId = 0;', 'missing-idle-authored-default-slot'),
             @('!localFallback && c.fps > 0f', 'c.fps > 0f', 'unmatched-custom-source-frame-free-idle'),
-            @('(p.presClipFlags & FlagAltCostume) != 0 : p.remoteAltCostume', 'p.remoteAltCostume : p.remoteAltCostume', 'custom-distinct-registered-library-order')
+            @('(p.presClipFlags & FlagAltCostume) != 0 : p.remoteAltCostume', 'p.remoteAltCostume : p.remoteAltCostume', 'custom-distinct-registered-library-order'),
+            @('flags |= FlagPilotPose;', 'if (pc.sprite != null && pc.sprite.GetComponent<tk2dSpriteAnimator>() != null && pc.sprite.GetComponent<tk2dSpriteAnimator>().CurrentClip != null) flags |= FlagPilotPose;', 'first-custom-pose-no-current-clip'),
+            @('p.presClip != byte.MaxValue && common != null', 'common != null', 'common-clip-255-is-not-an-action')
         )) {
             $broken = $projection.Replace($control[0], $control[1])
             if ($broken -ceq $projection) { throw "Control no longer applies: $($control[0])" }

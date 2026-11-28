@@ -6613,7 +6613,7 @@ namespace EtgMultiplayer
                 if ((p.presClipFlags & FlagPilotPose) != 0)
                 {
                     tk2dSpriteAnimation common = PilotPoseLibrary;
-                    tk2dSpriteAnimationClip named = common != null && p.presClip < common.clips.Length
+                    tk2dSpriteAnimationClip named = p.presClip != byte.MaxValue && common != null && p.presClip < common.clips.Length
                         ? common.clips[p.presClip] : null;
                     poseClip = named != null && common != anim.Library ? anim.GetClipByName(named.name) : named;
                     localFallback = poseClip == null;
@@ -8515,6 +8515,12 @@ namespace EtgMultiplayer
                         PlayerController pc = GameManager.Instance.PrimaryPlayer;
                         int character = (int)pc.characterIdentity;
                         if ((uint)character <= MaxLobbyCharacterIdentity) ident = (byte)character;
+                        bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip();
+                        if (pilotPose)
+                        {
+                            flags |= FlagPilotPose;
+                            clipIdx = byte.MaxValue; // Position may be ready before the first animation.
+                        }
                         tk2dBaseSprite ps = pc.sprite;
                         if (ps != null && ps.FlipX) flags |= FlagFlipX;
                         // R8.4: the shooter is the only authority on whether its own game is
@@ -8542,17 +8548,16 @@ namespace EtgMultiplayer
                         if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                         {
                             int idx;
-                            if (CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip())
+                            if (pilotPose)
                             {
-                                flags |= FlagPilotPose;
-                                clipIdx = byte.MaxValue; // No shared name: the fallback plays on its own clock.
                                 tk2dSpriteAnimation common = PilotPoseLibrary;
                                 idx = common != null ? common.GetClipIdByName(pa.CurrentClip.name) : -1;
                             }
                             else idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
-                            if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
+                            if ((uint)idx <= (pilotPose ? 254u : 255u)) clipIdx = (byte)idx;
                         }
-                        frameIdx = (byte)Mathf.Clamp(pa != null ? pa.CurrentFrame : 0, 0, 255);
+                        if (!pilotPose || (pa != null && pa.CurrentClip != null))
+                            frameIdx = (byte)Mathf.Clamp(pa != null ? pa.CurrentFrame : 0, 0, 255);
                         if (ps != null)
                         {
                             // the game compensates the asymmetric sprite anchor on

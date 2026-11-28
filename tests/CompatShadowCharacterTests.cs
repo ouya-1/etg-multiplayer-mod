@@ -164,6 +164,8 @@ namespace UnityEngine
         public static int Abs(int v) { return Math.Abs(v); }
         public static float Min(float a, float b) { return Math.Min(a,b); }
         public static int Clamp(int v, int min, int max) { return Math.Min(max,Math.Max(v,min)); }
+        public static float Clamp(float v,float min,float max) { return Math.Min(max,Math.Max(v,min)); }
+        public static float Round(float n) { return (float)Math.Round(n); }
         public static int FloorToInt(float n) { return (int)Math.Floor(n); }
     }
 
@@ -287,6 +289,7 @@ public class GameActor : MonoBehaviour
 public class PlayerController : GameActor
 {
     public PlayableCharacters characterIdentity;
+    public bool IsStealthed, IsPetting, IsUsingAlternateCostume;
     public List<PassiveItem> passiveItems;
     public List<PlayerItem> activeItems;
     public List<int> ActiveExtraSynergies;
@@ -321,6 +324,7 @@ public class GameManager
     public static bool HasInstance = true;
     public static GameManager Instance = new GameManager();
     public Dungeon Dungeon;
+    public bool IsLoadingLevel;
     public PlayerController PrimaryPlayer;
 }
 
