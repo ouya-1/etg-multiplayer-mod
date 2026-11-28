@@ -8,6 +8,7 @@ public class PickupObject { public int PickupObjectId; }
 public class Gun : PickupObject { }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 internal static class CompatWireMapTests
 {
     static int checks, failures;
@@ -62,6 +63,14 @@ internal static class CompatWireMapTests
         stockTable[824]=new PassiveItem {PickupObjectId=824};
         var twin=CompatPickupWireMap.Build(stockTable,named);
         Check(CompatCatalogHello.Matches(offer,0,true,twin.CatalogStamp,twin.LayoutStamp),"same external passive still negotiates");
+        stockTable[824]=new CurrencyPickup {PickupObjectId=824};
+        var coin=CompatPickupWireMap.Build(stockTable,named);
+        stockTable[824]=new CurrencyPickup {PickupObjectId=824, IsMetaCurrency=true};
+        var credit=CompatPickupWireMap.Build(stockTable,named);
+        CompatCatalogHello.Write(offer,0,coin.CatalogStamp,coin.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"world coin vs non-currency refused before seating");
+        Check(!CompatCatalogHello.Matches(offer,0,true,credit.CatalogStamp,credit.LayoutStamp),"team and personal currency cannot share authority");
+        Check(CompatCatalogHello.Matches(offer,0,true,coin.CatalogStamp,coin.LayoutStamp) && coin.CatalogStamp==credit.CatalogStamp && coin.CatalogStamp==current.CatalogStamp,"same coin negotiates; PR05 disk directory unaffected");
         Check(host.HasExternal && host.HasUnnamedExternal,"unknown-external-not-stock");
         var alternate=new CompatPickupCatalog(); alternate.Register("mod:A",827); alternate.Register("mod:Z",11);
         Check(CompatPickupWireMap.Build(a,alternate).CatalogStamp!=host.CatalogStamp,"same-ids-different-keys");

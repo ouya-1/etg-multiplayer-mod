@@ -66,9 +66,11 @@ namespace EtgMultiplayer
                 PickupObject item = items[entry.Value];
                 map.CatalogStamp = CompatCatalogHello.Mix(map.CatalogStamp, item is Gun ? 1 : 0);
                 map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, entry.Value);
-                // The same key cannot be an active on one end and a passive on the other.
-                // This classifies live equipment, not the directory used by stored ground packets.
-                map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, item is PlayerItem ? 1 : item is PassiveItem ? 2 : 0);
+                // These classes select different live handlers. Meta coins pay the local
+                // player natively; regular coins go through the team ledger.
+                CurrencyPickup coin = item as CurrencyPickup;
+                int kind = coin != null ? (coin.IsMetaCurrency ? 4 : 3) : item is PlayerItem ? 1 : item is PassiveItem ? 2 : 0;
+                map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, kind);
                 map.toWire.Add(entry.Value, wire);
                 map.fromWire.Add(wire++, entry.Value);
             }
