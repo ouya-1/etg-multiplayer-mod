@@ -1,7 +1,7 @@
 #requires -Version 7.0
-# -LegacySide A|B compiles that endpoint from frozen C384; the other uses -SourceRevision or the working tree.
+# -LegacySide A/B: frozen C384 host/client. C: one candidate host, a candidate client and a frozen client, in one batch.
 param([string]$SourceRevision, [string]$GameDirectory = "${env:ProgramFiles(x86)}\Steam\steamapps\common\Enter the Gungeon",
-    [ValidateSet('A','B')][string]$LegacySide)
+    [ValidateSet('A','B','C')][string]$LegacySide)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $root = Split-Path $PSScriptRoot -Parent
@@ -65,15 +65,19 @@ try {
     $candidate = Build-Endpoint $SourceRevision 'candidate'
     $legacy = if ($LegacySide) { Build-Endpoint '08009e100010e1d33c5bf3371703a20cfd0a8dab' 'frozen-C384' }
     $failed = $false
-    foreach ($side in @('A','B')) {
+    # Each client writes its own product Hello before the host reads it. A client then consumes
+    # the resulting assignment and world datagrams, never sharing CLR static state with the host.
+    $phases = if ($LegacySide -eq 'C') { 'hello-B','hello-C','A','B','C' } else { 'hello-B','A','B' }
+    foreach ($phase in $phases) {
+        $side = $phase[-1].ToString()
         $isLegacy = $side -eq $LegacySide
         $offline = if ($isLegacy) { $legacy } else { $candidate }
         $source = if ($isLegacy) { '08009e10' } elseif ($SourceRevision) { $SourceRevision } else { 'working-tree' }
-        Write-Host "endpoint=$side product=$source"
+        Write-Host "phase=$phase product=$source"
         $mode = if ($LegacySide) { "legacy-$LegacySide" } else { 'same' }
-        $result = Invoke-OfflineFixtureProcess $run $offline @($managed, $core, $side, $run.Scratch, $mode) $side
+        $result = Invoke-OfflineFixtureProcess $run $offline @($managed, $core, $phase, $run.Scratch, $mode) $phase
         $result.Text.TrimEnd()
-        if ($result.ExitCode -gt 1 -or $result.Text -notmatch "ENDPOINT $side complete") { throw "Incomplete endpoint $side" }
+        if ($result.ExitCode -gt 1 -or $result.Text -notmatch "ENDPOINT $phase complete") { throw "Incomplete endpoint $phase" }
         if ($result.ExitCode) { $failed = $true }
     }
     if ($failed) { exit 1 }
