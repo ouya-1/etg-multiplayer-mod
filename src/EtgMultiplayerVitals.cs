@@ -50,6 +50,7 @@ namespace EtgMultiplayer
         private bool hasReceivedVitals;
         private uint contactProjectileId;
         private long projectileContactsAccepted;
+        private readonly VitalsEquipmentWire.EncodedText[] vitalsSendEquipment = new VitalsEquipmentWire.EncodedText[MaxPeers + 1];
         private int vitalsReportPage, vitalsSnapshotPage;
         private const int VitalsPagesPerTick = 2;
 
@@ -68,7 +69,6 @@ namespace EtgMultiplayer
             // 这一端上报的装备 id 串（"12,45,101"）。主机收下后写进这个槽位的统计记录，
             // 随协议 64 的记录格式发回所有端——结算卡片上的图标就是从这儿来的。
             public string equipText = ""; // Always local, including the copy saved in the journal.
-            public VitalsEquipmentWire.EncodedText encodedEquipment;
             public uint equipmentRevision;
             public VitalsEquipmentWire.Page equipmentPage;
             public bool equipmentComplete;
@@ -314,7 +314,7 @@ namespace EtgMultiplayer
                 {
                     vitalsSendTimer = 0.2f;
                     byte[] packet = BuildVitalsReportPacket(mySlot);
-                    int pages = VitalsEquipmentWire.PageCount(localVitals.encodedEquipment.Get(pickupWireMap, localVitals.equipText));
+                    int pages = VitalsEquipmentWire.PageCount(vitalsSendEquipment[mySlot].Get(pickupWireMap, localVitals.equipText));
                     for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
                     {
                         byte[] pagePacket = sent == 0 ? packet : (byte[])packet.Clone();
@@ -453,7 +453,7 @@ namespace EtgMultiplayer
         private void WriteVitalsNetworkRecord(byte[] packet, int offset, int slot, PlayerVitals vitals, int page)
         {
             WriteVitalsCore(packet, offset, slot, vitals);
-            string wire = vitals.encodedEquipment.Get(pickupWireMap, vitals.equipText);
+            string wire = vitalsSendEquipment[slot].Get(pickupWireMap, vitals.equipText);
             VitalsEquipmentWire.Write(packet, offset + VitalsCoreSize, wire,
                 wire == null ? 0u : vitals.equipmentRevision, page);
         }
@@ -570,7 +570,6 @@ namespace EtgMultiplayer
         {
             PlayerVitals previous;
             playerVitals.TryGetValue(slot, out previous);
-            if (previous != null) incoming.encodedEquipment = previous.encodedEquipment;
             VitalsEquipmentWire.Assembly assembly;
             if (previous == null || !vitalsEquipment.TryGetValue(slot, out assembly))
                 vitalsEquipment[slot] = assembly = new VitalsEquipmentWire.Assembly();
@@ -763,8 +762,8 @@ namespace EtgMultiplayer
         private void BroadcastPlayerVitals()
         {
             int pages = 1;
-            foreach (PlayerVitals vitals in playerVitals.Values)
-                pages = Math.Max(pages, VitalsEquipmentWire.PageCount(vitals.encodedEquipment.Get(pickupWireMap, vitals.equipText)));
+            foreach (KeyValuePair<int, PlayerVitals> entry in playerVitals)
+                pages = Math.Max(pages, VitalsEquipmentWire.PageCount(vitalsSendEquipment[entry.Key].Get(pickupWireMap, entry.Value.equipText)));
             for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
             {
                 int page = vitalsSnapshotPage % pages;
@@ -778,7 +777,7 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<int, PlayerVitals> entry in playerVitals)
                 {
                     PlayerVitals vitals = entry.Value;
-                    int count = VitalsEquipmentWire.PageCount(vitals.encodedEquipment.Get(pickupWireMap, vitals.equipText));
+                    int count = VitalsEquipmentWire.PageCount(vitalsSendEquipment[entry.Key].Get(pickupWireMap, vitals.equipText));
                     WriteVitalsNetworkRecord(packet, 12 + index++ * VitalsRecordSize, entry.Key, vitals,
                         Math.Min(page, count - 1));
                 }

@@ -13,12 +13,18 @@ namespace EtgMultiplayer
         // The same local list is paged repeatedly, including after checkpoint restore.
         internal struct EncodedText
         {
-            private string local, wire;
+            private string local;
+            internal string wire;
             private CompatPickupWireMap catalog;
+
+            internal bool Matches(CompatPickupWireMap map, string text)
+            {
+                return catalog == map && local == text;
+            }
 
             internal string Get(CompatPickupWireMap map, string text)
             {
-                if (catalog != map || local != text)
+                if (!Matches(map, text))
                 {
                     catalog = map;
                     local = text;

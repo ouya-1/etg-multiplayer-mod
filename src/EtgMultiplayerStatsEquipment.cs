@@ -11,6 +11,21 @@ namespace EtgMultiplayer
         private const int StatsEquipmentPagesPerSend = 2;
         private readonly Dictionary<Guid, int> statsEquipmentPages = new Dictionary<Guid, int>();
         private readonly Dictionary<int, int> settlementEquipmentPages = new Dictionary<int, int>();
+        // Current seats, the transmitted retired rows, and the frozen seats can coexist.
+        // Cache by list content, not row object: each received record and history clone is short-lived.
+        private readonly VitalsEquipmentWire.EncodedText[] statsSendEquipment =
+            new VitalsEquipmentWire.EncodedText[2 * (MaxPeers + 1) + StatsMaxHistoryRecords];
+        private int nextStatsSendEquipment;
+
+        private string StatsWireEquipment(string text)
+        {
+            for (int i = 0; i < statsSendEquipment.Length; i++)
+                if (statsSendEquipment[i].Matches(pickupWireMap, text)) return statsSendEquipment[i].wire;
+            int next = nextStatsSendEquipment;
+            nextStatsSendEquipment = (next + 1) % statsSendEquipment.Length;
+            return statsSendEquipment[next].Get(pickupWireMap, text);
+        }
+
         private Guid equipmentSettlement;
         private readonly Dictionary<Guid, StatsEquipmentTransfer> statsEquipment =
             new Dictionary<Guid, StatsEquipmentTransfer>();
@@ -39,7 +54,7 @@ namespace EtgMultiplayer
                 }
                 settlementEquipmentPages.TryGetValue(stats.slot, out page);
             }
-            string wireText = stats.encodedEquipment.Get(pickupWireMap, stats.cardItemsText);
+            string wireText = StatsWireEquipment(stats.cardItemsText);
             if (wireText == null) return; // Unavailable is not an authoritative empty inventory.
             int pages = VitalsEquipmentWire.PageCount(wireText, StatsEquipmentCapacity);
             page %= pages;

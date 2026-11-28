@@ -292,7 +292,6 @@ namespace EtgMultiplayer
             // 装备 id 列表的字符串形态。**两边都要**：权威端据此判断"变没变"，接收端读到的就是
             // 它，客户端不该自己再拼（id 的权威在主机，客户端只有本机那一份）。
             public string cardItemsText = "";
-            public VitalsEquipmentWire.EncodedText encodedEquipment;
             public uint equipmentRevision;
             // R11（计划 14.3.7）：这一局里这个人**真的在场上**的累计秒数（权威端每秒加一次，
             // 离场的那几拍不加）。0 表示"没有这一项数据"，显示端要跟 0 秒分开。
@@ -1557,12 +1556,13 @@ namespace EtgMultiplayer
             // "Destination array was not long enough"（实测 `20260918-093112-343`：主机每拍的
             // 快照都抛，伤害记账整条链跟着断）。起点与容量都从常量算，不写字面量。
             WriteRunStatsShares(packet, offset + StatsSharesOffset, stats);
-            WriteRunStatsCard(packet, offset + StatsCardOffset, stats, pickupWireMap, network);
+            WriteRunStatsCard(packet, offset + StatsCardOffset, stats, pickupWireMap, network,
+                network ? StatsWireEquipment(stats.cardItemsText) : null);
         }
 
         // 卡片区：24 个 id（每个 2 字节，0 表示空位）+ 32 字节资源串（UTF-8，不足位补零）。
         private static void WriteRunStatsCard(byte[] packet, int offset, PlayerRunStats stats,
-            CompatPickupWireMap map = null, bool network = false)
+            CompatPickupWireMap map = null, bool network = false, string wireText = null)
         {
             for (int i = 0; i < StatsMaxCardItems; i++)
             {
@@ -1570,7 +1570,7 @@ namespace EtgMultiplayer
                 if (network && id != 0) id = Math.Max(0, CompatEquipmentRefs.MapId(map, id, true));
                 Array.Copy(BitConverter.GetBytes((ushort)(id & 0xFFFF)), 0, packet, offset + i * 2, 2);
             }
-            string items = (network ? stats.encodedEquipment.Get(map, stats.cardItemsText) : stats.cardItemsText) ?? "";
+            string items = (network ? wireText : stats.cardItemsText) ?? "";
             int length = items.Length < StatsCardItemsTextBytes ? items.Length
                 : Math.Max(0, items.LastIndexOf(',', StatsCardItemsTextBytes - 1));
             int textOffset = offset + StatsCardItemsSize;
@@ -1758,7 +1758,6 @@ namespace EtgMultiplayer
             for (int i = 0; i < source.cardItems.Count; i++) result.cardItems.Add(source.cardItems[i]);
             result.cardResources = source.cardResources;
             result.cardItemsText = source.cardItemsText;
-            result.encodedEquipment = source.encodedEquipment;
             // 房间份额也要克隆（冻结表/历史表拿到的是当时那一刻的账）。
             for (int i = 0; i < source.rooms.Count; i++)
             {
