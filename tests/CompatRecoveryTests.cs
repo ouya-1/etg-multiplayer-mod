@@ -23,10 +23,17 @@ public class HealthPickup : PickupObject { } public class AmmoPickup : PickupObj
 public class KeyBulletPickup : PickupObject { } public class NPCCellKeyItem : PickupObject { }
 public class SilencerItem : PickupObject { }
 public static class PickupObjectDatabase {
+#if PR09_HOT
+    public static int CountedId=-1, Reads;
+#endif
     public static List<PickupObject> Objects;
-    public static PickupObject GetById(int id){return id>=0 && id<Objects.Count ? Objects[id] : null;}
+    public static PickupObject GetById(int id){
+#if PR09_HOT
+        if(id==CountedId) Reads++;
+#endif
+        return id>=0 && id<Objects.Count ? Objects[id] : null;}
 }
-public class PlayMakerFSM { } public class ArtfulDodgerRoomController { } public class Projectile { } public class PlayerController { }
+public class PlayMakerFSM { } public class ArtfulDodgerRoomController { } public class Projectile { } public partial class PlayerController { }
 public class Coroutine { } public class Chest { } public class GameObject { }
 public class ExtraLifeItem : PassiveItem { public GameObject BonfireSynergyBonfire=new GameObject(); }
 public class DungeonData { public enum Direction { NORTH } } public class ShopItemController { public enum ShopCurrencyType { COINS,BLANKS } }
@@ -38,11 +45,16 @@ public class StatModifier { public enum ModifyMethod { ADDITIVE } public ModifyM
 public class SaveManager { public enum SaveSlot { A,B,C,D } public static SaveSlot CurrentSaveSlot; }
 public class RunData { public bool SpawnAngryToadie; public int[] AgdInjectionRunCounts; }
 public class MidGameStaticShopData { public float MainShopkeepStealChance; public int MainShopkeepItemsStolen; public bool EmptyFutureShops,HasDroppedSerJunkan; }
-public class GameManager { public enum GameMode { NORMAL } }
-public enum GungeonFlags { } public enum TrackedStats { } public enum TrackedMaximums { } public enum CharacterSpecificGungeonFlags { NONE }
+public partial class GameManager { public enum GameMode { NORMAL } }
+public enum GungeonFlags { } public enum TrackedStats {
+#if PR09_HOT
+    Probe
+#endif
+} public enum TrackedMaximums { } public enum CharacterSpecificGungeonFlags { NONE }
 public class GameStats {
+    public static int Reads;
     public HashSet<CharacterSpecificGungeonFlags> m_flags=new HashSet<CharacterSpecificGungeonFlags>();
-    public float GetStatValue(TrackedStats key){throw new NotSupportedException();} public float GetMaximumValue(TrackedMaximums key){throw new NotSupportedException();}
+    public float GetStatValue(TrackedStats key){Reads++;return 0;} public float GetMaximumValue(TrackedMaximums key){throw new NotSupportedException();}
     public void SetStat(TrackedStats key,float value){throw new NotSupportedException();} public void SetMax(TrackedMaximums key,float value){throw new NotSupportedException();}
 }
 namespace EtgMultiplayer {
@@ -263,6 +275,18 @@ namespace EtgMultiplayer {
                 "journal whole-container publication after map/"+missing);
         }
     }
+    private static void JournalEscrowMetronome() {
+        Install(false,"");var j=Journal(Player("stock",1),false);
+        var state=new PickupState{kind=2,pickupId=119,flags=1};state.extra.AddRange(new object[]{830,830});
+        byte[] inner=BuildPickupMessage(MsgPickupDrop,830,state,new Vector2(2,3),Client,1);inner[5]=1;
+        byte[] packet=EnvelopeCodec.Write(inner,WireProtocol.ScopeOf(MsgPickupDrop),0,j.epoch,Branch,1);
+        j.drops.Add(new RecoveryDrop{operation=830,packet=packet});byte[] file=PackRecoveryFile(2,EncodeClientJournal(j));
+        Install(true,"");var read=DecodeClientJournal(UnpackRecoveryFile(2,file));
+        Check(read!=null,"metronome CJ durably admitted");if(read==null)return;
+        ValidateClientRecoveryAssets(read);var drop=read.drops.Single();var recovered=Inner(drop.packet);int op;Vector2 pos;var gunLink=ReadPickupMessage(recovered,out op,out pos);
+        Check(drop.packet.SequenceEqual(packet) && drop.operation==830 && op==830 && read.identity==Client && ReadParticipantId(recovered,24)==Client,"metronome CJ PR05 packet/owner/operation unchanged");
+        Check(gunLink!=null && gunLink.pickupId==119 && gunLink.extra.SequenceEqual(new object[]{940,830}),"metronome CJ resend localizes linked gun only, not equal-valued kill count");
+    }
     private static int RestoredTradePayment(byte[] bytes,out int ammo) {
         var journal=DecodeClientJournal(bytes);if(journal==null){ammo=-1;return -1;}
         var payment=DecodeNpcTradeEquipment(NpcTradeCodec.Decode(journal.npcTransactions).Single().payments.Single().equipment);
@@ -321,6 +345,10 @@ namespace EtgMultiplayer {
         }
     }
     public static int Main(string[] args) {
+#if PR09_HOT
+        if(args[0]=="hot")return HotPaths();
+#endif
+        if(args[0]=="escrow"){JournalEscrowMetronome();Console.WriteLine("PR09-ESCROW checks="+checks+" failures="+failures);return failures==0?0:1;}
         if(args[0]=="allocate"){MeasureJournal(false);MeasureJournal(true);return 0;}
 #if !PR09
         if(args[0]=="write-legacy"){
@@ -328,6 +356,7 @@ namespace EtgMultiplayer {
             File.WriteAllBytes("notail-player.fixture",PreTailCheckpointPlayer(p));
             File.WriteAllBytes("notail-host.fixture",PackRecoveryFile(1,PreTailHostCheckpoint(Checkpoint("stock"))));
             File.WriteAllBytes("notail-journal.fixture",PackRecoveryFile(2,PreTailClientJournal(Journal(p,false))));
+            Install(false,"");File.WriteAllBytes("notail-hole.fixture",PreTailCheckpointPlayer(Player("hole",1)));
             foreach(string mode in new[]{"ext","stock","hole"}){Install(false,mode=="stock"?mode:"");foreach(string kind in Kinds) File.WriteAllBytes(mode+"-"+kind+".fixture",Save(kind,mode,false));}return 0;
         }
 #endif

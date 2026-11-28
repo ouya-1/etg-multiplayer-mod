@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [string]$SourceRevision, [switch]$BaselineControl, [string]$OutputDirectory)
+param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [string]$SourceRevision, [switch]$BaselineControl, [switch]$HotPaths, [switch]$EscrowOnly, [string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $fixture = Join-Path $PSScriptRoot 'CompatRecoveryTests.cs'
@@ -52,11 +52,17 @@ function Build-Runner($label, $revision, $current) {
         $select.RecoveryState += ' RecoveryBodyFormat'; $select.NpcTradeStorage += ' WriteNpcTradeJournal ReadNpcTradeJournal'
         $select.HostContinuation+=' TryLoadBufferedHostCheckpoint'
     }
+    if($HotPaths -and $current){
+        $select.HostContinuation+=' TickHostContinuation BeginCheckpointNativeRestore CheckpointNativeRestore CheckpointNativeRestoreMatches RequireCheckpointNativeRestore FailCheckpointNativeRestore ReleaseCheckpointRecoveryProtection ValidateHostCheckpointAssets CheckpointNativeRestoreCapacity checkpointNativeRestores activeCheckpointNativeRestore'
+        $select.NpcCheckpoint+=' ValidateNpcCheckpointRestore'; $select.RecoveryCommit='RecoveryBytesSame'
+    }
     $parts = foreach ($name in $select.Keys) {
         $file = "EtgMultiplayer$name.cs"
         $ast = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-SourceText $file $revision)).GetRoot()
         $plugin = $ast.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
-        foreach ($member in $select[$name].Split(' ')) {
+        $names=$select[$name].Split(' ')
+        if($name -ceq 'PickupState' -and 'TryMetronomeGun' -cin $plugin.Members.Identifier.ValueText){$names+='TryMetronomeGun'}
+        foreach ($member in $names) {
             $nodes = @($plugin.Members | Where-Object { $_.Identifier.ValueText -ceq $member -or $member -cin $_.Declaration.Variables.Identifier.ValueText })
             if (!$nodes.Count) { throw "Missing product member $file $member" }
             foreach ($node in $nodes) { $node.ToString() }
@@ -83,17 +89,32 @@ function Build-Runner($label, $revision, $current) {
     }
     $exe = Join-Path $run.Scratch "$label.exe"
     $args = @('/nologo','/langversion:5','/codepage:65001','/nowarn:0649,0169,0414',"/out:$exe",$generated,$fixture) + $sources
-    if($current){ $args+='/define:PR09' }
+    if($HotPaths -and $current){$args+=@('/define:PR09;PR09_HOT',(Join-Path $PSScriptRoot CompatRecoveryHotTests.cs))}
+    elseif($current){ $args+='/define:PR09' }
     $compile = Invoke-OfflineFixtureProcess $run "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" $args "compile-$label"
     if ($compile.ExitCode) { throw "Fixture did not compile (not a behavioral control):`n$($compile.Text)" }
     return $exe
 }
 try {
+    if($EscrowOnly){
+        $runner=Build-Runner 'escrow' $SourceRevision $true
+        $test=Invoke-OfflineFixtureProcess $run $runner @('escrow') 'escrow'; $test.Text
+        if($test.Text -notmatch '(?m)^PR09-ESCROW checks=\d+ failures=\d+'){throw 'Missing escrow summary'}
+        exit $test.ExitCode
+    }
     # The old bytes are produced by a separate executable compiled entirely from the PR08 tree;
     # neither a hand-written record nor a candidate with its marker stripped is a legacy writer.
     $writer = Build-Runner 'pr08' $base $false
     $write = Invoke-OfflineFixtureProcess $run $writer @('write-legacy') 'write-legacy'
     if ($write.ExitCode) { throw "Legacy writer failed:`n$($write.Text)" }
+    if($HotPaths){
+        # Only generate the selected legacy samples; do not rerun the 114-case regression.
+        $runner = Build-Runner 'hot' $SourceRevision $true
+        $test = Invoke-OfflineFixtureProcess $run $runner @('hot') 'hot'
+        $test.Text
+        if ($test.Text -notmatch '(?m)^PR09-HOT checks=\d+ failures=\d+') {throw 'Missing hot-path summary'}
+        exit $test.ExitCode
+    }
     $runner = if ($BaselineControl) { $writer } else { Build-Runner 'selected' $SourceRevision $true }
     $test = Invoke-OfflineFixtureProcess $run $runner @('exercise') 'exercise'
     $test.Text
