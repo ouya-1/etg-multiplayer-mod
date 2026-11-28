@@ -11,10 +11,13 @@ namespace UnityEngine
     }
 }
 
-public class PassiveItem { }
+public class PickupObject { public int PickupObjectId; }
+public class Gun : PickupObject { }
+public class PlayerItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public class PassiveItem : PickupObject { }
 public sealed class BlankModificationItem : PassiveItem
 {
-    public int PickupObjectId;
     public string name;
     public bool MakeBlankDealDamage;
     public float BlankDamage, BlankDamageRadius, BlankStunTime;
@@ -62,6 +65,7 @@ namespace EtgMultiplayer
             catch (WireAssertion failure) { wireFailures++; Console.WriteLine("FAIL " + name + " " + failure.Message); }
             catch (Exception error) { wireErrors++; Console.WriteLine("ERROR " + name + " " + error); }
         }
+        private CompatPickupWireMap pickupWireMap;
         private readonly List<byte[]> sentReferences = new List<byte[]>();
         private BlankEffectSpec executedCapability;
         private void SendWorldPacket(byte[] packet, PeerHandle target)
@@ -84,13 +88,25 @@ namespace EtgMultiplayer
             public byte[] request;
             public PendingBlankRequest pending;
         }
+        private static readonly List<int> stockIds = new List<int>();
+        private static CompatPickupWireMap DirectoryFor(int extraA, int extraB)
+        {
+            var slots = new List<PickupObject>(new PickupObject[950]);
+            foreach (int id in stockIds) slots[id] = new BlankModificationItem { PickupObjectId = id };
+            var keys = new CompatPickupCatalog();
+            keys.Register("mod:a", extraA); keys.Register("mod:b", extraB);
+            slots[extraA] = new BlankModificationItem { PickupObjectId = extraA };
+            slots[extraB] = new BlankModificationItem { PickupObjectId = extraB };
+            return CompatPickupWireMap.Build(slots, keys);
+        }
         private static int[] DistinctIds(int count)
         {
             int[] identifiers = new int[count];
-            for (int index = 0; index < count; index++) identifiers[index] = 100 + index;
+            // The full-size case uses 255 real stock slots, not every integer in a range.
+            for (int index = 0; index < count; index++) identifiers[index] = stockIds[index];
             return identifiers;
         }
-        private static Exchange Fresh(int[] identifiers)
+        private static Exchange Fresh(int[] identifiers, bool reverse = false)
         {
             Time.unscaledTime = 10f;
             PickupObjectDatabase.Items.Clear();
@@ -112,6 +128,8 @@ namespace EtgMultiplayer
             exchange.host = new EtgMultiplayerPlugin { hosting = true };
             exchange.host.ClearManualPeer();
             exchange.client = new EtgMultiplayerPlugin { mySlot = 1 };
+            exchange.client.pickupWireMap = reverse ? DirectoryFor(940,830) : DirectoryFor(830,940);
+            exchange.host.pickupWireMap = reverse ? DirectoryFor(830,940) : DirectoryFor(940,830);
             exchange.client.SetManualPeer(new PeerHandle(9));
             exchange.peer = new Peer();
             exchange.host.peers.Add(exchange.peer.handle, exchange.peer);
@@ -215,7 +233,7 @@ namespace EtgMultiplayer
         }
         private static void ExactDuplicate()
         {
-            Exchange exchange = Fresh(new[] { 100, 101, 100, 103, 104, 104 });
+            Exchange exchange = Fresh(new[] { 321, 322, 321, 343, 344, 344 });
             Receive(exchange, exchange.request);
             PendingBlankReplay admitted = exchange.host.pendingBlankReplays[0];
             Receive(exchange, (byte[])exchange.request.Clone());
@@ -300,15 +318,45 @@ namespace EtgMultiplayer
                 && observer.BlankRelayReceiver(0).StateOfSequence(1) == TxnState.Executed,
                 "Other receiver did not replay the empty relay exactly once.");
         }
-        public static int RunBlankCapabilityWireCases()
+        private static void CrossLayout(bool reverse)
         {
+            int sender = reverse ? 940 : 830, local = reverse ? 830 : 940;
+            Exchange e = Fresh(new[] {sender, sender}, reverse);
+            var expected = new BlankModificationItem { PickupObjectId = local, name = "mod:a", MakeBlankDealDamage = true, BlankDamage = 3f };
+            var decoy = new BlankModificationItem { PickupObjectId = sender, name = "mod:b", MakeBlankDealDamage = true, BlankDamage = 11f };
+            PickupObjectDatabase.Items.Clear();
+            PickupObjectDatabase.Items.Add(local, expected); PickupObjectDatabase.Items.Add(sender, decoy);
+            Receive(e, e.request); Execute(e);
+            var spec = e.host.executedCapability;
+            Require(spec != null && spec.items.Count == 2 && spec.items[0] == expected && spec.items[1] == expected && spec.damage == 6f,
+                "Expected two mod:a modifiers; actual damage=" + (spec == null ? "none" : spec.damage.ToString()));
+            Require(BitConverter.ToInt32(e.request, BlankCapabilityIdsOffset) == 824, "Client sent its own DB slot");
+            Receive(e, e.pending.packet);
+            Require(LastAck(e)[6] == BlankAckExecuted && e.host.effectCalls == 1, "Stable retry replayed the modifiers");
+        }
+        public static int RunBlankCapabilityWireCases(string stock)
+        {
+            foreach (string id in stock.Split(',')) stockIds.Add(int.Parse(id));
+            Case("cross-layout-a-to-b", delegate { CrossLayout(false); });
+            Case("cross-layout-b-to-a", delegate { CrossLayout(true); });
+            Case("unknown-sender-id-is-not-stock", delegate {
+                var e = Fresh(new[] {900});
+                Receive(e, e.request); Execute(e);
+                Require(e.host.executedCapability == null && e.host.blankCapabilityRejected == 1, "Unregistered sender modifier executed");
+            });
+            Case("raw-local-id-is-not-a-wire-reference", delegate {
+                var e = Fresh(new[] {940});
+                Array.Copy(BitConverter.GetBytes(940), 0, e.request, BlankCapabilityIdsOffset, 4);
+                Receive(e, e.request); Execute(e);
+                Require(e.host.executedCapability == null && e.host.blankCapabilityRejected == 1, "Host picked a valid local item using a nonexistent wire slot");
+            });
             for (int count = 0; count <= 4; count++)
             {
                 int captured = count;
                 Case("compatible-count-" + captured, delegate { RoundTrip(DistinctIds(captured), 52); });
             }
             Case("six-id-roundtrip", delegate { RoundTrip(DistinctIds(6), 60); });
-            Case("repeated-id-roundtrip", delegate { RoundTrip(new[] { 100, 101, 100, 103, 104, 104 }, 60); });
+            Case("repeated-id-roundtrip", delegate { RoundTrip(new[] { 321, 322, 321, 343, 344, 344 }, 60); });
             Case("maximum-255-roundtrip", delegate { RoundTrip(DistinctIds(255), 1056); });
             foreach (int count in new[] { 0, 4, 6, 255 })
             {
@@ -352,5 +400,5 @@ namespace EtgMultiplayer
 
 public static class BlankCapabilityWireMain
 {
-    public static int Main() { return EtgMultiplayer.EtgMultiplayerPlugin.RunBlankCapabilityWireCases(); }
+    public static int Main(string[] args) { return EtgMultiplayer.EtgMultiplayerPlugin.RunBlankCapabilityWireCases(args[0]); }
 }
