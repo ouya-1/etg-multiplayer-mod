@@ -35,7 +35,7 @@ $modText = Read-SourceFile 'src/EtgMultiplayerMod.cs'
 $wiringFailures = New-Object System.Collections.Generic.List[string]
 if ($null -eq $coreText) { $wiringFailures.Add('MISSING:src/EtgMultiplayerCompatAttachedVfx.cs') }
 if ($null -eq $bridgeText) { $wiringFailures.Add('MISSING:src/EtgMultiplayerCompatAttachedVfxBridge.cs') }
-if ($null -eq $protocolText -or -not $protocolText.Contains('public const int CompatibilityRevision = 383;')) {
+if ($null -eq $protocolText -or -not $protocolText.Contains('public const int CompatibilityRevision = 384;')) {
     $wiringFailures.Add('PROTOCOL:CompatibilityRevision_changed')
 }
 if ($null -eq $policyText -or -not $policyText.Contains('Row(0x3B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CompatAttachedVfxWire.Message")')) {
@@ -56,6 +56,12 @@ if ($null -eq $modText -or -not $modText.Contains('InstallCompatAttachedVfxHooks
 }
 if ($null -ne $bridgeText -and [regex]::IsMatch($bridgeText, 'CompatAttachedVfxPostfix\s*\([^)]*__state')) {
     $wiringFailures.Add('BRIDGE:forbidden___state_on_PlayEffectOnActor')
+}
+if ($null -eq $bridgeText -or -not $bridgeText.Contains('BindDefaultAttachedVfxVisualAssetFallback()') `
+    -or -not $bridgeText.Contains('TryGetVisualAssetKey(') `
+    -or -not $bridgeText.Contains('TryResolveVisualAsset<GameObject>(') `
+    -or -not $bridgeText.Contains('TryResolveVisualAssetDigest<GameObject>(')) {
+    $wiringFailures.Add('BRIDGE:missing_pr12_visual_asset_fallback')
 }
 
 if ($wiringFailures.Count -gt 0) {

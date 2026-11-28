@@ -4,10 +4,12 @@
 // effect key, sequence, and pure visual placement parameters (offset, rotation,
 // flags). Never invokes item callbacks on replay.
 //
-// Decoupled from PR12: uses ICompatAttachedVfxResolver / CompatAttachedVfxLocalResolver
-// so PR12 can plug in its formal resource registry via CompatApi.SetAttachedVfxResolver.
+// Integrated with PR12: uses ICompatAttachedVfxResolver / CompatAttachedVfxLocalResolver
+// with default fallback wired to PR12 CompatApi local visual asset registry
+// (src/EtgMultiplayerCompatVisualAssets.cs) in the Unity build, while staying
+// Unity-free for offline CLR tests.
 //
-// Wire layout (opcode 0x3B, floor-scoped event):
+// Wire layout (final opcode 0x3B, floor-scoped event; avoids 0x38-0x3A and 0xC5):
 //   Header 8B: [0..3] magic | [4] 0x3B | [5] count (1..MaxRecords)
 //              | [6] ownerSlot (0..3) | [7] revision
 //   Record 96B:
@@ -29,7 +31,7 @@ namespace EtgMultiplayer
 {
     public static partial class CompatApi
     {
-        private static readonly CompatAttachedVfxLocalResolver DefaultAttachedVfxResolver
+        internal static readonly CompatAttachedVfxLocalResolver DefaultAttachedVfxResolver
             = new CompatAttachedVfxLocalResolver();
         private static ICompatAttachedVfxResolver attachedVfxResolver = DefaultAttachedVfxResolver;
 
@@ -39,7 +41,7 @@ namespace EtgMultiplayer
         }
 
         /// <summary>Register a local attached VFX prefab by stable key (namespace:name).
-        /// Lightweight local entry point; PR12 can swap the resolver via SetAttachedVfxResolver.</summary>
+        /// Unregistered prefabs automatically fall back to the PR12 CompatApi visual asset registry.</summary>
         public static bool RegisterAttachedVfx(string effectKey, object prefab, bool coveredByExistingChannel)
         {
             return DefaultAttachedVfxResolver.Register(effectKey, prefab, coveredByExistingChannel);
@@ -55,8 +57,8 @@ namespace EtgMultiplayer
             return DefaultAttachedVfxResolver.MarkCoveredByExistingChannel(effectKey);
         }
 
-        /// <summary>Replace the local resolver (e.g. PR12 formal resource registry hookup).
-        /// Passing null restores the built-in local resolver.</summary>
+        /// <summary>Replace the active resolver. Passing null restores the default local resolver
+        /// (with PR12 visual asset registry fallback).</summary>
         public static void SetAttachedVfxResolver(ICompatAttachedVfxResolver resolver)
         {
             attachedVfxResolver = resolver ?? DefaultAttachedVfxResolver;
@@ -85,8 +87,12 @@ namespace EtgMultiplayer
         private readonly Dictionary<string, Entry> byKey = new Dictionary<string, Entry>(StringComparer.Ordinal);
         private readonly Dictionary<object, Entry> byPrefab = new Dictionary<object, Entry>();
 
+        public delegate bool ExternalKeyBytesLookupHandler(byte[] buffer, int offset, int length,
+            out string effectKey, out object prefab);
+
         public Func<object, string> ExternalKeyLookup;
         public Func<string, object> ExternalPrefabLookup;
+        public ExternalKeyBytesLookupHandler ExternalKeyBytesLookup;
         public Func<object, string, bool> ExternalCoveredCheck;
 
         public bool Register(string effectKey, object prefab, bool coveredByExistingChannel)
@@ -221,6 +227,21 @@ namespace EtgMultiplayer
                     prefab = entry.Prefab;
                     return prefab != null;
                 }
+            }
+
+            ExternalKeyBytesLookupHandler externalBytes = ExternalKeyBytesLookup;
+            if (externalBytes != null)
+            {
+                string resolvedKey;
+                object resolvedPrefab;
+                if (externalBytes(buffer, offset, length, out resolvedKey, out resolvedPrefab)
+                    && resolvedPrefab != null && CompatAttachedVfxWire.IsValidEffectKey(resolvedKey))
+                {
+                    effectKey = resolvedKey;
+                    prefab = resolvedPrefab;
+                    return true;
+                }
+                return false;
             }
 
             Func<string, object> external = ExternalPrefabLookup;

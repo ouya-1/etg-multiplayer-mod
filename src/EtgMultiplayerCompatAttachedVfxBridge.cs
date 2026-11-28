@@ -9,6 +9,81 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    public static partial class CompatApi
+    {
+        static CompatApi()
+        {
+            BindDefaultAttachedVfxVisualAssetFallback();
+        }
+
+        internal static void BindDefaultAttachedVfxVisualAssetFallback()
+        {
+            if (DefaultAttachedVfxResolver.ExternalKeyLookup == null)
+                DefaultAttachedVfxResolver.ExternalKeyLookup = LookupPr12VisualAssetKey;
+            if (DefaultAttachedVfxResolver.ExternalPrefabLookup == null)
+                DefaultAttachedVfxResolver.ExternalPrefabLookup = LookupPr12VisualAssetPrefab;
+            if (DefaultAttachedVfxResolver.ExternalKeyBytesLookup == null)
+                DefaultAttachedVfxResolver.ExternalKeyBytesLookup = TryLookupPr12VisualAssetByKeyBytes;
+        }
+
+        private static string LookupPr12VisualAssetKey(object prefab)
+        {
+            if (VisualAssets.Count == 0) return null;
+            GameObject go = prefab as GameObject;
+            if (go == null) return null;
+            string key;
+            return TryGetVisualAssetKey(go, out key) ? key : null;
+        }
+
+        private static object LookupPr12VisualAssetPrefab(string effectKey)
+        {
+            if (VisualAssets.Count == 0 || string.IsNullOrEmpty(effectKey)) return null;
+            GameObject go;
+            return TryResolveVisualAsset<GameObject>(effectKey, out go) ? go : null;
+        }
+
+        // Zero-allocation hot-path resolution against PR12 CompatApi.VisualAssets using
+        // FNV-1a 64-bit digest + exact ASCII verification.
+        private static bool TryLookupPr12VisualAssetByKeyBytes(byte[] buffer, int offset, int length,
+            out string effectKey, out object prefab)
+        {
+            effectKey = null;
+            prefab = null;
+            if (VisualAssets.Count == 0 || buffer == null || offset < 0
+                || length < CompatAttachedVfxWire.KeyMin || length > CompatAttachedVfxWire.KeyMax
+                || offset > buffer.Length - length)
+                return false;
+
+            ulong digest = 14695981039346656037UL;
+            for (int i = 0; i < length; ++i)
+            {
+                byte b = buffer[offset + i];
+                if (b >= (byte)'A' && b <= (byte)'Z') b = (byte)(b + 32);
+                digest ^= b;
+                digest *= 1099511628211UL;
+            }
+
+            GameObject go;
+            if (!TryResolveVisualAssetDigest<GameObject>(digest, out go) || go == null)
+                return false;
+
+            string canonicalKey;
+            if (!TryGetVisualAssetKey(go, out canonicalKey) || canonicalKey == null || canonicalKey.Length != length)
+                return false;
+
+            for (int i = 0; i < length; ++i)
+            {
+                byte b = buffer[offset + i];
+                if (b >= (byte)'A' && b <= (byte)'Z') b = (byte)(b + 32);
+                if ((byte)canonicalKey[i] != b) return false;
+            }
+
+            effectKey = canonicalKey;
+            prefab = go;
+            return true;
+        }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private static readonly Dictionary<Type, FieldInfo[]> compatAttachedVfxFields
@@ -23,6 +98,7 @@ namespace EtgMultiplayer
         {
             compatAttachedVfxHooksReady = false;
             compatAttachedVfxFields.Clear();
+            CompatApi.BindDefaultAttachedVfxVisualAssetFallback();
             compatAttachedVfxRelay.ResetSession();
             if (compatAttachedVfxReplayAction == null)
                 compatAttachedVfxReplayAction = ReplayCompatAttachedVfxVisual;

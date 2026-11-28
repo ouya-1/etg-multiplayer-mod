@@ -222,14 +222,33 @@ public static class CompatAttachedVfxTests
         Check(local.TryResolvePrefab("mod_x:spark", out resolvedPrefab) && ReferenceEquals(resolvedPrefab, p1),
             "resolve prefab by key");
 
-        // Pluggable PR12 delegate hookup
+        // Pluggable PR12 delegate hookup (including zero-alloc key-bytes fallback)
         FakePrefab pr12Prefab = new FakePrefab("pr12_burst");
+        int stringFallbackCalls = 0;
         local.ExternalKeyLookup = delegate(object obj) { return ReferenceEquals(obj, pr12Prefab) ? "pr12:burst" : null; };
-        local.ExternalPrefabLookup = delegate(string k) { return k == "pr12:burst" ? pr12Prefab : null; };
+        local.ExternalPrefabLookup = delegate(string k) { stringFallbackCalls++; return k == "pr12:burst" ? pr12Prefab : null; };
+        local.ExternalKeyBytesLookup = delegate(byte[] buf, int off, int len, out string key, out object prefab)
+        {
+            const string expected = "pr12:burst";
+            key = null;
+            prefab = null;
+            if (len != expected.Length) return false;
+            for (int i = 0; i < len; i++)
+                if (buf[off + i] != (byte)expected[i]) return false;
+            key = expected;
+            prefab = pr12Prefab;
+            return true;
+        };
         Check(local.TryResolveEffectKey(pr12Prefab, out resolvedKey) && resolvedKey == "pr12:burst",
             "external delegate resolves key");
         Check(local.TryResolvePrefab("pr12:burst", out resolvedPrefab) && ReferenceEquals(resolvedPrefab, pr12Prefab),
             "external delegate resolves prefab");
+        byte[] pr12KeyBytes = System.Text.Encoding.ASCII.GetBytes("pr12:burst");
+        int beforeFallbackCalls = stringFallbackCalls;
+        Check(local.TryResolveKeyBytes(pr12KeyBytes, 0, pr12KeyBytes.Length, out resolvedKey, out resolvedPrefab)
+            && resolvedKey == "pr12:burst" && ReferenceEquals(resolvedPrefab, pr12Prefab)
+            && stringFallbackCalls == beforeFallbackCalls,
+            "external key-bytes delegate resolves without string fallback");
 
         // CompatApi swap and restore
         CompatApi.SetAttachedVfxResolver(local);
