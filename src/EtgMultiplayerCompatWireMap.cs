@@ -73,7 +73,8 @@ namespace EtgMultiplayer
             // Bit 0 alone was the unmerged candidate without a directory trailer.
             const ulong groundPickupWireIds = (1UL << 0) | (1UL << 1);
             const ulong weaponWireIds = 1UL << 2; // PR05 still used local gun IDs on these channels.
-            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds;
+            const ulong equipmentWireIds = 1UL << 3; // PR06 still published local inventory and active-item IDs.
+            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds | equipmentWireIds;
             return map;
         }
 
