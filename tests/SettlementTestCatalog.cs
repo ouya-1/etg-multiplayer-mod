@@ -4,7 +4,7 @@ namespace EtgMultiplayer
     using System.Globalization;
 
     // Only the installed game objects are synthetic. Both fixture peers use the product catalog and map.
-    internal class PickupObject { public int PickupObjectId; }
+    public class PickupObject { public int PickupObjectId; }
     internal class Gun : PickupObject { }
     internal class PlayerItem : PickupObject { }
     internal class PassiveItem : PickupObject { }

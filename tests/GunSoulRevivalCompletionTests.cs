@@ -827,7 +827,9 @@ namespace EtgMultiplayer
             Check(protectedSlots.Count > 0 && protectedSlots[0] == 1,
                 "disconnect begins world recovery before clearing the client slot");
             byte[] hello = helloPackets[0];
-            Check(helloTargets[0].Equals(manualPeer) && hello.Length == ContentManifest.HelloSize
+            Check(helloTargets[0].Equals(manualPeer) && hello.Length == ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes
+                && BitConverter.ToUInt64(hello, ContentManifest.HelloSize) == pickupWireMap.CatalogStamp
+                && BitConverter.ToUInt64(hello, ContentManifest.HelloSize + 8) == pickupWireMap.LayoutStamp
                 && BitConverter.ToUInt32(hello, 0) == Magic && hello[4] == MsgHello && hello[5] == 0
                 && hello[6] == ProtocolRevision, "real Hello serializes the unassigned slot for the same host");
             Check(PacketGuid(hello, 8) == participantId && PacketGuid(hello, 24) == connectionProcessId

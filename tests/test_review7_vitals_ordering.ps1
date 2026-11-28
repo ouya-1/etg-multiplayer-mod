@@ -20,7 +20,7 @@ $whole = @('EtgMultiplayerMeterWire.cs', 'EtgMultiplayerVitalsEquipmentWire.cs')
 $mapped = if ($SourceRevision) { (git -C $project ls-tree --name-only $SourceRevision -- src/EtgMultiplayerCompatEquipmentRefs.cs) } else { Test-Path (Join-Path $project 'src/EtgMultiplayerCompatEquipmentRefs.cs') }
 if ($mapped) {
     $whole += @('EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatEquipmentRefs.cs')
-    $sources.Add([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs')))
+    $sources.Add([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompatConsumableTypes.cs')))
 }
 foreach ($sourceName in @($selections.Keys) + $whole) {
     if ($SourceRevision) {

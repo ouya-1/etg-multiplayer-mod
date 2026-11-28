@@ -87,7 +87,11 @@ namespace EtgMultiplayer
 
         private static byte[] AdmissionHello(Guid identity, Guid process, Guid attempt, uint content = 123)
         {
+#if STOCK_CATALOG_HELLO
+            byte[] packet = StockHelloPacket(ContentManifest.HelloSize);
+#else
             byte[] packet = new byte[ContentManifest.HelloSize];
+#endif
             Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
             packet[4] = 1;
             packet[6] = ProtocolRevision;

@@ -19,4 +19,7 @@ if ($wire.Contains('CompatPickupWireMap')) {
         Get-ProductNamespace $name
     }
     [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SettlementTestCatalog.cs'))
+    'namespace EtgMultiplayer {'
+    [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'))
+    '}'
 }

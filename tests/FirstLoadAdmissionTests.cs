@@ -92,7 +92,11 @@ namespace EtgMultiplayer
         }
         private static byte[] Hello(Guid identity, Guid process)
         {
+#if STOCK_CATALOG_HELLO
+            byte[] packet = StockHelloPacket(ContentManifest.HelloSize);
+#else
             byte[] packet = new byte[ContentManifest.HelloSize];
+#endif
             Array.Copy(BuildPacket(MsgHello, 0, Vector3.zero, ProtocolRevision), packet, PacketSize);
             Array.Copy(identity.ToByteArray(), 0, packet, 8, 16);
             Array.Copy(process.ToByteArray(), 0, packet, 24, 16);

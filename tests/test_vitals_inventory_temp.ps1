@@ -86,7 +86,7 @@ if ($Control -eq 'Current') {
     foreach ($name in 'CompatWireMap','CompatPickups','CompatCatalogHello','CompatEquipmentRefs') {
         $inputs += Join-Path $project "src/EtgMultiplayer$name.cs"
     }
-    $inputs += Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
+    $inputs += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
     # Known equipment families in the stock asset survey; omit holes and non-equipment pickups.
     $survey = [IO.File]::ReadAllText((Join-Path $project 'docs/current/gun-sync-discovery-20261017/resource-verification.json')) | ConvertFrom-Json
     $slots = ($survey.database.entries | Sort-Object index | ForEach-Object {

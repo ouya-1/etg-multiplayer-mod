@@ -211,7 +211,7 @@ try {
             '/main:EtgMultiplayer.PlayerMeshOwnerTests', "/out:$executable",
             "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
         if ($control -eq 'candidate') {
-            $arguments += @('/define:MESH_OWNER_1089', (Join-Path $project 'src/EtgMultiplayerCompatCatalogHello.cs'),
+            $arguments += @('/define:MESH_OWNER_1089,STOCK_CATALOG_HELLO', (Join-Path $project 'src/EtgMultiplayerCompatCatalogHello.cs'),
                 (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'))
         }
         $arguments += $fixtures + @($meshPath, $leasePath, $productPath, $admissionProduct)

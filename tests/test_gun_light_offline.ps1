@@ -116,7 +116,8 @@ try {
     [IO.File]::WriteAllText((Join-Path $run.Scratch 'GunLightVisual.cs'), $visualText)
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     $exe = Join-Path $run.Scratch 'GunLightOffline.exe'
-    $sources = @((Join-Path $PSScriptRoot 'GunLightFixture.cs'), (Join-Path $run.Scratch 'GunNative.cs'),
+    $sources = @((Join-Path $PSScriptRoot 'GunLightFixture.cs'), (Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'),
+        (Join-Path $run.Scratch 'GunNative.cs'),
         (Join-Path $run.Scratch 'ProjectileModuleNative.cs'), (Join-Path $run.Scratch 'ObjectHeightControllerNative.cs'),
         (Join-Path $run.Scratch 'WireMagic.cs'), (Join-Path $run.Scratch 'GunLightResources.cs'),
         (Join-Path $productSource 'GunLightWire.cs'), (Join-Path $productSource 'EtgMultiplayerProjectileWire.cs'),

@@ -166,7 +166,7 @@ try {
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     $core = Join-Path $GameRoot 'BepInEx/core'
     $exe = Join-Path $run.Scratch 'InstantSingleVisualOffline.exe'
-    $sources = @((Join-Path $PSScriptRoot 'InstantSingleVisualFixture.cs'),
+    $sources = @((Join-Path $PSScriptRoot 'InstantSingleVisualFixture.cs'), (Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'),
         (Join-Path $run.Scratch 'InstantDamageOneEnemyProjectile.cs'), (Join-Path $run.Scratch 'GameActorActual.cs'),
         (Join-Path $run.Scratch 'NativeSpawnVFX.cs'),
         (Join-Path $run.Scratch 'ProtocolMagic.cs'), (Join-Path $run.Scratch 'InstantSingleResource.cs'),

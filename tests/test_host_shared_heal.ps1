@@ -133,7 +133,7 @@ $sources += Join-Path $PSScriptRoot 'HostSharedHealTests.cs'
 $defines = 'ACTIVE_ITEM_RETIREMENT_WINDOW'
 if ($pieces -match 'private int ActiveItemWireId\(') {
     $defines += ';INSTALLED_PICKUP_FIXTURE'
-    $sources += Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
+    $sources += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
     foreach ($name in 'CompatWireMap','CompatCatalogHello','CompatPickups') {
         $sources += Write-Generated "$name.cs" (Read-Source "src/EtgMultiplayer$name.cs")
     }

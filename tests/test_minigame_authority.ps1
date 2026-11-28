@@ -40,7 +40,7 @@ $field = @(Select-String -LiteralPath (Join-Path $project 'src\EtgMultiplayerIde
 if ($field.Count -ne 1) { throw 'Product pickupWireMap field not found.' }
 $boundary = Join-Path $run 'PunchoutMapField.cs'
 [IO.File]::WriteAllText($boundary, "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $($field[0].Line) } }")
-$runtimeSources += $boundary
+$runtimeSources += $boundary, (Join-Path $PSScriptRoot 'CompatConsumableTypes.cs')
 $runtimeFixture = Join-Path $PSScriptRoot 'MinigameAuthorityRuntimeTests.cs'
 $runtimeExe = Join-Path $run 'MinigameAuthorityRuntimeTests.exe'
 & $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$runtimeExe" `

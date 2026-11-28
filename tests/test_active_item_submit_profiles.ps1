@@ -631,7 +631,7 @@ function Invoke-CaseChildrenInner([string]$name, [string]$source, [string]$build
     $compile = New-TrackedChild -file $csc -workingDirectory $project -timeoutMs $CompileTimeoutMs -arguments @(
         '-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
         ("-out:" + $exe), ("-r:" + $systemDll), ("-r:" + $systemCore), '-define:INSTALLED_PICKUP_FIXTURE', $source, $frozenFixture,
-        (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'), (Join-Path $frozenSrc 'EtgMultiplayerCompatWireMap.cs'),
+        (Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'), (Join-Path $frozenSrc 'EtgMultiplayerCompatWireMap.cs'),
         (Join-Path $frozenSrc 'EtgMultiplayerCompatPickups.cs'), (Join-Path $frozenSrc 'EtgMultiplayerCompatCatalogHello.cs'))
     Complete-TrackedChild $compile $DrainMs
     $record.compiler = $compile.record
