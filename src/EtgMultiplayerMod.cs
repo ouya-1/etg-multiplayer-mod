@@ -1610,6 +1610,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Dagger reticle hooks failed: " + e); }
                 try { InstallNativeExplosionHooks(h); }
                 catch (Exception e) { LogBoth("Native explosion hooks failed: " + e); }
+                try { InstallCompatExploderVfxHooks(h); }
+                catch (Exception e) { LogBoth("Compat exploder VFX hooks failed: " + e); }
                 InstallFuselierTrapHooks(h);
                 try { InstallBashelliskDeathCapture(h); }
                 catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
@@ -5745,6 +5747,7 @@ namespace EtgMultiplayer
             ClearStatusCrystals();
             ClearKeybulletFades();
             ClearEnemyExplosionVisuals();
+            ClearCompatExploderVfx();
             ClearFuselierTraps();
             ClearBashelliskDeathCaptures();
             ClearDemonWallDeathCaptures();
@@ -7112,7 +7115,7 @@ namespace EtgMultiplayer
                 || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message
                 || type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose
-                || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
+                || type == EnemyExplosionWire.Message || type == CompatExploderVfxWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == ReinforcementVfxWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == ProjectileReflectionTransportWire.Message
@@ -7649,6 +7652,7 @@ namespace EtgMultiplayer
             else if (type == DemonWallDeathWire.Message) { if (IsClient) HandleDemonWallDeath(data); }
             else if (type == HelicopterDeathWire.Message) { if (IsClient) ApplyHelicopterDeath(data); }
             else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
+            else if (type == CompatExploderVfxWire.Message) { if (IsClient) HandleCompatExploderVfx(data); }
             else if (type == FuselierTrapWire.Message) { if (IsClient) HandleFuselierTraps(data); }
             else if (type == ReinforcementVfxWire.Message) { if (IsClient) HandleReinforcementVfx(data); }
             else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
@@ -8068,6 +8072,8 @@ namespace EtgMultiplayer
                     return HelicopterDeathWire.Valid(data, ProtocolRevision);
                 case EnemyExplosionWire.Message:
                     return EnemyExplosionWire.Valid(data, ProtocolRevision);
+                case CompatExploderVfxWire.Message:
+                    return CompatExploderVfxWire.Valid(data, ProtocolRevision);
                 case AuthoredAudioDeliveryWire.Message:
                 case AuthoredAudioDeliveryWire.AckMessage:
                     return AuthoredAudioDeliveryWire.Validate(data, ProtocolRevision);
