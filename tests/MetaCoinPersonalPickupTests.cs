@@ -119,14 +119,16 @@ namespace EtgMultiplayer
         private void LogBoth(string text) { }
         private sealed class CoinRemoveResend { }
         private sealed class CoinClaimTransaction { }
-        private void CreateCoinReplica(WorldCoin coin)
+        private static readonly CurrencyPickup MetaTemplate = new CurrencyPickup { PickupObjectId = 297, IsMetaCurrency = true };
+        private static CurrencyPickup CoinPickupFromWire(ushort id) { return id == 297 ? MetaTemplate : null; }
+        private void CreateCoinReplica(WorldCoin coin, CurrencyPickup template)
         {
             replicasCreated++;
-            CurrencyPickup replica = new CurrencyPickup { IsMetaCurrency = true, currencyValue = coin.amount };
+            CurrencyPickup replica = new CurrencyPickup { PickupObjectId = template.PickupObjectId, IsMetaCurrency = template.IsMetaCurrency, currencyValue = coin.amount };
             replica.transform.position = new Vector3(coin.position.x, coin.position.y, 0f);
             replica.gameObject.components[typeof(CurrencyPickup)] = replica;
             coin.pickup = replica;
-            coin.isMeta = true;
+            coin.isMeta = replica.IsMetaCurrency;
             coinIdByObject[replica.GetInstanceID()] = coin.coinId;
         }
         private void DestroyCoinReplica(uint coinId)
@@ -164,7 +166,7 @@ namespace EtgMultiplayer
             packet[4] = MsgCoinSpawn;
             packet[5] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(coinId), 0, packet, 6, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)68), 0, packet, 10, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)297), 0, packet, 10, 2);
             Array.Copy(BitConverter.GetBytes((ushort)1), 0, packet, 12, 2);
             Array.Copy(BitConverter.GetBytes(pos.x), 0, packet, 14, 4);
             Array.Copy(BitConverter.GetBytes(pos.y), 0, packet, 18, 4);
@@ -178,7 +180,7 @@ namespace EtgMultiplayer
         {
             byte[] row = new byte[CoinBaselineCoinSize];
             Array.Copy(BitConverter.GetBytes(coinId), 0, row, 0, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)68), 0, row, 4, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)297), 0, row, 4, 2);
             Array.Copy(BitConverter.GetBytes((ushort)1), 0, row, 6, 2);
             Array.Copy(BitConverter.GetBytes(pos.x), 0, row, 8, 4);
             Array.Copy(BitConverter.GetBytes(pos.y), 0, row, 12, 4);
@@ -237,7 +239,7 @@ namespace EtgMultiplayer
 
             // MsgCoinBaseline from host (where coin 101 is still live for another peer) must succeed
             // cleanly WITHOUT re-spawning coin 101.
-            bool complete = client.ApplyLiveCoinBaseline(BaselineRow(101u, 3u, new Vector2(11f, 13f), 1), 0, 1);
+            bool complete = client.ApplyLiveCoinBaseline(BaselineRow(101u, 3u, new Vector2(11f, 13f), 1), 0, 1, new[] { MetaTemplate });
             Check(complete && client.replicasCreated == 1 && !client.worldCoins.ContainsKey(101u)
                 && client.baselineRequests == 0,
                 "client-baseline-does-not-recreate-collected-meta");

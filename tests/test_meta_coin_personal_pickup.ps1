@@ -44,7 +44,7 @@ foreach ($header in @(
     'private sealed class AnnouncedCoin',
     'private void OnNativeMetaPickup(CurrencyPickup coin, PlayerController player)',
     'private void HandleCoinSpawn(byte[] packet)',
-    'private bool ApplyLiveCoinBaseline(byte[] packet, int coinOffset, int coinCount)',
+    'private bool ApplyLiveCoinBaseline(',
     'private void WorldCoinReset()',
     'private void ClearWorldCoins()'
 )) {

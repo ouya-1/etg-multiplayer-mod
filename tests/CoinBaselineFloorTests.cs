@@ -16,6 +16,8 @@ namespace EtgMultiplayer
         private SendResult TrySendTo(byte[] packet, PeerHandle destination) { sent.Add(packet); return SendResult.Sent; }
         private void EnsureWireSession() { }
         private uint LocalOriginBinding() { return localOriginBinding; }
+        // This arrival schedule only supplies the stock copper prefab; external mapping is tested separately.
+        private CurrencyPickup CoinPickupFromWire(ushort id) { return id == 68 ? PickupObjectDatabase.GetById(68) as CurrencyPickup : null; }
         private bool TryRolloverHostCoins() { return false; } // far below the terminal revision limit
         private void RequestIncomePersist() { }
         private const uint Magic = WireProtocol.Magic;
