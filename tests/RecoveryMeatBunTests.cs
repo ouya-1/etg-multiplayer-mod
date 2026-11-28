@@ -26,7 +26,10 @@ namespace UnityEngine
 
 public class PickupObject { public int PickupObjectId; public GameObject gameObject = new GameObject(); }
 #if RECOVERY_PICKUP_REFS
-public class MetronomeItem : PassiveItem { }
+public class MetronomeItem : PassiveItem {
+    public virtual void MidGameSerialize(List<object> data) { }
+    public virtual void MidGameDeserialize(List<object> data) { }
+}
 public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class HealthPickup : PickupObject { }
 public class AmmoPickup : PickupObject { }

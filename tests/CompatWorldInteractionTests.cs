@@ -27,7 +27,12 @@ public static class SpawnManager { public static GameObject SpawnDebris(GameObje
 public class EphemeralObject {public enum EphemeralPriority {Critical}}
 public class DebrisObject {public bool shouldUseSRBMotion,canRotate;public float angularVelocity;public EphemeralObject.EphemeralPriority Priority;public void Trigger(Vector3 velocity,float height){}}
 public partial class Gun : PickupObject {} public class PassiveItem : PickupObject {} public partial class PlayerItem : PickupObject {}
-public class MetronomeItem : PassiveItem { }
+public class MetronomeItem : PassiveItem {
+    public virtual void MidGameDeserialize(List<object> data) { }
+#if !PR08_ADMISSION
+    public virtual void MidGameSerialize(List<object> data) { }
+#endif
+}
 #if !PR08_ADMISSION
 public class HealthPickup : PickupObject {} public class AmmoPickup : PickupObject {} public class KeyBulletPickup : PickupObject {}
 public class SilencerItem : PickupObject {} public class NPCCellKeyItem : PickupObject {}

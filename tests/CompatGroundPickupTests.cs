@@ -24,7 +24,10 @@ namespace EtgMultiplayer
             if (linkedGun.HasValue) { data.Add(linkedGun.Value); data.Add(kills); }
         }
     }
-    public class CustomMetronome : MetronomeItem { }
+    public class CustomMetronome : MetronomeItem
+    {
+        public override void MidGameDeserialize(List<object> data) { }
+    }
     public class OpaquePassive : PassiveItem
     {
         public override void MidGameSerialize(List<object> data) { data.Add(830); data.Add(830); }

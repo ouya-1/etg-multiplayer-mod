@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [string]$SourceRevision, [switch]$BaselineControl, [switch]$HotPaths, [switch]$EscrowOnly, [string]$OutputDirectory)
+param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [string]$SourceRevision, [switch]$BaselineControl, [switch]$HotPaths, [switch]$EscrowOnly, [string]$OutputDirectory, [string]$MetronomeSource)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $fixture = Join-Path $PSScriptRoot 'CompatRecoveryTests.cs'
@@ -52,6 +52,7 @@ function Build-Runner($label, $revision, $current) {
         $select.RecoveryState += ' RecoveryBodyFormat'; $select.NpcTradeStorage += ' WriteNpcTradeJournal ReadNpcTradeJournal'
         $select.HostContinuation+=' TryLoadBufferedHostCheckpoint'
     }
+    if($MetronomeSource){ $select.RecoveryState+=' DeserializeRecoveryItem' }
     if($HotPaths -and $current){
         $select.HostContinuation+=' TickHostContinuation BeginCheckpointNativeRestore CheckpointNativeRestore CheckpointNativeRestoreMatches RequireCheckpointNativeRestore FailCheckpointNativeRestore ReleaseCheckpointRecoveryProtection ValidateHostCheckpointAssets CheckpointNativeRestoreCapacity checkpointNativeRestores activeCheckpointNativeRestore'
         $select.NpcCheckpoint+=' ValidateNpcCheckpointRestore'; $select.RecoveryCommit='RecoveryBytesSame'
@@ -91,13 +92,29 @@ function Build-Runner($label, $revision, $current) {
     }
     $exe = Join-Path $run.Scratch "$label.exe"
     $args = @('/nologo','/langversion:5','/codepage:65001','/nowarn:0649,0169,0414',"/out:$exe",$generated,$fixture) + $sources
-    if($HotPaths -and $current){$args+=@('/define:PR09;PR09_HOT',(Join-Path $PSScriptRoot CompatRecoveryHotTests.cs))}
+    if($MetronomeSource){$args+=@('/define:PR09;METRONOME',(Join-Path $PSScriptRoot CompatMetronomeSubclassTests.cs),$nativeMetro)}
+    elseif($HotPaths -and $current){$args+=@('/define:PR09;PR09_HOT',(Join-Path $PSScriptRoot CompatRecoveryHotTests.cs))}
     elseif($current){ $args+='/define:PR09' }
     $compile = Invoke-OfflineFixtureProcess $run "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" $args "compile-$label"
     if ($compile.ExitCode) { throw "Fixture did not compile (not a behavioral control):`n$($compile.Text)" }
     return $exe
 }
 try {
+    if($MetronomeSource){
+        # Compile the installed game's two actual methods into both endpoints; only the owner/inventory is a fixture.
+        $ast=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-Path -LiteralPath $MetronomeSource))).GetRoot()
+        $methods=@($ast.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq 'MetronomeItem' -and $_.Identifier.ValueText -cin @('MidGameSerialize','MidGameDeserialize') })
+        if($methods.Count -ne 2){throw 'Metronome native source mismatch'}
+        $nativeMetro=Join-Path $run.Scratch NativeMetronome.cs
+        [IO.File]::WriteAllText($nativeMetro,'using System.Collections.Generic; public partial class MetronomeItem {'+($methods -join "`n")+'}')
+        $pr09=Build-Runner 'pr09' '6f2401b6' $true
+        $write=Invoke-OfflineFixtureProcess $run $pr09 @('write-metro') 'write-pr09-metro'
+        if($write.ExitCode){throw "PR09 writer failed: $($write.Text)"}
+        $runner=Build-Runner 'selected' $SourceRevision $true
+        $test=Invoke-OfflineFixtureProcess $run $runner @('check-metro') 'check-metro'; $test.Text
+        if($test.Text -notmatch '(?m)^METRO-SUBCLASS checks=\d+ failures=\d+'){throw 'Missing subclass result'}
+        exit $test.ExitCode
+    }
     if($EscrowOnly){
         $runner=Build-Runner 'escrow' $SourceRevision $true
         $test=Invoke-OfflineFixtureProcess $run $runner @('escrow') 'escrow'; $test.Text
