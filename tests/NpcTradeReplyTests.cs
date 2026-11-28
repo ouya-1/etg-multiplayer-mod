@@ -35,6 +35,8 @@ namespace EtgMultiplayer
             public byte[] transactions;
         }
 
+        // This reply/journal fixture treats equipment as opaque bytes, not as game assets.
+        private static readonly Func<byte[], bool, byte[]> NpcTradeEquipmentProjection = (bytes, toWire) => bytes;
         private readonly NpcTradeInbox npcTradeInbox = new NpcTradeInbox();
         private readonly Dictionary<string, float> npcTradeNextSend = new Dictionary<string, float>();
         private readonly Dictionary<NpcGunAction, NpcTradeAction> npcTradeActions = new Dictionary<NpcGunAction, NpcTradeAction>();

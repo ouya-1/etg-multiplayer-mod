@@ -398,11 +398,17 @@ namespace EtgMultiplayer
             report.Phase = data[20];
             report.HealthPct = data[21];
             report.KeysDropped = data[22];
-            int count = Math.Min(MaxParallelRewards, (int)data[23]);
-            report.Rewards = count == 0 ? null : new int[count];
-            for (int index = 0; index < count; index++)
-                report.Rewards[index] = BitConverter.ToInt32(data, 24 + index * 4);
+            report.Rewards = ReadRewards(data, Math.Min(MaxParallelRewards, (int)data[23]));
             return report;
+        }
+
+        internal static int[] ReadRewards(byte[] data, int count)
+        {
+            if (count == 0) return null;
+            int[] rewards = new int[count];
+            for (int index = 0; index < count; index++)
+                rewards[index] = BitConverter.ToInt32(data, 24 + index * 4);
+            return rewards;
         }
 
         public static byte[] BuildParallelStatus(uint sequence, byte revision,
@@ -481,11 +487,8 @@ namespace EtgMultiplayer
             terminal.TeamKeys = data[19];
             terminal.DoneMask = (byte)(data[20] & MaxSpectatorMask);
             terminal.WinMask = (byte)(data[21] & MaxSpectatorMask);
-            int count = Math.Min(MaxParallelRewards, (int)data[22]);
-            terminal.Rewards = count == 0 ? null : new int[count];
+            terminal.Rewards = ReadRewards(data, Math.Min(MaxParallelRewards, (int)data[22]));
             terminal.Flags = (byte)(data[23] & (TerminalFlagPlaceWonNpc | TerminalFlagPlaceLostNote));
-            for (int index = 0; index < count; index++)
-                terminal.Rewards[index] = BitConverter.ToInt32(data, 24 + index * 4);
             return terminal;
         }
 

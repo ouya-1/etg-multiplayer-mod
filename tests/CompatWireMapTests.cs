@@ -8,6 +8,7 @@ public class PickupObject { public int PickupObjectId; }
 public class Gun : PickupObject { }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 internal static class CompatWireMapTests
 {
     static int checks, failures;
@@ -45,6 +46,20 @@ internal static class CompatWireMapTests
         Check(current.HasExternal && !current.HasUnnamedExternal && prior.CatalogStamp==current.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"PR07 refuses PR06 external-equipment semantics");
         CompatCatalogHello.Write(offer,0,current.CatalogStamp,current.LayoutStamp);
         Check(!CompatCatalogHello.Matches(offer,0,true,prior.CatalogStamp,prior.LayoutStamp),"PR06 refuses PR07 external-equipment semantics");
+        var pr07 = Pr07PickupWireMap.Build(stockTable,named);
+        Check(pr07.CatalogStamp==current.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,pr07.CatalogStamp,pr07.LayoutStamp),"PR07 rejects PR08 external world-item semantics");
+        CompatCatalogHello.Write(offer,0,pr07.CatalogStamp,pr07.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"PR08 rejects PR07 external world-item semantics");
+        // The published draft advertised the world bit before it converted chest contents.
+        var boxed = new List<PickupObject>(stockTable);
+        while (boxed.Count <= 900) boxed.Add(null);
+        boxed[824] = new Gun {PickupObjectId=824}; boxed[900] = new Gun {PickupObjectId=900};
+        var boxKeys = new CompatPickupCatalog(); boxKeys.Register("mod:a",900); boxKeys.Register("mod:b",824);
+        var draft = WorldDraftPickupWireMap.Build(boxed,boxKeys); var ready = CompatPickupWireMap.Build(boxed,boxKeys);
+        CompatCatalogHello.Write(offer,0,ready.CatalogStamp,ready.LayoutStamp);
+        Check(ready.ToWirePickupId(900)==824 && !CompatCatalogHello.Matches(offer,0,true,draft.CatalogStamp,draft.LayoutStamp),"raw-ID draft cannot deliver gun B instead of named gun A");
+        CompatCatalogHello.Write(offer,0,draft.CatalogStamp,draft.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"final world receiver rejects draft even with identical slots");
         stockTable[824]=new PlayerItem {PickupObjectId=824};
         var active=CompatPickupWireMap.Build(stockTable,named);
         stockTable[824]=new PassiveItem {PickupObjectId=824};
@@ -58,6 +73,14 @@ internal static class CompatWireMapTests
         stockTable[824]=new PassiveItem {PickupObjectId=824};
         var twin=CompatPickupWireMap.Build(stockTable,named);
         Check(CompatCatalogHello.Matches(offer,0,true,twin.CatalogStamp,twin.LayoutStamp),"same external passive still negotiates");
+        stockTable[824]=new CurrencyPickup {PickupObjectId=824};
+        var coin=CompatPickupWireMap.Build(stockTable,named);
+        stockTable[824]=new CurrencyPickup {PickupObjectId=824, IsMetaCurrency=true};
+        var credit=CompatPickupWireMap.Build(stockTable,named);
+        CompatCatalogHello.Write(offer,0,coin.CatalogStamp,coin.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"world coin vs non-currency refused before seating");
+        Check(!CompatCatalogHello.Matches(offer,0,true,credit.CatalogStamp,credit.LayoutStamp),"team and personal currency cannot share authority");
+        Check(CompatCatalogHello.Matches(offer,0,true,coin.CatalogStamp,coin.LayoutStamp) && coin.CatalogStamp==credit.CatalogStamp && coin.CatalogStamp==current.CatalogStamp,"same coin negotiates; PR05 disk directory unaffected");
         Check(host.HasExternal && host.HasUnnamedExternal,"unknown-external-not-stock");
         var alternate=new CompatPickupCatalog(); alternate.Register("mod:A",827); alternate.Register("mod:Z",11);
         Check(CompatPickupWireMap.Build(a,alternate).CatalogStamp!=host.CatalogStamp,"same-ids-different-keys");

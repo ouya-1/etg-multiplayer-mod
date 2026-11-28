@@ -375,6 +375,13 @@ namespace EtgMultiplayer
             for (byte candidate = 1; candidate <= 5; candidate++)
                 if (chest.name.StartsWith(NpcPersonalChestTemplate(candidate).name, StringComparison.Ordinal)) template = candidate;
             byte[] packet = new byte[NpcPersonalVariantHeader + count * 2];
+            for (int index = 0; index < count; index++)
+            {
+                PickupObject item = contents[index];
+                int wire = item == null || pickupWireMap == null ? -1 : pickupWireMap.ToWirePickupId(item.PickupObjectId);
+                if (wire < 0) return false;
+                BitConverter.GetBytes((ushort)wire).CopyTo(packet, NpcPersonalVariantHeader + index * 2);
+            }
             BitConverter.GetBytes(Magic).CopyTo(packet, 0);
             packet[4] = MsgEnvironmentState; packet[5] = mySlot; packet[7] = ProtocolRevision;
             int id = chest.GetInstanceID() & int.MaxValue;
@@ -390,8 +397,6 @@ namespace EtgMultiplayer
             BitConverter.GetBytes(chest.mimicOffset.y).CopyTo(packet, 32);
             if (!glitch) new Guid(chest.MimicGuid).ToByteArray().CopyTo(packet, 36);
             BitConverter.GetBytes((ushort)count).CopyTo(packet, 52);
-            for (int index = 0; index < count; index++)
-                BitConverter.GetBytes(checked((ushort)contents[index].PickupObjectId)).CopyTo(packet, NpcPersonalVariantHeader + index * 2);
             source.variantRequest = request;
             DispatchEnvironmentRequest(packet, id, request);
             NpcPersonalUnopenable.SetValue(chest, true);
@@ -458,7 +463,7 @@ namespace EtgMultiplayer
             pendingHostEnvironmentCount++;
         }
 
-        private static NpcPersonalVariant ReadNpcPersonalVariant(byte[] packet)
+        private NpcPersonalVariant ReadNpcPersonalVariant(byte[] packet)
         {
             NpcPersonalVariant variant = new NpcPersonalVariant {
                 source = BitConverter.ToInt32(packet, 8), request = BitConverter.ToUInt32(packet, 12),
@@ -470,7 +475,8 @@ namespace EtgMultiplayer
             if (!variant.glitch && variant.mimic != NpcPersonalChestTemplate(variant.template).MimicGuid) return null;
             for (int at = NpcPersonalVariantHeader; at < packet.Length; at += 2)
             {
-                PickupObject item = PickupObjectDatabase.GetById(BitConverter.ToUInt16(packet, at));
+                int local = pickupWireMap == null ? -1 : pickupWireMap.FromWirePickupId(BitConverter.ToUInt16(packet, at));
+                PickupObject item = local < 0 ? null : PickupObjectDatabase.GetById(local);
                 if (item == null) return null;
                 variant.contents.Add(item);
             }

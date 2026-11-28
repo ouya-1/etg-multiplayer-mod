@@ -28,22 +28,22 @@ namespace EtgMultiplayer
                 && index < count && packet.Length == Header + Math.Min(Chunk, length - index * Chunk);
         }
 
-        public static byte[] Payload(NpcTrade trade, Guid payment)
+        public static byte[] Payload(NpcTrade trade, Guid payment, Func<byte[], bool, byte[]> projectEquipment = null)
         {
-            byte[] encoded = NpcTradeCodec.Encode(new List<NpcTrade> { trade });
+            byte[] encoded = NpcTradeCodec.Encode(new List<NpcTrade> { trade }, projectEquipment);
             byte[] result = new byte[16 + encoded.Length];
             Array.Copy(payment.ToByteArray(), 0, result, 0, 16); Array.Copy(encoded, 0, result, 16, encoded.Length);
             NpcTradeCodec.Require(result.Length <= NpcTradeCodec.MaxBytes, "wire capacity");
             return result;
         }
 
-        public static NpcTrade ReadPayload(byte[] payload, out Guid payment)
+        public static NpcTrade ReadPayload(byte[] payload, out Guid payment, Func<byte[], bool, byte[]> projectEquipment = null)
         {
             NpcTradeCodec.Require(payload != null && payload.Length >= 20 && payload.Length <= NpcTradeCodec.MaxBytes,
                 "wire payload length");
             byte[] id = new byte[16]; Array.Copy(payload, id, 16); payment = new Guid(id);
             byte[] body = new byte[payload.Length - 16]; Array.Copy(payload, 16, body, 0, body.Length);
-            List<NpcTrade> trades = NpcTradeCodec.Decode(body);
+            List<NpcTrade> trades = NpcTradeCodec.Decode(body, projectEquipment);
             NpcTradeCodec.Require(trades.Count == 1, "wire operation count"); return trades[0];
         }
 

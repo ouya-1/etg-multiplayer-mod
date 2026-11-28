@@ -65,7 +65,7 @@ namespace EtgMultiplayer
             WorldCoin coin;
             if (worldCoins.TryGetValue(coinId, out coin)) { coin.pickup = null; worldCoins.Remove(coinId); }
         }
-        private void CreateCoinReplica(WorldCoin coin)
+        private void CreateCoinReplica(WorldCoin coin, CurrencyPickup template = null)
         {
             replicasCreated++;
             CurrencyPickup replica = new CurrencyPickup();

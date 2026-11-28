@@ -147,6 +147,8 @@ namespace EtgMultiplayer
             public float nextAttemptAt;
         }
         private readonly Dictionary<uint, AnnouncedCoin> announcedCoins = new Dictionary<uint, AnnouncedCoin>();
+        // Native asset lookup is outside these diagnostic formatting/read counters.
+        private int CoinWirePickupId(CurrencyPickup coin) { return coin.PickupObjectId; }
         private bool IsLoadingLevelForCoins() { coinLoadingReads++; return false; }
         private void RegisterHostWorldCoin(CurrencyPickup coin, Vector2 position) { coinIdByObject[coin.GetInstanceID()] = 1; }
         private byte[] BuildCoinAnnounce(AnnouncedCoin announced, CurrencyPickup coin) { return new byte[0]; }

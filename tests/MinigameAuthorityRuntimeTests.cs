@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using EtgMultiplayer;
 using UnityEngine;
@@ -286,9 +287,11 @@ public static class GlobalItemIds
 
 public static class PickupObjectDatabase
 {
-    public static readonly Dictionary<int, PickupObject> Items = new Dictionary<int, PickupObject>();
+    public static Dictionary<int, PickupObject> Items = new Dictionary<int, PickupObject>();
+    public static readonly List<int> Lookups = new List<int>();
     public static PickupObject GetById(int id)
     {
+        Lookups.Add(id);
         PickupObject obj;
         return Items.TryGetValue(id, out obj) ? obj : null;
     }
@@ -506,6 +509,11 @@ public class PickupObject : Component
     public static bool RatBeatenAtPunchout;
 }
 
+public class Gun : PickupObject { }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+
 public class GameStatsManager
 {
     public static GameStatsManager Instance = new GameStatsManager();
@@ -621,7 +629,7 @@ public partial class EtgMultiplayerPlugin
     public int sent;
     public byte connectedMask = 15;
     public readonly List<byte[]> packets = new List<byte[]>();
-    private const byte ProtocolRevision = 216;
+    private const byte ProtocolRevision = WireProtocol.Revision;
     private const int MaxPeers = 3;
     private PeerHandle manualPeer;
     private bool BroadcastWorldPacket(byte[] packet) { sent++; packets.Add(packet); return true; }
@@ -668,7 +676,9 @@ public static class MinigameAuthorityRuntimeTests
         return controller;
     }
 
-    private static EtgMultiplayerPlugin Plugin()
+    private const int HostAntler = 931, HostBell = 1271, ClientAntler = HostBell, ClientBell = HostAntler;
+
+    private static EtgMultiplayerPlugin Plugin(bool swappedRewards = false)
     {
         EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin
         {
@@ -691,7 +701,22 @@ public static class MinigameAuthorityRuntimeTests
         EnemyDatabase.Prefabs.Clear();
         MetalGearRatRoomController.ActiveRoom = null;
         LootEngine.Spawned.Clear();
-        PickupObjectDatabase.Items.Clear();
+        // Distinct native prefab objects per installation, including the old fixture's reward at 101
+        // (a stock database hole). Use the product catalog and wire-map builder, not a test converter.
+        PickupObjectDatabase.Lookups.Clear();
+        PickupObjectDatabase.Items = new Dictionary<int, PickupObject>();
+        int antler = swappedRewards ? ClientAntler : HostAntler, bell = swappedRewards ? ClientBell : HostBell;
+        var catalog = new CompatPickupCatalog();
+        var installed = new PickupObject[Math.Max(antler, bell) + 1];
+        foreach (int id in new[] { 17, 18, 42, 101, GlobalItemIds.RatKey, GlobalItemIds.GlassGuonStone, antler, bell })
+        {
+            string key = id == antler ? "boxing:antler" : id == bell ? "boxing:bell" : id == 101 ? "boxing:old-reward" : null;
+            if (key != null && !catalog.Register(key, id)) throw new Exception("Invalid fixture key " + key);
+            var item = new GameObject(key ?? ("stock-" + id)).AddComponent<PickupObject>();
+            item.PickupObjectId = id;
+            PickupObjectDatabase.Items[id] = installed[id] = item;
+        }
+        SetField(plugin, "pickupWireMap", CompatPickupWireMap.Build(installed.ToList(), catalog));
         PickupObject.RatBeatenAtPunchout = false;
         DungeonPlaceableUtility.Spawned.Clear();
         Resources.LoadedObjects = new UnityEngine.Object[0];
@@ -737,7 +762,7 @@ public static class MinigameAuthorityRuntimeTests
         tk2dSpriteCollectionData rat = Collection("punch-rat", 1);
         PunchoutController controller = Punchout(0, player, rat);
         Invoke(plugin, "HandlePunchoutInit", controller);
-        Check(plugin.packets.Count == 1 && MinigameAuthorityWire.Valid(plugin.packets[0], 216),
+        Check(plugin.packets.Count == 1 && MinigameAuthorityWire.Valid(plugin.packets[0], WireProtocol.Revision),
             "initial host state is a valid actual product packet");
         Check(State(plugin).ControllerSlot == 0 && State(plugin).SpectatorMask == 14,
             "native raw phase zero starts host control and explicit three spectators");
@@ -769,13 +794,13 @@ public static class MinigameAuthorityRuntimeTests
         controller.Opponent.Phase = 1;
         plugin.TickMinigameAuthority(0.2f);
         byte round = State(plugin).Round;
-        byte[] punch = MinigameAuthorityWire.BuildAction(30, 216, MinigameKind.Punchout,
+        byte[] punch = MinigameAuthorityWire.BuildAction(30, WireProtocol.Revision, MinigameKind.Punchout,
             1, 1 << 4, round);
         plugin.HandleMinigameAction(punch, 2);
         Check(!Field<bool[]>(plugin, "minigamePressed")[4],
             "packet slot cannot override the connection assigned slot");
         plugin.HandleMinigameAction(punch, 1);
-        plugin.HandleMinigameAction(MinigameAuthorityWire.BuildAction(31, 216, MinigameKind.Punchout,
+        plugin.HandleMinigameAction(MinigameAuthorityWire.BuildAction(31, WireProtocol.Revision, MinigameKind.Punchout,
             1, 1 << 2, round), 1);
         bool result = true;
         EtgMultiplayerPlugin.MinigamePunchoutInputPostfix(controller.Player, new object[] { 4 }, ref result);
@@ -786,11 +811,11 @@ public static class MinigameAuthorityRuntimeTests
         result = false;
         EtgMultiplayerPlugin.MinigamePunchoutInputPostfix(controller.Player, new object[] { 2 }, ref result);
         Check(result, "multiple action packets in one host tick preserve both distinct pressed bits");
-        plugin.HandleMinigameAction(MinigameAuthorityWire.BuildAction(32, 216, MinigameKind.Punchout,
+        plugin.HandleMinigameAction(MinigameAuthorityWire.BuildAction(32, WireProtocol.Revision, MinigameKind.Punchout,
             1, 1 << 3, round), 1);
         controller.Opponent.Phase = 2;
         plugin.TickMinigameAuthority(0.2f);
-        plugin.HandleMinigameAction(MinigameAuthorityWire.BuildAction(33, 216, MinigameKind.Punchout,
+        plugin.HandleMinigameAction(MinigameAuthorityWire.BuildAction(33, WireProtocol.Revision, MinigameKind.Punchout,
             2, 1 << 4, State(plugin).Round), 2);
         result = true;
         EtgMultiplayerPlugin.MinigamePunchoutInputPostfix(controller.Player, new object[] { 3 }, ref result);
@@ -813,7 +838,7 @@ public static class MinigameAuthorityRuntimeTests
             == (byte)MinigameFrame.State, "host keeps publishing scene state during the native fade tail");
         EtgMultiplayerPlugin.MinigamePunchoutTeardownPostfix(controller);
         byte[] terminal = plugin.packets[plugin.packets.Count - 1];
-        Check(MinigameAuthorityWire.Valid(terminal, 216)
+        Check(MinigameAuthorityWire.Valid(terminal, WireProtocol.Revision)
             && terminal[13] == (byte)MinigameFrame.Terminal
             && terminal[16] == (byte)MinigameOutcome.PunchoutWin,
             "only actual teardown emits the host terminal outcome");
@@ -841,7 +866,7 @@ public static class MinigameAuthorityRuntimeTests
             && State(plugin).SpectatorMask == 12,
             "disconnect rotates authority and removes the absent slot from the actual roster");
         byte[] current = plugin.packets[plugin.packets.Count - 1];
-        Check(MinigameAuthorityWire.Valid(current, 216) && current[6] == 13 && current[18] == 12,
+        Check(MinigameAuthorityWire.Valid(current, WireProtocol.Revision) && current[6] == 13 && current[18] == 12,
             "host state publishes the rebuilt connected and spectator masks");
     }
 
@@ -881,13 +906,13 @@ public static class MinigameAuthorityRuntimeTests
         MinigamePunchoutSnapshot hidden = MinigameAuthorityWire.ReadSnapshot(snapshot);
         hidden.PlayerVisible = 0;
         hidden.OpponentVisible = 0;
-        byte[] hiddenState = MinigameAuthorityWire.BuildState(39, 216, MinigameKind.Punchout,
+        byte[] hiddenState = MinigameAuthorityWire.BuildState(39, WireProtocol.Revision, MinigameKind.Punchout,
             1, 0, 14, 1, 15, 0, 0, 1, 1, 100f, 100f, 120f, hidden);
         client.HandleMinigameAuthority(hiddenState);
         object opponentView = Field<object>(view, "opponent");
         Check(!sprite.renderer.enabled && !Field<tk2dSprite>(opponentView, "sprite").renderer.enabled,
             "host dual-invisible state hides both existing pure sprites rather than only HUD");
-        byte[] terminal = MinigameAuthorityWire.BuildTerminal(40, 216, MinigameKind.Punchout,
+        byte[] terminal = MinigameAuthorityWire.BuildTerminal(40, WireProtocol.Revision, MinigameKind.Punchout,
             MinigameOutcome.PunchoutEscape, 255, 2, 11, 2, new[] { 42 });
         client.HandleMinigameAuthority(terminal);
         Check(Field<byte>(client, "minigameTerminalOutcome") == (byte)MinigameOutcome.PunchoutEscape
@@ -907,12 +932,12 @@ public static class MinigameAuthorityRuntimeTests
         Check(resultLabel.gameObject.destroyed && Field<dfLabel>(client, "minigameResultLabel") == null,
             "session or floor cleanup reclaims the owned result label");
         GameStatsManager.Instance = new GameStatsManager();
-        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(41, 216, MinigameKind.Punchout,
+        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(41, WireProtocol.Revision, MinigameKind.Punchout,
             MinigameOutcome.Aborted, 255, 2, 11, 0, null));
         Check(!GameStatsManager.Instance.GetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE),
             "aborted punchout terminal does not set ITEMSPECIFIC_BOXING_GLOVE");
         GameStatsManager.Instance = null;
-        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(42, 216, MinigameKind.Punchout,
+        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(42, WireProtocol.Revision, MinigameKind.Punchout,
             MinigameOutcome.PunchoutWin, 0, 0, 14, 1, null));
         GameStatsManager.Instance = new GameStatsManager();
         client.ClearMinigameAuthority(true);
@@ -1065,12 +1090,12 @@ public static class MinigameAuthorityRuntimeTests
         Check(Math.Abs(arena.transform.position.y - 75f) < 0.01f,
             "arena and camera follow InitPunchout -25f relocation");
 
-        byte[] turnPacket = MinigameAuthorityWire.BuildState(55, 216, MinigameKind.Punchout,
+        byte[] turnPacket = MinigameAuthorityWire.BuildState(55, WireProtocol.Revision, MinigameKind.Punchout,
             1, 3, 7, 2, 15, 0, 0, 1, 1, 50f, 25f, 100f, MinigameAuthorityWire.ReadSnapshot(initial));
         client.HandleMinigameAuthority(turnPacket);
         Check(role.Text == "YOUR TURN (P4)", "role HUD label updates when local slot gains control");
 
-        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(56, 216, MinigameKind.Punchout,
+        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(56, WireProtocol.Revision, MinigameKind.Punchout,
             MinigameOutcome.PunchoutWin, 3, 3, 7, 6, new[] { 17 }));
         Check(!Minimap.Instance.TemporarilyPreventMinimap
             && GameUIRoot.Instance.hiddenCoreReasons.Count == 0
@@ -1148,7 +1173,7 @@ public static class MinigameAuthorityRuntimeTests
         Check(hostLocal.CoopCultist.gameObject.activeSelf, "multiplayer parallel fight activates CoopCultist");
 
         byte[] startPacket = host.packets[0];
-        Check(MinigameAuthorityWire.Valid(startPacket, 216)
+        Check(MinigameAuthorityWire.Valid(startPacket, WireProtocol.Revision)
             && startPacket[13] == (byte)MinigameFrame.ParallelStart,
             "host broadcasts ParallelStart packet on init");
 
@@ -1248,7 +1273,7 @@ public static class MinigameAuthorityRuntimeTests
             byte session = Field<byte>(host, "parallelPunchoutActiveSessionId");
             if (mask == 3)
             {
-                byte[] report = MinigameAuthorityWire.BuildParallelReport(20, 216, new ParallelPunchoutReport {
+                byte[] report = MinigameAuthorityWire.BuildParallelReport(20, WireProtocol.Revision, new ParallelPunchoutReport {
                     SessionId = session, Slot = 1, Flags = MinigameAuthorityWire.ReportFlagFinished,
                     Outcome = MinigameOutcome.PunchoutLose, HealthPct = 0, KeysDropped = 1
                 });
@@ -1285,7 +1310,7 @@ public static class MinigameAuthorityRuntimeTests
         GameManager.Instance.PrimaryPlayer.healthHaver = new GameObject("hh-dead").AddComponent<HealthHaver>();
         GameManager.Instance.PrimaryPlayer.healthHaver.IsDead = true;
         int initBefore = PunchoutController.nativeInitializations;
-        byte[] start = MinigameAuthorityWire.BuildParallelStart(10, 216, 4, 5, 0);
+        byte[] start = MinigameAuthorityWire.BuildParallelStart(10, WireProtocol.Revision, 4, 5, 0);
         client.HandleMinigameAuthority(start);
         Check(PunchoutController.nativeInitializations == initBefore
             && Field<PunchoutController>(client, "parallelPunchoutLocal") == null
@@ -1308,7 +1333,7 @@ public static class MinigameAuthorityRuntimeTests
         byte sessionId = Field<byte>(host, "parallelPunchoutActiveSessionId");
 
         // Reject spoofed report where data[17] != assignedSlot.
-        byte[] spoofed = MinigameAuthorityWire.BuildParallelReport(20, 216, new ParallelPunchoutReport
+        byte[] spoofed = MinigameAuthorityWire.BuildParallelReport(20, WireProtocol.Revision, new ParallelPunchoutReport
         {
             SessionId = sessionId,
             Slot = 1,
@@ -1351,7 +1376,7 @@ public static class MinigameAuthorityRuntimeTests
         for (int step = 0; step < 600; step++)
         {
             foreach (byte slot in new byte[] { 1, 2 })
-                host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, 216,
+                host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, WireProtocol.Revision,
                     new ParallelPunchoutReport { SessionId = sessionId, Slot = slot,
                         Outcome = MinigameOutcome.None, HealthPct = 100 }), slot);
             host.TickMinigameAuthority(0.5f);
@@ -1365,7 +1390,7 @@ public static class MinigameAuthorityRuntimeTests
         for (int step = 0; step < 600; step++)
         {
             foreach (byte slot in new byte[] { 1, 2 })
-                host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, 216,
+                host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, WireProtocol.Revision,
                     new ParallelPunchoutReport { SessionId = sessionId, Slot = slot,
                         Outcome = MinigameOutcome.None, HealthPct = 100 }), slot);
             host.TickMinigameAuthority(0.5f);
@@ -1374,19 +1399,178 @@ public static class MinigameAuthorityRuntimeTests
             "host completion does not turn reporting paused clients into 135-second aborts");
         for (int step = 0; step < 270; step++)
         {
-            host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, 216,
+            host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, WireProtocol.Revision,
                 new ParallelPunchoutReport { SessionId = sessionId, Slot = 1,
                     Outcome = MinigameOutcome.None, HealthPct = 100 }), 1);
             host.TickMinigameAuthority(0.5f);
         }
         Check(host.IsParallelPunchoutActive() && !room.pitfallsEnabled,
             "one silent peer expires without terminating the other live client's match");
-        host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, 216,
+        host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, WireProtocol.Revision,
             new ParallelPunchoutReport { SessionId = sessionId, Slot = 1,
                 Flags = MinigameAuthorityWire.ReportFlagFinished, Outcome = MinigameOutcome.PunchoutWin,
                 Phase = 2, HealthPct = 100, KeysDropped = 6 }), 1);
         Check(!host.IsParallelPunchoutActive() && room.pitfallsEnabled && LootEngine.Spawned.Count == 6,
             "native final report after long wait settles once with the actual best keys");
+    }
+
+    // Corrupt only the final counted reference. This is a real local pickup on both
+    // installations, but not a negotiated wire ID; all preceding references stay valid.
+    private static byte[] WithUnknownTail(byte[] packet, int count)
+    {
+        byte[] bad = (byte[])packet.Clone();
+        BitConverter.GetBytes(HostBell).CopyTo(bad, 24 + (count - 1) * 4);
+        Check(MinigameAuthorityWire.Valid(bad, WireProtocol.Revision), "unknown tail passes structural checks");
+        return bad;
+    }
+
+    private static void ParallelNamedRewardRoundTrip()
+    {
+        const int wireAntler = CompatPickupWireMap.FirstExternal, wireBell = wireAntler + 1;
+        const int glass = GlobalItemIds.GlassGuonStone, key = GlobalItemIds.RatKey;
+        EtgMultiplayerPlugin host = Plugin();
+        host.connectedMask = 3;
+        var hostRoom = new GameObject("host-boxing").AddComponent<MetalGearRatRoomController>();
+        var hostItems = PickupObjectDatabase.Items;
+        var hostStats = GameStatsManager.Instance;
+        AIActor rat;
+        var hostFight = SetupParallelEnvironment(host, hostRoom, out rat);
+        EtgMultiplayerPlugin.MinigamePunchoutInitPostfix(hostFight);
+        byte[] start = host.packets[0];
+        // Feed observations to production hooks, never call Settle/ComputeTerminal/Spawn.
+        EtgMultiplayerPlugin.MinigamePunchoutEscapePostfix(hostFight);
+        hostFight.Opponent.NumKeysDropped = 2;
+        hostFight.TeardownPunchout();
+        var state = Field<ParallelPunchoutState>(host, "parallelPunchoutState");
+        Check(state.IsActive && state.BuildStatus().DoneMask == 1 && LootEngine.Spawned.Count == 0,
+            "host teardown waits for the actual remote report");
+
+        EtgMultiplayerPlugin client = Plugin(true);
+        client.hosting = false; client.IsClient = true; client.mySlot = 1;
+        var clientRoom = new GameObject("client-boxing").AddComponent<MetalGearRatRoomController>();
+        var clientItems = PickupObjectDatabase.Items;
+        var clientStats = GameStatsManager.Instance;
+        SetupParallelEnvironment(client, clientRoom, out rat);
+        client.HandleMinigameAuthority(start);
+        var fight = Field<PunchoutController>(client, "parallelPunchoutLocal");
+        fight.Opponent.NumKeysDropped = 9;
+        // One unregistered drop between named rewards; the four stock glass stones exceed the cap of three.
+        fight.Opponent.DroppedRewardIds.AddRange(new[] { ClientBell, 9999, ClientAntler, glass, glass, glass, glass });
+        EtgMultiplayerPlugin.MinigamePunchoutLosePostfix(fight);
+        fight.TeardownPunchout();
+        byte[] first = client.packets.Last();
+        var report = MinigameAuthorityWire.ReadParallelReport(first);
+        Check(first[13] == (byte)MinigameFrame.ParallelReport && report.Slot == 1
+            && report.Flags == MinigameAuthorityWire.ReportFlagFinished && report.Outcome == MinigameOutcome.PunchoutLose
+            && report.KeysDropped == 6 && report.Rewards.Where(id => id != glass).SequenceEqual(new[] { wireBell, wireAntler }),
+            "finished report must send named wire IDs " + wireBell + "," + wireAntler + " and omit unregistered drop; got "
+                + string.Join(",", report.Rewards));
+        Check(fight.Opponent.DroppedRewardIds.Count == 0 && fight.Opponent.NumKeysDropped == 0,
+            "teardown consumes local native drop list and keys before retry");
+        int before = client.packets.Count;
+        client.TickMinigameAuthority(1.1f);
+        byte[] retry = client.packets.Last();
+        var resent = MinigameAuthorityWire.ReadParallelReport(retry);
+        Check(client.packets.Count == before + 1 && BitConverter.ToUInt32(retry, 8) > BitConverter.ToUInt32(first, 8)
+            && retry[13] == first[13] && resent.SessionId == report.SessionId && resent.Slot == report.Slot
+            && resent.Flags == report.Flags && resent.Outcome == report.Outcome && resent.KeysDropped == report.KeysDropped
+            && resent.Rewards.SequenceEqual(report.Rewards), "send timer retries the same facts in wire space");
+
+        EtgMultiplayerPlugin.Instance = host;
+        MetalGearRatRoomController.ActiveRoom = hostRoom;
+        PickupObjectDatabase.Items = hostItems;
+        GameStatsManager.Instance = hostStats;
+        before = host.packets.Count;
+        foreach (int seat in new[] { 0, 1 })
+        {
+            // Deliver the intact report on the wrong seat, then the bad tail on the right seat.
+            host.HandleMinigameAction(seat == 0 ? first : WithUnknownTail(first, first[23]), seat);
+            var status = state.BuildStatus();
+            Check(state.IsActive && !state.AllReported && status.DoneMask == 1 && status.Slots[1].Keys == 0
+                && host.packets.Count == before && !hostRoom.pitfallsEnabled && !hostStats.flags.Any()
+                && DungeonPlaceableUtility.Spawned.Count == 0 && PickupObjectDatabase.Lookups.Count == 0
+                && LootEngine.Spawned.Count == 0, "whole report rejected before state, lookup or loot: "
+                    + (seat == 0 ? "wrong assigned seat" : "unknown last reference"));
+        }
+
+        host.HandleMinigameAction(retry, 1);
+        Check(state.IsSettled && state.BuildStatus().DoneMask == 3 && hostRoom.pitfallsEnabled,
+            "valid retry completes both seats through the host receive/settlement path");
+        byte[] terminal = host.packets.Last();
+        var result = MinigameAuthorityWire.ReadParallelTerminal(terminal);
+        int[] pooledWire = { wireBell, wireAntler, glass, glass, glass };
+        Check(terminal[13] == (byte)MinigameFrame.ParallelTerminal && result.TeamOutcome == MinigameOutcome.PunchoutLose
+            && result.WinnerSlot == 1 && result.WinMask == 0 && result.TeamKeys == 6 && result.Rewards.SequenceEqual(pooledWire),
+            "terminal carries best keys (not sum), three glass stones and wire references without a win");
+        var awards = LootEngine.Spawned.Select(s => s.Item).ToArray();
+        Check(awards.Take(6).Count(o => o == hostItems[key].gameObject) == 6
+            && awards.Skip(6).SequenceEqual(new[] { HostBell, HostAntler, glass, glass, glass }.Select(id => hostItems[id].gameObject))
+            && PickupObjectDatabase.Lookups.Count(id => id == HostBell) == 1 && PickupObjectDatabase.Lookups.Count(id => id == HostAntler) == 1
+            && PickupObjectDatabase.Lookups.All(id => id == key || id == glass || id == HostBell || id == HostAntler),
+            "GetById uses host slots; SpawnItem receives each host named prefab once in order, plus capped stock loot");
+        int lookups = PickupObjectDatabase.Lookups.Count;
+        before = host.packets.Count;
+        host.HandleMinigameAction(first, 1);
+        Check(host.packets.Count == before && LootEngine.Spawned.Count == awards.Length && PickupObjectDatabase.Lookups.Count == lookups,
+            "late first copy cannot settle or spawn twice");
+        Invoke(host, "ReplayParallelPunchoutTo", new PeerHandle());
+        byte[] replay = host.packets.Last();
+        Check(host.packets.Count == before + 1 && replay[13] == terminal[13]
+            && MinigameAuthorityWire.ReadParallelTerminal(replay).Rewards.SequenceEqual(pooledWire),
+            "late peer terminal replay preserves wire references");
+
+        EtgMultiplayerPlugin.Instance = client;
+        MetalGearRatRoomController.ActiveRoom = clientRoom;
+        PickupObjectDatabase.Items = clientItems;
+        GameStatsManager.Instance = clientStats;
+        int notes = DungeonPlaceableUtility.Spawned.Count;
+        client.HandleMinigameAuthority(WithUnknownTail(terminal, terminal[22]));
+        Check(!clientRoom.pitfallsEnabled && Field<bool>(client, "parallelPunchoutClientFinished")
+            && Field<dfLabel>(client, "parallelWaitingLabel") != null && Field<dfLabel>(client, "minigameResultLabel") == null
+            && Field<int[]>(client, "minigameTerminalRewards") == null && !clientStats.flags.Any()
+            && DungeonPlaceableUtility.Spawned.Count == notes && LootEngine.Spawned.Count == awards.Length
+            && PickupObjectDatabase.Lookups.Count == lookups,
+            "unknown parallel terminal tail does not retire waiting state, present results or apply stock outcome");
+        client.HandleMinigameAuthority(terminal);
+        client.HandleMinigameAuthority(replay);
+        Check(clientRoom.pitfallsEnabled && Field<int[]>(client, "minigameTerminalRewards").SequenceEqual(
+            new[] { ClientBell, ClientAntler, glass, glass, glass }) && clientStats.GetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE)
+            && !clientStats.GetFlag(GungeonFlags.RESOURCEFUL_RAT_PUNCHOUT_BEATEN) && DungeonPlaceableUtility.Spawned.Count == notes + 1
+            && LootEngine.Spawned.Count == awards.Length && PickupObjectDatabase.Lookups.Count == lookups,
+            "client resolves its own named slots; original/replayed terminal never awards client loot or repeats note");
+    }
+
+    private static void LegacyNamedTerminal()
+    {
+        var host = LegacyPlugin();
+        var fight = Punchout(0, Collection("legacy-player", 1), Collection("legacy-rat", 1));
+        EtgMultiplayerPlugin.MinigamePunchoutInitPostfix(fight);
+        byte[] start = host.packets[0];
+        fight.Opponent.NumKeysDropped = 2;
+        fight.Opponent.DroppedRewardIds.AddRange(new[] { HostBell, 9999, HostAntler });
+        EtgMultiplayerPlugin.MinigamePunchoutEscapePostfix(fight);
+        fight.TeardownPunchout();
+        byte[] terminal = host.packets.Last();
+        Check(terminal[13] == (byte)MinigameFrame.Terminal && terminal[21] == 2
+            && BitConverter.ToInt32(terminal, 24) == CompatPickupWireMap.FirstExternal + 1
+            && BitConverter.ToInt32(terminal, 28) == CompatPickupWireMap.FirstExternal,
+            "legacy teardown terminal should emit two named wire IDs, got count=" + terminal[21]
+                + " first=" + BitConverter.ToInt32(terminal, 24));
+        var client = Plugin(true);
+        SetField(client, "parallelPunchoutMode", false);
+        client.IsClient = true; client.hosting = false; client.mySlot = 1;
+        client.HandleMinigameAuthority(start);
+        client.HandleMinigameAuthority(WithUnknownTail(terminal, terminal[21]));
+        Check(State(client).IsActive && Field<byte>(client, "minigameTerminalOutcome") == 0
+            && Field<byte>(client, "minigameTerminalKeys") == 0 && Field<int[]>(client, "minigameTerminalRewards") == null
+            && Field<dfLabel>(client, "minigameResultLabel") == null && !GameStatsManager.Instance.flags.Any(),
+            "legacy terminal with unknown tail commits neither its prefix nor any result/outcome");
+        client.HandleMinigameAuthority(terminal);
+        Check(!State(client).IsActive && Field<byte>(client, "minigameTerminalOutcome") == (byte)MinigameOutcome.PunchoutEscape
+            && Field<byte>(client, "minigameTerminalKeys") == 2
+            && Field<int[]>(client, "minigameTerminalRewards").SequenceEqual(new[] { ClientBell, ClientAntler })
+            && PickupObjectDatabase.Lookups.Count == 0 && LootEngine.Spawned.Count == 0,
+            "legacy client receives local reward identities without spawning them");
     }
 
     public static int Main()
@@ -1408,6 +1592,9 @@ public static class MinigameAuthorityRuntimeTests
             ParallelDeadClientSkipsAndNeverBlocksTeam();
             ParallelDisconnectAndTimeoutAndSpoofProtection();
             ParallelLiveTutorialAndPauseReportsDoNotAbort();
+            Console.WriteLine("MINIGAME_AUTHORITY_ESTABLISHED PASS checks=" + checks);
+            ParallelNamedRewardRoundTrip();
+            LegacyNamedTerminal();
             Console.WriteLine("MINIGAME_AUTHORITY_RUNTIME PASS checks=" + checks);
             return 0;
         }

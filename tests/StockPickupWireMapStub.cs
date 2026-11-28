@@ -9,6 +9,7 @@ internal static class InstalledPickupFixture
         return EtgMultiplayer.CompatPickupWireMap.Build(slots, new EtgMultiplayer.CompatPickupCatalog());
     }
 }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 #if VITALS_STOCK
 public class PickupObject { public int PickupObjectId; }
 public class Gun : PickupObject { }

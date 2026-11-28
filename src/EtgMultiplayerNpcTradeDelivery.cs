@@ -73,6 +73,7 @@ namespace EtgMultiplayer
                     || ValidateAuthorizedNpcResult(delivery, trade) == null) return;
                 if (trade.proposedResult == null)
                 {
+                    if (TryMapNpcTradeEquipment(bytes, true) == null) return;
                     trade.proposedResult = bytes;
                     trade.rewardX = delivery.origin.pickup.transform.position.x;
                     trade.rewardY = delivery.origin.pickup.transform.position.y;
@@ -115,6 +116,9 @@ namespace EtgMultiplayer
                 RequireRecovery(NpcTradeCodec.Same(trade.proposedResult, bytes), "Native NPC result changed before publication.");
                 return;
             }
+            // The native return is already witnessed. Keep that local evidence even when
+            // the gun cannot become a network proposal; do not refund or reroll it.
+            if (TryMapNpcTradeEquipment(bytes, true) == null) return;
             // This joins Returned evidence and the exact spawn position to the same inventory
             // journal, even when OnGrounded will not fire until a later frame.
             trade.proposedResult = bytes;
@@ -507,6 +511,7 @@ namespace EtgMultiplayer
             npcTradeRewards.Clear(); npcTradeRewardObjects.Clear(); npcTradeDeferredExports.Clear();
             npcTradeClaimInFlight = npcTradeMaterializing = null;
             npcTradeInbox.Clear(); npcTradeOutgoing.Clear(); npcTradeNextSend.Clear();
+            npcTradeReceiptPairs = null; npcTradeReceiptMap = null;
             npcTradeGrantActive = false; npcTradeMaintenanceAt = 0f; npcTradeTickCursor = 0;
         }
     }

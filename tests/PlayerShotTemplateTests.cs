@@ -21,6 +21,7 @@ public class Projectile
 public class PickupObject { public int PickupObjectId; }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class Gun : PickupObject
 {
     public ProjectileVolleyData Volley;

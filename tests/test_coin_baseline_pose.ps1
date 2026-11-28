@@ -41,7 +41,7 @@ $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 foreach ($header in @('private sealed class WorldCoin', 'private sealed class CoinFlight',
         'private Vector2 CoinWirePose(WorldCoin coin)', 'private void FollowCoinWirePose(WorldCoin coin, Vector2 pose)',
-        'private bool ApplyLiveCoinBaseline(byte[] packet, int coinOffset, int coinCount)',
+        'private bool ApplyLiveCoinBaseline(',
         'private byte[] BuildCoinBaseline(CoinTerminalLedger replacement = null, ulong generation = 0)')) {
     $pieces.Add((Get-Block $body $header))
 }
@@ -50,6 +50,10 @@ foreach ($marker in @('CoinWirePoseDeadZone =', 'CoinWirePoseDeadZoneSq =', 'Coi
         'private readonly Dictionary<uint, WorldCoin> worldCoins', 'private readonly IncomeLedger incomeLedger',
         'private readonly CoinTerminalLedger coinTerminals')) {
     $pieces.Add((Get-Line $body $marker))
+}
+# Pose cases each install one known stock asset; old sources resolve it inside their factory.
+if ($body.Contains('int coinCount, CurrencyPickup[] templates)')) {
+    $pieces.Add('private bool ApplyLiveCoinBaseline(byte[] row, int at, int count) { return ApplyLiveCoinBaseline(row, at, count, new[] { new CurrencyPickup() }); }')
 }
 $pieces.Add('} }')
 $text = $pieces -join ([string][char]13 + [string][char]10)

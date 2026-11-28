@@ -6,6 +6,7 @@ using UnityEngine;
 public class PickupObject { public int PickupObjectId; }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class Gun : PickupObject {
     public Transform transform = new Transform(), barrelOffset;
     public tk2dBaseSprite sprite;

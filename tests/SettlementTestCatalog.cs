@@ -8,6 +8,7 @@ namespace EtgMultiplayer
     internal class Gun : PickupObject { }
     internal class PlayerItem : PickupObject { }
     internal class PassiveItem : PickupObject { }
+    internal class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 
     internal static class PickupObjectDatabase
     {

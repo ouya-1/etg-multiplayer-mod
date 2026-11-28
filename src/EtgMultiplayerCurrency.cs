@@ -131,7 +131,7 @@ namespace EtgMultiplayer
         private sealed class WorldCoin
         {
             public uint coinId;
-            public ushort pickupObjectId;
+            public ushort pickupObjectId; // Catalog wire ID, including across retries and namespace rollover.
             public int amount;
             public Vector2 position;
             public int floor;
@@ -192,7 +192,7 @@ namespace EtgMultiplayer
             public uint token;
             public ulong sourceEventId;
             public uint ordinal;
-            public ushort pickupObjectId;
+            public ushort pickupObjectId; // Catalog wire ID, including across retries and namespace rollover.
             public int amount;
             public float nextAttemptAt;
             public int attempts;
@@ -559,6 +559,8 @@ namespace EtgMultiplayer
                 // host's world ledger: announce it, hold native pickup until the
                 // host answers, and never let the local value become the
                 // authoritative amount (plan 6.4 rule 6).
+                int wireId = CoinWirePickupId(coin);
+                if (wireId < 0) return;
                 uint token = nextCoinAnnounceToken++;
                 if (nextCoinAnnounceToken == 0) nextCoinAnnounceToken = 1;
                 AnnouncedCoin announced = new AnnouncedCoin();
@@ -567,7 +569,7 @@ namespace EtgMultiplayer
                 announced.sourceEventId = localCoinSourceEventId++;
                 if (localCoinSourceEventId == 0UL) localCoinSourceEventId = 1UL;
                 announced.ordinal = 0u;
-                announced.pickupObjectId = (ushort)coin.PickupObjectId;
+                announced.pickupObjectId = (ushort)wireId;
                 announced.amount = Mathf.Clamp(coin.currencyValue, 0, 10000);
                 announced.nextAttemptAt = Time.unscaledTime + CoinAnnounceRetrySeconds;
                 announcedCoins[token] = announced;
@@ -576,6 +578,19 @@ namespace EtgMultiplayer
                 return;
             }
             RegisterHostWorldCoin(coin, (Vector2)coin.transform.position);
+        }
+
+        private int CoinWirePickupId(CurrencyPickup coin)
+        {
+            int id = coin.PickupObjectId;
+            return pickupWireMap != null && PickupObjectDatabase.GetById(id) is CurrencyPickup
+                ? pickupWireMap.ToWirePickupId(id) : -1;
+        }
+
+        private CurrencyPickup CoinPickupFromWire(ushort wireId)
+        {
+            int local = pickupWireMap == null ? -1 : pickupWireMap.FromWirePickupId(wireId);
+            return local < 0 ? null : PickupObjectDatabase.GetById(local) as CurrencyPickup;
         }
 
         private bool ContainsAnnouncedCoin(int instanceId)
@@ -594,10 +609,12 @@ namespace EtgMultiplayer
                 coinSourceMisses++;
                 return;
             }
+            int wireId = CoinWirePickupId(coin);
+            if (wireId < 0) return;
             TryAdvanceHostCoinCut();
             WorldCoin world = new WorldCoin();
             world.coinId = nextCoinId;
-            world.pickupObjectId = (ushort)coin.PickupObjectId;
+            world.pickupObjectId = (ushort)wireId;
             world.amount = Mathf.Clamp(coin.currencyValue, 0, 10000);
             world.position = position;
             world.floor = hostFloorCounter;
@@ -1647,6 +1664,7 @@ namespace EtgMultiplayer
             {
                 int at = coinOffset + i * CoinBaselineCoinSize;
                 uint coinId = BitConverter.ToUInt32(packet, at);
+                if (coinId == 0u) return false; // World entity ID; the pickup slot at +4 may be zero.
                 int first;
                 if (!firstRows.TryGetValue(coinId, out first))
                 {
@@ -1679,6 +1697,19 @@ namespace EtgMultiplayer
                 {
                     incomeRecoverRequired++;
                     SendIncomeAck(wallet.InMemoryAppliedCommit, AckRecoverRequired);
+                    return;
+                }
+            }
+            // Resolve the whole live set before adopting its wallet or retiring any current coin.
+            CurrencyPickup[] templates = coinCount == 0 ? null : new CurrencyPickup[coinCount];
+            for (int i = 0; i < coinCount; i++)
+            {
+                int at = coinOffset + i * CoinBaselineCoinSize;
+                templates[i] = CoinPickupFromWire(BitConverter.ToUInt16(packet, at + 4));
+                if (templates[i] == null)
+                {
+                    incomeProtocolErrors++;
+                    RequestIncomeBaseline("unknown-coin-pickup");
                     return;
                 }
             }
@@ -1722,7 +1753,7 @@ namespace EtgMultiplayer
                     incomeBaselineInstalled = true;
                     incomeBaselineRelabels++;
                     InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
-                        cutRevision, prepared);
+                        cutRevision, prepared, templates);
                     LogBoth("Income baseline adopted across branches: branch=" + WireSessionKey.ShortId(branch)
                         + " commit=" + commitSeq + " cumulative=" + cumulative + " (" + wallet.Describe() + ")");
                     RequestIncomePersist();
@@ -1768,7 +1799,7 @@ namespace EtgMultiplayer
             wallet.AdoptPendingBaseline(commitSeq, cumulative, incomeBaselineId);
             incomeBaselineInstalled = true;
             incomeBaselineInstalls++;
-            InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared);
+            InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared, templates);
             LogBoth("Income baseline installed: branch=" + WireSessionKey.ShortId(branch)
                 + " commit=" + commitSeq + " cumulative=" + cumulative
                 + " cut=" + cutRevision + " terminals=" + terminalCount + " coins=" + coinCount
@@ -1806,7 +1837,7 @@ namespace EtgMultiplayer
         // install as the watermark: past the cut the host guarantees an old
         // datagram cannot arrive, so the ledger may forget those records.
         private void InstallBaselineCoinState(byte[] packet, int terminalOffset, int terminalCount,
-            int coinOffset, int coinCount, uint cutRevision, CoinTerminalLedger prepared)
+            int coinOffset, int coinCount, uint cutRevision, CoinTerminalLedger prepared, CurrencyPickup[] templates)
         {
             incomeBaselineInstalled = false;
             liveCoinsInstalled = false;
@@ -1826,7 +1857,7 @@ namespace EtgMultiplayer
                     foreach (CoinFlight flight in coinFlights) RetireCoinView(flight.coin);
                     coinFlights.Clear();
                 }
-                if (!ApplyLiveCoinBaseline(packet, coinOffset, coinCount)) return;
+                if (!ApplyLiveCoinBaseline(packet, coinOffset, coinCount, templates)) return;
                 liveCoinsInstalled = true;
                 incomeBaselineInstalled = true;
                 incomeInstalledNamespace = recoveryReadiness.Current;
@@ -1857,7 +1888,7 @@ namespace EtgMultiplayer
             return new Guid(bytes);
         }
 
-        private bool ApplyLiveCoinBaseline(byte[] packet, int coinOffset, int coinCount)
+        private bool ApplyLiveCoinBaseline(byte[] packet, int coinOffset, int coinCount, CurrencyPickup[] templates)
         {
             // Live coins are floor state: the install replaces this process's
             // grounded set for the baseline's floor and leaves the income
@@ -1921,7 +1952,7 @@ namespace EtgMultiplayer
                 coin.floor = floor;
                 coin.phase = CoinPhaseGrounded;
                 worldCoins[coinId] = coin;
-                CreateCoinReplica(coin);
+                CreateCoinReplica(coin, templates[i]);
                 if (coin.pickup == null) { complete = false; continue; }
                 liveBaselineCoins++;
             }
@@ -2045,9 +2076,11 @@ namespace EtgMultiplayer
                 // 重播带的是主机币弹开后的当前落点（`CoinWirePose`）。这里跟随最新位姿，
                 // 否则客机永远停在入世点：实测 3 枚在主机散开 1.5-3.1 单位、客机三枚重叠，
                 // 而 claim 用主机真实位置校验（半径 4），偏差再大就"看得见却捡不到"。
-                FollowCoinWirePose(known, position);
+                if (known.pickupObjectId == pickupObjectId) FollowCoinWirePose(known, position);
                 return;
             }
+            CurrencyPickup template = CoinPickupFromWire(pickupObjectId);
+            if (template == null) return;
             WorldCoin coin = new WorldCoin();
             coin.coinId = coinId;
             coin.pickupObjectId = pickupObjectId;
@@ -2070,7 +2103,7 @@ namespace EtgMultiplayer
             coin.revision = coinTerminals.RevisionOf(coinId);
             coin.phase = CoinPhaseGrounded;
             worldCoins[coinId] = coin;
-            CreateCoinReplica(coin);
+            CreateCoinReplica(coin, template);
         }
 
         // 只移动"还没被拾取、也不在飞向收集者的动画里"的显示副本；币的权威状态、金额与
@@ -2133,19 +2166,8 @@ namespace EtgMultiplayer
             DestroyCoinReplica(coinId);
         }
 
-        private void CreateCoinReplica(WorldCoin coin)
+        private void CreateCoinReplica(WorldCoin coin, CurrencyPickup template)
         {
-            PickupObject source = PickupObjectDatabase.GetById(coin.pickupObjectId);
-            CurrencyPickup template = source as CurrencyPickup;
-            if (template == null)
-            {
-                // Without the asset there is nothing to touch; the income still
-                // reaches the team only if another member collects.  This is a
-                // visible miss, not a silent one.
-                coinSourceMisses++;
-                LogBoth("Coin replica asset missing: pickupId=" + coin.pickupObjectId);
-                return;
-            }
             // 创建期重入护栏：`SpawnDebris` 内部会触发 `DebrisObject.Trigger`（观察钩子就在那里），
             // 而这时副本还没登记，会被当成一枚新的原生币再登记一次。整段创建期间压住观察入口。
             bool previousSpawning = spawningSharedPickup;
@@ -2267,8 +2289,7 @@ namespace EtgMultiplayer
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
                 return;
             }
-            PickupObject native = PickupObjectDatabase.GetById(pickupObjectId);
-            CurrencyPickup template = native as CurrencyPickup;
+            CurrencyPickup template = CoinPickupFromWire(pickupObjectId);
             if (template == null)
             {
                 // The host cannot value this pickup, so it must not mint team
@@ -2315,7 +2336,7 @@ namespace EtgMultiplayer
             // "the native world destroyed it" - without this the replica would
             // vanish from every client a few seconds later (run
             // 20260914-0155xx: "World coin 3 expired without income").
-            CreateCoinReplica(world);
+            CreateCoinReplica(world, template);
             BroadcastWorldPacket(BuildCoinSpawn(world));
             SendWorldPacket(BuildCoinAdopt(token, world.coinId, world.revision), connection.handle);
             LogBoth("Coin announce accepted: slot " + connection.assignedSlot + " token=" + token

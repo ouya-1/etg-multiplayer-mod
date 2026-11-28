@@ -4,6 +4,7 @@ using EtgMultiplayer;
 public class PickupObject { public int PickupObjectId; public EncounterTrackable encounterTrackable; public T GetComponent<T>() where T:class { return null; } }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class Gun : PickupObject { }
 public class EncounterTrackable { public string EncounterGuid; }
 public class EnemyDatabaseEntry { public string myGuid; }

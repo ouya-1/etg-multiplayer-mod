@@ -155,6 +155,7 @@ public partial class ObjectHeightController
 public class PickupObject : MonoBehaviour { public int PickupObjectId; }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public partial class Gun : PickupObject
 {
     public Light light;

@@ -125,7 +125,9 @@ namespace EtgMultiplayer
             }
         }
 
-        public static byte[] Encode(IList<NpcTrade> trades)
+        // Disk journals and local copies omit the projection. Only the live request/reply
+        // adapter supplies it, and only equipment blobs cross the pickup-ID boundary.
+        public static byte[] Encode(IList<NpcTrade> trades, Func<byte[], bool, byte[]> projectEquipment = null)
         {
             Validate(trades);
             using (MemoryStream stream = new MemoryStream())
@@ -140,13 +142,13 @@ namespace EtgMultiplayer
                     writer.Write(trade.epoch); writer.Write((ushort)trade.floor); writer.Write(trade.kind);
                     writer.Write((byte)(trade.reusable ? 1 : 0)); writer.Write(trade.x); writer.Write(trade.y);
                     writer.Write(trade.pickupId); writer.Write((byte)trade.claim); writer.Write((byte)trade.localClaim);
-                    writer.Write(trade.rewardX); writer.Write(trade.rewardY); WriteBytes(writer, trade.proposedResult);
-                    WriteBytes(writer, trade.result); writer.Write((ushort)trade.payments.Count);
+                    writer.Write(trade.rewardX); writer.Write(trade.rewardY); WriteBytes(writer, trade.proposedResult, projectEquipment);
+                    WriteBytes(writer, trade.result, projectEquipment); writer.Write((ushort)trade.payments.Count);
                     foreach (NpcTradePayment payment in trade.payments)
                     {
                         WriteGuid(writer, payment.id); writer.Write((byte)payment.inventoryIndex);
                         writer.Write((byte)payment.stage); writer.Write((byte)payment.local);
-                        writer.Write((byte)(payment.authorized ? 1 : 0)); WriteBytes(writer, payment.equipment);
+                        writer.Write((byte)(payment.authorized ? 1 : 0)); WriteBytes(writer, payment.equipment, projectEquipment);
                     }
                 }
                 Require(stream.Length <= MaxBytes, "journal capacity");
@@ -154,7 +156,7 @@ namespace EtgMultiplayer
             }
         }
 
-        public static List<NpcTrade> Decode(byte[] bytes)
+        public static List<NpcTrade> Decode(byte[] bytes, Func<byte[], bool, byte[]> projectEquipment = null)
         {
             Require(bytes != null && bytes.Length >= 4 && bytes.Length <= MaxBytes, "journal length");
             using (MemoryStream stream = new MemoryStream(bytes, false))
@@ -173,15 +175,15 @@ namespace EtgMultiplayer
                     byte reusable = reader.ReadByte(); Require(reusable <= 1, "reusable flag"); trade.reusable = reusable == 1;
                     trade.x = reader.ReadSingle(); trade.y = reader.ReadSingle(); trade.pickupId = reader.ReadInt32();
                     trade.claim = (NpcTradeClaim)reader.ReadByte(); trade.localClaim = (NpcTradeLocalClaim)reader.ReadByte();
-                    trade.rewardX = reader.ReadSingle(); trade.rewardY = reader.ReadSingle(); trade.proposedResult = ReadBytes(reader);
-                    trade.result = ReadBytes(reader); int payments = reader.ReadUInt16();
+                    trade.rewardX = reader.ReadSingle(); trade.rewardY = reader.ReadSingle(); trade.proposedResult = ReadBytes(reader, projectEquipment);
+                    trade.result = ReadBytes(reader, projectEquipment); int payments = reader.ReadUInt16();
                     Require(payments > 0 && payments <= MaxPayments, "payment capacity");
                     for (int j = 0; j < payments; j++)
                     {
                         NpcTradePayment payment = new NpcTradePayment { id = ReadGuid(reader), inventoryIndex = reader.ReadByte(),
                             stage = (NpcTradePaymentStage)reader.ReadByte(), local = (NpcTradeLocalPayment)reader.ReadByte() };
                         byte authorized = reader.ReadByte(); Require(authorized <= 1, "reservation flag");
-                        payment.authorized = authorized == 1; payment.equipment = ReadBytes(reader); trade.payments.Add(payment);
+                        payment.authorized = authorized == 1; payment.equipment = ReadBytes(reader, projectEquipment); trade.payments.Add(payment);
                     }
                     trades.Add(trade);
                 }
@@ -368,16 +370,24 @@ namespace EtgMultiplayer
         {
             byte[] value = reader.ReadBytes(16); Require(value.Length == 16, "truncated identity"); return new Guid(value);
         }
-        public static void WriteBytes(BinaryWriter writer, byte[] bytes)
+        private static void WriteBytes(BinaryWriter writer, byte[] bytes, Func<byte[], bool, byte[]> projectEquipment)
         {
+            if (projectEquipment != null && bytes != null) bytes = projectEquipment(bytes, true);
             Require(bytes == null || bytes.Length <= MaxEquipment, "equipment capacity");
             writer.Write(bytes == null ? -1 : bytes.Length); if (bytes != null) writer.Write(bytes);
         }
-        public static byte[] ReadBytes(BinaryReader reader)
+        private static byte[] ReadBytes(BinaryReader reader, Func<byte[], bool, byte[]> projectEquipment)
         {
             int length = reader.ReadInt32(); if (length == -1) return null;
             Require(length > 0 && length <= MaxEquipment, "equipment length");
-            byte[] bytes = reader.ReadBytes(length); Require(bytes.Length == length, "truncated equipment"); return bytes;
+            byte[] bytes = reader.ReadBytes(length); Require(bytes.Length == length, "truncated equipment");
+            if (projectEquipment != null)
+            {
+                // Projected receipts may be shared; the decoded trade owns its ReadBytes buffer.
+                byte[] local = projectEquipment(bytes, false);
+                if (local != bytes) Buffer.BlockCopy(local, 0, bytes, 0, bytes.Length);
+            }
+            return bytes;
         }
     }
 }
