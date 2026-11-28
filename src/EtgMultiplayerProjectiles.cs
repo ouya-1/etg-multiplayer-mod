@@ -305,6 +305,11 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileEnemyImpact"));
             harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleHitEffectsObject"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileObjectImpact"));
+            var observeShot = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveGunShotModule");
+            harmony.Patch(AccessTools.Method(typeof(Gun), "ShootSingleProjectile"), transpiler: observeShot);
+            harmony.Patch(AccessTools.Method(typeof(Gun), "BeginFiringBeam"), transpiler: observeShot);
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "OnDestroy"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ForgetFiredShot"));
             harmony.Patch(typeof(Projectile).GetMethod("OnSpawned"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileReused")));
             harmony.Patch(typeof(Projectile).GetMethod("OnDespawned"),
@@ -909,6 +914,7 @@ namespace EtgMultiplayer
         {
             ForgetShadowProjectile(__instance);
             if (Instance == null) return;
+            Instance.firedShotSources.Remove(__instance);
             Instance.RetireProjectileReflectionLease(__instance);
             Instance.RetireHostProjectileReflection(__instance);
             // The pool may already have moved this object to its next spawn.

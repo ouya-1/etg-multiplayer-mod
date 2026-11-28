@@ -1,0 +1,411 @@
+// Offline boundaries: bundle singleton and setter callbacks, Unity components and Instantiate,
+// shot leases/transport and native sprite assets. The runner compiles the real policy AND its callers.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace HarmonyLib {
+    public class CodeInstruction {
+        public OpCode opcode; public object operand;
+        public CodeInstruction(OpCode op, object arg = null) { opcode = op; operand = arg; }
+    }
+    static class AccessTools {
+        const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        public static FieldInfo Field(Type t, string name) { return t.GetField(name, All); }
+        public static MethodInfo Method(Type t, string name) { return t.GetMethod(name, All); }
+        public static MethodInfo PropertySetter(Type t,string name) { return t.GetProperty(name,All).GetSetMethod(true); }
+    }
+}
+namespace UnityEngine {
+    public struct Vector3 { public float x,y,z; public static Vector3 zero; }
+    public struct Color32 { public byte r,g,b,a; }
+    public struct Vector2 { public float x,y; public static Vector2 zero; }
+    public class Transform { public Transform parent; public Vector3 localPosition,position; }
+    public class GameObject {
+        public Gun gun; public bool activeInHierarchy = true; public readonly Transform transform = new Transform();
+        public T GetComponent<T>() where T:class { return gun as T; }
+    }
+    public static class Object {
+        public static readonly List<Gun> Clones = new List<Gun>();
+        public static GameObject Instantiate(GameObject prefab) {
+            Gun copy = new Gun(prefab.gun.PickupObjectId) { Original = prefab.gun };
+            Clones.Add(copy); return copy.gameObject;
+        }
+        public static void Destroy(GameObject go) { go.activeInHierarchy = false; }
+    }
+    public static class Time { public static int frameCount = 1; }
+    public static class Mathf { public static int FloorToInt(float n) { return (int)Math.Floor(n); } public static int RoundToInt(float n) { return (int)Math.Round(n); } }
+}
+public struct IntVector2 {
+    public IntVector2(int x,int y) { }
+    public static IntVector2 Zero;
+    public static bool operator ==(IntVector2 a, IntVector2 b) { return a.Equals(b); }
+    public static bool operator !=(IntVector2 a, IntVector2 b) { return !a.Equals(b); }
+    public override bool Equals(object other) { return other is IntVector2; }
+    public override int GetHashCode() { return 0; }
+}
+public class RoomHandler { }
+public class Dungeon { public Dungeon data; public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 cell) { return null; } }
+public class GameManager { public static GameManager Instance = new GameManager(); public static bool HasInstance = true; public PlayerController PrimaryPlayer; public Dungeon Dungeon; }
+public class Renderer { public bool enabled = true; }
+public class tk2dSpriteCollectionData { public string name = "fixture-collection"; }
+public class Mesh { public int vertexCount=4, subMeshCount=1; public int[] triangles={0,1,2,0,2,3}; }
+public class MeshFilter { public Mesh sharedMesh = new Mesh(); }
+public class tk2dBaseSprite {
+    public Renderer renderer = new Renderer(); public bool FlipX; public int spriteId; public GameObject gameObject = new GameObject();
+    public tk2dSpriteCollectionData Collection = DefaultCollection; public static readonly tk2dSpriteCollectionData DefaultCollection=new tk2dSpriteCollectionData();
+    public MeshFilter filter = new MeshFilter(); public T GetComponent<T>() where T:class { return filter as T; }
+}
+public class tk2dTiledSprite : tk2dBaseSprite { }
+public class SpeculativeRigidbody { public Action<SpeculativeRigidbody,Vector2,IntVector2> OnPostRigidbodyMovement; public Projectile projectile; }
+public class TrailController { public SpeculativeRigidbody specRigidbody; public tk2dBaseSprite sprite = new tk2dBaseSprite(); public T GetComponent<T>() where T:class { return sprite as T; } }
+public class ChainLightningModifier { public Projectile projectile; }
+public class BeamController { public Gun Gun; }
+public class Projectile {
+    public string name = "fixture-bullet"; public GameActor Owner; public Gun PossibleSourceGun; public BeamController beam;
+    public tk2dBaseSprite sprite = new tk2dTiledSprite(); public GameObject gameObject = new GameObject(); public bool SkipDistanceElapsedCheck;
+    public T GetComponent<T>() where T:class { return beam as T; }
+    public T GetComponentInChildren<T>(bool inactive) where T:class { return sprite as T; }
+    public T[] GetComponentsInChildren<T>(bool inactive) where T:class { return new T[] { sprite as T }; }
+    public void GetComponentsInChildren<T>(bool inactive,List<T> list) where T:class { list.Add(sprite as T); }
+}
+public class ProjectileModule {
+    public enum ShootStyle { SemiAutomatic, Charged }
+    public class Charge { public Projectile Projectile; }
+    public ShootStyle shootStyle; public bool IsDuctTapeModule,isExternalAddedModule; public List<Projectile> projectiles = new List<Projectile>();
+    public Projectile finalProjectile; public List<Charge> chargeProjectiles; public ProjectileVolleyData finalVolley;
+}
+public class ProjectileVolleyData { public List<ProjectileModule> projectiles; }
+public class EncounterTrackable { public string EncounterGuid; }
+public class PickupObject {
+    public int PickupObjectId; public EncounterTrackable encounterTrackable;
+    public T GetComponent<T>() where T:class { return encounterTrackable as T; }
+    // Unity's destroyed native object compares equal to null; the managed wrapper survives.
+    public bool destroyed;
+    public static bool operator ==(PickupObject a, PickupObject b) {
+        if (ReferenceEquals(a,b)) return true;
+        if (ReferenceEquals(a,null)) return b.destroyed;
+        if (ReferenceEquals(b,null)) return a.destroyed;
+        return false;
+    }
+    public static bool operator !=(PickupObject a, PickupObject b) { return !(a==b); }
+    public override bool Equals(object value) { return ReferenceEquals(this,value); }
+    public override int GetHashCode() { return base.GetHashCode(); }
+}
+public class Gun : PickupObject {
+    public Gun Original; public Projectile LastProjectile { get; set; } public GameActor CurrentOwner;
+    public readonly GameObject gameObject = new GameObject(); public tk2dBaseSprite sprite = new tk2dBaseSprite();
+    public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, ceased;
+    public ProjectileVolleyData RawSourceVolley, alternateVolley; public ProjectileModule singleModule = new ProjectileModule();
+    public Gun(int id) { PickupObjectId=id; gameObject.gun=this; encounterTrackable=new EncounterTrackable { EncounterGuid="guid-"+id }; }
+    public void Initialize(PlayerController owner) { CurrentOwner=owner; }
+    public void CeaseAttack(bool force, object target) { ceased=true; }
+}
+public class GunInventory {
+    public Gun m_currentGun, m_currentSecondaryGun; public List<Gun> m_guns = new List<Gun>();
+    public Dictionary<Gun,float> m_gunStowedTime = new Dictionary<Gun,float>();
+}
+public class GameActor { }
+public class PlayerController : GameActor {
+    public GunInventory inventory = new GunInventory(); public Transform gunAttachPoint;
+    public Gun CurrentGun { get { return inventory.m_currentGun; } }
+    public Gun CurrentSecondaryGun { get { return inventory.m_currentSecondaryGun; } }
+    public tk2dBaseSprite sprite; public SpeculativeRigidbody specRigidbody;
+}
+public class PlayerSpaceshipController : PlayerController { }
+public class EnemyDatabaseEntry { public string myGuid = "enemy"; }
+public class EnemyDatabase { public static EnemyDatabase Instance = new EnemyDatabase(); public List<EnemyDatabaseEntry> Entries = new List<EnemyDatabaseEntry> {new EnemyDatabaseEntry()}; }
+public static class StaticReferenceManager { public static List<Projectile> AllProjectiles = new List<Projectile>(); }
+
+public class PickupObjectDatabase {
+    // Emit the native getter's two paths; run the product transpiler once on the IL, not
+    // a simulation that itself decides when RememberStockShadowGuns should be called.
+    public static PickupObjectDatabase Bundle, m_instance; public List<PickupObject> Objects = new List<PickupObject>();
+    static readonly Func<PickupObjectDatabase> get = MakeGetter();
+    public static PickupObjectDatabase Instance { get { return get(); } }
+    public static PickupObject GetById(int id) { return id>=0 && id<Instance.Objects.Count ? Instance.Objects[id] : null; }
+    static Func<PickupObjectDatabase> MakeGetter() {
+        var method = new DynamicMethod("bundle_get",typeof(PickupObjectDatabase),Type.EmptyTypes,typeof(PickupObjectDatabase),true);
+        ILGenerator il=method.GetILGenerator(); Label ready=il.DefineLabel();
+        var instance=AccessTools.Field(typeof(PickupObjectDatabase),"m_instance");
+        var load = new CodeInstruction(OpCodes.Ldsfld,instance);
+        var shape=new[] {new CodeInstruction(OpCodes.Ldsfld,instance),new CodeInstruction(OpCodes.Brtrue_S,ready),
+            new CodeInstruction(OpCodes.Ldsfld,AccessTools.Field(typeof(PickupObjectDatabase),"Bundle")),
+            new CodeInstruction(OpCodes.Stsfld,instance),load,new CodeInstruction(OpCodes.Ret)};
+        foreach (var op in EtgMultiplayer.EtgMultiplayerPlugin.ObserveStockPickupLoad(shape)) {
+            if (op==load) il.MarkLabel(ready);
+            if (op.operand is FieldInfo) il.Emit(op.opcode,(FieldInfo)op.operand);
+            else if (op.operand is MethodInfo) il.Emit(op.opcode,(MethodInfo)op.operand);
+            else if (op.operand is Label) il.Emit(op.opcode,(Label)op.operand);
+            else il.Emit(op.opcode);
+        }
+        return (Func<PickupObjectDatabase>)method.CreateDelegate(typeof(Func<PickupObjectDatabase>));
+    }
+}
+namespace EtgMultiplayer {
+    public partial class EtgMultiplayerPlugin {
+        static EtgMultiplayerPlugin Instance; bool sessionStarted = true;
+        sealed class Switch { public bool Value = true; } Switch cfgShadowPlayerGuns = new Switch();
+        static void LogBoth(string s) { }
+        // Irrelevant room/physics and gun mechanics, not slot selection, equip, or inventory.
+        sealed class Peer { public byte assignedSlot=1,charIdentity,remoteGunState,remotePhase; public bool presGunPlayed,presFlip; public ushort presGunId,remoteGunId,presGunAngle,remoteGunAngle; public Vector2 presGunOffset,remoteGunOffset; }
+        readonly Dictionary<int,RemoteSecondarySample> remoteSecondarySamples = new Dictionary<int,RemoteSecondarySample>();
+        readonly RemoteWeaponDescriptor desc = new RemoteWeaponDescriptor(); RemoteWeaponDescriptor DescriptorFor(int slot) { return desc; }
+        static FieldInfo ShadowCurrentRoomField; static bool GhostWantsShip() { return false; }
+        void DestroyShadowPeer(int slot) { shadowPeers.Remove(slot); }
+        ShadowPeerRig CreateShadowPeerRig(Peer p,GameObject ghost) { return new ShadowPeerRig { pc = new PlayerController(), root = new GameObject(), charIdentity=p.charIdentity }; }
+        static void PruneDeadShadowObjects() {} static void SyncShadowBodyPosition(PlayerController pc, Vector3 position) {}
+        static void DriveShadowGun(ShadowPeerRig rig, Gun gun, ref bool fired, Vector3 pos, ushort aim, Vector2 offset, bool fire) {}
+        static bool IsShadowPlayer(GameActor p) { return false; } static void NeutralizeShadowProjectile(Projectile p) { throw new Exception("unexpected shadow projectile"); }
+        static void ForgetShadowProjectile(Projectile p) {} void RetireProjectileReflectionLease(Projectile p) {} void RetireHostProjectileReflection(Projectile p) {}
+        readonly Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>(); void RemoveHostProjectile(uint id) {}
+        void ForgetLocalPlayerShot(Projectile p,bool end) { localPlayerShots.Remove(p); } void ForgetReusedPlayerMeshes(Projectile p) {}
+
+        sealed class NetworkProjectile { public uint id,sequence; public ushort template,spriteId; public Vector3 position; public byte kind,module,variant; public Projectile projectile; }
+        sealed class PlayerShot { public object ownerLease; public NetworkProjectile frame; }
+        sealed class PlayerShotProductionContext { public int slot; public PlayerController player; }
+        sealed class PlayerShotProductionEntry { }
+        readonly Dictionary<string,NetworkProjectile> playerShotTemplates = new Dictionary<string,NetworkProjectile>(); readonly HashSet<string> unknownPlayerShots = new HashSet<string>();
+        readonly Dictionary<Projectile,PlayerShot> localPlayerShots = new Dictionary<Projectile,PlayerShot>(); readonly Dictionary<ulong,PlayerShotProductionEntry> playerShotProduction = new Dictionary<ulong,PlayerShotProductionEntry>();
+        uint nextPlayerShotId; object localPlayerShotOwner = new object(); int playerShotForeignOwner,playerShotBeamSkipped,playerShotNotReady,playerShotUnresolved,playerShotTiledCaptured,playerShotIdExhausted,playerShotProductionInvalidFrames;
+        bool LocalVitalsReady() { return true; } bool PrepareLocalPlayerShotOwner() { return true; }
+        static bool PlayerShotProductionContextCurrent(PlayerShotProductionContext c) { return true; } static bool PlayerShotTrackedByWorld(Projectile p) { return false; }
+        static void NoteUnknownPlayerShotBody(Projectile p) {} static bool RegisterPlayerShotProduction(PlayerShot shot,PlayerShotProductionContext c) { return true; }
+        static void ReadLocalPlayerShot(PlayerShot shot) {} static bool PlayerShotLocalFrameValid(PlayerShot shot) { return true; }
+        static void RemovePlayerShotProduction(PlayerShotProductionEntry e) {} static void WatchProjectile(Projectile p) {}
+        static bool LocalPlayerShotProductionCurrent(PlayerShot shot,PlayerShotProductionContext c) { return true; } static void ShotMakeLog(bool born,NetworkProjectile f) {}
+        readonly List<NetworkProjectile> shotsSent = new List<NetworkProjectile>(); void SendPlayerShots(List<PlayerShot> shots,int first,int count) { shotsSent.Add(shots[first].frame); }
+        static class PerfArms { public static bool reuse; public static bool Candidate(string arm) { return reuse; } }
+        readonly List<tk2dBaseSprite> perfP2SpriteScratch = new List<tk2dBaseSprite>(), perfArmsSpriteScratch = new List<tk2dBaseSprite>();
+        readonly Dictionary<TrailController,PlayerTrailSource> localPlayerTrails = new Dictionary<TrailController,PlayerTrailSource>();
+        readonly List<KeyValuePair<TrailController,PlayerTrailSource>> scratchTrailSnapshot = new List<KeyValuePair<TrailController,PlayerTrailSource>>();
+        readonly Dictionary<MeshFilter,LocalPlayerMesh> localPlayerMeshes = new Dictionary<MeshFilter,LocalPlayerMesh>();
+        readonly HashSet<string> unresolvedPlayerMeshes=new HashSet<string>(); uint nextPlayerMeshId;
+        const uint Magic=0x4D475445; const byte ProtocolRevision=255; bool IsClient; byte mySlot;
+        void ForgetLocalPlayerMesh(MeshFilter filter) { localPlayerMeshes.Remove(filter); }
+        // Only player gun kinds reach this adapter. Omit the enemy/trap lookup and use the real player resolver.
+        Projectile ResolveProjectilePrefab(NetworkProjectile frame,object enemy) { return ResolvePlayerShotPrefab(frame); }
+        bool OneMesh(Projectile projectile,int localId,int part) {
+            if (localPlayerMeshes.Count!=1) return false;
+            var local=localPlayerMeshes.Values.Single(); var frame=local.frame;
+            frame.vertices=new Vector3[4]; frame.uv=new Vector2[4]; frame.colors=new Color32[4];
+            byte[] bytes=BuildPlayerMeshPacket(frame,0,4);
+            return local.projectile==projectile && bytes[4]==0x79 && bytes[21]==part && BitConverter.ToUInt16(bytes,16)==pickupWireMap.ToWirePickupId(localId,true);
+        }
+
+        static int checks, failures;
+        static void Check(bool ok,string label) { checks++; if (!ok) { failures++; Console.WriteLine("FAIL "+label); } }
+        const ushort Safe = 930, Unknown = 901, Passive = 945;
+        static PickupObjectDatabase Stock(string slots, bool warm) {
+            var db = new PickupObjectDatabase();
+            foreach(char kind in slots) { int id=db.Objects.Count; db.Objects.Add(kind=='G' ? new Gun(id) : kind=='I' ? new PickupObject {PickupObjectId=id} : null); }
+            PickupObjectDatabase.Bundle=db; if (warm) PickupObjectDatabase.m_instance=db;
+            if (PickupObjectDatabase.Instance!=db || !(db.Objects[0] is Gun) || db.Objects[11]!=null) throw new Exception("invalid stock fixture");
+            return db;
+        }
+        static bool Accepts(CompatPickupWireMap host, CompatPickupWireMap client) {
+            int header=ContentManifest.HelloSize;
+            var hello = new byte[header+(client.HasExternal?CompatCatalogHello.TrailerBytes:0)];
+            CompatCatalogHello.Write(hello,header,client.CatalogStamp,client.LayoutStamp);
+            return CompatCatalogHello.Matches(hello,header,host.HasExternal,host.CatalogStamp,host.LayoutStamp);
+        }
+        void StockCase(string slots,bool warm) {
+            var db=Stock(slots,warm);
+            Check(CompatApi.RegisterPickup("alias:lamp",0),"stock-explicit-alias-registered");
+            Check(LocalContentFingerprint()!=0 && CompatApi.InstalledPickups!=null,"stock-freeze-completes");
+            var prior=CompatPickupWireMap.Build(db.Objects,new CompatPickupCatalog());
+            Check(warm ? pickupWireMap.ShadowGun(0)==null : pickupWireMap.ShadowGun(0)==db.Objects[0],"cold-reference-required-even-with-alias");
+            Check(pickupWireMap.HasExternal==warm && Accepts(prior,pickupWireMap)==!warm && Accepts(pickupWireMap,prior)==!warm,"legacy-short-offer-only-for-original-stock");
+            Check(warm || prior.LayoutStamp==pickupWireMap.LayoutStamp,"stock-layout-unchanged");
+        }
+        void ReplacedCase(string slots) {
+            var db=Stock(slots,false); var intact=CompatPickupWireMap.Build(db.Objects,new CompatPickupCatalog());
+            db.Objects[1]=new Gun(1); // Only change: occupied stock slot now has an impostor with the same GUID.
+            Check(LocalContentFingerprint()!=0 && pickupWireMap.ShadowGun(1)==null && pickupWireMap.ShadowGun(0)==db.Objects[0],"single-stock-replacement-refused");
+            Check(pickupWireMap.HasExternal && intact.CatalogStamp==pickupWireMap.CatalogStamp && intact.LayoutStamp!=pickupWireMap.LayoutStamp && !Accepts(intact,pickupWireMap) && !Accepts(pickupWireMap,intact),"occupied-slot-replacement-must-not-use-short-hello");
+        }
+        PickupObjectDatabase Mixed(string slots) {
+            var db=Stock(slots,false);
+            // Same slot, class and encounter GUID as the asset, but NOT the object read in the cold getter.
+            db.Objects[1]=new Gun(1); db.Objects[2]=new Gun(2); db.Objects[3]=new Gun(3);
+            db.Objects[11]=new Gun(11); while(db.Objects.Count<=Passive) db.Objects.Add(null);
+            db.Objects[Safe]=new Gun(Safe); db.Objects[Unknown]=new Gun(Unknown); db.Objects[Passive]=new PickupObject {PickupObjectId=Passive};
+            Check(CompatApi.RegisterPickup("m:renamed",2) && CompatApi.RegisterShadowSafeGun("m:replacement",3),"occupied-replacements-declared");
+            Check(CompatApi.RegisterPickup("m:unknown",Unknown) && CompatApi.RegisterShadowSafeGun("m:safe",Safe),"external-register");
+            // Registration precedes content discovery; an opt-in cannot turn a non-gun into a gun.
+            CompatApi.RegisterShadowSafeGun("m:not-a-gun",Passive);
+            Check(LocalContentFingerprint()!=0 && CompatApi.InstalledPickups!=null,"actual-manifest-binds-and-freezes");
+            return db;
+        }
+        void PolicyCase(string slots) {
+            var db=Mixed(slots); var map=pickupWireMap;
+            Check(map.ShadowGun(0)==db.Objects[0] && map.ShadowGun(1)==null && map.ShadowGun(2)==null,"same-slot-same-guid-different-prefab-refused");
+            Check(map.ShadowGun(3)==db.Objects[3] && map.ShadowGun(11)==null && map.ToWirePickupId(11,true)>=824,"opted-replacement-not-unreviewed-hole");
+            Check(map.ShadowGun(Safe)==db.Objects[Safe] && map.ShadowGun(Unknown)==null && map.ShadowGun(Passive)==null && map.ShadowGun(NoRemoteGun)==null,"declared-only-real-guns");
+            Check(!CompatApi.RegisterShadowSafeGun("m:unknown",Unknown) && !CompatApi.RegisterShadowSafeGun("late:new",950) && CompatApi.RegisterShadowSafeGun("m:safe",Safe),"frozen-api-rejects-promotion-or-new-key");
+            Check(map.ShadowGun(Unknown)==null && map.ShadowGun(950)==null,"late-api-did-not-enable-gun");
+        }
+        void CompatibilityCase(string slots) {
+            var db=Mixed(slots); var catalog=CompatApi.InstalledPickups;
+            var same=CompatPickupWireMap.Build(db.Objects,catalog); same.BindShadowGuns(db.Objects,stockShadowGuns,catalog,new HashSet<int>{3,Safe,Passive});
+            Check(Accepts(pickupWireMap,same) && Accepts(same,pickupWireMap),"equal-declarations-compatible");
+            foreach (int omit in new[]{3,(int)Safe}) {
+                var other=CompatPickupWireMap.Build(db.Objects,catalog); var declarations=new HashSet<int>{3,Safe,Passive}; declarations.Remove(omit);
+                other.BindShadowGuns(db.Objects,stockShadowGuns,catalog,declarations);
+                Check(other.LayoutStamp!=pickupWireMap.LayoutStamp && other.CatalogStamp==pickupWireMap.CatalogStamp && !Accepts(other,pickupWireMap) && !Accepts(pickupWireMap,other),"same-id-different-policy-incompatible/"+omit);
+            }
+        }
+        void EquipCase(string slots) {
+            var db=Mixed(slots); var approved=(Gun)db.Objects[Safe]; var lamp=(Gun)db.Objects[0];
+            db.Objects[Safe]=new Gun(Safe); // Mutation AFTER admission. Never ask GetById again to instantiate.
+            int wire=pickupWireMap.ToWirePickupId(Safe,true); Check(wire!=Safe && pickupWireMap.FromWirePickupId(Safe,true)<0,"fixture-detects-second-wire-translation");
+            var p=new Peer { remoteGunId=0 }; var ghost=new GameObject();
+            remoteSecondarySamples[1]=new RemoteSecondarySample { present=true }; desc.secondaryGunId=Unknown;
+            TickShadowPlayer(p,ghost); var rig=shadowPeers[1]; var inventory=rig.pc.inventory;
+            Check(rig.activeGun!=null && rig.activeGun.Original==lamp && rig.secondaryGun==null && inventory.m_guns.Count==1,"fresh-rig-lamp-zero-unknown-offhand");
+            var old=rig.activeGun; desc.secondaryGunId=(ushort)pickupWireMap.FromWirePickupId(wire,true); p.remoteGunId=Unknown;
+            TickShadowPlayer(p,ghost); var copy=rig.secondaryGun;
+            Check(rig.activeGun==null && copy!=null && copy.Original==approved && inventory.m_currentSecondaryGun==copy,"equip-uses-frozen-prefab");
+            Check(old!=null && old.ceased && !old.gameObject.activeInHierarchy && !inventory.m_gunStowedTime.ContainsKey(old),"old-gun-stopped-and-removed");
+            int clones=UnityEngine.Object.Clones.Count; TickShadowPlayer(p,ghost);
+            Check(copy==rig.secondaryGun && clones==UnityEngine.Object.Clones.Count,"repeat-frame-reuses-clone");
+            p.presGunPlayed=true; p.presGunId=Safe; desc.secondaryGunId=Unknown; TickShadowPlayer(p,ghost);
+            Check(rig.activeGun!=null && rig.activeGun.Original==approved && rig.secondaryGun==null && inventory.m_currentGun==rig.activeGun && inventory.m_currentSecondaryGun==null,"reverse-primary-secondary");
+            p.presGunId=NoRemoteGun; desc.secondaryGunId=0; TickShadowPlayer(p,ghost);
+            Check(rig.activeGun==null && rig.secondaryGun!=null && rig.secondaryGun.Original==lamp,"ffff-primary-lamp-offhand");
+            desc.secondaryGunId=NoRemoteGun; TickShadowPlayer(p,ghost);
+            Check(inventory.m_guns.Count==0 && inventory.m_gunStowedTime.Count==0 && rig.secondaryGun==null && rig.activeGunId==NoRemoteGun,"ffff-empty-both-hands");
+        }
+
+        PlayerController LocalPlayer(Gun main,Gun off) {
+            var player=new PlayerController(); GameManager.Instance.PrimaryPlayer=player;
+            player.inventory.m_currentGun=main; player.inventory.m_currentSecondaryGun=off;
+            main.CurrentOwner=off.CurrentOwner=player; return player;
+        }
+        // Reduced native firing IL: arg0=gun, arg1=module. Execute the output IL for
+        // normal, mirrored and beam setter sites. No test code calls the observer directly.
+        static readonly Action<Gun,ProjectileModule,Projectile,Projectile> shoot=MakeFiring(false), beginBeam=MakeFiring(true);
+        static Action<Gun,ProjectileModule,Projectile,Projectile> MakeFiring(bool beam) {
+            var sig=typeof(Action<Gun,ProjectileModule,Projectile,Projectile>);
+            var method=new DynamicMethod(beam?"begin_beam":"shoot_single",typeof(void),new[]{typeof(Gun),typeof(ProjectileModule),typeof(Projectile),typeof(Projectile)},typeof(Gun),true);
+            var il=method.GetILGenerator(); var setter=AccessTools.PropertySetter(typeof(Gun),"LastProjectile");
+            var shape=new List<CodeInstruction>{new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Ldarg_2),new CodeInstruction(beam?OpCodes.Callvirt:OpCodes.Call,setter)};
+            if (!beam) shape.AddRange(new[]{new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Ldarg_3),new CodeInstruction(OpCodes.Callvirt,setter)});
+            shape.Add(new CodeInstruction(OpCodes.Ret));
+            foreach(var op in ObserveGunShotModule(shape)) {
+                if(op.operand is MethodInfo) il.Emit(op.opcode,(MethodInfo)op.operand); else il.Emit(op.opcode);
+            }
+            return (Action<Gun,ProjectileModule,Projectile,Projectile>)method.CreateDelegate(sig);
+        }
+        static void SetOwner(PlayerController player,Projectile p) {
+            p.Owner=player; if(p.PossibleSourceGun==null) p.PossibleSourceGun=player.CurrentGun;
+            ShadowProjectileOwnerSet(p,player);
+        }
+        static void Fire(PlayerController player,Gun gun,Projectile p,ProjectileModule module=null) {
+            if(p.beam!=null) beginBeam(gun,module??gun.singleModule,p,null);
+            else shoot(gun,module??gun.singleModule,new Projectile(),p); // p is the second (mirrored) setter site.
+            SetOwner(player,p);
+        }
+        void Route(PlayerController player,Projectile p,Gun source,bool shadow,bool shot,bool mesh,int template,string label) {
+            Check(PlayerShotSourceId(p)==(source==null ? -1 : source.PickupObjectId) && ShadowDrawsPlayerShot(player,p)==shadow,label+"/source-and-shadow");
+            shotsSent.Clear(); CapturePlayerShotNative(p,new PlayerShotProductionContext {player=player});
+            Check(shotsSent.Count==(shot?1:0) && (!shot || (shotsSent[0].projectile==p && shotsSent[0].template==pickupWireMap.ToWirePickupId(template,true))),label+"/0x77");
+            StaticReferenceManager.AllProjectiles.Clear(); StaticReferenceManager.AllProjectiles.Add(p);
+            localPlayerTrails.Clear();
+            for(int mode=0;mode<3;mode++) {
+                localPlayerMeshes.Clear(); PerfArms.reuse=mode==1;
+                if(mode==2) DiscoverLocalPlayerMeshesListReuse(); else DiscoverLocalPlayerMeshes();
+                Check(mesh ? OneMesh(p,template,0) : localPlayerMeshes.Count==0,label+"/0x79-scan-"+mode);
+            }
+            var trail=new TrailController {specRigidbody=new SpeculativeRigidbody {projectile=p}};
+            PlayerTrailStarted(trail); Check(localPlayerTrails.ContainsKey(trail)==mesh,label+"/0x79-trail");
+            localPlayerMeshes.Clear(); PlayerChainLightningLinkUpdated(new ChainLightningModifier {projectile=p},new tk2dTiledSprite());
+            Check(mesh ? OneMesh(p,template,33) : localPlayerMeshes.Count==0,label+"/0x79-chain");
+        }
+        Gun LiveGun(PickupObjectDatabase db,int id) {
+            var prefab=(Gun)db.Objects[id]; prefab.singleModule.projectiles.Add(new Projectile());
+            return new Gun(id) {Original=prefab}; // The owner's gun is a native instance, NOT the database asset.
+        }
+        void RoutesCase(string slots) {
+            var db=Mixed(slots); var safe=LiveGun(db,Safe); var unknown=LiveGun(db,Unknown);
+            var player=LocalPlayer(safe,unknown); var p=new Projectile(); Fire(player,unknown,p);
+            Check(p.PossibleSourceGun==safe,"secondary-does-not-overwrite-gameplay-field");
+            Route(player,p,unknown,false,true,true,Unknown,"unknown-secondary");
+            p=new Projectile(); Fire(player,safe,p); Route(player,p,safe,true,false,false,0,"approved-primary");
+            player=LocalPlayer(unknown,safe); p=new Projectile(); Fire(player,safe,p);
+            Route(player,p,safe,true,false,false,0,"approved-secondary");
+            p=new Projectile(); Fire(player,unknown,p); Route(player,p,unknown,false,true,true,Unknown,"unknown-primary");
+            player=LocalPlayer(safe,unknown);
+            p=new Projectile {Owner=player}; Route(player,p,null,false,true,true,Safe,"unsourced-with-approved-current");
+            p=new Projectile {Owner=player,PossibleSourceGun=unknown}; Route(player,p,null,false,true,true,Unknown,"explicit-template-hint-not-firing-evidence");
+            // Item-spawned bullet: no Gun.LastProjectile event. The native Owner setter
+            // supplied CurrentGun itself. This is not evidence that the gun fired this shot.
+            p=new Projectile(); SetOwner(player,p);
+            Check(p.PossibleSourceGun==safe && !ShadowDrawsPlayerShot(player,p),"native-owner-default-is-not-proof-of-shot");
+            Route(player,p,null,false,true,true,Safe,"item-shot-owner-default");
+            p=new Projectile {Owner=player,PossibleSourceGun=safe,beam=new BeamController{Gun=unknown}};
+            Route(player,p,null,false,false,true,Unknown,"unknown-beam-template-hint");
+            p=new Projectile {Owner=player,PossibleSourceGun=unknown,beam=new BeamController{Gun=safe}};
+            Route(player,p,null,false,false,true,Safe,"child-beam-inherits-approved-gun");
+            p=new Projectile {Owner=player,beam=new BeamController()}; Route(player,p,null,false,false,true,Safe,"unsourced-beam");
+            cfgShadowPlayerGuns.Value=false; p=new Projectile(); Fire(player,safe,p);
+            Route(player,p,safe,false,true,true,Safe,"shadow-disabled");
+        }
+        void ModuleCase(string slots) {
+            var db=Mixed(slots); var safe=LiveGun(db,Safe); var donor=LiveGun(db,Unknown);
+            var player=LocalPlayer(safe,donor);
+            var first=new Projectile(); var mirror=new Projectile(); shoot(safe,safe.singleModule,first,mirror);
+            SetOwner(player,first); SetOwner(player,mirror);
+            Check(safe.LastProjectile==mirror && PlayerShotSourceId(first)==Safe && PlayerShotSourceId(mirror)==Safe,"both-native-setters-preserved-and-observed");
+            Route(player,first,safe,true,false,false,0,"normal-module");
+            var beam=new Projectile {beam=new BeamController {Gun=safe}}; Fire(player,safe,beam);
+            Route(player,beam,safe,true,false,false,0,"normal-beam-module");
+            // The donor bullet is not in the receiving gun prefab. Different collection as well as name.
+            var donorPrefab=((Gun)db.Objects[Unknown]).singleModule.projectiles[0];
+            donorPrefab.name="donor-shot"; donorPrefab.sprite.Collection=new tk2dSpriteCollectionData { name="donor" };
+            foreach(bool ductTape in new[]{true,false}) {
+                var module=new ProjectileModule {IsDuctTapeModule=ductTape,isExternalAddedModule=!ductTape}; module.projectiles.Add(donorPrefab);
+                foreach(bool isBeam in new[]{false,true}) {
+                    var shot=new Projectile { name="donor-shot(Clone)",beam=isBeam?new BeamController {Gun=safe}:null };
+                    shot.sprite.Collection=donorPrefab.sprite.Collection; Fire(player,safe,shot,module);
+                    Route(player,shot,null,false,!isBeam,true,Unknown,(ductTape?"duct-tape":"externally-added")+(isBeam?"-beam":"-shot"));
+                }
+            }
+        }
+        void ReuseCase(string slots) {
+            var db=Mixed(slots); var safe=LiveGun(db,Safe); var unknown=LiveGun(db,Unknown);
+            var player=LocalPlayer(safe,unknown); var p=new Projectile(); Fire(player,unknown,p);
+            player.inventory.m_currentGun=unknown; player.inventory.m_currentSecondaryGun=safe;
+            Check(PlayerShotSourceId(p)==Unknown,"source-survives-hand-swap");
+            player.inventory.m_currentGun=safe; player.inventory.m_currentSecondaryGun=unknown;
+            NetworkProjectileReused(p); p.PossibleSourceGun=null;
+            Check(PlayerShotSourceId(p)==-1,"pool-clears-previous-source");
+            Fire(player,safe,p);
+            Check(safe.LastProjectile==p && unknown.LastProjectile==p && PlayerShotSourceId(p)==Safe,"pool-both-last-projectile-but-fired-by-primary");
+            NetworkProjectileReused(p); p.PossibleSourceGun=null; Fire(player,unknown,p);
+            Check(PlayerShotSourceId(p)==Unknown,"pool-both-last-projectile-but-fired-by-offhand");
+            p.Owner=new GameActor(); ShadowProjectileOwnerSet(p,p.Owner); Check(PlayerShotSourceId(p)==-1,"ownership-transfer-forgets-secondary");
+            p.PossibleSourceGun=null; Fire(player,unknown,p); ForgetFiredShot(p); Check(PlayerShotSourceId(p)==-1,"destroy-forgets-fired-gun");
+            // DestroyCurrentGun destroys the held instance, not its outstanding projectiles.
+            var inFlight=new Projectile(); Fire(player,safe,inFlight); safe.destroyed=true;
+            Check(!ReferenceEquals(safe,null) && safe==null,"fixture-destroyed-gun-uses-unity-null");
+            Check(ShadowDrawsPlayerShot(player,inFlight),"in-flight-shot-stays-on-shadow-after-gun-destruction");
+            shotsSent.Clear(); CapturePlayerShotNative(inFlight,new PlayerShotProductionContext {player=player});
+            Check(shotsSent.Count==0,"gun-destruction-does-not-start-0x77");
+        }
+        static int Main(string[] args) {
+            var plugin=new EtgMultiplayerPlugin(); Instance=plugin; string slots=args[1];
+            switch(args[0]) {
+                case "stock":plugin.StockCase(slots,false);break; case "warm":plugin.StockCase(slots,true);break;
+                case "replaced":plugin.ReplacedCase(slots);break; case "mixed":plugin.PolicyCase(slots);break; case "compat":plugin.CompatibilityCase(slots);break;
+                case "equip":plugin.EquipCase(slots);break; case "routes":plugin.RoutesCase(slots);break;
+                case "modules":plugin.ModuleCase(slots);break; case "reuse":plugin.ReuseCase(slots);break; default:throw new ArgumentException("unknown case");
+            }
+            Console.WriteLine("{0}: checks={1} failures={2}",args[0],checks,failures); return failures==0?0:1;
+        }
+    }
+}

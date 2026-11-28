@@ -27,6 +27,8 @@ try {
             'ResolvePlayerShotPrefab', 'DescribePlayerShot')
         'src/EtgMultiplayerProjectiles.cs' = @('ProjectileMatches')
     }
+    $newGunMap = -not $BaselineRevision -or (git -C $project show "${BaselineRevision}:src/EtgMultiplayerWeapons.cs" | Select-String -SimpleMatch 'private ushort ToWireGunId(' -Quiet)
+    if ($newGunMap) { $requests['src/EtgMultiplayerWeapons.cs'] = @('ToWireGunId','FromWireGunId','ResolveWireGun') }
     $members = [Collections.Generic.List[string]]::new()
     foreach ($relative in $requests.Keys) {
         $source = if ($BaselineRevision) {
@@ -58,7 +60,10 @@ try {
         ($members -join "`n") + "`n} }"
     [IO.File]::WriteAllText($generated, $wrapper, [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    & $compiler /noconfig /nologo /utf8output /langversion:5 /r:System.dll /r:System.Core.dll "/out:$executable" $generated (Join-Path $PSScriptRoot 'PlayerShotTemplateTests.cs') 2>&1 |
+    $catalog = if ($newGunMap) {
+        '/define:WEAPON_WIRE'; foreach($name in 'EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatPickups.cs'){Join-Path $project "src/$name"}
+    } else { @() }
+    & $compiler /noconfig /nologo /utf8output /langversion:5 /r:System.dll /r:System.Core.dll "/out:$executable" @catalog $generated (Join-Path $PSScriptRoot 'PlayerShotTemplateTests.cs') 2>&1 |
         Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8
     $result.compilerExit = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) { throw 'Template fixture compile failed.' }

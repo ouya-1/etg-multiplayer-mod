@@ -196,7 +196,8 @@ namespace EtgMultiplayer
             if (mod == null || !mod.LocalVitalsReady() || __instance == null || __instance.specRigidbody == null) return;
             Projectile projectile = __instance.specRigidbody.projectile;
             tk2dBaseSprite sprite = PlayerShotSprite(projectile);
-            if (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer || sprite == null || sprite.Collection == null) return;
+            if (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer || sprite == null || sprite.Collection == null
+                || mod.ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile)) return;
             NetworkProjectile description = mod.DescribePlayerShot(projectile);
             if (description != null) mod.localPlayerTrails[__instance] = new PlayerTrailSource {
                 projectile = projectile, description = description };
@@ -207,7 +208,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin mod = Instance;
             if (mod == null || !mod.LocalVitalsReady() || __instance == null) return;
             Projectile projectile = __instance.projectile;
-            if (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer) return;
+            if (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer
+                || mod.ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile)) return;
             NetworkProjectile description = null;
             mod.CaptureLocalPlayerMesh(projectile, ___m_extantLink, ref description, 33);
         }
@@ -301,12 +303,10 @@ namespace EtgMultiplayer
                 return;
             }
             PlayerController player = GameManager.Instance.PrimaryPlayer;
-            if (ShadowPlayerGunsEnabled && player != null
-                && !(player is PlayerSpaceshipController) && player.CurrentGun != null)
-                return;
             foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
             {
-                if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player) continue;
+                if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
+                    || ShadowDrawsPlayerShot(player, projectile)) continue;
                 tk2dBaseSprite body = PlayerShotSprite(projectile);
                 bool customBody = projectile.GetComponent<BeamController>() != null || body is tk2dTiledSprite;
                 NetworkProjectile description = null;
@@ -332,12 +332,10 @@ namespace EtgMultiplayer
         private void DiscoverLocalPlayerMeshesArmListReuse()
         {
             PlayerController player = GameManager.Instance.PrimaryPlayer;
-            if (ShadowPlayerGunsEnabled && player != null
-                && !(player is PlayerSpaceshipController) && player.CurrentGun != null)
-                return;
             foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
             {
-                if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player) continue;
+                if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
+                    || ShadowDrawsPlayerShot(player, projectile)) continue;
                 tk2dBaseSprite body = PlayerShotSprite(projectile);
                 bool customBody = projectile.GetComponent<BeamController>() != null || body is tk2dTiledSprite;
                 NetworkProjectile description = null;
@@ -1152,6 +1150,7 @@ namespace EtgMultiplayer
             }
             localPlayerMeshes.Clear();
             localPlayerTrails.Clear();
+            firedShotSources.Clear();
             pendingPlayerMeshes.Clear();
             pendingPlayerMeshBytes = 0;
             supersededPlayerMeshes.Clear();

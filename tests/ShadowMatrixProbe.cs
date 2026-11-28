@@ -19,7 +19,7 @@ public sealed class ShadowMatrixRequest
 
 [BepInPlugin("com.local.etg.shadowmatrixprobe", "Shadow Matrix Probe", "1.0.0")]
 [BepInDependency("com.local.etg.multiplayer")]
-public sealed class ShadowMatrixProbe : BaseUnityPlugin
+public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 {
     private const string HarmonyOwner = "com.local.etg.shadowmatrixprobe";
     private static ShadowMatrixProbe instance;
@@ -38,7 +38,8 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
     private readonly List<string> runtimeExceptions = new List<string>();
     private readonly List<string> weaponReports = new List<string>();
     private readonly List<string> enemyReports = new List<string>();
-    private int eventRows;
+    private int eventRows, processId;
+    private bool unityAudioDisabled, muteConfirmed;
 
     private int shadowPeersPeak, shadowProjPeak, shadowBeamPeak;
     private int windowProjPeak, windowBeamPeak;
@@ -93,6 +94,9 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         eventWriter.AutoFlush = true;
 
         Application.logMessageReceived += OnUnityLog;
+        unityAudioDisabled = ShadowMatrixAudio.ReadUnityDisabled(Path.Combine(Application.dataPath, "globalgamemanagers"));
+        using (System.Diagnostics.Process process = System.Diagnostics.Process.GetCurrentProcess()) processId = process.Id;
+        if (!unityAudioDisabled) AudioListener.volume = 0f;
         Application.runInBackground = true;
         QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = 60;
@@ -100,6 +104,12 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         SaveManager.PreventMidgameSaveDeletionOnExit = true;
 
         harmony = new Harmony(HarmonyOwner);
+#if MATRIX_EXTERNAL_GUNS
+        harmony.Patch(AccessTools.Method(AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin"), "LocalContentFingerprint"),
+            prefix: new HarmonyMethod(typeof(ShadowMatrixProbe), "RegisterMatrixGuns"));
+        harmony.Patch(AccessTools.Method(typeof(Gun), "Initialize", new Type[] { typeof(GameActor) }),
+            postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveMatrixGunOwner"));
+#endif
         harmony.Patch(AccessTools.Method(typeof(PlayerController), "Update"),
             postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ConsumeInput"));
 
@@ -149,6 +159,16 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         if ((Time.frameCount & 63) == 0 && (Screen.fullScreen || Screen.width != 960 || Screen.height != 540))
             Screen.SetResolution(960, 540, false);
         if (finished || request == null) return;
+        if (muteConfirmed && !unityAudioDisabled)
+        {
+            float current = AudioListener.volume;
+            if (current != 0f)
+            {
+                ShadowMatrixAudio.Record(output, role, processId, "lost-mute", false, current, current);
+                Finish("ERROR", "Unity listener no longer muted; see mute-check.tsv.");
+                return;
+            }
+        }
         if (recordFrames) frameTimesMs.Add(Time.unscaledDeltaTime * 1000f);
         if (samplingWindow && mod != null) SampleShadowState();
         if (Time.realtimeSinceStartup >= nextHeartbeat)
@@ -201,6 +221,13 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
                 && Convert.ToBoolean(Read(menu, "Initialized"));
         }, 70f);
 
+        float listenerBefore = AudioListener.volume;
+        if (!unityAudioDisabled) AudioListener.volume = 0f;
+        float listenerAfter = AudioListener.volume;
+        Require(ShadowMatrixAudio.Record(output, role, processId, "native-menu", unityAudioDisabled, listenerBefore, listenerAfter),
+            "Per-instance mute failed; see mute-check.tsv for PID, Wwise and Unity listener readbacks.");
+        muteConfirmed = true;
+        File.WriteAllText(Path.Combine(output, "muted-pid.txt"), processId.ToString(CultureInfo.InvariantCulture));
         Invoke(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>(), "NewGameInternal");
         yield return Wait("native character selector", delegate {
             return Foyer.Instance != null && Foyer.Instance.CurrentSelectedCharacterFlag != null;
@@ -253,6 +280,10 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         yield return Barrier("layout");
         Require(File.ReadAllText(Path.Combine(root, "A-layout.txt"))
             == File.ReadAllText(Path.Combine(root, "B-layout.txt")), "Peer layouts differ.");
+        // Let the runner place both real main HWNDs after Unity's startup window forcing ends.
+        yield return Wait("startup window arrangement ended", delegate { return Time.realtimeSinceStartup > 20f; }, 25f);
+        yield return Barrier("window-ready");
+        yield return Wait("both owned windows read back", delegate { return File.Exists(Path.Combine(root, "windows-positioned.ok")); }, 15f);
 
         RoomHandler room = player.CurrentRoom;
         Vector2 center = room.area.UnitCenter;
@@ -262,6 +293,9 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         SetAim(6f, 0f);
         yield return Hold(0.5f);
 
+#if MATRIX_EXTERNAL_GUNS
+        yield return RunExternalGuns();
+#else
         recordFrames = true;
         phase = "weapons";
         Note("floor-ready", "layout=" + layout + " shadowEnabled=" + Read(mod, "ShadowPlayerGunsEnabled"));
@@ -420,6 +454,7 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         player.healthHaver.ForceSetCurrentHealth(500f);
         recordFrames = false;
         WriteSummary("PASS", null);
+#endif
         yield return Barrier("done");
         yield return Hold(0.5f);
     }

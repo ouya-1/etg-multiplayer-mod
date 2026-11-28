@@ -289,7 +289,8 @@ namespace EtgMultiplayer
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
             {
-                if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player) continue;
+                if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
+                    || ShadowDrawsPlayerShot(player, projectile)) continue;
                 tk2dBaseSprite body = PlayerShotSprite(projectile);
                 bool customBody = projectile.GetComponent<BeamController>() != null || body is tk2dTiledSprite;
                 NetworkProjectile description = null;

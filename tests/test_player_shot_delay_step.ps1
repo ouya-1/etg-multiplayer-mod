@@ -1,7 +1,7 @@
 #requires -Version 7.0
-param([string]$OutputDirectory)
+param([string]$OutputDirectory,[string]$SourceRoot=(Split-Path -Parent $PSScriptRoot),[switch]$GunBatchOnly)
 $ErrorActionPreference = 'Stop'
-$project = Split-Path -Parent $PSScriptRoot
+$SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
     Join-Path $tempRoot ('etgm-shot-delay-829-' + [Guid]::NewGuid().ToString('N'))
@@ -28,19 +28,21 @@ try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     $requests = [ordered]@{
         'src/EtgMultiplayerPlayerShots.cs' = @(
-            'PlayerShot', 'PlayerShotKey', 'PlayerShotTerminalReplay', 'ValidatePlayerShotFrames', 'ReadPlayerShotFrame', 'HandlePlayerShots',
+            'PlayerShot', 'PlayerShotKey', 'PlayerShotTerminalReplay', 'ValidatePlayerShotFrames', 'ReadPlayerShotFrame', 'HandlePlayerShots', 'RelayPlayerShotPacket','PlayerShotSendDecision',
             'HandlePlayerShotEnds', 'DestroyTeammateShot', 'TickTeammateShots', 'TickTeammateShot',
             'PlayerShotModel', 'LinearShotModel', 'UpdateTeammateShotModel', 'PlayerShotModelEligible',
             'PlayerShotModelModuleCharged', 'TryGunShotModule', 'PlayerShotHasOverrideMotion', 'PlayerShotHasForbiddenComponent',
             'PlayerShotModelSampleMatchesPrefab', 'PlayerShotVelocityChanged',
             'playerShotOverrideMotionType', 'playerShotOverrideMotionField',
             'PlayerShotModelExtrapolationLimit', 'PlayerShotModelVelocityAbsolute', 'PlayerShotModelVelocityFraction')
+        'src/EtgMultiplayerPlayerShotProduction.cs' = @('EnqueuePlayerShotRelay','PlayerShotProductionEntry','PlayerShotProductionTarget','playerShotProduction','playerShotProductionOrder','playerShotAcceptedRecipients','PlayerShotProductionCapacity','PlayerShotQueuedPoseLifetime','playerShotProductionExpired')
+        'src/EtgMultiplayerWeapons.cs' = @('NoRemoteGun','FromWireGunId','ResolveWireGun')
         'src/EtgMultiplayerMod.cs' = @('SampleArrivalTime')
         'src/EtgMultiplayerCombat.cs' = @('IsFinite')
     }
     $slices = [Collections.Generic.List[string]]::new()
     foreach ($path in $requests.Keys) {
-        $source = [IO.File]::ReadAllText((Join-Path $project $path))
+        $source = [IO.File]::ReadAllText((Join-Path $SourceRoot $path))
         $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot()
         $plugin = @($root.DescendantNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
@@ -64,9 +66,10 @@ try {
     $fullSources = @(
         'src/EtgMultiplayerPlayerShotLease.cs', 'src/EtgMultiplayerProjectileMotion.cs',
         'src/EtgMultiplayerProjectileWire.cs', 'src/EtgMultiplayerAllocA1Pilot.cs',
-        'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs',
-        'tests/PlayerShotLegacyLeaseFixture.cs', 'tests/PlayerShotDelayStepTests.cs'
-    ) | ForEach-Object { Join-Path $project $_ }
+        'src/EtgMultiplayerCompatPickups.cs', 'src/EtgMultiplayerCompatCatalogHello.cs','src/EtgMultiplayerCompatWireMap.cs',
+        'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs'
+    ) | ForEach-Object { Join-Path $SourceRoot $_ }
+    $fullSources+=@(Join-Path $PSScriptRoot 'PlayerShotLegacyLeaseFixture.cs'; Join-Path $PSScriptRoot 'PlayerShotDelayStepTests.cs')
     & $csc /noconfig /nologo /utf8output /warn:0 /langversion:5 /r:System.dll /r:System.Core.dll "/out:$exe" $generated @fullSources 2>&1 |
         Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
@@ -74,7 +77,7 @@ try {
     if ($result.compilerExit -ne 0) { $result.status='failed'; throw "Compilation failed; see $run\compile.log" }
     $env:ETGM_SOURCE_CLOCK_LEGACY = '0'
     $env:ETGM_PLAYER_SHOT_MODEL = ''
-    $log = @(& $exe 2>&1)
+    $log=if($GunBatchOnly){@(& $exe 'gun-batch' 2>&1)}else{@(& $exe 2>&1)}
     $result.testExit = $LASTEXITCODE
     $log | Set-Content -LiteralPath (Join-Path $run 'test.log') -Encoding utf8NoBOM
     Write-Host ($log -join "`n")

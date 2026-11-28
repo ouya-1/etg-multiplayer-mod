@@ -46,7 +46,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.LocalVitalsReady() || __instance.Owner != GameManager.Instance.PrimaryPlayer
                 || __instance.DamagedEnemyVFX == null) return;
-            int gunId = -1;
+            ushort gunId = NoRemoteGun;
             foreach (PickupObject pickup in PickupObjectDatabase.Instance.Objects)
             {
                 Gun gun = pickup as Gun;
@@ -55,11 +55,11 @@ namespace EtgMultiplayer
                     .GetComponent<InstantDamageOneEnemyProjectile>();
                 if (critical != null && critical.DamagedEnemyVFX == __instance.DamagedEnemyVFX)
                 {
-                    gunId = gun.PickupObjectId;
+                    gunId = plugin.ToWireGunId(gun.PickupObjectId);
                     break;
                 }
             }
-            if (gunId < 0) return;
+            if (gunId == NoRemoteGun) return;
             instantSingleVisualScope = new InstantSingleVisualCapture { Plugin = plugin,
                 GunId = gunId, Prefab = __instance.DamagedEnemyVFX };
         }
@@ -174,7 +174,7 @@ namespace EtgMultiplayer
             KeyValuePair<uint, uint> seen;
             if (instantSingleVisualSeen.TryGetValue(frame.Slot, out seen) && seen.Key == currentEnvelopeBinding
                 && unchecked((int)(frame.Sequence - seen.Value)) <= 0) return false;
-            Gun gun = PickupObjectDatabase.GetById(frame.GunId) as Gun;
+            Gun gun = pickupWireMap != null ? pickupWireMap.ShadowGun(FromWireGunId(frame.GunId)) : null;
             InstantDamageOneEnemyProjectile critical = gun != null && gun.CriticalReplacementProjectile != null
                 ? gun.CriticalReplacementProjectile.GetComponent<InstantDamageOneEnemyProjectile>() : null;
             if (gun == null || !gun.CanCriticalFire || critical == null

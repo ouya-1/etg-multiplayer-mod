@@ -328,9 +328,10 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private static NetworkProjectile DescribeGunShot(Gun gun, Projectile projectile, int matchMode, bool requireSprite = true)
+        private NetworkProjectile DescribeGunShot(Gun gun, Projectile projectile, int matchMode, bool requireSprite = true)
         {
-            if (gun == null || gun.PickupObjectId < 0 || gun.PickupObjectId > ushort.MaxValue) return null;
+            ushort wireId = gun != null ? ToWireGunId(gun.PickupObjectId) : NoRemoteGun;
+            if (wireId == NoRemoteGun) return null;
             gun = PickupObjectDatabase.GetById(gun.PickupObjectId) as Gun;
             if (gun == null) return null;
             bool useSprites = requireSprite || matchMode != 0;
@@ -362,7 +363,7 @@ namespace EtgMultiplayer
                         if (matchMode == 0 ? !ProjectileMatches(source, projectile, true)
                             : !PlayerShotFrameMatches(sourceSprite, liveSprite, matchMode == 2)) continue;
                         NetworkProjectile description = new NetworkProjectile();
-                        description.kind = (byte)kind; description.template = (ushort)gun.PickupObjectId;
+                        description.kind = (byte)kind; description.template = wireId;
                         description.module = (byte)moduleIndex; description.variant = (byte)variant;
                         // Round-trip the description through the receiver's own resolver before
                         // it is allowed onto the wire: a description that resolves to nothing is
@@ -392,10 +393,10 @@ namespace EtgMultiplayer
         // What the receiver will make of a 0x77 description.  It mirrors the kind 1/2 arm of
         // ResolveProjectilePrefab (the enemy resolver) without the enemy-only branches and its
         // owner-keyed cache, so sender and receiver agree by construction.
-        private static Projectile ResolvePlayerShotPrefab(NetworkProjectile description)
+        private Projectile ResolvePlayerShotPrefab(NetworkProjectile description)
         {
             if (description == null) return null;
-            Gun source = PickupObjectDatabase.GetById(description.template) as Gun;
+            Gun source = ResolveWireGun(description.template);
             if (source == null) return null;
             ProjectileModule module;
             if (!TryGunShotModule(source, description.module, out module) || module == null) return null;
@@ -404,7 +405,15 @@ namespace EtgMultiplayer
 
         private NetworkProjectile DescribePlayerShot(Projectile projectile)
         {
-            Gun gun = projectile.PossibleSourceGun;
+            // A visual template hint is useful even for an item-spawned shot. It is
+            // not proof that the remote shadow gun will fire this projectile.
+            int sourceId = PlayerShotSourceId(projectile);
+            Gun gun = sourceId >= 0 ? PickupObjectDatabase.GetById(sourceId) as Gun : null;
+            if (gun == null)
+            {
+                BeamController beam = projectile.GetComponent<BeamController>();
+                gun = beam != null && beam.Gun != null ? beam.Gun : projectile.PossibleSourceGun;
+            }
             if (gun == null) gun = GameManager.Instance.PrimaryPlayer.CurrentGun;
             string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name
                 + ":" + PlayerShotSprite(projectile).Collection.name;
@@ -455,11 +464,7 @@ namespace EtgMultiplayer
             if (projectile.Owner != GameManager.Instance.PrimaryPlayer) { playerShotForeignOwner++; return; }
             // Split/secondary shots may bypass the player's post-process callback.
             projectile.SkipDistanceElapsedCheck = true;
-            if (ShadowPlayerGunsEnabled && GameManager.Instance != null
-                && GameManager.Instance.PrimaryPlayer != null
-                && !(GameManager.Instance.PrimaryPlayer is PlayerSpaceshipController)
-                && GameManager.Instance.PrimaryPlayer.CurrentGun != null)
-                return;
+            if (ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile)) return;
             // Beams are carried by the mesh channel (0x79/0x7A) on purpose, so they are skipped
             // here to avoid drawing the same thing twice - counted so "why is my shot missing
             // from 0x77" is answerable.
@@ -690,6 +695,7 @@ namespace EtgMultiplayer
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, o + 36), BitConverter.ToSingle(packet, o + 40));
                 float height = BitConverter.ToSingle(packet, o + 44);
                 if (id == 0 || duplicate || kind < 1 || kind > 2 || (flags & ~(15 | PlayerShotTerminalReplay)) != 0
+                    || FromWireGunId(BitConverter.ToUInt16(packet, o + 4)) == NoRemoteGun
                     || position.sqrMagnitude > 1e10f || velocity.sqrMagnitude > 1e10f
                     || Mathf.Abs(scale.x) > 100f || Mathf.Abs(scale.y) > 100f || Mathf.Abs(height) > 1000f)
                 {
@@ -858,8 +864,8 @@ namespace EtgMultiplayer
                 remoteCasingRetiredSkips++;
                 return;
             }
-            ushort gunId = shot.frame.template;
-            Gun gun = gunId != 0 ? PickupObjectDatabase.GetById(gunId) as Gun : null;
+            ushort gunId = FromWireGunId(shot.frame.template);
+            Gun gun = pickupWireMap != null ? pickupWireMap.ShadowGun(gunId) : null;
             GameObject prefab = gun != null ? gun.shellCasing : null;
             int shells = gun != null ? gun.shellsToLaunchOnFire : 0;
             int frames = gun != null ? gun.shellCasingOnFireFrameDelay : 0;
@@ -945,7 +951,7 @@ namespace EtgMultiplayer
             source = "none";
             fallback = false;
             Vector3 local = Vector3.zero;
-            Gun gun = gunId != 0 ? PickupObjectDatabase.GetById(gunId) as Gun : null;
+            Gun gun = gunId != NoRemoteGun ? PickupObjectDatabase.GetById(gunId) as Gun : null;
             if (gun != null)
             {
                 try
@@ -1303,7 +1309,8 @@ namespace EtgMultiplayer
             shot.trailResolved = true;   // 只尝试一次；失败结构化 skip，不每帧重试
             try
             {
-                Projectile prefab = shot.frame == null ? null : ResolvePlayerShotPrefab(shot.frame);
+                if (shot.frame == null || pickupWireMap == null || pickupWireMap.ShadowGun(pickupWireMap.FromWirePickupId(shot.frame.template, true)) == null) return;
+                Projectile prefab = ResolvePlayerShotPrefab(shot.frame);
                 ProjectileSpawnedTrailModifier modifier = prefab == null ? null
                     : prefab.GetComponent<ProjectileSpawnedTrailModifier>();
                 if (modifier == null) { TeammateTrailZoneSkip(shot, "no-modifier", ""); return; }
@@ -1545,7 +1552,7 @@ namespace EtgMultiplayer
         private static Type playerShotOverrideMotionType;
         private static System.Reflection.FieldInfo playerShotOverrideMotionField;
 
-        private static bool PlayerShotModelEligible(NetworkProjectile identity, Projectile prefab, Projectile live)
+        private bool PlayerShotModelEligible(NetworkProjectile identity, Projectile prefab, Projectile live)
         {
             if (identity == null || prefab == null || PlayerShotModel.Legacy) return false;
             if (prefab.GetType() != typeof(Projectile)) return false;
@@ -1594,9 +1601,9 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static bool PlayerShotModelModuleCharged(NetworkProjectile identity)
+        private bool PlayerShotModelModuleCharged(NetworkProjectile identity)
         {
-            Gun gun = PickupObjectDatabase.GetById(identity.template) as Gun;
+            Gun gun = ResolveWireGun(identity.template);
             if (gun == null) return true;   // 解析失败保守拒（走非线性全量路径）
             ProjectileModule module;
             return !TryGunShotModule(gun, identity.module, out module)

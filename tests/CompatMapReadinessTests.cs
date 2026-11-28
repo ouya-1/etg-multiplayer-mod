@@ -8,8 +8,11 @@ public class EnemyDatabaseEntry { public string myGuid; }
 public class EnemyDatabase { public static EnemyDatabase Instance = new EnemyDatabase(); public List<EnemyDatabaseEntry> Entries=new List<EnemyDatabaseEntry>(); }
 public class PickupObjectDatabase { public static int Touches; static readonly PickupObjectDatabase Db=new PickupObjectDatabase(); public static PickupObjectDatabase Instance { get { Touches++; return Db; } } public List<PickupObject> Objects=new List<PickupObject>(); }
 namespace EtgMultiplayer {
+    // This fixture stops before binding shadow policy (unready, over-capacity or wide).
+    internal sealed partial class CompatPickupWireMap { internal void BindShadowGuns(List<PickupObject> items, Gun[] stock, CompatPickupCatalog catalog, HashSet<int> declarations){throw new InvalidOperationException("unusable map reached shadow binding");} }
     public static class ContentManifest { public static uint Fingerprint(IList<string> e,IList<int> g){return 42u;} }
     public partial class EtgMultiplayerPlugin {
+        static readonly Gun[] stockShadowGuns = new Gun[0];
         CompatPickupWireMap pickupWireMap; bool contentFingerprintReady; uint contentFingerprint; string contentFingerprintError,contentFingerprintDetail;
         static void LogBoth(string s) { }
         static int Main() {
@@ -26,7 +29,12 @@ namespace EtgMultiplayer {
             db.Objects.Add(new Gun{PickupObjectId=70000,encounterTrackable=new EncounterTrackable{EncounterGuid="wide"}});
             var wide=new EtgMultiplayerPlugin(); before=PickupObjectDatabase.Touches;
             if(wide.LocalContentFingerprint()!=0u || !wide.contentFingerprintReady || wide.LocalContentFingerprint()!=0u || PickupObjectDatabase.Touches!=before+1){Console.WriteLine("FAIL wide-disk-id-must-not-admit");return 1;}
-            Console.WriteLine("PASS wide-disk-id-blocked-before-admission");return 0;
+            Console.WriteLine("PASS wide-disk-id-blocked-before-admission");
+            db.Objects.RemoveRange(65535,db.Objects.Count-65535);
+            db.Objects.Add(new Gun{PickupObjectId=65535,encounterTrackable=new EncounterTrackable{EncounterGuid="sentinel"}});
+            var sentinel=new EtgMultiplayerPlugin();
+            if(sentinel.LocalContentFingerprint()!=0u || sentinel.pickupWireMap==null || !sentinel.pickupWireMap.HasWideLocalIds){Console.WriteLine("FAIL local-gun-collides-with-0xffff");return 1;}
+            Console.WriteLine("PASS local-gun-at-0xffff-refused-before-seat");return 0;
         }
     }
 }

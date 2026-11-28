@@ -24,6 +24,18 @@ namespace EtgMultiplayer
             return key != null && !key.StartsWith("journal:", StringComparison.Ordinal) && Pickups.Register(key, localId);
         }
 
+        internal static readonly HashSet<int> ShadowSafeGunIds = new HashSet<int>();
+
+        /// <summary>Opt an explicitly named gun into native shadow playback during content
+        /// loading. The adapter is responsible for its gun, projectiles and beam callbacks.</summary>
+        public static bool RegisterShadowSafeGun(string key, int localId)
+        {
+            if (!RegisterPickup(key, localId)) return false;
+            if (InstalledPickups != null) return ShadowSafeGunIds.Contains(localId);
+            ShadowSafeGunIds.Add(localId);
+            return true;
+        }
+
         /// <summary>Look up an installed pickup after the content database is ready.</summary>
         public static bool TryGetPickupKey(int localId, out string key)
         {

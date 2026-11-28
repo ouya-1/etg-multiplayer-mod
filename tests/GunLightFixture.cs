@@ -152,9 +152,9 @@ public partial class ObjectHeightController
     internal void Initialize() { Start(); }
     internal void Advance() { Update(); }
 }
-public partial class Gun : MonoBehaviour
+public class PickupObject : MonoBehaviour { public int PickupObjectId; }
+public partial class Gun : PickupObject
 {
-    public int PickupObjectId;
     public Light light;
     public float baseLightIntensity;
     public ProjectileModule singleModule;
@@ -183,8 +183,17 @@ public class GameManager
 }
 public static class PickupObjectDatabase
 {
-    internal static readonly Dictionary<int, Gun> Guns = new Dictionary<int, Gun>();
-    public static Gun GetById(int id) { Gun gun; return Guns.TryGetValue(id, out gun) ? gun : null; }
+    private static List<PickupObject> items;
+    public static Gun GetById(int id) { return id >= 0 && id < items.Count ? items[id] as Gun : null; }
+    internal static EtgMultiplayer.CompatPickupWireMap Install(Gun external)
+    {
+        items = new List<PickupObject>(new PickupObject[external.PickupObjectId + 1]);
+        foreach (GunLightResource stock in GunLightResources.All) items[stock.Id] = stock.Create(null);
+        items[external.PickupObjectId] = external;
+        var catalog = new EtgMultiplayer.CompatPickupCatalog();
+        catalog.Register("fixture:lamp", external.PickupObjectId);
+        return EtgMultiplayer.CompatPickupWireMap.Build(items, catalog);
+    }
 }
 
 internal sealed class GunLightResource
@@ -226,6 +235,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int MaxPeers = 3;
+        private const ushort NoRemoteGun = ushort.MaxValue;
+        private CompatPickupWireMap pickupWireMap;
         private const byte ProtocolRevision = 255;
         private const float ProjectileSnapshotInterval = 0.05f, GameplayHeartbeatInterval = 1f;
         private bool sessionStarted = true, ClientRecoveryBlocked, IsClient;
@@ -293,7 +304,6 @@ namespace EtgMultiplayer
 
         internal static int RunFixture()
         {
-            foreach (GunLightResource resource in GunLightResources.All) PickupObjectDatabase.Guns[resource.Id] = resource.Create(null);
             PlayerController owner = new GameObject("owner").AddComponent<PlayerController>();
             owner.transform.position = new Vector3(10f, 20f, 3f);
             GameManager.Instance.PrimaryPlayer = owner;
@@ -302,6 +312,11 @@ namespace EtgMultiplayer
             receiver.peers.Add(1, new Peer { assignedSlot = 1, originBinding = 71, handle = 1 });
             GunLightResource mega = GunLightResources.All.First(resource => resource.Id == 36);
             GunLightResource steady = GunLightResources.All.First(resource => resource.Id == 125);
+            Gun sourceExternal = steady.Create(owner.transform), localExternal = steady.Create(null);
+            sourceExternal.PickupObjectId = 1100; localExternal.PickupObjectId = 1900;
+            localExternal.light.cookie = new UnityEngine.Object();
+            sender.pickupWireMap = PickupObjectDatabase.Install(sourceExternal);
+            receiver.pickupWireMap = PickupObjectDatabase.Install(localExternal);
             Time.unscaledTime = 0f;
             sender.SampleGunLight(owner); Time.unscaledTime = 9f; sender.SampleGunLight(owner);
             Check(sender.outbound.Count == 0, "never-active hands do not flood empty packets");
@@ -449,6 +464,40 @@ namespace EtgMultiplayer
             Light retired = receiver.RemoteLight(1, 0);
             receiver.sessionStarted = false; receiver.TickGunLight();
             Check(receiver.RemoteLight(1, 0) == null && retired != null && !retired.enabled, "session retirement immediately disables light");
+            receiver.sessionStarted = true;
+            owner.CurrentGun = sourceExternal; sender.SampleGunLight(owner);
+            byte[] externalPacket = sender.outbound.Single(); sender.outbound.Clear();
+            GunLightWire.Frame external = GunLightWire.ReadValidated(externalPacket);
+            Check(GunLightWire.Valid(externalPacket, ProtocolRevision) && external.GunId == CompatPickupWireMap.FirstExternal,
+                "external light sends stable wire ID instead of sender local ID");
+            receiver.SetAnchor(1, 0, localExternal.PickupObjectId, sender.localEquipmentRevision);
+            receiver.HandleGunLightUplink(externalPacket, receiver.peers[1]); receiver.TickGunLight();
+            Light kept = receiver.RemoteLight(1, 0);
+            Check(kept != null && kept.enabled && kept.cookie == localExternal.light.cookie
+                && kept.transform.parent == receiver.remoteGunVisuals[1].go.transform,
+                "external light uses receiver local template and anchor");
+            Check(receiver.wrapped == 2 && receiver.recipients.SequenceEqual(new[] { 2, 2 })
+                && GunLightWire.ReadValidated(receiver.outbound.Last()).GunId == external.GunId,
+                "accepted external light relays wire ID, not receiver local ID");
+
+            GunLightWire.Frame unknown = external; unknown.Sequence++; unknown.GunId = (ushort)localExternal.PickupObjectId;
+            byte[] bad = GunLightWire.Encode(unknown, ProtocolRevision);
+            Check(GunLightWire.Valid(bad, ProtocolRevision), "unknown Present is structurally valid");
+            int wraps = receiver.wrapped, sends = receiver.outbound.Count;
+            receiver.HandleGunLightUplink(bad, receiver.peers[1]); receiver.TickGunLight();
+            Check(receiver.wrapped == wraps && receiver.outbound.Count == sends, "unknown Present is not relayed");
+            Check(receiver.gunLightViews[1, 0].Frame.Sequence == external.Sequence && receiver.RemoteLight(1, 0) == kept
+                && kept != null && kept.enabled && !kept.gameObject.Destroyed, "unknown Present preserves accepted sequence and live light");
+            unknown.Sequence++;
+            Check(!receiver.ReceiveGunLight(GunLightWire.Encode(unknown, ProtocolRevision)), "unknown Present is rejected by Receive");
+            unknown.Sequence--; unknown.Flags = 0; unknown.GunId = NoRemoteGun;
+            byte[] absent = GunLightWire.Encode(unknown, ProtocolRevision);
+            Check(GunLightWire.Valid(absent, ProtocolRevision), "explicit absent state passes wire validation");
+            receiver.HandleGunLightUplink(absent, receiver.peers[1]);
+            Check(receiver.wrapped == wraps + 1 && receiver.outbound.Count == sends + 1
+                && receiver.RemoteLight(1, 0) == null && kept != null && !kept.enabled
+                && receiver.gunLightViews[1, 0].Frame.Sequence == unknown.Sequence,
+                "explicit absent at rejected sequence clears and relays");
             sender.ClearGunLight(); owner.CurrentGun = null;
             sender.SampleGunLight(owner);
             Check(sender.outbound.Count == 0, "retired source starts without empty heartbeat flood");
