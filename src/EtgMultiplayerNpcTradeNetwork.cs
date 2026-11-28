@@ -25,6 +25,31 @@ namespace EtgMultiplayer
         }
         private readonly List<NpcTradeOutbound> npcTradeOutgoing = new List<NpcTradeOutbound>();
         private readonly Dictionary<string, float> npcTradeNextSend = new Dictionary<string, float>();
+        private Func<byte[], bool, byte[]> npcTradeEquipmentProjection;
+        private Func<byte[], bool, byte[]> NpcTradeEquipmentProjection
+        {
+            get { return npcTradeEquipmentProjection ?? (npcTradeEquipmentProjection = MapNpcTradeEquipment); }
+        }
+
+        private byte[] MapNpcTradeEquipment(byte[] bytes, bool toWire)
+        {
+            RecoveryEquipment equipment = DecodeNpcTradeEquipment(bytes);
+            PickupState state = equipment.state;
+            int id = toWire ? ToWireGunId(state.pickupId) : FromWireGunId(state.pickupId);
+            NpcTradeCodec.Require(id != NoRemoteGun, "unknown receipt gun");
+            bool changed = id != state.pickupId;
+            state.pickupId = id;
+            // Decode verified that both merged lists have the same length and order.
+            for (int i = 0; i < equipment.mergedGuns.Count; i++)
+            {
+                int merged = equipment.mergedGuns[i];
+                id = toWire ? ToWireGunId(merged) : FromWireGunId(merged);
+                NpcTradeCodec.Require(id != NoRemoteGun, "unknown merged receipt gun");
+                changed |= id != merged;
+                state.mergedGunIds[i] = equipment.mergedGuns[i] = id;
+            }
+            return changed ? EncodeNpcTradeEquipment(equipment) : bytes;
+        }
 
         private bool QueueNpcTradeMessage(NpcTrade trade, NpcTradeCommand command, Guid payment, PeerHandle destination, byte type)
         {
@@ -36,7 +61,7 @@ namespace EtgMultiplayer
                     && pending.command == command && pending.payment == payment) return false;
             }
             if (npcTradeOutgoing.Count >= 64) return false;
-            byte[] payload = NpcTradeWire.Payload(trade, payment);
+            byte[] payload = NpcTradeWire.Payload(trade, payment, NpcTradeEquipmentProjection);
             if (buffered + payload.Length > 2 * NpcTradeCodec.MaxBytes) return false;
             npcTradeOutgoing.Add(new NpcTradeOutbound { destination = destination, type = type, operation = trade.id,
                 payment = payment, command = command, packets = NpcTradeWire.Encode(type, command, payload), bytes = payload.Length });
@@ -283,7 +308,7 @@ namespace EtgMultiplayer
                 byte[] payload = npcTradeInbox.Accept(connection.participantId, currentEnvelopeBinding, packet,
                     Time.unscaledTime, out command);
                 if (payload == null) return;
-                request = NpcTradeWire.ReadPayload(payload, out payment);
+                request = NpcTradeWire.ReadPayload(payload, out payment, NpcTradeEquipmentProjection);
                 NpcTrade reply = ProcessNpcTradeCommand(request, command, payment, connection.participantId, connection.assignedSlot);
                 // A denial never says that an unknown native debit was refunded.
                 QueueNpcTradeMessage(reply ?? request, reply == null ? NpcTradeCommand.Rejected : command,
@@ -316,7 +341,7 @@ namespace EtgMultiplayer
                 Guid host = ParticipantForSlot(0);
                 byte[] payload = npcTradeInbox.Accept(host, currentEnvelopeBinding, packet, Time.unscaledTime, out command);
                 if (payload == null) return;
-                Guid payment; NpcTrade reply = NpcTradeWire.ReadPayload(payload, out payment);
+                Guid payment; NpcTrade reply = NpcTradeWire.ReadPayload(payload, out payment, NpcTradeEquipmentProjection);
                 if (reply.host != host || reply.participant != participantId || reply.branch != NpcAuthorityBranch()
                     || reply.epoch != sessionEpoch || reply.floor > myFloor) return;
                 NpcTrade local = NpcTradeCodec.Find(npcTrades, reply.id);
