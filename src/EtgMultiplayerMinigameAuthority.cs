@@ -311,12 +311,7 @@ namespace EtgMultiplayer
             if (minigamePunchout != null && minigamePunchout.Opponent != null)
             {
                 keys = (byte)Math.Min(255, Math.Max(0, minigamePunchout.Opponent.NumKeysDropped));
-                List<int> ids = minigamePunchout.Opponent.DroppedRewardIds;
-                if (ids != null && ids.Count > 0)
-                {
-                    rewards = new int[Math.Min(4, ids.Count)];
-                    ids.CopyTo(0, rewards, 0, rewards.Length);
-                }
+                rewards = CopyPunchoutRewards(minigamePunchout.Opponent.DroppedRewardIds, 4, true);
             }
             minigameTerminalSent = true;
             byte[] packet = MinigameAuthorityWire.BuildTerminal(++minigameSequence, ProtocolRevision,
@@ -524,13 +519,12 @@ namespace EtgMultiplayer
             }
             else if (frame == (byte)MinigameFrame.Terminal)
             {
+                int[] rewards = MinigameAuthorityWire.ReadRewards(data, data[21]);
+                if (!TryLocalizePunchoutRewards(rewards)) return;
                 minigameTerminalOutcome = data[16];
                 minigameTerminalWinner = data[17];
                 minigameTerminalKeys = data[20];
-                int count = data[21];
-                minigameTerminalRewards = count == 0 ? null : new int[count];
-                for (int index = 0; index < count; index++)
-                    minigameTerminalRewards[index] = BitConverter.ToInt32(data, 24 + index * 4);
+                minigameTerminalRewards = rewards;
                 LogBoth("MINIGAME-TERMINAL outcome=" + minigameTerminalOutcome
                     + " winnerSlot=" + minigameTerminalWinner + " keys=" + minigameTerminalKeys
                     + " rewards=" + (minigameTerminalRewards == null ? 0 : minigameTerminalRewards.Length));
@@ -559,6 +553,7 @@ namespace EtgMultiplayer
             {
                 if (!parallelPunchoutState.IsActive || data[17] != assignedSlot) return;
                 ParallelPunchoutReport report = MinigameAuthorityWire.ReadParallelReport(data);
+                if (!TryLocalizePunchoutRewards(report.Rewards)) return;
                 bool finished = (report.Flags & MinigameAuthorityWire.ReportFlagFinished) != 0;
                 bool skipped = (report.Flags & MinigameAuthorityWire.ReportFlagSkipped) != 0;
                 if (parallelPunchoutState.ApplyReport(report.Slot, report.SessionId, finished, skipped,
@@ -1258,7 +1253,7 @@ namespace EtgMultiplayer
                         punchout.Init();
                         if (punchout.CoopCultist != null)
                             punchout.CoopCultist.gameObject.SetActive((flags & MinigameAuthorityWire.StartFlagCoopCultist) != 0);
-                        SendClientParallelReport(false, false, MinigameOutcome.None, 0, 100, 0, null);
+                        SendClientParallelProgress(0, 100, 0);
                         return;
                     }
                     if (go != null) UnityEngine.Object.Destroy(go);
@@ -1294,7 +1289,8 @@ namespace EtgMultiplayer
         private void HandleParallelPunchoutTerminal(byte[] data)
         {
             ParallelPunchoutTerminal terminal = MinigameAuthorityWire.ReadParallelTerminal(data);
-            if (terminal.SessionId == 0 || terminal.SessionId == parallelPunchoutSettledSessionId) return;
+            if (terminal.SessionId == 0 || terminal.SessionId == parallelPunchoutSettledSessionId
+                || !TryLocalizePunchoutRewards(terminal.Rewards)) return;
             parallelPunchoutSettledSessionId = terminal.SessionId;
             parallelPunchoutActiveSessionId = 0;
             parallelPunchoutClientFinished = false;
@@ -1328,7 +1324,9 @@ namespace EtgMultiplayer
             byte keys = instance.Opponent != null
                 ? (byte)Math.Min(MinigameAuthorityWire.MaxParallelKeys, Math.Max(0, instance.Opponent.NumKeysDropped))
                 : (byte)0;
-            int[] rewards = CopyRewardsFromOpponent(instance.Opponent);
+            // The report retry cache holds wire IDs; the host's own slot stays local.
+            int[] rewards = instance.Opponent == null ? null : CopyPunchoutRewards(
+                instance.Opponent.DroppedRewardIds, MinigameAuthorityWire.MaxParallelRewards, IsClient);
             if (instance.Opponent != null)
             {
                 instance.Opponent.NumKeysDropped = 0;
@@ -1389,7 +1387,7 @@ namespace EtgMultiplayer
                     byte keys = parallelPunchoutLocal.Opponent != null
                         ? (byte)Math.Min(MinigameAuthorityWire.MaxParallelKeys, Math.Max(0, parallelPunchoutLocal.Opponent.NumKeysDropped))
                         : (byte)0;
-                    SendClientParallelReport(false, false, MinigameOutcome.None, phase, healthPct, keys, null);
+                    SendClientParallelProgress(phase, healthPct, keys);
                 }
                 return;
             }
@@ -1438,21 +1436,15 @@ namespace EtgMultiplayer
                 outcome, phase, healthPct, keys, null);
         }
 
-        private void SendClientParallelReport(bool finished, bool skipped, MinigameOutcome outcome,
-            byte phase, byte healthPct, byte keys, int[] rewards)
+        private void SendClientParallelProgress(byte phase, byte healthPct, byte keys)
         {
-            byte flags = (byte)((finished ? MinigameAuthorityWire.ReportFlagFinished : 0)
-                | (skipped ? MinigameAuthorityWire.ReportFlagSkipped : 0));
             ParallelPunchoutReport report = new ParallelPunchoutReport
             {
                 SessionId = parallelPunchoutActiveSessionId,
                 Slot = (byte)mySlot,
-                Flags = flags,
-                Outcome = outcome,
                 Phase = phase,
                 HealthPct = healthPct,
                 KeysDropped = keys,
-                Rewards = rewards,
             };
             SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameSequence,
                 ProtocolRevision, report), manualPeer);
@@ -1474,6 +1466,8 @@ namespace EtgMultiplayer
             parallelPunchoutSettledSessionId = terminal.SessionId;
             parallelPunchoutActiveSessionId = 0;
             parallelPunchoutLastTerminal = terminal;
+            parallelPunchoutLastTerminal.Rewards = CopyPunchoutRewards(terminal.Rewards,
+                MinigameAuthorityWire.MaxParallelRewards, true);
             parallelPunchoutHasLastTerminal = true;
             ClearParallelPunchoutLocalInstance();
             SetParallelPunchoutPitfallHeld(false);
@@ -1481,7 +1475,7 @@ namespace EtgMultiplayer
             SpawnParallelPunchoutLoot(terminal.TeamKeys, terminal.Rewards);
             ApplyParallelPunchoutTeamOutcome(terminal);
             BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameSequence,
-                ProtocolRevision, terminal));
+                ProtocolRevision, parallelPunchoutLastTerminal));
             ShowParallelMinigameResult(terminal);
             LogBoth("PARALLEL-PUNCHOUT-SETTLE outcome=" + (byte)terminal.TeamOutcome
                 + " winner=" + terminal.WinnerSlot + " keys=" + terminal.TeamKeys
@@ -1740,15 +1734,38 @@ namespace EtgMultiplayer
             return (byte)Math.Round(health);
         }
 
-        private static int[] CopyRewardsFromOpponent(PunchoutAIActor opponent)
+        private int[] CopyPunchoutRewards(IList<int> localIds, int limit, bool toWire)
         {
-            if (opponent == null || opponent.DroppedRewardIds == null || opponent.DroppedRewardIds.Count == 0)
-                return null;
-            int count = Math.Min(MinigameAuthorityWire.MaxParallelRewards, opponent.DroppedRewardIds.Count);
+            if (localIds == null || localIds.Count == 0 || (toWire && pickupWireMap == null)) return null;
+            int count = Math.Min(limit, localIds.Count);
             int[] result = new int[count];
+            int written = 0;
             for (int index = 0; index < count; index++)
-                result[index] = opponent.DroppedRewardIds[index];
+            {
+                int id = localIds[index];
+                if (toWire)
+                {
+                    id = pickupWireMap.ToWirePickupId(id);
+                    if (id < 0) continue; // A drop added after discovery has no network identity.
+                }
+                result[written++] = id;
+            }
+            if (written != count) Array.Resize(ref result, written);
             return result;
+        }
+
+        // Only the fresh array read from this packet is mutated; publish it after every ID resolves.
+        private bool TryLocalizePunchoutRewards(int[] rewards)
+        {
+            if (rewards == null) return true;
+            if (pickupWireMap == null) return false;
+            for (int index = 0; index < rewards.Length; index++)
+            {
+                int localId = pickupWireMap.FromWirePickupId(rewards[index]);
+                if (localId < 0) return false;
+                rewards[index] = localId;
+            }
+            return true;
         }
     }
 }
