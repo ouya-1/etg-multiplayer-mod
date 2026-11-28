@@ -59,9 +59,9 @@ namespace EtgMultiplayer
             if (Instance != null && Instance.pickupWireMap != null)
             {
                 CompatPickupWireMap map = Instance.pickupWireMap;
-                int id = map.ToWirePickupId(state.pickupId);
-                if (id < 0) return null;
-                external = id >= CompatPickupWireMap.FirstExternal;
+                int id = map.ToWirePickupId(state.pickupId), linkedGun;
+                if (id < 0 || !TryMetronomeGun(state, out linkedGun, map)) return null;
+                external = id >= CompatPickupWireMap.FirstExternal || linkedGun >= CompatPickupWireMap.FirstExternal;
                 for (int i = 0; i < state.mergedGunIds.Count; i++)
                 {
                     id = map.ToWirePickupId(state.mergedGunIds[i], true);
@@ -156,6 +156,28 @@ namespace EtgMultiplayer
             return size;
         }
 
+        // Only the exact native passive writes [cached gun ID, sequential kills], or nothing.
+        private static bool TryMetronomeLayout(PickupState state, int count, out bool linked)
+        {
+            linked = false;
+            if (count == 0) return true;
+            PickupObject item = PickupObjectDatabase.GetById(state.pickupId);
+            linked = item != null && item.GetType() == typeof(MetronomeItem);
+            return !linked || (state.kind == 2 && count == 2);
+        }
+
+        private static bool TryMetronomeGun(PickupState state, out int gunId, CompatPickupWireMap ground = null)
+        {
+            gunId = -1;
+            bool linked;
+            if (!TryMetronomeLayout(state, state.extra.Count, out linked)) return false;
+            if (!linked) return true;
+            if (!(state.extra[0] is int) || !(state.extra[1] is int)) return false;
+            gunId = (int)state.extra[0];
+            if (ground != null) gunId = ground.ToWirePickupId(gunId, true);
+            return gunId >= 0;
+        }
+
         private static byte[] EncodePickupState(PickupState state)
         {
             return EncodePickupStateCore(state, null);
@@ -163,19 +185,20 @@ namespace EtgMultiplayer
 
         // Ground packets mark external IDs here; recovery records share their enclosing catalog.
         // Project directly into the writer without cloning the owner's two lists every half second.
-        private static byte[] EncodePickupStateCore(PickupState state, Func<int,bool,int> toWire,
+        private static byte[] EncodePickupStateCore(PickupState state, CompatPickupWireMap ground,
             Func<int,byte,int> recoveryId = null, int metronomeGun = -1)
         {
             int size = PickupStateEncodedSize(state);
             int id = recoveryId != null ? recoveryId(state.pickupId, state.kind)
-                : toWire == null ? state.pickupId : toWire(state.pickupId, false);
+                : ground == null ? state.pickupId : ground.ToWirePickupId(state.pickupId);
             if ((uint)id > ushort.MaxValue || state.mergedGunIds.Count > 16
                 || (state.kind != 1 && state.mergedGunIds.Count != 0))
             {
-                if (toWire != null) return null;
+                if (ground != null) return null;
                 throw new InvalidDataException("Invalid equipment state.");
             }
-            bool external = id >= CompatPickupWireMap.FirstExternal;
+            if (ground != null && !TryMetronomeGun(state, out metronomeGun, ground)) return null;
+            bool external = id >= CompatPickupWireMap.FirstExternal || metronomeGun >= CompatPickupWireMap.FirstExternal;
             byte[] encoded = new byte[size];
             using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
@@ -194,10 +217,10 @@ namespace EtgMultiplayer
                 {
                     int mergedId = state.mergedGunIds[i];
                     if (recoveryId != null) mergedId = recoveryId(mergedId, 1);
-                    else if (toWire != null) mergedId = toWire(mergedId, true);
+                    else if (ground != null) mergedId = ground.ToWirePickupId(mergedId, true);
                     if ((uint)mergedId > ushort.MaxValue)
                     {
-                        if (toWire != null) return null;
+                        if (ground != null) return null;
                         throw new InvalidDataException("Invalid equipment state.");
                     }
                     external |= mergedId >= CompatPickupWireMap.FirstExternal;
@@ -220,7 +243,11 @@ namespace EtgMultiplayer
                     // Payday cache-id strings may be null before StoreData.
                     else writer.Write((byte)5);
                 }
-                if (toWire != null && external) encoded[3] |= CompatPickupWireMap.GroundExternalIdFlag;
+                if (ground != null && external)
+                {
+                    encoded[3] |= CompatPickupWireMap.GroundExternalIdFlag;
+                    if (metronomeGun >= CompatPickupWireMap.FirstExternal) encoded[3] |= CompatPickupWireMap.GroundExternalGunLinkFlag;
+                }
                 return encoded;
             }
         }
@@ -230,7 +257,7 @@ namespace EtgMultiplayer
             return DecodePickupStateCore(packet, offset, length, null);
         }
 
-        private static PickupState DecodePickupStateCore(byte[] packet, int offset, int length, Func<int,bool,int> fromWire)
+        private static PickupState DecodePickupStateCore(byte[] packet, int offset, int length, CompatPickupWireMap ground)
         {
             if (length < PickupStateMinimum || length > MaxPickupStateBytes
                 || offset < 0 || offset > packet.Length - length) return null;
@@ -242,13 +269,17 @@ namespace EtgMultiplayer
                     PickupState state = new PickupState();
                     state.pickupId = reader.ReadUInt16();
                     bool external = state.pickupId >= CompatPickupWireMap.FirstExternal;
-                    if (fromWire != null)
+                    if (ground != null)
                     {
-                        state.pickupId = fromWire(state.pickupId, false);
+                        state.pickupId = ground.FromWirePickupId(state.pickupId);
                         if (state.pickupId < 0) return null;
                     }
                     state.kind = reader.ReadByte();
-                    state.flags = reader.ReadByte();
+                    byte flags = reader.ReadByte();
+                    bool markedLink = (flags & CompatPickupWireMap.GroundExternalGunLinkFlag) != 0;
+                    bool stamped = (flags & CompatPickupWireMap.GroundExternalIdFlag) != 0;
+                    state.flags = ground == null ? flags : (byte)(flags &
+                        ~(CompatPickupWireMap.GroundExternalIdFlag | CompatPickupWireMap.GroundExternalGunLinkFlag));
                     state.ammo = reader.ReadInt32();
                     state.clip = reader.ReadInt32();
                     state.timeCooldown = reader.ReadSingle();
@@ -261,19 +292,17 @@ namespace EtgMultiplayer
                     {
                         int mergedId = reader.ReadUInt16();
                         external |= mergedId >= CompatPickupWireMap.FirstExternal;
-                        if (fromWire != null)
+                        if (ground != null)
                         {
-                            mergedId = fromWire(mergedId, true);
+                            mergedId = ground.FromWirePickupId(mergedId, true);
                             if (mergedId < 0) return null;
                         }
                         state.mergedGunIds.Add(mergedId);
                     }
-                    if (fromWire != null)
-                    {
-                        if (((state.flags & CompatPickupWireMap.GroundExternalIdFlag) != 0) != external) return null;
-                        state.flags &= unchecked((byte)~CompatPickupWireMap.GroundExternalIdFlag);
-                    }
                     int count = reader.ReadUInt16();
+                    bool linked = false;
+                    if (ground != null && (stamped != (external || markedLink)
+                        || !TryMetronomeLayout(state, count, out linked) || (markedLink && !linked))) return null;
                     if (state.kind < 1 || state.kind > 4 || (state.flags & ~31) != 0
                         || state.ammo < 0 || state.ammo > 1000000 || state.clip < 0 || state.clip > 1000000
                         || !IsFinite(state.timeCooldown) || state.timeCooldown < 0f || state.timeCooldown > 1e6f
@@ -283,7 +312,19 @@ namespace EtgMultiplayer
                     for (int i = 0; i < count; i++)
                     {
                         byte tag = reader.ReadByte();
-                        if (tag == 1) state.extra.Add(reader.ReadInt32());
+                        if (linked && tag != 1) return null;
+                        if (tag == 1)
+                        {
+                            int value = reader.ReadInt32();
+                            if (linked && i == 0)
+                            {
+                                // An old bare link can identify only an occupied stock gun slot, even if the template was stamped.
+                                if (markedLink != (value >= CompatPickupWireMap.FirstExternal)) return null;
+                                value = ground.FromWirePickupId(value, true);
+                                if (value < 0) return null;
+                            }
+                            state.extra.Add(value);
+                        }
                         else if (tag == 2)
                         {
                             float value = reader.ReadSingle();

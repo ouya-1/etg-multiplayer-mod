@@ -22,13 +22,9 @@ namespace EtgMultiplayer
 
         private static int RecoveryMetronomeGun(PickupState state, RecoveryPickupRefs refs, bool writing)
         {
-            // Only the native class owns this extra layout: [cached gun ID, sequential kills], or empty.
-            PickupObject item;
-            if (state.kind != 2 || state.extra.Count == 0
-                || (item = PickupObjectDatabase.GetById(state.pickupId)) == null || item.GetType() != typeof(MetronomeItem)) return -1;
-            RequireRecovery(state.extra.Count == 2 && state.extra[0] is int && state.extra[1] is int,
-                "Invalid saved Metronome gun link.");
-            int gunId = (int)state.extra[0];
+            int gunId;
+            RequireRecovery(TryMetronomeGun(state, out gunId), "Invalid saved Metronome gun link.");
+            if (gunId < 0) return -1;
             return writing ? refs.WriteId(gunId, 1) : refs.ReadId(gunId, 1);
         }
     }
