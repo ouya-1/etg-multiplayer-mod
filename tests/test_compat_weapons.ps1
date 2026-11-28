@@ -36,6 +36,7 @@ $projection=Join-Path $out 'WeaponPackets.cs'
 $old=& git -C $SourceRoot show '1672a88f:src/EtgMultiplayerCompatWireMap.cs'; if($LASTEXITCODE){throw 'PR05 baseline unavailable'}
 $oldMap=Join-Path $out 'Pr05Map.cs'; [IO.File]::WriteAllText($oldMap,(($old -join "`n").Replace('CompatPickupWireMap','Pr05Map')))
 $sources=@('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerProjectileWire.cs') | ForEach-Object {Get-ProductPath $_}
+$sources += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
 if (!$Pr05Baseline) {
     $policy=(Read-Syntax (Get-ProductPath 'EtgMultiplayerCompatShadowGuns.cs')).DescendantNodes() | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'CompatPickupWireMap'}
     $policyFile=Join-Path $out 'ShadowPolicy.cs'; [IO.File]::WriteAllText($policyFile,'using System.Collections.Generic; namespace EtgMultiplayer {'+$policy.ToString()+'}')

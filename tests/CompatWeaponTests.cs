@@ -102,7 +102,11 @@ namespace EtgMultiplayer {
                 p.pickupWireMap.BindShadowGuns(slots,new Gun[]{lamp,(Gun)slots[1],(Gun)slots[2],(Gun)slots[3]},catalog,new HashSet<int>{ai,bi});
 #endif
                 byte[] offer=new byte[16];var old=Pr05Map.Build(slots,catalog);CompatCatalogHello.Write(offer,0,old.CatalogStamp,old.LayoutStamp);
+#if PR05
                 Check(!CompatCatalogHello.Matches(offer,0,true,p.pickupWireMap.CatalogStamp,p.pickupWireMap.LayoutStamp),"PR05 cannot negotiate weapon semantics");
+#else
+                Check(!CompatCatalogHello.Matches(offer,0,p.pickupWireMap.CatalogStamp,p.pickupWireMap.LayoutStamp),"PR05 cannot negotiate weapon semantics");
+#endif
                 p.remotePlayers.Add(1,peer);p.peers.Add(peer.handle,peer);p.peers.Add(new PeerHandle{id=2},new Peer{assignedSlot=2});
             }
             public void Select(Gun primary,Gun secondary){PickupObjectDatabase.Objects=slots;var player=new GameObject("player").AddComponent<PlayerController>();

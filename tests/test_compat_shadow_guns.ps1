@@ -27,6 +27,7 @@ $members = @(
 $manifest = Get-Members 'EtgMultiplayerProjectileDescriptor.cs' @('Fingerprint','Mix','HelloSize') 'ContentManifest'
 $policy = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerCompatShadowGuns.cs'))
 $whole = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatDiscovery.cs','EtgMultiplayerCompatCatalogHello.cs') | ForEach-Object { Join-Path $src $_ }
+$whole += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
 $fixture = Join-Path $PSScriptRoot 'CompatShadowGunTests.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $projection = "using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public static class ContentManifest {`n$($manifest -join "`n")`n} public partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }"

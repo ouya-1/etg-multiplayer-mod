@@ -14,7 +14,7 @@ internal static class TeamEntryWireTests
     public static void Main()
     {
         byte revision = WireProtocol.Revision;
-        byte[] assignment = new byte[TeamEntryWire.AssignmentSize];
+        byte[] assignment = new byte[TeamEntryWire.AssignmentSize + 16];
         assignment[4] = 3;
         assignment[5] = 1;
         assignment[7] = revision;
@@ -27,9 +27,13 @@ internal static class TeamEntryWireTests
         Check(!TeamEntryWire.Valid(assignment, revision), "unknown grant is rejected");
         assignment[44] = 0;
         Check(!TeamEntryWire.Valid(null, revision), "null is rejected");
-        for (int length = 0; length <= TeamEntryWire.AssignmentSize + 1; length++)
-            if (length != TeamEntryWire.AssignmentSize)
-                Check(!TeamEntryWire.Valid(new byte[length], revision), "wrong size " + length);
+        for (int length = 0; length <= assignment.Length + 1; length++)
+            if (length != assignment.Length)
+            {
+                byte[] other = new byte[length];
+                Array.Copy(assignment, other, Math.Min(assignment.Length, length));
+                Check(!TeamEntryWire.Valid(other, revision), "wrong size " + length);
+            }
         assignment[45] = 1;
         Check(TeamEntryWire.Valid(assignment, revision), "selected checkpoint deflate is valid");
         assignment[45] = 2;
