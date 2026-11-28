@@ -11,17 +11,22 @@ namespace UnityEngine {
     public struct Vector2 { public float x,y; public Vector2(float x,float y){this.x=x;this.y=y;} public static Vector2 zero {get{return new Vector2();}} public float sqrMagnitude {get{return x*x+y*y;}} }
     public struct Vector3 {public float x,y,z; public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;} public static Vector3 zero{get{return new Vector3();}} public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);} }
     public struct Quaternion {public static Quaternion identity{get{return new Quaternion();}}}
-    public class GameObject {public PickupObject item; public T GetComponent<T>() where T:class{return item as T;} public T GetOrAddComponent<T>() where T:new(){return new T();}}
+    public partial class GameObject {public PickupObject item; public T GetComponent<T>() where T:class{
+#if PR08_ADMISSION
+        if(native is T)return native as T;
+#endif
+        return item as T;
+    } public T GetOrAddComponent<T>() where T:new(){return new T();}}
     public static class Object {public static void Destroy(GameObject obj){}}
     public static class Time { public static float unscaledTime = 1; }
-    public static class Mathf { public static int Clamp(int n,int lo,int hi){return Math.Min(hi,Math.Max(n,lo));} }
+    public static partial class Mathf { public static int Clamp(int n,int lo,int hi){return Math.Min(hi,Math.Max(n,lo));} }
 }
-public class Transform { public Vector3 position; }
-public class PickupObject { public int PickupObjectId; public GameObject gameObject; public Transform transform = new Transform(); public PickupObject(){gameObject=new GameObject{item=this};} public int GetInstanceID(){return GetHashCode();} }
+public partial class Transform { public Vector3 position; }
+public partial class PickupObject { public int PickupObjectId; public GameObject gameObject; public Transform transform = new Transform(); public PickupObject(){gameObject=new GameObject{item=this};} public int GetInstanceID(){return GetHashCode();} }
 public static class SpawnManager { public static GameObject SpawnDebris(GameObject prefab, Vector3 p, Quaternion rotation){var src=(CurrencyPickup)prefab.item;var c=new CurrencyPickup{PickupObjectId=src.PickupObjectId, currencyValue=src.currencyValue, IsMetaCurrency=src.IsMetaCurrency};c.transform.position=p;return c.gameObject;} }
 public class EphemeralObject {public enum EphemeralPriority {Critical}}
 public class DebrisObject {public bool shouldUseSRBMotion,canRotate;public float angularVelocity;public EphemeralObject.EphemeralPriority Priority;public void Trigger(Vector3 velocity,float height){}}
-public class Gun : PickupObject {} public class PassiveItem : PickupObject {} public class PlayerItem : PickupObject {}
+public partial class Gun : PickupObject {} public class PassiveItem : PickupObject {} public partial class PlayerItem : PickupObject {}
 public class CurrencyPickup : PickupObject { public int currencyValue; public bool IsMetaCurrency, PreventPickup; }
 public static class PickupObjectDatabase { public static List<PickupObject> items; public static PickupObject GetById(int id){return id >= 0 && id < items.Count ? items[id] : null;} }
 public struct IntVector2 { public int x,y; public IntVector2(int x,int y){this.x=x;this.y=y;} }
@@ -33,7 +38,7 @@ public class Chest {
 public class NpcPersonalRewardSource {public uint variantRequest;}
 public class Breakable {public bool TemporarilyInvulnerable;}
 public class RewardManager { public Chest D_Chest=new Chest(), C_Chest=new Chest{name="C"}, B_Chest=new Chest{name="B"}, A_Chest=new Chest{name="A"}, S_Chest=new Chest{name="S"}, Synergy_Chest=new Chest{name="Synergy"}; }
-public class Wallet {public int Currency=20;} public class PlayerController {public Wallet carriedConsumables=new Wallet();}
+public class Wallet {public int Currency=20;} public partial class PlayerController {public Wallet carriedConsumables=new Wallet();}
 public class GameManager { public static GameManager Instance; public bool IsFoyer,IsLoadingLevel; public RewardManager RewardManager=new RewardManager(); public PlayerController PrimaryPlayer=new PlayerController(); }
 
 namespace EtgMultiplayer {
@@ -46,7 +51,7 @@ public partial class EtgMultiplayerPlugin {
     private bool TransportReady=true, HasManualPeer=true;
     private const int Handle=2; private readonly int manualPeer=Handle; private byte mySlot; private int myFloor=1,hostFloorCounter=1; private uint sessionEpoch=9,currentEnvelopeBinding=43;
     private Guid participantId; private static Guid CurrentBranchId(){return Branch;} private static Guid ParticipantForSlot(int slot){return slot==0?Host:Client;}
-    private struct PeerHandle { public int id; public static implicit operator PeerHandle(int id){return new PeerHandle{id=id};} }
+    private struct PeerHandle : IEquatable<PeerHandle> { public int id; public static implicit operator PeerHandle(int id){return new PeerHandle{id=id};} public bool Equals(PeerHandle other){return id==other.id;} public override int GetHashCode(){return id;} }
     private class Peer {public int assignedSlot=2; public Guid participantId=Client,incarnationId=Guid.NewGuid(); public uint originBinding=43,connectionGeneration=1; public bool recoveryRequired; public int handle=Handle,environmentInFlight; public EnvironmentTransactionLedger environmentLedger=new EnvironmentTransactionLedger();}
     private readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>{{Handle,new Peer()}};
     private class Readiness {public bool GameplayAllowed=true; public int Current; public void CancelInstall(string why){GameplayAllowed=false;}}
@@ -57,11 +62,14 @@ public partial class EtgMultiplayerPlugin {
 
     private List<byte[]> packets=new List<byte[]>(); private void SendWorldPacket(byte[] p,PeerHandle dest){packets.Add(p);} private void BroadcastWorldPacket(byte[] p){packets.Add(p);} private void SendRunPacket(byte[] p,PeerHandle dest){packets.Add(p);}
     private int nextPickupNetId=1400, commits, saves; private bool EnsureNpcHostTransactions(){return true;} private bool CommitNpcHostTransactions(List<NpcTrade> next){npcTrades=next;commits++;return true;}
+#if !PR08_ADMISSION
     private bool PersistLocalNpcTrades(){saves++;return true;} private object ResolveNpcService(NpcTrade request){return request.service==Service?(object)Service:null;}
     private bool ValidateNpcReservationNative(NpcTrade request,NpcTradePayment ticket,int slot){throw new NotSupportedException();} private bool NpcRemoteInReach(int slot,Vector2 p,float limit,out Peer remote){throw new NotSupportedException();}
     private class NpcTradeAction {public Guid operation,payment;public bool nativeDebitEntered,nativeStarted,rejected;}
     private Dictionary<int,NpcTradeAction> npcTradeActions=new Dictionary<int,NpcTradeAction>();
-    private void CancelNpcTradeAction(NpcTradeAction a){throw new NotSupportedException();} private void SetNpcTradeAdmission(NpcTradeAction a,NpcTrade tr){throw new NotSupportedException();}
+    private void SetNpcTradeAdmission(NpcTradeAction a,NpcTrade tr){throw new NotSupportedException();}
+#endif
+    private void CancelNpcTradeAction(NpcTradeAction a){throw new NotSupportedException();}
     private class PendingEnvironmentRequest {public NpcPersonalVariant personalVariant;public byte[] packet;public int slot,floor;public uint txn,epoch,connectionGeneration;public float receivedAt;public PeerHandle source;}
     private readonly List<byte[]> pendingEnvironmentSends=new List<byte[]>(); private static readonly FieldInfo NpcPersonalUnopenable=typeof(Chest).GetField("locked");
     private static NpcPersonalRewardSource NpcPersonalSource(Chest chest){return chest.source;} private void DispatchEnvironmentRequest(byte[] p,int id,uint txn){packets.Add(p);}
@@ -80,7 +88,7 @@ public partial class EtgMultiplayerPlugin {
     private List<PickupObject> items;
     private int gun, merge, coin;
 
-    private static EtgMultiplayerPlugin End(bool host, bool wrongGun = false, bool extra = false)
+    private static EtgMultiplayerPlugin End(bool host, bool wrongGun = false, bool extra = false, PickupObject zeroSlot = null)
     {
         var e = new EtgMultiplayerPlugin { hosting=host, mySlot=(byte)(host ? 0 : 2),
             participantId=host ? Host : Client, incomeBranchAuthority=Branch };
@@ -89,6 +97,7 @@ public partial class EtgMultiplayerPlugin {
         e.gun = host ? 2400 : 1400;
         e.merge = host ? 2401 : 1401;
         e.coin = host ? 1400 : 2400;
+        if (zeroSlot != null) e.Put(0, zeroSlot);
         e.Put(7, new Gun()); e.Put(8, new Gun());
         e.Put(68, new CurrencyPickup { currencyValue=1 });
         e.Put(70, new CurrencyPickup { currencyValue=5 });

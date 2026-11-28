@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot))
+param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [switch]$QueryAllocations, [switch]$TradeAdmission, [switch]$CoinZeroSlot)
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Resolve-Path -LiteralPath $SourceRoot).Path src
 $out = Join-Path $env:TEMP ('etgm-pr08-' + [guid]::NewGuid().ToString('N'))
@@ -16,9 +16,10 @@ function Get-Members($file, $names, $type = 'EtgMultiplayerPlugin') {
     }
 }
 $parts = [ordered]@{
+    'EtgMultiplayerMod.cs' = 'MaxPeers'
     'EtgMultiplayerIdentity.cs' = 'pickupWireMap'
     'EtgMultiplayerWeapons.cs' = 'ToWireGunId FromWireGunId NoRemoteGun'
-    'EtgMultiplayerNpcTradeNetwork.cs' = 'MsgNpcTradeRequest MsgNpcTradeReply npcTradeInbox NpcTradeNativeNotReadyException NpcTradeOutbound npcTradeOutgoing npcTradeNextSend npcTradeEquipmentProjection NpcTradeEquipmentProjection MapNpcTradeEquipment QueueNpcTradeMessage QueueNpcTradeRequest TickNpcTradeNetwork SameNpcRequestPayments ProcessNpcTradeCommand HandleNpcTradeRequest HandleNpcTradeReply'
+    'EtgMultiplayerNpcTradeNetwork.cs' = 'MsgNpcTradeRequest MsgNpcTradeReply npcTradeInbox NpcTradeNativeNotReadyException NpcTradeOutbound npcTradeOutgoing npcTradeNextSend npcTradeEquipmentProjection NpcTradeEquipmentProjection NpcTradeReceiptPair npcTradeReceiptPairs npcTradeReceiptCursor npcTradeReceiptMap MapNpcTradeEquipment TryMapNpcTradeEquipment QueueNpcTradeMessage QueueNpcTradeRequest TickNpcTradeNetwork SameNpcRequestPayments ProcessNpcTradeCommand HandleNpcTradeRequest HandleNpcTradeReply'
     'EtgMultiplayerPickupState.cs' = 'PickupState MaxPickupStateBytes PickupStateMinimum PickupStateEncodedSize EncodePickupState EncodePickupStateCore DecodePickupState DecodePickupStateCore'
     'EtgMultiplayerNpcJailKey.cs' = 'NpcJailKeyId'
     'EtgMultiplayerRecoveryState.cs' = 'RecoveryEquipment RequireRecovery ReadRecoveryEquipment WriteRecoveryEquipment'
@@ -30,13 +31,24 @@ $parts = [ordered]@{
     'EtgMultiplayerCoinNamespace.cs' = 'coinNamespace installingCoinNamespace replacingCoinNamespace StampCoinPacket UnpackCoinPacket AcceptCoinPacket'
     'EtgMultiplayerCoinBaselineTransfer.cs' = 'coinSnapshotApplying coinSnapshotRevisionBoundary'
 }
+if ($TradeAdmission) {
+    $parts['EtgMultiplayerNpcTradeAdmission.cs'] = 'NpcTradeAction npcTradeActions NpcTradeActionCurrent AdmitAuthorizedNpcAction SubmitNpcTradeAction SetNpcTradeAdmission'
+    $parts['EtgMultiplayerNpcTradeStorage.cs'] += ' CaptureLocalNpcTrades AssertNpcTradeInventoryCapture PersistLocalNpcTrades npcTradePersistedGeneration npcTradeNativePayments npcTradeGrantActive npcTradeHostCandidate'
+    $parts['EtgMultiplayerRecoveryState.cs'] += ' CaptureRecoveryEquipment'
+    $parts['EtgMultiplayerPickupState.cs'] += ' CapturePickupStateCore EquipmentKind PassivePickedThisRun ActivePickedThisRun'
+}
 $members = foreach ($file in $parts.Keys) { Get-Members $file $parts[$file] }
 $wire = Get-Members EtgMultiplayerProtocol.cs 'Magic Revision DatagramBudget MaxInnerPayload EnvelopeSize' WireProtocol
 $product = Join-Path $out Product.cs
-[IO.File]::WriteAllText($product, "using System; using System.IO; using System.Text; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer {internal static class WireProtocol {`n" + ($wire -join "`n") + "} public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + '}}')
+[IO.File]::WriteAllText($product, "using System; using System.IO; using System.Text; using System.Reflection; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer {internal static class WireProtocol {`n" + ($wire -join "`n") + "} public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + '}}')
 $sources = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','NpcTradeLedger.cs','NpcTradeWire.cs','EtgMultiplayerTransactionLedger.cs','EtgMultiplayerIncome.cs','EtgMultiplayerMetaCoinRules.cs','EtgMultiplayerBelloReactionWire.cs') | ForEach-Object {Join-Path $src $_}
 $exe = Join-Path $out WorldInteractions.exe
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /optimize+ /nowarn:0649,0169,0414 "/out:$exe" @sources $product (Join-Path $PSScriptRoot CompatWorldInteractionTests.cs)
+$fixture = @(Join-Path $PSScriptRoot CompatWorldInteractionTests.cs)
+$entry = 'EtgMultiplayer.EtgMultiplayerPlugin'
+if ($CoinZeroSlot) { $fixture += Join-Path $PSScriptRoot CompatCoinZeroSlotTests.cs; $entry = 'EtgMultiplayer.CoinZeroSlotProbe' }
+if ($QueryAllocations) { $fixture += Join-Path $PSScriptRoot CompatNpcQueryAllocations.cs; $entry = 'EtgMultiplayer.QueryAllocationProbe' }
+if ($TradeAdmission) { $fixture += (Join-Path $PSScriptRoot CompatNpcTradeAdmissionTests.cs), '/define:PR08_ADMISSION'; $entry = 'EtgMultiplayer.TradeAdmissionProbe' }
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /optimize+ /nowarn:0649,0169,0414 "/main:$entry" "/out:$exe" @sources $product @fixture
 if ($LASTEXITCODE) { throw 'Compilation failed; not a behavioral result.' }
 'compiled=OK'
 & $exe; exit $LASTEXITCODE
