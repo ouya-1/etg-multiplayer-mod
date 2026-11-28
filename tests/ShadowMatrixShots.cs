@@ -23,7 +23,7 @@ public sealed partial class ShadowMatrixProbe
         public int instanceId;
         public uint id;
         public bool nativeEnd;
-        public ShotSample[] samples;
+        public int sampleCount;
     }
     [Serializable] private sealed class ShotVerdict
     {
@@ -31,6 +31,7 @@ public sealed partial class ShadowMatrixProbe
         public int owner, sourceInstance, expectedTemplate, nativeShadowFire;
         public uint id, endSeq;
         public int[] matchedPhases;
+        public bool sourceSamplesComplete;
         public bool shooter, nativeEnd, retired, badShell, pass;
     }
     private static readonly Color32[] shotColors = { new Color32(244, 81, 160, 255), new Color32(70, 193, 202, 255), new Color32(248, 178, 58, 255) };
@@ -182,6 +183,11 @@ public sealed partial class ShadowMatrixProbe
         uniqueArt = tk2dSpriteCollectionData.CreateFromTexture(tex, tk2dSpriteCollectionSize.PixelsPerMeter(16f),
             new string[] { "item-cross" }, new Rect[] { new Rect(0,0,8,8) }, new Vector2[] { new Vector2(4,4) });
         uniqueArt.name = "MatrixItemArt-" + role;
+        // The native PixelCollider reads CurrentSprite.colliderVertices on Start and on motion.
+        // tk2d box encoding is centre + half extents: this private 8px/16ppu cross has a 0.5-unit box.
+        tk2dSpriteDefinition def = uniqueArt.spriteDefinitions[0];
+        def.colliderType = tk2dSpriteDefinition.ColliderType.Box;
+        def.colliderVertices = new Vector3[] { Vector3.zero, new Vector3(.25f, .25f, .05f) };
         foreach (string sender in new string[] { "A", "B" }) {
             foreach (bool external in new bool[] { false, true }) yield return ObserveShotStage(sender, external);
             yield return ObserveBeamStage(sender);
@@ -219,12 +225,30 @@ public sealed partial class ShadowMatrixProbe
         }
         shotWindow = false; watchFire = false; expectedRelayPrefab = null;
         if (shotSender && external) { ReleaseFire(); player.CurrentGun.PostProcessProjectile -= TakeProbeShot; }
-        string path = Path.Combine(root, phase + "-source.json");
-        if (shotSender) { shotSource.samples = samples.ToArray(); File.WriteAllText(path, JsonUtility.ToJson(shotSource)); }
+        string path = Path.Combine(root, phase + "-source.json"), rows = Path.Combine(root, phase + "-source.jsonl");
+        if (shotSender) {
+            // This Unity serializes a single ShotSample but silently omitted ShotSource.samples.
+            // Keep the real rows flat; never reconstruct a sample from a default or from the receiving end.
+            File.WriteAllLines(rows, samples.ConvertAll(s => JsonUtility.ToJson(s)).ToArray());
+            shotSource.sampleCount = samples.Count;
+            File.WriteAllText(path, JsonUtility.ToJson(shotSource));
+        }
         yield return Barrier(phase + "-logged");
-        ShotSource src = JsonUtility.FromJson<ShotSource>(ReadShared(path));
+        ShotSource src = File.Exists(path) ? JsonUtility.FromJson<ShotSource>(ReadShared(path)) : null;
+        if (src == null) {
+            weaponReports.Add("{\"stage\":\"" + phase + "\",\"pass\":false,\"reason\":\"missing source header\"}");
+            shotVisualPassed = false;
+            yield return Barrier(phase + "-done"); yield break;
+        }
+        List<ShotSample> sent = new List<ShotSample>();
+        if (File.Exists(rows)) foreach (string line in File.ReadAllLines(rows)) {
+            ShotSample tx = JsonUtility.FromJson<ShotSample>(line);
+            if (tx != null && tx.seq != 0 && tx.id == src.id && tx.owner == shotSeat && tx.utc > 0) sent.Add(tx);
+        }
+        bool sourceComplete = sent.Count > 0 && sent.Count == src.sampleCount;
         ShotVerdict result = new ShotVerdict { stage = phase, shooter = shotSender, owner = shotSeat, sourceInstance = src.instanceId,
-            id = src.id, expectedTemplate = expectedTemplate, nativeEnd = src.nativeEnd, pass = src.instanceId != 0 && src.id != 0 && src.nativeEnd };
+            id = src.id, expectedTemplate = expectedTemplate, nativeEnd = src.nativeEnd, sourceSamplesComplete = sourceComplete,
+            pass = src.instanceId != 0 && src.id != 0 && src.nativeEnd && sourceComplete && sent.TrueForAll(s => s.kind == 3 && s.template == expectedTemplate) };
         if (!shotSender) {
             GameObject retiring;
             result.retired = acceptedEnds.TryGetValue(src.id, out result.endSeq) && endRoots.TryGetValue(src.id, out retiring) && retiring == null
@@ -236,7 +260,7 @@ public sealed partial class ShadowMatrixProbe
                 if (first == null) first = rx;
                 if (!rx.pure || !rx.art || rx.kind != 3 || rx.template != expectedTemplate || rx.renderObject != first.renderObject
                     || !external && (rx.collection != first.collection || rx.renderedFrame != first.renderedFrame)) result.badShell = true;
-                foreach (ShotSample tx in src.samples) {
+                foreach (ShotSample tx in sent) {
                     if (tx.id != rx.id || tx.owner != rx.owner || tx.seq != rx.seq || tx.kind != rx.kind || tx.template != rx.template || tx.shown != rx.shown
                         || tx.rgba != rx.rgba || tx.wireX != rx.wireX || tx.wireY != rx.wireY || tx.sprite != rx.sprite) continue;
                     int color = Array.FindIndex(shotColors, c => Rgba(c) == tx.rgba);
@@ -259,9 +283,9 @@ public sealed partial class ShadowMatrixProbe
         bool shooting = role == sender, seen = false;
         if (shooting) { EquipFreshTestGun(331); SetAim(7f, 0f); }
         yield return Barrier(phase + "-equip"); yield return Hold(.8f);
-        long tx = SafeReadLong("playerShotFramesSent"), rx = SafeReadLong("playerShotSnapshotsReceived"),
-            meshTx = SafeReadLong("meshChunksSent"), meshRx = SafeReadLong("playerMeshFramesReceived");
-        Require(tx >= 0 && rx >= 0 && meshTx >= 0 && meshRx >= 0, "Missing stock beam counters.");
+        // Only the active direction contributes evidence. Missing counter readings are not a zero delta.
+        long tx = SafeReadLong(shooting ? "playerShotFramesSent" : "playerShotSnapshotsReceived"),
+             meshTx = SafeReadLong(shooting ? "meshChunksSent" : "playerMeshFramesReceived");
         yield return Barrier(phase + "-fire"); if (shooting) SetTrigger(true);
         float until = Time.realtimeSinceStartup + 1.8f; bool captured = false;
         while (Time.realtimeSinceStartup < until) {
@@ -277,10 +301,13 @@ public sealed partial class ShadowMatrixProbe
             yield return null;
         }
         if (shooting) ReleaseFire(); yield return Barrier(phase + "-released"); yield return Hold(.4f);
-        long shots = shooting ? SafeReadLong("playerShotFramesSent") - tx : SafeReadLong("playerShotSnapshotsReceived") - rx;
-        long meshes = shooting ? SafeReadLong("meshChunksSent") - meshTx : SafeReadLong("playerMeshFramesReceived") - meshRx;
+        long shotsAfter = SafeReadLong(shooting ? "playerShotFramesSent" : "playerShotSnapshotsReceived"),
+             meshAfter = SafeReadLong(shooting ? "meshChunksSent" : "playerMeshFramesReceived");
+        long? shots = tx >= 0 && shotsAfter >= 0 ? (long?)(shotsAfter - tx) : null;
+        long? meshes = meshTx >= 0 && meshAfter >= 0 ? (long?)(meshAfter - meshTx) : null;
         bool pass = seen && shots == 0 && meshes == 0;
-        weaponReports.Add("{\"stage\":\"" + phase + "\",\"pass\":" + (pass ? "true" : "false") + ",\"visibleNativeBeam\":" + (seen ? "true" : "false") + ",\"shotDelta\":" + shots + ",\"meshDelta\":" + meshes + "}");
+        weaponReports.Add("{\"stage\":\"" + phase + "\",\"pass\":" + (pass ? "true" : "false") + ",\"visibleNativeBeam\":" + (seen ? "true" : "false")
+            + ",\"shotDelta\":" + (shots.HasValue ? shots.ToString() : "null") + ",\"meshDelta\":" + (meshes.HasValue ? meshes.ToString() : "null") + "}");
         shotVisualPassed &= pass;
         yield return Barrier(phase + "-done");
     }
