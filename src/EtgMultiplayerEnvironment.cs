@@ -3392,6 +3392,7 @@ namespace EtgMultiplayer
             state.truthChest = __instance.IsTruthChest;
             plugin.PublishEnvironmentState(state, EnvironmentOpened);
             plugin.NotifyCustomChestOpenChanged(id, true);
+            plugin.NotifyCompatChestReconnectOpenChanged(id, true);
         }
 
         private bool TryReplayChestOpen(int id, Vector2 position)
@@ -4258,6 +4259,11 @@ namespace EtgMultiplayer
             if (IsClient && packet.Length >= CompatCustomChestWire.Header && packet[25] == CompatCustomChestWire.EnvironmentKind)
             {
                 HandleCustomChestVisualState(packet);
+                return;
+            }
+            if (IsClient && packet.Length >= CompatChestReconnectWire.Header && packet[25] == CompatChestReconnectWire.EnvironmentKind)
+            {
+                HandleCompatChestReconnectSnapshot(packet);
                 return;
             }
             if (!IsClient || (packet.Length != EnvironmentPacketSize && packet.Length != BossRewardChestPacketSize)
@@ -5472,6 +5478,7 @@ namespace EtgMultiplayer
         private void ClearEnvironmentState()
         {
             ClearCustomChestVisuals();
+            ClearCompatChestReconnectState();
             ClearRatMaze();
             ClearRatBossRooms();
             ClearRatTrapdoors();
