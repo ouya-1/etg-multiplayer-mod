@@ -826,6 +826,14 @@ namespace EtgMultiplayer
             // R3: index/fingerprint is resolved once per manager by GoopDefinitionIndexFor, the
             // native map is taken once per manager, and the cut never refetches it per cell.
             ushort definitionIndex = GoopDefinitionIndexFor(manager.goopDefinition);
+            if (definitionIndex == ushort.MaxValue)
+            {
+                goopDefinitionOverflow++;
+                goopCutManagerKeys = null;
+                goopCutManagerReadDone[goopCutManagerIndex] = true;
+                goopCutManagerIndex++;
+                return true;
+            }
             int budget = GoopCutCollectBatchCells;
             while (goopCutManagerKeyIndex < goopCutManagerKeys.Count && budget > 0)
             {

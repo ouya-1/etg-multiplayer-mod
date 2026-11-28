@@ -56,6 +56,7 @@ $extractor = Join-Path $project 'tools/extract_product_members.ps1'
 $roslynRoot = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
 $roslynAssemblies = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')
 $goopSources = @('EtgMultiplayerGoop.cs', 'EtgMultiplayerGoopWire.cs', 'EtgMultiplayerGoopBaseline.cs',
+    'EtgMultiplayerCompatCustomGoop.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerRecoveryReadiness.cs', 'EtgMultiplayerReliableStream.cs')
 $common = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRecoveryReadiness.cs', 'EtgMultiplayerReliableStream.cs')
 $suiteFixtures = @('GoopOperationTests.cs', 'GoopEffectAuthorityTests.cs', 'GoopDefinitionTests.cs')
@@ -96,10 +97,11 @@ $plans = @(
                         'goopDefinitionTablesSent', 'GoopDefinitionFingerprint', 'MixBits', 'GoopDefinitionIndexFor',
                         'GoopDefinitionByIndex', 'BuildGoopDefinitionTable', 'HandleGoopDefinitions',
                         '?GoopDefinitionKey', '?goopReceivedDefinitionKeys', '?goopRegisteredDefinitionKeys',
-                        '?MixGoopString', '?MixGoopDefinition', '?MixGoopEffect', '?GoopFingerprintMixer', '?GoopFloatBits')
+                        '?MixGoopString', '?MixGoopDefinition', '?MixGoopEffect', '?GoopFingerprintMixer', '?GoopFloatBits',
+                        '?goopCustomRegistry', '?ActiveCustomGoops')
                     'EtgMultiplayerGoopBaseline.cs' = @('GoopDefinitionTableFingerprint') }
        usings = @(); fixture = 'GoopDefinitionTests.cs'
-       extra = @('EtgMultiplayerGoopWire.cs'); extraRefs = @() }
+       extra = @('EtgMultiplayerGoopWire.cs', 'EtgMultiplayerCompatCustomGoop.cs'); extraRefs = @() }
 )
 
 $evidenceWrites = @()

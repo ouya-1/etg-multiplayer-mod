@@ -290,8 +290,14 @@ namespace EtgMultiplayer
         private readonly Dictionary<GoopDefinitionKey, ushort> goopDefinitionIndex =
             new Dictionary<GoopDefinitionKey, ushort>();
         private readonly Dictionary<string, GoopDefinition> goopDefinitionByName = new Dictionary<string, GoopDefinition>();
+        private CompatCustomGoopRegistry goopCustomRegistry = null;
         private bool goopDefinitionsDirty;
         private long goopDefinitionTablesSent, goopDefinitionTablesReceived;
+
+        private CompatCustomGoopRegistry ActiveCustomGoops()
+        {
+            return goopCustomRegistry ?? CompatApi.CustomGoops;
+        }
 
         private static ulong GoopDefinitionFingerprint(GoopDefinition definition)
         {
@@ -449,11 +455,19 @@ namespace EtgMultiplayer
         // marking the table dirty) when it is new.
         private ushort GoopDefinitionIndexFor(GoopDefinition definition)
         {
-            if (definition == null || string.IsNullOrEmpty(definition.name)) return ushort.MaxValue;
-            string name = definition.name;
-            GoopDefinitionKey identity = new GoopDefinitionKey(name, GoopDefinitionFingerprint(definition));
-            if (identity.Content == 0 || Encoding.UTF8.GetByteCount(name) > GoopWire.MaxDefinitionName)
-                return ushort.MaxValue;
+            if (definition == null) return ushort.MaxValue;
+            string name;
+            ulong contentHash;
+            if (!ActiveCustomGoops().TryGetWireIdentity(definition, out name, out contentHash))
+            {
+                name = definition.name;
+                if (string.IsNullOrEmpty(name) || CompatCustomGoopRegistry.IsWireKey(name))
+                    return ushort.MaxValue;
+                contentHash = GoopDefinitionFingerprint(definition);
+                if (contentHash == 0 || Encoding.UTF8.GetByteCount(name) > GoopWire.MaxDefinitionName)
+                    return ushort.MaxValue;
+            }
+            GoopDefinitionKey identity = new GoopDefinitionKey(name, contentHash);
             ushort index;
             if (goopDefinitionIndex.TryGetValue(identity, out index)) return index;
             if (goopDefinitions.Count >= GoopWire.MaxDefinitions) return 0xFFFF;
@@ -474,7 +488,11 @@ namespace EtgMultiplayer
             if (index >= keys.Count) return null;
             GoopDefinition definition = goopDefinitions[index];
             GoopDefinitionKey identity = keys[index];
-            return definition != null && definition.name == identity.Name
+            if (definition == null) return null;
+            if (CompatCustomGoopRegistry.IsWireKey(identity.Name))
+                return ActiveCustomGoops().MatchesWireIdentity(definition, identity.Name, identity.Content)
+                    ? definition : null;
+            return definition.name == identity.Name
                 && GoopDefinitionFingerprint(definition) == identity.Content ? definition : null;
         }
 
@@ -519,6 +537,38 @@ namespace EtgMultiplayer
             List<GoopDefinition> resolved = new List<GoopDefinition>(table.Count);
             for (int i = 0; i < table.Count; i++)
             {
+                if (CompatCustomGoopRegistry.IsWireKey(table[i].name))
+                {
+                    GoopDefinition customDef;
+                    CompatCustomGoopResolveResult customStatus =
+                        ActiveCustomGoops().TryResolveWireEntry(table[i].name, table[i].contentHash, out customDef);
+                    if (customStatus == CompatCustomGoopResolveResult.InvalidKey)
+                    {
+                        goopInvalidDrops++;
+                        NoteGoopDefinitionNeed();
+                        return;
+                    }
+                    if (customStatus == CompatCustomGoopResolveResult.HashMismatch)
+                    {
+                        goopDefinitionMismatches++;
+                        NoteGoopDefinitionNeed();
+                        LogBoth("Goop definition table refused: custom key hash mismatch for '" + table[i].name + "'");
+                        return;
+                    }
+                    if (customStatus == CompatCustomGoopResolveResult.Unregistered)
+                    {
+                        resolved.Add(null);
+                        if (goopDefinitionResolveMisses < 8)
+                        {
+                            goopDefinitionResolveMisses++;
+                            LogBoth("Goop definition table entry UNREGISTERED custom key: index=" + i
+                                + " key='" + table[i].name + "' entries=" + table.Count);
+                        }
+                        continue;
+                    }
+                    resolved.Add(customDef);
+                    continue;
+                }
                 GoopDefinition definition = ResolveGoopDefinition(table[i].name, table[i].contentHash);
                 if (definition == null)
                 {
