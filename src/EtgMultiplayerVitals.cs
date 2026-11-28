@@ -67,7 +67,8 @@ namespace EtgMultiplayer
             public Vector2 hitboxSize;
             // 这一端上报的装备 id 串（"12,45,101"）。主机收下后写进这个槽位的统计记录，
             // 随协议 64 的记录格式发回所有端——结算卡片上的图标就是从这儿来的。
-            public string equipText = "";
+            public string equipText = ""; // Always local, including the copy saved in the journal.
+            public VitalsEquipmentWire.EncodedText encodedEquipment;
             public uint equipmentRevision;
             public VitalsEquipmentWire.Page equipmentPage;
             public bool equipmentComplete;
@@ -313,7 +314,7 @@ namespace EtgMultiplayer
                 {
                     vitalsSendTimer = 0.2f;
                     byte[] packet = BuildVitalsReportPacket(mySlot);
-                    int pages = VitalsEquipmentWire.PageCount(localVitals.equipText);
+                    int pages = VitalsEquipmentWire.PageCount(localVitals.encodedEquipment.Get(pickupWireMap, localVitals.equipText));
                     for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
                     {
                         byte[] pagePacket = sent == 0 ? packet : (byte[])packet.Clone();
@@ -449,11 +450,12 @@ namespace EtgMultiplayer
             Encoding.ASCII.GetBytes(text, 0, text.Length, packet, offset + VitalsCoreSize);
         }
 
-        private static void WriteVitalsNetworkRecord(byte[] packet, int offset, int slot, PlayerVitals vitals, int page)
+        private void WriteVitalsNetworkRecord(byte[] packet, int offset, int slot, PlayerVitals vitals, int page)
         {
             WriteVitalsCore(packet, offset, slot, vitals);
-            VitalsEquipmentWire.Write(packet, offset + VitalsCoreSize, vitals.equipText,
-                vitals.equipmentRevision, page);
+            string wire = vitals.encodedEquipment.Get(pickupWireMap, vitals.equipText);
+            VitalsEquipmentWire.Write(packet, offset + VitalsCoreSize, wire,
+                wire == null ? 0u : vitals.equipmentRevision, page);
         }
 
         // 恢复握手用的核心记录：只写 56 字节，不含装备区。布局与 `WriteVitalsRecord` 的前 56 字节
@@ -557,8 +559,7 @@ namespace EtgMultiplayer
             if (packet == null || offset < 0 || offset + VitalsRecordSize > packet.Length) return null;
             VitalsEquipmentWire.Page page = VitalsEquipmentWire.Read(packet, offset + VitalsCoreSize);
             if (page == null) return null;
-            PlayerVitals vitals = ReadVitalsCore(packet, offset,
-                page.length <= VitalsEquipmentWire.TextBytes ? page.text : "");
+            PlayerVitals vitals = ReadVitalsCore(packet, offset, "");
             if (vitals == null) return null;
             vitals.equipmentRevision = page.revision;
             vitals.equipmentPage = page;
@@ -569,10 +570,11 @@ namespace EtgMultiplayer
         {
             PlayerVitals previous;
             playerVitals.TryGetValue(slot, out previous);
+            if (previous != null) incoming.encodedEquipment = previous.encodedEquipment;
             VitalsEquipmentWire.Assembly assembly;
             if (previous == null || !vitalsEquipment.TryGetValue(slot, out assembly))
                 vitalsEquipment[slot] = assembly = new VitalsEquipmentWire.Assembly();
-            string complete = incoming.equipmentPage.revision == 0 ? null : assembly.Add(incoming.equipmentPage);
+            string complete = incoming.equipmentPage.revision == 0 ? null : assembly.Add(incoming.equipmentPage, pickupWireMap);
             incoming.equipmentComplete = complete != null;
             incoming.equipText = complete ?? (previous == null ? "" : previous.equipText);
             if (complete == null) incoming.equipmentRevision = previous == null ? 0 : previous.equipmentRevision;
@@ -762,7 +764,7 @@ namespace EtgMultiplayer
         {
             int pages = 1;
             foreach (PlayerVitals vitals in playerVitals.Values)
-                pages = Math.Max(pages, VitalsEquipmentWire.PageCount(vitals.equipText));
+                pages = Math.Max(pages, VitalsEquipmentWire.PageCount(vitals.encodedEquipment.Get(pickupWireMap, vitals.equipText)));
             for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
             {
                 int page = vitalsSnapshotPage % pages;
@@ -774,8 +776,12 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(vitalsRevision), 0, packet, 8, 4);
                 int index = 0;
                 foreach (KeyValuePair<int, PlayerVitals> entry in playerVitals)
-                    WriteVitalsNetworkRecord(packet, 12 + index++ * VitalsRecordSize, entry.Key, entry.Value,
-                        Math.Min(page, VitalsEquipmentWire.PageCount(entry.Value.equipText) - 1));
+                {
+                    PlayerVitals vitals = entry.Value;
+                    int count = VitalsEquipmentWire.PageCount(vitals.encodedEquipment.Get(pickupWireMap, vitals.equipText));
+                    WriteVitalsNetworkRecord(packet, 12 + index++ * VitalsRecordSize, entry.Key, vitals,
+                        Math.Min(page, count - 1));
+                }
                 BroadcastWorldPacket(packet);
             }
         }

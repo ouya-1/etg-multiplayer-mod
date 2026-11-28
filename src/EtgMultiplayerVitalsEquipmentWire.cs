@@ -10,6 +10,24 @@ namespace EtgMultiplayer
         internal const int TextBytes = Size - HeaderSize;
         internal const int MaxTextBytes = 1024 * 1024;
 
+        // The same local list is paged repeatedly, including after checkpoint restore.
+        internal struct EncodedText
+        {
+            private string local, wire;
+            private CompatPickupWireMap catalog;
+
+            internal string Get(CompatPickupWireMap map, string text)
+            {
+                if (catalog != map || local != text)
+                {
+                    catalog = map;
+                    local = text;
+                    wire = CompatEquipmentRefs.MapText(map, text, true);
+                }
+                return wire;
+            }
+        }
+
         internal sealed class Page
         {
             internal uint revision;
@@ -66,7 +84,7 @@ namespace EtgMultiplayer
             private int received;
             private string complete;
 
-            internal string Add(Page page)
+            internal string Add(Page page, CompatPickupWireMap map)
             {
                 if (pages == null || page.revision != revision)
                 {
@@ -83,8 +101,9 @@ namespace EtgMultiplayer
                 {
                     pages[page.index] = page.text;
                     received++;
+                    if (received == pages.Length)
+                        complete = CompatEquipmentRefs.MapText(map, string.Concat(pages), false);
                 }
-                if (complete == null && received == pages.Length) complete = string.Concat(pages);
                 return complete;
             }
         }

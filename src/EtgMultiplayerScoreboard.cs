@@ -733,7 +733,7 @@ namespace EtgMultiplayer
                 // "此刻谁坐在这个槽位上"。只有记录确实没身份时才回落到槽位解析。
                 if (record != null && record.participantId == Guid.Empty)
                     record.participantId = settlementIdentities[slot];
-                WriteRunStatsRecord(packet, offset, slot, record);
+                WriteRunStatsRecord(packet, offset, slot, record, true);
                 Array.Copy(record.participantId.ToByteArray(), 0, packet,
                     offset + SettlementIdentityOffset, 16);
             }
@@ -798,7 +798,7 @@ namespace EtgMultiplayer
             {
                 int offset = SettlementHeaderSize + i * SettlementRecordSize;
                 int slot = packet[offset];
-                PlayerRunStats stats = ReadRunStatsRecord(packet, offset);
+                PlayerRunStats stats = ReadRunStatsRecord(packet, offset, true);
                 if (slot > MaxPeers || stats == null || incoming.ContainsKey(slot)) return;
                 if (!ApplySettlementEquipment(ReadParticipantId(packet, SettlementIdOffset), revision, slot, stats)) return;
                 incoming[slot] = stats;
