@@ -202,7 +202,8 @@ namespace EtgMultiplayer
                 ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
                 ValidateCrestRecovery(player.crest, player.inventory, player.identity, 0, 0);
                 byte[] vitals = new byte[VitalsRecordSize];
-                WriteRecoveryVitalsRecord(vitals, 0, player.slot, player.vitals, refs);
+                string equipment = refs.WriteText(player.vitals.equipText);
+                WriteVitalsRecord(vitals, 0, player.slot, player.vitals, equipment);
                 RequireRecovery(ReadRecoveryVitalsRecord(vitals, 0, refs) != null, "Invalid checkpoint life counters.");
                 writer.Write(player.identity.ToByteArray()); writer.Write(player.slot); writer.Write((byte)player.nativeSaveSlot);
                 writer.Write(inventory.Length); writer.Write(inventory); writer.Write(vitals);
@@ -221,7 +222,7 @@ namespace EtgMultiplayer
                 WriteNpcTradeJournal(writer, player.npcTransactions, refs);
                 WriteNpcShopPersonal(writer, player.shop);
                 WriteCrestRecovery(writer, player.crest);
-                writer.Write(refs.WriteText(player.vitals.equipText ?? ""));
+                writer.Write(equipment);
                 RequireRecovery(stream.Length <= MaxCheckpointPlayerBytes, "Checkpoint player is too large.");
                 return stream.ToArray();
             }
@@ -240,6 +241,7 @@ namespace EtgMultiplayer
                     player.identity = new Guid(ReadCheckpointBytes(reader, 16)); player.slot = reader.ReadByte();
                     player.nativeSaveSlot = (SaveManager.SaveSlot)reader.ReadByte();
                     player.inventory = DecodeRecoveryInventory(ReadCheckpointBytes(reader, reader.ReadInt32()), refs);
+                    RequireRecovery(player.inventory != null, "Invalid checkpoint player inventory.");
                     byte[] vitals = ReadCheckpointBytes(reader, VitalsRecordSize);
                     RequireRecovery(vitals[0] == player.slot, "Checkpoint life record has the wrong owner.");
                     player.vitals = ReadRecoveryVitalsRecord(vitals, 0, refs);
@@ -444,6 +446,7 @@ namespace EtgMultiplayer
                     writer.Write(checkpoint.floor.ratSolution);
                 WriteCheckpointNativeContext(writer, checkpoint.native);
                 writer.Write((byte)checkpoint.players.Count);
+                string[] cardText = refs.Stamped ? new string[MaxPeers + 1] : null;
                 for (int slot = 0; slot <= MaxPeers; slot++)
                 {
                     CheckpointPlayer player;
@@ -464,7 +467,8 @@ namespace EtgMultiplayer
                     // "Destination array was not long enough"（实测 `r1-20260918-033504-517`：
                     // lifecycle 场景每次冻结结算都抛，四端 `infra=INVALID`）。
                     byte[] stats = new byte[StatsRecordSize];
-                    Instance.WriteRecoveryStatsRecord(stats, 0, slot, checkpoint.stats[slot], refs);
+                    string projected = Instance.WriteRecoveryStatsRecord(stats, 0, slot, checkpoint.stats[slot], refs);
+                    if (cardText != null) cardText[slot] = projected;
                     RequireRecovery(ReadRecoveryStatsRecord(stats, 0, refs) != null, "Invalid cooperative statistics.");
                     writer.Write(stats);
                     CoopLife life = checkpoint.lives[slot];
@@ -479,7 +483,7 @@ namespace EtgMultiplayer
                 foreach (var entry in checkpoint.stats)
                 {
                     writer.Write((byte)entry.Key);
-                    writer.Write(refs.WriteText(entry.Value.cardItemsText ?? ""));
+                    writer.Write(cardText == null ? entry.Value.cardItemsText ?? "" : cardText[entry.Key]);
                 }
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Host checkpoint is too large.");
                 return stream.ToArray();

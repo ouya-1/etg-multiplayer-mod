@@ -548,13 +548,15 @@ namespace EtgMultiplayer
                 finally { activeCheckpointNativeRestore = null; }
                 return;
             }
+            // Keep input protected while the floor loads. Only validate the complete saved image
+            // when the native floor can actually be released, not on every loading frame.
+            if (!NativeFloorReady(currentFloorDescriptor)) return;
             if (hostCheckpointNativeRestore == null || !hostCheckpointNativeRestore.completed
                 || !CheckpointNativeRestoreMatches(hostCheckpointNativeRestore, false))
             {
                 SetHostCheckpointError("Host checkpoint native restore receipt retired; gameplay remains locked.");
                 return;
             }
-            if (!NativeFloorReady(currentFloorDescriptor)) return;
             if (CheckpointLayoutHash() != checkpoint.layout)
             {
                 SetHostCheckpointError("Restored layout differs from the checkpoint; gameplay remains locked.");

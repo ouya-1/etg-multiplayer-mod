@@ -126,7 +126,8 @@ namespace EtgMultiplayer
                 writer.Write((byte)address.Length); writer.Write(address);
                 writer.Write(inventory.Length); writer.Write(inventory);
                 byte[] vitals = new byte[VitalsRecordSize];
-                WriteRecoveryVitalsRecord(vitals, 0, journal.slot, journal.vitals, refs);
+                string equipment = refs.WriteText(journal.vitals.equipText);
+                WriteVitalsRecord(vitals, 0, journal.slot, journal.vitals, equipment);
                 writer.Write(vitals);
                 writer.Write(journal.grants.Count);
                 List<int> grants = new List<int>(journal.grants);
@@ -148,7 +149,7 @@ namespace EtgMultiplayer
                 WriteNpcWinchesterGames(writer, journal.npcWinchesterGames, refs);
                 writer.Write(journal.gunSoulWorldSequence ?? 0u);
                 WriteCrestRecovery(writer, journal.crest);
-                writer.Write(refs.WriteText(journal.vitals.equipText ?? ""));
+                writer.Write(equipment);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }

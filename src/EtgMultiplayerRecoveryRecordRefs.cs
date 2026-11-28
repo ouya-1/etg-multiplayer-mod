@@ -4,11 +4,6 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private static void WriteRecoveryVitalsRecord(byte[] bytes, int offset, int slot, PlayerVitals vitals, RecoveryPickupRefs refs)
-        {
-            WriteVitalsRecord(bytes, offset, slot, vitals, refs.WriteText(vitals.equipText));
-        }
-
         private static PlayerVitals ReadRecoveryVitalsRecord(byte[] bytes, int offset, RecoveryPickupRefs refs)
         {
             PlayerVitals row = ReadVitalsRecord(bytes, offset);
@@ -24,9 +19,11 @@ namespace EtgMultiplayer
             return CardItemsText(RecoveryInventoryItems(inventory));
         }
 
-        private void WriteRecoveryStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats, RecoveryPickupRefs refs)
+        private string WriteRecoveryStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats, RecoveryPickupRefs refs)
         {
-            WriteRunStatsRecord(bytes, offset, slot, stats, false, refs.WriteText(stats.cardItemsText), refs.WriteCardId);
+            string equipment = refs.WriteText(stats.cardItemsText);
+            WriteRunStatsRecord(bytes, offset, slot, stats, false, equipment, refs.StoreCardId);
+            return equipment;
         }
 
         private static PlayerRunStats ReadRecoveryStatsRecord(byte[] bytes, int offset, RecoveryPickupRefs refs)

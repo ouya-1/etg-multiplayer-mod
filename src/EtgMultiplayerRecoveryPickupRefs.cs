@@ -17,6 +17,7 @@ namespace EtgMultiplayer
             private readonly CompatPickupWireMap map;
             private readonly bool stable;
             internal readonly Func<int,byte,int> StoreId;
+            internal readonly Func<int,int> StoreCardId;
             internal byte[] localTrades, storedTrades;
             internal bool Stamped { get { return stable; } }
 
@@ -25,6 +26,7 @@ namespace EtgMultiplayer
                 this.map = map;
                 this.stable = stable;
                 StoreId = WriteId;
+                StoreCardId = WriteCardId;
             }
 
             internal static RecoveryPickupRefs WriteHeader(BinaryWriter writer)
