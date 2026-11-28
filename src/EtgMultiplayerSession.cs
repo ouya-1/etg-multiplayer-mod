@@ -170,6 +170,7 @@ namespace EtgMultiplayer
                     Guid assignedIdentity = ReadParticipantId(data, 8);
                     if (assignedIdentity != Guid.Empty && assignedIdentity != participantId) return;
                     connection.checkpointDeflate = data[45] != 0;
+                    connection.playerShotShell = data[46] != 0;
                     connection.stablePoof = data[47] != 0;
                     bool firstSlotAssignment = mySlot == 0;
                     if (data.Length >= PacketSize + 20)

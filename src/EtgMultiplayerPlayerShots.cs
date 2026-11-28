@@ -154,6 +154,7 @@ namespace EtgMultiplayer
             // #246：共享表现钟（源时间映射/≤120ms 有界外推/单帧回正限速）；0x77 无重定位位。
             public SourceSampleClock clock;
             public tk2dSprite visual;
+            public bool shell, neutralVisual;
             public ReplaySpriteMesh mesh;
             public PlayerShotAfterImage afterImage;
             public float height;
@@ -470,27 +471,11 @@ namespace EtgMultiplayer
             // from 0x77" is answerable.
             if (projectile.GetComponent<BeamController>() != null) { playerShotBeamSkipped++; return; }
             tk2dBaseSprite sprite = PlayerShotSprite(projectile);
-            // A projectile with no tk2d sprite anywhere has no representation in this frame
-            // format (0x77 carries a tk2d collection + frame id), and the mesh channel needs a
-            // quad-pattern mesh, so it cannot be replicated by either channel as it stands.
-            // Counted and named once per gun instead of dropped in silence.
-            if (sprite == null) { NoteUnknownPlayerShotBody(projectile); return; }
-            // P3-2: a charge/continuous projectile whose sprite is not ready yet (the charge
-            // frame instantiates it before its Collection/definition exists) used to fall out
-            // of the whole capture with no record, so the shot was never re-examined and never
-            // entered 0x77.  The periodic rescan does revisit it - this counter makes the
-            // "seen but not yet capturable" population visible instead of silent.
-            if (sprite.Collection == null)
-            {
-                playerShotNotReady++;
-                return;
-            }
-            NetworkProjectile description = DescribePlayerShot(projectile);
-            if (description == null)
-            {
-                playerShotUnresolved++;
-                return;
-            }
+            // Preserve the actual template when a charge sprite is still being initialized.
+            if (sprite != null && sprite.Collection == null) { playerShotNotReady++; return; }
+            NetworkProjectile description = sprite == null ? null : DescribePlayerShot(projectile);
+            if (sprite == null) NoteUnknownPlayerShotBody(projectile);
+            else if (description == null) playerShotUnresolved++;
             if (!PlayerShotProductionContextCurrent(context)
                 || projectile.Owner != context.player || PlayerShotTrackedByWorld(projectile)
                 || !projectile.gameObject.activeInHierarchy) return;
@@ -505,8 +490,19 @@ namespace EtgMultiplayer
             if (nextPlayerShotId == uint.MaxValue) { playerShotIdExhausted++; return; }
             shot.frame.id = ++nextPlayerShotId;
             shot.frame.projectile = projectile;
-            shot.frame.kind = description.kind; shot.frame.template = description.template;
-            shot.frame.module = description.module; shot.frame.variant = description.variant;
+            if (description == null)
+            {
+                shot.shell = true;
+                shot.frame.kind = CompatShotShell.Kind;
+                shot.frame.template = NoRemoteGun;
+            }
+            else
+            {
+                int fired = PlayerShotSourceId(projectile);
+                shot.shell = fired >= 0 && pickupWireMap != null && pickupWireMap.ShadowGun(fired) == null;
+                shot.frame.kind = description.kind; shot.frame.template = description.template;
+                shot.frame.module = description.module; shot.frame.variant = description.variant;
+            }
             if (!RegisterPlayerShotProduction(shot, context)) return;
             localPlayerShots[projectile] = shot;
             ReadLocalPlayerShot(shot);
@@ -558,8 +554,20 @@ namespace EtgMultiplayer
         {
             Projectile projectile = shot.frame.projectile;
             tk2dBaseSprite sprite = PlayerShotSprite(projectile);
-            shot.frame.position = sprite.transform.position;
             shot.frame.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
+            if (sprite == null)
+            {
+                Transform root = projectile.transform;
+                shot.frame.position = root.position;
+                shot.frame.angle = root.eulerAngles.z;
+                shot.frame.scale = root.lossyScale;
+                shot.frame.flags = 1;
+                shot.frame.spriteId = 0;
+                shot.height = 0f;
+                shot.color = projectile.HasDefaultTint ? projectile.DefaultTintColor : Color.white;
+                return;
+            }
+            shot.frame.position = sprite.transform.position;
             shot.frame.spriteId = (ushort)Mathf.Clamp(sprite.spriteId, 0, ushort.MaxValue);
             shot.frame.angle = sprite.transform.eulerAngles.z;
             Vector3 scale = sprite.transform.lossyScale;
@@ -571,7 +579,7 @@ namespace EtgMultiplayer
         }
 
         // #246：sourceMillis 是这一批记录的源采样时刻（同一采样 tick 的条目才可同批；见 Production 分组）。
-        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sourceMillis)
+        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sourceMillis, bool acceptsShell = true)
         {
             if (shots == null || start < 0 || count <= 0 || start > shots.Count - count) return null;
             byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, count, PlayerShotRecordSize, sourceMillis);
@@ -613,6 +621,11 @@ namespace EtgMultiplayer
                     ProjectileWire.WriteSingle(packet, o + 36, frame.scale.x);
                     ProjectileWire.WriteSingle(packet, o + 40, frame.scale.y);
                     ProjectileWire.WriteSingle(packet, o + 44, shot.height);
+                }
+                if (acceptsShell && shot.shell)
+                {
+                    packet[o + 8] = CompatShotShell.Kind;
+                    if (frame.kind == 2) packet[o + 9] |= CompatShotShell.ChargedArt;
                 }
                 packet[o + 48] = shot.color.r; packet[o + 49] = shot.color.g;
                 packet[o + 50] = shot.color.b; packet[o + 51] = shot.color.a;
@@ -694,8 +707,12 @@ namespace EtgMultiplayer
                 Vector2 velocity = new Vector2(BitConverter.ToSingle(packet, o + 24), BitConverter.ToSingle(packet, o + 28));
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, o + 36), BitConverter.ToSingle(packet, o + 40));
                 float height = BitConverter.ToSingle(packet, o + 44);
-                if (id == 0 || duplicate || kind < 1 || kind > 2 || (flags & ~(15 | PlayerShotTerminalReplay)) != 0
-                    || FromWireGunId(BitConverter.ToUInt16(packet, o + 4)) == NoRemoteGun
+                ushort template = BitConverter.ToUInt16(packet, o + 4);
+                bool neutral = kind == CompatShotShell.Kind && template == NoRemoteGun;
+                int allowedFlags = 15 | PlayerShotTerminalReplay;
+                if (kind == CompatShotShell.Kind && !neutral) allowedFlags |= CompatShotShell.ChargedArt;
+                if (id == 0 || duplicate || kind < 1 || kind > CompatShotShell.Kind || (flags & ~allowedFlags) != 0
+                    || (neutral ? (packet[o + 6] != 0 || packet[o + 7] != 0) : FromWireGunId(template) == NoRemoteGun)
                     || position.sqrMagnitude > 1e10f || velocity.sqrMagnitude > 1e10f
                     || Mathf.Abs(scale.x) > 100f || Mathf.Abs(scale.y) > 100f || Mathf.Abs(height) > 1000f)
                 {
@@ -718,7 +735,9 @@ namespace EtgMultiplayer
             NetworkProjectile frame = shot.frame;
             frame.id = BitConverter.ToUInt32(packet, o); frame.template = BitConverter.ToUInt16(packet, o + 4);
             frame.module = packet[o + 6]; frame.variant = packet[o + 7];
-            frame.kind = packet[o + 8]; frame.flags = packet[o + 9];
+            shot.shell = packet[o + 8] == CompatShotShell.Kind;
+            frame.kind = CompatShotShell.ArtKind(packet[o + 8], frame.template, packet[o + 9]);
+            frame.flags = (byte)(packet[o + 9] & ~CompatShotShell.ChargedArt);
             frame.spriteId = BitConverter.ToUInt16(packet, o + 10);
             frame.position = new Vector3(BitConverter.ToSingle(packet, o + 12),
                 BitConverter.ToSingle(packet, o + 16), BitConverter.ToSingle(packet, o + 20));
@@ -787,7 +806,9 @@ namespace EtgMultiplayer
                         continue;
                     }
                     ushort template = BitConverter.ToUInt16(packet, o + 4);
-                    if (shot.frame.template != template || shot.frame.kind != packet[o + 8]
+                    byte wireKind = packet[o + 8];
+                    if (shot.frame.template != template || shot.shell != (wireKind == CompatShotShell.Kind)
+                        || shot.frame.kind != CompatShotShell.ArtKind(wireKind, template, packet[o + 9])
                         || shot.frame.module != packet[o + 6] || shot.frame.variant != packet[o + 7])
                     {
                         // 第 22 轮：同一个 id 的描述变了（本不该发生：描述在捕获时定死）—— 此前无计数器。
@@ -834,7 +855,7 @@ namespace EtgMultiplayer
                     // 对 id 判定，而不再靠 `presented`（它分不开"从未创建"和"创建了但不可见"，见 `tests` 侧读法）。
                     ShotMakeLog(false, shot.frame);
                     shot.firstSeen = Time.unscaledTime;   // 第 26 轮：存活读数的起点 = 本端首个 0x77 帧。
-                    SpawnRemoteFireCasing(shot);
+                    if (!shot.shell) SpawnRemoteFireCasing(shot);
                 }
             }
             return PlayerShotOwnerCurrent(lease);
@@ -1173,18 +1194,18 @@ namespace EtgMultiplayer
             {
                 Projectile prefab = ResolvePlayerShotPrefab(shot.frame);
                 if (!PlayerShotRenderCurrent(key, shot)) return;
-                if (prefab == null)
-                {
-                    if (!shot.countedMissing) { shot.countedMissing = true; NotePlayerShotVisualMissing(shot.frame, "prefab"); }
-                    return;
-                }
                 tk2dBaseSprite sourceSprite = PlayerShotSprite(prefab);
-                if (sourceSprite == null)
+                if (sourceSprite == null || sourceSprite.Collection == null)
                 {
-                    if (!shot.countedMissing) { shot.countedMissing = true; NotePlayerShotVisualMissing(shot.frame, "sprite"); }
-                    return;
+                    if (!shot.shell)
+                    {
+                        if (!shot.countedMissing) { shot.countedMissing = true; NotePlayerShotVisualMissing(shot.frame, prefab == null ? "prefab" : "sprite"); }
+                        return;
+                    }
+                    shot.neutralVisual = true;
                 }
-                tk2dSprite created = CreateRocketSprite(sourceSprite, "EtgmTeammateShot_" + shot.frame.owner + "_" + shot.frame.id);
+                string name = "EtgmTeammateShot_" + shot.frame.owner + "_" + shot.frame.id;
+                tk2dSprite created = shot.neutralVisual ? CompatShotShell.CreateNeutral(name) : CreateRocketSprite(sourceSprite, name);
                 if (!PlayerShotRenderCurrent(key, shot))
                 {
                     if (created != null) UnityEngine.Object.Destroy(created.gameObject);
@@ -1193,7 +1214,7 @@ namespace EtgMultiplayer
                 if (created == null) return;
                 shot.visual = created;
                 shot.visual.transform.position = shot.frame.position;
-                afterImageSource = sourceSprite;
+                afterImageSource = shot.neutralVisual ? null : sourceSprite;
                 refreshColliders = true;
                 teammateShotsCreated++;
             }
@@ -1243,7 +1264,7 @@ namespace EtgMultiplayer
             sprite.transform.rotation = Quaternion.Euler(0f, 0f, shot.frame.angle);
             try
             {
-                if (shot.frame.spriteId < sprite.Collection.spriteDefinitions.Length && sprite.spriteId != shot.frame.spriteId)
+                if (!shot.neutralVisual && shot.frame.spriteId < sprite.Collection.spriteDefinitions.Length && sprite.spriteId != shot.frame.spriteId)
                 {
                     refreshColliders = true;
                     sprite.SetSprite(shot.frame.spriteId);

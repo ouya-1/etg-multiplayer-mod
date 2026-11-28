@@ -719,6 +719,7 @@ namespace EtgMultiplayer
         {
             damage = 0f;
             damageTypes = 0;
+            if (shot.frame.kind == CompatShotShell.Kind) return false; // No contact template for a neutral visual.
             if (local && shot.frame.projectile != null && shot.frame.projectile.baseData != null)
             {
                 damage = shot.frame.projectile.baseData.damage;

@@ -42,7 +42,9 @@ internal static class TeamEntryWireTests
         Check(!TeamEntryWire.Valid(assignment, revision), "unknown checkpoint selection is rejected");
         assignment[45] = 0;
         assignment[46] = 1;
-        Check(!TeamEntryWire.Valid(assignment, revision), "unassigned byte 46");
+        Check(TeamEntryWire.Valid(assignment, revision), "selected visual shell is valid");
+        assignment[46] = 2;
+        Check(!TeamEntryWire.Valid(assignment, revision), "unknown shell selection is rejected");
         assignment[46] = 0;
         assignment[47] = 1;
         Check(TeamEntryWire.Valid(assignment, revision), "registered poof selection");

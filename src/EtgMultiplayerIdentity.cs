@@ -291,7 +291,7 @@ namespace EtgMultiplayer
             }
             byte[] packet = new byte[ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes];
             Array.Copy(BuildPacket(MsgHello, mySlot, Vector3.zero, ProtocolRevision), packet, PacketSize);
-            packet[7] = 1 | 4; // bit 0: checkpoint deflate; bit 2: stable transmogrify VFX tokens.
+            packet[7] = 1 | 2 | 4; // bit 0: checkpoint deflate; bit 1: 0x77 visual shells; bit 2: stable transmogrify VFX tokens.
             Array.Copy(participantId.ToByteArray(), 0, packet, 8, 16);
             Array.Copy(connectionProcessId.ToByteArray(), 0, packet, 24, 16);
             Array.Copy(BitConverter.GetBytes(content), 0, packet, ContentManifest.HelloFingerprintOffset, 4);
@@ -559,6 +559,7 @@ namespace EtgMultiplayer
             }
             peer.assignedSlot = assignedSlot;
             peer.contentVerified = true;
+            peer.playerShotShell = (packet[7] & 2) != 0;
             peer.stablePoof = (packet[7] & 4) != 0;
             bool checkpointDeflate = (packet[7] & 1) != 0;
             if (peer.checkpointDeflate != checkpointDeflate)
@@ -619,6 +620,7 @@ namespace EtgMultiplayer
             packet[7] = ProtocolRevision;
             packet[44] = teamEntryCommitted || !Foyer.DoMainMenu ? (byte)1 : (byte)0;
             packet[45] = peer.checkpointDeflate ? (byte)1 : (byte)0;
+            packet[46] = peer.playerShotShell ? (byte)1 : (byte)0;
             packet[47] = peer.stablePoof ? (byte)1 : (byte)0;
             Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, packet,
                 TeamEntryWire.CompatibilityOffset, 4);

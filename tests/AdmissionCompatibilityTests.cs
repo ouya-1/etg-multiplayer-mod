@@ -74,7 +74,7 @@ namespace EtgMultiplayer
         private sealed class Peer
         {
             public int assignedSlot, drillRoomReplayCursor, drillRoomAcknowledgedCursor, loadedFloor;
-            public bool hostResumeRequired, recoveryRequired, contentVerified, drillRoomReplayStarted, checkpointDeflate, stablePoof;
+            public bool hostResumeRequired, recoveryRequired, contentVerified, drillRoomReplayStarted, checkpointDeflate, playerShotShell, stablePoof;
             public Guid participantId, processIdentity, admissionAttempt, incarnationId;
             public uint originBinding;
             public PeerHandle handle;
@@ -159,7 +159,7 @@ namespace EtgMultiplayer
                     EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(), client = new EtgMultiplayerPlugin { IsClient = true };
                     if (oldClient) client.Build380Hello(); else client.TickParticipantHello(1f);
                     byte[] hello = client.sent[0];
-                    Check(hello.Length == (oldClient ? 64 : 80) && hello[7] == (oldClient ? 0 : (1 | 4)) && (oldClient ? Raw380HelloIngress(hello) : HelloIngress(hello)), pair + " advertises own capabilities");
+                    Check(hello.Length == (oldClient ? 64 : 80) && hello[7] == (oldClient ? 0 : (1 | 2 | 4)) && (oldClient ? Raw380HelloIngress(hello) : HelloIngress(hello)), pair + " advertises own capabilities");
                     if (oldHost) host.Handle380Hello(hello, endpoint); else host.HandleParticipantHello(hello, endpoint);
                     if (!oldHost) host.LocalContentFingerprint(); // Cold host may have refused the version before discovering its tables.
                     int hostVersion = oldHost ? Raw380Protocol.CompatibilityRevision : WireProtocol.CompatibilityRevision;
@@ -178,16 +178,16 @@ namespace EtgMultiplayer
                     }
                     bool selected = !oldHost && !oldClient;
                     Peer seat = host.peers[endpoint]; byte[] assignment = host.sent[0];
-                    Check(seat.participantId == client.participantId && seat.checkpointDeflate == selected,
+                    Check(seat.participantId == client.participantId && seat.checkpointDeflate == selected && seat.playerShotShell == selected && seat.stablePoof == selected,
                         pair + " host selection");
-                    Check(assignment.Length == (oldHost ? 52 : 68) && assignment[45] == (selected ? 1 : 0) && assignment[46] == 0 && assignment[47] == (selected ? 1 : 0),
+                    Check(assignment.Length == (oldHost ? 52 : 68) && assignment[45] == (selected ? 1 : 0) && assignment[46] == (selected ? 1 : 0) && assignment[47] == (selected ? 1 : 0),
                         pair + " assignment echoes selection");
                     // A capable client must clear an earlier selection on an old host's ordinary 380 reply.
-                    if (!oldClient) client.peers[client.manualPeer] = new Peer { checkpointDeflate = !selected };
+                    if (!oldClient) client.peers[client.manualPeer] = new Peer { checkpointDeflate = !selected, playerShotShell = !selected, stablePoof = !selected };
                     if (oldClient) client.Receive380Assignment(assignment, client.manualPeer);
                     else client.ReceiveAssignment(assignment, client.manualPeer);
                     Peer applied;
-                    Check(client.mySlot == seat.assignedSlot && client.mySlot != 0 && client.peers.TryGetValue(client.manualPeer, out applied) && applied.checkpointDeflate == selected && applied.stablePoof == selected,
+                    Check(client.mySlot == seat.assignedSlot && client.mySlot != 0 && client.peers.TryGetValue(client.manualPeer, out applied) && applied.checkpointDeflate == selected && applied.playerShotShell == selected && applied.stablePoof == selected,
                         pair + " client accepts and records selection");
                 }
 
