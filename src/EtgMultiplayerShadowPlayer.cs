@@ -67,6 +67,7 @@ namespace EtgMultiplayer
             public Gun activeGun;
             public ushort activeGunId = NoRemoteGun;
             public bool wasFiring;
+            public ushort lastPrimaryShot, lastSecondaryShot;
             public Gun secondaryGun;
             public ushort secondaryGunId = NoRemoteGun;
             public bool secondaryWasFiring;
@@ -76,6 +77,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, ShadowPeerRig> shadowPeers =
             new Dictionary<int, ShadowPeerRig>();
+        private readonly HashSet<int> shadowDriveErrorGunIds = new HashSet<int>();
 
         internal static bool IsShadowPlayer(GameActor actor)
         {
@@ -117,6 +119,23 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(pcStart, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("ShadowPlayerStartPrefix")));
+                count++;
+            }
+
+            MethodInfo allPlayersGet = AccessTools.PropertyGetter(typeof(GameManager), "AllPlayers");
+            if (allPlayersGet != null)
+            {
+                harmony.Patch(allPlayersGet, postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowFilterAllPlayers")));
+                count++;
+            }
+
+            MethodInfo getInput = AccessTools.Method(typeof(BraveInput), "GetInstanceForPlayer",
+                new Type[] { typeof(int) });
+            if (getInput != null)
+            {
+                harmony.Patch(getInput, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowInputPrefix")));
                 count++;
             }
 
@@ -176,31 +195,23 @@ namespace EtgMultiplayer
                 count++;
             }
 
-            MethodInfo beamUpdate = AccessTools.Method(typeof(BasicBeamController), "Update");
-            if (beamUpdate != null)
+            MethodInfo beamEnter = typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectEnter");
+            MethodInfo beamExit = typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectExit");
+            Type[] beamControllers = new Type[] {
+                typeof(BasicBeamController), typeof(RaidenBeamController), typeof(ReverseBeamController) };
+            string[] beamMethods = new string[] {
+                "Update", "LateUpdatePosition", "FrameUpdate", "HandleBeamFrame" };
+            for (int c = 0; c < beamControllers.Length; c++)
             {
-                harmony.Patch(beamUpdate,
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectEnter")),
-                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectExit")));
-                count++;
-            }
-
-            MethodInfo beamFrameUpdate = AccessTools.Method(typeof(BasicBeamController), "FrameUpdate");
-            if (beamFrameUpdate != null)
-            {
-                harmony.Patch(beamFrameUpdate,
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectEnter")),
-                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectExit")));
-                count++;
-            }
-
-            MethodInfo beamFrame = AccessTools.Method(typeof(BasicBeamController), "HandleBeamFrame");
-            if (beamFrame != null)
-            {
-                harmony.Patch(beamFrame,
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectEnter")),
-                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectExit")));
-                count++;
+                for (int m = 0; m < beamMethods.Length; m++)
+                {
+                    MethodInfo beamMethod = AccessTools.DeclaredMethod(beamControllers[c], beamMethods[m]);
+                    if (beamMethod == null) continue;
+                    harmony.Patch(beamMethod,
+                        prefix: new HarmonyMethod(beamEnter),
+                        finalizer: new HarmonyMethod(beamExit));
+                    count++;
+                }
             }
 
             MethodInfo contKb = AccessTools.Method(typeof(KnockbackDoer), "ApplyContinuousKnockback",
@@ -265,6 +276,34 @@ namespace EtgMultiplayer
                 new Type[] { typeof(ScreenShakeSettings), typeof(Component), typeof(bool) });
             if (contShake != null) { harmony.Patch(contShake, prefix: new HarmonyMethod(voidPrefix)); count++; }
 
+            MethodInfo gunShake = AccessTools.Method(typeof(CameraController), "DoGunScreenShake",
+                new Type[] { typeof(ScreenShakeSettings), typeof(Vector2), typeof(Vector2?), typeof(PlayerController) });
+            if (gunShake != null)
+            {
+                harmony.Patch(gunShake, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunShakePrefix")));
+                count++;
+            }
+
+            MethodInfo gunReload = AccessTools.Method(typeof(Gun), "Reload", Type.EmptyTypes);
+            if (gunReload != null)
+            {
+                harmony.Patch(gunReload, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowReloadPrefix")));
+                count++;
+            }
+
+            MethodInfo vibPrefix = typeof(EtgMultiplayerPlugin).GetMethod("ShadowVibrationPrefix");
+            MethodInfo[] pcMethods = typeof(PlayerController).GetMethods(
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            for (int i = 0; i < pcMethods.Length; i++)
+            {
+                string mName = pcMethods[i].Name;
+                if (mName != "DoVibration" && mName != "DoScreenShakeVibration" && mName != "DoSustainedVibration") continue;
+                harmony.Patch(pcMethods[i], prefix: new HarmonyMethod(vibPrefix));
+                count++;
+            }
+
             MethodInfo heroSlash = AccessTools.Method(typeof(Gun), "HandleHeroSwordSlash");
             if (heroSlash != null)
             {
@@ -274,6 +313,62 @@ namespace EtgMultiplayer
             }
 
             LogBoth("ShadowPlayer hooks installed: count=" + count);
+        }
+
+        public static void ShadowFilterAllPlayers(ref PlayerController[] __result, ref PlayerController[] ___m_players)
+        {
+            if (shadowPlayerSet.Count == 0 || __result == null) return;
+            for (int i = 0; i < __result.Length; i++)
+            {
+                if (!shadowPlayerSet.Contains(__result[i])) continue;
+                // Remove only our clones. Native AllPlayers orders a real two-player pair primary first.
+                int realCount = 0;
+                for (int j = 0; j < __result.Length; j++)
+                    if (!shadowPlayerSet.Contains(__result[j])) realCount++;
+                PlayerController[] filtered = new PlayerController[realCount];
+                int dst = 0;
+                for (int j = 0; j < __result.Length; j++)
+                    if (!shadowPlayerSet.Contains(__result[j])) filtered[dst++] = __result[j];
+                if (filtered.Length == 2 && filtered[1] != null && filtered[1].IsPrimaryPlayer)
+                {
+                    PlayerController swap = filtered[0];
+                    filtered[0] = filtered[1];
+                    filtered[1] = swap;
+                }
+                __result = filtered;
+                ___m_players = filtered;
+                break;
+            }
+        }
+
+        public static bool ShadowInputPrefix(int __0, ref BraveInput __result)
+        {
+            if (__0 < 0 && (shadowPlayerSet.Count > 0 || creatingShadowPlayer))
+            {
+                __result = null;
+                return false;
+            }
+            return true;
+        }
+
+        public static bool ShadowGunShakePrefix(PlayerController __3)
+        {
+            return ShadowEffectVoidPrefix() && !IsShadowPlayer(__3);
+        }
+
+        public static bool ShadowVibrationPrefix(PlayerController __instance)
+        {
+            return ShadowEffectVoidPrefix() && !IsShadowPlayer(__instance);
+        }
+
+        public static bool ShadowReloadPrefix(Gun __instance, ref bool __result)
+        {
+            if (__instance != null && IsShadowPlayer(__instance.CurrentOwner))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
         }
 
         public static bool ShadowHeroSwordSlashPrefix(Gun __instance)
@@ -482,6 +577,7 @@ namespace EtgMultiplayer
                 }
                 shadowPlayerSet.Add(pc);
                 pc.enabled = false;
+                pc.PlayerIDX = -1; // Never satisfy GameManager.PrimaryPlayer's separate scene lookup.
                 go.name = "EtgmShadowPlayer_slot" + p.assignedSlot;
                 pc.ActorName = ShadowPlayerActorName;
 
@@ -617,16 +713,27 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(gunGo);
                     return;
                 }
-                Transform parent = rig.pc.gunAttachPoint != null ? rig.pc.gunAttachPoint : rig.root.transform;
+                // Gun.Initialize caches this parent; HandleAimRotation rotates it, not the gun.
+                // Use independent pivots so a missing attach point never rotates the whole shadow.
+                if (rig.pc.gunAttachPoint == null || rig.pc.gunAttachPoint == rig.root.transform)
+                {
+                    rig.pc.gunAttachPoint = new GameObject("EtgmShadowGunPivot").transform;
+                    rig.pc.gunAttachPoint.parent = rig.root.transform;
+                }
+                Transform parent = secondary && rig.pc.SecondaryGunPivot != null
+                    ? rig.pc.SecondaryGunPivot : rig.pc.gunAttachPoint;
                 gunGo.transform.parent = parent;
                 gunGo.transform.localPosition = Vector3.zero;
+                gunGo.transform.localRotation = Quaternion.identity;
                 gun.Initialize(rig.pc);
                 gun.HasBeenPickedUp = true;
                 gun.LocalInfiniteAmmo = true;
                 gun.blankDuringReload = false;
                 gun.reflectDuringReload = false;
-                if (gun.sprite != null && gun.sprite.renderer != null)
-                    gun.sprite.renderer.enabled = false;
+                if (!gunGo.activeSelf) gunGo.SetActive(true);
+                Renderer[] renderers = gunGo.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                    if (renderers[i] != null) renderers[i].enabled = false;
 
                 if (rig.pc.inventory != null)
                 {
@@ -660,8 +767,8 @@ namespace EtgMultiplayer
             finally { shadowActionDepth--; }
         }
 
-        private void DriveShadowGun(ShadowPeerRig rig, Gun gun, ref bool wasFiring,
-            Vector3 ghostPos, ushort aimQuant, Vector2 handOffset, bool wantFire)
+        private void DriveShadowGun(int slot, ShadowPeerRig rig, Gun gun, ref bool wasFiring, ref ushort lastShot,
+            Vector3 ghostPos, ushort aimQuant, Vector2 handOffset, byte state, byte phase, ushort operationId)
         {
             if (gun == null) return;
             shadowActionDepth++;
@@ -669,31 +776,58 @@ namespace EtgMultiplayer
             {
                 float degrees = aimQuant * 360f / 65535f;
                 float rad = degrees * Mathf.Deg2Rad;
-                Vector3 center = rig.pc.specRigidbody != null && rig.pc.specRigidbody.HitboxPixelCollider != null
-                    ? (Vector3)rig.pc.specRigidbody.HitboxPixelCollider.UnitCenter : ghostPos;
-                Vector3 aimPoint = center + new Vector3(Mathf.Cos(rad) * 10f, Mathf.Sin(rad) * 10f, 0f);
-                gun.transform.position = ghostPos + new Vector3(handOffset.x, handOffset.y, 0f);
+                RemoteGunVisual visual;
+                Dictionary<int, RemoteGunVisual> visuals = gun == rig.secondaryGun
+                    ? remoteSecondaryGunVisuals : remoteGunVisuals;
+                bool mirrored = visuals.TryGetValue(slot, out visual) && visual.drawReady && visual.gunId == gun.PickupObjectId
+                    ? visual.mirrored : MirrorGun(gun.sprite != null && gun.sprite.FlipY, degrees);
+                Vector3 hand = ghostPos + new Vector3(handOffset.x, handOffset.y, 0f);
+                if (gun.transform.parent != null)
+                    gun.transform.parent.position = hand;
+                if (gun.sprite != null && gun.sprite.FlipY != mirrored) gun.HandleSpriteFlip(mirrored);
+                // HandleSpriteFlip restores the prefab's local hand offset. Our sample already
+                // includes that offset, so the gun must rotate at the sampled world position.
+                gun.transform.localPosition = Vector3.zero;
+                Vector3 aimPoint = hand + new Vector3(Mathf.Cos(rad) * 100f, Mathf.Sin(rad) * 100f, 0f);
+                rig.pc.unadjustedAimPoint = aimPoint;
                 gun.HandleAimRotation(aimPoint, false, 1f);
                 if (gun.sprite != null && gun.sprite.renderer != null && gun.sprite.renderer.enabled)
                     gun.sprite.renderer.enabled = false;
 
-                if (wantFire)
+                bool held = (state & 1) != 0 || phase == PhaseFire || phase == PhaseCharge || phase == PhaseSlash;
+                bool shot = (state & ShadowShotBit) != 0 && operationId != 0 && operationId != lastShot;
+                if (shot) lastShot = operationId;
+                try
                 {
-                    gun.LocalInfiniteAmmo = true;
-                    gun.ammo = Mathf.Max(gun.ammo, Mathf.Max(gun.AdjustedMaxAmmo, 100));
-                    if (gun.ClipCapacity > 0 && gun.ClipShotsRemaining <= 1)
-                        gun.MoveBulletsIntoClip(gun.ClipCapacity);
-                    if (gun.IsReloading) gun.ClearReloadData();
-                    bool beamRestart = !gun.IsFiring && gun.DefaultModule != null
-                        && gun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.Beam;
-                    if (!wasFiring || beamRestart) gun.Attack(null, null);
-                    else gun.ContinueAttack(true, null);
-                    wasFiring = true;
+                    if (held || shot)
+                    {
+                        gun.LocalInfiniteAmmo = true;
+                        gun.ammo = Mathf.Max(gun.ammo, Mathf.Max(gun.AdjustedMaxAmmo, 100));
+                        if (gun.ClipCapacity > 0 && gun.ClipShotsRemaining <= 1)
+                            gun.MoveBulletsIntoClip(gun.ClipCapacity);
+                        if (gun.IsReloading) gun.ClearReloadData();
+                        if (wasFiring && shot && (!held
+                            || (gun.DefaultModule != null && gun.DefaultModule.shootStyle == ProjectileModule.ShootStyle.SemiAutomatic)))
+                        {
+                            gun.CeaseAttack(false, null);
+                            wasFiring = false;
+                        }
+                        if (!wasFiring || (!gun.IsFiring && gun.HasShootStyle(ProjectileModule.ShootStyle.Beam)))
+                            gun.Attack(null, null);
+                        else if (held) gun.ContinueAttack(true, null);
+                        wasFiring = true;
+                    }
+                    if (!held && wasFiring)
+                    {
+                        gun.CeaseAttack(true, null);
+                        wasFiring = false;
+                    }
                 }
-                else if (wasFiring)
+                catch (Exception ex)
                 {
-                    gun.CeaseAttack(true, null);
-                    wasFiring = false;
+                    if (shadowDriveErrorGunIds.Add(gun.PickupObjectId))
+                        LogBoth("ShadowPlayer DriveShadowGun failed gunId=" + gun.PickupObjectId + ": " + ex);
+                    if (!held) wasFiring = false;
                 }
             }
             finally { shadowActionDepth--; }
@@ -736,6 +870,7 @@ namespace EtgMultiplayer
                 }
             }
 
+            RemoteWeaponDescriptor desc = DescriptorFor(slot);
             ushort primaryGunId = p.presGunPlayed ? p.presGunId : p.remoteGunId;
             ushort primaryAim = p.presGunPlayed ? p.presGunAngle : p.remoteGunAngle;
             Vector2 primaryOffset = p.presGunPlayed ? p.presGunOffset : p.remoteGunOffset;
@@ -745,29 +880,31 @@ namespace EtgMultiplayer
 
             if (rig.activeGunId != primaryGunId)
                 EquipShadowGun(rig, primaryGunId, false);
-            bool wantPrimaryFire = !primaryOut && ((p.remoteGunState & 1) != 0
-                || p.remotePhase == PhaseFire || p.remotePhase == PhaseCharge || p.remotePhase == PhaseSlash);
             if (rig.activeGun != null)
-                DriveShadowGun(rig, rig.activeGun, ref rig.wasFiring, ghostPos, primaryAim, primaryOffset, wantPrimaryFire);
+            {
+                if (desc != null && desc.gunId == primaryGunId && primaryOffset.sqrMagnitude < 1e-6f)
+                    primaryOffset = desc.handAnchor;
+                bool current = primaryGunId == p.remoteGunId;
+                DriveShadowGun(slot, rig, rig.activeGun, ref rig.wasFiring, ref rig.lastPrimaryShot,
+                    ghostPos, primaryAim, primaryOffset, current ? p.remoteGunState : (byte)0,
+                    current ? p.remotePhase : PhaseIdle, p.remoteOperationId);
+            }
 
             ushort secondaryGunId = NoRemoteGun;
             RemoteSecondarySample secSample = default(RemoteSecondarySample);
             bool hasSecSample = remoteSecondarySamples.TryGetValue(slot, out secSample) && secSample.present;
-            if (hasSecSample)
-            {
-                RemoteWeaponDescriptor desc = DescriptorFor(slot);
-                if (desc != null && desc.secondaryGunId != NoRemoteGun
-                    && (secSample.state & (16 | 32)) == 0 && secSample.phase != PhaseThrownOut)
-                    secondaryGunId = desc.secondaryGunId;
-            }
+            if (hasSecSample && desc != null && desc.secondaryGunId != NoRemoteGun
+                && (secSample.state & (16 | 32)) == 0 && secSample.phase != PhaseThrownOut)
+                secondaryGunId = desc.secondaryGunId;
             if (rig.secondaryGunId != secondaryGunId)
                 EquipShadowGun(rig, secondaryGunId, true);
-            bool wantSecondaryFire = secondaryGunId != NoRemoteGun && hasSecSample
-                && ((secSample.state & 1) != 0 || secSample.phase == PhaseFire
-                    || secSample.phase == PhaseCharge || secSample.phase == PhaseSlash);
             if (rig.secondaryGun != null)
-                DriveShadowGun(rig, rig.secondaryGun, ref rig.secondaryWasFiring, ghostPos,
-                    secSample.angle, secSample.offset, wantSecondaryFire);
+            {
+                Vector2 offset = secSample.offset.sqrMagnitude < 1e-6f && desc != null
+                    ? desc.secondaryHandAnchor : secSample.offset;
+                DriveShadowGun(slot, rig, rig.secondaryGun, ref rig.secondaryWasFiring, ref rig.lastSecondaryShot,
+                    ghostPos, secSample.angle, offset, secSample.state, secSample.phase, secSample.operationId);
+            }
 
             if (rig.pc != null && rig.pc.specRigidbody != null
                 && rig.pc.specRigidbody.OnPostRigidbodyMovement != null
@@ -820,6 +957,8 @@ namespace EtgMultiplayer
 
         private void ClearShadowPlayers()
         {
+            primaryShot = secondaryShot = default(ShadowShotPulse);
+            shadowDriveErrorGunIds.Clear();
             if (shadowPeers.Count == 0 && shadowPlayerSet.Count == 0
                 && shadowProjectiles.Count == 0 && shadowBeams.Count == 0
                 && shadowEffectFrames.Count == 0 && shadowEffectDepth == 0)

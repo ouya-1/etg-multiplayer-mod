@@ -41,7 +41,7 @@ $members = @{
         'BuildWeaponDescriptor','SendWeaponDescriptor','DescriptorResendSeconds','descriptorResendAt',
         'WriteWeaponFooter','LocalFlatColor','GunContentHash','GunPhase','GunInHand','GunStateFlags','UpdateOperation',
         'lastLocalGunId','lastLocalGunCollection','localGunSwitches','localOperationId','?localSecondaryOperationId','lastLocalPhase',
-        'gunSwitchedThisSample','localPhaseStartedAt','?lastBuiltWeaponDescriptor',
+        '?ShadowShotBit','?ShadowShotPulse','?primaryShot','gunSwitchedThisSample','localPhaseStartedAt','?lastBuiltWeaponDescriptor',
         'ResolveGunVisual','ResolveGunVisualByHash','MirrorGun','BrakeAngle180',
         'UpdateRemoteGunVisual','ApplyRemoteGunSprite','CreateRemoteGunVisual',
         'DisposeRemoteGunVisual','DisposeAllRemoteGunVisuals','PruneRemoteGunVisuals',

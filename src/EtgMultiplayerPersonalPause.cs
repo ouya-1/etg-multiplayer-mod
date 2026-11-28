@@ -84,12 +84,12 @@ namespace EtgMultiplayer
                     break;
                 }
             }
+            if (Minimap.HasInstance && Minimap.Instance != null)
+                Minimap.Instance.ToggleMinimap(false);
             plugin.personalPausePlayer = player;
             plugin.personalPauseClosedFrame = -1;
             plugin.personalPauseActive = true;
             if (player != null) player.SetInputOverride(PersonalPauseSource);
-
-            Minimap.Instance.ToggleMinimap(false);
             GameUIRoot root = GameUIRoot.Instance;
             root.ShowPauseMenu();
             root.ToggleAllDefaultLabels(false, PersonalPauseSource);

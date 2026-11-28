@@ -28,7 +28,7 @@ public class Projectile : Component {
     public T GetComponentInChildren<T>(bool inactive) where T:class { return sprite as T; }
 }
 public class ProjectileModule {
-    public enum ShootStyle { Normal, Charged } public ShootStyle shootStyle;
+    public enum ShootStyle { Normal, Charged, SemiAutomatic } public ShootStyle shootStyle;
     public class ChargeProjectile { public Projectile Projectile; public bool UsesOverrideMuzzleFlashVfxPool; public VFXPool OverrideMuzzleFlashVfxPool; }
     public List<Projectile> projectiles = new List<Projectile>(); public Projectile finalProjectile;
     public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>(); public ProjectileVolleyData finalVolley;
@@ -143,7 +143,33 @@ namespace EtgMultiplayer {
             var state=new NetworkProjectile{kind=3,template=824,variant=4};
             Check(dest.ResolveBeholsterProjectilePrefab(state,new EnemyState{actor=actor})==receiver.a.DefaultModule.projectiles[0],"Beholster variant order follows wire gun IDs");
         }
+#if SHADOW_PULSE
+        const int WorldEnvelopeSize=WireProtocol.EnvelopeSize;
+        readonly PoseBufferSlot poseSendBuffer=new PoseBufferSlot(WorldEnvelopeSize+WeaponFooterOffset+WeaponFooterSize);
+        byte[] relayedPose; void SendTo(byte[] bytes,PeerHandle target){relayedPose=(byte[])bytes.Clone();}
+        static void PulsePair(End sender,End receiver) {
+            var p=sender.p;var dest=receiver.p;var peer=receiver.peer;
+            sender.Select(sender.a,sender.b); p.gunVfxOverrideAddress=0;
+            p.primaryShot.Note(sender.a);p.secondaryShot.Note(sender.b);
+            ushort first=0,off=0;
+            for(int i=0;i<4;i++) {
+                var pose=new byte[WeaponFooterOffset+WeaponFooterSize];p.WriteWeaponFooter(pose);
+                p.RelayRemotePose(pose,2,new PeerHandle{id=1},5,1);
+                var inner=new byte[pose.Length];Array.Copy(p.relayedPose,WorldEnvelopeSize,inner,0,inner.Length);
+                receiver.Select(receiver.a,receiver.b);dest.IngestWeaponFooter(peer,inner);
+                var secondary=dest.remoteSecondarySamples[1];if(i==0){first=peer.remoteOperationId;off=secondary.operationId;}
+                Check(inner[5]==2 && peer.remoteGunId==receiver.a.PickupObjectId && secondary.present && first!=0 && off!=0
+                    && peer.remoteOperationId==first && secondary.operationId==off && peer.remoteGunState==(i<3?128:0)
+                    && secondary.state==peer.remoteGunState && peer.remotePhase==PhaseIdle && secondary.phase==PhaseIdle
+                    && peer.remoteOperationFlags==0 && secondary.operationFlags==0,"both discharges survive host relay, no trigger or fabricated muzzle on copy "+i);
+                sender.Select(sender.a,sender.b);
+            }
+        }
+#endif
         static int Main(){var left=new End(825,824);var right=new End(941,940);Pair(left,right);Pair(right,left);
+#if SHADOW_PULSE
+            PulsePair(left,right);PulsePair(right,left);
+#endif
             var p=left.p;var peer=left.peer;left.Select(left.lamp,null);var pose=new byte[WeaponFooterOffset+WeaponFooterSize];p.WriteWeaponFooter(pose);
             var lamp=p.Describe(left.lamp,left.lamp.DefaultModule.projectiles[0]);p.IngestWeaponFooter(peer,pose);
             Check(p.definition[7]==WeaponDescriptorKindGun&&BitConverter.ToUInt16(p.definition,10)==0&&peer.remoteGunId==0&&lamp!=null&&lamp.template==0&&p.Resolve(lamp)==left.lamp.DefaultModule.projectiles[0],"Lamp zero stays real");

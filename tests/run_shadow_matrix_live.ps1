@@ -6,6 +6,7 @@ param(
     [string]$GameRoot,
     [string]$CandidateDll,
     [switch]$ExternalGuns,
+    [switch]$MenuInput,
     [ValidateSet('Same','Swapped')][string]$ExternalLayout = 'Same',
     # Optional successful run of the baseline DLL, made with this same runner, seed and layout.
     [string]$CompareTo,
@@ -38,12 +39,13 @@ Add-Type -AssemblyName System.Drawing
 $visual = $CharacterMode -eq 'Visual'
 $shotVisual = $ShotMode -eq 'Visual'
 $stockCombat = $ShotMode -eq 'Combat'
-if ((@([bool]$ExternalGuns, [bool]$CharacterMode, [bool]$ShotMode) | Where-Object { $_ }).Count -gt 1) { throw 'Select one special scenario.' }
+if ((@([bool]$ExternalGuns, [bool]$MenuInput, [bool]$CharacterMode, [bool]$ShotMode) | Where-Object { $_ }).Count -gt 1) { throw 'Select one special scenario.' }
+if ($MenuInput -and $CompareTo) { throw '-MenuInput is a functional scenario, not a frame-time comparison.' }
 if ($visual -and $CompareTo) { throw 'Visual records identity and resources; use Combat for a comparable frame window.' }
 if ($shotVisual -and $CompareTo) { throw 'Shot Visual is not a comparable frame sample.' }
 $registerGuns = $ExternalGuns -or $shotVisual
 if (-not $registerGuns -and $PSBoundParameters.ContainsKey('ExternalLayout')) { throw 'ExternalLayout requires ExternalGuns or ShotMode Visual.' }
-$scenario = if ($CharacterMode) { 'char-' + $CharacterMode.ToLowerInvariant() } elseif ($shotVisual) { 'shot-visual-' + $ExternalLayout.ToLowerInvariant() } elseif ($stockCombat) { 'char-combat' } elseif ($ExternalGuns) { 'external-' + $ExternalLayout.ToLowerInvariant() } else { 'matrix' }
+$scenario = if ($MenuInput) { 'menu' } elseif ($CharacterMode) { 'char-' + $CharacterMode.ToLowerInvariant() } elseif ($shotVisual) { 'shot-visual-' + $ExternalLayout.ToLowerInvariant() } elseif ($stockCombat) { 'char-combat' } elseif ($ExternalGuns) { 'external-' + $ExternalLayout.ToLowerInvariant() } else { 'matrix' }
 $framePlan = if ($CharacterMode -or $stockCombat) { 'stock-ak-bidirectional-4s-v1' } else { 'fixed-fire-v1' }
 $runId = "shadow-$scenario-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
 # Only completed, protected runs have a frame report. A refused lobby is never a baseline sample.
@@ -130,6 +132,11 @@ try {
         $extra = Join-Path $inputs 'ShadowMatrixShots.cs'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ShadowMatrixShots.cs') -Destination $extra
         $probeArgs += @($(if ($shotVisual) { '-define:MATRIX_SHOT_VISUAL' } else { '-define:MATRIX_STOCK_COMBAT' }), $extra)
+    }
+    if ($MenuInput) {
+        $extra = Join-Path $inputs 'ShadowMatrixMenuInput.cs'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ShadowMatrixMenuInput.cs') -Destination $extra
+        $probeArgs += @('-define:MATRIX_MENU_INPUT', $extra)
     }
     $compileOut = @(& $compiler @probeArgs 2>&1)
     $compileOut | Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM
@@ -267,6 +274,12 @@ try {
                 ($sum.weapons.stage -join ',') -ne ($scenes -join ',') -or
                 -not (Test-Path -LiteralPath (Join-Path $o.runtime 'window.json'))) { throw "Incomplete shot observations on $($o.role)." }
             $roles[$o.role] = [ordered]@{status=$sum.status; exceptions=$sum.runtimeExceptionCount; stages=$sum.weapons}
+        } elseif ($MenuInput) {
+            if ($sum.status -ne 'PASS' -or $sum.role -ne $o.role -or $sum.runtimeExceptionCount -ne 0 -or
+                -not (Test-Path -LiteralPath (Join-Path $o.runtime 'window.json'))) { throw "Incomplete or failed summary on $($o.role)." }
+            $roles[$o.role] = [ordered]@{status=$sum.status; exceptions=$sum.runtimeExceptionCount
+                floorLayout=(Get-Content -LiteralPath (Join-Path $run "$($o.role)-layout.txt") -Raw).Trim()}
+            $scenes = @('map','map-back','pause','pause-back','book','book-back','game-back','fire')
         } else {
             if ($sum.status -ne 'PASS' -or $sum.role -ne $o.role -or $sum.runtimeExceptionCount -ne 0 -or
                 $sum.frameCount -le 0 -or $sum.frameP50Ms -le 0 -or $sum.frameP95Ms -lt $sum.frameP50Ms -or
@@ -284,8 +297,23 @@ try {
             try {
                 if ($bmp.Width -ne 960 -or $bmp.Height -ne 540) { throw "Wrong image size: $path" }
                 $colors = [Collections.Generic.HashSet[int]]::new()
-                for ($x=10; $x -lt $bmp.Width; $x+=31) { for ($y=10; $y -lt $bmp.Height; $y+=29) { [void]$colors.Add($bmp.GetPixel($x,$y).ToArgb()) } }
-                if ($colors.Count -lt 8) { throw "Blank or near-solid image: $path" }
+                $bgArgb = $bmp.GetPixel(10, 10).ToArgb()
+                $nonBg = 0; $minLuma = 255; $maxLuma = 0
+                for ($x=10; $x -lt $bmp.Width; $x+=11) {
+                    for ($y=10; $y -lt $bmp.Height; $y+=11) {
+                        $px = $bmp.GetPixel($x, $y)
+                        $argb = $px.ToArgb()
+                        [void]$colors.Add($argb)
+                        if ($argb -ne $bgArgb) { $nonBg++ }
+                        $luma = [int](($px.R * 299 + $px.G * 587 + $px.B * 114) / 1000)
+                        if ($luma -lt $minLuma) { $minLuma = $luma }
+                        if ($luma -gt $maxLuma) { $maxLuma = $luma }
+                    }
+                }
+                # Crisp monochrome UI (e.g. B&W pause menu after closing Ammonomicon) can have <8
+                # distinct ARGB values; accept high-contrast non-uniform frames while rejecting blanks.
+                $monochromeUi = ($colors.Count -ge 2) -and (($maxLuma - $minLuma) -ge 32) -and ($nonBg -ge 20)
+                if ($colors.Count -lt 8 -and -not $monochromeUi) { throw "Blank or near-solid image: $path" }
             } finally { $bmp.Dispose() }
         }
     }
@@ -315,6 +343,10 @@ try {
         $mutex.Dispose()
     }
     if ($protectionFailures.Count) { throw ($protectionFailures -join '; ') }
+}
+if ($MenuInput) {
+    Write-Output "MENU_STAGES_OBSERVED $run (inspect both roles' screenshots before any visual conclusion)"
+    return
 }
 if ($visual) {
     $failed = [Collections.Generic.List[string]]::new()

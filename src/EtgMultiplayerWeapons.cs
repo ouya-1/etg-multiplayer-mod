@@ -436,7 +436,8 @@ namespace EtgMultiplayer
             int spriteId = -1;
             byte phase = PhaseIdle;
             byte phaseFlags = 0;
-            Gun gunInHand = null;
+            Gun gunInHand = null, secondaryInHand = null;
+            ushort primaryBefore = localOperationId, secondaryBefore = localSecondaryOperationId;
             bool secondaryPresent = false;
             ushort secondaryGunId = NoRemoteGun;
             ushort secondaryBaseSprite = 0;
@@ -509,6 +510,7 @@ namespace EtgMultiplayer
                 if (gunId != NoRemoteGun && secondary != null) secondaryGunId = ToWireGunId(secondary.PickupObjectId);
                 if (secondaryGunId != NoRemoteGun)
                 {
+                    secondaryInHand = secondary;
                     secondaryPresent = true;
                     Vector3 center = player.CenterPosition;
                     Vector2 aimPoint = player.unadjustedAimPoint;
@@ -556,6 +558,8 @@ namespace EtgMultiplayer
             // no longer in hand are dropped here, so an old gun's muzzle flash can never be drawn
             // on the new one; one sample takes at most GunVfxEventsPerSample and the rest wait.
             phaseFlags |= DrainGunVfxEvents(gunInHand, phase);
+            state |= primaryShot.Sample(gunInHand, phase, ref localOperationId, primaryBefore);
+            secondaryState |= secondaryShot.Sample(secondaryInHand, secondaryPhase, ref localSecondaryOperationId, secondaryBefore);
             ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset, gunVfxOverrideAddress);
             // #225: SameWeaponIdentity only names primary bytes, so a secondary-only identity change
             // (other gun, atlas, content, clip, or the pair appearing/disappearing) has to move the
@@ -655,6 +659,50 @@ namespace EtgMultiplayer
             return PhaseIdle;
         }
 
+        // Repeat the event ID, not the trigger level. If another native operation owns the ID,
+        // its reload/charge/VFX must never be relabelled as a retransmission of this shot.
+        private const byte ShadowShotBit = 0x80;
+        private struct ShadowShotPulse
+        {
+            private Gun gun;
+            private int copies, pending, lastFrame;
+            private ushort sentId;
+
+            public void Note(Gun fired)
+            {
+                if (gun == fired && lastFrame == Time.frameCount) return; // pellet/mirrored setter
+                if (gun != fired) pending = 0;
+                gun = fired;
+                lastFrame = Time.frameCount;
+                pending = fired.DefaultModule != null
+                    && fired.DefaultModule.shootStyle == ProjectileModule.ShootStyle.SemiAutomatic ? pending + 1 : 1;
+            }
+
+            public byte Sample(Gun inHand, byte phase, ref ushort operationId, ushort before)
+            {
+                if (gun == null) return 0;
+                if (gun != inHand || (phase != PhaseFire && phase != PhaseIdle))
+                {
+                    this = default(ShadowShotPulse);
+                    return 0;
+                }
+                if (pending > 0)
+                {
+                    pending--;
+                    if (before == operationId)
+                    {
+                        operationId++;
+                        if (operationId == 0) operationId = 1;
+                    }
+                    sentId = operationId;
+                    copies = 3;
+                }
+                if (copies == 0 || operationId != sentId) return 0;
+                copies--;
+                return ShadowShotBit;
+            }
+        }
+        private ShadowShotPulse primaryShot, secondaryShot;
         private ushort localOperationId;
         private ushort localSecondaryOperationId;
         private byte lastLocalPhase = PhaseIdle;
@@ -4845,7 +4893,7 @@ namespace EtgMultiplayer
         //                                  (*this ticket*; set/cleared only by the local
         //                                  LifeOrbGunModifier observation hooks in
         //                                  EtgMultiplayerActiveEffects.cs, written here)
-        //   bit7 0x80 reserved             never written by this build, the read side ignores it
+        //   bit7 0x80 actual projectile shot (operation ID), never a held trigger or a VFX pool
         //
         // The level describes the sender's own local gun at this sample. Compatibility 290
         // carries the independent release pulse in phaseFlags bit7; this state byte and all

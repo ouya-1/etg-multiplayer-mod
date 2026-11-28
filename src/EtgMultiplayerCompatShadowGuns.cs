@@ -104,7 +104,18 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return;
             PlayerController player = gun.CurrentOwner as PlayerController;
             if (player != null && player == GameManager.Instance.PrimaryPlayer)
-                plugin.firedShotSources[gun.LastProjectile] = module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : gun.PickupObjectId;
+            {
+                int source = module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : gun.PickupObjectId;
+                plugin.firedShotSources[gun.LastProjectile] = source;
+                // A setter in the native volley is evidence of a discharge, not a held trigger.
+                if (source < 0 || plugin.pickupWireMap == null || plugin.pickupWireMap.ShadowGun(source) == null
+                    || (module.shootStyle != ProjectileModule.ShootStyle.SemiAutomatic
+                        && module.shootStyle != ProjectileModule.ShootStyle.Automatic)
+                    || gun.HasShootStyle(ProjectileModule.ShootStyle.Charged)
+                    || gun.HasShootStyle(ProjectileModule.ShootStyle.Beam)) return;
+                if (gun == player.CurrentGun) plugin.primaryShot.Note(gun);
+                else if (gun == player.CurrentSecondaryGun) plugin.secondaryShot.Note(gun);
+            }
         }
 
         public static void ForgetFiredShot(Projectile __instance)

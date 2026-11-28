@@ -93,7 +93,7 @@ namespace UnityEngine
         public Color GetColor(string key) { return flat; }
     }
     public class BoxCollider2D : Component { }
-    public static class Time { public static float unscaledTime; public static float deltaTime; }
+    public static class Time { public static int frameCount; public static float unscaledTime; public static float deltaTime; }
     // sisyphus 裁定（2026-10-21，#221 窄修）：原生 charge 时钟 BraveTime.DeltaTime 的最小 stand-in 声明；不是产品逻辑。
     public static class BraveTime { public static float DeltaTime; }
     // #218 窄修：远端弹壳/弹夹重建调用原生 debris 生成与触发；夹具无 Unity 运行时，
@@ -275,7 +275,7 @@ public class VFXPool
 public class ProjectileModule
 {
     public Projectile projectile;
-    public enum ShootStyle { Projectile, Beam, Charged }
+    public enum ShootStyle { Projectile, Beam, Charged, SemiAutomatic }
     public ShootStyle shootStyle;
     public Projectile GetCurrentProjectile() { return projectile; }
     // sisyphus 裁定（2026-10-21，#221 窄修）：本票 charge 消费者产品代码引用的最小 stand-in 声明；不是产品逻辑。
