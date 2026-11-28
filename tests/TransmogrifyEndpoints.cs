@@ -88,9 +88,23 @@ internal static class PoofGameApi
     internal static float Time() { return 1f; }
     [GameCall("System.Int32 UnityEngine.Shader::PropertyToID(System.String)")]
     internal static int Property(string name) { return 1; }
-    [GameCall("System.Void EtgMultiplayer.EtgMultiplayerPlugin::BroadcastPacket(System.Byte[])")]
-    internal static void Broadcast(EtgMultiplayerPlugin owner, byte[] packet)
-    { if (broadcast != null) throw new Exception("Duplicate broadcast"); broadcast = packet; }
+}
+
+// Record the exact per-peer datagram accepted by the adapter, after any version-specific fanout.
+internal sealed class PoofTransport : ITransport
+{
+    public TransportState State { get { return TransportState.Connected; } }
+    public int MaxDatagramBytes { get { return WireProtocol.DatagramBudget; } }
+    public ReceiveResult Receive(out ReceivedPacket packet) { packet = null; return ReceiveResult.Empty; }
+    public SendResult TrySend(PeerHandle peer, TransportSendPolicy policy, byte[] buffer, int offset, int count)
+    {
+        if (peer.id != 1 || PoofGameApi.broadcast != null) throw new Exception("Unexpected recipient or duplicate send");
+        PoofGameApi.broadcast = new byte[count];
+        Buffer.BlockCopy(buffer, offset, PoofGameApi.broadcast, 0, count);
+        return SendResult.Sent;
+    }
+    public void Close(PeerHandle peer, DisconnectReason reason) { }
+    public void Dispose() { }
 }
 
 internal static class PoofEndpoints
@@ -110,7 +124,7 @@ internal static class PoofEndpoints
     }
     // Install AssemblyResolve before the CLR JITs anything referencing the plugin base type.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int Drive(string[] args) { return EtgMultiplayerPlugin.TestEndpoint(args[2],args[3]); }
+    private static int Drive(string[] args) { return EtgMultiplayerPlugin.TestEndpoint(args[2],args[3],args[4]); }
 }
 
 namespace EtgMultiplayer
@@ -119,9 +133,10 @@ namespace EtgMultiplayer
     {
         private static int endpointFailures;
         private static void CheckEndpoint(bool ok, string name) { if (!ok) { endpointFailures++; Console.WriteLine("FAIL " + name); } }
-        internal static int TestEndpoint(string side, string scratch)
+        internal static int TestEndpoint(string side, string scratch, string mode)
         {
-            bool host = side == "A";
+            bool host = side == "A", legacyHost = mode == "legacy-A", legacyClient = mode == "legacy-B";
+            bool mixed = legacyHost || legacyClient;
             // Skip Unity/BepInEx construction, not the tested plugin methods. Seed empty managed
             // ledgers needed by the actual old-ID cleanup, including unrelated boss visual maps.
             var p = (EtgMultiplayerPlugin)FormatterServices.GetUninitializedObject(typeof(EtgMultiplayerPlugin));
@@ -133,6 +148,11 @@ namespace EtgMultiplayer
                     field.SetValue(p, Activator.CreateInstance(t,true));
             }
             Instance = p; p.hosting = host; p.HasManualPeer = !host; p.sessionStarted = true;
+            p.activeTransport = new PoofTransport();
+            PeerHandle handle = new PeerHandle { id = 1 };
+            Peer seat = new Peer { handle = handle, assignedSlot = 1, lastRx = 0f };
+            if (host) p.peers.Add(handle, seat);
+            else p.manualPeer = handle;
             p.hostFloorCounter = p.myFloor = 3; p.sessionEpoch = 1; p.wireSessionId = Guid.NewGuid();
             p.participantId = Guid.NewGuid(); p.localIncarnationId = Guid.NewGuid();
             PoofGameApi.stock = PoofGameApi.Model<GameObject>(PoofGameApi.Stock);
@@ -140,6 +160,11 @@ namespace EtgMultiplayer
             PoofGameApi.target.EnemyGuid = "chicken-guid"; PoofGameApi.target.ActorName = "Chicken";
             PoofGameApi.health = PoofGameApi.Model<HealthHaver>("health");
             string[] cases = { "key96", "key97", "key128", "unknown", "unknown97", "stock", "bare-key", "bare-stock", "stock-alias" };
+            // Both releases can produce and consume a genuine stock effect. In a mixed pair also
+            // exercise a normally authored custom effect, without fabricating bytes or lookup paths.
+            if (legacyHost) cases = new[] { "custom", "stock", "stock-twin" };
+            if (legacyClient) cases = new[] { "key96", "key97", "stock", "stock-alias" };
+            string originalStockToken = null;
             for (int i = 0; i < cases.Length; i++) {
                 string label = cases[i];
                 int length = label == "key96" ? 96 : label == "key128" ? 128 : label == "key97" || label == "unknown97" ? 97 : 20;
@@ -152,9 +177,10 @@ namespace EtgMultiplayer
                 if (!stock && label != "bare-stock" && (host || !unknown))
                     if (!CompatApi.RegisterVisualAsset(key, local)) throw new Exception("Cannot seed registry: " + label);
 #else
-                if (label != "stock" && label != "bare-stock") { Console.WriteLine("N/A no registration API: " + label); continue; }
+                if (!mixed && label != "stock" && label != "bare-stock") { Console.WriteLine("N/A no registration API: " + label); continue; }
 #endif
-                GameObject effect = stock ? PoofGameApi.stock : bare ? PoofGameApi.Model<GameObject>(label == "bare-key" ? key : PoofGameApi.Stock) : local;
+                bool legacyStockTwin = legacyHost && label == "stock-twin";
+                GameObject effect = legacyStockTwin ? PoofGameApi.Model<GameObject>(PoofGameApi.Stock) : stock ? PoofGameApi.stock : bare ? PoofGameApi.Model<GameObject>(label == "bare-key" ? key : PoofGameApi.Stock) : local;
                 int oldId = 100+i, newId = 200+i;
                 string packetFile = Path.Combine(scratch,label + ".bin");
                 AIActor old = PoofGameApi.Model<AIActor>(side + "-original"); old.ActorName = "Original";
@@ -180,7 +206,12 @@ namespace EtgMultiplayer
                     if (inner[4] != 0x1F || !EnemyTransmogrifyWire.TryRead(inner,ProtocolRevision,out frame)) throw new Exception("Not 0x1F");
                     CheckEndpoint(frame.EntityId == oldId && frame.HasNewEntityId && frame.NewEntityId == newId && frame.NewGuid == PoofGameApi.target.EnemyGuid,label + " enemy identity");
                     bool digest = length > 96;
-                    CheckEndpoint(bare ? !frame.HasVfx : frame.HasVfx && (digest ? frame.VfxName.Length == 17 && frame.VfxName[0] == '#' : frame.VfxName == (stock ? PoofGameApi.Stock : key)),label + " wire token");
+                    if (legacyHost && stock) originalStockToken = frame.VfxName;
+                    if (legacyStockTwin) CheckEndpoint(originalStockToken == PoofGameApi.Stock && frame.VfxName == originalStockToken,
+                        "legacy stock token cannot distinguish two host objects");
+                    else if (legacyHost && !stock) CheckEndpoint(frame.VfxName == "A-local-" + label, label + " frozen host name");
+                    else if (legacyClient && !stock) CheckEndpoint(!frame.HasVfx, label + " optional VFX omitted for C384");
+                    else CheckEndpoint(bare ? !frame.HasVfx : frame.HasVfx && (digest ? frame.VfxName.Length == 17 && frame.VfxName[0] == '#' : frame.VfxName == (stock ? PoofGameApi.Stock : key)),label + " wire token");
                     AIActor replacement = PoofGameApi.Model<AIActor>("B-existing-replacement");
                     p.enemyStates.Add(newId,new EnemyState { actor = replacement, guid = frame.NewGuid }); // birth already arrived
                     GameObject oldBody = PoofGameApi.Model<GameObject>("B-old-body");
@@ -189,12 +220,12 @@ namespace EtgMultiplayer
                     PoofGameApi.despawned = null;
                     PoofGameApi.spawns = PoofGameApi.loads = PoofGameApi.retires = 0; PoofGameApi.spawned = null;
                     p.HandleEnemyTransmogrify(inner);
-                    GameObject expected = stock ? PoofGameApi.stock : bare || unknown ? null : local;
-                    Console.WriteLine("{0} tokenBytes={1} SpawnVFX={2}:{3} loads={4} Despawn={5} replacement={6}",label,inner[24],PoofGameApi.spawns,
-                        ReferenceEquals(PoofGameApi.spawned,null) ? "none" : PoofGameApi.Name(PoofGameApi.spawned),PoofGameApi.loads,PoofGameApi.retires,replacement.IsTransmogrified);
+                    GameObject expected = stock || legacyStockTwin ? PoofGameApi.stock : mixed || bare || unknown ? null : local;
+                    Console.WriteLine("{0} flags=0x{7:X2} tokenBytes={1} SpawnVFX={2}:{3} loads={4} Despawn={5} replacement={6}",label,inner[24],PoofGameApi.spawns,
+                        ReferenceEquals(PoofGameApi.spawned,null) ? "none" : PoofGameApi.Name(PoofGameApi.spawned),PoofGameApi.loads,PoofGameApi.retires,replacement.IsTransmogrified, inner[5]);
                     CheckEndpoint(PoofGameApi.spawns == (ReferenceEquals(expected,null) ? 0 : 1) && ReferenceEquals(PoofGameApi.spawned,expected)
                         && (ReferenceEquals(expected,null) || (PoofGameApi.at.x == 3.5f && PoofGameApi.at.y == -8.25f)),label + " local SpawnVFX");
-                    CheckEndpoint(PoofGameApi.loads == (stock ? 1 : 0),label + " ResourceCache calls");
+                    CheckEndpoint(PoofGameApi.loads == (stock || legacyStockTwin ? 1 : 0),label + " ResourceCache calls");
                     CheckEndpoint(replacement.IsTransmogrified && ReferenceEquals(p.enemyStates[newId].actor,replacement)
                         && !p.enemyStates.ContainsKey(oldId) && p.IsEnemyTombstoned(oldId) && PoofGameApi.retires == 1 && ReferenceEquals(PoofGameApi.despawned,oldBody),label + " replacement and old retirement");
                 }

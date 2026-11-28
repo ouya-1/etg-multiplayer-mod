@@ -1,23 +1,26 @@
 #requires -Version 7.0
-param([string]$SourceRevision, [string]$GameDirectory = "${env:ProgramFiles(x86)}\Steam\steamapps\common\Enter the Gungeon")
+# -LegacySide A|B compiles that endpoint from frozen C384; the other uses -SourceRevision or the working tree.
+param([string]$SourceRevision, [string]$GameDirectory = "${env:ProgramFiles(x86)}\Steam\steamapps\common\Enter the Gungeon",
+    [ValidateSet('A','B')][string]$LegacySide)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $root = Split-Path $PSScriptRoot -Parent
 $run = New-OfflineFixture '' 'etgm-transmogrify-endpoints-'
-try {
+$managed = Join-Path $GameDirectory 'EtG_Data/Managed'
+$core = Join-Path $GameDirectory 'BepInEx/core'
+function Build-Endpoint([string]$revision, [string]$label) {
+    $dir = (New-Item -ItemType Directory -Path (Join-Path $run.Scratch $label)).FullName
     $src = Join-Path $root 'src'
-    if ($SourceRevision) {
+    if ($revision) {
         # Only the mod's C# source; game assemblies are read in place and never rewritten.
-        $zip = Join-Path $run.Scratch 'frozen.zip'
-        & git -C $root archive --format=zip "--output=$zip" $SourceRevision -- src
-        if ($LASTEXITCODE) { throw "Cannot read source revision $SourceRevision" }
-        Expand-Archive -LiteralPath $zip -DestinationPath $run.Scratch
-        $src = Join-Path $run.Scratch 'src'
+        $zip = Join-Path $dir 'frozen.zip'
+        & git -C $root archive --format=zip "--output=$zip" $revision -- src
+        if ($LASTEXITCODE) { throw "Cannot read source revision $revision" }
+        Expand-Archive -LiteralPath $zip -DestinationPath $dir
+        $src = Join-Path $dir 'src'
     }
-    $managed = Join-Path $GameDirectory 'EtG_Data/Managed'
-    $core = Join-Path $GameDirectory 'BepInEx/core'
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $exe = Join-Path $run.Scratch 'Endpoints.exe'
+    $exe = Join-Path $dir 'Endpoints.exe'
     $sources = (Get-ChildItem -LiteralPath $src -Filter '*.cs' -File).FullName
     $arguments = @('/nologo','/langversion:5','/codepage:65001','/optimize+','/target:exe','/main:PoofEndpoints',"/out:$exe",
         "/r:$core/BepInEx.dll", "/r:$core/0Harmony.dll") + @(
@@ -26,16 +29,16 @@ try {
         'UnityEngine.IMGUIModule','UnityEngine.ParticleSystemModule','UnityEngine.TextRenderingModule','UnityEngine.JSONSerializeModule' |
         ForEach-Object { "/r:$managed/$_.dll" }) + $sources + (Join-Path $PSScriptRoot 'TransmogrifyEndpoints.cs')
     if (Test-Path -LiteralPath (Join-Path $src 'EtgMultiplayerCompatVisualAssets.cs')) { $arguments += '/define:HAS_VISUAL_REGISTRY' }
-    $rsp = Join-Path $run.Scratch 'sources.rsp'
+    $rsp = Join-Path $dir 'sources.rsp'
     [IO.File]::WriteAllLines($rsp, [string[]]($arguments | ForEach-Object { '"' + $_ + '"' }))
-    $build = Invoke-OfflineFixtureProcess $run $csc @("@$rsp") 'csharp5'
+    $build = Invoke-OfflineFixtureProcess $run $csc @("@$rsp") "csharp5-$label"
     if ($build.ExitCode) { throw $build.Text }
 
-    # Rebind just the Unity/game and transport calls listed in PoofGameApi to recording CLR sinks.
+    # Rebind just the listed Unity/game calls to CLR sinks. Transport is the normal ITransport seam.
     # Keep the complete plugin (including swap, tombstones, silent retirement and its actual view).
     Add-Type -Path (Join-Path $core 'Mono.Cecil.dll')
     $module = [Mono.Cecil.ModuleDefinition]::ReadModule($exe)
-    $offline = Join-Path $run.Scratch 'OfflineEndpoints.exe'
+    $offline = Join-Path $dir 'OfflineEndpoints.exe'
     try {
         $sinks = @{}
         foreach ($stub in $module.GetType('PoofGameApi').Methods) {
@@ -56,10 +59,19 @@ try {
         }
         $module.Write($offline)
     } finally { $module.Dispose() }
-
+    return $offline
+}
+try {
+    $candidate = Build-Endpoint $SourceRevision 'candidate'
+    $legacy = if ($LegacySide) { Build-Endpoint '08009e100010e1d33c5bf3371703a20cfd0a8dab' 'frozen-C384' }
     $failed = $false
     foreach ($side in @('A','B')) {
-        $result = Invoke-OfflineFixtureProcess $run $offline @($managed, $core, $side, $run.Scratch) $side
+        $isLegacy = $side -eq $LegacySide
+        $offline = if ($isLegacy) { $legacy } else { $candidate }
+        $source = if ($isLegacy) { '08009e10' } elseif ($SourceRevision) { $SourceRevision } else { 'working-tree' }
+        Write-Host "endpoint=$side product=$source"
+        $mode = if ($LegacySide) { "legacy-$LegacySide" } else { 'same' }
+        $result = Invoke-OfflineFixtureProcess $run $offline @($managed, $core, $side, $run.Scratch, $mode) $side
         $result.Text.TrimEnd()
         if ($result.ExitCode -gt 1 -or $result.Text -notmatch "ENDPOINT $side complete") { throw "Incomplete endpoint $side" }
         if ($result.ExitCode) { $failed = $true }
