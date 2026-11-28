@@ -128,7 +128,8 @@ public sealed partial class ShadowMatrixProbe
                     && player == GameManager.Instance.PrimaryPlayer && (int)player.characterIdentity == r.localIdentity
                     && r.lastAnnounced == r.localIdentity && r.admittedPeer && r.acceptedIdentity == expected
                     && r.remoteIdentity == expected && r.ghostIdentity == expected && r.bodyVisible && r.bodyResource
-                    && r.rigIdentity == expected && r.controllerIdentity == expected && r.rigShell && r.rigNonPlayer
+                    && r.rigIdentity == expected && r.controllerIdentity == (int)(stage == 2 ? original : PlayableCharacters.Pilot)
+                    && r.rigShell && r.rigNonPlayer
                     && r.rigBodyHidden && r.heldByRig && r.gunVisibleOnBody && r.templateActivations == 0
                     && r.retiredGhost && r.retiredRig && r.retiredGun;
             } while (!r.passed && Time.realtimeSinceStartup < until);
