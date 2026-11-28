@@ -72,7 +72,7 @@ namespace EtgMultiplayer
             __state.prevSpawnedGuid = transmogrifySpawnedGuid;
             __state.newGuid = EnemyResourceIdentity(EnemyPrefab);
             __state.prefabName = EnemyPrefab.name;
-            __state.vfxName = EffectVFX != null ? EffectVFX.name : null;
+            __state.vfxName = ResolveTransmogrifyVfxWireToken(EffectVFX);
             __state.posX = center.x;
             __state.posY = center.y;
 
@@ -143,12 +143,38 @@ namespace EtgMultiplayer
             pendingTransmogrifiedIds.Clear();
         }
 
+        private static string ResolveTransmogrifyVfxWireToken(GameObject effectVfx)
+        {
+            if (effectVfx == null) return null;
+            string assetKey;
+            if (CompatApi.TryGetVisualAssetKey(effectVfx, out assetKey))
+                return assetKey;
+            return effectVfx.name;
+        }
+
+        private static bool IsSafeVanillaTransmogrifyVfxName(string vfxName)
+        {
+            if (string.IsNullOrEmpty(vfxName) || vfxName.Length > EnemyTransmogrifyWire.MaxVfxLength)
+                return false;
+            for (int i = 0; i < vfxName.Length; i++)
+            {
+                char c = vfxName[i];
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '_' || c == '-' || c == ' '))
+                    return false;
+            }
+            return true;
+        }
+
         private static GameObject ResolveTransmogrifyVfxPrefab(string vfxName)
         {
             if (string.IsNullOrEmpty(vfxName)) return null;
-            GameObject prefab = ResourceCache.Acquire("Global VFX/" + vfxName) as GameObject;
-            if (prefab != null) return prefab;
-            return ResourceCache.Acquire(vfxName) as GameObject;
+            GameObject registered;
+            if (CompatApi.TryResolveVisualAsset<GameObject>(vfxName, out registered))
+                return registered;
+            if (!IsSafeVanillaTransmogrifyVfxName(vfxName))
+                return null;
+            return ResourceCache.Acquire("Global VFX/" + vfxName) as GameObject;
         }
 
         private GameObject InstantiateTransmogrifyReplicaObject(int id, AIActor prefab, Vector3 position)
