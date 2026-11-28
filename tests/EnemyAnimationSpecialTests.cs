@@ -152,9 +152,13 @@ namespace EtgMultiplayer
         }
         private void Receive(uint sequence, byte clip, byte frame, float fps = 10f)
         {
-            var packet = new byte[8 + EnemySnapshotRecordSize]; packet[6] = 1; packet[8] = 1;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 18, 4); packet[15] = clip; packet[16] = frame;
-            ProjectileWire.WriteSingle(packet, 32, fps);
+            EnemyGunPose emptyPose = new EnemyGunPose();
+            int recSize = EnemySnapWire.RecordSizeFor(255, 0f, emptyPose, 0, fps, 1f);
+            var packet = new byte[EnemySnapWire.HeaderSize + recSize];
+            packet[4] = MsgEnemySnap;
+            packet[6] = 1;
+            ProjectileWire.WriteUInt32(packet, 8, sequence);
+            EnemySnapWire.WriteRecord(packet, EnemySnapWire.HeaderSize, 1, 0, 0, 0, clip, frame, 255, 0f, emptyPose, 0, fps, 1f);
             HandleEnemySnap(packet);
         }
         private void Met()

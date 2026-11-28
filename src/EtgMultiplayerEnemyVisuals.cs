@@ -718,7 +718,23 @@ namespace EtgMultiplayer
         // `OverridableBool` 的裸值 —— 这样连"override 活过了自己的动画"那种窗口（机制见文件头「bit3」）
         // 也一并带上，且不需要反射私有字段。
         // 采样不到（没有 shooter/枪/手，或取组件抛错）一律按**在画**：缺省必须等于改动前的行为。
+        private sealed class HostWeaponSampleCache
+        {
+            public AIActor actor;
+            public GunHandController[] gunHands;
+            public Gun[] gunHandGuns;
+            public PlayerHandController[][] gunHandPlayers;
+            public AIShooter shooter;
+            public Gun shooterGun;
+            public List<PlayerHandController> shooterHands;
+        }
+
         private static EnemyGunPose SampleAuthorityWeaponRenderBits(AIActor actor, out bool gunDrawn, out bool handDrawn)
+        {
+            return SampleAuthorityWeaponRenderBits(null, actor, out gunDrawn, out handDrawn);
+        }
+
+        private static EnemyGunPose SampleAuthorityWeaponRenderBits(EnemyState state, AIActor actor, out bool gunDrawn, out bool handDrawn)
         {
             gunDrawn = true;
             handDrawn = true;
@@ -736,9 +752,50 @@ namespace EtgMultiplayer
                 bool handPath = false;
                 // `GunHandController` 存在时**只**采它那一条（逐字回到改动前的 `AIShooter` 采样会让
                 // 「有 AIShooter 但枪还没造出来」的具读回缺省值 true，正好抵消下面那条判据）。
+                HostWeaponSampleCache cache = null;
                 GunHandController[] gunHands = null;
-                try { gunHands = actor.GetComponentsInChildren<GunHandController>(true); }
-                catch (Exception) { gunHands = null; }
+                if (state != null)
+                {
+                    cache = state.hostWeaponCache as HostWeaponSampleCache;
+                    if (cache == null || !ReferenceEquals(actor, cache.actor))
+                    {
+                        if (cache == null)
+                        {
+                            cache = new HostWeaponSampleCache();
+                            state.hostWeaponCache = cache;
+                        }
+                        cache.actor = actor;
+                        cache.shooter = null;
+                        cache.shooterGun = null;
+                        cache.shooterHands = null;
+                        try { cache.gunHands = actor.GetComponentsInChildren<GunHandController>(true); }
+                        catch (Exception) { cache.gunHands = null; }
+                        if (cache.gunHands != null && cache.gunHands.Length > 0)
+                        {
+                            int count = cache.gunHands.Length;
+                            cache.gunHandGuns = new Gun[count];
+                            cache.gunHandPlayers = new PlayerHandController[count][];
+                            for (int i = 0; i < count; i++)
+                            {
+                                GunHandController gh = cache.gunHands[i];
+                                cache.gunHandGuns[i] = gh != null ? gh.Gun : null;
+                                cache.gunHandPlayers[i] = gh != null
+                                    ? gh.GetComponentsInChildren<PlayerHandController>(true) : null;
+                            }
+                        }
+                        else
+                        {
+                            cache.gunHandGuns = null;
+                            cache.gunHandPlayers = null;
+                        }
+                    }
+                    gunHands = cache.gunHands;
+                }
+                else
+                {
+                    try { gunHands = actor.GetComponentsInChildren<GunHandController>(true); }
+                    catch (Exception) { gunHands = null; }
+                }
                 bool gunHandPath = gunHands != null && gunHands.Length > 0;
                 AIShooter shooter = gunHandPath ? null : actor.aiShooter;
                 if (shooter != null)
@@ -750,7 +807,22 @@ namespace EtgMultiplayer
                         gunSeen = true;
                         gunAny |= gunSprite.renderer.enabled;
                     }
-                    List<PlayerHandController> hands = AttachedReplicaHands(shooter);
+                    List<PlayerHandController> hands;
+                    if (cache != null)
+                    {
+                        if (!ReferenceEquals(shooter, cache.shooter)
+                            || !ReferenceEquals(gun, cache.shooterGun))
+                        {
+                            cache.shooter = shooter;
+                            cache.shooterGun = gun;
+                            cache.shooterHands = AttachedReplicaHands(shooter);
+                        }
+                        hands = cache.shooterHands;
+                    }
+                    else
+                    {
+                        hands = AttachedReplicaHands(shooter);
+                    }
                     if (hands != null)
                         for (int i = 0; i < hands.Count; i++)
                         {
@@ -784,17 +856,30 @@ namespace EtgMultiplayer
                             if (sprite.HeightOffGround == 0.1f) slot |= EnemyGunPose.InFront;
                             else if (sprite.HeightOffGround == -0.2f) slot |= EnemyGunPose.Behind;
                         }
-                        PlayerHandController[] handsOnNode =
-                            gh.GetComponentsInChildren<PlayerHandController>(true);
-                        for (int k = 0; k < handsOnNode.Length; k++)
+                        PlayerHandController[] handsOnNode;
+                        if (cache != null && cache.gunHandPlayers != null && i < cache.gunHandPlayers.Length)
                         {
-                            PlayerHandController hand = handsOnNode[k];
-                            if (hand == null || hand.renderer == null) continue;
-                            handSeen = true;
-                            bool drawn = on && hand.renderer.enabled && hand.gameObject.activeInHierarchy;
-                            handAny |= drawn;
-                            if (drawn) slot |= EnemyGunPose.HandDrawn;
+                            if (!ReferenceEquals(model, cache.gunHandGuns[i]))
+                            {
+                                cache.gunHandGuns[i] = model;
+                                cache.gunHandPlayers[i] = gh.GetComponentsInChildren<PlayerHandController>(true);
+                            }
+                            handsOnNode = cache.gunHandPlayers[i];
                         }
+                        else
+                        {
+                            handsOnNode = gh.GetComponentsInChildren<PlayerHandController>(true);
+                        }
+                        if (handsOnNode != null)
+                            for (int k = 0; k < handsOnNode.Length; k++)
+                            {
+                                PlayerHandController hand = handsOnNode[k];
+                                if (hand == null || hand.renderer == null) continue;
+                                handSeen = true;
+                                bool drawn = on && hand.renderer.enabled && hand.gameObject.activeInHierarchy;
+                                handAny |= drawn;
+                                if (drawn) slot |= EnemyGunPose.HandDrawn;
+                            }
                         if (gh.GunFlipMaster != null) pose.left = (ushort)slot;
                         else pose.right = (ushort)slot;
                     }

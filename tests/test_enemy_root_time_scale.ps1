@@ -21,6 +21,7 @@ function Block([string]$Text, [string]$Marker) {
 }
 $members = @{
     'EtgMultiplayerMod.cs' = @('BroadcastEnemySnapshotChunk', 'HandleEnemySnap', 'IsEnemySampleNewer',
+        'NextEnemySnapSeq', 'enemySnapBatchSeq',
         'ApplyEnemySnapSample', 'ApplyPendingEnemyPoseAfterSpawn',
         'GetEnemySample', 'EnemySample', 'EnemySnapshotRecordSize', 'EnemySnapshotChunkSize', 'MsgEnemySnap',
         'EnemySnapFlagFlip', 'EnemySnapFlagHittable', 'EnemySnapFlagVisible', 'EnemySnapFlagGunHidden',
@@ -90,7 +91,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $run 'EnemyRootTimeScaleTests.exe'
 $sources = @($slice, $boundaryFile, (Join-Path $PSScriptRoot 'EnemyBodyAnimationClockTests.cs'),
     (Join-Path $PSScriptRoot 'EnemyRootTimeScaleTests.cs'))
-$sources += @('EtgMultiplayerReplicaRootPlayback.cs','EtgMultiplayerEnemyGunPoseWire.cs','EtgMultiplayerProjectileWire.cs') |
+$sources += @('EtgMultiplayerReplicaRootPlayback.cs','EtgMultiplayerEnemyGunPoseWire.cs','EtgMultiplayerEnemySnapWire.cs','EtgMultiplayerProjectileWire.cs') |
     ForEach-Object { Join-Path $SourceDirectory $_ }
 $compile = @(& $compiler /nologo /noconfig /utf8output /langversion:5 /codepage:65001 /define:ROOT_TIME_SCALE /main:EnemyRootTimeScaleRunner "/out:$exe" ("/r:" + (Join-Path (Split-Path -Parent $compiler) 'System.dll')) ("/r:" + (Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')) @sources 2>&1)
 $compileExit = $LASTEXITCODE

@@ -25,7 +25,7 @@ namespace EtgMultiplayer
         private const int EnemyStatusRecordSize = 16;
         private const float EnemyStatusSendInterval = 0.1f;
         // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
-        private const float EnemyStatusFastInterval = 0.017f;
+        private const float EnemyStatusFastInterval = 0.033f;
         private const float EnemyStatusRefreshInterval = 1f;
         // 原生 HealthHaver.FlashOnHit 在0.04秒内从白渐退至CurrentOverrideColor，
         // 用 BraveTime.DeltaTime 推进；稳态颜色与受击序号分开传，不采材质中的瞬态白色。

@@ -14,20 +14,30 @@ namespace EtgMultiplayer
         public byte flags;
         public byte heightTier;
 
+        public bool IsEmpty
+        {
+            get { return flags == 0 && rotation == 0 && heightTier == 0 && left == 0 && right == 0; }
+        }
+
         public void Write(byte[] data, int offset)
+        {
+            WriteCompact(data, offset + 18);
+        }
+
+        public void WriteCompact(byte[] data, int offset)
         {
             if (flags == Pair)
             {
-                data[offset + 18] = (byte)left;
-                data[offset + 19] = (byte)(left >> 8);
-                data[offset + 20] = (byte)right;
-                data[offset + 21] = (byte)(Pair | (right >> 8));
+                data[offset] = (byte)left;
+                data[offset + 1] = (byte)(left >> 8);
+                data[offset + 2] = (byte)right;
+                data[offset + 3] = (byte)(Pair | (right >> 8));
                 return;
             }
-            data[offset + 18] = unchecked((byte)rotation);
-            data[offset + 19] = unchecked((byte)(rotation >> 8));
-            data[offset + 20] = flags;
-            data[offset + 21] = heightTier;
+            data[offset] = unchecked((byte)rotation);
+            data[offset + 1] = unchecked((byte)(rotation >> 8));
+            data[offset + 2] = flags;
+            data[offset + 3] = heightTier;
         }
 
         public static bool Read(byte[] data, int offset, out EnemyGunPose pose, out bool undefined)
@@ -35,17 +45,23 @@ namespace EtgMultiplayer
             pose = new EnemyGunPose();
             undefined = (data[offset + 22] & 0xfe) != 0 || data[offset + 23] != 0;
             if (undefined) return false;
-            if ((data[offset + 21] & Pair) != 0)
+            return ReadCompact(data, offset + 18, out pose, out undefined);
+        }
+
+        public static bool ReadCompact(byte[] data, int offset, out EnemyGunPose pose, out bool undefined)
+        {
+            pose = new EnemyGunPose();
+            if ((data[offset + 3] & Pair) != 0)
             {
                 pose.flags = Pair;
-                pose.left = BitConverter.ToUInt16(data, offset + 18);
-                pose.right = (ushort)(BitConverter.ToUInt16(data, offset + 20) & 0x7fff);
+                pose.left = BitConverter.ToUInt16(data, offset);
+                pose.right = (ushort)(BitConverter.ToUInt16(data, offset + 2) & 0x7fff);
                 undefined = (pose.left & 0x8000) != 0;
                 return !undefined && ValidSlot(pose.left) && ValidSlot(pose.right);
             }
-            pose.rotation = BitConverter.ToInt16(data, offset + 18);
-            pose.flags = data[offset + 20];
-            pose.heightTier = data[offset + 21];
+            pose.rotation = BitConverter.ToInt16(data, offset);
+            pose.flags = data[offset + 2];
+            pose.heightTier = data[offset + 3];
             undefined = (pose.flags & ~(Present | FlipInput | Alternate | FlipY | HandsHigh)) != 0;
             return !undefined && pose.heightTier <= GunFlat && pose.rotation >= -2880 && pose.rotation <= 2880;
         }
