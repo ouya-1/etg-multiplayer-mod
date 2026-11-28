@@ -22,6 +22,11 @@ namespace UnityEngine
     {
         public float x, y;
         public static Vector2 zero;
+        public Vector2(float x,float y) { this.x=x; this.y=y; }
+        public float sqrMagnitude { get { return x*x+y*y; } }
+        public static explicit operator Vector2(Vector3 v) { return new Vector2(v.x,v.y); }
+        public static Vector2 operator /(Vector2 v,float s) { return new Vector2(v.x/s,v.y/s); }
+        public static Vector2 ClampMagnitude(Vector2 v,float maximum) { return v; } // stationary test poses
     }
 
     public struct Vector3
@@ -29,6 +34,7 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 zero;
+        public static Vector3 operator -(Vector3 a,Vector3 b) { return new Vector3(a.x-b.x,a.y-b.y,a.z-b.z); }
         public string ToString(string format) { return ToString(); }
     }
 
@@ -353,9 +359,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        public sealed class Peer
+        public sealed partial class Peer
         {
-            public byte assignedSlot = 1;
+            public int assignedSlot = 1;
             public byte charIdentity;
             public byte presClip, presFrame;
             public float presSprX;

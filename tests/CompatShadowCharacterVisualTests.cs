@@ -94,6 +94,7 @@ namespace UnityEngine
                 child.AddComponent<MeshRenderer>();
                 var sprite = child.AddComponent<tk2dSprite>(); sprite.SetSprite(src.Collection, src.spriteId);
                 var animator = child.AddComponent<tk2dSpriteAnimator>(); animator.Library = original.GetComponent<tk2dSpriteAnimator>().Library;
+                animator.DefaultClipId = original.GetComponent<tk2dSpriteAnimator>().DefaultClipId;
                 animator.playAutomatically = true;
                 if (original.name == "PlayerSprite" && clone.playerController != null) clone.playerController.sprite = sprite;
             }
@@ -124,6 +125,7 @@ public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCo
 public class tk2dSpriteAnimationClip { public string name; public float fps = 5; public tk2dSpriteAnimationFrame[] frames; }
 public class tk2dSpriteAnimation : UnityEngine.Object {
     public tk2dSpriteAnimationClip[] clips;
+    public tk2dSpriteAnimationClip GetClipByName(string name) { int i = GetClipIdByName(name); return i >= 0 ? clips[i] : null; }
     public int GetClipIdByName(string name) {
         for (int i=0;i<clips.Length;i++) if (clips[i].name == name) return i;
         return -1;
@@ -132,7 +134,8 @@ public class tk2dSpriteAnimation : UnityEngine.Object {
 public class tk2dSpriteAnimator : MonoBehaviour
 {
     public tk2dSpriteAnimation Library;
-    public tk2dSpriteAnimationClip DefaultClip { get { return Library.clips[0]; } }
+    public int DefaultClipId;
+    public tk2dSpriteAnimationClip DefaultClip { get { return DefaultClipId >= 0 && DefaultClipId < Library.clips.Length ? Library.clips[DefaultClipId] : null; } }
     public tk2dSpriteAnimationClip CurrentClip;
     public int CurrentFrame;
     public bool playAutomatically, MuteAudio;
@@ -148,7 +151,7 @@ public class tk2dSpriteAnimator : MonoBehaviour
     public void SetFrame(int index, bool triggerEvents) {
         var frame = CurrentClip.frames[index]; CurrentFrame = index; GetComponent<tk2dBaseSprite>().SetSprite(frame.spriteCollection, frame.spriteId);
     }
-    public tk2dSpriteAnimationClip GetClipByName(string name) { return Array.Find(Library.clips, delegate(tk2dSpriteAnimationClip c) { return c.name == name; }); }
+    public tk2dSpriteAnimationClip GetClipByName(string name) { return Library.GetClipByName(name); }
 }
 public class PlayerSpaceshipController : PlayerController { public Texture PaletteTex; public tk2dSpriteAnimation TimefallCorpseLibrary; }
 
@@ -187,10 +190,12 @@ namespace EtgMultiplayer
             var animator = FindBodyAnimator(ghost); if (animator == null) return "visible body lacks animator";
             foreach (bool alt in new[] {false, true, false}) {
                 p.remoteAltCostume = alt; p.presClip = alt ? (byte)0 : (byte)1; p.presFrame = 1; p.presFlip = true; p.presSprX = 2;
+                var srcAnim = FindBodyAnimator(source); srcAnim.Play(srcAnim.Library.clips[p.presClip]);
+                byte flags; p.presClip = plugin.SampleClip(srcAnim,p.charIdentity,out flags); p.presClipFlags = (byte)(flags | (alt ? FlagAltCostume : 0));
                 p.hasRemoteOverrideColor = true; p.remoteOverrideColor = new Color(0.2f,0.3f,0.4f,1);
                 plugin.DriveGhostAnimation(p, p.assignedSlot, ghost);
                 var lib = alt ? source.playerController.AlternateCostumeLibrary : FindBodyAnimator(source).Library;
-                var clip = lib.clips[p.presClip]; var frame = clip.frames[1];
+                var clip = lib.GetClipByName(srcAnim.CurrentClip.name); var frame = clip.frames[1];
                 if (animator.Library != lib || animator.CurrentClip != clip || body.Collection != frame.spriteCollection || body.spriteId != frame.spriteId)
                     return "wrong replay clip/atlas/frame (alt=" + alt + ")";
                 if (!body.FlipX || body.transform.localPosition.x != 2 || body.renderer.material.appliedColor != p.remoteOverrideColor || !body.renderer.enabled)
@@ -218,7 +223,7 @@ namespace EtgMultiplayer
             if (registered) {
 #if HAS_COMPAT_SHADOW_CHAR
                 SetClipOrder(FindBodyAnimator(receiverSource).Library, "death", "idle", "run_right");
-                SetClipOrder(receiverSource.playerController.AlternateCostumeLibrary, "idle", "death", "run_right");
+                SetClipOrder(receiverSource.playerController.AlternateCostumeLibrary, "idle", "run_right", "death");
                 CompatApi.RegisterShadowCharacterPrefab(peer.charIdentity,receiverSource);
 #else
                 return "registration unavailable";
@@ -227,9 +232,13 @@ namespace EtgMultiplayer
             var ghost = receiver.MakeGhost(peer); var drawn = FindBodyAnimator(ghost); var body = FindBodySprite(ghost);
             foreach (string action in new[] {"idle", "run_right", "idle_bw", "custom_action"}) {
                 localLoop.Play(action);
-                peer.presClip = sender.SampleClip(localLoop,peer.charIdentity); peer.presFrame = 1;
-                peer.remoteAltCostume = registered && action == "run_right";
+                byte flags; peer.presClip = sender.SampleClip(localLoop,peer.charIdentity,out flags); peer.presFrame = 1;
+                bool alternate = registered && action == "run_right";
+                peer.presClipFlags = (byte)(flags | (alternate ? FlagAltCostume : 0));
+                peer.remoteAltCostume = false; // the newest pose already changed back while the alternate is buffered
                 receiver.DriveGhostAnimation(peer,peer.assignedSlot,ghost);
+                var expectedLibrary = alternate ? receiverSource.playerController.AlternateCostumeLibrary : FindBodyAnimator(receiverSource).Library;
+                if (drawn.Library != expectedLibrary) return "wrong displayed costume library for " + action;
                 string expected = action == "custom_action" || (registered && action == "idle_bw") ? "idle" : action;
                 if (drawn.CurrentClip == null || drawn.CurrentClip.name != expected)
                     return action+" sourceIndex="+Array.IndexOf(convictLib.clips,localLoop.CurrentClip)+" wire="+peer.presClip+" rendered="+(drawn.CurrentClip == null ? "<none>" : drawn.CurrentClip.name);
@@ -255,6 +264,7 @@ namespace EtgMultiplayer
                 new tk2dSpriteAnimationFrame {spriteCollection=art,spriteId=i*2}, new tk2dSpriteAnimationFrame {spriteCollection=art,spriteId=i*2+1} }};
         }
         private static void VisibleCases() {
+            TransitionCases();
             Check("custom-convict-idle-is-not-pilot-death", delegate { return CrossLibraryPose(false); });
             Check("custom-distinct-registered-library-order", delegate { return CrossLibraryPose(true); });
             Check("custom-visible-unregistered-pilot-animation", delegate {

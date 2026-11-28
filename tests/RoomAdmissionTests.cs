@@ -269,7 +269,7 @@ namespace EtgMultiplayer
             public bool hasPos = true, hasPoseSourceTick, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume;
             public bool hasLifeOrbReleasePose;
             public bool remoteMetalSkin;
-            public byte clipIndex, clipFrame;
+            public byte clipIndex, clipFrame, clipFlags;
             public float sprLocalX, lastPacketTime, lastRx, poseUpdatedAt, lastPoseRenderTime = -99f;
             public Vector2 velocity;
             public ushort remoteGunId, remoteGunAngle;

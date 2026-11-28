@@ -593,6 +593,7 @@ namespace EtgMultiplayer
             player.lastRx = 0f;
             player.hasPoseSourceTick = hasSourceTick;
             player.poseSourceTick = sourceTick;
+            player.clipFlags = data[6]; // latest pose; buffered samples keep their own flags in FeedPlayout
             if (accepted.SameSampleRevision)
             {
                 // Same source sample, changed content: keep the original render

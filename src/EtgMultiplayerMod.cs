@@ -351,6 +351,7 @@ namespace EtgMultiplayer
         // 这个位只说明"此刻正处在那个 shader 下"，接收端按同一 shader 名自己取一份。
         private const byte FlagMetalSkin = 0x10;
         private const byte FlagPetting = 0x20;
+        private const byte FlagPilotPose = 0x40; // [7] indexes Pilot's base library; 255 = no common action
 
         // 原生那件物品用的 shader 名（`ReflectShieldPlayerItem.cs:26`）。
         private const string MetalSkinShaderName = "Brave/ItemSpecific/MetalSkinShader";
@@ -519,6 +520,7 @@ namespace EtgMultiplayer
             // 与它同一时刻的动画/朝向（pres*），由幽灵驱动每帧取出后交给 DriveGhostAnimation。
             public readonly PlayoutClock playoutClock = new PlayoutClock();
             public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
+            public byte clipFlags, presClipFlags;
             public byte presClip, presFrame;
             public bool presFlip;
             public float presSprX;
@@ -5933,6 +5935,7 @@ namespace EtgMultiplayer
                             {
                                 target = new Vector3(px, py, p.netPos.z);
                                 p.presClip = shown.clip;
+                                p.presClipFlags = shown.flags;
                                 p.presFrame = shown.frame;
                                 p.presFlip = (shown.flags & FlagFlipX) != 0;
                                 p.presSprX = shown.sprX;
@@ -5948,6 +5951,7 @@ namespace EtgMultiplayer
                         {
                             playoutLegacyFrames++;
                             p.presClip = p.clipIndex;
+                            p.presClipFlags = p.clipFlags;
                             p.presFrame = p.clipFrame;
                             p.presFlip = p.flipX;
                             p.presSprX = p.sprLocalX;
@@ -6213,6 +6217,7 @@ namespace EtgMultiplayer
                             anim.playAutomatically = false;
                             anim.MuteAudio = true;
                             anim.Library = costume.baseLibrary = sourceAnim != null ? sourceAnim.Library : null;
+                            if (sourceAnim != null) anim.DefaultClipId = sourceAnim.DefaultClipId;
                             costume.altLibrary = sourcePlayer.AlternateCostumeLibrary;
                             target.usesOverrideMaterial = false;
                             target.SetSprite(source.Collection, source.spriteId);
@@ -6604,17 +6609,22 @@ namespace EtgMultiplayer
                 // 2026-10-27：读 pres*（播放缓冲在渲染时刻取出的那一条），与身体位置同一时刻。
                 tk2dSpriteAnimationClip[] clips = anim.Library.clips;
                 tk2dSpriteAnimationClip poseClip = p.presClip < clips.Length ? clips[p.presClip] : null;
-                if (CompatShadowCharacter.IsCustomIdentity(p.charIdentity))
+                bool localFallback = false;
+                if ((p.presClipFlags & FlagPilotPose) != 0)
                 {
                     tk2dSpriteAnimation common = PilotPoseLibrary;
-                    if (common != anim.Library)
-                    {
-                        tk2dSpriteAnimationClip named = common != null && p.presClip < common.clips.Length
-                            ? common.clips[p.presClip] : null;
-                        poseClip = named != null ? anim.GetClipByName(named.name) : null;
-                        if (poseClip == null) poseClip = anim.GetClipByName("idle") ?? anim.DefaultClip;
-                    }
+                    tk2dSpriteAnimationClip named = common != null && p.presClip < common.clips.Length
+                        ? common.clips[p.presClip] : null;
+                    poseClip = named != null && common != anim.Library ? anim.GetClipByName(named.name) : named;
+                    localFallback = poseClip == null;
                 }
+                else if (CompatShadowCharacter.IsCustomIdentity(p.charIdentity))
+                {
+                    // An older native pose can outlive its announced body in the playout history.
+                    // Its private library index says nothing about the new custom body's action.
+                    localFallback = true;
+                }
+                if (localFallback) poseClip = anim.GetClipByName("idle") ?? anim.DefaultClip;
                 bool clipChanged = poseClip != null && anim.CurrentClip != poseClip;
                 // 用户 2026-09-23 现场（"自从开始 3 非主机不同延迟测试，角色就一直闪烁"）：
                 // 旧代码把"相位漂移 > 2 帧"和"换 clip"一样处理 —— 都 `anim.Play(clip, startTime)`，
@@ -6623,7 +6633,7 @@ namespace EtgMultiplayer
                 // 现在：换 clip 才 `Play`（必须重启）；同一条 clip 内的相位漂移只**挪播放头**
                 // （原生 `SetFrame(frame, triggerEvent:false)`），并且**限流**（0.2s 最多一次），
                 // 抖动再快也不会把动画打成频闪。
-                int frameDrift = (!clipChanged && anim.CurrentClip != null)
+                int frameDrift = (!localFallback && !clipChanged && anim.CurrentClip != null)
                     ? Mathf.Abs(anim.CurrentFrame - (int)p.presFrame) : 0;
                 // 对照计数：**旧逻辑**（阈值 2 帧、`Play` 重启）会触发多少次 —— 用来量化
                 // "抖动把动画打成频闪"这件事，而不是只给一句结论。
@@ -6632,7 +6642,7 @@ namespace EtgMultiplayer
                 if (clipChanged)
                 {
                     tk2dSpriteAnimationClip c = poseClip;
-                    float startTime = (c.fps > 0f && p.presFrame > 0)
+                    float startTime = (!localFallback && c.fps > 0f && p.presFrame > 0)
                         ? Mathf.Min(p.presFrame / c.fps, (c.frames.Length - 0.01f) / c.fps)
                         : 0.001f; // non-zero forces the time warp even on frame 0
                     anim.Play(c, startTime, 0f);
@@ -6771,9 +6781,11 @@ namespace EtgMultiplayer
         {
             GhostCostume costume;
             if (!ghostCostumes.TryGetValue(p.assignedSlot, out costume)) return;
-            if (costume.altApplied == p.remoteAltCostume) return;
-            tk2dSpriteAnimation target = p.remoteAltCostume ? costume.altLibrary : costume.baseLibrary;
-            if (p.remoteAltCostume && costume.altLibrary == null)
+            bool alternate = (p.presClipFlags & FlagPilotPose) != 0
+                ? (p.presClipFlags & FlagAltCostume) != 0 : p.remoteAltCostume;
+            if (costume.altApplied == alternate) return;
+            tk2dSpriteAnimation target = alternate ? costume.altLibrary : costume.baseLibrary;
+            if (alternate && costume.altLibrary == null)
             {
                 costumeMissing++;
                 return;
@@ -6784,7 +6796,7 @@ namespace EtgMultiplayer
                 anim.Library = target;
                 anim.StopAndResetFrame();
                 if (anim.CurrentClip != null) anim.Play(anim.CurrentClip.name);
-                costume.altApplied = p.remoteAltCostume;
+                costume.altApplied = alternate;
                 costumeSwaps++;
                 // The clip index in the pose belongs to the shooter's current library, so the clip
                 // is re-resolved from the swapped-in library on the next drive (the current clip
@@ -8532,8 +8544,9 @@ namespace EtgMultiplayer
                             int idx;
                             if (CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip())
                             {
+                                flags |= FlagPilotPose;
+                                clipIdx = byte.MaxValue; // No shared name: the fallback plays on its own clock.
                                 tk2dSpriteAnimation common = PilotPoseLibrary;
-                                // Pilot clip 0 is idle; a custom-only action has no common pose.
                                 idx = common != null ? common.GetClipIdByName(pa.CurrentClip.name) : -1;
                             }
                             else idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);

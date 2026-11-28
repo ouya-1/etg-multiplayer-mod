@@ -59,7 +59,19 @@ if ($sample.Count -ne 1) { throw 'Expected one local body clip sample in TickSen
 if ($sample[0].ToString().Contains('PilotPoseLibrary')) {
     $members += Get-Members 'EtgMultiplayerMod.cs' @('pilotPoseLibrary','PilotPoseLibrary')
 }
-$members += 'byte SampleClip(tk2dSpriteAnimator pa, int character) { byte clipIdx = 0; ' + $sample[0].ToString() + ' return clipIdx; }'
+$members += 'byte SampleClip(tk2dSpriteAnimator pa, int character, out byte flags) { byte clipIdx = 0; flags = 0; ' + $sample[0].ToString() + ' return clipIdx; }'
+$members += Get-Members 'EtgMultiplayerMod.cs' @('FlagFlipX','FlagBodyHidden','FlagStealthed','FlagAltCostume','FlagMetalSkin','FlagPetting','BuildPlayerStatePacket','Magic','MsgPlayerState','MsgIdentity','PacketSize','MaxPeers','PlayerStatePacketSize')
+if ($sample[0].ToString().Contains('FlagPilotPose')) { $members += Get-Members 'EtgMultiplayerMod.cs' 'FlagPilotPose' }
+$members += Get-Members 'EtgMultiplayerWeapons.cs' @('WeaponFooterSize','WeaponSecondaryBlockSize')
+$members += Get-Members 'EtgMultiplayerHollowPresentation.cs' 'DeathPresentationSize'
+$members += Get-Members 'EtgMultiplayerSession.cs' @('MaxLobbyCharacterIdentity','PayloadHash','PosePayloadHash','EnsurePoseNamespace','ResetRemotePoseSpatialState','ApplyRemotePose','FeedPlayout')
+$members += Get-Members 'EtgMultiplayerIdentity.cs' 'ReadParticipantId'
+$members += Get-Members 'EtgMultiplayerIdentityAnnouncements.cs' @('IdentityAnnouncementSize','IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings','identityAnnouncementWire','identityAnnouncementSequence','identityRosterMask','identityRosterLease','EnsureIdentityAnnouncementNamespace','IsCompleteIdentityPacket','IdentityAnnouncementContextCurrent','IdentityAnnouncementNewer','IdentityAnnouncementCurrent','AcceptIdentityAnnouncement')
+# Use the actual buffered and latest-sample selection from TickGhosts, not a guessed peer identity.
+$tick = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-Members 'EtgMultiplayerMod.cs' 'TickGhosts')).GetRoot()
+$selection = @($tick.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and ($_.Condition.ToString().StartsWith('cfgRemotePlayout.Value &&') -or $_.Condition.ToString() -ceq '!played') })
+if ($selection.Count -ne 2) { throw 'Expected buffered and latest pose selection.' }
+$members += 'void SelectPose(Peer p) { Vector3 target = Vector3.zero; float interval = 0.05f; bool played = false; ' + ($selection -join "`n") + ' }'
 
 $compatFile = 'EtgMultiplayerCompatShadowCharacter.cs'
 $hasCompatChar = if ($SourceRevision) { [bool](git -C $SourceRoot ls-tree $SourceRevision -- "src/$compatFile") } else { Test-Path -LiteralPath (Join-Path $src $compatFile) }
@@ -75,15 +87,19 @@ $owner = (Get-Acl -LiteralPath $out).Owner
 $slice = Join-Path $out 'Members.cs'
 $policy = Join-Path $out 'CompatShadowCharacter.cs'
 $exe = Join-Path $out 'Fixture.exe'
+$deps = @(foreach ($unit in 'Protocol','ReliableStream','SampleHistory','Playout','RoomFootprintWire','ProjectileWire') {
+    $file = "EtgMultiplayer$unit.cs"; $path = Join-Path $out $file
+    [IO.File]::WriteAllText($path, (Get-Source $file)); $path
+})
 
 function Build-Fixture([string]$body, [string]$rules, [bool]$withCompat) {
     [IO.File]::WriteAllText($slice, $body)
-    $argsList = @('/nologo', '/langversion:5', '/codepage:65001', '/nowarn:0649', '/target:exe', "/out:$exe")
+    $argsList = @('/nologo', '/langversion:5', '/codepage:65001', '/nowarn:0649,0414', '/target:exe', "/out:$exe")
     if ($withCompat) {
         [IO.File]::WriteAllText($policy, $rules)
         $argsList += @('/define:HAS_COMPAT_SHADOW_CHAR', $policy)
     }
-    $argsList += @($slice, $fixture, (Join-Path $PSScriptRoot 'CompatShadowCharacterVisualTests.cs'))
+    $argsList += $deps + @($slice, $fixture, (Join-Path $PSScriptRoot 'CompatShadowCharacterVisualTests.cs'), (Join-Path $PSScriptRoot 'CompatShadowPoseTransitionTests.cs'))
     & $compiler @argsList
     if ($LASTEXITCODE) { throw 'Fixture compile failed; not a behavioral negative control.' }
 }
@@ -108,7 +124,12 @@ try {
             @('costume.altLibrary = sourcePlayer.AlternateCostumeLibrary;', '/* incorrectly retained Pilot alt library */', 'custom-visible-registered-body-and-costumes'),
             @('IsShadowPlayer(health.gameActor)', 'IsShadowPlayer(health.aiActor)', 'shadow-neutralization-fallback-custom'),
             @('common.GetClipIdByName(pa.CurrentClip.name)', 'Array.IndexOf(pa.Library.clips, pa.CurrentClip)', 'custom-convict-idle-is-not-pilot-death'),
-            @('named != null ? anim.GetClipByName(named.name) : null', 'p.presClip < clips.Length ? clips[p.presClip] : null', 'custom-distinct-registered-library-order')
+            @('named != null && common != anim.Library ? anim.GetClipByName(named.name) : named', 'p.presClip < clips.Length ? clips[p.presClip] : null', 'custom-distinct-registered-library-order'),
+            @('p.presClipFlags = shown.flags;', 'p.presClipFlags = p.clipFlags;', 'order-identity-first-history'),
+            @('player.clipFlags = data[6];', 'player.clipFlags = 0;', 'order-pose-first-latest'),
+            @('anim.DefaultClipId = sourceAnim.DefaultClipId;', 'anim.DefaultClipId = 0;', 'missing-idle-authored-default-slot'),
+            @('!localFallback && c.fps > 0f', 'c.fps > 0f', 'unmatched-custom-source-frame-free-idle'),
+            @('(p.presClipFlags & FlagAltCostume) != 0 : p.remoteAltCostume', 'p.remoteAltCostume : p.remoteAltCostume', 'custom-distinct-registered-library-order')
         )) {
             $broken = $projection.Replace($control[0], $control[1])
             if ($broken -ceq $projection) { throw "Control no longer applies: $($control[0])" }
@@ -132,7 +153,7 @@ try {
     if ((Get-Acl -LiteralPath $out).Owner -cne $owner -or @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase) }).Count) {
         throw 'Output owner or running consumer changed; retaining run.'
     }
-    foreach ($path in $slice, $policy, $exe) {
+    foreach ($path in @($slice, $policy, $exe) + $deps) {
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
     }
     [IO.Directory]::Delete($out)

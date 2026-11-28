@@ -22,7 +22,7 @@ namespace EtgMultiplayer
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
             public Vector3 netPos, prevNetPos;
             public float lastPoseRenderTime, poseUpdatedAt;
-            public byte clipIndex, clipFrame, presClip, presFrame;
+            public byte clipIndex, clipFrame, clipFlags, presClip, presFrame, presClipFlags;
             public bool flipX, presFlip;
             public float sprLocalX, presSprX;
         }
