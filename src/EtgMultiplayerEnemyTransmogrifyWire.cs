@@ -44,6 +44,7 @@ namespace EtgMultiplayer
         public const string AudioAppearEvent = "Play_ENM_wizardred_appear_01";
         public const string AudioChickenCluckEvent = "Play_PET_chicken_cluck_01";
         public const string ChickenPrefabName = "Chicken";
+        public const string StockPoof = "VFX_Item_Spawn_Poof";
 
         public static byte[] Build(ushort entityId, ushort newEntityId, bool hasNewEntityId,
             string newGuid, float posX, float posY, string vfxName, bool isChicken,

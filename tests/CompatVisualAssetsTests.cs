@@ -190,6 +190,27 @@ internal static class CompatVisualAssetsTests
         Check(CompatApi.TryResolveVisualAsset<GameObject>(maxLenKey, out resolvedGo)
             && object.ReferenceEquals(resolvedGo, maxLenAsset), "resolve-max-length-128");
 
+        // The registry permits 128 bytes; the existing transform packet permits 96. A cosmetic
+        // reference must not cancel the enemy swap, nor resolve to a similarly named other asset.
+        string longToken = EtgMultiplayerPlugin.TestTransmogrifyWireToken(maxLenAsset);
+        byte[] transformed;
+        var tracker = new EnemyTransmogrifyTracker();
+        bool built = tracker.TryBuildHostPacket(7, 9, "known-enemy", "Chicken", 3f, 4f,
+            longToken, WireProtocol.Revision, out transformed);
+        EnemyTransmogrifyFrame longFrame = null;
+        Check(built && EnemyTransmogrifyWire.TryRead(transformed, WireProtocol.Revision, out longFrame)
+            && longFrame.EntityId == 7 && longFrame.NewEntityId == 9 && longFrame.HasVfx,
+            "long-registered-key-still-delivers-enemy-swap");
+        Check(longFrame != null && object.ReferenceEquals(maxLenAsset,
+            EtgMultiplayerPlugin.TestResolveTransmogrifyVfxPrefab(longFrame.VfxName)),
+            "long-registered-key-restores-correct-effect");
+        string pending = EtgMultiplayerPlugin.TestTransmogrifyWireToken(new GameObject(new string('v', 130)));
+        EnemyTransmogrifyFrame optional = null;
+        Check(tracker.TryBuildHostPacket(9, 13, "next-enemy", "Chicken", 3f, 4f,
+            pending, WireProtocol.Revision, out transformed) && EnemyTransmogrifyWire.TryRead(transformed,
+            WireProtocol.Revision, out optional) && !optional.HasVfx && optional.NewEntityId == 13,
+            "unrepresentable-unregistered-effect-keeps-enemy-swap");
+
         // 2. Real consumer (EnemyTransmogrify) positive controls: host token + wire round-trip + client resolve.
         string hostToken = EtgMultiplayerPlugin.TestTransmogrifyWireToken(customPoof);
         Check(hostToken == canonicalKey, "consumer-host-emits-registered-stable-key");
@@ -223,6 +244,12 @@ internal static class CompatVisualAssetsTests
             "consumer-client-vanilla-fallback-global-vfx");
 
         Check(EtgMultiplayerPlugin.TestTransmogrifyWireToken(null) == null, "consumer-host-null-vfx");
+        Check(EtgMultiplayerPlugin.TestTransmogrifyWireToken(new GameObject(canonicalKey)) == null,
+            "unregistered-name-cannot-claim-registered-key");
+        Check(EtgMultiplayerPlugin.TestTransmogrifyWireToken(new GameObject(vanillaPoof.name)) == null,
+            "unregistered-lookalike-cannot-claim-stock-poof");
+        ResourceCache.Assets["Global VFX/Confetti_Blue_001"] = new GameObject("Confetti_Blue_001");
+        RejectConsumerToken("Confetti_Blue_001", "unregistered-flat-name-cannot-select-other-stock-prefab");
         RejectConsumerToken(null, "consumer-client-null-vfx");
         RejectConsumerToken("", "consumer-client-empty-vfx");
 
@@ -290,6 +317,12 @@ internal static class CompatVisualAssetsTests
 
         // Consumer negative controls: unregistered keys, remote paths, traversal, C# type names.
         RejectConsumerToken("mymod.visuals:unregistered_vfx", "consumer-rejects-unregistered-namespaced-key");
+        RejectConsumerToken("#ZZZZZZZZZZZZZZZZ", "consumer-rejects-malformed-long-key-token");
+        RejectConsumerToken("#0000000000000000", "consumer-rejects-missing-long-key-digest");
+        ulong materialDigest;
+        bool materialRegistered = CompatApi.TryGetVisualAssetDigest("mymod.visuals:glow_mat", out materialDigest);
+        Check(materialRegistered, "registered-material-has-digest");
+        RejectConsumerToken("#" + materialDigest.ToString("X16"), "consumer-rejects-wrong-type-long-key-digest");
         RejectConsumerToken("Global Prefabs/PlayerCorpse", "consumer-rejects-remote-resource-path");
         RejectConsumerToken("../Global Prefabs/PlayerCorpse", "consumer-rejects-path-traversal");
         RejectConsumerToken("Global VFX/VFX_Item_Spawn_Poof", "consumer-rejects-prefixed-resource-path");

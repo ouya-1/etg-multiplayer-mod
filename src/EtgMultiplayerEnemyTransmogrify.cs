@@ -148,33 +148,30 @@ namespace EtgMultiplayer
             if (effectVfx == null) return null;
             string assetKey;
             if (CompatApi.TryGetVisualAssetKey(effectVfx, out assetKey))
-                return assetKey;
-            return effectVfx.name;
-        }
-
-        private static bool IsSafeVanillaTransmogrifyVfxName(string vfxName)
-        {
-            if (string.IsNullOrEmpty(vfxName) || vfxName.Length > EnemyTransmogrifyWire.MaxVfxLength)
-                return false;
-            for (int i = 0; i < vfxName.Length; i++)
             {
-                char c = vfxName[i];
-                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-                    || c == '_' || c == '-' || c == ' '))
-                    return false;
+                if (assetKey.Length <= EnemyTransmogrifyWire.MaxVfxLength) return assetKey;
+                // Keep the original 96-byte field. '#' cannot begin a registered key.
+                return "#" + CompatVisualAssetRegistry.ComputeDigest(assetKey).ToString("X16");
             }
-            return true;
+            return effectVfx.name == EnemyTransmogrifyWire.StockPoof
+                && effectVfx == ResourceCache.Acquire("Global VFX/" + EnemyTransmogrifyWire.StockPoof)
+                ? EnemyTransmogrifyWire.StockPoof : null;
         }
 
         private static GameObject ResolveTransmogrifyVfxPrefab(string vfxName)
         {
             if (string.IsNullOrEmpty(vfxName)) return null;
+            if (vfxName == EnemyTransmogrifyWire.StockPoof)
+                return ResourceCache.Acquire("Global VFX/" + EnemyTransmogrifyWire.StockPoof) as GameObject;
             GameObject registered;
-            if (CompatApi.TryResolveVisualAsset<GameObject>(vfxName, out registered))
-                return registered;
-            if (!IsSafeVanillaTransmogrifyVfxName(vfxName))
-                return null;
-            return ResourceCache.Acquire("Global VFX/" + vfxName) as GameObject;
+            if (vfxName.Length == 17 && vfxName[0] == '#')
+            {
+                ulong digest;
+                return ulong.TryParse(vfxName.Substring(1), System.Globalization.NumberStyles.AllowHexSpecifier,
+                    System.Globalization.CultureInfo.InvariantCulture, out digest)
+                    && CompatApi.TryResolveVisualAssetDigest(digest, out registered) ? registered : null;
+            }
+            return CompatApi.TryResolveVisualAsset(vfxName, out registered) ? registered : null;
         }
 
         private GameObject InstantiateTransmogrifyReplicaObject(int id, AIActor prefab, Vector3 position)
