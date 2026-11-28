@@ -399,6 +399,8 @@ namespace EtgMultiplayer
             // #640/#647：玩家道具的一次性 poof。Event/ReliableNoNagle —— 与 0xD1 同例：一次性表现事件，
             // 没有周期重发能修丢包，也不是可替换状态。
             Row(0xD8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerItemPoofWire.Message"),
+            // PR17：固定世界坐标的一次性物品特效（正式消息号 0x3F，避开 0x38–0x3A 与 0xC5）。Event/ReliableNoNagle。
+            Row(0x3F, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CompatWorldPointVfxWire.Message"),
             // #642：可踢物 Interact 的那一声。Event/ReliableNoNagle —— 一次性表现事件，无法靠重发修复。
             Row(0xDA, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "KickableKickAudioWire.Message"),
             // #643：玩家围巾的持续网格。State/UnreliableNoDelay —— 与 0x79 玩家网格同例：每 0.05s

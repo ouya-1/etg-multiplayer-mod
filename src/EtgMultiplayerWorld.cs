@@ -376,6 +376,8 @@ namespace EtgMultiplayer
                 // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
                 || type == PlayerItemPoofWire.Message
                 || type == CompatAttachedVfxWire.Message
+                // PR17：固定世界坐标一次性物品特效（0x3F，楼层作用域）。
+                || type == CompatWorldPointVfxWire.Message
                 || type == PlayerDustWire.Message
                 // #642：可踢物 Interact 音效（楼层作用域的一次性事件）。
                 || type == KickableKickAudioWire.Message
@@ -843,6 +845,9 @@ namespace EtgMultiplayer
             { HandlePlayerItemPoofUplink(packet, connection); return; }
             if (packet[4] == CompatAttachedVfxWire.Message)
             { HandleCompatAttachedVfxUplink(packet, connection); return; }
+            // PR17：客机固定世界坐标一次性物品特效上行（0x3F）；主机本地播一次 + 转发给其余客机。
+            if (packet[4] == CompatWorldPointVfxWire.Message)
+            { HandleCompatWorldPointVfxUplink(packet, connection); return; }
             // #643：客机自己那份围巾的网格上行；主机本地应用 + 原样转发给其余客机。
             if (packet[4] == ScarfMeshWire.Message)
             { HandleScarfMeshUplink(packet, connection); return; }
