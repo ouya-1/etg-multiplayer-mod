@@ -561,6 +561,18 @@ namespace EtgMultiplayer
             }
         }
 
+        // Disk versions describe the body that was actually encoded (including a cached upload).
+        // Income has no pickup catalog. The other legacy bodies start with a nonempty identity.
+        private static ushort RecoveryBodyFormat(byte kind, byte[] bytes, int offset)
+        {
+            ushort stock = kind == RecoveryKindNpcHost ? NpcHostJournalFormat
+                : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat;
+            if ((kind == 1 || kind == 2 || kind == RecoveryKindNpcHost) && bytes.Length - offset >= 16
+                && BitConverter.ToUInt64(bytes, offset) == 0 && BitConverter.ToUInt64(bytes, offset + 8) == 0)
+                return (ushort)(stock + 1); // stable HCP18 / CJ19 / NPC3
+            return stock;
+        }
+
         private static byte[] PackRecoveryFile(byte kind, byte[] payload)
         {
             RequireRecovery(payload != null && payload.Length <= MaxRecoveryBytes, "Recovery file is too large.");
@@ -568,8 +580,7 @@ namespace EtgMultiplayer
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             using (SHA256 digest = SHA256.Create())
             {
-                writer.Write(RecoveryMagic); writer.Write(kind == RecoveryKindNpcHost ? NpcHostJournalFormat
-                    : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat);
+                writer.Write(RecoveryMagic); writer.Write(RecoveryBodyFormat(kind, payload, 0));
                 writer.Write(kind); writer.Write((byte)0);
                 writer.Write(payload.Length); writer.Write(digest.ComputeHash(payload)); writer.Write(payload);
                 return stream.ToArray();
@@ -580,16 +591,13 @@ namespace EtgMultiplayer
         {
             if (encoded == null || encoded.Length < 44 || encoded.Length > MaxRecoveryBytes + 44
                 || BitConverter.ToUInt32(encoded, 0) != RecoveryMagic
-                || (BitConverter.ToUInt16(encoded, 4) != (kind == RecoveryKindNpcHost ? NpcHostJournalFormat
-                    : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat)
-                    && !(kind == 1 && BitConverter.ToUInt16(encoded, 4) == 16)
-                    && !(kind == 2 && (BitConverter.ToUInt16(encoded, 4) == 17
-                        || BitConverter.ToUInt16(encoded, 4) == 16
-                        || BitConverter.ToUInt16(encoded, 4) == 14
-                        || BitConverter.ToUInt16(encoded, 4) == 13
-                        || BitConverter.ToUInt16(encoded, 4) == 12)))
                 || encoded[6] != kind || encoded[7] != 0 || BitConverter.ToInt32(encoded, 8) != encoded.Length - 44)
                 return null;
+            ushort version = BitConverter.ToUInt16(encoded, 4), expected = RecoveryBodyFormat(kind, encoded, 44);
+            if (version != expected
+                && !(kind == 1 && expected == HostCheckpointFormat && version == 16)
+                && !(kind == 2 && expected == ClientJournalFormat
+                    && (version == 12 || version == 13 || version == 14 || version == 16 || version == 17))) return null;
             byte[] payload = new byte[encoded.Length - 44];
             Array.Copy(encoded, 44, payload, 0, payload.Length);
             using (SHA256 digest = SHA256.Create())

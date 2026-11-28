@@ -216,7 +216,7 @@ namespace EtgMultiplayer
                         EncodeNpcHostJournal(new NpcHostJournal { host = journal.host, branch = journal.branch,
                             epoch = journal.epoch, floor = journal.floor, inventory = journal.inventory,
                             records = CaptureNpcContributions(currentInventory), transactions = journal.transactions,
-                            crest = journal.crest }), bytes),
+                            crest = journal.crest }), EncodeNpcHostJournal(journal)),
                         "Runtime NPC evidence conflicts with the durable branch.");
                     if (npcContributions.Count == 0) RestoreNpcContributionRecords(journal.records);
                     npcTrades = restored;

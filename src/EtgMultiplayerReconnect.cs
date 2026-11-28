@@ -732,6 +732,7 @@ namespace EtgMultiplayer
 
         private void TickClientRecovery(float dt)
         {
+            TryLoadBufferedHostCheckpoint();
             TryLoadBufferedClientJournal();
             if (clientJournalRestoreActive || clientRecoveryCompletionActive) return;
             TickNpcHostJournal(dt);

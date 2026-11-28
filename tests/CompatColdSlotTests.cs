@@ -43,6 +43,8 @@ public partial class CompatColdSlotTests
     private int reads, decodes, prepares, hostLoads, errorReports;
     private static int checks, failures;
 
+    // This fixture covers the client slot. The host body and its admission are tested separately.
+    private void TryLoadBufferedHostCheckpoint() { }
     private void TickNpcHostJournal(float dt) { }
     private void ResetClientHostContinuation() { }
     private void ReleaseRecoveryProtection() { }
