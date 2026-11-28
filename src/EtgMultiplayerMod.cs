@@ -8430,7 +8430,7 @@ namespace EtgMultiplayer
                 byte flags = 0;
                 byte clipIdx = 0;
                 byte frameIdx = 0;
-                byte ident = 0;
+                byte ident = byte.MaxValue;
                 byte sprX = 128; // encoded sprite localPos.x (x*8+128)
                 if (TryGetLocalPlayerPosition(out pos))
                 {
@@ -8438,7 +8438,8 @@ namespace EtgMultiplayer
                     try
                     {
                         PlayerController pc = GameManager.Instance.PrimaryPlayer;
-                        ident = (byte)pc.characterIdentity;
+                        int character = (int)pc.characterIdentity;
+                        if ((uint)character <= MaxLobbyCharacterIdentity) ident = (byte)character;
                         tk2dBaseSprite ps = pc.sprite;
                         if (ps != null && ps.FlipX) flags |= FlagFlipX;
                         // R8.4: the shooter is the only authority on whether its own game is
@@ -8508,7 +8509,7 @@ namespace EtgMultiplayer
                 else SendHeartbeatBatch(pos, flags, clipIdx, frameIdx, sprX);
 
                 // announce our character whenever it changes (ghost rebuild hook)
-                if (type == MsgPlayerState && (ident != lastSentIdentity || identityAnnounceTimer >= 1f))
+                if (type == MsgPlayerState && ident != byte.MaxValue && (ident != lastSentIdentity || identityAnnounceTimer >= 1f))
                 {
                     identityAnnounceTimer = 0f;
                     bool changed = ident != lastSentIdentity;

@@ -276,6 +276,25 @@ namespace EtgMultiplayer
             Check(name + ".new-incarnation-admitted", Known(client, 1, 31));
         }
 
+        private static void CustomAppearanceIdentity()
+        {
+            EtgMultiplayerPlugin host = Host(), owner = Client(host), observer = Client(host);
+            owner.mySlot = 1;
+            owner.participantId = Person(1);
+            owner.localOriginBinding = 11;
+            foreach (byte character in new byte[] { 11, 42, 254 })
+            {
+                byte[] packet = owner.BuildIdentityPacket(1, character, Person(1));
+                Check("custom.producer." + character, packet != null);
+                host.sent.Clear();
+                host.HandleIdentityAnnouncement(packet, new PeerHandle { id = 101 });
+                Check("custom.host." + character, Known(host, 1, 11) && host.remotePlayers[1].charIdentity == character);
+                if (host.sent.Count != 0) observer.HandleIdentityAnnouncement(host.sent[0], observer.manualPeer);
+                Check("custom.relay." + character, Known(observer, 1, 11) && observer.remotePlayers[1].charIdentity == character);
+            }
+            Check("custom.unknown-is-not-character", owner.BuildIdentityPacket(1, 255, Person(1)) == null);
+        }
+
         private static void HostDeparture()
         {
             EtgMultiplayerPlugin host = Host(), owner = Client(host);
@@ -298,6 +317,7 @@ namespace EtgMultiplayer
                 Reconnect(false);
                 Reconnect(true);
                 HostDeparture();
+                CustomAppearanceIdentity();
             }
             catch (Exception error)
             {

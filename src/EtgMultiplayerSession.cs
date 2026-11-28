@@ -15,8 +15,8 @@ namespace EtgMultiplayer
         // 4：协议版本不符。设计 §8 要求"版本/必要内容不符 → 分配席位前拒绝"，
         // 拒绝必须是明确回执，不能让对端只看到连接超时。
         private const byte RejectReasonProtocol = 4;
-        // 设计 §5.3：服务端只接受已知角色 ID（客户端换角范围与 FoyerCharacterSelectFlag 过滤一致）。
-        private const byte MaxLobbyCharacterIdentity = 10;
+        // 0..10 are stock; 11..254 select local presentation only. 255 means unknown.
+        private const byte MaxLobbyCharacterIdentity = 254;
         public long characterIdentityRejects;
         private long contentManifestRejectsReceived;
         // R12（计划 14.3.2）：会话满而拒掉一个**新**参与者的次数。座位是留给原来那个人的
