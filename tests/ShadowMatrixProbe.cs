@@ -136,8 +136,10 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 #if MATRIX_SHOT_VISUAL
         InstallShotObservation(product);
 #endif
+#if !MATRIX_MENU_INPUT
         harmony.Patch(AccessTools.Method(typeof(PlayerController), "Update"),
             postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ConsumeInput"));
+#endif
 
         Require(File.Exists(Path.Combine(output, "save-preloader.txt"))
             && File.Exists(Path.Combine(output, "platform-preloader.txt")),
@@ -305,8 +307,12 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         if (role == "A") GameManager.Instance.InitializeForRunWithSeed(request.seed);
         FoyerGungeonDoor door = Read(mod, "foyerPartyDoor") as FoyerGungeonDoor;
         Require(door != null && door.specRigidbody != null, "foyerPartyDoor missing.");
+#if MATRIX_MENU_INPUT
+        yield return WalkToMenuTestEntrance(door);
+#else
         GameManager.Instance.PrimaryPlayer.WarpToPoint(door.specRigidbody.UnitCenter
             + Vector2.down * 1.5f + Vector2.right * (role == "A" ? -0.3f : 0.3f), false, true);
+#endif
 
         yield return Wait("native synchronized floor", delegate {
             GameManager gm = GameManager.Instance;
@@ -319,7 +325,7 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         }, 180f);
 
         player = GameManager.Instance.PrimaryPlayer;
-#if !MATRIX_SHOT_VISUAL
+#if !MATRIX_SHOT_VISUAL && !MATRIX_MENU_INPUT
         player.healthHaver.SetHealthMaximum(500f);
         player.healthHaver.ForceSetCurrentHealth(500f);
         player.healthHaver.Armor = 0f;
@@ -336,6 +342,9 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         yield return Barrier("window-ready");
         yield return Wait("both owned windows read back", delegate { return File.Exists(Path.Combine(root, "windows-positioned.ok")); }, 15f);
 
+#if MATRIX_MENU_INPUT
+        yield return RunMenuInput();
+#else
         RoomHandler room = player.CurrentRoom;
         Vector2 center = room.area.UnitCenter;
         Vector2 spot = center + (role == "A" ? new Vector2(-3.0f, 1.0f) : new Vector2(-3.0f, -1.5f));
@@ -511,6 +520,7 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 
         // Ensure players never drop dead during test
         player.healthHaver.ForceSetCurrentHealth(500f);
+#endif
 #endif
         yield return Barrier("done");
         yield return Hold(0.5f);

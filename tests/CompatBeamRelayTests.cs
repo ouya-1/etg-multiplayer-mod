@@ -46,7 +46,9 @@ namespace UnityEngine
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
     }
+    public struct Quaternion { public static Quaternion identity; }
 
     public struct Color32
     {
@@ -96,6 +98,7 @@ namespace UnityEngine
     public class Transform
     {
         public Transform parent;
+        public Quaternion localRotation;
         public Vector3 localPosition, position;
         public Vector3 TransformPoint(Vector3 local) { return new Vector3(position.x + local.x, position.y + local.y, position.z + local.z); }
     }
@@ -157,6 +160,7 @@ namespace UnityEngine
     public class GameObject : Object
     {
         public Gun gun;
+        public bool activeSelf = true;
         public bool activeInHierarchy = true;
         public int layer;
         public readonly Transform transform = new Transform();
@@ -165,6 +169,12 @@ namespace UnityEngine
 
         public GameObject() { }
         public GameObject(string n) { name = n; }
+        public void SetActive(bool active) { activeSelf = active; }
+        public T[] GetComponentsInChildren<T>(bool inactive) where T : class
+        {
+            return gun != null && gun.sprite != null && gun.sprite.renderer is T
+                ? new T[] { gun.sprite.renderer as T } : new T[0];
+        }
 
         public T GetComponent<T>() where T : class
         {
@@ -305,7 +315,7 @@ public class Projectile
 
 public class ProjectileModule
 {
-    public enum ShootStyle { SemiAutomatic, Charged, Beam }
+    public enum ShootStyle { SemiAutomatic, Charged, Beam, Automatic }
     public class Charge { public Projectile Projectile; }
     public ShootStyle shootStyle;
     public bool IsDuctTapeModule, isExternalAddedModule;
@@ -354,6 +364,14 @@ public class Gun : PickupObject
         gameObject.gun = this;
         encounterTrackable = new EncounterTrackable { EncounterGuid = "guid-" + id };
     }
+    public ProjectileModule DefaultModule { get { return RawSourceVolley == null ? singleModule : RawSourceVolley.projectiles[0]; } }
+    public bool HasShootStyle(ProjectileModule.ShootStyle s)
+    {
+        if (RawSourceVolley == null) return singleModule.shootStyle == s;
+        for (int i = 0; i < RawSourceVolley.projectiles.Count; i++)
+            if (RawSourceVolley.projectiles[i] != null && RawSourceVolley.projectiles[i].shootStyle == s) return true;
+        return false;
+    }
     public void Initialize(PlayerController owner) { CurrentOwner = owner; }
     public void CeaseAttack(bool force, object target) { ceased = true; }
 }
@@ -368,10 +386,12 @@ public class GameActor { }
 public class PlayerController : GameActor
 {
     public Gun CurrentGun;
+    public Gun CurrentSecondaryGun;
     public GunInventory inventory = new GunInventory();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
-    public Transform gunAttachPoint;
+    public Transform gunAttachPoint, secondaryPivot;
+    public Transform SecondaryGunPivot { get { return secondaryPivot ?? (secondaryPivot = new Transform { parent = gunAttachPoint != null ? gunAttachPoint.parent : null }); } }
 }
 public class PlayerSpaceshipController : PlayerController { }
 
@@ -446,7 +466,7 @@ namespace EtgMultiplayer
             public int assignedSlot;
             public byte charIdentity;
             public bool presFlip, presGunPlayed;
-            public ushort presGunId, remoteGunId, presGunAngle, remoteGunAngle;
+            public ushort presGunId, remoteGunId, presGunAngle, remoteGunAngle, remoteOperationId;
             public Vector2 presGunOffset, remoteGunOffset;
             public byte remoteGunState, remotePhase;
         }
@@ -461,6 +481,7 @@ namespace EtgMultiplayer
         private ShadowPeerRig CreateShadowPeerRig(Peer p, GameObject ghost) { return null; }
         private void SyncShadowBodyPosition(PlayerController pc, Vector3 pos) { }
         private void DriveShadowGun(ShadowPeerRig rig, Gun gun, ref bool wasFiring, Vector3 ghostPos, ushort aim, Vector2 offset, bool wantFire) { }
+        private void DriveShadowGun(int slot, ShadowPeerRig rig, Gun gun, ref bool wasFiring, ref ushort lastShot, Vector3 ghostPos, ushort aim, Vector2 offset, byte state, byte phase, ushort operationId) { }
         private RemoteWeaponDescriptor DescriptorFor(int slot) { return null; }
 
         private Projectile ResolveProjectilePrefab(NetworkProjectile shot, object owner)

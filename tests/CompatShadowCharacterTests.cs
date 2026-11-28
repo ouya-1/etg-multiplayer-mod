@@ -288,6 +288,7 @@ public class GameActor : MonoBehaviour
 
 public class PlayerController : GameActor
 {
+    public int PlayerIDX;
     public PlayableCharacters characterIdentity;
     public bool IsStealthed, IsPetting, IsUsingAlternateCostume;
     public List<PassiveItem> passiveItems;
@@ -380,11 +381,13 @@ namespace EtgMultiplayer
             public ushort remoteGunId = NoRemoteGun;
             public ushort presGunAngle;
             public ushort remoteGunAngle;
+            public ushort remoteOperationId;
             public Vector2 presGunOffset;
             public Vector2 remoteGunOffset;
         }
 
         private const ushort NoRemoteGun = 0xFFFF;
+        private const byte PhaseIdle = 0;
         private const byte PhaseFire = 1;
         private const byte PhaseCharge = 2;
         private const byte PhaseSlash = 3;
@@ -396,12 +399,22 @@ namespace EtgMultiplayer
             public byte state;
             public byte phase;
             public ushort angle;
+            public ushort operationId;
             public Vector2 offset;
         }
 
         private sealed class RemoteWeaponDescriptor
         {
+            public ushort gunId = NoRemoteGun;
             public ushort secondaryGunId = NoRemoteGun;
+            public Vector2 handAnchor;
+            public Vector2 secondaryHandAnchor;
+        }
+
+        private object pickupWireMap;
+        private static class CompatBeamRelayPolicy
+        {
+            public static bool CanDriveShadowPostMovement(object map, bool hasActive, int activeId, bool hasSec, int secId) { return false; }
         }
 
         private sealed class BoolSwitch
@@ -423,6 +436,8 @@ namespace EtgMultiplayer
         }
         private void DriveShadowGun(ShadowPeerRig rig, Gun gun, ref bool wasFiring,
             Vector3 ghostPos, ushort aimQuant, Vector2 handOffset, bool wantFire) { }
+        private void DriveShadowGun(int slot, ShadowPeerRig rig, Gun gun, ref bool wasFiring, ref ushort lastShot,
+            Vector3 ghostPos, ushort aimQuant, Vector2 handOffset, byte state, byte phase, ushort operationId) { }
 
         private static GameObject MakeCharacterPrefab(string tag, PlayableCharacters id, bool withPlayerController)
         {

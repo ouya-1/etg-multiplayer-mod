@@ -6,8 +6,9 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
 # Take complete product members, not hand-written copies of a guard or its callers.
-function Get-Members([string]$file, [string[]]$names, [string]$parent = 'EtgMultiplayerPlugin') {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src $file))).GetRoot()
+function Get-Members([string]$file, [string[]]$names, [string]$parent = 'EtgMultiplayerPlugin', [switch]$C384) {
+    $source = if ($C384) { (git -C $SourceRoot show "08b95ac0:src/$file") -join "`n" } else { [IO.File]::ReadAllText((Join-Path $src $file)) }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot()
     $type = @($tree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $parent })
     foreach ($name in $names) {
         $nodes = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name) })
@@ -18,8 +19,18 @@ function Get-Members([string]$file, [string[]]$names, [string]$parent = 'EtgMult
 $members = @(
     Get-Members 'EtgMultiplayerMod.cs' @('MaxPeers')
     Get-Members 'EtgMultiplayerIdentity.cs' @('LocalContentFingerprint','pickupWireMap','contentFingerprintReady','contentFingerprint','contentFingerprintDetail','contentFingerprintError')
-    Get-Members 'EtgMultiplayerWeapons.cs' @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseFire','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor')
-    Get-Members 'EtgMultiplayerShadowPlayer.cs' @('ShadowPeerRig','ShadowPlayerGunsEnabled','shadowActionDepth','shadowPeers','ShadowInvCurrentGunField','ShadowInvSecondaryGunField','ShadowInvGunsField','ShadowInvStowedField','TickShadowPlayer','EquipShadowGun','ShadowProjectileOwnerSet')
+    Get-Members 'EtgMultiplayerWeapons.cs' @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseFire','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor','RemoteGunVisual','remoteGunVisuals','remoteSecondaryGunVisuals','ShadowShotBit','ShadowShotPulse','primaryShot','MirrorGun','BrakeAngle180')
+    Get-Members 'EtgMultiplayerShadowPlayer.cs' @('ShadowPeerRig','ShadowPlayerGunsEnabled','shadowActionDepth','shadowPeers','shadowDriveErrorGunIds','ShadowInvCurrentGunField','ShadowInvSecondaryGunField','ShadowInvGunsField','ShadowInvStowedField','TickShadowPlayer','EquipShadowGun','DriveShadowGun','IsShadowPlayer','shadowPlayerSet','creatingShadowPlayer','shadowEffectDepth','ShadowEffectVoidPrefix','ShadowFilterAllPlayers','ShadowInputPrefix','ShadowGunShakePrefix','ShadowVibrationPrefix','ShadowReloadPrefix','ShadowProjectileOwnerSet')
+    Get-Members 'EtgMultiplayerShadowPlayer.cs' @('InstallShadowPlayerHooks','IsShadowBeam','shadowBeams','shadowEffectFrames','ShadowBeamEffectEnter','ShadowBeamEffectExit')
+    # Run the real C384 consumer with the new state byte as well as C384's original installer/equip/drive.
+    (Get-Members 'EtgMultiplayerShadowPlayer.cs' @('InstallShadowPlayerHooks','TickShadowPlayer','EquipShadowGun','DriveShadowGun') -C384) -creplace '(InstallShadowPlayerHooks|TickShadowPlayer|EquipShadowGun|DriveShadowGun)\(', 'C384$1('
+    # The rejected fix7 writer stretched real trigger bits for three samples. Execute both
+    # original hand branches; do not approximate that mistake by making up packet bytes.
+    $fix7 = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(((git -C $SourceRoot show 'd360c1d8:src/EtgMultiplayerWeapons.cs') -join "`n")).GetRoot()
+    $writer = $fix7.DescendantNodes() | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'WriteWeaponFooter'}
+    $latches = @($writer.Body.Statements | Where-Object {$_.Condition -and $_.Condition.ToString() -cin 'localPrimaryShotLatch > 0','localSecondaryShotLatch > 0'})
+    if ($latches.Count -ne 2) { throw 'Expected both original fix7 latch branches' }
+    'void Fix7Sample(Gun gunInHand,Gun secondaryInHand,ref int localPrimaryShotLatch,ref int localSecondaryShotLatch,ref bool localPrimaryShotNewEdge,ref bool localSecondaryShotNewEdge,ref ushort localOperationId,ref ushort localSecondaryOperationId,out byte state,out byte secondaryState,out byte phase,out byte secondaryPhase){Gun localPrimaryShotGun=gunInHand,localSecondaryShotGun=secondaryInHand;bool secondaryPresent=true;ushort primaryOpBefore=localOperationId,secondaryOpBefore=localSecondaryOperationId;phase=secondaryPhase=PhaseIdle;state=secondaryState=0;'+(($latches | ForEach-Object ToString) -join "`n")+'}'
     Get-Members 'EtgMultiplayerProjectiles.cs' @('NetworkProjectileReused','ProjectileMatches')
     Get-Members 'EtgMultiplayerPlayerShots.cs' @('CapturePlayerShotNative','PlayerShotSprite','DescribePlayerShot','DescribeGunShot','PlayerShotFrameMatches','TryGunShotModule','GunShotProjectileAt','ResolvePlayerShotPrefab','PlayerShotKey')
     Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('PlayerTrailStarted','PlayerChainLightningLinkUpdated','PlayerTrailSource','DiscoverLocalPlayerMeshes','DiscoverLocalPlayerMeshesArmListReuse','CaptureLocalPlayerMesh','ResolveLocalBeamGunId','genericBeamEncodeScratch','MaxPlayerMeshVertices','ReadQuadPattern','ValidQuadPattern','PlayerMeshFrame','LocalPlayerMesh','BuildPlayerMeshPacket','WriteMeshShort','MsgPlayerMesh','PlayerMeshHeaderSize','PlayerMeshVertexSize')
@@ -47,7 +58,7 @@ function Build-Fixture([string]$body, [string]$rules) {
 }
 try {
     Build-Fixture $projection $policy
-    foreach ($case in 'stock','warm','replaced','mixed','compat','equip','routes','modules','reuse') {
+    foreach ($case in 'stock','warm','replaced','mixed','compat','equip','routes','modules','reuse','isolate','c384-isolate','drive','c384-drive') {
         & $exe $case $slots
         if ($LASTEXITCODE) { throw "Shadow-gun fixture failed: $case" }
     }

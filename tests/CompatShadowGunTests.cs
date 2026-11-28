@@ -13,32 +13,62 @@ namespace HarmonyLib {
         public OpCode opcode; public object operand;
         public CodeInstruction(OpCode op, object arg = null) { opcode = op; operand = arg; }
     }
+    public class HarmonyMethod {
+        public MethodInfo method; public HarmonyMethod(MethodInfo m){method=m;} public HarmonyMethod(Type t,string name){method=t.GetMethod(name);}
+    }
+    public class Harmony {
+        static readonly Dictionary<MethodInfo,MethodInfo> before=new Dictionary<MethodInfo,MethodInfo>(),after=new Dictionary<MethodInfo,MethodInfo>();
+        public Harmony(){before.Clear();after.Clear();}
+        public void Patch(MethodInfo original,HarmonyMethod prefix=null,HarmonyMethod postfix=null,HarmonyMethod finalizer=null){
+            if(prefix!=null) before[original]=prefix.method; if(postfix!=null || finalizer!=null) after[original]=(postfix??finalizer).method;
+        }
+        public static bool Allows(Type t,string n,params object[] args){
+            MethodInfo hook;
+            if(!before.TryGetValue(AccessTools.Method(t,n),out hook)) return true;
+            ParameterInfo[] ps=hook.GetParameters();
+            object[] invokeArgs=new object[ps.Length];
+            for(int i=0;i<args.Length && i<ps.Length;i++) invokeArgs[i]=args[i];
+            return (bool)hook.Invoke(null,invokeArgs);
+        }
+        public static object InvokeHook(Type t,string n,bool end,object[] args){
+            MethodInfo hook;
+            if((end?after:before).TryGetValue(AccessTools.Method(t,n),out hook)) return hook.Invoke(null,args);
+            return null;
+        }
+    }
     static class AccessTools {
         const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
         public static FieldInfo Field(Type t, string name) { return t.GetField(name, All); }
         public static MethodInfo Method(Type t, string name) { return t.GetMethod(name, All); }
-        public static MethodInfo PropertySetter(Type t,string name) { return t.GetProperty(name,All).GetSetMethod(true); }
+        public static MethodInfo Method(Type t,string name,Type[] sig){return t.GetMethod(name,All,null,sig,null);}
+        public static MethodInfo DeclaredMethod(Type t,string name){return t.GetMethod(name,All|BindingFlags.DeclaredOnly);}
+        public static MethodInfo PropertyGetter(Type t,string n){return t.GetProperty(n,All).GetGetMethod(true);}
+        public static MethodInfo PropertySetter(Type t,string n){var p=t.GetProperty(n,All);return p==null?null:p.GetSetMethod(true);}
     }
 }
 namespace UnityEngine {
-    public struct Vector3 { public float x,y,z; public static Vector3 zero; }
+    public struct Vector3 { public float x,y,z; public static Vector3 zero; public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;} public static Vector3 operator +(Vector3 a,Vector3 b){return new Vector3(a.x+b.x,a.y+b.y,a.z+b.z);} }
+    public struct Quaternion { public static Quaternion identity; }
     public struct Color32 { public byte r,g,b,a; }
-    public struct Vector2 { public float x,y; public static Vector2 zero; }
-    public class Transform { public Transform parent; public Vector3 localPosition,position; }
+    public struct Vector2 { public float x,y; public static Vector2 zero; public Vector2(float x,float y){this.x=x;this.y=y;} public float sqrMagnitude {get{return x*x+y*y;}} public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);} }
+    public class Transform { public Transform parent; public Quaternion localRotation; public Vector3 localPosition,position; }
     public class GameObject {
-        public Gun gun; public bool activeInHierarchy = true; public readonly Transform transform = new Transform();
+        public Gun gun; public bool activeSelf=true; public bool activeInHierarchy = true; public readonly Transform transform = new Transform();
+        public GameObject(string name="") {} public void SetActive(bool active){activeSelf=active;}
+        public T[] GetComponentsInChildren<T>(bool inactive) where T:class {return new T[]{gun.sprite.renderer as T};}
         public T GetComponent<T>() where T:class { return gun as T; }
     }
-    public static class Object {
+    public class Object {
         public static readonly List<Gun> Clones = new List<Gun>();
         public static GameObject Instantiate(GameObject prefab) {
             Gun copy = new Gun(prefab.gun.PickupObjectId) { Original = prefab.gun };
+            copy.gameObject.activeSelf=prefab.activeSelf; copy.singleModule=prefab.gun.singleModule; copy.RawSourceVolley=prefab.gun.RawSourceVolley; copy.alternateVolley=prefab.gun.alternateVolley;
             Clones.Add(copy); return copy.gameObject;
         }
         public static void Destroy(GameObject go) { go.activeInHierarchy = false; }
     }
     public static class Time { public static int frameCount = 1; }
-    public static class Mathf { public static int FloorToInt(float n) { return (int)Math.Floor(n); } public static int RoundToInt(float n) { return (int)Math.Round(n); } }
+    public static class Mathf { public const float Deg2Rad=(float)(Math.PI/180); public static float Cos(float n){return (float)Math.Cos(n);} public static float Sin(float n){return (float)Math.Sin(n);} public static float Abs(float n){return Math.Abs(n);} public static int Max(int a,int b){return Math.Max(a,b);} public static int FloorToInt(float n) { return (int)Math.Floor(n); } public static int RoundToInt(float n) { return (int)Math.Round(n); } }
 }
 public struct IntVector2 {
     public IntVector2(int x,int y) { }
@@ -50,21 +80,30 @@ public struct IntVector2 {
 }
 public class RoomHandler { }
 public class Dungeon { public Dungeon data; public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 cell) { return null; } }
-public class GameManager { public static GameManager Instance = new GameManager(); public static bool HasInstance = true; public PlayerController PrimaryPlayer; public Dungeon Dungeon; }
+public class GameManager { public static GameManager Instance = new GameManager(); public static bool HasInstance = true; public PlayerController PrimaryPlayer; public Dungeon Dungeon;
+    public PlayerController[] cached; public PlayerController[] AllPlayers {get{var args=new object[]{cached,cached};Harmony.InvokeHook(typeof(GameManager),"get_AllPlayers",true,args);cached=(PlayerController[])args[1];return (PlayerController[])args[0];}} }
+public class BraveInput { public static int created; public static BraveInput GetInstanceForPlayer(int id){if(!Harmony.Allows(typeof(BraveInput),"GetInstanceForPlayer",id))return null;created++;return new BraveInput();} }
+public class ScreenShakeSettings {} public class CameraController { public void DoGunScreenShake(ScreenShakeSettings s,Vector2 v,Vector2? d,PlayerController p){} }
+public class PlayerStats {} public class CollisionData {} public class KnockbackDoer {} public class MinorBreakable {} public class MajorBreakable {} public class DeadlyDeadlyGoopManager {} public class Exploder {} public class ExplosionData {} public enum CoreDamageTypes {} public enum TrackedStats {} public class GameStatsManager {} public class Component {}
 public class Renderer { public bool enabled = true; }
 public class tk2dSpriteCollectionData { public string name = "fixture-collection"; }
 public class Mesh { public int vertexCount=4, subMeshCount=1; public int[] triangles={0,1,2,0,2,3}; }
 public class MeshFilter { public Mesh sharedMesh = new Mesh(); }
 public class tk2dBaseSprite {
-    public Renderer renderer = new Renderer(); public bool FlipX; public int spriteId; public GameObject gameObject = new GameObject();
+    public Renderer renderer = new Renderer(); public bool FlipX, FlipY; public int spriteId; public GameObject gameObject = new GameObject();
     public tk2dSpriteCollectionData Collection = DefaultCollection; public static readonly tk2dSpriteCollectionData DefaultCollection=new tk2dSpriteCollectionData();
     public MeshFilter filter = new MeshFilter(); public T GetComponent<T>() where T:class { return filter as T; }
 }
 public class tk2dTiledSprite : tk2dBaseSprite { }
-public class SpeculativeRigidbody { public Action<SpeculativeRigidbody,Vector2,IntVector2> OnPostRigidbodyMovement; public Projectile projectile; }
+public class SpeculativeRigidbody {
+    public PixelCollider HitboxPixelCollider; public class PixelCollider {public Vector3 UnitCenter;}
+    public Action<SpeculativeRigidbody,Vector2,IntVector2> OnPostRigidbodyMovement; public Projectile projectile; }
 public class TrailController { public SpeculativeRigidbody specRigidbody; public tk2dBaseSprite sprite = new tk2dBaseSprite(); public T GetComponent<T>() where T:class { return sprite as T; } }
 public class ChainLightningModifier { public Projectile projectile; }
-public class BeamController { public Gun Gun; }
+public class BeamController : UnityEngine.Object { public Gun Gun; public GameActor Owner; }
+public class BasicBeamController:BeamController{public void Update(){}public void LateUpdatePosition(){}public void FrameUpdate(){}public void HandleBeamFrame(){}}
+public class RaidenBeamController:BeamController{public void Update(){} public void LateUpdatePosition(){} public void HandleBeamFrame(){}}
+public class ReverseBeamController:BeamController{public void Update(){} public void LateUpdatePosition(){} public void HandleBeamFrame(){}}
 public class Projectile {
     public string name = "fixture-bullet"; public GameActor Owner; public Gun PossibleSourceGun; public BeamController beam;
     public tk2dBaseSprite sprite = new tk2dTiledSprite(); public GameObject gameObject = new GameObject(); public bool SkipDistanceElapsedCheck;
@@ -74,7 +113,7 @@ public class Projectile {
     public void GetComponentsInChildren<T>(bool inactive,List<T> list) where T:class { list.Add(sprite as T); }
 }
 public class ProjectileModule {
-    public enum ShootStyle { SemiAutomatic, Charged }
+    public enum ShootStyle { SemiAutomatic, Charged, Beam, Automatic }
     public class Charge { public Projectile Projectile; }
     public ShootStyle shootStyle; public bool IsDuctTapeModule,isExternalAddedModule; public List<Projectile> projectiles = new List<Projectile>();
     public Projectile finalProjectile; public List<Charge> chargeProjectiles; public ProjectileVolleyData finalVolley;
@@ -105,8 +144,27 @@ public class Gun : PickupObject {
     public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, ceased;
     public ProjectileVolleyData RawSourceVolley, alternateVolley; public ProjectileModule singleModule = new ProjectileModule();
     public Gun(int id) { PickupObjectId=id; gameObject.gun=this; encounterTrackable=new EncounterTrackable { EncounterGuid="guid-"+id }; }
+    public Transform transform {get{return gameObject.transform;}}
+    public ProjectileModule DefaultModule {get{return RawSourceVolley==null?singleModule:RawSourceVolley.projectiles[0];}}
+    public bool HasShootStyle(ProjectileModule.ShootStyle s){return RawSourceVolley==null?singleModule.shootStyle==s:RawSourceVolley.projectiles.Any(m=>m!=null && m.shootStyle==s);}
+    public int ammo,AdjustedMaxAmmo,ClipCapacity,ClipShotsRemaining,attacks,continues,stops;
+    public bool IsFiring,IsReloading,shakeBeforeProjectile,throwOnAttack;
+    public Vector3 lastBirth; float angle; float barrelY=0.25f;
+    public void HandleSpriteFlip(bool mirror){sprite.FlipY=mirror;barrelY=mirror?-0.25f:0.25f;transform.localPosition=new Vector3(.25f,.25f,0);}
+    public void HandleAimRotation(Vector3 target,bool mouse,float blend){var hand=transform.parent.position;angle=(float)Math.Atan2(target.y-hand.y,target.x-hand.x);}
+    public void Attack(object a,object b){
+        if(!gameObject.activeSelf) return;
+        if(throwOnAttack) throw new InvalidOperationException("unexpected gun attack failure");
+        if(shakeBeforeProjectile && Harmony.Allows(typeof(CameraController),"DoGunScreenShake",null,default(Vector2),null,CurrentOwner)) throw new InvalidOperationException("shadow vibration before projectile");
+        attacks++; IsFiring=true;
+        Vector3 origin=transform.parent.position+transform.localPosition;
+        lastBirth=origin+new Vector3(Mathf.Cos(angle)-barrelY*Mathf.Sin(angle),Mathf.Sin(angle)+barrelY*Mathf.Cos(angle),0);
+    }
+    public void ContinueAttack(bool held,object p){continues++;}
+    public void MoveBulletsIntoClip(int amount){ClipShotsRemaining=amount;} public void ClearReloadData(){IsReloading=false;}
     public void Initialize(PlayerController owner) { CurrentOwner=owner; }
-    public void CeaseAttack(bool force, object target) { ceased=true; }
+    public void CeaseAttack(bool force, object target) { ceased=true;stops++;IsFiring=false; }
+    public bool Reload(){return true;}
 }
 public class GunInventory {
     public Gun m_currentGun, m_currentSecondaryGun; public List<Gun> m_guns = new List<Gun>();
@@ -114,9 +172,12 @@ public class GunInventory {
 }
 public class GameActor { }
 public class PlayerController : GameActor {
-    public GunInventory inventory = new GunInventory(); public Transform gunAttachPoint;
+    public int PlayerIDX; public bool IsPrimaryPlayer {get{return PlayerIDX==0;}} public Vector2 unadjustedAimPoint;
+    public GunInventory inventory = new GunInventory(); public Transform gunAttachPoint, secondaryPivot;
+    public Transform SecondaryGunPivot {get{return secondaryPivot??(secondaryPivot=new Transform{parent=gunAttachPoint.parent});}}
     public Gun CurrentGun { get { return inventory.m_currentGun; } }
     public Gun CurrentSecondaryGun { get { return inventory.m_currentSecondaryGun; } }
+    public void DoVibration(){} public void DoScreenShakeVibration(){} public void DoSustainedVibration(){}
     public tk2dBaseSprite sprite; public SpeculativeRigidbody specRigidbody;
 }
 public class PlayerSpaceshipController : PlayerController { }
@@ -155,15 +216,14 @@ namespace EtgMultiplayer {
         sealed class Switch { public bool Value = true; } Switch cfgShadowPlayerGuns = new Switch();
         static void LogBoth(string s) { }
         // Irrelevant room/physics and gun mechanics, not slot selection, equip, or inventory.
-        sealed class Peer { public byte assignedSlot=1,charIdentity,remoteGunState,remotePhase; public bool presGunPlayed,presFlip; public ushort presGunId,remoteGunId,presGunAngle,remoteGunAngle; public Vector2 presGunOffset,remoteGunOffset; }
+        sealed class Peer { public byte assignedSlot=1,charIdentity,remoteGunState,remotePhase; public bool presGunPlayed,presFlip; public ushort remoteOperationId,presGunId,remoteGunId,presGunAngle,remoteGunAngle; public Vector2 presGunOffset,remoteGunOffset; }
         readonly Dictionary<int,RemoteSecondarySample> remoteSecondarySamples = new Dictionary<int,RemoteSecondarySample>();
         readonly RemoteWeaponDescriptor desc = new RemoteWeaponDescriptor(); RemoteWeaponDescriptor DescriptorFor(int slot) { return desc; }
         static FieldInfo ShadowCurrentRoomField; static bool GhostWantsShip() { return false; }
         void DestroyShadowPeer(int slot) { shadowPeers.Remove(slot); }
         ShadowPeerRig CreateShadowPeerRig(Peer p,GameObject ghost) { return new ShadowPeerRig { pc = new PlayerController(), root = new GameObject(), charIdentity=p.charIdentity }; }
         static void PruneDeadShadowObjects() {} static void SyncShadowBodyPosition(PlayerController pc, Vector3 position) {}
-        static void DriveShadowGun(ShadowPeerRig rig, Gun gun, ref bool fired, Vector3 pos, ushort aim, Vector2 offset, bool fire) {}
-        static bool IsShadowPlayer(GameActor p) { return false; } static void NeutralizeShadowProjectile(Projectile p) { throw new Exception("unexpected shadow projectile"); }
+        static void NeutralizeShadowProjectile(Projectile p) { throw new Exception("unexpected shadow projectile"); }
         static void ForgetShadowProjectile(Projectile p) {} void RetireProjectileReflectionLease(Projectile p) {} void RetireHostProjectileReflection(Projectile p) {}
         readonly Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>(); void RemoveHostProjectile(uint id) {}
         void ForgetLocalPlayerShot(Projectile p,bool end) { localPlayerShots.Remove(p); } void ForgetReusedPlayerMeshes(Projectile p) {}
@@ -400,12 +460,102 @@ namespace EtgMultiplayer {
             shotsSent.Clear(); CapturePlayerShotNative(inFlight,new PlayerShotProductionContext {player=player});
             Check(shotsSent.Count==0,"gun-destruction-does-not-start-0x77");
         }
+        void ShadowIsolation(string slots, bool old) {
+            var db=Mixed(slots);
+            var hooks=new Harmony(); if(old) C384InstallShadowPlayerHooks(hooks); else InstallShadowPlayerHooks(hooks);
+            var local=new PlayerController(); // both real gamepads must survive a shadow
+            var coop=new PlayerController{PlayerIDX=1}; var shadow=new PlayerController{PlayerIDX=-1}; shadowPlayerSet.Add(shadow);
+            var gm=GameManager.Instance; gm.cached=new[]{coop,shadow,local}; var roster=gm.AllPlayers;
+            Check(old ? roster.Contains(shadow) : roster.SequenceEqual(new[]{local,coop}) && ReferenceEquals(roster,gm.AllPlayers),"native-roster-and-cache/old="+old);
+            foreach(var p in roster) BraveInput.GetInstanceForPlayer(p.PlayerIDX);
+            Check(BraveInput.created==(old?3:2),"native-ui-input-enumeration/old="+old);
+            Check((BraveInput.GetInstanceForPlayer(-1)!=null)==old && BraveInput.GetInstanceForPlayer(1)!=null,"negative-vs-real-input/old="+old);
+            var rig=new ShadowPeerRig{pc=shadow,root=new GameObject()}; var gun=new Gun(2){CurrentOwner=shadow,shakeBeforeProjectile=true};gun.transform.parent=new Transform();
+            bool failed=false;try { if(old) C384DriveShadowGun(rig,gun,ref rig.wasFiring,Vector3.zero,0,Vector2.zero,true);
+                else DriveShadowGun(1,rig,gun,ref rig.wasFiring,ref rig.lastPrimaryShot,Vector3.zero,0,Vector2.zero,1,PhaseFire,1);
+            } catch(InvalidOperationException ex){if(ex.Message!="shadow vibration before projectile")throw;failed=true;}
+            Check(failed==old && gun.attacks==(old?0:1) && shadowActionDepth==0,"gun-shake-must-not-abort-before-bullet/old="+old);
+            if(!old) {
+                var badGun=new Gun(99){CurrentOwner=shadow,throwOnAttack=true};badGun.transform.parent=new Transform();
+                bool badFired=false; ushort badShot=0;
+                DriveShadowGun(1,rig,badGun,ref badFired,ref badShot,Vector3.zero,0,Vector2.zero,1,PhaseFire,1);
+                Check(shadowDriveErrorGunIds.Contains(99) && shadowActionDepth==0,"drive-exception-contained-and-logged-once");
+            }
+            Check(Harmony.Allows(typeof(CameraController),"DoGunScreenShake",null,default(Vector2),null,local) && Harmony.Allows(typeof(PlayerController),"DoVibration",local)
+                && Harmony.Allows(typeof(PlayerController),"DoVibration",shadow)==old && Harmony.Allows(typeof(Gun),"Reload",gun)==old,"feedback-owned-by-real-player/old="+old);
+            foreach(var beam in new BeamController[]{new BasicBeamController{Gun=new Gun(Safe)},new RaidenBeamController{Gun=new Gun(Safe)},new ReverseBeamController{Gun=new Gun(Safe)}}) {
+                shadowBeams.Add(beam); object[] args={beam}; Harmony.InvokeHook(beam.GetType(),"LateUpdatePosition",false,args);
+                Check(ShadowEffectVoidPrefix()==old,"beam-frame-effects/"+beam.GetType().Name+"/old="+old);
+                Harmony.InvokeHook(beam.GetType(),"LateUpdatePosition",true,args);Check(ShadowEffectVoidPrefix(),"beam-finalizer-restores-real-effects");
+            }
+            if(!old) {
+                var unapproved=new BasicBeamController{Gun=new Gun(999),Owner=shadow}; shadowBeams.Add(unapproved);
+                object allow=Harmony.InvokeHook(typeof(BasicBeamController),"LateUpdatePosition",false,new object[]{unapproved});
+                Check(allow is bool && !(bool)allow && ShadowEffectVoidPrefix(),"unapproved-beam-blocked-by-pr14-red-light-3");
+            }
+        }
+        void ShadowDriveCase(string slots,bool old) {
+            var db=Mixed(slots); var main=(Gun)db.Objects[Safe]; var off=(Gun)db.Objects[0];
+            main.gameObject.activeSelf=false; main.RawSourceVolley=new ProjectileVolleyData{projectiles=new List<ProjectileModule>{main.singleModule,new ProjectileModule{shootStyle=ProjectileModule.ShootStyle.Beam}}};
+            var peer=new Peer{remoteGunId=Safe,remoteGunState=1,remoteGunAngle=32768,remoteGunOffset=new Vector2(2,3)};
+            var ghost=new GameObject(); ghost.transform.position=new Vector3(5,4,0);desc.secondaryGunId=0;
+            remoteSecondarySamples[1]=new RemoteSecondarySample{present=true,state=1,angle=0,offset=new Vector2(-1,2)};
+            Action tick=()=>{if(old)C384TickShadowPlayer(peer,ghost);else TickShadowPlayer(peer,ghost);}; tick();
+            var rig=shadowPeers[1]; var gun=rig.activeGun; var second=rig.secondaryGun;
+            Check(gun.gameObject.activeSelf==!old && !gun.sprite.renderer.enabled,"inactive-prefab-activated-hidden/old="+old);
+            Check((gun.transform.parent!=second.transform.parent)==!old,"independent-pivots/old="+old);
+            Check((Math.Abs(gun.lastBirth.x-6)<.001 && Math.Abs(gun.lastBirth.y-7.25)<.001 && gun.sprite.FlipY)==!old,"rotated-mirrored-birth/old="+old);
+            Check((Math.Abs(second.lastBirth.x-5)<.001 && Math.Abs(second.lastBirth.y-6.25)<.001)==!old,"offhand-world-birth/old="+old);
+            gun.gameObject.SetActive(true); gun.IsFiring=false;int before=gun.attacks;tick();
+            Check(gun.attacks-before==(old?0:1),"nondefault-beam-restarted/old="+old);
+            main.RawSourceVolley=gun.RawSourceVolley=null; gun.singleModule.shootStyle=ProjectileModule.ShootStyle.Automatic;
+            peer.remoteGunState=0;remoteSecondarySamples[1]=new RemoteSecondarySample{present=true};tick();
+            var player=LocalPlayer(main,off); var p=new Projectile(); Fire(player,main,p);Fire(player,off,new Projectile());
+            ushort id=0,secId=0;before=gun.attacks;int secBefore=second.attacks,cont=gun.continues;
+            for(int i=0;i<4;i++) {
+                byte state=primaryShot.Sample(main,PhaseIdle,ref id,id),other=secondaryShot.Sample(off,PhaseIdle,ref secId,secId);
+                Check(state==(i<3?128:0) && other==state && id==1 && secId==1,"one-operation-three-retries-no-held/"+i);
+                peer.remoteGunState=state;peer.remoteOperationId=id;remoteSecondarySamples[1]=new RemoteSecondarySample{present=true,state=other,operationId=secId};
+                tick();tick();
+            }
+            Check(gun.attacks-before==(old?0:1) && second.attacks-secBefore==(old?0:1) && gun.continues==cont && !gun.IsFiring,"one-fast-tap-per-hand-or-old-reader-ignores-marker/old="+old);
+            if(old) {
+                int a=3,b=3;bool ae=true,be=true;before=gun.attacks;cont=gun.continues;
+                second.singleModule.shootStyle=ProjectileModule.ShootStyle.Automatic;int offContinues=second.continues;
+                for(int i=0;i<4;i++) {
+                    byte s,os,ph,oph;Fix7Sample(main,off,ref a,ref b,ref ae,ref be,ref id,ref secId,out s,out os,out ph,out oph);
+                    peer.remoteGunState=s;peer.remotePhase=ph;peer.remoteOperationId=id;
+                    remoteSecondarySamples[1]=new RemoteSecondarySample{present=true,state=os,phase=oph,operationId=secId};tick();
+                }
+                Check(gun.attacks==before+1 && gun.continues==cont+2 && second.continues==offContinues+2 && !gun.IsFiring,"fix7-real-writer-continued-both-released-automatic-guns");
+            } else {
+                desc.gunId=Safe;desc.handAnchor=new Vector2(2,3);desc.secondaryHandAnchor=new Vector2(-1,2);
+                peer.remoteGunOffset=Vector2.zero;peer.remoteGunAngle=16384;peer.remoteOperationId++;
+                remoteGunVisuals[1]=new RemoteGunVisual{drawReady=true,gunId=Safe,mirrored=true};
+                remoteSecondaryGunVisuals[1]=new RemoteGunVisual{drawReady=true,gunId=0,mirrored=false};
+                remoteSecondarySamples[1]=new RemoteSecondarySample{present=true,state=ShadowShotBit,operationId=(ushort)(secId+1),angle=16384};
+                gun.sprite.FlipY=false;peer.remoteGunState=ShadowShotBit;tick();
+                Check(gun.sprite.FlipY && !second.sprite.FlipY && gun.transform.parent.position.x==7 && second.transform.parent.position.x==4,"descriptor-anchors-and-independent-visual-hysteresis");
+                before++;secId++;remoteSecondarySamples[1]=new RemoteSecondarySample{present=true};
+                peer.remoteOperationId++;peer.remoteGunState=0;tick();Check(gun.attacks-before==1,"legacy-id-without-shot-bit-not-a-shot");
+                peer.remoteGunState=1;before=gun.attacks;tick();tick();peer.remoteGunState=0;tick();
+                Check(gun.attacks==before+1 && gun.continues==cont+1 && !gun.IsFiring,"real-automatic-hold-continues-then-stops");
+                Time.frameCount++;Fire(player,off,new Projectile());Time.frameCount++;Fire(player,off,new Projectile());
+                secBefore=second.attacks;
+                for(int i=0;i<3;i++){byte state=secondaryShot.Sample(off,PhaseIdle,ref secId,secId);remoteSecondarySamples[1]=new RemoteSecondarySample{present=true,state=state,operationId=secId};tick();}
+                Check(second.attacks==secBefore+2 && !second.IsFiring,"two-taps-between-poses-no-volley-duplicates");
+                Time.frameCount++;Fire(player,off,new Projectile());Check(secondaryShot.Sample(main,PhaseIdle,ref secId,secId)==0 && secondaryShot.Sample(off,PhaseIdle,ref secId,secId)==0,"swap-drops-unpublished-shot");
+                Time.frameCount++;Fire(player,off,new Projectile());Check(secondaryShot.Sample(off,PhaseReload,ref secId,secId)==0 && secondaryShot.Sample(off,PhaseIdle,ref secId,secId)==0,"reload-not-an-attack");
+            }
+        }
         static int Main(string[] args) {
             var plugin=new EtgMultiplayerPlugin(); Instance=plugin; string slots=args[1];
             switch(args[0]) {
                 case "stock":plugin.StockCase(slots,false);break; case "warm":plugin.StockCase(slots,true);break;
                 case "replaced":plugin.ReplacedCase(slots);break; case "mixed":plugin.PolicyCase(slots);break; case "compat":plugin.CompatibilityCase(slots);break;
                 case "equip":plugin.EquipCase(slots);break; case "routes":plugin.RoutesCase(slots);break;
+                case "isolate":case "c384-isolate":plugin.ShadowIsolation(slots,args[0].StartsWith("c384"));break;
+                case "drive":case "c384-drive":plugin.ShadowDriveCase(slots,args[0].StartsWith("c384"));break;
                 case "modules":plugin.ModuleCase(slots);break; case "reuse":plugin.ReuseCase(slots);break; default:throw new ArgumentException("unknown case");
             }
             Console.WriteLine("{0}: checks={1} failures={2}",args[0],checks,failures); return failures==0?0:1;

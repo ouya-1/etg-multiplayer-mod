@@ -257,7 +257,7 @@ try {
                 'lastLocalSecondaryGunId','lastLocalSecondaryBaseSprite','lastLocalSecondaryCollectionHash',
                 'lastLocalSecondaryContentHash','lastLocalSecondaryClipCount','lastLocalSecondaryPresent',
                 'localSecondarySwitches','secondaryPresenceSamples','secondaryFooterMisses','remoteSecondarySamplesReceived',
-                'descriptorResendAt','localOperationId','?localSecondaryOperationId','lastLocalPhase','lastSecondaryPhase',
+                'descriptorResendAt','localOperationId','?localSecondaryOperationId','?ShadowShotBit','?ShadowShotPulse','?primaryShot','lastLocalPhase','lastSecondaryPhase',
                 'gunSwitchedThisSample','localPhaseStartedAt','UpdateOperation','WriteWeaponFooter','IngestWeaponFooter',
                 'WeaponFooterValid','GunPhase','GunStateFlags','GunInHand','SlashPhase','SlashLatchSeconds',
                 'localSwordAnimWasPlaying','localSlashLatchUntil','localSlashUnobservableLogged','?localSwordGun',
