@@ -6,6 +6,8 @@ using EtgMultiplayer;
 
 public class PickupObject { public int PickupObjectId; }
 public class Gun : PickupObject { }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
 internal static class CompatWireMapTests
 {
     static int checks, failures;
@@ -43,6 +45,19 @@ internal static class CompatWireMapTests
         Check(current.HasExternal && !current.HasUnnamedExternal && prior.CatalogStamp==current.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"PR07 refuses PR06 external-equipment semantics");
         CompatCatalogHello.Write(offer,0,current.CatalogStamp,current.LayoutStamp);
         Check(!CompatCatalogHello.Matches(offer,0,true,prior.CatalogStamp,prior.LayoutStamp),"PR06 refuses PR07 external-equipment semantics");
+        stockTable[824]=new PlayerItem {PickupObjectId=824};
+        var active=CompatPickupWireMap.Build(stockTable,named);
+        stockTable[824]=new PassiveItem {PickupObjectId=824};
+        var passive=CompatPickupWireMap.Build(stockTable,named);
+        Check(active.CatalogStamp==passive.CatalogStamp && active.CatalogStamp==current.CatalogStamp,"PR05 disk stamp does not encode equipment class");
+        CompatCatalogHello.Write(offer,0,active.CatalogStamp,active.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,passive.CatalogStamp,passive.LayoutStamp),"active client and passive host refuse the same external key");
+        CompatCatalogHello.Write(offer,0,passive.CatalogStamp,passive.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,active.CatalogStamp,active.LayoutStamp),"passive client and active host refuse the same external key");
+        Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"non-equipment cannot impersonate the external passive");
+        stockTable[824]=new PassiveItem {PickupObjectId=824};
+        var twin=CompatPickupWireMap.Build(stockTable,named);
+        Check(CompatCatalogHello.Matches(offer,0,true,twin.CatalogStamp,twin.LayoutStamp),"same external passive still negotiates");
         Check(host.HasExternal && host.HasUnnamedExternal,"unknown-external-not-stock");
         var alternate=new CompatPickupCatalog(); alternate.Register("mod:A",827); alternate.Register("mod:Z",11);
         Check(CompatPickupWireMap.Build(a,alternate).CatalogStamp!=host.CatalogStamp,"same-ids-different-keys");
