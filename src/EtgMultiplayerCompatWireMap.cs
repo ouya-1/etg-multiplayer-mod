@@ -78,7 +78,8 @@ namespace EtgMultiplayer
             const ulong groundPickupWireIds = (1UL << 0) | (1UL << 1);
             const ulong weaponWireIds = 1UL << 2; // PR05 still used local gun IDs on these channels.
             const ulong equipmentWireIds = 1UL << 3; // PR06 still published local inventory and active-item IDs.
-            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds | equipmentWireIds;
+            const ulong worldItemWireIds = 1UL << 4; // NPC trades, personal rewards and live coins.
+            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds | equipmentWireIds | worldItemWireIds;
             return map;
         }
 

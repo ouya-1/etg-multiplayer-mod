@@ -45,6 +45,10 @@ internal static class CompatWireMapTests
         Check(current.HasExternal && !current.HasUnnamedExternal && prior.CatalogStamp==current.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"PR07 refuses PR06 external-equipment semantics");
         CompatCatalogHello.Write(offer,0,current.CatalogStamp,current.LayoutStamp);
         Check(!CompatCatalogHello.Matches(offer,0,true,prior.CatalogStamp,prior.LayoutStamp),"PR06 refuses PR07 external-equipment semantics");
+        var pr07 = Pr07PickupWireMap.Build(stockTable,named);
+        Check(pr07.CatalogStamp==current.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,pr07.CatalogStamp,pr07.LayoutStamp),"PR07 rejects PR08 external world-item semantics");
+        CompatCatalogHello.Write(offer,0,pr07.CatalogStamp,pr07.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,current.CatalogStamp,current.LayoutStamp),"PR08 rejects PR07 external world-item semantics");
         stockTable[824]=new PlayerItem {PickupObjectId=824};
         var active=CompatPickupWireMap.Build(stockTable,named);
         stockTable[824]=new PassiveItem {PickupObjectId=824};
