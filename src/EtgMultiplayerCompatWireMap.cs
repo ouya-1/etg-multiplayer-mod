@@ -27,6 +27,7 @@ namespace EtgMultiplayer
         internal bool HasUnnamedExternal { get; private set; }
         internal bool HasWideLocalIds { get; private set; }
         internal ulong CatalogStamp { get; private set; }
+        // Negotiated by wire slot: gameplay class and shadow policy, never a local slot number.
         internal ulong LayoutStamp { get; private set; }
         private readonly Dictionary<int,int> toWire = new Dictionary<int,int>();
         private readonly Dictionary<int,int> fromWire = new Dictionary<int,int>();
@@ -36,6 +37,7 @@ namespace EtgMultiplayer
         {
             var map = new CompatPickupWireMap();
             ulong stamp = CompatCatalogHello.Initial;
+            map.LayoutStamp = CompatCatalogHello.Initial;
             var external = new SortedDictionary<string,int>(StringComparer.Ordinal);
             for (int i = 0; i < items.Count; i++)
             {
@@ -49,6 +51,7 @@ namespace EtgMultiplayer
                     map.toWire.Add(i, i);
                     map.fromWire.Add(i, i);
                     stamp = CompatCatalogHello.Mix(stamp, i);
+                    map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, OnlineKind(item));
                 }
                 else if (catalog.TryGetKey(i, out key)) external.Add(key, i);
                 else map.HasUnnamedExternal = true;
@@ -56,38 +59,36 @@ namespace EtgMultiplayer
             // 0xffff stays available as a no-pickup sentinel. Never install a partial
             // table: which side truncates must not affect what a received ID means.
             if (external.Count > ushort.MaxValue - FirstExternal) return null;
-            // The old fingerprint cannot see missing non-gun stock. Only an intact
-            // stock layout (688 occupied slots) is representable by a legacy short offer.
+            // An incomplete stock table also needs stable references in recovery files.
             map.HasExternal = map.toWire.Count != 688 || external.Count != 0 || map.HasUnnamedExternal;
             map.CatalogStamp = CompatCatalogHello.Mix(stamp, external.Count);
-            map.LayoutStamp = CompatCatalogHello.Initial;
             int wire = FirstExternal;
             foreach (KeyValuePair<string,int> entry in external)
             {
                 map.CatalogStamp = CompatCatalogHello.AddKey(map.CatalogStamp, entry.Key);
                 PickupObject item = items[entry.Value];
                 map.CatalogStamp = CompatCatalogHello.Mix(map.CatalogStamp, item is Gun ? 1 : 0);
-                map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, entry.Value);
-                // These classes select different live handlers. Meta coins pay the local
-                // player natively; regular coins go through the team ledger.
-                CurrencyPickup coin = item as CurrencyPickup;
-                int kind = coin != null ? (coin.IsMetaCurrency ? 4 : 3) : item is PlayerItem ? 1 : item is PassiveItem ? 2 : 0;
-                map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, kind);
+                map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, OnlineKind(item));
                 map.toWire.Add(entry.Value, wire);
                 map.fromWire.Add(wire++, entry.Value);
             }
-            // Under C=383, the extended handshake must distinguish each partial batch
-            // from PR04's raw-ID semantics, even on the same installation layout.
-            // Bit 0 alone was the unmerged candidate without a directory trailer.
-            const ulong groundPickupWireIds = (1UL << 0) | (1UL << 1);
-            const ulong weaponWireIds = 1UL << 2; // PR05 still used local gun IDs on these channels.
-            const ulong equipmentWireIds = 1UL << 3; // PR06 still published local inventory and active-item IDs.
-            // Bit 4 was advertised by a published PR08 draft still sending raw world IDs.
-            const ulong worldItemWireIds = (1UL << 4) | (1UL << 5); // NPC, chest/punchout rewards and coins.
-            // PR09 first advertised bit 6 for stamped 0x0E bodies; bit 7 adds the ground Metronome gun link.
-            const ulong recoveryPickupRefs = (1UL << 6) | (1UL << 7);
-            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds | equipmentWireIds | worldItemWireIds | recoveryPickupRefs;
             return map;
+        }
+
+        // These categories select different handlers. In particular, the world ledger pays
+        // team coins, while meta currency is a personal pickup. Do not include CLR type names:
+        // adapters implementing the same category need not use the same subclass.
+        private static int OnlineKind(PickupObject item)
+        {
+            CurrencyPickup coin = item as CurrencyPickup;
+            if (coin != null) return coin.IsMetaCurrency ? 4 : 3;
+            if (item is HealthPickup) return 5;
+            if (item is AmmoPickup) return 6;
+            if (item is KeyBulletPickup) return 7;
+            if (item is SilencerItem) return 8;
+            if (item is NPCCellKeyItem) return 9;
+            if (item is Gun) return 10;
+            return item is PlayerItem ? 1 : item is PassiveItem ? 2 : 0;
         }
 
         internal int ToWirePickupId(int localId, bool gunOnly = false)
