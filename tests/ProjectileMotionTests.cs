@@ -756,7 +756,7 @@ namespace EtgMultiplayer
                         sends++;
                     }
                 }
-                Require(sends == 2, "Expected 2 seed sends then 0Hz across 3s straight flight, got " + sends);
+                Require(sends == 0, "Expected 0 follow-up sends (1 birth packet total) across 3s straight flight, got " + sends);
                 // 3.05s 时突然 90 度拐弯：超漂移立即发包，下一 tick 补发 1 个测速确认包，随后再次回到 0Hz。
                 Vector3 turnOrigin = new Vector3(30.0f, 0f, 0f);
                 int turnSends = 0;
