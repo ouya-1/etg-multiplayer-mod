@@ -197,7 +197,7 @@ namespace EtgMultiplayer
                     "Invalid recovery stat modifier.");
         }
 
-        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> items, byte kind)
+        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> items, byte kind, RecoveryPickupRefs refs = null)
         {
             writer.Write((ushort)items.Count);
             foreach (RecoveryEquipment item in items)
@@ -205,19 +205,19 @@ namespace EtgMultiplayer
                 RequireRecovery(item != null && item.state != null && item.state.kind == kind
                     && item.mergedGuns.Count <= 32 && (kind == 1 || item.mergedGuns.Count == 0),
                     "Invalid recovery equipment.");
-                byte[] state = EncodePickupState(item.state);
+                byte[] state = EncodeRecoveryPickupState(item.state, refs);
                 writer.Write((ushort)state.Length);
                 writer.Write(state);
                 writer.Write((byte)item.mergedGuns.Count);
                 foreach (int id in item.mergedGuns)
                 {
-                    RequireRecovery(id >= 0 && id <= ushort.MaxValue, "Invalid merged gun id.");
-                    writer.Write((ushort)id);
+                    if (refs == null) RequireRecovery((uint)id <= ushort.MaxValue, "Invalid merged gun id.");
+                    writer.Write((ushort)(refs == null ? id : refs.WriteId(id, 1)));
                 }
             }
         }
 
-        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> items, byte kind, int maximum)
+        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> items, byte kind, int maximum, RecoveryPickupRefs refs = null)
         {
             int count = reader.ReadUInt16();
             RequireRecovery(count <= maximum, "Too many recovery items.");
@@ -227,17 +227,22 @@ namespace EtgMultiplayer
                 RequireRecovery(length >= PickupStateMinimum && length <= MaxPickupStateBytes,
                     "Invalid recovery item length.");
                 byte[] encoded = reader.ReadBytes(length);
+                RequireRecovery(encoded.Length == length, "Truncated recovery item.");
                 RecoveryEquipment item = new RecoveryEquipment();
-                item.state = DecodePickupState(encoded, 0, length);
+                item.state = DecodeRecoveryPickupState(encoded, refs);
                 RequireRecovery(item.state != null && item.state.kind == kind, "Malformed recovery item.");
                 int merged = reader.ReadByte();
                 RequireRecovery(merged <= 32 && (kind == 1 || merged == 0), "Malformed merged gun list.");
-                for (int n = 0; n < merged; n++) item.mergedGuns.Add(reader.ReadUInt16());
+                for (int n = 0; n < merged; n++)
+                {
+                    int id = reader.ReadUInt16();
+                    item.mergedGuns.Add(refs == null ? id : refs.ReadId(id, 1));
+                }
                 items.Add(item);
             }
         }
 
-        private static byte[] EncodeRecoveryInventory(RecoveryInventory inventory)
+        private static byte[] EncodeRecoveryInventory(RecoveryInventory inventory, RecoveryPickupRefs refs = null)
         {
             ValidateRecoveryInventory(inventory);
             using (MemoryStream stream = new MemoryStream())
@@ -248,9 +253,9 @@ namespace EtgMultiplayer
                 writer.Write(inventory.health); writer.Write(inventory.armor);
                 writer.Write(inventory.keys); writer.Write(inventory.currency); writer.Write(inventory.blanks);
                 writer.Write(inventory.selectedGun); writer.Write(inventory.selectedItem);
-                WriteRecoveryEquipment(writer, inventory.guns, 1);
-                WriteRecoveryEquipment(writer, inventory.passives, 2);
-                WriteRecoveryEquipment(writer, inventory.actives, 3);
+                WriteRecoveryEquipment(writer, inventory.guns, 1, refs);
+                WriteRecoveryEquipment(writer, inventory.passives, 2, refs);
+                WriteRecoveryEquipment(writer, inventory.actives, 3, refs);
                 writer.Write((ushort)inventory.modifiers.Count);
                 foreach (StatModifier modifier in inventory.modifiers)
                 {
@@ -268,7 +273,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private static RecoveryInventory DecodeRecoveryInventory(byte[] encoded)
+        private static RecoveryInventory DecodeRecoveryInventory(byte[] encoded, RecoveryPickupRefs refs = null)
         {
             if (encoded == null || encoded.Length > MaxRecoveryBytes) return null;
             try
@@ -282,9 +287,9 @@ namespace EtgMultiplayer
                     result.health = reader.ReadSingle(); result.armor = reader.ReadSingle();
                     result.keys = reader.ReadInt32(); result.currency = reader.ReadInt32(); result.blanks = reader.ReadInt32();
                     result.selectedGun = reader.ReadInt32(); result.selectedItem = reader.ReadInt32();
-                    ReadRecoveryEquipment(reader, result.guns, 1, 128);
-                    ReadRecoveryEquipment(reader, result.passives, 2, 256);
-                    ReadRecoveryEquipment(reader, result.actives, 3, 32);
+                    ReadRecoveryEquipment(reader, result.guns, 1, 128, refs);
+                    ReadRecoveryEquipment(reader, result.passives, 2, 256, refs);
+                    ReadRecoveryEquipment(reader, result.actives, 3, 32, refs);
                     int modifiers = reader.ReadUInt16();
                     RequireRecovery(modifiers <= 256, "Too many recovery modifiers.");
                     for (int i = 0; i < modifiers; i++)
