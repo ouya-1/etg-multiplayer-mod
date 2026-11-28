@@ -385,6 +385,7 @@ namespace EtgMultiplayer
                 || type == ScarfMeshWire.Message
                 || type == PlayerCheeseWire.Message
                 || type == PlayerCardboardWire.Message
+                || type == MsgCompatProjectileImpactVfx
                 || type == MsgPlayerCigaretteState || type == MsgPlayerCigaretteEvent
                 || type == MsgPlayerDownwellAfterImageState || type == MsgPlayerDownwellAfterImageEvent
                 || type == MsgPlayerCosmic || type == MsgCompatPersistentVisual || type == MsgPlayerBattleStandardState
@@ -877,6 +878,8 @@ namespace EtgMultiplayer
             { HandleBlackHoleUplink(packet, connection); return; }
             if (packet[4] == MsgInstantSingleVisual)
             { HandleInstantSingleVisualUplink(packet, connection); return; }
+            if (packet[4] == MsgCompatProjectileImpactVfx)
+            { HandleCompatProjectileImpactVfxUplink(packet, connection); return; }
             if (packet[4] == PlayerDustWire.Message)
             { HandlePlayerDustUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerArmorDrop)

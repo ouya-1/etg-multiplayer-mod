@@ -427,6 +427,7 @@ namespace EtgMultiplayer
             Row(0x36, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgInstantSingleVisual"),
             Row(0x37, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CoopSignalWire.Message"),
             Row(0x3B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CompatAttachedVfxWire.Message"),
+            Row(0x3C, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCompatProjectileImpactVfx"),
             Row(0x67, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "ProjectileDestroyAudioWire.Message"),
             Row(0xDC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerDustWire.Message"),
             Row(0x6A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "NpcOxSourceWire.Message"),

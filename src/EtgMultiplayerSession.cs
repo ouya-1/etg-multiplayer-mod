@@ -415,6 +415,7 @@ namespace EtgMultiplayer
             ClearTalkingGun();
             ClearBlackHolePresentation();
             ClearInstantSingleVisual();
+            ClearCompatProjectileImpactVfx();
             if (reason != "slot-assignment")
             {
                 playerItemPoofSeen.Clear();
@@ -953,6 +954,7 @@ namespace EtgMultiplayer
             ClearTalkingGunSlot(connection.assignedSlot);
             ClearBlackHolePresentationSlot(connection.assignedSlot);
             ClearInstantSingleVisualSlot(connection.assignedSlot);
+            ClearCompatProjectileImpactVfxSlot(connection.assignedSlot);
             ReleasePeerOrigin(connection);
             ReleasePeerPoseNamespace(connection);
         }
@@ -972,6 +974,7 @@ namespace EtgMultiplayer
             ClearTalkingGunSlot(slot);
             ClearBlackHolePresentationSlot(slot);
             ClearInstantSingleVisualSlot(slot);
+            ClearCompatProjectileImpactVfxSlot(slot);
             ClearCompanionPetSlot(slot);
             if (IsClient)
             {
@@ -1048,6 +1051,7 @@ namespace EtgMultiplayer
             ClearTalkingGun();
             ClearBlackHolePresentation();
             ClearInstantSingleVisual();
+            ClearCompatProjectileImpactVfx();
             remotePlayers.Clear();
             playerItemPoofSeen.Clear();
             kickableKickAudioSeen.Clear();

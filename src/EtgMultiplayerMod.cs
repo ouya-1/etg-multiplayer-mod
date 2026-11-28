@@ -1512,6 +1512,8 @@ namespace EtgMultiplayer
                 InstallBlackHolePresentationHooks(h);
                 InstallInstantSingleHooks(h);
                 InstallInstantSingleVisualHooks(h);
+                try { InstallCompatProjectileImpactVfxHooks(h); }
+                catch (Exception ex) { LogBoth("CompatProjectileImpactVfx hooks failed: " + ex.Message); }
                 try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallBigShotgunPresentationHooks(h); }
@@ -5811,6 +5813,7 @@ namespace EtgMultiplayer
             ClearTalkingGun();
             ClearBlackHolePresentation();
             ClearInstantSingleVisual();
+            ClearCompatProjectileImpactVfx();
             // 尸体同步状态（认领/绑定/跟随者/移除墓碑）也是楼层级：换层或重开之后不许跟着进新楼层。
             ResetCorpseState("floor or session reset");
             // 敌人状态（待定记录 + 上次发过的样本）同样是楼层级。
@@ -7679,6 +7682,7 @@ namespace EtgMultiplayer
             else if (type == MsgTalkingGunState) { if (IsClient) ReceiveTalkingGun(data); }
             else if (type == MsgBlackHoleState || type == MsgBlackHoleEnd) { if (IsClient) ReceiveBlackHole(data); }
             else if (type == MsgInstantSingleVisual) { if (IsClient) ReceiveInstantSingleVisual(data); }
+            else if (type == MsgCompatProjectileImpactVfx) { if (IsClient) ReceiveCompatProjectileImpactVfx(data); }
             else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); }
             else if (type == MovingHazardWire.Message) { if (IsClient) HandleMovingHazards(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
@@ -8117,6 +8121,8 @@ namespace EtgMultiplayer
                     return BlackHolePresentationWire.Valid(data, ProtocolRevision);
                 case MsgInstantSingleVisual:
                     return InstantSingleVisualWire.Valid(data, ProtocolRevision);
+                case MsgCompatProjectileImpactVfx:
+                    return CompatProjectileImpactVfxWire.Valid(data, ProtocolRevision);
                 case MeduziCorpseWire.Message:
                     return MeduziCorpseWire.Valid(data, ProtocolRevision);
                 case MsgPlayerArmorDrop:
