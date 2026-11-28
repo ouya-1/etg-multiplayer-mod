@@ -1014,7 +1014,7 @@ namespace EtgMultiplayer
             Vector3 position = state.actor != null ? state.actor.transform.position : state.net;
             if (state.hasPublishedPosition && (position.x != state.publishedPosition.x
                 || position.y != state.publishedPosition.y || position.z != state.publishedPosition.z))
-                state.sampleSeq++;
+                state.sampleSeq = NextEnemySnapSeq();
             state.publishedPosition = position;
             state.hasPublishedPosition = true;
             // Existing database identities retain the protocol-67 dummy/body flag.

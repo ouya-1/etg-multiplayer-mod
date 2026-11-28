@@ -138,7 +138,7 @@ namespace EtgMultiplayer
         private const byte MsgFloorSync = 0x05;    // [8..11] int seed, [12..15] int floor number
         private const byte MsgIdentity = 0x06;     // [6] PlayableCharacters byte
         private const byte MsgLeaveSession = 0x7E;  // explicit cooperative leave
-        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 32B/enemy
+        private const byte MsgEnemySnap = 0x10;    // host->client: 12B hdr (with batchSeq), then variable 10..26B/enemy
         //   记录：id u16 | x i16(1/16) | y i16(1/16) | flags u8 | clip u8 | frame u8 |
         //   shadowSprite u8 | seq u32 | height f32 | gunRotation i16(1/16 degree) |
         //   gunFlags u8 (present/input/attachSide/FlipY/handsHigh) | gunHeightTier u8 | reserved u16 | clipFps f32 | rootTimeScale f32
@@ -321,18 +321,11 @@ namespace EtgMultiplayer
             sinceLastRx += dt;
             linkSilenceLastFrame = sinceLastRx;
         }
-        // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
-        // sequence.  The chunk cap keeps one datagram inside the plan's ~1200B
-        // payload target: 8 + 36*32 = 1160 bytes before the world envelope.
-        private const int EnemySnapshotRecordSize = 32;
-        // Derived from the wire budget, never hand-typed: 74 records were chosen when the
-        // envelope was smaller, and 74 * 16 + 8 = 1192 had been over MaxInnerPayload (1164)
-        // ever since - EnvelopeCodec.Write threw on every full chunk, which aborted the whole
-        // snapshot broadcast, so a room with enough enemies left every client with frozen
-        // replicas (measured: host built 555 chunks, a client read 68, 509 ArgumentExceptions
-        // on the host, and the party saw an empty room at 2B while 20 enemies rendered fine).
+        // Compact variable-length 0x10 format: 12B header (with packet-level batchSeq) +
+        // 10B base record + optMask optional tail (10..26B/enemy), dynamically packed <= 1164B.
+        private const int EnemySnapshotRecordSize = EnemySnapWire.BaseRecordSize;
         private const int EnemySnapshotChunkSize =
-            (WireProtocol.MaxInnerPayload - 8) / EnemySnapshotRecordSize;
+            (WireProtocol.MaxInnerPayload - EnemySnapWire.HeaderSize) / EnemySnapWire.BaseRecordSize;
         private const int WindowId = 0x474D;
         private const int MaxPeers = 3; // + host = 4 players
         private const int SeedFloorStride = 7919; // derive(floor) = hostSeed + floor*stride
@@ -860,6 +853,10 @@ namespace EtgMultiplayer
         // exhausted.  A refusal is an explicit error path (logged), never a wrap.
         private long enemyIdSpaceExhausted;
         private float enemySnapTimer;
+        private uint enemySnapBatchSeq;
+        private int lastActiveEnemySnapCount;
+        private float lastStateBackpressureAt = -100f;
+        private uint lastObservedDatagramLoss;
         private int unseenSnapWarnings;
         private bool spawningDummy;
         private bool currentRoomSealed;
@@ -1026,9 +1023,20 @@ namespace EtgMultiplayer
             public Vector2 smoothVel;
             public float hostSnapSentAt = -100f;
             public short hostSnapQuantX, hostSnapQuantY;
-            public byte hostSnapFlags, hostSnapClip, hostSnapFrame, hostSnapShadow, hostSnapBeamHold;
-            public float hostSnapHeight, hostSnapClipFps, hostSnapTimeScale;
+            public byte hostSnapFlags, hostSnapClip, hostSnapFrame;
+            public byte hostSnapShadow = EnemySnapWire.DefaultShadowSprite;
+            public byte hostSnapBeamHold;
+            public float hostSnapHeight, hostSnapClipFps;
+            public float hostSnapTimeScale = EnemySnapWire.DefaultTimeScale;
             public EnemyGunPose hostSnapGunPose;
+            // Host hot-path caches (zero GetComponent, zero reflection, zero GC per tick).
+            public GameObject hostShadowObject;
+            public tk2dBaseSprite hostShadowSprite;
+            public tk2dSpriteAnimation hostClipLibrary;
+            public tk2dSpriteAnimationClip hostLastClip;
+            public byte hostLastClipIdx;
+            public Dictionary<tk2dSpriteAnimationClip, byte> hostClipIndexMap;
+            public object hostWeaponCache;
             // #207：SnakeGuy vfx 子物体的独立相位（主机 = 最后发出的采样，客机 = 最后施加的采样；
             // seq wrap-safe）。Transform/Animator/Sprite 是两端的解析缓存；x/y/z/rot/scale 是线上
             // 量化后的 last-sent/last-applied 值，也是证据里子相位行的真源。
@@ -3599,8 +3607,8 @@ namespace EtgMultiplayer
                 enemySnapTimer -= dt;
                 if (enemySnapTimer <= 0f)
                 {
-                    enemySnapTimer = EnemySnapInterval;
                     BroadcastEnemySnap();
+                    enemySnapTimer = SelectCurrentEnemySnapInterval();
                 }
                 // #203：独立子物体相位的采样/广播（本票 GUID 的 vfx/shadow 路径/挂点 + clip 名
                 // + frame + 局部变换；10 Hz 与 0x10 同节拍，加法型、不改根通道）。
@@ -4194,11 +4202,16 @@ namespace EtgMultiplayer
             // #94：快照必须**先于**描述符与移除包发出。这一帧的 `alive` 里包含刚判死的那几具
             // （见上面 dead 分支），客机要先把它们的最终位置记进 `EnemyState`，才能让尸体停对地方；
             // 一旦移除包先到，客机会为这个 id 建墓碑，之后所有快照都被 `IsEnemyTombstoned` 丢弃。
+            lastActiveEnemySnapCount = alive.Count;
             scratchChangedEnemies.Clear();
             SampleAndFilterEnemySnapshots(alive, scratchChangedEnemies);
-            for (int start = 0; start < scratchChangedEnemies.Count; start += EnemySnapshotChunkSize)
-                BroadcastEnemySnapshotChunk(scratchChangedEnemies, start,
-                    Math.Min(EnemySnapshotChunkSize, scratchChangedEnemies.Count - start));
+            int snapStart = 0;
+            while (snapStart < scratchChangedEnemies.Count)
+            {
+                int count = PackEnemySnapshotChunkCount(scratchChangedEnemies, snapStart);
+                BroadcastEnemySnapshotChunk(scratchChangedEnemies, snapStart, count);
+                snapStart += count;
+            }
 
             for (int start = 0; start < removeIds.Count; start += 255)
             {
@@ -4231,6 +4244,84 @@ namespace EtgMultiplayer
             }
         }
 
+        private uint NextEnemySnapSeq()
+        {
+            enemySnapBatchSeq++;
+            if (enemySnapBatchSeq == 0u) enemySnapBatchSeq = 1u;
+            return enemySnapBatchSeq;
+        }
+
+        private float SelectCurrentEnemySnapInterval()
+        {
+            float now = Time.unscaledTime;
+            bool peerCongested = false;
+            uint totalLoss = 0u;
+            SteamSocketsTransport sockets = activeTransport as SteamSocketsTransport;
+            foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+            {
+                Peer peer = kv.Value;
+                if (peer == null || peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
+                if (sockets != null && sockets.IsPeerCongested(kv.Key)) peerCongested = true;
+                if (peer.hasDatagramBaseline) totalLoss += DatagramLossOf(peer);
+            }
+            if (totalLoss > lastObservedDatagramLoss)
+            {
+                lastObservedDatagramLoss = totalLoss;
+                lastStateBackpressureAt = now;
+            }
+            else if (totalLoss < lastObservedDatagramLoss)
+            {
+                lastObservedDatagramLoss = totalLoss;
+            }
+            return EnemySnapRatePolicy.SelectInterval(lastActiveEnemySnapCount, now, lastStateBackpressureAt, peerCongested);
+        }
+
+        private static byte ResolveHostClipIndex(EnemyState state, tk2dSpriteAnimation library, tk2dSpriteAnimationClip currentClip)
+        {
+            if (ReferenceEquals(library, state.hostClipLibrary) && ReferenceEquals(currentClip, state.hostLastClip))
+                return state.hostLastClipIdx;
+            if (!ReferenceEquals(library, state.hostClipLibrary))
+            {
+                state.hostClipLibrary = library;
+                state.hostLastClip = null;
+                state.hostLastClipIdx = 0;
+                if (state.hostClipIndexMap == null)
+                    state.hostClipIndexMap = new Dictionary<tk2dSpriteAnimationClip, byte>(32);
+                else
+                    state.hostClipIndexMap.Clear();
+                tk2dSpriteAnimationClip[] clips = library.clips;
+                int limit = clips.Length < 256 ? clips.Length : 256;
+                for (int k = 0; k < limit; k++)
+                {
+                    tk2dSpriteAnimationClip c = clips[k];
+                    if (c != null && !state.hostClipIndexMap.ContainsKey(c))
+                        state.hostClipIndexMap[c] = (byte)k;
+                }
+            }
+            byte idx;
+            if (!state.hostClipIndexMap.TryGetValue(currentClip, out idx)) idx = 0;
+            state.hostLastClip = currentClip;
+            state.hostLastClipIdx = idx;
+            return idx;
+        }
+
+        private static int PackEnemySnapshotChunkCount(List<KeyValuePair<int, EnemyState>> alive, int start)
+        {
+            int bytes = EnemySnapWire.HeaderSize;
+            int count = 0;
+            int maxCount = Math.Min(255, alive.Count - start);
+            for (int i = 0; i < maxCount; i++)
+            {
+                EnemyState state = alive[start + i].Value;
+                int recSize = EnemySnapWire.RecordSizeFor(state.hostSnapShadow, state.hostSnapHeight,
+                    state.hostSnapGunPose, state.hostSnapBeamHold, state.hostSnapClipFps, state.hostSnapTimeScale);
+                if (count > 0 && bytes + recSize > WireProtocol.MaxInnerPayload) break;
+                bytes += recSize;
+                count++;
+            }
+            return count;
+        }
+
         private void SampleAndFilterEnemySnapshots(List<KeyValuePair<int, EnemyState>> alive,
             List<KeyValuePair<int, EnemyState>> changed)
         {
@@ -4257,8 +4348,7 @@ namespace EtgMultiplayer
                     }
                     if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                     {
-                        int idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
-                        if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
+                        clipIdx = ResolveHostClipIndex(state, pa.Library, pa.CurrentClip);
                         frameIdx = (byte)Mathf.Clamp(pa.CurrentFrame, 0, 255);
                         clipFps = pa.ClipFps;
                     }
@@ -4270,16 +4360,21 @@ namespace EtgMultiplayer
                 bool visible = a.sprite != null && a.sprite.renderer != null
                     && a.sprite.renderer.enabled && a.sprite.gameObject.activeInHierarchy;
                 bool gunDrawn, handDrawn;
-                EnemyGunPose weaponPose = SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
+                EnemyGunPose weaponPose = SampleAuthorityWeaponRenderBits(state, a, out gunDrawn, out handDrawn);
                 byte snapFlags = (byte)((flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)
                     | (gunDrawn ? 0 : EnemySnapFlagGunHidden) | (handDrawn ? 0 : EnemySnapFlagHandHidden)
                     | (a.IsGone ? EnemySnapFlagGone : 0) | (inactive ? EnemySnapFlagInactive : 0)
                     | (a.HasBeenEngaged ? EnemySnapFlagEngaged : 0));
-                byte shadowSprite = 255;
+                byte shadowSprite = EnemySnapWire.DefaultShadowSprite;
                 try
                 {
-                    tk2dBaseSprite shadowSpriteObj = a.ShadowObject != null
-                        ? a.ShadowObject.GetComponent<tk2dBaseSprite>() : null;
+                    GameObject shadowObj = a.ShadowObject;
+                    if (shadowObj != state.hostShadowObject)
+                    {
+                        state.hostShadowObject = shadowObj;
+                        state.hostShadowSprite = shadowObj != null ? shadowObj.GetComponent<tk2dBaseSprite>() : null;
+                    }
+                    tk2dBaseSprite shadowSpriteObj = state.hostShadowSprite;
                     if (shadowSpriteObj != null) shadowSprite = (byte)Mathf.Clamp(shadowSpriteObj.spriteId, 0, 254);
                 }
                 catch { }
@@ -4288,20 +4383,18 @@ namespace EtgMultiplayer
                 float timeScale = a.LocalTimeScale;
 
                 bool posMoved = qx != state.hostSnapQuantX || qy != state.hostSnapQuantY;
-                bool dirty = !state.hasPublishedPosition
-                    || now - state.hostSnapSentAt >= EnemyIdleRefreshInterval
-                    || posMoved || state.hostSnapMoved
-                    || snapFlags != state.hostSnapFlags || clipIdx != state.hostSnapClip
-                    || frameIdx != state.hostSnapFrame || shadowSprite != state.hostSnapShadow
-                    || beamHold != state.hostSnapBeamHold
-                    || Mathf.Abs(height - state.hostSnapHeight) > 0.001f
-                    || Mathf.Abs(clipFps - state.hostSnapClipFps) > 0.01f
-                    || Mathf.Abs(timeScale - state.hostSnapTimeScale) > 0.001f
-                    || weaponPose.flags != state.hostSnapGunPose.flags
-                    || weaponPose.rotation != state.hostSnapGunPose.rotation
-                    || weaponPose.heightTier != state.hostSnapGunPose.heightTier
-                    || weaponPose.left != state.hostSnapGunPose.left
-                    || weaponPose.right != state.hostSnapGunPose.right;
+                bool dirty = EnemySnapWire.ShouldMarkDirty(
+                    state.hasPublishedPosition, now, state.hostSnapSentAt, EnemyIdleRefreshInterval,
+                    posMoved, state.hostSnapMoved,
+                    snapFlags, state.hostSnapFlags,
+                    clipIdx, state.hostSnapClip,
+                    frameIdx, state.hostSnapFrame,
+                    shadowSprite, state.hostSnapShadow,
+                    beamHold, state.hostSnapBeamHold,
+                    height, state.hostSnapHeight,
+                    clipFps, state.hostSnapClipFps,
+                    timeScale, state.hostSnapTimeScale,
+                    weaponPose, state.hostSnapGunPose);
                 if (!dirty) continue;
 
                 state.hostSnapSentAt = now;
@@ -4446,31 +4539,32 @@ namespace EtgMultiplayer
 
         private void BroadcastEnemySnapshotChunk(List<KeyValuePair<int, EnemyState>> alive, int start, int n)
         {
-            byte[] pkt = new byte[8 + EnemySnapshotRecordSize * n];
-            ProjectileWire.WriteUInt32(pkt, 0, Magic);
-            pkt[4] = MsgEnemySnap;
-            pkt[6] = (byte)n;
-            pkt[7] = ProtocolRevision;
-            snapChunksSent++;
-            int off = 8;
+            int totalBytes = EnemySnapWire.HeaderSize;
             for (int i = 0; i < n; i++)
             {
                 EnemyState state = alive[start + i].Value;
-                ProjectileWire.WriteUInt16(pkt, off, (ushort)alive[start + i].Key);
-                ProjectileWire.WriteUInt16(pkt, off + 2, unchecked((ushort)state.hostSnapQuantX));
-                ProjectileWire.WriteUInt16(pkt, off + 4, unchecked((ushort)state.hostSnapQuantY));
-                pkt[off + 6] = state.hostSnapFlags;
-                pkt[off + 7] = state.hostSnapClip;
-                pkt[off + 8] = state.hostSnapFrame;
-                pkt[off + 9] = state.hostSnapShadow;
-                ProjectileWire.WriteSingle(pkt, off + 14, state.hostSnapHeight);
-                state.hostSnapGunPose.Write(pkt, off);
-                pkt[off + 22] = state.hostSnapBeamHold;
-                ProjectileWire.WriteSingle(pkt, off + 24, state.hostSnapClipFps);
-                ProjectileWire.WriteSingle(pkt, off + 28, state.hostSnapTimeScale);
-                state.sampleSeq++;
-                ProjectileWire.WriteUInt32(pkt, off + 10, state.sampleSeq);
-                off += EnemySnapshotRecordSize;
+                totalBytes += EnemySnapWire.RecordSizeFor(state.hostSnapShadow, state.hostSnapHeight,
+                    state.hostSnapGunPose, state.hostSnapBeamHold, state.hostSnapClipFps, state.hostSnapTimeScale);
+            }
+            byte[] pkt = new byte[totalBytes];
+            uint batchSeq = NextEnemySnapSeq();
+            ProjectileWire.WriteUInt32(pkt, 0, Magic);
+            pkt[4] = MsgEnemySnap;
+            pkt[5] = 0;
+            pkt[6] = (byte)n;
+            pkt[7] = ProtocolRevision;
+            ProjectileWire.WriteUInt32(pkt, 8, batchSeq);
+            snapChunksSent++;
+            int off = EnemySnapWire.HeaderSize;
+            for (int i = 0; i < n; i++)
+            {
+                EnemyState state = alive[start + i].Value;
+                off = EnemySnapWire.WriteRecord(pkt, off,
+                    (ushort)alive[start + i].Key, state.hostSnapQuantX, state.hostSnapQuantY,
+                    state.hostSnapFlags, state.hostSnapClip, state.hostSnapFrame,
+                    state.hostSnapShadow, state.hostSnapHeight, state.hostSnapGunPose,
+                    state.hostSnapBeamHold, state.hostSnapClipFps, state.hostSnapTimeScale);
+                state.sampleSeq = batchSeq;
             }
             BroadcastWorldPacket(pkt);
         }
@@ -4614,9 +4708,16 @@ namespace EtgMultiplayer
         // sequence is not newer than the last one applied for that entity.
         private void HandleEnemySnap(byte[] data)
         {
+            if (data == null || data.Length < EnemySnapWire.HeaderSize || data[5] != 0)
+            {
+                ProfileInvalidPacket(MsgEnemySnap);
+                snapInvalidCount++;
+                return;
+            }
             ProfileEntityRecords(data[6]);
             float arrivalTime = SampleArrivalTime();
             int n = data[6];
+            uint batchSeq = BitConverter.ToUInt32(data, 8);
             int missing = 0;
             int invalid = 0;
             int stale = 0;
@@ -4625,15 +4726,36 @@ namespace EtgMultiplayer
                 LogBoth("snap rx #" + snapRxCount + ": n=" + n + ", tracked=" + enemyStates.Count +
                         ", hostAck=" + !listenFailed);
             int decoded = 0;
-            for (int off = 8; decoded < n && off + EnemySnapshotRecordSize <= data.Length; off += EnemySnapshotRecordSize)
+            int off = EnemySnapWire.HeaderSize;
+            for (int i = 0; i < n; i++)
             {
-                int id = BitConverter.ToUInt16(data, off);
-                byte flags = data[off + 6];
+                ushort id;
+                short qx, qy;
+                byte flags, clip, frame, shadowSprite;
+                float height, clipFps, timeScale;
+                EnemyGunPose gunPose;
+                bool beamHold, recordValid, undefined;
+                if (!EnemySnapWire.TryReadRecord(data, data.Length, ref off,
+                    out id, out qx, out qy, out flags, out clip, out frame,
+                    out shadowSprite, out height, out gunPose, out beamHold,
+                    out clipFps, out timeScale, out recordValid, out undefined))
+                {
+                    if (undefined) snapUndefinedFlagCount++;
+                    ProfileInvalidPacket(MsgEnemySnap);
+                    snapInvalidCount++;
+                    return;
+                }
+                if (!recordValid)
+                {
+                    if (undefined) snapUndefinedFlagCount++;
+                    invalid++;
+                    continue;
+                }
                 EnemySample s = GetEnemySample(decoded);
                 s.id = id;
-                s.seq = BitConverter.ToUInt32(data, off + 10);
-                s.x = BitConverter.ToInt16(data, off + 2) / 16f;
-                s.y = BitConverter.ToInt16(data, off + 4) / 16f;
+                s.seq = batchSeq;
+                s.x = qx / 16f;
+                s.y = qy / 16f;
                 s.flip = (flags & EnemySnapFlagFlip) != 0;
                 s.hittable = (flags & EnemySnapFlagHittable) != 0;
                 s.visible = (flags & EnemySnapFlagVisible) != 0;
@@ -4642,26 +4764,21 @@ namespace EtgMultiplayer
                 s.engaged = (flags & EnemySnapFlagEngaged) != 0;
                 s.gunHidden = (flags & EnemySnapFlagGunHidden) != 0;
                 s.handHidden = (flags & EnemySnapFlagHandHidden) != 0;
-                s.clip = data[off + 7];
-                s.beamHoldActive = (data[off + 22] & 1) != 0;
-                s.clipFps = ProjectileWire.ReadSingle(data, off + 24);
-                if (float.IsNaN(s.clipFps) || float.IsInfinity(s.clipFps)) { invalid++; continue; }
-                s.rootTimeScale = ProjectileWire.ReadSingle(data, off + 28);
-                if (float.IsNaN(s.rootTimeScale) || float.IsInfinity(s.rootTimeScale)
-                    || s.rootTimeScale < 0f) { invalid++; continue; }
-                s.frame = data[off + 8];
-                s.shadowSprite = data[off + 9];
-                float height = BitConverter.ToSingle(data, off + 14);
-                if (float.IsNaN(height) || float.IsInfinity(height)) { invalid++; continue; }
+                s.clip = clip;
+                s.frame = frame;
+                s.shadowSprite = shadowSprite;
                 s.height = height;
-                bool undefined;
-                if (!EnemyGunPose.Read(data, off, out s.gunPose, out undefined))
-                {
-                    if (undefined) snapUndefinedFlagCount++;
-                    invalid++;
-                    continue;
-                }
+                s.gunPose = gunPose;
+                s.beamHoldActive = beamHold;
+                s.clipFps = clipFps;
+                s.rootTimeScale = timeScale;
                 decoded++;
+            }
+            if (off != data.Length)
+            {
+                ProfileInvalidPacket(MsgEnemySnap);
+                snapInvalidCount++;
+                return;
             }
             if (invalid > 0) { ProfileInvalidPacket(MsgEnemySnap); snapInvalidCount += invalid; }
             for (int i = 0; i < decoded; i++)
@@ -7854,9 +7971,7 @@ namespace EtgMultiplayer
                 case MsgBossFlagProgressAck:
                     return BossFlagProgressPacketValid(data);
                 case MsgEnemySnap:
-                    return data[7] == ProtocolRevision
-                        && data[6] <= EnemySnapshotChunkSize
-                        && data.Length == 8 + EnemySnapshotRecordSize * data[6];
+                    return EnemySnapWire.IsCompletePacket(data, ProtocolRevision);
                 case MsgEnemyRemove:
                     // Exact length: a legacy 2B-per-entry reply must be
                     // rejected outright instead of being half-decoded.
@@ -9088,9 +9203,17 @@ namespace EtgMultiplayer
                 || result == SendResult.InvalidPacket || result == SendResult.Dropped)
             {
                 if (result == SendResult.NotConnected) sendNotConnected++;
-                else if (result == SendResult.WouldBlock) sendWouldBlock++;
+                else if (result == SendResult.WouldBlock)
+                {
+                    sendWouldBlock++;
+                    if (policy.Channel == ChannelId.State) lastStateBackpressureAt = Time.unscaledTime;
+                }
                 else if (result == SendResult.InvalidPacket) sendInvalidPackets++;
-                else sendDropped++;
+                else
+                {
+                    sendDropped++;
+                    if (policy.Channel == ChannelId.State) lastStateBackpressureAt = Time.unscaledTime;
+                }
                 if (result == SendResult.InvalidPacket
                     && (sendInvalidPackets == 1 || sendInvalidPackets % 500 == 0))
                     LogBoth("SEND REJECTED type=0x" + pkt[4].ToString("X2") + " len=" + pkt.Length
