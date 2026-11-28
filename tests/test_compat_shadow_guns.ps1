@@ -16,18 +16,18 @@ function Get-Members([string]$file, [string[]]$names, [string]$parent = 'EtgMult
     }
 }
 $members = @(
+    Get-Members 'EtgMultiplayerMod.cs' @('MaxPeers')
     Get-Members 'EtgMultiplayerIdentity.cs' @('LocalContentFingerprint','pickupWireMap','contentFingerprintReady','contentFingerprint','contentFingerprintDetail','contentFingerprintError')
     Get-Members 'EtgMultiplayerWeapons.cs' @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseFire','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor')
     Get-Members 'EtgMultiplayerShadowPlayer.cs' @('ShadowPeerRig','ShadowPlayerGunsEnabled','shadowActionDepth','shadowPeers','ShadowInvCurrentGunField','ShadowInvSecondaryGunField','ShadowInvGunsField','ShadowInvStowedField','TickShadowPlayer','EquipShadowGun','ShadowProjectileOwnerSet')
     Get-Members 'EtgMultiplayerProjectiles.cs' @('NetworkProjectileReused','ProjectileMatches')
     Get-Members 'EtgMultiplayerPlayerShots.cs' @('CapturePlayerShotNative','PlayerShotSprite','DescribePlayerShot','DescribeGunShot','PlayerShotFrameMatches','TryGunShotModule','GunShotProjectileAt','ResolvePlayerShotPrefab','PlayerShotKey')
-    Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('PlayerTrailStarted','PlayerChainLightningLinkUpdated','PlayerTrailSource','DiscoverLocalPlayerMeshes','DiscoverLocalPlayerMeshesArmListReuse','CaptureLocalPlayerMesh','MaxPlayerMeshVertices','ReadQuadPattern','ValidQuadPattern','PlayerMeshFrame','LocalPlayerMesh','BuildPlayerMeshPacket','WriteMeshShort','MsgPlayerMesh','PlayerMeshHeaderSize','PlayerMeshVertexSize')
+    Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('PlayerTrailStarted','PlayerChainLightningLinkUpdated','PlayerTrailSource','DiscoverLocalPlayerMeshes','DiscoverLocalPlayerMeshesArmListReuse','CaptureLocalPlayerMesh','ResolveLocalBeamGunId','genericBeamEncodeScratch','MaxPlayerMeshVertices','ReadQuadPattern','ValidQuadPattern','PlayerMeshFrame','LocalPlayerMesh','BuildPlayerMeshPacket','WriteMeshShort','MsgPlayerMesh','PlayerMeshHeaderSize','PlayerMeshVertexSize')
     Get-Members 'EtgMultiplayerPerfSwitches.cs' @('DiscoverLocalPlayerMeshesListReuse')
 )
 $manifest = Get-Members 'EtgMultiplayerProjectileDescriptor.cs' @('Fingerprint','Mix','HelloSize') 'ContentManifest'
 $policy = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerCompatShadowGuns.cs'))
-$whole = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatDiscovery.cs','EtgMultiplayerCompatCatalogHello.cs') | ForEach-Object { Join-Path $src $_ }
-$whole += Join-Path $src 'EtgMultiplayerCompatShotShellWire.cs'
+$whole = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatDiscovery.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatShotShellWire.cs','EtgMultiplayerCompatBeamRelay.cs') | ForEach-Object { Join-Path $src $_ }
 $whole += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
 $fixture = Join-Path $PSScriptRoot 'CompatShadowGunTests.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

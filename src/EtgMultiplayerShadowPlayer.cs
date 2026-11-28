@@ -410,13 +410,19 @@ namespace EtgMultiplayer
             }
         }
 
-        public static void ShadowBeamEffectEnter(BeamController __instance)
+        public static bool ShadowBeamEffectEnter(BeamController __instance)
         {
-            if (IsShadowBeam(__instance))
+            bool shadowOwned = IsShadowBeam(__instance) || (__instance != null && IsShadowPlayer(__instance.Owner));
+            if (shadowOwned)
             {
+                int beamGunId = __instance != null && __instance.Gun != null ? __instance.Gun.PickupObjectId : -1;
+                CompatPickupWireMap map = Instance != null ? Instance.pickupWireMap : null;
+                if (!CompatBeamRelayPolicy.AllowShadowBeamFrameUpdate(map, true, beamGunId))
+                    return false;
                 shadowEffectFrames.Add(__instance);
                 shadowEffectDepth++;
             }
+            return true;
         }
 
         public static void ShadowBeamEffectExit(BeamController __instance)
@@ -764,7 +770,10 @@ namespace EtgMultiplayer
                     secSample.angle, secSample.offset, wantSecondaryFire);
 
             if (rig.pc != null && rig.pc.specRigidbody != null
-                && rig.pc.specRigidbody.OnPostRigidbodyMovement != null)
+                && rig.pc.specRigidbody.OnPostRigidbodyMovement != null
+                && CompatBeamRelayPolicy.CanDriveShadowPostMovement(pickupWireMap,
+                    rig.activeGun != null, rig.activeGunId,
+                    rig.secondaryGun != null, rig.secondaryGunId))
             {
                 shadowActionDepth++;
                 try

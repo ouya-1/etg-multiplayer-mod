@@ -1,0 +1,126 @@
+#requires -Version 7.0
+param(
+    [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
+    [string]$BaselineCommit = ''
+)
+$ErrorActionPreference = 'Stop'
+$rootPath = (Resolve-Path -LiteralPath $SourceRoot).Path
+$src = Join-Path $rootPath 'src'
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+
+$isBaseline = -not [string]::IsNullOrEmpty($BaselineCommit)
+$out = Join-Path ([IO.Path]::GetTempPath()) ('etgm-beam-relay-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $out).Owner
+
+function Get-SourceText([string]$file) {
+    if (-not $isBaseline) {
+        return [IO.File]::ReadAllText((Join-Path $src $file))
+    }
+    $lines = & git -C $rootPath show ($BaselineCommit + ':src/' + $file)
+    if ($LASTEXITCODE -ne 0) { throw "Baseline source missing: $BaselineCommit:src/$file" }
+    return ($lines -join "`n")
+}
+
+function Get-Members([string]$file, [string[]]$names, [string]$parent = 'EtgMultiplayerPlugin') {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-SourceText $file)).GetRoot()
+    $type = @($tree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $parent })
+    $seen = New-Object 'System.Collections.Generic.HashSet[object]'
+    foreach ($name in $names) {
+        $nodes = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name) })
+        if ($nodes.Count -ne 1) { throw "Expected one $parent.$name in $file (found $($nodes.Count))" }
+        if ($seen.Add($nodes[0])) { $nodes[0].ToString() }
+    }
+}
+
+$meshMembers = @(
+    'MsgPlayerMesh','MsgPlayerMeshEnds','PlayerMeshHeaderSize','PlayerMeshVertexSize',
+    'PlayerMeshChunkVertices','MaxPlayerMeshVertices','PlayerMeshVertexBytes','MaxPendingPlayerMeshBytes',
+    'pendingPlayerMeshBytes','supersededPlayerMeshes','rejectedMeshSequences','supersededPlayerMeshBytes',
+    'PendingMeshReassemblySeconds','supersededMeshCompletions','supersededMeshEvictions',
+    'meshConflictRejects','meshStaleCompletions','localPlayerMeshes','localPlayerTrails',
+    'pendingPlayerMeshes','teammateMeshes','endedPlayerMeshes','pendingPlayerMeshEnds',
+    'unresolvedPlayerMeshes','scratchTrailSnapshot','scratchMeshSnapshot','scratchMeshEndSnapshot',
+    'scratchMeshEndIds','scratchPendingMeshSnapshot','scratchSupersededMeshSnapshot',
+    'scratchTeammateMeshSnapshot','perfArmsSpriteScratch','meshQueuedSendBytes','meshServiceCursor','nextPlayerMeshId','playerMeshSequence',
+    'playerMeshTimer','playerMeshFramesReceived','playerMeshBytesSent',
+    'PlayerMeshFrame','LocalPlayerMesh','RemotePlayerMesh','PlayerTrailSource',
+    'WriteMeshShort','IsCompletePlayerMesh','ResolvePlayerMeshSprite','ValidQuadPattern','ReadQuadPattern',
+    'DiscoverLocalPlayerMeshes','DiscoverLocalPlayerMeshesArmListReuse','CaptureLocalPlayerMesh',
+    'BuildPlayerMeshPacket','SamePlayerMeshAsset','SameMeshPayload','SameMeshFragment',
+    'ReleaseMeshSlot','HandlePlayerMesh','ApplyPlayerMeshVisual','ForgetLocalPlayerMesh',
+    'HandlePlayerMeshEnds','RetirePlayerMeshes','DestroyPlayerMesh','DestroyPlayerMeshVisual',
+    'ClearPlayerMeshState'
+)
+if (-not $isBaseline) {
+    $meshMembers += @(
+        'genericBeamEncodeScratch','genericBeamReceiver','ResolveLocalBeamGunId',
+        'GenericBeamVisualHandle','UnityGenericBeamRenderSink','EnsureGenericBeamReceiver',
+        'HandleGenericBeamMesh'
+    )
+}
+
+$members = @(
+    Get-Members 'EtgMultiplayerIdentity.cs' @('pickupWireMap')
+    Get-Members 'EtgMultiplayerWeapons.cs' @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseFire','PhaseCharge','PhaseSlash','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor')
+    Get-Members 'EtgMultiplayerShadowPlayer.cs' @(
+        'ShadowPlayerGunsEnabled','shadowPlayerSet','shadowProjectiles','shadowBeams',
+        'shadowProjectilesCreated','shadowBeamsCreated','shadowEffectFrames','shadowActionDepth',
+        'shadowEffectDepth','ShadowPeerRig','shadowPeers','ShadowInvCurrentGunField',
+        'ShadowInvSecondaryGunField','ShadowInvGunsField','ShadowInvStowedField',
+        'IsShadowPlayer','IsShadowProjectile','IsShadowBeam',
+        'ShadowBeamEffectEnter','ShadowBeamEffectExit','TickShadowPlayer','EquipShadowGun'
+    )
+    Get-Members 'EtgMultiplayerProjectiles.cs' @('ProjectileMatches')
+    Get-Members 'EtgMultiplayerPlayerShots.cs' @('PlayerShotSprite','DescribePlayerShot','DescribeGunShot','PlayerShotFrameMatches','TryGunShotModule','GunShotProjectileAt','ResolvePlayerShotPrefab','PlayerShotKey')
+    Get-Members 'EtgMultiplayerPlayerMeshes.cs' $meshMembers
+)
+
+$wholeNames = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatDiscovery.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatShadowGuns.cs')
+if (-not $isBaseline) {
+    $wholeNames += 'EtgMultiplayerCompatBeamRelay.cs'
+}
+
+$wholeFiles = @()
+foreach ($w in $wholeNames) {
+    $dst = Join-Path $out $w
+    [IO.File]::WriteAllText($dst, (Get-SourceText $w))
+    $wholeFiles += $dst
+}
+
+$projection = "using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib;`nnamespace EtgMultiplayer {`npublic partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n}`n}"
+$slice = Join-Path $out 'Members.cs'
+[IO.File]::WriteAllText($slice, $projection)
+
+$fixture = Join-Path $PSScriptRoot 'CompatBeamRelayTests.cs'
+$consumableTypes = Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$exe = Join-Path $out 'BeamRelayFixture.exe'
+$define = if ($isBaseline) { '/define:PR14_BASELINE' } else { '/define:PR14_CANDIDATE' }
+
+$survey = Get-Content -Raw -LiteralPath (Join-Path $rootPath 'docs/current/gun-sync-discovery-20261017/resource-verification.json') | ConvertFrom-Json
+$slots = ($survey.database.entries | Sort-Object index | ForEach-Object { if (!$_.class -or $_.class -eq 'null') {'-'} elseif ($_.class -eq 'Gun') {'G'} else {'I'} }) -join ''
+
+$modeLabel = if ($isBaseline) { "baseline=$BaselineCommit" } else { "candidate=$src" }
+"MODE=offline-csharp5 CLR; $modeLabel; output=$out"
+
+try {
+    & $compiler /nologo /langversion:5 /codepage:65001 /nowarn:0649,0169,0414 /target:exe $define "/out:$exe" @wholeFiles $slice $consumableTypes $fixture
+    if ($LASTEXITCODE -ne 0) { throw "Beam relay fixture compile failed (exit=$LASTEXITCODE)" }
+    & $exe $slots
+    $code = $LASTEXITCODE
+    exit $code
+} finally {
+    $dir = Get-Item -LiteralPath $out
+    for ($p = $dir; $null -ne $p; $p = $p.Parent) {
+        if ($p.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse output ancestor; retaining run.' }
+    }
+    if ((Get-Acl -LiteralPath $out).Owner -cne $owner -or @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase) }).Count) {
+        throw 'Output owner or running consumer changed; retaining run.'
+    }
+    foreach ($f in @($wholeFiles) + @($slice, $exe)) {
+        if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f }
+    }
+    [IO.Directory]::Delete($out)
+}
