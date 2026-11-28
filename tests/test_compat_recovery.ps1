@@ -61,7 +61,9 @@ function Build-Runner($label, $revision, $current) {
         $ast = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-SourceText $file $revision)).GetRoot()
         $plugin = $ast.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
         $names=$select[$name].Split(' ')
-        if($name -ceq 'PickupState' -and 'TryMetronomeGun' -cin $plugin.Members.Identifier.ValueText){$names+='TryMetronomeGun'}
+        if($name -ceq 'PickupState'){
+            $names+=@('TryMetronomeGun','TryMetronomeLayout' | Where-Object {$_ -cin $plugin.Members.Identifier.ValueText})
+        }
         foreach ($member in $names) {
             $nodes = @($plugin.Members | Where-Object { $_.Identifier.ValueText -ceq $member -or $member -cin $_.Declaration.Variables.Identifier.ValueText })
             if (!$nodes.Count) { throw "Missing product member $file $member" }
