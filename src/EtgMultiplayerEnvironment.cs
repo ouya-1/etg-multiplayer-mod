@@ -3391,6 +3391,7 @@ namespace EtgMultiplayer
             state.coopChest = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(__instance) == "coop_chest_open";
             state.truthChest = __instance.IsTruthChest;
             plugin.PublishEnvironmentState(state, EnvironmentOpened);
+            plugin.NotifyCustomChestOpenChanged(id, true);
         }
 
         private bool TryReplayChestOpen(int id, Vector2 position)
@@ -3421,6 +3422,9 @@ namespace EtgMultiplayer
                 if (major != null) major.usesTemporaryZeroHitPointsState = false;
                 string anim = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(chest);
                 if (string.IsNullOrEmpty(anim)) anim = chest.openAnimName;
+                string customOpenAnim;
+                if (!environmentStates[id].coopChest && TryApplyCustomChestOpenVisual(id, chest, out customOpenAnim))
+                    anim = customOpenAnim;
                 if (!string.IsNullOrEmpty(anim) && chest.spriteAnimator != null)
                     chest.spriteAnimator.Play(anim);
                 if (environmentStates[id].chestRevival) chest.StartCoroutine(RunChestExchange(chest, true));
@@ -4249,6 +4253,11 @@ namespace EtgMultiplayer
             if (IsClient && packet.Length >= RatTrapdoorWire.Header && packet[25] == RatTrapdoorWire.EnvironmentKind)
             {
                 if (packet[24] == RatTrapdoorWire.State) HandleRatTrapdoorState(RatTrapdoorWire.Read(packet));
+                return;
+            }
+            if (IsClient && packet.Length >= CompatCustomChestWire.Header && packet[25] == CompatCustomChestWire.EnvironmentKind)
+            {
+                HandleCustomChestVisualState(packet);
                 return;
             }
             if (!IsClient || (packet.Length != EnvironmentPacketSize && packet.Length != BossRewardChestPacketSize)
@@ -5457,10 +5466,12 @@ namespace EtgMultiplayer
                     && Time.unscaledTime - state.lastPublished > 0.75f)
                     PublishEnvironmentState(state, state.lastStatus, state.switchDirection);
             }
+            RepublishCustomChestVisuals();
         }
 
         private void ClearEnvironmentState()
         {
+            ClearCustomChestVisuals();
             ClearRatMaze();
             ClearRatBossRooms();
             ClearRatTrapdoors();
