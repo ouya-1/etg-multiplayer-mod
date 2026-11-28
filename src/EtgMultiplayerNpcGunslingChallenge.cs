@@ -7,6 +7,17 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private RoomHandler localNpcGunslingTarget;
+        private Dungeon gunslingNpcCacheDungeon;
+        private TalkDoerLite[] gunslingNpcCache;
+        private float gunslingNpcNextEmptyScanAt;
+
+        private static bool HasAliveGunslingNpc(TalkDoerLite[] cache)
+        {
+            if (cache == null) return false;
+            for (int i = 0; i < cache.Length; i++)
+                if (cache[i] != null) return true;
+            return false;
+        }
 
         public static void NpcGunslingChallengeEntered(CheckGunslingChallengeComplete __instance)
         {
@@ -19,13 +30,47 @@ namespace EtgMultiplayer
         private void AcceptNpcGunslingTarget(int targetKey)
         {
             if (targetKey == 0 || ChallengeManager.ChallengeModeType != ChallengeModeType.None) return;
-            RoomHandler target = GameManager.Instance.Dungeon.data.rooms.Find(
-                room => NetworkRoomKey(room.area.basePosition) == targetKey);
-            if (target == null || !target.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) return;
-            foreach (TalkDoerLite npc in UnityEngine.Object.FindObjectsOfType<TalkDoerLite>())
+            Dungeon dungeon = GameManager.Instance.Dungeon;
+            RoomHandler target = null;
+            System.Collections.Generic.List<RoomHandler> rooms = dungeon.data.rooms;
+            for (int i = 0; i < rooms.Count; i++)
             {
-                if (npc.name != "NPC_GunslingKing" && npc.name != "NPC_GunslingKing(Clone)") continue;
+                RoomHandler room = rooms[i];
+                if (room != null && NetworkRoomKey(room.area.basePosition) == targetKey)
+                {
+                    target = room;
+                    break;
+                }
+            }
+            if (target == null || !target.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) return;
+            if (!object.ReferenceEquals(gunslingNpcCacheDungeon, dungeon)
+                || gunslingNpcCache == null
+                || (!HasAliveGunslingNpc(gunslingNpcCache)
+                    && (Time.realtimeSinceStartup == 0f || Time.realtimeSinceStartup >= gunslingNpcNextEmptyScanAt)))
+            {
+                TalkDoerLite[] all = UnityEngine.Object.FindObjectsOfType<TalkDoerLite>();
+                System.Collections.Generic.List<TalkDoerLite> filtered =
+                    new System.Collections.Generic.List<TalkDoerLite>(4);
+                if (all != null)
+                {
+                    for (int i = 0; i < all.Length; i++)
+                    {
+                        TalkDoerLite candidate = all[i];
+                        if (candidate == null) continue;
+                        if (candidate.name == "NPC_GunslingKing" || candidate.name == "NPC_GunslingKing(Clone)")
+                            filtered.Add(candidate);
+                    }
+                }
+                gunslingNpcCache = filtered.ToArray();
+                gunslingNpcCacheDungeon = dungeon;
+                gunslingNpcNextEmptyScanAt = Time.realtimeSinceStartup + 5f;
+            }
+            for (int i = 0; i < gunslingNpcCache.Length; i++)
+            {
+                TalkDoerLite npc = gunslingNpcCache[i];
+                if (npc == null) continue;
                 RoomHandler source = npc.GetAbsoluteParentRoom();
+                if (source == null) continue;
                 RoomHandler original = source.injectionTarget;
                 bool matches = original == target;
                 bool originalExplored = original != null

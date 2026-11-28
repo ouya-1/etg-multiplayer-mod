@@ -136,7 +136,12 @@ namespace EtgMultiplayer
             Check(p.HellInputs.Contains((HellDragZoneController)real[4]), "hell entry input");
             int warmDrop = p.Drop(handle); Check(warmDrop == 0, "warm sell request");
 
-            // [2,7], full snapshot at start excluded. Record actual ticks; round only when displaying.
+            // Steady window from t=start for 5s (300 frames at 60 Hz), full snapshot at start excluded.
+#if BASELINE || FIRST_STAGGERED
+            double cycle = 0.5;
+#else
+            double cycle = HiddenFloorSceneCache.CycleSeconds;
+#endif
             var prev = Kinds.ToDictionary(t => t, t => start); var maxGap = Kinds.ToDictionary(t => t, t => 0f);
             int total = 0, peak = 0;
             for (int f = 1; f <= 300; f++)
@@ -144,7 +149,8 @@ namespace EtgMultiplayer
                 float t = start + f / 60f; int n = p.TickAt(t); peak = Math.Max(peak, n); total += n;
                 foreach (var kind in Resources.Calls) { maxGap[kind] = Math.Max(maxGap[kind], t - prev[kind]); prev[kind] = t; }
             }
-            Check(total == 90 && peak == (baseline ? 9 : 1) && maxGap.Values.All(g => g <= .5f + 1f/60), "60 Hz budget and per-kind coverage");
+            int expectedTotal = (baseline || firstStaggered) ? 90 : 18;
+            Check(total == expectedTotal && peak == (baseline ? 9 : 1) && maxGap.Values.All(g => g <= (float)cycle + 1f/60), "60 Hz budget and per-kind coverage");
             Console.WriteLine("idle (4 eligible host ticks)= {0}, first peer=9; steady 5s total={1} peak/tick={2}", idle, total, peak);
             Console.WriteLine("sampled max revisit intervals (s): " + String.Join(", ", Kinds.Select(t => t.Name + "=" + maxGap[t].ToString("F4"))));
 
@@ -153,29 +159,31 @@ namespace EtgMultiplayer
             var clusterSecret = new SecretFloorInteractableController { room = cluster }; clusterSecret.gameObject.scene.valid = true;
             Resources.Loaded.Add(clusterSecret);
             Resources.Loaded.RemoveRange(0, real.Count); // removed instances must disappear from snapshots
-            int lateCalls = 0; for (int f = 1; f <= 30; f++) lateCalls += p.TickAt(7f + f/60f);
+            int lateFrames = (baseline || firstStaggered) ? 30 : 150;
+            int lateCalls = 0; for (int f = 1; f <= lateFrames; f++) lateCalls += p.TickAt(7f + f/60f);
+            float lateEnd = 7f + lateFrames / 60f;
             Check(lateCalls == 9 && late.All(o => o.gameObject.active == !(o is HellDragZoneController)) && !clusterSecret.gameObject.active, "same room late objects");
             Check(p.HellInputs.Contains((HellDragZoneController)late[4]) && !p.HellInputs.Contains((HellDragZoneController)real[4]) && p.SecretInputs.Contains(clusterSecret), "late, removed and cluster entries");
-            peer.room = cluster; int onMove = p.TickAt(7.51f); Check(onMove == 0 && clusterSecret.gameObject.active, "moving peer uses cache each tick");
-            int missed = p.TickAt(7.64f); Check(missed == (baseline ? 0 : 2), "two due slots caught up");
-            int longGap = p.TickAt(8.25f); Check(longGap == 9 && Resources.Calls.Distinct().Count() == 9, "long gap scans once per kind");
-            p.abbeyRemoteDwell[2] = p.secretStairsRemoteDwell[2] = .4f; peer.down = true; p.TickAt(8.26f);
+            peer.room = cluster; int onMove = p.TickAt(lateEnd + 0.01f); Check(onMove == 0 && clusterSecret.gameObject.active, "moving peer uses cache each tick");
+            int missed = p.TickAt(lateEnd + (float)(cycle * 2.5 / 9.0)); Check(missed == (baseline ? 0 : 2), "two due slots caught up");
+            float longGapAt = lateEnd + (float)(cycle * 1.5);
+            int longGap = p.TickAt(longGapAt); Check(longGap == 9 && Resources.Calls.Distinct().Count() == 9, "long gap scans once per kind");
+            p.abbeyRemoteDwell[2] = p.secretStairsRemoteDwell[2] = .4f; peer.down = true; p.TickAt(longGapAt + 0.01f);
             var sleepingSell = new SellCellController { room = cluster }; sleepingSell.gameObject.scene.valid = true;
             Resources.Loaded.Add(sleepingSell);
             int idleDrop = p.Drop(handle);
             Check(idleDrop == (baseline ? 0 : 1) && sleepingSell.gameObject.active == !baseline, "drop while polling suspended must not use stale cells");
             if (!baseline) Check(p.abbeyRemoteDwell[2] == 0 && p.secretStairsRemoteDwell[2] == 0, "don't carry stopped dwell");
-            peer.down = false; int rejoin = p.TickAt(8.27f); Check(rejoin == (baseline ? 0 : 9), "rejoin before TTL");
-            p.hostFloorCounter++; peer.floor++; Check(p.TickAt(8.28f) == 9, "new floor even before prior TTL");
+            peer.down = false; int rejoin = p.TickAt(longGapAt + 0.02f); Check(rejoin == (baseline ? 0 : 9), "rejoin before TTL");
+            p.hostFloorCounter++; peer.floor++; Check(p.TickAt(longGapAt + 0.03f) == 9, "new floor even before prior TTL");
             Resources.Calls.Clear(); p.ForceScan();
             Check(Resources.Calls.Count == 9 && Resources.Calls.Distinct().Count() == 9, "explicit force");
             p.ClearMasteryAndHiddenFloorState();
             Check(p.HellInputs.Length == 0 && p.SecretInputs.Length == 0 && p.Drop(handle) == 1, "reset releases snapshots, sell falls back");
-            Check(p.TickAt(8.29f) == 9, "reset forces complete rediscovery before TTL");
-            Console.WriteLine("late same-room/cluster 0.5s={0}, move={1}, missed slots={2}, long gap={3}, rejoin={4}, floor/force=9/9; sell cold/warm/idle={5}/{6}/{7}", lateCalls, onMove, missed, longGap, rejoin, coldDrop, warmDrop, idleDrop);
-            // B exists but has no scene sell cell when the staggered Sell slot first runs (~0.23s).
-            // Load its sleeping cell at 0.30s. The old all-at-once cache sees it at 0.50s;
-            // the first staggered version won't revisit Sell until ~0.73s. Drop is synchronous.
+            Check(p.TickAt(longGapAt + 0.04f) == 9, "reset forces complete rediscovery before TTL");
+            Console.WriteLine("late same-room/cluster cycle={0}, move={1}, missed slots={2}, long gap={3}, rejoin={4}, floor/force=9/9; sell cold/warm/idle={5}/{6}/{7}", lateCalls, onMove, missed, longGap, rejoin, coldDrop, warmDrop, idleDrop);
+            // B exists but has no scene sell cell when the staggered Sell slot first runs (~cycle/3).
+            // Load its sleeping cell shortly after, then move peer into B before Sell is revisited. Drop is synchronous.
             Resources.Loaded.Clear(); gm.Dungeon.data.rooms.Clear();
             var q = new EtgMultiplayerPlugin(); var a = new RoomHandler(); var b = new RoomHandler();
             gm.Dungeon.data.rooms.Add(a); gm.Dungeon.data.rooms.Add(b);
@@ -184,15 +192,17 @@ namespace EtgMultiplayer
             var other = new SellCellController { room = a }; other.gameObject.scene.valid = true;
             var prefab = new SellCellController { room = b };
             Resources.Loaded.Add(other); Resources.Loaded.Add(prefab);
-            for (int f = 0; f < 18; f++) q.TickAt(f / 60f);
+            int beforeTargetFrames = (baseline || firstStaggered) ? 18 : 90;
+            int afterTargetEndFrame = (baseline || firstStaggered) ? 33 : 165;
+            for (int f = 0; f < beforeTargetFrames; f++) q.TickAt(f / 60f);
             var target = new SellCellController { room = b }; target.gameObject.scene.valid = true;
             Resources.Loaded.Add(target);
-            for (int f = 18; f <= 33; f++) q.TickAt(f / 60f);
+            for (int f = beforeTargetFrames; f <= afterTargetEndFrame; f++) q.TickAt(f / 60f);
             Check(!target.gameObject.active, "late room B is still asleep before the request");
             buyer.room = b;
             int missQueries = q.Drop(handle);
             Check(missQueries == (baseline || firstStaggered ? 0 : 1) && target.gameObject.active == !firstStaggered && !prefab.gameObject.active, "warm cache (room A + invalid B), first drop in late B");
-            Console.WriteLine("first drop at 0.55s: synchronous Sell queries={0}, late B awake={1}", missQueries, target.gameObject.active);
+            Console.WriteLine("first drop before cycle revisit: synchronous Sell queries={0}, late B awake={1}", missQueries, target.gameObject.active);
             Check(q.Drop(handle) == 0 && target.gameObject.active == !firstStaggered, "next drop uses the refreshed snapshot");
             Console.WriteLine("PASS " + (baseline ? "baseline" : firstStaggered ? "first staggered (known B miss)" : "candidate") + " CLR proxy: no Unity CPU, GC or frame-time measurement");
         }

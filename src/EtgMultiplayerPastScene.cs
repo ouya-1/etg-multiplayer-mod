@@ -17,11 +17,152 @@ namespace EtgMultiplayer
         private static readonly FieldInfo ArkNebulaPortalMaterialField = AccessTools.Field(typeof(EndTimesNebulaController), "m_portalMaterial");
         private static readonly MethodInfo FogUpdateParticleSystem = AccessTools.Method(typeof(DimensionFogController), "UpdateParticleSystem");
         private static readonly MethodInfo FogUpdateBitsParticleSystem = AccessTools.Method(typeof(DimensionFogController), "UpdateBitsParticleSystem");
-        private sealed class PastSceneSource
+        internal sealed class PastSceneSource
         {
+            internal const int HazardTransitionRetransmits = 3;
+            internal const float StaticRefreshSeconds = 1.0f;
+            internal const float DamagingRefreshSeconds = 0.25f;
+            internal const string RogueBeamFiringText = "rogue-beam-firing";
+
             public Renderer Renderer;
             public uint Id;
             public string Identity;
+            public bool IsRogueBeam;
+            public bool HasSent;
+            public bool LastVisible;
+            public bool LastDamaging;
+            public ulong LastHash;
+            public float NextRefreshAt;
+            public int HazardRetransmitRemaining;
+
+            private static void MixInt(ref ulong hash, int value)
+            {
+                hash ^= (uint)value;
+                hash *= 1099511628211UL;
+            }
+
+            private static void MixString(ref ulong hash, string value)
+            {
+                if (value == null) { MixInt(ref hash, -1); return; }
+                MixInt(ref hash, value.Length);
+                for (int i = 0; i < value.Length; i++) MixInt(ref hash, value[i]);
+            }
+
+            public static ulong ComputeFrameHash(PastSceneWire.Frame frame)
+            {
+                ulong hash = 14695981039346656037UL;
+                MixInt(ref hash, frame.Kind);
+                MixInt(ref hash, frame.Visible ? 1 : 0);
+                MixInt(ref hash, frame.Layer);
+                MixInt(ref hash, frame.SortingLayer);
+                MixInt(ref hash, frame.SortingOrder);
+                MixString(ref hash, frame.Source);
+                MixString(ref hash, frame.Text);
+                if (frame.Values != null)
+                {
+                    MixInt(ref hash, frame.Values.Length);
+                    for (int i = 0; i < frame.Values.Length; i++) MixInt(ref hash, frame.Values[i].GetHashCode());
+                }
+                if (frame.Vertices != null)
+                {
+                    MixInt(ref hash, frame.Vertices.Length);
+                    for (int i = 0; i < frame.Vertices.Length; i++) MixInt(ref hash, frame.Vertices[i].GetHashCode());
+                }
+                if (frame.Uv != null)
+                {
+                    MixInt(ref hash, frame.Uv.Length);
+                    for (int i = 0; i < frame.Uv.Length; i++) MixInt(ref hash, frame.Uv[i].GetHashCode());
+                }
+                if (frame.Uv2 != null)
+                {
+                    MixInt(ref hash, frame.Uv2.Length);
+                    for (int i = 0; i < frame.Uv2.Length; i++) MixInt(ref hash, frame.Uv2[i].GetHashCode());
+                }
+                if (frame.Normals != null)
+                {
+                    MixInt(ref hash, frame.Normals.Length);
+                    for (int i = 0; i < frame.Normals.Length; i++) MixInt(ref hash, frame.Normals[i].GetHashCode());
+                }
+                if (frame.Colors != null)
+                {
+                    MixInt(ref hash, frame.Colors.Length);
+                    for (int i = 0; i < frame.Colors.Length; i++) MixInt(ref hash, frame.Colors[i]);
+                }
+                if (frame.Triangles != null)
+                {
+                    MixInt(ref hash, frame.Triangles.Length);
+                    for (int s = 0; s < frame.Triangles.Length; s++)
+                    {
+                        int[] tris = frame.Triangles[s];
+                        if (tris == null) { MixInt(ref hash, -1); continue; }
+                        MixInt(ref hash, tris.Length);
+                        for (int i = 0; i < tris.Length; i++) MixInt(ref hash, tris[i]);
+                    }
+                }
+                if (frame.Materials != null)
+                {
+                    MixInt(ref hash, frame.Materials.Length);
+                    for (int m = 0; m < frame.Materials.Length; m++)
+                    {
+                        PastSceneWire.MaterialState mat = frame.Materials[m];
+                        if (mat == null) { MixInt(ref hash, -1); continue; }
+                        MixString(ref hash, mat.Shader);
+                        MixString(ref hash, mat.Texture);
+                        if (mat.Keywords != null)
+                        {
+                            MixInt(ref hash, mat.Keywords.Length);
+                            for (int k = 0; k < mat.Keywords.Length; k++) MixString(ref hash, mat.Keywords[k]);
+                        }
+                        if (mat.Properties != null)
+                        {
+                            MixInt(ref hash, mat.Properties.Length);
+                            for (int p = 0; p < mat.Properties.Length; p++)
+                            {
+                                PastSceneWire.Property prop = mat.Properties[p];
+                                if (prop == null) { MixInt(ref hash, -1); continue; }
+                                MixInt(ref hash, prop.Type);
+                                MixString(ref hash, prop.Name);
+                                MixString(ref hash, prop.Texture);
+                                if (prop.Values != null)
+                                {
+                                    MixInt(ref hash, prop.Values.Length);
+                                    for (int v = 0; v < prop.Values.Length; v++) MixInt(ref hash, prop.Values[v].GetHashCode());
+                                }
+                            }
+                        }
+                    }
+                }
+                return hash;
+            }
+
+            internal bool CanFastSkipInvisible(bool visibleNow, float now)
+            {
+                return HasSent && !LastVisible && !visibleNow
+                    && !LastDamaging && HazardRetransmitRemaining <= 0
+                    && now < NextRefreshAt;
+            }
+
+            internal bool ShouldPublishFrame(PastSceneWire.Frame frame, float now)
+            {
+                ulong frameHash = ComputeFrameHash(frame);
+                bool damagingNow = IsRogueBeam && frame.Visible
+                    && string.Equals(frame.Text, RogueBeamFiringText, StringComparison.Ordinal);
+                bool hazardTransition = IsRogueBeam && HasSent && (LastDamaging != damagingNow);
+                if (hazardTransition) HazardRetransmitRemaining = HazardTransitionRetransmits;
+                bool forcedRetransmit = !hazardTransition && HazardRetransmitRemaining > 0;
+                if (!HasSent || hazardTransition || forcedRetransmit
+                    || LastHash != frameHash || now >= NextRefreshAt)
+                {
+                    if (forcedRetransmit) HazardRetransmitRemaining--;
+                    HasSent = true;
+                    LastVisible = frame.Visible;
+                    LastDamaging = damagingNow;
+                    LastHash = frameHash;
+                    NextRefreshAt = now + (damagingNow ? DamagingRefreshSeconds : StaticRefreshSeconds);
+                    return true;
+                }
+                return false;
+            }
         }
 
         private sealed class PastSceneBody
@@ -110,9 +251,14 @@ namespace EtgMultiplayer
         private CameraController pastSceneCamera;
         private uint pastSceneNextId = 32;
         private uint pastSceneSequence;
+        private static readonly Component[] EmptyPastComponents = new Component[0];
+        private readonly List<Renderer> pastSceneRemovedScratch = new List<Renderer>();
         private float pastSceneSampleAt;
         private float pastSceneControlAt;
         private float pastSceneDiscoverAt;
+        private float pastSceneHostScanAt;
+        private Component[] pastSceneCachedDioramas = EmptyPastComponents;
+        private Component[] pastSceneCachedTunnels = EmptyPastComponents;
         private float pastSceneDiagAt;
         private long pastSceneSent;
         private long pastSceneReceived;
@@ -453,7 +599,13 @@ namespace EtgMultiplayer
                         localArkSceneRenderers[renderer] = renderer.enabled;
                 }
                 else if (!hostPastSceneSources.ContainsKey(renderer))
-                    hostPastSceneSources[renderer] = new PastSceneSource { Renderer = renderer, Id = PastSceneId(path), Identity = path };
+                    hostPastSceneSources[renderer] = new PastSceneSource
+                    {
+                        Renderer = renderer,
+                        Id = PastSceneId(path),
+                        Identity = path,
+                        IsRogueBeam = path != null && path.StartsWith("rogue-beam/", StringComparison.Ordinal)
+                    };
             }
         }
 
@@ -848,42 +1000,59 @@ namespace EtgMultiplayer
                         Values = new[] { fog.radius, fog.targetRadius, Convert.ToSingle(AccessTools.Field(typeof(DimensionFogController), "m_state").GetValue(fog)) } }, false);
                 }
             }
-            foreach (TitleDioramaController diorama in UnityEngine.Object.FindObjectsOfType<TitleDioramaController>())
-                if (diorama.PastIslandSprite != null)
+            foreach (TitleDioramaController diorama in (Time.unscaledTime >= pastSceneHostScanAt
+                ? (pastSceneCachedDioramas = UnityEngine.Object.FindObjectsOfType<TitleDioramaController>())
+                : pastSceneCachedDioramas))
+                if (diorama != null && diorama.PastIslandSprite != null)
                 {
                     RegisterPastSceneObject(diorama.gameObject, "past-diorama");
                     if (diorama.m_fadeCamera != null) PublishPastSceneCamera(diorama.m_fadeCamera, "past-diorama/camera");
                 }
-            foreach (TunnelThatCanKillThePast tunnel in UnityEngine.Object.FindObjectsOfType<TunnelThatCanKillThePast>())
+            bool hostScanDue = Time.unscaledTime >= pastSceneHostScanAt;
+            if (hostScanDue) pastSceneHostScanAt = Time.unscaledTime + 0.25f;
+            foreach (TunnelThatCanKillThePast tunnel in (hostScanDue
+                ? (pastSceneCachedTunnels = UnityEngine.Object.FindObjectsOfType<TunnelThatCanKillThePast>())
+                : pastSceneCachedTunnels))
             {
+                if (tunnel == null) continue;
                 RegisterPastSceneObject(tunnel.gameObject, "credits-tunnel");
                 if (tunnel.targetTunnel != null) PublishPastSceneTunnel(tunnel.targetTunnel);
                 Camera camera = tunnel.GetComponentInChildren<Camera>();
                 if (camera != null) PublishPastSceneCamera(camera, "credits-tunnel/camera");
             }
-            foreach (tk2dSpriteFromTexture sprite in UnityEngine.Object.FindObjectsOfType<tk2dSpriteFromTexture>())
-                if (sprite.name == "ending sprite") RegisterPastSceneObject(sprite.gameObject, "bullet-ending-art");
-            foreach (BulletPastRoomController controller in UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>())
-                if (controller.RoomIdentifier == BulletPastRoomController.BulletRoomCategory.ROOM_D && controller.BulletmanEndingQuad != null)
+            foreach (tk2dSpriteFromTexture sprite in (hostScanDue
+                ? (Component[])UnityEngine.Object.FindObjectsOfType<tk2dSpriteFromTexture>()
+                : EmptyPastComponents))
+                if (sprite != null && sprite.name == "ending sprite") RegisterPastSceneObject(sprite.gameObject, "bullet-ending-art");
+            foreach (BulletPastRoomController controller in (hostScanDue
+                ? (Component[])UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>()
+                : EmptyPastComponents))
+                if (controller != null && controller.RoomIdentifier == BulletPastRoomController.BulletRoomCategory.ROOM_D && controller.BulletmanEndingQuad != null)
                     foreach (MeshRenderer quad in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
                         if (quad.name == controller.BulletmanEndingQuad.name + "(Clone)") RegisterPastSceneObject(quad.gameObject, "bullet-ending-quad");
-            foreach (tk2dSpriteAnimator animator in UnityEngine.Object.FindObjectsOfType<tk2dSpriteAnimator>())
+            foreach (tk2dSpriteAnimator animator in (hostScanDue
+                ? (Component[])UnityEngine.Object.FindObjectsOfType<tk2dSpriteAnimator>()
+                : EmptyPastComponents))
             {
+                if (animator == null) continue;
                 if (animator.name == "TimefallCorpse(Clone)") RegisterPastSceneObject(animator.gameObject,
                     "timefall-corpse/" + PastSceneId("timefall-instance/" + animator.GetInstanceID()));
                 if (pastSceneArk != null && animator.transform.root.name == pastSceneArk.GunPrefab.name + "(Clone)")
                     RegisterPastSceneObject(animator.transform.root.gameObject, pastSceneControllers[pastSceneArk] + "/gun");
             }
-            List<Renderer> removed = new List<Renderer>();
+            pastSceneRemovedScratch.Clear();
+            float now = Time.unscaledTime;
             foreach (KeyValuePair<Renderer, PastSceneSource> entry in hostPastSceneSources)
             {
                 PastSceneSource source = entry.Value;
                 if (source.Renderer == null)
                 {
                     PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.End, Id = source.Id, Source = source.Identity }, true);
-                    removed.Add(entry.Key);
+                    pastSceneRemovedScratch.Add(entry.Key);
                     continue;
                 }
+                bool visibleNow = source.Renderer.enabled && source.Renderer.gameObject.activeInHierarchy;
+                if (source.CanFastSkipInvisible(visibleNow, now)) continue;
                 PastSceneWire.Frame frame = PastSceneCapture.ReadRenderer(source.Renderer, source.Id, source.Identity);
                 if (frame != null) StampRogueBeamDamageFlag(source.Renderer, source.Identity, frame);
                 if (frame == null) pastBodyNullFrames++;
@@ -892,9 +1061,9 @@ namespace EtgMultiplayer
                     pastBodyFrames++;
                     pastBodyLast = source.Identity + "#" + source.Id;
                 }
-                if (frame != null) PublishPastScene(frame, false);
+                if (frame != null && source.ShouldPublishFrame(frame, now)) PublishPastScene(frame, false);
             }
-            foreach (Renderer renderer in removed) hostPastSceneSources.Remove(renderer);
+            for (int i = 0; i < pastSceneRemovedScratch.Count; i++) hostPastSceneSources.Remove(pastSceneRemovedScratch[i]);
             foreach (Transform parent in new List<Transform>(hostPastSceneTexts.Keys))
             {
                 PastSceneWire.Frame frame = hostPastSceneTexts[parent];
@@ -1908,8 +2077,10 @@ namespace EtgMultiplayer
             pastSceneViewFrame = null; pastScenePlayer = null; pastSceneCamera = null; hostPastClockhair = null;
             pastScenePlayerFrame = null;
             hostPastTerminator = null; clientPastTerminator = null; pastClockDistortion = null; pastClockDesaturation = null;
+            pastSceneRemovedScratch.Clear();
             pastSceneNextId = 32; pastSceneSequence = 0; pastSceneSampleAt = 0f; pastSceneControlAt = 0f; pastSceneDiscoverAt = 0f;
-            pastSceneDiagAt = 0f;
+            pastSceneHostScanAt = 0f; pastSceneDiagAt = 0f;
+            pastSceneCachedDioramas = EmptyPastComponents; pastSceneCachedTunnels = EmptyPastComponents;
         }
 
         static partial void OnPastSceneObstacleReinitialized(object obstacle);

@@ -15,6 +15,7 @@ namespace EtgMultiplayer
         internal DemonFaceController[] DemonFaces { get; private set; }
 
         private const int KindCount = 9;
+        internal const double CycleSeconds = 2.5;
         private int? floor;
         private double scanStart;
         private int scanSlot;
@@ -47,7 +48,7 @@ namespace EtgMultiplayer
         internal void RefreshIfNeeded(int currentFloor, bool force)
         {
             double now = Time.unscaledTime;
-            int dueSlot = (int)((now - scanStart) * (KindCount / 0.5));
+            int dueSlot = (int)((now - scanStart) * (KindCount / CycleSeconds));
             if (force || floor != currentFloor || dueSlot - scanSlot >= KindCount)
             {
                 // Cold floor, explicit refresh, or an entire missed cycle: one current snapshot per kind.
