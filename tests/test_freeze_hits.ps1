@@ -4,7 +4,7 @@ param(
     [string]$DevolverFixturePath = (Join-Path $PSScriptRoot 'DevolverTests.cs'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none','missing-hook','missing-direct-gun','broad-direct-gun','missing-projectile-transmog','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
+    [ValidateSet('none','raw-source-write','raw-source-read','missing-hook','missing-direct-gun','broad-direct-gun','missing-projectile-transmog','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
     [string]$NegativeControl = 'none',
     [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank','HealthFire','Wolf')][string]$Suite = 'Freeze',
     [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
@@ -186,6 +186,14 @@ try {
         $expected = 'FAIL blank direct and natural thaw retain owner and room False'
     }
     switch ($NegativeControl) {
+        'raw-source-write' {
+            $freeze = Mutate $freeze 'Instance.pickupWireMap.ToWirePickupId(action.source.pickup)' 'action.source.pickup'
+            $expected = 'FAIL freeze sends stable pickup 1000'
+        }
+        'raw-source-read' {
+            $freeze = Mutate $freeze 'Instance.pickupWireMap.FromWirePickupId(wire)' 'wire'
+            $expected = 'FAIL unresolved freeze wire skips only status, no raw slot fallback unknown'
+        }
         'missing-direct-gun' {
             $stun = Mutate $stun 'bool direct = !beam && i >= 3' 'bool direct = false && i >= 3'
             $expected = 'FAIL native roll once, no direct status on replica True'
@@ -368,6 +376,8 @@ try {
         'RoomLedgerEntry','roomLedger','roomLedgerOrder','roomLedgerEvents','RoomLedgerKey','RoomLedgerFor',
         'recordedRoomDeathBodies','recordedRoomDeathFloor','RecordEnemyRoomDeath','RecordRoomKill')
     $pieces = @(Members $combat 'EtgMultiplayerPlugin' $names)
+    $pieces += Members (Product 'EtgMultiplayerShadowPlayer.cs') 'EtgMultiplayerPlugin' @('ShadowPlayerSuppressesDamage','IsShadowPlayer','shadowPlayerSet','shadowActionDepth','shadowEffectDepth','ShadowPlayerActorName')
+    $pieces += Members (Product 'EtgMultiplayerFreezeResources.cs') 'EtgMultiplayerPlugin' @('FreezeEffectSource')
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces += Members $mod 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader','PluginVersion')
     $pieces += Members (Product 'EtgMultiplayerBlackHoleAuthority.cs') 'EtgMultiplayerPlugin' @('EnemyHitBlackHoleNova')
@@ -429,6 +439,9 @@ try {
     $pieces += 'private static bool IsCompletePacket(byte[] data) {' + $packetMethod.Body.Statements[0].ToFullString() +
         'switch (data[4]) {' + $hitSection[0].ToFullString() + $blankSection + ' default: return false; }}'
     $sources = @()
+    foreach ($file in @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs')) { $sources += Join-Path $sourceRoot $file }
+    $consumables = Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
+    if (Test-Path -LiteralPath $consumables) { $sources += $consumables }
     $sources += Generated 'FreezeBlueBoundary.cs' 'using System; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private const byte EnemyHitNativeBlueGuon = 0x34; private void InstallBlueGuonOrbitalHooks(Harmony harmony) {} } }'
     $sources += Generated 'FreezeCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
     $sources += Generated 'FreezeProduct.cs' $freeze
@@ -597,6 +610,7 @@ try {
         $sources += Join-Path $nativeRoot ($name + '.cs')
     }
     $boundary = [IO.File]::ReadAllText($devolverFixture)
+    $boundary = Mutate $boundary 'public sealed partial class Gun { public int PickupObjectId; }' 'public sealed partial class Gun { }'
     $boundaryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($boundary).GetRoot()
     $remove = @($boundaryRoot.DescendantNodes() | Where-Object {
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -in @(

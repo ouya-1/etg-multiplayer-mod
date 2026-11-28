@@ -214,7 +214,10 @@ public partial class AIActor
     public void SetOverrideOutlineColor(Color color) { }
     public void ClearOverrideOutlineColor() { }
 }
-public sealed partial class Gun
+public class PickupObject : UnityEngine.Object { public int PickupObjectId; }
+public class PlayerItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public sealed partial class Gun : PickupObject
 {
     public int vfxDespawns;
     public void DespawnVFX() { vfxDespawns++; }
@@ -247,7 +250,7 @@ public partial class HealthHaver
     public float maximumHealth = 100;
     public float GetMaxHealth() { return maximumHealth; }
 }
-public partial class PassiveItem : UnityEngine.Object { public static bool IsFlagSetAtAll(Type type) { return false; } }
+public partial class PassiveItem : PickupObject { public static bool IsFlagSetAtAll(Type type) { return false; } }
 public class BattleStandardItem { public const float BattleStandardCharmDurationMultiplier = 2; }
 public partial class PlayerController
 {
@@ -301,10 +304,22 @@ namespace EtgMultiplayer
 #if !EXPLOSION_TESTS
         private bool HoldPlayerExplosionHit(int id, byte[] packet, PendingEnemyHit pending) { return false; }
 #endif
-        private struct FreezeEffectSource
+        private CompatPickupWireMap pickupWireMap = FreezeMap(false);
+        private static CompatPickupWireMap FreezeMap(bool swapped)
         {
-            public ushort pickup;
-            public byte kind, projectileKind, module, variant, component;
+            var slots = new List<PickupObject>(new PickupObject[1004]);
+            foreach (int id in new[] { 0, 130, 184, 200, 207, 223, 336, 626, 659, 722 }) slots[id] = new Gun { PickupObjectId = id };
+            foreach (int id in new[] { 204, 278, 295, 321, 322, 325, 342, 343, 344, 569 }) slots[id] = new PassiveItem { PickupObjectId = id };
+            var names = new CompatPickupCatalog();
+            string[] keys = { "fixture:gun-a", "fixture:gun-b", "fixture:passive-a", "fixture:passive-b" };
+            for (int i = 0; i < keys.Length; ++i)
+            {
+                int id = 1000 + (swapped ? (i ^ 1) : i);
+                slots[id] = i < 2 ? (PickupObject)new Gun() : new BulletStatusEffectItem();
+                slots[id].PickupObjectId = id;
+                names.Register(keys[i], id);
+            }
+            return CompatPickupWireMap.Build(slots, names);
         }
         private static readonly Dictionary<GameActorFreezeEffect, FreezeEffectSource> configuredSources = new Dictionary<GameActorFreezeEffect, FreezeEffectSource>();
 #if !HEALTH_FIRE_TESTS
@@ -419,6 +434,56 @@ namespace EtgMultiplayer
             Check(pair.authority.FreezeAmount == 30 && pair.authority.applied == 1 && pair.authority.accumulated == 0 && DirectCalls(pair.authority.healthHaver) == 1,
                 "completed retry returns ACK without duplicate native effect");
             CheckFreezeAck(pair, 6, 94);
+        }
+        private static void FreezePeerSources()
+        {
+            foreach (ushort local in new ushort[] { 0, 1000, 1002 })
+            {
+                Pair pair = FreezePair();
+                pair.host.pickupWireMap = FreezeMap(true);
+                var live = (GameActorFreezeEffect)pair.projectile.freezeEffect;
+                var source = configuredSources[live];
+                source.pickup = local;
+                if (local == 1002) { source.kind = 3; source.projectileKind = source.module = source.variant = source.component = 0; }
+                configuredSources[live] = source;
+                byte[] packet;
+                if (local == 1002)
+                {
+                    pair.projectile.AppliesFreeze = false;
+                    new BulletStatusEffectItem { PickupObjectId = local, AppliesFreeze = true, FreezeModifierEffect = live }.Attach(GameManager.Instance.PrimaryPlayer);
+                    var beam = new BasicBeamController { projectile = pair.projectile };
+                    beam.targets.Add(pair.replica.specRigidbody); beam.FrameUpdate();
+                    packet = pair.client.sent[0];
+                }
+                else packet = FreezeShoot(pair);
+                int wire = local == 0 ? 0 : 824 + local - 1000;
+                Check(BitConverter.ToUInt16(packet, 33) == wire, "freeze sends stable pickup " + local);
+                var peerTemplate = Configured(90);
+                configuredTemplates[SourceKey(source)] = live; // A different host resource at the sender's slot.
+                source.pickup = (ushort)(local == 0 ? 0 : local + 1);
+                configuredTemplates[SourceKey(source)] = peerTemplate;
+                DeliverFreeze(pair, packet, true);
+                Check(pair.authority.ActiveEffects == 1 && ReferenceEquals(((GameActorFreezeEffect)pair.authority.ActiveEffect).FreezeCrystals, peerTemplate.FreezeCrystals)
+                    && pair.authority.FreezeAmount == 30, "freeze applies receiver template " + local);
+            }
+            foreach (string unresolved in new[] { "unknown", "no-host-map", "no-client-map" })
+            {
+                Pair pair = FreezePair();
+                var live = (GameActorFreezeEffect)pair.projectile.freezeEffect;
+                var source = configuredSources[live];
+                if (unresolved == "no-client-map") pair.client.pickupWireMap = null;
+                byte[] packet = FreezeShoot(pair);
+                if (unresolved == "no-host-map") pair.host.pickupWireMap = null;
+                if (unresolved == "unknown")
+                {
+                    source.pickup = 1000; // Installed here, but not a wire ID in this directory.
+                    configuredTemplates[SourceKey(source)] = live;
+                    ProjectileWire.WriteUInt16(packet, 33, 1000);
+                }
+                DeliverFreeze(pair, packet, false);
+                Check(pair.authority.ActiveEffects == 0 && pair.authority.healthHaver.currentHealth == 94,
+                    "unresolved freeze wire skips only status, no raw slot fallback " + unresolved);
+            }
         }
         private static void FreezeStackAndLifecycle()
         {
@@ -840,6 +905,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnDarkSoulsAccumulate"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveFreezeAccumulate"));
             harmony.Patch(AccessTools.Method(typeof(AIActor), "Transmogrify"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveFreezeTransform"));
             Case("freeze wire", FreezeWire);
+            Case("peer freeze resource identities", FreezePeerSources);
             Case("inline freeze", delegate { FreezeSingle(false); });
             Case("deferred freeze", delegate { FreezeSingle(true); });
             Case("native freeze lifecycle", FreezeStackAndLifecycle);

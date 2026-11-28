@@ -171,7 +171,8 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    ProjectileWire.WriteUInt16(packet, offset + 1, action.source.pickup);
+                    int wire = Instance.pickupWireMap != null ? Instance.pickupWireMap.ToWirePickupId(action.source.pickup) : -1;
+                    ProjectileWire.WriteUInt16(packet, offset + 1, unchecked((ushort)wire));
                     packet[offset + 3] = action.source.kind;
                     packet[offset + 4] = action.source.projectileKind;
                     packet[offset + 5] = action.source.module;
@@ -234,7 +235,8 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    action.source = new FreezeEffectSource { pickup = BitConverter.ToUInt16(packet, offset + 1),
+                    int wire = BitConverter.ToUInt16(packet, offset + 1);
+                    action.source = new FreezeEffectSource { pickup = Instance.pickupWireMap != null ? Instance.pickupWireMap.FromWirePickupId(wire) : -1,
                         kind = packet[offset + 3], projectileKind = packet[offset + 4], module = packet[offset + 5],
                         variant = packet[offset + 6], component = packet[offset + 7] };
                     action.amount = BitConverter.ToSingle(packet, offset + 8);
