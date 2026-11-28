@@ -35,7 +35,7 @@ $modText = Read-SourceFile 'src/EtgMultiplayerMod.cs'
 $wiringFailures = New-Object System.Collections.Generic.List[string]
 if ($null -eq $coreText) { $wiringFailures.Add('MISSING:src/EtgMultiplayerCompatAttachedVfx.cs') }
 if ($null -eq $bridgeText) { $wiringFailures.Add('MISSING:src/EtgMultiplayerCompatAttachedVfxBridge.cs') }
-if ($null -eq $protocolText -or -not $protocolText.Contains('public const int CompatibilityRevision = 384;')) {
+if ($null -eq $protocolText -or -not $protocolText.Contains('public const int CompatibilityRevision = 385;')) {
     $wiringFailures.Add('PROTOCOL:CompatibilityRevision_changed')
 }
 if ($null -eq $policyText -or -not $policyText.Contains('Row(0x3B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CompatAttachedVfxWire.Message")')) {
