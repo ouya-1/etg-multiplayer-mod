@@ -15,7 +15,7 @@ internal static class BabyDragunCaptureTests
         Environment.Exit(1);
     }
 
-    private static BabyDragunController Baby(int itemId, int segments)
+    internal static BabyDragunController Baby(int itemId, int segments)
     {
         GameObject prefab = ItemPrefab(itemId, segments);
         BabyDragunController controller = new BabyDragunController();

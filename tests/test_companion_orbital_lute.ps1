@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
+. (Join-Path $PSScriptRoot 'CompanionFixture.ps1')
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $run = New-OfflineFixture $OutputDirectory 'etgm-orbital-lute-'
@@ -61,6 +61,7 @@ try {
     $revision = [regex]::Match($sources['EtgMultiplayerProtocol.cs'], 'public const byte Revision = (\d+);')
     if (-not $revision.Success) { throw 'Protocol revision extraction mismatch' }
     $pieces.Add('private const byte ProtocolRevision = ' + $revision.Groups[1].Value + ';')
+    $pieces.Add('private readonly CompatPickupWireMap pickupWireMap = InstalledPickupFixture.Build(new PassiveItem {PickupObjectId=260}, new PassiveItem {PickupObjectId=263});')
     $pieces.Add('} }')
     $product = Join-Path $run.Scratch 'Product.cs'
     [IO.File]::WriteAllText($product, ($pieces -join "`n"))
@@ -107,10 +108,10 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $framework = Split-Path -Parent $compiler
     $executable = Join-Path $run.Scratch 'OrbitalLute.exe'
-    $compile = Invoke-OfflineFixtureProcess $run $compiler @('-nologo', '-noconfig', '-utf8output', '-codepage:65001',
+    $compile = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '/define:INSTALLED_PICKUP_FIXTURE;VITALS_STOCK',
         '-langversion:5', '-main:CompanionOrbitalLuteEntry', ('-out:' + $executable),
         ('-r:' + (Join-Path $framework 'System.dll')), ('-r:' + (Join-Path $framework 'System.Core.dll')),
-        $product, $wire, $playout, $history, $legacyWire, $native, $fixture, (Join-Path $PSScriptRoot 'CompanionOrbitalLuteTests.cs')) 'compile'
+        $product, $wire, $playout, $history, $legacyWire, $native, $fixture, (Join-Path $PSScriptRoot 'CompanionOrbitalLuteTests.cs')) + @(Get-CompanionStockMapInputs $SourceDirectory)) 'compile'
     if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Orbital lute regression compilation failed' }
     $result.status = 'compiled'
     if (-not $CompileOnly) {

@@ -442,7 +442,7 @@ namespace EtgMultiplayer
             receiver.DriveCompanionHoverProxy(proxy, receiver.hoverRoot, 0f);
             Check(!proxy.visible && !proxy.sprite.renderer.enabled, "hover invisible pose hides existing renderer");
             sprite.renderer.enabled = true;
-            local.hoverTargetGunId = 101;
+            local.hoverTargetGunId = 107; // Actual stock gun slot (101 is empty).
             receiver.Receive(sender.Capture(1360u, 10.36f)[0], 20.36f);
             Check(originalRoot.destroyed && proxy.go != null && proxy.go != originalRoot && receiver.hoverBuilds == 2,
                 "hover binding identity change rebuilds exactly once");

@@ -64,7 +64,8 @@ namespace EtgMultiplayer
 
         internal static string OrbitalItemResourceIdentity(int itemId)
         {
-            return itemId < 0 ? null : OrbitalItemResourcePrefix + itemId;
+            int wire = Instance != null && Instance.pickupWireMap != null ? Instance.pickupWireMap.ToWirePickupId(itemId) : -1;
+            return wire < 0 ? null : OrbitalItemResourcePrefix + wire;
         }
 
         private static string EnemyResourceIdentity(AIActor actor)
@@ -187,8 +188,10 @@ namespace EtgMultiplayer
         // `PlayerOrbital` 组件，敌人本体取自它挂着的 `AIActor`（可能在该对象或其子节点上）。
         private static AIActor ResolveOrbitalItemPrefab(string itemText)
         {
-            int itemId;
-            if (!int.TryParse(itemText, out itemId) || itemId < 0) return null;
+            int wire;
+            if (!int.TryParse(itemText, out wire) || Instance == null || Instance.pickupWireMap == null) return null;
+            int itemId = Instance.pickupWireMap.FromWirePickupId(wire);
+            if (itemId < 0) return null;
             PlayerOrbitalItem item = PickupObjectDatabase.GetById(itemId) as PlayerOrbitalItem;
             if (item == null || item.OrbitalPrefab == null) return null;
             GameObject root = item.OrbitalPrefab.gameObject;

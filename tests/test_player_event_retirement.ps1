@@ -76,8 +76,12 @@ foreach ($label in @('current', 'baseline')) {
     [IO.File]::WriteAllText($generatedPath, $generated)
     $sourcePaths.Add($generatedPath)
     $sourcePaths.Add((Join-Path $PSScriptRoot 'PlayerEventRetirementTests.cs'))
+    foreach ($suffix in 'CompatCatalogHello','CompatWireMap','CompatPickups') { $sourcePaths.Add((Join-Path $CandidateRoot "src/EtgMultiplayer$suffix.cs")) }
+    $sourcePaths.Add((Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'))
+    $types = Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
+    if (Test-Path -LiteralPath $types) { $sourcePaths.Add($types) }
     $executable = Join-Path $runDirectory 'PlayerEventRetirementTests.exe'
-    $compilerArguments = @('/nologo', '/noconfig', '/langversion:5', '/utf8output', '/codepage:65001',
+    $compilerArguments = @('/nologo', '/noconfig', '/langversion:5', '/utf8output', '/codepage:65001', '/define:INSTALLED_PICKUP_FIXTURE',
         '/reference:System.dll', '/reference:System.Core.dll', "/out:$executable") + $sourcePaths.ToArray()
     $compileOutput = @(& $compiler @compilerArguments 2>&1 | ForEach-Object { "$_" })
     $compileExit = $LASTEXITCODE

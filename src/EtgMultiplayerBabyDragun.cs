@@ -110,7 +110,8 @@ namespace EtgMultiplayer
                     LogBoth("BABY613 capture skipped: session=" + sessionStarted + " floor=" + hostFloorCounter);
                 return;
             }
-            if (capture.itemId <= 0 || capture.companionKey == 0 || capture.ownerSlot > 3 || baby.Segments == null
+            int wireItem = pickupWireMap != null ? pickupWireMap.ToWirePickupId(capture.itemId) : -1;
+            if (wireItem <= 0 || capture.companionKey == 0 || capture.ownerSlot > 3 || baby.Segments == null
                 || baby.Segments.Count < 1 || baby.Segments.Count > BabyDragunWire.MaxSegments)
             {
                 if (babyDragunMissingIdentity++ < 3)
@@ -151,7 +152,7 @@ namespace EtgMultiplayer
             host.roomY = parent.aiActor.ParentRoom.area.basePosition.y;
             babyDragunHost = host;
             byte[] birth = BabyDragunWire.BuildBirth(++host.sequence, host.instanceKey, host.companionKey,
-                host.itemId, baby.Segments.Count, host.roomX, host.roomY, host.ownerSlot, BabyDragunWire.Revision);
+                wireItem, baby.Segments.Count, host.roomX, host.roomY, host.ownerSlot, BabyDragunWire.Revision);
             if (birth == null || !BroadcastWorldPacket(birth))
             {
                 babyDragunHost = null;
@@ -327,23 +328,22 @@ namespace EtgMultiplayer
             }
             if (data[5] == BabyDragunWire.KindBirth)
             {
+                if (babyDragunView != null && babyDragunView.instanceKey == instanceKey) return;
+                BabyDragunView next = BuildBabyDragunView(data);
+                if (next == null) return;
+                RetireBabyDragunView("replaced");
+                babyDragunView = next;
+                if (data[BabyDragunWire.OwnerSlotOffset] == mySlot)
+                    foreach (LocalCompanion entry in companionLocalLive)
+                    {
+                        PlayerOrbital orbital = entry.target as PlayerOrbital;
+                        if (entry.key != companionKey || orbital == null) continue;
+                        GameObject root = orbital.gameObject;
+                        orbital.DecoupleBabyDragun();
+                        UnityEngine.Object.Destroy(root);
+                        break;
+                    }
                 RetireBabyDragunProxy(data[BabyDragunWire.OwnerSlotOffset], companionKey);
-                if (babyDragunView != null && babyDragunView.instanceKey != instanceKey)
-                    RetireBabyDragunView("replaced");
-                if (babyDragunView == null)
-                {
-                    if (data[BabyDragunWire.OwnerSlotOffset] == mySlot)
-                        foreach (LocalCompanion entry in companionLocalLive)
-                        {
-                            PlayerOrbital orbital = entry.target as PlayerOrbital;
-                            if (entry.key != companionKey || orbital == null) continue;
-                            GameObject root = orbital.gameObject;
-                            orbital.DecoupleBabyDragun();
-                            UnityEngine.Object.Destroy(root);
-                            break;
-                        }
-                    BuildBabyDragunView(data);
-                }
                 return;
             }
             if (babyDragunView == null || babyDragunView.instanceKey != instanceKey
@@ -354,9 +354,9 @@ namespace EtgMultiplayer
             babyDragunView.sequence = sequence;
         }
 
-        private void BuildBabyDragunView(byte[] birth)
+        private BabyDragunView BuildBabyDragunView(byte[] birth)
         {
-            int itemId = BabyDragunWire.ReadItemId(birth);
+            int itemId = pickupWireMap != null ? pickupWireMap.FromWirePickupId(BabyDragunWire.ReadItemId(birth)) : -1;
             int segmentCount = BabyDragunWire.ReadSegmentCount(birth);
             int roomX = BitConverter.ToInt32(birth, BabyDragunWire.BirthRoomXOffset);
             int roomY = BitConverter.ToInt32(birth, BabyDragunWire.BirthRoomYOffset);
@@ -366,7 +366,7 @@ namespace EtgMultiplayer
             {
                 if (++babyDragunBuildRejected <= 8)
                     LogBoth("BABY613 client source rejected item=" + itemId);
-                return;
+                return null;
             }
             PlayerOrbital orbitalPrefab = item.OrbitalPrefab;
             BabyDragunController source = orbitalPrefab.GetComponent<BabyDragunController>();
@@ -375,7 +375,7 @@ namespace EtgMultiplayer
             {
                 if (++babyDragunBuildRejected <= 8)
                     LogBoth("BABY613 client prefab mismatch item=" + itemId);
-                return;
+                return null;
             }
             GameObject root = new GameObject("EtgmBabyDragun_" + BitConverter.ToUInt32(birth, 12));
             tk2dSprite[] sprites = new tk2dSprite[segmentCount + 1];
@@ -393,7 +393,7 @@ namespace EtgMultiplayer
                 {
                     UnityEngine.Object.Destroy(root);
                     if (++babyDragunBuildRejected <= 8) LogBoth("BABY613 client segment source missing");
-                    return;
+                    return null;
                 }
                 sprites[index + 1] = CreateBabyDragunSprite(segment, "segment_" + index);
                 if (sprites[index + 1] != null)
@@ -414,7 +414,7 @@ namespace EtgMultiplayer
             view.sprites = sprites;
             root.SetActive(false);
             view.hidden = true;
-            babyDragunView = view;
+            return view;
         }
 
         private static tk2dSprite CreateBabyDragunSprite(tk2dBaseSprite source, string name)
