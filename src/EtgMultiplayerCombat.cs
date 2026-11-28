@@ -1571,12 +1571,17 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes((ushort)(id & 0xFFFF)), 0, packet, offset + i * 2, 2);
             }
             string items = (network ? stats.encodedEquipment.Get(map, stats.cardItemsText) : stats.cardItemsText) ?? "";
-            if (items.Length >= StatsCardItemsTextBytes)
+            int length = items.Length < StatsCardItemsTextBytes ? items.Length
+                : Math.Max(0, items.LastIndexOf(',', StatsCardItemsTextBytes - 1));
+            int textOffset = offset + StatsCardItemsSize;
+            if (network)
             {
-                int end = items.LastIndexOf(',', StatsCardItemsTextBytes - 1);
-                items = end < 0 ? "" : items.Substring(0, end);
+                // Wire equipment is decimal ASCII. Copy whole IDs directly, even when mapping made them wider.
+                Encoding.ASCII.GetBytes(items, 0, length, packet, textOffset);
+                Array.Clear(packet, textOffset + length, StatsCardItemsTextBytes - length);
             }
-            WriteCardText(packet, offset + StatsCardItemsSize, StatsCardItemsTextBytes, items);
+            else WriteCardText(packet, textOffset, StatsCardItemsTextBytes,
+                length == items.Length ? items : items.Substring(0, length));
             WriteCardText(packet, offset + StatsCardItemsSize + StatsCardItemsTextBytes,
                 StatsCardResourceBytes, stats.cardResources);
         }
