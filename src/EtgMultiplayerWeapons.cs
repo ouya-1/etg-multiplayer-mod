@@ -3349,6 +3349,17 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(PathologicalGames.PrefabPool), "DespawnInstance",
                 new Type[] { typeof(Transform), typeof(bool) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GunVfxPooledDespawned"));
+            // #1994: RailgunChargeEffectController.m_childLines is only allocated in Start();
+            // if a pooled/shadow railgun charge VFX is despawned before Start() runs on a client,
+            // native OnDespawned() dereferences m_childLines.Count and throws NullReferenceException.
+            try
+            {
+                System.Reflection.MethodInfo railgunDespawn = AccessTools.Method(typeof(RailgunChargeEffectController), "OnDespawned", new Type[0]);
+                if (railgunDespawn != null)
+                    harmony.Patch(railgunDespawn,
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GuardRailgunChargeDespawn"));
+            }
+            catch (Exception e) { LogBoth("gun presentation: RailgunChargeEffectController.OnDespawned guard failed: " + e); }
             // #228: the native reload triggers of the ticket guns.  Both are iterator methods, so a
             // prefix runs when StartCoroutine receives them (the scheduling frame); the spawn
             // itself happens DelayTime/0.75s later inside the coroutine.  A missing method only
@@ -3373,6 +3384,27 @@ namespace EtgMultiplayer
                 else LogBoth("reload scene: ShovelGunModifier.HandleDig not found");
             }
             catch (Exception e) { LogBoth("reload scene: HandleDig capture patch failed: " + e); }
+        }
+
+        private static readonly System.Reflection.FieldInfo RailgunChildLinesField =
+            AccessTools.Field(typeof(RailgunChargeEffectController), "m_childLines");
+
+        private static bool GuardRailgunChargeDespawn(RailgunChargeEffectController __instance)
+        {
+            if (__instance == null) return false;
+            if (RailgunChildLinesField == null) return true;
+            System.Collections.IList lines = RailgunChildLinesField.GetValue(__instance) as System.Collections.IList;
+            if (lines == null)
+            {
+                __instance.StopAllCoroutines();
+                return false;
+            }
+            for (int i = lines.Count - 1; i >= 0; i--)
+            {
+                tk2dTiledSprite line = lines[i] as tk2dTiledSprite;
+                if (line == null || line.gameObject == null) lines.RemoveAt(i);
+            }
+            return true;
         }
 
         // Postfix of the overload the gun itself calls.  Only the local player's own gun pools are

@@ -681,6 +681,12 @@ namespace EtgMultiplayer
         {
             if (goopLens == null || !goopLens.supported || manager == null || goopLens.igniteCell == null)
                 return false;
+            // #1995: Native IgniteCell indexes m_goopedCells[cell] without ContainsKey.
+            // If the cell is absent on the receiver (e.g., already decayed/cleared), treat it
+            // as a benign no-op matching native IgniteGoopCircle rather than throwing
+            // KeyNotFoundException and stalling the goop repair cut indefinitely.
+            if (!GoopNativeCellExists(manager, cell))
+                return true;
             goopLens.Calls.Ignite(manager, cell);
             return true;
         }
