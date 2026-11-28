@@ -169,7 +169,7 @@ namespace EtgMultiplayer {
         void ForgetLocalPlayerShot(Projectile p,bool end) { localPlayerShots.Remove(p); } void ForgetReusedPlayerMeshes(Projectile p) {}
 
         sealed class NetworkProjectile { public uint id,sequence; public ushort template,spriteId; public Vector3 position; public byte kind,module,variant; public Projectile projectile; }
-        sealed class PlayerShot { public object ownerLease; public NetworkProjectile frame; }
+        sealed class PlayerShot { public object ownerLease; public NetworkProjectile frame; public bool shell; }
         sealed class PlayerShotProductionContext { public int slot; public PlayerController player; }
         sealed class PlayerShotProductionEntry { }
         readonly Dictionary<string,NetworkProjectile> playerShotTemplates = new Dictionary<string,NetworkProjectile>(); readonly HashSet<string> unknownPlayerShots = new HashSet<string>();

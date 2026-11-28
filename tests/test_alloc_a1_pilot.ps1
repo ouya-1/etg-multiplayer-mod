@@ -111,7 +111,8 @@ try {
             ('/r:' + (Join-Path $framework 'System.dll')),
             ('/r:' + (Join-Path $framework 'System.Core.dll')),
             (Join-Path $dir 'Product.cs'), (Join-Path $dir 'ProjectileWire.cs'),
-            (Join-Path $dir 'AllocA1Pilot.cs'), (Join-Path $PSScriptRoot 'AllocA1PilotTests.cs'))
+            (Join-Path $dir 'AllocA1Pilot.cs'), (Join-Path $project 'src/EtgMultiplayerCompatShotShellWire.cs'),
+            (Join-Path $PSScriptRoot 'AllocA1PilotTests.cs'))
         $compile = @(& $csc @arguments 2>&1 | ForEach-Object { "$_" })
         $compile | Set-Content -LiteralPath (Join-Path $Out ('compile-' + $Name + '.log')) -Encoding utf8NoBOM
         if ($LASTEXITCODE -ne 0) { throw ('Compilation failed: ' + $Name + $LF + ($compile -join $LF)) }

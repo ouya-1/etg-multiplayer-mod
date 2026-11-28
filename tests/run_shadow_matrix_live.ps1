@@ -9,7 +9,9 @@ param(
     [ValidateSet('Same','Swapped')][string]$ExternalLayout = 'Same',
     # Optional successful run of the baseline DLL, made with this same runner, seed and layout.
     [string]$CompareTo,
-    [ValidateSet('Combat','Visual')][string]$CharacterMode
+    [ValidateSet('Combat','Visual')][string]$CharacterMode,
+    # Visual is a correctness/counterexample run, never a frame-time baseline.
+    [ValidateSet('Visual','Combat')][string]$ShotMode
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -33,12 +35,16 @@ if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {
 . (Join-Path $PSScriptRoot 'ShadowMatrixWindow.ps1')
 Add-Type -AssemblyName System.Drawing
 
-if (-not $ExternalGuns -and $PSBoundParameters.ContainsKey('ExternalLayout')) { throw '-ExternalLayout requires -ExternalGuns.' }
-if ($ExternalGuns -and $CharacterMode) { throw 'Select one special scenario.' }
 $visual = $CharacterMode -eq 'Visual'
+$shotVisual = $ShotMode -eq 'Visual'
+$stockCombat = $ShotMode -eq 'Combat'
+if ((@([bool]$ExternalGuns, [bool]$CharacterMode, [bool]$ShotMode) | Where-Object { $_ }).Count -gt 1) { throw 'Select one special scenario.' }
 if ($visual -and $CompareTo) { throw 'Visual records identity and resources; use Combat for a comparable frame window.' }
-$scenario = if ($CharacterMode) { 'char-' + $CharacterMode.ToLowerInvariant() } elseif ($ExternalGuns) { 'external-' + $ExternalLayout.ToLowerInvariant() } else { 'matrix' }
-$framePlan = if ($CharacterMode) { 'stock-ak-bidirectional-4s-v1' } else { 'fixed-fire-v1' }
+if ($shotVisual -and $CompareTo) { throw 'Shot Visual is not a comparable frame sample.' }
+$registerGuns = $ExternalGuns -or $shotVisual
+if (-not $registerGuns -and $PSBoundParameters.ContainsKey('ExternalLayout')) { throw 'ExternalLayout requires ExternalGuns or ShotMode Visual.' }
+$scenario = if ($CharacterMode) { 'char-' + $CharacterMode.ToLowerInvariant() } elseif ($shotVisual) { 'shot-visual-' + $ExternalLayout.ToLowerInvariant() } elseif ($stockCombat) { 'char-combat' } elseif ($ExternalGuns) { 'external-' + $ExternalLayout.ToLowerInvariant() } else { 'matrix' }
+$framePlan = if ($CharacterMode -or $stockCombat) { 'stock-ak-bidirectional-4s-v1' } else { 'fixed-fire-v1' }
 $runId = "shadow-$scenario-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
 # Only completed, protected runs have a frame report. A refused lobby is never a baseline sample.
 if ($CompareTo) {
@@ -85,7 +91,7 @@ try {
     Copy-Item -LiteralPath $candidate -Destination $compiled
     $candidate = Join-Path $compiled 'EtgMultiplayerMod.dll'
 
-    $request = [ordered]@{runId=$runId; seed=$Seed; swapExternal=($ExternalGuns -and $ExternalLayout -eq 'Swapped')}
+    $request = [ordered]@{runId=$runId; seed=$Seed; swapExternal=($registerGuns -and $ExternalLayout -eq 'Swapped')}
     if ($CharacterMode) { $request.characterVisual = $visual }
     $requestJson = $request | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $run 'matrix-request.json'), $requestJson, [Text.UTF8Encoding]::new($false))
@@ -110,7 +116,7 @@ try {
     $probeArgs += @('ShadowMatrixProbe.cs','ShadowMatrixAudio.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs') |
         ForEach-Object { Join-Path $inputs $_ }
     $probeArgs += $references | ForEach-Object { "-r:$_" }
-    if ($ExternalGuns) {
+    if ($registerGuns) {
         $extra = Join-Path $inputs 'ShadowMatrixExternalGuns.cs'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ShadowMatrixExternalGuns.cs') -Destination $extra
         $probeArgs += @('-define:MATRIX_EXTERNAL_GUNS', $extra)
@@ -119,6 +125,11 @@ try {
         $extra = Join-Path $inputs 'ShadowMatrixCharacters.cs'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ShadowMatrixCharacters.cs') -Destination $extra
         $probeArgs += @('-define:MATRIX_CHARACTERS', $extra)
+    }
+    if ($ShotMode) {
+        $extra = Join-Path $inputs 'ShadowMatrixShots.cs'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ShadowMatrixShots.cs') -Destination $extra
+        $probeArgs += @($(if ($shotVisual) { '-define:MATRIX_SHOT_VISUAL' } else { '-define:MATRIX_STOCK_COMBAT' }), $extra)
     }
     $compileOut = @(& $compiler @probeArgs 2>&1)
     $compileOut | Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM
@@ -234,7 +245,7 @@ try {
         if ($o.process.ExitCode -ne 0) { throw "Process $($o.role) exited with code $($o.process.ExitCode)." }
     }
     $roles = [ordered]@{}
-    $expectedWindows = if ($CharacterMode -eq 'Combat') { @('stock-ak-A','stock-ak-B') } elseif ($ExternalGuns) { @('safe-A','relay-A','safe-B','relay-B') } else {
+    $expectedWindows = if ($CharacterMode -eq 'Combat' -or $stockCombat) { @('stock-ak-A','stock-ak-B') } elseif ($ExternalGuns) { @('safe-A','relay-A','safe-B','relay-B') } else {
         @('gun-15','gun-51','gun-331','gun-60','gun-107','gun-21','gun-169','gun-39','gun-196','gun-417',
             'wave1-bulletkin','wave2-redshotgun','wave3-bulletking-storm')
     }
@@ -249,6 +260,13 @@ try {
                 $stages[$stage] = Get-Content -Raw -LiteralPath (Join-Path $o.runtime "character-$stage.json") | ConvertFrom-Json
             }
             $roles[$o.role] = [ordered]@{status=$sum.status; exceptions=$sum.runtimeExceptionCount; stages=$stages}
+            $scenes = @('character-first','character-swap','character-restore')
+        } elseif ($shotVisual) {
+            $scenes = @('item-A','hint-A','beam-A','item-B','hint-B','beam-B')
+            if ($sum.status -notin 'PASS','FAIL' -or $sum.role -ne $o.role -or $sum.frameCount -ne 0 -or
+                ($sum.weapons.stage -join ',') -ne ($scenes -join ',') -or
+                -not (Test-Path -LiteralPath (Join-Path $o.runtime 'window.json'))) { throw "Incomplete shot observations on $($o.role)." }
+            $roles[$o.role] = [ordered]@{status=$sum.status; exceptions=$sum.runtimeExceptionCount; stages=$sum.weapons}
         } else {
             if ($sum.status -ne 'PASS' -or $sum.role -ne $o.role -or $sum.runtimeExceptionCount -ne 0 -or
                 $sum.frameCount -le 0 -or $sum.frameP50Ms -le 0 -or $sum.frameP95Ms -lt $sum.frameP50Ms -or
@@ -258,10 +276,8 @@ try {
             $roles[$o.role] = [ordered]@{count=$sum.frameCount; p50Ms=$sum.frameP50Ms; p95Ms=$sum.frameP95Ms; windows=$sum.frameWindows
                 floorLayout=(Get-Content -LiteralPath (Join-Path $run "$($o.role)-layout.txt") -Raw).Trim()
                 slotLayout=$(if ($ExternalGuns) { Get-Content -LiteralPath (Join-Path $run "$($o.role)-synthetic-layout.tsv") })}
+            $scenes = if ($CharacterMode -eq 'Combat' -or $stockCombat) { @('stock-ak-A','stock-ak-B') } elseif ($ExternalGuns) { @('safe-A','relay-A','safe-B','relay-B') } else { @('disintegrator','blackhole','boss-storm') }
         }
-        $scenes = if ($visual) { @('character-first','character-swap','character-restore') } elseif ($CharacterMode -eq 'Combat') {
-            @('stock-ak-A','stock-ak-B')
-        } elseif ($ExternalGuns) { @('safe-A','relay-A','safe-B','relay-B') } else { @('disintegrator','blackhole','boss-storm') }
         foreach ($scene in $scenes) {
             $path = Join-Path $o.runtime "shot-$scene-$($o.role).png"
             $bmp = [Drawing.Bitmap]::new($path)
@@ -324,8 +340,18 @@ if ($visual) {
     Write-Output "MATRIX_RUN_COMPLETE $run"
     return
 }
+if ($shotVisual) {
+    $failed = @('A','B' | Where-Object { $roles[$_].status -ne 'PASS' -or $roles[$_].exceptions -ne 0 -or $false -in $roles[$_].stages.pass })
+    [ordered]@{runId=$runId; scenario=$scenario; seed=$Seed; pairing='STRICT owner/id/source packet sequence; no WINDOW';
+        unmeasured='No-sprite source; exact third-party art, pixel parity, damage attribution, non-stock beams, terminal latency, public Steam and four endpoints.'
+        failedRoles=$failed; roles=$roles} | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $run 'shot-report.json')
+    if ($failed.Count) { throw "Shot visual failed on $($failed -join ','); see shot-report.json, matrix-events.tsv and individual PNGs in $run" }
+    Write-Output "MATRIX_RUN_COMPLETE $run"
+    return
+}
 $report = [ordered]@{runId=$runId; seed=$Seed; scenario=$scenario; framePlan=$framePlan
     method='Stopwatch ms between consecutive LateUpdate callbacks in fixed synchronized scene windows; nearest-rank, pooled per role (not mean of percentiles). Excludes startup, admission, equip and between-scene waits.'
+    comparisonScope='Compare A host to A and B client to B only, under the same scenario/seed/layout/plan. Shooter and observer swap by window; their absolute times are not interchangeable. Shot Visual has no performance sample.'
     roles=$roles}
 if ($CompareTo) {
     $delta = [ordered]@{}

@@ -303,7 +303,8 @@ namespace EtgMultiplayer
             if (owner == null || Array.IndexOf(binding.Subscribers, owner) < 0) return;
             PlayerShot shot;
             if (!plugin.localPlayerShots.TryGetValue(projectile, out shot)
-                || shot == null || shot.frame == null || shot.ownerLease == null) return;
+                || shot == null || shot.frame == null || shot.ownerLease == null
+                || shot.frame.kind == CompatShotShell.Kind) return;
             int slot = plugin.IsClient ? plugin.mySlot : 0;
             if (shot.ownerLease.slot != slot) return;
             bool hasPierced = (bool)ChallengeFriendlyFirePiercedField.GetValue(projectile);

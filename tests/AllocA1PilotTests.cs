@@ -44,6 +44,7 @@ namespace EtgMultiplayer
         {
             public PlayerShotOwnerLease ownerLease;
             public NetworkProjectile frame;
+            public bool shell;
             public float height;
             public Color32 color;
         }

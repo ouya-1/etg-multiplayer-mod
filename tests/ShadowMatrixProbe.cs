@@ -133,6 +133,9 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
             postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveRenderEnd"));
         harmony.Patch(AccessTools.Method(product, "ResolveWireGun"), postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveRelayPrefab"));
 #endif
+#if MATRIX_SHOT_VISUAL
+        InstallShotObservation(product);
+#endif
         harmony.Patch(AccessTools.Method(typeof(PlayerController), "Update"),
             postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ConsumeInput"));
 
@@ -241,6 +244,9 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 #if MATRIX_CHARACTERS
         if (request.characterVisual && !characterVisualPassed) { Finish("FAIL", "See character-*.json and screenshots on both receivers."); yield break; }
 #endif
+#if MATRIX_SHOT_VISUAL
+        if (!shotVisualPassed) { Finish("FAIL", "See the matched shot observations and images on both endpoints."); yield break; }
+#endif
         Finish("PASS", null);
     }
 
@@ -313,9 +319,11 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
         }, 180f);
 
         player = GameManager.Instance.PrimaryPlayer;
+#if !MATRIX_SHOT_VISUAL
         player.healthHaver.SetHealthMaximum(500f);
         player.healthHaver.ForceSetCurrentHealth(500f);
         player.healthHaver.Armor = 0f;
+#endif
 
         yield return Barrier("floor");
         string layout = Convert.ToUInt32(Invoke(mod, "LocalLayoutHash")).ToString("X8");
@@ -339,6 +347,10 @@ public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 #if MATRIX_CHARACTERS
         if (request.characterVisual) yield return RunCharacterVisuals();
         else yield return RunCharacterCombat();
+#elif MATRIX_SHOT_VISUAL
+        yield return RunShotVisuals();
+#elif MATRIX_STOCK_COMBAT
+        yield return RunStockCombat();
 #elif MATRIX_EXTERNAL_GUNS
         yield return RunExternalGuns();
 #else

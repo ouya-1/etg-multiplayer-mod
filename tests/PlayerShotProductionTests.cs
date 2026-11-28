@@ -119,7 +119,7 @@ namespace UnityEngine
     }
 }
 public enum CoreDamageTypes { None }
-public class BeamController { }
+public class BeamController { public Gun Gun; }
 public class SpeculativeRigidbody { public Vector2 Velocity; }
 public class Projectile : Component
 {
@@ -135,7 +135,8 @@ public class Projectile : Component
     public void SetOwnerSafe(GameActor value, string ownerName) { owner = value; }
     public void SetOwnerWithoutNotification(GameActor value) { owner = value; }
     public Gun PossibleSourceGun;
-    public bool SkipDistanceElapsedCheck, beam;
+    public bool SkipDistanceElapsedCheck, beam, HasDefaultTint;
+    public Color32 DefaultTintColor;
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public override T GetComponent<T>() { return beam && typeof(T) == typeof(BeamController) ? new BeamController() as T : null; }
@@ -157,6 +158,8 @@ public class PickupObject : Component { public int PickupObjectId; }
 public class PlayerSpaceshipController : PlayerController { }
 public class Gun : PickupObject
 {
+    public Projectile LastProjectile;
+    public GameActor CurrentOwner;
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule = new ProjectileModule();
     public ProjectileVolleyData RawSourceVolley { get { return Volley; } }
@@ -175,6 +178,7 @@ public class ProjectileModule
     public enum ShootStyle { SemiAutomatic, Charged }
     public class ChargeProjectile { public Projectile Projectile; }
     public ShootStyle shootStyle;
+    public bool IsDuctTapeModule, isExternalAddedModule;
     public List<Projectile> projectiles = new List<Projectile>();
     public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
     public Projectile finalProjectile;
@@ -188,7 +192,7 @@ public class PickupObjectDatabase
     public static PickupObject GetById(int id)
     {
         if (onGet != null) onGet();
-        foreach (PickupObject value in Instance.Objects) if (value.PickupObjectId == id) return value;
+        foreach (PickupObject value in Instance.Objects) if (value != null && value.PickupObjectId == id) return value;
         return null;
     }
 }
