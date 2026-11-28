@@ -1,9 +1,9 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$SourceRevision)
+param([string]$SourceRevision, [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot))
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$project = Split-Path -Parent $PSScriptRoot
+$project = $SourceRoot
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $members = [Collections.Generic.List[string]]::new()
@@ -16,7 +16,13 @@ $selections = [ordered]@{
     'EtgMultiplayerScoreboard.cs' = @('ApplyCardItemsText')
 }
 $sources = [Collections.Generic.List[string]]::new()
-foreach ($sourceName in @($selections.Keys) + @('EtgMultiplayerMeterWire.cs', 'EtgMultiplayerVitalsEquipmentWire.cs')) {
+$whole = @('EtgMultiplayerMeterWire.cs', 'EtgMultiplayerVitalsEquipmentWire.cs')
+$mapped = if ($SourceRevision) { (git -C $project ls-tree --name-only $SourceRevision -- src/EtgMultiplayerCompatEquipmentRefs.cs) } else { Test-Path (Join-Path $project 'src/EtgMultiplayerCompatEquipmentRefs.cs') }
+if ($mapped) {
+    $whole += @('EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatEquipmentRefs.cs')
+    $sources.Add([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs')))
+}
+foreach ($sourceName in @($selections.Keys) + $whole) {
     if ($SourceRevision) {
         $sourceLines = & git -C $project show "${SourceRevision}:src/$sourceName"
         if ($LASTEXITCODE -ne 0) { throw "Cannot read revision source: $sourceName" }
@@ -62,5 +68,7 @@ foreach ($sourceName in @($selections.Keys) + @('EtgMultiplayerMeterWire.cs', 'E
 }
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Review7VitalsOrderingTests.cs'))
 $sources.Insert(0, $fixture.Replace('__PRODUCT_MEMBERS__', $members -join "`n"))
-Add-Type -TypeDefinition ($sources -join "`n") -Language CSharp -CompilerOptions @('/nowarn:0649,0414')
+$options = @('/nowarn:0649,0414')
+if ($mapped) { $options += '/define:INSTALLED_PICKUP_FIXTURE;VITALS_STOCK' }
+Add-Type -TypeDefinition ($sources -join "`n") -Language CSharp -CompilerOptions $options
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

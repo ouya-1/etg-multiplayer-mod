@@ -98,7 +98,7 @@ $methodNames = @('ActiveItemEscapePrefix', 'LocalOwnerForActiveItem', 'HandleAct
     'ActiveProfileHasSharedHalf', 'ParticipantStillHoldsSlot', 'TryPeerBySlot', 'IsActiveItemAnswerSettled',
     'HandleActiveItemAnswerConfirmation', 'MarkActiveItemRetired', 'ActiveItemRateKey', 'ActiveItemReach',
     'RejectActiveItemUse', 'ReportActiveItemUnknown', 'AnswerActiveItemDeferred', 'AnswerActiveItemIndeterminate',
-    'SendActiveItemUsed', 'BuildActiveItemRequest', 'SendActiveItemRequest', 'SendActiveItemReceipt',
+    'SendActiveItemUsed', 'BuildActiveItemRequest', 'ActiveItemWireId', 'ReadActiveItem', 'SendActiveItemRequest', 'SendActiveItemReceipt',
     'SendActiveItemConsumerReceipt', 'RememberActiveItemAck', 'ActiveItemAckLookup', 'ActiveItemHealKey',
     'ApplyEscapeOnThisProcess', 'RoomName', 'HostEscapeWorldHalf', 'PendingActiveItemRequest', 'ActiveItemAnswer')
 foreach ($name in $methodNames) {
@@ -117,6 +117,10 @@ foreach ($name in $methodNames) {
         $text = Remove-Nodes $projected @($statements | Where-Object { $_.Span.Start -ge $start[0].Span.Start -and $_.Span.End -le $finish[0].Span.Start }) 'Unrelated strike presentation tail only'
     }
     $members[$name] = $text
+}
+$shield = Read-Class (Join-Path $source 'EtgMultiplayerActiveShield.cs') 'EtgMultiplayerPlugin'
+foreach ($memberName in 'ActiveItemShieldWindow','ActiveItemRequestFlagsShieldEnded','ApplyActiveItemShieldWindow','HandleActiveItemShieldEndRequest','HandleActiveItemShieldEndResult') {
+    $members[$memberName] = (Read-Member $shield $memberName).ToString()
 }
 $managed = Read-Member $effects 'IsManagedActiveProfile'
 $managedBranch = @($managed.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'profile == ActiveProfileEscape' })
@@ -154,7 +158,7 @@ $mutations = @{
     'forge-next' = @('tileset != GlobalDungeonData.ValidTilesets.FORGEGEON && tileset != GlobalDungeonData.ValidTilesets.HELLGEON', 'true')
     'special-first' = @('if (room.IsSecretRoom) target = room;', 'if (room.IsSecretRoom && target == null) target = room;')
     'metadata-route' = @('answer.packet[27] = pendingTeleporterResult;', 'answer.packet[27] = TeleporterRoom;')
-    'empty-half' = @('if (destination != TeleporterNone) PlayRemoteTeleporterEffect(local);', 'if (destination == TeleporterNone) return true; PlayRemoteTeleporterEffect(local);')
+    'empty-half' = @('if (destination != TeleporterNone) PlayRemoteTeleporterEffect(item, local);', 'if (destination == TeleporterNone) return true; PlayRemoteTeleporterEffect(item, local);')
     'cooldown-full' = @('use.DamageCooldown = __instance.CurrentDamageCooldown;', 'use.DamageCooldown = __instance.damageCooldown;')
     'repeat-request' = @('if (recorded != null)', 'if (recorded != null && false)')
     'occupied-source' = @('&& position.GetAbsoluteRoom() == room', '&& false')
@@ -305,6 +309,8 @@ try {
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')", "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
         "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable", $generatedPath,
         (Join-Path $PSScriptRoot 'TeleporterPrototypeNativeStubs.cs'), (Join-Path $PSScriptRoot 'TeleporterPrototypeTests.cs'))
+    $arguments += '/define:INSTALLED_PICKUP_FIXTURE', (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs')
+    foreach ($name in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += Join-Path $source "EtgMultiplayer$name.cs" }
     $compile = @(& $compiler @arguments 2>&1); $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($result.compileExit -ne 0) { throw 'Fixture compilation failed; not negative-control evidence.' }

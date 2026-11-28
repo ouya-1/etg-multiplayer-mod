@@ -5,6 +5,7 @@ param(
     [string]$ResultPathOverride,
     [string]$ResultBaseOverride,
     [string]$Label = 'c15-submit',
+    [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [int]$ExtractTimeoutMs = 180000,
     [int]$CompileTimeoutMs = 300000,
     [int]$RunTimeoutMs = 120000,
@@ -44,7 +45,7 @@ foreach ($pair in @(@('ExtractTimeoutMs', $ExtractTimeoutMs), @('CompileTimeoutM
 }
 
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$product = Join-Path $project 'src\EtgMultiplayerActiveEffects.cs'
+$product = Join-Path $SourceRoot 'src\EtgMultiplayerActiveEffects.cs'
 $fixture = Join-Path $project 'tests\ActiveItemSubmitProfileTests.cs'
 $extractor = Join-Path $project 'tools\extract_product_members.ps1'
 $roslynDir = $PSHOME
@@ -629,7 +630,9 @@ function Invoke-CaseChildrenInner([string]$name, [string]$source, [string]$build
     $exe = Join-Path $buildRoot "$name.exe"
     $compile = New-TrackedChild -file $csc -workingDirectory $project -timeoutMs $CompileTimeoutMs -arguments @(
         '-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
-        ("-out:" + $exe), ("-r:" + $systemDll), ("-r:" + $systemCore), $source, $frozenFixture)
+        ("-out:" + $exe), ("-r:" + $systemDll), ("-r:" + $systemCore), '-define:INSTALLED_PICKUP_FIXTURE', $source, $frozenFixture,
+        (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'), (Join-Path $frozenSrc 'EtgMultiplayerCompatWireMap.cs'),
+        (Join-Path $frozenSrc 'EtgMultiplayerCompatPickups.cs'), (Join-Path $frozenSrc 'EtgMultiplayerCompatCatalogHello.cs'))
     Complete-TrackedChild $compile $DrainMs
     $record.compiler = $compile.record
     $record.compileExit = $compile.exit; $record.compileSignal = $compile.exitSignal
@@ -699,7 +702,8 @@ $memberMap = [ordered]@{
         'ActiveItemEscapePrefix', 'ActiveItemSummonPrefix', 'ActiveItemCorpseBlastPrefix',
         'ActiveItemRoomObjectPrefix', 'RoomObjectPlacementPoint', 'ActiveItemEscapeRopePrefix',
         'LocalOwnerForActiveItem', 'IsManagedActiveProfile', 'SummonEntityPrefab', 'AnyCorpseInUserRoom',
-        'ActiveItemHealKey', 'MarkActiveItemHealApplied', 'SendActiveItemRequest', 'BuildActiveItemRequest')
+        'ActiveItemHealKey', 'MarkActiveItemHealApplied', 'SendActiveItemRequest', 'BuildActiveItemRequest',
+        'ActiveItemWireId','ActiveItemResultExecuted','ActiveItemReasonNone')
     'EtgMultiplayerActiveShield.cs' = @('activeItemLocalShields')
     'EtgMultiplayerFriendshipCookie.cs' = @('ActiveProfileRevive')
     'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterSynergy', 'TeleporterInCombat', 'TeleporterUse', 'teleporterUses')
@@ -713,10 +717,10 @@ try {
     # ---- inputs: every source and tool this run depends on ---------------------------------
     $inputPaths = @($product, $fixture, $PSCommandPath, $extractor, $csc, $systemDll, $systemCore, $pwshHost,
         (Join-Path $roslynDir 'Microsoft.CodeAnalysis.dll'), (Join-Path $roslynDir 'Microsoft.CodeAnalysis.CSharp.dll'),
-        (Join-Path $project 'src\EtgMultiplayerMod.cs'), (Join-Path $project 'src\EtgMultiplayerCombat.cs'),
-        (Join-Path $project 'src\EtgMultiplayerFriendshipCookie.cs'),
-        (Join-Path $project 'src\EtgMultiplayerTeleporterPrototype.cs'),
-        (Join-Path $project 'src\EtgMultiplayerIdentity.cs'), (Join-Path $project 'src\EtgMultiplayerProtocol.cs'))
+        (Join-Path $SourceRoot 'src\EtgMultiplayerMod.cs'), (Join-Path $SourceRoot 'src\EtgMultiplayerCombat.cs'),
+        (Join-Path $SourceRoot 'src\EtgMultiplayerFriendshipCookie.cs'),
+        (Join-Path $SourceRoot 'src\EtgMultiplayerTeleporterPrototype.cs'),
+        (Join-Path $SourceRoot 'src\EtgMultiplayerIdentity.cs'), (Join-Path $SourceRoot 'src\EtgMultiplayerProtocol.cs'))
     $inputs = @($inputPaths | ForEach-Object { Get-Identity $_ })
     $unreadable = @($inputs | Where-Object { -not $_.exists }).Count
     if ($unreadable -gt 0) { throw "INPUTS: $unreadable input(s) missing" }
@@ -821,16 +825,19 @@ try {
         if (-not $createFrozenSrc.ok) { throw "FROZEN: $($createFrozenSrc.problems -join ',')" }
         $frozen = [ordered]@{ dir = $frozenDir; src = $frozenSrc; files = @() }
         $freezeSet = @(
-            @{ source = (Join-Path $project 'src\EtgMultiplayerActiveEffects.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerActiveEffects.cs') },
-            @{ source = (Join-Path $project 'src\EtgMultiplayerActiveShield.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerActiveShield.cs') },
-            @{ source = (Join-Path $project 'src\EtgMultiplayerFriendshipCookie.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerFriendshipCookie.cs') },
-            @{ source = (Join-Path $project 'src\EtgMultiplayerTeleporterPrototype.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerTeleporterPrototype.cs') },
-            @{ source = (Join-Path $project 'src\EtgMultiplayerMod.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerMod.cs') },
-            @{ source = (Join-Path $project 'src\EtgMultiplayerCombat.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerCombat.cs') },
-            @{ source = (Join-Path $project 'src\EtgMultiplayerIdentity.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerIdentity.cs') },
-            @{ source = (Join-Path $project 'src\EtgMultiplayerProtocol.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerProtocol.cs') },
+            @{ source = (Join-Path $SourceRoot 'src\EtgMultiplayerActiveEffects.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerActiveEffects.cs') },
+            @{ source = (Join-Path $SourceRoot 'src\EtgMultiplayerActiveShield.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerActiveShield.cs') },
+            @{ source = (Join-Path $SourceRoot 'src\EtgMultiplayerFriendshipCookie.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerFriendshipCookie.cs') },
+            @{ source = (Join-Path $SourceRoot 'src\EtgMultiplayerTeleporterPrototype.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerTeleporterPrototype.cs') },
+            @{ source = (Join-Path $SourceRoot 'src\EtgMultiplayerMod.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerMod.cs') },
+            @{ source = (Join-Path $SourceRoot 'src\EtgMultiplayerCombat.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerCombat.cs') },
+            @{ source = (Join-Path $SourceRoot 'src\EtgMultiplayerIdentity.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerIdentity.cs') },
+            @{ source = (Join-Path $SourceRoot 'src\EtgMultiplayerProtocol.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerProtocol.cs') },
             @{ source = $fixture; target = (Join-Path $frozenDir 'ActiveItemSubmitProfileTests.cs') }
         )
+        foreach ($name in 'CompatWireMap','CompatPickups','CompatCatalogHello') {
+            $freezeSet += @{ source = (Join-Path $SourceRoot "src/EtgMultiplayer$name.cs"); target = (Join-Path $frozenSrc "EtgMultiplayer$name.cs") }
+        }
         foreach ($pair in $freezeSet) {
             $sourceIdentity = Get-Identity $pair.source
             [IO.File]::Copy($pair.source, $pair.target, $false)
@@ -975,7 +982,7 @@ try {
                         'prototype-submit-retains-item-True-False', 'prototype-submit-retains-item-True-True')
                 }
                 [ordered]@{ name = 'reverted-corpse-guard'; from = 'if \(!plugin\.AnyCorpseInUserRoom\(user\)\) return true;'; to = 'if (false) return true;'; targets = @('corpse-blast-lets-the-native-path-run-in-an-empty-room') }
-                [ordered]@{ name = 'reverted-shield-replacing-flag'; from = 'ActiveProfileShield, owner\.CenterPosition, false\);'; to = 'ActiveProfileShield, owner.CenterPosition, true);'; targets = @('shield-prefix-still-reports-the-window') }
+                [ordered]@{ name = 'reverted-shield-replacing-flag'; from = 'ActiveProfileShield, owner\.CenterPosition, false\);'; to = 'ActiveProfileShield, owner.CenterPosition, true);'; targets = @('shield-postfix-reports-the-native-window') }
                 [ordered]@{ name = 'reverted-heal-dedup'; from = 'if \(ordinal != 0\) plugin\.MarkActiveItemHealApplied\(plugin\.mySlot, ordinal\);'; to = 'if (false) plugin.MarkActiveItemHealApplied(plugin.mySlot, ordinal);'; targets = @('heal-prefix-marks-this-process-as-already-healed') }
                 [ordered]@{ name = 'reverted-finite-guard'; from = 'if \(!IsFinite\(point\.x\) \|\| !IsFinite\(point\.y\)\)'; to = 'if (false)'; targets = @('a-nan-point-is-refused-with-ordinal-zero', 'an-infinite-point-is-refused-with-ordinal-zero') }
                 [ordered]@{ name = 'reverted-aim-step'; from = 'return centre \+ direction\.normalized;'; to = 'return centre;'; targets = @('room-object-placement-steps-one-unit-along-the-aim') }

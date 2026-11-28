@@ -1,11 +1,12 @@
 #requires -Version 7.0
 param(
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('Current', 'Baseline')][string]$Control = 'Current'
+    [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot)
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$project = Split-Path -Parent $PSScriptRoot
+$project = $SourceRoot
 $baseline = '1da1e3e7'
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Out must be absolute.' }
@@ -80,13 +81,27 @@ if ($Control -eq 'Current') {
     $inputs += Join-Path $project 'src/EtgMultiplayerVitalsEquipmentWire.cs'
     $inputs += Join-Path $project 'src/EtgMultiplayerStatsEquipment.cs'
     $inputs += Join-Path $project 'src/EtgMultiplayerPersonalLootDedupRules.cs'
+    foreach ($name in 'CompatWireMap','CompatPickups','CompatCatalogHello','CompatEquipmentRefs') {
+        $inputs += Join-Path $project "src/EtgMultiplayer$name.cs"
+    }
+    $inputs += Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
+    # Known equipment families in the stock asset survey; omit holes and non-equipment pickups.
+    $survey = [IO.File]::ReadAllText((Join-Path $project 'docs/current/gun-sync-discovery-20261017/resource-verification.json')) | ConvertFrom-Json
+    $slots = ($survey.database.entries | Sort-Object index | ForEach-Object {
+        switch ($_.class) {
+            'Gun' { 'G' }
+            { $_ -in 'SpawnObjectPlayerItem','HealPlayerItem' } { 'A' }
+            { $_ -in 'BasicStatPickup','CompanionItem','ComplexProjectileModifier','TableFlipItem','PlayerOrbitalItem','BulletStatusEffectItem','BlankModificationItem','IounStoneOrbitalItem','NotePassiveItem','GunVolleyModificationItem','BulletArmorItem' } { 'P' }
+            default { '-' }
+        }
+    }) -join ''
 }
 $exe = Join-Path $Out 'VitalsInventoryTests.exe'
-[string[]]$defines = @(if ($Control -eq 'Baseline') { '-define:BASELINE' })
+[string[]]$defines = @(if ($Control -eq 'Baseline') { '-define:BASELINE' } else { '-define:VITALS_STOCK;INSTALLED_PICKUP_FIXTURE' })
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -utf8output -langversion:5 "-out:$exe" @defines @inputs 2>&1 |
     Set-Content -LiteralPath (Join-Path $Out 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw "Vitals inventory fixture compilation failed: $Out" }
-$output = @(& $exe)
+$output = @(& $exe $slots)
 $testExit = $LASTEXITCODE
 $output | Set-Content -LiteralPath (Join-Path $Out 'test.log')
 $output

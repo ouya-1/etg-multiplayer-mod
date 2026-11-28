@@ -73,9 +73,18 @@ namespace UnityEngine
     }
     public static class Time { public static float unscaledTime; }
 }
+public class Gun : PickupObject { }
+public class PassiveItem : PickupObject { }
 public class PickupObject { public int PickupObjectId; public string name = "item"; public GameObject gameObject = new GameObject(); }
 public class PlayerItem : PickupObject
 {
+    internal static readonly PlayerItem[] Installed = {
+        new TargetedAttackPlayerItem { PickupObjectId = 443 }, new DirectionalAttackActiveItem { PickupObjectId = 242 },
+        new RadialSlowItem { PickupObjectId = 237 }, new ActiveShieldItem { PickupObjectId = 447 },
+        new HealPlayerItem { PickupObjectId = 63 }, new TeleporterPrototypeItem { PickupObjectId = 449 },
+        new SpawnObjectPlayerItem { PickupObjectId = 448 }, new FoldingTableItem { PickupObjectId = 644 },
+        new EscapeRopeItem { PickupObjectId = 306 }, new CorpseExplodeActiveItem { PickupObjectId = 403 }
+    };
     public PlayerController LastOwner;
 }
 public class ExplosionData { public float damage = 10f; }
@@ -192,6 +201,14 @@ namespace EtgMultiplayer
         // ---- plugin identity and transport: the boundaries this audit does not test ----
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true;
+        private static readonly CompatPickupWireMap pickupWireMap = InstalledPickupFixture.Build(PlayerItem.Installed);
+        private bool hosting { get { return !clientMode; } }
+        // Host-local healing belongs to test_host_shared_heal, never to these client submission cases.
+        private Guid EnsureLocalIncarnation() { throw new NotSupportedException("host-local heal"); }
+        private object ActiveItemAnswerTable(int slot, Guid incarnation) { throw new NotSupportedException("host-local heal"); }
+        private bool EnsureActiveItemAnswerRoom(Guid incarnation, object table) { throw new NotSupportedException("host-local heal"); }
+        private void AnswerActiveItemUse(int slot, Guid incarnation, int id, uint ordinal, byte profile, byte flags,
+            Vector2 point, Vector2 applied, byte result, byte reason) { throw new NotSupportedException("host-local heal"); }
         private bool clientMode = true;
         private bool IsClient { get { return clientMode; } }
         private byte mySlot = 2;
@@ -315,6 +332,8 @@ public class ActiveItemSubmitProfileTest
 
     private static T Owned<T>(T item, PlayerController owner) where T : PlayerItem
     {
+        foreach (PlayerItem prototype in PlayerItem.Installed)
+            if (prototype.GetType() == item.GetType()) item.PickupObjectId = prototype.PickupObjectId;
         item.LastOwner = owner;
         return item;
     }
@@ -355,7 +374,7 @@ public class ActiveItemSubmitProfileTest
             EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemStrikePrefix(strike, new Vector2(12f, 10f))
             && plugin.TestPendingCount == 0 && plugin.TestOrdinal == 0);
         plugin.TestConfigure(true, true, true, 2);
-        TargetedAttackPlayerItem orphan = new TargetedAttackPlayerItem();
+        TargetedAttackPlayerItem orphan = Owned(new TargetedAttackPlayerItem(), null);
         Check("owner-falls-back-to-the-primary-player",
             !EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemStrikePrefix(orphan, new Vector2(12f, 10f))
             && plugin.TestPendingCount == 1);

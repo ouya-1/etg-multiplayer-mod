@@ -252,8 +252,9 @@ namespace EtgMultiplayer
             excluded.ProvidesTemporaryDamageBuff = false;
             ActiveItemHealPrefix(excluded, new PlayerController());
             ReviewCheck("other-local-body-does-not-broadcast", host.broadcastAnswers.Count == 0);
+            PickupObjectDatabase.Items[443] = new TargetedAttackPlayerItem { PickupObjectId = 443 };
             PendingActiveItemRequest foreign = new PendingActiveItemRequest {
-                itemId = 449, ordinal = 1, profile = ActiveProfileStrike
+                itemId = 443, ordinal = 1, profile = ActiveProfileStrike
             };
             byte[] receipt = host.BuildActiveItemRequest(foreign);
             receipt[6] = 1;
@@ -262,9 +263,7 @@ namespace EtgMultiplayer
             host.HandleActiveItemUse(receipt, new PeerHandle(11));
             ReviewCheck("owner-zero-non-heal-receipt-still-rejected", host.activeItemAckRejected == 1);
             EtgMultiplayerPlugin client = ReviewPlayer(1);
-            TargetedAttackPlayerItem strike = new TargetedAttackPlayerItem { PickupObjectId = 449 };
-            PickupObjectDatabase.Items[449] = strike;
-            client.ReviewReceive(host.BuildActiveItemUsedPacket(0, 449, 1, ActiveProfileStrike,
+            client.ReviewReceive(host.BuildActiveItemUsedPacket(0, 443, 1, ActiveProfileStrike,
                 Vector2.zero, ActiveItemResultExecuted, ActiveItemReasonNone));
             ReviewCheck("owner-zero-non-heal-does-not-gain-consumer-ack", client.sentReceipts.Count == 0);
         }

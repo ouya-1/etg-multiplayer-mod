@@ -31,6 +31,14 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int MaxPeers = 3;
+#if VITALS_STOCK
+        private static readonly CompatPickupWireMap pickupWireMap = InstallEquipment();
+        private static CompatPickupWireMap InstallEquipment()
+        {
+            foreach (int id in new[] { 15, 24, 99, 100 }) PickupObjectDatabase.Items.Add(id, new Gun { PickupObjectId = id });
+            return InstalledPickupFixture.Build(new List<PickupObject>(PickupObjectDatabase.Items.Values).ToArray());
+        }
+#endif
         private const uint Magic = 0x4554474D;
         private const byte LifePhaseAlive = 0, LifeReasonRecovered = 7;
         private bool IsClient, settlementFinalized;
