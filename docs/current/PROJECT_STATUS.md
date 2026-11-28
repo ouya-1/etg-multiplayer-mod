@@ -6,7 +6,7 @@
 
 - **#1930（PR #1931 已合）**：渲染平滑、0Hz直线敌弹与隔离影子PlayerController（0Hz `0x77`/`0x79`）；4套离线与同机双开960×540固定房间过，未部署/未公网Steam。
 
-- [兼容路线图](mod-compat-roadmap.md)：C=383。#1943 十枪中继归零、合成外枪双向通过；#1945 装备引用离线 51/51，同键错类分座前拒绝。#1915 保留 `0x38–0x3A`。
+- [兼容路线图](mod-compat-roadmap.md)：PR01–07 已合，C=383。#1943 十枪中继归零、合成外枪双向通过；#1945 装备引用离线 51/51，同键错类分座前拒绝。#1915 保留 `0x38–0x3A`。
 - [v0.383.0](RELEASE-v0.383.0.md)：383/wire255，默认 Sockets (`sns2`)，显式 `p2p` 仅好友房；ABI5/build `2026112704`。660源0错48警；构建、验包及下载[复验](evidence-release383-20261127/verification.md)。HCP17/CJ18/NPC2；未实机，正式安装271。
 - 上一版 [v0.378.0](RELEASE-v0.378.0.md) / Release17：[编译及双包证据](evidence-release378-20261126/verification.md)，未实机。
 
