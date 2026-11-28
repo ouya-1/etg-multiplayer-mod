@@ -327,6 +327,30 @@ namespace EtgMultiplayer
             waiting.peers[ep].assignedSlot=1; waiting.RepeatAssignments(); Check(waiting.sent.Count==0,"maintenance does not confirm unverified seat");
             waiting.peers[ep].contentVerified=true; waiting.RepeatAssignments(); Check(waiting.sent.Count==1 && waiting.sent[0][4]==MsgSlotAssign,"maintenance repeats verified assignment");
         }
+        private static void RequiredAssignmentFields()
+        {
+            var c=Install(0); var h=Install(0); byte[] hello=Offer(c,h);
+            h.HandleParticipantHello(hello,c.sources[0]); c.ReceiveAssignment(h.sent[0],h.sources[0]);
+            Peer hostSeat=h.peers[c.address], connection=c.peers[h.address];
+            Check(c.mySlot==hostSeat.assignedSlot && c.mySlot!=0 && c.wireSessionId==h.wireSessionId && c.localOriginBinding==hostSeat.originBinding
+                && c.localOriginBinding!=0 && !c.clientTeamEntryGranted,"complete assignment binds the seat before entry grant");
+            h.teamEntryCommitted=true; h.RepeatAssignments(); byte[] grant=h.sent[1]; PeerHandle source=h.sources[1];
+            foreach(int offset in new[]{8,24,40}) {
+                string field=offset==8 ? "participant" : offset==24 ? "wire session" : "origin binding";
+                byte[] incomplete=(byte[])grant.Clone(); Array.Clear(incomplete,offset,offset==40 ? 4 : 16);
+                bool rejected=!TeamEntryWire.Valid(incomplete,ProtocolRevision);
+                Check(rejected,"assignment validator requires "+field);
+                // A baseline accepting this shape is evidence only about validation. Never deliver it to that state machine.
+                if(!rejected) { Console.WriteLine("NOTRUN|bound state check for "+field+"; validator accepted incomplete receipt"); continue; }
+                c.ReceiveAssignment(incomplete,source);
+                Check(c.mySlot==hostSeat.assignedSlot && c.wireSessionId==h.wireSessionId && c.localOriginBinding==hostSeat.originBinding
+                    && c.peers[h.address]==connection && !c.clientTeamEntryGranted,"rejected receipt preserves bound seat and entry state: "+field);
+            }
+            c.ReceiveAssignment(grant,source);
+            Check(source.Equals(c.manualPeer) && h.destinations[1].Equals(c.address) && HasTrailer(grant,52,c.pickupWireMap)
+                && c.clientTeamEntryGranted && c.mySlot==hostSeat.assignedSlot && c.localOriginBinding==hostSeat.originBinding && c.wireSessionId==h.wireSessionId,
+                "complete grant from the same endpoint and directory updates the valid seat");
+        }
         private static void HistoricalExtended383()
         {
             var oldC=Install(0); var oldH=Install(0); oldC.IsClient=true; oldC.manualPeer=oldH.address; oldC.TickPr09(1f);
@@ -426,7 +450,7 @@ namespace EtgMultiplayer
             byte[] legacyAssignment = Copy(assigned, 0, 48);
             Check(LegacyAssignmentValid(legacyAssignment, ProtocolRevision), "legacy assignment input is valid for old client");
             Check(!TeamEntryWire.Valid(legacyAssignment, ProtocolRevision), "new client rejects legacy assignment");
-            CatalogHandshake();
+            CatalogHandshake(); RequiredAssignmentFields();
             HistoricalExtended383(); HistoricalStock(false); HistoricalStock(true);
             CheckpointHandshake();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " native=false");

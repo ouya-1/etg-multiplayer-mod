@@ -176,7 +176,7 @@ try{
         'ignore-offer' { 'one host keeps capable and raw-only seats independent'; 'retained seat drops old transfer and echoes raw for unknown-only offer'; 'return to deflate discards raw sender' }
     }
     $expectedExit=if($wanted.Count){1}else{0}
-    $checkCount=108
+    $checkCount=116
     $summary='SUMMARY checks='+$checkCount+' failures='+$wanted.Count+' native=false'
     $ok=$rows.Count -eq $checkCount -and @($rows.name|Select-Object -Unique).Count -eq $checkCount -and $result.testExit -eq $expectedExit -and ($result.failures -join "`n") -ceq ($wanted -join "`n") -and @($lines|Where-Object{$_.ToString() -ceq $summary}).Count -eq 1
     $result.status=if($ok){'passed'}else{'failed'}
