@@ -354,6 +354,13 @@ namespace EtgMultiplayer
             public bool silhouettePrimed;
             public bool shadowShown;
             public bool dummyShown;
+            public bool hasShadow;
+            public bool hasIntroShadowDummy;
+            public bool lastTickCached;
+            public uint lastTickSampleSeq;
+            public int lastTickClipIndex = -2;
+            public int lastTickShadowSprite = -1;
+            public byte lastTickBits;
         }
         private readonly Dictionary<int, ReplicaStackView> replicaStackViews = new Dictionary<int, ReplicaStackView>();
         private readonly List<int> scratchReplicaStackIds = new List<int>();
@@ -412,6 +419,22 @@ namespace EtgMultiplayer
                     replicaStackViews[kv.Key] = view;
                     replicaViewsResolved++;
                 }
+                byte tickBits = (byte)((st.sampleSeq != 0 ? 1 : 0) | (st.visible ? 2 : 0)
+                    | (st.hittable ? 4 : 0) | (st.gunHidden ? 8 : 0) | (st.handHidden ? 16 : 0));
+                if (view.lastTickCached && view.silhouettePrimed
+                    && view.gunHands != null && view.gunHands.Length == 0
+                    && (view.primed || view.noStack)
+                    && !view.bulletBro && !view.introHidesWeapons && replicaLastId >= 0
+                    && !bossFrames.ContainsKey(kv.Key)
+                    && st.sampleSeq == view.lastTickSampleSeq && st.clipIndex == view.lastTickClipIndex
+                    && st.shadowSprite == view.lastTickShadowSprite && tickBits == view.lastTickBits
+                    && ((!view.stackVisible && !st.visible) || view.noStack))
+                {
+                    if (view.noStack) replicaSkipNoStack++;
+                    if (view.hasShadow && view.shadowShown) shadowOnCount++;
+                    if (view.hasIntroShadowDummy && view.dummyShown) dummyOnCount++;
+                    continue;
+                }
                 if (view.noStack) replicaSkipNoStack++;
                 string clipName = ReplicaClipName(view, st);
                 bool clipHold = ReplicaClipHoldsWeapons(view, clipName);
@@ -444,10 +467,15 @@ namespace EtgMultiplayer
                 // 剪影类对位（与武器栈**分开**判定：它的开关时机与枪/手不是同一套）。
                 bool shadowOn = SilhouetteShadowEnabled(kv.Key, actorVisible && !introWindow);
                 bool dummyOn = introWindow;
-                if (view.shadow != null && shadowOn) shadowOnCount++;
-                if (view.introShadowDummy != null && dummyOn) dummyOnCount++;
+                if (view.hasShadow && shadowOn) shadowOnCount++;
+                if (view.hasIntroShadowDummy && dummyOn) dummyOnCount++;
                 ApplyReplicaSilhouette(view, shadowOn, dummyOn, clipName);
                 ApplyReplicaShadowSprite(view, st);
+                view.lastTickSampleSeq = st.sampleSeq;
+                view.lastTickClipIndex = st.clipIndex;
+                view.lastTickShadowSprite = st.shadowSprite;
+                view.lastTickBits = tickBits;
+                view.lastTickCached = true;
                 // 窗口日志的"最后一具"记录：判据每一路的结果都在这里，这样"为什么枪还挂着/为什么被关掉"
                 // 不用去猜（即使一条变更日志都没打，`last=` 也能说明这一窗判据读到了什么）。
                 // 双子优先占位：稳态势里没有变更行时，这一行就是"那对兄弟此刻被判成了什么"的唯一凭据。
@@ -602,6 +630,8 @@ namespace EtgMultiplayer
                 BulletBrosIntroDoer brosIntro = actor.GetComponent<BulletBrosIntroDoer>();
                 view.introShadowDummy = brosIntro != null && brosIntro.shadowDummy != null
                     ? brosIntro.shadowDummy.renderer : null;
+                view.hasShadow = view.shadow != null;
+                view.hasIntroShadowDummy = view.introShadowDummy != null;
                 List<PlayerHandController> attached = AttachedReplicaHands(view.shooter);
                 // 注意：`handCount` 留 -1，让第一次 `ApplyReplicaWeaponStack` 真的把手的 renderer
                 // 收上来（它按"数量变了"来决定是否重建）。

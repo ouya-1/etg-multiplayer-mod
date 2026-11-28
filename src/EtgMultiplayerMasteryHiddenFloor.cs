@@ -3681,24 +3681,67 @@ namespace EtgMultiplayer
             __result = handle;
         }
 
+        private static Dungeon sleepingGunslingCacheDungeon;
+        private static TalkDoerLite[] sleepingGunslingCache;
+        private static float sleepingGunslingNextEmptyScanAt;
+
+        private static bool HasAliveSleepingGunslingNpc(TalkDoerLite[] cache)
+        {
+            if (cache == null) return false;
+            for (int i = 0; i < cache.Length; i++)
+                if (cache[i] != null && cache[i].gameObject.scene.IsValid()) return true;
+            return false;
+        }
+
         private static void AcceptSleepingNpcGunslingTargetPostfix(EtgMultiplayerPlugin __instance, int targetKey)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(
+            if (__instance == null || targetKey == 0 || !__instance.sessionStarted) return;
+            if (!MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(
                 __instance.sessionStarted, targetKey != 0,
-                ChallengeManager.ChallengeModeType == ChallengeModeType.None))
+                CaptureRecoveryChallengeMode() == (int)ChallengeModeType.None))
             {
                 return;
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null) return;
-            RoomHandler target = gm.Dungeon.data.rooms.Find(room => NetworkRoomKey(room.area.basePosition) == targetKey);
-            if (target == null || !target.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) return;
-            TalkDoerLite[] npcs = Resources.FindObjectsOfTypeAll<TalkDoerLite>();
-            for (int i = 0; i < npcs.Length; i++)
+            RoomHandler target = null;
+            System.Collections.Generic.List<RoomHandler> rooms = gm.Dungeon.data.rooms;
+            for (int i = 0; i < rooms.Count; i++)
             {
-                TalkDoerLite npc = npcs[i];
+                RoomHandler room = rooms[i];
+                if (room != null && NetworkRoomKey(room.area.basePosition) == targetKey)
+                {
+                    target = room;
+                    break;
+                }
+            }
+            if (target == null || !target.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) return;
+            if (TrapAndNpcLookupRules.NeedsGunslingNpcRescan(
+                sleepingGunslingCacheDungeon, gm.Dungeon, sleepingGunslingCache != null,
+                HasAliveSleepingGunslingNpc(sleepingGunslingCache),
+                Time.unscaledTime, sleepingGunslingNextEmptyScanAt))
+            {
+                TalkDoerLite[] all = Resources.FindObjectsOfTypeAll<TalkDoerLite>();
+                System.Collections.Generic.List<TalkDoerLite> filtered =
+                    new System.Collections.Generic.List<TalkDoerLite>(4);
+                if (all != null)
+                {
+                    for (int i = 0; i < all.Length; i++)
+                    {
+                        TalkDoerLite candidate = all[i];
+                        if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
+                        if (candidate.name == "NPC_GunslingKing" || candidate.name == "NPC_GunslingKing(Clone)")
+                            filtered.Add(candidate);
+                    }
+                }
+                sleepingGunslingCache = filtered.ToArray();
+                sleepingGunslingCacheDungeon = gm.Dungeon;
+                sleepingGunslingNextEmptyScanAt = Time.unscaledTime + 5f;
+            }
+            for (int i = 0; i < sleepingGunslingCache.Length; i++)
+            {
+                TalkDoerLite npc = sleepingGunslingCache[i];
                 if (npc == null || !npc.gameObject.scene.IsValid()) continue;
-                if (npc.name != "NPC_GunslingKing" && npc.name != "NPC_GunslingKing(Clone)") continue;
                 RoomHandler source = npc.GetAbsoluteParentRoom() ?? ResolveHiddenFloorRoom(npc, gm.Dungeon);
                 if (source == null) continue;
                 RoomHandler original = source.injectionTarget;
