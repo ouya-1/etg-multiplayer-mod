@@ -7,6 +7,7 @@ using UnityEngine;
 // Only the game's object model, transport and unrelated native effects are stand-ins.
 public class Gun : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class EscapeRopeItem : PlayerItem { }
 public partial class HealPlayerItem { public bool HealsBothPlayers = true, HasHealingSynergy, DoesRevive, ProvidesTemporaryDamageBuff; }
 public partial class RadialSlowItem { public float EffectTime; }

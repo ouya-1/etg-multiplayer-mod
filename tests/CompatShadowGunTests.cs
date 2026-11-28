@@ -98,6 +98,7 @@ public class PickupObject {
 }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class Gun : PickupObject {
     public Gun Original; public Projectile LastProjectile { get; set; } public GameActor CurrentOwner;
     public readonly GameObject gameObject = new GameObject(); public tk2dBaseSprite sprite = new tk2dBaseSprite();

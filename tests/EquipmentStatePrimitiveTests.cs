@@ -71,7 +71,7 @@ namespace EtgMultiplayer
     public class HealthPickup : PickupObject { public float healAmount; public int armorAmount; }
     public class AmmoPickup : PickupObject { public enum AmmoPickupMode { Full, Half, Double } public AmmoPickupMode mode; }
     public class KeyBulletPickup : PickupObject { public int numberKeyBullets; }
-    public class CurrencyPickup : PickupObject { public int currencyValue; }
+    public class CurrencyPickup : PickupObject { public int currencyValue; public bool IsMetaCurrency; }
     public class SilencerItem : PickupObject { }
     public class NPCCellKeyItem : PickupObject { }
 

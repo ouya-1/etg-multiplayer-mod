@@ -129,6 +129,7 @@ public class AIActor : GameActor { public bool IsNormalEnemy = true, isActiveAnd
 public class PickupObject : Component { public int PickupObjectId; }
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class Gun : PickupObject
 {
     public bool CanCriticalFire;
