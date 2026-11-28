@@ -4,6 +4,7 @@ param(
     [string]$SourceRoot = '',
     [switch]$RecoveryContainers,
     [switch]$ExpectMeatBun,
+    [switch]$HistoricalContainerInputs, # Replay the original unregistered sample IDs on PR09 (expected FAIL).
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-recovery-meatbun-run-' + [guid]::NewGuid().ToString('N')))
 )
 
@@ -72,7 +73,10 @@ if ($equipmentTextDependency -or $RecoveryContainers) {
     $members['EtgMultiplayerVitals.cs'] = @('ReadRecoveryEquipmentText')
     $members['EtgMultiplayerScoreboard.cs'] = @('CardItemsText', 'RecoveryInventoryItems', 'AddRecoveryItem')
 }
+$recoveryRefs = $RecoveryContainers -and (Read-Source 'EtgMultiplayerHostCheckpointState.cs' $SourceRevision).Contains('RecoveryPickupRefs')
+$wholeSources = @()
 if ($RecoveryContainers) {
+    $wholeSources += 'EtgMultiplayerCrestOfferingWire.cs'
     $members['EtgMultiplayerHostCheckpointState.cs'] += @('WriteCheckpointString', 'ReadCheckpointString',
         'ReadCheckpointBool', 'EncodeHostCheckpoint', 'DecodeHostCheckpoint')
     $classes['EtgMultiplayerHostCheckpointState.cs'] += 'HostCheckpoint'
@@ -91,6 +95,21 @@ if ($RecoveryContainers) {
         'StatsMaxCardItems', 'StatsCardItemsSize', 'StatsCardItemsTextBytes', 'StatsCardResourceBytes', 'StatsCardSize')
     $members['EtgMultiplayerNpcJailKey.cs'] = @()
     $fields['EtgMultiplayerNpcJailKey.cs'] = @('NpcJailKeyId')
+    if ($recoveryRefs) {
+        $wholeSources += @('EtgMultiplayerRecoveryPickupRefs.cs', 'EtgMultiplayerRecoveryPickupState.cs',
+            'EtgMultiplayerRecoveryRecordRefs.cs', 'EtgMultiplayerCompatEquipmentRefs.cs',
+            'EtgMultiplayerCompatPickups.cs', 'EtgMultiplayerCompatWireMap.cs', 'EtgMultiplayerCompatCatalogHello.cs')
+        $members['EtgMultiplayerPickupState.cs'] += 'EquipmentKind'
+        $pickup = Read-Source 'EtgMultiplayerPickupState.cs' $SourceRevision
+        foreach ($member in @('TryMetronomeGun', 'TryMetronomeLayout')) {
+            if ($pickup.Contains("$member(")) { $members['EtgMultiplayerPickupState.cs'] += $member }
+        }
+        $members['EtgMultiplayerVitals.cs'] += @('WriteVitalsRecord', 'ReadVitalsRecord')
+        $members['EtgMultiplayerCombat.cs'] += @('WriteRunStatsCard', 'WriteCardText', 'ReadCardText')
+        $fields['EtgMultiplayerCombat.cs'] += @('StatsCardOffset', 'StatsSharesOffset')
+        $members['EtgMultiplayerIdentity.cs'] = @()
+        $fields['EtgMultiplayerIdentity.cs'] = @('pickupWireMap')
+    }
 }
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using System.IO; using System.Reflection; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
@@ -126,7 +145,7 @@ if ($RecoveryContainers) {
         'EncodeCheckpointPlayer(', 'EncodeLegacyCheckpointPlayer('))
 }
 $pieces.Add('} }')
-if ('EncodePickupStateCore' -in $members['EtgMultiplayerPickupState.cs']) {
+if (-not $recoveryRefs -and 'EncodePickupStateCore' -in $members['EtgMultiplayerPickupState.cs']) {
     $map = Read-Source 'EtgMultiplayerCompatWireMap.cs' $SourceRevision
     $pieces.Add('namespace EtgMultiplayer { internal static class CompatPickupWireMap {')
     foreach ($field in @('FirstExternal', 'GroundExternalIdFlag')) {
@@ -175,12 +194,18 @@ if ($RecoveryContainers) {
         $additionalInputs += $target
         $scratch += $target
     }
-    $additionalInputs += Join-Path $sourceDirectory 'EtgMultiplayerCrestOfferingWire.cs'
+    $selectedSources = @($wholeSources | ForEach-Object { Join-Path $output $_ })
+    $additionalInputs += $selectedSources
+    $scratch += $selectedSources
+    if ($recoveryRefs) {
+        $stockPath = Join-Path $output 'stock-classes.txt'
+        $scratch += $stockPath
+    }
 }
 $suite = if ($RecoveryContainers) { 'VITALS-RECOVERY-CONTAINERS' } else { 'RECOVERY-MEATBUN' }
 $boundaries = if ($RecoveryContainers) {
     @(
-        'Actual client-journal, checkpoint-player and whole host-checkpoint encode/decode methods execute from SourceRoot.'
+        'Actual client-journal, checkpoint-player and whole host-checkpoint encode/decode methods execute from the selected product sources.'
         'Actual inventory/pickup/Crest codecs and equipment text/fallback helpers execute; native mounting and recovery scheduling do not.'
         'Inventory cases contain 0/80/416 items. Crest cases include null/present token and transaction data.'
         'Vitals and cooperative stats use actual product record widths with fixture content sentinels. NPC transaction bytes and native context content are boundary codecs; NPC contributions are empty.'
@@ -217,6 +242,12 @@ $report = [ordered]@{
 }
 if ($RecoveryContainers) {
     $report.expectMeatBun = [bool]$ExpectMeatBun
+    $report.containerInputs = if ($recoveryRefs -and -not $HistoricalContainerInputs) { 'AUDITED_STOCK' } else { 'HISTORICAL' }
+    $report.wholeProductSources = $wholeSources
+    if ($recoveryRefs) {
+        $report.boundaries += 'The real stable directory is built from audited stock slots/classes. Normal samples use installed guns/passives/actives (inventory may repeat); text rows retain 80/416 distinct IDs. HistoricalContainerInputs instead replays the unregistered old integers; no mapping is fabricated.'
+        $report.boundaries += 'Product Vitals fixed equipment field, stats card writer/text codec, full container tails and recovery projection run. Stat numeric fields, the Vitals core, empty NPC sections and opaque NPC ledger sentinel content remain boundaries.'
+    }
 }
 $failure = $null
 Write-Output "RECOVERY_MEATBUN_OUTPUT=$output"
@@ -228,12 +259,22 @@ try {
     Copy-Item -LiteralPath $fixture -Destination $fixturePath
     if ($RecoveryContainers) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'VitalsRecoveryContainerTests.cs') -Destination $additionalInputs[0]
+        foreach ($name in $wholeSources) {
+            [IO.File]::WriteAllText((Join-Path $output $name), (Read-Source $name $SourceRevision))
+        }
+        if ($recoveryRefs) {
+            # The audited list is indexed by the native PickupObjectDatabase slot, including its holes.
+            $audit = Get-Content -Raw -LiteralPath (Join-Path $project 'docs/current/gun-sync-discovery-20261017/resource-verification.json') | ConvertFrom-Json
+            [IO.File]::WriteAllLines($stockPath, [string[]]$audit.database.entries.class)
+        }
     }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         '/r:System.dll', '/r:System.Core.dll', ('/out:"{0}"' -f $executable)) +
         @(@($productPath, $nativePath, $fixturePath) + $additionalInputs | ForEach-Object { '"{0}"' -f $_ })
     if ($RecoveryContainers) {
         $symbols = if ($ExpectMeatBun) { 'VITALS_RECOVERY_CONTAINERS;EXPECT_MEATBUN' } else { 'VITALS_RECOVERY_CONTAINERS' }
+        if ($recoveryRefs) { $symbols += ';RECOVERY_PICKUP_REFS' }
+        if ($HistoricalContainerInputs) { $symbols += ';HISTORICAL_CONTAINER_INPUTS' }
         $arguments += '/define:' + $symbols
         $arguments += '/main:EtgMultiplayer.VitalsRecoveryContainerTests'
     }
