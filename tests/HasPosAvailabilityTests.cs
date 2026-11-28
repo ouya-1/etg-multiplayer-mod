@@ -106,7 +106,7 @@ namespace EtgMultiplayer
             public bool hasLifeOrbReleasePose;
             public bool remoteMetalSkin;
             public uint poseSourceTick;
-            public byte clipIndex, clipFrame;
+            public byte clipIndex, clipFrame, clipFlags;
             public float sprLocalX;
             public ushort remoteGunId, remoteGunAngle;
             public Vector2 remoteGunOffset;

@@ -351,6 +351,7 @@ namespace EtgMultiplayer
         // 这个位只说明"此刻正处在那个 shader 下"，接收端按同一 shader 名自己取一份。
         private const byte FlagMetalSkin = 0x10;
         private const byte FlagPetting = 0x20;
+        private const byte FlagPilotPose = 0x40; // [7] indexes Pilot's base library; 255 = no common action
 
         // 原生那件物品用的 shader 名（`ReflectShieldPlayerItem.cs:26`）。
         private const string MetalSkinShaderName = "Brave/ItemSpecific/MetalSkinShader";
@@ -519,6 +520,7 @@ namespace EtgMultiplayer
             // 与它同一时刻的动画/朝向（pres*），由幽灵驱动每帧取出后交给 DriveGhostAnimation。
             public readonly PlayoutClock playoutClock = new PlayoutClock();
             public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
+            public byte clipFlags, presClipFlags;
             public byte presClip, presFrame;
             public bool presFlip;
             public float presSprX;
@@ -5933,6 +5935,7 @@ namespace EtgMultiplayer
                             {
                                 target = new Vector3(px, py, p.netPos.z);
                                 p.presClip = shown.clip;
+                                p.presClipFlags = shown.flags;
                                 p.presFrame = shown.frame;
                                 p.presFlip = (shown.flags & FlagFlipX) != 0;
                                 p.presSprX = shown.sprX;
@@ -5948,6 +5951,7 @@ namespace EtgMultiplayer
                         {
                             playoutLegacyFrames++;
                             p.presClip = p.clipIndex;
+                            p.presClipFlags = p.clipFlags;
                             p.presFrame = p.clipFrame;
                             p.presFlip = p.flipX;
                             p.presSprX = p.sprLocalX;
@@ -6151,7 +6155,9 @@ namespace EtgMultiplayer
         {
             try
             {
-                if (p.charIdentity > 10) return MakeFallbackGhost(p);
+                if (p.charIdentity == byte.MaxValue) return MakeFallbackGhost(p);
+                bool custom = CompatShadowCharacter.IsCustomIdentity(p.charIdentity);
+                bool shipForm = GhostWantsShip();
 
                 // #619：Pilot 的 Past 场景里，原版把**合作玩家**换成异色小飞机——
                 // `Dungeon.cs:1590-1601`：`LevelOverrideState == CHARACTER_PAST`
@@ -6161,11 +6167,11 @@ namespace EtgMultiplayer
                 // 就是「异色」的来源（`PlayerSpaceshipController.cs:33-36` 把调色板
                 // 塞进 `_PaletteTex`）。
                 // 不换的话，客机看到的是队友**步行常规角色**，不是小飞机。
-                string path = GhostWantsShip()
-                    ? "PlayerCoopShip"
-                    : CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)p.charIdentity);
+                string path = shipForm ? "PlayerCoopShip"
+                    : CharacterSelectController.GetCharacterPathFromIdentity(custom
+                        ? PlayableCharacters.Pilot : (PlayableCharacters)p.charIdentity);
                 GameObject prefab = BraveResources.Load(path) as GameObject;
-                if (prefab == null) return MakeFallbackGhost(p);
+                if (prefab == null) return custom ? null : MakeFallbackGhost(p);
 
                 GameObject go = UnityEngine.Object.Instantiate(prefab);
                 go.name = "EtgmGhost_slot" + p.assignedSlot;
@@ -6194,6 +6200,40 @@ namespace EtgMultiplayer
                     tk2dSpriteAnimator prefabAnimator = PrefabBodyAnimator(prefab);
                     costume.baseLibrary = prefabAnimator != null ? prefabAnimator.Library : null;
                     costume.altLibrary = prefabPlayer != null ? prefabPlayer.AlternateCostumeLibrary : null;
+                    GameObject template;
+                    if (custom && !shipForm && CompatApi.TryGetShadowCharacterPrefab(p.charIdentity, out template))
+                    {
+                        // Only the Pilot shell was cloned. Borrow the registered body's art, never
+                        // its controller, events, children or minimap prefab (also instantiated later).
+                        PlayerController sourcePlayer = template.GetComponent<PlayerController>();
+                        tk2dBaseSprite source = sourcePlayer.sprite ?? FindBodySprite(template);
+                        if (source != null && source.Collection != null)
+                        {
+                            tk2dSpriteAnimator anim = PrefabBodyAnimator(go);
+                            tk2dBaseSprite target = anim.GetComponent<tk2dBaseSprite>();
+                            tk2dSpriteAnimator sourceAnim = source.GetComponent<tk2dSpriteAnimator>();
+                            anim.Stop();
+                            anim.ForceClearCurrentClip();
+                            anim.playAutomatically = false;
+                            anim.MuteAudio = true;
+                            anim.Library = costume.baseLibrary = sourceAnim != null ? sourceAnim.Library : null;
+                            if (sourceAnim != null) anim.DefaultClipId = sourceAnim.DefaultClipId;
+                            costume.altLibrary = sourcePlayer.AlternateCostumeLibrary;
+                            target.usesOverrideMaterial = false;
+                            target.SetSprite(source.Collection, source.spriteId);
+                            Material authored = source.renderer.sharedMaterial;
+                            if (authored != null && source.usesOverrideMaterial)
+                            {
+                                Material material = target.renderer.material;
+                                material.shader = authored.shader;
+                                material.CopyPropertiesFromMaterial(authored);
+                                target.OverrideMaterialMode = source.OverrideMaterialMode;
+                            }
+                            target.scale = source.scale;
+                            target.transform.localScale = source.transform.localScale;
+                            target.transform.localPosition = source.transform.localPosition;
+                        }
+                    }
                     PlayerSpaceshipController prefabShip = prefabPlayer as PlayerSpaceshipController;
                     costume.shipCorpseLibrary = prefabShip != null ? prefabShip.TimefallCorpseLibrary : null;
                     costume.altApplied = false;
@@ -6250,7 +6290,7 @@ namespace EtgMultiplayer
                 // `sprite.renderer.material.SetTexture("_PaletteTex", PaletteTex)`
                 // （`decompiled/PlayerSpaceshipController.cs:33-36`）。
                 // 组件既然被删，这里就把同一个操作直接做掉。
-                if (GhostWantsShip())
+                if (shipForm)
                 {
                     PlayerSpaceshipController ship = prefab.GetComponent<PlayerSpaceshipController>();
                     // 必须落在**机身**上。`GetComponentInChildren` 返回的是第一个，
@@ -6381,6 +6421,23 @@ namespace EtgMultiplayer
             pos.z -= 0.5f;
             go.transform.position = pos;
             return go;
+        }
+
+        // Custom walking bodies need a common clip order: e.g. index 4 is Convict idle but Pilot death.
+        // Only an index goes over C384; names and artwork are resolved from this process's own libraries.
+        private tk2dSpriteAnimation pilotPoseLibrary;
+        private tk2dSpriteAnimation PilotPoseLibrary
+        {
+            get
+            {
+                if (pilotPoseLibrary == null)
+                {
+                    GameObject prefab = CompatShadowCharacter.ResolvePrefab((int)PlayableCharacters.Pilot);
+                    tk2dSpriteAnimator body = prefab != null ? PrefabBodyAnimator(prefab) : null;
+                    if (body != null) pilotPoseLibrary = body.Library;
+                }
+                return pilotPoseLibrary;
+            }
         }
 
         private void DriveGhostAnimation(Peer p, int key, GameObject go)
@@ -6551,7 +6608,24 @@ namespace EtgMultiplayer
                 // re-sync whenever the clip changes or drift exceeds 2 frames.
                 // 2026-10-27：读 pres*（播放缓冲在渲染时刻取出的那一条），与身体位置同一时刻。
                 tk2dSpriteAnimationClip[] clips = anim.Library.clips;
-                bool clipChanged = p.presClip < clips.Length && anim.CurrentClip != clips[p.presClip];
+                tk2dSpriteAnimationClip poseClip = p.presClip < clips.Length ? clips[p.presClip] : null;
+                bool localFallback = false;
+                if ((p.presClipFlags & FlagPilotPose) != 0)
+                {
+                    tk2dSpriteAnimation common = PilotPoseLibrary;
+                    tk2dSpriteAnimationClip named = p.presClip != byte.MaxValue && common != null && p.presClip < common.clips.Length
+                        ? common.clips[p.presClip] : null;
+                    poseClip = named != null && common != anim.Library ? anim.GetClipByName(named.name) : named;
+                    localFallback = poseClip == null;
+                }
+                else if (CompatShadowCharacter.IsCustomIdentity(p.charIdentity))
+                {
+                    // An older native pose can outlive its announced body in the playout history.
+                    // Its private library index says nothing about the new custom body's action.
+                    localFallback = true;
+                }
+                if (localFallback) poseClip = anim.GetClipByName("idle") ?? anim.DefaultClip;
+                bool clipChanged = poseClip != null && anim.CurrentClip != poseClip;
                 // 用户 2026-09-23 现场（"自从开始 3 非主机不同延迟测试，角色就一直闪烁"）：
                 // 旧代码把"相位漂移 > 2 帧"和"换 clip"一样处理 —— 都 `anim.Play(clip, startTime)`，
                 // 而 `Play` 会**重启整条 clip**。带抖动（12/30/62ms）时收到的 `clipFrame` 来回摆，
@@ -6559,24 +6633,23 @@ namespace EtgMultiplayer
                 // 现在：换 clip 才 `Play`（必须重启）；同一条 clip 内的相位漂移只**挪播放头**
                 // （原生 `SetFrame(frame, triggerEvent:false)`），并且**限流**（0.2s 最多一次），
                 // 抖动再快也不会把动画打成频闪。
-                int frameDrift = (!clipChanged && anim.CurrentClip != null)
+                int frameDrift = (!localFallback && !clipChanged && anim.CurrentClip != null)
                     ? Mathf.Abs(anim.CurrentFrame - (int)p.presFrame) : 0;
                 // 对照计数：**旧逻辑**（阈值 2 帧、`Play` 重启）会触发多少次 —— 用来量化
                 // "抖动把动画打成频闪"这件事，而不是只给一句结论。
                 if (frameDrift > 2) ghostFrameWouldRestart++;
-                bool drifted = !clipChanged && anim.CurrentClip != null && p.presClip < clips.Length
-                               && frameDrift > 3;
+                bool drifted = !clipChanged && poseClip != null && frameDrift > 3;
                 if (clipChanged)
                 {
-                    tk2dSpriteAnimationClip c = clips[p.presClip];
-                    float startTime = (c.fps > 0f && p.presFrame > 0)
+                    tk2dSpriteAnimationClip c = poseClip;
+                    float startTime = (!localFallback && c.fps > 0f && p.presFrame > 0)
                         ? Mathf.Min(p.presFrame / c.fps, (c.frames.Length - 0.01f) / c.fps)
                         : 0.001f; // non-zero forces the time warp even on frame 0
                     anim.Play(c, startTime, 0f);
                 }
                 else if (drifted && Time.unscaledTime - ghostFrameNudgeAt >= GhostFrameNudgeSeconds)
                 {
-                    tk2dSpriteAnimationClip c = clips[p.presClip];
+                    tk2dSpriteAnimationClip c = poseClip;
                     // 空帧表的 clip 不能 `SetFrame`（`Clamp(x, 0, -1)` 会把 -1 递进去）。
                     if (c == null || c.frames == null || c.frames.Length == 0) return;
                     ghostFrameNudgeAt = Time.unscaledTime;
@@ -6708,9 +6781,11 @@ namespace EtgMultiplayer
         {
             GhostCostume costume;
             if (!ghostCostumes.TryGetValue(p.assignedSlot, out costume)) return;
-            if (costume.altApplied == p.remoteAltCostume) return;
-            tk2dSpriteAnimation target = p.remoteAltCostume ? costume.altLibrary : costume.baseLibrary;
-            if (p.remoteAltCostume && costume.altLibrary == null)
+            bool alternate = (p.presClipFlags & FlagPilotPose) != 0
+                ? (p.presClipFlags & FlagAltCostume) != 0 : p.remoteAltCostume;
+            if (costume.altApplied == alternate) return;
+            tk2dSpriteAnimation target = alternate ? costume.altLibrary : costume.baseLibrary;
+            if (alternate && costume.altLibrary == null)
             {
                 costumeMissing++;
                 return;
@@ -6721,7 +6796,7 @@ namespace EtgMultiplayer
                 anim.Library = target;
                 anim.StopAndResetFrame();
                 if (anim.CurrentClip != null) anim.Play(anim.CurrentClip.name);
-                costume.altApplied = p.remoteAltCostume;
+                costume.altApplied = alternate;
                 costumeSwaps++;
                 // The clip index in the pose belongs to the shooter's current library, so the clip
                 // is re-resolved from the swapped-in library on the next drive (the current clip
@@ -8430,7 +8505,7 @@ namespace EtgMultiplayer
                 byte flags = 0;
                 byte clipIdx = 0;
                 byte frameIdx = 0;
-                byte ident = 0;
+                byte ident = byte.MaxValue;
                 byte sprX = 128; // encoded sprite localPos.x (x*8+128)
                 if (TryGetLocalPlayerPosition(out pos))
                 {
@@ -8438,7 +8513,14 @@ namespace EtgMultiplayer
                     try
                     {
                         PlayerController pc = GameManager.Instance.PrimaryPlayer;
-                        ident = (byte)pc.characterIdentity;
+                        int character = (int)pc.characterIdentity;
+                        if ((uint)character <= MaxLobbyCharacterIdentity) ident = (byte)character;
+                        bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip();
+                        if (pilotPose)
+                        {
+                            flags |= FlagPilotPose;
+                            clipIdx = byte.MaxValue; // Position may be ready before the first animation.
+                        }
                         tk2dBaseSprite ps = pc.sprite;
                         if (ps != null && ps.FlipX) flags |= FlagFlipX;
                         // R8.4: the shooter is the only authority on whether its own game is
@@ -8465,10 +8547,17 @@ namespace EtgMultiplayer
                         tk2dSpriteAnimator pa = (ps != null) ? ps.GetComponent<tk2dSpriteAnimator>() : null;
                         if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                         {
-                            int idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
-                            if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
+                            int idx;
+                            if (pilotPose)
+                            {
+                                tk2dSpriteAnimation common = PilotPoseLibrary;
+                                idx = common != null ? common.GetClipIdByName(pa.CurrentClip.name) : -1;
+                            }
+                            else idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
+                            if ((uint)idx <= (pilotPose ? 254u : 255u)) clipIdx = (byte)idx;
                         }
-                        frameIdx = (byte)Mathf.Clamp(pa != null ? pa.CurrentFrame : 0, 0, 255);
+                        if (!pilotPose || (pa != null && pa.CurrentClip != null))
+                            frameIdx = (byte)Mathf.Clamp(pa != null ? pa.CurrentFrame : 0, 0, 255);
                         if (ps != null)
                         {
                             // the game compensates the asymmetric sprite anchor on
@@ -8508,7 +8597,7 @@ namespace EtgMultiplayer
                 else SendHeartbeatBatch(pos, flags, clipIdx, frameIdx, sprX);
 
                 // announce our character whenever it changes (ghost rebuild hook)
-                if (type == MsgPlayerState && (ident != lastSentIdentity || identityAnnounceTimer >= 1f))
+                if (type == MsgPlayerState && ident != byte.MaxValue && (ident != lastSentIdentity || identityAnnounceTimer >= 1f))
                 {
                     identityAnnounceTimer = 0f;
                     bool changed = ident != lastSentIdentity;
