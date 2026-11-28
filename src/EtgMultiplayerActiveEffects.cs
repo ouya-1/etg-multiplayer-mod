@@ -70,14 +70,14 @@ namespace EtgMultiplayer
     {
         // Wire, inside the world envelope.  Both datagrams are 28 bytes so the fault harness models
         // them with one width:
-        //   MsgActiveItemUse (0x5B, client -> host): [5] slot, [6] flags, [7] revision,
-        //     [8..11] int itemId, [12..15] uint ordinal, [16..19] float x, [20..23] float y,
-        //     [24] profile, [25..27] reserved
+        //   MsgActiveItemUse (0x5B, client -> host): [5] slot, [6] receipt kind, [7] revision,
+        //     [8..11] int wire pickup ID, [12..15] uint ordinal, [16..19] float x, [20..23] float y,
+        //     [24] profile, [25] result owner for receipts, [26] request flags, [27] reserved
         //   MsgActiveItemUsed (0x5E, host -> everyone): [5] result, [6] reason, [7] revision,
-        //     [8..11] itemId, [12..15] ordinal, [16..19] float x, [20..23] float y,
+        //     [8..11] wire pickup ID, [12..15] ordinal, [16..19] float x, [20..23] float y,
         //     [24] profile, [25] initiator slot (from protocol 34; a receiver keys its
-        //     once-per-activation application by owner+ordinal), [26] request flags for a definite
-        //     rejection (so a late answer can be receipted), [27] reserved
+        //     once-per-activation application by owner+ordinal), [26] request flags,
+        //     [27] teleporter result metadata
         //   MsgDamageCredit (0x5F, host -> everyone, protocol 40; its layout carries a ledger from
         //     protocol 41): [5] ledger generation, [6] reserved, [7] revision, [8..11] uint update
         //     sequence, [12..15] float *cumulative* credited total of that generation, [16..19] int
@@ -118,7 +118,7 @@ namespace EtgMultiplayer
         // 尸体是没了，但**表现**没有跨端。这条消息把"炸了哪几具"带过去，接收端只重放表现
         // （那件道具自己的特效预制体 + 它自己的震屏设置），不带任何伤害。
         private const byte MsgCorpseBlastFx = 0x8A;
-        private const int CorpseBlastFxHeader = 12;   // [8..12) = itemId
+        private const int CorpseBlastFxHeader = 12;   // [8..12) = wire pickup ID
         // 每一点 12 字节：short x, short y（0.1 单位）、short dx, short dy（补射方向，0.01 单位）、
         // flags、3 字节保留。协议 55 之前是 4 字节（只有位置）——协同分支的"这一具补射了/放了护盾"
         // 必须有地方带（见 `ExplodeCorpsesInRoom`）。
@@ -624,6 +624,7 @@ namespace EtgMultiplayer
             answer.packet = BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, answerPoint,
                 unknown ? ActiveItemResultRejected : result,
                 unknown ? ActiveItemReasonIndeterminate : reason);
+            if (answer.packet == null) return;
             // A late rejection has no pending request left to echo; carry its flags for the receipt.
             if (!unknown && result == ActiveItemResultRejected)
                 answer.packet[ActiveItemRequestFlagsOffset] = flags;
@@ -1466,7 +1467,15 @@ namespace EtgMultiplayer
                     + " dropped: no host connection");
                 return;
             }
-            SendWorldPacket(BuildActiveItemRequest(pending), manualPeer);
+            byte[] packet = BuildActiveItemRequest(pending);
+            if (packet == null)
+            {
+                activeItemUseInvalid++;
+                activeItemPending.Remove(pending);
+                LogBoth("Active-item request dropped: no wire ID for local item " + pending.itemId);
+                return;
+            }
+            SendWorldPacket(packet, manualPeer);
             if (pending.attempts == 1)
                 LogBoth("Active-item request sent profile=" + pending.profile + " item=" + pending.itemId
                     + " ordinal=" + pending.ordinal + " point=" + pending.point);
@@ -1498,15 +1507,30 @@ namespace EtgMultiplayer
                 + " times for the exactly-once test");
         }
 
+        private int ActiveItemWireId(int localId)
+        {
+            return pickupWireMap != null ? pickupWireMap.ToWirePickupId(localId) : -1;
+        }
+
+        private PlayerItem ReadActiveItem(int wireId)
+        {
+            int localId = pickupWireMap != null ? pickupWireMap.FromWirePickupId(wireId) : -1;
+            if (localId < 0) return null;
+            try { return PickupObjectDatabase.GetById(localId) as PlayerItem; }
+            catch (Exception) { return null; }
+        }
+
         private byte[] BuildActiveItemRequest(PendingActiveItemRequest pending)
         {
+            int wireId = ActiveItemWireId(pending.itemId);
+            if (wireId < 0) return null;
             byte[] packet = new byte[ActiveItemUseDatagramSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgActiveItemUse;
             packet[5] = mySlot;
             packet[6] = 0;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(pending.itemId), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(pending.ordinal), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(pending.point.x), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(pending.point.y), 0, packet, 20, 4);
@@ -1528,6 +1552,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !HasManualPeer) return;
             byte[] packet = BuildActiveItemRequest(pending);
+            if (packet == null) return;
             packet[ActiveItemRequestFlagsOffset] = (byte)(pending.flags | ActiveItemRequestFlagsReceipt);
             packet[6] = kind;
             // Byte 25 names the result's owner.  A request never used it, so an authority that does not
@@ -1545,6 +1570,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !HasManualPeer) return;
             byte[] packet = BuildActiveItemRequest(shared);
+            if (packet == null) return;
             packet[ActiveItemRequestFlagsOffset] = (byte)(shared.flags | ActiveItemRequestFlagsReceipt);
             packet[6] = kind;
             packet[25] = (byte)ownerSlot;
@@ -1782,7 +1808,9 @@ namespace EtgMultiplayer
             if (packet[7] != ProtocolRevision) { activeItemUseInvalid++; return; }
             Peer connection;
             if (!peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0) return;
-            int itemId = BitConverter.ToInt32(packet, 8);
+            PlayerItem item = ReadActiveItem(BitConverter.ToInt32(packet, 8));
+            if (item == null) { activeItemUseInvalid++; return; }
+            int itemId = item.PickupObjectId;
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             Vector2 point = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             byte profile = packet[ActiveItemProfileOffset];
@@ -1804,7 +1832,7 @@ namespace EtgMultiplayer
             // request is answered with nothing rather than with a claim the authority cannot support.
             Dictionary<uint, ActiveItemAnswer> answers = ActiveItemAnswerTable(connection.assignedSlot,
                 connection.incarnationId);
-            if (HandleActiveItemShieldEndRequest(connection.assignedSlot, source, itemId, ordinal,
+            if (HandleActiveItemShieldEndRequest(connection.assignedSlot, source, item, ordinal,
                 profile, requestFlags, point)) return;
             ActiveItemAnswer recorded;
             if (answers.TryGetValue(ordinal, out recorded) && recorded.generation != activeItemAnswerGeneration)
@@ -1890,10 +1918,7 @@ namespace EtgMultiplayer
             }
             // The item has to exist in this build and really have the capability this profile is
             // about; the numbers come from this process's own database, never from the wire.
-            PlayerItem item = null;
-            try { item = PickupObjectDatabase.GetById(itemId) as PlayerItem; }
-            catch (Exception) { item = null; }
-            if (item == null || !IsManagedActiveProfile(item, profile))
+            if (!IsManagedActiveProfile(item, profile))
             {
                 activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
@@ -2349,6 +2374,8 @@ namespace EtgMultiplayer
         private void SendCorpseBlastFx(int itemId)
         {
             if (corpseBlastPoints.Count == 0) return;
+            int wireId = ActiveItemWireId(itemId);
+            if (wireId < 0) return;
             int start = 0;
             while (start < corpseBlastPoints.Count)
             {
@@ -2358,7 +2385,7 @@ namespace EtgMultiplayer
                 packet[4] = MsgCorpseBlastFx;
                 packet[6] = (byte)count;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(itemId), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
                 for (int i = 0; i < count; i++)
                 {
                     Vector2 point = corpseBlastPoints[start + i];
@@ -2394,10 +2421,7 @@ namespace EtgMultiplayer
                 corpseBlastFxInvalid++;
                 return;
             }
-            int itemId = BitConverter.ToInt32(data, 8);
-            CorpseExplodeActiveItem blast = null;
-            try { blast = PickupObjectDatabase.GetById(itemId) as CorpseExplodeActiveItem; }
-            catch (Exception) { blast = null; }
+            CorpseExplodeActiveItem blast = ReadActiveItem(BitConverter.ToInt32(data, 8)) as CorpseExplodeActiveItem;
             ExplosionData fx = blast != null ? blast.CorpseExplosionData : null;
             if (fx == null) { corpseBlastFxInvalid++; return; }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
@@ -2836,7 +2860,8 @@ namespace EtgMultiplayer
         // The initiator's own body is the only body an escape moves (the item's own rule), so the
         // receiving end resolves the authority's destination room in its own dungeon and uses the same
         // native teleport the item's own code uses.
-        private bool ApplyEscapeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal, byte result)
+        private bool ApplyEscapeOnThisProcess(TeleporterPrototypeItem item, Vector2 destinationBase, int initiatorSlot,
+            uint ordinal, byte result)
         {
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
             if (activeItemEscapeAppliedKeys.Contains(key)) return true;
@@ -2851,7 +2876,7 @@ namespace EtgMultiplayer
             TeleporterUse use;
             if (destination != TeleporterRoom && destination != TeleporterEye)
             {
-                if (destination != TeleporterNone) PlayRemoteTeleporterEffect(local);
+                if (destination != TeleporterNone) PlayRemoteTeleporterEffect(item, local);
                 if (teleporterUses.TryGetValue(ordinal, out use) && (result & TeleporterHalfCooldown) != 0 && use.Item != null)
                     use.Item.DidDamage(local, use.DamageCooldown * 0.5f);
                 activeItemEscapeAppliedKeys.Add(key);
@@ -2881,7 +2906,7 @@ namespace EtgMultiplayer
             }
             if (destination == TeleporterEye)
             {
-                PlayRemoteTeleporterEffect(local);
+                PlayRemoteTeleporterEffect(item, local);
                 AkSoundEngine.PostEvent("Play_OBJ_teleport_depart_01", local.gameObject);
                 GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_YELLOW_CHAMBER, true);
                 StartCoroutine(EnterRemoteTeleporterEye(local, room));
@@ -3073,7 +3098,8 @@ namespace EtgMultiplayer
         private void SendActiveItemUsed(int slot, int itemId, uint ordinal, byte profile, Vector2 point,
             byte result, byte reason)
         {
-            BroadcastWorldPacket(BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, point, result, reason));
+            byte[] packet = BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, point, result, reason);
+            if (packet != null) BroadcastWorldPacket(packet);
         }
 
         // One activation answer as bytes.  Recorded answers are replayed from these very bytes, so a
@@ -3081,6 +3107,8 @@ namespace EtgMultiplayer
         private byte[] BuildActiveItemUsedPacket(int slot, int itemId, uint ordinal, byte profile, Vector2 point,
             byte result, byte reason)
         {
+            int wireId = ActiveItemWireId(itemId);
+            if (wireId < 0) return null;
             byte[] packet = new byte[ActiveItemUseDatagramSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgActiveItemUsed;
@@ -3091,7 +3119,7 @@ namespace EtgMultiplayer
             // reserved byte: a receiver has to key its own once-per-activation application by
             // (initiator, ordinal) and two peers can both start their own ordinals at one.
             packet[25] = (byte)slot;
-            Array.Copy(BitConverter.GetBytes(itemId), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(wireId), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(ordinal), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(point.x), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(point.y), 0, packet, 20, 4);
@@ -3277,10 +3305,15 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || packet.Length < ActiveItemUseDatagramSize) return;
             if (packet[7] != ProtocolRevision) { activeItemUseInvalid++; return; }
-            int itemId = BitConverter.ToInt32(packet, 8);
+            int wireId = BitConverter.ToInt32(packet, 8);
+            PlayerItem item = ReadActiveItem(wireId);
+            if (item == null) { activeItemUseInvalid++; return; }
+            int itemId = item.PickupObjectId;
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             byte profile = packet[ActiveItemProfileOffset];
             if (HandleActiveItemShieldEndResult(packet, itemId, ordinal, profile)) return;
+            TeleporterPrototypeItem teleporter = item as TeleporterPrototypeItem;
+            if (profile == ActiveProfileEscape && teleporter == null && packet[5] == ActiveItemResultExecuted) return;
             if (profile == ActiveProfileEscape && packet[27] == TeleporterFlash)
             {
                 if (!IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return;
@@ -3334,7 +3367,7 @@ namespace EtgMultiplayer
                             : ordinaryRejection ? ActiveItemReceiptRejected
                             : packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonIndeterminate
                                 ? (byte)2 : (byte)0;
-                        bool namesThisResult = BitConverter.ToInt32(replayedReceipt, 8) == itemId
+                        bool namesThisResult = BitConverter.ToInt32(replayedReceipt, 8) == wireId
                             && replayedReceipt[ActiveItemProfileOffset] == profile
                             && replayedReceipt[6] == expectedKind
                             && replayedReceipt[25] == packet[25];
@@ -3467,10 +3500,7 @@ namespace EtgMultiplayer
             // host's body in the accept path, so this covers each remaining body exactly once.
             if (profile == ActiveProfileHeal)
             {
-                HealPlayerItem heal = null;
-                try { heal = PickupObjectDatabase.GetById(itemId) as HealPlayerItem; }
-                catch (Exception) { heal = null; }
-                if (!ApplyHealOnThisProcess(heal, initiatorSlot, ordinal))
+                if (!ApplyHealOnThisProcess(item as HealPlayerItem, initiatorSlot, ordinal))
                 {
                     // The item is not resolvable here, or this process's own body is not ready: the result
                     // is *not* confirmed, so the authority's re-send brings it back once it can land.
@@ -3485,7 +3515,7 @@ namespace EtgMultiplayer
             // room the authority picked - the point fields carry that room's own base position.
             if (profile == ActiveProfileEscape)
             {
-                if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal, packet[27]))
+                if (!ApplyEscapeOnThisProcess(teleporter, new Vector2(x, y), initiatorSlot, ordinal, packet[27]))
                 {
                     activeItemPresentationFailed++;
                     LogBoth("Active-item escape result ordinal=" + ordinal
@@ -3529,9 +3559,7 @@ namespace EtgMultiplayer
             // Goop profiles need no presentation here: the cells are replicated as floor state by the
             // goop channel.  Only the strike profile owns a visual of its own.
             if (profile != ActiveProfileStrike) goto applied;
-            TargetedAttackPlayerItem strike = null;
-            try { strike = PickupObjectDatabase.GetById(itemId) as TargetedAttackPlayerItem; }
-            catch (Exception) { strike = null; }
+            TargetedAttackPlayerItem strike = item as TargetedAttackPlayerItem;
             if (strike == null || strike.strikeExplosionData == null)
             {
                 // The asset is not resolvable here and never will be: retrying cannot change that, so this

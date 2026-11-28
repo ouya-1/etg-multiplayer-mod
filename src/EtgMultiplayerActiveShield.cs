@@ -45,13 +45,15 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool HandleActiveItemShieldEndRequest(int slot, PeerHandle source, int itemId, uint ordinal,
+        private bool HandleActiveItemShieldEndRequest(int slot, PeerHandle source, PlayerItem item, uint ordinal,
             byte profile, byte flags, Vector2 point)
         {
             if (profile != ActiveProfileShield || flags != ActiveItemRequestFlagsShieldEnded) return false;
+            if (!IsManagedActiveProfile(item, profile)) { activeItemUseInvalid++; return true; }
             ApplyActiveItemShieldWindow(slot, ordinal, 0f);
-            byte[] answer = BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, point,
+            byte[] answer = BuildActiveItemUsedPacket(slot, item.PickupObjectId, ordinal, profile, point,
                 ActiveItemResultExecuted, ActiveItemReasonNone);
+            if (answer == null) return true;
             answer[ActiveItemRequestFlagsOffset] = ActiveItemRequestFlagsShieldEnded;
             SendWorldPacket(answer, source);
             return true;
