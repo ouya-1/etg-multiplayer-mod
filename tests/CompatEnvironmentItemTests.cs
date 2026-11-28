@@ -5,7 +5,13 @@ using System.Reflection;
 
 // CLR stand-ins only at the Unity/native boundaries. Packet construction, pickup catalog,
 // both endpoint hooks, retry loop and ACK codec/consumer are compiled from the selected tree.
-public class PickupObject { public int PickupObjectId; }
+public class PickupObject { public int PickupObjectId; public GameObject gameObject=new GameObject(); public PickupObject(){gameObject.Attach(this);} public T GetComponent<T>() where T:class{return gameObject.GetComponent<T>();} }
+public class CollisionData {public SpeculativeRigidbody OtherRigidbody;}
+public class SpikedArmorItem : PassiveItem {public PlayerController Owner; public bool HasIgniteSynergy=true; public int RequiredSynergy; public object IgniteEffect;}
+public class IounStoneOrbitalItem : PlayerOrbitalItem {public PlayerController Owner; public bool SynergyCharmsEnemiesOnDamage=true,m_synergyUpgradeActive=true;public GameActorCharmEffect CharmEffect;}
+public class GrapplingHookItem : PlayerItem {public float DamageToEnemies,EnemyKnockbackForce;}
+public class TrackInputDirectionalPad {public GrappleModule grappleModule;}
+public class GrappleModule {public GameObject sourceGameObject; public PlayerController m_lastUser; public float DamageToEnemies,EnemyKnockbackForce;}
 public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
 public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
@@ -39,11 +45,13 @@ namespace UnityEngine { public static class Random { public static float Range(f
 public static class BraveMathCollege {public static float Atan2Degrees(Vector2 v){return (float)(Math.Atan2(v.y,v.x)*180/Math.PI);} public static Vector2 DegreesToVector(float angle){double d=angle*Math.PI/180;return new Vector2((float)Math.Cos(d),(float)Math.Sin(d));} }
 public static class Time {public static float unscaledTime=10;}
 public class ExplosionData {public int marker; public float damageToPlayer; public void CopyFrom(ExplosionData data){marker=data.marker;} }
-public class GameObject {List<object> parts = new List<object>(); public T GetComponent<T>() where T:class{return parts.OfType<T>().FirstOrDefault();} public T[] GetComponents<T>(){return parts.OfType<T>().ToArray();} public T AddComponent<T>() where T:new(){var o=new T();parts.Add(o);return o;} }
+public class GameObject {List<object> parts = new List<object>(); public void Attach(object component){parts.Add(component);} public T GetComponent<T>() where T:class{return parts.OfType<T>().FirstOrDefault();} public T[] GetComponents<T>(){return parts.OfType<T>().ToArray();} public T AddComponent<T>() where T:new(){var o=new T();parts.Add(o);return o;} }
 public class Transform {public Vector2 position;}
-public class HealthHaver {public AIActor aiActor; public bool IsBoss,IsDead; public Vector2 lastIncurredDamageDirection; public Transform transform=new Transform();}
-public class AIActor {public GameObject gameObject=new GameObject(); public HealthHaver healthHaver=new HealthHaver(); public bool IsTransmogrified,IsNormalEnemy=true; public static AIActor LastSpawn; public string guid,changed; public Vector2 CenterPosition=new Vector2(2,3); public IntVector2 Clearance;
-    public void Transmogrify(AIActor a, GameObject p){changed=a.guid;} public static AIActor Spawn(AIActor a, IntVector2 c,RoomHandler r,bool active){return LastSpawn=a;} public void ApplyEffect(GameActorCharmEffect e){} }
+public class KnockbackDoer {public float Force; public void ApplyKnockback(Vector2 dir,float force){Force=force;}}
+public class BehaviorSpeculator {public float Duration; public void Stun(float duration){Duration=duration;}}
+public class HealthHaver {public float Damage; public void ApplyDamage(float damage,Vector2 direction,string source){Damage=damage;} public AIActor aiActor; public bool IsBoss,IsDead; public Vector2 lastIncurredDamageDirection; public Transform transform=new Transform();}
+public class AIActor {public KnockbackDoer knockbackDoer=new KnockbackDoer(); public BehaviorSpeculator behaviorSpeculator=new BehaviorSpeculator(); public bool IsHarmlessEnemy; public object LastEffect; public GameObject gameObject=new GameObject(); public HealthHaver healthHaver=new HealthHaver(); public bool IsTransmogrified,IsNormalEnemy=true; public static AIActor LastSpawn; public string guid,changed; public Vector2 CenterPosition=new Vector2(2,3); public IntVector2 Clearance;
+    public void Transmogrify(AIActor a, GameObject p){changed=a.guid;} public static AIActor Spawn(AIActor a, IntVector2 c,RoomHandler r,bool active){return LastSpawn=a;} public void ApplyEffect(object e){LastEffect=e;} }
 public class GameActorCharmEffect { }
 public class RoomHandler {public IntVector2 GetBestRewardLocation(IntVector2 c,Vector2 p){return c;}}
 public class DungeonData {public bool CheckInBoundsAndValid(int x,int y){return true;} public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 c){return new RoomHandler();}}
@@ -51,7 +59,7 @@ public class Dungeon {public DungeonData data=new DungeonData();}
 public class GameManager {public enum LevelOverrideState{NONE,END_TIMES} public LevelOverrideState CurrentLevelOverrideState;public static bool HasInstance=true; public static GameManager Instance=new GameManager(); public PlayerController PrimaryPlayer=new PlayerController(); public Dungeon Dungeon=new Dungeon();}
 public class PlayerController {public List<PassiveItem> passiveItems=new List<PassiveItem>(); public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody(); public Vector2 CenterPosition=new Vector2(2,3),unadjustedAimPoint=new Vector2(2,2); public float FacingDirection=-90; public bool HasActiveBonusSynergy(int s){return true;}}
 public class SpeculativeRigidbody {public Vector2 UnitCenter=new Vector2(2,3); public AIActor aiActor; public T GetComponent<T>() where T:class{return aiActor as T;}}
-public class Projectile {public Gun PossibleSourceGun; public PlayerController Owner; public AppliesGoopDoerModifier Mod; public T GetComponent<T>() where T:class{return Mod as T;}}
+public class Projectile {public Gun PossibleSourceGun; public object Owner; public AppliesGoopDoerModifier Mod; public T GetComponent<T>() where T:class{return Mod as T;}}
 public class ProjectileModule {public List<Projectile> projectiles=new List<Projectile>();}
 public class Volley {public List<ProjectileModule> projectiles=new List<ProjectileModule>();}
 public class AppliesGoopDoerModifier {public bool IsSynergyContingent; public int SynergyToCheck; public object goopDefinitionToUse; public float goopRadius;}
@@ -69,7 +77,7 @@ partial class EtgMultiplayerPlugin {
     struct PeerHandle {public bool IsValid;}
     class EnemyState {public int floor=3; public AIActor actor;}
     PeerHandle manualPeer=new PeerHandle{IsValid=true}; Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>(); Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
-    CompatPickupWireMap pickupWireMap; List<PickupObject> db; byte[] last; static FieldInfo DirectionalIsDoingBarrageField; static bool IsFinite(float f){return !float.IsNaN(f)&&!float.IsInfinity(f);} bool IsCoopDown(int slot){return false;}
+    CompatPickupWireMap pickupWireMap; List<PickupObject> db; byte[] last; static FieldInfo DirectionalIsDoingBarrageField; static FieldInfo OrbitalSynergyUpgradeActiveField=typeof(IounStoneOrbitalItem).GetField("m_synergyUpgradeActive"), GrappleModuleLastUserField=typeof(GrappleModule).GetField("m_lastUser"); static bool IsFinite(float f){return !float.IsNaN(f)&&!float.IsInfinity(f);} bool IsCoopDown(int slot){return false;}
     static GameActorCharmEffect ResolveMonsterBallCharmEffect(object sample){return null;} void SendWorldPacket(byte[] p,PeerHandle source){last=p;}
     void DispatchEnvironmentRequest(byte[] p,int id,uint txn){SendWorldPacket(p,manualPeer);RegisterEnvironmentRequest(p,id,txn,Time.unscaledTime);} void TickEnvironmentSends(byte kind){} void ProfileRetry(){} void CompleteBigShotgun(uint t,byte s){} bool IsNpcPersonalVariantPacket(byte[] p){return false;} void CompleteNpcPersonalVariant(uint t,byte s){} void EnvironmentLogThrottled(string a,string b){}
     int nextEnemy; bool TryFindEnemy(HealthHaver h,out int id,out EnemyState e){id=nextEnemy;e=new EnemyState{actor=h.aiActor};return true;}
@@ -89,6 +97,16 @@ partial class EtgMultiplayerPlugin {
         PickupObject[] items={ new WingsItem{RollGoop="wing",RollGoopRadius=8,Owner=GameManager.Instance.PrimaryPlayer}, GoopGun("named",2),new BulletStatusEffectItem{TransmogTargetGuid="beam"},new DirectionalAttackActiveItem(),new ComplexProjectileModifier(),new Gun()};
         for(int i=0;i<items.Length;++i){var p=items[i];p.PickupObjectId=e.Slot(i);e.db[p.PickupObjectId]=p;catalog.Register("z:"+names[i],p.PickupObjectId);}
         ((DirectionalAttackActiveItem)items[3]).barrageExplosionData.marker=37;
+        // Swap two prefabs of the SAME class for each effect. A cast is not sufficient to pass.
+        for (int i=0;i<8;i++) {
+            int slot=58000+(client?i:(i^1)); int variant=i%2;
+            PickupObject p;
+            if (i<2) p=new SpikedArmorItem{Owner=GameManager.Instance.PrimaryPlayer,IgniteEffect=new object()};
+            else if(i<4) p=new IounStoneOrbitalItem{Owner=GameManager.Instance.PrimaryPlayer,CharmEffect=new GameActorCharmEffect()};
+            else if(i<6) p=new GrapplingHookItem{DamageToEnemies=11+variant,EnemyKnockbackForce=22+variant};
+            else { p=new Gun(); p.gameObject.AddComponent<TrackInputDirectionalPad>().grappleModule=new GrappleModule{DamageToEnemies=31+variant,EnemyKnockbackForce=42+variant}; }
+            p.PickupObjectId=slot;e.db[slot]=p;catalog.Register("zz:hit"+i,slot);
+        }
         e.db[55555]=new Gun{PickupObjectId=55555};e.pickupWireMap=CompatPickupWireMap.Build(e.db,catalog);return e;
     }
     void Use(){Instance=this;PickupObjectDatabase.Instance.Objects=db;last=null;}
@@ -103,6 +121,44 @@ partial class EtgMultiplayerPlugin {
     static void Goop(EtgMultiplayerPlugin host, byte[] p,string name,object effect,float radius,bool scans) {
         DeadlyDeadlyGoopManager.Goop=null;DeadlyDeadlyGoopManager.Radius=0;Resources.Scans=0;host.Apply("ApplyAppliesGoopDoerTrapPrefix",p,2);
         Check(name,Equals(DeadlyDeadlyGoopManager.Goop,effect)&&DeadlyDeadlyGoopManager.Radius==radius&&(Resources.Scans!=0)==scans);
+    }
+    static void EnemyPickupHits(EtgMultiplayerPlugin c, EtgMultiplayerPlugin h) {
+        var player=GameManager.Instance.PrimaryPlayer;
+        var target=new AIActor(); target.healthHaver.aiActor=target;
+        var hit=new CollisionData{OtherRigidbody=new SpeculativeRigidbody{aiActor=target}};
+        const int enemy=0x34567; c.nextEnemy=enemy; h.enemyStates[enemy]=new EnemyState{actor=target};
+        string[] prefix={"ApplySpikedArmorIgniteTrapPrefix","ApplyPinkGuonCharmTrapPrefix","ApplyGrappleHitEnemyTrapPrefix"};
+        byte[][] samples=new byte[3][];
+        for(int i=0;i<8;i++) {
+            c.Use(); PickupObject item=c.db[58000+i], expected=h.db[58000+(i^1)]; int action=i<2?0:i<4?1:2;
+            if(action==0) ClientSpikedArmorCollisionPostfix((SpikedArmorItem)item,hit);
+            else if(action==1) ClientPinkGuonHitPostfix((IounStoneOrbitalItem)item,new Projectile{Owner=target},player);
+            else ClientGrappleImpactedRigidbodyPostfix(new GrappleModule{m_lastUser=player,sourceGameObject=item.gameObject},hit);
+            byte[] p=c.last; samples[action]=p;
+            Check("enemy + stable source, swapped pair "+i, Id(p)==enemy && Src(p)==c.pickupWireMap.ToWirePickupId(item.PickupObjectId) && h.pickupWireMap.FromWirePickupId(Src(p))==expected.PickupObjectId);
+            target.LastEffect=null;target.healthHaver.Damage=target.knockbackDoer.Force=target.behaviorSpeculator.Duration=0;
+            h.Apply(prefix[action],p,2);
+            if(action==0) Check("E8 exact fire "+i, target.LastEffect==((SpikedArmorItem)expected).IgniteEffect);
+            else if(action==1) Check("E7 exact charm "+i, target.LastEffect==((IounStoneOrbitalItem)expected).CharmEffect);
+            else Check("DE exact damage/knockback/stun "+i, target.healthHaver.Damage==(i<6?11:31)+i%2 && target.knockbackDoer.Force==(i<6?22:42)+i%2 && target.behaviorSpeculator.Duration==3);
+        }
+        for(int i=0;i<3;i++) {
+            foreach(int bad in new[]{65534,c.pickupWireMap.ToWirePickupId(c.Slot(0))}) {
+                var p=(byte[])samples[i].Clone(); Array.Copy(BitConverter.GetBytes(bad),0,p,32,4);
+                target.LastEffect=null;target.healthHaver.Damage=target.knockbackDoer.Force=target.behaviorSpeculator.Duration=0;
+                h.Apply(prefix[i],p,2);
+                Check("unknown/wrong source never substitutes "+i+"/"+bad,target.LastEffect==null && target.healthHaver.Damage==0 && target.knockbackDoer.Force==0 && target.behaviorSpeculator.Duration==0);
+            }
+            target.LastEffect=null;target.healthHaver.Damage=0; h.Apply(prefix[i],samples[i],4);
+            Check("unassigned slot cannot apply "+i,target.LastEffect==null && target.healthHaver.Damage==0 && h.last[6]==EnvironmentAckUnknown);
+        }
+        c.Use(); ClientSpikedArmorCollisionPostfix(new SpikedArmorItem{Owner=player,PickupObjectId=55555},hit); Check("E8 unnamed not sent",c.last==null);
+        c.Use(); ClientPinkGuonHitPostfix(new IounStoneOrbitalItem{Owner=player,PickupObjectId=55555},new Projectile{Owner=target},player); Check("E7 unnamed not sent",c.last==null);
+        c.Use(); ClientGrappleImpactedRigidbodyPostfix(new GrappleModule{m_lastUser=player,sourceGameObject=c.db[55555].gameObject},hit); Check("DE unnamed is not absent",c.last==null);
+        c.Use(); ClientGrappleImpactedRigidbodyPostfix(new GrappleModule{m_lastUser=player,sourceGameObject=new GameObject()},hit); Check("DE unidentified object is not absent",c.last==null);
+        c.Use(); ClientGrappleImpactedRigidbodyPostfix(new GrappleModule{m_lastUser=player},hit);var noSource=c.last;
+        target.healthHaver.Damage=target.knockbackDoer.Force=target.behaviorSpeculator.Duration=0; h.Apply(prefix[2],noSource,2);
+        Check("DE genuinely absent uses old no-prefab constants",Id(noSource)==enemy && Src(noSource)==-1 && target.healthHaver.Damage==10 && target.knockbackDoer.Force==10 && target.behaviorSpeculator.Duration==3);
     }
     static int Main(){
         var c=Endpoint(true,60000);var h=Endpoint(false,60000);var player=GameManager.Instance.PrimaryPlayer;var pos=player.CenterPosition;
@@ -161,6 +217,7 @@ partial class EtgMultiplayerPlugin {
         player.passiveItems.Add(new PlayerOrbitalItem{PickupObjectId=851,OrbitalPrefab=orbital}); orbital.SourceItem=null;
         Check("D3 ambiguous owner source not guessed",ResolveOrbitalTriggerExplosionItemId(orbital,player)<=0);
         orbital.SourceItem=one; Check("D3 explicit source wins",ResolveOrbitalTriggerExplosionItemId(orbital,player)==850);
+        EnemyPickupHits(c,h);
         Console.WriteLine("checks="+checks+" failures="+failures);return failures==0?0:1;
     }
 }}

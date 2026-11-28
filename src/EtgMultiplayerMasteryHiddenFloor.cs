@@ -293,10 +293,7 @@ namespace EtgMultiplayer
         private static EnemyBulletSpeedItem cachedEnemyBulletSpeedPrefab;
         private static int[] cachedGundromedaPickupIds;
         private static int[] cachedEnemyBulletSpeedPickupIds;
-        private static SpikedArmorItem cachedSpikedArmorPrefab;
-        private static IounStoneOrbitalItem cachedPinkGuonPrefab;
         private static Dictionary<GoopDefinition, int> thrownGoopPickupIds;
-        private static GrapplingHookItem cachedGrapplingHookPrefab;
         private static GameActorFireEffect cachedCompanionIgniteFireEffect;
         private static GameActorHealthEffect cachedSackKnightPoisonEffect;
         private static GameActorCharmEffect cachedMonsterBallCharmEffect;
@@ -6863,66 +6860,11 @@ namespace EtgMultiplayer
             uint txn = ++environmentRequestCounter;
             if (txn == 0) txn = ++environmentRequestCounter;
             byte[] packet = BuildEnvironmentTrapRequestPacket(customId, position, txn, direction);
-            // C5/C1: @8 is the enemy, @32 the complete wire source (-1 means no C5 gun).
-            if (direction == AppliesGoopDoerTrapAction || direction == ClientBeamTransmogTrapAction)
+            // For these effects @8 is the enemy; @32 identifies the pickup. Only C5/DE permit no source (-1).
+            if (direction == AppliesGoopDoerTrapAction || direction == ClientBeamTransmogTrapAction
+                || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction)
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);
-        }
-
-        private static SpikedArmorItem ResolveSpikedArmorPrefab()
-        {
-            if (cachedSpikedArmorPrefab != null) return cachedSpikedArmorPrefab;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            if (db != null && db.Objects != null)
-            {
-                for (int i = 0; i < db.Objects.Count; i++)
-                {
-                    SpikedArmorItem item = db.Objects[i] as SpikedArmorItem;
-                    if (item != null && item.IgniteEffect != null)
-                    {
-                        cachedSpikedArmorPrefab = item;
-                        return cachedSpikedArmorPrefab;
-                    }
-                }
-            }
-            SpikedArmorItem[] loaded = Resources.FindObjectsOfTypeAll<SpikedArmorItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null && loaded[i].IgniteEffect != null)
-                {
-                    cachedSpikedArmorPrefab = loaded[i];
-                    return cachedSpikedArmorPrefab;
-                }
-            }
-            return null;
-        }
-
-        private static IounStoneOrbitalItem ResolvePinkGuonPrefab()
-        {
-            if (cachedPinkGuonPrefab != null) return cachedPinkGuonPrefab;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            if (db != null && db.Objects != null)
-            {
-                for (int i = 0; i < db.Objects.Count; i++)
-                {
-                    IounStoneOrbitalItem item = db.Objects[i] as IounStoneOrbitalItem;
-                    if (item != null && item.SynergyCharmsEnemiesOnDamage && item.CharmEffect != null)
-                    {
-                        cachedPinkGuonPrefab = item;
-                        return cachedPinkGuonPrefab;
-                    }
-                }
-            }
-            IounStoneOrbitalItem[] loaded = Resources.FindObjectsOfTypeAll<IounStoneOrbitalItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null && loaded[i].SynergyCharmsEnemiesOnDamage && loaded[i].CharmEffect != null)
-                {
-                    cachedPinkGuonPrefab = loaded[i];
-                    return cachedPinkGuonPrefab;
-                }
-            }
-            return null;
         }
 
         private static int ResolveThrownGoopPickupId(ThrownGoopItem thrown)
@@ -7205,12 +7147,13 @@ namespace EtgMultiplayer
             if (MasteryHiddenFloorRules.ShouldSendClientSingleEnemyStatusRequest(
                 plugin.IsClient, plugin.sessionStarted, synergy, isLocal, enemyId))
             {
-                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, SpikedArmorIgniteTrapAction);
+                int wire = plugin.EnvironmentWirePickupId(__instance.PickupObjectId);
+                if (wire >= 0) plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, SpikedArmorIgniteTrapAction, wire);
             }
         }
 
         private static bool ApplySpikedArmorIgniteTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsSingleEnemyStatusTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -7229,7 +7172,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            SpikedArmorItem prefab = ResolveSpikedArmorPrefab();
+            SpikedArmorItem prefab = __instance.EnvironmentPickupPrefab(BitConverter.ToInt32(packet, 32)) as SpikedArmorItem;
             if (prefab != null && prefab.IgniteEffect != null && enemy.actor.IsNormalEnemy && !enemy.actor.IsHarmlessEnemy)
             {
                 int prevSlot = __instance.applyingEffectAttributionSlot;
@@ -7268,12 +7211,13 @@ namespace EtgMultiplayer
             if (MasteryHiddenFloorRules.ShouldSendClientSingleEnemyStatusRequest(
                 plugin.IsClient, plugin.sessionStarted, synergy, isLocal, enemyId))
             {
-                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, PinkGuonCharmTrapAction);
+                int wire = plugin.EnvironmentWirePickupId(__instance.PickupObjectId);
+                if (wire >= 0) plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, PinkGuonCharmTrapAction, wire);
             }
         }
 
         private static bool ApplyPinkGuonCharmTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsSingleEnemyStatusTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -7292,8 +7236,8 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            IounStoneOrbitalItem prefab = ResolvePinkGuonPrefab();
-            if (prefab != null && prefab.CharmEffect != null)
+            IounStoneOrbitalItem prefab = __instance.EnvironmentPickupPrefab(BitConverter.ToInt32(packet, 32)) as IounStoneOrbitalItem;
+            if (prefab != null && prefab.SynergyCharmsEnemiesOnDamage && prefab.CharmEffect != null)
             {
                 enemy.actor.ApplyEffect(prefab.CharmEffect);
             }
@@ -7539,34 +7483,6 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static GrapplingHookItem ResolveGrapplingHookPrefab()
-        {
-            if (cachedGrapplingHookPrefab != null) return cachedGrapplingHookPrefab;
-            PickupObjectDatabase db = PickupObjectDatabase.Instance;
-            if (db != null && db.Objects != null)
-            {
-                for (int i = 0; i < db.Objects.Count; i++)
-                {
-                    GrapplingHookItem item = db.Objects[i] as GrapplingHookItem;
-                    if (item != null)
-                    {
-                        cachedGrapplingHookPrefab = item;
-                        return cachedGrapplingHookPrefab;
-                    }
-                }
-            }
-            GrapplingHookItem[] loaded = Resources.FindObjectsOfTypeAll<GrapplingHookItem>();
-            for (int i = 0; i < loaded.Length; i++)
-            {
-                if (loaded[i] != null)
-                {
-                    cachedGrapplingHookPrefab = loaded[i];
-                    return cachedGrapplingHookPrefab;
-                }
-            }
-            return null;
-        }
-
         private System.Collections.IEnumerator SendClientMineWhenLandedRoutine(GameObject spawned, int pickupId)
         {
             yield return new WaitForSeconds(0.25f);
@@ -7764,12 +7680,21 @@ namespace EtgMultiplayer
             if (MasteryHiddenFloorRules.ShouldSendClientGrappleHitEnemyRequest(
                 plugin.IsClient, plugin.sessionStarted, isLocal, enemyId))
             {
-                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, GrappleHitEnemyTrapAction);
+                // Both GrapplingHookItem.InitializeModule and TrackInputDirectionalPad.Awake
+                // bind the module to the actual pickup's gameObject.
+                int wire = -1;
+                if (__instance.sourceGameObject != null)
+                {
+                    PickupObject item = __instance.sourceGameObject.GetComponent<PickupObject>();
+                    wire = item != null ? plugin.EnvironmentWirePickupId(item.PickupObjectId) : -1;
+                    if (wire < 0) return;
+                }
+                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, GrappleHitEnemyTrapAction, wire);
             }
         }
 
         private static bool ApplyGrappleHitEnemyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsGrappleHitEnemyTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -7788,9 +7713,29 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            GrapplingHookItem prefab = ResolveGrapplingHookPrefab();
-            float damage = prefab != null ? prefab.DamageToEnemies : 10f;
-            float kbForce = prefab != null ? prefab.EnemyKnockbackForce : 10f;
+            int wire = BitConverter.ToInt32(packet, 32);
+            float damage = 10f, kbForce = 10f; // Legacy module with no pickup source.
+            if (wire != -1)
+            {
+                PickupObject item = __instance.EnvironmentPickupPrefab(wire);
+                GrapplingHookItem hook = item as GrapplingHookItem;
+                if (hook != null)
+                {
+                    damage = hook.DamageToEnemies;
+                    kbForce = hook.EnemyKnockbackForce;
+                }
+                else
+                {
+                    TrackInputDirectionalPad pad = item is Gun ? item.GetComponent<TrackInputDirectionalPad>() : null;
+                    if (pad == null || pad.grappleModule == null)
+                    {
+                        __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                        return false;
+                    }
+                    damage = pad.grappleModule.DamageToEnemies;
+                    kbForce = pad.grappleModule.EnemyKnockbackForce;
+                }
+            }
             Vector2 dir = (enemy.actor.CenterPosition - (Vector2)remote.netPos).normalized;
             int prevSlot = __instance.applyingEffectAttributionSlot;
             __instance.applyingEffectAttributionSlot = slot;
