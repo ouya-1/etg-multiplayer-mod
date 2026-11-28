@@ -39,6 +39,8 @@ if ($TradeAdmission) {
 }
 $withRecoveryRefs = Test-Path -LiteralPath (Join-Path $src 'EtgMultiplayerRecoveryPickupRefs.cs')
 if ($withRecoveryRefs -and !$TradeAdmission) { $parts['EtgMultiplayerPickupState.cs'] += ' EquipmentKind' }
+# Revisions before the ground Metronome fix have no such method; Get-Members selects only present nodes.
+$parts['EtgMultiplayerPickupState.cs'] += ' TryMetronomeGun TryMetronomeLayout'
 $members = foreach ($file in $parts.Keys) { Get-Members $file $parts[$file] }
 $wire = Get-Members EtgMultiplayerProtocol.cs 'Magic Revision DatagramBudget MaxInnerPayload EnvelopeSize' WireProtocol
 $product = Join-Path $out Product.cs
