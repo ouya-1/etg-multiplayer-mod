@@ -802,7 +802,7 @@ public static class MasteryHiddenFloorRulesTests
         bool barrageZeroBad = MasteryHiddenFloorRules.TryUnpackDirectionalBarrageParams(
             0, out badBId, out badBDeg, out badBCols);
         bool barrageUpperBad = MasteryHiddenFloorRules.TryUnpackDirectionalBarrageParams(
-            1 << 24, out badBId, out badBDeg, out badBCols);
+            1 << 28, out badBId, out badBDeg, out badBCols);
 
         Check("r18_owl_barrage_synergy_goop_orbital_ignite_gates",
             MasteryHiddenFloorRules.ShouldEmitOrbitalFollowerMicroBlank(true, false, true, true, 4f)
@@ -811,7 +811,7 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldEmitOrbitalFollowerMicroBlank(true, false, true, true, 0f)
             && packedBarrage > 0
             && MasteryHiddenFloorRules.PackDirectionalBarrageParams(0, 90f, 1) == 0
-            && MasteryHiddenFloorRules.PackDirectionalBarrageParams(4096, 90f, 1) == 0
+            && MasteryHiddenFloorRules.PackDirectionalBarrageParams(65535, 90f, 1) == 0
             && barrageOk
             && unpackedBarrageId == 252
             && System.Math.Abs(unpackedBarrageDeg - 315f) < 0.01f
@@ -943,12 +943,6 @@ public static class MasteryHiddenFloorRulesTests
             && MasteryHiddenFloorRules.IsClearGoopCircleTrapRequest(true, true, 0xC7, 0xC7, 20)
             && !MasteryHiddenFloorRules.IsClearGoopCircleTrapRequest(true, true, 0xC7, 0xC7, 2));
 
-        int r21EnemyId;
-        int r21GunId;
-        int packedGoopDoer = MasteryHiddenFloorRules.PackEnemyIdAndGunId(4567, 512);
-        bool goopDoerUnpacked = MasteryHiddenFloorRules.TryUnpackEnemyIdAndGunId(
-            packedGoopDoer, out r21EnemyId, out r21GunId);
-
         Check("r21_cheese_kthuliber_cucco_bonus_goopdoer_revolver_daruma_gates",
             MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(true, true, true, 10)
             && !MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(true, true, false, 10)
@@ -963,14 +957,10 @@ public static class MasteryHiddenFloorRulesTests
             && MasteryHiddenFloorRules.ShouldForwardClientBonusSpecificDamage(true, true, true, false, true, 22, 3f)
             && !MasteryHiddenFloorRules.ShouldForwardClientBonusSpecificDamage(true, true, true, true, true, 22, 3f)
             && !MasteryHiddenFloorRules.ShouldForwardClientBonusSpecificDamage(true, true, true, false, false, 22, 3f)
-            && packedGoopDoer > 0
-            && goopDoerUnpacked
-            && r21EnemyId == 4567
-            && r21GunId == 512
-            && MasteryHiddenFloorRules.PackEnemyIdAndGunId(0, 512) == 0
+            && !MasteryHiddenFloorRules.ShouldSendClientAppliesGoopDoerRequest(true, true, true, true, true, 0x20000)
             && MasteryHiddenFloorRules.ShouldSendClientAppliesGoopDoerRequest(true, true, true, true, true, 4567)
             && !MasteryHiddenFloorRules.ShouldSendClientAppliesGoopDoerRequest(true, true, true, true, false, 4567)
-            && MasteryHiddenFloorRules.IsAppliesGoopDoerTrapRequest(true, true, 0xC5, 0xC5, packedGoopDoer)
+            && MasteryHiddenFloorRules.IsAppliesGoopDoerTrapRequest(true, true, 0xC5, 0xC5, 4567)
             && !MasteryHiddenFloorRules.IsAppliesGoopDoerTrapRequest(true, true, 0xC5, 0xC5, 0)
             && MasteryHiddenFloorRules.ShouldSendClientBlackRevolverRedirectRequest(true, true, true, true, 777U, 1.0f)
             && !MasteryHiddenFloorRules.ShouldSendClientBlackRevolverRedirectRequest(true, true, true, false, 777U, 1.0f)
@@ -1013,9 +1003,9 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldSendClientBeamTransmogRequest(true, true, 524, 789, true, false)
             && !MasteryHiddenFloorRules.ShouldSendClientBeamTransmogRequest(true, true, 524, 789, false, true)
             && MasteryHiddenFloorRules.IsClientBeamTransmogTrapRequest(
-                true, true, 0xC1, 0xC1, MasteryHiddenFloorRules.PackEnemyIdAndGunId(789, 524))
+                true, true, 0xC1, 0xC1, 789)
             && !MasteryHiddenFloorRules.IsClientBeamTransmogTrapRequest(
-                true, true, 0xC1, 0xC1, MasteryHiddenFloorRules.PackEnemyIdAndGunId(789, 0))
+                true, true, 0xC1, 0xC1, 0x20000)
             && MasteryHiddenFloorRules.ShouldSendClientDejamEnemyRequest(true, true, true, true, true, 789)
             && !MasteryHiddenFloorRules.ShouldSendClientDejamEnemyRequest(true, true, true, true, false, 789)
             && MasteryHiddenFloorRules.IsDejamEnemyTrapRequest(true, true, 0xC0, 0xC0, 789)

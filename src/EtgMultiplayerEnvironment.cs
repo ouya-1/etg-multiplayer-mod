@@ -2354,7 +2354,7 @@ namespace EtgMultiplayer
         // Host side: a client stepped on (or shot, or rolled through) a trap.  The trap's own
         // *damage* stays local to whichever end it happens on; what the authority owns here is the
         // shared visual state, so every end shows the same trap at the same moment.
-        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction = 0)
+        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             BasicTrapController trap = FindTrap(id, position);
             ForgeCrushDoorController crushDoor = trap == null ? FindCrushDoor(id, position) : null;
@@ -3137,7 +3137,7 @@ namespace EtgMultiplayer
             }
             if (packet[24] == EnvironmentTrapRequest)
             {
-                ApplyEnvironmentTrapRequest(id, slot, txn, source, position, packet[EnvironmentFlipDirectionOffset]);
+                ApplyEnvironmentTrapRequest(id, slot, txn, source, position, packet[EnvironmentFlipDirectionOffset], packet);
                 return;
             }
             if (kind == EnvironmentChest)

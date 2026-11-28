@@ -1852,7 +1852,7 @@ namespace EtgMultiplayer
             float angleDegrees,
             int barrageColumns)
         {
-            if (itemPickupId <= 0 || itemPickupId > 4095) return 0;
+            if (itemPickupId <= 0 || itemPickupId >= ushort.MaxValue) return 0;
             int deg = 0;
             if (!float.IsNaN(angleDegrees) && !float.IsInfinity(angleDegrees))
             {
@@ -1861,7 +1861,7 @@ namespace EtgMultiplayer
             int cols = barrageColumns;
             if (cols < 1) cols = 1;
             if (cols > 7) cols = 7;
-            return itemPickupId | (deg << 12) | (cols << 21);
+            return itemPickupId | (deg << 16) | (cols << 25);
         }
 
         public static bool TryUnpackDirectionalBarrageParams(
@@ -1873,11 +1873,11 @@ namespace EtgMultiplayer
             itemPickupId = 0;
             angleDegrees = 0f;
             barrageColumns = 0;
-            if (packed <= 0 || (packed & ~((1 << 24) - 1)) != 0) return false;
-            int id = packed & 4095;
-            int deg = (packed >> 12) & 511;
-            int cols = (packed >> 21) & 7;
-            if (id <= 0 || deg >= 360 || cols < 1 || cols > 7) return false;
+            if (packed <= 0 || (packed >> 28) != 0) return false;
+            int id = packed & 0xFFFF;
+            int deg = (packed >> 16) & 511;
+            int cols = (packed >> 25) & 7;
+            if (id == 0 || id == ushort.MaxValue || deg >= 360 || cols < 1) return false;
             itemPickupId = id;
             angleDegrees = (float)deg;
             barrageColumns = cols;
@@ -1897,8 +1897,7 @@ namespace EtgMultiplayer
                 && isLocalUser
                 && doesBarrage
                 && !isAlreadyDoingBarrage
-                && itemPickupId > 0
-                && itemPickupId <= 4095;
+                && itemPickupId > 0;
         }
 
         public static bool IsDirectionalBarrageTrapRequest(
@@ -2565,28 +2564,6 @@ namespace EtgMultiplayer
                 && bonusDamage > 0f;
         }
 
-        public static int PackEnemyIdAndGunId(int enemyId, int gunPickupId)
-        {
-            if (enemyId <= 0 || enemyId > 0x1FFFF) return 0;
-            int gunId = (gunPickupId > 0 && gunPickupId <= 0x7FF) ? gunPickupId : 0;
-            return (gunId << 17) | (enemyId & 0x1FFFF);
-        }
-
-        public static bool TryUnpackEnemyIdAndGunId(
-            int packed,
-            out int enemyId,
-            out int gunPickupId)
-        {
-            enemyId = 0;
-            gunPickupId = 0;
-            if (packed <= 0 || (packed & ~0xFFFFFFF) != 0) return false;
-            int id = packed & 0x1FFFF;
-            if (id <= 0) return false;
-            enemyId = id;
-            gunPickupId = (packed >> 17) & 0x7FF;
-            return true;
-        }
-
         public static bool ShouldSendClientAppliesGoopDoerRequest(
             bool isClient,
             bool sessionActive,
@@ -2600,7 +2577,7 @@ namespace EtgMultiplayer
                 && isLocalOwner
                 && hasGoop
                 && synergySatisfied
-                && enemyId > 0;
+                && enemyId > 0 && enemyId <= 0x1FFFF;
         }
 
         public static bool IsAppliesGoopDoerTrapRequest(
@@ -2608,14 +2585,10 @@ namespace EtgMultiplayer
             bool sessionActive,
             byte action,
             byte expectedAction,
-            int packed)
+            int enemyId)
         {
-            int enemyId;
-            int gunId;
-            return isAuthoritativeHost
-                && sessionActive
-                && action == expectedAction
-                && TryUnpackEnemyIdAndGunId(packed, out enemyId, out gunId);
+            return isAuthoritativeHost && sessionActive && action == expectedAction
+                && enemyId > 0 && enemyId <= 0x1FFFF;
         }
 
         public static bool ShouldSendClientBlackRevolverRedirectRequest(
@@ -2771,7 +2744,7 @@ namespace EtgMultiplayer
             return isClient
                 && sessionActive
                 && itemPickupId > 0
-                && enemyId > 0
+                && enemyId > 0 && enemyId <= 0x1FFFF
                 && !isBoss
                 && !alreadyTransmogrified;
         }
@@ -2781,15 +2754,10 @@ namespace EtgMultiplayer
             bool sessionActive,
             byte action,
             byte expectedAction,
-            int packed)
+            int enemyId)
         {
-            int enemyId;
-            int itemId;
-            return isAuthoritativeHost
-                && sessionActive
-                && action == expectedAction
-                && TryUnpackEnemyIdAndGunId(packed, out enemyId, out itemId)
-                && itemId > 0;
+            return isAuthoritativeHost && sessionActive && action == expectedAction
+                && enemyId > 0 && enemyId <= 0x1FFFF;
         }
 
         public static bool ShouldSendClientDejamEnemyRequest(
@@ -2820,10 +2788,10 @@ namespace EtgMultiplayer
 
         public static int PackPickupIdAndAngleDeg(int pickupId, float angleDeg)
         {
-            if (pickupId <= 0 || pickupId > 0x7FF) return 0;
+            if (pickupId <= 0 || pickupId >= ushort.MaxValue) return 0;
             int deg = (int)System.Math.Round(angleDeg) % 360;
             if (deg < 0) deg += 360;
-            return (deg << 11) | (pickupId & 0x7FF);
+            return (deg << 16) | pickupId;
         }
 
         public static bool TryUnpackPickupIdAndAngleDeg(
@@ -2833,10 +2801,9 @@ namespace EtgMultiplayer
         {
             pickupId = 0;
             angleDeg = 0f;
-            if (packed <= 0 || (packed & ~0xFFFFF) != 0) return false;
-            int id = packed & 0x7FF;
-            int deg = (packed >> 11) & 0x1FF;
-            if (id <= 0 || deg > 359) return false;
+            int id = packed & 0xFFFF;
+            int deg = packed >> 16;
+            if (id == 0 || id == ushort.MaxValue || deg < 0 || deg > 359) return false;
             pickupId = id;
             angleDeg = deg;
             return true;
@@ -2848,7 +2815,7 @@ namespace EtgMultiplayer
             bool fatal,
             int pickupId)
         {
-            return isClient && sessionActive && fatal && pickupId > 0 && pickupId <= 0x7FF;
+            return isClient && sessionActive && fatal && pickupId > 0;
         }
 
         public static bool IsKatanaChainExplosionTrapRequest(
