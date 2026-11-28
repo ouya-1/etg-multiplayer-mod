@@ -66,6 +66,13 @@ internal static class CompatWireMapTests
         Check(pr08.CatalogStamp==ready.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"PR09 refuses legacy PR08 checkpoint semantics on the same extended layout");
         CompatCatalogHello.Write(offer,0,ready.CatalogStamp,ready.LayoutStamp);
         Check(!CompatCatalogHello.Matches(offer,0,true,pr08.CatalogStamp,pr08.LayoutStamp),"PR08 refuses PR09 stamped checkpoint semantics");
+        // Bit-6 PR09 saved raw Metronome links: 824 was the local slot for mod:b,
+        // but is the wire ID for mod:a. Keep the disk directory; change negotiation.
+        var metroDraft = Pr09DraftPickupWireMap.Build(boxed,boxKeys);
+        CompatCatalogHello.Write(offer,0,metroDraft.CatalogStamp,metroDraft.LayoutStamp);
+        Check(metroDraft.CatalogStamp==ready.CatalogStamp && !CompatCatalogHello.Matches(offer,0,true,ready.CatalogStamp,ready.LayoutStamp),"current rejects PR09 raw Metronome link on identical installed directory");
+        CompatCatalogHello.Write(offer,0,ready.CatalogStamp,ready.LayoutStamp);
+        Check(!CompatCatalogHello.Matches(offer,0,true,metroDraft.CatalogStamp,metroDraft.LayoutStamp),"PR09 raw-link draft rejects new sender before drop delivery");
         stockTable[824]=new PlayerItem {PickupObjectId=824};
         var active=CompatPickupWireMap.Build(stockTable,named);
         stockTable[824]=new PassiveItem {PickupObjectId=824};
