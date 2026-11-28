@@ -391,6 +391,7 @@ namespace EtgMultiplayer
                 || type == MsgPlayerCosmic || type == MsgCompatPersistentVisual || type == MsgPlayerBattleStandardState
                 || type == MsgPlayerRageFaceState || type == MsgPlayerRageFaceEvent || type == MsgPlayerJetpackState
                 || type == MsgGunLightState
+                || type == StateFrameCoalesceWire.Message
                 || type == MsgTalkingGunState
                 || type == MsgBlackHoleState || type == MsgBlackHoleEnd
                 || type == MsgInstantSingleVisual
@@ -626,6 +627,12 @@ namespace EtgMultiplayer
             }
             // 会话没开时 `WrapWorldPacket` 返回 null（裸发一定会被对端的会话闸门拒掉），
             // 这些发送点一个都不能把 null 丢进 socket。
+            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty)
+            {
+                worldPacketsDroppedNoSession++;
+                return false;
+            }
+            if (TryCoalesceWorldBroadcast(packet)) return true;
             byte[] wrapped = WrapWorldPacket(packet);
             if (wrapped == null) { worldPacketsDroppedNoSession++; return false; }
             BroadcastPacket(wrapped);
@@ -633,6 +640,12 @@ namespace EtgMultiplayer
         }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         {
+            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty)
+            {
+                worldPacketsDroppedNoSession++;
+                return;
+            }
+            if (TryCoalesceWorldSend(packet, target)) return;
             byte[] wrapped = WrapWorldPacket(packet);
             if (wrapped == null) { worldPacketsDroppedNoSession++; return; }
             SendTo(wrapped, target);
@@ -801,6 +814,8 @@ namespace EtgMultiplayer
                 return;
             }
             if (packet[4] == GunSoulResetWire.AckMessage) { HandleGunSoulAck(packet, connection.assignedSlot); return; }
+            if (packet[4] == StateFrameCoalesceWire.Message)
+            { HandleStateCoalescedBatch(packet, source, false); return; }
             if (packet[4] == MsgHuntProgressAck)
             { HandleHuntProgressAck(packet, connection); return; }
             if (packet[4] == MsgEnemyKillProgressAck)

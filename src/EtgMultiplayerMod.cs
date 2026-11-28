@@ -2366,6 +2366,7 @@ namespace EtgMultiplayer
             DrawSmoothing.Tick();
             // #248（GO 批准 +1 行）：帧尾 flush 出生批（Update 相位敌人生成之后、同帧末发送）。
             FlushBirthGroupBatch(false);
+            FlushStateCoalescer();
             if (steamSocketsTransport != null) steamSocketsTransport.FlushFrame();
         }
 
@@ -7624,6 +7625,12 @@ namespace EtgMultiplayer
                 return;
             }
 
+            if (type == StateFrameCoalesceWire.Message)
+            {
+                HandleStateCoalescedBatch(data, from, true);
+                return;
+            }
+
             if (type == MsgHuntProgress)
             {
                 HandleHuntProgress(data);
@@ -7948,6 +7955,7 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case StateFrameCoalesceWire.Message: return StateFrameCoalesceWire.IsValidPacket(data, 0, data.Length);
                 case CoopSignalWire.Message: return CoopSignalWire.ValidPayload(data);
                 case ProjectileDestroyAudioWire.Message: return ProjectileDestroyAudioWire.Valid(data, ProtocolRevision);
                 case NpcOxSourceWire.Message:
@@ -8963,6 +8971,7 @@ namespace EtgMultiplayer
         // 清理序列只有一处，不会再漂。调用者各自负责：落盘、通知对端、Steam teardown、linkError 文案、UI 去向。
         private void ResetLocalSessionState()
         {
+            stateCoalescer.Clear();
             RetireSessionRecovery();
             ClearHostChestCarries();
             CloseCrestConversation(crestConversation);
@@ -9407,6 +9416,157 @@ namespace EtgMultiplayer
                 }
             }
             finally { Array.Clear(sends, 0, count); }
+        }
+
+        private readonly StateFrameCoalescer stateCoalescer = new StateFrameCoalescer();
+        private readonly StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch =
+            new StateFrameCoalesceWire.CoalescedSubPacket[StateFrameCoalesceWire.MaxSubPackets];
+        private StateFrameCoalescer.SliceSendCallback cachedCoalesceSingleSend;
+        private StateFrameCoalescer.BatchCompletionCallback cachedCoalesceBatchComplete;
+
+        private bool TryCoalesceWorldBroadcast(byte[] inner)
+        {
+            if (localSessionLeftNatively || !TransportReady || inner == null) return false;
+            if (!StateFrameCoalesceWire.IsEligible(inner, 0, inner.Length)) return false;
+
+            EnsureCoalesceDelegates();
+            ushort floor = (ushort)(IsClient ? myFloor : hostFloorCounter);
+            uint originBinding = LocalOriginBinding();
+
+            if (IsClient)
+            {
+                if (!HasManualPeer || !PeerSendable(manualPeer)) return true;
+                return stateCoalescer.TryEnqueue(manualPeer, inner, 0, inner.Length,
+                    floor, sessionEpoch, wireSessionId, originBinding, cachedCoalesceSingleSend);
+            }
+
+            bool allQueued = true;
+            foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
+            {
+                if (kv.Value.assignedSlot > 0 && kv.Value.lastRx < PeerTimeout && PeerSendable(kv.Key))
+                {
+                    broadcastPeerSends++;
+                    if (!stateCoalescer.TryEnqueue(kv.Key, inner, 0, inner.Length,
+                        floor, sessionEpoch, wireSessionId, originBinding, cachedCoalesceSingleSend))
+                    {
+                        allQueued = false;
+                        byte[] fallback = WrapWorldPacket(inner);
+                        if (fallback != null) SendTo(fallback, kv.Key);
+                    }
+                    continue;
+                }
+                broadcastPeerSkips++;
+            }
+            return allQueued || peers.Count > 0;
+        }
+
+        private bool TryCoalesceWorldSend(byte[] inner, PeerHandle target)
+        {
+            if (localSessionLeftNatively || !TransportReady || inner == null || !target.IsValid) return false;
+            if (!StateFrameCoalesceWire.IsEligible(inner, 0, inner.Length)) return false;
+            EnsureCoalesceDelegates();
+            ushort floor = (ushort)(IsClient ? myFloor : hostFloorCounter);
+            return stateCoalescer.TryEnqueue(target, inner, 0, inner.Length,
+                floor, sessionEpoch, wireSessionId, LocalOriginBinding(), cachedCoalesceSingleSend);
+        }
+
+        private void FlushStateCoalescer()
+        {
+            if (localSessionLeftNatively || !TransportReady)
+            {
+                stateCoalescer.Clear();
+                return;
+            }
+            EnsureCoalesceDelegates();
+            IReadySendBatch batch = activeTransport as IReadySendBatch;
+            stateCoalescer.FlushFrame(cachedCoalesceSingleSend, batch, cachedCoalesceBatchComplete);
+        }
+
+        private void EnsureCoalesceDelegates()
+        {
+            if (cachedCoalesceSingleSend == null)
+                cachedCoalesceSingleSend = SendCoalescedSliceTo;
+            if (cachedCoalesceBatchComplete == null)
+                cachedCoalesceBatchComplete = CompleteCoalescedBatchItem;
+        }
+
+        private SendResult SendCoalescedSliceTo(PeerHandle to, TransportSendPolicy policy,
+            byte[] buffer, int offset, int count)
+        {
+            if (localSessionLeftNatively)
+            {
+                nativeLeaveSendsBlocked++;
+                return SendResult.NotConnected;
+            }
+            sendAttempts++;
+            Peer recoveryPeer;
+            if (peers.TryGetValue(to, out recoveryPeer) && recoveryPeer != null
+                && recoveryPeer.transportRecoveryPending)
+            {
+                sendNotConnected++;
+                return SendResult.NotConnected;
+            }
+            if (activeTransport == null || !to.IsValid)
+            {
+                sendErrors++;
+                packetsOutDroppedNoTransport++;
+                return SendResult.NotConnected;
+            }
+            SendResult result = activeTransport.TrySend(to, policy, buffer, offset, count);
+            return CompleteCoalescedSliceSend(buffer, offset, count, to, policy, result);
+        }
+
+        private void CompleteCoalescedBatchItem(PeerHandle to, TransportSendPolicy policy,
+            byte[] buffer, int count, SendResult result)
+        {
+            sendAttempts++;
+            CompleteCoalescedSliceSend(buffer, 0, count, to, policy, result);
+        }
+
+        private SendResult CompleteCoalescedSliceSend(byte[] pkt, int offset, int count,
+            PeerHandle to, TransportSendPolicy policy, SendResult result)
+        {
+            if (result == SendResult.NotAttempted) { sendNotAttempted++; return result; }
+            if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+            {
+                packetsOut++;
+                Peer sentPeer;
+                if (peers.TryGetValue(to, out sentPeer) && sentPeer != null)
+                {
+                    sentPeer.lastTxAt = Time.unscaledTime;
+                    NotePeerTrace(sentPeer, pkt[offset + 4], (byte)policy.Channel, true);
+                    if (sentPeer.datagramsSentTo != uint.MaxValue)
+                        sentPeer.datagramsSentTo++;
+                }
+                ProfileSend(count);
+                return result;
+            }
+            if (result == SendResult.NotConnected) { sendNotConnected++; return result; }
+            if (result == SendResult.WouldBlock) { sendWouldBlock++; return result; }
+            if (result == SendResult.InvalidPacket) { sendInvalidPackets++; return result; }
+            if (result == SendResult.Dropped) { sendDropped++; return result; }
+            sendErrors++;
+            return result;
+        }
+
+        private void HandleStateCoalescedBatch(byte[] data, PeerHandle source, bool clientReceiving)
+        {
+            int count;
+            if (!StateFrameCoalesceWire.TryUnpackSlices(data, 0, data.Length, coalescedUnpackScratch, out count))
+            {
+                envelopeRejects++;
+                ProfileInvalidPacket(StateFrameCoalesceWire.Message);
+                return;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                StateFrameCoalesceWire.CoalescedSubPacket slice = coalescedUnpackScratch[i];
+                byte[] sub = new byte[slice.Length];
+                Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
+                if (!IsCompletePacket(sub)) continue;
+                if (clientReceiving) HandleWorldPacket(sub, source);
+                else HandleClientWorldPacket(sub, source);
+            }
         }
 
         // host-only: every descent derives this floor's seed and syncs clients.
@@ -10361,6 +10521,7 @@ namespace EtgMultiplayer
             ClearGhosts();
             ClearEnemies();
             ClearShadowPlayers();
+            stateCoalescer.Clear();
             DrawSmoothing.ClearAll();
             // R12：关闭走 adapter（它负责释放 socket 与句柄映射）。
             try { if (udpTransport != null) udpTransport.Dispose(); } catch { }
