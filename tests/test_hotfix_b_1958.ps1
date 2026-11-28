@@ -16,7 +16,7 @@ function Assert-Static([bool]$cond, [string]$name) {
 
 # 1. Static checks on CompatibilityRevision, 0x78 non-explosion, Harmony __state, and reserved opcodes
 $protoText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerProtocol.cs'))
-Assert-Static ($protoText -match 'CompatibilityRevision\s*=\s*385\b') 'protocol.compat_revision_385_preserved'
+Assert-Static ($protoText -match 'CompatibilityRevision\s*=\s*386\b') 'protocol.compat_revision_386_preserved'
 
 $shotsText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerPlayerShots.cs'))
 $shotsTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($shotsText).GetRoot()

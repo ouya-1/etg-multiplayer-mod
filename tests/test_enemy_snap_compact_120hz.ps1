@@ -16,8 +16,8 @@ $protoText = [IO.File]::ReadAllText($protoPath)
 if ($statusText -notmatch 'private const float EnemyStatusFastInterval = 0\.033f;') {
     throw 'STATIC_FAIL: EnemyStatusFastInterval must be 0.033f (30 Hz).'
 }
-if ($protoText -notmatch 'CompatibilityRevision\s*=\s*385;') {
-    throw 'STATIC_FAIL: CompatibilityRevision must remain 385 (do not bump in Track 1).'
+if ($protoText -notmatch 'CompatibilityRevision\s*=\s*386;') {
+    throw 'STATIC_FAIL: CompatibilityRevision must be 386.'
 }
 $sampleIdx = $modText.IndexOf('private void SampleAndFilterEnemySnapshots(', [StringComparison]::Ordinal)
 if ($sampleIdx -lt 0) { throw 'STATIC_FAIL: SampleAndFilterEnemySnapshots not found.' }
@@ -34,7 +34,7 @@ if ($sampleBody -match 'Array\.IndexOf\(') {
 if ($sampleBody -match 'a\.ShadowObject\.GetComponent<tk2dBaseSprite>\(\)') {
     throw 'STATIC_FAIL: SampleAndFilterEnemySnapshots must cache ShadowObject tk2dBaseSprite on EnemyState.'
 }
-Write-Host 'STATIC_CHECKS: PASS (EnemyStatusFastInterval=0.033f, CompatibilityRevision=385, zero hot-path Array.IndexOf/GetComponent/frameIdx-dirty)'
+Write-Host 'STATIC_CHECKS: PASS (EnemyStatusFastInterval=0.033f, CompatibilityRevision=386, zero hot-path Array.IndexOf/GetComponent/frameIdx-dirty)'
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) {

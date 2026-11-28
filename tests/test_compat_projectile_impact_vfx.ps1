@@ -30,9 +30,9 @@ $vfxFile = Join-Path $src 'EtgMultiplayerCompatProjectileImpactVfx.cs'
 $hasVfxFile = Test-Path -LiteralPath $vfxFile
 Assert-Static $hasVfxFile 'pr18.file_exists'
 
-# 1. CompatibilityRevision finalized at 385 (PR24)
+# 1. CompatibilityRevision finalized at 386
 $protoText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerProtocol.cs'))
-Assert-Static ($protoText -match 'CompatibilityRevision\s*=\s*385\b') 'boundary.compat_revision_385'
+Assert-Static ($protoText -match 'CompatibilityRevision\s*=\s*386\b') 'boundary.compat_revision_386'
 
 # 2. Check thin wiring in existing files
 $policyText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerTransportPolicy.cs'))
