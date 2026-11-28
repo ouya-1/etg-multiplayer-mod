@@ -7,7 +7,7 @@ else {
     if (-not $legacy.Success) { throw 'Legacy settlement name key missing' }
     'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $legacy.Value + '} }'
 }
-if ($HasEquipmentPages) { $files += 'EtgMultiplayerStatsEquipment.cs', 'EtgMultiplayerVitalsEquipmentWire.cs' }
+if ($HasEquipmentPages) { & "$PSScriptRoot/settlement_test_equipment_sources.ps1" (Join-Path $Project 'src') $BaselineRevision }
 foreach ($name in $files) {
     $text = if ($BaselineRevision) {
         $lines = & git -C $Project show "${BaselineRevision}:src/$name"

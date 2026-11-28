@@ -189,9 +189,9 @@ namespace EtgMultiplayer
             }
         }
 
-        private void PlayRemoteTeleporterEffect(PlayerController local)
+        private void PlayRemoteTeleporterEffect(TeleporterPrototypeItem item, PlayerController local)
         {
-            TeleporterNativeEffect.Invoke(PickupObjectDatabase.GetById(449), new object[] { local });
+            TeleporterNativeEffect.Invoke(item, new object[] { local });
         }
 
         private IEnumerator EnterRemoteTeleporterEye(PlayerController local, RoomHandler room)
@@ -208,9 +208,10 @@ namespace EtgMultiplayer
             {
                 CodeInstruction instruction = new CodeInstruction(original);
                 MethodInfo method = instruction.operand as MethodInfo;
-                if (method != null && method.DeclaringType == typeof(UnityEngine.Object)
+                bool flash = method != null && method.DeclaringType == typeof(Pixelator) && method.Name == "FadeToColor";
+                if (flash || (method != null && method.DeclaringType == typeof(UnityEngine.Object)
                     && method.Name == "Instantiate" && method.ReturnType == typeof(GameObject)
-                    && method.GetParameters().Length == 3)
+                    && method.GetParameters().Length == 3))
                 {
                     CodeInstruction item = new CodeInstruction(OpCodes.Ldarg_0);
                     item.labels.AddRange(instruction.labels);
@@ -219,12 +220,8 @@ namespace EtgMultiplayer
                     instruction.blocks.Clear();
                     yield return item;
                     instruction.opcode = OpCodes.Call;
-                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TeleporterInstantiateTelefrag");
-                }
-                else if (method != null && method.DeclaringType == typeof(Pixelator) && method.Name == "FadeToColor")
-                {
-                    instruction.opcode = OpCodes.Call;
-                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TeleporterTelefragFlash");
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin),
+                        flash ? "TeleporterTelefragFlash" : "TeleporterInstantiateTelefrag");
                 }
                 yield return instruction;
             }
@@ -247,7 +244,8 @@ namespace EtgMultiplayer
             return effect;
         }
 
-        public static void TeleporterTelefragFlash(Pixelator pixelator, float duration, Color color, bool reverse, float hold)
+        public static void TeleporterTelefragFlash(Pixelator pixelator, float duration, Color color, bool reverse, float hold,
+            TeleporterPrototypeItem item)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.applyingEffectSlot <= 0)
@@ -258,9 +256,10 @@ namespace EtgMultiplayer
             Peer peer;
             if (plugin.remotePlayers.TryGetValue(plugin.applyingEffectSlot, out peer))
             {
-                byte[] packet = plugin.BuildActiveItemUsedPacket(plugin.applyingEffectSlot, 449,
+                byte[] packet = plugin.BuildActiveItemUsedPacket(plugin.applyingEffectSlot, item.PickupObjectId,
                     plugin.teleporterTelefragOrdinal, ActiveProfileEscape, Vector2.zero,
                     ActiveItemResultExecuted, ActiveItemReasonNone);
+                if (packet == null) return;
                 packet[27] = TeleporterFlash;
                 plugin.SendWorldPacket(packet, peer.handle);
             }

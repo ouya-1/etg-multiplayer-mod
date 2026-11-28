@@ -63,8 +63,12 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<string,int> entry in external)
             {
                 map.CatalogStamp = CompatCatalogHello.AddKey(map.CatalogStamp, entry.Key);
-                map.CatalogStamp = CompatCatalogHello.Mix(map.CatalogStamp, items[entry.Value] is Gun ? 1 : 0);
+                PickupObject item = items[entry.Value];
+                map.CatalogStamp = CompatCatalogHello.Mix(map.CatalogStamp, item is Gun ? 1 : 0);
                 map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, entry.Value);
+                // The same key cannot be an active on one end and a passive on the other.
+                // This classifies live equipment, not the directory used by stored ground packets.
+                map.LayoutStamp = CompatCatalogHello.Mix(map.LayoutStamp, item is PlayerItem ? 1 : item is PassiveItem ? 2 : 0);
                 map.toWire.Add(entry.Value, wire);
                 map.fromWire.Add(wire++, entry.Value);
             }
@@ -73,7 +77,8 @@ namespace EtgMultiplayer
             // Bit 0 alone was the unmerged candidate without a directory trailer.
             const ulong groundPickupWireIds = (1UL << 0) | (1UL << 1);
             const ulong weaponWireIds = 1UL << 2; // PR05 still used local gun IDs on these channels.
-            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds;
+            const ulong equipmentWireIds = 1UL << 3; // PR06 still published local inventory and active-item IDs.
+            map.LayoutStamp ^= groundPickupWireIds | weaponWireIds | equipmentWireIds;
             return map;
         }
 

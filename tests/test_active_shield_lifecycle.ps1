@@ -55,7 +55,7 @@ $names = @(
     'activeItemAnswers', 'activeItemAnswerOrder', 'activeItemAnswerIncarnation', 'activeItemWatermarks',
     'activeItemRetiredBits', 'activeItemAnswerConfirmed', 'activeItemAnswerSlotRebinds',
     'ActiveItemAnswerTable', 'SubmitActiveProfile', 'LocalOwnerForActiveItem', 'ActiveItemShieldPostfix',
-    'SendActiveItemRequest', 'BuildActiveItemRequest', 'BuildActiveItemUsedPacket',
+    'SendActiveItemRequest', 'BuildActiveItemRequest', 'BuildActiveItemUsedPacket','ActiveItemWireId','ReadActiveItem',
     'TickActiveItemRequests', 'TickActiveItemShieldBlock'
 )
 $pieces = [Collections.Generic.List[string]]::new()
@@ -138,6 +138,8 @@ $wireRevision = @(Member (Tree $wirePath) 'WireProtocol' 'Revision')[0]
 $sources += Generated 'WireProtocol.cs' ('namespace EtgMultiplayer {public static class WireProtocol {' +
     (Record $wireRevision $wirePath 'WireProtocol.Revision') + '}}')
 $sources += Join-Path $PSScriptRoot 'ActiveItemShieldLifecycleTests.cs'
+foreach ($name in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $sources += Join-Path $SourceRoot "src/EtgMultiplayer$name.cs" }
+$sources += Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $refs = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
 foreach ($file in @('mscorlib.dll', 'System.dll', 'System.Core.dll')) {
@@ -150,7 +152,7 @@ foreach ($file in @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll
 }
 $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 foreach ($path in $sources) {
-    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default, $path))
+    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithPreprocessorSymbols('INSTALLED_PICKUP_FIXTURE'), $path))
 }
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication)
 $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('ActiveItemShieldLifecycleTests', $trees.ToArray(), $refs.ToArray(), $options)

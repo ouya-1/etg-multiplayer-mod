@@ -334,7 +334,7 @@ public partial class PlayerItem : PickupObject
     }
 }
 public class ChamberOfEvilItem { }
-public static class PassiveItem
+public class PassiveItem : PickupObject
 {
     public static bool IsFlagSetForCharacter(PlayerController owner, Type type) { return owner.ChamberOfEvil; }
 }

@@ -160,6 +160,8 @@ public class SecretRoomManager
 public static class ChestTeleporterItem { public static RoomHandler FindBossFoyer() { return null; } }
 
 public class PickupObject { public int PickupObjectId; public string name = "item"; }
+public class Gun : PickupObject { }
+public class PassiveItem : PickupObject { }
 public class PlayerItem : PickupObject { public void DidDamage(PlayerController player, float damage) { } }
 public class HealPlayerItem : PlayerItem
 {
@@ -445,6 +447,12 @@ namespace EtgMultiplayer
         // #247: Revision 137 (hybrid-player-linear; 0x77 cadence/continuation semantics, wire shape unchanged).
         // #260: 不写当前值——runner 编译前从 src/EtgMultiplayerProtocol.cs 读真源 Revision，并整段替换
         // 下面唯一锚点；锚缺失/重复/改写不精确/副本 pin≠真源时 :882-883 pinProblems 与 :924 WIRE_PIN 照旧报红。
+#if INSTALLED_PICKUP_FIXTURE
+        private CompatPickupWireMap pickupWireMap
+        {
+            get { return InstalledPickupFixture.Build(new List<PickupObject>(PickupObjectDatabase.Items.Values).ToArray()); }
+        }
+#endif
         private const byte ProtocolRevision = /*REVISION*/137;
         private bool sessionStarted = true;
         private bool clientMode = true;
@@ -566,7 +574,11 @@ namespace EtgMultiplayer
         {
             throw new NotSupportedException("Telefrag outside legacy authority fixture");
         }
-        private void PlayRemoteTeleporterEffect(PlayerController player) { throw new NotSupportedException("Beam outside legacy authority fixture"); }
+        private void PlayRemoteTeleporterEffect(
+#if INSTALLED_PICKUP_FIXTURE
+            TeleporterPrototypeItem item,
+#endif
+            PlayerController player) { throw new NotSupportedException("Beam outside legacy authority fixture"); }
         private IEnumerator EnterRemoteTeleporterEye(PlayerController player, RoomHandler room)
         {
             throw new NotSupportedException("Eye entry outside legacy authority fixture");
@@ -1248,12 +1260,12 @@ public static class ActiveItemAuthorityTest
         // belongs to, so the world is set up before the answer is delivered.
         AddTeleporter();
         SetupEscapeFloor(100, 200);
-        plugin.TestQueuePending(449, 4, 7, 5f, 6f);
-        plugin.TestDeliverExecutedAnswer(3, 449, 4, 7, 100f, 200f);
+        plugin.TestQueuePending(450, 4, 7, 5f, 6f);
+        plugin.TestDeliverExecutedAnswer(3, 450, 4, 7, 100f, 200f);
         Check("other-slot-escape-answer-keeps-pending", plugin.TestPendingCount == 1);
         Check("other-slot-escape-answer-still-moves-nobody-locally",
             plugin.TestEscapeWorldHalves == 0 && plugin.TestTeleports == 0);
-        plugin.TestDeliverExecutedAnswer(2, 449, 4, 7, 100f, 200f);
+        plugin.TestDeliverExecutedAnswer(2, 450, 4, 7, 100f, 200f);
         Check("own-slot-escape-answer-clears-pending", plugin.TestPendingCount == 0);
         Check("own-slot-escape-answer-runs-the-world-half-once", plugin.TestEscapeWorldHalves == 1);
     }
@@ -1866,7 +1878,8 @@ public static class ActiveItemAuthorityTest
         EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
         host.TestConfigureHost(2, "74500003-3333-3333-3333-333333333333");
         host.TestCoopPosition(2, 10f, 10f);
-        client.TestQueuePendingViaRealSend(999, 1, 1, 12f, 10f, 3);
+        // The installed folding table supports neither strike nor heal: both requests reach profile rejection.
+        client.TestQueuePendingViaRealSend(451, 1, 1, 12f, 10f, 3);
         byte[] request = client.TestLastRequestBytes;
         host.TestHostRequest(request);
         byte[] rejection = host.TestAnswerAt(0);
@@ -1897,7 +1910,7 @@ public static class ActiveItemAuthorityTest
         // was generated normally by the sender; only the delivery is delayed to the empty client.
         EtgMultiplayer.EtgMultiplayerPlugin late = new EtgMultiplayer.EtgMultiplayerPlugin();
         late.TestConfigureClient(2);
-        client.TestQueuePendingViaRealSend(999, 2, 6, 12f, 10f, 3);
+        client.TestQueuePendingViaRealSend(451, 2, 6, 12f, 10f, 3);
         host.TestHostRequest(client.TestLastRequestBytes);
         byte[] lateAnswer = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
         if (lateAnswer != null) late.TestReceive(lateAnswer);

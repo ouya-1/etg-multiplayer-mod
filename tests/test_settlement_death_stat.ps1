@@ -93,6 +93,7 @@ try {
         if ($wire.Count -ne 1) { throw 'Expected one WireProtocol class.' }
         $reader = & "$PSScriptRoot/extract_envelope_guid.ps1" $protocol.GetRoot().ToFullString()
         $generated += "`nnamespace EtgMultiplayer {`n" + $wire[0].ToFullString() + $reader + "`n}"
+        $generated += "`n" + ((& "$PSScriptRoot/settlement_test_equipment_sources.ps1" $Source) -join "`n")
     }
     $sourceOutput = Join-Path $Out 'SettlementDeathStatProduct.cs'
     [IO.File]::WriteAllText($sourceOutput, $generated, [Text.UTF8Encoding]::new($false))
@@ -103,8 +104,7 @@ try {
         '/reference:System.dll', '/reference:System.Core.dll',
         "/out:$executable", $sourceOutput, $fixture)
     if ($hasEquipmentPages) {
-        $arguments += @('/define:SETTLEMENT_EQUIPMENT_PAGES', (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs'),
-            (Join-Path $Source 'EtgMultiplayerStatsEquipment.cs'), (Join-Path $Source 'EtgMultiplayerVitalsEquipmentWire.cs'))
+        $arguments += @('/define:SETTLEMENT_EQUIPMENT_PAGES', (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs'))
     }
     $result.compileCommand = @($compiler) + $arguments
     $compile = @(& $compiler @arguments 2>&1)

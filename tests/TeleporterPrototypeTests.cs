@@ -24,6 +24,7 @@ namespace EtgMultiplayer
             public int? Recipient;
             public bool Broadcast;
         }
+        private static readonly CompatPickupWireMap pickupWireMap = InstalledPickupFixture.Build(new TeleporterPrototypeItem { PickupObjectId = 449 });
         public static EtgMultiplayerPlugin Instance;
         public bool sessionStarted = true, IsClient, hosting, HasManualPeer = true;
         public byte mySlot;
@@ -48,6 +49,7 @@ namespace EtgMultiplayer
         public RoomHandler EyeRoom;
         public GameManager Manager;
         public Guid Incarnation = new Guid("00000000-0000-0000-0000-000000001063");
+        private Guid EnsureLocalIncarnation() { return Incarnation; }
         public void Activate() { Instance = this; GameManager.Instance = Manager; }
         private bool IsCoopDown(int slot) { return Down.Contains(slot); }
         private bool TryCoopPosition(int slot, out Vector2 point)
@@ -107,9 +109,9 @@ namespace EtgMultiplayer
         }
         public bool ReclaimAnswer() { return EnsureActiveItemAnswerRoom(Incarnation, ActiveItemAnswerTable(1, Incarnation)); }
         public void RetireWorldGeneration() { activeItemAnswerGeneration++; }
-        public bool Apply(Vector2 position, int slot, uint ordinal, byte result)
+        public bool Apply(TeleporterPrototypeItem item, Vector2 position, int slot, uint ordinal, byte result)
         {
-            Activate(); return ApplyEscapeOnThisProcess(position, slot, ordinal, result);
+            Activate(); return ApplyEscapeOnThisProcess(item, position, slot, ordinal, result);
         }
         public byte[] Remember(int slot, uint ordinal, byte flags, byte outcome, byte reason, bool unknown)
         {
@@ -132,6 +134,7 @@ namespace EtgMultiplayer
     }
 }
 
+public class Gun : PickupObject { }
 public static class TeleporterPrototypeTests
 {
     private static int checks, failures, errors;
@@ -690,12 +693,12 @@ public static class TeleporterPrototypeTests
         Check("ordinary-missing-does-not-gain-half", target == null && result == 1);
         Reset(); Plugin client = Node(true); item = Item(client.Manager.PrimaryPlayer);
         byte[] request = Use(client, item, false, false); uint ordinal = client.Ordinal;
-        Check("foreign-owner-apply-does-not-move", client.Apply(new Vector2(20, 0), 2, ordinal, 0) && client.Manager.PrimaryPlayer.Teleports == 0 && client.Uses == 1);
+        Check("foreign-owner-apply-does-not-move", client.Apply(item, new Vector2(20, 0), 2, ordinal, 0) && client.Manager.PrimaryPlayer.Teleports == 0 && client.Uses == 1);
         Dungeon world = client.Manager.Dungeon; client.Manager.Dungeon = null;
-        Check("unready-world-does-not-consume", !client.Apply(new Vector2(20, 0), 1, ordinal, 0) && client.Uses == 1);
+        Check("unready-world-does-not-consume", !client.Apply(item, new Vector2(20, 0), 1, ordinal, 0) && client.Uses == 1);
         client.Manager.Dungeon = world;
-        Check("ready-retry-moves-once", client.Apply(new Vector2(20, 0), 1, ordinal, 0) && client.Manager.PrimaryPlayer.Teleports == 1 && client.Uses == 1);
-        client.Apply(new Vector2(20, 0), 1, ordinal, 0);
+        Check("ready-retry-moves-once", client.Apply(item, new Vector2(20, 0), 1, ordinal, 0) && client.Manager.PrimaryPlayer.Teleports == 1 && client.Uses == 1);
+        client.Apply(item, new Vector2(20, 0), 1, ordinal, 0);
         Check("direct-apply-replay-dedupes", client.Manager.PrimaryPlayer.Teleports == 1 && request[24] == 7);
     }
     public static int Main(string[] arguments)

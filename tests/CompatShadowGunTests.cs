@@ -96,6 +96,8 @@ public class PickupObject {
     public override bool Equals(object value) { return ReferenceEquals(this,value); }
     public override int GetHashCode() { return base.GetHashCode(); }
 }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
 public class Gun : PickupObject {
     public Gun Original; public Projectile LastProjectile { get; set; } public GameActor CurrentOwner;
     public readonly GameObject gameObject = new GameObject(); public tk2dBaseSprite sprite = new tk2dBaseSprite();

@@ -647,7 +647,7 @@ try {
                 'lastActiveItemRequestPacket', 'lastActiveItemRequestByProfile',
                 'PendingActiveItemRequest', 'SubmitActiveProfile', 'activeItemUseOrdinal',
                 'HandleActiveItemUse', 'HandleActiveItemUsed', 'SendActiveItemUsed',
-                'SendActiveItemRequest', 'BuildActiveItemRequest', 'TickActiveItemRequests',
+                'SendActiveItemRequest', 'BuildActiveItemRequest', '?ActiveItemWireId', '?ReadActiveItem', 'TickActiveItemRequests',
                 'ApplyHealOnThisProcess', 'MarkActiveItemHealApplied', 'ActiveItemHealKey',
                 # The answer record: the outcome of an activation, keyed by the connection incarnation.
                 # Only the first name of each multi-variable declaration is listed - the extractor takes
@@ -656,7 +656,7 @@ try {
                 'activeItemEscapeAccepted', 'activeItemEscapeAuthorityRoom', 'activeItemEscapeDestination',
                 'activeItemWatermarks', 'activeItemNextAllowed',
                 '?activeItemRetiredBits', '?MarkActiveItemRetired',
-                'ClearActiveItemState', 'activeItemShieldRemovals',
+                'ClearActiveItemState', '?lifeOrbAckRing', '?lifeOrbAckCursor', 'activeItemShieldRemovals',
                 'damageCreditGeneration', 'damageCreditLedgerTotal', 'damageCreditLedgerEvents',
                 'damageCreditSentTotal', 'damageCreditNextSendAt', 'damageCreditSequence',
                 'activeItemDamageCreditEvents', 'activeItemDamageCreditAmount',
@@ -796,7 +796,7 @@ try {
             answerCapacityIsEnforcedAtAdmission = [bool]($memberText -match 'table\.Count < ActiveItemAnswerCapacityPerSlot')
             answerRecordIsKeyedByIncarnation = [bool]($memberText -match 'Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>>' -and
                 $memberText -match 'activeItemAnswerIncarnation')
-            answerRecordIsClearedWithTheWorld = [bool]($productText -match 'private void ClearActiveItemState\(\)[\s\S]{0,400}activeItemAnswers\.Clear\(\);')
+            answerRecordIsClearedWithTheWorld = [bool]($memberText -match '(?m)^\s*private void ClearActiveItemState\(\)\s*\{[^}]*\bactiveItemAnswers\.Clear\(\);')
             fixtureDrivesTheRealAuthorityHandler = [bool]($fixtureText -match 'TestHostRequest[\s\S]{0,400}HandleActiveItemUse\(packet, new PeerHandle\(handle\)\)')
             # R11 result contract: a result slot is reserved before anything is resolved or executed, a
             # receipt only confirms, a full record defers instead of executing, an unconfirmed result is
@@ -960,6 +960,11 @@ try {
                 "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixtureToCompile)
             $defines = 'ACTIVE_ITEM_AUTHORITY_BOUNDARY'
             if ($hasRetiredBits) { $defines += ';ACTIVE_ITEM_RETIREMENT_WINDOW' }
+            if ($memberText.Contains('private int ActiveItemWireId(')) {
+                $defines += ';INSTALLED_PICKUP_FIXTURE'
+                $arguments += Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
+                foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += Join-Path $sourceRoot "EtgMultiplayer$dependency.cs" }
+            }
             $arguments += "-define:$defines"
             $log = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
             $compileExit = $LASTEXITCODE
@@ -1092,8 +1097,8 @@ try {
             # apply the outcome confirms it anyway and the authority stops re-sending it.
             [ordered]@{
                 name = 'reverted-application-gate'
-                from = [regex]::Escape('if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal, packet[27]))')
-                to = 'if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal, packet[27]) && false)'
+                from = '(if \(!ApplyEscapeOnThisProcess\((?:teleporter, )?new Vector2\(x, y\), initiatorSlot, ordinal, packet\[27\]\))\)'
+                to = '$1 && false)'
                 targets = @('c13-an-outcome-that-could-not-be-applied-is-not-confirmed',
                     'c13-the-re-sent-outcome-is-applied-exactly-once-on-retry')
             }

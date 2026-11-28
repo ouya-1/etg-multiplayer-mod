@@ -1528,7 +1528,7 @@ namespace EtgMultiplayer
         // 16 字节**参与者身份**（R12 计划 14.3.2），末尾 4 字节**参战时长**（R11 计划 14.3.7）。
         // 容量**在这里**判：这条记录有好几个入口（快照、结算、checkpoint 编码），定宽缓冲漏改一次
         // 就是一次"编译通过、T06-01 也通过、只有 lifecycle 才炸"的静默回归（§11.90 实测两处）。
-        private void WriteRunStatsRecord(byte[] packet, int offset, int slot, PlayerRunStats stats)
+        private void WriteRunStatsRecord(byte[] packet, int offset, int slot, PlayerRunStats stats, bool network = false)
         {
             if (packet == null || offset < 0 || offset + StatsRecordSize > packet.Length)
                 throw new ArgumentException("run stats record does not fit: length="
@@ -1556,24 +1556,32 @@ namespace EtgMultiplayer
             // "Destination array was not long enough"（实测 `20260918-093112-343`：主机每拍的
             // 快照都抛，伤害记账整条链跟着断）。起点与容量都从常量算，不写字面量。
             WriteRunStatsShares(packet, offset + StatsSharesOffset, stats);
-            WriteRunStatsCard(packet, offset + StatsCardOffset, stats);
+            WriteRunStatsCard(packet, offset + StatsCardOffset, stats, pickupWireMap, network,
+                network ? StatsWireEquipment(stats.cardItemsText) : null);
         }
 
         // 卡片区：24 个 id（每个 2 字节，0 表示空位）+ 32 字节资源串（UTF-8，不足位补零）。
-        private static void WriteRunStatsCard(byte[] packet, int offset, PlayerRunStats stats)
+        private static void WriteRunStatsCard(byte[] packet, int offset, PlayerRunStats stats,
+            CompatPickupWireMap map = null, bool network = false, string wireText = null)
         {
             for (int i = 0; i < StatsMaxCardItems; i++)
             {
                 int id = i < stats.cardItems.Count ? stats.cardItems[i] : 0;
+                if (network && id != 0) id = Math.Max(0, CompatEquipmentRefs.MapId(map, id, true));
                 Array.Copy(BitConverter.GetBytes((ushort)(id & 0xFFFF)), 0, packet, offset + i * 2, 2);
             }
-            string items = stats.cardItemsText ?? "";
-            if (items.Length >= StatsCardItemsTextBytes)
+            string items = (network ? wireText : stats.cardItemsText) ?? "";
+            int length = items.Length < StatsCardItemsTextBytes ? items.Length
+                : Math.Max(0, items.LastIndexOf(',', StatsCardItemsTextBytes - 1));
+            int textOffset = offset + StatsCardItemsSize;
+            if (network)
             {
-                int end = items.LastIndexOf(',', StatsCardItemsTextBytes - 1);
-                items = end < 0 ? "" : items.Substring(0, end);
+                // Wire equipment is decimal ASCII. Copy whole IDs directly, even when mapping made them wider.
+                Encoding.ASCII.GetBytes(items, 0, length, packet, textOffset);
+                Array.Clear(packet, textOffset + length, StatsCardItemsTextBytes - length);
             }
-            WriteCardText(packet, offset + StatsCardItemsSize, StatsCardItemsTextBytes, items);
+            else WriteCardText(packet, textOffset, StatsCardItemsTextBytes,
+                length == items.Length ? items : items.Substring(0, length));
             WriteCardText(packet, offset + StatsCardItemsSize + StatsCardItemsTextBytes,
                 StatsCardResourceBytes, stats.cardResources);
         }
@@ -1669,7 +1677,7 @@ namespace EtgMultiplayer
             return hash == 0UL ? 1UL : hash;
         }
 
-        private static PlayerRunStats ReadRunStatsRecord(byte[] packet, int offset)
+        private static PlayerRunStats ReadRunStatsRecord(byte[] packet, int offset, bool network = false)
         {
             if (packet == null || offset < 0 || offset + StatsRecordSize > packet.Length) return null;
             PlayerRunStats stats = new PlayerRunStats();
@@ -1710,14 +1718,18 @@ namespace EtgMultiplayer
                 share.bosses = bosses;
                 stats.rooms.Add(share);
             }
-            for (int i = 0; i < StatsMaxCardItems; i++)
-            {
-                ushort id = BitConverter.ToUInt16(packet, offset + StatsCardOffset + i * 2);
-                if (id != 0) stats.cardItems.Add(id);
-            }
             int cardBase = offset + StatsCardOffset;
-            stats.cardItemsText = ReadCardText(packet, cardBase + StatsCardItemsSize,
-                StatsCardItemsTextBytes);
+            // Network cards bind complete equipment pages before use; never install the
+            // redundant fixed-size wire IDs as local inventory (including partial text).
+            if (!network)
+            {
+                for (int i = 0; i < StatsMaxCardItems; i++)
+                {
+                    ushort id = BitConverter.ToUInt16(packet, cardBase + i * 2);
+                    if (id != 0) stats.cardItems.Add(id);
+                }
+                stats.cardItemsText = ReadCardText(packet, cardBase + StatsCardItemsSize, StatsCardItemsTextBytes);
+            }
             stats.cardResources = ReadCardText(packet,
                 cardBase + StatsCardItemsSize + StatsCardItemsTextBytes, StatsCardResourceBytes);
             if (double.IsNaN(stats.damageDealt) || stats.damageDealt < 0d || stats.damageDealt > 1e12d

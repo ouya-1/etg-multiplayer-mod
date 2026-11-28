@@ -134,14 +134,9 @@ try {
     $viewKey = Join-Path $SourceDirectory 'EtgMultiplayerSettlementViewKey.cs'
     if (Test-Path -LiteralPath $viewKey -PathType Leaf) { $keySources += $viewKey }
     else { $groups['EtgMultiplayerScoreboard.cs'] += 'SettlementNamesVersion' }
-    $equipmentSources = @()
     $equipment = Join-Path $SourceDirectory 'EtgMultiplayerStatsEquipment.cs'
     $result.pagedEquipment = Test-Path -LiteralPath $equipment -PathType Leaf
-    if ($result.pagedEquipment) {
-        $defines += '/define:SETTLEMENT_EQUIPMENT_PAGES'
-        $equipmentSources += $equipment
-        $equipmentSources += Join-Path $SourceDirectory 'EtgMultiplayerVitalsEquipmentWire.cs'
-    }
+    if ($result.pagedEquipment) { $defines += '/define:SETTLEMENT_EQUIPMENT_PAGES' }
     $terminal = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerTerminalCoordination.cs')).Replace("`r`n", "`n")
     $result.replayAbortReleasesWait = $terminal.Contains('private bool clientEndingReplayAborted;')
     if ($result.replayAbortReleasesWait) { $defines += '/define:REPLAY_ABORT_RELEASES_WAIT' }
@@ -225,6 +220,9 @@ try {
         $terminal = Replace-Once $terminal 'finalSettlementPacket = null;' ';'
     }
     $pieces.Add($terminal)
+    if ($result.pagedEquipment) {
+        $pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_equipment_sources.ps1" $SourceDirectory))
+    }
     $protocol = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs') 'WireProtocol'
     $pieces.Add('namespace EtgMultiplayer { public static class WireProtocol {')
     foreach ($name in @('Magic', 'Revision', 'DatagramBudget', 'EnvelopeSize', 'MaxInnerPayload')) {
@@ -328,7 +326,7 @@ try {
         (Join-Path $SourceDirectory 'EtgMultiplayerBossDeathViewWire.cs') `
         (Join-Path $SourceDirectory 'EtgMultiplayerBossPresentationLifetime.cs') `
         (Join-Path $SourceDirectory 'EtgMultiplayerTransportPolicy.cs') `
-        @keySources @equipmentSources (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') `
+        @keySources (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') `
         (Join-Path $PSScriptRoot 'TerminalSettlementStubs.cs') (Join-Path $PSScriptRoot 'TerminalSettlementTests.cs') 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8

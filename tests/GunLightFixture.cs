@@ -153,6 +153,8 @@ public partial class ObjectHeightController
     internal void Advance() { Update(); }
 }
 public class PickupObject : MonoBehaviour { public int PickupObjectId; }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
 public partial class Gun : PickupObject
 {
     public Light light;

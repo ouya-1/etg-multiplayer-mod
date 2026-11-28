@@ -96,9 +96,16 @@ public static class BraveTime
 }
 public static class AkSoundEngine { public static void PostEvent(string name, GameObject target) { } }
 public enum CustomSynergyType { MIRROR_SHIELD }
-public class PlayerItem : UnityEngine.Object
+public class PickupObject : UnityEngine.Object { public int PickupObjectId = 447; }
+public class Gun : PickupObject { }
+public class PassiveItem : PickupObject { }
+public static class PickupObjectDatabase
 {
-    public int PickupObjectId = 447;
+    internal static readonly ActiveShieldItem Shield = new ActiveShieldItem { MaxShieldTime = 5f };
+    public static PickupObject GetById(int id) { return id == Shield.PickupObjectId ? Shield : null; }
+}
+public class PlayerItem : PickupObject
+{
     public PlayerController LastOwner;
     public bool IsCurrentlyActive;
     public GameObject gameObject = new GameObject();
@@ -156,6 +163,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private static readonly CompatPickupWireMap pickupWireMap = InstalledPickupFixture.Build(PickupObjectDatabase.Shield);
         public bool IsClient;
         private bool sessionStarted = true, hosting, HasManualPeer = true;
         private byte mySlot = 2;

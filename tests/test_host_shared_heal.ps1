@@ -130,12 +130,20 @@ $sources += Write-Generated 'NativePlainHeal.cs' ('using UnityEngine; public par
     $nativeAmount.ToString() + ' public void ReviewNativeHeal(PlayerController user) {' +
     ($healingStatements -join "`n") + '}}')
 $sources += Join-Path $PSScriptRoot 'HostSharedHealTests.cs'
+$defines = 'ACTIVE_ITEM_RETIREMENT_WINDOW'
+if ($pieces -match 'private int ActiveItemWireId\(') {
+    $defines += ';INSTALLED_PICKUP_FIXTURE'
+    $sources += Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'
+    foreach ($name in 'CompatWireMap','CompatCatalogHello','CompatPickups') {
+        $sources += Write-Generated "$name.cs" (Read-Source "src/EtgMultiplayer$name.cs")
+    }
+}
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $executable = Join-Path $Out 'HostSharedHealTests.exe'
 $generated.Add($executable)
 $result.stage = 'compile'
 $compileOutput = & (Join-Path $framework 'csc.exe') /nologo /noconfig /utf8output /codepage:65001 /langversion:5 `
-    /define:ACTIVE_ITEM_RETIREMENT_WINDOW /main:HostSharedHealEntry "/out:$executable" `
+    "/define:$defines" /main:HostSharedHealEntry "/out:$executable" `
     "/reference:$(Join-Path $framework 'System.dll')" "/reference:$(Join-Path $framework 'System.Core.dll')" $sources 2>&1
 $compileExit = $LASTEXITCODE
 $result.compilerExit = $compileExit

@@ -258,15 +258,41 @@ namespace EtgMultiplayer
             if (!condition) throw new Exception(label);
             checks++;
         }
+#if !BASELINE
+        private static int[] equipmentIds;
+        private static CompatPickupWireMap installedMap;
+        private readonly CompatPickupWireMap pickupWireMap = installedMap;
+        private static int[] InventoryIds(int count, int start)
+        {
+            return equipmentIds.Skip((start - 100) % (equipmentIds.Length - count + 1)).Take(count).ToArray();
+        }
+#endif
         private static string Inventory(int count, int start)
         {
-            return string.Join(",", Enumerable.Range(start, count)
-                .Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray());
+#if BASELINE
+            var ids = Enumerable.Range(start, count);
+#else
+            var ids = InventoryIds(count, start);
+#endif
+            return string.Join(",", ids.Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray());
         }
-        public static int RunInventoryCases()
+        public static int RunInventoryCases(string[] args)
         {
             try
             {
+#if !BASELINE
+                string slots = args[0];
+                for (int id = 100; id < slots.Length; id++)
+                {
+                    if (slots[id] == '-') continue;
+                    PickupObject item = slots[id] == 'G' ? (PickupObject)new Gun() : slots[id] == 'A' ? (PickupObject)new PlayerItem() : new PassiveItem();
+                    item.PickupObjectId = id;
+                    PickupObjectDatabase.Items.Add(id, item);
+                }
+                equipmentIds = PickupObjectDatabase.Items.Keys.OrderBy(id => id).ToArray();
+                Check(equipmentIds.Length >= 416, "416 distinct installed three-digit equipment IDs available");
+                installedMap = InstalledPickupFixture.Build(PickupObjectDatabase.Items.Values.ToArray());
+#endif
                 string longText = Inventory(80, 100);
                 var sender = new EtgMultiplayerPlugin();
                 localText = longText;
@@ -282,9 +308,9 @@ namespace EtgMultiplayer
                 foreach (byte[] packet in host.snapshots.AsEnumerable().Reverse()) client.HandleVitalsSnapshot(packet);
                 Check(host.playerVitals[1].equipText == longText && client.playerVitals[1].equipText == longText
                     && host.runStats[1].cardItems.Count == 80, "long inventory survives report and snapshot unchanged");
-                Check(!host.runStats[1].cardItems.Contains(17) && host.runStats[1].cardItems.Last() == 179,
+                Check(!host.runStats[1].cardItems.Contains(equipmentIds[79] / 10) && host.runStats[1].cardItems.Last() == equipmentIds[79],
                     "split final ID never becomes a different item");
-                Check(host.personalSlotSeenPickups[1].SetEquals(Enumerable.Range(100, 80)),
+                Check(host.personalSlotSeenPickups[1].SetEquals(InventoryIds(80, 100)),
                     "host records exactly the assembled inventory IDs for the reporting slot");
                 Check(sender.reports.All(packet => packet.Length == 20 + VitalsRecordSize && packet.Length + 36 <= 1200)
                     && host.snapshots.All(packet => packet.Length + 36 <= 1200), "all report and snapshot datagrams fit");
@@ -447,7 +473,7 @@ namespace EtgMultiplayer
                 WriteVitalsRecord(legacy, 0, 1, new PlayerVitals { equipText = "100,101,102" });
                 Check(ReadVitalsRecord(legacy, 0).equipText == "100,101,102", "disk record retains legacy text semantics");
                 var inventory = new RecoveryInventory();
-                inventory.items.AddRange(Enumerable.Range(100, 80));
+                inventory.items.AddRange(InventoryIds(80, 100));
                 foreach (byte kind in new byte[] { 1, 2 })
                 {
                     byte[] oldFile = PackRecoveryFile(kind, legacy);
@@ -489,7 +515,7 @@ namespace EtgMultiplayer
                 byte[] record = new byte[StatsRecordSize];
                 WriteRunStatsCard(record, StatsCardOffset, stats);
                 var decoded = ReadRunStatsRecord(record, 0);
-                Check(decoded.cardItems.Count == 24 && decoded.cardItems[23] == 123
+                Check(decoded.cardItems.Count == 24 && decoded.cardItems[23] == equipmentIds[23]
                     && decoded.cardItemsText.Split(',').All(part => longText.Split(',').Contains(part)),
                     "bounded legacy card never creates a cut ID");
                 var pages = new List<byte[]>();
@@ -695,5 +721,5 @@ namespace EtgMultiplayer
 
 public static class VitalsInventoryTests
 {
-    public static int Main() { return EtgMultiplayer.EtgMultiplayerPlugin.RunInventoryCases(); }
+    public static int Main(string[] args) { return EtgMultiplayer.EtgMultiplayerPlugin.RunInventoryCases(args); }
 }

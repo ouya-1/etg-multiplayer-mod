@@ -127,6 +127,8 @@ public partial class GameActor : BraveBehaviour
 public class PlayerController : GameActor { public Vector3 unadjustedAimPoint; public Gun CurrentGun; }
 public class AIActor : GameActor { public bool IsNormalEnemy = true, isActiveAndEnabled = true; }
 public class PickupObject : Component { public int PickupObjectId; }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
 public class Gun : PickupObject
 {
     public bool CanCriticalFire;

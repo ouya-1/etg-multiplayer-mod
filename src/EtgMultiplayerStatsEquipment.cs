@@ -11,6 +11,21 @@ namespace EtgMultiplayer
         private const int StatsEquipmentPagesPerSend = 2;
         private readonly Dictionary<Guid, int> statsEquipmentPages = new Dictionary<Guid, int>();
         private readonly Dictionary<int, int> settlementEquipmentPages = new Dictionary<int, int>();
+        // Current seats, the transmitted retired rows, and the frozen seats can coexist.
+        // Cache by list content, not row object: each received record and history clone is short-lived.
+        private readonly VitalsEquipmentWire.EncodedText[] statsSendEquipment =
+            new VitalsEquipmentWire.EncodedText[2 * (MaxPeers + 1) + StatsMaxHistoryRecords];
+        private int nextStatsSendEquipment;
+
+        private string StatsWireEquipment(string text)
+        {
+            for (int i = 0; i < statsSendEquipment.Length; i++)
+                if (statsSendEquipment[i].Matches(pickupWireMap, text)) return statsSendEquipment[i].wire;
+            int next = nextStatsSendEquipment;
+            nextStatsSendEquipment = (next + 1) % statsSendEquipment.Length;
+            return statsSendEquipment[next].Get(pickupWireMap, text);
+        }
+
         private Guid equipmentSettlement;
         private readonly Dictionary<Guid, StatsEquipmentTransfer> statsEquipment =
             new Dictionary<Guid, StatsEquipmentTransfer>();
@@ -39,7 +54,9 @@ namespace EtgMultiplayer
                 }
                 settlementEquipmentPages.TryGetValue(stats.slot, out page);
             }
-            int pages = VitalsEquipmentWire.PageCount(stats.cardItemsText, StatsEquipmentCapacity);
+            string wireText = StatsWireEquipment(stats.cardItemsText);
+            if (wireText == null) return; // Unavailable is not an authoritative empty inventory.
+            int pages = VitalsEquipmentWire.PageCount(wireText, StatsEquipmentCapacity);
             page %= pages;
             for (int sent = 0; sent < Math.Min(StatsEquipmentPagesPerSend, pages); sent++)
             {
@@ -52,7 +69,7 @@ namespace EtgMultiplayer
                 Array.Copy(stats.participantId.ToByteArray(), 0, packet, 12, 16);
                 Array.Copy(settlement.ToByteArray(), 0, packet, 28, 16);
                 Array.Copy(BitConverter.GetBytes(stats.slot), 0, packet, 44, 4);
-                VitalsEquipmentWire.Write(packet, StatsEquipmentOffset, stats.cardItemsText, revision, page,
+                VitalsEquipmentWire.Write(packet, StatsEquipmentOffset, wireText, revision, page,
                     StatsEquipmentCapacity);
                 send(packet);
                 page = (page + 1) % pages;
@@ -63,19 +80,16 @@ namespace EtgMultiplayer
 
         private void WriteRunStatsNetworkRecord(byte[] packet, int offset, int slot, PlayerRunStats stats)
         {
-            WriteRunStatsRecord(packet, offset, slot, stats);
+            WriteRunStatsRecord(packet, offset, slot, stats, true);
             Array.Copy(BitConverter.GetBytes(stats.equipmentRevision), 0, packet,
                 offset + StatsCardOffset + StatsCardItemsSize, 4);
         }
 
         private static PlayerRunStats ReadRunStatsNetworkRecord(byte[] packet, int offset)
         {
-            PlayerRunStats stats = ReadRunStatsRecord(packet, offset);
+            PlayerRunStats stats = ReadRunStatsRecord(packet, offset, true);
             if (stats != null)
-            {
                 stats.equipmentRevision = BitConverter.ToUInt32(packet, offset + StatsCardOffset + StatsCardItemsSize);
-                stats.cardItemsText = "";
-            }
             return stats;
         }
 
@@ -126,7 +140,7 @@ namespace EtgMultiplayer
                 transfer.revision = page.revision;
                 transfer.text = null;
             }
-            string complete = transfer.assembly.Add(page);
+            string complete = transfer.assembly.Add(page, pickupWireMap);
             if (complete == null) return;
             transfer.revision = page.revision;
             transfer.text = complete;
