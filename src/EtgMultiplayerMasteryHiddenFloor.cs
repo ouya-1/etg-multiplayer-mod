@@ -499,6 +499,17 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(resolveDoor, postfix: new HarmonyMethod(hooks, "TryResolveSleepingDoorObjectPostfix"));
             }
+            MethodInfo unlockDoor = AccessTools.Method(hooks, "UnlockDoor", new Type[] { typeof(object) });
+            if (unlockDoor != null)
+            {
+                harmony.Patch(unlockDoor, postfix: new HarmonyMethod(hooks, "SettleInactiveDoorUnlockPostfix"));
+            }
+            MethodInfo collectDoors = AccessTools.Method(hooks, "CollectDoorSnapshotTargetsInto",
+                new Type[] { typeof(List<object>) });
+            if (collectDoors != null)
+            {
+                harmony.Patch(collectDoors, postfix: new HarmonyMethod(hooks, "CollectSleepingDoorSnapshotTargetsPostfix"));
+            }
             MethodInfo hostBlank = AccessTools.Method(hooks, "ExecuteHostBlank");
             if (hostBlank != null)
             {
@@ -3074,11 +3085,10 @@ namespace EtgMultiplayer
         private static void TryResolveSleepingDoorObjectPostfix(EtgMultiplayerPlugin __instance, byte doorClass,
             byte lockMode, int id, Vector2 position, ref object target, ref bool __result)
         {
-            if (__instance == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted, __result))
-            {
-                return;
-            }
+            if (__instance == null || !__instance.sessionStarted || __result) return;
+            bool hostWake = MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted, __result);
+            if (!hostWake && !__instance.IsClient) return;
             if (!__instance.DoorLockSceneReady()) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
@@ -3092,8 +3102,11 @@ namespace EtgMultiplayer
                     if (door == null || !door.gameObject.scene.IsValid()) continue;
                     if (((Vector2)door.transform.position - position).sqrMagnitude > 64f) continue;
                     if (__instance.DoorIdFor(doorClass, lockMode, door.transform.position) != id) continue;
-                    RoomHandler room = ResolveHiddenFloorRoom(door, gm.Dungeon);
-                    __instance.WakeHiddenFloorRoom(room, door.transform);
+                    if (hostWake)
+                    {
+                        RoomHandler room = ResolveHiddenFloorRoom(door, gm.Dungeon);
+                        __instance.WakeHiddenFloorRoom(room, door.transform);
+                    }
                     __instance.CacheDoorObject(id, door);
                     target = door;
                     __result = true;
@@ -3110,12 +3123,75 @@ namespace EtgMultiplayer
                 if (candidate.lockMode != (InteractableLock.InteractableLockMode)lockMode) continue;
                 if (((Vector2)candidate.transform.position - position).sqrMagnitude > 64f) continue;
                 if (__instance.DoorIdFor(doorClass, lockMode, candidate.transform.position) != id) continue;
-                RoomHandler room = ResolveHiddenFloorRoom(candidate, gm.Dungeon);
-                __instance.WakeHiddenFloorRoom(room, candidate.transform);
+                if (hostWake)
+                {
+                    RoomHandler room = ResolveHiddenFloorRoom(candidate, gm.Dungeon);
+                    __instance.WakeHiddenFloorRoom(room, candidate.transform);
+                }
                 __instance.CacheDoorObject(id, candidate);
                 target = candidate;
                 __result = true;
                 return;
+            }
+        }
+
+        private static void SettleInactiveDoorUnlockPostfix(object target)
+        {
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null && interactableLock.gameObject != null
+                && !interactableLock.gameObject.activeInHierarchy && !interactableLock.IsLocked)
+            {
+                if (interactableLock.spriteAnimator != null)
+                {
+                    interactableLock.spriteAnimator.AnimationCompleted = null;
+                    interactableLock.spriteAnimator.Stop();
+                }
+                interactableLock.gameObject.SetActive(false);
+                return;
+            }
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null && door.gameObject != null
+                && !door.gameObject.activeInHierarchy && !door.isLocked)
+            {
+                if (door.LockAnimator != null)
+                {
+                    door.LockAnimator.AnimationCompleted = null;
+                    door.LockAnimator.Stop();
+                    if (door.LockAnimator.gameObject != null) door.LockAnimator.gameObject.SetActive(false);
+                }
+                if (door.ChainsAnimator != null)
+                {
+                    door.ChainsAnimator.AnimationCompleted = null;
+                    door.ChainsAnimator.Stop();
+                    if (door.ChainsAnimator.gameObject != null) door.ChainsAnimator.gameObject.SetActive(false);
+                }
+            }
+        }
+
+        private static void CollectSleepingDoorSnapshotTargetsPostfix(EtgMultiplayerPlugin __instance,
+            List<object> outputTargets)
+        {
+            if (__instance == null || outputTargets == null || __instance.IsClient || !__instance.sessionStarted)
+                return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            DungeonDoorController[] doors = Resources.FindObjectsOfTypeAll<DungeonDoorController>();
+            for (int i = 0; i < doors.Length; i++)
+            {
+                DungeonDoorController door = doors[i];
+                if (door == null || door.gameObject == null || door.gameObject.activeInHierarchy
+                    || !door.gameObject.scene.IsValid())
+                    continue;
+                if (!door.isLocked && !door.lockIsBusted)
+                {
+                    int doorId = __instance.DoorIdFor(DoorLockWire.ClassDoorController, DoorLockWire.LockModeNormal,
+                        door.transform.position);
+                    byte recordedState;
+                    if (doorId <= 0 || !__instance.doorStateById.TryGetValue(doorId, out recordedState)
+                        || recordedState == DoorLockWire.StateLocked)
+                        continue;
+                }
+                if (!outputTargets.Contains(door)) outputTargets.Add(door);
             }
         }
 
@@ -3174,11 +3250,10 @@ namespace EtgMultiplayer
         private static void FindSleepingSimpleSecretSwitchPostfix(int id, Vector2 position, ref SimpleSecretRoomTrigger __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
-                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, __result != null))
-            {
-                return;
-            }
+            if (plugin == null || !plugin.sessionStarted || __result != null) return;
+            bool hostWake = MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, __result != null);
+            if (!hostWake && !plugin.IsClient) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
             SimpleSecretRoomTrigger nearest = null;
@@ -3202,7 +3277,8 @@ namespace EtgMultiplayer
             }
             if (nearest != null)
             {
-                plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(nearest, gm.Dungeon), nearest.transform);
+                if (hostWake)
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(nearest, gm.Dungeon), nearest.transform);
                 __result = nearest;
             }
         }

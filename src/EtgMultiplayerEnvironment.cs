@@ -776,6 +776,9 @@ namespace EtgMultiplayer
         private static readonly FieldInfo BrazierFlipTimeField = AccessTools.Field(typeof(BrazierController), "m_flipTime");
         private static readonly FieldInfo BrazierCachedFlipVectorField = AccessTools.Field(typeof(BrazierController), "m_cachedFlipVector");
         private static readonly FieldInfo AlarmMushroomTriggeredField = AccessTools.Field(typeof(AlarmMushroom), "m_triggered");
+        private static readonly FieldInfo InteractableDoorHasOpenedField = AccessTools.Field(typeof(InteractableDoorController), "m_hasOpened");
+        private static readonly MethodInfo InteractableDoorIsValidMethod = AccessTools.Method(typeof(InteractableDoorController), "IsValidForUse");
+        private static readonly MethodInfo InteractableDoorOpenMethod = AccessTools.Method(typeof(InteractableDoorController), "Open");
         private static readonly MethodInfo AlarmMushroomTriggerMethod = AccessTools.Method(typeof(AlarmMushroom), "Trigger");
         private static readonly MethodInfo AlarmMushroomDestroyMethod = AccessTools.Method(typeof(AlarmMushroom), "DestroyMushroom");
         private static readonly FieldInfo BabyDragunRoomField = AccessTools.Field(typeof(BabyDragunJailController), "m_room");
@@ -964,6 +967,27 @@ namespace EtgMultiplayer
                 harmony.Patch(secretSwitchInteract,
                     prefix: new HarmonyMethod(hooks.GetMethod("SimpleSecretSwitchInteractPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("SimpleSecretSwitchInteractPostfix")));
+            MethodInfo secretSwitchTrigger = AccessTools.Method(typeof(SimpleSecretRoomTrigger), "HandleTrigger",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody) });
+            if (secretSwitchTrigger != null)
+                harmony.Patch(secretSwitchTrigger,
+                    prefix: new HarmonyMethod(hooks.GetMethod("SimpleSecretSwitchTriggerPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("SimpleSecretSwitchTriggerPostfix")));
+
+            MethodInfo interactableDoorInteract = AccessTools.Method(typeof(InteractableDoorController), "Interact",
+                new Type[] { typeof(PlayerController) });
+            if (interactableDoorInteract != null)
+                harmony.Patch(interactableDoorInteract,
+                    prefix: new HarmonyMethod(hooks.GetMethod("InteractableDoorInteractPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("InteractableDoorInteractPostfix")));
+            if (InteractableDoorOpenMethod != null)
+                harmony.Patch(InteractableDoorOpenMethod,
+                    postfix: new HarmonyMethod(hooks.GetMethod("InteractableDoorOpenPostfix")));
+
+            MethodInfo secretRoomOpenDoor = AccessTools.Method(typeof(SecretRoomManager), "OpenDoor", Type.EmptyTypes);
+            if (secretRoomOpenDoor != null)
+                harmony.Patch(secretRoomOpenDoor,
+                    postfix: new HarmonyMethod(hooks.GetMethod("ComplexSecretDoorOpenPostfix")));
 
             MethodInfo portalGunTrigger = AccessTools.Method(typeof(PortalGunPortalController), "HandleTriggerCollision",
                 new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
@@ -1640,6 +1664,87 @@ namespace EtgMultiplayer
                 || __state || __instance == null) return;
             if (__instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen)
                 plugin.PublishSimpleSecretSwitch(__instance);
+        }
+
+        public static bool SimpleSecretSwitchTriggerPrefix(SimpleSecretRoomTrigger __instance, SpeculativeRigidbody __0, out bool __state)
+        {
+            __state = __instance != null && __instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (__0 == null || __0.projectile == null) return true;
+            if (plugin.remoteProjectileIds.ContainsKey(__0.projectile)) return false;
+            if (plugin.IsClient)
+            {
+                if (!__state) plugin.SendEnvironmentTrapRequest(__instance);
+                return false;
+            }
+            return true;
+        }
+
+        public static void SimpleSecretSwitchTriggerPostfix(SimpleSecretRoomTrigger __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || __state || __instance == null) return;
+            if (__instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen)
+                plugin.PublishSimpleSecretSwitch(__instance);
+        }
+
+        private static bool InteractableDoorIsOpen(InteractableDoorController door)
+        {
+            return door != null && InteractableDoorHasOpenedField != null
+                && (bool)InteractableDoorHasOpenedField.GetValue(door);
+        }
+
+        private static bool InteractableDoorCanOpen(InteractableDoorController door)
+        {
+            if (door == null || InteractableDoorIsOpen(door)) return false;
+            if (InteractableDoorIsValidMethod != null)
+            {
+                try { return (bool)InteractableDoorIsValidMethod.Invoke(door, null); }
+                catch (Exception) { }
+            }
+            return true;
+        }
+
+        public static bool InteractableDoorInteractPrefix(InteractableDoorController __instance, PlayerController __0, out bool __state)
+        {
+            __state = InteractableDoorIsOpen(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (__0 == null || IsNetworkGhost(__0)) return false;
+            if (plugin.IsClient)
+            {
+                if (!__state && InteractableDoorCanOpen(__instance)) plugin.SendEnvironmentTrapRequest(__instance);
+                return false;
+            }
+            return true;
+        }
+
+        public static void InteractableDoorInteractPostfix(InteractableDoorController __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || __state || __instance == null) return;
+            if (InteractableDoorIsOpen(__instance)) plugin.PublishInteractableDoor(__instance);
+        }
+
+        public static void InteractableDoorOpenPostfix(InteractableDoorController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || __instance == null) return;
+            if (InteractableDoorIsOpen(__instance)) plugin.PublishInteractableDoor(__instance);
+        }
+
+        public static void ComplexSecretDoorOpenPostfix(SecretRoomManager __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || __instance == null || !__instance.IsOpen
+                || __instance.revealStyle != SecretRoomManager.SecretRoomRevealStyle.ComplexPuzzle) return;
+            ComplexSecretRoomTrigger trigger = FindComplexSecretTriggerForRoom(__instance);
+            if (trigger != null) plugin.PublishComplexSecretTrigger(trigger);
         }
 
         public static bool PortalGunTriggerPrefix(SpeculativeRigidbody __0)
@@ -2423,11 +2528,16 @@ namespace EtgMultiplayer
                 ? FindAlarmMushroom(id, position) : null;
             SimpleSecretRoomTrigger secretSwitch = (trap == null && crushDoor == null && mineSwitch == null
                 && flamePipe == null && brazier == null && alarm == null) ? FindSimpleSecretSwitch(id, position) : null;
-            InvisibleBridgeMaker bridge = (trap == null && crushDoor == null && mineSwitch == null
+            InteractableDoorController interactableDoor = (trap == null && crushDoor == null && mineSwitch == null
                 && flamePipe == null && brazier == null && alarm == null && secretSwitch == null)
+                ? FindInteractableDoor(id, position) : null;
+            InvisibleBridgeMaker bridge = (trap == null && crushDoor == null && mineSwitch == null
+                && flamePipe == null && brazier == null && alarm == null && secretSwitch == null
+                && interactableDoor == null)
                 ? FindInvisibleBridge(id, position) : null;
             Component target = (Component)trap ?? (Component)crushDoor ?? (Component)mineSwitch
-                ?? (Component)flamePipe ?? (Component)brazier ?? (Component)alarm ?? (Component)secretSwitch ?? bridge;
+                ?? (Component)flamePipe ?? (Component)brazier ?? (Component)alarm ?? (Component)secretSwitch
+                ?? (Component)interactableDoor ?? bridge;
             if (target == null)
             {
                 // Not in this world (wrong room, or already gone): answer terminally so the
@@ -2500,6 +2610,12 @@ namespace EtgMultiplayer
                     bool wasOpen = secretSwitch.referencedSecretRoom != null && secretSwitch.referencedSecretRoom.IsOpen;
                     if (!wasOpen && ApplySimpleSecretSwitch(secretSwitch))
                         PublishSimpleSecretSwitch(secretSwitch);
+                }
+                else if (interactableDoor != null)
+                {
+                    if (!InteractableDoorIsOpen(interactableDoor) && InteractableDoorCanOpen(interactableDoor)
+                        && ApplyInteractableDoor(interactableDoor))
+                        PublishInteractableDoor(interactableDoor);
                 }
                 else if (bridge != null)
                 {
@@ -2941,6 +3057,149 @@ namespace EtgMultiplayer
             {
                 if (sw.spriteAnimator != null) sw.spriteAnimator.Play();
                 sw.referencedSecretRoom.OpenDoor();
+            }
+            return true;
+        }
+
+        private void PublishInteractableDoor(InteractableDoorController door)
+        {
+            if (door == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, door);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = door.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = door.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " interactableDoorOpen revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position)
+        {
+            InteractableDoorController nearest = null;
+            float best = 4f;
+            foreach (InteractableDoorController door in UnityEngine.Object.FindObjectsOfType<InteractableDoorController>())
+            {
+                if (door == null || door.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, door) == id) return door;
+                float sq = ((Vector2)door.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = door; }
+            }
+            if (nearest != null) return nearest;
+            InteractableDoorController[] allDoors = Resources.FindObjectsOfTypeAll<InteractableDoorController>();
+            for (int i = 0; i < allDoors.Length; i++)
+            {
+                InteractableDoorController door = allDoors[i];
+                if (door == null || door.transform == null || !door.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentTrap, door) == id) return door;
+                float sq = ((Vector2)door.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = door; }
+            }
+            return nearest;
+        }
+
+        private bool ApplyInteractableDoor(InteractableDoorController door)
+        {
+            if (door == null) return false;
+            if (!InteractableDoorIsOpen(door))
+            {
+                bool prev = replayingTrap;
+                replayingTrap = true;
+                try
+                {
+                    if (InteractableDoorOpenMethod != null) InteractableDoorOpenMethod.Invoke(door, null);
+                    else
+                    {
+                        if (InteractableDoorHasOpenedField != null) InteractableDoorHasOpenedField.SetValue(door, true);
+                        if (door.spriteAnimator != null) door.spriteAnimator.Play();
+                        if (door.specRigidbody != null) door.specRigidbody.enabled = false;
+                    }
+                }
+                finally { replayingTrap = prev; }
+            }
+            else if (door.specRigidbody != null && door.specRigidbody.enabled)
+            {
+                door.specRigidbody.enabled = false;
+            }
+            return true;
+        }
+
+        private void PublishComplexSecretTrigger(ComplexSecretRoomTrigger trigger)
+        {
+            if (trigger == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, trigger);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = trigger.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = trigger.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " complexSecretOpen revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private static ComplexSecretRoomTrigger FindComplexSecretTriggerForRoom(SecretRoomManager room)
+        {
+            if (room == null) return null;
+            ComplexSecretRoomTrigger[] all = Resources.FindObjectsOfTypeAll<ComplexSecretRoomTrigger>();
+            for (int i = 0; i < all.Length; i++)
+            {
+                ComplexSecretRoomTrigger trigger = all[i];
+                if (trigger == null || !trigger.gameObject.scene.IsValid()) continue;
+                if (trigger.referencedSecretRoom == room) return trigger;
+            }
+            return null;
+        }
+
+        private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
+        {
+            ComplexSecretRoomTrigger nearest = null;
+            float best = 4f;
+            foreach (ComplexSecretRoomTrigger trigger in UnityEngine.Object.FindObjectsOfType<ComplexSecretRoomTrigger>())
+            {
+                if (trigger == null || trigger.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, trigger) == id) return trigger;
+                float sq = ((Vector2)trigger.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = trigger; }
+            }
+            if (nearest != null) return nearest;
+            ComplexSecretRoomTrigger[] all = Resources.FindObjectsOfTypeAll<ComplexSecretRoomTrigger>();
+            for (int i = 0; i < all.Length; i++)
+            {
+                ComplexSecretRoomTrigger trigger = all[i];
+                if (trigger == null || trigger.transform == null || !trigger.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentTrap, trigger) == id) return trigger;
+                float sq = ((Vector2)trigger.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = trigger; }
+            }
+            return nearest;
+        }
+
+        private bool ApplyComplexSecretTrigger(ComplexSecretRoomTrigger trigger)
+        {
+            if (trigger == null || trigger.referencedSecretRoom == null) return false;
+            if (trigger.parentRoom != null) trigger.parentRoom.DeregisterInteractable(trigger);
+            if (!trigger.referencedSecretRoom.IsOpen)
+            {
+                bool prev = replayingTrap;
+                replayingTrap = true;
+                try { trigger.referencedSecretRoom.OpenDoor(); }
+                finally { replayingTrap = prev; }
             }
             return true;
         }
@@ -4760,6 +5019,10 @@ namespace EtgMultiplayer
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
                 SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);
                 if (secretSwitch != null) return ApplySimpleSecretSwitch(secretSwitch);
+                InteractableDoorController interactableDoor = FindInteractableDoor(id, position);
+                if (interactableDoor != null) return ApplyInteractableDoor(interactableDoor);
+                ComplexSecretRoomTrigger complexSecret = FindComplexSecretTrigger(id, position);
+                if (complexSecret != null) return ApplyComplexSecretTrigger(complexSecret);
                 BabyDragunJailController jail = FindBabyDragunJail(id, position);
                 int jailEaten;
                 bool jailReleased;

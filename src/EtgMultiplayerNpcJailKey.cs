@@ -22,17 +22,26 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcJailFsmEnabled"));
         }
 
-        public static void NpcJailInteractPrefix(InteractableLock __instance, PlayerController __0, out bool __state)
+        [ThreadStatic]
+        private static InteractableLock npcJailPendingLock;
+
+        public static void NpcJailInteractPrefix(InteractableLock __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            __state = plugin != null && plugin.sessionStarted && plugin.IsClient
-                && __0 == GameManager.Instance.PrimaryPlayer && __instance.IsLocked
-                && __instance.lockMode == InteractableLock.InteractableLockMode.NPC_JAIL;
+            // Do not use Harmony __state here: NativeLockInteractPrefix/Postfix on the same
+            // Harmony instance already owns __state on InteractableLock.Interact.
+            npcJailPendingLock = (plugin != null && plugin.sessionStarted && plugin.IsClient
+                && __0 == GameManager.Instance.PrimaryPlayer && __instance != null && __instance.IsLocked
+                && __instance.lockMode == InteractableLock.InteractableLockMode.NPC_JAIL)
+                ? __instance : null;
         }
 
-        public static void NpcJailInteractPostfix(InteractableLock __instance, bool __state)
+        public static void NpcJailInteractPostfix(InteractableLock __instance)
         {
-            if (__state && !__instance.IsLocked) Instance.PersistClientRecovery();
+            InteractableLock pending = npcJailPendingLock;
+            npcJailPendingLock = null;
+            if (pending != null && pending == __instance && !__instance.IsLocked)
+                Instance.PersistClientRecovery();
         }
 
         public static bool NpcJailKeyRespawnPrefix(DebrisObject __instance)

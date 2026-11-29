@@ -1147,7 +1147,17 @@ namespace EtgMultiplayer
                 {
                     DungeonDoorController door = doors[i];
                     if (door == null) continue;
-                    if (!door.isLocked && !door.lockIsBusted) continue;
+                    if (!door.isLocked && !door.lockIsBusted)
+                    {
+                        byte doorClass, lockMode;
+                        Vector2 doorPos;
+                        if (!DescribeDoor(door, out doorClass, out lockMode, out doorPos)) continue;
+                        int doorId = DoorIdFor(doorClass, lockMode, doorPos);
+                        byte recordedState;
+                        if (doorId <= 0 || !doorStateById.TryGetValue(doorId, out recordedState)
+                            || recordedState == DoorLockWire.StateLocked)
+                            continue;
+                    }
                     outputTargets.Add(door);
                 }
                 List<InteractableLock> locks = StaticReferenceManager.AllLocks;
