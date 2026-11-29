@@ -28,6 +28,16 @@ namespace EtgMultiplayer
 
         public static bool QuarantinedEnemyRegisterPrefix(RoomHandler __instance, AIActor enemy)
         {
+            if (enemy == null) return true;
+            // #1999: Some prefabs (e.g. Tutorial_Gun_Turret / Tutorial_Gun_Turret_faster) spawn with
+            // gameObject.activeInHierarchy == true but AIActor.enabled == false, so Unity never calls
+            // AIActor.OnEnable(). Admit them here on host (for 0x10 sync) and quarantine on client.
+            if (!enemy.enabled && enemy.gameObject != null && enemy.gameObject.activeInHierarchy
+                && enemy.GetComponent<NativeEnemyQuarantine>() == null)
+            {
+                EtgMultiplayerPlugin inst = Instance;
+                if (inst != null && inst.sessionStarted) inst.OnEnemyEnabled(enemy);
+            }
             // The client disables native local spawns in OnEnable, but placement registers them later.
             if (enemy.GetComponent<NativeEnemyQuarantine>() == null) return true;
             __instance.EverHadEnemies = true;
