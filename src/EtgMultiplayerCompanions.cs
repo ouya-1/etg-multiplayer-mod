@@ -1904,9 +1904,20 @@ namespace EtgMultiplayer
             // 场上敌人（主机侧会把它注册进 enemyStates 并复制出去；客户端侧会把它的渲染器全部关掉、
             // 再挪到 500 单位之外）。这一位就是那个用途（`src/EtgMultiplayerMod.cs:1710,1836-1839`）。
             bool previousSpawningDummy = spawningDummy;
+            bool prefabWasActive = prefab != null && prefab.activeSelf;
             spawningDummy = true;
-            try { go = UnityEngine.Object.Instantiate(prefab); }
-            finally { spawningDummy = previousSpawningDummy; }
+            try
+            {
+                // #2007: instantiate inactive so AIActor.Awake -> AIShooter.Initialize cannot fire
+                // before SpeculativeRigidbody initializes (which threw NRE on Super Space Turtle on every floor).
+                if (prefabWasActive) prefab.SetActive(false);
+                go = UnityEngine.Object.Instantiate(prefab);
+            }
+            finally
+            {
+                if (prefabWasActive) prefab.SetActive(true);
+                spawningDummy = previousSpawningDummy;
+            }
             if (go == null) return;
             go.name = "EtgmCompanion_" + proxy.slot + "_" + proxy.key;
 
@@ -1926,11 +1937,18 @@ namespace EtgMultiplayer
                 body.enabled = false;
                 if (PhysicsEngine.HasInstance) PhysicsEngine.Instance.Deregister(body);
             }
+            // #2007: strip AIShooter immediately while inactive so activating the visual proxy
+            // cannot trigger AIActor.Awake -> AIShooter.Initialize -> SpeculativeRigidbody.UnitCenter NRE.
+            AIShooter[] shooters = go.GetComponentsInChildren<AIShooter>(true);
+            for (int i = 0; i < shooters.Length; i++)
+            {
+                if (shooters[i] != null) UnityEngine.Object.DestroyImmediate(shooters[i]);
+            }
             MonoBehaviour[] behaviours = go.GetComponentsInChildren<MonoBehaviour>(true);
             for (int i = 0; i < behaviours.Length; i++)
             {
                 MonoBehaviour behaviour = behaviours[i];
-                if (behaviour is tk2dBaseSprite) continue;
+                if (behaviour == null || behaviour is tk2dBaseSprite) continue;
                 behaviour.enabled = false;
                 if (behaviour is tk2dSpriteAnimator) continue;
                 if (!(behaviour is SpeculativeRigidbody)) UnityEngine.Object.Destroy(behaviour);
@@ -1979,6 +1997,12 @@ namespace EtgMultiplayer
             proxy.lastStateAt = Time.unscaledTime;
             proxy.framesApplied = 0;
             go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
+            if (prefabWasActive)
+            {
+                spawningDummy = true;
+                try { go.SetActive(true); }
+                finally { spawningDummy = previousSpawningDummy; }
+            }
             SetCompanionProxyVisible(proxy, proxy.visible);
             companionSpawned++;
             companionLastEvent = "rebuild slot=" + proxy.slot + " key=" + proxy.key
