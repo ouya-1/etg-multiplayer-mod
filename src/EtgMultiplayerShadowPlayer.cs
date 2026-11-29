@@ -334,6 +334,22 @@ namespace EtgMultiplayer
                 count++;
             }
 
+            MethodInfo gunBlocked = AccessTools.Method(typeof(Gun), "IsGunBlocked");
+            if (gunBlocked != null)
+            {
+                harmony.Patch(gunBlocked, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunBlockedPrefix")));
+                count++;
+            }
+
+            MethodInfo gunTransform = AccessTools.Method(typeof(Gun), "TransformToTargetGun");
+            if (gunTransform != null)
+            {
+                harmony.Patch(gunTransform, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunTransformPrefix")));
+                count++;
+            }
+
             MethodInfo inputGuidedMove = AccessTools.Method(typeof(InputGuidedProjectile), "Move");
             if (inputGuidedMove != null)
             {
@@ -486,6 +502,21 @@ namespace EtgMultiplayer
         }
 
         public static bool ShadowHeroSwordSlashPrefix(Gun __instance)
+        {
+            return __instance == null || !IsShadowPlayer(__instance.CurrentOwner);
+        }
+
+        public static bool ShadowGunBlockedPrefix(Gun __instance, ref bool __result)
+        {
+            if (__instance != null && (shadowActionDepth > 0 || IsShadowPlayer(__instance.CurrentOwner)))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+
+        public static bool ShadowGunTransformPrefix(Gun __instance)
         {
             return __instance == null || !IsShadowPlayer(__instance.CurrentOwner);
         }
@@ -1012,6 +1043,13 @@ namespace EtgMultiplayer
                 }
                 Transform parent = secondary && rig.pc.SecondaryGunPivot != null
                     ? rig.pc.SecondaryGunPivot : rig.pc.gunAttachPoint;
+                // Ensure the shadow gun's ancestor chain is active so coroutine-driven attacks
+                // (e.g. Blasphemy / HeroSword StartCoroutine(HandleSlash())) actually execute.
+                for (Transform t = parent; t != null; t = t.parent)
+                {
+                    if (!t.gameObject.activeSelf) t.gameObject.SetActive(true);
+                    if (t == rig.root.transform) break;
+                }
                 gunGo.transform.parent = parent;
                 gunGo.transform.localPosition = Vector3.zero;
                 gunGo.transform.localRotation = Quaternion.identity;
@@ -1020,10 +1058,6 @@ namespace EtgMultiplayer
                 gun.LocalInfiniteAmmo = true;
                 gun.blankDuringReload = false;
                 gun.reflectDuringReload = false;
-                if (!gunGo.activeSelf) gunGo.SetActive(true);
-                Renderer[] renderers = gunGo.GetComponentsInChildren<Renderer>(true);
-                for (int i = 0; i < renderers.Length; i++)
-                    if (renderers[i] != null) renderers[i].enabled = false;
 
                 if (rig.pc.inventory != null)
                 {
@@ -1044,6 +1078,13 @@ namespace EtgMultiplayer
                             ShadowInvCurrentGunField.SetValue(rig.pc.inventory, gun);
                     }
                 }
+
+                // Activate AFTER binding inventory.CurrentGun/CurrentSecondaryGun: Gun.OnEnable()
+                // deactivates itself if m_owner.CurrentGun != this (decompiled/Gun.cs:1554-1557).
+                if (!gunGo.activeSelf) gunGo.SetActive(true);
+                Renderer[] renderers = gunGo.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                    if (renderers[i] != null) renderers[i].enabled = false;
 
                 if (secondary)
                 {
@@ -1097,6 +1138,24 @@ namespace EtgMultiplayer
                     {
                         gun.LocalInfiniteAmmo = true;
                         gun.ammo = Mathf.Max(gun.ammo, Mathf.Max(gun.AdjustedMaxAmmo, 100));
+                        if (gun.RequiresFundsToShoot && rig != null && rig.pc != null && rig.pc.carriedConsumables != null)
+                        {
+                            int minFunds = Mathf.Max(gun.CurrencyCostPerShot, 100);
+                            if (rig.pc.carriedConsumables.Currency < minFunds)
+                                rig.pc.carriedConsumables.Currency = minFunds;
+                        }
+                        if (gun.IsHeroSword && rig != null && rig.pc != null && rig.pc.healthHaver != null)
+                        {
+                            PlayerVitals vitals;
+                            if (playerVitals.TryGetValue(slot, out vitals) && vitals != null && vitals.maximum > 0f)
+                            {
+                                float maxHp = Mathf.Max(0.5f, vitals.maximum);
+                                float curHp = Mathf.Clamp(vitals.health, 0.5f, maxHp);
+                                if (Mathf.Abs(rig.pc.healthHaver.GetMaxHealth() - maxHp) > 0.01f)
+                                    rig.pc.healthHaver.SetHealthMaximum(maxHp);
+                                rig.pc.healthHaver.ForceSetCurrentHealth(curHp);
+                            }
+                        }
                         if (gun.ClipCapacity > 0 && gun.ClipShotsRemaining <= 1)
                             gun.MoveBulletsIntoClip(gun.ClipCapacity);
                         if (gun.IsReloading) gun.ClearReloadData();
