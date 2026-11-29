@@ -323,7 +323,7 @@ namespace EtgMultiplayer
                 int clientCurse = LordOfTheJammedLocalCurse();
                 lotjClientSuppressed++;
                 float now = Time.unscaledTime;
-                if (lotjPresent || (now < lotjNextClientTriggerAt && clientCurse == lotjLastClientTriggerCurse))
+                if (lotjMirrorPresent || (now < lotjNextClientTriggerAt && clientCurse == lotjLastClientTriggerCurse))
                     return false;
                 lotjNextClientTriggerAt = now + LotJStateInterval;
                 lotjLastClientTriggerCurse = clientCurse;
