@@ -67,7 +67,7 @@ namespace EtgMultiplayer
                 GameObject go = d.gameObject;
                 if (go == null || !go.activeInHierarchy) continue;
                 PickupObject pickup = d.GetComponent<PickupObject>();
-                if (pickup == null || pickup.sprite == null)
+                if (pickup == null)
                 {
                     // #294：碎片父级本身不是拾取物，真正的枪在子级。只在父级确实是「会画的拾取碎片」时
                     // 才去看子物体，避免把纯残渣的子物体也算成候选。
