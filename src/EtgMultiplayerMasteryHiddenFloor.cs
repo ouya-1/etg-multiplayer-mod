@@ -5104,21 +5104,29 @@ namespace EtgMultiplayer
             if (room == null) return;
             System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> interactables = room.GetRoomInteractables();
             if (interactables == null) return;
-            Chest best = null;
-            float bestDistSq = 25f;
-            Vector2 pos = mimic.CenterPosition;
+            Chest bestMimic = null;
+            float bestMimicDistSq = float.MaxValue;
+            Chest bestNearby = null;
+            float bestNearbyDistSq = 36f;
+            Vector2 pos = mimic.specRigidbody != null && mimic.specRigidbody.HitboxPixelCollider != null
+                ? mimic.CenterPosition
+                : (mimic.sprite != null ? mimic.sprite.WorldCenter : (Vector2)mimic.transform.position);
             for (int i = 0; i < interactables.Count; i++)
             {
                 Chest c = interactables[i] as Chest;
                 if (c == null || c.pickedUp || c.IsOpen || c.IsBroken) continue;
                 float d2 = (c.sprite != null ? (c.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)c.transform.position - pos).sqrMagnitude);
-                if (c.IsMimic && d2 < 36f) { best = c; break; }
-                if (d2 < bestDistSq) { bestDistSq = d2; best = c; }
+                // A Mimic can chase players across the entire room before dying, so any un-opened
+                // IsMimic chest in the same room should be matched regardless of distance.
+                if (c.IsMimic && d2 < bestMimicDistSq) { bestMimicDistSq = d2; bestMimic = c; }
+                else if (d2 < bestNearbyDistSq) { bestNearbyDistSq = d2; bestNearby = c; }
             }
+            Chest best = bestMimic ?? bestNearby;
             if (best == null) return;
             try
             {
-                if (best.specRigidbody != null && GameManager.Instance.Dungeon.data != null)
+                if (best.specRigidbody != null && best.specRigidbody.PrimaryPixelCollider != null
+                    && GameManager.Instance.Dungeon.data != null)
                 {
                     IntVector2 bl = best.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
                     IntVector2 tr = best.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
@@ -5127,6 +5135,10 @@ namespace EtgMultiplayer
                             if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
                                 GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
                 }
+            }
+            catch (Exception) { }
+            try
+            {
                 best.pickedUp = true;
                 room.DeregisterInteractable(best);
                 UnityEngine.Object.Destroy(best.gameObject);

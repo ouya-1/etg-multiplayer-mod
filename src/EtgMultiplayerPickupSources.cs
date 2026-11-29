@@ -57,10 +57,21 @@ namespace EtgMultiplayer
                 // （弹壳/碎屑）挡在距离计算之前；距离又挡在 `gameObject`/renderer 这些原生调用之前。
                 if (d == null || !d.IsPickupObject) continue;
                 tk2dBaseSprite drawn = d.sprite;
-                // #20261129-12: HealPlayerItem (e.g. Orange) renders on a child SimpleSpriteRotator
-                // rather than the root DebrisObject sprite; check child sprites before skipping.
-                if (drawn == null || !PickupHighlightDrawn(drawn)) drawn = ChildDrawnSpriteOf(d.transform);
-                if (drawn == null || !PickupHighlightDrawn(drawn)) continue;
+                bool hasChildMesh = false;
+                // #20261129-12: HealPlayerItem (e.g. Orange) disables root sprite.renderer in LateUpdate
+                // and renders via a child 3D MeshRenderer / SimpleSpriteRotator. Check child tk2d sprites
+                // first, then fall back to root sprite when an active child Renderer is drawing the item.
+                if (drawn == null || !PickupHighlightDrawn(drawn))
+                {
+                    tk2dBaseSprite childSprite = ChildDrawnSpriteOf(d.transform);
+                    if (childSprite != null) drawn = childSprite;
+                    else if (d.sprite != null && HasDrawnChildRenderer(d.transform, d.sprite.renderer))
+                    {
+                        drawn = d.sprite;
+                        hasChildMesh = true;
+                    }
+                    else continue;
+                }
                 Vector2 where = drawn.WorldCenter;
                 float squared = (position - where).sqrMagnitude;
                 if (squared > reach) continue;
@@ -77,12 +88,21 @@ namespace EtgMultiplayer
                 }
                 if (!PickupHighlightIncludeCurrency && pickup is CurrencyPickup) continue;
                 if (!pickup.gameObject.activeInHierarchy) continue;
-                // #20261129-12: HealPlayerItem (e.g. Orange) moves its visible sprite onto a child
-                // SimpleSpriteRotator when dropped; fall back to a drawn child/debris sprite.
+                // #20261129-12: HealPlayerItem (e.g. Orange) hides its 2D sprite renderer while rendering
+                // a child 3D mesh; keep pickup.sprite as the panel icon when a child renderer is active.
                 tk2dBaseSprite itemSprite = pickup.sprite;
                 if (!PickupHighlightDrawn(itemSprite))
-                    itemSprite = PickupHighlightDrawn(drawn) ? drawn : ChildDrawnSpriteOf(pickup.transform);
-                if (!PickupHighlightDrawn(itemSprite)) continue;
+                {
+                    if (PickupHighlightDrawn(drawn)) itemSprite = drawn;
+                    else
+                    {
+                        tk2dBaseSprite childPickupSprite = ChildDrawnSpriteOf(pickup.transform);
+                        if (childPickupSprite != null) itemSprite = childPickupSprite;
+                        else if (hasChildMesh && pickup.sprite != null) itemSprite = pickup.sprite;
+                        else continue;
+                    }
+                }
+                if (itemSprite == null) continue;
                 if (!PickupHighlightSameRoom(where, room)) continue;
                 AddPickupHighlightCandidate(pickup, itemSprite, pickup as IPlayerInteractable,
                     d.GetInstanceID(), squared);
@@ -98,6 +118,19 @@ namespace EtgMultiplayer
             for (int i = 0; i < sprites.Length; i++)
                 if (PickupHighlightDrawn(sprites[i])) return sprites[i];
             return null;
+        }
+
+        private static bool HasDrawnChildRenderer(Transform root, Renderer exclude)
+        {
+            if (root == null) return false;
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(false);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r != null && r != exclude && r.enabled && r.gameObject.activeInHierarchy)
+                    return true;
+            }
+            return false;
         }
 
         // 丢枪形态：`DebrisObject` 在弹丸上，枪是子物体且自带 `PickupObject` + 自己的 sprite。
