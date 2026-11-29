@@ -2818,13 +2818,21 @@ namespace EtgMultiplayer
                 room.visibility != RoomHandler.VisibilityStatus.OBSCURED,
                 room.RevealedOnMap,
                 plugin.IsRoomExploredByParty(room));
-            bool roomBlocked = room.IsSealed || plugin.IsNetworkRoomSealedOrOccupied(room);
             bool hasActiveEnemies = room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
-            // #20261129-2: Only activate for a departed teammate's room when the host has
-            // authoritatively confirmed the room is unsealed with 0 living enemies (never on
-            // unvisited rooms merely revealed on the minimap).
-            bool authoritativelyCleared = !roomBlocked && !hasActiveEnemies && roomVisible
+            // #20261129-2 (25th fix): When the host authoritatively confirms a room is unsealed with
+            // 0 living enemies, unseal a stale local client room.IsSealed latch before checking roomBlocked.
+            bool authoritativelyCleared = !plugin.IsNetworkRoomSealedOrOccupied(room)
+                && !hasActiveEnemies && roomVisible
                 && plugin.IsNetworkRoomAuthoritativelyCleared(room);
+            if (authoritativelyCleared && plugin.IsClient && room.IsSealed)
+            {
+                bool wasApplying = plugin.applyingNetworkRoom;
+                plugin.applyingNetworkRoom = true;
+                try { room.UnsealRoom(); }
+                catch (Exception) { }
+                finally { plugin.applyingNetworkRoom = wasApplying; }
+            }
+            bool roomBlocked = room.IsSealed || plugin.IsNetworkRoomSealedOrOccupied(room);
             if (!authoritativelyCleared && !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(
                 plugin.sessionStarted, activated, hasTeammate,
                 roomBlocked, hasActiveEnemies, roomVisible))
