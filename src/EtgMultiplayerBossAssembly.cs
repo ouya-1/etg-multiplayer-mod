@@ -258,10 +258,10 @@ namespace EtgMultiplayer
             if (___m_aiActor == null || ___m_aiActor.healthHaver == null || !___m_aiActor.healthHaver.IsBoss)
                 return true;
             if (plugin.BossAssemblyHolding(___m_aiActor.ParentRoom)) return false;
-            // #20261129-1: Keep boss AI paused while a SpecificIntroDoer (e.g. MetalGearRatIntroDoer)
-            // or GenericIntroDoer has not finished its intro sequence.
-            SpecificIntroDoer specific = ___m_aiActor.GetComponent<SpecificIntroDoer>();
-            if (specific != null && !specific.IsIntroFinished) return false;
+            // #20261129-1: Keep MetalGearRat AI paused until MetalGearRatIntroDoer finishes its intro
+            // (narrowed strictly to MetalGearRatIntroDoer so other bosses' SpecificIntroDoer are unaffected).
+            MetalGearRatIntroDoer ratIntro = ___m_aiActor.GetComponent<MetalGearRatIntroDoer>();
+            if (ratIntro != null && !ratIntro.IsIntroFinished) return false;
             return true;
         }
 

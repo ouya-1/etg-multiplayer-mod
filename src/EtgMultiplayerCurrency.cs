@@ -970,9 +970,16 @@ namespace EtgMultiplayer
                     coinClaimStalePoseAccepts++;
                 }
             }
+            // #20261129-5: When PickupMover is active (room-clear magnet), host and client pull the
+            // coin toward different players so livePos diverges from the client's copy; accept if the
+            // coin has an active PickupMover or the claimant is near either livePos or registeredPos.
+            bool coinMagnetActive = found && coin.pickup != null && coin.pickup.GetComponent<PickupMover>() != null;
+            bool withinRange = (claimerPos - livePos).sqrMagnitude <= CoinClaimMaxDistanceSq
+                || (claimerPos - registeredPos).sqrMagnitude <= CoinClaimMaxDistanceSq
+                || coinMagnetActive;
             // Meta currency also collects natively when its player leaves the room.
             if (!valid || claimerFloor != coin.floor
-                || (!coin.isMeta && (claimerPos - livePos).sqrMagnitude > CoinClaimMaxDistanceSq)
+                || (!coin.isMeta && !withinRange)
                 || IsCoopDown(slot))
             {
                 coinCollectRejects++;

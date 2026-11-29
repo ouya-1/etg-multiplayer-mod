@@ -2820,10 +2820,12 @@ namespace EtgMultiplayer
                 plugin.IsRoomExploredByParty(room));
             bool roomBlocked = room.IsSealed || plugin.IsNetworkRoomSealedOrOccupied(room);
             bool hasActiveEnemies = room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
-            // #20261129-2: Also activate if the room is already cleared, unsealed, and explored
-            // by the party even if the teammate has already walked out of it.
-            bool exploredCleared = !roomBlocked && !hasActiveEnemies && roomVisible;
-            if (!exploredCleared && !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(
+            // #20261129-2: Only activate for a departed teammate's room when the host has
+            // authoritatively confirmed the room is unsealed with 0 living enemies (never on
+            // unvisited rooms merely revealed on the minimap).
+            bool authoritativelyCleared = !roomBlocked && !hasActiveEnemies && roomVisible
+                && plugin.IsNetworkRoomAuthoritativelyCleared(room);
+            if (!authoritativelyCleared && !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(
                 plugin.sessionStarted, activated, hasTeammate,
                 roomBlocked, hasActiveEnemies, roomVisible))
             {
@@ -2831,7 +2833,7 @@ namespace EtgMultiplayer
             }
             MasteryTeleporterActivateMethod.Invoke(__instance, null);
             room.forceTeleportersActive = true;
-            if (!roomBlocked && !hasActiveEnemies && room.connectedDoors != null)
+            if (authoritativelyCleared && room.connectedDoors != null)
             {
                 for (int i = 0; i < room.connectedDoors.Count; i++)
                 {
