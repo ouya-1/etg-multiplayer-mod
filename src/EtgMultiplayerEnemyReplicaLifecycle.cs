@@ -38,6 +38,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(DraGunController), "BlockPitTiles"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDragunPitPrefix"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HostDragunPitTilesPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(MegalichIntroDoer), "BlockPitTiles"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaMegalichPitPrefix"));
             foreach (string method in new string[] { "ForceDeath", "HandleRewards" })
                 harmony.Patch(AccessTools.Method(typeof(AIActor), method),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDeathAuthorityPrefix"));
@@ -59,6 +61,16 @@ namespace EtgMultiplayer
         {
             // The display clone never owns dungeon pit flags; retain all other OnDestroy cleanup.
             return !IsNetworkEnemyReplica(__instance);
+        }
+
+        public static bool ReplicaMegalichPitPrefix(MegalichIntroDoer __instance)
+        {
+            if (__instance == null || IsNetworkEnemyReplica(__instance)) return false;
+            if (__instance.aiActor == null || __instance.aiActor.ParentRoom == null
+                || __instance.aiActor.ParentRoom.area == null) return false;
+            if (!GameManager.HasInstance || GameManager.Instance.Dungeon == null
+                || GameManager.Instance.Dungeon.data == null) return false;
+            return true;
         }
 
         public static void HostDragunPitTilesPostfix(DraGunController __instance, bool value)
