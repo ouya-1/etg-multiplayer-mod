@@ -112,7 +112,15 @@ namespace EtgMultiplayer
                 }
             }
             if (ctrl != null && !ctrl.HasDoneIntro && (p.clientBossIntro || p.bossCombatViewLeaseApplied || p.HasActiveBossFrameInRoom(room)))
-                ctrl.HasDoneIntro = true;
+            {
+                // #2001: DraGunController.set_HasDoneIntro(true) calls RestrictMotion(true), which
+                // dereferences aiActor.ParentRoom.area; backfill ParentRoom from the DraGunRoomPlaceable
+                // room and guard before setting HasDoneIntro so client replicas never throw NRE.
+                if (ctrl.aiActor != null && ctrl.aiActor.ParentRoom == null)
+                    ctrl.aiActor.ParentRoom = room;
+                if (ctrl.aiActor != null && ctrl.aiActor.ParentRoom != null && ctrl.aiActor.ParentRoom.area != null)
+                    ctrl.HasDoneIntro = true;
+            }
         }
 
         private static IEnumerator InitializeClientDraGunRoom(DraGunRoomPlaceable placeable)
