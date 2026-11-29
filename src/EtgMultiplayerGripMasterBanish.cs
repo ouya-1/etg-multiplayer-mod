@@ -66,7 +66,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.EnumeratorMoveNext(respawn),
                 transpiler: new HarmonyMethod(hooks.GetMethod("GripMasterRespawnTranspiler")));
             harmony.Patch(AccessTools.Method(typeof(RoomHandler), "ResetPredefinedRoomLikeDarkSouls"),
-                prefix: new HarmonyMethod(hooks.GetMethod("GripMasterRoomResetPrefix")));
+                prefix: new HarmonyMethod(hooks.GetMethod("GripMasterRoomResetPrefix")),
+                postfix: new HarmonyMethod(hooks.GetMethod("GripMasterRoomResetPostfix")));
             harmony.Patch(typeof(AIAnimator).GetMethod("Update"),
                 prefix: new HarmonyMethod(hooks.GetMethod("GripMasterAnimationUpdatePrefix")));
             harmony.Patch(AccessTools.Method(typeof(Projectile), "DieInAir"),
@@ -241,8 +242,14 @@ namespace EtgMultiplayer
             }
             else if (message.Kind == GripMasterBanishKind.Accepted && pending.Message.Kind == GripMasterBanishKind.Offer)
             {
+                int roomsBack = pending.Behavior.RoomsToSendBackward;
+                GripMasterController gripCtrl = pending.Actor != null
+                    ? pending.Actor.GetComponent<GripMasterController>() : null;
+                if (gripCtrl != null && gripCtrl.Grip_OverrideRoomsToSendBackward > 0)
+                    roomsBack = gripCtrl.Grip_OverrideRoomsToSendBackward;
+                if (roomsBack < 1) roomsBack = 1;
                 List<RoomHandler> route = new List<RoomHandler> { pending.Origin };
-                while (route.Count - 1 < pending.Behavior.RoomsToSendBackward)
+                while (route.Count - 1 < roomsBack)
                 {
                     RoomHandler current = route[route.Count - 1];
                     List<RoomHandler> previous = current.connectedRooms.FindAll(room => room.hasEverBeenVisited
@@ -287,9 +294,12 @@ namespace EtgMultiplayer
             if (remoteGripMasterBanishes.Count > 0)
                 foreach (RemoteGripMasterBanish pending in new List<RemoteGripMasterBanish>(remoteGripMasterBanishes.Values))
                 {
+                    float commitTimeout = PeerTimeout > 12f ? PeerTimeout : 12f;
                     if (pending.Actor == null || !peers.ContainsKey(pending.Peer)
-                        || pending.Message.Kind == GripMasterBanishKind.Offer
+                        || (pending.Message.Kind == GripMasterBanishKind.Offer
                             && Time.unscaledTime - pending.CapturedAt >= PeerTimeout)
+                        || (pending.Message.Kind == GripMasterBanishKind.Commit
+                            && Time.unscaledTime - pending.CapturedAt >= commitTimeout))
                     {
                         SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision,
                             pending.Message.WithKind(GripMasterBanishKind.Cancel)), pending.Peer);
@@ -384,6 +394,13 @@ namespace EtgMultiplayer
             owned.Camera.SetManualControl(owned.CameraManual, false);
             if (owned.CameraManual) owned.Camera.OverridePosition = owned.CameraPosition;
             owned.Player.CurrentInputState = owned.Input;
+            if (owned.Origin != null && owned.Origin != owned.Player.CurrentRoom && owned.Origin.IsSealed)
+            {
+                bool wasApplying = applyingNetworkRoom;
+                applyingNetworkRoom = true;
+                try { owned.Origin.UnsealRoom(); }
+                finally { applyingNetworkRoom = wasApplying; }
+            }
             if (ownedGripMasterBanish != owned || !sessionStarted) yield break;
             owned.Finished = true;
             owned.Reply = owned.Message.WithKind(GripMasterBanishKind.Applied);
@@ -412,25 +429,62 @@ namespace EtgMultiplayer
                 ? GameManager.GameType.SINGLE_PLAYER : manager.CurrentGameType;
         }
 
+        internal bool IsRoomOccupiedForReset(RoomHandler room, bool includeDependencies)
+        {
+            if (room == null) return false;
+            if (EscapeRoomOccupied(room, includeDependencies)) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.PrimaryPlayer != null && gm.PrimaryPlayer.CurrentRoom == room
+                && IsLivingLocalRoomOccupant(gm.PrimaryPlayer)) return true;
+            foreach (Peer player in remotePlayers.Values)
+                if (ResolveRemoteRoom(player) == room) return true;
+            foreach (RemoteGripMasterBanish pending in remoteGripMasterBanishes.Values)
+                if (pending.Origin == room) return true;
+            if (includeDependencies && room.DarkSoulsRoomResetDependencies != null)
+            {
+                for (int i = 0; i < room.DarkSoulsRoomResetDependencies.Count; i++)
+                {
+                    RoomHandler dep = room.DarkSoulsRoomResetDependencies[i];
+                    if (dep != null && dep != room && IsRoomOccupiedForReset(dep, true)) return true;
+                }
+            }
+            return false;
+        }
+
+        internal void DeferGripMasterRoomReset(RoomHandler room, bool unconditional)
+        {
+            if (room == null) return;
+            bool existing;
+            if (gripMasterRoomResets.TryGetValue(room, out existing) && existing) return;
+            gripMasterRoomResets[room] = unconditional;
+        }
+
         public static bool GripMasterRoomResetPrefix(RoomHandler __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null) return true;
+            if (plugin == null || !plugin.sessionStarted) return true;
             if (plugin.IsClient) return plugin.advancingGripMasterRespawn == null;
-            if (plugin.resettingGripMasterRoom == null) return true;
-            bool occupied = GameManager.Instance.PrimaryPlayer.CurrentRoom == __instance;
-            foreach (Peer player in plugin.remotePlayers.Values)
-                if (plugin.ResolveRemoteRoom(player) == __instance) occupied = true;
-            foreach (RemoteGripMasterBanish pending in plugin.remoteGripMasterBanishes.Values)
-                if (pending.Origin == __instance) occupied = true;
+            if (plugin.gunSoulReset != null && plugin.gunSoulReset.running) return true;
+            bool occupied = plugin.IsRoomOccupiedForReset(__instance, true);
             if (!occupied)
             {
                 plugin.gripMasterRoomResets.Remove(__instance);
                 return true;
             }
-            plugin.gripMasterRoomResets[__instance] = __instance != plugin.resettingGripMasterRoom
-                || plugin.unconditionalGripMasterRoomReset;
+            bool unconditional = plugin.resettingGripMasterRoom != null
+                && (__instance != plugin.resettingGripMasterRoom || plugin.unconditionalGripMasterRoomReset);
+            plugin.DeferGripMasterRoomReset(__instance, unconditional);
             return false;
+        }
+
+        public static void GripMasterRoomResetPostfix(RoomHandler __instance, bool __runOriginal)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!__runOriginal || plugin == null || !plugin.hosting || plugin.IsClient
+                || !plugin.sessionStarted || __instance == null) return;
+            plugin.admittedCombatRooms.Remove(__instance);
+            plugin.SetRemoteEntryDoorSealed(__instance, false);
+            plugin.PublishNetworkRoom(__instance);
         }
 
         public static bool GripMasterProjectileClearPrefix(Projectile __instance)

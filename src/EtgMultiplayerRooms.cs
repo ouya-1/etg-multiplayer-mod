@@ -426,6 +426,25 @@ namespace EtgMultiplayer
                 plugin.PublishNetworkRoom(__instance);
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.applyingNetworkRoom
                 || p == null || gm == null || gm.PrimaryPlayer != p || p.CurrentRoom != __instance) return;
+            if (gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null)
+            {
+                bool wasApplying = plugin.applyingNetworkRoom;
+                plugin.applyingNetworkRoom = true;
+                try
+                {
+                    List<RoomHandler> allRooms = gm.Dungeon.data.rooms;
+                    for (int i = 0; i < allRooms.Count; i++)
+                    {
+                        RoomHandler other = allRooms[i];
+                        if (other != null && other != __instance && other.IsSealed)
+                        {
+                            try { other.UnsealRoom(); }
+                            catch (Exception e) { plugin.LogBoth("Client vacated-room unseal on entry failed: " + e.Message); }
+                        }
+                    }
+                }
+                finally { plugin.applyingNetworkRoom = wasApplying; }
+            }
             plugin.pendingClientRoomEntry = __instance;
             plugin.lastClientDoorState = null;
             NetworkRoom state;
@@ -862,6 +881,15 @@ namespace EtgMultiplayer
                         revealedMapRooms.Add(room);
                         try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
                         catch (Exception e) { LogBoth("Remote minimap reveal failed: " + e.Message); }
+                    }
+                    if (room != gm.PrimaryPlayer.CurrentRoom && room.IsSealed)
+                    {
+                        // Only the room the local client currently occupies may remain sealed.
+                        // If the client was banished/teleported/escaped out of a sealed room
+                        // (Gripmaster, Escape Rope, Teleporter Prototype, Portal Gun, etc.),
+                        // unseal the vacated room locally so its doors never stay stuck shut.
+                        try { room.UnsealRoom(); }
+                        catch (Exception e) { LogBoth("Client vacated-room unseal failed: " + e.Message); }
                     }
                     if (room == gm.PrimaryPlayer.CurrentRoom)
                     {

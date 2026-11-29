@@ -71,13 +71,17 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted
                 || (style != PlayerController.EscapeSealedRoomStyle.TELEPORTER
-                    && style != PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN))
+                    && style != PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN
+                    && style != PlayerController.EscapeSealedRoomStyle.GRIP_MASTER))
             {
                 room.ResetPredefinedRoomLikeDarkSouls();
                 return;
             }
-            if (!plugin.IsClient && !plugin.EscapeRoomOccupied(room, true))
+            if (plugin.IsClient) return;
+            if (!plugin.IsRoomOccupiedForReset(room, true))
                 room.ResetPredefinedRoomLikeDarkSouls();
+            else if (style == PlayerController.EscapeSealedRoomStyle.GRIP_MASTER)
+                plugin.DeferGripMasterRoomReset(room, false);
         }
 
         public static ReadOnlyCollection<Projectile> EscapeWorldProjectiles(
@@ -87,9 +91,10 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted
                 || (style != PlayerController.EscapeSealedRoomStyle.TELEPORTER
-                    && style != PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN)) return live;
+                    && style != PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN
+                    && style != PlayerController.EscapeSealedRoomStyle.GRIP_MASTER)) return live;
             List<Projectile> clear = new List<Projectile>();
-            if (!plugin.IsClient && !plugin.EscapeRoomOccupied(room, false))
+            if (!plugin.IsClient && !plugin.IsRoomOccupiedForReset(room, false))
                 foreach (Projectile projectile in live)
                     if (projectile != null && projectile.transform.position.GetAbsoluteRoom() == room)
                         clear.Add(projectile);

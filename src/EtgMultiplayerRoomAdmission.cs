@@ -124,7 +124,8 @@ namespace EtgMultiplayer
             lastClientDoorState = state;
             // Clear/unseal remains available even while the occupant is standing in a doorway.
             bool combatCleared = state.remoteDoorRevision == 0 && !live && previous != null && previous.enemies > 0;
-            if (room.IsSealed == shouldSeal || (!shouldSeal && !hostOpened && !combatCleared)) return;
+            bool hostClearAndOpen = !hostSealed && !live && (state.remoteDoorRevision & 1) == 0;
+            if (room.IsSealed == shouldSeal || (!shouldSeal && !hostOpened && !combatCleared && !hostClearAndOpen)) return;
 
             bool wasApplying = applyingNetworkRoom;
             applyingNetworkRoom = true;
