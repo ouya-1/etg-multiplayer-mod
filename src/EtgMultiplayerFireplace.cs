@@ -44,7 +44,8 @@ namespace EtgMultiplayer
             harmony.Patch(fireplaceExtinguishMethod,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FireplaceExtinguishPrefix"));
             harmony.Patch(AccessTools.Method(typeof(FireplaceController), "Interact"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FireplaceInteractPrefix"));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FireplaceInteractPrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FireplaceInteractPostfix"));
         }
 
         public static void FireplaceStartPostfix(FireplaceController __instance, ref IEnumerator __result)
@@ -170,6 +171,15 @@ namespace EtgMultiplayer
             return false;
         }
 
+        public static void FireplaceInteractPostfix(FireplaceController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting
+                || !plugin.EnvironmentSceneReady()) return;
+            FireplaceBinding binding = FindFireplaceBinding(__instance);
+            if (binding != null) plugin.PublishFireplace(binding);
+        }
+
         private void SendFireplaceRequest(FireplaceController fireplace)
         {
             if (!TransportReady || !HasManualPeer) return;
@@ -268,14 +278,31 @@ namespace EtgMultiplayer
             FireplaceEvent value;
             if (!IsClient || !sessionStarted
                 || !FireplaceWire.TryRead(packet, Magic, ProtocolRevision, false, out value)) return;
+            FireplaceTerminal matched = null;
             foreach (FireplaceTerminal terminal in fireplaceTerminals)
             {
                 if (terminal.value.Id != value.Id) continue;
                 if (FireplaceWire.Supersedes(terminal.value, value)) terminal.value = value;
-                return;
+                matched = terminal;
+                break;
             }
-            if (fireplaceTerminals.Count < FireplaceCapacity)
-                fireplaceTerminals.Add(new FireplaceTerminal { value = value });
+            if (matched == null && fireplaceTerminals.Count < FireplaceCapacity)
+            {
+                matched = new FireplaceTerminal { value = value };
+                fireplaceTerminals.Add(matched);
+            }
+            if (matched != null && EnvironmentSceneReady())
+            {
+                FireplaceBinding binding = FindFireplaceBinding(matched.value);
+                if (binding != null)
+                {
+                    try { ReplayFireplace(matched, binding); }
+                    catch (Exception e)
+                    {
+                        EnvironmentLogThrottled("fireplace-replay", "Fireplace native replay failed: " + e.Message);
+                    }
+                }
+            }
         }
 
         private void ReplayFireplace(FireplaceTerminal terminal, FireplaceBinding binding)

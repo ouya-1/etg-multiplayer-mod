@@ -154,8 +154,27 @@ namespace EtgMultiplayer
             if (talk == null && service is WitchCauldronController)
             {
                 TalkDoerLite[] candidates = service.GetComponentsInChildren<TalkDoerLite>();
-                if (candidates.Length != 1) return false;
-                talk = candidates[0];
+                if (candidates.Length == 1)
+                {
+                    talk = candidates[0];
+                }
+                else
+                {
+                    for (int i = 0; i < candidates.Length && talk == null; i++)
+                    {
+                        TalkDoerLite candidate = candidates[i];
+                        if (candidate == null) continue;
+                        PlayMakerFSM fsm = candidate.GetComponent<PlayMakerFSM>();
+                        if (fsm == null || fsm.FsmStates == null) continue;
+                        for (int s = 0; s < fsm.FsmStates.Length && talk == null; s++)
+                        {
+                            HutongGames.PlayMaker.FsmStateAction[] actions = fsm.FsmStates[s].Actions;
+                            if (actions == null) continue;
+                            for (int a = 0; a < actions.Length; a++)
+                                if (actions[a] is HutongGames.PlayMaker.Actions.TossCurrentGunInPot) { talk = candidate; break; }
+                        }
+                    }
+                }
             }
             if (talk == null) return false;
             RecoveryEquipment equipment = DecodeNpcTradeEquipment(ticket.equipment);
