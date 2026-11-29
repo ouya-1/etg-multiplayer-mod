@@ -208,6 +208,8 @@ namespace EtgMultiplayer
         private float lotjBroadcastTimer;
         private string lotjResetReason = "";
         private int lotjLogged;
+        private float lotjNextClientTriggerAt;
+        private int lotjLastClientTriggerCurse = int.MinValue;
         private bool lotjCommandedSpawn;          // 重入闸：这一次 `SpawnCurseReaper` 是我们自己下的命令
         private long lotjDecisionsTotal;
 
@@ -320,6 +322,11 @@ namespace EtgMultiplayer
                 // 依据 —— 权威值以主机的 `LOTJ-DECIDE` 与状态包为准（避免诊断里出现两个"mean"）。
                 int clientCurse = LordOfTheJammedLocalCurse();
                 lotjClientSuppressed++;
+                float now = Time.unscaledTime;
+                if (lotjPresent || (now < lotjNextClientTriggerAt && clientCurse == lotjLastClientTriggerCurse))
+                    return false;
+                lotjNextClientTriggerAt = now + LotJStateInterval;
+                lotjLastClientTriggerCurse = clientCurse;
                 LordOfTheJammedSendPulse(clientCurse);
                 LordOfTheJammedDiagDecide("client-trigger", -1, clientCurse, false);
                 return false;

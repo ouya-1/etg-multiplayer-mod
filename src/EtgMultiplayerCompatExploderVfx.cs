@@ -586,13 +586,8 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(soundSource, 5f);
                 }
 
-                if ((frame.Flags & CompatExploderVfxWire.FlagDoScreenShake) != 0
-                    && frame.ShakeMagnitude > 0f && frame.ShakeTime > 0f
-                    && GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
-                {
-                    GameManager.Instance.MainCameraController.DoScreenShake(
-                        frame.ShakeMagnitude, 7f, frame.ShakeTime, 0.25f, new Vector2(frame.X, frame.Y));
-                }
+                // #20261129-9: Remote teammate explosive weapons (e.g. Lil' Bomber) should not
+                // shake other players' cameras.
             }
             finally
             {

@@ -602,7 +602,7 @@ namespace EtgMultiplayer
 
         private void RegisterHostWorldCoin(CurrencyPickup coin, Vector2 position)
         {
-            if (worldCoins.Count >= 1024 || nextCoinId == 0u)
+            if (worldCoins.Count >= 4096 || nextCoinId == 0u)
             {
                 // Keep the native entity for a later admission attempt; the
                 // pickup prefix must not turn refusal into local-only income.
@@ -646,9 +646,6 @@ namespace EtgMultiplayer
             worldCoins[world.coinId] = world;
             coinIdByObject[coin.GetInstanceID()] = world.coinId;
             BroadcastWorldPacket(BuildCoinSpawn(world));
-            LogBoth("World coin " + world.coinId + " amount=" + world.amount + " floor=" + world.floor
-                + " at " + position + " src=" + world.sourceEventId + "#" + world.ordinal
-                + " (observed=" + coinSpawnsObserved + ")");
         }
 
         // ---- pickup interception ----

@@ -1147,6 +1147,33 @@ namespace EtgMultiplayer
                 signature = signature * 31 + active.Count;
                 for (int i = 0; i < active.Count; i++) signature = signature * 31 + active[i];
             }
+            signature = HashDropInfoPlayerInventory(signature, primary);
+            signature = HashDropInfoPlayerInventory(signature, secondary);
+            return signature;
+        }
+
+        private static int HashDropInfoPlayerInventory(int signature, PlayerController player)
+        {
+            if (player == null) return signature;
+            if (player.inventory != null && player.inventory.AllGuns != null)
+            {
+                List<Gun> guns = player.inventory.AllGuns;
+                signature = signature * 31 + guns.Count;
+                for (int i = 0; i < guns.Count; i++)
+                    if (guns[i] != null) signature = signature * 31 + guns[i].PickupObjectId;
+            }
+            if (player.passiveItems != null)
+            {
+                signature = signature * 31 + player.passiveItems.Count;
+                for (int i = 0; i < player.passiveItems.Count; i++)
+                    if (player.passiveItems[i] != null) signature = signature * 31 + player.passiveItems[i].PickupObjectId;
+            }
+            if (player.activeItems != null)
+            {
+                signature = signature * 31 + player.activeItems.Count;
+                for (int i = 0; i < player.activeItems.Count; i++)
+                    if (player.activeItems[i] != null) signature = signature * 31 + player.activeItems[i].PickupObjectId;
+            }
             return signature;
         }
 

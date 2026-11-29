@@ -409,6 +409,11 @@ namespace EtgMultiplayer
             // what finally hands the player back so the walk-in gates at ConvictPastController.cs:196
             // can be satisfied. A per-frame re-add pins the player in place for the whole scene.
             bool pastCutsceneLock = Instance != null && Instance.IsPastSceneCutsceneScene();
+            // #20261129-7: Foyer.cs:605 sets "extra foyer delay" before dungeon transition;
+            // reconnecting directly from the foyer into an active floor can skip Foyer.cs:607
+            // and leave "extra foyer delay" stuck on the player, deadlocking NativePlayerInputReady.
+            if (GameManager.HasInstance && !GameManager.Instance.IsFoyer && !GameManager.Instance.IsLoadingLevel)
+                player.ClearInputOverride("extra foyer delay");
             // Inspect native readiness without our own lock, without advancing a frame or releasing other locks.
             if (ownLock) player.ClearInputOverride(RecoveryInput);
             if (lobbyLock) player.ClearInputOverride(LobbyLoadInput);

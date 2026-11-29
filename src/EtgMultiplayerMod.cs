@@ -1714,6 +1714,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Heart storage hooks failed: " + e); }
                 try { InstallBossAssemblyHooks(h); }
                 catch (Exception e) { LogBoth("Boss assembly hooks failed: " + e); }
+                try { InstallMinigameAuthorityHooks(h); }
+                catch (Exception e) { LogBoth("Minigame authority hooks failed: " + e); }
                 try { InstallPickupHooks(h); }
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
                 h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),

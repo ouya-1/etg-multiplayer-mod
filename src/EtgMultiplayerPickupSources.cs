@@ -74,16 +74,27 @@ namespace EtgMultiplayer
                 }
                 if (!PickupHighlightIncludeCurrency && pickup is CurrencyPickup) continue;
                 if (!pickup.gameObject.activeInHierarchy) continue;
-                // #294：子级枪的"画得出来"要按枪自己的 sprite 判，而不是父级碎片那个 sprite。
-                if (!PickupHighlightDrawn(pickup.sprite)) continue;
+                // #20261129-12: HealPlayerItem (e.g. Orange) moves its visible sprite onto a child
+                // SimpleSpriteRotator when dropped; fall back to a drawn child/debris sprite.
+                tk2dBaseSprite itemSprite = pickup.sprite;
+                if (!PickupHighlightDrawn(itemSprite))
+                    itemSprite = PickupHighlightDrawn(drawn) ? drawn : ChildDrawnSpriteOf(pickup.transform);
+                if (!PickupHighlightDrawn(itemSprite)) continue;
                 if (!PickupHighlightSameRoom(where, room)) continue;
-                // 地面这一处"画出来的"就是物件自己的 sprite；原生 1f 高亮操作的可交互对象就是物件本身
-                // （原生捡取物都实现 `IPlayerInteractable`：Gun/PassiveItem/PlayerItem/AmmoPickup，见 decompiled）。
-                AddPickupHighlightCandidate(pickup, pickup.sprite, pickup as IPlayerInteractable,
+                AddPickupHighlightCandidate(pickup, itemSprite, pickup as IPlayerInteractable,
                     d.GetInstanceID(), squared);
                 hits++;
             }
             pickupHighlightGroundSeen += hits;
+        }
+
+        private static tk2dBaseSprite ChildDrawnSpriteOf(Transform root)
+        {
+            if (root == null) return null;
+            tk2dBaseSprite[] sprites = root.GetComponentsInChildren<tk2dBaseSprite>(false);
+            for (int i = 0; i < sprites.Length; i++)
+                if (PickupHighlightDrawn(sprites[i])) return sprites[i];
+            return null;
         }
 
         // 丢枪形态：`DebrisObject` 在弹丸上，枪是子物体且自带 `PickupObject` + 自己的 sprite。

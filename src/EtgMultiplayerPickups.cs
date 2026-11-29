@@ -252,8 +252,15 @@ namespace EtgMultiplayer
                 plugin.shareKeyConsumed = true;
                 return false;
             }
-            try { return !plugin.ClientRecoveryBlocked && CapturePickupState(__0) != null
-                && (plugin.npcShopPurchasing != 0 || plugin.PersistClientRecovery()); }
+            try
+            {
+                if (plugin.ClientRecoveryBlocked || CapturePickupState(__0) == null) return false;
+                // #20261129-3: PersistClientRecovery can transiently return false while an earlier drop
+                // ack is in flight (pendingLocalDrops.Count > 0) or vitals sequence is 0; do not
+                // permanently lock the player out of dropping items.
+                if (plugin.npcShopPurchasing == 0) plugin.PersistClientRecovery();
+                return true;
+            }
             catch (Exception e)
             {
                 plugin.LogBoth("Equipment remains in inventory: " + e.Message);
