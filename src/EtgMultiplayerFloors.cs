@@ -1615,8 +1615,10 @@ namespace EtgMultiplayer
                 if (!ExplicitFloorRecoveryReady())
                 {
                     // Never reload an already-followed floor merely because input is locked,
-                    // but never advertise readiness from a stale cached layout hash either.
-                    pendingStartSeen = true;
+                    // and never re-arm pendingStartSeen once this floor is already established
+                    // (e.g. during NPC conversations like GunberMuncher/Witches that lock input,
+                    // which would otherwise block PersistClientRecovery -> PersistLocalNpcTrades).
+                    if (!ClientFloorEstablished()) pendingStartSeen = true;
                     TraceFloorTransition("readiness-wait");
                     return;
                 }

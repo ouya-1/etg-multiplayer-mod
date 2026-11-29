@@ -195,8 +195,9 @@ namespace EtgMultiplayer
         public static bool NpcWitchActionUpdatePrefix(TossCurrentGunInPot __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return true;
             NpcGunAction entry;
-            if (plugin == null || !plugin.npcGunActions.TryGetValue(__instance, out entry)) return true;
+            if (!plugin.npcGunActions.TryGetValue(__instance, out entry)) return !plugin.sessionStarted;
             if (!NpcGunActionCurrent(entry)) return false;
             bool waiting = false;
             plugin.WaitForNpcActionAuthority(entry, ref waiting);
