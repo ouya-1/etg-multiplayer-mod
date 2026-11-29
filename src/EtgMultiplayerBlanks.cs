@@ -487,6 +487,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return;
             if (plugin.replayingBlank) return;
+            // Sibling of #20261129-6: Downed/ghost players must never relay table-flip blanks.
+            if (plugin.localDowned || (__instance.Owner != null && __instance.Owner.IsGhost)) return;
             // A host flip replayed locally must not bounce back to the network:
             // the flipping player's own event is the authoritative one.
             if (Time.unscaledTime <= plugin.remoteTableFlipUntil) return;

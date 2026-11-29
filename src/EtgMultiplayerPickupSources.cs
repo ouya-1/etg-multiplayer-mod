@@ -181,8 +181,8 @@ namespace EtgMultiplayer
             if (contents == null || contents.sprite == null) return;
             tk2dBaseSprite shown = PedestalDisplaySprite != null
                 ? PedestalDisplaySprite.GetValue(pedestal) as tk2dBaseSprite : null;
-            // 显示 sprite 还没建出来 = 这一帧画面上没有那件东西。
-            if (shown == null || !PickupHighlightDrawn(shown)) return;
+            // 显示 sprite 还没建出来 = 这一帧画面上没有那件东西；兜底支持 3D 子渲染器道具（如 Orange）。
+            if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(pedestal.transform, shown.renderer))) return;
             pickupHighlightPedestalSeen++;
             Vector2 where = shown.WorldCenter;
             float squared = (position - where).sqrMagnitude;
@@ -206,7 +206,7 @@ namespace EtgMultiplayer
             PickupObject item = shopItem.item;
             if (item == null || item.sprite == null) return;
             tk2dBaseSprite shown = shopItem.sprite;
-            if (shown == null || !PickupHighlightDrawn(shown)) return;
+            if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(shopItem.transform, shown.renderer))) return;
             pickupHighlightShopSeen++;
             Vector2 where = shown.WorldCenter;
             float squared = (position - where).sqrMagnitude;

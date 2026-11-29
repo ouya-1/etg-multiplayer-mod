@@ -1888,7 +1888,11 @@ namespace EtgMultiplayer
                 || __1.frames[__2].eventInfo != "impact")
                 return false;
 
-            if (__instance.DoScreenShake && GameManager.HasInstance
+            // Sibling of #20261129-9: Only shake the local client's camera for Forge crush doors in the
+            // player's current room, not doors triggered by teammates elsewhere on the floor.
+            PlayerController localPlayer = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (__instance.DoScreenShake && localPlayer != null
+                && localPlayer.CurrentRoom == __instance.GetAbsoluteParentRoom()
                 && GameManager.Instance.MainCameraController != null && __instance.specRigidbody != null)
             {
                 GameManager.Instance.MainCameraController.DoScreenShake(

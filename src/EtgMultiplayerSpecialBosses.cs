@@ -398,8 +398,11 @@ namespace EtgMultiplayer
                 || playerSpecRigidbody.PixelColliders.Count == 0)
                 return;
             PixelCollider baseCol = playerSpecRigidbody.PixelColliders[0];
+            // Sibling of #20261129-11: If the player is still in the prep hallway below clientBossArenaMinY
+            // (e.g. Dragun hall before crossing HallHeight), do not enforce minY until they enter the arena.
+            bool enforceMinY = clientBossArenaHasMinY && baseCol.MinY >= clientBossArenaMinY;
             if (IsBossArenaMoveBlocked(prevPixelOffset.y, pixelOffset.y, baseCol.MinY, baseCol.MaxY,
-                clientBossArenaHasMinY, clientBossArenaMinY, clientBossArenaHasMaxY, clientBossArenaMaxY))
+                enforceMinY, clientBossArenaMinY, clientBossArenaHasMaxY, clientBossArenaMaxY))
                 validLocation = false;
         }
 
