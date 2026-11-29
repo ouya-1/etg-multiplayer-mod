@@ -5122,14 +5122,50 @@ namespace EtgMultiplayer
                 else if (d2 < bestNearbyDistSq) { bestNearbyDistSq = d2; bestNearby = c; }
             }
             Chest best = bestMimic ?? bestNearby;
-            if (best == null) return;
+            if (best != null)
+            {
+                try
+                {
+                    if (best.specRigidbody != null && best.specRigidbody.PrimaryPixelCollider != null
+                        && GameManager.Instance.Dungeon.data != null)
+                    {
+                        IntVector2 bl = best.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                        IntVector2 tr = best.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                        for (int x = bl.x; x <= tr.x; x++)
+                            for (int y = bl.y; y <= tr.y; y++)
+                                if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
+                                    GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
+                    }
+                }
+                catch (Exception) { }
+                try
+                {
+                    best.pickedUp = true;
+                    room.DeregisterInteractable(best);
+                    UnityEngine.Object.Destroy(best.gameObject);
+                }
+                catch (Exception) { }
+                return;
+            }
+            // Sibling of #20261129-10: Pedestal Mimics (RewardPedestal.IsMimic) can also leave an
+            // un-transformed RewardPedestal interactable on client when the Mimic dies.
+            RewardPedestal bestPedestal = null;
+            float bestPedDistSq = float.MaxValue;
+            for (int i = 0; i < interactables.Count; i++)
+            {
+                RewardPedestal p = interactables[i] as RewardPedestal;
+                if (p == null || p.pickedUp || !p.IsMimic) continue;
+                float d2 = (p.sprite != null ? (p.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)p.transform.position - pos).sqrMagnitude);
+                if (d2 < bestPedDistSq) { bestPedDistSq = d2; bestPedestal = p; }
+            }
+            if (bestPedestal == null) return;
             try
             {
-                if (best.specRigidbody != null && best.specRigidbody.PrimaryPixelCollider != null
+                if (bestPedestal.specRigidbody != null && bestPedestal.specRigidbody.PrimaryPixelCollider != null
                     && GameManager.Instance.Dungeon.data != null)
                 {
-                    IntVector2 bl = best.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
-                    IntVector2 tr = best.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                    IntVector2 bl = bestPedestal.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                    IntVector2 tr = bestPedestal.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
                     for (int x = bl.x; x <= tr.x; x++)
                         for (int y = bl.y; y <= tr.y; y++)
                             if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
@@ -5139,9 +5175,9 @@ namespace EtgMultiplayer
             catch (Exception) { }
             try
             {
-                best.pickedUp = true;
-                room.DeregisterInteractable(best);
-                UnityEngine.Object.Destroy(best.gameObject);
+                bestPedestal.pickedUp = true;
+                room.DeregisterInteractable(bestPedestal);
+                UnityEngine.Object.Destroy(bestPedestal.gameObject);
             }
             catch (Exception) { }
         }

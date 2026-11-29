@@ -258,10 +258,19 @@ namespace EtgMultiplayer
             if (___m_aiActor == null || ___m_aiActor.healthHaver == null || !___m_aiActor.healthHaver.IsBoss)
                 return true;
             if (plugin.BossAssemblyHolding(___m_aiActor.ParentRoom)) return false;
-            // #20261129-1: Keep MetalGearRat AI paused until MetalGearRatIntroDoer finishes its intro
-            // (narrowed strictly to MetalGearRatIntroDoer so other bosses' SpecificIntroDoer are unaffected).
+            // #20261129-1 + sibling multi-phase bosses: Keep phase-2/phase-3 boss AI paused until its
+            // SpecificIntroDoer finishes its intro animation (only multi-phase/mid-fight bosses whose
+            // intro starts after BossAssembly has already released).
             MetalGearRatIntroDoer ratIntro = ___m_aiActor.GetComponent<MetalGearRatIntroDoer>();
             if (ratIntro != null && !ratIntro.IsIntroFinished) return false;
+            AdvancedDraGunIntroDoer advDragunIntro = ___m_aiActor.GetComponent<AdvancedDraGunIntroDoer>();
+            if (advDragunIntro != null && !advDragunIntro.IsIntroFinished) return false;
+            MegalichIntroDoer megalichIntro = ___m_aiActor.GetComponent<MegalichIntroDoer>();
+            if (megalichIntro != null && !megalichIntro.IsIntroFinished) return false;
+            InfinilichIntroDoer infinilichIntro = ___m_aiActor.GetComponent<InfinilichIntroDoer>();
+            if (infinilichIntro != null && !infinilichIntro.IsIntroFinished) return false;
+            HelicopterIntroDoer heliIntro = ___m_aiActor.GetComponent<HelicopterIntroDoer>();
+            if (heliIntro != null && !heliIntro.IsIntroFinished) return false;
             return true;
         }
 
