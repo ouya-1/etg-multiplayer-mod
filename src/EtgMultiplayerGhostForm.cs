@@ -34,6 +34,7 @@ namespace EtgMultiplayer
                 if (StaticReferenceManager.AllEnemies != null)
                     foreach (AIActor enemy in StaticReferenceManager.AllEnemies)
                         if (enemy != null && enemy.IsMimicEnemy && !enemy.IsGone
+                            && (enemy.healthHaver == null || !enemy.healthHaver.IsDead)
                             && Vector2.Distance(enemy.CenterPosition, player.CenterPosition) < 40f)
                         { nearMimic = true; break; }
                 if (!nearMimic) speed *= 1.5f;

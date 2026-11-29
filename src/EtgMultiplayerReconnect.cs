@@ -413,7 +413,10 @@ namespace EtgMultiplayer
             // reconnecting directly from the foyer into an active floor can skip Foyer.cs:607
             // and leave "extra foyer delay" stuck on the player, deadlocking NativePlayerInputReady.
             if (GameManager.HasInstance && !GameManager.Instance.IsFoyer && !GameManager.Instance.IsLoadingLevel)
+            {
                 player.ClearInputOverride("extra foyer delay");
+                player.ClearInputOverride(FoyerLobbyInput);
+            }
             // Inspect native readiness without our own lock, without advancing a frame or releasing other locks.
             if (ownLock) player.ClearInputOverride(RecoveryInput);
             if (lobbyLock) player.ClearInputOverride(LobbyLoadInput);

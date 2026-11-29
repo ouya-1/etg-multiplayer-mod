@@ -145,7 +145,7 @@ namespace EtgMultiplayer
                 Transform child = root.GetChild(i);
                 if (child == null) continue;
                 PickupObject pickup = child.GetComponent<PickupObject>();
-                if (pickup == null || pickup.sprite == null) continue;
+                if (pickup == null || (pickup.sprite == null && ChildDrawnSpriteOf(child) == null)) continue;
                 if (found != null && found != pickup) return null;
                 found = pickup;
             }
