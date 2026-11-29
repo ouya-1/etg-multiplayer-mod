@@ -203,22 +203,30 @@ namespace EtgMultiplayer
             PendingGunSoulRecoveryWorld pending = CurrentGunSoulRecoveryWorld();
             var scene = GameManager.Instance.Dungeon.gameObject.scene;
             HashSet<int> livePiles = new HashSet<int>();
-            foreach (PileOfDarkSoulsPickup pile in Resources.FindObjectsOfTypeAll<PileOfDarkSoulsPickup>())
+            // #2003: avoid scanning the entire Unity object table twice per second via
+            // Resources.FindObjectsOfTypeAll when Gun Soul is neither held nor active.
+            bool mayHavePiles = player.IsDarkSoulsHollow || localGunSoulWaiting || pending != null
+                || localBonfireSequence > 0 || gunSoulCompletedSequence > 0
+                || PlayerHasDarkSoulsExtraLife(player);
+            if (mayHavePiles)
             {
-                if (pile.gameObject.scene != scene || pile.TargetPlayerID != player.PlayerIDX) continue;
-                GunSoulRecoveryPile binding = pile.GetComponent<GunSoulRecoveryPile>();
-                if (binding != null) livePiles.Add(binding.id);
-                if ((bool)GunSoulPilePickedUp.GetValue(pile)) continue;
-                if (binding == null)
+                foreach (PileOfDarkSoulsPickup pile in Resources.FindObjectsOfTypeAll<PileOfDarkSoulsPickup>())
                 {
-                    binding = pile.gameObject.AddComponent<GunSoulRecoveryPile>();
-                    binding.id = ++nextGunSoulPileRecoveryId;
-                    livePiles.Add(binding.id);
+                    if (pile.gameObject.scene != scene || pile.TargetPlayerID != player.PlayerIDX) continue;
+                    GunSoulRecoveryPile binding = pile.GetComponent<GunSoulRecoveryPile>();
+                    if (binding != null) livePiles.Add(binding.id);
+                    if ((bool)GunSoulPilePickedUp.GetValue(pile)) continue;
+                    if (binding == null)
+                    {
+                        binding = pile.gameObject.AddComponent<GunSoulRecoveryPile>();
+                        binding.id = ++nextGunSoulPileRecoveryId;
+                        livePiles.Add(binding.id);
+                    }
+                    GunSoulPileRecovery contents = new GunSoulPileRecovery {
+                        id = binding.id, position = pile.transform.position, currency = pile.containedCurrency };
+                    foreach (PassiveItem item in pile.passiveItems) contents.passives.Add(CaptureRecoveryEquipment(item));
+                    saved.piles.Add(contents);
                 }
-                GunSoulPileRecovery contents = new GunSoulPileRecovery {
-                    id = binding.id, position = pile.transform.position, currency = pile.containedCurrency };
-                foreach (PassiveItem item in pile.passiveItems) contents.passives.Add(CaptureRecoveryEquipment(item));
-                saved.piles.Add(contents);
             }
             if (pending != null)
                 foreach (GunSoulPileRecovery contents in pending.piles)
@@ -229,8 +237,11 @@ namespace EtgMultiplayer
             if (pending != null)
                 foreach (IntVector2 room in pending.bonfiredRooms)
                     if (!saved.bonfiredRooms.Contains(room)) saved.bonfiredRooms.Add(room);
-            foreach (GunSoulRecoveryBonfire fire in Resources.FindObjectsOfTypeAll<GunSoulRecoveryBonfire>())
+            List<GunSoulRecoveryBonfire> liveBonfires = GunSoulRecoveryBonfire.LiveInstances;
+            for (int bi = liveBonfires.Count - 1; bi >= 0; bi--)
             {
+                GunSoulRecoveryBonfire fire = liveBonfires[bi];
+                if (fire == null) { liveBonfires.RemoveAt(bi); continue; }
                 if (fire.gameObject.scene != scene) continue;
                 saved.bonfires.Add(new GunSoulBonfireRecovery {
                     pickupId = fire.pickupId, room = fire.room, position = fire.transform.position });
@@ -529,8 +540,13 @@ namespace EtgMultiplayer
                     existing[binding.id] = pile;
             }
             Dictionary<IntVector2, GameObject> fires = new Dictionary<IntVector2, GameObject>();
-            foreach (GunSoulRecoveryBonfire binding in Resources.FindObjectsOfTypeAll<GunSoulRecoveryBonfire>())
+            List<GunSoulRecoveryBonfire> activeBonfires = GunSoulRecoveryBonfire.LiveInstances;
+            for (int bi = activeBonfires.Count - 1; bi >= 0; bi--)
+            {
+                GunSoulRecoveryBonfire binding = activeBonfires[bi];
+                if (binding == null) { activeBonfires.RemoveAt(bi); continue; }
                 if (binding.gameObject.scene == scene) fires[binding.room] = binding.gameObject;
+            }
             List<RoomHandler> bonfired = (List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null);
             List<GameObject> created = new List<GameObject>();
             bool previousRecovery = applyingRecovery;
@@ -626,6 +642,18 @@ namespace EtgMultiplayer
             ClearGunSoulRecoveryRevival();
             pendingGunSoulRecoveryWorld = null;
         }
+
+        private static bool PlayerHasDarkSoulsExtraLife(PlayerController player)
+        {
+            if (player == null || player.passiveItems == null) return false;
+            for (int i = 0; i < player.passiveItems.Count; i++)
+            {
+                ExtraLifeItem extra = player.passiveItems[i] as ExtraLifeItem;
+                if (extra != null && extra.extraLifeMode == ExtraLifeItem.ExtraLifeMode.DARK_SOULS)
+                    return true;
+            }
+            return false;
+        }
     }
 
     internal sealed class GunSoulRecoveryPile : MonoBehaviour
@@ -641,7 +669,23 @@ namespace EtgMultiplayer
 
     internal sealed class GunSoulRecoveryBonfire : MonoBehaviour
     {
+        internal static readonly List<GunSoulRecoveryBonfire> LiveInstances = new List<GunSoulRecoveryBonfire>();
         public int pickupId;
         public IntVector2 room;
+
+        private void Awake()
+        {
+            if (!LiveInstances.Contains(this)) LiveInstances.Add(this);
+        }
+
+        private void OnEnable()
+        {
+            if (!LiveInstances.Contains(this)) LiveInstances.Add(this);
+        }
+
+        private void OnDestroy()
+        {
+            LiveInstances.Remove(this);
+        }
     }
 }

@@ -25,6 +25,7 @@ namespace EtgMultiplayer
             .GetField("m_isArrived", BindingFlags.Instance | BindingFlags.NonPublic);
         private readonly List<ElevatorDepartureController> exitControllers =
             new List<ElevatorDepartureController>();
+        private Dungeon exitScanDungeon;
         private float exitScanTimer;
         // #324: a veto that persists across 2s scans is logged once (verdict change only), while
         // every real DoDeparture attempt (prefix) is logged every time; see LogExitGateDecision.
@@ -350,16 +351,18 @@ namespace EtgMultiplayer
             if (exitScanTimer <= 0f)
             {
                 exitScanTimer = 2f;
-                exitControllers.Clear();
                 GameManager gm = GameManager.Instance;
-                if (gm != null && !gm.IsFoyer && !gm.IsLoadingLevel && gm.Dungeon != null
-                    && gm.Dungeon.data != null)
+                if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || gm.Dungeon == null
+                    || gm.Dungeon.data == null)
                 {
-                    // Vanilla parks every room's contents under a Room_ object
-                    // and only wakes it (SetRoomActive) when a player enters or
-                    // the camera reaches it, so a placed elevator routinely
-                    // lives in a sleeping room. FindObjectsOfType would miss
-                    // it; enumerate placed scene instances instead.
+                    exitControllers.Clear();
+                    exitScanDungeon = null;
+                }
+                else if (gm.Dungeon != exitScanDungeon || (exitControllers.Count == 0 && !exitScanDiagnosed))
+                {
+                    // #2003: departure elevators are static floor placeables; scan once per floor
+                    // instead of running Resources.FindObjectsOfTypeAll every 2s during combat.
+                    exitControllers.Clear();
                     ElevatorDepartureController[] placed = Resources.FindObjectsOfTypeAll<ElevatorDepartureController>();
                     for (int i = 0; i < placed.Length; i++)
                     {
@@ -368,6 +371,7 @@ namespace EtgMultiplayer
                             && controller.spawnTransform != null)
                             exitControllers.Add(controller);
                     }
+                    exitScanDungeon = gm.Dungeon;
                     if (exitControllers.Count == 0 && !exitScanDiagnosed)
                     {
                         exitScanDiagnosed = true;
@@ -502,6 +506,7 @@ namespace EtgMultiplayer
         private void ClearExitState()
         {
             exitControllers.Clear();
+            exitScanDungeon = null;
             exitScanTimer = 0f;
             exitScanDiagnosed = false;
             exitGateLastVerdict.Clear();

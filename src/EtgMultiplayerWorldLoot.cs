@@ -637,11 +637,22 @@ namespace EtgMultiplayer
             }
         }
 
+        private readonly List<PickupObject> triggeredGroundLootCandidates = new List<PickupObject>();
+        private readonly HashSet<int> triggeredGroundLootSeen = new HashSet<int>();
+        private readonly HashSet<int> groundLootSweepDedup = new HashSet<int>();
+
         public static void DebrisTriggerPostfix(DebrisObject __instance)
         {
             if (__instance == null) return;
             CurrencyPickup coin = __instance.GetComponent<CurrencyPickup>();
             if (coin != null) NoteCoinEntry(coin, 2);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && !plugin.IsClient)
+            {
+                PickupObject pickup = coin != null ? (PickupObject)coin : __instance.GetComponent<PickupObject>();
+                if (pickup != null && plugin.triggeredGroundLootSeen.Add(pickup.GetInstanceID()))
+                    plugin.triggeredGroundLootCandidates.Add(pickup);
+            }
         }
 
         // 任何路径生成的币都会在 `CurrencyPickup.Start` 被看到（见安装处的注释）；局外货币
@@ -782,34 +793,99 @@ namespace EtgMultiplayer
             try
             {
                 int swept = 0;
-                foreach (PickupObject pickup in UnityEngine.Object.FindObjectsOfType<PickupObject>())
+                if (!string.IsNullOrEmpty(groundLootTracePath))
                 {
-                    groundLootTracePickups++;
-                    swept++;
-                    if (pickup == null || pickup.gameObject == null) continue;
-                    DebrisObject debris;
-                    string verdict = EvaluateGroundLootVerdict(pickup, out debris);
-                    CurrencyPickup coin = pickup as CurrencyPickup;
-                    if (verdict == null)
+                    foreach (PickupObject pickup in UnityEngine.Object.FindObjectsOfType<PickupObject>())
                     {
-                        if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;
-                        if (coin != null) ObserveWorldCoin(coin);
-                        else ObserveLocalDrop(pickup, debris);
-                        groundLootSweepAdopted++;
-                        verdict = "adopted";
+                        groundLootTracePickups++;
+                        swept++;
+                        if (pickup == null || pickup.gameObject == null) continue;
+                        DebrisObject debris;
+                        string verdict = EvaluateGroundLootVerdict(pickup, out debris);
+                        CurrencyPickup coin = pickup as CurrencyPickup;
+                        if (verdict == null)
+                        {
+                            if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;
+                            if (coin != null) ObserveWorldCoin(coin);
+                            else ObserveLocalDrop(pickup, debris);
+                            groundLootSweepAdopted++;
+                            verdict = "adopted";
+                        }
+                        if (groundLootTraceLines < 600)
+                            SweepTrace("pickup id=" + pickup.PickupObjectId + " name=" + pickup.name
+                                + " coin=" + (coin != null ? 1 : 0) + " verdict=" + verdict
+                                + " active=" + (pickup.gameObject.activeInHierarchy ? 1 : 0)
+                                + " sprite=" + (pickup.sprite != null && pickup.sprite.enabled ? 1 : 0)
+                                + " debris=" + (debris != null ? (debris.HasBeenTriggered ? 2 : 1) : 0)
+                                + " pos=" + pickup.transform.position);
                     }
-                    // 归因（只在夹具给了路径、且没超行数上限时写）：无论结果都记一条。
-                    if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
-                        SweepTrace("pickup id=" + pickup.PickupObjectId + " name=" + pickup.name
-                            + " coin=" + (coin != null ? 1 : 0) + " verdict=" + verdict
-                            + " active=" + (pickup.gameObject.activeInHierarchy ? 1 : 0)
-                            + " sprite=" + (pickup.sprite != null && pickup.sprite.enabled ? 1 : 0)
-                            + " debris=" + (debris != null ? (debris.HasBeenTriggered ? 2 : 1) : 0)
-                            + " pos=" + pickup.transform.position);
+                    if (groundLootTraceLines < 600)
+                        SweepTrace("sweep found=" + swept + " adopted=" + groundLootSweepAdopted
+                            + " sweeps=" + groundLootSweeps);
                 }
-                if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
-                    SweepTrace("sweep found=" + swept + " adopted=" + groundLootSweepAdopted
-                        + " sweeps=" + groundLootSweeps);
+                else
+                {
+                    // #2003: EvaluateGroundLootVerdict strictly requires a triggered DebrisObject.
+                    // Sweep DebrisTriggerPostfix candidates + StaticReferenceManager.AllDebris
+                    // instead of scanning the entire Unity heap via FindObjectsOfType<PickupObject>().
+                    groundLootSweepDedup.Clear();
+                    for (int i = triggeredGroundLootCandidates.Count - 1; i >= 0; i--)
+                    {
+                        PickupObject pickup = triggeredGroundLootCandidates[i];
+                        if (pickup == null || pickup.gameObject == null)
+                        {
+                            triggeredGroundLootCandidates.RemoveAt(i);
+                            continue;
+                        }
+                        int pid = pickup.GetInstanceID();
+                        groundLootSweepDedup.Add(pid);
+                        groundLootTracePickups++;
+                        swept++;
+                        DebrisObject debris;
+                        string verdict = EvaluateGroundLootVerdict(pickup, out debris);
+                        if (verdict == null)
+                        {
+                            CurrencyPickup coin = pickup as CurrencyPickup;
+                            if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;
+                            if (coin != null) ObserveWorldCoin(coin);
+                            else ObserveLocalDrop(pickup, debris);
+                            groundLootSweepAdopted++;
+                            triggeredGroundLootCandidates.RemoveAt(i);
+                            triggeredGroundLootSeen.Remove(pid);
+                        }
+                        else if (verdict == "already-known" || verdict == "npc-personal"
+                            || verdict == "no-debris" || verdict == "not-equipment")
+                        {
+                            triggeredGroundLootCandidates.RemoveAt(i);
+                            triggeredGroundLootSeen.Remove(pid);
+                        }
+                    }
+                    if (triggeredGroundLootCandidates.Count == 0 && triggeredGroundLootSeen.Count > 0)
+                        triggeredGroundLootSeen.Clear();
+                    List<DebrisObject> allDebris = StaticReferenceManager.AllDebris;
+                    if (allDebris != null)
+                    {
+                        for (int i = 0; i < allDebris.Count; i++)
+                        {
+                            DebrisObject d = allDebris[i];
+                            if (d == null || !d.HasBeenTriggered) continue;
+                            PickupObject pickup = d.GetComponent<PickupObject>();
+                            if (pickup == null || pickup.gameObject == null) continue;
+                            if (!groundLootSweepDedup.Add(pickup.GetInstanceID())) continue;
+                            groundLootTracePickups++;
+                            swept++;
+                            DebrisObject debris;
+                            if (EvaluateGroundLootVerdict(pickup, out debris) == null)
+                            {
+                                CurrencyPickup coin = pickup as CurrencyPickup;
+                                if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;
+                                if (coin != null) ObserveWorldCoin(coin);
+                                else ObserveLocalDrop(pickup, debris);
+                                groundLootSweepAdopted++;
+                            }
+                        }
+                    }
+                }
             }
             catch (Exception e)
             {
