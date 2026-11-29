@@ -242,6 +242,11 @@ namespace EtgMultiplayer
                 || playerSpecRigidbody == null || playerSpecRigidbody.PixelColliders == null
                 || playerSpecRigidbody.PixelColliders.Count == 0)
                 return;
+            // Sibling of #20261129-11: Never restrict a player who is no longer inside the Demon Wall room.
+            PlayerController localPlayer = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (localPlayer != null && localPlayer.specRigidbody == playerSpecRigidbody
+                && localPlayer.CurrentRoom != null && localPlayer.CurrentRoom != clientDemonWallRoom)
+                return;
 
             PixelCollider playerHit = playerSpecRigidbody.PixelColliders.Count > 1
                 ? playerSpecRigidbody.PixelColliders[1]
