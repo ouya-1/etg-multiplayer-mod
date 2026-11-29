@@ -810,8 +810,17 @@ namespace EtgMultiplayer
                 // Snapshot the position set and the op watermark in the same instant: every op this
                 // manager takes from now on has an id above the watermark (Goop.cs records it), and
                 // that is exactly what S2 re-checks before the staging may be merged.
-                goopCutManagerKeys = new List<IntVector2>();
-                foreach (object key in map.Keys) goopCutManagerKeys.Add((IntVector2)key);
+                ICollection<IntVector2> typedKeys = map.Keys as ICollection<IntVector2>;
+                if (typedKeys != null)
+                {
+                    goopCutManagerKeys = new List<IntVector2>(typedKeys.Count);
+                    goopCutManagerKeys.AddRange(typedKeys);
+                }
+                else
+                {
+                    goopCutManagerKeys = new List<IntVector2>(map.Count);
+                    foreach (object key in map.Keys) goopCutManagerKeys.Add((IntVector2)key);
+                }
                 goopCutManagerKeyIndex = 0;
                 goopCutManagerCurrentWm = nextGoopOpId - 1UL;
                 goopCutManagerWmStart[goopCutManagerIndex] = goopCutManagerCurrentWm;
@@ -840,20 +849,22 @@ namespace EtgMultiplayer
                 IntVector2 cell = goopCutManagerKeys[goopCutManagerKeyIndex++];
                 budget--;
                 GoopNativeLightCell record;
-                if (!GoopNativeTryReadLight(map, cell, out record)) continue;
-                goopCutReads++;
-                int roomId = GoopBaselineRoomId(cell);
-                int chunkX = cell.x >> 4, chunkY = cell.y >> 4;
-                cells.Add(GoopNativeLightToWire(record, definitionIndex));
-                positions.Add(cell);
-                keys.Add(GoopBaselineChunkKey(roomId, chunkX, chunkY));
-                goopCutTotalCells++;
-                if (goopCutTotalCells > GoopBaselineMaxCells)
+                if (GoopNativeTryReadLight(map, cell, out record))
                 {
-                    goopBaselineTooManyCells++;
-                    LogBoth("Goop baseline refused: more than " + GoopBaselineMaxCells + " cells");
-                    AbandonGoopBaselineCut("cells-overflow");
-                    return true;
+                    goopCutReads++;
+                    int roomId = GoopBaselineRoomId(cell);
+                    int chunkX = cell.x >> 4, chunkY = cell.y >> 4;
+                    cells.Add(GoopNativeLightToWire(record, definitionIndex));
+                    positions.Add(cell);
+                    keys.Add(GoopBaselineChunkKey(roomId, chunkX, chunkY));
+                    goopCutTotalCells++;
+                    if (goopCutTotalCells > GoopBaselineMaxCells)
+                    {
+                        goopBaselineTooManyCells++;
+                        LogBoth("Goop baseline refused: more than " + GoopBaselineMaxCells + " cells");
+                        AbandonGoopBaselineCut("cells-overflow");
+                        return true;
+                    }
                 }
                 if ((budget & 63) == 0 && (Time.realtimeSinceStartup - started) * 1000f >= GoopCutSoftBudgetMs) break;
             }
@@ -1215,9 +1226,16 @@ namespace EtgMultiplayer
                 return goopBaselineCutManagers;
             goopBaselineCutManagerFloor = GoopTransferFloor;
             goopBaselineCutManagerAllGoops = allGoops;
-            List<DeadlyDeadlyGoopManager> managers = new List<DeadlyDeadlyGoopManager>();
-            foreach (DeadlyDeadlyGoopManager manager in UnityEngine.Object.FindObjectsOfType<DeadlyDeadlyGoopManager>())
-                if (manager != null && manager.goopDefinition != null) managers.Add(manager);
+            List<DeadlyDeadlyGoopManager> managers = new List<DeadlyDeadlyGoopManager>(allGoops);
+            List<DeadlyDeadlyGoopManager> nativeAll = StaticReferenceManager.AllGoops;
+            if (nativeAll != null)
+            {
+                for (int i = 0; i < nativeAll.Count; i++)
+                {
+                    DeadlyDeadlyGoopManager manager = nativeAll[i];
+                    if (manager != null && manager.goopDefinition != null) managers.Add(manager);
+                }
+            }
             goopBaselineCutManagers = managers;
             return managers;
         }

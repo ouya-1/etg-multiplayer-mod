@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using UnityEngine;
 
@@ -117,7 +118,12 @@ namespace EtgMultiplayer
                 remainingLifespan, remainingFireTimer, remainingFreezeTimer, remainingElecTimer,
                 remainingElectrifiedTime, selfIgnition, totalOnFireTime, totalFrozenTime,
                 elecSemaphore, lastSourceId, frameGooped, neighborsInt, neighborsNoDiag;
+
+            // #2005: compiled IL fast reader for GoopNativeTryReadLight (0 reflection / 0 boxing per cell).
+            public ReadGoopLightFast readLightFast;
         }
+
+        private delegate bool ReadGoopLightFast(object cellsDict, IntVector2 key, ref GoopNativeLightCell record);
 
         private static GoopNativeLens goopLens;
         private long goopNativeInstalls, goopNativeInstallCells, goopNativeUnsupported;
@@ -236,9 +242,96 @@ namespace EtgMultiplayer
             else
             {
                 lens.supported = true;
-                LogBoth("Goop native adapter supported: " + lens.resolved + "/" + lens.required + " members");
+                lens.readLightFast = BuildGoopLightFastReader(lens, data);
+                LogBoth("Goop native adapter supported: " + lens.resolved + "/" + lens.required + " members"
+                    + (lens.readLightFast != null ? " (fast-il)" : " (reflection)"));
             }
             goopLens = lens;
+        }
+
+        private static ReadGoopLightFast BuildGoopLightFastReader(GoopNativeLens lens, Type dataType)
+        {
+            if (lens == null || lens.cells == null || dataType == null || dataType.IsValueType) return null;
+            try
+            {
+                Type dictType = lens.cells.FieldType;
+                MethodInfo tryGetValue = dictType.GetMethod("TryGetValue",
+                    new Type[] { typeof(IntVector2), dataType.MakeByRefType() });
+                if (tryGetValue == null) return null;
+                Type lightType = typeof(GoopNativeLightCell);
+                FieldInfo occupiedField = lightType.GetField("occupied");
+                if (occupiedField == null) return null;
+
+                FieldInfo[] srcFields = new FieldInfo[] {
+                    lens.isOnFire, lens.isElectrified, lens.isFrozen, lens.eternal, lens.selfIgnites,
+                    lens.fireIntro, lens.lifespanOverridden, lens.fireOutro, lens.remainingLifespan,
+                    lens.remainingFireTimer, lens.remainingElectrifiedTime, lens.remainingFreezeTimer,
+                    lens.lastSourceId, lens.selfIgnition, lens.frameGooped, lens.totalOnFireTime,
+                    lens.hasBeenFrozen, lens.unfroze
+                };
+                string[] dstNames = new string[] {
+                    "isOnFire", "isElectrified", "isFrozen", "eternal", "selfIgnites",
+                    "hasFireIntro", "lifespanOverridden", "hasPlayedFireOutro", "remainingLifespan",
+                    "remainingFireTimer", "remainingElectrifiedTime", "remainingFreezeTimer",
+                    "sourceId", "remainingTimeTilSelfIgnition", "frameGooped", "totalOnFireTime",
+                    "hasBeenFrozen", "unfrozeLastFrame"
+                };
+                FieldInfo[] dstFields = new FieldInfo[dstNames.Length];
+                for (int i = 0; i < dstNames.Length; i++)
+                {
+                    FieldInfo src = srcFields[i];
+                    FieldInfo dst = lightType.GetField(dstNames[i]);
+                    if (src == null || dst == null) return null;
+                    if (src.FieldType != dst.FieldType
+                        && !(src.FieldType == typeof(int) && dst.FieldType == typeof(uint)))
+                        return null;
+                    dstFields[i] = dst;
+                }
+
+                DynamicMethod dm = new DynamicMethod(
+                    "EtgmReadGoopLightFast",
+                    typeof(bool),
+                    new Type[] { typeof(object), typeof(IntVector2), lightType.MakeByRefType() },
+                    typeof(EtgMultiplayerPlugin),
+                    true);
+                ILGenerator il = dm.GetILGenerator();
+                LocalBuilder dataLocal = il.DeclareLocal(dataType);
+                Label missLabel = il.DefineLabel();
+
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Castclass, dictType);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldloca_S, dataLocal);
+                il.Emit(OpCodes.Callvirt, tryGetValue);
+                il.Emit(OpCodes.Brfalse, missLabel);
+                il.Emit(OpCodes.Ldloc, dataLocal);
+                il.Emit(OpCodes.Brfalse, missLabel);
+
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Stfld, occupiedField);
+
+                for (int i = 0; i < srcFields.Length; i++)
+                {
+                    il.Emit(OpCodes.Ldarg_2);
+                    il.Emit(OpCodes.Ldloc, dataLocal);
+                    il.Emit(OpCodes.Ldfld, srcFields[i]);
+                    il.Emit(OpCodes.Stfld, dstFields[i]);
+                }
+
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Ret);
+
+                il.MarkLabel(missLabel);
+                il.Emit(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Ret);
+
+                return (ReadGoopLightFast)dm.CreateDelegate(typeof(ReadGoopLightFast));
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static System.Collections.IDictionary GoopNativeCells(DeadlyDeadlyGoopManager manager)
@@ -330,6 +423,12 @@ namespace EtgMultiplayer
         {
             record = new GoopNativeLightCell();
             if (goopLens == null || !goopLens.supported || cells == null) return false;
+            if (goopLens.readLightFast != null)
+            {
+                if (!goopLens.readLightFast(cells, cell, ref record)) return false;
+                goopNativeReads++;
+                return true;
+            }
             object data = cells[cell];
             if (data == null) return false;
             record.occupied = true;

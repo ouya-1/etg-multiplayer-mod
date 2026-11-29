@@ -99,6 +99,12 @@ namespace EtgMultiplayer
         private float cartSeatNextPassAt;
         private int cartSeatPlayers;
         private int cartSeatPlanTarget;
+        // #2005: once a floor's native prototype-path mine carts have settled (2 empty passes or all
+        // observed rooms frozen & spawned), stop running full-heap FindObjectsOfType every 0.5s.
+        private Dungeon cartSeatSettledDungeon;
+        private bool cartSeatFloorSettled;
+        private int cartSeatEmptyPasses;
+        private int cartSeatSettledPlayers;
         private long cartSeatSpawned, cartSeatFailures, cartSeatPairRegistrations;
         private string cartSeatLastFailure;
 
@@ -199,15 +205,52 @@ namespace EtgMultiplayer
             cartSeatNextPassAt = now + MineCartSeatPassInterval;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel) return;
+            Dungeon dungeon = gm.Dungeon;
+            if (dungeon == null || Dungeon.IsGenerating) return;
             PlayerController player = gm.PrimaryPlayer;
             if (player == null || player.IsGhost || player.CurrentRoom == null) return;
-            if (!EnvironmentScanAllowed()) return;   // 与其它索引共用每帧扫描预算：这一拍先不做，下一拍再来
+            if (!ReferenceEquals(cartSeatSettledDungeon, dungeon))
+            {
+                cartSeatSettledDungeon = dungeon;
+                cartSeatFloorSettled = false;
+                cartSeatEmptyPasses = 0;
+                cartSeatSettledPlayers = 0;
+            }
             cartSeatPlayers = SessionPlayerCount();
             if (cartSeatPlayers <= 1) return;
+            if (cartSeatFloorSettled)
+            {
+                if (cartSeatPlayers > cartSeatSettledPlayers)
+                {
+                    if (cartSeatNativeKeys.Count > 0) SpawnSeatCarts();
+                    cartSeatSettledPlayers = cartSeatPlayers;
+                }
+                return;
+            }
+            if (!EnvironmentScanAllowed()) return;   // 与其它索引共用每帧扫描预算：这一拍先不做，下一拍再来
 
             ObserveSeatCandidates();
             FreezeStableRooms();
             SpawnSeatCarts();
+
+            if (cartSeatObserved.Count == 0 && cartSeatNativeKeys.Count == 0 && cartSeatPendingKeys.Count == 0)
+            {
+                cartSeatEmptyPasses++;
+                if (cartSeatEmptyPasses >= 2)
+                {
+                    cartSeatFloorSettled = true;
+                    cartSeatSettledPlayers = cartSeatPlayers;
+                }
+            }
+            else
+            {
+                cartSeatEmptyPasses = 0;
+                if (cartSeatPendingKeys.Count == 0 && cartSeatNativeKeys.Count > 0)
+                {
+                    cartSeatFloorSettled = true;
+                    cartSeatSettledPlayers = cartSeatPlayers;
+                }
+            }
         }
 
         // 全场景扫一遍"房间原型路径上的车"，按房间归成升序表；顺路把 `mineCartHandles` 索引建起来，
@@ -601,6 +644,10 @@ namespace EtgMultiplayer
             cartSeatPlayers = 0;
             cartSeatPlanTarget = 0;
             cartSeatLastFailure = null;
+            cartSeatSettledDungeon = null;
+            cartSeatFloorSettled = false;
+            cartSeatEmptyPasses = 0;
+            cartSeatSettledPlayers = 0;
         }
     }
 }

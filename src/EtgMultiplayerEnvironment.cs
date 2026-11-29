@@ -757,6 +757,8 @@ namespace EtgMultiplayer
         private bool replayingEnvironment;
         // B-1（第 22 轮裁定）：PathingTrap 读数（现状"零同步零读数"先量化；2s 节流）。
         private float pathingTrapVisAt;
+        private Dungeon pathingTrapVisDungeon;
+        private PathingTrapController[] pathingTrapVisCache;
         // D（第 22 轮裁定）：悬挂物触发事件同步 —— 主机发布计数 / 客户端重放计数 + 反射入口。
         private long hangingTriggerPublishes;
         private long hangingTriggerReplays;
@@ -804,8 +806,16 @@ namespace EtgMultiplayer
             if (!sessionStarted) return;
             if (Time.unscaledTime - pathingTrapVisAt < 2f) return;
             pathingTrapVisAt = Time.unscaledTime;
-            foreach (PathingTrapController trap in UnityEngine.Object.FindObjectsOfType<PathingTrapController>())
+            Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
+            if (dungeon == null || Dungeon.IsGenerating) return;
+            if (!ReferenceEquals(pathingTrapVisDungeon, dungeon) || pathingTrapVisCache == null)
             {
+                pathingTrapVisDungeon = dungeon;
+                pathingTrapVisCache = UnityEngine.Object.FindObjectsOfType<PathingTrapController>();
+            }
+            for (int i = 0; i < pathingTrapVisCache.Length; i++)
+            {
+                PathingTrapController trap = pathingTrapVisCache[i];
                 if (trap == null) continue;
                 PathMover mover = trap.GetComponent<PathMover>();
                 if (mover == null) continue;
