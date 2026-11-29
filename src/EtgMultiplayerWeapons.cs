@@ -681,7 +681,12 @@ namespace EtgMultiplayer
             public byte Sample(Gun inHand, byte phase, ref ushort operationId, ushort before)
             {
                 if (gun == null) return 0;
-                if (gun != inHand || (phase != PhaseFire && phase != PhaseIdle))
+                // A 1-clip gun (e.g. Quad Laser) or final bullet in any magazine immediately
+                // transitions to PhaseReload on the same frame it fires; preserve the already-noted
+                // shot pulse across that transition instead of dropping it.
+                bool reloadWithShot = phase == PhaseReload
+                    && (pending > 0 || (copies > 0 && operationId == sentId));
+                if (gun != inHand || (phase != PhaseFire && phase != PhaseIdle && !reloadWithShot))
                 {
                     this = default(ShadowShotPulse);
                     return 0;
