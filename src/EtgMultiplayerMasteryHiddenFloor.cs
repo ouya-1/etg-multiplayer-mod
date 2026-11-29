@@ -2819,14 +2819,31 @@ namespace EtgMultiplayer
                 room.RevealedOnMap,
                 plugin.IsRoomExploredByParty(room));
             bool roomBlocked = room.IsSealed || plugin.IsNetworkRoomSealedOrOccupied(room);
-            if (!MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(
+            bool hasActiveEnemies = room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
+            // #20261129-2: Also activate if the room is already cleared, unsealed, and explored
+            // by the party even if the teammate has already walked out of it.
+            bool exploredCleared = !roomBlocked && !hasActiveEnemies && roomVisible;
+            if (!exploredCleared && !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(
                 plugin.sessionStarted, activated, hasTeammate,
-                roomBlocked, room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear), roomVisible))
+                roomBlocked, hasActiveEnemies, roomVisible))
             {
                 return;
             }
             MasteryTeleporterActivateMethod.Invoke(__instance, null);
             room.forceTeleportersActive = true;
+            if (!roomBlocked && !hasActiveEnemies && room.connectedDoors != null)
+            {
+                for (int i = 0; i < room.connectedDoors.Count; i++)
+                {
+                    DungeonDoorController door = room.connectedDoors[i];
+                    if (door == null || !door.IsSealed) continue;
+                    if (door.Mode == DungeonDoorController.DungeonDoorMode.FINAL_BOSS_DOOR
+                        || door.Mode == DungeonDoorController.DungeonDoorMode.BOSS_DOOR_ONLY_UNSEALS
+                        || door.Mode == DungeonDoorController.DungeonDoorMode.ONE_WAY_DOOR_ONLY_UNSEALS)
+                        continue;
+                    try { door.DoUnseal(room); } catch (Exception) { }
+                }
+            }
             if (Minimap.Instance != null && MasteryMinimapUpdateTeleporterIconMethod != null)
             {
                 MasteryMinimapUpdateTeleporterIconMethod.Invoke(Minimap.Instance, new object[] { room });
@@ -5068,6 +5085,51 @@ namespace EtgMultiplayer
                 __instance.clientMimicChestBrokenIds.Add(actorId);
                 primary.OnChestBroken(primary, null);
             }
+            if (st.actor.IsMimicEnemy)
+            {
+                // #20261129-10: Restore out-of-combat speed (PlayerController.cs:1735 checks !IsGone)
+                // and remove any un-transformed client Chest replica at the Mimic's location so it
+                // cannot block the Mimic corpse or consume keys.
+                st.actor.IsGone = true;
+                RemoveClientMimicChestAt(st.actor);
+            }
+        }
+
+        private static void RemoveClientMimicChestAt(AIActor mimic)
+        {
+            if (mimic == null || !GameManager.HasInstance || GameManager.Instance.Dungeon == null) return;
+            RoomHandler room = mimic.ParentRoom ?? mimic.GetAbsoluteParentRoom();
+            if (room == null) return;
+            System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> interactables = room.GetRoomInteractables();
+            if (interactables == null) return;
+            Chest best = null;
+            float bestDistSq = 25f;
+            Vector2 pos = mimic.CenterPosition;
+            for (int i = 0; i < interactables.Count; i++)
+            {
+                Chest c = interactables[i] as Chest;
+                if (c == null || c.pickedUp || c.IsOpen || c.IsBroken) continue;
+                float d2 = (c.sprite != null ? (c.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)c.transform.position - pos).sqrMagnitude);
+                if (c.IsMimic && d2 < 36f) { best = c; break; }
+                if (d2 < bestDistSq) { bestDistSq = d2; best = c; }
+            }
+            if (best == null) return;
+            try
+            {
+                if (best.specRigidbody != null && GameManager.Instance.Dungeon.data != null)
+                {
+                    IntVector2 bl = best.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                    IntVector2 tr = best.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                    for (int x = bl.x; x <= tr.x; x++)
+                        for (int y = bl.y; y <= tr.y; y++)
+                            if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
+                                GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
+                }
+                best.pickedUp = true;
+                room.DeregisterInteractable(best);
+                UnityEngine.Object.Destroy(best.gameObject);
+            }
+            catch (Exception) { }
         }
 
         private static void CollectSleepingDoorSnapshotsPostfix(EtgMultiplayerPlugin __instance, List<object> outputTargets)

@@ -453,6 +453,10 @@ namespace EtgMultiplayer
             public float frameClock;
             public int pingPongPosition;
             public int appliedFrame = -1;
+            public tk2dBaseSprite babyHeadSprite;
+            public tk2dSpriteAnimator babyHeadAnimator;
+            public Transform[] babySegments;
+            public float[] babySegmentDistances;
             public Vector2 pos;
             public readonly PlayoutClock positionClock = new PlayoutClock();
             public readonly PlayoutHistory positionHistory = new PlayoutHistory();
@@ -779,8 +783,17 @@ namespace EtgMultiplayer
                 if (orbital != null)
                 {
                     entry.position = orbital.transform.position;
-                    sprite = orbital.sprite;
-                    animator = orbital.spriteAnimator;
+                    BabyDragunController baby = orbital.GetComponent<BabyDragunController>();
+                    if (baby != null && baby.HeadAnimator != null)
+                    {
+                        sprite = baby.HeadAnimator.sprite ?? orbital.sprite;
+                        animator = baby.HeadAnimator.spriteAnimator ?? orbital.spriteAnimator;
+                    }
+                    else
+                    {
+                        sprite = orbital.sprite;
+                        animator = orbital.spriteAnimator;
+                    }
                     luteBuff = companionOrbitalLuteVfxField.GetValue(orbital) as GameObject != null;
                 }
             }
@@ -1985,6 +1998,8 @@ namespace EtgMultiplayer
             if (sprite == null) sprite = go.GetComponentInChildren<tk2dBaseSprite>(true);
             tk2dSpriteAnimator animator = go.GetComponent<tk2dSpriteAnimator>();
             if (animator == null) animator = go.GetComponentInChildren<tk2dSpriteAnimator>(true);
+            if (proxy.babyHeadSprite != null) sprite = proxy.babyHeadSprite;
+            if (proxy.babyHeadAnimator != null) animator = proxy.babyHeadAnimator;
             // 动画器保留但禁用：它是本模块的 clip 库来源，**不能**让它自己跑 —— 原生帧上挂着
             // 动画事件（音效/VFX/行为），敌人副本也是同一个判据（`src/EtgMultiplayerMod.cs:1920-1924`）。
             if (animator != null) animator.enabled = false;
@@ -2019,6 +2034,27 @@ namespace EtgMultiplayer
 
         private void ReadCompanionProxySettings(CompanionProxy proxy, GameObject go)
         {
+            BabyDragunController baby = go.GetComponent<BabyDragunController>();
+            if (baby != null)
+            {
+                proxy.babyHeadSprite = baby.HeadAnimator != null ? baby.HeadAnimator.sprite : null;
+                proxy.babyHeadAnimator = baby.HeadAnimator != null ? baby.HeadAnimator.spriteAnimator : null;
+                if (baby.Segments != null && baby.Segments.Count > 0)
+                {
+                    proxy.babySegments = baby.Segments.ToArray();
+                    proxy.babySegmentDistances = new float[proxy.babySegments.Length];
+                    Vector2 prev = go.transform.position.XY();
+                    for (int i = 0; i < proxy.babySegments.Length; i++)
+                    {
+                        Transform seg = proxy.babySegments[i];
+                        if (seg == null) continue;
+                        Vector2 cur = seg.position.XY();
+                        float dist = Vector2.Distance(prev, cur);
+                        proxy.babySegmentDistances[i] = dist > 0.05f ? dist : 0.35f;
+                        prev = cur;
+                    }
+                }
+            }
             if (proxy.kind == CompanionKindActor)
             {
                 CompanionController companion = go.GetComponent<CompanionController>();
@@ -2230,6 +2266,25 @@ namespace EtgMultiplayer
             AdvanceCompanionFrame(proxy, dt);
             ApplyCompanionFrame(proxy);
             proxy.go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
+            if (proxy.babySegments != null && proxy.babySegmentDistances != null)
+            {
+                Vector2 prev = proxy.pos;
+                for (int i = 0; i < proxy.babySegments.Length; i++)
+                {
+                    Transform seg = proxy.babySegments[i];
+                    if (seg == null) continue;
+                    Vector2 cur = seg.position.XY();
+                    Vector2 delta = cur - prev;
+                    float dist = delta.magnitude;
+                    float targetDist = proxy.babySegmentDistances[i];
+                    if (dist > 0.0001f)
+                        cur = prev + delta * (targetDist / dist);
+                    else
+                        cur = prev + new Vector2(-targetDist, 0f);
+                    seg.position = new Vector3(cur.x, cur.y, seg.position.z);
+                    prev = cur;
+                }
+            }
             if (proxy.sprite != null)
             {
                 if (proxy.luteBuff && proxy.luteVfx == null)

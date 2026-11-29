@@ -64,6 +64,9 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks, "ClientDraGunRoomUpdatePrefix"));
             harmony.Patch(AccessTools.Method(typeof(DraGunRoomPlaceable), "ExtendDeathBridge"),
                 postfix: new HarmonyMethod(hooks, "DragunDeathBridgePostfix"));
+            System.Reflection.MethodInfo dragunRestrict = AccessTools.Method(typeof(DraGunController), "PlayerMovementRestrictor");
+            if (dragunRestrict != null)
+                harmony.Patch(dragunRestrict, prefix: new HarmonyMethod(hooks, "DragunMovementRestrictorPrefix"));
             harmony.Patch(typeof(RoomHandler).GetMethod("PlayerEnter"),
                 prefix: new HarmonyMethod(hooks.GetMethod("BossRoomEntryPrefix")));
             foreach (Type type in new Type[] { typeof(GenericIntroDoer), typeof(GatlingGullIntroDoer) })
@@ -113,14 +116,31 @@ namespace EtgMultiplayer
             }
             if (ctrl != null && !ctrl.HasDoneIntro && (p.clientBossIntro || p.bossCombatViewLeaseApplied || p.HasActiveBossFrameInRoom(room)))
             {
-                // #2001: DraGunController.set_HasDoneIntro(true) calls RestrictMotion(true), which
-                // dereferences aiActor.ParentRoom.area; backfill ParentRoom from the DraGunRoomPlaceable
-                // room and guard before setting HasDoneIntro so client replicas never throw NRE.
+                // #2001 / #20261129-11: DraGunController.set_HasDoneIntro(true) calls RestrictMotion(true),
+                // which locks AllPlayers above HallHeight. Do not trigger RestrictMotion while the local
+                // player is still in the prep hallway below HallHeight.
                 if (ctrl.aiActor != null && ctrl.aiActor.ParentRoom == null)
                     ctrl.aiActor.ParentRoom = room;
-                if (ctrl.aiActor != null && ctrl.aiActor.ParentRoom != null && ctrl.aiActor.ParentRoom.area != null)
+                PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                int minArenaY = (room.area.basePosition.y + DraGunRoomPlaceable.HallHeight) * 16 + 8;
+                bool playerPastHall = primary != null && primary.specRigidbody != null
+                    && primary.specRigidbody.PixelColliders.Count > 0
+                    && primary.specRigidbody.PixelColliders[0].MinY >= minArenaY;
+                if (playerPastHall && ctrl.aiActor != null && ctrl.aiActor.ParentRoom != null && ctrl.aiActor.ParentRoom.area != null)
                     ctrl.HasDoneIntro = true;
             }
+        }
+
+        public static bool DragunMovementRestrictorPrefix(DraGunController __instance, SpeculativeRigidbody __0)
+        {
+            if (__instance == null || __instance.aiActor == null || __instance.aiActor.ParentRoom == null
+                || __instance.aiActor.ParentRoom.area == null || __0 == null || __0.PixelColliders == null
+                || __0.PixelColliders.Count == 0)
+                return true;
+            int minArenaY = (__instance.aiActor.ParentRoom.area.basePosition.y + DraGunRoomPlaceable.HallHeight) * 16 + 8;
+            // If the player is still in the prep hallway below the arena threshold, do not restrict movement.
+            if (__0.PixelColliders[0].MinY < minArenaY) return false;
+            return true;
         }
 
         private static IEnumerator InitializeClientDraGunRoom(DraGunRoomPlaceable placeable)
@@ -235,8 +255,14 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return true;
-            return ___m_aiActor == null || ___m_aiActor.healthHaver == null || !___m_aiActor.healthHaver.IsBoss
-                || !plugin.BossAssemblyHolding(___m_aiActor.ParentRoom);
+            if (___m_aiActor == null || ___m_aiActor.healthHaver == null || !___m_aiActor.healthHaver.IsBoss)
+                return true;
+            if (plugin.BossAssemblyHolding(___m_aiActor.ParentRoom)) return false;
+            // #20261129-1: Keep boss AI paused while a SpecificIntroDoer (e.g. MetalGearRatIntroDoer)
+            // or GenericIntroDoer has not finished its intro sequence.
+            SpecificIntroDoer specific = ___m_aiActor.GetComponent<SpecificIntroDoer>();
+            if (specific != null && !specific.IsIntroFinished) return false;
+            return true;
         }
 
         public static bool BossAssemblyDamagePrefix(HealthHaver __instance)

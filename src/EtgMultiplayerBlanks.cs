@@ -465,6 +465,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return;
             if (plugin.replayingBlank) return;
+            // #20261129-6: Co-op ghost sneeze (PlayerController.cs:2499) calls ForceBlank;
+            // dead/ghost players must never relay blanks to teammates.
+            if (__instance.IsGhost || plugin.localDowned) return;
             // PlayerController.ForceBlank(float overrideRadius, float
             // overrideTimeAtMaxRadius, bool silent, bool breaksWalls,
             // Vector2? overrideCenter, bool breaksObjects, float overrideForce)

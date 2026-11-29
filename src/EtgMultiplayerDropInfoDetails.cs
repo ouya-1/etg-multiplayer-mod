@@ -354,19 +354,23 @@ namespace EtgMultiplayer
             List<int> optional = new List<int>();
             DropInfoSynergyAddIds(optional, entry.OptionalGunIDs, ownId);
             DropInfoSynergyAddIds(optional, entry.OptionalItemIDs, ownId);
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController primary = manager != null ? manager.PrimaryPlayer : null;
+            PlayerController secondary = manager != null ? manager.SecondaryPlayer : null;
             StringBuilder needs = new StringBuilder();
-            DropInfoSynergyAppendNames(needs, mandatory, " + ");
+            DropInfoSynergyAppendNames(needs, mandatory, " + ", primary, secondary);
             if (optional.Count > 0)
             {
                 if (needs.Length > 0) needs.Append(" | ");
                 needs.Append(DropInfoTextSynergyAny()).Append(' ');
-                DropInfoSynergyAppendNames(needs, optional, " / ");
+                DropInfoSynergyAppendNames(needs, optional, " / ", primary, secondary);
             }
             return needs.ToString();
         }
 
         // 返回实际写了几个名字；`separator` 只写在名字之间，空名字不会留下多余分隔符。
-        private static int DropInfoSynergyAppendNames(StringBuilder into, List<int> ids, string separator)
+        private static int DropInfoSynergyAppendNames(StringBuilder into, List<int> ids, string separator,
+            PlayerController primary, PlayerController secondary)
         {
             int shown = 0;
             for (int i = 0; i < ids.Count; i++)
@@ -376,9 +380,33 @@ namespace EtgMultiplayer
                 if (shown >= DropInfoSynergyNameCap) { into.Append(" …"); break; }
                 if (shown > 0) into.Append(separator);
                 into.Append(name);
+                if (DropInfoPlayerOwnsPickup(primary, ids[i]) || DropInfoPlayerOwnsPickup(secondary, ids[i]))
+                    into.Append("[已有]");
                 shown++;
             }
             return shown;
+        }
+
+        private static bool DropInfoPlayerOwnsPickup(PlayerController player, int pickupId)
+        {
+            if (player == null || pickupId < 0) return false;
+            if (player.inventory != null && player.inventory.AllGuns != null)
+            {
+                List<Gun> guns = player.inventory.AllGuns;
+                for (int i = 0; i < guns.Count; i++)
+                    if (guns[i] != null && guns[i].PickupObjectId == pickupId) return true;
+            }
+            if (player.passiveItems != null)
+            {
+                for (int i = 0; i < player.passiveItems.Count; i++)
+                    if (player.passiveItems[i] != null && player.passiveItems[i].PickupObjectId == pickupId) return true;
+            }
+            if (player.activeItems != null)
+            {
+                for (int i = 0; i < player.activeItems.Count; i++)
+                    if (player.activeItems[i] != null && player.activeItems[i].PickupObjectId == pickupId) return true;
+            }
+            return false;
         }
 
         private static void DropInfoSynergyAddIds(List<int> into, List<int> ids, int ownId)
