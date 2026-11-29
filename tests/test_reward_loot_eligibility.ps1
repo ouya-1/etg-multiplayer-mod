@@ -82,8 +82,8 @@ $failed = $false
 $legacyRevision = 'c79c9c9d415c288f0edcd3c9588e08f6ea9cb830'
 $caseNames = @(
     'database-only-303-from-A', 'database-only-303-from-S', 'database-only-305', 'gun-table', 'passive-table', 'active-table',
-    'gun-quality', 'passive-quality', 'active-quality', 'common-boundary', 's-boundary',
-    'slot0', 'kind4', 'master-round', 'spice-copy', 'spice-candidate',
+    'gun-quality', 'passive-quality', 'active-quality', 'common-boundary', 'd-boundary', 's-boundary',
+    'slot0', 'kind4', 'master-round', 'spice-copy', 'rat-elimentaler', 'rat-cheese', 'rat-sack', 'rat-boots', 'spice-candidate',
     'special-gun', 'special-passive', 'special-active', 'excluded-gun', 'excluded-passive', 'excluded-active',
     'encounter-prerequisites', 'zero-weight', 'negative-weight', 'additional-prerequisites',
     'eligible-entries', 'candidate-filters', 'dedup-exhaustion', 'cached-replay'
@@ -92,8 +92,14 @@ $expectedLegacyFailures = @(
     'database-only-303-from-A | DATABASE_ONLY_SELECTED', 'database-only-303-from-S | DATABASE_ONLY_SELECTED',
     'database-only-305 | DATABASE_ONLY_SELECTED', 'gun-table | WRONG_REWARD_TABLE',
     'passive-table | WRONG_REWARD_TABLE', 'active-table | WRONG_REWARD_TABLE',
+    'gun-quality | QUALITY_PROBABILITY', 'passive-quality | QUALITY_PROBABILITY', 'active-quality | QUALITY_PROBABILITY',
+    'common-boundary | QUALITY_PROBABILITY', 'd-boundary | QUALITY_PROBABILITY', 's-boundary | QUALITY_PROBABILITY',
+    'rat-elimentaler | EXACT_COPY_TRAVERSED', 'rat-cheese | EXACT_COPY_CHANGED',
+    'rat-sack | EXACT_COPY_CHANGED', 'rat-boots | EXACT_COPY_TRAVERSED',
+    'encounter-prerequisites | ENCOUNTER_PREREQUISITE',
     'zero-weight | NONPOSITIVE_WEIGHT_SELECTED', 'negative-weight | NONPOSITIVE_WEIGHT_SELECTED',
     'additional-prerequisites | ADDITIONAL_PREREQUISITE_SELECTED',
+    'eligible-entries | ELIGIBLE_ENTRY_LOST', 'candidate-filters | INVALID_CANDIDATE',
     'special-gun | SPECIAL_SOURCE_REPLACED', 'special-passive | SPECIAL_SOURCE_REPLACED',
     'special-active | SPECIAL_SOURCE_REPLACED', 'excluded-gun | SPECIAL_SOURCE_REPLACED',
     'excluded-passive | SPECIAL_SOURCE_REPLACED', 'excluded-active | SPECIAL_SOURCE_REPLACED'

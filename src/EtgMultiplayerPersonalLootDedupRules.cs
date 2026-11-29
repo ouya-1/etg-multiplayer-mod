@@ -13,6 +13,13 @@ namespace EtgMultiplayer
         internal const int GlassGuonStoneId = 565;
         internal const int GoldJunkId = 641;
 
+        // Resourceful Rat chest exclusive 4-piece set (ss_resourcefulrat):
+        // Elimentaler (626), Partially-Eaten Cheese (662), Resourceful Sack (663), Rat Boots (667).
+        internal const int ElimentalerId = 626;
+        internal const int PartiallyEatenCheeseId = 662;
+        internal const int ResourcefulSackId = 663;
+        internal const int RatBootsId = 667;
+
         /// <summary>
         /// Stackable passives such as Junk and Glass Guon Stone should be distributed as exact copies
         /// rather than rerolled or blocked as duplicates.
@@ -21,6 +28,16 @@ namespace EtgMultiplayer
         {
             return pickupId == JunkId || pickupId == JunkTruthId
                 || pickupId == GlassGuonStoneId || pickupId == GoldJunkId;
+        }
+
+        /// <summary>
+        /// Resourceful Rat chest items are a fixed 4-piece set earned by spending Rat Keys;
+        /// each player must receive the exact set piece rather than a rerolled A/S pool item.
+        /// </summary>
+        internal static bool IsRatChestExactCopyItem(int pickupId)
+        {
+            return pickupId == ElimentalerId || pickupId == PartiallyEatenCheeseId
+                || pickupId == ResourcefulSackId || pickupId == RatBootsId;
         }
 
         /// <summary>

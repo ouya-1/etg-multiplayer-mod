@@ -169,8 +169,7 @@ namespace EtgMultiplayer
             Register(forbiddenId, 2, forbiddenId == 303 ? PickupObject.ItemQuality.S : PickupObject.ItemQuality.B);
             HashSet<int> seen = Draw(plugin, source, 2048, "database-only-" + sourceQuality + "-");
             Require(!seen.Contains(forbiddenId), "DATABASE_ONLY_SELECTED", "database-only id=" + forbiddenId + " source=" + sourceQuality);
-            int[] expected = sourceQuality == PickupObject.ItemQuality.A ? new int[] { 1030, 1040, 1050 }
-                : sourceQuality == PickupObject.ItemQuality.S ? new int[] { 1040, 1050 } : new int[] { 1020, 1030, 1040 };
+            int[] expected = new int[] { 1000 + (int)sourceQuality * 10 };
             Require(seen.SetEquals(expected), "NORMAL_POOL_LOST", "ordinary pool for source=" + sourceQuality);
         }
         private static void TableRouting(byte kind)
@@ -181,7 +180,7 @@ namespace EtgMultiplayer
             for (int quality = 2; quality <= 4; quality++)
                 Offer(Register(2000 + quality, kind, (PickupObject.ItemQuality)quality), wrongTable);
             HashSet<int> seen = Draw(plugin, source, 1024, "routing-");
-            Require(seen.SetEquals(new int[] { 1020, 1030, 1040 }) && wrongTable.compileCalls == 0
+            Require(seen.SetEquals(new int[] { 1030 }) && wrongTable.compileCalls == 0
                 && Table(kind).compileCalls == 1024 && PickupObjectDatabase.Instance.Objects.traversals == 0,
                 "WRONG_REWARD_TABLE", "kind=" + kind + " must use only its compiled reward table");
         }
@@ -202,17 +201,12 @@ namespace EtgMultiplayer
                 PickupObject pickup = PickupObjectDatabase.GetById(result.pickupId);
                 Require(EquipmentKind(pickup) == kind && result.kind == kind, "WRONG_KIND", "kind=" + kind);
                 int delta = (int)pickup.quality - (int)sourceQuality;
-                Require(delta >= -1 && delta <= 1, "TIER_TOO_FAR", "delta=" + delta);
                 if (delta < 0) lower++; else if (delta > 0) upper++; else same++;
             }
-            double expectedLower = sourceQuality == PickupObject.ItemQuality.COMMON ? 0 : 0.25;
-            double expectedUpper = sourceQuality == PickupObject.ItemQuality.S ? 0 : 0.15;
             Console.WriteLine("OBSERVED quality kind=" + kind + " source=" + sourceQuality
                 + " samples=" + samples + " lower=" + lower + " same=" + same + " upper=" + upper);
-            Require(Math.Abs(lower / (double)samples - expectedLower) < 0.035
-                && Math.Abs(upper / (double)samples - expectedUpper) < 0.035
-                && Math.Abs(same / (double)samples - (1 - expectedLower - expectedUpper)) < 0.035,
-                "QUALITY_PROBABILITY", "25/60/15 with COMMON/S boundary mass merged, tolerance=3.5 percentage points");
+            Require(lower == 0 && upper == 0 && same == samples,
+                "QUALITY_PROBABILITY", "strict 100% same-tier personal reward draw");
         }
         private static void ExactCopy(string mode)
         {
@@ -223,6 +217,10 @@ namespace EtgMultiplayer
             else if (mode == "kind4") source = CapturePickupState(Register(85, 4, PickupObject.ItemQuality.B));
             else if (mode == "master-round") source = CapturePickupState(Register(900, 2, PickupObject.ItemQuality.B));
             else if (mode == "spice") source.pickupId = GlobalItemIds.Spice;
+            else if (mode == "rat-elimentaler") source = CapturePickupState(Register(626, 1, PickupObject.ItemQuality.S));
+            else if (mode == "rat-cheese") source = CapturePickupState(Register(662, 3, PickupObject.ItemQuality.A));
+            else if (mode == "rat-sack") source = CapturePickupState(Register(663, 3, PickupObject.ItemQuality.A));
+            else if (mode == "rat-boots") source = CapturePickupState(Register(667, 2, PickupObject.ItemQuality.A));
             source.uses = 7;
             source.extra.Add("original-state");
             for (int replay = 0; replay < 8; replay++)
@@ -276,7 +274,7 @@ namespace EtgMultiplayer
                 PickupObject unlocked = PickupObjectDatabase.GetById(1000 + quality * 10);
                 unlocked.gameObject.trackable = new EncounterTrackable();
             }
-            Require(Draw(plugin, source, 1024, "encounter-").SetEquals(new int[] { 1020, 1030, 1040 })
+            Require(Draw(plugin, source, 1024, "encounter-").SetEquals(new int[] { 1030 })
                 && EncounterTrackable.checks > 0, "ENCOUNTER_PREREQUISITE", "locked candidate selected or unlocked candidate lost");
         }
         private static void EntryWeight(float weight)
@@ -285,7 +283,7 @@ namespace EtgMultiplayer
             PickupState source = Populate(2, 1);
             for (int quality = 2; quality <= 4; quality++)
                 Offer(Register(4000 + quality, 2, (PickupObject.ItemQuality)quality), Table(2)).weight = weight;
-            Require(Draw(plugin, source, 1024, "entry-weight-").SetEquals(new int[] { 1020, 1030, 1040 }),
+            Require(Draw(plugin, source, 1024, "entry-weight-").SetEquals(new int[] { 1030 }),
                 "NONPOSITIVE_WEIGHT_SELECTED", "weight=" + weight);
         }
         private static void AdditionalPrerequisites()
@@ -301,23 +299,25 @@ namespace EtgMultiplayer
                         new DungeonPrerequisite { fulfilled = failedIndex != 0 },
                         new DungeonPrerequisite { fulfilled = failedIndex != 1 } };
                 }
-            Require(Draw(plugin, source, 1024, "extra-prerequisites-").SetEquals(new int[] { 1020, 1030, 1040 }),
+            Require(Draw(plugin, source, 1024, "extra-prerequisites-").SetEquals(new int[] { 1030 }),
                 "ADDITIONAL_PREREQUISITE_SELECTED", "failed first or second prerequisite was ignored");
             Require(DungeonPrerequisite.checks > 0, "ADDITIONAL_PREREQUISITE_UNCHECKED", "no condition evaluated");
         }
         private static void EligibleEntries()
         {
             EtgMultiplayerPlugin plugin = Fresh();
-            PickupState source = Populate(2, 1);
+            PickupState source = Populate(2, 3);
+            int idx = 0;
             foreach (WeightedGameObject entry in Table(2).items)
             {
-                PickupObject.ItemQuality quality = entry.gameObject.pickup.quality;
-                entry.weight = quality == PickupObject.ItemQuality.C ? 0.001f : quality == PickupObject.ItemQuality.B ? 1f : 1000f;
-                if (quality == PickupObject.ItemQuality.B) entry.additionalPrerequisites = new DungeonPrerequisite[0];
-                if (quality == PickupObject.ItemQuality.A) entry.additionalPrerequisites = new DungeonPrerequisite[] {
+                if (entry.gameObject.pickup.quality != PickupObject.ItemQuality.B) continue;
+                entry.weight = idx == 0 ? 0.001f : idx == 1 ? 1f : 1000f;
+                if (idx == 1) entry.additionalPrerequisites = new DungeonPrerequisite[0];
+                if (idx == 2) entry.additionalPrerequisites = new DungeonPrerequisite[] {
                     new DungeonPrerequisite(), new DungeonPrerequisite() };
+                idx++;
             }
-            Require(Draw(plugin, source, 4096, "eligible-").SetEquals(new int[] { 1020, 1030, 1040 }),
+            Require(Draw(plugin, source, 4096, "eligible-").SetEquals(new int[] { 1030, 1031, 1032 }),
                 "ELIGIBLE_ENTRY_LOST", "positive weights and null/empty/all-true prerequisites remain eligible");
         }
         private static void CandidateFilters()
@@ -328,7 +328,7 @@ namespace EtgMultiplayer
             Offer(Register(4002, 1, PickupObject.ItemQuality.EXCLUDED), Table(1));
             Offer(Register(-1, 1, PickupObject.ItemQuality.B), Table(1));
             Offer(Register(65536, 1, PickupObject.ItemQuality.B), Table(1));
-            Require(Draw(plugin, source, 1024, "candidate-filters-").SetEquals(new int[] { 1020, 1030, 1040 }),
+            Require(Draw(plugin, source, 1024, "candidate-filters-").SetEquals(new int[] { 1030 }),
                 "INVALID_CANDIDATE", "candidate quality/id filters changed");
         }
         private static void DedupAndExhaustion()
@@ -393,11 +393,16 @@ namespace EtgMultiplayer
                 new KeyValuePair<string, Action>("passive-quality", delegate { Distribution(2, PickupObject.ItemQuality.B); }),
                 new KeyValuePair<string, Action>("active-quality", delegate { Distribution(3, PickupObject.ItemQuality.B); }),
                 new KeyValuePair<string, Action>("common-boundary", delegate { Distribution(1, PickupObject.ItemQuality.COMMON); }),
+                new KeyValuePair<string, Action>("d-boundary", delegate { Distribution(1, PickupObject.ItemQuality.D); }),
                 new KeyValuePair<string, Action>("s-boundary", delegate { Distribution(1, PickupObject.ItemQuality.S); }),
                 new KeyValuePair<string, Action>("slot0", delegate { ExactCopy("slot0"); }),
                 new KeyValuePair<string, Action>("kind4", delegate { ExactCopy("kind4"); }),
                 new KeyValuePair<string, Action>("master-round", delegate { ExactCopy("master-round"); }),
                 new KeyValuePair<string, Action>("spice-copy", delegate { ExactCopy("spice"); }),
+                new KeyValuePair<string, Action>("rat-elimentaler", delegate { ExactCopy("rat-elimentaler"); }),
+                new KeyValuePair<string, Action>("rat-cheese", delegate { ExactCopy("rat-cheese"); }),
+                new KeyValuePair<string, Action>("rat-sack", delegate { ExactCopy("rat-sack"); }),
+                new KeyValuePair<string, Action>("rat-boots", delegate { ExactCopy("rat-boots"); }),
                 new KeyValuePair<string, Action>("spice-candidate", SpiceCandidate),
                 new KeyValuePair<string, Action>("special-gun", delegate { SpecialSource(1, PickupObject.ItemQuality.SPECIAL); }),
                 new KeyValuePair<string, Action>("special-passive", delegate { SpecialSource(2, PickupObject.ItemQuality.SPECIAL); }),

@@ -54,6 +54,7 @@ namespace EtgMultiplayer
             if (original.kind == 4) return original;
             if (original.pickupId == GlobalItemIds.Spice) return original;
             if (PersonalLootDedupRules.IsStackableExactCopyPassive(original.pickupId)) return original;
+            if (PersonalLootDedupRules.IsRatChestExactCopyItem(original.pickupId)) return original;
             // 老板房的 **Master Round**（`Dungeon.BossMasteryTokenItemId`）不走个人重掷：
             // 原生 `RoomHandler.HandleBossClearReward`（`decompiled/Dungeonator/RoomHandler.cs:1431-1436`）
             // **只生成一个**共享基座、把 Master Round 作为其内容，而无伤判定是**房间级共享**的
@@ -127,11 +128,9 @@ namespace EtgMultiplayer
             {
                 uint seed = sessionEpoch * 31u + (uint)slot * 7919u + (uint)Math.Abs(token.GetHashCode());
                 System.Random random = new System.Random((int)(seed & 0x7fffffff));
-                // Independent quality draw around the source tier: mostly the
-                // same tier, sometimes one step down or up.
-                double qualityRoll = random.NextDouble();
-                if (qualityRoll < 0.25f && qualityValue > (int)PickupObject.ItemQuality.COMMON) qualityValue--;
-                else if (qualityRoll >= 0.85f && qualityValue < (int)PickupObject.ItemQuality.S) qualityValue++;
+                // Strict same-tier personal draw: a Black chest (S) always rolls S,
+                // Red (A) always rolls A, Green (B) always rolls B, Blue (C) always rolls C,
+                // Brown (D) always rolls D (never dipping into COMMON), etc.
                 List<int> pool = new List<int>();
                 List<int> freshPool = new List<int>();
                 List<int> unowned = new List<int>();
@@ -146,49 +145,45 @@ namespace EtgMultiplayer
                 GenericLootTable table = original.kind == 1 ? rewards.GunsLootTable : rewards.ItemsLootTable;
                 List<WeightedGameObject> compiled = table.GetCompiledRawItems();
                 int activeQuality = qualityValue;
-                for (int pass = 0; pass < 2; pass++)
+                foreach (WeightedGameObject entry in compiled)
                 {
-                    foreach (WeightedGameObject entry in compiled)
-                    {
-                        if (entry.weight <= 0f || entry.gameObject == null) continue;
-                        PickupObject candidate = entry.gameObject.GetComponent<PickupObject>();
-                        if (candidate == null || candidate.PickupObjectId < 0) continue;
-                        if (EquipmentKind(candidate) != original.kind) continue;
-                        if (candidate is SpiceItem) continue;
-                        if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
-                            || candidate.quality == PickupObject.ItemQuality.SPECIAL) continue;
-                        if ((int)candidate.quality != activeQuality) continue;
-                        EncounterTrackable trackable = candidate.GetComponent<EncounterTrackable>();
-                        if (trackable != null && !trackable.PrerequisitesMet()) continue;
-                        bool prerequisitesMet = true;
-                        if (entry.additionalPrerequisites != null)
-                            foreach (DungeonPrerequisite prerequisite in entry.additionalPrerequisites)
-                                if (!prerequisite.CheckConditionsFulfilled())
-                                {
-                                    prerequisitesMet = false;
-                                    break;
-                                }
-                        if (!prerequisitesMet) continue;
-                        int candidateId = candidate.PickupObjectId;
-                        bool stackable = PersonalLootDedupRules.IsStackableExactCopyPassive(candidateId);
-                        bool isFresh = !RolledForAnySlot(rolled, candidateId);
-                        bool isUnowned = stackable || !owned.Contains(candidateId);
-                        bool isUnseen = stackable || seenBySlot == null || !seenBySlot.Contains(candidateId);
-                        pool.Add(candidateId);
-                        if (isFresh) freshPool.Add(candidateId);
-                        if (isUnowned)
-                        {
-                            unowned.Add(candidateId);
-                            if (isFresh) freshUnowned.Add(candidateId);
-                            if (isUnseen)
+                    if (entry.weight <= 0f || entry.gameObject == null) continue;
+                    PickupObject candidate = entry.gameObject.GetComponent<PickupObject>();
+                    if (candidate == null || candidate.PickupObjectId < 0
+                        || candidate.PickupObjectId > ushort.MaxValue) continue;
+                    if (EquipmentKind(candidate) != original.kind) continue;
+                    if (candidate is SpiceItem) continue;
+                    if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
+                        || candidate.quality == PickupObject.ItemQuality.SPECIAL) continue;
+                    if ((int)candidate.quality != activeQuality) continue;
+                    EncounterTrackable trackable = candidate.GetComponent<EncounterTrackable>();
+                    if (trackable != null && !trackable.PrerequisitesMet()) continue;
+                    bool prerequisitesMet = true;
+                    if (entry.additionalPrerequisites != null)
+                        foreach (DungeonPrerequisite prerequisite in entry.additionalPrerequisites)
+                            if (!prerequisite.CheckConditionsFulfilled())
                             {
-                                unseenUnowned.Add(candidateId);
-                                if (isFresh) freshUnseenUnowned.Add(candidateId);
+                                prerequisitesMet = false;
+                                break;
                             }
+                    if (!prerequisitesMet) continue;
+                    int candidateId = candidate.PickupObjectId;
+                    bool stackable = PersonalLootDedupRules.IsStackableExactCopyPassive(candidateId);
+                    bool isFresh = !RolledForAnySlot(rolled, candidateId);
+                    bool isUnowned = stackable || !owned.Contains(candidateId);
+                    bool isUnseen = stackable || seenBySlot == null || !seenBySlot.Contains(candidateId);
+                    pool.Add(candidateId);
+                    if (isFresh) freshPool.Add(candidateId);
+                    if (isUnowned)
+                    {
+                        unowned.Add(candidateId);
+                        if (isFresh) freshUnowned.Add(candidateId);
+                        if (isUnseen)
+                        {
+                            unseenUnowned.Add(candidateId);
+                            if (isFresh) freshUnseenUnowned.Add(candidateId);
                         }
                     }
-                    if (pool.Count > 0 || activeQuality == (int)baseQuality) break;
-                    activeQuality = (int)baseQuality;
                 }
                 List<int> selection = PersonalLootDedupRules.SelectCandidatePool(
                     freshUnseenUnowned, freshUnowned, unseenUnowned, unowned, freshPool, pool);

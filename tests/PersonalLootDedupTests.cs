@@ -160,8 +160,8 @@ namespace EtgMultiplayer
             {
                 int rolledGun = plugin.RollPersonalRewardState(gunSource, 1, "owned-gun-" + i).pickupId;
                 int rolledItem = plugin.RollPersonalRewardState(itemSource, 1, "owned-item-" + i).pickupId;
-                Require(rolledGun == 2022 || rolledGun == 2032 || rolledGun == 2042, "Owned gun rolled for slot 1: " + rolledGun);
-                Require(rolledItem == 3022 || rolledItem == 3032 || rolledItem == 3042, "Owned passive rolled for slot 1: " + rolledItem);
+                Require(rolledGun == 2032, "Expected strict same-tier unowned gun 2032 for slot 1, got: " + rolledGun);
+                Require(rolledItem == 3032, "Expected strict same-tier unowned passive 3032 for slot 1, got: " + rolledItem);
             }
             Console.WriteLine("PASS owned-exclusion");
 
@@ -263,6 +263,41 @@ namespace EtgMultiplayer
             Require(plugin.RollPersonalRewardState(commonSrc, 1, "stackable-candidate").pickupId == PersonalLootDedupRules.GlassGuonStoneId,
                 "Stackable candidate must stay selectable");
             Console.WriteLine("PASS stackable-exact-copy-passives");
+
+            // 10. Resourceful Rat chest 4-piece exclusive set preserves exact copy without pool traversal
+            int[] ratIds = new int[] {
+                PersonalLootDedupRules.ElimentalerId,
+                PersonalLootDedupRules.PartiallyEatenCheeseId,
+                PersonalLootDedupRules.ResourcefulSackId,
+                PersonalLootDedupRules.RatBootsId
+            };
+            foreach (int rid in ratIds)
+                Require(PersonalLootDedupRules.IsRatChestExactCopyItem(rid), "Expected Rat chest exact-copy id=" + rid);
+            Require(!PersonalLootDedupRules.IsRatChestExactCopyItem(2031), "Ordinary id must not be Rat chest exact-copy");
+            plugin = Fresh();
+            gunTable = GameManager.Instance.RewardManager.GunsLootTable;
+            itemTable = GameManager.Instance.RewardManager.ItemsLootTable;
+            Register(9001, 1, PickupObject.ItemQuality.S, gunTable);
+            Register(9002, 2, PickupObject.ItemQuality.A, itemTable);
+            Register(9003, 3, PickupObject.ItemQuality.A, itemTable);
+            for (int rIdx = 0; rIdx < ratIds.Length; rIdx++)
+            {
+                int rid = ratIds[rIdx];
+                byte rKind = rid == PersonalLootDedupRules.ElimentalerId ? (byte)1
+                    : rid == PersonalLootDedupRules.RatBootsId ? (byte)2 : (byte)3;
+                PickupObject.ItemQuality rQuality = rid == PersonalLootDedupRules.ElimentalerId
+                    ? PickupObject.ItemQuality.S : PickupObject.ItemQuality.A;
+                PickupObject ratObj = Register(rid, rKind, rQuality, rKind == 1 ? gunTable : itemTable);
+                PickupState ratState = CapturePickupState(ratObj);
+                int beforeGunCalls = gunTable.compileCalls;
+                int beforeItemCalls = itemTable.compileCalls;
+                for (int r = 0; r < 4; r++)
+                    Require(ReferenceEquals(ratState, plugin.RollPersonalRewardState(ratState, 1, "rat-" + rid)),
+                        "Rat chest item must return exact copy reference id=" + rid);
+                Require(gunTable.compileCalls == beforeGunCalls && itemTable.compileCalls == beforeItemCalls,
+                    "Rat chest exact copy must not traverse loot tables");
+            }
+            Console.WriteLine("PASS rat-chest-exact-copy-items");
 
             Console.WriteLine("SUMMARY PASS");
             return 0;
