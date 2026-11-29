@@ -1001,5 +1001,14 @@ namespace EtgMultiplayer
             return MinimapCoopRules.ShouldBlockClientRemoteTeleporterByNetworkState(
                 true, true, (state.flags & 1) != 0, state.enemies);
         }
+
+        internal bool IsNetworkRoomAuthoritativelyCleared(RoomHandler room)
+        {
+            if (room == null || room.area == null) return false;
+            if (!IsClient) return !room.IsSealed && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
+            NetworkRoom state;
+            if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) return false;
+            return (state.flags & 1) == 0 && state.enemies == 0;
+        }
     }
 }

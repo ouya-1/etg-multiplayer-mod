@@ -2438,8 +2438,7 @@ namespace EtgMultiplayer
                 {
                     if (fx.effect != null)
                         SpawnManager.SpawnVFX(fx.effect, (Vector3)point, Quaternion.identity);
-                    if (fx.doScreenShake && gm != null && gm.MainCameraController != null)
-                        gm.MainCameraController.DoScreenShake(fx.ss, point);
+                    // #20261129-9: Remote teammate corpse-explosion replay should not shake other players' cameras.
                     // 协同分支的**表现**那一半（伤害与玩法已经在权威端发生）：
                     //   * 护盾：在本端放一份同样的物件（静态防御物，客户端不跑伤害结算）；
                     //   * 补射：在本端照同一串原生调用造一发，但**立刻改成纯表现**——不打玩家、

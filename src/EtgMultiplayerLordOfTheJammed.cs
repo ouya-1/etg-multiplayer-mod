@@ -676,6 +676,8 @@ namespace EtgMultiplayer
         private void ResetLordOfTheJammedState(string reason)
         {
             lotjResetReason = reason;
+            lotjNextClientTriggerAt = 0f;
+            lotjLastClientTriggerCurse = int.MinValue;
             lotjPulseOutbox.Clear();
             lotjStateRevision = 0;
             lotjDecisions = 0;

@@ -57,6 +57,9 @@ namespace EtgMultiplayer
                 // （弹壳/碎屑）挡在距离计算之前；距离又挡在 `gameObject`/renderer 这些原生调用之前。
                 if (d == null || !d.IsPickupObject) continue;
                 tk2dBaseSprite drawn = d.sprite;
+                // #20261129-12: HealPlayerItem (e.g. Orange) renders on a child SimpleSpriteRotator
+                // rather than the root DebrisObject sprite; check child sprites before skipping.
+                if (drawn == null || !PickupHighlightDrawn(drawn)) drawn = ChildDrawnSpriteOf(d.transform);
                 if (drawn == null || !PickupHighlightDrawn(drawn)) continue;
                 Vector2 where = drawn.WorldCenter;
                 float squared = (position - where).sqrMagnitude;
