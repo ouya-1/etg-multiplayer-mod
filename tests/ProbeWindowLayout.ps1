@@ -100,6 +100,12 @@ function Select-ProbeWindowGrid {
         $clientHeight = 540
         $cellWidth = $clientWidth + $frameWidth
         $cellHeight = $clientHeight + $frameHeight
+        if ($env:ETGM_PROBE_COMPACT_WINDOW -eq '1' -and ($display.width -lt ($cellWidth * 2) -or $display.height -lt $cellHeight)) {
+            $clientWidth = 800
+            $clientHeight = 450
+            $cellWidth = $clientWidth + $frameWidth
+            $cellHeight = $clientHeight + $frameHeight
+        }
         if ($frameWidth -lt 1 -or $frameHeight -lt 1 -or
             $cellWidth -le $frameWidth -or $cellHeight -le $frameHeight -or
             $display.width -lt ($cellWidth * 2) -or $display.height -lt $cellHeight) {

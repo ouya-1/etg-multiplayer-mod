@@ -911,7 +911,7 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks.GetMethod("SimpleTurretUpdatePrefix")));
 
             MethodInfo projTrapTrigger = AccessTools.Method(typeof(ProjectileTrapController), "TriggerTrap",
-                new Type[] { typeof(BasicTrapController) });
+                new Type[] { typeof(SpeculativeRigidbody) });
             if (projTrapTrigger != null)
                 harmony.Patch(projTrapTrigger,
                     prefix: new HarmonyMethod(hooks.GetMethod("ProjectileTrapRescueGuardPrefix")));

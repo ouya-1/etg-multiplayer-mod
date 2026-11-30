@@ -2059,13 +2059,25 @@ namespace EtgMultiplayer
             {
                 CompanionController companion = go.GetComponent<CompanionController>();
                 proxy.canBePet = companion != null && companion.CanBePet;
-                if (proxy.canBePet)
+                if (proxy.canBePet && companion.specRigidbody != null)
                 {
                     SpeculativeRigidbody body = companion.specRigidbody;
-                    body.PrimaryPixelCollider.Regenerate(body.transform, body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
-                    body.HitboxPixelCollider.Regenerate(body.transform, body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
-                    proxy.petBodyOffset = body.UnitCenter - (Vector2)go.transform.position;
-                    proxy.petHitboxOffset = body.GetUnitCenter(ColliderType.HitBox) - (Vector2)go.transform.position;
+                    PixelCollider primary = body.PrimaryPixelCollider;
+                    PixelCollider hitbox = body.HitboxPixelCollider;
+                    if (primary != null)
+                    {
+                        primary.Regenerate(body.transform, body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
+                        proxy.petBodyOffset = primary.UnitCenter - (Vector2)go.transform.position;
+                    }
+                    if (hitbox != null)
+                    {
+                        hitbox.Regenerate(body.transform, body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
+                        proxy.petHitboxOffset = hitbox.UnitCenter - (Vector2)go.transform.position;
+                    }
+                    else if (primary != null)
+                    {
+                        proxy.petHitboxOffset = proxy.petBodyOffset;
+                    }
                 }
                 return;
             }
@@ -2075,9 +2087,13 @@ namespace EtgMultiplayer
                 if (orbital.shootProjectile != null && orbital.specRigidbody != null)
                 {
                     SpeculativeRigidbody body = orbital.specRigidbody;
-                    body.PrimaryPixelCollider.Regenerate(body.transform,
-                        body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
-                    proxy.orbitalCenterOffset = body.UnitCenter - (Vector2)go.transform.position;
+                    PixelCollider primary = body.PrimaryPixelCollider;
+                    if (primary != null)
+                    {
+                        primary.Regenerate(body.transform,
+                            body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
+                        proxy.orbitalCenterOffset = primary.UnitCenter - (Vector2)go.transform.position;
+                    }
                 }
                 proxy.shouldRotate = orbital.shouldRotate;
                 if (orbital.orbitDegreesPerSecond > 0f) proxy.orbitSpeed = orbital.orbitDegreesPerSecond;

@@ -996,7 +996,7 @@ function Assert-ProbeHealth {
             if (((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -ge 90) {
                 throw "FRAME_HEARTBEAT_STALLED $($owner.Role)$(Get-ProbeStallDetail -Runtime $owner.Runtime)"
             }
-        } elseif (((Get-Date) - $owner.Start).TotalSeconds -ge 30) {
+        } elseif (((Get-Date) - $owner.Start).TotalSeconds -ge $(if ($env:ETGM_PROBE_STARTUP_SECONDS) { [int]$env:ETGM_PROBE_STARTUP_SECONDS } else { 30 })) {
             throw "STARTUP_NO_FRAME_HEARTBEAT $($owner.Role)"
         }
     }
