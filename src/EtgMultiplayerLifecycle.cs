@@ -345,6 +345,7 @@ namespace EtgMultiplayer
                     plugin.convictEndingReplay.NativeVictoryReached = true;
                 return false;
             }
+            if (plugin.TryAdvanceToNextQueuedPast()) return false;
             plugin.PublishHostVictoryOutcome();
             plugin.RequestVictorySettlement(nativeVictoryPage: true);
             return true;
@@ -368,7 +369,11 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.coordinatedRestart) return true;
-            if (!plugin.IsClient) plugin.RestartToFoyer();
+            if (!plugin.IsClient)
+            {
+                plugin.ResetSequentialPastQueue();
+                plugin.RestartToFoyer();
+            }
             return false;
         }
 
