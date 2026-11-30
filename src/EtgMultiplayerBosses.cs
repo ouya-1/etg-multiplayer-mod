@@ -1967,7 +1967,19 @@ namespace EtgMultiplayer
             // `EtgMultiplayerBossDeathView.ClearBossDeathView` 的 `OverridePosition == applied` 同形）。
             // 本节引方法名不引行号：行号会随无关改动漂移，已经因此错过一次。
             if (clientBossIntro) return;
-            if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
+            bool deathViewOwns = bossDeathView != null;
+            if (!deathViewOwns && !gm.IsPaused)
+            {
+                // #22: Always restore player camera tracking when the host releases
+                // manual boss camera control (e.g. after DemonWall dies), even if
+                // OverridePosition was nudged or savedManual was transiently true.
+                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual)
+                    camera.OverridePosition = bossCameraLeaseSavedPosition;
+                if (camera.ManualControl)
+                    camera.SetManualControl(false, false);
+                camera.StartTrackingPlayer();
+            }
+            else if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
             {
                 camera.OverridePosition = bossCameraLeaseSavedPosition;
                 if (camera.ManualControl)
@@ -1975,7 +1987,7 @@ namespace EtgMultiplayer
                 if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
             }
             LogBoth("BOSS-CAMERA-LEASE release frames=" + bossCameraLeaseFrames
-                + " restored=" + (bossCameraLeaseSavedManual ? 1 : 0));
+                + " restored=" + (deathViewOwns ? (bossCameraLeaseSavedManual ? 1 : 0) : 0));
         }
 
         // #621：「客机看不到 boss 血条」。这条链路有好几个静默早退点
