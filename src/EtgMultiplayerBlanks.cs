@@ -676,6 +676,7 @@ namespace EtgMultiplayer
             if ((packet[6] & BlankFlagRelay) != 0) { blankInvalidDatagrams++; return; }
             Peer connection;
             if (!peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0) return;
+            if (IsCoopDown(connection.assignedSlot)) return;
             uint txn = BitConverter.ToUInt32(packet, 24);
             if (txn == 0) { blankInvalidDatagrams++; return; }
             float x = BitConverter.ToSingle(packet, 8), y = BitConverter.ToSingle(packet, 12);

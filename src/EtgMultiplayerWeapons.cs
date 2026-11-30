@@ -462,7 +462,7 @@ namespace EtgMultiplayer
                     catch (Exception) { }
                 }
                 Gun gun = player != null ? player.CurrentGun : null;
-                if (gun != null) gunId = ToWireGunId(gun.PickupObjectId);
+                if (gun != null) gunId = ToWireGunId(EffectiveGunPickupId(gun));
                 if (gunId != NoRemoteGun)
                 {
                     gunInHand = gun;
@@ -507,7 +507,7 @@ namespace EtgMultiplayer
                 // values standing in for it).  CurrentSecondaryGun is the native reading: it is null
                 // unless the native inventory is actually dual-wielding.
                 Gun secondary = player != null ? player.CurrentSecondaryGun : null;
-                if (gunId != NoRemoteGun && secondary != null) secondaryGunId = ToWireGunId(secondary.PickupObjectId);
+                if (gunId != NoRemoteGun && secondary != null) secondaryGunId = ToWireGunId(EffectiveGunPickupId(secondary));
                 if (secondaryGunId != NoRemoteGun)
                 {
                     secondaryInHand = secondary;
@@ -974,7 +974,7 @@ namespace EtgMultiplayer
                 // carries the mutable sample (sprite/aim/hand/phase), so a receiver can never draw a
                 // pair member from a primary-gun stand-in.
                 Gun secondary = player != null ? player.CurrentSecondaryGun : null;
-                if (gunId != NoRemoteGun && secondary != null) secondaryGunId = ToWireGunId(secondary.PickupObjectId);
+                if (gunId != NoRemoteGun && secondary != null) secondaryGunId = ToWireGunId(EffectiveGunPickupId(secondary));
                 if (secondaryGunId != NoRemoteGun)
                 {
                     secondaryPresent = true;

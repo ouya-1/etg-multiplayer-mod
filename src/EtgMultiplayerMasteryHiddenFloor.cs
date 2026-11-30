@@ -9344,6 +9344,10 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null) return;
+            // GhostBlankPrefix suppresses DoGhostBlank for downed network ghosts (so the 5s cooldown
+            // is never armed); Harmony postfixes still execute when a prefix returns false, so we
+            // must explicitly bail here to prevent infinite ghost blanks on teammates' screens.
+            if (IsNetworkGhost(__instance) || __instance.IsGhost || plugin.localDowned) return;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             bool isLocal = primary != null && __instance == primary;
             if (!MasteryHiddenFloorRules.ShouldEmitLocalMicroBlank(
