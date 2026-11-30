@@ -1315,6 +1315,7 @@ namespace EtgMultiplayer
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
         private const uint SWP_NOSIZE = 0x1;
         private const uint SWP_NOACTIVATE = 0x10;
+        private const uint SWP_SHOWWINDOW = 0x40;
         private static readonly IntPtr HWND_BOTTOM = (IntPtr)1;
 
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -1334,12 +1335,15 @@ namespace EtgMultiplayer
         // EnumWindows is running.
         private EnumWindowsProc windowLookupProc;
         private IntPtr windowLookupResult;
+        private IntPtr windowLookupHiddenFallback;
         private IntPtr FindOwnWindowHandle()
         {
             windowLookupResult = IntPtr.Zero;
+            windowLookupHiddenFallback = IntPtr.Zero;
             if (windowLookupProc == null) windowLookupProc = WindowLookup;
             EnumWindows(windowLookupProc, (IntPtr)(long)Process.GetCurrentProcess().Id);
             if (windowLookupResult != IntPtr.Zero) return windowLookupResult;
+            if (windowLookupHiddenFallback != IntPtr.Zero) return windowLookupHiddenFallback;
             return Process.GetCurrentProcess().MainWindowHandle;
         }
 
@@ -1348,7 +1352,12 @@ namespace EtgMultiplayer
             uint owner;
             GetWindowThreadProcessId(hWnd, out owner);
             if (owner != (uint)lParam.ToInt64()) return true;
-            if (!IsWindowVisible(hWnd) || GetWindowTextLength(hWnd) == 0) return true;
+            if (GetWindowTextLength(hWnd) == 0) return true;
+            if (!IsWindowVisible(hWnd))
+            {
+                if (windowLookupHiddenFallback == IntPtr.Zero) windowLookupHiddenFallback = hWnd;
+                return true;
+            }
             windowLookupResult = hWnd;
             return false;
         }
@@ -7089,7 +7098,7 @@ namespace EtgMultiplayer
         {
             if (!wantWindow) return;
             float t = Time.realtimeSinceStartup;
-            if (t > WindowForceSeconds) return;
+            if (t > WindowForceSeconds && (!wantWindowPosition || windowPlacedLogged)) return;
 
             try
             {
@@ -7107,7 +7116,9 @@ namespace EtgMultiplayer
                         // order.  The previous HWND_TOP placement made every
                         // test instance jump in front of the user's fullscreen
                         // applications; a test window must never cover them.
-                        SetWindowPos(hwnd, HWND_BOTTOM, winX, winY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                        uint flags = SWP_NOSIZE | SWP_NOACTIVATE;
+                        if (!IsWindowVisible(hwnd)) flags |= SWP_SHOWWINDOW;
+                        SetWindowPos(hwnd, HWND_BOTTOM, winX, winY, 0, 0, flags);
                         if (!windowPlacedLogged)
                         {
                             windowPlacedLogged = true;
