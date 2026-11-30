@@ -274,7 +274,10 @@ namespace EtgMultiplayer
             }
         }
 
+        private static readonly FieldInfo BraveRandomGenField =
+            AccessTools.Field(typeof(BraveRandom), "m_generationRandom");
         private UnityEngine.Random.State npcShopSavedRandomState;
+        private System.Random npcShopSavedBraveRandom;
         private bool npcShopRandomSalted;
 
         public static void NpcShopSetupPrefix(BaseShopController __instance, out bool __state)
@@ -294,7 +297,16 @@ namespace EtgMultiplayer
                     int pidSalt = plugin.participantId.GetHashCode();
                     int posSalt = Mathf.RoundToInt(__instance.transform.position.x * 31f)
                         ^ Mathf.RoundToInt(__instance.transform.position.y * 131f);
-                    UnityEngine.Random.InitState(Environment.TickCount ^ slotSalt ^ pidSalt ^ posSalt);
+                    int seed = Environment.TickCount ^ slotSalt ^ pidSalt ^ posSalt;
+                    UnityEngine.Random.InitState(seed);
+                    // #24: In seeded co-op (GameManager.Instance.IsSeeded == true), BaseShopController.DoSetup
+                    // rolls Blacksmith & shop items via BraveRandom.m_generationRandom (System.Random), not
+                    // UnityEngine.Random. Salt m_generationRandom per player/shop and restore in Finalizer.
+                    if (BraveRandomGenField != null)
+                    {
+                        plugin.npcShopSavedBraveRandom = BraveRandomGenField.GetValue(null) as System.Random;
+                        BraveRandomGenField.SetValue(null, new System.Random(seed));
+                    }
                     plugin.npcShopRandomSalted = true;
                 }
             }
@@ -308,6 +320,9 @@ namespace EtgMultiplayer
                 if (plugin.npcShopRandomSalted)
                 {
                     UnityEngine.Random.state = plugin.npcShopSavedRandomState;
+                    if (BraveRandomGenField != null && plugin.npcShopSavedBraveRandom != null)
+                        BraveRandomGenField.SetValue(null, plugin.npcShopSavedBraveRandom);
+                    plugin.npcShopSavedBraveRandom = null;
                     plugin.npcShopRandomSalted = false;
                 }
                 plugin.npcShopRecoverySetup = __state;
