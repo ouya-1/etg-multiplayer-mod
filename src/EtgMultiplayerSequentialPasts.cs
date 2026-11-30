@@ -282,7 +282,10 @@ namespace EtgMultiplayer
 
         private void NotifyHostCustomLevelLoadedForSequentialPast(string custom)
         {
-            if (IsClient || !hosting || string.IsNullOrEmpty(custom)) return;
+            // Stress-test fix (#25): When AdvanceToNextQueuedPastCR already dequeued the
+            // next entry and invoked LoadCustomLevel(next.scene), do not dequeue a second
+            // same-character teammate from the remaining queue.
+            if (IsClient || !hosting || hostSequentialPastTransitioning || string.IsNullOrEmpty(custom)) return;
             if (custom == "tt_bullethell" && !GameManager.IsGunslingerPast)
             {
                 if (hostSequentialPastQueue.Count > 0)

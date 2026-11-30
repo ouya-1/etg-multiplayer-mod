@@ -87,20 +87,27 @@ namespace EtgMultiplayer
             }
         }
 
+        internal static bool IsTransientStatusVfxName(string goName, string collectionName)
+        {
+            if (!string.IsNullOrEmpty(collectionName)
+                && collectionName.IndexOf("VFX", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            if (!string.IsNullOrEmpty(goName)
+                && (goName.StartsWith("VFX_", StringComparison.OrdinalIgnoreCase)
+                    || goName.IndexOf("Status", StringComparison.OrdinalIgnoreCase) >= 0
+                    || goName.IndexOf("Poison", StringComparison.OrdinalIgnoreCase) >= 0
+                    || goName.IndexOf("Fire", StringComparison.OrdinalIgnoreCase) >= 0
+                    || goName.IndexOf("Freeze", StringComparison.OrdinalIgnoreCase) >= 0))
+                return true;
+            return false;
+        }
+
         private static bool IsTransientStatusVfxRenderer(Renderer renderer, tk2dBaseSprite sprite)
         {
             if (renderer == null) return true;
-            if (sprite != null && sprite.Collection != null
-                && sprite.Collection.name.IndexOf("VFX", StringComparison.OrdinalIgnoreCase) >= 0)
-                return true;
-            string goName = renderer.gameObject != null ? renderer.gameObject.name : "";
-            if (goName.StartsWith("VFX_", StringComparison.OrdinalIgnoreCase)
-                || goName.IndexOf("Status", StringComparison.OrdinalIgnoreCase) >= 0
-                || goName.IndexOf("Poison", StringComparison.OrdinalIgnoreCase) >= 0
-                || goName.IndexOf("Fire", StringComparison.OrdinalIgnoreCase) >= 0
-                || goName.IndexOf("Freeze", StringComparison.OrdinalIgnoreCase) >= 0)
-                return true;
-            return false;
+            string colName = sprite != null && sprite.Collection != null ? sprite.Collection.name : null;
+            string goName = renderer.gameObject != null ? renderer.gameObject.name : null;
+            return IsTransientStatusVfxName(goName, colName);
         }
 
         internal static tk2dBaseSprite AuthoredShadow(AIActor actor)
