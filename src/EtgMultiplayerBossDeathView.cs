@@ -160,8 +160,13 @@ namespace EtgMultiplayer
                 && bossDeathCamera.OverridePosition == bossDeathAppliedPosition;
             if (owned)
             {
-                bossDeathCamera.SetManualControl(bossDeathSavedManual, false);
+                bool restoreManual = bossDeathSavedManual;
+                if (restoreManual && !clientBossIntro && !bossCameraLeaseApplied && !bossHostManualCamera
+                    && (!GameManager.HasInstance || !GameManager.Instance.IsPaused))
+                    restoreManual = false;
+                bossDeathCamera.SetManualControl(restoreManual, false);
                 bossDeathCamera.OverridePosition = bossDeathSavedPosition;
+                if (!restoreManual) bossDeathCamera.StartTrackingPlayer();
                 if (bossDeathCamera.OverrideZoomScale == bossDeathAppliedZoom)
                     bossDeathCamera.OverrideZoomScale = bossDeathSavedZoom;
                 if (bossDeathCamera.CurrentZoomScale == bossDeathAppliedCurrentZoom)

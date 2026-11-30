@@ -138,8 +138,26 @@ namespace EtgMultiplayer
 
         public static bool ReadClientSpecialPitImmunity(bool immune, PlayerController player)
         {
+            if (immune) return true;
             ClientSpecialPit scope = clientSpecialPitScope;
-            return immune || scope != null && scope.player == player && scope.data == GameManager.Instance.Dungeon.data;
+            if (scope != null && scope.player == player && scope.data == GameManager.Instance.Dungeon.data)
+                return true;
+            // #9: On R&G Dept (4.5 floor, OFFICEGEON), HelicopterDeathController.HandleFlightPitfall
+            // only sets LevelToLoadOnPitfall="tt_forge" on the host. Grant pitfall immunity to clients
+            // jumping off the cleared boss roof so they never take pitfall damage.
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.IsClient && player != null
+                && GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && GameManager.Instance.Dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.OFFICEGEON
+                && player.CurrentRoom != null && player.CurrentRoom.area != null
+                && player.CurrentRoom.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
+            {
+                NetworkRoom state;
+                int key = NetworkRoomKey(player.CurrentRoom.area.basePosition);
+                if (!plugin.networkRooms.TryGetValue(key, out state) || ((state.flags & 1) == 0 && state.enemies <= 0))
+                    return true;
+            }
+            return false;
         }
 
         public static string FilterClientPitfallDestination(string destination)

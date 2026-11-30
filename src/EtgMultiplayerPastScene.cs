@@ -753,12 +753,86 @@ namespace EtgMultiplayer
             plugin.PublishPastScene(frame, true);
         }
 
+        private bool clientEndingAnthemPlayed;
+        private bool hostEndingWatchdogActive;
+
         public static bool PastSceneCreditsPrefix(ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.pastSceneActive || !plugin.IsClient) return true;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (!plugin.IsClient)
+            {
+                // #12/#13: Stop boss music loop (e.g. Play_MUS_Lich_Transition_01) when
+                // TimeTube credits begin so the ending anthem plays cleanly without being
+                // overwritten, and arm a settlement watchdog for Double Lich / Lich endings.
+                if (plugin.bossMusicPlaying)
+                {
+                    plugin.bossMusicPlaying = false;
+                    plugin.bossMusicTrack = "";
+                    plugin.bossMusicVictoryEnding = true;
+                    plugin.bossMusicStops++;
+                    plugin.bossMusicNextSendAt = 0f;
+                }
+                if (!plugin.hostEndingWatchdogActive)
+                {
+                    plugin.hostEndingWatchdogActive = true;
+                    plugin.StartCoroutine(plugin.HostEndingSettlementWatchdogCR(plugin.hostFloorCounter, plugin.sessionEpoch));
+                }
+                return true;
+            }
+            if (!plugin.pastSceneActive) return true;
             __result = PastSceneNoLocalDirector();
             return false;
+        }
+
+        private IEnumerator HostEndingSettlementWatchdogCR(int floorAtStart, uint epochAtStart)
+        {
+            try
+            {
+                // Wait for TimeTube credits to start and finish.
+                float waitStart = 0f;
+                while (waitStart < 15f && !TimeTubeCreditsController.IsTimeTubing)
+                {
+                    if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart)
+                        yield break;
+                    waitStart += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                while (TimeTubeCreditsController.IsTimeTubing)
+                {
+                    if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart)
+                        yield break;
+                    yield return null;
+                }
+                // After TimeTube credits end, vanilla HandlePastBeingShot takes ~18s to open
+                // Ammonomicon victory page. Wait up to 22s; if settlement still hasn't opened,
+                // force-open victory settlement so host and clients never stall (#13).
+                float postWait = 0f;
+                while (postWait < 22f)
+                {
+                    if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart
+                        || settlementPending || settlementFinalized || victorySettlementRequested)
+                        yield break;
+                    postWait += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                if (sessionStarted && !IsClient && hostFloorCounter == floorAtStart && sessionEpoch == epochAtStart
+                    && !settlementPending && !settlementFinalized && !victorySettlementRequested)
+                {
+                    LogBoth("ENDING-WATCHDOG: forcing victory settlement after Lich/Past credits completed.");
+                    if (AmmonomiconController.Instance != null)
+                        AmmonomiconController.Instance.OpenAmmonomicon(true, true);
+                    else
+                    {
+                        PublishHostVictoryOutcome();
+                        RequestVictorySettlement(nativeVictoryPage: true);
+                    }
+                }
+            }
+            finally
+            {
+                hostEndingWatchdogActive = false;
+            }
         }
 
         public static bool PastSceneRestartPrefix(QuickRestartOptions options)
@@ -1909,7 +1983,26 @@ namespace EtgMultiplayer
             panel.RelativePosition = new Vector3(frame.Values[2], frame.Values[3], frame.Values[4]);
             panel.ScrollPadding = new RectOffset(0, 0, (int)frame.Values[5], (int)frame.Values[6]);
             panel.ScrollPosition = new Vector2(frame.Values[0], frame.Values[1]);
-            TimeTubeCreditsController.IsTimeTubing = frame.Values[7] != 0f;
+            bool nowTimeTubing = frame.Values[7] != 0f;
+            if (nowTimeTubing && !clientEndingAnthemPlayed)
+            {
+                clientEndingAnthemPlayed = true;
+                try
+                {
+                    if (GameManager.HasInstance)
+                    {
+                        GameManager.Instance.FlushMusicAudio();
+                        AkSoundEngine.PostEvent("Play_MUS_Anthem_Winner_Short_01", GameManager.Instance.gameObject);
+                        AkSoundEngine.PostEvent("Play_ENV_time_shatter_01", GameManager.Instance.gameObject);
+                    }
+                }
+                catch { }
+            }
+            else if (!nowTimeTubing)
+            {
+                clientEndingAnthemPlayed = false;
+            }
+            TimeTubeCreditsController.IsTimeTubing = nowTimeTubing;
             foreach (string name in new[] { "CreditsTopBar", "CreditsBottomBar" })
             {
                 Transform bar = manager.Find(name);
@@ -1935,7 +2028,11 @@ namespace EtgMultiplayer
             camera.clearFlags = (CameraClearFlags)(int)frame.Values[16];
             camera.backgroundColor = new Color(frame.Values[17], frame.Values[18], frame.Values[19], frame.Values[20]);
             camera.enabled = frame.Visible;
-            Pixelator.Instance.AdditionalPreBGCamera = camera;
+            if (Pixelator.HasInstance)
+            {
+                if (frame.Visible) Pixelator.Instance.AdditionalPreBGCamera = camera;
+                else if (Pixelator.Instance.AdditionalPreBGCamera == camera) Pixelator.Instance.AdditionalPreBGCamera = null;
+            }
         }
 
         private void ApplyArkSceneFollowers(bool hidden)

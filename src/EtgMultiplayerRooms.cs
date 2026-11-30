@@ -635,27 +635,61 @@ namespace EtgMultiplayer
             }
         }
 
+        private static readonly FieldInfo GenericIntroTriggeredField =
+            AccessTools.Field(typeof(GenericIntroDoer), "m_hasTriggered");
+
         private void ActivateRemoteBossZone(int slot, RoomHandler room)
         {
-            if (room.bossTriggerZones == null || GameManager.Instance.PreventPausing || BossAssemblyHolding(room)) return;
+            if (room == null || GameManager.Instance.PreventPausing || BossAssemblyHolding(room)) return;
             SpeculativeRigidbody target;
             if (!remoteTargetBodies.TryGetValue(slot, out target) || target == null) return;
             Vector2 position = target.UnitCenter;
-            foreach (BossTriggerZone zone in room.bossTriggerZones)
+            if (room.bossTriggerZones != null)
             {
-                if (zone == null || zone.HasTriggered || zone.specRigidbody == null) continue;
-                Vector2 min = zone.specRigidbody.UnitBottomLeft, max = zone.specRigidbody.UnitTopRight;
-                if (position.x < min.x || position.x > max.x || position.y < min.y || position.y > max.y) continue;
+                foreach (BossTriggerZone zone in room.bossTriggerZones)
+                {
+                    if (zone == null || zone.HasTriggered || zone.specRigidbody == null) continue;
+                    Vector2 min = zone.specRigidbody.UnitBottomLeft, max = zone.specRigidbody.UnitTopRight;
+                    if (position.x < min.x || position.x > max.x || position.y < min.y || position.y > max.y) continue;
+                    foreach (EnemyState state in enemyStates.Values)
+                    {
+                        AIActor actor = state.actor;
+                        if (actor == null || actor.ParentRoom != room) continue;
+                        GenericIntroDoer intro = actor.GetComponent<GenericIntroDoer>();
+                        if (intro == null || intro.triggerType != GenericIntroDoer.TriggerType.BossTriggerZone) continue;
+                        ObjectVisibilityManager visibility = intro.GetComponent<ObjectVisibilityManager>();
+                        if (visibility != null) visibility.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
+                        remoteRoomEntryDepth++;
+                        try { intro.TriggerSequence(GameManager.Instance.PrimaryPlayer); zone.HasTriggered = true; }
+                        finally { remoteRoomEntryDepth--; }
+                        break;
+                    }
+                }
+            }
+            // #9/#18: When a client enters a boss room first (e.g. R&G Dept 4.5 floor Helicopter
+            // or multi-phase boss room when host is downed), trigger any PlayerEnteredRoom / unstarted
+            // GenericIntroDoer so the boss wakes up instead of standing frozen.
+            if (room.area != null && room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
+            {
                 foreach (EnemyState state in enemyStates.Values)
                 {
                     AIActor actor = state.actor;
-                    if (actor == null || actor.ParentRoom != room) continue;
+                    if (actor == null || actor.ParentRoom != room || actor.IsGone
+                        || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
                     GenericIntroDoer intro = actor.GetComponent<GenericIntroDoer>();
-                    if (intro == null || intro.triggerType != GenericIntroDoer.TriggerType.BossTriggerZone) continue;
+                    if (intro == null) continue;
+                    bool triggered = GenericIntroTriggeredField != null && (bool)GenericIntroTriggeredField.GetValue(intro);
+                    if (triggered) continue;
+                    bool isHeli = actor.GetComponent<HelicopterIntroDoer>() != null;
+                    bool isMultiPhase = actor.GetComponent<MetalGearRatIntroDoer>() != null
+                        || actor.GetComponent<MegalichIntroDoer>() != null
+                        || actor.GetComponent<InfinilichIntroDoer>() != null
+                        || actor.GetComponent<AdvancedDraGunIntroDoer>() != null;
+                    if (!isHeli && !(isMultiPhase && localDowned)) continue;
                     ObjectVisibilityManager visibility = intro.GetComponent<ObjectVisibilityManager>();
                     if (visibility != null) visibility.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
                     remoteRoomEntryDepth++;
-                    try { intro.TriggerSequence(GameManager.Instance.PrimaryPlayer); zone.HasTriggered = true; }
+                    try { intro.TriggerSequence(GameManager.Instance.PrimaryPlayer); }
                     finally { remoteRoomEntryDepth--; }
                     break;
                 }

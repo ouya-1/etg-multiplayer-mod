@@ -71,17 +71,36 @@ namespace EtgMultiplayer
                     || source.renderer == null || source.renderer.sharedMaterial == null || source.IsOutlineSprite)
                     throw new InvalidOperationException("DemonWall sprite resource unavailable: " + (Part)i);
             }
-            // Do not silently omit an unexpected native sprite or particle renderer.
+            // Do not silently omit an unexpected native sprite or particle renderer,
+            // but ignore transient status/debuff VFX children (e.g. VFX_Poison_Status)
+            // attached dynamically during combat so death capture never aborts (#22).
             foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
             {
                 tk2dBaseSprite sprite = renderer.GetComponent<tk2dBaseSprite>();
                 if (sprite != null && sprite.IsOutlineSprite && sprite.renderer == renderer) continue;
+                if (IsTransientStatusVfxRenderer(renderer, sprite)) continue;
                 bool found = false;
                 foreach (tk2dBaseSprite source in sources)
                     if (source != null && source.renderer == renderer) { found = true; break; }
                 if (!found) throw new InvalidOperationException(
                     "DemonWall renderer not represented: " + DescribeRenderer(renderer));
             }
+        }
+
+        private static bool IsTransientStatusVfxRenderer(Renderer renderer, tk2dBaseSprite sprite)
+        {
+            if (renderer == null) return true;
+            if (sprite != null && sprite.Collection != null
+                && sprite.Collection.name.IndexOf("VFX", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            string goName = renderer.gameObject != null ? renderer.gameObject.name : "";
+            if (goName.StartsWith("VFX_", StringComparison.OrdinalIgnoreCase)
+                || goName.IndexOf("Status", StringComparison.OrdinalIgnoreCase) >= 0
+                || goName.IndexOf("Poison", StringComparison.OrdinalIgnoreCase) >= 0
+                || goName.IndexOf("Fire", StringComparison.OrdinalIgnoreCase) >= 0
+                || goName.IndexOf("Freeze", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            return false;
         }
 
         internal static tk2dBaseSprite AuthoredShadow(AIActor actor)

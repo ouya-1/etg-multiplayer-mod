@@ -67,6 +67,10 @@ namespace EtgMultiplayer
             System.Reflection.MethodInfo dragunRestrict = AccessTools.Method(typeof(DraGunController), "PlayerMovementRestrictor");
             if (dragunRestrict != null)
                 harmony.Patch(dragunRestrict, prefix: new HarmonyMethod(hooks, "DragunMovementRestrictorPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(DemonWallController), "Update"),
+                prefix: new HarmonyMethod(hooks, "DemonWallUpdatePrefix"));
+            harmony.Patch(AccessTools.Method(typeof(DemonWallController), "PlayerEnteredRoom"),
+                prefix: new HarmonyMethod(hooks, "DemonWallPlayerEnteredPrefix"));
             harmony.Patch(typeof(RoomHandler).GetMethod("PlayerEnter"),
                 prefix: new HarmonyMethod(hooks.GetMethod("BossRoomEntryPrefix")));
             foreach (Type type in new Type[] { typeof(GenericIntroDoer), typeof(GatlingGullIntroDoer) })
@@ -270,8 +274,36 @@ namespace EtgMultiplayer
             InfinilichIntroDoer infinilichIntro = ___m_aiActor.GetComponent<InfinilichIntroDoer>();
             if (infinilichIntro != null && !infinilichIntro.IsIntroFinished) return false;
             HelicopterIntroDoer heliIntro = ___m_aiActor.GetComponent<HelicopterIntroDoer>();
-            if (heliIntro != null && !heliIntro.IsIntroFinished) return false;
+            if (heliIntro != null && !heliIntro.IsIntroFinished)
+            {
+                // #9: If a client already engaged/damaged Agunim on R&G Dept (4.5 floor)
+                // before the host walked in, do not keep the boss frozen indefinitely.
+                if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth())
+                    return true;
+                return false;
+            }
             return true;
+        }
+
+        public static bool DemonWallUpdatePrefix(DemonWallController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            // #21: Frozen client replicas must never run DemonWallController.Update
+            // (which locks camera and computes local m_cachedCameraMinY).
+            if (plugin.IsClient) return false;
+            // On host, do not transition into LockCamera while BossAssembly still holds the room.
+            if (__instance.aiActor != null && plugin.BossAssemblyHolding(__instance.aiActor.ParentRoom))
+                return false;
+            return true;
+        }
+
+        public static bool DemonWallPlayerEnteredPrefix(DemonWallController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            // #21: Never install DemonWallController.PlayerMovementRestrictor on client replicas.
+            return !plugin.IsClient;
         }
 
         public static bool BossAssemblyDamagePrefix(HealthHaver __instance)
