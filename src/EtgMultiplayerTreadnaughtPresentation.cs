@@ -377,6 +377,8 @@ namespace EtgMultiplayer
         private void SampleTreadnaught(TreadnaughtOwner owner)
         {
             if (!TreadnaughtCurrent(owner) || Time.unscaledTime - owner.sentAt < TreadnaughtPresentationWire.SampleInterval) return;
+            // Do not flood visual packets before Treadnaught is actually engaged on the floor.
+            if (owner.actor == null || (!owner.actor.HasBeenEngaged && owner.sources.Count == 0)) return;
             List<TreadnaughtParticle> map;
             if (!TreadnaughtMapParticles(owner.controller, true, out map)) { TreadnaughtRejected("host-particle-map"); return; }
             var particles = new List<TreadnaughtPresentationWire.Particle>();
