@@ -5077,30 +5077,40 @@ namespace EtgMultiplayer
 
         private static void ClientMimicDeathChestBrokenPostfix(EtgMultiplayerPlugin __instance, EnemyState st)
         {
-            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted || st == null || st.actor == null)
+            if (__instance != null) __instance.HandleClientMimicDeathCleanup(st);
+        }
+
+        private void HandleClientMimicDeathCleanup(EnemyState st)
+        {
+            if (!IsClient || !sessionStarted || st == null || st.actor == null)
                 return;
-            if (__instance.clientMimicChestBrokenFloor != __instance.myFloor)
+            if (clientMimicChestBrokenFloor != myFloor)
             {
-                __instance.clientMimicChestBrokenFloor = __instance.myFloor;
-                __instance.clientMimicChestBrokenIds.Clear();
+                clientMimicChestBrokenFloor = myFloor;
+                clientMimicChestBrokenIds.Clear();
             }
             int actorId = st.actor.GetInstanceID();
-            bool already = __instance.clientMimicChestBrokenIds.Contains(actorId);
+            bool already = clientMimicChestBrokenIds.Contains(actorId);
             PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
                 ? GameManager.Instance.PrimaryPlayer : null;
             if (MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(
-                __instance.IsClient, __instance.sessionStarted, st.actor.IsMimicEnemy,
+                IsClient, sessionStarted, st.actor.IsMimicEnemy,
                 primary != null, primary != null && primary.OnChestBroken != null, already))
             {
-                __instance.clientMimicChestBrokenIds.Add(actorId);
+                clientMimicChestBrokenIds.Add(actorId);
                 primary.OnChestBroken(primary, null);
             }
             if (st.actor.IsMimicEnemy)
             {
-                // #20261129-10: Restore out-of-combat speed (PlayerController.cs:1735 checks !IsGone)
-                // and remove any un-transformed client Chest replica at the Mimic's location so it
-                // cannot block the Mimic corpse or consume keys.
+                // Restore out-of-combat speed (PlayerController.cs:1735 checks StaticReferenceManager.AllEnemies
+                // for IsMimicEnemy && !IsGone) and remove any un-transformed client Chest/Pedestal replica.
                 st.actor.IsGone = true;
+                try
+                {
+                    if (StaticReferenceManager.AllEnemies != null)
+                        StaticReferenceManager.AllEnemies.Remove(st.actor);
+                }
+                catch (Exception) { }
                 RemoveClientMimicChestAt(st.actor);
             }
         }

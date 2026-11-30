@@ -211,17 +211,43 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void MarkPickupIdEncountered(int pickupId)
+        {
+            if (pickupId <= 0) return;
+            PickupObject pickup = PickupObjectDatabase.GetById(pickupId);
+            if (pickup != null) MarkAcquiredEquipmentEncountered(pickup);
+        }
+
+        private static void SyncTeamOwnedEncounterDifferentiators(EtgMultiplayerPlugin plugin)
+        {
+            if (plugin == null || !GameStatsManager.HasInstance || GameStatsManager.Instance == null) return;
+            HashSet<int> teamIds = new HashSet<int>();
+            foreach (KeyValuePair<int, PlayerVitals> kv in plugin.playerVitals)
+            {
+                PlayerVitals vitals = kv.Value;
+                if (vitals != null && !string.IsNullOrEmpty(vitals.equipText))
+                    PersonalLootDedupRules.ParseEquipmentIds(vitals.equipText, teamIds);
+            }
+            foreach (KeyValuePair<int, HashSet<int>> kv in plugin.personalSlotSeenPickups)
+            {
+                HashSet<int> seen = kv.Value;
+                if (seen == null) continue;
+                foreach (int id in seen) teamIds.Add(id);
+            }
+            foreach (int id in teamIds) MarkPickupIdEncountered(id);
+        }
+
         private static void SyncHostLootPlayerDifferentiators(PlayerController player)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            if (plugin == null || !plugin.sessionStarted) return;
             PlayerController target = player;
             if (target == null && GameManager.HasInstance && GameManager.Instance != null)
                 target = GameManager.Instance.PrimaryPlayer;
-            if (target == null) return;
             try
             {
-                SyncPlayerOwnedEncounterDifferentiators(target);
+                if (target != null) SyncPlayerOwnedEncounterDifferentiators(target);
+                SyncTeamOwnedEncounterDifferentiators(plugin);
             }
             catch (Exception) { }
         }

@@ -274,17 +274,44 @@ namespace EtgMultiplayer
             }
         }
 
+        private UnityEngine.Random.State npcShopSavedRandomState;
+        private bool npcShopRandomSalted;
+
         public static void NpcShopSetupPrefix(BaseShopController __instance, out bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
             __state = plugin != null && plugin.npcShopRecoverySetup;
             NpcShopRuntime runtime = plugin == null ? null : plugin.BindNpcShop(__instance);
-            if (plugin != null) plugin.npcShopRecoverySetup = runtime != null && runtime.pending != null;
+            if (plugin != null)
+            {
+                plugin.npcShopRecoverySetup = runtime != null && runtime.pending != null;
+                if (plugin.sessionStarted && !plugin.npcShopRebuilding && !plugin.npcShopRecoverySetup
+                    && !plugin.npcShopRandomSalted && __instance != null
+                    && __instance.baseShopType != BaseShopController.AdditionalShopType.FOYER_META)
+                {
+                    plugin.npcShopSavedRandomState = UnityEngine.Random.state;
+                    int slotSalt = plugin.IsClient ? (plugin.mySlot + 1) * 7919 : 104729;
+                    int pidSalt = plugin.participantId.GetHashCode();
+                    int posSalt = Mathf.RoundToInt(__instance.transform.position.x * 31f)
+                        ^ Mathf.RoundToInt(__instance.transform.position.y * 131f);
+                    UnityEngine.Random.InitState(Environment.TickCount ^ slotSalt ^ pidSalt ^ posSalt);
+                    plugin.npcShopRandomSalted = true;
+                }
+            }
         }
 
         public static void NpcShopSetupFinalizer(bool __state)
         {
-            if (Instance != null) Instance.npcShopRecoverySetup = __state;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null)
+            {
+                if (plugin.npcShopRandomSalted)
+                {
+                    UnityEngine.Random.state = plugin.npcShopSavedRandomState;
+                    plugin.npcShopRandomSalted = false;
+                }
+                plugin.npcShopRecoverySetup = __state;
+            }
         }
 
         public static void NpcShopZoneSetup(ShopSubsidiaryZone __instance, BaseShopController __0)
