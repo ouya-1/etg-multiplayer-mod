@@ -266,7 +266,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
                 if (entry.Value.assignedSlot == slot) { handle = entry.Key; member = entry.Value; break; }
             if (member == null || member.participantId != expectedIdentity) return;
-            string steamId = activeTransportKind == TransportKind.Steam ? SteamIdOfPeer(handle) : "";
+            string steamId = IsSteamPeerHandle(handle) ? SteamIdOfPeer(handle) : "";
             lobbyRemovedIdentities.Add(member.participantId);
             if (steamId.Length > 0) lobbyRemovedSteamIds.Add(steamId);
             NoteLobbyEvent(MenuText("Removed ", "已移出 ") + "P" + (slot + 1));
@@ -679,7 +679,7 @@ namespace EtgMultiplayer
             {
                 if (peer.assignedSlot < 1 || (lobbyMembers & (1 << peer.assignedSlot)) == 0) continue;
                 if (!peer.handle.IsValid || peer.lastRx >= PeerTimeout || peer.recoveryRequired) return false;
-                if (activeTransportKind == TransportKind.Steam)
+                if (IsSteamPeerHandle(peer.handle))
                 {
                     if (!IsExpectedSteamMember(SteamIdOfPeer(peer.handle))) return false;
                 }

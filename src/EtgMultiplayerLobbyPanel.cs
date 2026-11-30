@@ -14,6 +14,7 @@ namespace EtgMultiplayer
         public bool Host;
         public bool Self;
         public bool Reconnecting;
+        public PeerTransportOrigin Origin;
     }
 
     // 主菜单 Steam 房间页的**四格大厅**（2026-09-19 三轮重做：dfGUI 原生控件）。
@@ -43,6 +44,9 @@ namespace EtgMultiplayer
         private dfTextureSprite[] steamBoardChipBg;
         private dfLabel[] steamBoardChipText;
         private dfLabel teamRoomNotice;
+        private dfButton networkMidRunJoinButton;
+        private dfButton networkLanCopyButton;
+        private float lanCopyFeedbackUntil;
         private bool steamBoardControlsBuilt;
         private bool steamBoardUsingFallback;
         // 单设备预览：cfgDebugFakeJoin 打开后 F7/F8 增减假人格子（只改显示，不进会话）。
@@ -64,6 +68,16 @@ namespace EtgMultiplayer
                 if (address.Length > 0 && ClipboardBridge.SetText(address))
                     steamBoardCopyFeedbackUntil = Time.unscaledTime + 2f;
             });
+            networkLanCopyButton = CreateNetworkMenuButton("EtgmLanCopy", 224f, delegate
+            {
+                if (networkMenuView != NetworkMenuView.Steam || !TeamRoomOpen()) return;
+                ScanFoyerLanAddresses();
+                string lanAddr = foyerLanAddresses.Count > 0 ? foyerLanAddresses[foyerLanIndex] + ":" + boundPort : "";
+                if (lanAddr.Length > 0 && ClipboardBridge.SetText(lanAddr))
+                    lanCopyFeedbackUntil = Time.unscaledTime + 2f;
+            });
+            networkLanCopyButton.IsVisible = false;
+            EnsureMidRunJoinButton();
             steamBoardSlotBg = new dfTextureSprite[SteamLobbySession.Capacity];
             steamBoardSlotIcon = new dfTextureSprite[SteamLobbySession.Capacity];
             steamBoardSlotName = new dfLabel[SteamLobbySession.Capacity];
@@ -114,9 +128,28 @@ namespace EtgMultiplayer
             }
         }
 
+        private void EnsureMidRunJoinButton()
+        {
+            if (networkMidRunJoinButton != null || networkMenu == null) return;
+            networkMidRunJoinButton = CreateNetworkMenuButton("EtgmMidRunJoin", 112f, delegate
+            {
+                bool onBoard = networkMenuView == NetworkMenuView.Steam && TeamRoomOpen();
+                bool onSetup = networkMenuView == NetworkMenuView.SteamCreate
+                    || networkMenuView == NetworkMenuView.Choose;
+                if (!onBoard && !onSetup) return;
+                ToggleAllowMidRunJoin();
+            });
+            networkMidRunJoinButton.Text = "允许中途加入";
+            networkMidRunJoinButton.IsVisible = false;
+        }
+
         private void HideSteamBoardControls()
         {
             if (teamRoomNotice != null) teamRoomNotice.IsVisible = false;
+            if (networkMidRunJoinButton != null && networkMenuView != NetworkMenuView.SteamCreate
+                && networkMenuView != NetworkMenuView.Choose)
+                networkMidRunJoinButton.IsVisible = false;
+            if (networkLanCopyButton != null) networkLanCopyButton.IsVisible = false;
             steamBoardUsingFallback = false;
             if (steamBoardSlotBg != null)
                 for (int slot = 0; slot < steamBoardSlotBg.Length; slot++)
@@ -150,10 +183,25 @@ namespace EtgMultiplayer
             if (networkMenuView != NetworkMenuView.Steam) return;
             if (!TeamRoomOpen()) return;
             EnsureSteamBoardControls();
+            bool dualStackHost = !IsClient && SteamHasLobby && UsesUdpTransport;
             if (networkSteamCopyButton != null)
                 networkSteamCopyButton.Text = Time.unscaledTime < steamBoardCopyFeedbackUntil
                     ? MenuText("COPIED", "已复制 ✓")
                     : SteamHasLobby ? MenuText("COPY ROOM ID", "复制房间号") : "复制连接地址";
+            if (networkLanCopyButton != null)
+            {
+                networkLanCopyButton.IsVisible = dualStackHost;
+                networkLanCopyButton.IsEnabled = dualStackHost;
+                networkLanCopyButton.Text = Time.unscaledTime < lanCopyFeedbackUntil
+                    ? MenuText("LAN COPIED", "已复制 IP ✓") : "复制局域网地址";
+            }
+            if (networkMidRunJoinButton != null)
+            {
+                bool showMidRun = !IsClient && (hosting || SteamIsHostSide());
+                networkMidRunJoinButton.IsVisible = showMidRun;
+                networkMidRunJoinButton.IsEnabled = showMidRun && !teamEntryCommitted;
+                networkMidRunJoinButton.Text = "允许中途加入";
+            }
             // 状态行每帧跟着名单走（成员进出/假人开关都会改变人数，切页时只刷一次不够）。
             if (networkSteamStatus != null) networkSteamStatus.Text = BoardSubtitle();
             teamRoomNotice.Text = TeamRoomNoticeText();
@@ -212,10 +260,28 @@ namespace EtgMultiplayer
                 ? new Vector2(PanelDesignWidth, PanelDesignHeight) : networkMenu.GUIManager.GetScreenSize();
             float s = PanelLayoutScale(screen);
             float w = screen.x / s, h = screen.y / s, sceneW = w - 350;
-            LobbyPlace(networkSteamPublicButton, 36, 112, 180, 48, s);
-            LobbyPlace(networkSteamFriendsButton, 228, 112, 228, 48, s);
-            LobbyPlace(networkSteamCopyButton, 36, h - 66, 190, 48, s);
-            LobbyPlace(networkSteamHostButton, 244, h - 66, 250, 48, s);
+            bool dualStackHost = !IsClient && SteamHasLobby && UsesUdpTransport;
+            LobbyPlace(networkSteamPublicButton, 36, 112, 168, 48, s);
+            LobbyPlace(networkSteamFriendsButton, 216, 112, 216, 48, s);
+            if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
+            {
+                float midX = SteamHasLobby ? 448f : 36f;
+                LobbyPlace(networkMidRunJoinButton, midX, 112, 236, 48, s);
+                LobbyButtonIcon(networkMidRunJoinButton,
+                    allowMidRunJoin ? "browser_check_on" : "browser_check_off", true, false);
+            }
+            if (dualStackHost && networkLanCopyButton != null)
+            {
+                LobbyPlace(networkSteamCopyButton, 36, h - 66, 184, 48, s);
+                LobbyPlace(networkLanCopyButton, 232, h - 66, 208, 48, s);
+                LobbyPlace(networkSteamHostButton, 452, h - 66, 180, 48, s);
+                LobbyButtonIcon(networkLanCopyButton, "icon_ip", false, false);
+            }
+            else
+            {
+                LobbyPlace(networkSteamCopyButton, 36, h - 66, 190, 48, s);
+                LobbyPlace(networkSteamHostButton, 244, h - 66, 250, 48, s);
+            }
             LobbyPlace(networkSteamStartButton, w - 324, h - 66, 288, 48, s);
             LobbyPlace(networkSteamJoinButton, w - 366, LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)),
                 220, 44, s);
@@ -320,15 +386,22 @@ namespace EtgMultiplayer
                 role.Size = new Vector2(cellW - 54f * s, 24f * s);
                 LobbyLabelStyle(role, 14);
                 role.Color = LobbyMuted;
+                string originTag = !entry.Present || entry.Host ? ""
+                    : entry.Origin == PeerTransportOrigin.Lan ? " · 局域网"
+                    : entry.Origin == PeerTransportOrigin.Steam ? " · Steam" : "";
                 role.Text = !entry.Present ? "开放席位" : (entry.Host ? "房主" : "队员")
-                    + (entry.Self ? " · 你" : "") + (entry.Reconnecting ? " · 重连中" : "");
+                    + (entry.Self ? " · 你" : "") + originTag + (entry.Reconnecting ? " · 重连中" : "");
                 if (icon != null)
                 {
                     icon.IsVisible = true;
                     icon.RelativePosition = new Vector3(x + 8f * s, y + 20f * s, 0f);
                     icon.Size = new Vector2(20f * s, 20f * s);
-                    Texture2D sprite = LobbySprite(!entry.Present ? "icon_wait"
-                        : entry.Host ? "icon_host" : SteamHasLobby ? "icon_steam" : "icon_ip", false);
+                    string iconKey = !entry.Present ? "icon_wait"
+                        : entry.Host ? "icon_host"
+                        : entry.Origin == PeerTransportOrigin.Lan ? "icon_ip"
+                        : entry.Origin == PeerTransportOrigin.Steam ? "icon_steam"
+                        : SteamHasLobby ? "icon_steam" : "icon_ip";
+                    Texture2D sprite = LobbySprite(iconKey, false);
                     icon.Texture = sprite != null ? sprite : Texture2D.whiteTexture;
                     icon.Color = sprite != null ? Color.white : (Color)UiTheme.Brass;
                 }
@@ -357,7 +430,7 @@ namespace EtgMultiplayer
             return sb.ToString();
         }
 
-        // 状态行“房间 <id>  n/4”：人数从同一份名单数据数出来（含假人预览）。
+        // 状态行：显示双通道连接信息、人数与中途加入状态。
         private string BoardSubtitle()
         {
             LobbyBoardEntry[] entries = TeamRoomEntries();
@@ -366,10 +439,18 @@ namespace EtgMultiplayer
                 for (int i = 0; i < entries.Length; i++)
                     if (entries[i].Present) present++;
             ScanFoyerLanAddresses();
-            return (SteamHasLobby ? MenuText("ROOM ", "房间 ") + steamLobby.CurrentLobbyId
-                : IsClient ? "主机 " + ipField : "局域网 "
-                    + (foyerLanAddresses.Count > 0 ? foyerLanAddresses[foyerLanIndex] : "--") + ":" + boundPort)
-                + "  " + present + "/" + (MaxPeers + 1);
+            string lanText = (foyerLanAddresses.Count > 0 ? foyerLanAddresses[foyerLanIndex] : "--") + ":" + boundPort;
+            string head;
+            if (SteamHasLobby && !IsClient && UsesUdpTransport)
+                head = "Steam+局域网 · 房间 " + steamLobby.CurrentLobbyId + " · " + lanText;
+            else if (SteamHasLobby)
+                head = MenuText("ROOM ", "房间 ") + steamLobby.CurrentLobbyId;
+            else if (IsClient)
+                head = "主机 " + ipField;
+            else
+                head = "局域网 " + lanText;
+            string midTag = !IsClient ? (allowMidRunJoin ? " · 中途加入:开" : " · 中途加入:关") : "";
+            return head + "  " + present + "/" + (MaxPeers + 1) + midTag;
         }
     }
 }

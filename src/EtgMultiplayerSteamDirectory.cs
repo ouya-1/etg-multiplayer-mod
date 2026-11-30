@@ -122,7 +122,7 @@ namespace EtgMultiplayer
 
         private bool BindSteamParticipant(PeerHandle handle, Guid identity, int slot)
         {
-            if (activeTransportKind != TransportKind.Steam) return true;
+            if (!IsSteamPeerHandle(handle)) return true;
             string sender = SteamIdOfPeer(handle);
             if (!IsExpectedSteamMember(sender)) return false;
             int previous = steamParticipantBindings.Count;
@@ -195,6 +195,7 @@ namespace EtgMultiplayer
                 { "etgm_name", SteamRoomText.Clean(steamRoomName, 64) },
                 { "etgm_phase", phase }, { "etgm_mode", "standard" },
                 { SteamRejoinRules.MetadataKey, steamParticipantBindings.RecoveryMembers },
+                { SteamRejoinRules.MidRunJoinMetadataKey, allowMidRunJoin ? "1" : "0" },
                 { "etgm_visibility", steamRoomVisibility == SteamRoomVisibility.Public ? "public" : "friends" }
             };
             for (int i = 0; i < fields.GetLength(0); i++)
@@ -222,9 +223,11 @@ namespace EtgMultiplayer
                 if (!SteamLobbyMetadata.TryParse(SteamMatchmaking.GetLobbyData(steamLobbyId, SteamLobbyMetadata.Key),
                     out meta, out error)) return false;
                 meta.Joinable = joinable;
+                int totalMembers = 1 + peers.Count;
                 return SteamMatchmaking.SetLobbyData(steamLobbyId, SteamLobbyMetadata.Key, meta.Serialize())
                     && PublishSteamDiscovery(phase)
-                    && (!SteamRejoinRules.SdkJoinable(joinable, phase, steamParticipantBindings.Count)
+                    && (!SteamRejoinRules.SdkJoinable(joinable, phase, steamParticipantBindings.Count,
+                        allowMidRunJoin, totalMembers, SteamLobbySession.Capacity)
                         || SteamMatchmaking.SetLobbyJoinable(steamLobbyId, true));
             }
             catch (Exception e) { steamError = e.Message; return false; }
@@ -296,12 +299,23 @@ namespace EtgMultiplayer
             string visibility = SteamMatchmaking.GetLobbyData(lobby, "etgm_visibility");
             string phase = SteamMatchmaking.GetLobbyData(lobby, "etgm_phase");
             string members = SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey);
+            bool midRunAllowed = SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1";
+            int memberCount = SteamMatchmaking.GetNumLobbyMembers(lobby);
+            int memberCap = SteamMatchmaking.GetLobbyMemberLimit(lobby);
+            // ValidateSteamRoomAuthority runs inside LobbyEnter_t, where OwnSteamId is already
+            // counted in GetNumLobbyMembers(lobby). Subtract self so the 4th player joining a
+            // 3/4 mid-run room is evaluated against pre-join occupancy (3 < 4).
+            int preJoinCount = IsActualSteamMember(lobby, OwnSteamId()) && memberCount > 0
+                ? memberCount - 1 : memberCount;
             if (owner != meta.HostSteamId || owner == OwnSteamId() || !IsActualSteamMember(lobby, owner)
                 || SteamMatchmaking.GetLobbyData(lobby, "etgm_mod") != DiscoveryMod
                 || SteamMatchmaking.GetLobbyData(lobby, "etgm_discovery") != "1"
-                || !SteamRejoinRules.CanJoin(meta.Joinable, phase, members, OwnSteamId())) return false;
+                || !SteamRejoinRules.CanJoin(meta.Joinable, phase, members, OwnSteamId(),
+                    midRunAllowed, preJoinCount, memberCap)) return false;
             recovering = SteamRejoinRules.IsRecoveryPhase(phase)
                 && SteamRejoinRules.Contains(members, OwnSteamId());
+            if (!recovering && phase == "in_run" && midRunAllowed && memberCap > 0 && preJoinCount < memberCap)
+                steamLastEnterDetail += " midrun=1";
             ulong host;
             return SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
                 && (visibility == "public" || recovering || (ulong.TryParse(owner, out host)
@@ -348,7 +362,8 @@ namespace EtgMultiplayer
                 Compatible = compatible,
                 Joinable = compatible && SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
                     && SteamRejoinRules.CanJoin(meta.Joinable, phase,
-                    SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey), OwnSteamId())
+                    SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey), OwnSteamId(),
+                    SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1", count, cap)
                     && (count < cap || IsActualSteamMember(lobby, OwnSteamId()))
             };
         }

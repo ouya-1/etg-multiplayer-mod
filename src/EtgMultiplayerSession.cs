@@ -263,7 +263,7 @@ namespace EtgMultiplayer
             }
 
             if (HandleRemovedPeerPacket(data, from)) return;
-            if (activeTransportKind == TransportKind.Steam
+            if (IsSteamPeerHandle(from)
                 && !SteamPacketAuthorized(SteamIdOfPeer(from), data)) return;
             if (type == MsgIdentity)
             {
@@ -1018,6 +1018,7 @@ namespace EtgMultiplayer
             ClearLobbyRemovals();
             ResetFoyerRestartSession();
             ResetFoyerLobby();
+            ResetMidRunJoinState();
             lobbyRemovedIdentities.Clear();
             lobbyRemovedSteamIds.Clear();
             ClearRemoteTargets();

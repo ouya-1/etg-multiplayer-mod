@@ -75,7 +75,7 @@ namespace EtgMultiplayer
         // 一个 null 字段而静默失效（"日志说 sockets、实际谁也没认出来"）。
         private string SteamIdOfPeer(PeerHandle handle)
         {
-            if (activeTransportKind != TransportKind.Steam || !handle.IsValid) return "";
+            if (!UsesSteamTransport || !handle.IsValid) return "";
             if (SelectedSteamBackendKind() == SteamBackendKind.Sockets)
             {
                 if (steamSocketsTransport == null) return "";

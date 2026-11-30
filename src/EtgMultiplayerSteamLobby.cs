@@ -756,7 +756,7 @@ namespace EtgMultiplayer
 
         public SteamLobbyDecision HandleLobbyEnter(int generation, bool ok, string lobbyId,
             string metadataText, int memberCount, int protocol, int recovery, string contentHash,
-            string expectedTransport, bool recoveringMember = false)
+            string expectedTransport, bool recoveringMember = false, bool midRunJoin = false)
         {
             SteamLobbyDecision decision = new SteamLobbyDecision();
             if (generation != operationGeneration)
@@ -825,7 +825,7 @@ namespace EtgMultiplayer
                 lastReason = decision.Reason;
                 return decision;
             }
-            if (!meta.Joinable && !recoveringMember)
+            if (!meta.Joinable && !recoveringMember && !midRunJoin)
             {
                 MetadataRejected++;
                 decision.ReleaseHalfBuilt = true;

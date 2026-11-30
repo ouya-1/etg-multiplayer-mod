@@ -6,6 +6,7 @@ namespace EtgMultiplayer
     public static class SteamRejoinRules
     {
         public const string MetadataKey = "etgm_rejoin";
+        public const string MidRunJoinMetadataKey = "etgm_midjoin";
 
         public static bool IsRecoveryPhase(string phase)
         {
@@ -33,15 +34,31 @@ namespace EtgMultiplayer
 
         public static bool CanJoin(bool joinable, string phase, string members, string ownId)
         {
-            return (joinable && phase == "lobby")
-                || (IsRecoveryPhase(phase) && Contains(members, ownId));
+            return CanJoin(joinable, phase, members, ownId, false, 0, SteamLobbySession.Capacity);
+        }
+
+        public static bool CanJoin(bool joinable, string phase, string members, string ownId,
+            bool allowMidRunJoin, int memberCount, int capacity)
+        {
+            if (joinable && phase == "lobby") return true;
+            if (IsRecoveryPhase(phase) && Contains(members, ownId)) return true;
+            if (phase == "in_run" && allowMidRunJoin && capacity > 0 && memberCount < capacity) return true;
+            return false;
         }
 
         public static bool SdkJoinable(bool joinable, string phase, int retainedClients)
         {
-            return (joinable && phase == "lobby")
-                || (IsRecoveryPhase(phase) && retainedClients > 0
-                    && retainedClients <= SteamLobbySession.MaxClients);
+            return SdkJoinable(joinable, phase, retainedClients, false, 0, SteamLobbySession.Capacity);
+        }
+
+        public static bool SdkJoinable(bool joinable, string phase, int retainedClients,
+            bool allowMidRunJoin, int memberCount, int capacity)
+        {
+            if (joinable && phase == "lobby") return true;
+            if (IsRecoveryPhase(phase) && retainedClients > 0
+                && retainedClients <= SteamLobbySession.MaxClients) return true;
+            if (phase == "in_run" && allowMidRunJoin && capacity > 0 && memberCount < capacity) return true;
+            return false;
         }
     }
 }

@@ -392,7 +392,10 @@ namespace EtgMultiplayer
             if (button == browserJoinable || button == browserCompatible || button == browserDistance)
                 return LobbyButtonKind.Quiet;
             if (button == networkSteamBrowseButton) return browser ? LobbyButtonKind.Quiet : LobbyButtonKind.Primary;
+            if (button == networkMidRunJoinButton)
+                return allowMidRunJoin ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
             if (button == browserPrevious || button == browserNext || button == networkSteamCopyButton
+                || button == networkLanCopyButton
                 || button == menuRoomIdButton || button == networkReconnectButton
                 || button == networkContinueHostButton)
                 return LobbyButtonKind.Secondary;
@@ -444,8 +447,9 @@ namespace EtgMultiplayer
             menuIpTab = CreateNetworkMenuButton("EtgmIpTab", 0, delegate { SetNetworkMenuView(NetworkMenuView.Choose); });
             menuRoomIdButton = CreateNetworkMenuButton("EtgmRoomIdJoin", 0,
                 delegate { SetNetworkMenuView(NetworkMenuView.Join); });
-            menuIpTab.Text = "IP 直连";
-            menuRoomIdButton.Text = "房间号加入";
+            menuIpTab.Text = "直连 / 续档";
+            menuRoomIdButton.Text = "房间号 / IP 加入";
+            EnsureMidRunJoinButton();
         }
 
         private void LayoutMenuPresentation()
@@ -480,7 +484,7 @@ namespace EtgMultiplayer
             bool terminalNotice = !HasManualPeer && !hosting && !steamJoining && !string.IsNullOrEmpty(linkError);
             LobbyLabelStyle(menuSubtitle, terminalNotice ? 16 : 14);
             menuSubtitle.Color = terminalNotice ? LobbyCoral : LobbyMuted;
-            menuSubtitle.Text = terminalNotice ? linkError : "ENTER THE GUNGEON  /  MULTIPLAYER";
+            menuSubtitle.Text = terminalNotice ? linkError : "STEAM + 局域网双通  /  支持中途加入";
             LobbyPlace(networkBackButton, w - 112, LobbyTopActionY(screenScale), 76, 44, s);
             // 右侧「集结前厅」面板：描边框住大门；房间页（四格大厅）与浏览页各有自己的版式，这里不画。
             LobbyPlaceFrame(menuGateFrame, w - 420, 118, 384, h - 238, s);
@@ -524,8 +528,8 @@ namespace EtgMultiplayer
             }
             networkBackButton.Tooltip = networkMenuView == NetworkMenuView.Connecting ? "取消连接" : "返回";
             LobbyButtonIcon(networkBackButton, "browser_back", true, true);
-            LobbyPlace(menuIpTab, 340, 104, 138, 42, s);
-            LobbyPlace(menuRoomIdButton, 36, h - 66, 240, 48, s);
+            LobbyPlace(menuIpTab, 340, 104, 152, 42, s);
+            LobbyPlace(menuRoomIdButton, 36, h - 66, 260, 48, s);
             if (choose || browser)
             {
                 networkMenuTitle.Text = "联机大厅";
@@ -536,20 +540,41 @@ namespace EtgMultiplayer
                 LobbyPlace(networkSteamPublicButton, 36, 104, 138, 42, s);
                 LobbyPlace(networkSteamFriendsButton, 188, 104, 138, 42, s);
             }
+            if (networkMidRunJoinButton != null && !board)
+            {
+                bool showPreHostMidRun = create || choose;
+                networkMidRunJoinButton.IsVisible = showPreHostMidRun;
+                if (showPreHostMidRun)
+                {
+                    bool busyCreate = create && steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby;
+                    networkMidRunJoinButton.IsEnabled = !busyCreate;
+                    networkMidRunJoinButton.Text = "允许中途加入";
+                }
+            }
+            string midRunSummary = allowMidRunJoin ? "允许（清房复活 + 楼层补偿）" : "关闭（仅开局前可加入）";
             if (choose)
             {
-                menuFieldTitle.Text = "IP 直连";
-                LobbyPlace(menuFieldTitle, 68, 204, 480, 36, s);
+                menuFieldTitle.Text = "直连与续档";
+                LobbyPlace(menuFieldTitle, 68, 192, 480, 36, s);
                 LobbyHeading(menuFieldTitle, 24);
-                networkHostButton.Text = "创建 IP 房间";
-                networkJoinButton.Text = "加入 IP 房间";
-                LobbyPlace(networkHostButton, 68, 266, 284, 60, s);
-                LobbyPlace(networkJoinButton, 370, 266, 284, 60, s);
+                networkHostButton.Text = "仅局域网建房";
+                networkJoinButton.Text = "房间号 / IP 加入";
+                LobbyPlace(networkHostButton, 68, 246, 284, 58, s);
+                LobbyPlace(networkJoinButton, 370, 246, 284, 58, s);
                 LobbyButtonIcon(networkHostButton, "browser_create", true, false);
                 LobbyButtonIcon(networkJoinButton, "browser_join", true, false);
-                menuFacts.Text = "人数上限       4 人\n\n游戏模式       普通\n\n连接方式       IP / UDP";
-                LobbyPlace(menuFacts, 68, 366, 620, 160, s);
-                LobbyLabelStyle(menuFacts, 18);
+                if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
+                {
+                    LobbyPlace(networkMidRunJoinButton, 68, 322, 260, 46, s);
+                    LobbyButtonIcon(networkMidRunJoinButton,
+                        allowMidRunJoin ? "browser_check_on" : "browser_check_off", true, false);
+                }
+                menuFacts.Text = "连接方式       仅局域网（IP / UDP）\n人数上限       4 人\n中途加入       " + midRunSummary
+                    + "\n提示           Steam + 局域网双通请点「创建房间」";
+                LobbyPlace(menuFacts, 68, 388, 660, 146, s);
+                LobbyLabelStyle(menuFacts, 17);
+                LobbyPlace(networkSteamCreateButton, w - 366, LobbyTopActionY(screenScale), 220, 44, s);
+                LobbyButtonIcon(networkSteamCreateButton, "browser_create", true, false);
                 LobbyPlace(networkReconnectButton, 68, 548, 280, 44, s);
                 LobbyPlace(networkContinueHostButton, 370, 548, 280, 44, s);
                 LobbyPlace(networkMenuStatus, 36, h - 64, w - 72, 48, s);
@@ -559,21 +584,29 @@ namespace EtgMultiplayer
             {
                 float formW = w - 540;
                 menuFieldTitle.Text = "房间名称";
-                LobbyPlace(menuFieldTitle, 68, 140, formW, 30, s);
+                LobbyPlace(menuFieldTitle, 68, 134, formW, 28, s);
                 LobbyHeading(menuFieldTitle, 22);
-                LobbyPlace(networkSteamRoomNameInput, 68, 182, formW, 56, s);
-                menuVisibilityTitle.Text = "房间可见性";
-                LobbyPlace(menuVisibilityTitle, 68, 274, formW, 30, s);
+                LobbyPlace(networkSteamRoomNameInput, 68, 172, formW, 54, s);
+                menuVisibilityTitle.Text = "房间可见性（默认 Steam + 局域网双通）";
+                LobbyPlace(menuVisibilityTitle, 68, 246, formW, 28, s);
                 LobbyHeading(menuVisibilityTitle, 22);
-                LobbyPlace(networkSteamPublicButton, 68, 316, (formW - 12) / 2, 76, s);
-                LobbyPlace(networkSteamFriendsButton, 80 + (formW - 12) / 2, 316, (formW - 12) / 2, 76, s);
-                LobbyPlace(networkSteamStatus, 68, 405, formW, 115, s);
+                LobbyPlace(networkSteamPublicButton, 68, 284, (formW - 12) / 2, 68, s);
+                LobbyPlace(networkSteamFriendsButton, 80 + (formW - 12) / 2, 284, (formW - 12) / 2, 68, s);
+                if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
+                {
+                    LobbyPlace(networkMidRunJoinButton, 68, 370, 260, 48, s);
+                    LobbyButtonIcon(networkMidRunJoinButton,
+                        allowMidRunJoin ? "browser_check_on" : "browser_check_off", true, false);
+                }
+                bool installRepair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
+                LobbyPlace(networkSteamStatus, 68, 430, formW, installRepair ? 140 : 48, s);
                 LobbyLabelStyle(networkSteamStatus, 16);
                 networkSteamStatus.WordWrap = true;
-                menuFacts.IsVisible = steamAvailabilityReason != SteamGameBridge.InstallFailure;
-                menuFacts.Text = "人数上限       4 人\n\n游戏模式       普通\n\n版本与内容     创建后校验";
-                LobbyPlace(menuFacts, 68, 472, formW, 140, s);
-                LobbyLabelStyle(menuFacts, 18);
+                menuFacts.IsVisible = !installRepair;
+                menuFacts.Text = "连接方式       Steam + 局域网双通道\n人数上限       4 人    ·    游戏模式       普通\n中途加入       "
+                    + midRunSummary + "\n版本与内容     创建后自动校验";
+                LobbyPlace(menuFacts, 68, 486, formW, 132, s);
+                LobbyLabelStyle(menuFacts, 17);
                 LobbyPlace(networkSteamCreateButton, w - 324, h - 66, 288, 48, s);
                 networkSteamRoomNameInput.TextScale = LobbyTextScale(20f, networkSteamRoomNameInput.Font.FontSize,
                     LobbyPixelsPerUnit(networkSteamRoomNameInput));

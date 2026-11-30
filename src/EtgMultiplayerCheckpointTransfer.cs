@@ -201,7 +201,7 @@ namespace EtgMultiplayer
                 double sincePass = sender.passCompletedAt < 0f
                     ? 0.0 : (double)(Time.unscaledTime - sender.passCompletedAt);
                 bool healthy = sockets == null || !sockets.IsPeerCongested(endpoint);
-                if (!CheckpointRetryPolicy.AllowRepeatPass(activeTransportKind == TransportKind.Steam, healthy, sincePass))
+                if (!CheckpointRetryPolicy.AllowRepeatPass(UsesSteamTransport, healthy, sincePass))
                 {
                     checkpointSenderPassSuppressed++;
                     return;

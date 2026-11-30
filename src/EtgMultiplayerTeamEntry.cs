@@ -20,8 +20,35 @@ namespace EtgMultiplayer
 
         private LobbyBoardEntry[] TeamRoomEntries()
         {
-            if (SteamHasLobby) return SteamLobbyBoardEntries();
-            LobbyBoardEntry[] entries = new LobbyBoardEntry[4];
+            if (SteamHasLobby)
+            {
+                LobbyBoardEntry[] entries = SteamLobbyBoardEntries();
+                // Hybrid dual-stack host: append any connected LAN/UDP peers into remaining free cards.
+                if (hosting && !IsClient && UsesUdpTransport && entries != null)
+                {
+                    int nextFree = 0;
+                    while (nextFree < entries.Length && entries[nextFree].Present) nextFree++;
+                    foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                    {
+                        if (nextFree >= entries.Length) break;
+                        Peer p = pair.Value;
+                        if (p == null || p.assignedSlot <= 0 || IsSteamPeerHandle(pair.Key)) continue;
+                        string peerName;
+                        if (!lobbyNames.TryGetValue(p.assignedSlot, out peerName) || string.IsNullOrEmpty(peerName))
+                            peerName = "局域网队员 " + (p.assignedSlot + 1);
+                        entries[nextFree++] = new LobbyBoardEntry {
+                            Present = true,
+                            Name = peerName,
+                            Host = false,
+                            Self = false,
+                            Reconnecting = (lobbyHoldMask & (1 << p.assignedSlot)) != 0,
+                            Origin = PeerTransportOrigin.Lan,
+                        };
+                    }
+                }
+                return entries;
+            }
+            LobbyBoardEntry[] lanEntries = new LobbyBoardEntry[4];
             byte members = hosting && !IsClient ? ConnectedLobbyMembers() : lobbyMembers;
             int own = IsClient ? (mySlot > 0 ? mySlot : teamOwnSlot) : 0;
             for (int i = 0; i < 4; i++)
@@ -29,13 +56,14 @@ namespace EtgMultiplayer
                 string name;
                 if (!lobbyNames.TryGetValue(i, out name) || string.IsNullOrEmpty(name))
                     name = i == own ? localPlayerName : i == 0 ? "房主" : "队员 " + (i + 1);
-                entries[i] = new LobbyBoardEntry {
+                lanEntries[i] = new LobbyBoardEntry {
                     Present = (members & (1 << i)) != 0 || i == own, Name = name,
                     Self = i == own, Host = i == 0, Reconnecting = (lobbyHoldMask & (1 << i)) != 0
-                        || (i == 0 && TeamHostDisconnected())
+                        || (i == 0 && TeamHostDisconnected()),
+                    Origin = PeerTransportOrigin.Lan,
                 };
             }
-            return entries;
+            return lanEntries;
         }
 
         private void TickTeamRoom()

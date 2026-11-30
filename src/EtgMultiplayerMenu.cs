@@ -600,7 +600,7 @@ namespace EtgMultiplayer
             networkSteamRoomNameInput.Size = new Vector2(networkMenu.Width, 48f);
             networkSteamRoomNameInput.MaxLength = 64;
             networkSteamRoomNameInput.SelectOnFocus = true;
-            networkSteamRoomNameInput.Text = MenuText("My Steam Room", "我的 Steam 房间");
+            networkSteamRoomNameInput.Text = MenuText("My Room", "我的联机房间");
             networkSteamRoomNameInput.IsInteractive = true;
             networkSteamRoomNameInput.CanFocus = true;
             networkSteamRoomNameInput.BackgroundSprite = networkSteamRoomNameInput.SelectionSprite = "input-fill";
@@ -655,10 +655,10 @@ namespace EtgMultiplayer
                 });
             networkSteamCreateButton = CreateNetworkMenuButton("EtgmSteamCreate", 0f, delegate
             {
-                if (networkMenuView == NetworkMenuView.SteamBrowser)
+                if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Choose)
                 {
                     steamRoomVisibility = SteamRoomVisibility.Unselected;
-                    browserCreatingRoom = true;
+                    browserCreatingRoom = networkMenuView == NetworkMenuView.SteamBrowser;
                     SetNetworkMenuView(NetworkMenuView.SteamCreate);
                     return;
                 }
@@ -829,7 +829,7 @@ namespace EtgMultiplayer
             bool steam = view == NetworkMenuView.Steam;
             bool steamCreate = view == NetworkMenuView.SteamCreate;
             bool steamBrowser = view == NetworkMenuView.SteamBrowser;
-            if (steamBrowser && networkSteamCreateButton != null)
+            if ((steamBrowser || choose) && networkSteamCreateButton != null)
                 networkSteamCreateButton.IsEnabled = true;
             SetBrowserControlsVisible(steamBrowser);
             bool connecting = view == NetworkMenuView.Connecting;
@@ -837,18 +837,20 @@ namespace EtgMultiplayer
             bool addressView = view == NetworkMenuView.Join || connecting;
             bool roomOpen = TeamRoomOpen();
             networkMenuTitle.Text = steamCreate
-                ? MenuText("CREATE STEAM ROOM", "创建 Steam 房间")
+                ? MenuText("CREATE ROOM", "创建联机房间")
                 : steamBrowser
-                    ? MenuText("PUBLIC STEAM ROOMS", "Steam 公开房间")
-                    : steam
-                        ? (roomOpen ? MenuText("STEAM ROOM", "Steam 房间") : MenuText("STEAM", "STEAM 联机"))
-                : MenuText("MULTIPLAYER", "多人联机");
+                    ? MenuText("MULTIPLAYER LOBBY", "联机大厅")
+                    : view == NetworkMenuView.Join || connecting
+                        ? MenuText("JOIN BY ROOM ID / IP", "房间号 / IP 加入")
+                        : steam
+                            ? (roomOpen ? MenuText("TEAM ROOM", "集结队伍") : MenuText("MULTIPLAYER", "联机大厅"))
+                            : MenuText("MULTIPLAYER", "联机大厅");
             networkHostButton.Text = MenuText("HOST GAME", "\u4f5c\u4e3a\u4e3b\u673a");
             networkJoinButton.Text = MenuText("JOIN GAME", "\u52a0\u5165\u6e38\u620f");
             networkReconnectButton.Text = "重新加入上一局（槽 " + SaveManager.CurrentSaveSlot + "）";
             networkContinueHostButton.Text = "继续上一局（槽 " + SaveManager.CurrentSaveSlot + "）";
             // 标签别再写 Ctrl+V 提示（太长会被 logo 压住，用户截图），提示移到下方状态行。
-            networkAddressLabel.Text = MenuText("HOST ADDRESS OR STEAM LOBBY ID", "主机地址或 Steam 房间号");
+            networkAddressLabel.Text = MenuText("STEAM LOBBY ID OR LAN IP[:PORT]", "输入 Steam 房间号或局域网 IP[:端口]");
             networkSteamHostButton.Text = roomOpen
                 ? MenuText("INVITE FRIENDS (STEAM)", "邀请好友（Steam）")
                 : MenuText("CREATE STEAM LOBBY", "Steam 创建房间");
@@ -864,9 +866,7 @@ namespace EtgMultiplayer
                 ? MenuText("[x] PUBLIC", "[√] 公开") : MenuText("[ ] PUBLIC", "[ ] 公开");
             networkSteamFriendsButton.Text = steamRoomVisibility == SteamRoomVisibility.Friends
                 ? MenuText("[x] FRIENDS ONLY", "[√] 仅好友可见") : MenuText("[ ] FRIENDS ONLY", "[ ] 仅好友可见");
-            networkSteamCreateButton.Text = steamBrowser
-                ? MenuText("CREATE ROOM", "创建房间")
-                : MenuText("CREATE STEAM ROOM", "创建 Steam 房间");
+            networkSteamCreateButton.Text = MenuText("CREATE ROOM", "创建房间");
             // 房主在房间里、且还没开局时才出现"开始游戏"；它是房主真正进入前厅的唯一入口
             // （好友可以先在名单里等，房主准备好再开始）。客户端同位置是禁用的"等待主机"。
             bool board = steam && roomOpen; // 房间开着：整页换成固定四格大厅
@@ -882,12 +882,12 @@ namespace EtgMultiplayer
             //（四格大厅的右列半宽按钮）。文案在上方按 roomOpen 切换。
             networkSteamHostButton.IsVisible = networkSteamJoinButton.IsVisible = steam;
             networkSteamBrowseButton.IsVisible = steam || steamBrowser;
-            networkSteamCreateButton.IsVisible = steamCreate || steamBrowser;
+            networkSteamCreateButton.IsVisible = steamCreate || steamBrowser || choose;
             networkSteamPublicButton.IsVisible = steamCreate || steamBrowser || (board && SteamHasLobby);
             networkSteamFriendsButton.IsVisible = steamCreate || steamBrowser || (board && SteamHasLobby);
             networkSteamRoomNameInput.IsVisible = steamCreate;
             if (steamCreate && string.IsNullOrEmpty(networkSteamRoomNameInput.Text))
-                networkSteamRoomNameInput.Text = MenuText("My Steam Room", "我的 Steam 房间");
+                networkSteamRoomNameInput.Text = MenuText("My Room", "我的联机房间");
             if (networkSteamRoomRows != null)
                 for (int i = 0; i < networkSteamRoomRows.Length; i++)
                     networkSteamRoomRows[i].IsVisible = steamBrowser;
@@ -1035,6 +1035,17 @@ namespace EtgMultiplayer
             TickSteamBoardPage();
             LayoutSteamBoard();
             LayoutBrowser();
+            if (board)
+            {
+                if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
+                    controls.Insert(2, networkMidRunJoinButton);
+                if (networkLanCopyButton != null && networkLanCopyButton.IsVisible)
+                    controls.Insert(controls.IndexOf(networkSteamCopyButton) + 1, networkLanCopyButton);
+            }
+            else if ((steamCreate || choose) && networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
+            {
+                controls.Insert(Mathf.Min(3, controls.Count), networkMidRunJoinButton);
+            }
             if (choose || steamBrowser)
             {
                 controls.Remove(networkSteamPublicButton);
@@ -1101,7 +1112,7 @@ namespace EtgMultiplayer
                 && SteamRoomText.Clean(networkSteamRoomNameInput.Text, 64).Length > 0;
             networkSteamCreateButton.Text = creating
                 ? MenuText("CREATING", "创建中...")
-                : MenuText("CREATE STEAM ROOM", "创建 Steam 房间");
+                : MenuText("CREATE ROOM", "创建房间");
             if (creating)
                 networkSteamStatus.Text = MenuText("CREATING ROOM...", "正在创建房间…");
             else if (steamLobby != null && !steamLobby.SteamEntryAvailable) networkSteamStatus.Text = SteamAvailabilityDetail();
