@@ -173,8 +173,9 @@ namespace EtgMultiplayer
             Check(!room.IsDarkAndTerrifying && RenderSettings.ambientIntensity==.6f
                 && host.lightingSuppressedRoom==null,"native reverse flag change does not suppress host recovery fade");
             firstEnd.MoveNext(); firstEnd.MoveNext(); host.TickRoomLightingVisual();
-            Check(RenderSettings.ambientIntensity==1 && !GameManager.Instance.Dungeon.PlayerIsLight,
-                "host terminal restores native recovered values");
+            Check(RenderSettings.ambientIntensity==1 && GameManager.Instance.Dungeon.PlayerIsLight
+                && GameManager.Instance.Dungeon.PlayerLightRadius==4.5f,
+                "host terminal restores saved floor baseline");
             Check(host.observedRoomLighting[room].Packet[5]==0
                 && (host.observedRoomLighting[secondRoom].Packet[5]&3)==3,
                 "ending one room retains the other room dark plateau");

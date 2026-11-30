@@ -74,8 +74,8 @@ namespace EtgMultiplayer
                 && Pixelator.Instance.pointLightMultiplier == 0 && GameManager.Instance.PrimaryPlayer.CurrentRoom.IsDarkAndTerrifying,
                 "active applies actual values");
             p.Receive(0);
-            Check(RenderSettings.ambientIntensity == 1 && GameManager.Instance.Dungeon.PlayerLightRadius == 0
-                && !GameManager.Instance.Dungeon.PlayerIsLight && p.lightingRoom == null,"terminal keeps native recovered values");
+            Check(RenderSettings.ambientIntensity == 1 && GameManager.Instance.Dungeon.PlayerLightRadius == 4.5f
+                && GameManager.Instance.Dungeon.PlayerIsLight && p.lightingRoom == null,"terminal restores saved floor baseline");
             p=Fresh(); p.Receive(7); Time.unscaledTime=2; p.TickRoomLightingVisual();
             Check(RenderSettings.ambientIntensity == 1 && GameManager.Instance.Dungeon.PlayerLightRadius == 4.5f,
                 "expired lease restores owned values");
@@ -227,14 +227,14 @@ namespace EtgMultiplayer
             CheckNewBuffers(p,buffers,native,"owner after expiry"); buffers=Buffers(p);
             float[] recovered={.7f,0,0,1.2f,.9f,.8f,.7f,.6f};
             p.ReceiveValues(4,recovered); CheckReleased(p,"terminal");
-            CheckValues(Observed(),recovered,"terminal retains native recovered values");
+            CheckValues(Observed(),native,"terminal restores pre-darkness floor baseline");
             p.TickRoomLightingVisual(); p.ClearRoomLightingVisual();
-            CheckReleased(p,"terminal stays unowned"); CheckValues(Observed(),recovered,"no stale saved restore after terminal");
-            p.ReceiveValues(7,active); CheckNewBuffers(p,buffers,recovered,"owner after terminal");
+            CheckReleased(p,"terminal stays unowned"); CheckValues(Observed(),native,"no stale overwrite after terminal");
+            p.ReceiveValues(7,active); CheckNewBuffers(p,buffers,native,"owner after terminal");
             buffers=Buffers(p); p.ClearRoomLightingVisual();
-            CheckReleased(p,"release"); CheckValues(Observed(),recovered,"release restores owned fields");
+            CheckReleased(p,"release"); CheckValues(Observed(),native,"release restores owned fields");
             p.ReceiveValues(7,updated);
-            CheckNewBuffers(p,buffers,recovered,"owner after release");
+            CheckNewBuffers(p,buffers,native,"owner after release");
             p.ClearRoomLightingVisual();
 
             for (int field=0;field<8;field++)

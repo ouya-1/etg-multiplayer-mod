@@ -49,7 +49,13 @@ namespace EtgMultiplayer
                 frame = observation.Packet;
             }
             bool active = (frame[5] & RoomLightingWire.Active) != 0;
-            if (!active) lightingSuppressedRoom = null;
+            if (!active)
+            {
+                lightingSuppressedRoom = null;
+                if (lightingRoom != null) ClearRoomLightingVisual();
+                else if (IsClient && room.IsDarkAndTerrifying) room.IsDarkAndTerrifying = false;
+                return;
+            }
             if (lightingSuppressedRoom == room) return;
             if (lightingRoom == null)
             {
@@ -85,8 +91,6 @@ namespace EtgMultiplayer
                 lightingApplied[6], lightingApplied[7]);
             lightingDungeon.PlayerIsLight = lightingAppliedPlayer;
             if (IsClient) lightingRoom.IsDarkAndTerrifying = lightingAppliedDark;
-            // A terminal carries the native recovered values, not our pre-effect defaults.
-            if (!active) ForgetRoomLightingVisual();
         }
 
         private void ForgetRoomLightingVisual()
