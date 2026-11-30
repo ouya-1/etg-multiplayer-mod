@@ -465,6 +465,13 @@ public static class BossMusicLifecycleTests
             Require(BossMusicWire.ReadName(pMega) == "Play_MUS_lich_phase_02", "megalich track published");
             client.Receive(pMega, true);
             Require(client.Music.Calls == 3 && client.Music.LastEmitter == clientMega.gameObject, "client applied megalich");
+            // Megalich death -> Play_MUS_Lich_Transition_02
+            host.Activate();
+            EtgMultiplayerPlugin.BossMusicMegalichTransitionPostfix();
+            byte[] pTrans2 = host.Publish();
+            Require(BossMusicWire.ReadName(pTrans2) == "Play_MUS_Lich_Transition_02", "transition2 track published");
+            client.Receive(pTrans2, true);
+            Require(client.Music.Calls == 4, "client applied megalich transition");
             // Infinilich EndIntro -> Play_MUS_Lich_Phase_03
             AIActor hostInf = new AIActor(host.Actor.ParentRoom);
             AIActor clientInf = new AIActor(client.Actor.ParentRoom);
@@ -475,14 +482,14 @@ public static class BossMusicLifecycleTests
             byte[] pInf = host.Publish();
             Require(BossMusicWire.ReadName(pInf) == "Play_MUS_Lich_Phase_03", "infinilich track published");
             client.Receive(pInf, true);
-            Require(client.Music.Calls == 4 && client.Music.LastEmitter == clientInf.gameObject, "client applied infinilich");
+            Require(client.Music.Calls == 5 && client.Music.LastEmitter == clientInf.gameObject, "client applied infinilich");
             // EndTimes music
             host.Activate();
             EtgMultiplayerPlugin.BossMusicEndTimesPostfix(host.Music);
             byte[] pEnd = host.Publish();
             Require(BossMusicWire.ReadName(pEnd) == "Play_MUS_Space_Intro_01", "endtimes track published");
             client.Receive(pEnd, true);
-            Require(client.Music.Calls == 5, "client applied endtimes");
+            Require(client.Music.Calls == 6, "client applied endtimes");
         });
         Test("gold-live-replacement-prevents-no-victory", delegate {
             Peer host = new Peer(false), client = new Peer(true);

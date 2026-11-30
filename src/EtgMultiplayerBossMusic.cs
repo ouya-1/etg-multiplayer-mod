@@ -19,6 +19,7 @@ namespace EtgMultiplayer
         // 原生绕过 SwitchToBossMusic 直接 PostEvent 的枪巫阶段/过渡曲与时间幕帘曲。
         private const string LichTransitionTrack = "Play_MUS_Lich_Transition_01";
         private const string LichPhaseTwoTrack = "Play_MUS_lich_phase_02";
+        private const string LichTransitionTwoTrack = "Play_MUS_Lich_Transition_02";
         private const string LichPhaseThreeTrack = "Play_MUS_Lich_Phase_03";
         private const string EndTimesTrack = "Play_MUS_Space_Intro_01";
         private static FieldInfo bossMusicDoubleLichField;
@@ -78,6 +79,7 @@ namespace EtgMultiplayer
                 // 避免客机漏播过渡曲、或一阶段旧发声体死亡后重放一阶段曲目掐掉二/三阶段 BGM。
                 PatchOptionalBossMusicHook(harmony, "LichDeathController", "OnBossDeath", "BossMusicLichTransitionPostfix");
                 PatchOptionalBossMusicHook(harmony, "MegalichIntroDoer", "EndIntro", "BossMusicMegalichPostfix");
+                PatchOptionalBossMusicHook(harmony, "MegalichDeathController", "OnBossDeath", "BossMusicMegalichTransitionPostfix");
                 PatchOptionalBossMusicHook(harmony, "InfinilichIntroDoer", "EndIntro", "BossMusicInfinilichPostfix");
                 Type lichIntroType = AccessTools.TypeByName("LichIntroDoer");
                 if (lichIntroType != null) bossMusicDoubleLichField = AccessTools.Field(lichIntroType, "DoubleLich");
@@ -154,6 +156,12 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null)
                 plugin.PublishHostBossMusic(LichPhaseTwoTrack, __instance != null ? __instance.gameObject : null);
+        }
+
+        public static void BossMusicMegalichTransitionPostfix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.PublishHostBossMusic(LichTransitionTwoTrack, null);
         }
 
         public static void BossMusicInfinilichPostfix(MonoBehaviour __instance)
