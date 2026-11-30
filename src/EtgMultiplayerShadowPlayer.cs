@@ -345,8 +345,9 @@ namespace EtgMultiplayer
             MethodInfo gunTransform = AccessTools.Method(typeof(Gun), "TransformToTargetGun");
             if (gunTransform != null)
             {
-                harmony.Patch(gunTransform, prefix: new HarmonyMethod(
-                    typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunTransformPrefix")));
+                harmony.Patch(gunTransform,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunTransformPrefix")),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LocalGunTransformPostfix")));
                 count++;
             }
 
@@ -516,9 +517,35 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private readonly Dictionary<int, int> transformedGunTargetIds = new Dictionary<int, int>();
+        private float shadowBeamRestartNextAt;
+
         public static bool ShadowGunTransformPrefix(Gun __instance)
         {
             return __instance == null || !IsShadowPlayer(__instance.CurrentOwner);
+        }
+
+        public static void LocalGunTransformPostfix(Gun __instance, Gun targetGun)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || IsShadowPlayer(__instance.CurrentOwner)) return;
+            int instId = __instance.GetInstanceID();
+            if (targetGun == null || targetGun.PickupObjectId <= 0 || targetGun.PickupObjectId == __instance.PickupObjectId)
+            {
+                plugin.transformedGunTargetIds.Remove(instId);
+                return;
+            }
+            if (plugin.transformedGunTargetIds.Count > 256) plugin.transformedGunTargetIds.Clear();
+            plugin.transformedGunTargetIds[instId] = targetGun.PickupObjectId;
+        }
+
+        private int EffectiveGunPickupId(Gun gun)
+        {
+            if (gun == null) return -1;
+            int targetId;
+            if (transformedGunTargetIds.TryGetValue(gun.GetInstanceID(), out targetId) && targetId > 0)
+                return targetId;
+            return gun.PickupObjectId;
         }
 
         public static bool ShadowPlayerStartPrefix(PlayerController __instance)
@@ -1165,9 +1192,11 @@ namespace EtgMultiplayer
                             gun.CeaseAttack(false, null);
                             wasFiring = false;
                         }
-                        bool beamRestart = !gun.IsFiring && gun.HasShootStyle(ProjectileModule.ShootStyle.Beam);
+                        bool beamRestart = !gun.IsFiring && gun.HasShootStyle(ProjectileModule.ShootStyle.Beam)
+                            && Time.unscaledTime >= shadowBeamRestartNextAt;
                         if (!wasFiring || beamRestart)
                         {
+                            if (beamRestart) shadowBeamRestartNextAt = Time.unscaledTime + 0.15f;
                             gun.Attack(null, null);
                             if (rig != null)
                             {

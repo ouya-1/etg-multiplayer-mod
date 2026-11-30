@@ -310,8 +310,12 @@ namespace EtgMultiplayer
             {
                 if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
                     || ShadowDrawsPlayerShot(player, projectile)) continue;
+                bool isBeam = projectile.GetComponent<BeamController>() != null;
+                // Cap concurrent 0x79 vertex-mesh beam captures (e.g. Mutation + Gunslinger / Shellegun
+                // synergy multi-beam bursts) so 0x79 never starves the frame or network queue.
+                if (isBeam && localPlayerMeshes.Count >= 4) continue;
                 tk2dBaseSprite body = PlayerShotSprite(projectile);
-                bool customBody = projectile.GetComponent<BeamController>() != null || body is tk2dTiledSprite;
+                bool customBody = isBeam || body is tk2dTiledSprite;
                 NetworkProjectile description = null;
                 foreach (tk2dBaseSprite sprite in projectile.GetComponentsInChildren<tk2dBaseSprite>(true))
                 {
@@ -1307,7 +1311,7 @@ namespace EtgMultiplayer
             playerMeshTimer -= dt;
             if (playerMeshTimer <= 0f)
             {
-                playerMeshTimer = 0.08f;
+                playerMeshTimer = localPlayerMeshes.Count > 2 ? 0.12f : 0.08f;
                 if (LocalVitalsReady()) DiscoverLocalPlayerMeshes();
                 uint sequence = ++playerMeshSequence;
                 if (sequence == 0) sequence = ++playerMeshSequence;
