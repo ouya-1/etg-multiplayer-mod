@@ -2191,12 +2191,33 @@ namespace EtgMultiplayer
             return FindEnvironmentObject(id, EnvironmentTableSpawn, position, source) as FlippableCover;
         }
 
+        private bool IsRemotePlayerBody(SpeculativeRigidbody body)
+        {
+            if (body == null) return false;
+            foreach (KeyValuePair<int, SpeculativeRigidbody> pair in remoteTargetBodies)
+                if (pair.Value == body) return true;
+            return false;
+        }
+
         public static bool MinorProjectileCollisionPrefix(MinorBreakable __instance, SpeculativeRigidbody otherRigidbody)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            Projectile projectile = otherRigidbody == null ? null : otherRigidbody.projectile;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || __instance == null
-                || projectile == null || !plugin.remoteProjectileIds.ContainsKey(projectile)) return true;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || otherRigidbody == null) return true;
+            if (!plugin.IsClient && otherRigidbody.gameActor == null && plugin.IsRemotePlayerBody(otherRigidbody))
+            {
+                // Remote client shadow rigidbodies have gameActor == null, which would bypass
+                // MinorBreakable.OnPreCollision's isInvulnerableToGameActors / isImpermeableToGameActors
+                // guards and smash water barrels (KickableObject) on normal walking contact.
+                if (__instance.isImpermeableToGameActors)
+                {
+                    PhysicsEngine.SkipCollision = true;
+                    return false;
+                }
+                if (__instance.isInvulnerableToGameActors || __instance.GetComponent<KickableObject>() != null)
+                    return false;
+            }
+            Projectile projectile = otherRigidbody.projectile;
+            if (!plugin.IsClient || projectile == null || !plugin.remoteProjectileIds.ContainsKey(projectile)) return true;
             // Replicas retain local player hits, but only the host's bullet may
             // destroy scenery. Skip this contact before native Break sends a request.
             PhysicsEngine.SkipCollision = true;
