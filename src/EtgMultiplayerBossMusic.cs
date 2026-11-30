@@ -16,6 +16,13 @@ namespace EtgMultiplayer
         // `SwitchToDragunTwo` 硬编码的事件名（decompiled/DungeonFloorMusicController.cs:170）。0xCF 的
         // 播放帧要求名字非空，客机也只把它当日志值用（真正执行的是原生方法本身）。
         private const string DragunTwoTrack = "Play_MUS_Boss_Theme_Dragun_02";
+        // 原生绕过 SwitchToBossMusic 直接 PostEvent 的枪巫阶段/过渡曲与时间幕帘曲。
+        private const string LichTransitionTrack = "Play_MUS_Lich_Transition_01";
+        private const string LichPhaseTwoTrack = "Play_MUS_lich_phase_02";
+        private const string LichPhaseThreeTrack = "Play_MUS_Lich_Phase_03";
+        private const string EndTimesTrack = "Play_MUS_Space_Intro_01";
+        private static FieldInfo bossMusicDoubleLichField;
+        private static PropertyInfo bossMusicIsDoubleFinalDeathProp;
         private bool bossMusicHooksReady;
         private string bossMusicTrack = "";
         private bool bossMusicPlaying;
@@ -64,10 +71,59 @@ namespace EtgMultiplayer
                 //（decompiled/DraGunController.cs:440/503），没有这一处钩子，主机切了、客机还停在前一首。
                 harmony.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToDragunTwo", new Type[0]),
                     postfix: new HarmonyMethod(hooks.GetMethod("BossMusicDragunTwoPostfix")));
+                MethodInfo endTimes = AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToEndTimesMusic", new Type[0]);
+                if (endTimes != null)
+                    harmony.Patch(endTimes, postfix: new HarmonyMethod(hooks.GetMethod("BossMusicEndTimesPostfix")));
+                // 枪巫三阶段原生直接 AkSoundEngine.PostEvent 绕开 SwitchToBossMusic：统一收口到 0xCF，
+                // 避免客机漏播过渡曲、或一阶段旧发声体死亡后重放一阶段曲目掐掉二/三阶段 BGM。
+                PatchOptionalBossMusicHook(harmony, "LichDeathController", "OnBossDeath", "BossMusicLichTransitionPostfix");
+                PatchOptionalBossMusicHook(harmony, "MegalichIntroDoer", "EndIntro", "BossMusicMegalichPostfix");
+                PatchOptionalBossMusicHook(harmony, "InfinilichIntroDoer", "EndIntro", "BossMusicInfinilichPostfix");
+                Type lichIntroType = AccessTools.TypeByName("LichIntroDoer");
+                if (lichIntroType != null) bossMusicDoubleLichField = AccessTools.Field(lichIntroType, "DoubleLich");
+                Type lichDeathType = AccessTools.TypeByName("LichDeathController");
+                if (lichDeathType != null) bossMusicIsDoubleFinalDeathProp = AccessTools.Property(lichDeathType, "IsDoubleFinalDeath");
                 bossMusicHooksReady = true;
                 LogBoth("Boss music authority hooks installed (host selects, client mirrors current state).");
             }
             catch (Exception error) { LogBoth("Boss music hooks unavailable: " + error.Message); }
+        }
+
+        private static void PatchOptionalBossMusicHook(Harmony harmony, string typeName, string methodName, string postfixName)
+        {
+            Type targetType = AccessTools.TypeByName(typeName);
+            if (targetType == null) return;
+            MethodInfo target = AccessTools.Method(targetType, methodName);
+            MethodInfo postfix = typeof(EtgMultiplayerPlugin).GetMethod(postfixName);
+            if (target != null && postfix != null)
+                harmony.Patch(target, postfix: new HarmonyMethod(postfix));
+        }
+
+        private void PublishHostBossMusic(string bossMusicString, GameObject source)
+        {
+            if (!sessionStarted || bossMusicApplying || IsClient) return;
+            if (string.IsNullOrEmpty(bossMusicString)) return;
+            bossMusicTrack = bossMusicString;
+            bossMusicPlaying = true;
+            // A normal intro switch supersedes any earlier direct switch.
+            bossMusicDragunTwo = false;
+            bossMusicOwnerId = 0;
+            bossMusicRoomX = bossMusicRoomY = 0;
+            AIActor actor = source == null ? null : source.GetComponent<AIActor>();
+            if (actor != null)
+            {
+                foreach (System.Collections.Generic.KeyValuePair<int, EnemyState> entry in enemyStates)
+                    if (entry.Value != null && entry.Value.actor == actor) { bossMusicOwnerId = entry.Key; break; }
+                if (actor.ParentRoom != null)
+                {
+                    bossMusicRoomX = actor.ParentRoom.area.basePosition.x;
+                    bossMusicRoomY = actor.ParentRoom.area.basePosition.y;
+                }
+            }
+            bossMusicStarts++;
+            bossMusicNextSendAt = 0f;   // publish immediately on the next tick
+            LogBoth("boss music host selected track=" + bossMusicString
+                + " owner=" + bossMusicOwnerId + " starts=" + bossMusicStarts);
         }
 
         // Runs on BOTH ends for the native call itself. Only the host publishes; the client's own
@@ -75,29 +131,42 @@ namespace EtgMultiplayer
         public static void BossMusicSwitchedPostfix(string bossMusicString, GameObject source)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.PublishHostBossMusic(bossMusicString, source);
+        }
+
+        public static void BossMusicLichTransitionPostfix(object __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
-            if (string.IsNullOrEmpty(bossMusicString)) return;
-            plugin.bossMusicTrack = bossMusicString;
-            plugin.bossMusicPlaying = true;
-            // A normal intro switch supersedes any earlier direct switch.
-            plugin.bossMusicDragunTwo = false;
-            plugin.bossMusicOwnerId = 0;
-            plugin.bossMusicRoomX = plugin.bossMusicRoomY = 0;
-            AIActor actor = source == null ? null : source.GetComponent<AIActor>();
-            if (actor != null)
+            try
             {
-                foreach (System.Collections.Generic.KeyValuePair<int, EnemyState> entry in plugin.enemyStates)
-                    if (entry.Value != null && entry.Value.actor == actor) { plugin.bossMusicOwnerId = entry.Key; break; }
-                if (actor.ParentRoom != null)
-                {
-                    plugin.bossMusicRoomX = actor.ParentRoom.area.basePosition.x;
-                    plugin.bossMusicRoomY = actor.ParentRoom.area.basePosition.y;
-                }
+                bool doubleLich = bossMusicDoubleLichField != null && (bool)bossMusicDoubleLichField.GetValue(null);
+                if (doubleLich && __instance != null && bossMusicIsDoubleFinalDeathProp != null
+                    && !(bool)bossMusicIsDoubleFinalDeathProp.GetValue(__instance, null))
+                    return;
             }
-            plugin.bossMusicStarts++;
-            plugin.bossMusicNextSendAt = 0f;   // publish immediately on the next tick
-            plugin.LogBoth("boss music host selected track=" + bossMusicString
-                + " owner=" + plugin.bossMusicOwnerId + " starts=" + plugin.bossMusicStarts);
+            catch { }
+            plugin.PublishHostBossMusic(LichTransitionTrack, null);
+        }
+
+        public static void BossMusicMegalichPostfix(MonoBehaviour __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null)
+                plugin.PublishHostBossMusic(LichPhaseTwoTrack, __instance != null ? __instance.gameObject : null);
+        }
+
+        public static void BossMusicInfinilichPostfix(MonoBehaviour __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null)
+                plugin.PublishHostBossMusic(LichPhaseThreeTrack, __instance != null ? __instance.gameObject : null);
+        }
+
+        public static void BossMusicEndTimesPostfix(DungeonFloorMusicController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.PublishHostBossMusic(EndTimesTrack, null);
         }
 
         public static void BossMusicEndedPostfix(DungeonFloorMusicController __instance)
@@ -206,10 +275,13 @@ namespace EtgMultiplayer
                 || !clientBossMusicHasApplied;
             // Wwise Stop_MUS_All fades out Dragun_01 over ~1.0s while Limit-Instances=1 discards
             // overlapping same-track starts; allow up to 6 heartbeat retries (~3.0s) so playback
-            // recovers as soon as the fade-out completes.
-            bool emitterSilent = !stateChanged && clientBossMusicPlaying && !clientBossMusicDragunTwo
+            // recovers as soon as the fade-out completes. Also covers DragunTwo on GameManager.
+            GameObject silentCheckTarget = clientBossMusicDragunTwo
+                ? gm.gameObject
+                : clientBossMusicAppliedEmitter;
+            bool emitterSilent = !stateChanged && clientBossMusicPlaying
                 && clientBossMusicSilentRetries < 6
-                && IsBossMusicEmitterSilent(clientBossMusicAppliedEmitter);
+                && IsBossMusicEmitterSilent(silentCheckTarget);
             if (!stateChanged && !emitterSilent) return;
             bossMusicApplying = true;
             try
