@@ -905,6 +905,17 @@ namespace EtgMultiplayer
                 harmony.Patch(cartTurretUpdate,
                     prefix: new HarmonyMethod(hooks.GetMethod("CartTurretUpdatePrefix")));
 
+            MethodInfo simpleTurretUpdate = AccessTools.Method(typeof(SimpleTurretController), "Update", Type.EmptyTypes);
+            if (simpleTurretUpdate != null)
+                harmony.Patch(simpleTurretUpdate,
+                    prefix: new HarmonyMethod(hooks.GetMethod("SimpleTurretUpdatePrefix")));
+
+            MethodInfo projTrapTrigger = AccessTools.Method(typeof(ProjectileTrapController), "TriggerTrap",
+                new Type[] { typeof(BasicTrapController) });
+            if (projTrapTrigger != null)
+                harmony.Patch(projTrapTrigger,
+                    prefix: new HarmonyMethod(hooks.GetMethod("ProjectileTrapRescueGuardPrefix")));
+
             MethodInfo mineCartSwitchCollision = AccessTools.Method(typeof(MineCartSwitch), "HandleRigidbodyCollision",
                 new Type[] { typeof(CollisionData) });
             if (mineCartSwitchCollision != null)
@@ -1211,6 +1222,9 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static readonly FieldInfo SimpleTurretParentRoomField =
+            AccessTools.Field(typeof(SimpleTurretController), "m_parentRoom");
+
         public static bool BasicTrapDamageRescueGuardPrefix(BasicTrapController __instance, SpeculativeRigidbody __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -1219,6 +1233,44 @@ namespace EtgMultiplayer
                 && plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
                 return false;
             return true;
+        }
+
+        public static bool ProjectileTrapRescueGuardPrefix(ProjectileTrapController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            if (plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
+                return false;
+            return true;
+        }
+
+        public static bool SimpleTurretUpdatePrefix(SimpleTurretController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            // Sibling of #16: SimpleTurretController is host-authoritative; never run local
+            // unsynced firing on clients, and gate host firing on a living player in m_parentRoom.
+            if (plugin.IsClient) return false;
+            RoomHandler parentRoom = SimpleTurretParentRoomField != null
+                ? SimpleTurretParentRoomField.GetValue(__instance) as RoomHandler : null;
+            if (parentRoom == null) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController host = gm != null ? gm.PrimaryPlayer : null;
+            if (host != null && !host.healthHaver.IsDead && !host.IsGhost && host.CurrentRoom == parentRoom)
+                return true;
+            if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+            {
+                foreach (KeyValuePair<int, Peer> kv in plugin.remotePlayers)
+                {
+                    Peer peer = kv.Value;
+                    if (peer == null || !peer.hasPos || peer.floor != plugin.hostFloorCounter
+                        || plugin.IsCoopDown(kv.Key)) continue;
+                    RoomHandler peerRoom = gm.Dungeon.data.GetAbsoluteRoomFromPosition(
+                        ((Vector2)peer.netPos).ToIntVector2(VectorConversions.Floor));
+                    if (peerRoom == parentRoom) return true;
+                }
+            }
+            return false;
         }
 
         public static bool CartTurretUpdatePrefix(CartTurretController __instance)
