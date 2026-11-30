@@ -1,0 +1,144 @@
+using System;
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    public enum PeerTransportOrigin
+    {
+        Unknown = 0,
+        Lan = 1,
+        Steam = 2,
+    }
+
+    // Dual-stack host transport: polls both UDP (LAN/direct IP) and Steam (Sockets/P2P)
+    // simultaneously under a single ITransport contract. PeerHandle IDs are process-wide
+    // unique (PeerHandleAllocator), so each handle unambiguously routes to its owning backend.
+    // Ownership of underlying transports remains with EtgMultiplayerPlugin; Dispose() only
+    // clears routing state without disposing the child adapters.
+    public sealed class CompositeHostTransport : ITransport
+    {
+        private readonly ITransport udpBackend;
+        private readonly ITransport steamBackend;
+        private readonly Dictionary<int, PeerTransportOrigin> origins = new Dictionary<int, PeerTransportOrigin>();
+        private bool preferSteamNext;
+
+        public CompositeHostTransport(ITransport udp, ITransport steam)
+        {
+            udpBackend = udp;
+            steamBackend = steam;
+        }
+
+        public bool HasUdp { get { return IsBackendAlive(udpBackend); } }
+        public bool HasSteam { get { return IsBackendAlive(steamBackend); } }
+
+        private static bool IsBackendAlive(ITransport backend)
+        {
+            return backend != null
+                && backend.State != TransportState.Closed
+                && backend.State != TransportState.Failed;
+        }
+
+        public TransportState State
+        {
+            get
+            {
+                if (IsBackendAlive(udpBackend) || IsBackendAlive(steamBackend))
+                    return TransportState.Listening;
+                if (udpBackend != null) return udpBackend.State;
+                if (steamBackend != null) return steamBackend.State;
+                return TransportState.Closed;
+            }
+        }
+
+        public int MaxDatagramBytes
+        {
+            get
+            {
+                int u = IsBackendAlive(udpBackend) ? udpBackend.MaxDatagramBytes : 0;
+                int s = IsBackendAlive(steamBackend) ? steamBackend.MaxDatagramBytes : 0;
+                if (u > 0 && s > 0) return Math.Min(u, s);
+                return u > 0 ? u : s;
+            }
+        }
+
+        public PeerTransportOrigin GetPeerOrigin(PeerHandle peer)
+        {
+            if (!peer.IsValid) return PeerTransportOrigin.Unknown;
+            PeerTransportOrigin origin;
+            if (origins.TryGetValue(peer.id, out origin)) return origin;
+            if (peer.endpoint != null) return PeerTransportOrigin.Lan;
+            if (steamBackend != null) return PeerTransportOrigin.Steam;
+            return PeerTransportOrigin.Unknown;
+        }
+
+        public void SetPeerOrigin(PeerHandle peer, PeerTransportOrigin origin)
+        {
+            if (!peer.IsValid || origin == PeerTransportOrigin.Unknown) return;
+            origins[peer.id] = origin;
+        }
+
+        public ReceiveResult Receive(out ReceivedPacket packet)
+        {
+            packet = null;
+            bool steamFirst = preferSteamNext;
+            preferSteamNext = !preferSteamNext;
+
+            ReceiveResult first = steamFirst
+                ? TryReceiveFrom(steamBackend, PeerTransportOrigin.Steam, out packet)
+                : TryReceiveFrom(udpBackend, PeerTransportOrigin.Lan, out packet);
+            if (first == ReceiveResult.Packet) return ReceiveResult.Packet;
+
+            ReceiveResult second = steamFirst
+                ? TryReceiveFrom(udpBackend, PeerTransportOrigin.Lan, out packet)
+                : TryReceiveFrom(steamBackend, PeerTransportOrigin.Steam, out packet);
+            if (second == ReceiveResult.Packet) return ReceiveResult.Packet;
+
+            if (first == ReceiveResult.Empty || second == ReceiveResult.Empty) return ReceiveResult.Empty;
+            if (first == ReceiveResult.Rejected || second == ReceiveResult.Rejected) return ReceiveResult.Rejected;
+            return ReceiveResult.Fatal;
+        }
+
+        private ReceiveResult TryReceiveFrom(ITransport backend, PeerTransportOrigin origin, out ReceivedPacket packet)
+        {
+            packet = null;
+            if (!IsBackendAlive(backend)) return ReceiveResult.Empty;
+            ReceiveResult result = backend.Receive(out packet);
+            if (result == ReceiveResult.Packet && packet != null && packet.peer.IsValid)
+                origins[packet.peer.id] = origin;
+            return result;
+        }
+
+        public SendResult TrySend(PeerHandle peer, TransportSendPolicy policy, byte[] buffer, int offset, int count)
+        {
+            if (!peer.IsValid) return SendResult.NotConnected;
+            PeerTransportOrigin origin = GetPeerOrigin(peer);
+            if (origin == PeerTransportOrigin.Lan)
+            {
+                if (!IsBackendAlive(udpBackend)) return SendResult.NotConnected;
+                return udpBackend.TrySend(peer, policy, buffer, offset, count);
+            }
+            if (origin == PeerTransportOrigin.Steam)
+            {
+                if (!IsBackendAlive(steamBackend)) return SendResult.NotConnected;
+                return steamBackend.TrySend(peer, policy, buffer, offset, count);
+            }
+            return SendResult.NotConnected;
+        }
+
+        public void Close(PeerHandle peer, DisconnectReason reason)
+        {
+            if (!peer.IsValid) return;
+            PeerTransportOrigin origin = GetPeerOrigin(peer);
+            origins.Remove(peer.id);
+            if (origin == PeerTransportOrigin.Lan && udpBackend != null)
+                udpBackend.Close(peer, reason);
+            else if (origin == PeerTransportOrigin.Steam && steamBackend != null)
+                steamBackend.Close(peer, reason);
+        }
+
+        public void Dispose()
+        {
+            origins.Clear();
+        }
+    }
+}

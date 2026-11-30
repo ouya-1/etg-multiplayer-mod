@@ -69,7 +69,7 @@ namespace EtgMultiplayer
             pending = new PendingLobbyRemoval();
             pending.handle = handle;
             pending.attempt = attempt;
-            pending.steamId = activeTransportKind == TransportKind.Steam ? SteamIdOfPeer(handle) : "";
+            pending.steamId = IsSteamPeerHandle(handle) ? SteamIdOfPeer(handle) : "";
             pending.packet = BuildLobbyRemoval(attempt, slot, rejection);
             pending.nextSendAt = Time.unscaledTime + 0.5f;
             pending.expiresAt = Time.unscaledTime + 30f;

@@ -1657,6 +1657,7 @@ namespace EtgMultiplayer
                 panelOpen = false;
             }
             ApplyHeroSacrificePause();
+            ApplyHostDirectedGhostWait();
             ApplyLocalCoopRevival();
         }
 
@@ -1702,6 +1703,7 @@ namespace EtgMultiplayer
                 }
                 return; // Rescue progress, wipe hold and revival transitions are gameplay, not keepalives.
             }
+            ApplyHostDirectedGhostWait();
             ApplyLocalCoopRevival();
             UpdateLocalRecovery();
             TickCoopStrandedGunHide();

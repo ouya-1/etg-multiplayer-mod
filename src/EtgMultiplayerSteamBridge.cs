@@ -308,6 +308,20 @@ namespace EtgMultiplayer
                 activeTransport = null;
                 activeTransportKind = TransportKind.None;
             }
+            else if (activeTransportKind == TransportKind.Hybrid)
+            {
+                hybridHostTransport = null;
+                if (udpTransport != null && !listenFailed)
+                {
+                    activeTransport = udpTransport;
+                    activeTransportKind = TransportKind.Udp;
+                }
+                else
+                {
+                    activeTransport = null;
+                    activeTransportKind = TransportKind.None;
+                }
+            }
             if (steamSocketsTransport != null)
             {
                 try { steamSocketsTransport.Dispose(); }
@@ -1236,9 +1250,14 @@ namespace EtgMultiplayer
                 steamError = MenuText("Room unavailable or incompatible.", "房间已失效、权限不足或版本不兼容。");
                 return;
             }
+            int lobbyCap = ok ? SteamMatchmaking.GetLobbyMemberLimit(lobby) : 0;
+            bool midRunJoin = ok && !recovering
+                && SteamMatchmaking.GetLobbyData(lobby, "etgm_phase") == "in_run"
+                && SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1"
+                && lobbyCap > 0 && members <= lobbyCap;
             SteamLobbyDecision decision = steamLobby.HandleLobbyEnter(generation, ok, lobbyId, metadata,
                 members, WireProtocol.CompatibilityRevision, RecoveryFormat, steamContentHash,
-                ActiveSteamTransportCapability, recovering);
+                ActiveSteamTransportCapability, recovering, midRunJoin);
             // 迟到的成功回调不许留下"当前 lobby"：状态机那边已经拒了它，这里也不能把它记成自己的房间
             // （否则邀请面板会把好友拉进一个已经不属于这次操作的 lobby）。
             steamLobbyId = ok && !stale ? lobby : default(CSteamID);
@@ -1335,10 +1354,11 @@ namespace EtgMultiplayer
         }
 
         // 主机进入 Steam 玩法会话：LobbyCreated 成功之后才允许（计划 16.2 第 2 条）。
+        // 默认开启 Steam + 局域网双通道（Hybrid），若 UDP 不可用则自动退回纯 Steam。
         private bool BeginSteamHostSession()
         {
-            if (hosting && activeTransportKind == TransportKind.Steam) return true;
-            if (!UseSteamTransport()) return false;
+            if (hosting && UsesSteamTransport) return true;
+            if (!UseHybridHostTransport()) return false;
             string listenError = "";
             if (!BeginSteamHostListener(out listenError))
             {
@@ -1656,6 +1676,7 @@ namespace EtgMultiplayer
                     Name = SteamRoster.CleanName(member.Name),
                     Host = member.IsHost || member.IsOwner,
                     Self = member.IsSelf,
+                    Origin = PeerTransportOrigin.Steam,
                 };
             }
             if (steamBoardFakeCount > 0)

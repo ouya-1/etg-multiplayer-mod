@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.386.5";
+        public const string PluginVersion = "0.386.6";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -627,14 +627,43 @@ namespace EtgMultiplayer
         private float godModeTimer;
         private Vector2 networkPanelScroll;
 
-        // R12（计划 15.1）：传输边界。IP 实现是 `UdpTransport`；Steam 入口用 `SteamP2PTransport`。
+        // R12（计划 15.1）：传输边界。IP 实现是 `UdpTransport`；Steam 入口用 `SteamP2PTransport`/`SteamSocketsTransport`。
+        // 主机支持 Hybrid 复合传输（Steam + 局域网 UDP 同时开放，按 PeerHandle 路由）。
         private UdpTransport udpTransport;
-        // R13.3（计划 16.3 第 1 条）：一局**只用一个** transport，由开局方式决定；
-        // P2P 失败进有限重连，绝不静默改走 IP。
+        private CompositeHostTransport hybridHostTransport;
         private ITransport activeTransport;
         private TransportKind activeTransportKind = TransportKind.None;
 
-        internal enum TransportKind { None = 0, Udp = 1, Steam = 2 }
+        internal enum TransportKind { None = 0, Udp = 1, Steam = 2, Hybrid = 3 }
+
+        private bool UsesSteamTransport
+        {
+            get { return activeTransportKind == TransportKind.Steam || activeTransportKind == TransportKind.Hybrid; }
+        }
+
+        private bool UsesUdpTransport
+        {
+            get { return activeTransportKind == TransportKind.Udp || activeTransportKind == TransportKind.Hybrid; }
+        }
+
+        private bool IsSteamPeerHandle(PeerHandle handle)
+        {
+            if (!handle.IsValid) return false;
+            if (activeTransportKind == TransportKind.Steam) return true;
+            if (activeTransportKind == TransportKind.Hybrid && hybridHostTransport != null)
+                return hybridHostTransport.GetPeerOrigin(handle) == PeerTransportOrigin.Steam;
+            return false;
+        }
+
+        private PeerTransportOrigin PeerOriginOf(PeerHandle handle)
+        {
+            if (!handle.IsValid) return PeerTransportOrigin.Unknown;
+            if (activeTransportKind == TransportKind.Steam) return PeerTransportOrigin.Steam;
+            if (activeTransportKind == TransportKind.Udp) return PeerTransportOrigin.Lan;
+            if (activeTransportKind == TransportKind.Hybrid && hybridHostTransport != null)
+                return hybridHostTransport.GetPeerOrigin(handle);
+            return handle.endpoint != null ? PeerTransportOrigin.Lan : PeerTransportOrigin.Unknown;
+        }
 
         // The game uses Sockets unless Legacy is explicitly requested. A failed install does not select a transport.
         private static SteamBackendKind requestedSteamBackend = SteamBackendKind.Sockets;
@@ -653,8 +682,11 @@ namespace EtgMultiplayer
 
         private static string TransportName(TransportKind kind)
         {
-            // 名字要能区分后端：迁移期两种后端同时在世，日志里只写 "steam-p2p"
-            // 会把 Sockets 会话误读成旧后端（计划 5.3 要求输出具体 backend）。
+            if (kind == TransportKind.Hybrid)
+            {
+                return SelectedSteamBackendKind() == SteamBackendKind.Sockets
+                    ? "hybrid(steam-sockets+udp)" : "hybrid(steam-p2p+udp)";
+            }
             if (kind == TransportKind.Steam)
             {
                 return SelectedSteamBackendKind() == SteamBackendKind.Sockets ? "steam-sockets" : "steam-p2p";
@@ -692,8 +724,6 @@ namespace EtgMultiplayer
                 return false;
             }
             InstallSteamTransport();
-            // 计划 5.3：选中的后端实例由 `SelectedSteamTransportInstance()` 唯一决定；Sockets 后端
-            // 在 bridge/context 没装好时返回 null ⇒ 这里显式失败，**不**退回 Legacy（计划 4.2）。
             ITransport chosen = SelectedSteamTransportInstance();
             if (chosen == null) return false;
             activeTransport = chosen;
@@ -701,8 +731,41 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // 房主默认双通道：同时开放 Steam 与局域网 UDP；若 UDP 不可用则退回纯 Steam，若 Steam 不可用则退回纯 UDP。
+        private bool UseHybridHostTransport()
+        {
+            if (HasManualPeer) return false;
+            InstallSteamTransport();
+            ITransport steamBackend = SelectedSteamTransportInstance();
+            bool udpReady = udpTransport != null && !listenFailed
+                && udpTransport.State != TransportState.Closed
+                && udpTransport.State != TransportState.Failed;
+            if (steamBackend != null && udpReady)
+            {
+                if (activeTransportKind == TransportKind.Hybrid && hybridHostTransport != null
+                    && hybridHostTransport.HasSteam && hybridHostTransport.HasUdp)
+                    return true;
+                hybridHostTransport = new CompositeHostTransport(udpTransport, steamBackend);
+                activeTransport = hybridHostTransport;
+                activeTransportKind = TransportKind.Hybrid;
+                return true;
+            }
+            if (steamBackend != null)
+            {
+                activeTransport = steamBackend;
+                activeTransportKind = TransportKind.Steam;
+                return true;
+            }
+            if (udpReady)
+            {
+                activeTransport = udpTransport;
+                activeTransportKind = TransportKind.Udp;
+                return true;
+            }
+            return false;
+        }
+
         // 传输是否可用。**所有调用点都问这一个**：字段非空与"链路真的能发"是两件事。
-        // R13.3 起它问的是本局选定的 transport，而不是写死的 UDP。
         private bool TransportReady
         {
             get
@@ -749,7 +812,7 @@ namespace EtgMultiplayer
         internal string ConnectionText(PeerHandle handle)
         {
             if (!handle.IsValid) return "";
-            if (activeTransportKind == TransportKind.Steam)
+            if (IsSteamPeerHandle(handle))
             {
                 string id = SteamIdOfPeer(handle);
                 if (id.Length > 0) return SteamJoinTargets.PeerPrefix + id;
@@ -1962,7 +2025,7 @@ namespace EtgMultiplayer
                 listenFailed = false;
                 // R13.3：默认传输是 UDP。Steam 房间开局时由 bridge 显式换成 Steam transport
                 // （`UseSteamTransport`），**只有**在会话还没开始时才允许换。
-                if (activeTransportKind != TransportKind.Steam)
+                if (!UsesSteamTransport)
                 {
                     activeTransport = udpTransport;
                     activeTransportKind = TransportKind.Udp;
@@ -2229,6 +2292,7 @@ namespace EtgMultiplayer
             TickPlayerVitals(dt);
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
+            TickMidRunJoiners();
             TickGhostShots(dt);
             TickCoopPastDuel();
             TickNumberTwo();
@@ -7272,7 +7336,7 @@ namespace EtgMultiplayer
         // 返回 false 时把两个既有计数照旧打上：拒收的原因对诊断来说是一样的。
         private bool SteamInboundStillAuthorized(PeerHandle from, byte[] data)
         {
-            if (activeTransportKind != TransportKind.Steam) return true;
+            if (!IsSteamPeerHandle(from)) return true;
             string senderId = SteamIdOfPeer(from);
             if (senderId.Length == 0 || steamLobby == null
                 || !SteamPacketAuthorized(senderId, data))
@@ -7290,7 +7354,7 @@ namespace EtgMultiplayer
         private long PacketReceivedTicks(ReceivedPacket packet, long fallback)
         {
             if (packet == null) return fallback;
-            if (activeTransportKind != TransportKind.Steam || steamSocketsTransport == null)
+            if (!IsSteamPeerHandle(packet.peer) || steamSocketsTransport == null)
                 return fallback;
             double value = packet.receivedAt;
             if (double.IsNaN(value) || double.IsInfinity(value)) return fallback;
@@ -7304,7 +7368,7 @@ namespace EtgMultiplayer
             long pumpStartTicks = profileClock.ElapsedTicks;
             // §8.3：Sockets adapter 是批量读的——一次 native 调用可能把好几条拷进 staging，
             // 而本帧只交付其中一部分。物理收包要算在读出它们的那一帧，所以这里按帧快照。
-            SteamSocketsTransport socketsForReceive = activeTransportKind == TransportKind.Steam
+            SteamSocketsTransport socketsForReceive = UsesSteamTransport
                 ? steamSocketsTransport : null;
             long socketsReadBefore = socketsForReceive == null ? 0L : socketsForReceive.ReceiveMessagesReceived;
             double start = ProfileSeconds(pumpStartTicks);
@@ -7343,7 +7407,7 @@ namespace EtgMultiplayer
                         attempts++;
                         // R12（计划 15.2 第 4 条）：deferred drain **不算物理收包**——
                         // 它是把上一帧已经读进来的数据报再处理一遍。物理收包的唯一拥有者是 adapter。
-                        if (udpTransport != null && activeTransportKind == TransportKind.Udp)
+                        if (udpTransport != null && UsesUdpTransport)
                             udpTransport.DeferredDrains++;
                         byte[] buffered = deferredDatagrams.Dequeue();
                         PeerHandle bufferedFrom = deferredSources.Dequeue();
@@ -7388,7 +7452,7 @@ namespace EtgMultiplayer
                     receivePreferDeferred = true;
                     // R14（计划 5.2）：`PendingBytes` 退出控制流契约后，这里只剩 UDP 专有的
                     // "内核里还有多少字节可读"这个**诊断**读数（Sockets 侧没有对应概念，用 0 代替）。
-                    if (activeTransportKind == TransportKind.Udp && udpTransport != null)
+                    if (UsesUdpTransport && udpTransport != null)
                         ProfileKernelPendingBytes(udpTransport.PendingBytes);
                     double now = profileClock.Elapsed.TotalSeconds;
                     if (now > hardDeadline)

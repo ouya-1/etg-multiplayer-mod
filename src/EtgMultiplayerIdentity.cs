@@ -483,7 +483,7 @@ namespace EtgMultiplayer
             Guid attempt = ReadParticipantId(packet, ContentManifest.HelloAttemptOffset);
             if (identity == Guid.Empty || identity == participantId || process == Guid.Empty
                 || attempt == Guid.Empty) return;
-            if (lobbyRemovedIdentities.Contains(identity) || (activeTransportKind == TransportKind.Steam
+            if (lobbyRemovedIdentities.Contains(identity) || (IsSteamPeerHandle(endpoint)
                 && lobbyRemovedSteamIds.Contains(SteamIdOfPeer(endpoint))))
             {
                 QueueLobbyRemoval(identity, attempt, endpoint, 0, true);
@@ -493,23 +493,23 @@ namespace EtgMultiplayer
             Peer returning;
             peers.TryGetValue(endpoint, out connected);
             participants.TryGetValue(identity, out returning);
-            if ((lobbyStage != 0 || lobbyReturning) && !sessionStarted
-                && (connected == null || connected.assignedSlot == 0)
-                && !(lobbyReturning && returning != null && returning.assignedSlot > 0
-                    && returning.assignedSlot <= MaxPeers))
+            bool isGenuinelyNewSeat = (connected == null || connected.assignedSlot == 0)
+                && !(returning != null && returning.assignedSlot > 0 && returning.assignedSlot <= MaxPeers);
+            if ((lobbyStage != 0 || lobbyReturning) && !sessionStarted && isGenuinelyNewSeat)
             {
                 SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
                 return;
             }
-            // The first-load gate owns a frozen roster until GameplayBegin.
-            // Existing seats may reconnect; only a genuinely new UDP seat waits.
-            if (activeTransportKind == TransportKind.Udp && sessionStarted
-                && lobbyLoadMembers != 0 && !lobbyGameplayBegun
-                && (connected == null || connected.assignedSlot == 0)
-                && !(returning != null && returning.assignedSlot > 0))
+            // During an active run:
+            // 1) Refuse new seats if host disabled mid-run join.
+            // 2) Hold new seats until the initial load gate finishes (lobbyGameplayBegun).
+            if (sessionStarted && isGenuinelyNewSeat)
             {
-                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
-                return;
+                if (!allowMidRunJoin || (lobbyLoadMembers != 0 && !lobbyGameplayBegun))
+                {
+                    SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
+                    return;
+                }
             }
             bool restarted = returning != null && returning.processIdentity != Guid.Empty && returning.processIdentity != process;
             if (restarted && returning.handle.IsValid && peers.ContainsKey(returning.handle) && returning.lastRx < PeerTimeout) return;
@@ -537,13 +537,17 @@ namespace EtgMultiplayer
                 }
                 attached = true;
             }
-            if (activeTransportKind == TransportKind.Steam
+            if (IsSteamPeerHandle(endpoint)
                 && !BindSteamParticipant(endpoint, identity, assignedSlot))
             {
                 steamUnexpectedPeers++;
                 SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), endpoint);
                 LogBoth("Steam hello refused: sender is not bound to the lobby roster.");
                 return;
+            }
+            if (sessionStarted && isGenuinelyNewSeat)
+            {
+                NoteMidRunJoinAdmitted(assignedSlot);
             }
             if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
                 peers.Remove(returning.handle);
