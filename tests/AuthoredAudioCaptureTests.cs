@@ -705,19 +705,19 @@ public static partial class AudioCaptureTests
                 Require(bound.Length == 0);
             });
         }
-        // #966: these exact native EndIntro event names still require the existing enemy route.
-        foreach (string musicEvent in new[] { "Play_MUS_lich_phase_02", "Play_MUS_Lich_Phase_03" })
+        // Lich Phase 2/3 & transition music are now routed through 0xCF boss music authority and
+        // must not double-fire through the enemy SFX lane.
+        foreach (string musicEvent in new[] { "Play_MUS_lich_phase_02", "Play_MUS_Lich_Phase_03", "Play_MUS_Lich_Transition_01" })
         {
             string eventName = musicEvent;
-            Test("lich-phase-direct-music-keeps-enemy-sfx-route-" + eventName, delegate {
+            Test("lich-phase-music-filtered-from-enemy-sfx-lane-" + eventName, delegate {
                 var plugin = New(); var actor = new AIActor(); plugin.FixtureEnemy(17, actor, 2);
                 actor.gameObject.FixtureAttach(actor);
                 Set(plugin, "enemyScriptAudioHookInstalled", true);
                 EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(
                     new object[] { eventName, actor.gameObject });
                 Array bound = (Array)Invoke(plugin, "CopyAuthoredAudioEnemyObservations");
-                Require(bound.Length == 1);
-                Require((string)Value(bound, 0, "eventName") == eventName);
+                Require(bound.Length == 0);
             });
         }
         // #924 control: the music filter must not swallow ordinary enemy script events, including

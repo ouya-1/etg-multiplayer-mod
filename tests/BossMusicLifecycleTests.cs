@@ -54,6 +54,15 @@ namespace HarmonyLib
         {
             return type.GetMethod(name, parameters);
         }
+        public static MethodInfo Method(Type type, string name)
+        {
+            return type.GetMethod(name);
+        }
+        public static PropertyInfo Property(Type type, string name)
+        {
+            return type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        }
+        public static Type TypeByName(string name) { return null; }
     }
 }
 
@@ -432,6 +441,48 @@ public static class BossMusicLifecycleTests
                 "same-track replacement with new owner must re-apply on new replica");
             client.Receive(host.Publish(), true);
             Require(client.Music.Calls == 2, "subsequent heartbeat on same new owner must stay idempotent");
+        });
+        Test("lich-three-phase-and-end-times-route-through-0xcf", delegate {
+            Peer host = new Peer(false), client = new Peer(true);
+            host.Start();
+            client.Receive(host.Publish(), true);
+            Require(client.Music.Calls == 1, "phase1 start");
+            // Lich phase 1 death -> Play_MUS_Lich_Transition_01
+            host.Activate();
+            EtgMultiplayerPlugin.BossMusicLichTransitionPostfix(null);
+            byte[] pTrans = host.Publish();
+            Require(BossMusicWire.ReadName(pTrans) == "Play_MUS_Lich_Transition_01", "transition track published");
+            client.Receive(pTrans, true);
+            Require(client.Music.Calls == 2, "client applied lich transition");
+            // Megalich EndIntro -> Play_MUS_lich_phase_02
+            AIActor hostMega = new AIActor(host.Actor.ParentRoom);
+            AIActor clientMega = new AIActor(client.Actor.ParentRoom);
+            host.Plugin.Register(202, hostMega);
+            client.Plugin.Register(202, clientMega);
+            host.Activate();
+            EtgMultiplayerPlugin.BossMusicMegalichPostfix(new MonoBehaviour { gameObject = hostMega.gameObject });
+            byte[] pMega = host.Publish();
+            Require(BossMusicWire.ReadName(pMega) == "Play_MUS_lich_phase_02", "megalich track published");
+            client.Receive(pMega, true);
+            Require(client.Music.Calls == 3 && client.Music.LastEmitter == clientMega.gameObject, "client applied megalich");
+            // Infinilich EndIntro -> Play_MUS_Lich_Phase_03
+            AIActor hostInf = new AIActor(host.Actor.ParentRoom);
+            AIActor clientInf = new AIActor(client.Actor.ParentRoom);
+            host.Plugin.Register(203, hostInf);
+            client.Plugin.Register(203, clientInf);
+            host.Activate();
+            EtgMultiplayerPlugin.BossMusicInfinilichPostfix(new MonoBehaviour { gameObject = hostInf.gameObject });
+            byte[] pInf = host.Publish();
+            Require(BossMusicWire.ReadName(pInf) == "Play_MUS_Lich_Phase_03", "infinilich track published");
+            client.Receive(pInf, true);
+            Require(client.Music.Calls == 4 && client.Music.LastEmitter == clientInf.gameObject, "client applied infinilich");
+            // EndTimes music
+            host.Activate();
+            EtgMultiplayerPlugin.BossMusicEndTimesPostfix(host.Music);
+            byte[] pEnd = host.Publish();
+            Require(BossMusicWire.ReadName(pEnd) == "Play_MUS_Space_Intro_01", "endtimes track published");
+            client.Receive(pEnd, true);
+            Require(client.Music.Calls == 5, "client applied endtimes");
         });
         Test("gold-live-replacement-prevents-no-victory", delegate {
             Peer host = new Peer(false), client = new Peer(true);

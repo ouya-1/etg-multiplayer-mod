@@ -109,6 +109,17 @@ class Program {
                 throw new Exception("silent emitter retry cap not enforced: calls="+gm.DungeonMusicController.calls);
             checkedCases++;
         }
+        // DragunTwo silent-emitter self-heal
+        {
+            var p=new Program { clientBossMusicDragunTwo=true, clientBossMusicTrack="Play_MUS_Boss_Theme_Dragun_02" };
+            var gm=new GameManager(); GameManager.Instance=gm;
+            p.TickClientBossMusic();
+            if(gm.DungeonMusicController.direct!=1) throw new Exception("dragunTwo initial apply failed");
+            p.simulateSilentEmitter=true;
+            p.bossMusicClientPending=true; p.TickClientBossMusic();
+            if(gm.DungeonMusicController.direct!=2) throw new Exception("dragunTwo silent retry did not fire");
+            checkedCases++;
+        }
         Console.WriteLine("BOSS_MUSIC_APPLY checks="+checkedCases+" failures="+emitterFailures+" nativeExecuted=false");
         return emitterFailures==0 ? 0 : 1;
     }
