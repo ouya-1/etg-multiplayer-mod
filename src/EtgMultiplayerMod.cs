@@ -3326,6 +3326,8 @@ namespace EtgMultiplayer
             enemyStates[id] = st;
             if (pendingTransmogrifiedIds.Remove(id) && st.actor != null)
                 st.actor.IsTransmogrified = true;
+            if (st.actor != null && st.actor.IsMimicEnemy)
+                RemoveClientMimicChestAt(st.actor);
             missingEnemyIds.Remove(id);
             // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
             // 否则那条记录在接收端会被丢掉，稳态状态就永远不显示（`EtgMultiplayerEnemyStatus.cs`）。
@@ -5027,6 +5029,10 @@ namespace EtgMultiplayer
                         BeginCorpseGrace(id, st);
                     }
                     else if (!streamedDeath) ReplayEnemyDeathVisuals(st, (EnemyDeathDescriptor?)descriptor);
+                    // Ensure Mimic death cleanup runs even on streamedDeath / corpse-grace paths
+                    // so client restores out-of-combat speed and removes any leftover chest replica.
+                    if (st != null && st.actor != null && st.actor.IsMimicEnemy)
+                        HandleClientMimicDeathCleanup(st);
                     // P3-2：无论走了哪条可视化分支，都登记一次**兜底复核**（3s 后仍在且存活 ⇒ 强制销毁）。
                     if (!streamedDeath && !HasCorpseGrace(id))
                         replicaDiscardDeadlines[id] = Time.unscaledTime + 3f;

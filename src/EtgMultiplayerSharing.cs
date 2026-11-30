@@ -47,7 +47,7 @@ namespace EtgMultiplayer
                 if (entry.owner != participantId || entry.owner == Guid.Empty || entry.claimed
                     || entry.pendingClaim || !PickupPresentationActive(entry)) continue;
                 Vector2 ground = entry.position;
-                if (ground.GetAbsoluteRoom() != player.CurrentRoom) continue;
+                if (!PickupShareRoomMatch(player.CurrentRoom, ground.GetAbsoluteRoom())) continue;
                 float squared = (position - ground).sqrMagnitude;
                 if (squared > distance || (nearest != null && squared == distance && entry.netId > nearest.netId)) continue;
                 distance = squared;
@@ -70,7 +70,7 @@ namespace EtgMultiplayer
                     if (netPickupsByObject.TryGetValue(selected.pickup.GetInstanceID(), out entry)
                         && entry != null && entry.owner == participantId && entry.owner != Guid.Empty
                         && !entry.claimed && !entry.pendingClaim && PickupPresentationActive(entry)
-                        && entry.position.GetAbsoluteRoom() == GameManager.Instance.PrimaryPlayer.CurrentRoom)
+                        && PickupShareRoomMatch(GameManager.Instance.PrimaryPlayer.CurrentRoom, entry.position.GetAbsoluteRoom()))
                         return entry;
                 }
                 return null;
@@ -106,6 +106,13 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private static bool PickupShareRoomMatch(RoomHandler playerRoom, RoomHandler pickupRoom)
+        {
+            if (playerRoom == pickupRoom) return true;
+            if (playerRoom == null || pickupRoom == null) return true;
+            return playerRoom.IsSecretRoom || pickupRoom.IsSecretRoom;
+        }
+
         private bool PickupShareInReach(int slot, NetPickup entry)
         {
             Vector2 position;
@@ -115,9 +122,9 @@ namespace EtgMultiplayer
             IntVector2 cell = position.ToIntVector2(VectorConversions.Floor);
             IntVector2 ground = entry.position.ToIntVector2(VectorConversions.Floor);
             DungeonData data = gm.Dungeon.data;
-            return (position - entry.position).sqrMagnitude <= PickupShareRadius * PickupShareRadius
-                && data.CheckInBoundsAndValid(cell) && data.CheckInBoundsAndValid(ground)
-                && data.GetAbsoluteRoomFromPosition(cell) == data.GetAbsoluteRoomFromPosition(ground);
+            if ((position - entry.position).sqrMagnitude > PickupShareRadius * PickupShareRadius) return false;
+            if (!data.CheckInBoundsAndValid(cell) || !data.CheckInBoundsAndValid(ground)) return false;
+            return PickupShareRoomMatch(data.GetAbsoluteRoomFromPosition(cell), data.GetAbsoluteRoomFromPosition(ground));
         }
 
         private void SendPickupShare(NetPickup entry)
