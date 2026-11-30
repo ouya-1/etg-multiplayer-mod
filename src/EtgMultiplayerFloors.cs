@@ -398,6 +398,7 @@ namespace EtgMultiplayer
                     && interactor.CurrentRoom != null
                     && interactor.CurrentRoom.GetNearestInteractable(interactor.CenterPosition, 1f, interactor) == __instance)
                 {
+                    plugin.PrepareSequentialPastQueueOnArk();
                     plugin.BeginArkScene(__instance);
                     return true;
                 }
@@ -416,8 +417,14 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return;
             if (GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
+            {
+                int holders = !plugin.IsClient ? plugin.BuildPastBulletHoldersSnapshot().Count : 0;
+                string hint = holders > 1
+                    ? "检测到 " + holders + " 位队友持有过去的子弹，将按顺序逐一挑战各位的过去，全部完成后统一结算。"
+                    : "由主机瞄准选择全队目的地，持有过去的子弹的队友将依次挑战过去，全部完成后结算。";
                 TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
-                    __instance.transform, 5f, "由主机瞄准选择全队目的地，资格按主机原版进度判定；到达真正终点后结算。");
+                    __instance.transform, 5f, hint);
+            }
             else if (plugin.IsClient)
                 TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
                     __instance.transform, 5f, "该入口只能由主机发起，客机不能自行进入。");
@@ -497,6 +504,7 @@ namespace EtgMultiplayer
             if (plugin.IsClient && !plugin.followingHostLoad)
                 plugin.DeferNativeFloorRequest(DeferredFloorCustomLevel, 0f, custom);
             if (plugin.IsClient) return plugin.followingHostLoad;
+            plugin.NotifyHostCustomLevelLoadedForSequentialPast(custom);
             if (!plugin.hosting || plugin.nativeFloorLoadDepth > 0) return true;
             if (plugin.hostFloorLoading) return false;
             FloorDescriptor floor = plugin.hostContinuationPending && custom == ResourcefulRatScene
