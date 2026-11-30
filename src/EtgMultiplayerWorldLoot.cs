@@ -1181,6 +1181,14 @@ namespace EtgMultiplayer
                 plugin.RequestHeartDeposit(__instance, __0);
                 return false;
             }
+            // Fallback when an older config disabled HeartStorageAuthority: allow full-HP save-for-later
+            // interaction instead of silently swallowing the E press.
+            if (!plugin.HeartStorageOn() && __instance != null && __0 != null
+                && HeartDispenser.DispenserOnFloor && __instance.armorAmount <= 0
+                && __0.healthHaver != null && __0.healthHaver.GetCurrentHealthPercentage() >= 1f)
+            {
+                return true;
+            }
             // Shared hearts stay in the world until a recipient needs them.
             // The native dispenser is local-only and would bypass ownership.
             EquipmentPickupPrefix(__instance, __0);

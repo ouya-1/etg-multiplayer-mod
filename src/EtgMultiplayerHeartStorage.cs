@@ -13,7 +13,7 @@ namespace EtgMultiplayer
         // 开关（设计包 §5.6：需要 feature gate，默认关；由
         // `Config.Bind("Gameplay","HeartStorageAuthority",false,…)` 打开）。
         // 关掉时：`WorldHeartStoragePrefix` 与非存在这条分支逐字节相同、静态一律不镜像。
-        public static bool HeartStorageAuthorityEnabled = false;
+        public static bool HeartStorageAuthorityEnabled = true;
 
         private const byte MsgHeartStorage = EtgMultiplayerHeartStorageWire.MsgStorage;
         private const byte MsgHeartDeposit = EtgMultiplayerHeartStorageWire.MsgDeposit;

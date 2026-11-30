@@ -1420,7 +1420,7 @@ namespace EtgMultiplayer
             cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthority", false,
                 "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认关 = 每端各自的原生行为）。");
             ShrineAuthorityEnabled = cfgShrineAuthority.Value;
-            cfgHeartStorageAuthority = Config.Bind("Gameplay", "HeartStorageAuthority", false,
+            cfgHeartStorageAuthority = Config.Bind("Gameplay", "HeartStorageAuthority", true,
                 "P5-11：生命分配器的 4 槽存储由主机权威（默认关 = 分配器对网络化地面心无效，即今天的行为）。");
             HeartStorageAuthorityEnabled = cfgHeartStorageAuthority.Value;
             // 门锁（本批判定④"任一人解锁即对全队开启"）与 P5-19 宝箱传送器：这两项**默认开**

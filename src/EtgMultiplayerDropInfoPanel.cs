@@ -167,7 +167,8 @@ namespace EtgMultiplayer
                         LogBoth("DROP-INFO off reason=no-candidate");
                     }
                 }
-                RecordDropInfoRect(0, 0, 0, 0, scale);
+                if (!DrawInteractableInfoPanel(scale))
+                    RecordDropInfoRect(0, 0, 0, 0, scale);
                 EmitDropInfoLine();
                 return;
             }
@@ -1063,8 +1064,12 @@ namespace EtgMultiplayer
             PickupObject pickup = haveSelection ? candidate.pickup : null;
             // 拾取/销毁后当帧就不再画（不等下一次扫描）。
             tk2dBaseSprite shown = candidate.sprite;
-            bool drawn = pickup != null && shown != null && shown.renderer != null
-                && shown.renderer.enabled && shown.color.a > PickupHighlightMinAlpha
+            bool spriteVisible = shown != null && shown.renderer != null
+                && shown.renderer.enabled && shown.color.a > PickupHighlightMinAlpha;
+            bool childMeshVisible = pickup != null && shown != null
+                && HasDrawnChildRenderer(pickup.transform, shown.renderer);
+            bool drawn = pickup != null && shown != null
+                && (spriteVisible || childMeshVisible)
                 && shown.gameObject.activeInHierarchy;
             int signature = drawn ? ComputeDropInfoSignature(candidate) : 0;
             if (!drawn)
