@@ -38,6 +38,8 @@ namespace EtgMultiplayer
             public Guid settlement;
             public uint revision;
             public string text;
+            public PlayerRunStats appliedLiveRow;
+            public PlayerRunStats appliedHistoryRow;
             public readonly VitalsEquipmentWire.Assembly assembly = new VitalsEquipmentWire.Assembly();
         }
 
@@ -139,6 +141,8 @@ namespace EtgMultiplayer
             {
                 transfer.revision = page.revision;
                 transfer.text = null;
+                transfer.appliedLiveRow = null;
+                transfer.appliedHistoryRow = null;
             }
             string complete = transfer.assembly.Add(page, pickupWireMap);
             if (complete == null) return;
@@ -151,17 +155,27 @@ namespace EtgMultiplayer
         {
             StatsEquipmentTransfer transfer;
             if (!statsEquipment.TryGetValue(identity, out transfer) || transfer.text == null) return;
+            bool nonEmpty = transfer.text.Length > 0;
             foreach (PlayerRunStats stats in runStats.Values)
                 if (stats.participantId == identity && stats.equipmentRevision == transfer.revision)
                 {
+                    if (nonEmpty && object.ReferenceEquals(transfer.appliedLiveRow, stats)
+                        && string.Equals(stats.cardItemsText, transfer.text, StringComparison.Ordinal))
+                        continue;
                     ApplyCardItemsText(stats, transfer.text);
                     stats.equipmentRevision = transfer.revision;
+                    transfer.appliedLiveRow = nonEmpty ? stats : null;
                 }
             PlayerRunStats history;
             if (participantHistory.TryGetValue(identity, out history) && history.equipmentRevision == transfer.revision)
             {
-                ApplyCardItemsText(history, transfer.text);
-                history.equipmentRevision = transfer.revision;
+                if (!nonEmpty || !object.ReferenceEquals(transfer.appliedHistoryRow, history)
+                    || !string.Equals(history.cardItemsText, transfer.text, StringComparison.Ordinal))
+                {
+                    ApplyCardItemsText(history, transfer.text);
+                    history.equipmentRevision = transfer.revision;
+                    transfer.appliedHistoryRow = nonEmpty ? history : null;
+                }
             }
         }
 
