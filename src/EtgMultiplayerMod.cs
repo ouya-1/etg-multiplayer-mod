@@ -3303,6 +3303,11 @@ namespace EtgMultiplayer
             // 而这正是主机那一具的算法。
             if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != null)
                 st.actor.sprite.depthUsesTrimmedBounds = true;
+            // Hide newly spawned replica sprite until the first authoritative visibility/pose
+            // update arrives so reinforcement ground markers appear before the enemy model.
+            if (st.actor != null && st.actor.sprite != null && st.actor.sprite.renderer != null)
+                st.actor.sprite.renderer.enabled = false;
+            st.visible = false;
             st.bodyHeight = st.actor.sprite != null ? st.actor.sprite.HeightOffGround : 0f;
             st.guid = guid;
             st.floor = myFloor;
@@ -5029,6 +5034,28 @@ namespace EtgMultiplayer
                         BeginCorpseGrace(id, st);
                     }
                     else if (!streamedDeath) ReplayEnemyDeathVisuals(st, (EnemyDeathDescriptor?)descriptor);
+                    // Stop looping boss movement audio on client when boss dies (e.g. Ammoconda slither, Treadnaught idle).
+                    if (st != null && st.actor != null && st.actor.gameObject != null)
+                    {
+                        if (st.actor.GetComponent<BashelliskHeadController>() != null)
+                        {
+                            try
+                            {
+                                AkSoundEngine.PostEvent("Stop_BOSS_bashellisk_move_02", st.actor.gameObject);
+                                AkSoundEngine.StopAll(st.actor.gameObject);
+                            }
+                            catch (Exception) { }
+                        }
+                        else if (st.actor.GetComponent<TankTreaderController>() != null)
+                        {
+                            try
+                            {
+                                AkSoundEngine.PostEvent("Stop_BOSS_tank_idle_01", st.actor.gameObject);
+                                AkSoundEngine.StopAll(st.actor.gameObject);
+                            }
+                            catch (Exception) { }
+                        }
+                    }
                     // Ensure Mimic death cleanup runs even on streamedDeath / corpse-grace paths
                     // so client restores out-of-combat speed and removes any leftover chest replica.
                     if (st != null && st.actor != null && st.actor.IsMimicEnemy)

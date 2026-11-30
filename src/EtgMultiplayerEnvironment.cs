@@ -894,6 +894,17 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks.GetMethod("BasicTrapTriggerTrapPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("BasicTrapTriggerTrapPostfix")));
 
+            MethodInfo trapDamage = AccessTools.Method(typeof(BasicTrapController), "Damage",
+                new Type[] { typeof(SpeculativeRigidbody) });
+            if (trapDamage != null)
+                harmony.Patch(trapDamage,
+                    prefix: new HarmonyMethod(hooks.GetMethod("BasicTrapDamageRescueGuardPrefix")));
+
+            MethodInfo cartTurretUpdate = AccessTools.Method(typeof(CartTurretController), "Update", Type.EmptyTypes);
+            if (cartTurretUpdate != null)
+                harmony.Patch(cartTurretUpdate,
+                    prefix: new HarmonyMethod(hooks.GetMethod("CartTurretUpdatePrefix")));
+
             MethodInfo mineCartSwitchCollision = AccessTools.Method(typeof(MineCartSwitch), "HandleRigidbodyCollision",
                 new Type[] { typeof(CollisionData) });
             if (mineCartSwitchCollision != null)
@@ -1181,6 +1192,70 @@ namespace EtgMultiplayer
             return trap != null && !(trap is ProjectileTrapController) && !challengeFlameTraps.ContainsKey(trap);
         }
 
+        private static readonly FieldInfo CartTurretParentRoomField =
+            AccessTools.Field(typeof(CartTurretController), "m_parentRoom");
+        private static readonly FieldInfo CartTurretTargetField =
+            AccessTools.Field(typeof(CartTurretController), "m_targetPlayer");
+
+        private bool IsTrapNearDownedTeammate(Vector2 trapPos)
+        {
+            if (!sessionStarted) return false;
+            const float SuppressRadiusSq = 2.6f * 2.6f;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (!IsCoopDown(slot)) continue;
+                Vector2 downPos;
+                if (TryCoopPosition(slot, out downPos) && (downPos - trapPos).sqrMagnitude <= SuppressRadiusSq)
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool BasicTrapDamageRescueGuardPrefix(BasicTrapController __instance, SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null) return true;
+            if (__0.GetComponent<PlayerController>() != null
+                && plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
+                return false;
+            return true;
+        }
+
+        public static bool CartTurretUpdatePrefix(CartTurretController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            // Cart turrets are host-authoritative; never run local turret AI / unsynced firing on clients.
+            if (plugin.IsClient) return false;
+            RoomHandler parentRoom = CartTurretParentRoomField != null
+                ? CartTurretParentRoomField.GetValue(__instance) as RoomHandler : null;
+            if (parentRoom == null) return true;
+            bool anyLivingInRoom = false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController host = gm != null ? gm.PrimaryPlayer : null;
+            if (host != null && !host.healthHaver.IsDead && !host.IsGhost && host.CurrentRoom == parentRoom)
+                anyLivingInRoom = true;
+            if (!anyLivingInRoom)
+            {
+                for (int slot = 1; slot <= MaxPeers; slot++)
+                {
+                    if (plugin.IsCoopDown(slot)) continue;
+                    Vector2 pos;
+                    if (plugin.TryCoopPosition(slot, out pos) && pos.GetAbsoluteRoom() == parentRoom)
+                    {
+                        anyLivingInRoom = true;
+                        break;
+                    }
+                }
+            }
+            if (!anyLivingInRoom)
+            {
+                if (CartTurretTargetField != null) CartTurretTargetField.SetValue(__instance, null);
+                return false;
+            }
+            return true;
+        }
+
         public static bool BasicTrapTriggerTrapPrefix(BasicTrapController __instance, SpeculativeRigidbody __0, out bool __state)
         {
             int state = (__instance != null && ChallengeTrapPhase != null)
@@ -1190,6 +1265,11 @@ namespace EtgMultiplayer
             __state = state == 0 && disabled <= 0f;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsRegularBasicTrap(__instance)) return true;
+            if (__instance != null && plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
+            {
+                __state = false;
+                return false;
+            }
             if (plugin.replayingTrap) return true;
             if (__0 != null)
             {
