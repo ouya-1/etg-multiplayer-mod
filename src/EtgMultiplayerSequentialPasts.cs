@@ -17,9 +17,141 @@ namespace EtgMultiplayer
             public string displayName;
         }
 
+        private sealed class SavedGunEntry
+        {
+            public int pickupId;
+            public int ammo;
+        }
+
+        private sealed class PreArkLoadoutSnapshot
+        {
+            public readonly List<SavedGunEntry> guns = new List<SavedGunEntry>();
+            public readonly List<int> passiveIds = new List<int>();
+            public readonly List<int> activeIds = new List<int>();
+            public int currentGunPickupId = -1;
+            public int keys;
+            public int currency;
+            public int blanks;
+            public float armor;
+            public float maxHealth;
+            public float currentHealth;
+        }
+
         private readonly List<SequentialPastEntry> hostSequentialPastQueue = new List<SequentialPastEntry>();
         private bool hostSequentialPastTransitioning;
+        private PreArkLoadoutSnapshot preArkLoadoutSnapshot;
+        private bool preArkLoadoutClearedByPriorPast;
         private static int cachedPastBulletPickupId = -1;
+
+        private void CapturePreArkLoadoutSnapshot()
+        {
+            if (preArkLoadoutSnapshot != null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (player == null || player.inventory == null) return;
+            PreArkLoadoutSnapshot snap = new PreArkLoadoutSnapshot();
+            if (player.inventory.AllGuns != null)
+            {
+                for (int i = 0; i < player.inventory.AllGuns.Count; i++)
+                {
+                    Gun g = player.inventory.AllGuns[i];
+                    if (g == null) continue;
+                    snap.guns.Add(new SavedGunEntry { pickupId = g.PickupObjectId, ammo = g.ammo });
+                }
+            }
+            if (player.CurrentGun != null) snap.currentGunPickupId = player.CurrentGun.PickupObjectId;
+            if (player.passiveItems != null)
+            {
+                for (int i = 0; i < player.passiveItems.Count; i++)
+                    if (player.passiveItems[i] != null) snap.passiveIds.Add(player.passiveItems[i].PickupObjectId);
+            }
+            if (player.activeItems != null)
+            {
+                for (int i = 0; i < player.activeItems.Count; i++)
+                    if (player.activeItems[i] != null) snap.activeIds.Add(player.activeItems[i].PickupObjectId);
+            }
+            if (player.carriedConsumables != null)
+            {
+                snap.keys = player.carriedConsumables.KeyBullets;
+                snap.currency = player.carriedConsumables.Currency;
+            }
+            snap.blanks = player.Blanks;
+            if (player.healthHaver != null)
+            {
+                snap.armor = player.healthHaver.Armor;
+                snap.maxHealth = player.healthHaver.GetMaxHealth();
+                snap.currentHealth = player.healthHaver.GetCurrentHealth();
+            }
+            preArkLoadoutSnapshot = snap;
+            preArkLoadoutClearedByPriorPast = false;
+            LogBoth("SEQUENTIAL-PAST: captured pre-Ark loadout snapshot guns=" + snap.guns.Count
+                + " passives=" + snap.passiveIds.Count + " actives=" + snap.activeIds.Count
+                + " keys=" + snap.keys + " shells=" + snap.currency);
+        }
+
+        private void RestorePreArkLoadoutSnapshot(PlayerController player)
+        {
+            if (player == null || preArkLoadoutSnapshot == null || !preArkLoadoutClearedByPriorPast) return;
+            PreArkLoadoutSnapshot snap = preArkLoadoutSnapshot;
+            bool prevReset = ArkController.IsResettingPlayers;
+            ArkController.IsResettingPlayers = true;
+            try
+            {
+                if (player.inventory != null)
+                {
+                    player.inventory.DestroyAllGuns();
+                    for (int i = 0; i < snap.guns.Count; i++)
+                    {
+                        SavedGunEntry entry = snap.guns[i];
+                        PickupObject prefab = PickupObjectDatabase.GetById(entry.pickupId);
+                        Gun gunPrefab = prefab as Gun;
+                        if (gunPrefab == null) continue;
+                        Gun added = player.inventory.AddGunToInventory(gunPrefab, makeActive: entry.pickupId == snap.currentGunPickupId);
+                        if (added != null && !added.InfiniteAmmo && entry.ammo >= 0)
+                            added.ammo = Mathf.Min(entry.ammo, added.AdjustedMaxAmmo);
+                    }
+                }
+                for (int i = 0; i < snap.passiveIds.Count; i++)
+                {
+                    int id = snap.passiveIds[i];
+                    if (player.HasPickupID(id)) continue;
+                    PickupObject prefab = PickupObjectDatabase.GetById(id);
+                    if (prefab != null) LootEngine.GivePrefabToPlayer(prefab.gameObject, player);
+                }
+                for (int i = 0; i < snap.activeIds.Count; i++)
+                {
+                    int id = snap.activeIds[i];
+                    if (player.HasPickupID(id)) continue;
+                    PickupObject prefab = PickupObjectDatabase.GetById(id);
+                    if (prefab != null) LootEngine.GivePrefabToPlayer(prefab.gameObject, player);
+                }
+                if (player.carriedConsumables != null)
+                {
+                    player.carriedConsumables.KeyBullets = snap.keys;
+                    player.carriedConsumables.Currency = snap.currency;
+                }
+                player.Blanks = snap.blanks;
+                if (player.healthHaver != null)
+                {
+                    if (snap.maxHealth > 0f && player.healthHaver.GetMaxHealth() < snap.maxHealth)
+                        player.healthHaver.SetHealthMaximum(snap.maxHealth);
+                    if (snap.currentHealth > 0f)
+                        player.healthHaver.ForceSetCurrentHealth(Mathf.Min(snap.currentHealth, player.healthHaver.GetMaxHealth()));
+                    if (snap.armor > player.healthHaver.Armor)
+                        player.healthHaver.Armor = snap.armor;
+                }
+                preArkLoadoutClearedByPriorPast = false;
+                LogBoth("SEQUENTIAL-PAST: restored pre-Ark loadout snapshot for non-clearing Past.");
+            }
+            catch (Exception ex)
+            {
+                LogBoth("SEQUENTIAL-PAST: restore pre-Ark loadout error: " + ex.Message);
+            }
+            finally
+            {
+                ArkController.IsResettingPlayers = prevReset;
+            }
+        }
 
         private static int GetPastBulletPickupId()
         {
@@ -130,6 +262,7 @@ namespace EtgMultiplayer
         private void PrepareSequentialPastQueueOnArk()
         {
             if (IsClient || !hosting) return;
+            CapturePreArkLoadoutSnapshot();
             hostSequentialPastQueue.Clear();
             hostSequentialPastTransitioning = false;
             List<SequentialPastEntry> holders = BuildPastBulletHoldersSnapshot();
@@ -224,6 +357,8 @@ namespace EtgMultiplayer
         {
             hostSequentialPastQueue.Clear();
             hostSequentialPastTransitioning = false;
+            preArkLoadoutSnapshot = null;
+            preArkLoadoutClearedByPriorPast = false;
         }
     }
 }

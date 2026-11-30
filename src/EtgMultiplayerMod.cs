@@ -3358,6 +3358,13 @@ namespace EtgMultiplayer
             ConfigureEnemyHitCollider(st);
             RestoreReplicaNativeVisuals(st);
             RestoreReplicaGlitchBeholsterVisuals(st);
+            // #1: Re-assert hidden state after RestoreReplicaNativeVisuals so unposed
+            // reinforcement replicas never flash their sprite before the floor marker.
+            if (!appliedPendingPose && IsClient && st.actor != null)
+            {
+                st.visible = false;
+                ApplyEnemyVisibility(st);
+            }
             // 多部件 Boss（Ammoconda 等）：身体节是运行时由头控制器 `Instantiate` 出来的，复制体不跑
             // 原生控制器 ⇒ 客户端只剩头。这里排一次"纯视觉补件"（见 `EtgMultiplayerReplicaParts.cs`）。
             if (IsClient) ScheduleReplicaBodyParts(st.actor);
@@ -5034,24 +5041,26 @@ namespace EtgMultiplayer
                         BeginCorpseGrace(id, st);
                     }
                     else if (!streamedDeath) ReplayEnemyDeathVisuals(st, (EnemyDeathDescriptor?)descriptor);
-                    // Stop looping boss movement audio on client when boss dies (e.g. Ammoconda slither, Treadnaught idle).
+                    // #19: Stop looping boss movement/idle audio on BOTH the replica and GameManager
+                    // (plus authored-audio emitters) when boss dies so Ammoconda/Treadnaught/Helicopter
+                    // looping audio never leaks after death.
                     if (st != null && st.actor != null && st.actor.gameObject != null)
                     {
+                        string stopEvent = null;
                         if (st.actor.GetComponent<BashelliskHeadController>() != null)
-                        {
-                            try
-                            {
-                                AkSoundEngine.PostEvent("Stop_BOSS_bashellisk_move_02", st.actor.gameObject);
-                                AkSoundEngine.StopAll(st.actor.gameObject);
-                            }
-                            catch (Exception) { }
-                        }
+                            stopEvent = "Stop_BOSS_bashellisk_move_02";
                         else if (st.actor.GetComponent<TankTreaderController>() != null)
+                            stopEvent = "Stop_BOSS_tank_idle_01";
+                        else if (st.actor.GetComponent<HelicopterIntroDoer>() != null)
+                            stopEvent = "Stop_boss_helicopter_loop_01";
+                        if (stopEvent != null)
                         {
                             try
                             {
-                                AkSoundEngine.PostEvent("Stop_BOSS_tank_idle_01", st.actor.gameObject);
+                                AkSoundEngine.PostEvent(stopEvent, st.actor.gameObject);
                                 AkSoundEngine.StopAll(st.actor.gameObject);
+                                if (GameManager.HasInstance && GameManager.Instance.gameObject != null)
+                                    AkSoundEngine.PostEvent(stopEvent, GameManager.Instance.gameObject);
                             }
                             catch (Exception) { }
                         }

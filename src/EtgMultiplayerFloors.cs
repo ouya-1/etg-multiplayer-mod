@@ -434,16 +434,25 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient)
+            {
                 plugin.pendingArkReset = isGunslingerPast ? (byte)2 : (byte)1;
+                if (!isGunslingerPast) plugin.preArkLoadoutClearedByPriorPast = true;
+            }
         }
 
         private static void ResetArkPlayer(PlayerController player, byte reset)
         {
+            EtgMultiplayerPlugin plugin = Instance;
             ArkController.IsResettingPlayers = true;
             if (reset == 1)
             {
                 player.ResetToFactorySettings(true, true);
                 player.CharacterUsesRandomGuns = false;
+                if (plugin != null) plugin.preArkLoadoutClearedByPriorPast = true;
+            }
+            else if (reset == 2 && plugin != null)
+            {
+                plugin.RestorePreArkLoadoutSnapshot(player);
             }
             player.IsVisible = true;
             player.ClearInputOverride("ark");
@@ -1760,10 +1769,16 @@ namespace EtgMultiplayer
                 if (arkReset != 0 && !clientHostResumeRequired
                     && (!clientRecoveryRequired || clientRecoveryApplied) && arkPlayer.healthHaver.IsAlive)
                 {
+                    if (gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
+                        CapturePreArkLoadoutSnapshot();
                     ResetArkPlayer(arkPlayer, arkReset);
                     if (clientRecoveryRequired && arkReset == 1) clientRecoveryArkFactoryReset = true;
                 }
-                if (currentFloorDescriptor.restart) InvokeNativeCoopRestart(currentFloorDescriptor);
+                if (currentFloorDescriptor.restart)
+                {
+                    ResetSequentialPastQueue();
+                    InvokeNativeCoopRestart(currentFloorDescriptor);
+                }
                 else InvokeNativeFloorDestination(currentFloorDescriptor);
             }
             catch (Exception error)
