@@ -4,6 +4,20 @@ using System.Reflection;
 using EtgMultiplayer;
 using UnityEngine;
 
+public enum AKRESULT { AK_Success = 1 }
+public static class AkSoundEngine
+{
+    public static bool Initialized;
+    public static int StopAllCalls;
+    public static bool IsInitialized() { return Initialized; }
+    public static void StopAll(GameObject emitter) { StopAllCalls++; }
+    public static AKRESULT GetPlayingIDsFromGameObject(GameObject emitter, ref uint count, uint[] ids)
+    {
+        count = 1;
+        return AKRESULT.AK_Success;
+    }
+}
+
 namespace UnityEngine
 {
     public class Object
@@ -163,6 +177,7 @@ public class DungeonFloorMusicController
 public class GameManager
 {
     public static GameManager Instance;
+    public GameObject gameObject = new GameObject { name = "ManagerFixture" };
     public DungeonFloorMusicController DungeonMusicController = new DungeonFloorMusicController();
     public PlayerController PrimaryPlayer = new PlayerController();
     public bool IsLoadingLevel;
@@ -396,6 +411,28 @@ public static class BossMusicLifecycleTests
             string selected = mode;
             Test("native-failure-retry-" + selected, delegate { Retry(selected); });
         }
+        Test("gold-same-frame-replacement-reapplies-same-track-on-new-owner", delegate {
+            Peer host = new Peer(false), client = new Peer(true);
+            host.Start();
+            client.Receive(host.Publish(), true);
+            Require(client.Music.Calls == 1 && client.Music.LastEmitter == client.Actor.gameObject,
+                "phase1 must apply on initial boss replica");
+            AIActor hostAdv = new AIActor(host.Actor.ParentRoom);
+            AIActor clientAdv = new AIActor(client.Actor.ParentRoom);
+            host.Plugin.Register(101, hostAdv);
+            client.Plugin.Register(101, clientAdv);
+            // Same-frame ConvertToGold: SwitchToDragunTwo immediately superseded by AdvancedDraGun SwitchToBossMusic
+            // carrying the same track name on owner 101 before TickBossMusic publishes.
+            host.Activate();
+            host.Music.SwitchToDragunTwo();
+            host.Actor = hostAdv;
+            host.Start();
+            client.Receive(host.Publish(), true);
+            Require(client.Music.Calls == 2 && client.Music.LastEmitter == clientAdv.gameObject,
+                "same-track replacement with new owner must re-apply on new replica");
+            client.Receive(host.Publish(), true);
+            Require(client.Music.Calls == 2, "subsequent heartbeat on same new owner must stay idempotent");
+        });
         Test("gold-live-replacement-prevents-no-victory", delegate {
             Peer host = new Peer(false), client = new Peer(true);
             host.Start();

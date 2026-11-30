@@ -29,10 +29,15 @@ class Program {
     bool clientBossMusicAppliedPlaying, clientBossMusicHasApplied, clientBossMusicDragunTwo, bossMusicAppliedDragunTwo;
     bool clientBossMusicVictoryEnding, clientBossMusicAppliedVictoryEnding, bossMusicApplying;
     string clientBossMusicTrack="dragun", clientBossMusicAppliedTrack="";
-    int clientBossMusicOwnerId, bossMusicClientApplies;
+    int clientBossMusicOwnerId, clientBossMusicAppliedOwnerId, clientBossMusicSilentRetries, bossMusicClientApplies;
+    GameObject clientBossMusicAppliedEmitter;
     GameObject gameObject = new GameObject();
+    bool simulateSilentEmitter;
+    int emitterStopCalls;
     string lastLog;
     void LogBoth(string text) { lastLog=text; }
+    void StopBossMusicEmitter(GameObject emitter) { if (emitter != null) emitterStopCalls++; }
+    bool IsBossMusicEmitterSilent(GameObject emitter) { return simulateSilentEmitter; }
     __METHOD__
     static int Main() {
         int checkedCases=0;
@@ -66,6 +71,42 @@ class Program {
                 Console.WriteLine("FAIL emitter direct="+direct+" mapped="+mapped+" log="+p.lastLog);
                 emitterFailures++;
             }
+            checkedCases++;
+        }
+        // Same-track owner replacement (e.g. Advanced Dragun ConvertToGold replacing old DraGun with new replica)
+        {
+            var p=new Program { clientBossMusicDragunTwo=false, clientBossMusicOwnerId=55 };
+            var gm=new GameManager(); GameManager.Instance=gm;
+            var oldBoss=new AIActor(); oldBoss.gameObject.name="EtgmEnemy_55";
+            var newBoss=new AIActor(); newBoss.gameObject.name="EtgmEnemy_101";
+            p.enemyStates.Add(55, new EnemyState { actor=oldBoss });
+            p.enemyStates.Add(101, new EnemyState { actor=newBoss });
+            p.TickClientBossMusic();
+            if(gm.DungeonMusicController.calls!=1 || gm.DungeonMusicController.lastEmitter!=oldBoss.gameObject)
+                throw new Exception("initial phase1 apply failed");
+            p.clientBossMusicOwnerId=101;
+            p.bossMusicClientPending=true;
+            p.TickClientBossMusic();
+            if(gm.DungeonMusicController.calls!=2 || gm.DungeonMusicController.lastEmitter!=newBoss.gameObject)
+                throw new Exception("same-track owner replacement did not re-apply on new emitter");
+            p.bossMusicClientPending=true;
+            p.TickClientBossMusic();
+            if(gm.DungeonMusicController.calls!=2)
+                throw new Exception("same-owner heartbeat was not idempotent");
+            if(p.emitterStopCalls!=1)
+                throw new Exception("old emitter was not stopped before switching to new boss replica");
+            p.clientBossMusicAppliedEmitter=null;
+            p.bossMusicClientPending=true;
+            p.TickClientBossMusic();
+            if(gm.DungeonMusicController.calls!=3 || gm.DungeonMusicController.lastEmitter!=newBoss.gameObject)
+                throw new Exception("destroyed emitter did not re-apply");
+            p.simulateSilentEmitter=true;
+            p.bossMusicClientPending=true; p.TickClientBossMusic();
+            if(gm.DungeonMusicController.calls!=4 || gm.DungeonMusicController.lastEmitter!=gm.gameObject)
+                throw new Exception("silent emitter retry did not fall back to GameManager: emitter="+gm.DungeonMusicController.lastEmitter.name);
+            for(int r=0; r<8; r++) { p.bossMusicClientPending=true; p.TickClientBossMusic(); }
+            if(gm.DungeonMusicController.calls!=9)
+                throw new Exception("silent emitter retry cap not enforced: calls="+gm.DungeonMusicController.calls);
             checkedCases++;
         }
         Console.WriteLine("BOSS_MUSIC_APPLY checks="+checkedCases+" failures="+emitterFailures+" nativeExecuted=false");

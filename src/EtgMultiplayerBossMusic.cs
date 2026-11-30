@@ -42,6 +42,9 @@ namespace EtgMultiplayer
         private bool clientBossMusicAppliedPlaying;
         private string clientBossMusicAppliedTrack = "";
         private bool clientBossMusicAppliedVictoryEnding;
+        private int clientBossMusicAppliedOwnerId;
+        private GameObject clientBossMusicAppliedEmitter;
+        private int clientBossMusicSilentRetries;
         private bool clientBossMusicHasApplied;
 
         private void InstallBossMusicHooks(Harmony harmony)
@@ -187,22 +190,40 @@ namespace EtgMultiplayer
             bossMusicClientPending = false;
             // Applying is idempotent. R38 replayed the stopped state every 2 s and called
             // EndBossMusicNoVictory each time, re-posting music the host never asked for. Only a real
-            // state change may call into the native controller.
-            bool unchanged = clientBossMusicPlaying == clientBossMusicAppliedPlaying
-                && string.Equals(clientBossMusicTrack, clientBossMusicAppliedTrack, StringComparison.Ordinal)
-                && clientBossMusicVictoryEnding == clientBossMusicAppliedVictoryEnding
-                && clientBossMusicDragunTwo == bossMusicAppliedDragunTwo
-                && clientBossMusicHasApplied;
-            if (unchanged) return;
+            // state change (or boss emitter replacement/destruction such as Advanced Dragun ConvertToGold
+            // replacing old DraGun with a new replica carrying the same track name) may call into the
+            // native controller.
+            bool ownerChanged = clientBossMusicPlaying && !clientBossMusicDragunTwo
+                && clientBossMusicOwnerId != clientBossMusicAppliedOwnerId;
+            bool emitterDead = clientBossMusicPlaying && !clientBossMusicDragunTwo
+                && clientBossMusicAppliedEmitter == null;
+            bool stateChanged = clientBossMusicPlaying != clientBossMusicAppliedPlaying
+                || !string.Equals(clientBossMusicTrack, clientBossMusicAppliedTrack, StringComparison.Ordinal)
+                || clientBossMusicVictoryEnding != clientBossMusicAppliedVictoryEnding
+                || clientBossMusicDragunTwo != bossMusicAppliedDragunTwo
+                || ownerChanged
+                || emitterDead
+                || !clientBossMusicHasApplied;
+            // Wwise Stop_MUS_All fades out Dragun_01 over ~1.0s while Limit-Instances=1 discards
+            // overlapping same-track starts; allow up to 6 heartbeat retries (~3.0s) so playback
+            // recovers as soon as the fade-out completes.
+            bool emitterSilent = !stateChanged && clientBossMusicPlaying && !clientBossMusicDragunTwo
+                && clientBossMusicSilentRetries < 6
+                && IsBossMusicEmitterSilent(clientBossMusicAppliedEmitter);
+            if (!stateChanged && !emitterSilent) return;
             bossMusicApplying = true;
             try
             {
+                GameObject previousEmitter = clientBossMusicAppliedEmitter;
+                GameObject appliedEmitter = null;
+                int appliedOwnerId = 0;
                 if (clientBossMusicPlaying && !string.IsNullOrEmpty(clientBossMusicTrack))
                 {
                     string emitterName;
                     if (clientBossMusicDragunTwo)
                     {
                         // The native direct switch posts both events on GameManager, not the owner replica.
+                        if (previousEmitter != null) StopBossMusicEmitter(previousEmitter);
                         gm.DungeonMusicController.SwitchToDragunTwo();
                         emitterName = "GameManager";
                     }
@@ -210,18 +231,33 @@ namespace EtgMultiplayer
                     {
                         AIActor emitter = null;
                         EnemyState state;
-                        if (clientBossMusicOwnerId != 0 && enemyStates.TryGetValue(clientBossMusicOwnerId, out state))
+                        if (!emitterSilent && clientBossMusicOwnerId != 0
+                            && enemyStates.TryGetValue(clientBossMusicOwnerId, out state))
                             emitter = state != null ? state.actor : null;
-                        gm.DungeonMusicController.SwitchToBossMusic(clientBossMusicTrack,
-                            emitter != null ? emitter.gameObject : gameObject);
-                        emitterName = emitter != null ? emitter.gameObject.name : "plugin-fallback";
+                        GameObject target = emitterSilent
+                            ? gm.gameObject
+                            : (emitter != null ? emitter.gameObject : gameObject);
+                        // When a multi-phase boss replaces its body in the same frame (e.g. Advanced Dragun
+                        // ConvertToGold), stop the previous emitter immediately so Wwise does not discard
+                        // the new same-track instance while the old emitter is still fading out / awaiting Destroy.
+                        // If a replica emitter still drops Wwise playback to silent (count=0), retry on
+                        // GameManager.gameObject (native floor/Dragun2 music emitter).
+                        if (previousEmitter != null && previousEmitter != target)
+                            StopBossMusicEmitter(previousEmitter);
+                        gm.DungeonMusicController.SwitchToBossMusic(clientBossMusicTrack, target);
+                        appliedEmitter = target;
+                        appliedOwnerId = clientBossMusicOwnerId;
+                        emitterName = emitterSilent
+                            ? "GameManager-fallback"
+                            : (emitter != null ? emitter.gameObject.name : "plugin-fallback");
                     }
                     bossMusicClientApplies++;
                     LogBoth("boss music client apply track=" + clientBossMusicTrack
                         + " direct=" + clientBossMusicDragunTwo
                         + " applies=" + bossMusicClientApplies
                         + " emitter=" + emitterName
-                        + " owner=" + clientBossMusicOwnerId);
+                        + " owner=" + clientBossMusicOwnerId
+                        + (emitterSilent ? " silentRetry=" + (clientBossMusicSilentRetries + 1) : ""));
                 }
                 else if (!clientBossMusicPlaying)
                 {
@@ -233,6 +269,9 @@ namespace EtgMultiplayer
                 clientBossMusicAppliedTrack = clientBossMusicTrack;
                 clientBossMusicAppliedVictoryEnding = clientBossMusicVictoryEnding;
                 bossMusicAppliedDragunTwo = clientBossMusicDragunTwo;
+                clientBossMusicAppliedOwnerId = appliedOwnerId;
+                clientBossMusicAppliedEmitter = appliedEmitter;
+                clientBossMusicSilentRetries = emitterSilent ? clientBossMusicSilentRetries + 1 : 0;
                 clientBossMusicHasApplied = true;
             }
             catch (Exception error) { LogBoth("boss music client apply failed: " + error.Message); }
@@ -240,6 +279,30 @@ namespace EtgMultiplayer
             {
                 bossMusicApplying = false;
             }
+        }
+
+        private static void StopBossMusicEmitter(GameObject emitter)
+        {
+            if (emitter == null) return;
+            try
+            {
+                if (AkSoundEngine.IsInitialized()) AkSoundEngine.StopAll(emitter);
+            }
+            catch { }
+        }
+
+        private static bool IsBossMusicEmitterSilent(GameObject emitter)
+        {
+            if (emitter == null) return true;
+            try
+            {
+                if (!AkSoundEngine.IsInitialized()) return false;
+                uint count = 8;
+                uint[] ids = new uint[8];
+                AKRESULT res = AkSoundEngine.GetPlayingIDsFromGameObject(emitter, ref count, ids);
+                return res == AKRESULT.AK_Success && count == 0;
+            }
+            catch { return false; }
         }
 
         private void ClearBossMusicState()
@@ -263,6 +326,9 @@ namespace EtgMultiplayer
             clientBossMusicAppliedPlaying = false;
             clientBossMusicAppliedTrack = "";
             clientBossMusicAppliedVictoryEnding = false;
+            clientBossMusicAppliedOwnerId = 0;
+            clientBossMusicAppliedEmitter = null;
+            clientBossMusicSilentRetries = 0;
             clientBossMusicHasApplied = false;
             bossMusicClientPending = false;
         }
