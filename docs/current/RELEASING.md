@@ -4,6 +4,12 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
+## 2026-12-01 v0.388.1正式发行
+
+- 修复 `v0.388.0` 混联大厅显示与进 1 层阻塞并补全完整中英文本地化，兼容代 **388 / wire255**，tag `v0.388.1` 固定 `b3bdbf90ee918b1c713c400400071ff99a756b30`。[发布说明](RELEASE-v0.388.1.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026112704`（未重建）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026112704`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=27` 先以 `draft=true`、`prerelease=false` 创建并上传 asset 64（`EtG-Multiplayer-v0.388.1.zip`，2,944,775B）与 asset 65（`EtG-Multiplayer-v0.388.1-full-20261201.zip`，3,540,549B），下载复验通过后再公开并核对 `README.md` 首页三条链接完全一致。
+
 ## 2026-12-01 v0.388.0正式发行
 
 - 关联功能票 **#2079**（LAN+Steam 双栈混联）、**#2080**（同层中途热加入，含跨局 `coinTerminals` 修复），兼容代 **388 / wire255**，tag `v0.388.0` 固定 `bb7da3d67d97a5b5afcdc00aa869165be092f4de`。上一整包依据 `v0.386.5` 下载件（`EtG-Multiplayer-v0.386.5-full-20261130.zip`），[累计说明](RELEASE-v0.388.0.md)覆盖自 `v0.386.5` 起至本版的全部合入与当前实现。

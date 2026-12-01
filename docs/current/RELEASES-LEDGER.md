@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-01 v0.388.1 正式发行
+
+- 修复 `v0.388.0` 前厅快照 `0xA6` byte[145]（`lobbySteamOriginMask`）校验拒绝导致的两个联机阻塞 Bug（局域网客机只能看到自己、Steam 与局域网均无法进第 1 层且无 `1/3` 提示），并完成多人联机菜单、大厅/浏览器/暂停退出、原生按键设置与冲突提示、F8/F9 控制面板、掉落物/50 项 NPC 交互物图鉴与 HUD/结算界面的中英文本地化。产品 `0.388.1` / `compat=388` / `wire=255`；tag `v0.388.1` 固定 `b3bdbf90ee918b1c713c400400071ff99a756b30`，[说明](RELEASE-v0.388.1.md)。
+- 依据 `build/release-v0.386.6/EtG-Multiplayer-v0.386.6-full-20261130.zip`（原生桥 ABI 5 / `buildId=2026112704` 未重建）；插件编译 `BUILD-OK NOT-DEPLOYED`（0 错误）；`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项、Gitea 下载回读 `Verify` 460 项均通过。
+- Release `id=27`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.1/EtG-Multiplayer-v0.388.1.zip)（asset 64，2,944,775B）与[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.1/EtG-Multiplayer-v0.388.1-full-20261201.zip)（asset 65，3,540,549B）；仅离线验证，未实机、未永久部署。
+
 ## 2026-12-01 v0.388.0 正式发行
 
 - #2079（LAN+Steam 混联）/ #2080（同层中途热加入），产品 `0.388.0` / `compat=388` / `wire=255`；tag `v0.388.0` 固定 `bb7da3d67d97a5b5afcdc00aa869165be092f4de`，[累计说明](RELEASE-v0.388.0.md)覆盖自 `v0.386.5` 以来全部合入（#1900、#2038–#2078）及当前新增能力与跨局金币账本修复。
