@@ -1739,7 +1739,9 @@ namespace EtgMultiplayer
                 RoomLedgerShare share = new RoomLedgerShare();
                 // 冻结、续局和再次编码依靠完整标识，不从短显示名反推房间。
                 share.wireRoom = hash;
-                share.room = hash == 0UL ? "其它房间" : "房间#" + hash.ToString("x16").Substring(0, 6);
+                share.room = hash == 0UL
+                    ? MenuText("Other Rooms", "其它房间")
+                    : MenuText("Room #", "房间#") + hash.ToString("x16").Substring(0, 6);
                 share.damage = damage;
                 share.bossDamage = bossDamage;
                 share.kills = kills;

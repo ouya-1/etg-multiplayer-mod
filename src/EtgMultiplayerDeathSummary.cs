@@ -381,16 +381,16 @@ namespace EtgMultiplayer
         {
             switch (identity)
             {
-                case PlayableCharacters.Convict: return "囚犯";
-                case PlayableCharacters.Guide: return "向导";
-                case PlayableCharacters.Soldier: return "陆战";
-                case PlayableCharacters.Pilot: return "飞行员";
-                case PlayableCharacters.CoopCultist: return "异教徒";
-                case PlayableCharacters.Robot: return "机器人";
-                case PlayableCharacters.Bullet: return "子弹";
-                case PlayableCharacters.Eevee: return "悖论";
-                case PlayableCharacters.Gunslinger: return "枪手";
-                default: return "队友";
+                case PlayableCharacters.Convict: return MenuText("Convict", "囚犯");
+                case PlayableCharacters.Guide: return MenuText("Hunter", "向导");
+                case PlayableCharacters.Soldier: return MenuText("Marine", "陆战");
+                case PlayableCharacters.Pilot: return MenuText("Pilot", "飞行员");
+                case PlayableCharacters.CoopCultist: return MenuText("Cultist", "异教徒");
+                case PlayableCharacters.Robot: return MenuText("Robot", "机器人");
+                case PlayableCharacters.Bullet: return MenuText("Bullet", "子弹");
+                case PlayableCharacters.Eevee: return MenuText("Paradox", "悖论");
+                case PlayableCharacters.Gunslinger: return MenuText("Gunslinger", "枪手");
+                default: return MenuText("Teammate", "队友");
             }
         }
 

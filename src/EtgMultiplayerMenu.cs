@@ -238,10 +238,35 @@ namespace EtgMultiplayer
             LogBoth("Native multiplayer menu installed below New Game; pause leave hook installed.");
         }
 
+        private static bool UiLanguageIsChinese()
+        {
+            return GameManager.Options == null
+                || GameManager.Options.CurrentLanguage == StringTableManager.GungeonSupportedLanguages.CHINESE;
+        }
+
+        private static bool lastUiLanguageEn;
+        private static bool uiLanguageInitialized;
+
+        private static void SyncUiLanguageState()
+        {
+            bool wantEn = !UiLanguageIsChinese();
+            if (!uiLanguageInitialized || wantEn != lastUiLanguageEn)
+            {
+                bool changed = uiLanguageInitialized && wantEn != lastUiLanguageEn;
+                uiLanguageInitialized = true;
+                lastUiLanguageEn = wantEn;
+                AppDomain.CurrentDomain.SetData("ETGM_UI_EN", wantEn ? bool.TrueString : null);
+                if (changed && Instance != null)
+                {
+                    Instance.keyConflictScanAt = 0f;
+                    Instance.settlementView = null;
+                }
+            }
+        }
+
         private static string MenuText(string english, string chinese)
         {
-            // All mod UI prompts are Chinese regardless of the game language.
-            return chinese;
+            return AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null ? english : chinese;
         }
 
         // 用户要求（2026-09-24）：面板按游戏画面等比缩放即可——设计基准 1280×720，
@@ -322,7 +347,9 @@ namespace EtgMultiplayer
             if (configuredPauseMenu == null || configuredPauseMenu.ExitToMainMenuButton == null) return;
             if (sessionStarted || HasManualPeer || hosting)
             {
-                configuredPauseMenu.ExitToMainMenuButton.Text = hosting && !IsClient ? "解散房间" : "退出房间";
+                configuredPauseMenu.ExitToMainMenuButton.Text = hosting && !IsClient
+                    ? MenuText("DISBAND ROOM", "解散房间")
+                    : MenuText("LEAVE ROOM", "退出房间");
                 configuredPauseMenu.ExitToMainMenuButton.Enable();
                 // Native single-player Breach disables this entry and skips it in navigation.
                 UIKeyControls keys = configuredPauseMenu.ExitToMainMenuButton.GetComponent<UIKeyControls>();
@@ -408,6 +435,7 @@ namespace EtgMultiplayer
                 ClearNativeNetworkMenu();
                 networkMainMenu = menu;
             }
+            SyncUiLanguageState();
             dfButton entry = menu.XboxLiveButton;
             entry.Text = MenuText("MULTIPLAYER", "\u591a\u4eba\u8054\u673a");
             entry.IsEnabled = true;
@@ -823,6 +851,7 @@ namespace EtgMultiplayer
 
         private void LayoutNativeNetworkMenu()
         {
+            SyncUiLanguageState();
             LayoutMenuPresentation();
         }
 
@@ -853,8 +882,10 @@ namespace EtgMultiplayer
                             : MenuText("MULTIPLAYER", "联机大厅");
             networkHostButton.Text = MenuText("HOST GAME", "\u4f5c\u4e3a\u4e3b\u673a");
             networkJoinButton.Text = MenuText("JOIN GAME", "\u52a0\u5165\u6e38\u620f");
-            networkReconnectButton.Text = "重新加入上一局（槽 " + SaveManager.CurrentSaveSlot + "）";
-            networkContinueHostButton.Text = "继续上一局（槽 " + SaveManager.CurrentSaveSlot + "）";
+            networkReconnectButton.Text = MenuText("REJOIN LAST RUN (SLOT ", "重新加入上一局（槽 ")
+                + SaveManager.CurrentSaveSlot + MenuText(")", "）");
+            networkContinueHostButton.Text = MenuText("CONTINUE LAST RUN (SLOT ", "继续上一局（槽 ")
+                + SaveManager.CurrentSaveSlot + MenuText(")", "）");
             // 标签别再写 Ctrl+V 提示（太长会被 logo 压住，用户截图），提示移到下方状态行。
             networkAddressLabel.Text = MenuText("STEAM LOBBY ID OR LAN IP[:PORT]", "输入 Steam 房间号或局域网 IP[:端口]");
             networkSteamHostButton.Text = roomOpen
@@ -991,16 +1022,18 @@ namespace EtgMultiplayer
                 networkSteamCreateButton.RelativePosition = new Vector3(0f, 342f * s, 0f);
             }
             if (networkContinueHostButton.IsVisible)
-                networkMenuStatus.Text = "存档槽 " + SaveManager.CurrentSaveSlot + " · "
+                networkMenuStatus.Text = MenuText("Slot ", "存档槽 ") + SaveManager.CurrentSaveSlot + " · "
                     + MenuText("FLOOR CHECKPOINT ", "\u5173\u5361\u8d77\u70b9\u68c0\u67e5\u70b9 ")
                     + availableHostCheckpoint.floor.generation;
             else if (choose && !networkReconnectButton.IsVisible && !string.IsNullOrEmpty(hostCheckpointError))
                 networkMenuStatus.Text = hostCheckpointError;
             else if (choose && networkReconnectButton.IsVisible)
-                networkMenuStatus.Text = "存档槽 " + SaveManager.CurrentSaveSlot + " · 重新加入本人上一局。";
+                networkMenuStatus.Text = MenuText("Slot ", "存档槽 ") + SaveManager.CurrentSaveSlot
+                    + MenuText(" · Rejoin your last run.", " · 重新加入本人上一局。");
             else if (choose && !networkReconnectButton.IsVisible && string.IsNullOrEmpty(networkMenuStatus.Text))
-                networkMenuStatus.Text = "当前存档槽 " + SaveManager.CurrentSaveSlot
-                    + " 没有可继续的联机记录；其他槽的记录不会代入。";
+                networkMenuStatus.Text = MenuText("Save slot ", "当前存档槽 ") + SaveManager.CurrentSaveSlot
+                    + MenuText(" has no multiplayer checkpoint; saves from other slots are kept separate.",
+                        " 没有可继续的联机记录；其他槽的记录不会代入。");
             networkMenuStatus.RelativePosition = new Vector3(0f, (choose ? statusRow : joinStatusRow * s), 0f);
             networkMenuStatus.Height = (choose ? 62f : 76f) * s;
             // 地址标签/地址框/连接键**只属于**加入页与连接页。Steam 房间页把它们全部隐藏——
@@ -1390,6 +1423,7 @@ namespace EtgMultiplayer
 
         private void TickNativeNetworkMenu()
         {
+            SyncUiLanguageState();
             if (!Foyer.DoMainMenu || GameManager.Instance.IsLoadingLevel)
             {
                 CloseNativeNetworkMenu(false);

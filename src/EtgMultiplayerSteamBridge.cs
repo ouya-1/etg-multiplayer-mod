@@ -2180,7 +2180,7 @@ namespace EtgMultiplayer
 
         private string SteamAvailabilityDetail()
         {
-            bool english = GameManager.Options != null && GameManager.Options.CurrentLanguage == StringTableManager.GungeonSupportedLanguages.ENGLISH;
+            bool english = !UiLanguageIsChinese();
             switch (steamAvailabilityReason)
             {
                 case SteamGameBridge.InstallFailure:

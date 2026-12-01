@@ -18,7 +18,7 @@ namespace EtgMultiplayer
 
         internal string Value(float health, float maximum, bool connected, bool down)
         {
-            if (down) return "倒地";
+            if (down) return System.AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null ? "DOWN" : "倒地";
             if (!connected) return "--";
             if (value == null || lastHealth != health || lastMaximum != maximum)
             {

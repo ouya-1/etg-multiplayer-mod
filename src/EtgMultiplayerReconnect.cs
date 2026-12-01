@@ -259,7 +259,9 @@ namespace EtgMultiplayer
                     SetRecoveryError("Recovery file is damaged or incompatible.");
                 else if (!File.Exists(clientRecoveryPath)
                     && File.Exists(Path.Combine(recoveryDirectory, "client-" + participantId.ToString("N") + ".bin")))
-                    SetRecoveryError("旧联机续局记录没有存档槽信息，无法判定归属，不会自动迁移。");
+                    SetRecoveryError(MenuText(
+                        "Legacy co-op recovery file has no save slot info and cannot be migrated automatically.",
+                        "旧联机续局记录没有存档槽信息，无法判定归属，不会自动迁移。"));
             }
             catch (Exception error) { SetRecoveryError("Cannot read recovery file: " + error.Message); }
             InitializeHostCheckpoint();
@@ -293,7 +295,9 @@ namespace EtgMultiplayer
                 ClientRecoveryJournal journal = DecodeClientJournal(payload);
                 if (journal == null) SetRecoveryError("Recovery journal is damaged or incompatible.");
                 else if (journal.nativeSaveSlot != recoverySaveSlot)
-                    SetRecoveryError("这份联机续局记录不属于当前存档槽，请在原槽继续。");
+                    SetRecoveryError(MenuText(
+                        "This co-op recovery journal belongs to a different save slot; switch back to its original slot.",
+                        "这份联机续局记录不属于当前存档槽，请在原槽继续。"));
                 else if (journal.identity == participantId && !journal.ended)
                 {
                     availableClientJournal = journal;

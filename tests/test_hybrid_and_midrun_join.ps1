@@ -67,6 +67,10 @@ Assert-Pattern 'EtgMultiplayerSteamDirectory' '"etgm_members",\s*OccupiedRunSeat
 
 # 4. Hybrid lobby state & unified host entry + preserved StartHostSession
 Assert-Pattern 'EtgMultiplayerFoyerLobby' 'state\[145\]\s*=\s*lobbySteamOriginMask' 'SendLobbyStateTo packs lobbySteamOriginMask at byte 145'
+Assert-Pattern 'EtgMultiplayerFoyerLobby' 'ConnectedLobbySteamOriginMask\(\)\s*&\s*lobbyMembers' 'SendLobbyStateTo masks steam origin bits by lobbyMembers subset'
+Assert-Pattern 'EtgMultiplayerLobbyRules' '\(data\[145\]\s*&\s*0xF0\)\s*!=\s*0\s*\|\|\s*\(data\[145\]\s*&\s*~data\[6\]\)\s*!=\s*0' 'ValidateShape permits byte 145 steam origin mask as subset of members'
+Assert-Pattern 'EtgMultiplayerMenu' 'SyncUiLanguageState' 'Native UI language state sync helper defined'
+Assert-Pattern 'EtgMultiplayerDropInfoText' 'DropInfoTextBuiltinEnglish' 'DropInfo builtin English codex defaults defined'
 Assert-Pattern 'EtgMultiplayerTeamEntry' 'PeerTransportOrigin\.Lan' 'TeamRoomEntries populates LAN entries cleanly'
 Assert-Pattern 'EtgMultiplayerMenu' 'BeginUnifiedHostSession' 'Unified host session entry defined'
 Assert-Pattern 'EtgMultiplayerMenu' 'private void StartHostSession\(string source\)' 'StartHostSession signature preserved for LAN contracts'

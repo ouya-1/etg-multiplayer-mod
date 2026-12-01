@@ -111,14 +111,26 @@ namespace EtgMultiplayer
         private long dropInfoTextLoads, dropInfoTextFailures, dropInfoTextReloads;
         private long dropInfoTextLogs;
         private static DropInfoTextDocument dropInfoTextBuiltin;
+        private static DropInfoTextDocument dropInfoTextBuiltinEn;
         private Dictionary<string, string> dropInfoTextClassText;
         private Dictionary<string, string> dropInfoTextCurrencyText;
         private Dictionary<string, string> dropInfoTextItemNote;
         private int dropInfoTextGeneration;
+        private bool dropInfoTextLanguageKnown;
+        private bool dropInfoTextLastEnglish;
 
-        // 内置默认文案 —— 这是**唯一的**代码侧文案来源：JSON 缺失/写坏/字段留空时都用它，
-        // 也是首次运行写出去的模板内容（`JsonUtility.ToJson` 同一个对象 ⇒ 模板与兜底永远不会漂移）。
+        private static bool DropInfoIsEnglish()
+        {
+            return AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null;
+        }
+
+        // 内置默认文案 —— 代码侧兜底与首次运行写出的默认模板来源（中/英随游戏语言）。
         private static DropInfoTextDocument DropInfoTextBuiltin()
+        {
+            return DropInfoIsEnglish() ? DropInfoTextBuiltinEnglish() : DropInfoTextBuiltinChinese();
+        }
+
+        private static DropInfoTextDocument DropInfoTextBuiltinChinese()
         {
             if (dropInfoTextBuiltin != null) return dropInfoTextBuiltin;
             DropInfoTextDocument doc = new DropInfoTextDocument();
@@ -176,6 +188,79 @@ namespace EtgMultiplayer
             return doc;
         }
 
+        private static DropInfoTextDocument DropInfoTextBuiltinEnglish()
+        {
+            if (dropInfoTextBuiltinEn != null) return dropInfoTextBuiltinEn;
+            DropInfoTextDocument doc = new DropInfoTextDocument();
+            doc.version = 1;
+            doc.title = "Drop";
+            doc.qualityLabel = "Tier";
+            doc.styleLabel = "Style";
+            doc.styleSeparator = " · ";
+            doc.cycleHint = "{0} Cycle · Auto";
+            doc.ellipsis = "…";
+            doc.qualityKeys = new string[]
+            {
+                "EXCLUDED", "SPECIAL", "COMMON", "D", "C", "B", "A", "S",
+            };
+            doc.qualityTexts = new string[]
+            {
+                "Excluded", "Special", "Common", "D", "C", "B", "A", "S",
+            };
+            doc.styleKeys = new string[]
+            {
+                "Automatic", "Beam", "Burst", "Charged", "SemiAutomatic",
+            };
+            doc.styleTexts = new string[]
+            {
+                "Automatic", "Beam", "Burst", "Charged", "Semi-Auto",
+            };
+            doc.ownerPendingShare = "Sharing";
+            doc.ownerMineShared = "{0} Share";
+            doc.ownerSharedAnyone = "Shared · Anyone can pick up";
+            doc.ownerTeammate = "Teammate's Drop";
+            doc.ownerMine = "My Drop";
+            doc.labels = new string[]
+            {
+                "Type", "Gun", "Active", "Passive", "Pickup", "Summary", "Ammonomicon", "Estimated", "Damage",
+                "Explosion", "/s", "Magazine", "Max Ammo", "Reload", "Fire Rate", "Burst", "Burst Delay", "Charge",
+                "Shot Speed", "Range", "Knockback", "Spread", "Module", "Infinite", "Price", "Sell", "Unsellable",
+                "Uses", "Room Cooldown", "Time Cooldown", "Damage Cooldown", "Scroll / Drag for Full Entry",
+                "Overview", "Synergy", "Any", "More Synergies", "Active",
+            };
+            doc.classKeys = new string[]
+            {
+                "NONE", "PISTOL", "SHOTGUN", "FULLAUTO", "RIFLE", "BEAM", "POISON", "FIRE",
+                "ICE", "CHARM", "EXPLOSIVE", "SILLY", "SHITTY", "CHARGE",
+            };
+            doc.classTexts = new string[]
+            {
+                "Class Other", "Class Pistol", "Class Shotgun", "Class Full-Auto", "Class Rifle", "Class Beam", "Class Poison",
+                "Class Fire", "Class Ice", "Class Charm", "Class Explosive", "Class Silly", "Class Shitty", "Class Charge",
+            };
+            doc.currencyKeys = new string[] { "COINS", "META_CURRENCY", "KEYS", "BLANKS" };
+            doc.currencyTexts = new string[] { "Shells", "Hegemony Credits", "Keys", "Blanks" };
+            dropInfoTextBuiltinEn = doc;
+            return doc;
+        }
+
+        private static bool MatchesUnmodifiedDropInfoTemplate(DropInfoTextDocument doc, bool english)
+        {
+            if (doc == null || doc.version != 1) return false;
+            if ((doc.noteKeys != null && doc.noteKeys.Length > 0) || (doc.noteTexts != null && doc.noteTexts.Length > 0))
+                return false;
+            DropInfoTextDocument builtin = english ? DropInfoTextBuiltinEnglish() : DropInfoTextBuiltinChinese();
+            if (doc.title != builtin.title || doc.qualityLabel != builtin.qualityLabel
+                || doc.styleLabel != builtin.styleLabel || doc.cycleHint != builtin.cycleHint
+                || doc.ownerPendingShare != builtin.ownerPendingShare
+                || doc.ownerSharedAnyone != builtin.ownerSharedAnyone)
+                return false;
+            if (doc.labels == null || doc.labels.Length != builtin.labels.Length) return false;
+            for (int i = 0; i < builtin.labels.Length; i++)
+                if (doc.labels[i] != builtin.labels[i]) return false;
+            return true;
+        }
+
         // ============================ 装载 ============================
 
         private static string ResolveDropInfoTextPath()
@@ -193,12 +278,17 @@ namespace EtgMultiplayer
         private void TickDropInfoText()
         {
             float now = Time.unscaledTime;
-            if (dropInfoTextPollAt > 0f && now < dropInfoTextPollAt) return;
+            bool english = DropInfoIsEnglish();
+            bool languageChanged = dropInfoTextLanguageKnown && english != dropInfoTextLastEnglish;
+            if (dropInfoTextPollAt > 0f && now < dropInfoTextPollAt && !languageChanged) return;
             dropInfoTextPollAt = now + DropInfoTextPollInterval;
+            dropInfoTextLanguageKnown = true;
+            dropInfoTextLastEnglish = english;
             if (dropInfoTextPath == null) dropInfoTextPath = ResolveDropInfoTextPath();
             string path = dropInfoTextPath;
+            if (languageChanged && dropInfoTextActive == null) BindDropInfoText(null);
             long stamp = DropInfoTextStampOf(path);
-            if (dropInfoTextStampKnown && stamp == dropInfoTextStamp) return;
+            if (dropInfoTextStampKnown && stamp == dropInfoTextStamp && !languageChanged) return;
             dropInfoTextStampKnown = true;
             if (stamp < 0)
             {
@@ -212,7 +302,7 @@ namespace EtgMultiplayer
                     return;
                 }
             }
-            else if (dropInfoTextStamp >= 0)
+            else if (dropInfoTextStamp >= 0 && !languageChanged)
             {
                 dropInfoTextReloads++;   // 戳变了才走到这里 ⇒ 这是一次"用户改文件"的重载
             }
@@ -221,12 +311,27 @@ namespace EtgMultiplayer
             string error;
             if (TryReadDropInfoText(path, out document, out error))
             {
+                if (MatchesUnmodifiedDropInfoTemplate(document, !english))
+                {
+                    WriteDropInfoTextTemplate(path);
+                    long updatedStamp = DropInfoTextStampOf(path);
+                    if (updatedStamp >= 0) dropInfoTextStamp = updatedStamp;
+                    DropInfoTextDocument updatedDoc;
+                    string updatedErr;
+                    if (TryReadDropInfoText(path, out updatedDoc, out updatedErr))
+                        document = updatedDoc;
+                    else
+                        document = null;
+                }
                 BindDropInfoText(document);
                 dropInfoTextLoads++;
-                NoteDropInfoText("loaded path=" + path + " title=" + document.title
-                    + " quality=" + DropInfoTextPairCount(document.qualityKeys, document.qualityTexts)
-                    + " style=" + DropInfoTextPairCount(document.styleKeys, document.styleTexts)
-                    + " version=" + document.version + " loads=" + dropInfoTextLoads
+                NoteDropInfoText("loaded path=" + path + " title=" + (document != null ? document.title : "builtin")
+                    + (document != null
+                        ? " quality=" + DropInfoTextPairCount(document.qualityKeys, document.qualityTexts)
+                            + " style=" + DropInfoTextPairCount(document.styleKeys, document.styleTexts)
+                            + " version=" + document.version
+                        : "")
+                    + " loads=" + dropInfoTextLoads
                     + " reloads=" + dropInfoTextReloads);
             }
             else

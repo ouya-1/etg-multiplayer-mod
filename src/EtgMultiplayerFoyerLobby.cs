@@ -391,8 +391,8 @@ namespace EtgMultiplayer
                     ? (byte)Mathf.Clamp(Mathf.CeilToInt(remain - Time.unscaledTime), 0, 30)
                     : (byte)0;
             }
-            // 设计 §5.2/§7.2：房间规则是权威共享状态，跟着快照走；[145] 为 Steam 起源掩码，[146..147] 保留为 0。
-            lobbySteamOriginMask = ConnectedLobbySteamOriginMask();
+            // 设计 §5.2/§7.2：房间规则是权威共享状态，跟着快照走；[145] 为 Steam 起源掩码（须为成员掩码子集），[146..147] 保留为 0。
+            lobbySteamOriginMask = (byte)(ConnectedLobbySteamOriginMask() & lobbyMembers);
             state[144] = lobbyRules;
             state[145] = lobbySteamOriginMask;
             if (!string.IsNullOrEmpty(localPlayerName)) lobbyNames[0] = SteamRoomText.Clean(localPlayerName, 24);

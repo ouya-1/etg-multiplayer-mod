@@ -1870,7 +1870,8 @@ namespace EtgMultiplayer
             if (gm.PrimaryPlayer != null && gm.PrimaryPlayer.IsGhost)
                 UiSkin.DrawTip(new Rect(12f * scale, Screen.height - 44f * scale,
                     Screen.width - 24f * scale, 30f * scale),
-                    "幽灵状态：不能使用道具与 Blank，等待队友救援",
+                    MenuText("Ghost state: items and Blanks disabled; wait for a teammate to revive you",
+                        "幽灵状态：不能使用道具与 Blank，等待队友救援"),
                     Mathf.Max(12, Mathf.RoundToInt(12f * scale)));
             foreach (KeyValuePair<int, CoopLife> pair in coopLives)
             {
@@ -1885,7 +1886,7 @@ namespace EtgMultiplayer
                     continue;
                 Rect label, progress, hint;
                 CoopHudRects(screen, pixels, scale, out label, out progress, out hint);
-                UiSkin.DrawTip(label, FitHudLabel(DisplayName(pair.Key)) + " 倒地",
+                UiSkin.DrawTip(label, FitHudLabel(DisplayName(pair.Key)) + MenuText(" DOWN", " 倒地"),
                     Mathf.Max(12, Mathf.RoundToInt(12f * scale)));
                 Color before = GUI.color;
                 GUI.color = new Color(0.12f, 0.12f, 0.12f);

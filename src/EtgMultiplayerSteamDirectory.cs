@@ -436,7 +436,7 @@ namespace EtgMultiplayer
                     if (generation != directoryGeneration || !directoryBusy) return;
                     try
                     {
-                        if (io) { FailDirectory("Steam 查询失败，请重试。"); return; }
+                        if (io) { FailDirectory(MenuText("Steam query failed. Please try again.", "Steam 查询失败，请重试。")); return; }
                         for (int i = 0; i < data.m_nLobbiesMatching && i < 50; i++)
                         {
                             SteamRoomListing room = ReadDirectoryRoom(SteamMatchmaking.GetLobbyByIndex(i).m_SteamID);
@@ -444,11 +444,11 @@ namespace EtgMultiplayer
                         }
                         CompleteDirectory();
                     }
-                    catch (Exception e) { FailDirectory("读取房间失败：" + e.GetType().Name); }
+                    catch (Exception e) { FailDirectory(MenuText("Failed to read rooms: ", "读取房间失败：") + e.GetType().Name); }
                 });
                 directoryQuery.Set(SteamMatchmaking.RequestLobbyList());
             }
-            catch (Exception e) { FailDirectory("Steam 查询失败：" + e.GetType().Name); }
+            catch (Exception e) { FailDirectory(MenuText("Steam query failed: ", "Steam 查询失败：") + e.GetType().Name); }
         }
 
         private void CompleteDirectory()
@@ -483,9 +483,9 @@ namespace EtgMultiplayer
                 if (id == directoryJoinTarget)
                 {
                     directoryJoinTarget = "";
-                    if (data.m_bSuccess == 0) { directoryError = "房间已关闭或无法访问。"; return; }
+                    if (data.m_bSuccess == 0) { directoryError = MenuText("Room closed or unreachable.", "房间已关闭或无法访问。"); return; }
                     SteamRoomListing room = ReadDirectoryRoom(data.m_ulSteamIDLobby);
-                    if (room == null || !room.Joinable) { directoryError = "房间已满、未保留你的席位或版本不兼容。"; return; }
+                    if (room == null || !room.Joinable) { directoryError = MenuText("Room is full, seat not reserved, or incompatible.", "房间已满、未保留你的席位或版本不兼容。"); return; }
                     if (!BeginSteamJoinLobby(id)) { directoryError = steamError; return; }
                     steamJoining = true; steamJoinLobbyTarget = id;
                     connectionFromBrowser = true;
@@ -501,7 +501,7 @@ namespace EtgMultiplayer
                 }
                 if (directoryPending.Count == 0) CompleteDirectory();
             }
-            catch (Exception e) { FailDirectory("读取房间失败：" + e.GetType().Name); }
+            catch (Exception e) { FailDirectory(MenuText("Failed to read rooms: ", "读取房间失败：") + e.GetType().Name); }
         }
 
         private void JoinDirectoryRoom(string id)
@@ -511,14 +511,14 @@ namespace EtgMultiplayer
             EnsureDirectoryCallback();
             directoryJoinTarget = id; directoryJoinDeadline = Time.unscaledTime + 10f;
             if (!SteamMatchmaking.RequestLobbyData(new CSteamID(value)))
-            { directoryJoinTarget = ""; directoryError = "无法验证房间，请刷新后重试。"; }
+            { directoryJoinTarget = ""; directoryError = MenuText("Could not verify room. Refresh and retry.", "无法验证房间，请刷新后重试。"); }
         }
 
         private void TickSteamDirectory()
         {
-            if (directoryBusy && Time.unscaledTime >= directoryDeadline) FailDirectory("Steam 查询超时，保留上次结果。");
+            if (directoryBusy && Time.unscaledTime >= directoryDeadline) FailDirectory(MenuText("Steam query timed out; keeping last results.", "Steam 查询超时，保留上次结果。"));
             if (directoryJoinTarget.Length > 0 && Time.unscaledTime >= directoryJoinDeadline)
-            { directoryJoinTarget = ""; directoryError = "验证房间超时，请重试。"; }
+            { directoryJoinTarget = ""; directoryError = MenuText("Room verification timed out. Please retry.", "验证房间超时，请重试。"); }
             if (directoryVisible && !directoryBusy && directoryJoinTarget.Length == 0
                 && Time.unscaledTime >= directoryRefreshAt)
                 RequestSteamDirectory(false);

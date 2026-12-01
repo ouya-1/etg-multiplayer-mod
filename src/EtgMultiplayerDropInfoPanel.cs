@@ -320,7 +320,7 @@ namespace EtgMultiplayer
                 bool canScrollDown = dropInfoScroll.y < maxScroll - 2f;
                 string cueText = canScrollDown
                     ? "▼ " + DropInfoTextLabel(DropInfoLabel.Scroll)
-                    : "▲ 已到底部";
+                    : MenuText("▲ End of Entry", "▲ 已到底部");
                 dropInfoScrollCueStyle.normal.textColor = canScrollDown
                     ? (Color)UiTheme.Brass : (Color)UiTheme.Faint;
                 UiSkin.ShadowLabel(cueRect, cueText, dropInfoScrollCueStyle);
@@ -380,7 +380,7 @@ namespace EtgMultiplayer
         private string DropInfoHeaderTag()
         {
             string customTitle = DropInfoTextTitle();
-            bool hasCustomTitle = !string.IsNullOrEmpty(customTitle) && customTitle != "掉落物";
+            bool hasCustomTitle = !string.IsNullOrEmpty(customTitle) && customTitle != "掉落物" && customTitle != "Drop";
             string selection = pickupHighlightCandidates.Count >= 2 ? DropInfoSelectionText() : "";
             if (hasCustomTitle && selection.Length > 0) return customTitle + " · " + selection;
             if (hasCustomTitle) return customTitle;
@@ -847,8 +847,8 @@ namespace EtgMultiplayer
             if (visual.HasStats)
             {
                 string statsHeader = visual.hasEstimatedDps
-                    ? "属性 · " + DropInfoTextEstimated()
-                    : "属性";
+                    ? MenuText("Stats · ", "属性 · ") + DropInfoTextEstimated()
+                    : MenuText("Stats", "属性");
                 DrawDropInfoSectionHeader(layout.statsSectionY, width, layout.statsHeaderHeight,
                     statsHeader, unit, scale);
 

@@ -39,7 +39,7 @@ namespace EtgMultiplayer
                             lanAddedMask |= (1 << p.assignedSlot);
                             string peerName;
                             if (!lobbyNames.TryGetValue(p.assignedSlot, out peerName) || string.IsNullOrEmpty(peerName))
-                                peerName = "局域网队员 " + (p.assignedSlot + 1);
+                                peerName = MenuText("LAN Player ", "局域网队员 ") + (p.assignedSlot + 1);
                             entries[nextFree++] = new LobbyBoardEntry {
                                 Present = true,
                                 Name = peerName,
@@ -57,7 +57,7 @@ namespace EtgMultiplayer
                             if ((lobbyHoldMask & bit) == 0 && (lobbyMembers & bit) == 0) continue;
                             string peerName;
                             if (!lobbyNames.TryGetValue(slot, out peerName) || string.IsNullOrEmpty(peerName))
-                                peerName = "局域网队员 " + (slot + 1);
+                                peerName = MenuText("LAN Player ", "局域网队员 ") + (slot + 1);
                             entries[nextFree++] = new LobbyBoardEntry {
                                 Present = true,
                                 Name = peerName,
@@ -77,7 +77,7 @@ namespace EtgMultiplayer
                             if ((lobbyMembers & bit) == 0 || (lobbySteamOriginMask & bit) != 0) continue;
                             string peerName;
                             if (!lobbyNames.TryGetValue(slot, out peerName) || string.IsNullOrEmpty(peerName))
-                                peerName = "局域网队员 " + (slot + 1);
+                                peerName = MenuText("LAN Player ", "局域网队员 ") + (slot + 1);
                             entries[nextFree++] = new LobbyBoardEntry {
                                 Present = true,
                                 Name = peerName,
@@ -98,7 +98,7 @@ namespace EtgMultiplayer
             {
                 string name;
                 if (!lobbyNames.TryGetValue(i, out name) || string.IsNullOrEmpty(name))
-                    name = i == own ? localPlayerName : i == 0 ? "房主" : "队员 " + (i + 1);
+                    name = i == own ? localPlayerName : i == 0 ? MenuText("Host", "房主") : MenuText("Player ", "队员 ") + (i + 1);
                 lanEntries[i] = new LobbyBoardEntry {
                     Present = (members & (1 << i)) != 0 || i == own, Name = name,
                     Self = i == own, Host = i == 0, Reconnecting = (lobbyHoldMask & (1 << i)) != 0

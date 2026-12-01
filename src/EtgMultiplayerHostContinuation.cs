@@ -234,7 +234,9 @@ namespace EtgMultiplayer
                 else if (File.Exists(hostCheckpointPath))
                     SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
                 else if (File.Exists(Path.Combine(recoveryDirectory, "host-" + participantId.ToString("N") + ".bin")))
-                    SetHostCheckpointError("旧主机续局记录没有存档槽信息，无法判定归属，不会自动迁移。");
+                    SetHostCheckpointError(MenuText(
+                        "Legacy host continuation file has no save slot info and cannot be migrated automatically.",
+                        "旧主机续局记录没有存档槽信息，无法判定归属，不会自动迁移。"));
             }
             catch (Exception error) { SetHostCheckpointError("Cannot read host checkpoint: " + error.Message); }
         }
@@ -317,7 +319,8 @@ namespace EtgMultiplayer
                 RequireRecovery(checkpoint != null && !checkpoint.ended && checkpoint.host == participantId
                     && checkpoint.layout != 0, "No valid unfinished host checkpoint.");
                 RequireRecovery(checkpoint.players[0].nativeSaveSlot == SaveManager.CurrentSaveSlot,
-                    "这份主机续局记录不属于当前存档槽，请在原槽继续。");
+                    MenuText("This host continuation save belongs to a different save slot; switch back to its original slot.",
+                        "这份主机续局记录不属于当前存档槽，请在原槽继续。"));
                 ValidateHostCheckpointAssets(checkpoint);
                 uint candidate = unchecked((uint)Environment.TickCount);
                 uint epoch = unchecked((int)(candidate - checkpoint.epoch)) > 0 ? candidate : checkpoint.epoch + 1;
@@ -638,8 +641,10 @@ namespace EtgMultiplayer
             }
             if (player.nativeSaveSlot != SaveManager.CurrentSaveSlot)
             {
-                SetRecoveryError("主机保存的本人续局记录属于存档槽 " + player.nativeSaveSlot
-                    + "，请回原槽加入，不会自动换槽。");
+                SetRecoveryError(MenuText(
+                    "The host's continuation save for your character belongs to save slot " + player.nativeSaveSlot
+                        + "; switch back to that slot to rejoin.",
+                    "主机保存的本人续局记录属于存档槽 " + player.nativeSaveSlot + "，请回原槽加入，不会自动换槽。"));
                 return;
             }
             clientHostCheckpoint = checkpoint;

@@ -7,7 +7,17 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private static readonly string[] MultiplayerKeyLabels = { "网络面板", "装备公开", "邀请好友", "切换掉落物" };
+        private static string MultiplayerKeyLabel(int target)
+        {
+            switch (target)
+            {
+                case 0: return MenuText("Network Panel", "网络面板");
+                case 1: return MenuText("Share Loadout", "装备公开");
+                case 2: return MenuText("Invite Friends", "邀请好友");
+                default: return MenuText("Cycle Drop", "切换掉落物");
+            }
+        }
+
         private readonly string[] multiplayerKeyConflicts = new string[4];
         private float keyConflictScanAt, keyConflictNoticeUntil;
         private string keyConflictNotice;
@@ -38,18 +48,18 @@ namespace EtgMultiplayer
         {
             switch (type)
             {
-                case GungeonActions.GungeonActionType.Interact: return "交互／拾取";
-                case GungeonActions.GungeonActionType.Shoot: return "射击";
-                case GungeonActions.GungeonActionType.DodgeRoll: return "翻滚";
-                case GungeonActions.GungeonActionType.Reload: return "换弹";
-                case GungeonActions.GungeonActionType.UseItem: return "使用道具";
-                case GungeonActions.GungeonActionType.Map: return "地图";
-                case GungeonActions.GungeonActionType.Blank: return "空响弹";
-                case GungeonActions.GungeonActionType.Pause: return "暂停";
-                case GungeonActions.GungeonActionType.Left: return "向左移动";
-                case GungeonActions.GungeonActionType.Right: return "向右移动";
-                case GungeonActions.GungeonActionType.Up: return "向上移动";
-                case GungeonActions.GungeonActionType.Down: return "向下移动";
+                case GungeonActions.GungeonActionType.Interact: return MenuText("Interact", "交互／拾取");
+                case GungeonActions.GungeonActionType.Shoot: return MenuText("Shoot", "射击");
+                case GungeonActions.GungeonActionType.DodgeRoll: return MenuText("Dodge Roll", "翻滚");
+                case GungeonActions.GungeonActionType.Reload: return MenuText("Reload", "换弹");
+                case GungeonActions.GungeonActionType.UseItem: return MenuText("Use Item", "使用道具");
+                case GungeonActions.GungeonActionType.Map: return MenuText("Map", "地图");
+                case GungeonActions.GungeonActionType.Blank: return MenuText("Blank", "空响弹");
+                case GungeonActions.GungeonActionType.Pause: return MenuText("Pause", "暂停");
+                case GungeonActions.GungeonActionType.Left: return MenuText("Move Left", "向左移动");
+                case GungeonActions.GungeonActionType.Right: return MenuText("Move Right", "向右移动");
+                case GungeonActions.GungeonActionType.Up: return MenuText("Move Up", "向上移动");
+                case GungeonActions.GungeonActionType.Down: return MenuText("Move Down", "向下移动");
                 default: return action.Name;
             }
         }
@@ -66,7 +76,7 @@ namespace EtgMultiplayer
                 List<string> names = new List<string>();
                 for (int other = 0; other < multiplayerKeyConflicts.Length; other++)
                     if (other != target && key != KeyCode.None && key == MultiplayerKey(other))
-                        names.Add(MultiplayerKeyLabels[other]);
+                        names.Add(MultiplayerKeyLabel(other));
                 if (actions != null)
                     foreach (GungeonActions.GungeonActionType type in Enum.GetValues(typeof(GungeonActions.GungeonActionType)))
                     {
@@ -82,8 +92,9 @@ namespace EtgMultiplayer
                         }
                     }
                 multiplayerKeyConflicts[target] = names.Count == 0 ? null
-                    : "快捷键冲突：" + key + " 同时绑定【" + MultiplayerKeyLabels[target] + "】与【"
-                        + string.Join("、", names.ToArray()) + "】";
+                    : MenuText(
+                        "Key conflict: " + key + " is bound to [" + MultiplayerKeyLabel(target) + "] and [" + string.Join(", ", names.ToArray()) + "]",
+                        "快捷键冲突：" + key + " 同时绑定【" + MultiplayerKeyLabel(target) + "】与【" + string.Join("、", names.ToArray()) + "】");
             }
             keyConflictScanAt = Time.unscaledTime + 1f;
         }
@@ -91,7 +102,8 @@ namespace EtgMultiplayer
         private void ShowKeyConflict(int target)
         {
             if (target < 0 || target >= multiplayerKeyConflicts.Length || string.IsNullOrEmpty(multiplayerKeyConflicts[target])) return;
-            keyConflictNotice = multiplayerKeyConflicts[target] + "\n可在 选项 → 按键设置 中修改（不会自动改键）";
+            keyConflictNotice = multiplayerKeyConflicts[target]
+                + MenuText("\nChange in Options -> Controls (native keys stay untouched)", "\n可在 选项 → 按键设置 中修改（不会自动改键）");
             keyConflictNoticeUntil = Time.unscaledTime + 2f;
             LogBoth(multiplayerKeyConflicts[target]);
         }

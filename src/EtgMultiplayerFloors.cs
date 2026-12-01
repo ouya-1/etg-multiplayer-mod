@@ -424,14 +424,18 @@ namespace EtgMultiplayer
             {
                 int holders = !plugin.IsClient ? plugin.BuildPastBulletHoldersSnapshot().Count : 0;
                 string hint = holders > 1
-                    ? "检测到 " + holders + " 位队友持有过去的子弹，将按顺序逐一挑战各位的过去，全部完成后统一结算。"
-                    : "由主机瞄准选择全队目的地，持有过去的子弹的队友将依次挑战过去，全部完成后结算。";
+                    ? MenuText(
+                        holders + " teammates hold the Bullet That Can Kill The Past. Each Past will run sequentially before final settlement.",
+                        "检测到 " + holders + " 位队友持有过去的子弹，将按顺序逐一挑战各位的过去，全部完成后统一结算。")
+                    : MenuText(
+                        "Only the host aims and enters the Aimless Void. Past holders will challenge their Pasts sequentially before settlement.",
+                        "由主机瞄准选择全队目的地，持有过去的子弹的队友将依次挑战过去，全部完成后结算。");
                 TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
                     __instance.transform, 5f, hint);
             }
             else if (plugin.IsClient)
                 TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
-                    __instance.transform, 5f, "该入口只能由主机发起，客机不能自行进入。");
+                    __instance.transform, 5f, MenuText("Only the host can enter the Aimless Void here.", "该入口只能由主机发起，客机不能自行进入。"));
         }
 
         private static readonly FieldInfo GuidePastDogField = AccessTools.Field(typeof(GuidePastController), "m_dog");
@@ -1523,9 +1527,9 @@ namespace EtgMultiplayer
                 // 不显示进度百分比：主机真实进度客机看不到，编一个数字只会误导。
                 floorWaitNoticeText = timedOut
                     ? MenuText("WAITING FOR HOST LOAD TIMED OUT", "等待主机加载楼层超时")
-                        + "  已等待 " + seconds + " 秒"
+                        + MenuText("  " + seconds + "s elapsed", "  已等待 " + seconds + " 秒")
                     : MenuText("WAITING FOR HOST TO LOAD THE FLOOR", "正在等待主机加载楼层")
-                        + "  已等待 " + seconds + " 秒";
+                        + MenuText("  " + seconds + "s elapsed", "  已等待 " + seconds + " 秒");
             }
             if (timedOut && !floorWaitNoticeTimeoutLogged)
             {

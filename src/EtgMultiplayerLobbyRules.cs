@@ -90,14 +90,16 @@ namespace EtgMultiplayer
                     return data.Length == 24 && data[5] >= 1 && data[5] <= 3
                         && data[6] <= 1 && BitConverter.ToUInt32(data, 8) != 0
                         && BitConverter.ToUInt32(data, 12) != 0;
-                case 0xA6: // full snapshot（协议 72：尾部追加规则字节 [144]，[145..147] 保留为 0）
+                case 0xA6: // full snapshot（尾部追加规则字节 [144]，[145] 为 Steam 起源掩码且必须为成员子集，[146..147] 保留为 0）
                     if (data.Length != 148 || data[5] != 0 || (data[6] & 1) == 0
                         || (data[6] & 0xF0) != 0 || (data[16] & ~data[6]) != 0
                         || data[17] > 2 || data[18] > 3
                         || (data[19] & ~data[6]) != 0
                         || (data[140] & ~data[6]) != 0
                         || data[141] > 30 || data[142] > 30 || data[143] > 30
-                        || !RulesValid(data[144]) || data[145] != 0 || data[146] != 0 || data[147] != 0
+                        || !RulesValid(data[144])
+                        || (data[145] & 0xF0) != 0 || (data[145] & ~data[6]) != 0
+                        || data[146] != 0 || data[147] != 0
                         || BitConverter.ToUInt32(data, 8) == 0) return false;
                     for (int i = 0; i < 4; i++)
                         if (data[24 + 25 * i] > 24) return false;

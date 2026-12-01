@@ -102,8 +102,22 @@ internal static class FoyerLobbyRulesTests
         snapshot[144] = 0x02;
         Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "unknown rule bit refused");
         snapshot[144] = FoyerLobbyRules.ToggleSameCharacter(FoyerLobbyRules.DefaultRules);
+        // Hybrid v0.388.1: [145] 为 Steam 起源掩码（须为成员掩码 data[6] 的 4-bit 子集），[146..147] 保留为 0。
         snapshot[145] = 1;
-        Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "reserved snapshot byte refused");
+        Check(FoyerLobbyRules.ValidateShape(snapshot, Revision), "hybrid steam origin host subset accepted");
+        snapshot[145] = 3;
+        Check(FoyerLobbyRules.ValidateShape(snapshot, Revision), "hybrid steam origin all members accepted");
+        snapshot[145] = 4;
+        Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "hybrid steam origin outside members refused");
+        snapshot[145] = 0x10;
+        Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "hybrid steam origin upper nibble refused");
+        snapshot[145] = 0;
+        snapshot[146] = 1;
+        Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "reserved snapshot byte 146 refused");
+        snapshot[146] = 0;
+        snapshot[147] = 1;
+        Check(!FoyerLobbyRules.ValidateShape(snapshot, Revision), "reserved snapshot byte 147 refused");
+        snapshot[147] = 0;
 
         // 同角色策略的权威判据：低席位保留自己的选择，高席位被标为冲突；未知角色不参与。
         byte[] characters = new byte[4];

@@ -26,13 +26,16 @@ namespace EtgMultiplayer
         // 左下角那一份：同样的字号，但左对齐（右侧那道黄铜边是它的收口）。
         private GUIStyle versionBadgeLeftStyle;
         private string versionBadgeText, versionBadgeTextTag;
+        private bool versionBadgeTextEn;
         private float versionBadgeWidth;
 
         internal const float VersionBadgeTop = 28f, VersionBadgeHeight = 18f, VersionBadgeRightMargin = 6f;
 
         internal static string VersionBadgeText(string pluginVersion, int protocol, string dllTag)
         {
-            string text = "联机 Mod v" + pluginVersion + " · 协议 " + protocol;
+            string text = AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null
+                ? "Co-op Mod v" + pluginVersion + " · Proto " + protocol
+                : "联机 Mod v" + pluginVersion + " · 协议 " + protocol;
             return string.IsNullOrEmpty(dllTag) ? text : text + " · " + dllTag;
         }
 
@@ -129,9 +132,11 @@ namespace EtgMultiplayer
                 versionBadgeLeftStyle = new GUIStyle(versionBadgeStyle);
                 versionBadgeLeftStyle.alignment = TextAnchor.MiddleLeft;
             }
-            if (versionBadgeText == null || !string.Equals(tag, versionBadgeTextTag))
+            bool english = AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null;
+            if (versionBadgeText == null || !string.Equals(tag, versionBadgeTextTag) || english != versionBadgeTextEn)
             {
                 versionBadgeTextTag = tag;
+                versionBadgeTextEn = english;
                 versionBadgeText = VersionBadgeText(PluginVersion, WireProtocol.CompatibilityRevision, tag)
                     + " · wire " + WireProtocol.Revision;
                 versionBadgeWidth = Mathf.Ceil(versionBadgeStyle.CalcSize(new GUIContent(versionBadgeText)).x);

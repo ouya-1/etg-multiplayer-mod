@@ -381,7 +381,7 @@ namespace EtgMultiplayer
                 if (shown > 0) into.Append(separator);
                 into.Append(name);
                 if (DropInfoPlayerOwnsPickup(primary, ids[i]) || DropInfoPlayerOwnsPickup(secondary, ids[i]))
-                    into.Append("[已有]");
+                    into.Append(System.AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null ? "[Owned]" : "[已有]");
                 shown++;
             }
             return shown;

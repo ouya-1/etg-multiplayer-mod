@@ -24,7 +24,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.coordinatedRestart) return true;
-            button.Text = plugin.IsClient ? "等待主机返回集结前厅" : "返回集结前厅";
+            button.Text = SettlementFlowRules.ResultQuickRestartLabel(plugin.IsClient);
             return !plugin.IsClient;
         }
 

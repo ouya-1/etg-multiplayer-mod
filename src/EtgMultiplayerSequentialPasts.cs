@@ -203,21 +203,21 @@ namespace EtgMultiplayer
             switch (character)
             {
                 case PlayableCharacters.Convict:
-                    scene = "fs_convict"; displayName = "罪犯"; return true;
+                    scene = "fs_convict"; displayName = MenuText("The Convict", "罪犯"); return true;
                 case PlayableCharacters.Pilot:
-                    scene = "fs_pilot"; displayName = "飞行员"; return true;
+                    scene = "fs_pilot"; displayName = MenuText("The Pilot", "飞行员"); return true;
                 case PlayableCharacters.Guide:
-                    scene = "fs_guide"; displayName = "猎人"; return true;
+                    scene = "fs_guide"; displayName = MenuText("The Hunter", "猎人"); return true;
                 case PlayableCharacters.Soldier:
-                    scene = "fs_soldier"; displayName = "陆战队员"; return true;
+                    scene = "fs_soldier"; displayName = MenuText("The Marine", "陆战队员"); return true;
                 case PlayableCharacters.Robot:
-                    scene = "fs_robot"; displayName = "机器人"; return true;
+                    scene = "fs_robot"; displayName = MenuText("The Robot", "机器人"); return true;
                 case PlayableCharacters.Bullet:
-                    scene = "fs_bullet"; displayName = "子弹人"; return true;
+                    scene = "fs_bullet"; displayName = MenuText("The Bullet", "子弹人"); return true;
                 case PlayableCharacters.CoopCultist:
-                    scene = "fs_coop"; isCoopPast = true; displayName = "邪教徒"; return true;
+                    scene = "fs_coop"; isCoopPast = true; displayName = MenuText("The Cultist", "邪教徒"); return true;
                 case PlayableCharacters.Gunslinger:
-                    scene = "tt_bullethell"; isGunslingerPast = true; displayName = "枪手"; return true;
+                    scene = "tt_bullethell"; isGunslingerPast = true; displayName = MenuText("The Gunslinger", "枪手"); return true;
                 default:
                     scene = ""; displayName = ""; return false;
             }
@@ -338,9 +338,11 @@ namespace EtgMultiplayer
                 }
                 if (GameUIRoot.HasInstance && GameUIRoot.Instance.notificationController != null)
                 {
-                    string msg = "下一位队友的过去：" + next.displayName
-                        + (hostSequentialPastQueue.Count > 0 ? "（剩余 " + hostSequentialPastQueue.Count + " 位）" : "（最后一位）");
-                    try { GameUIRoot.Instance.notificationController.DoCustomNotification("抹杀过去", msg, null, -1, UINotificationController.NotificationColor.GOLD); }
+                    string msg = MenuText("Next teammate's Past: ", "下一位队友的过去：") + next.displayName
+                        + (hostSequentialPastQueue.Count > 0
+                            ? MenuText(" (" + hostSequentialPastQueue.Count + " remaining)", "（剩余 " + hostSequentialPastQueue.Count + " 位）")
+                            : MenuText(" (final)", "（最后一位）"));
+                    try { GameUIRoot.Instance.notificationController.DoCustomNotification(MenuText("Kill The Past", "抹杀过去"), msg, null, -1, UINotificationController.NotificationColor.GOLD); }
                     catch { }
                 }
                 yield return new WaitForSeconds(0.8f);

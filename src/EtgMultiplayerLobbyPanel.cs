@@ -151,7 +151,7 @@ namespace EtgMultiplayer
                 if (!onBoard && !onSetup) return;
                 ToggleAllowMidRunJoin();
             });
-            networkMidRunJoinButton.Text = "允许中途加入";
+            networkMidRunJoinButton.Text = MenuText("MID-RUN JOIN", "允许中途加入");
             networkMidRunJoinButton.IsVisible = false;
         }
 
@@ -200,13 +200,13 @@ namespace EtgMultiplayer
             if (networkSteamCopyButton != null)
                 networkSteamCopyButton.Text = Time.unscaledTime < steamBoardCopyFeedbackUntil
                     ? MenuText("COPIED", "已复制 ✓")
-                    : SteamHasLobby ? MenuText("COPY ROOM ID", "复制房间号") : "复制连接地址";
+                    : SteamHasLobby ? MenuText("COPY ROOM ID", "复制房间号") : MenuText("COPY ADDRESS", "复制连接地址");
             if (networkLanCopyButton != null)
             {
                 networkLanCopyButton.IsVisible = dualStackHost;
                 networkLanCopyButton.IsEnabled = dualStackHost;
                 networkLanCopyButton.Text = Time.unscaledTime < lanCopyFeedbackUntil
-                    ? MenuText("LAN COPIED", "已复制 IP ✓") : "复制局域网地址";
+                    ? MenuText("LAN COPIED", "已复制 IP ✓") : MenuText("COPY LAN IP", "复制局域网地址");
             }
             if (networkLanSwitchButton != null)
             {
@@ -214,14 +214,15 @@ namespace EtgMultiplayer
                 bool showSwitch = dualStackHost && foyerLanAddresses.Count > 1;
                 networkLanSwitchButton.IsVisible = showSwitch;
                 networkLanSwitchButton.IsEnabled = showSwitch;
-                networkLanSwitchButton.Text = "切换网卡 (" + (foyerLanIndex + 1) + "/" + Mathf.Max(1, foyerLanAddresses.Count) + ")";
+                networkLanSwitchButton.Text = MenuText("SWITCH NIC (", "切换网卡 (")
+                    + (foyerLanIndex + 1) + "/" + Mathf.Max(1, foyerLanAddresses.Count) + ")";
             }
             if (networkMidRunJoinButton != null)
             {
                 bool showMidRun = !IsClient && (hosting || SteamIsHostSide());
                 networkMidRunJoinButton.IsVisible = showMidRun;
                 networkMidRunJoinButton.IsEnabled = showMidRun && !teamEntryCommitted;
-                networkMidRunJoinButton.Text = "允许中途加入";
+                networkMidRunJoinButton.Text = MenuText("MID-RUN JOIN", "允许中途加入");
             }
             // 状态行每帧跟着名单走（成员进出/假人开关都会改变人数，切页时只刷一次不够）。
             if (networkSteamStatus != null) networkSteamStatus.Text = BoardSubtitle();
@@ -247,11 +248,13 @@ namespace EtgMultiplayer
                     : MenuText("WAITING FOR THE HOST TO START", "等待主机开始游戏…");
                 networkSteamStartButton.IsEnabled = host && !teamEntryCommitted && LobbyAdmissionsClear();
             }
-            networkSteamHostButton.Text = SteamHasLobby ? "邀请好友" : "切换局域网地址";
+            networkSteamHostButton.Text = SteamHasLobby
+                ? MenuText("INVITE FRIENDS", "邀请好友") : MenuText("SWITCH LAN IP", "切换局域网地址");
             networkSteamHostButton.IsEnabled = SteamHasLobby || foyerLanAddresses.Count > 1;
             networkSteamHostButton.IsVisible = SteamHasLobby || !IsClient;
-            networkSteamJoinButton.Text = Time.unscaledTime < teamLeaveConfirmUntil ? "确认退出"
-                : hosting && !IsClient ? "解散队伍" : "离开队伍";
+            networkSteamJoinButton.Text = Time.unscaledTime < teamLeaveConfirmUntil
+                ? MenuText("CONFIRM LEAVE", "确认退出")
+                : hosting && !IsClient ? MenuText("DISBAND TEAM", "解散队伍") : MenuText("LEAVE TEAM", "离开队伍");
             // 设计 §4.2：可见性二选一在房间内也可见；仅房主、未开局、未倒计时时可改。
             if (networkSteamPublicButton != null)
             {
@@ -321,8 +324,8 @@ namespace EtgMultiplayer
             LobbyButtonIcon(networkSteamCopyButton, "icon_copy", false, false);
             LobbyButtonIcon(networkSteamHostButton, SteamHasLobby ? "icon_invite" : "icon_ip", false, false);
             LobbyButtonIcon(networkSteamJoinButton, "icon_exit", false, false);
-            networkSteamPublicButton.Text = "公开";
-            networkSteamFriendsButton.Text = "仅好友可见";
+            networkSteamPublicButton.Text = MenuText("PUBLIC", "公开");
+            networkSteamFriendsButton.Text = MenuText("FRIENDS ONLY", "仅好友可见");
             LobbyButtonIcon(networkSteamPublicButton,
                 steamRoomVisibility == SteamRoomVisibility.Public ? "browser_check_on" : "browser_check_off", true, false);
             LobbyButtonIcon(networkSteamFriendsButton,
@@ -390,7 +393,7 @@ namespace EtgMultiplayer
                         chipText.Size = chipBg.Size;
                         LobbyLabelStyle(chipText, 14);
                         chipText.Color = UiTheme.Backdrop;
-                        chipText.Text = "重连中";
+                        chipText.Text = MenuText("REJOIN", "重连中");
                     }
                 }
                 if (name != null)
@@ -413,10 +416,11 @@ namespace EtgMultiplayer
                 LobbyLabelStyle(role, 14);
                 role.Color = LobbyMuted;
                 string originTag = !entry.Present || entry.Host ? ""
-                    : entry.Origin == PeerTransportOrigin.Lan ? " · 局域网"
+                    : entry.Origin == PeerTransportOrigin.Lan ? MenuText(" · LAN", " · 局域网")
                     : entry.Origin == PeerTransportOrigin.Steam ? " · Steam" : "";
-                role.Text = !entry.Present ? "开放席位" : (entry.Host ? "房主" : "队员")
-                    + (entry.Self ? " · 你" : "") + originTag + (entry.Reconnecting ? " · 重连中" : "");
+                role.Text = !entry.Present ? MenuText("OPEN SEAT", "开放席位") : (entry.Host ? MenuText("HOST", "房主") : MenuText("PLAYER", "队员"))
+                    + (entry.Self ? MenuText(" · YOU", " · 你") : "") + originTag
+                    + (entry.Reconnecting ? MenuText(" · RECONNECTING", " · 重连中") : "");
                 if (icon != null)
                 {
                     icon.IsVisible = true;
@@ -468,14 +472,16 @@ namespace EtgMultiplayer
             string lanText = (foyerLanAddresses.Count > 0 ? foyerLanAddresses[foyerLanIndex] : "--") + ":" + boundPort;
             string head;
             if (SteamHasLobby && !IsClient && UsesUdpTransport)
-                head = "Steam+局域网 · 房间 " + steamLobby.CurrentLobbyId + " · " + lanText;
+                head = MenuText("Steam+LAN · Room ", "Steam+局域网 · 房间 ") + steamLobby.CurrentLobbyId + " · " + lanText;
             else if (SteamHasLobby)
                 head = MenuText("ROOM ", "房间 ") + steamLobby.CurrentLobbyId;
             else if (IsClient)
-                head = "主机 " + ipField;
+                head = MenuText("HOST ", "主机 ") + ipField;
             else
-                head = "局域网 " + lanText;
-            string midTag = !IsClient ? (allowMidRunJoin ? " · 中途加入:开" : " · 中途加入:关") : "";
+                head = MenuText("LAN ", "局域网 ") + lanText;
+            string midTag = !IsClient ? (allowMidRunJoin
+                ? MenuText(" · Mid-Run:ON", " · 中途加入:开")
+                : MenuText(" · Mid-Run:OFF", " · 中途加入:关")) : "";
             return head + "  " + present + "/" + (MaxPeers + 1) + midTag;
         }
     }

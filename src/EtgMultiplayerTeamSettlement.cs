@@ -56,18 +56,18 @@ namespace EtgMultiplayer
             // 标题：胜利亮黄铜、其余奶白；左侧语义色竖条（胜利黄铜 / 结束红）。
             UiTheme.Fill(SettlementRect(o, s, 36, 30, 6, 58), victory ? UiTheme.BrassBright : UiTheme.Crimson);
             UiTheme.ShadowedLabel(SettlementRect(o, s, 56, 24, 620, 46),
-                coopPastDuel ? "邪教徒决斗结束" : victory ? "地牢已破" : "本局结束",
+                coopPastDuel ? MenuText("CULTIST DUEL ENDED", "邪教徒决斗结束") : victory ? MenuText("GUNGEON CLEARED", "地牢已破") : MenuText("RUN ENDED", "本局结束"),
                 SettlementPx(34, s), victory ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleLeft, true, s);
             string subtitle = coopPastDuel
                 ? (coopPastDuelWinner >= 0
-                    ? "冠军 P" + (coopPastDuelWinner + 1) : "无冠军")
-                : "ENTER THE GUNGEON  ·  四人联机结算";
+                    ? MenuText("WINNER P", "冠军 P") + (coopPastDuelWinner + 1) : MenuText("NO WINNER", "无冠军"))
+                : MenuText("ENTER THE GUNGEON  ·  CO-OP SUMMARY", "ENTER THE GUNGEON  ·  四人联机结算");
             UiTheme.Label(SettlementRect(o, s, 58, 70, 620, 22), subtitle,
                 SettlementPx(13, s), UiTheme.Muted, TextAnchor.MiddleLeft, false);
 
-            DrawSettlementSummary(SettlementRect(o, s, 790, 26, 140, 62), "团队伤害", view.summaryDamage, s);
-            DrawSettlementSummary(SettlementRect(o, s, 942, 26, 140, 62), "用时", view.summaryDuration, s);
-            DrawSettlementSummary(SettlementRect(o, s, 1094, 26, 150, 62), "击败首领", view.summaryBosses, s);
+            DrawSettlementSummary(SettlementRect(o, s, 790, 26, 140, 62), MenuText("Team Damage", "团队伤害"), view.summaryDamage, s);
+            DrawSettlementSummary(SettlementRect(o, s, 942, 26, 140, 62), MenuText("Time", "用时"), view.summaryDuration, s);
+            DrawSettlementSummary(SettlementRect(o, s, 1094, 26, 150, 62), MenuText("Bosses", "击败首领"), view.summaryBosses, s);
             if (!string.IsNullOrEmpty(view.detailLine))
                 UiTheme.Label(SettlementRect(o, s, 600, 94, 644, 18), view.detailLine, SettlementPx(12, s),
                     UiTheme.Faint, TextAnchor.MiddleRight, false);
@@ -90,24 +90,24 @@ namespace EtgMultiplayer
                 settlementCardsDrawn++;
             }
 
-            string status = !settlementFinalized ? "正在同步本局数据"
-                : IsClient ? "等待房主返回集结前厅" : "队伍保持连接";
+            string status = !settlementFinalized ? MenuText("Syncing run data...", "正在同步本局数据")
+                : IsClient ? MenuText("Waiting for host to return to foyer", "等待房主返回集结前厅") : MenuText("Party connected", "队伍保持连接");
             Color32 dot = !settlementFinalized ? UiTheme.Sky : IsClient ? UiTheme.Brass : UiTheme.Mint;
             UiTheme.Fill(SettlementRect(o, s, 38, 670, 10, 10), dot);
             UiTheme.Label(SettlementRect(o, s, 58, 656, 660, 38), status, SettlementPx(15, s),
                 UiTheme.Muted, TextAnchor.MiddleLeft, false);
             if (IsClient)
             {
-                if (UiTheme.Button(SettlementRect(o, s, 1004, 650, 240, 50), "退出房间",
+                if (UiTheme.Button(SettlementRect(o, s, 1004, 650, 240, 50), MenuText("Leave Room", "退出房间"),
                         SettlementPx(17, s), true, UiButtonKind.Secondary))
                     LeaveMultiplayerToMainMenu();
             }
             else
             {
-                if (UiTheme.Button(SettlementRect(o, s, 744, 650, 240, 50), "解散房间",
+                if (UiTheme.Button(SettlementRect(o, s, 744, 650, 240, 50), MenuText("Disband Room", "解散房间"),
                         SettlementPx(17, s), true, UiButtonKind.Danger))
                     LeaveMultiplayerToMainMenu();
-                if (UiTheme.Button(SettlementRect(o, s, 1004, 650, 240, 50), "返回集结前厅",
+                if (UiTheme.Button(SettlementRect(o, s, 1004, 650, 240, 50), MenuText("Return to Foyer", "返回集结前厅"),
                         SettlementPx(17, s), settlementFinalized, UiButtonKind.Primary))
                     RestartToFoyer();
             }
@@ -155,10 +155,10 @@ namespace EtgMultiplayer
             UiTheme.Chip(SettlementRect(o, s, x + 14, y + 16, 34, 20), "P" + (row.slot + 1), SettlementPx(12, s),
                 UiTheme.WithAlpha(slot, offline ? 0.5f : 1f), UiTheme.Backdrop);
             if (self)
-                UiTheme.Chip(SettlementRect(o, s, x + 52, y + 16, 30, 20), "你", SettlementPx(12, s),
+                UiTheme.Chip(SettlementRect(o, s, x + 52, y + 16, 36, 20), MenuText("YOU", "你"), SettlementPx(12, s),
                     UiTheme.Brass, UiTheme.Backdrop);
             if (offline)
-                UiTheme.Chip(SettlementRect(o, s, x + w - 58, y + 16, 44, 20), "离线", SettlementPx(12, s),
+                UiTheme.Chip(SettlementRect(o, s, x + w - 70, y + 16, 56, 20), MenuText("OFFLINE", "离线"), SettlementPx(12, s),
                     UiTheme.CrimsonDeep, UiTheme.Ink);
 
             // 头像：暗底 + 槽位色描边，离线时整体压暗。
@@ -195,13 +195,13 @@ namespace EtgMultiplayer
             if (row.hasResources)
             {
                 foot = "";
-                if (row.healthLine.Length > 0) foot += "生命 " + row.healthLine + "  ";
-                if (row.armorLine.Length > 0) foot += "护甲 " + row.armorLine + "  ";
-                if (row.keysLine.Length > 0) foot += "钥匙 " + row.keysLine + "  ";
-                if (row.currencyLine.Length > 0) foot += "金币 " + row.currencyLine + "  ";
-                if (row.blanksLine.Length > 0) foot += "空白弹 " + row.blanksLine;
+                if (row.healthLine.Length > 0) foot += MenuText("HP ", "生命 ") + row.healthLine + "  ";
+                if (row.armorLine.Length > 0) foot += MenuText("Armor ", "护甲 ") + row.armorLine + "  ";
+                if (row.keysLine.Length > 0) foot += MenuText("Keys ", "钥匙 ") + row.keysLine + "  ";
+                if (row.currencyLine.Length > 0) foot += MenuText("Shells ", "金币 ") + row.currencyLine + "  ";
+                if (row.blanksLine.Length > 0) foot += MenuText("Blanks ", "空白弹 ") + row.blanksLine;
             }
-            else foot = "参战 " + row.participation;
+            else foot = MenuText("Active ", "参战 ") + row.participation;
             UiTheme.Label(SettlementRect(o, s, x + 12, y + h - 30, w - 24, 22), foot.Trim(), SettlementPx(12, s),
                 UiTheme.Faint, TextAnchor.MiddleCenter, false);
         }

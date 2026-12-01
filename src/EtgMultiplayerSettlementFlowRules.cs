@@ -80,7 +80,10 @@ namespace EtgMultiplayer
         /// </summary>
         internal static string ResultMainMenuLabel(bool hosting, bool isClient)
         {
-            return hosting && !isClient ? "解散房间" : "退出房间";
+            bool en = System.AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null;
+            return hosting && !isClient
+                ? (en ? "Disband Room" : "解散房间")
+                : (en ? "Leave Room" : "退出房间");
         }
 
         /// <summary>
@@ -88,7 +91,10 @@ namespace EtgMultiplayer
         /// </summary>
         internal static string ResultQuickRestartLabel(bool isClient)
         {
-            return isClient ? "等待主机返回集结前厅" : "返回集结前厅";
+            bool en = System.AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null;
+            return isClient
+                ? (en ? "Waiting for Host" : "等待主机返回集结前厅")
+                : (en ? "Return to Foyer" : "返回集结前厅");
         }
 
         /// <summary>

@@ -100,18 +100,19 @@ namespace EtgMultiplayer
                 networkSteamRoomRows[i].Padding = new RectOffset(30, 8, 0, 0);
             }
             browserColumnTitles = new dfLabel[5];
-            string[] headings = { "房间", "人数", "预测延迟", "版本", "状态" };
+            string[] headings = { "ROOM", "PLAYERS", "PING", "VERSION", "STATUS" };
+            string[] headingsZh = { "房间", "人数", "预测延迟", "版本", "状态" };
             for (int i = 0; i < headings.Length; i++)
             {
                 browserColumnTitles[i] = CreateNetworkMenuLabel("EtgmBrowserColumn" + i, 0, 24);
-                browserColumnTitles[i].Text = headings[i];
+                browserColumnTitles[i].Text = MenuText(headings[i], headingsZh[i]);
             }
             browserCells = new dfLabel[BrowserRowsPerPage, 6];
             for (int row = 0; row < BrowserRowsPerPage; row++)
                 for (int col = 0; col < 6; col++)
                     browserCells[row, col] = CreateNetworkMenuLabel("EtgmBrowserCell" + row + "_" + col, 0, 24);
             browserDetailTitle = CreateNetworkMenuLabel("EtgmBrowserDetailTitle", 0, 32);
-            browserDetailTitle.Text = "房间详情";
+            browserDetailTitle.Text = MenuText("ROOM DETAILS", "房间详情");
             browserPageLabel = CreateNetworkMenuLabel("EtgmBrowserPage", 0, 24);
             browserEmptyLabel = CreateNetworkMenuLabel("EtgmBrowserEmpty", 0, 60);
             browserEmptyLabel.TextAlignment = TextAlignment.Center;
@@ -268,15 +269,21 @@ namespace EtgMultiplayer
             if (browserSearch == null) return;
             LayoutBrowser();
             RefreshBrowserFilter();
-            bool english = GameManager.Options != null
-                && GameManager.Options.CurrentLanguage == StringTableManager.GungeonSupportedLanguages.ENGLISH;
+            bool english = !UiLanguageIsChinese();
             bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
+            browserColumnTitles[0].Text = MenuText("ROOM", "房间");
+            browserColumnTitles[1].Text = MenuText("PLAYERS", "人数");
             browserColumnTitles[2].Text = english ? "Predicted ping" : "预测延迟";
-            browserJoinable.Text = "仅可加入";
-            browserCompatible.Text = "仅兼容版本";
-            browserDistance.Text = directoryNearby ? "范围：附近" : "范围：全球";
-            networkSteamPublicButton.Text = "公开房间";
-            networkSteamFriendsButton.Text = "好友房间";
+            browserColumnTitles[3].Text = MenuText("VERSION", "版本");
+            browserColumnTitles[4].Text = MenuText("STATUS", "状态");
+            browserDetailTitle.Text = MenuText("ROOM DETAILS", "房间详情");
+            browserJoinable.Text = MenuText("JOINABLE ONLY", "仅可加入");
+            browserCompatible.Text = MenuText("COMPATIBLE", "仅兼容版本");
+            browserDistance.Text = directoryNearby
+                ? MenuText("SCOPE: NEARBY", "范围：附近")
+                : MenuText("SCOPE: WORLDWIDE", "范围：全球");
+            networkSteamPublicButton.Text = MenuText("PUBLIC ROOMS", "公开房间");
+            networkSteamFriendsButton.Text = MenuText("FRIENDS ROOMS", "好友房间");
             browserSelection.IsVisible = false;
             for (int i = 0; i < networkSteamRoomRows.Length; i++)
             {
@@ -297,11 +304,12 @@ namespace EtgMultiplayer
                 row.NormalBackgroundColor = !room.Joinable ? UiTheme.Disabled
                     : room.Id == browserSelectedId ? UiTheme.SurfaceRaised : UiTheme.Surface;
                 browserCells[i, 0].Text = FitLobbyLabel(browserCells[i, 0], room.Name);
-                browserCells[i, 1].Text = FitLobbyLabel(browserCells[i, 1], "房主 · " + room.Host);
+                browserCells[i, 1].Text = FitLobbyLabel(browserCells[i, 1], MenuText("Host · ", "房主 · ") + room.Host);
                 browserCells[i, 2].Text = room.Members + " / " + room.Capacity;
                 browserCells[i, 3].Text = room.PingText(english);
                 browserCells[i, 4].Text = room.Compatible ? (english ? "Match" : "一致") : (english ? "Mismatch" : "不兼容");
-                browserCells[i, 5].Text = room.Joinable ? "等待中" : room.Members >= room.Capacity ? "已满员" : "不可加入";
+                browserCells[i, 5].Text = room.Joinable ? MenuText("Waiting", "等待中")
+                    : room.Members >= room.Capacity ? MenuText("Full", "已满员") : MenuText("Closed", "不可加入");
                 // 房名奶白、副行 Muted；「一致 / 等待中」是成功态用薄荷绿，「不兼容」是失败态用绯红。
                 browserCells[i, 0].Color = room.Joinable ? LobbyInk : LobbyMuted;
                 browserCells[i, 1].Color = LobbyMuted;
@@ -331,18 +339,20 @@ namespace EtgMultiplayer
             browserStateIcon.Color = state != null ? Color.white : (Color)UiTheme.Faint;
             browserStateIcon.IsVisible = browserFiltered.Count == 0 && !repair;
             browserEmptyLabel.IsVisible = repair || browserFiltered.Count == 0;
-            browserEmptyLabel.Text = repair ? SteamAvailabilityDetail() : directoryBusy ? "正在查询房间..."
-                : !string.IsNullOrEmpty(directoryError) ? "房间查询失败" : "暂无符合条件的房间";
-            browserDetails.Text = selected == null ? "未选择房间"
+            browserEmptyLabel.Text = repair ? SteamAvailabilityDetail()
+                : directoryBusy ? MenuText("Searching rooms...", "正在查询房间...")
+                : !string.IsNullOrEmpty(directoryError) ? MenuText("Room search failed", "房间查询失败")
+                : MenuText("No matching rooms found", "暂无符合条件的房间");
+            browserDetails.Text = selected == null ? MenuText("No room selected", "未选择房间")
                 : FitLobbyLabel(browserDetails, selected.Name) + "\n"
-                    + "房主  " + SteamRoster.FitDisplayWidth(selected.Host, 18) + "\n"
-                    + "人数  " + selected.Members + " / " + selected.Capacity + "\n"
-                    + "模式  " + BrowserModeText(selected) + "\n"
+                    + MenuText("Host     ", "房主  ") + SteamRoster.FitDisplayWidth(selected.Host, 18) + "\n"
+                    + MenuText("Players  ", "人数  ") + selected.Members + " / " + selected.Capacity + "\n"
+                    + MenuText("Mode     ", "模式  ") + BrowserModeText(selected) + "\n"
                     + (english ? "Predicted ping: " : "预测延迟：") + selected.PingText(english) + "\n"
                     + selected.VersionText(english, ActiveSteamTransportCapability, RecoveryFormat);
             bool validating = directoryJoinTarget.Length > 0;
             browserJoin.IsEnabled = !repair && selected != null && selected.Joinable && !directoryBusy && !validating;
-            browserJoin.Text = validating ? "验证房间..." : MenuText("JOIN SELECTED", "加入房间");
+            browserJoin.Text = validating ? MenuText("VERIFYING...", "验证房间...") : MenuText("JOIN SELECTED", "加入房间");
             browserPrevious.Text = "<";
             browserNext.Text = ">";
             browserPrevious.IsEnabled = browserPage > 0;

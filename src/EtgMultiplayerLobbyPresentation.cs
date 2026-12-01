@@ -448,8 +448,8 @@ namespace EtgMultiplayer
             menuIpTab = CreateNetworkMenuButton("EtgmIpTab", 0, delegate { SetNetworkMenuView(NetworkMenuView.Choose); });
             menuRoomIdButton = CreateNetworkMenuButton("EtgmRoomIdJoin", 0,
                 delegate { SetNetworkMenuView(NetworkMenuView.Join); });
-            menuIpTab.Text = "直连 / 续档";
-            menuRoomIdButton.Text = "房间号 / IP 加入";
+            menuIpTab.Text = MenuText("DIRECT / RESUME", "直连 / 续档");
+            menuRoomIdButton.Text = MenuText("JOIN BY ID / IP", "房间号 / IP 加入");
             EnsureMidRunJoinButton();
         }
 
@@ -485,7 +485,8 @@ namespace EtgMultiplayer
             bool terminalNotice = !HasManualPeer && !hosting && !steamJoining && !string.IsNullOrEmpty(linkError);
             LobbyLabelStyle(menuSubtitle, terminalNotice ? 16 : 14);
             menuSubtitle.Color = terminalNotice ? LobbyCoral : LobbyMuted;
-            menuSubtitle.Text = terminalNotice ? linkError : "STEAM + 局域网双通  /  支持中途加入";
+            menuSubtitle.Text = terminalNotice ? linkError
+                : MenuText("STEAM + LAN HYBRID  /  MID-RUN JOIN READY", "STEAM + 局域网双通  /  支持中途加入");
             LobbyPlace(networkBackButton, w - 112, LobbyTopActionY(screenScale), 76, 44, s);
             // 右侧「集结前厅」面板：描边框住大门；房间页（四格大厅）与浏览页各有自己的版式，这里不画。
             LobbyPlaceFrame(menuGateFrame, w - 420, 118, 384, h - 238, s);
@@ -500,13 +501,15 @@ namespace EtgMultiplayer
             if (!browser) menuSearchRing.IsVisible = false;
             LobbyPlace(menuGate, w - 372, 188, 288, 288, s);
             LobbyPlace(menuGateCaption, w - 412, 494, 368, 36, s);
-            menuGateCaption.Text = "集结前厅";
+            menuGateCaption.Text = MenuText("ASSEMBLY FOYER", "集结前厅");
             LobbyHeading(menuGateCaption, 24);
             if (board)
             {
-                networkMenuTitle.Text = "集结队伍";
+                networkMenuTitle.Text = MenuText("TEAM ROOM", "集结队伍");
                 // #365（2026-10-29 实机看板）：房主自己看到「等待房主开始游戏」等于让自己等自己；房主一侧改成行动提示。
-                menuGateCaption.Text = hosting && !IsClient ? "队员到齐后开始游戏" : "等待房主开始游戏";
+                menuGateCaption.Text = hosting && !IsClient
+                    ? MenuText("START WHEN READY", "队员到齐后开始游戏")
+                    : MenuText("WAITING FOR HOST", "等待房主开始游戏");
             }
             menuFieldTitle.IsVisible = create || join || choose;
             menuVisibilityTitle.IsVisible = create;
@@ -527,17 +530,18 @@ namespace EtgMultiplayer
                     LobbyButtonStyle(button, networkAddressInput.Atlas, "input-fill",
                         LobbyKindFor(button, browser, choose, board, activeTab));
             }
-            networkBackButton.Tooltip = networkMenuView == NetworkMenuView.Connecting ? "取消连接" : "返回";
+            networkBackButton.Tooltip = networkMenuView == NetworkMenuView.Connecting
+                ? MenuText("Cancel", "取消连接") : MenuText("Back", "返回");
             LobbyButtonIcon(networkBackButton, "browser_back", true, true);
             LobbyPlace(menuIpTab, 340, 104, 152, 42, s);
             LobbyPlace(menuRoomIdButton, 36, h - 66, 260, 48, s);
             if (choose || browser)
             {
-                networkMenuTitle.Text = "联机大厅";
+                networkMenuTitle.Text = MenuText("MULTIPLAYER", "联机大厅");
                 networkSteamPublicButton.IsVisible = networkSteamFriendsButton.IsVisible = true;
                 networkSteamPublicButton.IsEnabled = networkSteamFriendsButton.IsEnabled = true;
-                networkSteamPublicButton.Text = "公开房间";
-                networkSteamFriendsButton.Text = "好友房间";
+                networkSteamPublicButton.Text = MenuText("PUBLIC ROOMS", "公开房间");
+                networkSteamFriendsButton.Text = MenuText("FRIENDS ROOMS", "好友房间");
                 LobbyPlace(networkSteamPublicButton, 36, 104, 138, 42, s);
                 LobbyPlace(networkSteamFriendsButton, 188, 104, 138, 42, s);
             }
@@ -549,17 +553,19 @@ namespace EtgMultiplayer
                 {
                     bool busyCreate = create && steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby;
                     networkMidRunJoinButton.IsEnabled = !busyCreate;
-                    networkMidRunJoinButton.Text = "允许中途加入";
+                    networkMidRunJoinButton.Text = MenuText("MID-RUN JOIN", "允许中途加入");
                 }
             }
-            string midRunSummary = allowMidRunJoin ? "允许（清房复活 + 楼层补偿）" : "关闭（仅开局前可加入）";
+            string midRunSummary = allowMidRunJoin
+                ? MenuText("On (Clear-room revive + gear catch-up)", "允许（清房复活 + 楼层补偿）")
+                : MenuText("Off (Pre-run lobby only)", "关闭（仅开局前可加入）");
             if (choose)
             {
-                menuFieldTitle.Text = "直连与续档";
+                menuFieldTitle.Text = MenuText("HOST / DIRECT & RESUME", "直连与续档");
                 LobbyPlace(menuFieldTitle, 68, 192, 480, 36, s);
                 LobbyHeading(menuFieldTitle, 24);
-                networkHostButton.Text = "创建联机房间";
-                networkJoinButton.Text = "房间号 / IP 加入";
+                networkHostButton.Text = MenuText("HOST ROOM", "创建联机房间");
+                networkJoinButton.Text = MenuText("JOIN BY ID / IP", "房间号 / IP 加入");
                 LobbyPlace(networkHostButton, 68, 246, 284, 58, s);
                 LobbyPlace(networkJoinButton, 370, 246, 284, 58, s);
                 LobbyButtonIcon(networkHostButton, "browser_create", true, false);
@@ -570,8 +576,11 @@ namespace EtgMultiplayer
                     LobbyButtonIcon(networkMidRunJoinButton,
                         allowMidRunJoin ? "browser_check_on" : "browser_check_off", true, false);
                 }
-                menuFacts.Text = "连接方式       仅局域网（IP / UDP）\n人数上限       4 人\n中途加入       " + midRunSummary
-                    + "\n提示           Steam + 局域网双通请点「创建房间」";
+                menuFacts.Text = MenuText(
+                    "Transport      Auto Steam + LAN (offline LAN fallback)\nMax Players    4 players\nMid-Run Join   "
+                        + midRunSummary + "\nTip            Use Create Room to customize Steam visibility",
+                    "连接方式       仅局域网（IP / UDP）\n人数上限       4 人\n中途加入       " + midRunSummary
+                        + "\n提示           Steam + 局域网双通请点「创建房间」");
                 LobbyPlace(menuFacts, 68, 388, 660, 146, s);
                 LobbyLabelStyle(menuFacts, 17);
                 LobbyPlace(networkSteamCreateButton, w - 366, LobbyTopActionY(screenScale), 220, 44, s);
@@ -584,11 +593,11 @@ namespace EtgMultiplayer
             if (create)
             {
                 float formW = w - 540;
-                menuFieldTitle.Text = "房间名称";
+                menuFieldTitle.Text = MenuText("ROOM NAME", "房间名称");
                 LobbyPlace(menuFieldTitle, 68, 134, formW, 28, s);
                 LobbyHeading(menuFieldTitle, 22);
                 LobbyPlace(networkSteamRoomNameInput, 68, 172, formW, 54, s);
-                menuVisibilityTitle.Text = "房间可见性（默认 Steam + 局域网双通）";
+                menuVisibilityTitle.Text = MenuText("VISIBILITY (STEAM + LAN HYBRID)", "房间可见性（默认 Steam + 局域网双通）");
                 LobbyPlace(menuVisibilityTitle, 68, 246, formW, 28, s);
                 LobbyHeading(menuVisibilityTitle, 22);
                 LobbyPlace(networkSteamPublicButton, 68, 284, (formW - 12) / 2, 68, s);
@@ -604,8 +613,11 @@ namespace EtgMultiplayer
                 LobbyLabelStyle(networkSteamStatus, 16);
                 networkSteamStatus.WordWrap = true;
                 menuFacts.IsVisible = !installRepair;
-                menuFacts.Text = "连接方式       Steam + 局域网双通道\n人数上限       4 人    ·    游戏模式       普通\n中途加入       "
-                    + midRunSummary + "\n版本与内容     创建后自动校验";
+                menuFacts.Text = MenuText(
+                    "Transport      Steam + LAN Hybrid\nMax Players    4 players  ·  Mode  Standard\nMid-Run Join   "
+                        + midRunSummary + "\nChecksums      Verified on room creation",
+                    "连接方式       Steam + 局域网双通道\n人数上限       4 人    ·    游戏模式       普通\n中途加入       "
+                        + midRunSummary + "\n版本与内容     创建后自动校验");
                 LobbyPlace(menuFacts, 68, 486, formW, 132, s);
                 LobbyLabelStyle(menuFacts, 17);
                 LobbyPlace(networkSteamCreateButton, w - 324, h - 66, 288, 48, s);
@@ -616,8 +628,8 @@ namespace EtgMultiplayer
                 networkSteamFriendsButton.IsEnabled = !busy;
                 networkSteamPublicButton.IsEnabled = !busy && SelectedSteamBackendKind() == SteamBackendKind.Sockets;
                 networkSteamRoomNameInput.ReadOnly = busy;
-                networkSteamPublicButton.Text = "公开";
-                networkSteamFriendsButton.Text = "仅好友可见";
+                networkSteamPublicButton.Text = MenuText("PUBLIC", "公开");
+                networkSteamFriendsButton.Text = MenuText("FRIENDS ONLY", "仅好友可见");
                 LobbyButtonIcon(networkSteamPublicButton, "browser_public", true, false);
                 LobbyButtonIcon(networkSteamFriendsButton, "browser_friends", true, false);
                 LobbyButtonIcon(networkSteamCreateButton, "browser_create", true, false);

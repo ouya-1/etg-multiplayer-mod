@@ -133,18 +133,29 @@ namespace EtgMultiplayer
                 if (existing[i] != null) previous = existing[i];
 
             multiplayerKeyPanelRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_panel", "网络面板（联机）", 0, previous);
+                "EtgmKeyBindingRow_panel", MultiplayerKeyRowLabel(0), 0, previous);
             multiplayerKeyShareRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_share", "装备公开（联机）", 1, multiplayerKeyPanelRow);
+                "EtgmKeyBindingRow_share", MultiplayerKeyRowLabel(1), 1, multiplayerKeyPanelRow);
             // R13.2：开局之后的邀请入口（计划 16.2 第 4 条）。房主常常是进了前厅才去叫好友，
             // 所以这个键必须能在对局里按，并且和其它两个键一样可以在原生设置里改。
             multiplayerKeyInviteRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_invite", "邀请好友（Steam）", 2, multiplayerKeyShareRow);
+                "EtgmKeyBindingRow_invite", MultiplayerKeyRowLabel(2), 2, multiplayerKeyShareRow);
             multiplayerKeyCycleRow = BuildMultiplayerKeyRow(parent, prefab,
-                "EtgmKeyBindingRow_cycle", "切换掉落物（联机）", 3, multiplayerKeyInviteRow);
+                "EtgmKeyBindingRow_cycle", MultiplayerKeyRowLabel(3), 3, multiplayerKeyInviteRow);
             RefreshMultiplayerKeyRows();
             LinkMultiplayerKeyRows(options);
             LogBoth("Multiplayer key rows added to the native options menu: panel, share, invite, pickup cycle.");
+        }
+
+        private static string MultiplayerKeyRowLabel(int target)
+        {
+            switch (target)
+            {
+                case 0: return MenuText("Network Panel (Co-op)", "网络面板（联机）");
+                case 1: return MenuText("Share Loadout (Co-op)", "装备公开（联机）");
+                case 2: return MenuText("Invite Friends (Steam)", "邀请好友（Steam）");
+                default: return MenuText("Cycle Drop (Co-op)", "切换掉落物（联机）");
+            }
         }
 
         private void LinkMultiplayerKeyRows(FullOptionsMenuController options)
@@ -197,12 +208,13 @@ namespace EtgMultiplayer
         private void OnMultiplayerKeyRowClicked(int target, string label)
         {
             if (nativeRebindTarget >= 0 || multiplayerOptionsMenu == null) return;
-            multiplayerOptionsMenu.DoModalKeyBindingDialog(label);
+            string currentLabel = MultiplayerKeyRowLabel(target);
+            multiplayerOptionsMenu.DoModalKeyBindingDialog(currentLabel);
             try
             {
                 dfLabel top = multiplayerOptionsMenu.ModalKeyBindingDialog.transform
                     .Find("TopLabel").GetComponent<dfLabel>();
-                if (top != null) top.Text = "请按下【" + label + "】的新按键";
+                if (top != null) top.Text = MenuText("Press new key for [" + currentLabel + "]", "请按下【" + currentLabel + "】的新按键");
                 dfLabel secondary = multiplayerOptionsMenu.ModalKeyBindingDialog.transform
                     .Find("SecondaryLabel").GetComponent<dfLabel>();
                 RefreshKeyConflicts();
@@ -210,13 +222,14 @@ namespace EtgMultiplayer
                 {
                     secondary.IsVisible = true;
                     secondary.Text = string.IsNullOrEmpty(multiplayerKeyConflicts[target])
-                        ? "Esc 取消；不会修改游戏原生按键" : multiplayerKeyConflicts[target];
+                        ? MenuText("Esc to cancel; native game bindings stay untouched", "Esc 取消；不会修改游戏原生按键")
+                        : multiplayerKeyConflicts[target];
                 }
             }
             catch (Exception) { }
             nativeRebindTarget = target;
             nativeRebindArmedAt = Time.unscaledTime;
-            LogBoth("等待【" + label + "】的新按键");
+            LogBoth("等待【" + currentLabel + "】的新按键");
         }
 
         private void TickNativeKeyRebind()
@@ -253,14 +266,34 @@ namespace EtgMultiplayer
 
         private void RefreshMultiplayerKeyRows()
         {
-            if (multiplayerKeyPanelRow != null && multiplayerKeyPanelRow.KeyButton != null)
-                multiplayerKeyPanelRow.KeyButton.Text = cfgToggleKey.Value.ToString();
-            if (multiplayerKeyShareRow != null && multiplayerKeyShareRow.KeyButton != null)
-                multiplayerKeyShareRow.KeyButton.Text = cfgShareKey.Value.ToString();
-            if (multiplayerKeyInviteRow != null && multiplayerKeyInviteRow.KeyButton != null)
-                multiplayerKeyInviteRow.KeyButton.Text = cfgInviteKey.Value.ToString();
-            if (multiplayerKeyCycleRow != null && multiplayerKeyCycleRow.KeyButton != null)
-                multiplayerKeyCycleRow.KeyButton.Text = cfgPickupCycleKey.Value.ToString();
+            if (multiplayerKeyPanelRow != null)
+            {
+                if (multiplayerKeyPanelRow.CommandLabel != null)
+                    multiplayerKeyPanelRow.CommandLabel.Text = MultiplayerKeyRowLabel(0);
+                if (multiplayerKeyPanelRow.KeyButton != null)
+                    multiplayerKeyPanelRow.KeyButton.Text = cfgToggleKey.Value.ToString();
+            }
+            if (multiplayerKeyShareRow != null)
+            {
+                if (multiplayerKeyShareRow.CommandLabel != null)
+                    multiplayerKeyShareRow.CommandLabel.Text = MultiplayerKeyRowLabel(1);
+                if (multiplayerKeyShareRow.KeyButton != null)
+                    multiplayerKeyShareRow.KeyButton.Text = cfgShareKey.Value.ToString();
+            }
+            if (multiplayerKeyInviteRow != null)
+            {
+                if (multiplayerKeyInviteRow.CommandLabel != null)
+                    multiplayerKeyInviteRow.CommandLabel.Text = MultiplayerKeyRowLabel(2);
+                if (multiplayerKeyInviteRow.KeyButton != null)
+                    multiplayerKeyInviteRow.KeyButton.Text = cfgInviteKey.Value.ToString();
+            }
+            if (multiplayerKeyCycleRow != null)
+            {
+                if (multiplayerKeyCycleRow.CommandLabel != null)
+                    multiplayerKeyCycleRow.CommandLabel.Text = MultiplayerKeyRowLabel(3);
+                if (multiplayerKeyCycleRow.KeyButton != null)
+                    multiplayerKeyCycleRow.KeyButton.Text = cfgPickupCycleKey.Value.ToString();
+            }
         }
     }
 }

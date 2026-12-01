@@ -139,7 +139,7 @@ namespace EtgMultiplayer
             public string revives = "-";
             public string taken = "-";
             public string participation = "-";
-            public string state = "未知";
+            public string state = "";
             public bool present;
             public bool known;
             public double damageValue;
@@ -205,7 +205,17 @@ namespace EtgMultiplayer
         private int settlementSelectedSlot = -1;
         private float runStartUnscaled = -1f;
         private const int SettlementSortCount = 6;   // slot/伤害/击杀/承伤/倒地/救援
-        private readonly string[] settlementTabNames = new string[] { "总览", "首领", "房间", "联机" };
+
+        private static string SettlementTabName(int tab)
+        {
+            switch (tab)
+            {
+                case 0: return MenuText("Overview", "总览");
+                case 1: return MenuText("Bosses", "首领");
+                case 2: return MenuText("Rooms", "房间");
+                default: return MenuText("Network", "联机");
+            }
+        }
 
         // 本局时长：会话开始的那一刻起算（重开一局即重算）。
         private float RunDurationSeconds()
@@ -1006,24 +1016,24 @@ namespace EtgMultiplayer
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 if ((mask & (1 << slot)) == 0) continue;
-                if (text.Length > 0) text += "、";
+                if (text.Length > 0) text += MenuText(", ", "、");
                 text += "P" + (slot + 1);
             }
-            return text.Length > 0 ? text : "无";
+            return text.Length > 0 ? text : MenuText("None", "无");
         }
 
         // 人读的那一句：完整 / 不完整（哪一类、多大的积压）。0、unknown、未完整数据要**分开**
         // 显示（计划 14.4），所以这里既不把它写成 0，也不把它折成一个布尔。
         private string SettlementIntegrityText(long backlog)
         {
-            if (settlementIntegrity == SettlementIntegrityDrained) return "完整";
-            string text = "不完整";
+            if (settlementIntegrity == SettlementIntegrityDrained) return MenuText("Complete", "完整");
+            string text = MenuText("Incomplete", "不完整");
             if ((settlementIntegrity & SettlementIntegrityBacklogHeld) != 0)
-                text += "（未落地事务 " + backlog + "）";
+                text += MenuText(" (pending ops ", "（未落地事务 ") + backlog + MenuText(")", "）");
             if ((settlementIntegrity & SettlementIntegrityMissingEnd) != 0)
-                text += "（缺端：" + SettlementSlotMaskText(settlementMissingSlots) + "）";
+                text += MenuText(" (missing slots: ", "（缺端：") + SettlementSlotMaskText(settlementMissingSlots) + MenuText(")", "）");
             if ((settlementIntegrity & SettlementIntegrityUnconfirmedEnds) != 0)
-                text += "（未确认最终状态：" + SettlementSlotMaskText(settlementUnconfirmedSlots) + "）";
+                text += MenuText(" (unconfirmed final state: ", "（未确认最终状态：") + SettlementSlotMaskText(settlementUnconfirmedSlots) + MenuText(")", "）");
             return text;
         }
 
@@ -1247,7 +1257,7 @@ namespace EtgMultiplayer
         // 显示"未知"，真的打了 0 秒才是 0。
         private static string SettlementParticipationText(PlayerRunStats stats)
         {
-            if (stats == null || stats.participation <= 0f) return "未知";
+            if (stats == null || stats.participation <= 0f) return MenuText("Unknown", "未知");
             return Mathf.FloorToInt(stats.participation).ToString(CultureInfo.InvariantCulture) + "s";
         }
 
@@ -1286,14 +1296,14 @@ namespace EtgMultiplayer
                     // 占比：总量为 0 时不是 0.0% 而是"未知"（0/未知分开显示）。
                     row.share = total > 0.0001d
                         ? (stats.damageDealt / total * 100d).ToString("0.0", CultureInfo.InvariantCulture) + "%"
-                        : "未知";
+                        : MenuText("Unknown", "未知");
                     row.kills = stats.kills.ToString(CultureInfo.InvariantCulture);
                     row.deaths = stats.deaths.ToString(CultureInfo.InvariantCulture);
                     row.revives = stats.revives.ToString(CultureInfo.InvariantCulture);
                     row.taken = SettlementNumber(stats.damageTaken);
                 }
                 row.participation = SettlementParticipationText(stats);
-                row.state = row.known ? (row.present ? "在线" : "离线") : "未参战";
+                row.state = row.known ? (row.present ? MenuText("Online", "在线") : MenuText("Offline", "离线")) : MenuText("Absent", "未参战");
                 BuildCardStats(row, stats, slot);
                 view.rows.Add(row);
             }
@@ -1302,17 +1312,20 @@ namespace EtgMultiplayer
             if (settlementSortDescending) view.rows.Reverse();
             float duration = RunDurationSeconds();
             long bossCount = settlementFinalized ? settlementBossesKilled : bossesKilled;
-            view.titleLine = "本局结果　团队总伤害 " + SettlementNumber(total)
-                + "　战斗时长 " + (duration < 0f ? "未知"
+            view.titleLine = MenuText("Run Result  Team Damage ", "本局结果　团队总伤害 ") + SettlementNumber(total)
+                + MenuText("  Combat Time ", "　战斗时长 ") + (duration < 0f ? MenuText("Unknown", "未知")
                     : duration.ToString("0", CultureInfo.InvariantCulture) + "s")
-                + "　首领 " + bossCount.ToString(CultureInfo.InvariantCulture);
+                + MenuText("  Bosses ", "　首领 ") + bossCount.ToString(CultureInfo.InvariantCulture);
             view.summaryDamage = SettlementNumber(total);
-            view.summaryDuration = duration < 0f ? "未知" : FormatDuration(duration);
+            view.summaryDuration = duration < 0f ? MenuText("Unknown", "未知") : FormatDuration(duration);
             view.summaryBosses = bossCount.ToString(CultureInfo.InvariantCulture);
-            view.scopeLine = "历史参与者 " + participantHistory.Count + " 人　未归属伤害 "
-                + SettlementNumber(worldUnknownDamage) + "　统计范围 本局（" + settlementTabNames[settlementTab]
-                + "）　数据完整性 " + (settlementPending
-                    ? (SettlementPendingBacklog() > 0 ? "同步中（未落地 " + SettlementPendingBacklog() + "）" : "同步中")
+            view.scopeLine = MenuText("Participants ", "历史参与者 ") + participantHistory.Count
+                + MenuText("  Unattributed ", " 人　未归属伤害 ")
+                + SettlementNumber(worldUnknownDamage) + MenuText("  Scope: Run (", "　统计范围 本局（") + SettlementTabName(settlementTab)
+                + MenuText(")  Integrity: ", "）　数据完整性 ") + (settlementPending
+                    ? (SettlementPendingBacklog() > 0
+                        ? MenuText("Syncing (pending ", "同步中（未落地 ") + SettlementPendingBacklog() + MenuText(")", "）")
+                        : MenuText("Syncing", "同步中"))
                     : SettlementIntegrityText(settlementIncompleteBacklog));
             if (settlementSelectedSlot >= 0)
             {
@@ -1322,23 +1335,24 @@ namespace EtgMultiplayer
                 // 明细行只说"这一行是谁"：逐项数值都在表格里（窄窗口也在第二行里），
                 // 把同样的数字再抄一遍只会让这一行长得放不下（§11.95 的换行反例）。
                 view.detailLine = selected == null
-                    ? "个人明细：无此参与者"
-                    : "个人明细　" + selected.tooltip + "（槽 " + selected.slot + "）　" + selected.state
-                        + "　参战时间 " + selected.participation;
+                    ? MenuText("Player Details: Participant not found", "个人明细：无此参与者")
+                    : MenuText("Details  ", "个人明细　") + selected.tooltip
+                        + MenuText(" (Slot ", "（槽 ") + selected.slot + MenuText(")  ", "）　") + selected.state
+                        + MenuText("  Active ", "　参战时间 ") + selected.participation;
             }
             else view.detailLine = "";
             // 联机页：延迟与链路质量**单独**展示，不参与任何能力排序（计划 14.4）。
-            view.networkLines.Add("接收 p95 " + PerfQuantile(perfReceiveHistogram, PerfReceiveBucketMs,
+            view.networkLines.Add(MenuText("Receive p95 ", "接收 p95 ") + PerfQuantile(perfReceiveHistogram, PerfReceiveBucketMs,
                 perfReceiveSamples, 0.95).ToString("0.0", CultureInfo.InvariantCulture)
-                + "ms　最大 " + perfReceiveMaxMs.ToString("0.0", CultureInfo.InvariantCulture)
-                + "ms　待落地命中 " + deferredHostHitCount);
+                + MenuText("ms  Max ", "ms　最大 ") + perfReceiveMaxMs.ToString("0.0", CultureInfo.InvariantCulture)
+                + MenuText("ms  Pending Hits ", "ms　待落地命中 ") + deferredHostHitCount);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 if (slot == (IsClient ? mySlot : 0))
                 {
-                    view.networkLines.Add("槽 " + slot + " 本端　状态 " + link
-                        + "　最后收包 " + sinceLastRx.ToString("0.0", CultureInfo.InvariantCulture) + "s"
-                        + "　待确认命中 " + pendingEnemyHits.Count);
+                    view.networkLines.Add(MenuText("Slot ", "槽 ") + slot + MenuText(" Local  State ", " 本端　状态 ") + link
+                        + MenuText("  Last Rx ", "　最后收包 ") + sinceLastRx.ToString("0.0", CultureInfo.InvariantCulture) + "s"
+                        + MenuText("  Pending Hits ", "　待确认命中 ") + pendingEnemyHits.Count);
                     continue;
                 }
                 Peer peer = null;
@@ -1350,16 +1364,16 @@ namespace EtgMultiplayer
                 }
                 if (peer == null)
                 {
-                    view.networkLines.Add("槽 " + slot + "　未连接（座位为参与者保留）");
+                    view.networkLines.Add(MenuText("Slot ", "槽 ") + slot + MenuText("  Disconnected (seat reserved)", "　未连接（座位为参与者保留）"));
                     continue;
                 }
                 int queued = 0;
                 HitHistory history;
                 if (hitHistories.TryGetValue(peer, out history)) queued = history.queued.Count;
-                view.networkLines.Add("槽 " + slot + "　最后收包 "
-                    + (peer.lastRx >= PeerTimeout ? "超时"
+                view.networkLines.Add(MenuText("Slot ", "槽 ") + slot + MenuText("  Last Rx ", "　最后收包 ")
+                    + (peer.lastRx >= PeerTimeout ? MenuText("Timeout", "超时")
                         : peer.lastRx.ToString("0.0", CultureInfo.InvariantCulture) + "s")
-                    + "　待确认命中 " + queued);
+                    + MenuText("  Pending Hits ", "　待确认命中 ") + queued);
             }
             BuildRoomView(view, bossCount, duration);
             return view;
@@ -1381,14 +1395,14 @@ namespace EtgMultiplayer
                 table = settlementFinalized && frozenRoomLedger != null ? frozenRoomLedger : roomLedger;
                 order = settlementFinalized && frozenRoomOrder != null ? frozenRoomOrder : roomLedgerOrder;
             }
-            view.bossLine = "本局首领 " + bossCount.ToString(CultureInfo.InvariantCulture) + " 个"
-                + "　首领房记录 " + (table != null ? CountBossRooms(table) : 0) + " 个"
-                + "　战斗时长 " + (duration < 0f ? "未知" : duration.ToString("0", CultureInfo.InvariantCulture) + "s");
-            if (bossCount == 0) view.bossLines.Add("本局没有首领被击杀（首领房记录仍单独列出）");
+            view.bossLine = MenuText("Bosses Defeated: ", "本局首领 ") + bossCount.ToString(CultureInfo.InvariantCulture)
+                + MenuText("  Boss Rooms Recorded: ", " 个　首领房记录 ") + (table != null ? CountBossRooms(table) : 0)
+                + MenuText("  Duration: ", " 个　战斗时长 ") + (duration < 0f ? MenuText("Unknown", "未知") : duration.ToString("0", CultureInfo.InvariantCulture) + "s");
+            if (bossCount == 0) view.bossLines.Add(MenuText("No bosses defeated this run (boss room logs still listed).", "本局没有首领被击杀（首领房记录仍单独列出）"));
             if (table == null || order == null || order.Count == 0)
             {
                 // 空账和"未知"分开：这一局真的一个房间都没打过账，就说"本局还没有房间入账"。
-                view.rooms.Add(new SettlementViewRoom { room = "（本局还没有房间入账）", damageText = "-" });
+                view.rooms.Add(new SettlementViewRoom { room = MenuText("(No rooms recorded yet)", "（本局还没有房间入账）"), damageText = "-" });
                 return;
             }
             for (int i = 0; i < order.Count; i++)
@@ -1403,8 +1417,8 @@ namespace EtgMultiplayer
                 row.bosses = entry.bosses;
                 view.rooms.Add(row);
                 if (bossCount > 0 && row.bosses > 0)
-                    view.bossLines.Add(row.room + "　首领 " + row.bosses
-                        + "　该房间伤害 " + row.damageText + "　该房间击杀 " + row.kills);
+                    view.bossLines.Add(row.room + MenuText("  Bosses ", "　首领 ") + row.bosses
+                        + MenuText("  Room Damage ", "　该房间伤害 ") + row.damageText + MenuText("  Room Kills ", "　该房间击杀 ") + row.kills);
             }
         }
 
@@ -1750,7 +1764,7 @@ namespace EtgMultiplayer
                 return;
             }
             // 徽章：本局击杀数（真实值；参考图的"梦魔 N"是难度标签，我们没有那个数据）。
-            row.badge = "击杀 " + stats.kills.ToString(CultureInfo.InvariantCulture);
+            row.badge = MenuText("Kills ", "击杀 ") + stats.kills.ToString(CultureInfo.InvariantCulture);
             // Boss damage is a landed-health subtotal, independent of the last hit.
             double bossDamage = 0d;
             int bossKills = 0;
@@ -1763,22 +1777,22 @@ namespace EtgMultiplayer
             }
             row.bossDamage = bossDamage > 0d ? SettlementNumber(bossDamage) : "-";
             row.bossKills = bossKills.ToString(CultureInfo.InvariantCulture);
-            row.statLabels.Add("造成伤害");
+            row.statLabels.Add(MenuText("Damage Dealt", "造成伤害"));
             row.statValues.Add(row.damage);
             row.statNumbers.Add(stats.damageDealt);
-            row.statLabels.Add("承受伤害");
+            row.statLabels.Add(MenuText("Damage Taken", "承受伤害"));
             row.statValues.Add(row.taken);
             row.statNumbers.Add(stats.damageTaken);
-            row.statLabels.Add("对首领伤害");
+            row.statLabels.Add(MenuText("Boss Damage", "对首领伤害"));
             row.statValues.Add(row.bossDamage);
             row.statNumbers.Add(bossDamage > 0d ? bossDamage : double.NaN);
-            row.statLabels.Add("击杀魔物");
+            row.statLabels.Add(MenuText("Kills", "击杀魔物"));
             row.statValues.Add(row.kills);
             row.statNumbers.Add(stats.kills);
-            row.statLabels.Add("倒地次数");
+            row.statLabels.Add(MenuText("Downs", "倒地次数"));
             row.statValues.Add(row.deaths);
             row.statNumbers.Add(stats.deaths);
-            row.statLabels.Add("救援次数");
+            row.statLabels.Add(MenuText("Revives", "救援次数"));
             row.statValues.Add(row.revives);
             row.statNumbers.Add(stats.revives);
             // 道具图标：权威端 checkpoint 里那一个人的装备 id（枪/被动/主动），客户端拿它去
@@ -1829,7 +1843,7 @@ namespace EtgMultiplayer
 
         private void SettlementCycleTab()
         {
-            settlementTab = (settlementTab + 1) % settlementTabNames.Length;
+            settlementTab = (settlementTab + 1) % 4;
         }
 
         private void SettlementSelectSlot(int delta)

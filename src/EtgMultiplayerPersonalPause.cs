@@ -107,7 +107,6 @@ namespace EtgMultiplayer
                 notice.AutoSize = false;
                 notice.WordWrap = true;
                 notice.ProcessMarkup = false;
-                notice.Text = "联机菜单不暂停游戏，仍会受伤";
                 notice.Color = source.TextColor;
                 notice.Shadow = source.Shadow;
                 notice.ShadowColor = source.ShadowColor;
@@ -119,6 +118,9 @@ namespace EtgMultiplayer
                 SetLayerRecursive(notice, source.gameObject.layer);
                 plugin.personalPauseNotice = notice;
             }
+            plugin.personalPauseNotice.Text = System.AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null
+                ? "Co-op pause does not freeze gameplay; you can still take damage"
+                : "联机菜单不暂停游戏，仍会受伤";
             plugin.personalPauseNotice.Size = source.Size;
             plugin.personalPauseNotice.RelativePosition = source.RelativePosition
                 - new Vector3(0f, source.Size.y, 0f);
