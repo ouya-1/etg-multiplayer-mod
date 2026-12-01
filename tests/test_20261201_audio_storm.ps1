@@ -1,7 +1,8 @@
-param([Parameter(Mandatory)][string]$GameDirectory, [switch]$Stress, [string]$Only = '')
+param([Parameter(Mandatory)][string]$GameDirectory, [switch]$Stress, [string]$Only = '', [string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $project ('build/audio-20261201-' + [guid]::NewGuid().ToString('N'))
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $project ('build/audio-20261201-' + [guid]::NewGuid().ToString('N')) }
+if (Test-Path -LiteralPath $out) { throw "AUDIO_OUTPUT_NOT_FRESH $out" }
 New-Item -ItemType Directory -Path $out | Out-Null
 $source = Join-Path $project 'src'
 $hook = Join-Path $out 'ProductHook.cs'
@@ -41,7 +42,7 @@ if ($LASTEXITCODE -ne 0) { throw "AUDIO_COMPILE_FAILED output=$out" }
 $runArgs = @()
 if ($Only) { $runArgs += "-only:$Only" }
 & $exe @runArgs 2>&1 | Tee-Object -FilePath (Join-Path $out 'run.log') |
-    Where-Object { "$_" -match '^(FAIL |SUMMARY |AUDIO_|PASS audio-20261201)' }
+    Where-Object { "$_" -match '^(FAIL |SUMMARY |AUDIO_|PASS audio-(20261201|review2074|review2075))' }
 $testExit = $LASTEXITCODE
 Write-Output "AUDIO_OUTPUT $out"
 if ($testExit -ne 0) { throw "AUDIO_TEST_FAILED exit=$testExit" }

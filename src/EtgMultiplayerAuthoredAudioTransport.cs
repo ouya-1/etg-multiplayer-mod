@@ -337,6 +337,8 @@ namespace EtgMultiplayer
                             peer.emitters.Add(frame.EmitterLease, tracked);
                             peer.lifecycle.Enqueue(frame.EmitterLease);
                         }
+                        else if (observation.sourceKind == AuthoredAudioSourceDuck
+                            && tracked.sourceKind == AuthoredAudioSourceGun) continue;
                         tracked.frame = frame; tracked.owner = observation.owner; tracked.emitter = observation.emitterOwner;
                         tracked.sourceKind = observation.sourceKind; tracked.gun = observation.gunSource;
                         tracked.position.Observe(Time.realtimeSinceStartup);
@@ -360,7 +362,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < 8; i++)
                 {
                     ulong sequence; byte[] packet;
-                    if (!peer.sender.TrySend(now, out sequence, out packet)) break;
+                    if (!peer.sender.TryBorrowSend(now, out sequence, out packet)) break;
                     SendResult result = TrySendWorldPacketToPeer(packet, peer.connection.handle);
                     if (!EnsureAuthoredAudioDeliveryScope() || IsClient
                         || !object.ReferenceEquals(scope, authoredAudioDeliveryLease)) return;
@@ -671,6 +673,7 @@ namespace EtgMultiplayer
             AuthoredAudioUplinkTracked tracked;
             if (authoredAudioUplinkTracked.TryGetValue(key, out tracked))
             {
+                if (observation.sourceKind == AuthoredAudioSourceDuck && tracked.frame.Site == 5) return;
                 tracked.frame = frame; tracked.gun = observation.gunSource; tracked.emitter = observation.emitter;
                 tracked.position.Observe(Time.realtimeSinceStartup);
                 return;
@@ -741,7 +744,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < budget; i++)
             {
                 ulong sequence; byte[] packet;
-                if (!authoredAudioUplinkSender.TrySend(now, out sequence, out packet)) break;
+                if (!authoredAudioUplinkSender.TryBorrowSend(now, out sequence, out packet)) break;
                 SendResult result = TrySendWorldPacketToPeer(packet, authoredAudioUplinkHost);
                 if (!EnsureAuthoredAudioUplinkScope()) return;
                 authoredAudioUplinkSender.Sent(sequence, now, result == SendResult.Sent);

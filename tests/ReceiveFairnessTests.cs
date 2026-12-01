@@ -7,7 +7,13 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        internal enum TransportKind { Udp, Steam }
+        internal enum TransportKind { Udp, Steam, Hybrid }
+        internal enum PeerTransportOrigin { Unknown, Lan, Steam }
+        private sealed class HybridTransport
+        {
+            internal PeerTransportOrigin GetPeerOrigin(PeerHandle peer) { return PeerTransportOrigin.Steam; }
+        }
+        private HybridTransport hybridHostTransport;
         internal sealed class Clock
         {
             internal double seconds;
@@ -135,7 +141,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
-            byte[] critical = { 0x0D, 0x02, 0x05, 0x10, 0x4E, 0xBF, 0xC0 };
+            byte[] critical = { 0x0D, 0x02, 0x0B, 0x0C, 0x10, 0x4E, 0xC0 };
             foreach (byte opcode in critical)
             {
                 byte type = opcode;
@@ -150,6 +156,17 @@ namespace EtgMultiplayer
                     Check(p.handled.FindAll(b => b[7] == 0).Count == 2);
                 });
             }
+            Case("audio-delivery-respects-soft-budget-ack-does-not", delegate {
+                var p = new EtgMultiplayerPlugin(); p.Backlog(10, 0x22); p.deferredCost = .0021;
+                p.Fresh(1, 0xBF); p.Fresh(1, 0xC0); p.PumpReceive();
+                Check(!p.handled.Exists(b => b[4] == 0xBF));
+                Check(p.handled.Exists(b => b[4] == 0xC0));
+            });
+            Case("retired-floor-sync-does-not-claim-control-priority", delegate {
+                TransportOpcodePolicy policy;
+                Check(!EtgMultiplayerTransportPolicy.TryGet(0x05, out policy));
+                Check(!IsBudgetExemptDatagram(Packet(0x05, 0, false)));
+            });
             Case("native-expensive-cannot-starve-old-across-frames", delegate {
                 var p = new EtgMultiplayerPlugin(); p.Backlog(10, 0x22); p.Fresh(10, 0x10);
                 p.nativeCost = .004; p.deferredCost = .004;

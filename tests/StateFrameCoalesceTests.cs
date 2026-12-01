@@ -49,6 +49,23 @@ namespace EtgMultiplayerTests
             return true;
         }
 
+        private static byte[] MakeBatch(params byte[][] packets)
+        {
+            int length = StateFrameCoalesceWire.HeaderSize;
+            foreach (byte[] packet in packets) length += 2 + packet.Length;
+            byte[] batch = new byte[length];
+            StateFrameCoalesceWire.WriteHeader(batch, 0, packets.Length);
+            int position = StateFrameCoalesceWire.HeaderSize;
+            foreach (byte[] packet in packets)
+            {
+                batch[position] = (byte)packet.Length;
+                batch[position + 1] = (byte)(packet.Length >> 8);
+                Buffer.BlockCopy(packet, 0, batch, position + 2, packet.Length);
+                position += 2 + packet.Length;
+            }
+            return batch;
+        }
+
         private static void TestCoalesceRoundTripAndSavings()
         {
             StateFrameCoalescer coalescer = new StateFrameCoalescer();
@@ -58,11 +75,10 @@ namespace EtgMultiplayerTests
             ushort floor = 3;
             uint origin = 7u;
 
-            // 7 representative small State floor packets (0x10, 0x30, 0x8B, 0xAC, 0xAD, 0xB0, 0xC2)
             byte[][] inputs = new byte[][]
             {
                 MakeInner(0x10, 48, 11),
-                MakeInner(0x30, 68, 22),
+                MakeInner(0xC2, 68, 22),
                 MakeInner(0x8B, 24, 33),
                 MakeInner(0xAC, 36, 44),
                 MakeInner(0xAD, 40, 55),
@@ -149,7 +165,7 @@ namespace EtgMultiplayerTests
             StateFrameCoalescer coalescer = new StateFrameCoalescer();
             PeerHandle peer = new PeerHandle { id = PeerHandleAllocator.Next() };
             Guid sessionId = Guid.NewGuid();
-            byte[] single = MakeInner(0x10, 48, 99);
+            byte[] single = MakeInner(0xC2, 48, 99);
 
             List<byte[]> sent = new List<byte[]>();
             StateFrameCoalescer.SliceSendCallback sendCb = delegate(PeerHandle p, TransportSendPolicy pol,
@@ -167,8 +183,8 @@ namespace EtgMultiplayerTests
             Check(sent.Count == 1, "single packet flushed as 1 datagram");
             Check(sent[0].Length == WireProtocol.EnvelopeSize + single.Length,
                 "single packet has 0 extra framing bytes");
-            Check(sent[0][WireProtocol.EnvelopeSize + 4] == 0x10,
-                "single packet keeps original 0x10 opcode without 0x2C wrapper");
+            Check(sent[0][WireProtocol.EnvelopeSize + 4] == 0xC2,
+                "single packet keeps original 0xC2 opcode without 0x2C wrapper");
             Check(BytesEqual(single, sent[0], WireProtocol.EnvelopeSize, single.Length),
                 "single packet payload exact match");
             Check(coalescer.DirectRawDatagramsSent == 1 && coalescer.CoalescedDatagramsSent == 0,
@@ -214,6 +230,71 @@ namespace EtgMultiplayerTests
             Check(coalescer.PendingSubPacketsFor(peer) == 0, "no disallowed packet entered buffer");
         }
 
+        private static void TestProjectileDirectSplitAndLegacyReceive()
+        {
+            StateFrameCoalescer coalescer = new StateFrameCoalescer();
+            PeerHandle peer = new PeerHandle { id = PeerHandleAllocator.Next() };
+            Guid sessionId = Guid.NewGuid();
+            byte[] ordinary = MakeInner(0xC2, 32, 1);
+            byte[] projectile = MakeInner(0x30, 68, 2);
+            byte[] seal = MakeInner(0x30, 16, 3);
+            seal[6] = 0;
+            byte[] shot = MakeInner(0x77, 76, 4);
+            byte[] packedProjectile = MakeInner(0x30, 80, 5);
+            packedProjectile[6] = 0x82;
+            byte[] packedShot = MakeInner(0x77, 88, 6);
+            packedShot[6] = 0x82;
+            List<byte> submitted = new List<byte>();
+            StateFrameCoalescer.SliceSendCallback send = delegate(PeerHandle target, TransportSendPolicy policy,
+                byte[] packet, int offset, int length)
+            {
+                submitted.Add(packet[offset + WireProtocol.EnvelopeSize + 4]);
+                return SendResult.Sent;
+            };
+            Check(coalescer.TryEnqueue(peer, ordinary, 0, ordinary.Length, 1, 1, sessionId, 1, send),
+                "ordinary packet remains buffered during projectile direct split");
+            foreach (byte[] packet in new[] { projectile, seal, shot, packedProjectile, packedShot })
+            {
+                Check(!StateFrameCoalesceWire.IsEligible(packet, 0, packet.Length),
+                    "projectile send eligibility excludes 0x" + packet[4].ToString("X2") + " count=" + packet[6]);
+                byte[] padded = new byte[packet.Length + 5];
+                Buffer.BlockCopy(packet, 0, padded, 3, packet.Length);
+                Check(!StateFrameCoalesceWire.IsEligible(padded, 3, packet.Length),
+                    "projectile direct split also respects nonzero slice offset");
+                Check(!coalescer.TryEnqueue(peer, packet, 0, packet.Length, 1, 1, sessionId, 1, send),
+                    "projectile never enters per-peer frame buffer");
+                Check(coalescer.PendingSubPacketsFor(peer) == 1 && submitted.Count == 0,
+                    "projectile rejection neither flushes nor replaces pending ordinary state");
+            }
+            foreach (byte[] packet in new[] { projectile, seal, shot, MakeInner(0x78, 28, 7) })
+            {
+                if (coalescer.TryEnqueue(peer, packet, 0, packet.Length, 1, 1, sessionId, 1, send)) continue;
+                byte[] datagram = EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 1, 1, sessionId, 1);
+                send(peer, default(TransportSendPolicy), datagram, 0, datagram.Length);
+            }
+            Check(submitted.Count == 4 && submitted[0] == 0x30 && submitted[1] == 0x30
+                && submitted[2] == 0x77 && submitted[3] == 0x78,
+                "direct dispatcher submits birth seal shot end without a frame flush");
+            coalescer.FlushFrame(send, null, null);
+            Check(submitted.Count == 5 && submitted[4] == 0xC2,
+                "only ordinary state waits until frame flush");
+            byte[] legacy = MakeBatch(projectile, seal, shot);
+            var slices = new StateFrameCoalesceWire.CoalescedSubPacket[3];
+            int count;
+            Check(StateFrameCoalesceWire.TryUnpackSlices(legacy, 0, legacy.Length, slices, out count) && count == 3,
+                "legacy 0x2C projectile seal and player shot batch remains decodable");
+            Check(slices[0].Opcode == 0x30 && slices[1].Opcode == 0x30 && slices[2].Opcode == 0x77
+                && slices[1].Length == seal.Length, "legacy batch preserves seal and shot slices");
+            Check(EtgMultiplayerTransportPolicy.ContainsRealtimeState(legacy, 0, legacy.Length),
+                "legacy projectile batch retains realtime receive priority");
+            foreach (byte[] packed in new[] { packedProjectile, packedShot })
+            {
+                byte[] malformed = MakeBatch(ordinary, packed);
+                Check(!StateFrameCoalesceWire.IsValidPacket(malformed, 0, malformed.Length),
+                    "legacy decoder still rejects packed projectile sub-packets");
+            }
+        }
+
         private static void TestOverflowAutoFlushAndMtuBound()
         {
             StateFrameCoalescer coalescer = new StateFrameCoalescer();
@@ -234,7 +315,7 @@ namespace EtgMultiplayerTests
             // Expected: batch 1 (2 msgs), batch 2 (2 msgs), flush frame (1 raw msg) = 3 datagrams, all <= 1200 B.
             for (int i = 0; i < 5; i++)
             {
-                byte[] pkt = MakeInner(0x10, 400, (byte)(i + 1));
+                byte[] pkt = MakeInner(0xC2, 400, (byte)(i + 1));
                 Check(coalescer.TryEnqueue(peer, pkt, 0, pkt.Length, 4, 9u, sessionId, 2u, sendCb),
                     "enqueue 400B packet #" + i);
             }
@@ -260,7 +341,7 @@ namespace EtgMultiplayerTests
                 }
                 else
                 {
-                    Check(sent[d][env.InnerOffset + 4] == 0x10, "last datagram is direct raw 0x10");
+                    Check(sent[d][env.InnerOffset + 4] == 0xC2, "last datagram is direct raw 0xC2");
                     totalRecovered += 1;
                 }
             }
@@ -273,43 +354,25 @@ namespace EtgMultiplayerTests
                 new StateFrameCoalesceWire.CoalescedSubPacket[StateFrameCoalesceWire.MaxSubPackets];
             int count;
 
-            // Helper to build a raw 0x2C batch from arbitrary sub-packets
-            Func<byte[][], byte[]> buildRaw = delegate(byte[][] subs)
-            {
-                int total = StateFrameCoalesceWire.HeaderSize;
-                for (int i = 0; i < subs.Length; i++) total += 2 + subs[i].Length;
-                byte[] buf = new byte[total];
-                StateFrameCoalesceWire.WriteHeader(buf, 0, subs.Length);
-                int pos = StateFrameCoalesceWire.HeaderSize;
-                for (int i = 0; i < subs.Length; i++)
-                {
-                    buf[pos] = (byte)(subs[i].Length & 0xFF);
-                    buf[pos + 1] = (byte)((subs[i].Length >> 8) & 0xFF);
-                    Buffer.BlockCopy(subs[i], 0, buf, pos + 2, subs[i].Length);
-                    pos += 2 + subs[i].Length;
-                }
-                return buf;
-            };
-
-            byte[] validA = MakeInner(0x10, 24, 1);
+            byte[] validA = MakeInner(0xC2, 24, 1);
             byte[] validB = MakeInner(0xC2, 24, 2);
-            byte[] validBatch = buildRaw(new byte[][] { validA, validB });
+            byte[] validBatch = MakeBatch(validA, validB);
             Check(StateFrameCoalesceWire.IsValidPacket(validBatch, 0, validBatch.Length), "baseline valid batch accepted");
 
             // 1. Recursive nested 0x2C inside 0x2C
-            byte[] nested = buildRaw(new byte[][] { validA, validBatch });
+            byte[] nested = MakeBatch(validA, validBatch);
             Check(!StateFrameCoalesceWire.IsValidPacket(nested, 0, nested.Length), "nested 0x2C rejected");
             Check(!StateFrameCoalesceWire.TryUnpackSlices(nested, 0, nested.Length, slices, out count),
                 "TryUnpackSlices rejects nested 0x2C");
 
             // 2. Nested WorldEnvelope (0x0F) inside 0x2C
-            byte[] nestedEnv = buildRaw(new byte[][] { validA, MakeInner(0x0F, 48, 3) });
+            byte[] nestedEnv = MakeBatch(validA, MakeInner(0x0F, 48, 3));
             Check(!StateFrameCoalesceWire.IsValidPacket(nestedEnv, 0, nestedEnv.Length), "nested 0x0F rejected");
 
             // 3. Smuggled Control (0x09) or Event (0x7C) inside 0x2C
-            byte[] smuggledCtrl = buildRaw(new byte[][] { validA, MakeInner(0x09, 24, 4) });
+            byte[] smuggledCtrl = MakeBatch(validA, MakeInner(0x09, 24, 4));
             Check(!StateFrameCoalesceWire.IsValidPacket(smuggledCtrl, 0, smuggledCtrl.Length), "smuggled Control rejected");
-            byte[] smuggledEvent = buildRaw(new byte[][] { validA, MakeInner(0x7C, 24, 5) });
+            byte[] smuggledEvent = MakeBatch(validA, MakeInner(0x7C, 24, 5));
             Check(!StateFrameCoalesceWire.IsValidPacket(smuggledEvent, 0, smuggledEvent.Length), "smuggled Event rejected");
 
             // 4. Truncated payload
@@ -349,6 +412,162 @@ namespace EtgMultiplayerTests
             Check(!StateFrameCoalesceWire.IsValidPacket(badFlags, 0, badFlags.Length), "non-zero reserved flags rejected");
             byte[] badMagic = (byte[])validBatch.Clone(); badMagic[0] ^= 0xFF;
             Check(!StateFrameCoalesceWire.IsValidPacket(badMagic, 0, badMagic.Length), "bad magic rejected");
+        }
+
+        private static void TestCoalescerRealtimeIndependence()
+        {
+            foreach (bool mixed in new[] { false, true })
+            {
+                StateFrameCoalescer coalescer = new StateFrameCoalescer(2);
+                PeerHandle peer = new PeerHandle { id = PeerHandleAllocator.Next() };
+                Guid sessionId = Guid.NewGuid();
+                byte[] ordinary = MakeInner(0xC2, 32, 1);
+                byte[] realtime = MakeInner(0x10, 48, 2);
+                int calls = 0;
+                SendResult outcome = SendResult.Sent;
+                StateFrameCoalescer.SliceSendCallback send = delegate(PeerHandle target, TransportSendPolicy policy,
+                    byte[] packet, int offset, int length) { calls++; return outcome; };
+                Action<bool> flush = delegate(bool critical)
+                {
+                    byte[] packet = critical ? realtime : ordinary;
+                    Check(coalescer.TryEnqueue(peer, packet, 0, packet.Length, 1, 1, sessionId, 1, send),
+                        "coalescer independence enqueue critical=" + critical + " mixed=" + mixed);
+                    if (mixed)
+                        Check(coalescer.TryEnqueue(peer, ordinary, 0, ordinary.Length, 1, 1, sessionId, 1, send),
+                            "coalescer independence second member enqueued");
+                    coalescer.FlushPeer(peer, send);
+                };
+                for (int index = 0; index < 33; index++) flush(true);
+                Check(calls == 33 && coalescer.RateCapDrops == 0,
+                    "realtime coalescer traffic bypasses quota mixed=" + mixed);
+                Check(mixed ? coalescer.CoalescedDatagramsSent == 33 && coalescer.SubPacketsCoalescedTotal == 66
+                    : coalescer.DirectRawDatagramsSent == 33,
+                    "realtime coalescer success telemetry still counts actual sends mixed=" + mixed);
+                flush(false); flush(false);
+                Check(calls == 35 && coalescer.RateCapDrops == 0,
+                    "realtime coalescer successes preserve two ordinary quota slots mixed=" + mixed);
+                long cappedBefore = coalescer.RateCapDrops;
+                int callsBefore = calls;
+                flush(false);
+                Check(calls == callsBefore && coalescer.RateCapDrops == cappedBefore + 1,
+                    "ordinary coalescer third send still capped mixed=" + mixed);
+                callsBefore = calls;
+                flush(true);
+                Check(calls == callsBefore + 1, "realtime coalescer send passes exhausted ordinary quota");
+                coalescer.FlushFrame(send, null, null);
+
+                callsBefore = calls;
+                outcome = SendResult.BufferConsumed;
+                flush(true); flush(true);
+                outcome = SendResult.Sent;
+                flush(false); flush(false);
+                Check(calls == callsBefore + 4, "consumed realtime buffers preserve ordinary quota mixed=" + mixed);
+                coalescer.FlushFrame(send, null, null);
+
+                foreach (SendResult failure in new[] { SendResult.Dropped, SendResult.WouldBlock })
+                {
+                    callsBefore = calls;
+                    long sdkBefore = coalescer.SdkDrops;
+                    cappedBefore = coalescer.RateCapDrops;
+                    outcome = failure;
+                    flush(true);
+                    Check(calls == callsBefore + 1 && coalescer.SdkDrops == sdkBefore + 1,
+                        "realtime coalescer SDK refusal remains counted " + failure + " mixed=" + mixed);
+                    outcome = SendResult.Sent;
+                    flush(false); flush(false);
+                    Check(calls == callsBefore + 3 && coalescer.RateCapDrops == cappedBefore,
+                        "realtime coalescer refusal leaves ordinary quota and latch untouched " + failure + " mixed=" + mixed);
+                    coalescer.FlushFrame(send, null, null);
+                    callsBefore = calls;
+                    outcome = failure;
+                    flush(false);
+                    outcome = SendResult.Sent;
+                    flush(false);
+                    Check(calls == callsBefore + 1, "ordinary coalescer refusal still latches " + failure);
+                    flush(true);
+                    Check(calls == callsBefore + 2, "realtime coalescer send bypasses ordinary refusal latch " + failure);
+                    coalescer.FlushFrame(send, null, null);
+                }
+            }
+        }
+
+        private static void TestRealtimeTransportIndependence(SteamSocketsTransport transport, FakeBridge bridge,
+            PeerHandle peer, Guid sessionId)
+        {
+            TransportSendPolicy policy = new TransportSendPolicy {
+                Channel = ChannelId.State, Delivery = DeliveryKind.UnreliableNoDelay };
+            byte[] ordinary = EnvelopeCodec.Write(MakeInner(0xC2, 32, 1), WireProtocol.ScopeFloor, 1, 5, sessionId, 1);
+            byte[] seal = MakeInner(0x30, 16, 2);
+            seal[6] = 0;
+            byte[][] inputs = new[] {
+                MakeInner(0x01, 56, 3),
+                EnvelopeCodec.Write(MakeInner(0x01, 56, 3), WireProtocol.ScopeRun, 0, 5, sessionId, 1),
+                EnvelopeCodec.Write(MakeInner(0x10, 48, 4), WireProtocol.ScopeFloor, 1, 5, sessionId, 1),
+                EnvelopeCodec.Write(MakeInner(0x30, 68, 5), WireProtocol.ScopeFloor, 1, 5, sessionId, 1),
+                EnvelopeCodec.Write(seal, WireProtocol.ScopeFloor, 1, 5, sessionId, 1),
+                EnvelopeCodec.Write(MakeInner(0x77, 76, 6), WireProtocol.ScopeFloor, 1, 5, sessionId, 1),
+                EnvelopeCodec.Write(MakeBatch(MakeInner(0xC2, 32, 7), MakeInner(0x10, 48, 8)),
+                    WireProtocol.ScopeFloor, 1, 5, sessionId, 1),
+                EnvelopeCodec.Write(MakeBatch(MakeInner(0x30, 68, 9), seal, MakeInner(0x77, 76, 10)),
+                    WireProtocol.ScopeFloor, 1, 5, sessionId, 1)
+            };
+            transport.MaxUnreliableStatePacketsPerFrame = 2;
+            for (int index = 0; index < inputs.Length; index++)
+            {
+                byte[] realtime = inputs[index];
+                string label = " transport realtime shape=" + index;
+                Check(EtgMultiplayerTransportPolicy.ContainsRealtimeState(realtime, 0, realtime.Length),
+                    "classification" + label);
+                transport.FlushFrame();
+                int callsBefore = bridge.SendCalls;
+                long sentBefore = transport.SendsSent;
+                long bytesBefore = transport.BytesSent;
+                bool allSent = true;
+                for (int attempt = 0; attempt < 33; attempt++)
+                    allSent &= transport.TrySend(peer, policy, realtime, 0, realtime.Length) == SendResult.Sent;
+                Check(allSent && bridge.SendCalls == callsBefore + 33, "bypasses cap" + label);
+                Check(transport.SendsSent == sentBefore + 33 && transport.BytesSent == bytesBefore + 33L * realtime.Length,
+                    "realtime success telemetry still counts SDK accepted traffic" + label);
+                long capsBefore = transport.StateRateCapDrops;
+                Check(transport.TrySend(peer, policy, ordinary, 0, ordinary.Length) == SendResult.Sent,
+                    "ordinary slot 1 survives realtime success" + label);
+                Check(transport.TrySend(peer, policy, ordinary, 0, ordinary.Length) == SendResult.Sent,
+                    "ordinary slot 2 survives realtime success" + label);
+                Check(transport.StateRateCapDrops == capsBefore, "realtime traffic does not spend ordinary quota" + label);
+                Check(transport.TrySend(peer, policy, ordinary, 0, ordinary.Length) == SendResult.Dropped,
+                    "ordinary slot 3 remains capped" + label);
+                Check(transport.TrySend(peer, policy, realtime, 0, realtime.Length) == SendResult.Sent,
+                    "bypasses exhausted ordinary cap" + label);
+
+                foreach (FakeBridge.SendOutcome refusal in new[] { FakeBridge.SendOutcome.Ignored, FakeBridge.SendOutcome.LimitExceeded })
+                {
+                    transport.FlushFrame();
+                    bridge.SendOutcomes.Enqueue(refusal);
+                    SendResult expected = refusal == FakeBridge.SendOutcome.Ignored ? SendResult.Dropped : SendResult.WouldBlock;
+                    long refusedBefore = expected == SendResult.Dropped ? transport.SendsDropped : transport.SendsWouldBlock;
+                    callsBefore = bridge.SendCalls;
+                    Check(transport.TrySend(peer, policy, realtime, 0, realtime.Length) == expected
+                        && bridge.SendCalls == callsBefore + 1, "SDK refusal remains visible " + refusal + label);
+                    Check((expected == SendResult.Dropped ? transport.SendsDropped : transport.SendsWouldBlock) == refusedBefore + 1,
+                        "SDK refusal counted once " + refusal + label);
+                    Check(transport.TrySend(peer, policy, ordinary, 0, ordinary.Length) == SendResult.Sent,
+                        "ordinary slot 1 survives realtime refusal " + refusal + label);
+                    Check(transport.TrySend(peer, policy, ordinary, 0, ordinary.Length) == SendResult.Sent,
+                        "ordinary slot 2 survives realtime refusal " + refusal + label);
+                    Check(transport.TrySend(peer, policy, realtime, 0, realtime.Length) == SendResult.Sent,
+                        "next realtime send remains eligible " + refusal + label);
+                }
+                transport.FlushFrame();
+                bridge.SendOutcomes.Enqueue(FakeBridge.SendOutcome.Ignored);
+                Check(transport.TrySend(peer, policy, ordinary, 0, ordinary.Length) == SendResult.Dropped,
+                    "ordinary SDK drop received" + label);
+                callsBefore = bridge.SendCalls;
+                Check(transport.TrySend(peer, policy, ordinary, 0, ordinary.Length) == SendResult.Dropped
+                    && bridge.SendCalls == callsBefore, "ordinary drop latch still avoids SDK" + label);
+                Check(transport.TrySend(peer, policy, realtime, 0, realtime.Length) == SendResult.Sent
+                    && bridge.SendCalls == callsBefore + 1, "bypasses ordinary SDK drop latch" + label);
+            }
+            transport.FlushFrame();
         }
 
         private static void TestSteamSocketsBatchAndRateCap()
@@ -395,7 +614,7 @@ namespace EtgMultiplayerTests
                 int sendCallsBefore = bridge.SendCalls;
                 for (int m = 0; m < 6; m++)
                 {
-                    byte[] pkt = MakeInner(m % 2 == 0 ? (byte)0x10 : (byte)0xC2, 36, (byte)(m + 1));
+                    byte[] pkt = MakeInner(0xC2, 36, (byte)(m + 1));
                     for (int p = 0; p < 3; p++)
                     {
                         Check(coalescer.TryEnqueue(peers[p], pkt, 0, pkt.Length, 1, 5u, sessionId, 1u, singleSend),
@@ -428,7 +647,7 @@ namespace EtgMultiplayerTests
                     Delivery = DeliveryKind.ReliableNoNagle,
                 };
 
-                byte[] stateDatagram = EnvelopeCodec.Write(MakeInner(0x10, 32, 1), WireProtocol.ScopeFloor, 1, 5u, sessionId, 1u);
+                byte[] stateDatagram = EnvelopeCodec.Write(MakeInner(0xC2, 32, 1), WireProtocol.ScopeFloor, 1, 5u, sessionId, 1u);
                 byte[] ctrlDatagram = MakeInner(0x02, 24, 2);
                 byte[] eventDatagram = EnvelopeCodec.Write(MakeInner(0x7C, 32, 3), WireProtocol.ScopeFloor, 1, 5u, sessionId, 1u);
 
@@ -474,6 +693,43 @@ namespace EtgMultiplayerTests
                 // Reliable Control still passes!
                 Check(transport.TrySend(peers[0], controlPolicy, ctrlDatagram, 0, ctrlDatagram.Length) == SendResult.Sent,
                     "Control reliable send passes while State anti-backlog latch is active");
+                TestRealtimeTransportIndependence(transport, bridge, peers[0], sessionId);
+                coalescer.Clear();
+                byte[] enemy = MakeInner(0x10, 48, 11);
+                byte[] ordinary = MakeInner(0xC2, 32, 12);
+                for (int peerIndex = 0; peerIndex < peers.Length; peerIndex++)
+                {
+                    Check(coalescer.TryEnqueue(peers[peerIndex], ordinary, 0, ordinary.Length, 1, 5, sessionId, 1, singleSend),
+                        "mixed ready batch ordinary member enqueued");
+                    Check(coalescer.TryEnqueue(peers[peerIndex], enemy, 0, enemy.Length, 1, 5, sessionId, 1, singleSend),
+                        "mixed ready batch realtime member enqueued");
+                }
+                int completions = 0;
+                bool allBatchesSent = true;
+                sendCallsBefore = bridge.SendCalls;
+                long datagramsBefore = coalescer.CoalescedDatagramsSent;
+                long membersBefore = coalescer.SubPacketsCoalescedTotal;
+                coalescer.FlushFrame(singleSend, transport, delegate(PeerHandle target, TransportSendPolicy policy,
+                    byte[] packet, int length, SendResult result)
+                {
+                    completions++;
+                    allBatchesSent &= result == SendResult.Sent
+                        && EtgMultiplayerTransportPolicy.ContainsRealtimeState(packet, 0, length);
+                });
+                Check(completions == 3 && allBatchesSent && bridge.SendCalls == sendCallsBefore + 1,
+                    "mixed realtime ready batches complete once per peer in one SDK call");
+                Check(coalescer.CoalescedDatagramsSent == datagramsBefore + 3
+                    && coalescer.SubPacketsCoalescedTotal == membersBefore + 6,
+                    "mixed realtime ready batch telemetry counts each datagram and member once");
+                for (int peerIndex = 0; peerIndex < peers.Length; peerIndex++)
+                {
+                    Check(transport.TrySend(peers[peerIndex], statePolicy, stateDatagram, 0, stateDatagram.Length) == SendResult.Sent,
+                        "ordinary slot 1 preserved after realtime ready batch peer=" + peerIndex);
+                    Check(transport.TrySend(peers[peerIndex], statePolicy, stateDatagram, 0, stateDatagram.Length) == SendResult.Sent,
+                        "ordinary slot 2 preserved after realtime ready batch peer=" + peerIndex);
+                    Check(transport.TrySend(peers[peerIndex], statePolicy, stateDatagram, 0, stateDatagram.Length) == SendResult.Dropped,
+                        "ordinary third slot capped after realtime ready batch peer=" + peerIndex);
+                }
             }
             finally
             {
@@ -489,7 +745,7 @@ namespace EtgMultiplayerTests
             PeerHandle peer = new PeerHandle { id = PeerHandleAllocator.Next() };
             Guid sessionId = new Guid("aabbccdd-eeff-0011-2233-445566778899");
             byte[] p1 = MakeInner(0x10, 48, 1);
-            byte[] p2 = MakeInner(0x30, 68, 2);
+            byte[] p2 = MakeInner(0xC2, 68, 2);
             byte[] p3 = MakeInner(0x8B, 24, 3);
             byte[] p4 = MakeInner(0xC2, 36, 4);
 
@@ -547,8 +803,10 @@ namespace EtgMultiplayerTests
             TestCoalesceRoundTripAndSavings();
             TestSingleMessageDirectRawBypass();
             TestEligibilityAndReliableIsolation();
+            TestProjectileDirectSplitAndLegacyReceive();
             TestOverflowAutoFlushAndMtuBound();
             TestMalformedAndMaliciousRejection();
+            TestCoalescerRealtimeIndependence();
             TestSteamSocketsBatchAndRateCap();
             TestZeroGcHotPath10000();
 

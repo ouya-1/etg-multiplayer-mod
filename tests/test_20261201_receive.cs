@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Collections.Generic;
 using EtgMultiplayer;
 using EtgMultiplayer.SteamSocketsTests;
@@ -7,13 +6,13 @@ using EtgMultiplayer.SteamSocketsTests;
 internal static class Receive20261201
 {
     private static int checks, failures;
-    private static void Check(bool result, string name)
+    internal static void Check(bool result, string name)
     {
         checks++;
         if (!result) { failures++; Console.WriteLine("FAIL " + name); }
     }
 
-    private static byte[] Packet(byte opcode, int length)
+    internal static byte[] Packet(byte opcode, int length)
     {
         byte[] packet = new byte[length];
         Buffer.BlockCopy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
@@ -126,23 +125,163 @@ internal static class Receive20261201
             Check(transport.TrySend(peer, policy, critical, 0, critical.Length) == SendResult.Dropped, "SDK refusal remains visible");
             Check(transport.TrySend(peer, policy, critical, 0, critical.Length) == SendResult.Sent, "next critical not latched off");
             Check(transport.TrySend(peer, policy, ordinary, 0, ordinary.Length) == SendResult.Dropped, "ordinary latch preserved");
+            transport.FlushFrame();
+            transport.MaxUnreliableStatePacketsPerFrame = 32;
+            for (int index = 0; index < 64; index++)
+            {
+                critical[WireProtocol.EnvelopeSize + 4] = index % 2 == 0 ? (byte)0x30 : (byte)0x77;
+                Check(transport.TrySend(peer, policy, critical, 0, critical.Length) == SendResult.Sent, "dense realtime send " + index);
+            }
+            bridge.SendOutcomes.Enqueue(FakeBridge.SendOutcome.Ignored);
+            Check(transport.TrySend(peer, policy, critical, 0, critical.Length) == SendResult.Dropped, "dense SDK drop visible");
+            foreach (byte opcode in new byte[] { 0x01, 0xB0, 0xB1, 0xB2, 0x70 })
+            {
+                byte[] next = EnvelopeCodec.Write(Packet(opcode, 48), WireProtocol.ScopeFloor, 1, 1, Guid.NewGuid(), 1);
+                Check(transport.TrySend(peer, policy, next, 0, next.Length) == SendResult.Sent, "dense realtime does not starve " + opcode.ToString("X2"));
+            }
         }
     }
 
     public static int Main(string[] args)
     {
         Coalescer(); Transport();
-        string source = File.ReadAllText(Path.Combine(args[0], "src/EtgMultiplayerMod.cs"));
-        int exemption = source.IndexOf("private static bool IsBudgetExemptDatagram");
-        int audio = source.IndexOf("if (type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage) return false;", exemption);
-        int control = source.IndexOf("receivePolicy.Channel == ChannelId.Control", exemption);
-        Check(audio > exemption && audio < control, "audio exemption removed before Control fast path");
-        Check(source.IndexOf("ContainsRealtimeState(data, 0, data.Length)", exemption) < control, "critical batch receive priority wired");
-        string world = File.ReadAllText(Path.Combine(args[0], "src/EtgMultiplayerWorld.cs"));
-        Check(world.Contains("if (TryCoalesceWorldBroadcast(packet)) return true;")
-            && world.Contains("BroadcastPacket(wrapped);"), "ineligible projectile broadcasts reach immediate send");
-        Check(source.Contains("coalescedRealtimeBuffers[slice.Length] = sub;"), "exact-size realtime receive buffers reused");
+        EtgMultiplayerPlugin.RunReceiveContracts();
         Console.WriteLine("RECEIVE_20261201 checks=" + checks + " failures=" + failures + " nativeSteam=false");
         return failures == 0 ? 0 : 1;
+    }
+}
+
+namespace UnityEngine { internal static class ReceiveFixtureMarker { } }
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class ResetFrame { internal int phase; }
+        private sealed class ResetState
+        {
+            internal bool worldStarted;
+            internal ResetFrame frame = new ResetFrame();
+            internal List<byte[]> worldPackets = new List<byte[]>();
+        }
+        private sealed class Peer { internal byte assignedSlot = 1; internal float lastRx; }
+        private const float PeerTimeout = 10f;
+        private bool IsClient, localSessionLeftNatively;
+        private bool TransportReady = true, HasManualPeer = true, sessionStarted = true;
+        private ResetState gunSoulReset;
+        private uint sessionEpoch = 1;
+        private Guid wireSessionId = Guid.NewGuid();
+        private int myFloor = 1, hostFloorCounter = 1;
+        private long worldPacketsDroppedNoSession, broadcastPeerSends, broadcastPeerSkips, envelopeRejects;
+        private PeerHandle manualPeer = new PeerHandle { id = PeerHandleAllocator.Next() };
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private StateFrameCoalescer.SliceSendCallback cachedCoalesceSingleSend;
+        private readonly List<byte> sentOpcodes = new List<byte>();
+        private readonly List<byte[]> dispatched = new List<byte[]>();
+        private readonly List<byte> dispatchedValues = new List<byte>();
+        private int hostDispatches, clientDispatches, invalidPackets;
+
+        private bool PeerSendable(PeerHandle peer) { return peer.IsValid; }
+        private uint LocalOriginBinding() { return 1; }
+        private void EnsureCoalesceDelegates()
+        {
+            if (cachedCoalesceSingleSend == null)
+                cachedCoalesceSingleSend = delegate(PeerHandle peer, TransportSendPolicy policy, byte[] data, int offset, int count)
+                { sentOpcodes.Add(data[offset + WireProtocol.EnvelopeSize + 4]); return SendResult.Sent; };
+        }
+        private byte[] WrapWorldPacket(byte[] packet)
+        { return EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 1, sessionEpoch, wireSessionId, 1); }
+        private void BroadcastPacket(byte[] packet) { sentOpcodes.Add(packet[WireProtocol.EnvelopeSize + 4]); }
+        private void SendTo(byte[] packet, PeerHandle peer) { BroadcastPacket(packet); }
+        private void ProfileInvalidPacket(byte opcode) { invalidPackets++; }
+        private static bool IsCompletePacket(byte[] packet) { return packet.Length >= 8; }
+        private void HandleWorldPacket(byte[] packet, PeerHandle peer)
+        { clientDispatches++; dispatched.Add(packet); dispatchedValues.Add(packet[8]); }
+        private void HandleClientWorldPacket(byte[] packet, PeerHandle peer)
+        { hostDispatches++; dispatched.Add(packet); dispatchedValues.Add(packet[8]); }
+
+        private static byte[] Batch(params byte[][] packets)
+        {
+            int length = 8;
+            foreach (byte[] packet in packets) length += 2 + packet.Length;
+            byte[] result = new byte[length];
+            StateFrameCoalesceWire.WriteHeader(result, 0, packets.Length);
+            int position = 8;
+            foreach (byte[] packet in packets)
+            {
+                result[position++] = (byte)packet.Length;
+                result[position++] = (byte)(packet.Length >> 8);
+                Buffer.BlockCopy(packet, 0, result, position, packet.Length);
+                position += packet.Length;
+            }
+            return result;
+        }
+
+        internal static void RunReceiveContracts()
+        {
+            Action<bool, string> check = Receive20261201.Check;
+            byte[] projectile = Receive20261201.Packet(0x30, 68);
+            byte[] seal = Receive20261201.Packet(0x30, 16); seal[6] = 0;
+            byte[] shot = Receive20261201.Packet(0x77, 76);
+            byte[] ordinary = Receive20261201.Packet(0xC2, 32);
+            byte[] batch = Batch(projectile, seal);
+            foreach (byte[] packet in new[] { projectile, seal, shot, batch, Receive20261201.Packet(0x01, 48), Receive20261201.Packet(0xC0, 28) })
+            {
+                check(IsBudgetExemptDatagram(packet), "production raw realtime/ack exemption " + packet[4]);
+                check(IsBudgetExemptDatagram(EnvelopeCodec.Write(packet, 2, 1, 1, Guid.NewGuid(), 1)), "production wrapped exemption " + packet[4]);
+            }
+            check(!IsBudgetExemptDatagram(ordinary), "ordinary receives keep soft budget");
+            check(!IsBudgetExemptDatagram(Receive20261201.Packet(0xBF, 180)), "audio delivery keeps soft budget");
+            foreach (int field in new[] { 0, 5, 6, 7, 10 })
+            {
+                byte[] malformed = (byte[])batch.Clone(); malformed[field] = field == 6 ? (byte)1 : (byte)0xFF;
+                check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(malformed, 0, malformed.Length), "bad batch field rejected " + field);
+                check(!IsBudgetExemptDatagram(malformed), "bad batch not receive exempt " + field);
+            }
+            byte[] tooMany = (byte[])batch.Clone(); tooMany[6] = 65;
+            check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(tooMany, 0, tooMany.Length), "batch count upper bound");
+            byte[] wrapped = EnvelopeCodec.Write(batch, 2, 1, 1, Guid.NewGuid(), 1);
+            foreach (int field in new[] { 0, 32, 33, 34, 36 })
+            {
+                byte[] malformed = (byte[])wrapped.Clone(); malformed[field] ^= 0xFF;
+                check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(malformed, 0, malformed.Length), "bad envelope field rejected " + field);
+            }
+            byte[] shifted = new byte[wrapped.Length + 7]; Buffer.BlockCopy(wrapped, 0, shifted, 3, wrapped.Length);
+            check(EtgMultiplayerTransportPolicy.ContainsRealtimeState(shifted, 3, wrapped.Length), "offset slice validates bounded envelope");
+            check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(wrapped, 0, wrapped.Length - 1), "truncated envelope rejected");
+            check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(wrapped, int.MaxValue, 8), "invalid offset rejected");
+            foreach (bool client in new[] { false, true })
+            {
+                EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { IsClient = client };
+                plugin.peers.Add(plugin.manualPeer, new Peer());
+                check(plugin.BroadcastWorldPacket(ordinary), "ordinary broadcast queued");
+                check(plugin.sentOpcodes.Count == 0, "ordinary broadcast waits for frame flush");
+                foreach (byte[] packet in new[] { projectile, seal, shot, Receive20261201.Packet(0x78, 28), Receive20261201.Packet(0x31, 28) })
+                    check(plugin.BroadcastWorldPacket(packet), "production realtime/end broadcast accepted");
+                check(plugin.sentOpcodes.Count == 5 && plugin.sentOpcodes[0] == 0x30 && plugin.sentOpcodes[1] == 0x30
+                    && plugin.sentOpcodes[2] == 0x77 && plugin.sentOpcodes[3] == 0x78 && plugin.sentOpcodes[4] == 0x31,
+                    "production broadcast births seal precede terminals client=" + client);
+                plugin.stateCoalescer.FlushFrame(plugin.cachedCoalesceSingleSend, null, null);
+                check(plugin.sentOpcodes[5] == 0xC2, "normal state eventually flushed");
+                plugin.sessionStarted = false;
+                check(!plugin.BroadcastWorldPacket(projectile) && plugin.sentOpcodes.Count == 6, "session gate still rejects broadcast");
+            }
+            EtgMultiplayerPlugin receiver = new EtgMultiplayerPlugin();
+            byte[] first = Receive20261201.Packet(0x30, 68); first[8] = 11;
+            byte[] second = Receive20261201.Packet(0x30, 68); second[8] = 22;
+            receiver.HandleStateCoalescedBatch(Batch(first, second), receiver.manualPeer, true);
+            check(receiver.clientDispatches == 2 && receiver.dispatchedValues[0] == 11 && receiver.dispatchedValues[1] == 22,
+                "production unpack synchronous dispatch sees both payloads");
+            check(Object.ReferenceEquals(receiver.dispatched[0], receiver.dispatched[1]), "production realtime buffer borrowed by size");
+            byte[] retainedFirst = (byte[])ordinary.Clone(); retainedFirst[8] = 33;
+            byte[] retainedSecond = (byte[])ordinary.Clone(); retainedSecond[8] = 44;
+            receiver.HandleStateCoalescedBatch(Batch(retainedFirst, retainedSecond), receiver.manualPeer, false);
+            check(receiver.hostDispatches == 2 && !Object.ReferenceEquals(receiver.dispatched[2], receiver.dispatched[3])
+                && receiver.dispatched[2][8] == 33 && receiver.dispatched[3][8] == 44, "ordinary retained payloads keep independent ownership");
+            batch[7] = 1;
+            receiver.HandleStateCoalescedBatch(batch, receiver.manualPeer, true);
+            check(receiver.invalidPackets == 1 && receiver.envelopeRejects == 1 && receiver.clientDispatches == 2,
+                "invalid batch rejected before dispatch");
+        }
     }
 }

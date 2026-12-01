@@ -7497,7 +7497,7 @@ namespace EtgMultiplayer
                 type = data[WorldEnvelopeSize + 4];
             }
             TransportOpcodePolicy receivePolicy;
-            if (type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage) return false;
+            if (type == AuthoredAudioDeliveryWire.Message) return false;
             if (EtgMultiplayerTransportPolicy.ContainsRealtimeState(data, 0, data.Length)) return true;
             if (EtgMultiplayerTransportPolicy.TryGet(type, out receivePolicy)
                 && receivePolicy.Channel == ChannelId.Control) return true;
