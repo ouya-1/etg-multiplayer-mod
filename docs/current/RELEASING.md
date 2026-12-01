@@ -4,6 +4,12 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
+## 2026-12-01 v0.388.0正式发行
+
+- 关联功能票 **#2079**（LAN+Steam 双栈混联）、**#2080**（同层中途热加入，含跨局 `coinTerminals` 修复），兼容代 **388 / wire255**，tag `v0.388.0` 固定 `bb7da3d67d97a5b5afcdc00aa869165be092f4de`。上一整包依据 `v0.386.5` 下载件（`EtG-Multiplayer-v0.386.5-full-20261130.zip`），[累计说明](RELEASE-v0.388.0.md)覆盖自 `v0.386.5` 起至本版的全部合入与当前实现。
+- 原生桥沿用 ABI 5 / `buildId=2026112704`（未重建）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026112704`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（48 既有警告）；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=26` 先以 `draft=true`、`prerelease=false` 创建并上传 asset 62（`EtG-Multiplayer-v0.388.0.zip`，2,937,545B）与 asset 63（`EtG-Multiplayer-v0.388.0-full-20261201.zip`，3,533,319B），下载复验通过后再公开并核对 `README.md` 首页三条链接完全一致。离线门禁通过，**真实 Steam + LAN 混联与中途热加入尚未实机联机验收**，本机未永久部署正式插件。
+
 ## 2026-11-27 v0.383.0测试发行
 
 - 默认 Sockets 测试候选（#1926 / PR #1927 合入 `2b2ff49b`），兼容代 383 / wire 255，上一实际发行 v0.378.0 / Release17 / tag `122ffb8c`。[累计说明](RELEASE-v0.383.0.md)覆盖 378 至 383 之间合入的 60 个 PR：Steam 9a–9d 与默认切换至 `SteamSockets`（`t=sns2`，支持 `-etgm-steam-backend p2p` 显式回退）、四席协作信号、掉线保座可选暂停、原生进房封门、射手接触框、检查点整份 Deflate、弹丸短记录与多处热点分配治理。

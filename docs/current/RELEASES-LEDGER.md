@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-01 v0.388.0 正式发行
+
+- #2079（LAN+Steam 混联）/ #2080（同层中途热加入），产品 `0.388.0` / `compat=388` / `wire=255`；tag `v0.388.0` 固定 `bb7da3d67d97a5b5afcdc00aa869165be092f4de`，[累计说明](RELEASE-v0.388.0.md)覆盖自 `v0.386.5` 以来全部合入（#1900、#2038–#2078）及当前新增能力与跨局金币账本修复。
+- 依据实际下载的 `EtG-Multiplayer-v0.386.5-full-20261130.zip`（3,486,986B），原生桥沿用 ABI 5 / `buildId=2026112704`（未重建）；插件编译 `BUILD-OK NOT-DEPLOYED`（0 错误 48 既有警告）；`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项、下载后 `Verify` 460 项通过。
+- Release `id=26`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.0/EtG-Multiplayer-v0.388.0.zip)（asset 62，2,937,545B）与[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.0/EtG-Multiplayer-v0.388.0-full-20261201.zip)（asset 63，3,533,319B）；仅离线验证，未实机、未永久部署。
+
 ## 2026-11-26 v0.378.0 测试发行
 
 - #1804/发行票，产品0.378.0/compat378/wire255；上一实际发行v0.348.0（Release16/tag`d1aa85f8`）。[累计说明](RELEASE-v0.378.0.md)覆盖实际348以来123个PR：老鼠层与拳击、过去关卡与大体型Boss、机关陷阱、道具与协同、Goop恢复、战利品/结算/UI、NPC与性能，保留全部未验边界。
