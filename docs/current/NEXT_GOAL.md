@@ -1,6 +1,6 @@
 # 当前开发顺序
 
-当前：#2075审查修补已由PR #2076合入`ef437903`，15/15源码离线子项通过，C387/wire255，版本0.387.0。保留有效断言与历史失败。源码已合入、实机未验；未部署，真实Steam改善及ghosts `00:04:32`精确归因仍待新`PROFILE ghostParts:`日志。清理删除被自动审批阻止，生成物保留。命令与边界见[性能专题](steam-stutter-audit-20261120.md)。[兼容路线](mod-compat-roadmap.md)。
+当前：#2077定向修补R1–R4/M1–M6，基线`d60e1660`，15套离线门禁通过，待PR合入。C387/wire255，版本0.387.0。未实机/部署；真实Steam改善及ghosts `00:04:32`归因仍待新`PROFILE ghostParts:`日志。保留历史失败，本轮清理BLOCKED。命令与边界见[性能专题](steam-stutter-audit-20261120.md)。[兼容路线](mod-compat-roadmap.md)。
 
 ## 第一梯队
 
