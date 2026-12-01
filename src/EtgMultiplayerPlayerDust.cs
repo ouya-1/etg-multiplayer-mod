@@ -147,29 +147,35 @@ namespace EtgMultiplayer
 
         private static GameObject PlayerDustPrefab(PlayerDustKind kind, byte character)
         {
-            DustUpVFX dust = GameManager.Instance.Dungeon.dungeonDustups;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            Dungeonator.Dungeon dungeon = gm != null ? gm.Dungeon : null;
+            if (dungeon == null) return null;
+            DustUpVFX dust = dungeon.dungeonDustups;
             switch (kind)
             {
-                case PlayerDustKind.Run: return dust.runDustup;
-                case PlayerDustKind.Water: return dust.waterDustup;
-                case PlayerDustKind.Ripple: return dust.additionalWaterDustup;
-                case PlayerDustKind.Cheese: return GameManager.Instance.Dungeon.sharedSettingsPrefab.additionalCheeseDustup;
-                case PlayerDustKind.Web: return GameManager.Instance.Dungeon.sharedSettingsPrefab.additionalWebDustup;
-                case PlayerDustKind.Table: return GameManager.Instance.Dungeon.sharedSettingsPrefab.additionalTableDustup;
+                case PlayerDustKind.Run: return dust != null ? dust.runDustup : null;
+                case PlayerDustKind.Water: return dust != null ? dust.waterDustup : null;
+                case PlayerDustKind.Ripple: return dust != null ? dust.additionalWaterDustup : null;
+                case PlayerDustKind.Cheese: return dungeon.sharedSettingsPrefab != null ? dungeon.sharedSettingsPrefab.additionalCheeseDustup : null;
+                case PlayerDustKind.Web: return dungeon.sharedSettingsPrefab != null ? dungeon.sharedSettingsPrefab.additionalWebDustup : null;
+                case PlayerDustKind.Table: return dungeon.sharedSettingsPrefab != null ? dungeon.sharedSettingsPrefab.additionalTableDustup : null;
                 case PlayerDustKind.Ghost: return ResourceCache.Acquire("Global VFX/GhostDustUp") as GameObject;
                 case PlayerDustKind.RatDoor: return ResourceCache.Acquire("Global VFX/VFX_RatDoor_DustUp") as GameObject;
                 case PlayerDustKind.Custom:
-                    return ((GameObject)BraveResources.Load(CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)character)))
-                        .GetComponent<PlayerController>().CustomDodgeRollEffect;
-                case PlayerDustKind.North: return dust.rollNorthDustup;
-                case PlayerDustKind.NorthEast: return dust.rollNorthEastDustup;
-                case PlayerDustKind.East: return dust.rollEastDustup;
-                case PlayerDustKind.SouthEast: return dust.rollSouthEastDustup;
-                case PlayerDustKind.South: return dust.rollSouthDustup;
-                case PlayerDustKind.SouthWest: return dust.rollSouthWestDustup;
-                case PlayerDustKind.West: return dust.rollWestDustup;
-                case PlayerDustKind.NorthWest: return dust.rollNorthWestDustup;
-                default: return dust.rollLandDustup;
+                    {
+                        GameObject charObj = BraveResources.Load(CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)character)) as GameObject;
+                        PlayerController pc = charObj != null ? charObj.GetComponent<PlayerController>() : null;
+                        return pc != null ? pc.CustomDodgeRollEffect : null;
+                    }
+                case PlayerDustKind.North: return dust != null ? dust.rollNorthDustup : null;
+                case PlayerDustKind.NorthEast: return dust != null ? dust.rollNorthEastDustup : null;
+                case PlayerDustKind.East: return dust != null ? dust.rollEastDustup : null;
+                case PlayerDustKind.SouthEast: return dust != null ? dust.rollSouthEastDustup : null;
+                case PlayerDustKind.South: return dust != null ? dust.rollSouthDustup : null;
+                case PlayerDustKind.SouthWest: return dust != null ? dust.rollSouthWestDustup : null;
+                case PlayerDustKind.West: return dust != null ? dust.rollWestDustup : null;
+                case PlayerDustKind.NorthWest: return dust != null ? dust.rollNorthWestDustup : null;
+                default: return dust != null ? dust.rollLandDustup : null;
             }
         }
 
@@ -198,13 +204,16 @@ namespace EtgMultiplayer
         private void ReplayPlayerDust(PlayerDustEvent value)
         {
             GameObject prefab = PlayerDustPrefab(value.Kind, value.Character);
+            if (prefab == null) return;
             GameObject spawned = SpawnManager.SpawnVFX(prefab, new Vector3(value.X, value.Y, value.Z), Quaternion.identity,
                 (value.Flags & PlayerDustWire.IgnorePools) != 0);
+            if (spawned == null) return;
             tk2dBaseSprite sprite = spawned.GetComponent<tk2dBaseSprite>();
+            if (sprite == null) return;
             sprite.FlipX = (value.Flags & PlayerDustWire.FlipX) != 0;
             sprite.FlipY = (value.Flags & PlayerDustWire.FlipY) != 0;
             sprite.HeightOffGround = value.Height;
-            if ((value.Flags & PlayerDustWire.WaterColor) != 0)
+            if ((value.Flags & PlayerDustWire.WaterColor) != 0 && sprite.renderer != null && sprite.renderer.material != null)
             {
                 sprite.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE;
                 sprite.renderer.material.SetColor("_OverrideColor", new Color(value.Red, value.Green, value.Blue, value.Alpha));

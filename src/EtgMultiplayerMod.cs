@@ -1429,8 +1429,8 @@ namespace EtgMultiplayer
             cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthority", false,
                 "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认关 = 每端各自的原生行为）。");
             ShrineAuthorityEnabled = cfgShrineAuthority.Value;
-            cfgHeartStorageAuthority = Config.Bind("Gameplay", "HeartStorageAuthority", true,
-                "P5-11：生命分配器的 4 槽存储由主机权威（默认关 = 分配器对网络化地面心无效，即今天的行为）。");
+            cfgHeartStorageAuthority = Config.Bind("Gameplay", "HeartStorageAuthorityV2", true,
+                "P5-11：生命分配器的 4 槽存储由主机权威（默认开，确保四端同步存心与取出）。");
             HeartStorageAuthorityEnabled = cfgHeartStorageAuthority.Value;
             // 门锁（本批判定④"任一人解锁即对全队开启"）与 P5-19 宝箱传送器：这两项**默认开**
             // （它们修的是"四端各自为政"的既有缺陷，关掉就等于退回原样，所以默认打开）。
@@ -3048,6 +3048,9 @@ namespace EtgMultiplayer
                     if (quarantine == null) quarantine = actor.gameObject.AddComponent<NativeEnemyQuarantine>();
                     quarantine.enabled = true;
                     quarantine.Suppress();
+                    actor.IsGone = true;
+                    if (StaticReferenceManager.AllEnemies != null)
+                        StaticReferenceManager.AllEnemies.Remove(actor);
                     if (firstExile)
                     {
                         actor.transform.position += NativeEnemyExileOffset;
@@ -3340,8 +3343,6 @@ namespace EtgMultiplayer
             enemyStates[id] = st;
             if (pendingTransmogrifiedIds.Remove(id) && st.actor != null)
                 st.actor.IsTransmogrified = true;
-            if (st.actor != null && st.actor.IsMimicEnemy)
-                RemoveClientMimicChestAt(st.actor);
             missingEnemyIds.Remove(id);
             // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
             // 否则那条记录在接收端会被丢掉，稳态状态就永远不显示（`EtgMultiplayerEnemyStatus.cs`）。
@@ -3365,13 +3366,16 @@ namespace EtgMultiplayer
                 ApplyEnemyVisibility(st);
             }
             ConfigureEnemyHitCollider(st);
+            if (st.actor != null && st.actor.IsMimicEnemy)
+                RemoveClientMimicChestAt(st.actor, id);
             RestoreReplicaNativeVisuals(st);
             RestoreReplicaGlitchBeholsterVisuals(st);
-            // #1: Re-assert hidden state after RestoreReplicaNativeVisuals so unposed
-            // reinforcement replicas never flash their sprite before the floor marker.
-            if (!appliedPendingPose && IsClient && st.actor != null)
+            // #1: Always re-assert visibility after RestoreReplicaNativeVisuals (even when
+            // appliedPendingPose == true with visible == false) so BraveOutlineSprite / ShadowObject
+            // created during RestoreReplicaNativeVisuals stay hidden until host unhides the actor.
+            if (IsClient && st.actor != null)
             {
-                st.visible = false;
+                if (!appliedPendingPose) st.visible = false;
                 ApplyEnemyVisibility(st);
             }
             // 多部件 Boss（Ammoconda 等）：身体节是运行时由头控制器 `Instantiate` 出来的，复制体不跑
@@ -3576,6 +3580,7 @@ namespace EtgMultiplayer
 
         private static void ApplyEnemyVisibility(EnemyState state)
         {
+            if (state == null || state.actor == null) return;
             tk2dBaseSprite sprite = state.actor.sprite;
             if (sprite == null || sprite.renderer == null) return;
             // Native OnEnable can hide unawakened prefabs; replicas do not run the wake-up AI.
@@ -3583,6 +3588,33 @@ namespace EtgMultiplayer
             sprite.renderer.enabled = state.visible;
             sprite.HeightOffGround = state.bodyHeight;
             sprite.UpdateZDepth();
+            if (!state.visible)
+            {
+                Renderer[] allRenderers = state.actor.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < allRenderers.Length; i++)
+                    if (allRenderers[i] != null) allRenderers[i].enabled = false;
+                return;
+            }
+            Transform bodyOutline = sprite.transform.Find("BraveOutlineSprite");
+            if (bodyOutline != null)
+            {
+                Renderer outlineRenderer = bodyOutline.GetComponent<Renderer>();
+                if (outlineRenderer != null) outlineRenderer.enabled = true;
+            }
+            if (state.actor.ShadowObject != null)
+            {
+                Renderer shadowRenderer = state.actor.ShadowObject.GetComponent<Renderer>();
+                if (shadowRenderer != null) shadowRenderer.enabled = true;
+            }
+            if (state.actor.aiShooter == null)
+            {
+                Renderer[] childRenderers = state.actor.GetComponentsInChildren<Renderer>(false);
+                for (int i = 0; i < childRenderers.Length; i++)
+                {
+                    Renderer r = childRenderers[i];
+                    if (r != null && !(r is ParticleSystemRenderer)) r.enabled = true;
+                }
+            }
         }
 
         private void LogDummyStructure(GameObject go, int id, string guid)
@@ -4523,6 +4555,8 @@ namespace EtgMultiplayer
             // R11（计划 14.4 的"房间"页签）：这一具身体死在哪个房间，就把那次击杀记在那个
             // 房间的账上（首领另记一笔）。权威端在这里已经握着身体与它的 `ParentRoom`。
             if (a != null) RecordEnemyRoomDeath(state, a.healthHaver, wasBoss);
+            if (!IsClient && a != null && a.IsMimicEnemy && a.ParentRoom != null)
+                PublishNetworkRoom(a.ParentRoom);
             manual = HasManualDeathShow(a);
             // The death's own descriptor, assembled here where the wire id and the actor meet: the
             // direction and cause were recorded by the two hooks above, on this process, from the
@@ -5050,29 +5084,47 @@ namespace EtgMultiplayer
                         BeginCorpseGrace(id, st);
                     }
                     else if (!streamedDeath) ReplayEnemyDeathVisuals(st, (EnemyDeathDescriptor?)descriptor);
-                    // #19: Stop looping boss movement/idle audio on BOTH the replica and GameManager
-                    // (plus authored-audio emitters) when boss dies so Ammoconda/Treadnaught/Helicopter
-                    // looping audio never leaks after death.
+                    // #19: Stop looping boss/enemy movement/idle audio on BOTH the replica, GameManager,
+                    // AND all authored-audio synthetic emitter GameObjects (0xBF) when boss dies so
+                    // Ammoconda / Treadnaught / Helicopter / Door Lord / Beholster / Kill Pillars audio never leaks.
                     if (st != null && st.actor != null && st.actor.gameObject != null)
                     {
                         string stopEvent = null;
+                        string stopEvent2 = null;
                         if (st.actor.GetComponent<BashelliskHeadController>() != null)
-                            stopEvent = "Stop_BOSS_bashellisk_move_02";
+                            stopEvent = "Stop_BOSS_bashellisk_move_01";
                         else if (st.actor.GetComponent<TankTreaderController>() != null)
-                            stopEvent = "Stop_BOSS_tank_idle_01";
+                        {
+                            stopEvent = "Stop_BOSS_tank_move_01";
+                            stopEvent2 = "Stop_BOSS_tank_idle_01";
+                        }
                         else if (st.actor.GetComponent<HelicopterIntroDoer>() != null)
                             stopEvent = "Stop_boss_helicopter_loop_01";
-                        if (stopEvent != null)
+                        else if (st.actor.GetComponent<MetalGearRatController>() != null)
+                            stopEvent = "Stop_BOSS_RatMech_Wizard_Spell_01";
+                        else if (st.actor.GetComponent<BeholsterController>() != null)
+                            stopEvent = "Stop_ENM_deathray_loop_01";
+                        else if (st.actor.GetComponent<BossStatueController>() != null)
+                            stopEvent = "Stop_ENM_statue_ring_01";
+                        else if (st.actor.EnemyGuid == "9189f46c47564ed588b9108965f975c9") // Door Lord
+                            stopEvent = "Stop_BOSS_doormimic_turn_01";
+                        try
                         {
-                            try
+                            if (stopEvent != null)
                             {
                                 AkSoundEngine.PostEvent(stopEvent, st.actor.gameObject);
-                                AkSoundEngine.StopAll(st.actor.gameObject);
+                                if (stopEvent2 != null) AkSoundEngine.PostEvent(stopEvent2, st.actor.gameObject);
                                 if (GameManager.HasInstance && GameManager.Instance.gameObject != null)
+                                {
                                     AkSoundEngine.PostEvent(stopEvent, GameManager.Instance.gameObject);
+                                    if (stopEvent2 != null) AkSoundEngine.PostEvent(stopEvent2, GameManager.Instance.gameObject);
+                                }
                             }
-                            catch (Exception) { }
+                            if (st.actor.healthHaver != null && st.actor.healthHaver.IsBoss)
+                                AkSoundEngine.StopAll(st.actor.gameObject);
+                            StopClientAuthoredAudioForEnemy((ushort)id, stopEvent, stopEvent2);
                         }
+                        catch (Exception) { }
                     }
                     // Ensure Mimic death cleanup runs even on streamedDeath / corpse-grace paths
                     // so client restores out-of-combat speed and removes any leftover chest replica.
@@ -5956,6 +6008,7 @@ namespace EtgMultiplayer
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
+            cleanedClientMimicIds.Clear();
             ClearExitState();
             ClearMasteryAndHiddenFloorState();
             ClearRemoteTargets();

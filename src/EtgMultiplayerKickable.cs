@@ -81,7 +81,17 @@ namespace EtgMultiplayer
         public static bool KickablePlayerCollisionPrefix(KickableObject __instance, CollisionData __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return true;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient)
+            {
+                // #3 sibling: Do NOT let Client run KickableObject.OnPlayerCollision during a dodge-roll.
+                // Native code mutates local explodesOnBreak=false and calls minor.Break(), which MinorBreakPrefix
+                // turns into an unflagged EnvironmentMinor break request -> Host explodes Red Barrels!
+                PlayerController player = __0.OtherRigidbody != null
+                    ? __0.OtherRigidbody.GetComponent<PlayerController>() : null;
+                if (player != null && player.IsDodgeRolling) return false;
+                return true;
+            }
             foreach (KeyValuePair<int, SpeculativeRigidbody> pair in plugin.remoteTargetBodies)
             {
                 if (pair.Value != __0.OtherRigidbody) continue;

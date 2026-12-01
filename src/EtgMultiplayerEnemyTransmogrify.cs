@@ -309,6 +309,7 @@ namespace EtgMultiplayer
             }
             ConfigureEnemyHitCollider(st);
             RestoreReplicaNativeVisuals(st);
+            ApplyEnemyVisibility(st);
             RestoreReplicaGlitchBeholsterVisuals(st);
             ScheduleReplicaBodyParts(st.actor);
         }

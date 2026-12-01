@@ -261,7 +261,8 @@ namespace EtgMultiplayer
                 foreach (NpcTrade other in npcTrades)
                     if (other.id != request.id && other.service == request.service && other.floor == request.floor
                         && other.branch == request.branch && NpcTradeCodec.HoldsService(other)
-                        && (request.kind != 2 || other.participant == request.participant)) return null;
+                        && (other.participant == request.participant
+                            || (request.kind != 2 && !other.reusable && other.result != null))) return null;
                 // Bulk authority and realtime pose packets are separate lanes. A stale pose
                 // is not a permanent refusal and must not strand a legitimate request nonce.
                 if (!ValidateNpcReservationNative(request, ticket, slot)) throw new NpcTradeNativeNotReadyException();

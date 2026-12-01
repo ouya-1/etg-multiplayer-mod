@@ -823,7 +823,11 @@ namespace EtgMultiplayer
         public static void CartTurretUpdatePostfix(CartTurretController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted) return;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.PrimaryPlayer == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            Dungeonator.RoomHandler turretRoom = gm.Dungeon.data.GetAbsoluteRoomFromPosition(__instance.transform.position.IntXY());
+            if (turretRoom == null || gm.PrimaryPlayer.CurrentRoom != turretRoom) return;
             plugin.RestateCartTurretActive(__instance);
             plugin.RestateCartTurretAim(__instance);
         }

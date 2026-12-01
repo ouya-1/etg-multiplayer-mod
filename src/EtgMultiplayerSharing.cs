@@ -66,9 +66,12 @@ namespace EtgMultiplayer
                 PickupHighlightCandidate selected;
                 if (TryGetSelectedPickupHighlight(out selected))
                 {
-                    NetPickup entry;
-                    if (netPickupsByObject.TryGetValue(selected.pickup.GetInstanceID(), out entry)
-                        && entry != null && entry.owner == participantId && entry.owner != Guid.Empty
+                    NetPickup entry = null;
+                    RewardPedestal ped = selected.native as RewardPedestal;
+                    bool found = ped != null
+                        ? pedestalPickups.TryGetValue(ped, out entry)
+                        : (selected.pickup != null && netPickupsByObject.TryGetValue(selected.pickup.GetInstanceID(), out entry));
+                    if (found && entry != null && entry.owner == participantId && entry.owner != Guid.Empty
                         && !entry.claimed && !entry.pendingClaim && PickupPresentationActive(entry)
                         && PickupShareRoomMatch(GameManager.Instance.PrimaryPlayer.CurrentRoom, entry.position.GetAbsoluteRoom()))
                         return entry;
@@ -106,11 +109,19 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private static bool IsOpenedSecretRoom(RoomHandler room)
+        {
+            if (room == null) return false;
+            if (room.WasEverSecretRoom)
+                return room.secretRoomManager == null || room.secretRoomManager.IsOpen;
+            return room.area != null && room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.SECRET;
+        }
+
         private static bool PickupShareRoomMatch(RoomHandler playerRoom, RoomHandler pickupRoom)
         {
             if (playerRoom == pickupRoom) return true;
             if (playerRoom == null || pickupRoom == null) return true;
-            return playerRoom.IsSecretRoom || pickupRoom.IsSecretRoom;
+            return IsOpenedSecretRoom(playerRoom) || IsOpenedSecretRoom(pickupRoom);
         }
 
         private bool PickupShareInReach(int slot, NetPickup entry)
@@ -165,6 +176,15 @@ namespace EtgMultiplayer
             {
                 RoomHandler room = entry.position.GetAbsoluteRoom();
                 if (room != null && !room.IsRegistered(interactable)) room.RegisterInteractable(interactable);
+                if (room != null && room.connectedRooms != null)
+                {
+                    for (int i = 0; i < room.connectedRooms.Count; i++)
+                    {
+                        RoomHandler adj = room.connectedRooms[i];
+                        if (IsOpenedSecretRoom(adj) && !adj.IsRegistered(interactable))
+                            adj.RegisterInteractable(interactable);
+                    }
+                }
             }
         }
 

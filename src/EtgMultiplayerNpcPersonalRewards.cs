@@ -532,9 +532,38 @@ namespace EtgMultiplayer
         public static bool NpcPersonalMimicPrefix(Chest __instance, List<PickupObject> __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || !IsNpcPersonalReward(__instance)) return true;
-            plugin.RequestNpcPersonalVariant(__instance, __0, false);
-            return false;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (IsNpcPersonalReward(__instance))
+            {
+                if (!plugin.IsClient) return true;
+                plugin.RequestNpcPersonalVariant(__instance, __0, false);
+                return false;
+            }
+            // #8/#23: Never let Client locally run Chest.DoMimicTransformation (prevents spawning an
+            // exiled phantom Mimic on Client when TryReplayMajorHitPoints replays damage).
+            if (plugin.IsClient) return false;
+            // On Host, authoritatively publish EnvironmentBroken for this chest so Clients destroy the
+            // exact matching Chest + minimap icon instead of guessing by proximity.
+            if (__instance != null)
+            {
+                int id = EnvironmentId(EnvironmentChest, __instance);
+                if (id > 0 && !plugin.IsChestCarrySourceTerminal(id))
+                {
+                    EnvironmentState state;
+                    if (!plugin.environmentStates.TryGetValue(id, out state))
+                    {
+                        state = new EnvironmentState { id = id, kind = EnvironmentChest,
+                            position = __instance.transform.position };
+                        plugin.environmentStates[id] = state;
+                    }
+                    state.revision++;
+                    if (state.revision == 0) state.revision = 1;
+                    state.destroyed = true;
+                    state.truthChest = false;
+                    plugin.PublishEnvironmentState(state, EnvironmentBroken);
+                }
+            }
+            return true;
         }
 
         public static AIActor NpcPersonalSpawnMimic(AIActor prefab, IntVector2 position, RoomHandler room,

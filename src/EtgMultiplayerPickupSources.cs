@@ -127,8 +127,12 @@ namespace EtgMultiplayer
             for (int i = 0; i < renderers.Length; i++)
             {
                 Renderer r = renderers[i];
-                if (r != null && r != exclude && r.enabled && r.gameObject.activeInHierarchy)
-                    return true;
+                if (r == null || r == exclude || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (!(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
+                string childName = r.gameObject.name ?? "";
+                if (childName == "BraveOutlineSprite"
+                    || childName.IndexOf("Shadow", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                return true;
             }
             return false;
         }
@@ -182,7 +186,7 @@ namespace EtgMultiplayer
             tk2dBaseSprite shown = PedestalDisplaySprite != null
                 ? PedestalDisplaySprite.GetValue(pedestal) as tk2dBaseSprite : null;
             // 显示 sprite 还没建出来 = 这一帧画面上没有那件东西；兜底支持 3D 子渲染器道具（如 Orange）。
-            if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(pedestal.transform, shown.renderer))) return;
+            if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(shown.transform, shown.renderer))) return;
             pickupHighlightPedestalSeen++;
             Vector2 where = shown.WorldCenter;
             float squared = (position - where).sqrMagnitude;
@@ -206,7 +210,7 @@ namespace EtgMultiplayer
             PickupObject item = shopItem.item;
             if (item == null || item.sprite == null) return;
             tk2dBaseSprite shown = shopItem.sprite;
-            if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(shopItem.transform, shown.renderer))) return;
+            if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(shown.transform, shown.renderer))) return;
             pickupHighlightShopSeen++;
             Vector2 where = shown.WorldCenter;
             float squared = (position - where).sqrMagnitude;
@@ -232,7 +236,8 @@ namespace EtgMultiplayer
         {
             if (room == null) return false;
             RoomHandler pickupRoom = where.GetAbsoluteRoom();
-            return pickupRoom != null && pickupRoom == room;
+            if (pickupRoom == null) return false;
+            return PickupShareRoomMatch(room, pickupRoom);
         }
 
         // 唯一的入列口：内容 / 实际展示 / 原生可交互对象 / 候选身份 / 平方距离，五件一起填。
