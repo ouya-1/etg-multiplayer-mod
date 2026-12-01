@@ -429,9 +429,17 @@ public static class Playtest20261130StressTests
             callIdx > 0 && gateIdx > callIdx);
 
         string modSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerMod.cs"));
+        int visibilityStart = modSrc.IndexOf("private static void ApplyEnemyVisibility(", StringComparison.Ordinal);
+        int visibilityEnd = visibilityStart < 0 ? -1 : modSrc.IndexOf("\n        private ", visibilityStart + 1, StringComparison.Ordinal);
+        string visibility = visibilityStart >= 0 && visibilityEnd > visibilityStart
+            ? modSrc.Substring(visibilityStart, visibilityEnd - visibilityStart) : "";
         Check("#19 Bashellisk stops both _02 and _01; #1 ApplyEnemyVisibility preserves GunHandController",
             modSrc.Contains("\"Stop_BOSS_bashellisk_move_02\"") && modSrc.Contains("\"Stop_BOSS_bashellisk_move_01\"")
-            && modSrc.Contains("GetComponentInParent<GunHandController>() == null"));
+            && visibility.Contains("Transform ancestor = renderer.transform;")
+            && visibility.Contains("while (ancestor != null && ancestor.GetComponent<GunHandController>() == null)")
+            && visibility.Contains("ancestor = ancestor.parent;")
+            && visibility.Contains("if (ancestor == null) renderers[kept++] = renderer;")
+            && !visibility.Contains("GetComponentInParent<GunHandController>"));
 
         string hammerSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerForgeHammer.cs"));
         Check("#15 ForgeHammer pauses during rescue without calling Deactivate when occupants present",

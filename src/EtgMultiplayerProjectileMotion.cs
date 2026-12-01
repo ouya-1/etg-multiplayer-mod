@@ -19,6 +19,7 @@ namespace EtgMultiplayer
         private Sample a, b, c, d, e, f, g, h;
         private int count;
         private uint sequence;
+        private bool previousVelocityZero, velocitySeen, zeroVelocitySecant;
 
         internal int Count { get { return count; } }
 
@@ -87,6 +88,20 @@ namespace EtgMultiplayer
             {
                 a = b; b = c; c = d; d = e; e = f; f = g; g = h; h = sample;
             }
+            velocitySeen = zeroVelocitySecant = false;
+            return true;
+        }
+
+        internal bool Add(float x, float y, float z, float time, uint incoming, float velocityX, float velocityY)
+        {
+            bool stationaryVelocity = velocityX == 0f && velocityY == 0f;
+            bool moving = count > 0 && time > NewestTime
+                && (Math.Abs(x - At(count - 1).x) > 0.0001f || Math.Abs(y - At(count - 1).y) > 0.0001f);
+            bool useSecant = velocitySeen && previousVelocityZero && stationaryVelocity && moving;
+            if (!Add(x, y, z, time, incoming)) return false;
+            zeroVelocitySecant = useSecant;
+            previousVelocityZero = stationaryVelocity;
+            velocitySeen = true;
             return true;
         }
 
@@ -139,7 +154,8 @@ namespace EtgMultiplayer
             Sample last = At(count - 1);
             x = last.x; y = last.y; z = last.z;
             if (!(forward > 0f)) return;
-            if (Finite(fallbackVx) && Finite(fallbackVy))
+            if (Finite(fallbackVx) && Finite(fallbackVy)
+                && !(fallbackVx == 0f && fallbackVy == 0f && zeroVelocitySecant))
             {
                 x = last.x + fallbackVx * forward;
                 y = last.y + fallbackVy * forward;
@@ -184,8 +200,7 @@ namespace EtgMultiplayer
             if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0f) return 0;
             double millis = System.Math.Round((double)seconds * 1000.0);
             if (millis < 0.0) return 0;
-            if (millis >= 4294967295.0) return uint.MaxValue;
-            return (uint)millis;
+            return (uint)(millis % 4294967296.0);
         }
 
         internal static float ToSeconds(uint millis)
@@ -220,20 +235,26 @@ namespace EtgMultiplayer
 
     internal struct SourceOffsetEstimator
     {
-        private float offset;
+        private double offset, sourceElapsed;
         private int samples;
         private bool has;
         private int attempts;
         private int rejectedAges;
-        private float[] minima;
+        private double[] minima;
         private int bucket;
-        private float bucketStarted, observedAt, candidateAge;
-        private uint observedSource, candidateSource;
+        private float bucketStarted, observedAt;
+        private double candidateAge;
+        private uint observedSource, candidateSource, observedSequence;
         private int candidateSamples, recalibrations;
-        private float candidateMinimum;
+        private double candidateMinimum;
         internal bool Has { get { return has; } }
         internal int Samples { get { return samples; } }
-        internal float Offset { get { return offset; } }
+        internal float Offset { get { return has ? (float)(sourceElapsed + offset - observedSource / 1000.0) : 0f; } }
+        internal uint Watermark { get { return observedSource; } }
+        internal float Map(uint sourceMillis)
+        {
+            return (float)(sourceElapsed + unchecked((int)(sourceMillis - observedSource)) / 1000.0 + offset);
+        }
         internal int Attempts { get { return attempts; } }
         internal int RejectedAges { get { return rejectedAges; } }
         internal bool Fallback { get { return false; } }
@@ -242,33 +263,38 @@ namespace EtgMultiplayer
 
         internal void Reset()
         {
-            offset = 0f; samples = 0; has = false;
+            offset = sourceElapsed = 0.0; samples = 0; has = false;
             attempts = 0; rejectedAges = 0;
-            bucket = 0; bucketStarted = observedAt = candidateAge = 0f; observedSource = candidateSource = 0;
+            bucket = 0; bucketStarted = observedAt = 0f; candidateAge = 0.0;
+            observedSource = candidateSource = observedSequence = 0;
             candidateSamples = recalibrations = 0; candidateMinimum = 0f;
             arrivalSeeded = false; lastArrival = arrivalEma = 0f; lastSourceMillis = 0;
             SourceClock.DiagOffset = 0f; SourceClock.DiagSamples = 0; SourceClock.DiagSeeded = false;
             SourceClock.DiagRejectedAges = 0; SourceClock.DiagFallback = false;
         }
 
-        internal bool Observe(uint sourceMillis, float receivedAt)
+        internal bool Observe(uint sourceMillis, float receivedAt, uint packetSequence = 0)
         {
             if (attempts < int.MaxValue) attempts++;
-            float age = receivedAt - SourceClock.ToSeconds(sourceMillis);
-            bool plausible = !float.IsNaN(age) && !float.IsInfinity(age);
+            bool plausible = !float.IsNaN(receivedAt) && !float.IsInfinity(receivedAt);
             if (!plausible)
             {
                 if (rejectedAges < int.MaxValue) rejectedAges++;
                 SourceClock.DiagRejectedAges++;
                 return false;
             }
+            if (has && packetSequence != 0 && observedSequence != 0
+                && !SourceClock.IsNewer(packetSequence, observedSequence))
+                return !SourceClock.IsFutureSampleAnomaly(Map(sourceMillis),
+                    receivedAt - ProjectileMotionHistory.Delay, receivedAt);
             if (has && sourceMillis == observedSource) return true;
+            double sourceDelta = has ? unchecked((int)(sourceMillis - observedSource)) / 1000.0 : 0.0;
+            if (has && sourceDelta < 0.0 && sourceDelta >= -1.0) return true;
             if (candidateSamples > 0 && sourceMillis == candidateSource) return false;
+            double proposedSource = sourceElapsed + sourceDelta;
+            double age = receivedAt - proposedSource;
             bool recalibrated = false;
-            bool future = has && SourceClock.IsFutureSampleAnomaly(SourceClock.Map(sourceMillis, offset),
-                receivedAt - ProjectileMotionHistory.Delay, receivedAt);
-            bool older = has && !SourceClock.IsNewer(sourceMillis, observedSource);
-            if (future || (older && Math.Abs(age - offset) > SourceSampleClock.ClockAnomalyLimit))
+            if (has && Math.Abs(age - offset) > SourceSampleClock.ClockAnomalyLimit - ProjectileMotionHistory.Delay)
             {
                 if (candidateSamples > 0 && (!SourceClock.IsNewer(sourceMillis, candidateSource)
                     || Math.Abs(age - candidateAge) > SourceSampleClock.ClockAnomalyLimit))
@@ -282,18 +308,20 @@ namespace EtgMultiplayer
                     SourceClock.DiagRejectedAges++;
                     return false;
                 }
-                offset = candidateMinimum;
+                offset = proposedSource + candidateMinimum;
+                proposedSource = 0.0;
+                age = receivedAt;
                 recalibrated = true;
                 recalibrations++;
             }
             candidateSamples = 0;
-            if (older && !recalibrated) return true;
             if (!has || recalibrated)
             {
-                if (minima == null) minima = new float[4];
-                for (int index = 0; index < minima.Length; index++) minima[index] = float.PositiveInfinity;
+                if (minima == null) minima = new double[4];
+                for (int index = 0; index < minima.Length; index++) minima[index] = double.PositiveInfinity;
                 bucketStarted = receivedAt;
                 if (!has) offset = age;
+                minima[bucket] = offset;
                 has = true;
             }
             float elapsed = Math.Max(0f, receivedAt - observedAt);
@@ -301,11 +329,11 @@ namespace EtgMultiplayer
             for (int index = 0; index < rotations; index++)
             {
                 bucket = (bucket + 1) % minima.Length;
-                minima[bucket] = float.PositiveInfinity;
+                minima[bucket] = double.PositiveInfinity;
             }
             if (rotations > 0) bucketStarted = rotations == 4 ? receivedAt : bucketStarted + rotations;
             minima[bucket] = Math.Min(minima[bucket], age);
-            float envelope = minima[0];
+            double envelope = minima[0];
             for (int index = 1; index < minima.Length; index++) envelope = Math.Min(envelope, minima[index]);
             if (samples < SourceClock.SeedPackets) offset = Math.Min(offset, age);
             else
@@ -314,8 +342,10 @@ namespace EtgMultiplayer
                 offset += Math.Max(-step, Math.Min(step, envelope - offset));
             }
             if (samples < int.MaxValue) samples++;
+            sourceElapsed = proposedSource;
             observedSource = sourceMillis; observedAt = receivedAt;
-            SourceClock.DiagOffset = offset;
+            if (packetSequence != 0) observedSequence = packetSequence;
+            SourceClock.DiagOffset = Offset;
             SourceClock.DiagSamples = samples;
             SourceClock.DiagSeeded = has;
             return true;
@@ -440,7 +470,7 @@ namespace EtgMultiplayer
             if (!(goal > 0f) || float.IsNaN(goal) || float.IsInfinity(goal)) return;
             if (!seeded) { displayTime = goal; seeded = true; return; }
             if (!(gameDelta > 0f)) return;
-            if (displayTime > goal + 1f) { displayTime = goal; targetSeen = false; return; }
+            if (Math.Abs(displayTime - goal) > 1f) { displayTime = goal; targetSeen = false; return; }
             float gap = goal - displayTime;
             if (gap <= 0f) { displayTime = goal; return; }
             float step = gameDelta;
@@ -537,7 +567,7 @@ namespace EtgMultiplayer
             recentSpeed = Math.Max(recentSpeed, instantaneousSpeed);
             float dx = x - hereX, dy = y - hereY;
             float distance = (float)System.Math.Sqrt((double)(dx * dx + dy * dy));
-            bool longFrame = dt > SplitTriggerDelta && lastDt > 0f && lastDt <= SplitTriggerDelta;
+            bool longFrame = dt > SplitTriggerDelta && lastDt <= SplitTriggerDelta;
             float stepDelta = longFrame ? Math.Min(dt, 1f / 30f) : dt;
             float legacyLimit = recentSpeed * stepDelta * 2f;
             if (!(legacyLimit > SplitFloor)) legacyLimit = SplitFloor;
@@ -554,8 +584,8 @@ namespace EtgMultiplayer
                 splitFrames = 0;
             }
             float limit = legacyLimit;
-            if (splitActive) splitLimit = Math.Max(splitLimit, instantaneousSpeed * stepDelta);
-            if (splitActive && splitLimit < limit) limit = splitLimit;
+            float frameSplitLimit = Math.Max(splitLimit, instantaneousSpeed * stepDelta);
+            if (splitActive && frameSplitLimit < limit) limit = frameSplitLimit;
             if (!splitActive && !wasSplit && dt >= SplitNormalMinDelta && dt <= SplitNormalMaxDelta
                 && recentSpeed > SplitMinSpeed && distance > 0.0001f && distance <= legacyLimit)
             {

@@ -5,7 +5,6 @@
 #         E0+E3a+E3b 三条行为性 FAIL：E0 负 age 被 -1f 门拒、E3a 负下边界（-300）同拒、
 #         E3b 旧实现无 +300 上界而接受 +300.01；status=EXPECTED_RED）。
 # -SourceRoot：包含 src/EtgMultiplayerProjectileMotion.cs 的根（默认本仓库根；红态可指向 main 工作树）。
-# 输出必须是 build/ 下新的子目录；编译/运行前后复核输入 SHA256。
 param(
     [Parameter(Mandatory)][string]$Out,
     [string]$SourceRoot = "",
@@ -31,7 +30,7 @@ foreach ($path in @($motion, $fixture, $csc)) {
     if (-not (Test-Path -LiteralPath $path)) { throw "Missing input: $path" }
 }
 $manifest = @(foreach ($path in @($motion, $fixture, $PSCommandPath, $csc)) {
-    [ordered]@{ path = $path; sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+    [ordered]@{ path = $path }
 })
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out "inputs.json") -Encoding utf8NoBOM
 

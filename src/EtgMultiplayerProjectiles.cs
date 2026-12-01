@@ -236,6 +236,18 @@ namespace EtgMultiplayer
             // #246：共享表现钟与取样模式（逐实体）；relocateFrame 让 SOURCE_RELOCATED 帧豁免一次回正限速。
             public SourceSampleClock clock;
             public int clockCalibration;
+            public int committedFrame = -1;
+            public float silence;
+            public int silenceFrame = -1;
+            public float AdvanceSilence(float gameDelta, int frame)
+            {
+                if (silenceFrame != frame)
+                {
+                    silenceFrame = frame;
+                    silence += gameDelta;
+                }
+                return silence;
+            }
             public bool relocateFrame;
             public ProjectileReflectionReplicaState reflection;
             public ProjectileReflectionObservation reflectionObservation;
@@ -259,9 +271,10 @@ namespace EtgMultiplayer
             public RemoteProjectileExplosion terminalExplosion;
             public int hostSendCount;
             public bool hostConfirmSend;
+            public bool hostPaused;
             public Vector2 hostAnchorPos, hostAnchorVel, hostAnchorScale, hostLastReadPos;
             public float hostAnchorTime, hostLastReadTime, hostAnchorAngle, hostAnchorStoppingTrail;
-            public float hostGameTime, hostAnchorGameTime;
+            public float hostKeepaliveAt;
             public byte hostAnchorFlags;
             public ushort hostAnchorSpriteId;
             public Vector2 clientSmoothVel;
@@ -1261,10 +1274,16 @@ namespace EtgMultiplayer
         private static bool HostProjectileNeedsSend(NetworkProjectile state, float now)
         {
             float gameDelta = BraveTime.DeltaTime;
-            if (!(gameDelta > 0f)) return false;
-            state.hostGameTime += gameDelta;
+            if (!(gameDelta > 0f))
+            {
+                state.hostPaused = true;
+                state.hostAnchorTime += now - state.hostLastReadTime;
+                state.hostLastReadTime = now;
+                return false;
+            }
             state.hostLastReadPos = (Vector2)state.position;
             state.hostLastReadTime = now;
+            if (state.hostPaused) { state.hostPaused = false; return true; }
             if (state.hostSendCount < 1) return true;
             bool velocityChanged = (state.velocity - state.hostAnchorVel).sqrMagnitude > 0.0625f;
             if (state.hostSendCount == 1 && velocityChanged)
@@ -1283,14 +1302,14 @@ namespace EtgMultiplayer
                 || (state.scale - state.hostAnchorScale).sqrMagnitude > 0.0001f
                 || Mathf.Abs(state.stoppingTrailLifetime - state.hostAnchorStoppingTrail) > 0.01f) return true;
             if (Mathf.Abs(Mathf.DeltaAngle(state.angle, state.hostAnchorAngle)) > 2.0f) return true;
-            Vector2 predicted = state.hostAnchorPos + state.hostAnchorVel * (state.hostGameTime - state.hostAnchorGameTime);
+            Vector2 predicted = state.hostAnchorPos + state.hostAnchorVel * (now - state.hostAnchorTime);
             if (((Vector2)state.position - predicted).sqrMagnitude > HostProjectileDriftUnits * HostProjectileDriftUnits)
             {
                 state.hostConfirmSend = true;
                 return true;
             }
             if (state.hostConfirmSend) { state.hostConfirmSend = false; return true; }
-            return now - state.hostAnchorTime >= HostProjectileKeepaliveSeconds;
+            return now >= state.hostKeepaliveAt;
         }
 
         private static void MarkHostProjectileSent(NetworkProjectile state, float now)
@@ -1301,7 +1320,10 @@ namespace EtgMultiplayer
             state.hostSendCount++;
             state.hostAnchorPos = pos;
             state.hostAnchorTime = now;
-            state.hostAnchorGameTime = state.hostGameTime;
+            float phase = (state.id % 16u) * (HostProjectileKeepaliveSeconds / 16f);
+            state.hostKeepaliveAt = (float)((Math.Floor((now - phase) / HostProjectileKeepaliveSeconds) + 1.0)
+                * HostProjectileKeepaliveSeconds + phase);
+            if (state.hostKeepaliveAt - now < 0.0329f) state.hostKeepaliveAt += HostProjectileKeepaliveSeconds;
             state.hostLastReadPos = pos;
             state.hostLastReadTime = now;
             state.hostAnchorAngle = state.angle;
@@ -1316,6 +1338,7 @@ namespace EtgMultiplayer
             Projectile projectile = state.projectile;
             state.position = projectile.transform.position;
             state.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
+            state.velocity *= Time.unscaledDeltaTime > 0f ? BraveTime.DeltaTime / Time.unscaledDeltaTime : 0f;
             state.damage = projectile.baseData.damage;
             state.damageTypes = projectile.damageTypes;
             state.angle = projectile.transform.eulerAngles.z;
@@ -1339,11 +1362,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // #23（2026-10-19）：复制弹丸的"表现时钟"。快照时间戳仍然是到达时刻（真实时间），
-        // 但插值查询用这个时钟：它按**游戏时间**推进，所以本地 hit-stop（Time.timeScale=0、
-        // BraveTime.DeltaTime=0）期间会停住，不会让"真实时间已走、弹丸没动"在恢复后变成单帧瞬移。
-        // 停住造成的落后由有界追赶补回（正常 1.15 倍、落后 >250 ms 时 2 倍），不改变平均速度。
-        // 逐帧只有几次 float 运算，没有分配。
         // 对照开关（默认关，测试专用）：恢复 2026-10-19 之前的采样口径——查询时间就是
         // "真实时间 - Delay"，本端 hit-stop 期间照样前进。用来在同一 DLL 上做同场 A/B。
         internal static readonly bool legacyReplicaClock =
@@ -1380,11 +1398,11 @@ namespace EtgMultiplayer
             }
             float gap = goal - replicaPresentationTime;
             if (gap <= 0f) { replicaPresentationTime = goal; return; }
-            float game = BraveTime.DeltaTime;
-            if (!IsFinite(game) || game < 0f) game = 0f;
-            if (game > gap) game = gap;
+            float delta = BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f;
+            if (!IsFinite(delta) || delta < 0f) delta = 0f;
+            if (delta > gap) delta = gap;
             float rate = gap > 0.25f ? 2f : 1.15f;
-            float step = game * rate;
+            float step = delta * rate;
             replicaPresentationTime += step > gap ? gap : step;
         }
 
@@ -1539,7 +1557,7 @@ namespace EtgMultiplayer
                     if (!pendingProjectiles.TryGetValue(queued[i], out state)) continue;
                     if (state.birthGroupKey != 0u || preparedProjectiles.ContainsKey(state.id)) continue;
                     ordinaryProcessed++;
-                    if (Time.unscaledTime - state.lastPacket > PendingProjectileExpirySeconds) { pendingProjectiles.Remove(state.id); continue; }
+                    if (state.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > PendingProjectileExpirySeconds) { pendingProjectiles.Remove(state.id); continue; }
                     // R5 (plan 8.2.3/8.2.6): a snapshot refresh must not extend
                     // the life of a spawn whose template never arrived.  The
                     // window is measured from the first sighting and ends with
@@ -1588,7 +1606,7 @@ namespace EtgMultiplayer
                 {
                     NetworkProjectile current;
                     if (!remoteProjectiles.TryGetValue(state.id, out current) || !ReferenceEquals(current, state)) continue;
-                    float silence = Time.unscaledTime - state.lastPacket;
+                    float silence = state.AdvanceSilence(nativeDelta, Time.frameCount);
                     if (state.projectile == null || (state.motion.Count < 1 && silence > PendingProjectileExpirySeconds)
                         || silence > RemoteProjectileExpirySeconds)
                     { expired.Add(state.id); continue; }
@@ -1597,6 +1615,7 @@ namespace EtgMultiplayer
                     TickRemoteProjectilePresentation(projectile, nativeDelta);
                     if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
                         || !ReferenceEquals(current, state)) continue;
+                    if (state.committedFrame == Time.frameCount) continue;
                     if (replicaStarveDiag)
                     {
                         float newest = state.motion.NewestTime;
@@ -1621,7 +1640,8 @@ namespace EtgMultiplayer
                         // 停钟）；历史覆盖内插值，超过最新样本有界外推，超限 HOLD 不再前进。
                         // 二次对照（ETGM_REPLICA_LEGACY_CLOCK=1）：查询用墙钟；默认按游戏时间推进。
                         if (legacyReplicaClock) state.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
-                        else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, nativeDelta, Time.frameCount);
+                        else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay,
+                            nativeDelta > 0f ? Time.unscaledDeltaTime : 0f, Time.frameCount);
                         sampleMode = state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
                             state.velocity.x, state.velocity.y, out x, out y, out z);
                         SourceClockCountMode(sampleMode);
@@ -1661,7 +1681,7 @@ namespace EtgMultiplayer
                             // #279：#246 回正限速改为表现钟实例内的 distance-ring 长帧拆分预算。
                             state.clock.ClampCorrection(ref tx, ref ty,
                                 projectile.transform.position.x, projectile.transform.position.y,
-                                state.motion.RecentSpeed(), nativeDelta, state.velocity.magnitude);
+                                state.motion.RecentSpeed(), nativeDelta > 0f ? Time.unscaledDeltaTime : 0f, state.velocity.magnitude);
                             target = new Vector2(tx, ty);
                         }
                     }
@@ -1701,22 +1721,7 @@ namespace EtgMultiplayer
                     // and pause. Do not teleport/reinitialize to repair prediction drift.
                     if (IsFinite(nativeDelta) && nativeDelta > 0f)
                     {
-                        Vector2 vel;
-                        if (!SourceClock.Legacy && state.motion.Count == 1
-                            && sampleMode == SourceSampleClock.ModeExtrap
-                            && !state.clientHasPendingSample
-                            && state.velocity.sqrMagnitude > 0.0001f)
-                        {
-                            Vector2 posErr = target - (hereNow + state.velocity * nativeDelta);
-                            float errSq = posErr.sqrMagnitude;
-                            if (errSq <= 0.0004f) vel = state.velocity;
-                            else if (errSq <= 0.01f) vel = state.velocity + posErr * 12f;
-                            else vel = (target - hereNow) / nativeDelta;
-                        }
-                        else
-                        {
-                            vel = (target - hereNow) / nativeDelta;
-                        }
+                        Vector2 vel = (target - hereNow) / nativeDelta;
                         projectile.specRigidbody.Velocity = vel;
                         state.clientSmoothVel = Vector2.Lerp(state.clientSmoothVel, vel, 0.5f);
                     }
@@ -1842,12 +1847,12 @@ namespace EtgMultiplayer
             float mappedTime = arrivedAt;
             if (!SourceClock.Legacy)
             {
-                if (!projectileSourceOffset.Observe(sourceMillis, arrivedAt))
+                if (!projectileSourceOffset.Observe(sourceMillis, arrivedAt, sequence))
                 {
                     sourceClockAnomalies++;
                     return;
                 }
-                mappedTime = SourceClock.Map(sourceMillis, projectileSourceOffset.Offset);
+                mappedTime = projectileSourceOffset.Map(sourceMillis);
                 // #246 分类计数：源端停顿与网络缺口分开（只读，有界日志见 SourceClockDiagLog）。
                 byte gapKind = projectileSourceOffset.Classify(sourceMillis, arrivedAt);
                 if (gapKind == 1) sourceClockNetGaps++;
@@ -1904,7 +1909,11 @@ namespace EtgMultiplayer
                     || preparedProjectiles.TryGetValue(id, out previous);
                 if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
                 NetworkProjectile state = existed ? previous : new NetworkProjectile();
-                if (!existed) state.receivedAt = Time.unscaledTime;
+                if (!existed)
+                {
+                    state.receivedAt = Time.unscaledTime;
+                    state.clockCalibration = projectileSourceOffset.Recalibrations;
+                }
                 if (!SourceClock.Legacy)
                 {
                     // #246/#829/#920：写历史前只拒源时间领先表现钟 >250ms；负漂移的迟到样本仍按 seq 入历史。
@@ -1954,13 +1963,14 @@ namespace EtgMultiplayer
                 state.sourceMillis = sourceMillis;
                 // TTL/新鲜度仍用到达时间（lastPacket），历史 key 用源时间映射值；两者不混。
                 state.lastPacket = arrivedAt;
+                state.silence = 0f;
                 if (existed && state.projectile != null)
                 {
                     state.clientSnapped = true;
                     state.clientPendingSampleTime = mappedTime;
                     state.clientHasPendingSample = true;
                 }
-                state.motion.Add(position.x, position.y, position.z, mappedTime, sequence);
+                state.motion.Add(position.x, position.y, position.z, mappedTime, sequence, velocity.x, velocity.y);
                 if (!existed)
                 {
                     // #248：首见 id 交给组账本决定"认领/候选/普通创建"；key=包 sourceMillis（=发送端组键）。
@@ -3259,11 +3269,22 @@ namespace EtgMultiplayer
             float newest = state.motion.Count > 0 ? state.motion.NewestTime : 0f;
             BirthCommitSample.Plan(state.clock.Seeded, replicaPresentationTime, newest);
             if (!state.clock.Seeded) state.clock.Align(replicaPresentationTime);
-            state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, BraveTime.DeltaTime, Time.frameCount);
+            state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay,
+                BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f, Time.frameCount);
             float x, y, z;
             state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
                 state.velocity.x, state.velocity.y, out x, out y, out z);
-            float vx = state.velocity.x, vy = state.velocity.y;
+            float vx = 0f, vy = 0f;
+            if (BraveTime.DeltaTime > 0f)
+            {
+                float nextX = x + state.velocity.x * Time.unscaledDeltaTime;
+                float nextY = y + state.velocity.y * Time.unscaledDeltaTime;
+                if (!SourceClock.Legacy && replicaJumpCap)
+                    state.clock.ClampCorrection(ref nextX, ref nextY, x, y,
+                        state.motion.RecentSpeed(), Time.unscaledDeltaTime, state.velocity.magnitude);
+                vx = (nextX - x) / BraveTime.DeltaTime;
+                vy = (nextY - y) / BraveTime.DeltaTime;
+            }
             state.clientSmoothVel = new Vector2(vx, vy);
             state.clientSnapped = false;
             state.clientHasPendingSample = false;
@@ -3271,6 +3292,7 @@ namespace EtgMultiplayer
             state.clientVisualAngle = state.angle;
             state.clientVisualAngleInit = true;
             projectile.transform.position = new Vector3(x, y, z);
+            state.committedFrame = Time.frameCount;
             // F4 恢复顺序（P2 pin）：collider/rb -> 掩码/Reinitialize -> renderer -> projectile.enabled 最后。
             RestorePreparedHideColliders(hide);
             projectile.collidesWithPlayer = (state.flags & 2) != 0;

@@ -21,6 +21,7 @@ namespace UnityEngine
         public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
         public static Vector2 operator *(Vector2 value, float scale) { return new Vector2(value.x * scale, value.y * scale); }
         public static Vector2 operator /(Vector2 value, float scale) { return value * (1f / scale); }
+        public static Vector2 Lerp(Vector2 first, Vector2 second, float amount) { return first + (second - first) * amount; }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
     }
     public struct Vector3
@@ -44,6 +45,7 @@ namespace UnityEngine
         private static int nextId;
         private readonly int id = ++nextId;
         public Vector3 position;
+        public Vector3 eulerAngles;
         public int GetInstanceID() { return id; }
     }
     public class Component { public Transform transform = new Transform(); }
@@ -55,11 +57,13 @@ namespace UnityEngine
         public static void Before() { if (onPreCull != null) onPreCull(main); }
         public static void After() { if (onPostRender != null) onPostRender(main); }
     }
-    public static class Time { public static float unscaledTime, unscaledDeltaTime; public static int frameCount; }
+    public static class Time { public static float unscaledTime, unscaledDeltaTime = 1f / 60f; public static int frameCount; }
     public static class Mathf
     {
         public static float Abs(float value) { return Math.Abs(value); }
+        public static float Repeat(float value, float length) { return value - (float)Math.Floor(value / length) * length; }
         public static float Pow(float value, float exponent) { return (float)Math.Pow(value, exponent); }
+        public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
         public static float DeltaAngle(float current, float target)
         {
             float delta = (target - current) % 360f;
@@ -75,10 +79,20 @@ public enum CollisionLayer { HighObstacle, LowObstacle, EnemyCollider, EnemyHitB
 public static class CollisionMask { public static int LayerToMask(params CollisionLayer[] layers) { return 0; } }
 public class Projectile : Component
 {
-    public bool collidesWithPlayer, enabled;
+    public object Owner;
+    public bool collidesWithPlayer, enabled, IsBlackBullet, IsReflectedBySword;
+    public ProjectileData baseData = new ProjectileData();
+    public CoreDamageTypes damageTypes;
+    public ProjectileTrailRendererController TrailRendererController;
+    public tk2dSprite sprite;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public void UpdateCollisionMask() { }
 }
+public class ProjectileData { public float damage; }
+public class tk2dBaseSprite : Component { }
+public class tk2dSprite : tk2dBaseSprite { public int spriteId; public Vector3 scale; public bool FlipX, FlipY; }
+public class CustomTrailRenderer { public float lifeTime; public bool emit; }
+public class ProjectileTrailRendererController { private bool isStopping; public CustomTrailRenderer customTrailRenderer; }
 public class SpeculativeRigidbody
 {
     public bool CollideWithTileMap;
@@ -94,6 +108,11 @@ namespace EtgMultiplayer
     internal struct ProjectileReflectionAgunimState { }
     internal struct ProjectileReflectionLeaseLookup { }
     internal struct ProjectileReflectionMessageDelivery { }
+    internal static class AllocA1Pilot
+    {
+        public const int PlayerShotWireBit = 16;
+        public static bool Legacy(int bit) { return false; }
+    }
     internal static class BirthCommitSample { public static void Plan(bool seeded, float presentation, float newest) { } }
     internal static class BirthGroupTraceRow { public const byte StageCommit = 1, StageReceive = 2; }
     internal sealed class BirthGroupLedger
@@ -111,6 +130,11 @@ namespace EtgMultiplayer
         private const ushort NoRemoteGun = ushort.MaxValue;
         private const byte RoomChallengeProjectileKind = 4;
         private bool IsClient = true;
+        private bool replicaStarveDiag, visualOnlyReplicas;
+        private int replicaStarveCoalesced;
+        private static void TickRemoteProjectilePresentation(Projectile projectile, float delta) { }
+        private static void SourceClockCountMode(byte mode) { }
+        private static void SourceClockTraceRecord(int channel, int slot, uint id, uint source, float arrived, float display, byte mode, byte flags) { }
         private int mySlot = 1;
         private SourceOffsetEstimator projectileSourceOffset;
         private readonly SourceOffsetEstimator[] playerShotSourceOffset = new SourceOffsetEstimator[MaxPeers + 1];
@@ -123,15 +147,42 @@ namespace EtgMultiplayer
         private int projectileSnapshotShapeRejected, projectileSnapshotsReceived, projectileTombstoneSkips, projectileLateCreateAttempted;
         private int shotHeaderRejected, shotFrameRejected, playerShotSnapshotsReceived, shotEndedLatchDrops;
         private int shotStaleSequenceDrops, shotDescriptionDrops, shotCapacityDrops, casingCalls;
-        private sealed class PlayerShotOwnerLease { }
+        private long playerShotModelExtrapFrames, playerShotModelHoldFrames;
+        private sealed class PlayerShotOwnerLease { public int slot, floor; public uint binding; }
+        private PlayerShotOwnerLease localPlayerShotOwner;
+        private uint playerShotSequence;
+        private bool PrepareLocalPlayerShotOwner() { return localPlayerShotOwner != null; }
+        private static void LogBoth(string text) { }
+        private sealed class PlayerShotProductionContext { public object player; }
+        private sealed class PlayerShotProductionTarget { public float nextFrameAt; }
+        private sealed class PlayerShotProductionEntry
+        {
+            public uint id, sampleMillis;
+            public PlayerShot local;
+            public PlayerShotOwnerLease owner;
+            public PlayerShotProductionContext context;
+            public bool ended;
+            public PlayerShotSendDecision sendDecision;
+            public float replayUntil;
+            public byte[] header, endHeader, record;
+            public readonly List<PlayerShotProductionTarget> targets = new List<PlayerShotProductionTarget>();
+        }
+        private readonly Dictionary<ulong, PlayerShotProductionEntry> playerShotProduction = new Dictionary<ulong, PlayerShotProductionEntry>();
+        private readonly Dictionary<uint, float> pendingPlayerShotEnds = new Dictionary<uint, float>();
+        private readonly List<PlayerShot> pendingPlayerShotReplays = new List<PlayerShot>();
+        private static bool PlayerShotProductionEntryCurrent(PlayerShotProductionEntry entry) { return true; }
+        private static bool PlayerShotTrackedByWorld(Projectile projectile) { return false; }
+        private static tk2dBaseSprite PlayerShotSprite(Projectile projectile) { return projectile.sprite; }
         private sealed class PlayerShot
         {
             public NetworkProjectile frame;
             public PlayerShotOwnerLease ownerLease;
             public ProjectileMotionHistory motion;
             public SourceSampleClock clock;
+            public LinearShotModel model;
+            public bool modelLinear;
             public bool shell;
-            public float height, firstSeen;
+            public float height, firstSeen, replayUntil;
             public Color32 color;
         }
         private static class CompatShotShell
@@ -161,7 +212,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
-        private float replicaPresentationTime;
         private int birthGroupCommitTombstoned, birthGroupCommitFrames;
         private double birthGroupCommitEnableTotalMs, birthGroupCommitEnableMaxMs;
         private static double BirthGroupNowMs() { return Time.unscaledTime * 1000.0; }

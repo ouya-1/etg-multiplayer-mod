@@ -555,6 +555,7 @@ namespace EtgMultiplayer
             Projectile projectile = shot.frame.projectile;
             tk2dBaseSprite sprite = PlayerShotSprite(projectile);
             shot.frame.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
+            shot.frame.velocity *= Time.unscaledDeltaTime > 0f ? BraveTime.DeltaTime / Time.unscaledDeltaTime : 0f;
             if (sprite == null)
             {
                 Transform root = projectile.transform;
@@ -747,8 +748,10 @@ namespace EtgMultiplayer
             shot.height = BitConverter.ToSingle(packet, o + 44);
             shot.color = new Color32(packet[o + 48], packet[o + 49], packet[o + 50], packet[o + 51]);
             frame.sequence = sequence; frame.lastPacket = receivedAt; frame.owner = slot;
+            frame.silence = 0f;
             frame.sourceMillis = sourceMillis;
-            shot.motion.Add(frame.position.x, frame.position.y, frame.position.z, mappedTime, sequence);
+            shot.motion.Add(frame.position.x, frame.position.y, frame.position.z, mappedTime, sequence,
+                frame.velocity.x, frame.velocity.y);
         }
 
         private bool HandlePlayerShots(byte[] packet)
@@ -771,7 +774,7 @@ namespace EtgMultiplayer
             float mappedSource = receivedAt;
             if (!SourceClock.Legacy)
             {
-                if (!playerShotSourceOffset[slot].Observe(sourceMillis, receivedAt))
+                if (!playerShotSourceOffset[slot].Observe(sourceMillis, receivedAt, sequence))
                 {
                     sourceClockAnomalies++;
                     return false;
@@ -780,7 +783,7 @@ namespace EtgMultiplayer
                 byte gapKind = playerShotSourceOffset[slot].Classify(sourceMillis, receivedAt);
                 if (gapKind == 1) sourceClockNetGaps++;
                 else if (gapKind == 2) sourceClockSourceStalls++;
-                mappedSource = SourceClock.Map(sourceMillis, playerShotSourceOffset[slot].Offset);
+                mappedSource = playerShotSourceOffset[slot].Map(sourceMillis);
             }
             playerShotSnapshotsReceived++;
             for (int i = 0; i < packet[6]; i++)
@@ -827,7 +830,8 @@ namespace EtgMultiplayer
                         + slot + " id=" + id + " capacity=" + shotCapacityDrops);
                     continue;
                 }
-                if (!existing) shot = new PlayerShot { frame = new NetworkProjectile(), ownerLease = lease };
+                if (!existing) shot = new PlayerShot { frame = new NetworkProjectile {
+                    clockCalibration = playerShotSourceOffset[slot].Recalibrations }, ownerLease = lease };
                 if (!SourceClock.Legacy)
                 {
                     // #246：异常判在写历史前。0x77 没有源端重定位位 ⇒ 不可解释的跳变只计 unknown/HOLD，
@@ -1199,7 +1203,7 @@ namespace EtgMultiplayer
                 DestroyTeammateShot(key, shot);
                 return;
             }
-            if (Time.unscaledTime - shot.frame.lastPacket > 0.75f) { DestroyTeammateShot(key, shot); return; }
+            if (shot.frame.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f) { DestroyTeammateShot(key, shot); return; }
             bool refreshColliders = false;
             tk2dBaseSprite afterImageSource = null;
             if (shot.visual == null)
@@ -1241,7 +1245,8 @@ namespace EtgMultiplayer
             {
                 // #246 共享取样合同（与 0x30 同一套）：表现钟按 BraveTime.DeltaTime 推进（本地 hit-stop
                 // 停钟）；历史内插值、≤120ms 有界外推、超限 HOLD；最后走单帧回正限速（0x77 无重定位位）。
-                shot.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, BraveTime.DeltaTime);
+                shot.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay,
+                    BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f);
                 byte mode;
                 if (shot.modelLinear && !PlayerShotModel.Legacy && shot.clock.DisplayTime > shot.motion.NewestTime)
                 {
@@ -1265,7 +1270,7 @@ namespace EtgMultiplayer
                     // #279：#246 回正限速改为表现钟实例内的 distance-ring 长帧拆分预算。
                     shot.clock.ClampCorrection(ref x, ref y,
                         sprite.transform.position.x, sprite.transform.position.y,
-                        shot.motion.RecentSpeed(), BraveTime.DeltaTime, shot.frame.velocity.magnitude);
+                        shot.motion.RecentSpeed(), BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f, shot.frame.velocity.magnitude);
                 displayed = new Vector3(x, y, z);
             }
             else

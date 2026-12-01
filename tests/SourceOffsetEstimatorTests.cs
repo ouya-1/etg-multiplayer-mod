@@ -2,11 +2,6 @@ using System;
 
 namespace EtgMultiplayer
 {
-    // #267 F0e（离线 standalone 夹具）：只与 src/EtgMultiplayerProjectileMotion.cs（Unity-free，仅 System）
-    // 一起编译；不依赖插件 partial class / UnityEngine / 其它产品文件。
-    // - 绿态（默认）：E0-E9 + F1/F2 全量 14 用例。
-    // - 红态（-define:PRE_FIX，对 main d704767 未修复源码）：只编译 E0-E6 旧公开面用例；
-    //   期望恰好 E0/E3b 两个行为性 FAIL（旧 -1f 门拒负 age；旧实现无 +300 上界）。
     internal static class SourceOffsetEstimatorTests
     {
         private static int checks, failures;
@@ -94,8 +89,6 @@ namespace EtgMultiplayer
                 return Math.Abs(mapped - lastArrival) <= 0.005f;
             });
 
-            // E3a（下边界）：age=-300.000 接受、-300.01 拒。旧实现 `age < -1f` 连 -300 也拒 ⇒
-            // 红态（PRE_FIX）本用例是行为性 FAIL（E0+E3a+E3b 三条红，见脚本期望集合）。
             Case("F0E-E3a-lower-bound", delegate
             {
                 float now = 1000f;
@@ -103,10 +96,14 @@ namespace EtgMultiplayer
                 inside.Observe(SourceClock.ToMillis(now + 300f), now);
                 SourceOffsetEstimator outside = new SourceOffsetEstimator();
                 outside.Observe(SourceClock.ToMillis(now + 300.01f), now);
+#if PRE_FIX
                 return inside.Has && inside.Samples == 1 && !outside.Has && outside.Samples == 0;
+#else
+                return inside.Has && inside.Samples == 1 && outside.Has && outside.Samples == 1
+                    && Math.Abs(outside.Map(SourceClock.ToMillis(now + 300.01f)) - now) < 0.002f;
+#endif
             });
 
-            // E3b（上边界）：age=+300.000 接受、+300.01 拒。旧实现无上界 ⇒ 红态 FAIL。
             Case("F0E-E3b-upper-bound", delegate
             {
                 float now = 1000f;
@@ -114,7 +111,12 @@ namespace EtgMultiplayer
                 inside.Observe(SourceClock.ToMillis(now - 300f), now);
                 SourceOffsetEstimator outside = new SourceOffsetEstimator();
                 outside.Observe(SourceClock.ToMillis(now - 300.01f), now);
+#if PRE_FIX
                 return inside.Has && inside.Samples == 1 && !outside.Has && outside.Samples == 0;
+#else
+                return inside.Has && inside.Samples == 1 && outside.Has && outside.Samples == 1
+                    && Math.Abs(outside.Map(SourceClock.ToMillis(now - 300.01f)) - now) < 0.002f;
+#endif
             });
 
             // E4（非有限）：NaN/+Inf 一律不播种。
@@ -129,10 +131,9 @@ namespace EtgMultiplayer
                 return !estimator.Has && estimator.Samples == 0;
             });
 
-            // E5：被拒样本（固定为窗口外 -400，旧/新实现均拒）不消耗 8 包种子窗口；
-            // 窗口闭合后更小 age 不再改写。
             Case("F0E-E5-seed-window", delegate
             {
+#if PRE_FIX
                 SourceOffsetEstimator estimator = new SourceOffsetEstimator();
                 float now = 500f;
                 for (int i = 0; i < 6; i++)
@@ -146,6 +147,17 @@ namespace EtgMultiplayer
                 float offset = estimator.Offset;
                 estimator.Observe(SourceClock.ToMillis(now + 0.50f + 2f), now + 0.50f);
                 return estimator.Offset == offset && estimator.Samples == SourceClock.SeedPackets;
+#else
+                SourceOffsetEstimator estimator = new SourceOffsetEstimator();
+                for (uint sample = 0; sample < 8; sample++)
+                    if (!estimator.Observe(10000u + sample * 50u, 20.08f + sample * 0.05f, sample + 1u)) return false;
+                if (estimator.Observe(999000u, 20.48f, 9u)) return false;
+                if (estimator.Samples != 8 || estimator.Watermark != 10350u) return false;
+                for (uint sample = 9; sample < 30; sample++)
+                    if (!estimator.Observe(10000u + sample * 50u, 20.02f + sample * 0.05f, sample + 1u)) return false;
+                return estimator.Samples == 29 && Math.Abs(estimator.Offset - 10.02f) < 0.003f
+                    && estimator.Recalibrations == 0;
+#endif
             });
 
             // E6：Reset 清空旧字段（红/绿）与新计数器/Diag 快照（绿）。
@@ -165,7 +177,6 @@ namespace EtgMultiplayer
             });
 
 #if !PRE_FIX
-            // E4b（v1.1 关键）：第 32 次恰为 NaN/Inf 时绝不写 offset；等第 33 次有限 age 才回落。
             Case("F0E-E4b-nan-never-falls-back", delegate
             {
                 SourceOffsetEstimator estimator = new SourceOffsetEstimator();
@@ -173,35 +184,32 @@ namespace EtgMultiplayer
                 if (estimator.Has || estimator.Fallback || estimator.Offset != 0f) return false;
                 if (estimator.Attempts != SourceClock.FallbackAttempts
                     || estimator.RejectedAges != SourceClock.FallbackAttempts) return false;
-                estimator.Observe(0u, 400f);   // age=+400（有限、越界）
-                if (!estimator.Has || !estimator.Fallback) return false;
+                estimator.Observe(0u, 400f);
+                if (!estimator.Has || estimator.Fallback || estimator.Samples != 1) return false;
                 if (Math.Abs(estimator.Offset - 400f) > 0.002f) return false;
-                return Math.Abs(SourceClock.Map(0u, estimator.Offset) - 400f) <= 0.002f;
+                return Math.Abs(estimator.Map(0u) - 400f) <= 0.002f;
             });
 
-            // E7（F0b）：32 次有限但越界 age ⇒ 常数 offset 回落；第 33 次不再改写。
             Case("F0E-E7-fallback-after-attempts", delegate
             {
                 SourceOffsetEstimator estimator = new SourceOffsetEstimator();
                 for (int i = 0; i < SourceClock.FallbackAttempts; i++) estimator.Observe(0u, 400f);
-                if (!estimator.Has || !estimator.Fallback || estimator.Samples != 0) return false;
+                if (!estimator.Has || estimator.Fallback || estimator.Samples != 1) return false;
                 if (estimator.Attempts != SourceClock.FallbackAttempts
-                    || estimator.RejectedAges != SourceClock.FallbackAttempts) return false;
+                    || estimator.RejectedAges != 0) return false;
                 if (Math.Abs(estimator.Offset - 400f) > 0.002f) return false;
                 if (Math.Abs(SourceClock.Map(0u, estimator.Offset) - 400f) > 0.002f) return false;
                 float before = estimator.Offset;
                 estimator.Observe(0u, 400.02f);
-                if (estimator.Offset != before || estimator.Attempts != SourceClock.FallbackAttempts) return false;
-                // 对称：age=-400（源时刻超前本机 400s）同样回落，Map 落在到达轴。
+                if (estimator.Offset != before || estimator.Attempts != SourceClock.FallbackAttempts + 1) return false;
                 SourceOffsetEstimator negative = new SourceOffsetEstimator();
                 for (int i = 0; i < SourceClock.FallbackAttempts; i++)
                     negative.Observe(SourceClock.ToMillis(800f), 400f);   // age = 400-800 = -400
-                if (!negative.Has || !negative.Fallback) return false;
+                if (!negative.Has || negative.Fallback || negative.Samples != 1) return false;
                 if (Math.Abs(negative.Offset + 400f) > 0.002f) return false;
                 return Math.Abs(SourceClock.Map(SourceClock.ToMillis(800f), negative.Offset) - 400f) <= 0.002f;
             });
 
-            // E8：正负混合取 min（旧实现拒负包 ⇒ 放绿态组）。
             Case("F0E-E8-mixed-min", delegate
             {
                 SourceOffsetEstimator estimator = new SourceOffsetEstimator();
@@ -215,12 +223,11 @@ namespace EtgMultiplayer
                     lastSource = SourceClock.ToMillis(lastArrival + 12.2f);
                     estimator.Observe(lastSource, lastArrival);
                 }
-                if (!estimator.Has || estimator.Samples != SourceClock.SeedPackets) return false;
+                if (!estimator.Has || estimator.Samples != 4 || estimator.Recalibrations != 1) return false;
                 if (Math.Abs(estimator.Offset + 12.2f) > 0.002f) return false;
                 return Math.Abs(SourceClock.Map(lastSource, estimator.Offset) - lastArrival) <= 0.005f;
             });
 
-            // E9（F0c）：diag 静态快照 = 最近一次 Observe 的 offset/seed/samples/rejected；回落置 DiagFallback。
             Case("F0E-E9-diag-snapshot", delegate
             {
                 SourceOffsetEstimator estimator = new SourceOffsetEstimator();
@@ -233,7 +240,8 @@ namespace EtgMultiplayer
                 if (Math.Abs(SourceClock.DiagOffset + 12.19f) > 0.003f) return false;
                 SourceOffsetEstimator fallback = new SourceOffsetEstimator();
                 for (int i = 0; i < SourceClock.FallbackAttempts; i++) fallback.Observe(0u, 400f);
-                return SourceClock.DiagFallback;
+                return !SourceClock.DiagFallback && SourceClock.DiagSeeded
+                    && SourceClock.DiagSamples == 1 && Math.Abs(SourceClock.DiagOffset - 400f) < 0.002f;
             });
 
             // F1（F0f）：静态计数用 before/after 差值断言（进程累计，禁止依赖绝对初值）。单样本 history 10 帧 ⇒ advance 1 + frozen 9；停钟帧不计；Relocate 首帧计 advance；

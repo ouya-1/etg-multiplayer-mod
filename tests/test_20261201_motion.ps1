@@ -18,7 +18,9 @@ $members = @('NetworkProjectile', 'RemoteProjectileCollision', 'RemoteProjectile
     'HostProjectileDriftUnits', 'HostProjectileKeepaliveSeconds', 'RemoteProjectileExtrapolationLimit',
     'HostProjectileNeedsSend', 'MarkHostProjectileSent', 'CommitPreparedGroupMember', 'replicaJumpCap', 'legacyReplicaClock',
     'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ProjectileHeaderSize', 'ProjectileSourceOffset',
-    'ProjectileRecordSize', 'MaxProjectileSnapshotRecords', 'MsgProjectileSnapshot')
+    'ProjectileRecordSize', 'MaxProjectileSnapshotRecords', 'MsgProjectileSnapshot',
+    'ReadHostProjectile', 'WriteProjectileRecord', 'projectileTrailStoppingField', 'RemoteProjectileExpirySeconds', 'PendingProjectileExpirySeconds',
+    'AdvanceReplicaPresentationClock', 'replicaPresentationTime', 'replicaClockLogged')
 foreach ($name in $members) {
     $nodes = @($root.DescendantNodes() | Where-Object {
         if ($_.Parent.Identifier.ValueText -ne 'EtgMultiplayerPlugin') { return $false }
@@ -32,8 +34,12 @@ foreach ($name in $members) {
 }
 foreach ($group in @(
     @{ file = 'EtgMultiplayerPlayerShots.cs'; names = @('HandlePlayerShots', 'ReadPlayerShotFrame', 'ValidatePlayerShotFrames',
-        'PlayerShotKey', 'PlayerShotRecordSize', 'PlayerShotTerminalReplay', 'MsgPlayerShots', 'MsgPlayerShotEnds') },
-    @{ file = 'EtgMultiplayerPlayerShotLease.cs'; names = @('PlayerShotHeaderSize', 'PlayerShotSourceOffset', 'IsCompletePlayerShotPacket') }
+        'PlayerShotKey', 'PlayerShotRecordSize', 'PlayerShotTerminalReplay', 'MsgPlayerShots', 'MsgPlayerShotEnds',
+        'PlayerShotModel', 'LinearShotModel', 'PlayerShotModelExtrapolationLimit', 'BuildPlayerShotPacket',
+        'PlayerShotSendDecision', 'PlayerShotReplayWindow') },
+    @{ file = 'EtgMultiplayerPlayerShotLease.cs'; names = @('PlayerShotHeaderSize', 'PlayerShotSourceOffset', 'IsCompletePlayerShotPacket',
+        'BuildPlayerShotHeader', 'BuildPlayerShotEndsPacket', 'SourceMillisNow') },
+    @{ file = 'EtgMultiplayerPlayerShotProduction.cs'; names = @('EndPlayerShotProduction', 'BuildPlayerShotProductionBatch') }
 )) {
     $additional = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $project ('src/' + $group.file)))).GetRoot()
     foreach ($name in $group.names) {
@@ -56,11 +62,24 @@ $tick = @($root.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysi
 $clamp = @($tick.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq '!SourceClock.Legacy' })[0]
 $advance = @($tick.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'legacyReplicaClock' })[0]
 $null = $generated.Append("private static Vector2 ClampProductionTarget(NetworkProjectile state, Vector2 target, float nativeDelta) { Projectile projectile = state.projectile;`n").Append($clamp.ToString()).Append("`nreturn target; }`n")
-$null = $generated.Append("private static void AdvanceProductionClock(NetworkProjectile state, float nativeDelta) {`n").Append($advance.ToString()).Append("`n} } }`n")
+$null = $generated.Append("private static void AdvanceProductionClock(NetworkProjectile state, float nativeDelta) {`n").Append($advance.ToString()).Append("`n}`n")
+$remoteLoop = @($tick.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForEachStatementSyntax] -and $_.Expression.ToString() -eq 'scratchRemoteProjectileStates' })[0]
+$null = $generated.Append("private void TickProductionRemote(List<NetworkProjectile> scratchRemoteProjectileStates) { float nativeDelta = BraveTime.DeltaTime; int starvedNow = 0; float starvedMaxAge = 0f; List<uint> expired = new List<uint>();`n").Append($remoteLoop.ToString()).Append("`nforeach (uint id in expired) remoteProjectiles.Remove(id); }`n")
+$playerRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPlayerShots.cs'))).GetRoot()
+$readLocal = @($playerRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ReadLocalPlayerShot' })[0]
+$velocityStatements = @($readLocal.Body.Statements | Where-Object { $_.ToString().StartsWith('shot.frame.velocity') })
+if ($velocityStatements.Count -ne 2) { throw 'Expected native velocity read and wall-time conversion.' }
+$null = $generated.Append('private static void ReadProductionPlayerVelocity(PlayerShot shot) { Projectile projectile = shot.frame.projectile;')
+foreach ($statement in $velocityStatements) { $null = $generated.Append($statement.ToString()).Append("`n") }
+$null = $generated.Append("}`n")
+$tickPlayer = @($playerRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickTeammateShot' })[0]
+$playerMotion = @($tickPlayer.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq '!SourceClock.Legacy && BraveTime.DeltaTime <= 0f' })
+if ($playerMotion.Count -ne 1) { throw 'Expected one teammate presentation branch.' }
+$null = $generated.Append('private Vector3 SampleProductionPlayer(PlayerShot shot, tk2dSprite sprite) { float x, y, z; Vector3 displayed;').Append($playerMotion[0].ToString()).Append("`nreturn displayed; } } }`n")
 $projection = Join-Path $Out 'production.cs'
 [IO.File]::WriteAllText($projection, $generated.ToString())
 $sources = @($projection, (Join-Path $PSScriptRoot 'fixture_20261201_motion.cs'), (Join-Path $PSScriptRoot 'cases_20261201_motion.cs'))
-foreach ($name in @('ProjectileMotion', 'WorkScheduler', 'DrawSmoothing', 'Protocol', 'ReliableStream')) { $sources += Join-Path $project "src/EtgMultiplayer$name.cs" }
+foreach ($name in @('ProjectileMotion', 'ProjectileWire', 'WorkScheduler', 'DrawSmoothing', 'Protocol', 'ReliableStream')) { $sources += Join-Path $project "src/EtgMultiplayer$name.cs" }
 $executable = Join-Path $Out '20261201_motion.exe'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 & $compiler /nologo /noconfig /utf8output /warn:0 /langversion:5 /optimize+ /r:System.dll /r:System.Core.dll "/out:$executable" @sources 2>&1 | Tee-Object -FilePath (Join-Path $Out 'compile.log')
