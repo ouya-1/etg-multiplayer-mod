@@ -274,7 +274,7 @@ namespace EtgMultiplayer
             public bool hostPaused;
             public Vector2 hostAnchorPos, hostAnchorVel, hostAnchorScale, hostLastReadPos;
             public float hostAnchorTime, hostLastReadTime, hostAnchorAngle, hostAnchorStoppingTrail;
-            public float hostKeepaliveAt;
+            public float hostKeepaliveAt, hostResumeAt;
             public byte hostAnchorFlags;
             public ushort hostAnchorSpriteId;
             public Vector2 clientSmoothVel;
@@ -1276,19 +1276,31 @@ namespace EtgMultiplayer
             float gameDelta = BraveTime.DeltaTime;
             if (!(gameDelta > 0f))
             {
+                if (!state.hostPaused)
+                    state.hostKeepaliveAt = now + (state.id % 16u) * (HostProjectileKeepaliveSeconds / 16f);
                 state.hostPaused = true;
+                state.hostResumeAt = 0f;
                 state.hostAnchorTime += now - state.hostLastReadTime;
                 state.hostLastReadTime = now;
-                return false;
+                return now >= state.hostKeepaliveAt;
             }
             state.hostLastReadPos = (Vector2)state.position;
             state.hostLastReadTime = now;
-            if (state.hostPaused) { state.hostPaused = false; return true; }
-            if (state.hostSendCount < 1) return true;
             bool velocityChanged = (state.velocity - state.hostAnchorVel).sqrMagnitude > 0.0625f;
-            if (state.hostSendCount == 1 && velocityChanged)
+            if (state.hostSendCount < 1 || (state.hostSendCount == 1 && velocityChanged))
             {
-                state.hostConfirmSend = true;
+                state.hostPaused = false;
+                state.hostResumeAt = 0f;
+                state.hostConfirmSend = state.hostSendCount == 1;
+                return true;
+            }
+            if (state.hostPaused)
+            {
+                if (state.hostResumeAt <= 0f)
+                    state.hostResumeAt = now + (state.id % 16u) * (HostProjectileKeepaliveSeconds / 16f);
+                if (now < state.hostResumeAt) return false;
+                state.hostPaused = false;
+                state.hostResumeAt = 0f;
                 return true;
             }
             // 单弹上限 30 Hz（距上次发包 >= 33 ms 才允许下一次纠偏发包），防止高刷检测在弹幕海下爆包。
@@ -1317,13 +1329,13 @@ namespace EtgMultiplayer
             Vector2 pos = (Vector2)state.position;
             if (state.hostSendCount == 0 || BraveTime.DeltaTime > 0f)
                 state.hostAnchorVel = state.velocity;
-            state.hostSendCount++;
+            if (state.hostSendCount == 0 || BraveTime.DeltaTime > 0f) state.hostSendCount++;
             state.hostAnchorPos = pos;
             state.hostAnchorTime = now;
-            float phase = (state.id % 16u) * (HostProjectileKeepaliveSeconds / 16f);
-            state.hostKeepaliveAt = (float)((Math.Floor((now - phase) / HostProjectileKeepaliveSeconds) + 1.0)
-                * HostProjectileKeepaliveSeconds + phase);
-            if (state.hostKeepaliveAt - now < 0.0329f) state.hostKeepaliveAt += HostProjectileKeepaliveSeconds;
+            float interval = BraveTime.DeltaTime > 0f ? HostProjectileKeepaliveSeconds : 2f;
+            float phase = (state.id % 16u) * (interval / 16f);
+            state.hostKeepaliveAt = (float)((Math.Floor((now - phase) / interval) + 1.0) * interval + phase);
+            if (state.hostKeepaliveAt - now < 0.0329f) state.hostKeepaliveAt += interval;
             state.hostLastReadPos = pos;
             state.hostLastReadTime = now;
             state.hostAnchorAngle = state.angle;
@@ -1338,7 +1350,7 @@ namespace EtgMultiplayer
             Projectile projectile = state.projectile;
             state.position = projectile.transform.position;
             state.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
-            state.velocity *= Time.unscaledDeltaTime > 0f ? BraveTime.DeltaTime / Time.unscaledDeltaTime : 0f;
+            state.velocity *= BraveTime.DeltaTime > 0f ? Time.timeScale : 0f;
             state.damage = projectile.baseData.damage;
             state.damageTypes = projectile.damageTypes;
             state.angle = projectile.transform.eulerAngles.z;
@@ -1392,6 +1404,12 @@ namespace EtgMultiplayer
             if (!IsFinite(real)) return;
             float goal = real - ProjectileMotionHistory.Delay;
             if (replicaPresentationTime < 0f || replicaPresentationTime > goal + 1f)
+            {
+                replicaPresentationTime = goal;
+                return;
+            }
+            if (!(BraveTime.DeltaTime > 0f)) return;
+            if (Math.Abs(replicaPresentationTime - goal) > 1f)
             {
                 replicaPresentationTime = goal;
                 return;
@@ -2169,6 +2187,18 @@ namespace EtgMultiplayer
             return CreateRemoteProjectileCore(state, false);
         }
 
+        private static Vector2 InitialRemoteProjectileVelocity(NetworkProjectile state, Vector3 position)
+        {
+            if (!(BraveTime.DeltaTime > 0f) || !(Time.timeScale > 0f)) return Vector2.zero;
+            Vector2 velocity = state.velocity / Time.timeScale;
+            float nextX = position.x + velocity.x * BraveTime.DeltaTime;
+            float nextY = position.y + velocity.y * BraveTime.DeltaTime;
+            if (!SourceClock.Legacy && replicaJumpCap)
+                state.clock.ClampCorrection(ref nextX, ref nextY, position.x, position.y,
+                    state.motion.RecentSpeed(), Time.unscaledDeltaTime, state.velocity.magnitude);
+            return new Vector2(nextX - position.x, nextY - position.y) / BraveTime.DeltaTime;
+        }
+
         // #248 F3：创建路径核心；staged=true 时创建后隐藏、写 prepared 表（不进 live），
         // staged=false 逐字保持现行行为。调用方随后按组账本 prepare/commit。
         private bool CreateRemoteProjectileCore(NetworkProjectile state, bool staged)
@@ -2284,7 +2314,12 @@ namespace EtgMultiplayer
                 // Register before native initialization, so failure can retire the
                 // exact projection rather than leave an untracked dangerous object.
                 state.createdAt = Time.unscaledTime;
-                state.clientSmoothVel = state.velocity;
+                Vector2 nativeVelocity = BraveTime.DeltaTime > 0f && Time.timeScale > 0f
+                    ? state.velocity / Time.timeScale : Vector2.zero;
+                Vector2 initialVelocity = staged
+                    ? nativeVelocity
+                    : InitialRemoteProjectileVelocity(state, spawnPosition);
+                state.clientSmoothVel = initialVelocity;
                 state.clientSnapped = false;
                 state.clientHasPendingSample = false;
                 state.clientPendingSampleTime = 0f;
@@ -2339,7 +2374,7 @@ namespace EtgMultiplayer
                 projectile.baseData.damage = state.damage;
                 projectile.damageTypes = state.damageTypes;
                 projectile.baseData.range = 10000f;
-                projectile.baseData.speed = state.velocity.magnitude;
+                projectile.baseData.speed = nativeVelocity.magnitude;
                 projectile.collidesWithPlayer = (state.flags & 2) != 0;
                 ApplyBelloProjectileOwner(state);
                 projectile.collidesWithEnemies = false;
@@ -2416,7 +2451,8 @@ namespace EtgMultiplayer
                     Collider[] replicaColliders = go.GetComponentsInChildren<Collider>(true);
                     for (int i = 0; i < replicaColliders.Length; i++) replicaColliders[i].enabled = false;
                 }
-                projectile.specRigidbody.Velocity = visualOnlyReplicas ? Vector2.zero : state.velocity;
+                projectile.specRigidbody.Velocity = visualOnlyReplicas ? Vector2.zero : initialVelocity;
+                state.committedFrame = Time.frameCount;
                 if (visualOnlyReplicas)
                 {
                     projectile.specRigidbody.enabled = false;
@@ -3274,18 +3310,8 @@ namespace EtgMultiplayer
             float x, y, z;
             state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
                 state.velocity.x, state.velocity.y, out x, out y, out z);
-            float vx = 0f, vy = 0f;
-            if (BraveTime.DeltaTime > 0f)
-            {
-                float nextX = x + state.velocity.x * Time.unscaledDeltaTime;
-                float nextY = y + state.velocity.y * Time.unscaledDeltaTime;
-                if (!SourceClock.Legacy && replicaJumpCap)
-                    state.clock.ClampCorrection(ref nextX, ref nextY, x, y,
-                        state.motion.RecentSpeed(), Time.unscaledDeltaTime, state.velocity.magnitude);
-                vx = (nextX - x) / BraveTime.DeltaTime;
-                vy = (nextY - y) / BraveTime.DeltaTime;
-            }
-            state.clientSmoothVel = new Vector2(vx, vy);
+            Vector2 initialVelocity = InitialRemoteProjectileVelocity(state, new Vector3(x, y, z));
+            state.clientSmoothVel = initialVelocity;
             state.clientSnapped = false;
             state.clientHasPendingSample = false;
             state.clientPendingSampleTime = 0f;
@@ -3301,7 +3327,7 @@ namespace EtgMultiplayer
             projectile.specRigidbody.AddCollisionLayerIgnoreOverride(CollisionMask.LayerToMask(
                 CollisionLayer.HighObstacle, CollisionLayer.LowObstacle, CollisionLayer.EnemyCollider,
                 CollisionLayer.EnemyHitBox));
-            projectile.specRigidbody.Velocity = new Vector2(vx, vy);
+            projectile.specRigidbody.Velocity = initialVelocity;
             projectile.specRigidbody.Reinitialize();
             RestorePreparedHideRenderers(hide);
             ApplyProjectileVisual(state);
