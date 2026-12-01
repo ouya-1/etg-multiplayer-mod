@@ -126,8 +126,9 @@ namespace EtgMultiplayer
 
         private void ApplyMeduziProjectileVisual(uint id, Projectile projectile)
         {
+            if (meduziProjectilePending.Count == 0 || projectile == null) return;
             byte[] packet;
-            if (projectile == null || !meduziProjectilePending.TryGetValue(id, out packet)) return;
+            if (!meduziProjectilePending.TryGetValue(id, out packet)) return;
             if (packet[16] == MeduziPresentationWire.ProjectileUv)
             {
                 UVScrollTriggerableInitializer scroll = projectile.GetComponent<UVScrollTriggerableInitializer>();

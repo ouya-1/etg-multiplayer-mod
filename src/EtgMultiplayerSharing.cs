@@ -109,6 +109,14 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private static bool IsSecretRoom(RoomHandler room)
+        {
+            if (room == null) return false;
+            return room.WasEverSecretRoom
+                || room.secretRoomManager != null
+                || (room.area != null && room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.SECRET);
+        }
+
         private static bool IsOpenedSecretRoom(RoomHandler room)
         {
             if (room == null) return false;

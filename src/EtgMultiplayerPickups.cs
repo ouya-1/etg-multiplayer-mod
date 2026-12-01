@@ -330,6 +330,7 @@ namespace EtgMultiplayer
             else if (spawningSharedPickup) gate = "spawning";
             else if (pickup == null) gate = "null-pickup";
             else if (debris == null) gate = "null-debris";
+            else if (IsOwnedOrNonGroundPickup(pickup)) gate = "owned-or-non-ground";
             if (gate == null)
             {
                 GameManager gm = GameManager.Instance;
@@ -997,21 +998,10 @@ namespace EtgMultiplayer
                 && GameManager.Instance.Dungeon.data != null)
             {
                 RoomHandler spawnRoom = position.GetAbsoluteRoom();
-                if (IsOpenedSecretRoom(spawnRoom))
+                if (IsSecretRoom(spawnRoom))
                 {
-                    PickupObject[] locals = UnityEngine.Object.FindObjectsOfType<PickupObject>();
-                    for (int i = 0; i < locals.Length; i++)
-                    {
-                        PickupObject localDup = locals[i];
-                        if (localDup == null || localDup == pickup || localDup.IsBeingSold
-                            || localDup is CurrencyPickup) continue;
-                        int localId = localDup.GetInstanceID();
-                        if (netPickupsByObject.ContainsKey(localId) || pendingLocalDrops.ContainsKey(localId)
-                            || retiredPickupObjects.Contains(localId) || coinIdByObject.ContainsKey(localId)
-                            || ContainsAnnouncedCoin(localId)) continue;
-                        if (((Vector2)localDup.transform.position - position).sqrMagnitude <= 1.0f)
-                            DestroyGroundPickup(localDup, "secret-room-preplaced");
-                    }
+                    RecordClientSecretRoomSpawn(position, state.pickupId);
+                    CleanupClientSecretRoomPrePlacedDuplicates(position, state.pickupId, pickup);
                 }
             }
             if (debris.Static) AlignSharedPickup(entry);

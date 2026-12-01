@@ -283,6 +283,100 @@ namespace EtgMultiplayer
             public bool clientHasPendingSample;
             public float clientVisualAngle;
             public bool clientVisualAngleInit;
+            public bool visualPrimed;
+            public byte appliedFlags;
+            public float appliedDamage;
+            public CoreDamageTypes appliedDamageTypes;
+            public Vector2 appliedScale;
+            public float appliedAngle;
+            public float appliedStoppingTrailLifetime;
+            public bool appliedStoppingTrail;
+        }
+
+        private const int MaxPooledNetworkProjectiles = 512;
+        private readonly Stack<NetworkProjectile> clientProjectileStatePool = new Stack<NetworkProjectile>();
+
+        private NetworkProjectile RentClientNetworkProjectile()
+        {
+            if (clientProjectileStatePool.Count > 0)
+            {
+                NetworkProjectile reused = clientProjectileStatePool.Pop();
+                reused.scale = Vector2.one;
+                reused.committedFrame = -1;
+                reused.silenceFrame = -1;
+                return reused;
+            }
+            return new NetworkProjectile();
+        }
+
+        private void ReturnClientNetworkProjectile(NetworkProjectile state)
+        {
+            if (state == null || !IsClient) return;
+            uint id = state.id;
+            if (remoteProjectiles.ContainsKey(id) || pendingProjectiles.ContainsKey(id)
+                || preparedProjectiles.ContainsKey(id) || hostProjectiles.ContainsKey(id))
+                return;
+            state.id = 0u;
+            state.projectile = null;
+            state.owner = 0;
+            state.destroyAudioPosted = false;
+            state.kind = 0;
+            state.template = 0;
+            state.module = 0;
+            state.variant = 0;
+            state.flags = 0;
+            state.position = Vector3.zero;
+            state.velocity = Vector2.zero;
+            state.damage = 0f;
+            state.damageTypes = (CoreDamageTypes)0;
+            state.spriteId = 0;
+            state.angle = 0f;
+            state.scale = Vector2.one;
+            state.stoppingTrailLifetime = 0f;
+            state.sequence = 0u;
+            state.sourceMillis = 0u;
+            state.birthGroupKey = 0u;
+            state.birthBatchPending = false;
+            state.clock = default(SourceSampleClock);
+            state.clockCalibration = 0;
+            state.committedFrame = -1;
+            state.silence = 0f;
+            state.silenceFrame = -1;
+            state.relocateFrame = false;
+            state.reflection = null;
+            state.reflectionObservation = default(ProjectileReflectionObservation);
+            state.reflectionAgunim = null;
+            state.reflectionAppliedTo = null;
+            state.reflectionComponentsRestored = false;
+            state.reflectionMotionRestored = false;
+            state.reflectionLease = null;
+            state.reflectionLeaseChannel = null;
+            state.reflectionLeaseProjectile = null;
+            state.reflectionLeaseAttemptAt = 0f;
+            state.reflectionLeaseRetired = false;
+            state.lastPacket = 0f;
+            state.receivedAt = 0f;
+            state.createdAt = 0f;
+            state.motion = default(ProjectileMotionHistory);
+            state.terminalEffects = 0;
+            state.terminalCollision = null;
+            state.terminalExplosion = null;
+            state.clientSmoothVel = Vector2.zero;
+            state.clientSnapped = false;
+            state.clientPendingSampleTime = 0f;
+            state.clientHasPendingSample = false;
+            state.clientVisualAngle = 0f;
+            state.clientVisualAngleInit = false;
+            state.visualPrimed = false;
+            state.appliedFlags = 0;
+            state.appliedDamage = 0f;
+            state.appliedDamageTypes = (CoreDamageTypes)0;
+            state.appliedScale = Vector2.zero;
+            state.appliedAngle = 0f;
+            state.appliedStoppingTrailLifetime = 0f;
+            state.appliedStoppingTrail = false;
+            if (clientProjectileStatePool.Count < MaxPooledNetworkProjectiles)
+                clientProjectileStatePool.Push(state);
         }
 
         private sealed class RemoteProjectileExplosion
@@ -1575,7 +1669,7 @@ namespace EtgMultiplayer
                     if (!pendingProjectiles.TryGetValue(queued[i], out state)) continue;
                     if (state.birthGroupKey != 0u || preparedProjectiles.ContainsKey(state.id)) continue;
                     ordinaryProcessed++;
-                    if (state.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > PendingProjectileExpirySeconds) { pendingProjectiles.Remove(state.id); continue; }
+                    if (state.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > PendingProjectileExpirySeconds) { pendingProjectiles.Remove(state.id); ReturnClientNetworkProjectile(state); continue; }
                     // R5 (plan 8.2.3/8.2.6): a snapshot refresh must not extend
                     // the life of a spawn whose template never arrived.  The
                     // window is measured from the first sighting and ends with
@@ -1596,12 +1690,14 @@ namespace EtgMultiplayer
                         // 别把它塞进 `missingEnemyIds` 让权威端去查一个不存在的敌人。
                         if (!IsTrapOwner(state.owner)) missingEnemyIds.Add(state.owner);
                         else trapBulletIndexMisses++;
+                        ReturnClientNetworkProjectile(state);
                         continue;
                     }
                     if (decision == PendingProjectilePolicy.Decision.DropOverflow)
                     {
                         pendingProjectiles.Remove(state.id);
                         pendingProjectileOverflowDrops++;
+                        ReturnClientNetworkProjectile(state);
                         continue;
                     }
                     if (!templateResolved) { pendingProjectileTemplateRetries++; continue; }
@@ -1926,7 +2022,7 @@ namespace EtgMultiplayer
                     || pendingProjectiles.TryGetValue(id, out previous)
                     || preparedProjectiles.TryGetValue(id, out previous);
                 if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
-                NetworkProjectile state = existed ? previous : new NetworkProjectile();
+                NetworkProjectile state = existed ? previous : (IsClient ? RentClientNetworkProjectile() : new NetworkProjectile());
                 if (!existed)
                 {
                     state.receivedAt = Time.unscaledTime;
@@ -1943,7 +2039,7 @@ namespace EtgMultiplayer
                     if (state.clockCalibration != projectileSourceOffset.Recalibrations)
                     {
                         state.clockCalibration = projectileSourceOffset.Recalibrations;
-                        state.motion = new ProjectileMotionHistory();
+                        state.motion = default(ProjectileMotionHistory);
                         state.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
                     }
                     if (relocated)
@@ -2325,6 +2421,8 @@ namespace EtgMultiplayer
                 state.clientPendingSampleTime = 0f;
                 state.clientVisualAngle = state.angle;
                 state.clientVisualAngleInit = true;
+                state.visualPrimed = false;
+                state.appliedStoppingTrail = false;
                 state.projectile = projectile;
                 if (staged)
                 {
@@ -2564,26 +2662,54 @@ namespace EtgMultiplayer
         {
             Projectile projectile = state.projectile;
             if (projectile == null) return;
-            projectile.IsReflectedBySword = (state.flags & 0x40) != 0;
-            projectile.baseData.damage = state.damage;
-            projectile.damageTypes = state.damageTypes;
+            bool primed = state.visualPrimed;
+            if (!primed || ((state.flags ^ state.appliedFlags) & 0x40) != 0)
+                projectile.IsReflectedBySword = (state.flags & 0x40) != 0;
+            if (!primed || state.appliedDamage != state.damage)
+            {
+                projectile.baseData.damage = state.damage;
+                state.appliedDamage = state.damage;
+            }
+            if (!primed || state.appliedDamageTypes != state.damageTypes)
+            {
+                projectile.damageTypes = state.damageTypes;
+                state.appliedDamageTypes = state.damageTypes;
+            }
             bool collidesWithPlayer = (state.flags & 2) != 0;
             if (projectile.collidesWithPlayer != collidesWithPlayer)
             {
                 projectile.collidesWithPlayer = collidesWithPlayer;
                 projectile.UpdateCollisionMask();
             }
-            ApplyProjectileReflectionComponents(state);
+            if (state.reflection != null) ApplyProjectileReflectionComponents(state);
             ApplyMeduziProjectileVisual(state.id, projectile);
             if (hosting) CaptureMeduziProjectileVisual(state.id, projectile);
-            ProjectileTrailRendererController trailController = projectile.TrailRendererController;
-            if ((state.flags & 0x10) != 0 && trailController != null && trailController.customTrailRenderer != null)
+            if ((state.flags & 0x10) != 0)
             {
-                projectileTrailStoppingField.SetValue(trailController, true);
-                trailController.customTrailRenderer.lifeTime = state.stoppingTrailLifetime;
-                trailController.customTrailRenderer.emit = (state.flags & 0x20) != 0;
+                ProjectileTrailRendererController trailController = projectile.TrailRendererController;
+                if (trailController != null && trailController.customTrailRenderer != null)
+                {
+                    if (!state.appliedStoppingTrail)
+                    {
+                        projectileTrailStoppingField.SetValue(trailController, true);
+                        state.appliedStoppingTrail = true;
+                    }
+                    if (!primed || state.appliedStoppingTrailLifetime != state.stoppingTrailLifetime)
+                    {
+                        trailController.customTrailRenderer.lifeTime = state.stoppingTrailLifetime;
+                        state.appliedStoppingTrailLifetime = state.stoppingTrailLifetime;
+                    }
+                    bool emit = (state.flags & 0x20) != 0;
+                    if (!primed || ((state.appliedFlags & 0x20) != 0) != emit)
+                        trailController.customTrailRenderer.emit = emit;
+                }
             }
-            if (projectile.sprite == null || projectile.sprite.Collection == null) return;
+            if (projectile.sprite == null || projectile.sprite.Collection == null)
+            {
+                state.appliedFlags = state.flags;
+                state.visualPrimed = true;
+                return;
+            }
             float visualAngle = state.angle;
             if (state.clientVisualAngleInit)
             {
@@ -2597,14 +2723,26 @@ namespace EtgMultiplayer
             }
             state.clientVisualAngle = visualAngle;
             state.clientVisualAngleInit = true;
-            projectile.transform.rotation = Quaternion.Euler(0f, 0f, visualAngle);
+            if (!primed || Mathf.Abs(visualAngle - state.appliedAngle) > 0.001f)
+            {
+                projectile.transform.rotation = Quaternion.Euler(0f, 0f, visualAngle);
+                state.appliedAngle = visualAngle;
+            }
             if (state.spriteId < projectile.sprite.Collection.spriteDefinitions.Length
                 && projectile.sprite.spriteId != state.spriteId) projectile.sprite.spriteId = state.spriteId;
-            projectile.sprite.scale = new Vector3(state.scale.x, state.scale.y, 1f);
-            projectile.sprite.FlipX = (state.flags & 4) != 0;
-            projectile.sprite.FlipY = (state.flags & 8) != 0;
+            if (!primed || state.appliedScale.x != state.scale.x || state.appliedScale.y != state.scale.y)
+            {
+                projectile.sprite.scale = new Vector3(state.scale.x, state.scale.y, 1f);
+                state.appliedScale = state.scale;
+            }
+            bool flipX = (state.flags & 4) != 0;
+            if (!primed || projectile.sprite.FlipX != flipX) projectile.sprite.FlipX = flipX;
+            bool flipY = (state.flags & 8) != 0;
+            if (!primed || projectile.sprite.FlipY != flipY) projectile.sprite.FlipY = flipY;
             if ((state.flags & 1) != 0 && !projectile.IsBlackBullet) projectile.BecomeBlackBullet();
             else if ((state.flags & 1) == 0 && projectile.IsBlackBullet) projectile.ReturnFromBlackBullet();
+            state.appliedFlags = state.flags;
+            state.visualPrimed = true;
         }
 
         private void HandleProjectileRemove(byte[] packet)
@@ -2661,7 +2799,11 @@ namespace EtgMultiplayer
             RetireMineFlayerTrail(id);
             ForgetMeduziProjectileVisual(id);
             pendingProjectiles.Remove(id);
-            if (!known || !remoteProjectiles.TryGetValue(id, out state)) return;
+            if (!known || !remoteProjectiles.TryGetValue(id, out state))
+            {
+                ReturnClientNetworkProjectile(pending);
+                return;
+            }
             if (state.createdAt > 0f) PerfDangerTerminal((Time.unscaledTime - state.createdAt) * 1000.0);
             // Retire the reflection identity while the mapping is still readable:
             // the host did tell us about this projectile, so it must remain a
@@ -2683,6 +2825,7 @@ namespace EtgMultiplayer
             if (retired != null && !TryReturnProjectileToPool(retired))
                 UnityEngine.Object.Destroy(retired.gameObject);
             remoteProjectiles.Remove(id);
+            ReturnClientNetworkProjectile(state);
         }
 
         // #70: bounded "removal before create" markers. The capacity + 2s deadline keep a long
@@ -2891,6 +3034,7 @@ namespace EtgMultiplayer
             enemyScriptOwners.Clear();
             meduziBankCaptureLogs.Clear();
             pendingProjectiles.Clear();
+            clientProjectileStatePool.Clear();
             ResetFloorProjectileList(scratchLiveProjectiles);
             ResetFloorProjectileList(scratchRemovedProjectiles);
             ResetFloorProjectileList(scratchRemoteProjectileStates);
@@ -3209,6 +3353,7 @@ namespace EtgMultiplayer
                 if (removedProjectileIds.Contains(id))
                 {
                     pendingProjectiles.Remove(id);
+                    ReturnClientNetworkProjectile(state);
                     continue;
                 }
                 if (PrepareRemoteProjectile(state)) preparedNow++;
@@ -3465,6 +3610,7 @@ namespace EtgMultiplayer
                 if (destroy) UnityEngine.Object.Destroy(projectile.gameObject);
                 else if (!TryReturnProjectileToPool(projectile)) UnityEngine.Object.Destroy(projectile.gameObject);
             }
+            ReturnClientNetworkProjectile(state);
         }
 
         private void ClearBirthGroupState()

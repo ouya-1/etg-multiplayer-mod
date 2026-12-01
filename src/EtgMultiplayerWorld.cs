@@ -35,6 +35,31 @@ namespace EtgMultiplayer
         private long envFloorGoopOpRejects;
         private long envelopeOriginRejects;
         private long envelopedPosePacketsIn;
+        // Borrowed scratch table for synchronous inner-payload dispatch inside HandleWorldEnvelope.
+        // Separate from coalescedRealtimeBuffers so 0x0F -> 0x2C -> 0x30/0x10 never aliases.
+        private readonly byte[][] envelopeBorrowBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
+
+        private static bool CanBorrowEnvelopeInner(byte innerType)
+        {
+            return innerType == 0x30    // MsgProjectileSnapshot
+                || innerType == 0x77    // MsgPlayerShots
+                || innerType == 0x10    // MsgEnemySnap
+                || innerType == 0x2C    // StateFrameCoalesceWire.Message
+                || innerType == 0x31    // MsgProjectileRemove
+                || innerType == 0xF5;   // PastSceneWire.Message
+        }
+
+        private byte[] BorrowEnvelopeInnerBuffer(int length)
+        {
+            if (length < 0 || length >= envelopeBorrowBuffers.Length) return new byte[length];
+            byte[] buffer = envelopeBorrowBuffers[length];
+            if (buffer == null)
+            {
+                buffer = new byte[length];
+                envelopeBorrowBuffers[length] = buffer;
+            }
+            return buffer;
+        }
         // Lifecycle bounds for the enemy caches (plan 6.4 / 7.1): every dedup set,
         // pending slot and tombstone needs a cap and an expiry, and a tombstone may
         // not be thrown away just because a cap was reached while a late packet can
@@ -757,7 +782,18 @@ namespace EtgMultiplayer
             }
             byte[] inner;
             if (ShotRecordLayout.IsPacked(packet, innerType))
-                inner = ShotRecordLayout.Expand(packet, innerType);
+            {
+                int expandedLength = ShotRecordLayout.ExpandedLength(packet, innerType);
+                inner = CanBorrowEnvelopeInner(innerType) && expandedLength <= WireProtocol.MaxInnerPayload
+                    ? BorrowEnvelopeInnerBuffer(expandedLength)
+                    : new byte[expandedLength];
+                ShotRecordLayout.ExpandInto(packet, innerType, inner);
+            }
+            else if (CanBorrowEnvelopeInner(innerType) && envelope.InnerLength <= WireProtocol.MaxInnerPayload)
+            {
+                inner = BorrowEnvelopeInnerBuffer(envelope.InnerLength);
+                Buffer.BlockCopy(packet, WorldEnvelopeSize, inner, 0, envelope.InnerLength);
+            }
             else
             {
                 inner = new byte[envelope.InnerLength];

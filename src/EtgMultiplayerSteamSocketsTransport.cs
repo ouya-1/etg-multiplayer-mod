@@ -37,7 +37,7 @@ using System.Text;
 
 namespace EtgMultiplayer
 {
-    internal sealed class SteamSocketsTransport : ISteamPeerTransport, IReadySendBatch, IPeerCongestionProbe
+    internal sealed class SteamSocketsTransport : ISteamPeerTransport, IReadySendBatch, IPeerCongestionProbe, IPacketRecycler
     {
         // ---- SDK 连接状态（`steamnetworkingtypes.h` 的 `ESteamNetworkingConnectionState` 数值）----
         private const int StateNone = 0;
@@ -369,6 +369,7 @@ namespace EtgMultiplayer
         // 每次查询只重写 structSize / contextToken / connection。旧 Mono 的 GC 不值得被 1Hz 查询喂。
         // 不能是 readonly：`EgmNetConnectionStats` 是**结构**，只读字段既不能整体 ref、也不能改成员。
         private EgmNetConnectionStats statsScratch = new EgmNetConnectionStats();
+        private readonly ReceivedPacketPool packetPool = new ReceivedPacketPool();
 
         internal SteamSocketsTransport(EgmNetExports exports, ulong contextToken, Func<double> clock)
         {
@@ -1049,10 +1050,9 @@ namespace EtgMultiplayer
                     continue;
                 }
 
-                byte[] data = new byte[copied];
+                ReceivedPacket item = packetPool.Rent(copied);
+                byte[] data = item.buffer;
                 Array.Copy(receiveBuffers[i], 0, data, 0, copied);
-
-                ReceivedPacket item = new ReceivedPacket();
                 item.sender = null;          // Steam 连接没有 IP 形状；sender 只是 UDP 兼容字段
                 // 归属只用这条记录：`PeerOf(rawHandle)` 只看句柄，句柄复用时会指向另一条连接。
                 item.peer = record.Peer;
@@ -1060,7 +1060,6 @@ namespace EtgMultiplayer
                 item.lane = receiveSlots[i].lane;
                 item.synthetic = false;
                 item.receivedAt = ReceiveTimestamp(receiveSlots[i].timeReceivedUsec);
-                item.buffer = data;
                 item.offset = 0;
                 item.count = copied;
                 pendingPackets.Enqueue(item);
@@ -1431,6 +1430,7 @@ namespace EtgMultiplayer
                 byPeerId.Clear();
                 events.Clear();
                 pendingPackets.Clear();
+                packetPool.Clear();
 
                 for (int i = 0; i < receiveBufferPins.Length; ++i)
                 {
@@ -1441,6 +1441,12 @@ namespace EtgMultiplayer
 
                 state = TransportState.Closed;
             }
+        }
+
+        public void RecycleReceivedPacket(ReceivedPacket packet)
+        {
+            if (disposed) return;
+            packetPool.RecycleReceivedPacket(packet);
         }
 
         // ------------------------------------------------------------------ 事件处理
