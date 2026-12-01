@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-02 v0.388.2 正式发行
+
+- 覆盖自 `v0.388.1` 起合入的 **PR #2086**（#2082 隐藏房护甲/空响弹拾取共享、#2083 主机已装备物品不误在隐藏房通道掉落、#2084 客机挑战祭坛激活与注销清理、#2085 弹幕海 GC/CPU 减卡）与 **PR #2090**（#2087 `teammateShots` 对象池与外观脏门控 + 全反弹武器分段拐点接力 + 高密度降频、#2088 `0x3C` 撞墙特效合并限流、#2089 Goop `OpRing minRadius=0` 与换层定义自愈）。产品 `0.388.2` / `compat=388` / `wire=255`；tag `v0.388.2` 固定 `6796f54e8c1eb1518b3295ba3bcb1689c14f0c33`，[大白话发布说明](RELEASE-v0.388.2.md)。
+- 依据 `build/release-v0.388.1/EtG-Multiplayer-v0.388.1-full-20261201.zip`（原生桥 ABI 5 / `buildId=2026112704` 未重建）；插件编译 `BUILD-OK NOT-DEPLOYED`（0 错误）；`test_playtest_20261201_regressions.ps1`（32/0）、`test_bouncy_shot_perf_goop.ps1`（25/0）、`test_version_badge.ps1`（42/0）与 `tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项、Gitea 下载回读 `Verify` 460 项均通过。
+- Release `id=28`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.2/EtG-Multiplayer-v0.388.2.zip)（asset 66，2,953,496B）与[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.2/EtG-Multiplayer-v0.388.2-full-20261202.zip)（asset 67，3,549,270B）；未永久部署到正式插件目录。
+
 ## 2026-12-01 v0.388.1 正式发行
 
 - 修复 `v0.388.0` 前厅快照 `0xA6` byte[145]（`lobbySteamOriginMask`）校验拒绝导致的两个联机阻塞 Bug（局域网客机只能看到自己、Steam 与局域网均无法进第 1 层且无 `1/3` 提示），并完成多人联机菜单、大厅/浏览器/暂停退出、原生按键设置与冲突提示、F8/F9 控制面板、掉落物/50 项 NPC 交互物图鉴与 HUD/结算界面的中英文本地化。产品 `0.388.1` / `compat=388` / `wire=255`；tag `v0.388.1` 固定 `b3bdbf90ee918b1c713c400400071ff99a756b30`，[说明](RELEASE-v0.388.1.md)。

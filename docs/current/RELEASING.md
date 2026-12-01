@@ -4,6 +4,12 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
+## 2026-12-02 v0.388.2正式发行
+
+- 覆盖自 `v0.388.1` 起合入的 **PR #2086**（#2082–#2085）与 **PR #2090**（#2087–#2089），兼容代 **388 / wire255**，tag `v0.388.2` 固定 `6796f54e8c1eb1518b3295ba3bcb1689c14f0c33`。[发布说明（大白话版）](RELEASE-v0.388.2.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026112704`（未重建）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026112704`，`PreviousFullZip` 传 `build/release-v0.388.1/EtG-Multiplayer-v0.388.1-full-20261201.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误；回归测试 `32/0`、`25/0`、`42/0` 与 `Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=28` 先以 `draft=true`、`prerelease=false` 创建并上传 asset 66（`EtG-Multiplayer-v0.388.2.zip`，2,953,496B）与 asset 67（`EtG-Multiplayer-v0.388.2-full-20261202.zip`，3,549,270B），下载复验通过后再公开并核对 `README.md` 首页三条链接完全一致。
+
 ## 2026-12-01 v0.388.1正式发行
 
 - 修复 `v0.388.0` 混联大厅显示与进 1 层阻塞并补全完整中英文本地化，兼容代 **388 / wire255**，tag `v0.388.1` 固定 `b3bdbf90ee918b1c713c400400071ff99a756b30`。[发布说明](RELEASE-v0.388.1.md)。
