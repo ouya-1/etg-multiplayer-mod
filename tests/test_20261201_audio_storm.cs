@@ -96,6 +96,113 @@ public static partial class AudioCaptureTests
         return transmissions;
     }
 
+    private static void AudioImmediateReceiptAndPlayback(bool uplink, bool heldPlayback)
+    {
+        EtgMultiplayerPlugin receiver = uplink ? New() : Client();
+        if (uplink) receiver.FixturePeer(1, false);
+        else Set(receiver, "mySlot", (byte)2);
+        AkSoundEngine.ResetPlaybackFixture();
+        int activityQueries = AkSoundEngine.audio20261201Queries;
+        Action<byte[]> receive = delegate(byte[] bytes) {
+            EtgMultiplayerPlugin.Instance = receiver;
+            if (uplink) Invoke(receiver, "HandleAuthoredAudioUplink", bytes, receiver.FixtureConnection(1));
+            else Feed(receiver, bytes);
+            Require(AkSoundEngine.calls == 0 && AkSoundEngine.registered.Count == 0
+                && AkSoundEngine.positions.Count == 0 && AkSoundEngine.switches.Count == 0
+                && AkSoundEngine.stopped.Count == 0 && AkSoundEngine.unregistered.Count == 0
+                && AkSoundEngine.audio20261201Queries == activityQueries, "receive-only-admits-and-acks-no-wwise");
+        };
+        var sender = new AuthoredAudioDeliverySender(2077UL, ResidualRevision);
+        byte[] packet; ulong sequence;
+        Require(sender.TryBorrowSend(0f, out sequence, out packet) && sequence == 0);
+        sender.Sent(sequence, 0f, true);
+        receive(packet);
+        Require(receiver.fixtureSent.Count == 1);
+        AuthoredAudioDeliveryWire.Frame ack = ResidualRead(receiver.fixtureSent[0]);
+        Require(ack.Kind == AuthoredAudioDeliveryWire.Ack && ack.Stream == sender.Stream && ack.Sequence == 0
+            && sender.Acknowledge(ack.Stream, ack.Sequence), "open-ack-before-playback-tick");
+        receiver.fixtureSent.Clear();
+        AuthoredAudioDeliveryInbox inbox;
+        if (uplink)
+        {
+            object endpoint = ((IDictionary)Get(receiver, "authoredAudioUplinks"))[new PeerHandle { id = 1 }];
+            inbox = (AuthoredAudioDeliveryInbox)Member(endpoint, "inbox");
+        }
+        else inbox = (AuthoredAudioDeliveryInbox)Get(receiver, "authoredAudioInbox");
+        const int total = 64;
+        Require(AuthoredAudioDeliverySender.Capacity == total);
+        for (int index = 1; index <= total; index++)
+        {
+            AuthoredAudioDeliveryWire.Frame frame = ResidualBuildFrame(AuthoredAudioDeliveryWire.Event, 5,
+                1, 149, sender.Stream, sender.NextSequence, (ulong)index, 1UL, heldPlayback ? 1UL : (ulong)index,
+                "s1:g149:t1", "Play_WPN_review2076_" + index);
+            frame.X = index;
+            Require(sender.EnqueueOwned(ResidualEncode(frame)));
+        }
+        Require(sender.Count == total && !sender.CanEnqueue);
+        for (int index = 1; index <= total; index++)
+        {
+            Require(sender.TryBorrowSend(1f, out sequence, out packet) && sequence == (ulong)index);
+            sender.Sent(sequence, 1f, true);
+            receive(packet);
+            Require(receiver.fixtureSent.Count == index && inbox.Count == index, "one-ack-per-admitted-frame-before-playback");
+            ack = ResidualRead(receiver.fixtureSent[index - 1]);
+            Require(ack.Kind == AuthoredAudioDeliveryWire.Ack && ack.Stream == sender.Stream && ack.Sequence == sequence
+                && sender.Acknowledge(ack.Stream, ack.Sequence), "receive-ack-identifies-exact-sent-frame");
+            Require(sender.Count == total - index, "immediate-ack-releases-sender-window");
+        }
+        Require(inbox.Count == total && sender.Count == 0 && sender.CanEnqueue);
+        Require(!sender.TryBorrowSend(1.3f, out sequence, out packet), "received-backlog-does-not-retransmit-at-250ms");
+        receiver.fixtureSent.Clear();
+        int mainBudget = (int)Plugin.GetField("AuthoredAudioPlaybackBudget",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetRawConstantValue();
+        int holdBudget = (int)Plugin.GetField("AuthoredAudioPlaybackHoldBudget",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetRawConstantValue();
+        Require(mainBudget == 32 && holdBudget == 8, "actual-product-playback-budgets");
+        string tickMethod = uplink ? "TickAuthoredAudioUplinkEndpoints" : "TickAuthoredAudioPlayback";
+        if (heldPlayback)
+        {
+            AkSoundEngine.registerResult = AKRESULT.AK_Fail;
+            try
+            {
+                int attempts = 0;
+                while (inbox.Count > 0 && attempts++ < 128) Invoke(receiver, tickMethod);
+                Require(inbox.Count == 0 && Held(receiver) == total && AkSoundEngine.calls == 0,
+                    "native-refusal-moves-valid-events-to-production-hold-without-posting");
+            }
+            finally { AkSoundEngine.ResetPlaybackFixture(); }
+        }
+        var posts = new List<string>();
+        int perTick = uplink || heldPlayback ? holdBudget : mainBudget;
+        AkSoundEngine.during = delegate { posts.Add(AkSoundEngine.lastName); };
+        try
+        {
+            for (int processed = 0; processed < total; processed += perTick)
+            {
+                Time.realtimeSinceStartup = 2f + processed / 100f;
+                int callsBefore = AkSoundEngine.calls;
+                Invoke(receiver, tickMethod);
+                int applied = Math.Min(perTick, total - processed);
+                Require(AkSoundEngine.calls - callsBefore == applied && posts.Count == processed + applied,
+                    "playback-tick-respects-production-budget");
+                Require(inbox.Count == (heldPlayback ? 0 : total - processed - applied)
+                    && Held(receiver) == (heldPlayback ? total - processed - applied : 0),
+                    "unplayed-events-remain-queued-for-next-tick");
+                Require(receiver.fixtureSent.Count == 0 && sender.Count == 0, "playback-does-not-generate-delivery-acks");
+            }
+            Invoke(receiver, tickMethod);
+            Require(AkSoundEngine.calls == total && AkSoundEngine.positions.Count == total
+                && AkSoundEngine.registered.Count == (heldPlayback ? 1 : total), "valid-emitters-play-exactly-once");
+            for (int index = 0; index < total; index++)
+                Require(posts[index] == "Play_WPN_review2076_" + (index + 1), "playback-preserves-received-order");
+            Require(!sender.TryBorrowSend(10f, out sequence, out packet), "playback-backlog-never-reopens-acked-window");
+        }
+        finally { AkSoundEngine.during = null; }
+        Console.WriteLine("AUDIO_RECEIVE_BUDGET lane=" + (uplink ? "uplink" : heldPlayback ? "client-held" : "client-inbox")
+            + " frames=64 immediateAcks=64 receiveWwiseCalls=0 sends=64 retries=0 perTick=" + perTick
+            + " playbackTicks=" + (total / perTick) + " posts=64 nativeUnityExecution=false nativePumpExecution=false");
+    }
+
     public static int RunAudioStorm20261201()
     {
         int previousChecks = checks, previousFailures = failures;
@@ -289,8 +396,21 @@ public static partial class AudioCaptureTests
         Test("audio-review2075-urgent-ack-cannot-avoid-long-bf-delay-retries", delegate {
             Require(AudioAckDelayModel(0.7f, 0f, 3) == 12);
         });
-        Test("audio-review2075-full-window-drains-without-playback", delegate {
+        Test("audio-review2075-negative-control-deferred-bf-full-window-drains-without-playback", delegate {
+            Console.WriteLine("AUDIO_NEGATIVE_CONTROL deferredBF=700ms timelyACK=true expectedSends=256 unique=64");
             Require(AudioAckDelayModel(0.7f, 0f, AuthoredAudioDeliverySender.Capacity) == 256);
+        });
+        Test("audio-review2076-timely-bf-and-ack-full-window-no-retry", delegate {
+            Require(AudioAckDelayModel(0f, 0f, AuthoredAudioDeliverySender.Capacity) == 64);
+        });
+        Test("audio-review2076-delivery-receive-acks-64-before-bounded-playback", delegate {
+            AudioImmediateReceiptAndPlayback(false, false);
+        });
+        Test("audio-review2076-uplink-receive-acks-64-before-bounded-playback", delegate {
+            AudioImmediateReceiptAndPlayback(true, false);
+        });
+        Test("audio-review2076-client-held-playback-recovers-eight-per-tick", delegate {
+            AudioImmediateReceiptAndPlayback(false, true);
         });
         Test("audio-20261201-event-capture-cannot-reset-position-rate", delegate {
             EtgMultiplayerPlugin host, client; byte[] first;

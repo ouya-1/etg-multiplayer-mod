@@ -91,7 +91,7 @@ if ($compileExit -eq 0) {
     $testExit = $LASTEXITCODE
     Set-Content -LiteralPath (Join-Path $out 'run.log') -Value $log -Encoding utf8
 }
-$log | Where-Object { $_ -match '^(PASS|FAIL|SUMMARY)' -or $compileExit -ne 0 } | Write-Output
+$log | Where-Object { $_ -match '^(PASS|FAIL|SUMMARY|AUDIO_PUMP_BACKLOG)' -or $compileExit -ne 0 } | Write-Output
 function Identity($path) {
     $file = Get-Item -LiteralPath $path
     [ordered]@{path=$file.FullName}

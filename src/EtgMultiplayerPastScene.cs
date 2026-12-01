@@ -1465,7 +1465,11 @@ namespace EtgMultiplayer
             {
                 pastSceneViewFrame = frame;
                 if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) == 0
-                    && ((PastSceneWire.ViewFlags)(int)frame.Values[25] & PastSceneWire.ViewFlags.Ark) != 0) pastSceneDiscoverAt = 0f;
+                    && ((PastSceneWire.ViewFlags)(int)frame.Values[25] & PastSceneWire.ViewFlags.Ark) != 0)
+                {
+                    pastSceneDiscoverStage = 4;
+                    pastSceneDiscoverAt = 0f;
+                }
                 pastSceneViewFlags = (PastSceneWire.ViewFlags)(int)frame.Values[25];
                 return;
             }

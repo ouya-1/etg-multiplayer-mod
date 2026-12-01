@@ -91,8 +91,15 @@ namespace EtgMultiplayer
                 position += 2;
                 if (size < 8 || size > 1154 || size > end - position
                     || !HasRealtimePacketMagic(packet, position)) return false;
-                if (packet[position + 4] == 0x0F || packet[position + 4] == 0x2C) return false;
-                realtime |= IsRealtimeState(packet[position + 4]);
+                byte innerOpcode = packet[position + 4];
+                if (innerOpcode == 0x01 || innerOpcode == 0x0F || innerOpcode == 0x2C
+                    || innerOpcode == 0xF5 || innerOpcode == 0x22 || innerOpcode == 0x45
+                    || innerOpcode == 0x60 || innerOpcode == 0x9E || innerOpcode == 0xCF || innerOpcode == 0xEB) return false;
+                TransportOpcodePolicy innerPolicy;
+                if (!TryGet(innerOpcode, out innerPolicy) || innerPolicy.Channel != ChannelId.State
+                    || innerPolicy.Delivery != DeliveryKind.UnreliableNoDelay) return false;
+                if ((innerOpcode == 0x30 || innerOpcode == 0x77) && (packet[position + 6] & 0x80) != 0) return false;
+                realtime |= IsRealtimeState(innerOpcode);
                 position += size;
             }
             return position == end && realtime;

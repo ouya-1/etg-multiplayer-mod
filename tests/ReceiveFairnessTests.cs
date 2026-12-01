@@ -141,7 +141,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
-            byte[] critical = { 0x0D, 0x02, 0x0B, 0x0C, 0x10, 0x4E, 0xC0 };
+            byte[] critical = { 0x0D, 0x02, 0x0B, 0x0C, 0x10, 0x4E, 0xBF, 0xC0 };
             foreach (byte opcode in critical)
             {
                 byte type = opcode;
@@ -156,11 +156,63 @@ namespace EtgMultiplayer
                     Check(p.handled.FindAll(b => b[7] == 0).Count == 2);
                 });
             }
-            Case("audio-delivery-respects-soft-budget-ack-does-not", delegate {
+            Case("audio-delivery-and-ack-bypass-soft-budget", delegate {
                 var p = new EtgMultiplayerPlugin(); p.Backlog(10, 0x22); p.deferredCost = .0021;
                 p.Fresh(1, 0xBF); p.Fresh(1, 0xC0); p.PumpReceive();
-                Check(!p.handled.Exists(b => b[4] == 0xBF));
+                Check(p.handled.Exists(b => b[4] == 0xBF));
                 Check(p.handled.Exists(b => b[4] == 0xC0));
+                Check(p.pumpDeferred == 0 && p.pumpOverflow == 0 && p.dropped == 0);
+            });
+            Case("audio-window-acks-before-retry-with-unrelated-backlog", delegate {
+                var receiver = new EtgMultiplayerPlugin();
+                var ackReceiver = new EtgMultiplayerPlugin();
+                receiver.Backlog(1000, 0x22); ackReceiver.Backlog(1000, 0x22);
+                receiver.deferredCost = ackReceiver.deferredCost = .00035;
+                var sender = new AuthoredAudioDeliverySender(2077UL, WireProtocol.Revision);
+                var inbox = new AuthoredAudioDeliveryInbox();
+                byte[] packet, acknowledgement; ulong sequence;
+                Check(sender.TryBorrowSend(-1f, out sequence, out packet));
+                sender.Sent(sequence, -1f, true);
+                Check(inbox.Receive(packet, WireProtocol.Revision, out acknowledgement));
+                Check(sender.Acknowledge(2077UL, 0UL));
+                for (int index = 0; index < AuthoredAudioDeliverySender.Capacity; index++)
+                {
+                    packet = AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
+                        Kind = AuthoredAudioDeliveryWire.Event, Stream = 2077UL, Sequence = sender.NextSequence,
+                        CaptureSequence = (ulong)index + 1, OwnerLease = 1, EmitterLease = 1, OwnerId = 1,
+                        Site = 1, Guid = "fixture-enemy", Name = "Play_fixture" }, WireProtocol.Revision);
+                    Check(sender.EnqueueOwned(packet));
+                }
+                receiver.duringHandle = delegate(byte[] incoming) {
+                    if (incoming[4] != AuthoredAudioDeliveryWire.Message) return;
+                    byte[] ack;
+                    Check(inbox.Receive(incoming, WireProtocol.Revision, out ack));
+                    ackReceiver.activeTransport.incoming.Enqueue(new ReceivedPacket { buffer = ack, peer = Address(12346) });
+                };
+                ackReceiver.duringHandle = delegate(byte[] incoming) {
+                    if (incoming[4] != AuthoredAudioDeliveryWire.AckMessage) return;
+                    AuthoredAudioDeliveryWire.Frame frame;
+                    Check(AuthoredAudioDeliveryWire.TryRead(incoming, WireProtocol.Revision, out frame));
+                    Check(sender.Acknowledge(frame.Stream, frame.Sequence));
+                };
+                int sends = 0;
+                for (int tick = 0; tick < 90; tick++)
+                {
+                    float now = tick / 60f;
+                    for (int budget = 0; budget < 8 && sender.TryBorrowSend(now, out sequence, out packet); budget++)
+                    {
+                        sends++;
+                        sender.Sent(sequence, now, true);
+                        receiver.activeTransport.incoming.Enqueue(new ReceivedPacket { buffer = packet, peer = Address(12346) });
+                    }
+                    receiver.PumpReceive(); ackReceiver.PumpReceive();
+                }
+                Check(sends == 64 && sender.Count == 0 && inbox.Count == 64);
+                Check(receiver.deferredDatagrams.Count > 0 && ackReceiver.deferredDatagrams.Count > 0);
+                Check(receiver.pumpDeferred == 0 && ackReceiver.pumpDeferred == 0);
+                Check(receiver.pumpOverflow == 0 && ackReceiver.pumpOverflow == 0 && receiver.dropped == 0 && ackReceiver.dropped == 0);
+                Console.WriteLine("AUDIO_PUMP_BACKLOG unique=64 sends=" + sends + " pending=" + sender.Count
+                    + " inbox=" + inbox.Count + " playbackTicks=0 deferredAudio=0 untoleratedDrops=0");
             });
             Case("retired-floor-sync-does-not-claim-control-priority", delegate {
                 TransportOpcodePolicy policy;
