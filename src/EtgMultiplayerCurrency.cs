@@ -1682,12 +1682,18 @@ namespace EtgMultiplayer
         private void HandleCoinBaseline(byte[] packet)
         {
             ulong generation;
-            if (!IsClient || !UnpackCoinPacket(ref packet, out generation) || generation < coinNamespace) return;
+            if (!IsClient || !UnpackCoinPacket(ref packet, out generation)) return;
             // Smallest legal baseline: header + branch/commit/cumulative/cut +
             // the two zero counts (46B), so an empty baseline is not mistaken
             // for a truncated one.
             if (!IsClient || packet.Length < 46) return;
             Guid branch = EnvelopeCodec.ReadGuid(packet, 6);
+            if (branch == Guid.Empty)
+            {
+                incomeStaleBranchRejects++;
+                return;
+            }
+            if (generation < coinNamespace && LocalWallet().BranchId.Equals(branch)) return;
             ulong commitSeq = BitConverter.ToUInt64(packet, 22);
             long cumulative = BitConverter.ToInt64(packet, 30);
             uint cutRevision = BitConverter.ToUInt32(packet, 38);
@@ -1705,11 +1711,6 @@ namespace EtgMultiplayer
             if (coinCount < 0 || coinOffset + coinCount * CoinBaselineCoinSize > packet.Length)
             {
                 incomeProtocolErrors++;
-                return;
-            }
-            if (branch == Guid.Empty)
-            {
-                incomeStaleBranchRejects++;
                 return;
             }
             if (!ValidateLiveCoinBaselineRows(packet, coinOffset, coinCount))
@@ -1757,6 +1758,8 @@ namespace EtgMultiplayer
             byte[] packet, int terminalOffset, int terminalCount, int coinOffset, int coinCount, Guid branch)
         {
             WalletApplication wallet = LocalWallet();
+            bool crossBranch = !wallet.BranchId.Equals(branch)
+                || (incomeBranchAuthority != Guid.Empty && !incomeBranchAuthority.Equals(branch));
             if (wallet.BranchId == branch)
             {
                 // A delayed baseline is not a rollback authorization. Keep both
@@ -1789,7 +1792,7 @@ namespace EtgMultiplayer
             }
             CoinTerminalLedger prepared;
             if (!TryPrepareBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
-                cutRevision, out prepared))
+                cutRevision, out prepared, crossBranch))
             {
                 incomeBaselineInstalled = false;
                 liveCoinsInstalled = false;
@@ -1827,7 +1830,7 @@ namespace EtgMultiplayer
                     incomeBaselineInstalled = true;
                     incomeBaselineRelabels++;
                     InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
-                        cutRevision, prepared, templates);
+                        cutRevision, prepared, templates, crossBranch);
                     LogBoth("Income baseline adopted across branches: branch=" + WireSessionKey.ShortId(branch)
                         + " commit=" + commitSeq + " cumulative=" + cumulative + " (" + wallet.Describe() + ")");
                     RequestIncomePersist();
@@ -1873,7 +1876,7 @@ namespace EtgMultiplayer
             wallet.AdoptPendingBaseline(commitSeq, cumulative, incomeBaselineId);
             incomeBaselineInstalled = true;
             incomeBaselineInstalls++;
-            InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared, templates);
+            InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared, templates, crossBranch);
             LogBoth("Income baseline installed: branch=" + WireSessionKey.ShortId(branch)
                 + " commit=" + commitSeq + " cumulative=" + cumulative
                 + " cut=" + cutRevision + " terminals=" + terminalCount + " coins=" + coinCount
@@ -1883,7 +1886,8 @@ namespace EtgMultiplayer
         }
 
         private bool TryPrepareBaselineCoinState(byte[] packet, int terminalOffset, int terminalCount,
-            int coinOffset, int coinCount, uint cutRevision, out CoinTerminalLedger prepared)
+            int coinOffset, int coinCount, uint cutRevision, out CoinTerminalLedger prepared,
+            bool replaceCoinNamespace = false)
         {
             List<CoinTerminalLedger.Record> terminals = new List<CoinTerminalLedger.Record>();
             for (int i = 0; i < terminalCount; i++)
@@ -1901,7 +1905,7 @@ namespace EtgMultiplayer
                 if (BitConverter.ToUInt16(packet, at + 32) == (ushort)(IsClient ? myFloor : hostFloorCounter))
                     liveIds.Add(BitConverter.ToUInt32(packet, at));
             }
-            CoinTerminalLedger source = installingCoinNamespace > coinNamespace
+            CoinTerminalLedger source = (replaceCoinNamespace || installingCoinNamespace > coinNamespace)
                 ? new CoinTerminalLedger() : coinTerminals;
             return source.TryPrepareBaseline(terminals, liveIds, cutRevision,
                 coinSnapshotApplying ? (uint?)coinSnapshotRevisionBoundary : null, out prepared);
@@ -1911,17 +1915,18 @@ namespace EtgMultiplayer
         // install as the watermark: past the cut the host guarantees an old
         // datagram cannot arrive, so the ledger may forget those records.
         private void InstallBaselineCoinState(byte[] packet, int terminalOffset, int terminalCount,
-            int coinOffset, int coinCount, uint cutRevision, CoinTerminalLedger prepared, CurrencyPickup[] templates)
+            int coinOffset, int coinCount, uint cutRevision, CoinTerminalLedger prepared, CurrencyPickup[] templates,
+            bool replaceCoinNamespace = false)
         {
             incomeBaselineInstalled = false;
             liveCoinsInstalled = false;
             try
             {
                 coinTerminals.InstallPreparedBaseline(prepared);
-                replacingCoinNamespace = installingCoinNamespace > coinNamespace;
+                replacingCoinNamespace = replaceCoinNamespace || installingCoinNamespace > coinNamespace;
                 if (replacingCoinNamespace)
                 {
-                    coinNamespace = installingCoinNamespace;
+                    coinNamespace = installingCoinNamespace > 0 ? installingCoinNamespace : 1;
                     clientClaims.Clear();
                     foreach (AnnouncedCoin announced in announcedCoins.Values)
                     {

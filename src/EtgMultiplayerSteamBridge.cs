@@ -1813,10 +1813,17 @@ namespace EtgMultiplayer
             // 一局结束（或从未开局）时把通道选择还给默认的 UDP：否则下一次 IP 联机会
             // 仍然指着已经关闭的 Steam 通道，表现为"端口明明在却连不上"。
             // 会话仍在进行时**不换**：一局固定一种 transport（计划 16.3 第 1 条）。
+            if (hosting && activeTransportKind == TransportKind.Hybrid && udpTransport != null)
+            {
+                activeTransport = udpTransport;
+                activeTransportKind = TransportKind.Udp;
+                hybridHostTransport = null;
+            }
             if (!sessionStarted && !hosting && !HasManualPeer && udpTransport != null)
             {
                 activeTransport = udpTransport;
                 activeTransportKind = TransportKind.Udp;
+                hybridHostTransport = null;
             }
             SetSteamEvent("leave:" + reason);
             LogBoth("Steam lobby left (" + reason + "); IP entries and the game's Steam runtime are untouched. "

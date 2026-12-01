@@ -396,6 +396,7 @@ namespace EtgMultiplayer
                 return allowMidRunJoin ? LobbyButtonKind.Selected : LobbyButtonKind.Secondary;
             if (button == browserPrevious || button == browserNext || button == networkSteamCopyButton
                 || button == networkLanCopyButton
+                || button == networkLanSwitchButton
                 || button == menuRoomIdButton || button == networkReconnectButton
                 || button == networkContinueHostButton)
                 return LobbyButtonKind.Secondary;
@@ -557,7 +558,7 @@ namespace EtgMultiplayer
                 menuFieldTitle.Text = "直连与续档";
                 LobbyPlace(menuFieldTitle, 68, 192, 480, 36, s);
                 LobbyHeading(menuFieldTitle, 24);
-                networkHostButton.Text = "仅局域网建房";
+                networkHostButton.Text = "创建联机房间";
                 networkJoinButton.Text = "房间号 / IP 加入";
                 LobbyPlace(networkHostButton, 68, 246, 284, 58, s);
                 LobbyPlace(networkJoinButton, 370, 246, 284, 58, s);

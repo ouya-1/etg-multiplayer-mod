@@ -37,7 +37,7 @@ using System.Text;
 
 namespace EtgMultiplayer
 {
-    internal sealed class SteamSocketsTransport : ISteamPeerTransport, IReadySendBatch
+    internal sealed class SteamSocketsTransport : ISteamPeerTransport, IReadySendBatch, IPeerCongestionProbe
     {
         // ---- SDK 连接状态（`steamnetworkingtypes.h` 的 `ESteamNetworkingConnectionState` 数值）----
         private const int StateNone = 0;
@@ -690,7 +690,7 @@ namespace EtgMultiplayer
         //   * 实时读数判定（逐 lane 排队时长 / 待发可靠字节，带滞后锁存）—— 主动、每秒更新一次；
         //   * `TrySend` 的 WouldBlock 保持窗口 —— 被动、跟随真实发送结果。
         // 只看前者会在"队列刚满但还没发过"的空档里漏判，只看后者会在"队列还积着"时过早解禁。
-        internal bool IsPeerCongested(PeerHandle peer)
+        public bool IsPeerCongested(PeerHandle peer)
         {
             PeerRecord record;
             if (!TryGetRecord(peer, out record)) return false;

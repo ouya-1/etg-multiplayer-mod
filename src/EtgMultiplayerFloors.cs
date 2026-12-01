@@ -1023,8 +1023,8 @@ namespace EtgMultiplayer
                 {
                     runId = Guid.NewGuid();
                     runBranchId = Guid.Empty;
-                    ResetIncomeState();
                 }
+                if (floor.restart || !floor.resume) ResetIncomeState();
                 myFloor = 0;
                 ResetHeartStorageSession();
                 // Entry checkpoints do not contain the current mutable world. Even the same
@@ -1055,11 +1055,22 @@ namespace EtgMultiplayer
             BeginClientFloorTiming(floor);
             if (lobbyFirstLoad)
             {
-                lobbyLoadMembers = floor.lobbyMembers;
-                lobbyGameplayBegun = false;
-                lobbyGameplayBeginSeen = false;
-                lobbyLoadDeadline = Time.unscaledTime + 120f;
-                lobbyLoadStartedAt = Time.unscaledTime;
+                if (mySlot > 0 && (floor.lobbyMembers & (1 << mySlot)) == 0)
+                {
+                    lobbyLoadMembers = 0;
+                    lobbyGameplayBegun = true;
+                    lobbyGameplayBeginSeen = true;
+                    ReleaseLobbyLoadInput();
+                    LogBoth("MIDRUN-FLOOR1-BARRIER-BYPASS slot=" + mySlot + " lobbyMembers=" + floor.lobbyMembers);
+                }
+                else
+                {
+                    lobbyLoadMembers = floor.lobbyMembers;
+                    lobbyGameplayBegun = false;
+                    lobbyGameplayBeginSeen = false;
+                    lobbyLoadDeadline = Time.unscaledTime + 120f;
+                    lobbyLoadStartedAt = Time.unscaledTime;
+                }
             }
             else if (floor.generation > 1 && lobbyLoadMembers != 0 && !lobbyGameplayBegun)
             {
@@ -1072,6 +1083,11 @@ namespace EtgMultiplayer
             }
             HoldLobbyLoadInput();
             myFloor = floor.generation;
+            clientHotJoinWarpPending = newSession && !floor.restart && !floor.resume
+                && !clientRecoveryRequired && !clientHostResumeRequired
+                && (floor.generation > 1 || floor.lobbyMembers == 0
+                    || mySlot == 0 || (floor.lobbyMembers & (1 << mySlot)) == 0);
+            clientHotJoinWarpFloor = clientHotJoinWarpPending ? floor.generation : 0;
             BeginClientFloorWait(floor);
             sessionSeedCache = floor.seed;
             // #237：描述符这条主线**不再有固定延时**，改成"条件满足即走"。
@@ -1241,6 +1257,15 @@ namespace EtgMultiplayer
         {
             if (currentFloorDescriptor == null || currentFloorDescriptor.generation != 1
                 || lobbyLoadMembers == 0) return;
+            if (IsClient && !lobbyGameplayBegun && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
+            {
+                lobbyLoadMembers = 0;
+                lobbyGameplayBegun = true;
+                lobbyGameplayBeginSeen = true;
+                ReleaseLobbyLoadInput();
+                LogBoth("MIDRUN-FLOOR1-BARRIER-BYPASS slot=" + mySlot + " via=tick");
+                return;
+            }
             if (!lobbyGameplayBegun) HoldLobbyLoadInput();
             if (IsClient)
             {

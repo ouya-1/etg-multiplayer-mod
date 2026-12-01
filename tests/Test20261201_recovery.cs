@@ -28,7 +28,8 @@ namespace EtgMultiplayer
         private bool applyingRecovery, npcWinchesterRewardAdvancing;
         private bool clientRecoveryDirty, clientRecoveryReloadRequired, incomePersistPending, incomePersistInFlight, incomeBaselineInstalled;
         private readonly Dictionary<string, byte[]> failedClientRecoveryWrites = new Dictionary<string, byte[]>();
-        private int npcShopPurchasing, incomePersistAttempts, myFloor = 1, lastFollowedFloor = 1;
+        private int npcShopPurchasing, incomePersistAttempts, myFloor = 1, lastFollowedFloor = 1, clientHotJoinWarpFloor;
+        private bool clientHotJoinWarpPending;
         private byte mySlot = 1;
         private readonly List<int> pendingLocalDrops = new List<int>();
         private FloorDescriptor currentFloorDescriptor = new FloorDescriptor { epoch = 1, generation = 1 }, clientLoadingFloor;

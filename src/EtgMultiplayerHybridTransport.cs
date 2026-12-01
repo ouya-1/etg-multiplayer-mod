@@ -15,12 +15,14 @@ namespace EtgMultiplayer
     // unique (PeerHandleAllocator), so each handle unambiguously routes to its owning backend.
     // Ownership of underlying transports remains with EtgMultiplayerPlugin; Dispose() only
     // clears routing state without disposing the child adapters.
-    public sealed class CompositeHostTransport : ITransport
+    public sealed class CompositeHostTransport : ITransport, IReadySendBatch, IPeerConnectionProbe, IPeerCongestionProbe
     {
         private readonly ITransport udpBackend;
         private readonly ITransport steamBackend;
         private readonly Dictionary<int, PeerTransportOrigin> origins = new Dictionary<int, PeerTransportOrigin>();
         private bool preferSteamNext;
+        private SteamSocketSend[] steamBatchScratch = new SteamSocketSend[16];
+        private int[] steamBatchIndices = new int[16];
 
         public CompositeHostTransport(ITransport udp, ITransport steam)
         {
@@ -75,6 +77,106 @@ namespace EtgMultiplayer
         {
             if (!peer.IsValid || origin == PeerTransportOrigin.Unknown) return;
             origins[peer.id] = origin;
+        }
+
+        public void ForgetPeer(PeerHandle peer)
+        {
+            if (peer.IsValid) origins.Remove(peer.id);
+        }
+
+        public bool IsPeerConnected(PeerHandle peer)
+        {
+            if (!peer.IsValid) return false;
+            PeerTransportOrigin origin = GetPeerOrigin(peer);
+            if (origin == PeerTransportOrigin.Lan) return IsBackendAlive(udpBackend);
+            if (origin == PeerTransportOrigin.Steam)
+            {
+                if (!IsBackendAlive(steamBackend)) return false;
+                IPeerConnectionProbe probe = steamBackend as IPeerConnectionProbe;
+                return probe == null || probe.IsPeerConnected(peer);
+            }
+            return false;
+        }
+
+        public bool IsPeerCongested(PeerHandle peer)
+        {
+            if (!peer.IsValid || GetPeerOrigin(peer) != PeerTransportOrigin.Steam || !IsBackendAlive(steamBackend))
+                return false;
+            IPeerCongestionProbe probe = steamBackend as IPeerCongestionProbe;
+            return probe != null && probe.IsPeerCongested(peer);
+        }
+
+        internal void TrySendBatch(SteamSocketSend[] entries, int count)
+        {
+            TrySendBatchInternal(entries, count);
+        }
+
+        void IReadySendBatch.TrySendBatch(SteamSocketSend[] entries, int count)
+        {
+            TrySendBatchInternal(entries, count);
+        }
+
+        private void TrySendBatchInternal(SteamSocketSend[] entries, int count)
+        {
+            if (entries == null) throw new ArgumentNullException("entries");
+            if (count < 0 || count > entries.Length) throw new ArgumentOutOfRangeException("count");
+            if (count == 0) return;
+
+            IReadySendBatch steamBatch = IsBackendAlive(steamBackend) ? steamBackend as IReadySendBatch : null;
+            int steamCount = 0;
+            for (int i = 0; i < count; i++)
+            {
+                PeerHandle peer = entries[i].Peer;
+                PeerTransportOrigin origin = GetPeerOrigin(peer);
+                if (origin == PeerTransportOrigin.Lan)
+                {
+                    entries[i].Result = IsBackendAlive(udpBackend)
+                        ? udpBackend.TrySend(peer, entries[i].Policy, entries[i].Buffer, entries[i].Offset, entries[i].Count)
+                        : SendResult.NotConnected;
+                }
+                else if (origin == PeerTransportOrigin.Steam)
+                {
+                    if (!IsBackendAlive(steamBackend))
+                    {
+                        entries[i].Result = SendResult.NotConnected;
+                    }
+                    else if (steamBatch != null)
+                    {
+                        if (steamCount == steamBatchScratch.Length)
+                        {
+                            int nextSize = steamBatchScratch.Length * 2;
+                            Array.Resize(ref steamBatchScratch, nextSize);
+                            Array.Resize(ref steamBatchIndices, nextSize);
+                        }
+                        steamBatchScratch[steamCount] = entries[i];
+                        steamBatchIndices[steamCount] = i;
+                        steamCount++;
+                    }
+                    else
+                    {
+                        entries[i].Result = steamBackend.TrySend(
+                            peer, entries[i].Policy, entries[i].Buffer, entries[i].Offset, entries[i].Count);
+                    }
+                }
+                else
+                {
+                    entries[i].Result = SendResult.NotConnected;
+                }
+            }
+
+            if (steamCount > 0)
+            {
+                try
+                {
+                    steamBatch.TrySendBatch(steamBatchScratch, steamCount);
+                    for (int j = 0; j < steamCount; j++)
+                        entries[steamBatchIndices[j]].Result = steamBatchScratch[j].Result;
+                }
+                finally
+                {
+                    Array.Clear(steamBatchScratch, 0, steamCount);
+                }
+            }
         }
 
         public ReceiveResult Receive(out ReceivedPacket packet)

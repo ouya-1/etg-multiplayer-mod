@@ -4,12 +4,12 @@
 
 ## 最新下载
 
-[v0.383.0 测试版 · 2026-11-27](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.383.0)。**联机的所有玩家都要用 0.383.0**；378 和 383 的内包字节都是 255，但兼容代与默认传输标记不同，不能混用。
+[v0.388.0 正式发布 · 2026-12-01](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.388.0)。**联机的所有玩家都要用 0.388.0**（兼容代 **`388`**、玩法内包字节 **`255`**）；兼容代已升级，不可与 386/387 或更早版本混连。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.383.0/EtG-Multiplayer-v0.383.0-full-20261127.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.383.0/EtG-Multiplayer-v0.383.0.zip)。本版默认切至 Steam Sockets 并重建为 ABI 5 原生桥（`2026112704`）；退出游戏，把 `EtgMultiplayerMod.dll` 和整个 `etgm_native` 目录一起换到 `BepInEx/plugins/`，不要只换 DLL。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.0/EtG-Multiplayer-v0.388.0-full-20261201.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.0/EtG-Multiplayer-v0.388.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起换到 `BepInEx/plugins/`，不要只换 DLL（当前使用 ABI 5 原生桥 `2026112704`，无需单独降级/替换外部加载器）。
 
-从 378 升级前请备份旧插件、桥和恢复资料：本版主机检查点仍为 HCP17，客机日志为 CJ18，NPC 日志仍为 NPC2；降级须全员恢复旧版及升级前资料。[累计说明与已知限制](docs/current/RELEASE-v0.383.0.md)列出了默认 Sockets 切换、Steam 官方能力、四席协作信号、掉线保座暂停、性能减负与房间封门修复等变化。双包已经发行并下载复验，未作 Unity/Steam 或全流程实机验收。
+[累计说明与已知限制](docs/current/RELEASE-v0.388.0.md)覆盖自 `v0.386.5` 以来的全部更新：LAN + Steam 双栈混联、统一开房入口与多网卡切换、同层中途热加入（零死亡幽灵观战 / 自动清房复活 / 安全自动传送）、跨局金币账本死锁修复、弹幕同步与卡顿三轮专项治理（#2073–#2078）及 2026-11-30 联机实机 26 项修复（PR #2048–#2072）。双包已通过完整编译与离线打包校验，未在本轮做真实 Steam/多机局域网实机联机验收。
 
 ## 默认 Steam Sockets 使用说明（v0.383.0 起）
 

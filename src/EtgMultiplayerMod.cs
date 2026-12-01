@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.387.0";
+        public const string PluginVersion = "0.388.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -2323,6 +2323,7 @@ namespace EtgMultiplayer
             TickPlayerVitals(dt);
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
+            TickClientHotJoinAutoWarp();
             TickMidRunJoiners();
             TickGhostShots(dt);
             TickCoopPastDuel();
@@ -7644,11 +7645,11 @@ namespace EtgMultiplayer
                         attempts++;
                         // R12（计划 15.2 第 4 条）：deferred drain **不算物理收包**——
                         // 它是把上一帧已经读进来的数据报再处理一遍。物理收包的唯一拥有者是 adapter。
-                        if (udpTransport != null && UsesUdpTransport)
-                            udpTransport.DeferredDrains++;
                         byte[] buffered = deferredDatagrams.Dequeue();
                         PeerHandle bufferedFrom = deferredSources.Dequeue();
                         long bufferedReceived = deferredReceivedTicks.Dequeue();
+                        if (udpTransport != null && UsesUdpTransport && bufferedFrom.endpoint != null)
+                            udpTransport.DeferredDrains++;
                         deferredQueueBytes -= buffered.Length;
                         if (deferredQueueBytes < 0) deferredQueueBytes = 0;
                         // F8: this datagram was already counted as one physical
@@ -7705,22 +7706,31 @@ namespace EtgMultiplayer
                     // R13.3：adapter 是**本局选定的那个**（UDP 或 Steam），不是写死的 UDP。
                     // R14（计划 5.2）：四态显式区分"没包"/"有包"/"读掉了但拒收"/"adapter 不能继续"。
                     long beforeRead = 0L;
-                    if (socketsForReceive != null && activeTransport == socketsForReceive)
+                    bool trackSocketsBudget = socketsForReceive != null
+                        && (activeTransport == socketsForReceive || UsesUdpTransport);
+                    if (trackSocketsBudget)
                     {
                         // R08（细则 §9.5）：native 读预算用完、且 staging 里也没货时停泵；
                         // staging 里还有货就继续——那批包已经付过物理读取代价了。
+                        // 混联模式下仅把 Sockets 拉取额度置 0，保留 UDP 队列正常抽干。
                         if (nativeRemaining <= 0 && socketsForReceive.StagedCount == 0)
-                        { nativeUnavailable = true; continue; }
-                        // §8.3：把"这一帧还能读多少条（native 预算）"与"staging 还剩几个空位"
-                        // 一起给 adapter，让一次批量读不超过预算、也不把 staging 挤爆。
-                        int free = socketsForReceive.StagingCapacity - socketsForReceive.StagedCount;
-                        socketsForReceive.SetReceiveBatchLimit(nativeRemaining < free ? nativeRemaining : free);
+                        {
+                            if (activeTransport == socketsForReceive) { nativeUnavailable = true; continue; }
+                            socketsForReceive.SetReceiveBatchLimit(0);
+                        }
+                        else
+                        {
+                            // §8.3：把"这一帧还能读多少条（native 预算）"与"staging 还剩几个空位"
+                            // 一起给 adapter，让一次批量读不超过预算、也不把 staging 挤爆。
+                            int free = socketsForReceive.StagingCapacity - socketsForReceive.StagedCount;
+                            socketsForReceive.SetReceiveBatchLimit(nativeRemaining < free ? nativeRemaining : free);
+                        }
                         beforeRead = socketsForReceive.ReceiveMessagesReceived;
                     }
                     attempts++;
                     ReceivedPacket received;
                     ReceiveResult receivedResult = activeTransport.Receive(out received);
-                    if (socketsForReceive != null && activeTransport == socketsForReceive)
+                    if (trackSocketsBudget)
                     {
                         // 物理收包预算按 adapter 的**消费**计数差量扣减：被流控/校验拒收的槽位
                         // 也确实花掉了一次 native 读取机会，所以这里只加回 attempts 之外的
@@ -9293,6 +9303,7 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            ResetIncomeState();
             ResetHeartStorageSession();
             RefreshHuntProgressRun();
             RefreshEnemyKillProgressRun();
@@ -9470,7 +9481,7 @@ namespace EtgMultiplayer
             // 这条路径**不**计入"本地丢弃"（没有包被丢掉），只计数，并让调用方看见 WouldBlock。
             if (policy.Channel == ChannelId.Bulk)
             {
-                SteamSocketsTransport congestionProbe = activeTransport as SteamSocketsTransport;
+                IPeerCongestionProbe congestionProbe = activeTransport as IPeerCongestionProbe;
                 bool pausedBySdk = congestionProbe != null && congestionProbe.IsPeerCongested(to);
                 // Local admission is enforced by the producer's bounded staging window.
                 // Blocking its drain here would keep the local ledger permanently full.
@@ -9581,7 +9592,7 @@ namespace EtgMultiplayer
             Peer record;
             if (peers.TryGetValue(peer, out record) && record != null
                 && record.transportRecoveryPending) return false;
-            ISteamPeerTransport steamPeer = activeTransport as ISteamPeerTransport;
+            IPeerConnectionProbe steamPeer = activeTransport as IPeerConnectionProbe;
             if (steamPeer == null) return true;
             return steamPeer.IsPeerConnected(peer);
         }
@@ -10225,15 +10236,7 @@ namespace EtgMultiplayer
                 {
                     if (GUILayout.Button("开启主机 (等待玩家加入)", GUILayout.Height(30)))
                     {
-                        if (UseUdpTransport())
-                        {
-                            hosting = true;
-                            linkError = "";
-                            LogBoth("Host session OPENED.");
-                        }
-                        else linkError = udpTransport == null
-                            ? MenuText("UDP port unavailable.", "UDP 端口不可用。")
-                            : MenuText("Leave the current session before using LAN/IP.", "请先取消或退出当前Steam会话，再使用局域网/IP连接。");
+                        BeginUnifiedHostSession("imgui-unified");
                     }
                 }
                 else
@@ -10790,7 +10793,7 @@ namespace EtgMultiplayer
                 .Append(" broadcastSkip=").Append(broadcastPeerSkips)
                 .Append(" notransport=").Append(packetsOutDroppedNoTransport)
                 // R14：`PendingBytes` 已退出控制流契约，这里只报 UDP 的"内核还剩多少字节"。
-                .Append(" pending=").Append(activeTransportKind == TransportKind.Udp && udpTransport != null
+                .Append(" pending=").Append(UsesUdpTransport && udpTransport != null
                     ? udpTransport.PendingBytes : 0)
                 .Append(" srcMismatch=").Append(srcMismatch)
                 // 第 16 轮：这一窗的积压/丢包形状。"先来一大波、然后彻底失聪"与"一直零丢失、

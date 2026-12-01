@@ -505,7 +505,7 @@ namespace EtgMultiplayer
             // 2) Hold new seats until the initial load gate finishes (lobbyGameplayBegun).
             if (sessionStarted && isGenuinelyNewSeat)
             {
-                if (!allowMidRunJoin || (lobbyLoadMembers != 0 && !lobbyGameplayBegun))
+                if (!MidRunJoinAllowedInCurrentScene() || (lobbyLoadMembers != 0 && !lobbyGameplayBegun))
                 {
                     SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
                     return;
@@ -545,12 +545,20 @@ namespace EtgMultiplayer
                 LogBoth("Steam hello refused: sender is not bound to the lobby roster.");
                 return;
             }
+            if (!IsSteamPeerHandle(endpoint) && returning != null)
+            {
+                ReleaseSteamParticipant(identity);
+            }
             if (sessionStarted && isGenuinelyNewSeat)
             {
                 NoteMidRunJoinAdmitted(assignedSlot);
             }
             if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
+            {
+                if (hybridHostTransport != null && activeTransport == hybridHostTransport)
+                    hybridHostTransport.ForgetPeer(returning.handle);
                 peers.Remove(returning.handle);
+            }
             if (peer.admissionAttempt != attempt)
             {
                 CaptureDrillParticipantPosition(peer);
@@ -637,6 +645,21 @@ namespace EtgMultiplayer
             foreach (Peer peer in participants.Values)
                 if (peer.assignedSlot == slot) return true;
             return false;
+        }
+
+        private int OccupiedRunSeats()
+        {
+            int mask = 1; // slot 0 = host
+            foreach (Peer peer in peers.Values)
+                if (peer != null && peer.assignedSlot > 0 && peer.assignedSlot <= MaxPeers)
+                    mask |= 1 << peer.assignedSlot;
+            for (int slot = 1; slot <= MaxPeers; slot++)
+                if (ParticipantSlotReserved(slot) || LobbySeatHeld(slot))
+                    mask |= 1 << slot;
+            int count = 0;
+            for (int bit = 0; bit <= MaxPeers; bit++)
+                if ((mask & (1 << bit)) != 0) count++;
+            return count;
         }
 
         private Guid ParticipantForSlot(int slot)

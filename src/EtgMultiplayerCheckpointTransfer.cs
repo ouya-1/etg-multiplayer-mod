@@ -197,11 +197,11 @@ namespace EtgMultiplayer
             sender.nextSend = Time.unscaledTime + 0.1f;
             if (sender.passes > 0 && sender.cursor == 0)
             {
-                SteamSocketsTransport sockets = activeTransport as SteamSocketsTransport;
+                IPeerCongestionProbe sockets = activeTransport as IPeerCongestionProbe;
                 double sincePass = sender.passCompletedAt < 0f
                     ? 0.0 : (double)(Time.unscaledTime - sender.passCompletedAt);
                 bool healthy = sockets == null || !sockets.IsPeerCongested(endpoint);
-                if (!CheckpointRetryPolicy.AllowRepeatPass(UsesSteamTransport, healthy, sincePass))
+                if (!CheckpointRetryPolicy.AllowRepeatPass(IsSteamPeerHandle(endpoint), healthy, sincePass))
                 {
                     checkpointSenderPassSuppressed++;
                     return;

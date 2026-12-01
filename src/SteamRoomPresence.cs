@@ -45,13 +45,18 @@ namespace EtgMultiplayer
                     out meta, out error) && meta.Joinable && meta.HostSteamId == host;
                 // A bound participant still owns their gameplay seat while absent from the SDK roster.
                 // Do not count a reconnecting member twice, or advertise the last reserved seat to strangers.
+                int seats = count;
+                int advertisedMembers;
+                if (int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "etgm_members"), NumberStyles.None,
+                    CultureInfo.InvariantCulture, out advertisedMembers) && advertisedMembers > seats
+                    && advertisedMembers <= SteamLobbySession.Capacity)
+                    seats = advertisedMembers;
                 string reserved = SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey);
                 if (open && !string.IsNullOrEmpty(reserved))
                 {
-                    int seats = count;
                     foreach (string retained in reserved.Split(',')) if (!members.Contains(retained)) seats++;
-                    open = seats < SteamLobbySession.Capacity;
                 }
+                if (open) open = seats < SteamLobbySession.Capacity;
             }
             if (group != id && SteamFriends.SetRichPresence("steam_player_group", id)) group = id;
             if (size != number && SteamFriends.SetRichPresence("steam_player_group_size", number)) size = number;

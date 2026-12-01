@@ -1047,6 +1047,8 @@ namespace EtgMultiplayer
                     controls.Insert(2, networkMidRunJoinButton);
                 if (networkLanCopyButton != null && networkLanCopyButton.IsVisible)
                     controls.Insert(controls.IndexOf(networkSteamCopyButton) + 1, networkLanCopyButton);
+                if (networkLanSwitchButton != null && networkLanSwitchButton.IsVisible)
+                    controls.Add(networkLanSwitchButton);
             }
             else if ((steamCreate || choose) && networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
             {
@@ -1227,7 +1229,30 @@ namespace EtgMultiplayer
         private void BeginMenuHosting()
         {
             if (networkMenuView != NetworkMenuView.Choose) return;
-            StartHostSession("native-menu-ip");
+            BeginUnifiedHostSession("native-menu-unified");
+        }
+
+        private void BeginUnifiedHostSession(string source)
+        {
+            if (steamLobby == null) InstallSteamBridge();
+            if (steamLobby != null && steamLobby.SteamEntryAvailable
+                && steamLobby.Phase == SteamLobbyPhase.Idle
+                && !string.IsNullOrEmpty(OwnSteamId())
+                && LocalContentFingerprint() != 0)
+            {
+                SteamRoomVisibility visibility = steamRoomVisibility == SteamRoomVisibility.Unselected
+                    ? SteamRoomVisibility.Friends : steamRoomVisibility;
+                string roomName = networkSteamRoomNameInput != null
+                    && SteamRoomText.Clean(networkSteamRoomNameInput.Text, 64).Length > 0
+                    ? networkSteamRoomNameInput.Text : MenuText("My Room", "我的联机房间");
+                if (BeginSteamHostLobby(roomName, visibility))
+                {
+                    if (networkMenuStatus != null)
+                        networkMenuStatus.Text = MenuText("Opening Steam + LAN room...", "正在创建 Steam + 局域网房间...");
+                    return;
+                }
+            }
+            StartHostSession(source + "-lan-fallback");
         }
 
         // IP 主机入口显式选定 UDP；Steam 房间由独立入口启动，source 只进日志。
@@ -1435,9 +1460,19 @@ namespace EtgMultiplayer
                 }
                 if (clientRecoveryRequired && !clientHostResumeRequired)
                 {
+                    TryMatchCrossTransportClientJournal();
                     string problem = null;
                     Guid host = ParticipantForSlot(0);
-                    if (pendingClientJournal == null || pendingClientJournal.identity != participantId
+                    if (pendingClientJournal == null)
+                    {
+                        if (availableClientJournal != null && !availableClientJournal.ended
+                            && (!sessionStarted || currentFloorDescriptor == null || host == Guid.Empty))
+                            problem = MenuText("VERIFYING PREVIOUS RUN", "\u6b63\u5728\u6838\u5bf9\u4e0a\u4e00\u5c40");
+                        else
+                            problem = MenuText("MATCHING RECOVERY FILE REQUIRED",
+                                "\u7f3a\u5c11\u672c\u5c40\u5bf9\u5e94\u7684\u6062\u590d\u5b58\u6863");
+                    }
+                    else if (pendingClientJournal.identity != participantId
                         || pendingClientJournal.slot != mySlot)
                         problem = MenuText("MATCHING RECOVERY FILE REQUIRED",
                             "\u7f3a\u5c11\u672c\u5c40\u5bf9\u5e94\u7684\u6062\u590d\u5b58\u6863");

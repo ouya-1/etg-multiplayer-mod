@@ -100,6 +100,16 @@ namespace EtgMultiplayer
         internal SendResult Result;
     }
 
+    internal interface IPeerConnectionProbe
+    {
+        bool IsPeerConnected(PeerHandle peer);
+    }
+
+    internal interface IPeerCongestionProbe
+    {
+        bool IsPeerCongested(PeerHandle peer);
+    }
+
     internal interface IReadySendBatch
     {
         void TrySendBatch(SteamSocketSend[] entries, int count);
@@ -252,7 +262,7 @@ namespace EtgMultiplayer
     //   * `PumpEvents` 有界地取回事件并建立 peer 映射；`TryDequeueEvent` 只出队，**不做隐式建连**。
     //   * 上层校验入站请求后调 `TryAcceptIncoming`，adapter 负责配置/poll group/Accept，
     //     返回成功**仍不等于** Connected。
-    internal interface ISteamPeerTransport : ITransport
+    internal interface ISteamPeerTransport : ITransport, IPeerConnectionProbe
     {
         SteamBackendKind Backend { get; }
 
@@ -268,8 +278,6 @@ namespace EtgMultiplayer
         bool TryAcceptIncoming(PeerHandle peer, out string error);
 
         bool TryGetSteamId(PeerHandle peer, out ulong steamId);
-
-        bool IsPeerConnected(PeerHandle peer);
 
         void CloseAll(DisconnectReason reason);
 

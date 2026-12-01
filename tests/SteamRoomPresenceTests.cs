@@ -105,6 +105,7 @@ namespace EtgMultiplayer
         private void ResetNpcContributions() { } private void ResetNpcGunActions() { } private void ResetNpcShopRecovery() { }
         private void ResetNpcWinchesterGames() { } private void ResetCombatSession() { } private void ClearEnemies() { }
         private void ResetFloorDescriptors() { } private void ClearPeerState() { } private void ResetHeartStorageSession() { }
+        private void ResetIncomeState() { }
         private void RefreshHuntProgressRun() { } private void RefreshEnemyKillProgressRun() { } private void RefreshBossFlagProgressRun() { }
         private int lobbyStage, probes; private string joinTarget;
         private const int RecoveryFormat = 10;

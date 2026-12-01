@@ -193,7 +193,7 @@ namespace EtgMultiplayer
                 if (GenAuthorityPeerWaiting(peer)) waiting++;
             if (waiting == 0) return;
             int budget = Math.Max(1, 24 / waiting);
-            SteamSocketsTransport congestion = activeTransport as SteamSocketsTransport;
+            IPeerCongestionProbe congestion = activeTransport as IPeerCongestionProbe;
             foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
             {
                 Peer peer = entry.Value;

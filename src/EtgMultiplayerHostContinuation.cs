@@ -336,6 +336,7 @@ namespace EtgMultiplayer
                 sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
                 EnsureHostDeathHooks();
                 hosting = sessionStarted = true;
+                if (SteamHasLobby && SteamIsHostSide()) UseHybridHostTransport();
                 hostFloorCounter = checkpoint.floor.generation - 1;
                 myFloor = 0; startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;
                 ResetHeartStorageSession();

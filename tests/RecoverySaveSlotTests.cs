@@ -458,6 +458,7 @@ namespace EtgMultiplayer
         private void RefreshBossFlagProgressRun() { }
         private void ClearEnemies() { }
         private void ClearHostChestCarries() { }
+        private void ResetIncomeState() { }
         private void ResetCombatSession() { }
         private void ResetFloorDescriptors() { }
         private void ClearManualPeer() { HasManualPeer = false; }

@@ -108,7 +108,12 @@ namespace EtgMultiplayer
             bool hostSide = steamLobby.HostSteamId.Length > 0 && steamLobby.HostSteamId == steamMembershipOwnId;
             bool retained = steamParticipantBindings.Contains(id);
             if (hostSide && (sessionStarted || lobbyReturning || lobbyStage != 0) && !retained)
-                return false;
+            {
+                bool allowHotJoin = sessionStarted && !lobbyReturning && lobbyStage == 0
+                    && MidRunJoinAllowedInCurrentScene()
+                    && OccupiedRunSeats() < SteamLobbySession.Capacity;
+                if (!allowHotJoin) return false;
+            }
             if (hostSide && steamRoomVisibility == SteamRoomVisibility.Friends
                 && !retained && steamLobby.SlotOf(id) < 0)
             {
@@ -195,7 +200,8 @@ namespace EtgMultiplayer
                 { "etgm_name", SteamRoomText.Clean(steamRoomName, 64) },
                 { "etgm_phase", phase }, { "etgm_mode", "standard" },
                 { SteamRejoinRules.MetadataKey, steamParticipantBindings.RecoveryMembers },
-                { SteamRejoinRules.MidRunJoinMetadataKey, allowMidRunJoin ? "1" : "0" },
+                { SteamRejoinRules.MidRunJoinMetadataKey, (allowMidRunJoin && (!sessionStarted || MidRunJoinAllowedInCurrentScene())) ? "1" : "0" },
+                { "etgm_members", OccupiedRunSeats().ToString(CultureInfo.InvariantCulture) },
                 { "etgm_visibility", steamRoomVisibility == SteamRoomVisibility.Public ? "public" : "friends" }
             };
             for (int i = 0; i < fields.GetLength(0); i++)
@@ -223,11 +229,12 @@ namespace EtgMultiplayer
                 if (!SteamLobbyMetadata.TryParse(SteamMatchmaking.GetLobbyData(steamLobbyId, SteamLobbyMetadata.Key),
                     out meta, out error)) return false;
                 meta.Joinable = joinable;
-                int totalMembers = 1 + peers.Count;
+                int totalMembers = OccupiedRunSeats();
+                bool midRunOpen = allowMidRunJoin && (phase != "in_run" || MidRunJoinAllowedInCurrentScene());
                 return SteamMatchmaking.SetLobbyData(steamLobbyId, SteamLobbyMetadata.Key, meta.Serialize())
                     && PublishSteamDiscovery(phase)
                     && (!SteamRejoinRules.SdkJoinable(joinable, phase, steamParticipantBindings.Count,
-                        allowMidRunJoin, totalMembers, SteamLobbySession.Capacity)
+                        midRunOpen, totalMembers, SteamLobbySession.Capacity)
                         || SteamMatchmaking.SetLobbyJoinable(steamLobbyId, true));
             }
             catch (Exception e) { steamError = e.Message; return false; }
@@ -349,6 +356,10 @@ namespace EtgMultiplayer
             if (owner.m_SteamID == 0) owner = new CSteamID(advertisedHost);
             int count = SteamMatchmaking.GetNumLobbyMembers(lobby), cap = SteamMatchmaking.GetLobbyMemberLimit(lobby);
             if (count < 1 || cap != 4 || count > cap) return null;
+            int advertisedMembers;
+            int combinedCount = int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "etgm_members"), NumberStyles.None,
+                CultureInfo.InvariantCulture, out advertisedMembers) && advertisedMembers >= count && advertisedMembers <= cap
+                ? advertisedMembers : count;
             uint content = LocalContentFingerprint();
             bool compatible = content != 0 && meta.MatchesCapabilities(WireProtocol.CompatibilityRevision, RecoveryFormat,
                 content.ToString("X8"), ActiveSteamTransportCapability);
@@ -356,15 +367,15 @@ namespace EtgMultiplayer
                 Id = id.ToString(CultureInfo.InvariantCulture),
                 Name = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_name"), 64),
                 Host = SteamRoomText.Clean(SteamFriends.GetFriendPersonaName(owner), 48),
-                Members = count, Capacity = cap, Phase = phase, Visibility = visibility, Proto = meta.Protocol,
+                Members = combinedCount, Capacity = cap, Phase = phase, Visibility = visibility, Proto = meta.Protocol,
                 Recovery = meta.Recovery, Backend = meta.TransportCapability, PredictedMs = directoryLocations.Estimate(lobby, visibility),
                 Mode = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_mode"), 16),
                 Compatible = compatible,
                 Joinable = compatible && SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
                     && SteamRejoinRules.CanJoin(meta.Joinable, phase,
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey), OwnSteamId(),
-                    SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1", count, cap)
-                    && (count < cap || IsActualSteamMember(lobby, OwnSteamId()))
+                    SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1", combinedCount, cap)
+                    && (combinedCount < cap || IsActualSteamMember(lobby, OwnSteamId()))
             };
         }
 

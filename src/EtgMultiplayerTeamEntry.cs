@@ -23,27 +23,70 @@ namespace EtgMultiplayer
             if (SteamHasLobby)
             {
                 LobbyBoardEntry[] entries = SteamLobbyBoardEntries();
-                // Hybrid dual-stack host: append any connected LAN/UDP peers into remaining free cards.
-                if (hosting && !IsClient && UsesUdpTransport && entries != null)
+                // Hybrid dual-stack host & Steam clients: append any LAN/UDP teammates from peers/holds/MsgLobbyState.
+                if (entries != null)
                 {
                     int nextFree = 0;
                     while (nextFree < entries.Length && entries[nextFree].Present) nextFree++;
-                    foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                    if (hosting && !IsClient && UsesUdpTransport)
                     {
-                        if (nextFree >= entries.Length) break;
-                        Peer p = pair.Value;
-                        if (p == null || p.assignedSlot <= 0 || IsSteamPeerHandle(pair.Key)) continue;
-                        string peerName;
-                        if (!lobbyNames.TryGetValue(p.assignedSlot, out peerName) || string.IsNullOrEmpty(peerName))
-                            peerName = "局域网队员 " + (p.assignedSlot + 1);
-                        entries[nextFree++] = new LobbyBoardEntry {
-                            Present = true,
-                            Name = peerName,
-                            Host = false,
-                            Self = false,
-                            Reconnecting = (lobbyHoldMask & (1 << p.assignedSlot)) != 0,
-                            Origin = PeerTransportOrigin.Lan,
-                        };
+                        int lanAddedMask = 0;
+                        foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                        {
+                            if (nextFree >= entries.Length) break;
+                            Peer p = pair.Value;
+                            if (p == null || p.assignedSlot <= 0 || p.assignedSlot > MaxPeers || IsSteamPeerHandle(pair.Key)) continue;
+                            lanAddedMask |= (1 << p.assignedSlot);
+                            string peerName;
+                            if (!lobbyNames.TryGetValue(p.assignedSlot, out peerName) || string.IsNullOrEmpty(peerName))
+                                peerName = "局域网队员 " + (p.assignedSlot + 1);
+                            entries[nextFree++] = new LobbyBoardEntry {
+                                Present = true,
+                                Name = peerName,
+                                Host = false,
+                                Self = false,
+                                Reconnecting = (lobbyHoldMask & (1 << p.assignedSlot)) != 0,
+                                Origin = PeerTransportOrigin.Lan,
+                            };
+                        }
+                        byte steamOrigin = ConnectedLobbySteamOriginMask();
+                        for (int slot = 1; slot <= MaxPeers && nextFree < entries.Length; slot++)
+                        {
+                            int bit = 1 << slot;
+                            if ((lanAddedMask & bit) != 0 || (steamOrigin & bit) != 0) continue;
+                            if ((lobbyHoldMask & bit) == 0 && (lobbyMembers & bit) == 0) continue;
+                            string peerName;
+                            if (!lobbyNames.TryGetValue(slot, out peerName) || string.IsNullOrEmpty(peerName))
+                                peerName = "局域网队员 " + (slot + 1);
+                            entries[nextFree++] = new LobbyBoardEntry {
+                                Present = true,
+                                Name = peerName,
+                                Host = false,
+                                Self = false,
+                                Reconnecting = (lobbyHoldMask & bit) != 0,
+                                Origin = PeerTransportOrigin.Lan,
+                            };
+                        }
+                    }
+                    else if (IsClient && lobbyMembers != 0)
+                    {
+                        int ownSlot = mySlot > 0 ? mySlot : teamOwnSlot;
+                        for (int slot = 1; slot <= MaxPeers && nextFree < entries.Length; slot++)
+                        {
+                            int bit = 1 << slot;
+                            if ((lobbyMembers & bit) == 0 || (lobbySteamOriginMask & bit) != 0) continue;
+                            string peerName;
+                            if (!lobbyNames.TryGetValue(slot, out peerName) || string.IsNullOrEmpty(peerName))
+                                peerName = "局域网队员 " + (slot + 1);
+                            entries[nextFree++] = new LobbyBoardEntry {
+                                Present = true,
+                                Name = peerName,
+                                Host = false,
+                                Self = slot == ownSlot,
+                                Reconnecting = (lobbyHoldMask & bit) != 0,
+                                Origin = PeerTransportOrigin.Lan,
+                            };
+                        }
                     }
                 }
                 return entries;
@@ -60,7 +103,7 @@ namespace EtgMultiplayer
                     Present = (members & (1 << i)) != 0 || i == own, Name = name,
                     Self = i == own, Host = i == 0, Reconnecting = (lobbyHoldMask & (1 << i)) != 0
                         || (i == 0 && TeamHostDisconnected()),
-                    Origin = PeerTransportOrigin.Lan,
+                    Origin = (lobbySteamOriginMask & (1 << i)) != 0 ? PeerTransportOrigin.Steam : PeerTransportOrigin.Lan,
                 };
             }
             return lanEntries;
@@ -95,10 +138,16 @@ namespace EtgMultiplayer
                     lobbyRevision = 1;
                 }
                 byte members = ConnectedLobbyMembers();
-                if (lobbyMembers != members)
+                bool holdChanged = lastPublishedLobbyHoldMask != lobbyHoldMask;
+                if (lobbyMembers != members || holdChanged)
                 {
-                    lobbyMembers = members;
-                    ResetLobbyReadiness();
+                    if (lobbyMembers != members)
+                    {
+                        lobbyMembers = members;
+                        ResetLobbyReadiness();
+                    }
+                    lastPublishedLobbyHoldMask = lobbyHoldMask;
+                    if (SteamHasLobby && SteamIsHostSide()) SetSteamRoomJoinable(true, "lobby");
                 }
                 if (Time.unscaledTime >= lobbyBroadcastAt) SendLobbyState();
             }

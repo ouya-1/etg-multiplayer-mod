@@ -72,6 +72,7 @@ namespace EtgMultiplayer
         private const byte LifeReasonCommitted = 6;   // ReviveCommitted: the rescue completed
         private const byte LifeReasonRecovered = 7;   // Alive: the recovery window ended
         private const byte LifeReasonFloorLoad = 8;   // Alive: a floor load carried the player
+        private const byte LifeReasonMidRunWait = 9;  // Downed/Revive: host-directed mid-run ghost wait (0 deaths)
 
         private const byte LifeProfileNone = 0;
         private const byte LifeProfileDowned = 1;      // grey body, hidden gun, downed pose
@@ -929,7 +930,7 @@ namespace EtgMultiplayer
                 SetLifePhase(life, LifePhaseRecovering, LifeReasonCommitted);
                 coopLifeSendTimer = 0f;
             }
-            else if (!down && LifeIsDown(life.phase))
+            else if (!down && LifeIsDown(life.phase) && life.reason != LifeReasonMidRunWait)
             {
                 // A player that is up again cannot stay in a downed phase: this covers the recovery
                 // paths that do not go through a rescue commit (a native revival, a floor load that
@@ -1630,11 +1631,11 @@ namespace EtgMultiplayer
                     || !IsFinite(life.anchor.x) || !IsFinite(life.anchor.y)
                     || life.anchor.sqrMagnitude > 10000000f
                     || !IsFinite(life.ghostSpeed) || life.ghostSpeed < 0f
-                    || life.profile > LifeProfileRecovering || life.reason > LifeReasonFloorLoad
+                    || life.profile > LifeProfileRecovering || life.reason > LifeReasonMidRunWait
                     || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] > 5
                     || life.reviveFloor < 0 || life.reviveFloor > ushort.MaxValue
                     || LifeIsDown(life.phase) != life.downed
-                    || (life.downed && life.deaths <= life.revivedDeaths)) return;
+                    || (life.downed && life.reason != LifeReasonMidRunWait && life.deaths <= life.revivedDeaths)) return;
                 // A record that left the host before a newer phase of the same slot cannot undo that
                 // newer phase, however the datagrams were reordered on the way here.
                 CoopLife current;

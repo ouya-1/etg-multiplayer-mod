@@ -218,6 +218,23 @@ namespace EtgMultiplayer
                         RemoveRemotePlayer(mySlot);
                         LogBoth("Host assigned us slot " + mySlot);
                     }
+                    if (clientRecoveryRequired) TryMatchCrossTransportClientJournal();
+                    if (lobbyLoadMembers != 0 && !lobbyGameplayBegun
+                        && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
+                    {
+                        lobbyLoadMembers = 0;
+                        lobbyGameplayBegun = true;
+                        lobbyGameplayBeginSeen = true;
+                        ReleaseLobbyLoadInput();
+                        LogBoth("MIDRUN-FLOOR1-BARRIER-BYPASS slot=" + mySlot + " via=slot-assign");
+                    }
+                    if (clientHotJoinWarpPending && currentFloorDescriptor != null
+                        && currentFloorDescriptor.generation == 1 && mySlot > 0
+                        && (currentFloorDescriptor.lobbyMembers & (1 << mySlot)) != 0)
+                    {
+                        clientHotJoinWarpPending = false;
+                        clientHotJoinWarpFloor = 0;
+                    }
                     clientTeamEntryGranted |= data[44] == 1;
                     if (firstSlotAssignment)
                     {
@@ -1086,6 +1103,7 @@ namespace EtgMultiplayer
                 foreach (int slot in new List<int>(remotePlayers.Keys)) RemoveDoctorParticipant(slot);
                 ClearRemotePlayers();
                 ClearGhosts();
+                ResetMidRunJoinState();
                 mySlot = 0;
                 pendingEnemyHits.Clear();
                 hasRosterRevision = false;
@@ -1094,6 +1112,8 @@ namespace EtgMultiplayer
             }
             else
             {
+                if (hybridHostTransport != null && activeTransport == hybridHostTransport)
+                    hybridHostTransport.ForgetPeer(handle);
                 RemoveRemotePlayer(old.assignedSlot);
                 lobbyNames.Remove(old.assignedSlot);
                 if (!sessionStarted && old.participantId != Guid.Empty) participants.Remove(old.participantId);

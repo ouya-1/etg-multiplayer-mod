@@ -33,6 +33,8 @@ namespace EtgMultiplayer
         private const float LobbyReconnectHoldSeconds = 30f;
         private readonly Dictionary<int, float> lobbyHolds = new Dictionary<int, float>();
         private byte lobbyHoldMask;
+        private byte lobbySteamOriginMask;
+        private byte lastPublishedLobbyHoldMask;
         private readonly byte[] lobbyHoldSeconds = new byte[MaxPeers + 1];
         private float lobbyHostLostAt = -1f;
         private bool lobbyReadyPending, lobbyReadyDesired, lobbyReturning;
@@ -98,6 +100,21 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private byte ConnectedLobbySteamOriginMask()
+        {
+            byte mask = SteamHasLobby ? (byte)1 : (byte)0;
+            mask |= (byte)(lobbySteamOriginMask & lobbyHoldMask);
+            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            {
+                Peer peer = pair.Value;
+                if (peer == null || peer.assignedSlot <= 0 || peer.assignedSlot > MaxPeers) continue;
+                byte bit = (byte)(1 << peer.assignedSlot);
+                if (IsSteamPeerHandle(pair.Key)) mask |= bit;
+                else mask &= (byte)~bit;
+            }
+            return mask;
+        }
+
         private void ResetFoyerLobby()
         {
             ResetFoyerRushEntry();
@@ -114,6 +131,8 @@ namespace EtgMultiplayer
             foyerLobbyEvents.Clear();
             lobbyHolds.Clear();
             lobbyHoldMask = 0;
+            lobbySteamOriginMask = 0;
+            lastPublishedLobbyHoldMask = 0;
             Array.Clear(lobbyHoldSeconds, 0, lobbyHoldSeconds.Length);
             lobbyHostLostAt = -1f;
             foyerLobbyCollapsed = true;
@@ -372,8 +391,10 @@ namespace EtgMultiplayer
                     ? (byte)Mathf.Clamp(Mathf.CeilToInt(remain - Time.unscaledTime), 0, 30)
                     : (byte)0;
             }
-            // 设计 §5.2/§7.2：房间规则是权威共享状态，跟着快照走；[145..147] 保留为 0。
+            // 设计 §5.2/§7.2：房间规则是权威共享状态，跟着快照走；[145] 为 Steam 起源掩码，[146..147] 保留为 0。
+            lobbySteamOriginMask = ConnectedLobbySteamOriginMask();
             state[144] = lobbyRules;
+            state[145] = lobbySteamOriginMask;
             if (!string.IsNullOrEmpty(localPlayerName)) lobbyNames[0] = SteamRoomText.Clean(localPlayerName, 24);
             for (int i = 0; i <= MaxPeers; i++)
             {
@@ -559,6 +580,7 @@ namespace EtgMultiplayer
             lobbyHoldMask = packet[140];
             for (int slot = 1; slot <= MaxPeers; slot++) lobbyHoldSeconds[slot] = packet[140 + slot];
             lobbyRules = packet[144];
+            if (packet.Length > 145) lobbySteamOriginMask = packet[145];
             if (lobbyMembers != previousMembers) NoteMemberMaskChange(previousMembers, lobbyMembers);
             if (lobbyStage == 0 && previousStage != 0) NoteLobbyEvent(MenuText("Depart cancelled", "出发已取消"));
             if (lobbyStage == 2 && previousStage != 2) NoteLobbyEvent(MenuText("Departing...", "正在出发…"));

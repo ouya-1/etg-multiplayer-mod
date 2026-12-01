@@ -46,6 +46,7 @@ namespace EtgMultiplayer
         private dfLabel teamRoomNotice;
         private dfButton networkMidRunJoinButton;
         private dfButton networkLanCopyButton;
+        private dfButton networkLanSwitchButton;
         private float lanCopyFeedbackUntil;
         private bool steamBoardControlsBuilt;
         private bool steamBoardUsingFallback;
@@ -77,6 +78,17 @@ namespace EtgMultiplayer
                     lanCopyFeedbackUntil = Time.unscaledTime + 2f;
             });
             networkLanCopyButton.IsVisible = false;
+            networkLanSwitchButton = CreateNetworkMenuButton("EtgmLanSwitch", 224f, delegate
+            {
+                if (networkMenuView != NetworkMenuView.Steam || !TeamRoomOpen()) return;
+                ScanFoyerLanAddresses();
+                if (foyerLanAddresses.Count > 1)
+                {
+                    foyerLanIndex = (foyerLanIndex + 1) % foyerLanAddresses.Count;
+                    lanCopyFeedbackUntil = 0f;
+                }
+            });
+            networkLanSwitchButton.IsVisible = false;
             EnsureMidRunJoinButton();
             steamBoardSlotBg = new dfTextureSprite[SteamLobbySession.Capacity];
             steamBoardSlotIcon = new dfTextureSprite[SteamLobbySession.Capacity];
@@ -150,6 +162,7 @@ namespace EtgMultiplayer
                 && networkMenuView != NetworkMenuView.Choose)
                 networkMidRunJoinButton.IsVisible = false;
             if (networkLanCopyButton != null) networkLanCopyButton.IsVisible = false;
+            if (networkLanSwitchButton != null) networkLanSwitchButton.IsVisible = false;
             steamBoardUsingFallback = false;
             if (steamBoardSlotBg != null)
                 for (int slot = 0; slot < steamBoardSlotBg.Length; slot++)
@@ -194,6 +207,14 @@ namespace EtgMultiplayer
                 networkLanCopyButton.IsEnabled = dualStackHost;
                 networkLanCopyButton.Text = Time.unscaledTime < lanCopyFeedbackUntil
                     ? MenuText("LAN COPIED", "已复制 IP ✓") : "复制局域网地址";
+            }
+            if (networkLanSwitchButton != null)
+            {
+                if (dualStackHost && !foyerLanScanned) ScanFoyerLanAddresses();
+                bool showSwitch = dualStackHost && foyerLanAddresses.Count > 1;
+                networkLanSwitchButton.IsVisible = showSwitch;
+                networkLanSwitchButton.IsEnabled = showSwitch;
+                networkLanSwitchButton.Text = "切换网卡 (" + (foyerLanIndex + 1) + "/" + Mathf.Max(1, foyerLanAddresses.Count) + ")";
             }
             if (networkMidRunJoinButton != null)
             {
@@ -269,6 +290,11 @@ namespace EtgMultiplayer
                 LobbyPlace(networkMidRunJoinButton, midX, 112, 236, 48, s);
                 LobbyButtonIcon(networkMidRunJoinButton,
                     allowMidRunJoin ? "browser_check_on" : "browser_check_off", true, false);
+            }
+            if (dualStackHost && networkLanSwitchButton != null && networkLanSwitchButton.IsVisible)
+            {
+                LobbyPlace(networkLanSwitchButton, 696, 112, 180, 48, s);
+                LobbyButtonIcon(networkLanSwitchButton, "icon_ip", false, false);
             }
             if (dualStackHost && networkLanCopyButton != null)
             {

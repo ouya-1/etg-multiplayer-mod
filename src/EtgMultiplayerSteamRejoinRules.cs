@@ -54,7 +54,7 @@ namespace EtgMultiplayer
         public static bool SdkJoinable(bool joinable, string phase, int retainedClients,
             bool allowMidRunJoin, int memberCount, int capacity)
         {
-            if (joinable && phase == "lobby") return true;
+            if (joinable && phase == "lobby") return capacity <= 0 || memberCount < capacity;
             if (IsRecoveryPhase(phase) && retainedClients > 0
                 && retainedClients <= SteamLobbySession.MaxClients) return true;
             if (phase == "in_run" && allowMidRunJoin && capacity > 0 && memberCount < capacity) return true;

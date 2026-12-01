@@ -309,6 +309,24 @@ namespace EtgMultiplayer
             recoveryError = error;
         }
 
+        private bool TryMatchCrossTransportClientJournal()
+        {
+            if (pendingClientJournal != null || availableClientJournal == null || availableClientJournal.ended)
+                return pendingClientJournal != null;
+            if (!IsClient || mySlot <= 0 || sessionEpoch == 0u) return false;
+            Guid hostIdentity = ParticipantForSlot(0);
+            if (hostIdentity == Guid.Empty) return false;
+            if (availableClientJournal.identity != participantId
+                || availableClientJournal.slot != mySlot
+                || availableClientJournal.epoch != sessionEpoch
+                || availableClientJournal.host != hostIdentity)
+                return false;
+            pendingClientJournal = availableClientJournal;
+            LogBoth("Recovery: matched cross-transport client journal epoch=" + sessionEpoch
+                + " slot=" + mySlot + " host=" + hostIdentity);
+            return true;
+        }
+
         private void PrepareClientRecovery(PeerHandle target)
         {
             CompleteClientRecoveryWrite(true);
@@ -813,6 +831,7 @@ namespace EtgMultiplayer
         private bool PrepareRecoveryForFloorLoad()
         {
             if (!recoveryRuntimeEnabled || !clientRecoveryRequired || clientRecoveryApplied) return true;
+            TryMatchCrossTransportClientJournal();
             ClientRecoveryJournal journal = pendingClientJournal;
             if (clientRecoveryInventoryPrepared || clientInventoryPreparation != null)
             {
@@ -891,6 +910,7 @@ namespace EtgMultiplayer
             if (clientRecoveryRequired)
             {
                 if (currentFloorDescriptor == null || mySlot == 0) return;
+                TryMatchCrossTransportClientJournal();
                 if (pendingClientJournal == null || pendingClientJournal.epoch != sessionEpoch
                     || pendingClientJournal.identity != participantId || pendingClientJournal.slot != mySlot)
                 {
