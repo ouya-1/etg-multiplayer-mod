@@ -181,7 +181,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < room.connectedRooms.Count; i++)
                     {
                         RoomHandler adj = room.connectedRooms[i];
-                        if (IsOpenedSecretRoom(adj) && !adj.IsRegistered(interactable))
+                        if ((IsOpenedSecretRoom(adj) || IsOpenedSecretRoom(room)) && !adj.IsRegistered(interactable))
                             adj.RegisterInteractable(interactable);
                     }
                 }

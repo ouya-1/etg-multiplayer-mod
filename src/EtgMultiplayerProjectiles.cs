@@ -863,21 +863,55 @@ namespace EtgMultiplayer
         private void RestateCartTurretAim(CartTurretController turret)
         {
             if (turret == null || turret.Inactive) return;   // 原生没激活时不朝向（与原生同一道门）
-            if (IsCoopDown(0)) return;                       // 目标倒下时原生也不再朝向（`IsDead` 那条）
-            Vector2 target;
-            if (!TryRiderPosition(0, out target)) return;
-            // A-1（第 22 轮裁定）：远端槽位从姿态流拿到的位置是**脚底**（`TryGetLocalPlayerPosition`
-            // 尾部就是 `pc.transform.position`；中心 = netPos + vitals.hitboxOffset，见
-            // `EtgMultiplayerLifecycle.cs:277` / `EtgMultiplayerRooms.cs:267`），而原生炮塔瞄的是
-            // `m_targetPlayer.CenterPosition`（`decompiled/CartTurretController.cs:59,94-96`）⇒ 不补这一下，
-            // 客户端会比主机差一个 hitboxOffset.y（实测 `at=` 四端逐字相同、`aim` 123.8 vs 129.3）。
-            // 不动 `TryRiderPosition` 本身：矿车座位锚点要的就是脚底。
-            if (LocalCartSlot != 0)
-            {
-                PlayerVitals vitals;
-                if (playerVitals.TryGetValue(0, out vitals)) target += vitals.hitboxOffset;
-            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            Dungeonator.RoomHandler turretRoom = gm.Dungeon.data.GetAbsoluteRoomFromPosition(turret.transform.position.IntXY());
+            if (turretRoom == null) return;
+
             Vector2 here = turret.transform.position;
+            Vector2 target = Vector2.zero;
+            bool found = false;
+            Vector2 slot0Pos;
+            if (!IsCoopDown(0) && TryRiderPosition(0, out slot0Pos))
+            {
+                if (LocalCartSlot != 0)
+                {
+                    PlayerVitals v0;
+                    if (playerVitals.TryGetValue(0, out v0)) slot0Pos += v0.hitboxOffset;
+                }
+                if (gm.Dungeon.data.GetAbsoluteRoomFromPosition(slot0Pos.ToIntVector2(VectorConversions.Floor)) == turretRoom)
+                {
+                    target = slot0Pos;
+                    found = true;
+                }
+            }
+            if (!found)
+            {
+                float bestDistSq = float.MaxValue;
+                PlayerController lp = gm.PrimaryPlayer;
+                if (lp != null && !lp.IsGhost && lp.healthHaver != null && lp.healthHaver.IsAlive
+                    && lp.CurrentRoom == turretRoom)
+                {
+                    target = lp.CenterPosition;
+                    bestDistSq = (target - here).sqrMagnitude;
+                    found = true;
+                }
+                foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+                {
+                    Peer peer = kv.Value;
+                    if (peer == null || !peer.hasPos || IsCoopDown(kv.Key)) continue;
+                    int peerFloor = IsClient ? myFloor : hostFloorCounter;
+                    if (peer.floor != peerFloor) continue;
+                    if (gm.Dungeon.data.GetAbsoluteRoomFromPosition(
+                        ((Vector2)peer.netPos).ToIntVector2(VectorConversions.Floor)) != turretRoom) continue;
+                    Vector2 candidate = peer.netPos;
+                    PlayerVitals vp;
+                    if (playerVitals.TryGetValue(kv.Key, out vp) && vp != null) candidate += vp.hitboxOffset;
+                    float d2 = (candidate - here).sqrMagnitude;
+                    if (d2 < bestDistSq) { bestDistSq = d2; target = candidate; found = true; }
+                }
+            }
+            if (!found) return;
             float angle = BraveMathCollege.Atan2Degrees(target - here);
             if (float.IsNaN(angle) || float.IsInfinity(angle)) return;
             float current = turret.transform.eulerAngles.z;

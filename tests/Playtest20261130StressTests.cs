@@ -420,5 +420,29 @@ public static class Playtest20261130StressTests
         string blanksSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerBlanks.cs"));
         Check("#11 EmitLocalBlank blocks localDowned/IsGhost/IsDead",
             blanksSrc.Contains("if (localDowned) return;") && blanksSrc.Contains("localPrimary.IsGhost"));
+
+        // Round 2 Audit verification checks (PR 3)
+        string ratSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerRatBossRooms.cs"));
+        int callIdx = ratSrc.IndexOf("CheckHostRatPhaseTwoRemotePitfall();", StringComparison.Ordinal);
+        int gateIdx = ratSrc.IndexOf("if (ratBossRoomSequence == 0 || ratBossRoomFlags == 0) return;", StringComparison.Ordinal);
+        Check("#18 CheckHostRatPhaseTwoRemotePitfall runs before ratBossRoomSequence gate",
+            callIdx > 0 && gateIdx > callIdx);
+
+        string modSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerMod.cs"));
+        Check("#19 Bashellisk stops both _02 and _01; #1 ApplyEnemyVisibility preserves GunHandController",
+            modSrc.Contains("\"Stop_BOSS_bashellisk_move_02\"") && modSrc.Contains("\"Stop_BOSS_bashellisk_move_01\"")
+            && modSrc.Contains("GetComponentInParent<GunHandController>() == null"));
+
+        string hammerSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerForgeHammer.cs"));
+        Check("#15 ForgeHammer pauses during rescue without calling Deactivate when occupants present",
+            hammerSrc.Contains("HasAnyLivingRoomOccupant(binding.Room)"));
+
+        string goopSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerGoop.cs"));
+        Check("#5 GoopAddPositionPrefix gates m_goopedCells reflection on AddGoopPoints / TimedRect scope",
+            goopSrc.Contains("plugin.goopAddPointsDepth > 0 || ReferenceEquals(goopTimedRectScope, __instance)"));
+
+        string musicSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerBossMusic.cs"));
+        Check("#12 EndBossMusic guarded by !clientEndingAnthemPlayed && !TimeTubeCreditsController.IsTimeTubing",
+            musicSrc.Contains("!clientEndingAnthemPlayed && !TimeTubeCreditsController.IsTimeTubing"));
     }
 }

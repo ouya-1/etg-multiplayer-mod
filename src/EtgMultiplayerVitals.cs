@@ -803,6 +803,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, PlayerVitals> entry in incoming)
             {
                 AssembleVitalsEquipment(entry.Key, entry.Value);
+                RecordPersonalSlotEquipmentText(entry.Key, entry.Value.equipText);
                 playerVitals[entry.Key] = entry.Value;
                 // P5-25②：快照里的 meter 位与上报同源（同一条 `ReadVitalsCore`），所以客户端
                 // 每槽位镜像也在这儿更新一次——他人视图的表现 tick 读的就是这张表。

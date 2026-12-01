@@ -321,7 +321,7 @@ namespace EtgMultiplayer
                 Mathf.SmoothStep(__instance.minPoint.y, __instance.maxPoint.y, py) + localOffsetY);
             Vector2 delta = desired - ___m_aiActor.specRigidbody.UnitCenter;
             Vector2 vel = Vector2.zero;
-            if (dt > 0f && delta.magnitude > 0f)
+            if (dt > 0f && BraveTime.DeltaTime > 0f && delta.magnitude > 0f)
             {
                 vel = delta / BraveTime.DeltaTime;
                 if (__instance.MaxSpeed >= 0f && vel.magnitude > __instance.MaxSpeed)
@@ -359,8 +359,10 @@ namespace EtgMultiplayer
                 GenericIntroDoer genIntro = ___m_aiActor.GetComponent<GenericIntroDoer>();
                 bool genRunning = genIntro != null && GenericIntroIsRunningField != null
                     && (bool)GenericIntroIsRunningField.GetValue(genIntro);
+                bool walkedIn = genIntro != null && GenericIntroWalkInField != null
+                    && (bool)GenericIntroWalkInField.GetValue(genIntro);
                 if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth()
-                    || (plugin.hostTriggeredBossIntros.Contains(___m_aiActor.GetInstanceID()) && !genRunning))
+                    || (walkedIn && !genRunning && plugin.hostTriggeredBossIntros.Contains(___m_aiActor.GetInstanceID())))
                     return true;
                 return false;
             }

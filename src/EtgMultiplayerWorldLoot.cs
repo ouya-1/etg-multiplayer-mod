@@ -891,8 +891,8 @@ namespace EtgMultiplayer
                             }
                         }
                     }
-                    AdoptOpenedSecretRoomPrePlacedPickups(gm);
                 }
+                AdoptOpenedSecretRoomPrePlacedPickups(gm);
             }
             catch (Exception e)
             {
@@ -1220,7 +1220,13 @@ namespace EtgMultiplayer
                 }
                 return true;
             }
-            if (!plugin.IsNetworkGroundPickup(__instance)) return true;
+            if (!plugin.IsNetworkGroundPickup(__instance))
+            {
+                if (plugin.IsClient && !__instance.IsBeingSold && __instance.transform != null
+                    && IsOpenedSecretRoom(__instance.transform.position.GetAbsoluteRoom()))
+                    return false;
+                return true;
+            }
             PlayerController player = __0 != null ? __0.GetComponent<PlayerController>() : null;
             if (player != null) EquipmentPickupPrefix(__instance, player);
             return false;
@@ -1236,7 +1242,8 @@ namespace EtgMultiplayer
             // 门禁逐条对应 `decompiled/HealthPickup.cs:283`：`!m_pickedUp && DispenserOnFloor
             // && armorAmount <= 0 && GetCurrentHealthPercentage() >= 1f`。
             if (__0 != null && (__0.IsGhost || plugin.localDowned
-                || (__0.healthHaver != null && (__0.healthHaver.IsDead || __0.healthHaver.GetMaxHealth() <= 0f))))
+                || (__0.healthHaver != null && (__0.healthHaver.IsDead
+                    || (__0.healthHaver.GetMaxHealth() <= 0f && __instance.armorAmount <= 0f)))))
                 return false;
             if (plugin.HeartStorageDepositApplies(__instance, __0))
             {

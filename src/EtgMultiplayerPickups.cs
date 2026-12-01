@@ -1003,10 +1003,12 @@ namespace EtgMultiplayer
                     for (int i = 0; i < locals.Length; i++)
                     {
                         PickupObject localDup = locals[i];
-                        if (localDup == null || localDup == pickup || localDup.IsBeingSold) continue;
+                        if (localDup == null || localDup == pickup || localDup.IsBeingSold
+                            || localDup is CurrencyPickup) continue;
                         int localId = localDup.GetInstanceID();
                         if (netPickupsByObject.ContainsKey(localId) || pendingLocalDrops.ContainsKey(localId)
-                            || retiredPickupObjects.Contains(localId)) continue;
+                            || retiredPickupObjects.Contains(localId) || coinIdByObject.ContainsKey(localId)
+                            || ContainsAnnouncedCoin(localId)) continue;
                         if (((Vector2)localDup.transform.position - position).sqrMagnitude <= 1.0f)
                             DestroyGroundPickup(localDup, "secret-room-preplaced");
                     }

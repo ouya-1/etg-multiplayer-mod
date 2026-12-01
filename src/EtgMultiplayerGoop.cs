@@ -1222,13 +1222,17 @@ namespace EtgMultiplayer
         public static void GoopAddPositionPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0, out bool __state)
         {
             __state = false;
-            if (__instance != null && GoopMGoopedCellsField != null)
-            {
-                System.Collections.IDictionary cells = GoopMGoopedCellsField.GetValue(__instance) as System.Collections.IDictionary;
-                if (cells != null && cells.Contains(__0)) __state = true;
-            }
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.goopAddPositionDepth++;
+            if (plugin != null)
+            {
+                if ((plugin.goopAddPointsDepth > 0 || ReferenceEquals(goopTimedRectScope, __instance))
+                    && __instance != null && GoopMGoopedCellsField != null)
+                {
+                    System.Collections.IDictionary cells = GoopMGoopedCellsField.GetValue(__instance) as System.Collections.IDictionary;
+                    if (cells != null && cells.Contains(__0)) __state = true;
+                }
+                plugin.goopAddPositionDepth++;
+            }
         }
 
         private static readonly FieldInfo GoopMGoopedCellsField =

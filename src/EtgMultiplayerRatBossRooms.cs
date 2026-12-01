@@ -533,8 +533,9 @@ namespace EtgMultiplayer
                 UpdateClientMechCamera();
                 return;
             }
-            if (!hosting || ratBossRoomSequence == 0 || ratBossRoomFlags == 0) return;
+            if (!hosting) return;
             CheckHostRatPhaseTwoRemotePitfall();
+            if (ratBossRoomSequence == 0 || ratBossRoomFlags == 0) return;
             ratBossRoomPublishTimer -= dt;
             if (ratBossRoomPublishTimer <= 0f) PublishRatBossRoomState();
         }
@@ -554,6 +555,12 @@ namespace EtgMultiplayer
             if (!GameManager.HasInstance || GameManager.Instance.Dungeon == null || GameManager.Instance.Dungeon.data == null)
                 return false;
             RoomHandler dstRoom = srcRoom.TargetPitfallRoom;
+            PlayerController hostPlayer = GameManager.Instance.PrimaryPlayer;
+            if (hostPlayer != null && hostPlayer.CurrentRoom == dstRoom)
+            {
+                triggered = true;
+                return false;
+            }
             bool remoteInDst = false;
             foreach (KeyValuePair<int, Peer> kv in remotePlayers)
             {
@@ -566,7 +573,6 @@ namespace EtgMultiplayer
             if (!remoteInDst) return false;
             triggered = true;
             LogBoth(tag + ": living client entered TargetPitfallRoom while host downed; triggering host pitfall transition.");
-            PlayerController hostPlayer = GameManager.Instance.PrimaryPlayer;
             if (hostPlayer != null && dstRoom.area != null)
                 hostPlayer.WarpToPoint(dstRoom.area.UnitCenter);
             if (pitfallMethod != null)
@@ -575,6 +581,20 @@ namespace EtgMultiplayer
                 catch (Exception ex) { LogBoth(tag + " invoke error: " + ex.Message); }
             }
             return true;
+        }
+
+        private static bool HasLivingGunonInDungeon()
+        {
+            List<AIActor> enemies = StaticReferenceManager.AllEnemies;
+            if (enemies == null) return false;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor a = enemies[i];
+                if (a != null && a.GetComponent<GunonIntroDoer>() != null
+                    && !a.IsGone && a.healthHaver != null && a.healthHaver.IsAlive)
+                    return true;
+            }
+            return false;
         }
 
         private void CheckHostRatPhaseTwoRemotePitfall()
@@ -592,7 +612,7 @@ namespace EtgMultiplayer
                 TryTriggerRemotePitfallTarget(ratRoom, controller, RatBossRoomPitfallMethod,
                     ref hostRatPhaseTwoRemoteTriggered, "RAT-PHASE2-REMOTE-TRIGGER");
             }
-            if (!hostRatRewardRemoteTriggered)
+            if (!hostRatRewardRemoteTriggered && (ratBossRoomFlags & RatBossRoomWire.FlagMechDestroyed) != 0)
             {
                 MetalGearRatRoomController mechCtrl = UnityEngine.Object.FindObjectOfType<MetalGearRatRoomController>();
                 RoomHandler mechRoom = mechCtrl != null
@@ -600,7 +620,7 @@ namespace EtgMultiplayer
                 TryTriggerRemotePitfallTarget(mechRoom, mechCtrl, MechRoomRewardPitfallMethod,
                     ref hostRatRewardRemoteTriggered, "RAT-REWARD-REMOTE-TRIGGER");
             }
-            if (!hostBulletGunonRemoteTriggered)
+            if (!hostBulletGunonRemoteTriggered && HasLivingGunonInDungeon())
             {
                 BulletPastRoomController[] bulletRooms = UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>();
                 for (int i = 0; i < bulletRooms.Length; i++)

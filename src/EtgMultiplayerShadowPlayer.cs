@@ -629,6 +629,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || IsShadowPlayer(__instance.CurrentOwner)) return;
             int instId = __instance.GetInstanceID();
+            plugin.localTrickGunAlternate.Remove(instId);
             if (targetGun == null || targetGun.PickupObjectId <= 0 || targetGun.PickupObjectId == __instance.PickupObjectId)
             {
                 plugin.transformedGunTargetIds.Remove(instId);
@@ -1503,6 +1504,11 @@ namespace EtgMultiplayer
         {
             primaryShot = secondaryShot = default(ShadowShotPulse);
             shadowDriveErrorGunIds.Clear();
+            if (!sessionStarted)
+            {
+                localTrickGunAlternate.Clear();
+                transformedGunTargetIds.Clear();
+            }
             if (shadowPeers.Count == 0 && shadowPlayerSet.Count == 0
                 && shadowProjectiles.Count == 0 && shadowBeams.Count == 0
                 && shadowEffectFrames.Count == 0 && shadowEffectDepth == 0)

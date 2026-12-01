@@ -806,11 +806,11 @@ namespace EtgMultiplayer
                         yield break;
                     yield return null;
                 }
-                // After TimeTube credits end, vanilla HandlePastBeingShot takes ~18s to open
-                // Ammonomicon victory page. Wait up to 22s; if settlement still hasn't opened,
+                // After TimeTube credits end, vanilla HandlePastBeingShot takes ~20.65s scaled to open
+                // Ammonomicon victory page. Wait up to 30s; if settlement still hasn't opened,
                 // force-open victory settlement so host and clients never stall (#13).
                 float postWait = 0f;
-                while (postWait < 22f)
+                while (postWait < 30f)
                 {
                     if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart
                         || settlementPending || settlementFinalized || victorySettlementRequested
@@ -1341,7 +1341,8 @@ namespace EtgMultiplayer
             if (panel == null)
             {
                 if (pastSceneIds.ContainsKey("credits-observed"))
-                    PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Credits, Id = 3, Values = new float[8] }, false);
+                    PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Credits, Id = 3,
+                        Values = new[] { 0f, 0f, 0f, 0f, 0f, 0f, 0f, TimeTubeCreditsController.IsTimeTubing ? 1f : 0f } }, false);
                 return;
             }
             if (panel.IsVisible) PastSceneId("credits-observed");

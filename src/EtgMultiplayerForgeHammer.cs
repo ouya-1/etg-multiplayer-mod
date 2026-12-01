@@ -126,6 +126,20 @@ namespace EtgMultiplayer
             }
         }
 
+        private bool HasAnyLivingRoomOccupant(RoomHandler room)
+        {
+            if (room == null) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController local = gm != null ? gm.PrimaryPlayer : null;
+            if (IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room)
+                return true;
+            foreach (KeyValuePair<int, Peer> pair in remotePlayers)
+            {
+                if (ResolveRemoteRoom(pair.Value) == room) return true;
+            }
+            return false;
+        }
+
         public static bool ForgeHammerUpdatePrefix(ForgeHammerController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -139,7 +153,13 @@ namespace EtgMultiplayer
             {
                 if (!active) return false;
                 plugin.CollectForgeHammerTargets(binding.Room);
-                if (plugin.forgeHammerTargets.Count == 0) __instance.Deactivate();
+                if (plugin.forgeHammerTargets.Count == 0)
+                {
+                    if (!plugin.HasAnyLivingRoomOccupant(binding.Room))
+                        __instance.Deactivate();
+                    else
+                        return false;
+                }
             }
             float timer = (float)NativeForgeHammerTimer.GetValue(__instance);
             NativeForgeHammerTimer.SetValue(__instance, Mathf.Max(0f,

@@ -1276,6 +1276,10 @@ namespace EtgMultiplayer
             if (!sessionStarted || health == null) return false;
             PlayerController player = health.GetComponent<PlayerController>();
             if (player == null) return false;
+            if (!string.IsNullOrEmpty(sourceName) && (
+                string.Equals(sourceName, StringTableManager.GetEnemiesString("#SHRINE"), StringComparison.Ordinal)
+                || string.Equals(sourceName, StringTableManager.GetEnemiesString("#DEMONFACE"), StringComparison.Ordinal)))
+                return false;
             bool isTrapDamage = category == DamageCategory.Environment
                 || (!string.IsNullOrEmpty(sourceName) && string.Equals(sourceName, StringTableManager.GetEnemiesString("#TRAP"), StringComparison.Ordinal));
             return isTrapDamage && IsPointNearDownedTeammate(player.CenterPosition);
@@ -1283,6 +1287,15 @@ namespace EtgMultiplayer
 
         private static readonly FieldInfo SimpleTurretParentRoomField =
             AccessTools.Field(typeof(SimpleTurretController), "m_parentRoom");
+        private static readonly FieldInfo SimpleTurretActiveField =
+            AccessTools.Field(typeof(SimpleTurretController), "m_active");
+        private static readonly FieldInfo SimpleTurretAwakeField =
+            AccessTools.Field(typeof(SimpleTurretController), "m_awakeTimer");
+        private static readonly FieldInfo SimpleTurretFireField =
+            AccessTools.Field(typeof(SimpleTurretController), "m_fireTimer");
+        private static readonly MethodInfo SimpleTurretFireBulletMethod =
+            AccessTools.Method(typeof(SimpleTurretController), "FireBullet",
+                new Type[] { typeof(Transform), typeof(Vector2), typeof(string) });
 
         public static bool BasicTrapDamageRescueGuardPrefix(BasicTrapController __instance, SpeculativeRigidbody __0)
         {
@@ -1314,7 +1327,10 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null) return true;
-            if (Convert.ToInt32(__0) == 2 && plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
+            Vector2 center = __instance.specRigidbody != null
+                ? __instance.specRigidbody.UnitCenter
+                : (Vector2)__instance.transform.position + new Vector2(__instance.placeableWidth * 0.5f, __instance.placeableHeight * 0.5f);
+            if (Convert.ToInt32(__0) == 2 && plugin.IsTrapNearDownedTeammate(center))
                 return false;
             return true;
         }
@@ -1344,6 +1360,7 @@ namespace EtgMultiplayer
             PlayerController host = gm != null ? gm.PrimaryPlayer : null;
             if (host != null && !host.healthHaver.IsDead && !host.IsGhost && host.CurrentRoom == parentRoom)
                 return true;
+            bool anyRemoteInRoom = false;
             if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
             {
                 foreach (KeyValuePair<int, Peer> kv in plugin.remotePlayers)
@@ -1353,9 +1370,25 @@ namespace EtgMultiplayer
                         || plugin.IsCoopDown(kv.Key)) continue;
                     RoomHandler peerRoom = gm.Dungeon.data.GetAbsoluteRoomFromPosition(
                         ((Vector2)peer.netPos).ToIntVector2(VectorConversions.Floor));
-                    if (peerRoom == parentRoom) return true;
+                    if (peerRoom == parentRoom) { anyRemoteInRoom = true; break; }
                 }
             }
+            if (!anyRemoteInRoom) return false;
+            object activeObj = SimpleTurretActiveField != null ? SimpleTurretActiveField.GetValue(__instance) : null;
+            if (!(activeObj is bool) || !(bool)activeObj) return false;
+            object awakeObj = SimpleTurretAwakeField != null ? SimpleTurretAwakeField.GetValue(__instance) : null;
+            float awake = awakeObj is float ? (float)awakeObj - BraveTime.DeltaTime : 0f;
+            if (SimpleTurretAwakeField != null) SimpleTurretAwakeField.SetValue(__instance, awake);
+            if (awake > 0f) return false;
+            object fireObj = SimpleTurretFireField != null ? SimpleTurretFireField.GetValue(__instance) : null;
+            float fireTimer = fireObj is float ? (float)fireObj - BraveTime.DeltaTime : 0f;
+            if (fireTimer <= 0f && SimpleTurretFireBulletMethod != null && __instance.BarrelTransform != null)
+            {
+                SimpleTurretFireBulletMethod.Invoke(__instance,
+                    new object[] { __instance.BarrelTransform, __instance.ShootDirection, "default" });
+                fireTimer = __instance.TimeBetweenShots;
+            }
+            if (SimpleTurretFireField != null) SimpleTurretFireField.SetValue(__instance, fireTimer);
             return false;
         }
 
