@@ -167,6 +167,9 @@ namespace EtgMultiplayer
             public Mesh mesh;
             public MeshRenderer renderer;
             public Material material, sourceMaterial;
+            public int[] indices;
+            public Vector3[] normals;
+            public int cachedPattern = -1;
         }
 
         private sealed class PlayerTrailSource
@@ -995,13 +998,24 @@ namespace EtgMultiplayer
             }
             if ((frame.flags & 4) != 0 && remote.material.HasProperty("_OverrideColor")) remote.material.SetColor("_OverrideColor", frame.tint);
             if ((frame.flags & 8) != 0 && remote.material.HasProperty("_TintColor")) remote.material.SetColor("_TintColor", frame.tint);
-            int[] indices = new int[frame.vertices.Length / 4 * 6];
-            Vector3[] normals = new Vector3[frame.vertices.Length];
-            for (int i = 0; i < indices.Length; i++) indices[i] = i / 6 * 4 + ((frame.pattern >> (i % 6 * 2)) & 3);
-            for (int i = 0; i < normals.Length; i++) normals[i] = Vector3.back;
+            int vertexCount = frame.vertices.Length;
+            int indexCount = vertexCount / 4 * 6;
+            if (remote.indices == null || remote.indices.Length != indexCount || remote.cachedPattern != frame.pattern)
+            {
+                if (remote.indices == null || remote.indices.Length != indexCount)
+                    remote.indices = new int[indexCount];
+                for (int i = 0; i < indexCount; i++)
+                    remote.indices[i] = i / 6 * 4 + ((frame.pattern >> (i % 6 * 2)) & 3);
+                remote.cachedPattern = frame.pattern;
+            }
+            if (remote.normals == null || remote.normals.Length != vertexCount)
+            {
+                remote.normals = new Vector3[vertexCount];
+                for (int i = 0; i < vertexCount; i++) remote.normals[i] = Vector3.back;
+            }
             remote.mesh.Clear();
             remote.mesh.vertices = frame.vertices; remote.mesh.uv = frame.uv; remote.mesh.colors32 = frame.colors;
-            remote.mesh.normals = normals; remote.mesh.triangles = indices;
+            remote.mesh.normals = remote.normals; remote.mesh.triangles = remote.indices;
             remote.mesh.RecalculateBounds();
             remote.renderer.transform.position = frame.shot.position;
             remote.renderer.gameObject.layer = frame.layer;

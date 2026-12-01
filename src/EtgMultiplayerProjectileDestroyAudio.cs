@@ -6,9 +6,12 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const int MaxActiveDestroyAudioEmitters = 16;
         private readonly HashSet<uint> projectileDestroyAudioSeen = new HashSet<uint>();
         private readonly List<GameObject> projectileDestroyAudioEmitters = new List<GameObject>();
-        private long projectileDestroyAudioReplayed, projectileDestroyAudioDuplicates, projectileDestroyAudioReplayFailed;
+        private readonly ProjectileDestroyAudioBurstLimiter projectileDestroyAudioReceiverLimiter =
+            new ProjectileDestroyAudioBurstLimiter(12);
+        private long projectileDestroyAudioReplayed, projectileDestroyAudioDuplicates, projectileDestroyAudioReplayFailed, projectileDestroyAudioReceiveThrottled;
 
         private void HandleProjectileDestroyAudio(byte[] packet)
         {
@@ -20,6 +23,14 @@ namespace EtgMultiplayer
             }
             Vector3 position = new Vector3(BitConverter.ToSingle(packet, 12),
                 BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            if (projectileDestroyAudioEmitters.Count >= MaxActiveDestroyAudioEmitters
+                || (projectileDestroyAudioEmitters.Count >= 4
+                    && !projectileDestroyAudioReceiverLimiter.Allow(
+                        ProjectileDestroyAudioBurstLimiter.MonotonicSeconds(), position.x, position.y)))
+            {
+                projectileDestroyAudioReceiveThrottled++;
+                return;
+            }
             GameObject emitter = new GameObject("EtgmProjectileDestroyAudio_" + id);
             emitter.transform.position = position;
             if (AkSoundEngine.RegisterGameObj(emitter) != AKRESULT.AK_Success)
@@ -47,6 +58,8 @@ namespace EtgMultiplayer
         private void ClearProjectileDestroyAudio()
         {
             projectileDestroyAudioSeen.Clear();
+            projectileDestroyAudioSenderLimiter.Clear();
+            projectileDestroyAudioReceiverLimiter.Clear();
             for (int index = projectileDestroyAudioEmitters.Count - 1; index >= 0; index--)
             {
                 GameObject emitter = projectileDestroyAudioEmitters[index];
