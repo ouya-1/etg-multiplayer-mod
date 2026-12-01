@@ -1,5 +1,15 @@
 # Steam 联机卡顿源码审查
 
+## 2026-12-01：#2073 三端弹幕与性能修复
+
+基线 `36327ae4`，保留 `b47dd656` 的0x22修复。仅源码和离线，三批独立编译；不改现有测试框架、未跟踪工具、正式插件、存档或.codegraph。父级AGENTS未找到，CodeGraph只读查询后以当前源码核实。
+
+第一批：音频Position最高10Hz、XY死区0.25格，休眠声源停止位置采样，新事件唤醒；duck不发无消费用途的位置包，保留Event/Stop/End；复用scratch与不可变包体。BF/C0取消收包预算豁免（先于Control分类），保留可靠有序和应用ACK重试，因为应用层仍可能拒收。采用用户允许的分流：0x30（含封口）/77即时直发，避免在合包中等待；0x10等可重采样状态仍合包，实时批绕过16包配额/整帧锁存。0x10/30/77及兼容旧0x2C享实时收包优先，并绕过Sockets32包普通配额。实际SDK拒收仍计失败，不宣称跨lane网络保证有序。拆包仅对已核查同步解码的0x10/30/77复用定长缓存；主机0x77中继另建canonical副本，其他handler继续拥有独立包体。
+
+独立执行（主工作树，PowerShell7无profile）：`./build_and_run.ps1 -BuildOnly` → `BUILD-OK NOT-DEPLOYED`；`./tests/test_20261201_audio_storm.ps1 -GameDirectory <游戏目录> -Only audio-20261201-` → 新音频12/0；159Hz、1u/s、10秒离线输入`AUDIO_TRAFFIC frames=1590 positions=33 ack=33 reduction=97.92% speed=1u/s`。这不是整局实测减量，快速声源仅保证10Hz。最终分流版`test_20261201_receive.ps1` → `RECEIVE_20261201 checks=68 failures=0 nativeSteam=false`（含4项源码接线检查）。`test_playtest_20261130_stress.ps1` → `STRESS_SUMMARY passed=29 failed=0`；`test_bashellisk_native_death.ps1` → `BASHELLISK-NATIVE-CONTRACT PASS checks=12 nativeUnityExecution=False productReplayTested=False`。
+
+旧音频496项初版通过，duck修订后实际为492通过/4失败，四项仍要求duck Position，保留旧断言。旧`test_state_frame_coalesce.ps1`最终完整执行：`STATE_FRAME_COALESCE checks=135 failures=23`；17项涉及旧0x30入包/数量/节省公式，6项为旧0x10配额契约。30000子包热路径分配0；旧节省率公式输入失效，不当当前节省证据。曾尝试的未提交重试队列在静核中发现容量/失败语义缺陷，已取消；其69/0不代表最终分流版。独立静核最终分流无阻塞发现，不等于实机通过。日志在`build/verification-2073-batch1*`，最终版为`-final-direct`。第二/三批待整合。总表#377不增勾。未用WINDOW，无双端窗口判定。
+
 发行后续：本专题修复已随v0.325.0 / Release12发布，#1285/PR1286；含新构建的原生桥，双包实际下载独核完成。[发行说明](RELEASE-v0.325.0.md)。以下“未发行”指原审查结束时状态；原实机缺证、性能总表和失败保持。
 
 基线 `dea93db3`，2026-11-20；关联 #377 / #8。默认后端为 LegacyP2P，Sockets 仅显式启用。开场已 fetch，核对 main、39 张开放功能票、开放 PR 列表与3个里程碑；相关 #377/#8/#23/#248/#860 正文和全部评论另核。父目录 AGENTS 实际缺失，继续使用现行 PowerShell7/禁profile、CodeGraph优先规则。根工作区已有修改保留，本轮在隔离 worktree 编辑。

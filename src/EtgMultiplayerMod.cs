@@ -7378,6 +7378,8 @@ namespace EtgMultiplayer
                 type = data[WorldEnvelopeSize + 4];
             }
             TransportOpcodePolicy receivePolicy;
+            if (type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage) return false;
+            if (EtgMultiplayerTransportPolicy.ContainsRealtimeState(data, 0, data.Length)) return true;
             if (EtgMultiplayerTransportPolicy.TryGet(type, out receivePolicy)
                 && receivePolicy.Channel == ChannelId.Control) return true;
             // R6-P12: the goop cell baseline is floor state with an ordered,
@@ -7419,7 +7421,6 @@ namespace EtgMultiplayer
                 || type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose
                 || type == EnemyExplosionWire.Message || type == CompatExploderVfxWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == ReinforcementVfxWire.Message
-                || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == ProjectileReflectionTransportWire.Message
                 || type == HelicopterDeathWire.Message
                 || type == RoomLightingWire.Message
@@ -9605,6 +9606,7 @@ namespace EtgMultiplayer
         private readonly StateFrameCoalescer stateCoalescer = new StateFrameCoalescer();
         private readonly StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch =
             new StateFrameCoalesceWire.CoalescedSubPacket[StateFrameCoalesceWire.MaxSubPackets];
+        private readonly byte[][] coalescedRealtimeBuffers = new byte[StateFrameCoalesceWire.MaxSubPacketBytes + 1][];
         private StateFrameCoalescer.SliceSendCallback cachedCoalesceSingleSend;
         private StateFrameCoalescer.BatchCompletionCallback cachedCoalesceBatchComplete;
 
@@ -9745,7 +9747,13 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 StateFrameCoalesceWire.CoalescedSubPacket slice = coalescedUnpackScratch[i];
-                byte[] sub = new byte[slice.Length];
+                bool borrow = EtgMultiplayerTransportPolicy.IsRealtimeState(slice.Opcode);
+                byte[] sub = borrow ? coalescedRealtimeBuffers[slice.Length] : null;
+                if (sub == null)
+                {
+                    sub = new byte[slice.Length];
+                    if (borrow) coalescedRealtimeBuffers[slice.Length] = sub;
+                }
                 Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
                 if (!IsCompletePacket(sub)) continue;
                 if (clientReceiving) HandleWorldPacket(sub, source);
