@@ -382,12 +382,11 @@ namespace EtgMultiplayer
             }
         }
 
-        private static tk2dSprite CreateRocketSprite(tk2dBaseSprite source, string name)
+        private const int TeammateShotVisualPoolCapacity = 256;
+        private readonly Stack<tk2dSprite> teammateShotVisualPool = new Stack<tk2dSprite>();
+
+        private static void ConfigureRocketSprite(tk2dSprite sprite, tk2dBaseSprite source)
         {
-            if (source == null) return null;
-            GameObject go = new GameObject(name);
-            go.layer = source.gameObject.layer;
-            tk2dSprite sprite = tk2dSprite.AddComponent(go, source.Collection, source.spriteId);
             sprite.IsPerpendicular = source.IsPerpendicular;
             sprite.independentOrientation = source.independentOrientation;
             sprite.ignoresTiltworldDepth = source.ignoresTiltworldDepth;
@@ -403,7 +402,67 @@ namespace EtgMultiplayer
                 sprite.usesOverrideMaterial = true;
                 sprite.renderer.sharedMaterial = source.renderer.sharedMaterial;
             }
+        }
+
+        private static tk2dSprite CreateRocketSprite(tk2dBaseSprite source, string name)
+        {
+            if (source == null) return null;
+            GameObject go = new GameObject(name);
+            go.layer = source.gameObject.layer;
+            tk2dSprite sprite = tk2dSprite.AddComponent(go, source.Collection, source.spriteId);
+            ConfigureRocketSprite(sprite, source);
             return sprite;
+        }
+
+        private tk2dSprite AcquireTeammateShotVisual(tk2dBaseSprite source, string name)
+        {
+            if (source == null) return null;
+            while (teammateShotVisualPool.Count > 0)
+            {
+                tk2dSprite pooled = teammateShotVisualPool.Pop();
+                if (pooled == null || pooled.gameObject == null) continue;
+                GameObject go = pooled.gameObject;
+                go.name = name;
+                go.layer = source.gameObject.layer;
+                pooled.usesOverrideMaterial = false;
+                pooled.FlipX = false;
+                pooled.FlipY = false;
+                pooled.scale = Vector3.one;
+                go.transform.localScale = Vector3.one;
+                pooled.SetSprite(source.Collection, source.spriteId);
+                ConfigureRocketSprite(pooled, source);
+                go.SetActive(true);
+                return pooled;
+            }
+            return CreateRocketSprite(source, name);
+        }
+
+        private void ReleaseTeammateShotVisual(PlayerShot shot)
+        {
+            if (shot == null) return;
+            if (shot.afterImage != null) shot.afterImage.Stop();
+            shot.afterImage = null;
+            tk2dSprite visual = shot.visual;
+            shot.visual = null;
+            if (visual == null) return;
+            if (!shot.neutralVisual && visual.gameObject != null
+                && teammateShotVisualPool.Count < TeammateShotVisualPoolCapacity)
+            {
+                if (visual.renderer != null) visual.renderer.enabled = false;
+                visual.gameObject.SetActive(false);
+                teammateShotVisualPool.Push(visual);
+                return;
+            }
+            if (visual.gameObject != null) UnityEngine.Object.Destroy(visual.gameObject);
+        }
+
+        private void ClearTeammateShotVisualPool()
+        {
+            while (teammateShotVisualPool.Count > 0)
+            {
+                tk2dSprite visual = teammateShotVisualPool.Pop();
+                if (visual != null && visual.gameObject != null) UnityEngine.Object.Destroy(visual.gameObject);
+            }
         }
 
         private static void DrawRocketVisual(RocketVisual visual, float dt)

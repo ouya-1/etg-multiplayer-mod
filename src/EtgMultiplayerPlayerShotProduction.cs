@@ -65,6 +65,9 @@ namespace EtgMultiplayer
             public float modelSentScaleX, modelSentScaleY, modelSentHeight;
             public int modelSentColor;
             public int modelWarmupsLeft;
+            public bool modelAllowsBounceReanchor;
+            public int modelBounceReanchorCount;
+            public float modelLastReanchorAt;
             public bool modelCorrectionVisual, modelCorrectionAngle, modelCorrectionPosition;
             public PlayerShotSendDecision sendDecision;
             public LinkedListNode<PlayerShotProductionEntry> node;
@@ -754,7 +757,7 @@ namespace EtgMultiplayer
                     else
                     {
                         targets[i].attemptedFrameVersion = versions[i];
-                        targets[i].nextFrameAt = now + PlayerShotModelNextInterval(batch[i]);
+                        targets[i].nextFrameAt = now + PlayerShotModelNextInterval(batch[i], localPlayerShots.Count);
                     }
                 SendResult result;
                 try { result = TrySendTo(packet, recipient.handle); }
@@ -796,13 +799,17 @@ namespace EtgMultiplayer
             PlayerShot shot = entry.local;
             if (shot == null || shot.frame == null || entry.ended || PlayerShotModel.Legacy) return;
             NetworkProjectile frame = shot.frame;
-            if (PlayerShotModelEligible(frame, ResolvePlayerShotPrefab(frame), frame.projectile))
+            Projectile prefab = ResolvePlayerShotPrefab(frame);
+            if (PlayerShotModelEligible(frame, prefab, frame.projectile))
             {
                 float vx = frame.velocity.x, vy = frame.velocity.y;
                 if (IsFinite(vx) && IsFinite(vy) && vx * vx + vy * vy > 0.000001f)
                 {
                     entry.modelLinear = true;
                     entry.modelWarmupsLeft = PlayerShotModelWarmupCount;
+                    entry.modelAllowsBounceReanchor = PlayerShotHasBounceModifier(prefab) || PlayerShotHasBounceModifier(frame.projectile);
+                    entry.modelBounceReanchorCount = 0;
+                    entry.modelLastReanchorAt = -10f;
                     entry.modelAnchorVx = vx;
                     entry.modelAnchorVy = vy;
                     entry.model.Seed(SourceClock.ToSeconds(entry.sampleMillis), frame.position.x,
@@ -813,11 +820,12 @@ namespace EtgMultiplayer
                 }
             }
             entry.modelLinear = false;
+            entry.modelAllowsBounceReanchor = false;
             playerShotModelIneligible++;
             entry.sendDecision = PlayerShotSendDecision.Full;
         }
 
-        // 每个生产采样点重算决策：外观/角度/位置偏差 => 即时修正；250ms 无变化 => 保活；速度明显变化 => 单向退模。
+        // 每个生产采样点重算决策：外观/角度/位置偏差 => 即时修正；250ms 无变化 => 保活；速度明显变化 => 离散反弹重锚或单向退模。
         private void UpdatePlayerShotModelDecision(PlayerShotProductionEntry entry, float now)
         {
             PlayerShot shot = entry.local;
@@ -829,9 +837,25 @@ namespace EtgMultiplayer
             NetworkProjectile frame = shot.frame;
             if (PlayerShotVelocityChanged(frame.velocity.x, frame.velocity.y, entry.modelAnchorVx, entry.modelAnchorVy))
             {
+                float vx = frame.velocity.x, vy = frame.velocity.y;
+                bool canReanchor = entry.modelAllowsBounceReanchor
+                    && entry.modelBounceReanchorCount < PlayerShotModelMaxBounceReanchors
+                    && (now - entry.modelLastReanchorAt) >= PlayerShotModelMinBounceReanchorInterval
+                    && IsFinite(vx) && IsFinite(vy) && vx * vx + vy * vy > 0.000001f;
+                if (canReanchor)
+                {
+                    entry.modelBounceReanchorCount++;
+                    entry.modelLastReanchorAt = now;
+                    entry.modelWarmupsLeft = 2;
+                    entry.modelCorrectionPosition = true;
+                    entry.sendDecision = PlayerShotSendDecision.Correction;
+                    playerShotModelBounceReanchors++;
+                    for (int i = 0; i < entry.targets.Count; i++) entry.targets[i].nextFrameAt = now;
+                    return;
+                }
                 entry.modelLinear = false;
                 playerShotModelDemotions++;
-                entry.sendDecision = PlayerShotSendDecision.Full;   // 当帧补一条全记录锚点，此后 50ms 全记录
+                entry.sendDecision = PlayerShotSendDecision.Full;   // 当帧补一条全记录锚点，此后全记录按密度降频
                 for (int i = 0; i < entry.targets.Count; i++) entry.targets[i].nextFrameAt = now;
                 return;
             }
@@ -862,11 +886,13 @@ namespace EtgMultiplayer
             }
         }
 
-        // 下一包间隔：非模型/ended 保持 50ms 全记录；模型弹预热 50ms、稳态 250ms。
-        private static float PlayerShotModelNextInterval(PlayerShotProductionEntry entry)
+        // 下一包间隔：ended 保持 50ms；非模型按同屏密度自适应（50ms / 75ms / 100ms）；模型弹预热/反弹重锚 50ms、稳态 250ms。
+        private static float PlayerShotModelNextInterval(PlayerShotProductionEntry entry, int activeLocalShotCount)
         {
-            if (entry == null || entry.ended || !entry.modelLinear) return ProjectileSnapshotInterval;
+            if (entry == null || entry.ended) return ProjectileSnapshotInterval;
+            if (!entry.modelLinear) return PlayerShotNonModelInterval(activeLocalShotCount);
             return entry.sendDecision == PlayerShotSendDecision.Warmup
+                || (entry.sendDecision == PlayerShotSendDecision.Correction && entry.modelWarmupsLeft > 0)
                 ? PlayerShotModelWarmupSeconds : PlayerShotModelKeepaliveSeconds;
         }
 

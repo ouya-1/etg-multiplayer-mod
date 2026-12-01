@@ -229,6 +229,11 @@ namespace EtgMultiplayer
             return !float.IsNaN(radius) && !float.IsInfinity(radius) && radius > 0f && radius <= 64f;
         }
 
+        public static bool NonNegativeRadiusInRange(float radius)
+        {
+            return !float.IsNaN(radius) && !float.IsInfinity(radius) && radius >= 0f && radius <= 64f;
+        }
+
         public static bool PointInRange(float x, float y)
         {
             return !float.IsNaN(x) && !float.IsInfinity(x) && !float.IsNaN(y) && !float.IsInfinity(y)
@@ -240,6 +245,23 @@ namespace EtgMultiplayer
             if (!PointInRange(minX, minY) || !PointInRange(maxX, maxY)) return false;
             // A rectangle is a real area, not a line or an inverted box.
             return maxX > minX && maxY > minY;
+        }
+
+        private static bool IsFiniteFloat(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        public static bool IsGeometryValid(byte op, float ax, float ay, float bx, float by, float cx)
+        {
+            if (!IsFiniteFloat(ax) || !IsFiniteFloat(ay) || !IsFiniteFloat(bx)
+                || !IsFiniteFloat(by) || !IsFiniteFloat(cx))
+                return false;
+            if (IsCircleKind(op)) return RadiusInRange(bx);
+            if (op == OpRing) return NonNegativeRadiusInRange(bx) && RadiusInRange(by) && by >= bx;
+            if (IsLineKind(op)) return RadiusInRange(cx) && PointInRange(ax, ay) && PointInRange(bx, by);
+            if (op == OpRect) return RectInRange(ax, ay, bx, by);
+            return true;
         }
 
         // ---- shape gate ----------------------------------------------------
@@ -543,7 +565,7 @@ namespace EtgMultiplayer
                 {
                     float minRadius = ReadSingle(data, at + 31);
                     float maxRadius = ReadSingle(data, at + 35);
-                    if (!RadiusInRange(minRadius) || !RadiusInRange(maxRadius) || maxRadius < minRadius)
+                    if (!NonNegativeRadiusInRange(minRadius) || !RadiusInRange(maxRadius) || maxRadius < minRadius)
                     {
                         error = GoopWireError.RadiusOutOfRange;
                         return false;

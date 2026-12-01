@@ -9,6 +9,13 @@ namespace EtgMultiplayer
         private Quaternion rotation;
         private Vector3 scale;
 
+        internal void Reset()
+        {
+            owner = null;
+            rotation = default(Quaternion);
+            scale = Vector3.zero;
+        }
+
         public static ReplaySpriteMesh For<TKey>(Dictionary<TKey, ReplaySpriteMesh> meshes, TKey key)
         {
             ReplaySpriteMesh mesh;

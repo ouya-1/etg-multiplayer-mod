@@ -16,6 +16,7 @@ namespace UnityEngine
         public static Vector2 zero { get { return new Vector2(); } }
         public static Vector2 one { get { return new Vector2(1, 1); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
+        public float magnitude { get { return (float)Math.Sqrt(x * x + y * y); } }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
         public static Vector2 operator *(Vector2 v, float n) { return new Vector2(v.x * n, v.y * n); }
         public static Vector2 operator /(Vector2 v, float n) { return new Vector2(v.x / n, v.y / n); }
@@ -56,6 +57,20 @@ namespace UnityEngine
     {
         public byte r, g, b, a;
         public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+    }
+    public struct Color
+    {
+        public float r, g, b, a;
+        public static Color white { get { return new Color(1f, 1f, 1f, 1f); } }
+        public Color(float r, float g, float b, float a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+        public static implicit operator Color32(Color c)
+        {
+            return new Color32((byte)(c.r * 255f), (byte)(c.g * 255f), (byte)(c.b * 255f), (byte)(c.a * 255f));
+        }
+        public static implicit operator Color(Color32 c)
+        {
+            return new Color(c.r / 255f, c.g / 255f, c.b / 255f, c.a / 255f);
+        }
     }
     public class Transform
     {
@@ -107,7 +122,13 @@ namespace UnityEngine
     }
     public class tk2dSprite : tk2dBaseSprite { }
     public class tk2dTiledSprite : tk2dBaseSprite { }
-    public static class Time { public static float unscaledTime = 10f; public static int frameCount = 1; }
+    public static class Time
+    {
+        public static float unscaledTime = 10f;
+        public static float unscaledDeltaTime = 1f / 60f;
+        public static float timeScale = 1f;
+        public static int frameCount = 1;
+    }
     public static class Random { public static float value = 0.5f; }
     public static class Mathf
     {
@@ -119,7 +140,7 @@ namespace UnityEngine
     }
 }
 public enum CoreDamageTypes { None }
-public class BeamController { }
+public class BeamController { public Gun Gun; }
 public class SpeculativeRigidbody { public Vector2 Velocity; }
 public class Projectile : Component
 {
@@ -140,7 +161,8 @@ public class Projectile : Component
     public void SetOwnerSafe(GameActor value, string ownerName) { owner = value; }
     public void SetOwnerWithoutNotification(GameActor value) { owner = value; }
     public Gun PossibleSourceGun;
-    public bool SkipDistanceElapsedCheck, beam;
+    public bool SkipDistanceElapsedCheck, beam, HasDefaultTint;
+    public Color DefaultTintColor;
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public override T GetComponent<T>() { return beam && typeof(T) == typeof(BeamController) ? new BeamController() as T : null; }
@@ -230,6 +252,20 @@ namespace EtgMultiplayer
         internal void Stop() { }
     }
 
+    internal sealed class ReplaySpriteMesh
+    {
+        internal void Apply(tk2dBaseSprite sprite, bool perpendicular) { }
+        internal void Reset() { }
+    }
+
+    internal static class CompatShotShell
+    {
+        internal const byte Kind = 5;
+        internal const byte ChargedArt = 0x20;
+        internal static byte ArtKind(byte wireKind, ushort template, byte flags) { return 1; }
+        internal static tk2dSprite CreateNeutral(string name) { return new tk2dSprite { name = name }; }
+    }
+
     public enum ChannelId { State, Control, Event, Bulk }
     public enum DeliveryKind { Unreliable, UnreliableNoDelay, Reliable, ReliableNoNagle }
     public enum SendResult { Sent, Dropped, Failed, BufferConsumed, WouldBlock, NotConnected, InvalidPacket }
@@ -250,13 +286,22 @@ namespace EtgMultiplayer
             // #246：0x77 记录带源采样时刻（ReadPlayerShotFrame/渲染取样使用）。
             public uint sourceMillis;
             public Projectile projectile;
-            public int owner;
+            public int owner, clockCalibration, silenceFrame = -1;
             public byte kind, module, variant, flags;
             public ushort template, spriteId;
             public Vector3 position;
             public Vector2 velocity, scale = Vector2.one;
-            public float damage, angle, lastPacket, receivedAt, createdAt;
+            public float damage, angle, lastPacket, receivedAt, createdAt, silence;
             public CoreDamageTypes damageTypes;
+            public float AdvanceSilence(float gameDelta, int frame)
+            {
+                if (silenceFrame != frame)
+                {
+                    silenceFrame = frame;
+                    silence += gameDelta;
+                }
+                return silence;
+            }
         }
         private sealed class Peer
         {
@@ -264,7 +309,7 @@ namespace EtgMultiplayer
             public int assignedSlot;
             public uint originBinding, highestPlayerShotId, connectionGeneration = 1;
             public Guid participantId = Guid.NewGuid();
-            public bool recoveryRequired, transportRecoveryPending, identityAdmitted = true;
+            public bool recoveryRequired, transportRecoveryPending, identityAdmitted = true, playerShotShell;
             // #218：ghost 回退路径读远程手部偏移。
             public Vector2 remoteGunOffset;
         }
@@ -275,6 +320,24 @@ namespace EtgMultiplayer
         }
         private sealed class Transmission { public PeerHandle target; public byte[] data; public SendResult result; }
         // #218/#246 边界成员：远程枪视觉表、ghost 回退、协程宿主、回正开关与 0x30 形状计数。
+        private sealed class PickupWireMapStub
+        {
+            public Gun ShadowGun(int id) { return null; }
+            public int FromWirePickupId(ushort wireId, bool isGun) { return wireId; }
+        }
+        private const ushort NoRemoteGun = 0xFFFF;
+        private readonly PickupWireMapStub pickupWireMap = new PickupWireMapStub();
+        private readonly Dictionary<int, RemoteGunVisual> remoteSecondaryGunVisuals =
+            new Dictionary<int, RemoteGunVisual>();
+        private float replicaPresentationTime = -1f;
+        private static ushort ToWireGunId(int id) { return id < 0 ? NoRemoteGun : (ushort)id; }
+        private static ushort FromWireGunId(ushort id) { return id; }
+        private Gun ResolveWireGun(ushort id) { return id == NoRemoteGun ? null : PickupObjectDatabase.GetById(id) as Gun; }
+        private static int PlayerShotSourceId(Projectile p) { return p != null && p.PossibleSourceGun != null ? p.PossibleSourceGun.PickupObjectId : -1; }
+        private static bool IsShadowProjectile(Projectile p) { return false; }
+        private static bool IsShadowPlayer(GameActor a) { return false; }
+        private static bool ShadowDrawsPlayerShot(PlayerController player, Projectile p) { return false; }
+        private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { }
         private readonly Dictionary<int, RemoteGunVisual> remoteGunVisuals =
             new Dictionary<int, RemoteGunVisual>();
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
@@ -329,6 +392,11 @@ namespace EtgMultiplayer
         private static bool ProjectileMatches(Projectile a, Projectile b, bool unused) { return a.name == b.name; }
         private static tk2dSprite CreateRocketSprite(tk2dBaseSprite source, string name)
         { return new tk2dSprite { name = name, Collection = source.Collection }; }
+        private tk2dSprite AcquireTeammateShotVisual(tk2dBaseSprite source, string name)
+        { return CreateRocketSprite(source, name); }
+        private void ReleaseTeammateShotVisual(PlayerShot shot)
+        { if (shot != null && shot.visual != null && shot.visual.gameObject != null) UnityEngine.Object.Destroy(shot.visual.gameObject); }
+        private void ClearTeammateShotVisualPool() { }
         private SendResult TrySendTo(byte[] data, PeerHandle target)
         {
             Transmission transmission = new Transmission { data = (byte[])data.Clone(), target = target,
@@ -404,7 +472,7 @@ namespace EtgMultiplayer
         private Projectile Capture(float x)
         { Projectile shot = Shot(x); CaptureLocalPlayerShot(shot); return shot; }
         private void Step(float dt = 0.051f)
-        { Time.unscaledTime += dt; TickPlayerShots(dt); }
+        { Time.unscaledTime += dt; Time.frameCount++; TickPlayerShots(dt); }
         private static byte[] Inner(byte[] wrapped)
         {
 #if SHOT_LAYOUT_380
@@ -651,7 +719,11 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin sender = Client(1); ModelShot(sender, 2f); sender.Step();
                 EtgMultiplayerPlugin receiver = Client(2);
                 Require(ReceiveShots(receiver, FirstFrame(sender)), "create rejected");
-                Time.unscaledTime += 0.8f; receiver.Step();
+                float prevDt = BraveTime.DeltaTime;
+                BraveTime.DeltaTime = 0.8f;
+                Time.unscaledTime += 0.8f;
+                receiver.Step();
+                BraveTime.DeltaTime = prevDt;
                 Require(receiver.teammateShots.Count == 0, "idle model shot outlived the 0.75s TTL");
             });
 
@@ -774,39 +846,40 @@ namespace EtgMultiplayer
 
             // ---------- C5 非线性资格（保守门） ----------
             Case("C5-eligibility-matrix", delegate {
+                EtgMultiplayerPlugin p = Client(1);
                 NetworkProjectile identity = ModelIdentity();
-                Projectile prefab = ResolvePlayerShotPrefab(identity);
+                Projectile prefab = p.ResolvePlayerShotPrefab(identity);
                 Require(prefab != null, "identity did not resolve");
-                Require(PlayerShotModelEligible(identity, prefab, null), "plain projectile rejected");
-                Require(!PlayerShotModelEligible(null, prefab, null), "null identity accepted");
-                Require(!PlayerShotModelEligible(identity, null, null), "null prefab accepted");
+                Require(p.PlayerShotModelEligible(identity, prefab, null), "plain projectile rejected");
+                Require(!p.PlayerShotModelEligible(null, prefab, null), "null identity accepted");
+                Require(!p.PlayerShotModelEligible(identity, null, null), "null prefab accepted");
                 gun.DefaultModule.shootStyle = ProjectileModule.ShootStyle.Charged;
-                Require(!PlayerShotModelEligible(identity, prefab, null), "charged module accepted");
+                Require(!p.PlayerShotModelEligible(identity, prefab, null), "charged module accepted");
                 gun.DefaultModule.shootStyle = ProjectileModule.ShootStyle.SemiAutomatic;
                 FixtureSpecialProjectile special = new FixtureSpecialProjectile { name = "special" };
                 special.sprite.Collection = collection;
                 gun.DefaultModule.projectiles.Add(special);
                 identity.variant = (byte)(gun.DefaultModule.projectiles.Count - 1);
-                Projectile specialPrefab = ResolvePlayerShotPrefab(identity);
-                Require(ReferenceEquals(specialPrefab, special) && !PlayerShotModelEligible(identity, specialPrefab, null), "projectile subclass accepted");
+                Projectile specialPrefab = p.ResolvePlayerShotPrefab(identity);
+                Require(ReferenceEquals(specialPrefab, special) && !p.PlayerShotModelEligible(identity, specialPrefab, null), "projectile subclass accepted");
                 identity.variant = 0;
                 prefab.OverrideMotionModule = new object();
-                Require(!PlayerShotModelEligible(identity, prefab, null), "override motion module accepted");
+                Require(!p.PlayerShotModelEligible(identity, prefab, null), "override motion module accepted");
                 prefab.OverrideMotionModule = null;
                 prefab.fixtureComponents = new Component[] { new BulletScriptBehavior() };
-                Require(!PlayerShotModelEligible(identity, prefab, null), "scripted component accepted");
+                Require(!p.PlayerShotModelEligible(identity, prefab, null), "scripted component accepted");
                 prefab.fixtureComponents = new Component[] { new HomingModifier() };
-                Require(!PlayerShotModelEligible(identity, prefab, null), "homing component accepted");
+                Require(!p.PlayerShotModelEligible(identity, prefab, null), "homing component accepted");
                 prefab.fixtureComponents = new Component[] { new LockOnHomingModifier() };
-                Require(!PlayerShotModelEligible(identity, prefab, null), "lock-on homing accepted");
+                Require(!p.PlayerShotModelEligible(identity, prefab, null), "lock-on homing accepted");
                 prefab.fixtureComponents = new Component[] { new BounceProjModifier() };
-                Require(!PlayerShotModelEligible(identity, prefab, null), "bounce modifier accepted");
+                Require(p.PlayerShotModelEligible(identity, prefab, null), "pure bounce modifier rejected");
                 prefab.fixtureComponents = new Component[0];
                 Projectile live = new Projectile { name = "round" };
                 live.sprite.Collection = collection;
-                Require(PlayerShotModelEligible(identity, prefab, live), "matching live sample rejected");
+                Require(p.PlayerShotModelEligible(identity, prefab, live), "matching live sample rejected");
                 live.fixtureComponents = new Component[] { new BulletScriptBehavior() };
-                Require(!PlayerShotModelEligible(identity, prefab, live), "live forbidden component accepted");
+                Require(!p.PlayerShotModelEligible(identity, prefab, live), "live forbidden component accepted");
             });
             Case("C5-velocity-zero-stays-full-path", delegate {
                 EtgMultiplayerPlugin p = Client(1); Projectile projectile = ModelShot(p, 2f);
@@ -817,6 +890,135 @@ namespace EtgMultiplayer
                 Require(entry != null && !entry.modelLinear && !entry.modelPending, "zero-velocity shot entered the model path");
                 p.sent.Clear(); p.Step();
                 Require(Frames(p.sent) == 1, "non-model shot stopped its 50ms full cadence");
+            });
+
+            // ---------- C6 反弹重锚 / 高密度降频 / 对象池与脏检查 ----------
+            Case("C6-bounce-modifier-reanchors-without-demoting", delegate {
+                Projectile prefab = gun.DefaultModule.projectiles[0];
+                prefab.fixtureComponents = new Component[] { new BounceProjModifier() };
+                EtgMultiplayerPlugin sender = Client(1);
+                EtgMultiplayerPlugin receiver = Client(2);
+                Projectile projectile = ModelShot(sender, 2f);
+                projectile.fixtureComponents = new Component[] { new BounceProjModifier() };
+                sender.Step();
+                byte[] f1 = FirstFrame(sender);
+                sender.sent.Clear();
+                projectile.sprite.transform.position = new Vector3(2.51f, 3, 4);
+                sender.Step();
+                byte[] f2 = FirstFrame(sender);
+                Require(f1 != null && f2 != null, "bounce warmup frames missing");
+                Require(ReceiveShots(receiver, f1) && ReceiveShots(receiver, f2), "receiver rejected warmup");
+                PlayerShotProductionEntry entry = null;
+                foreach (PlayerShotProductionEntry v in sender.playerShotProduction.Values) entry = v;
+                PlayerShot rshot = OnlyShot(receiver);
+                Require(entry.modelLinear && entry.modelAllowsBounceReanchor && rshot.modelLinear, "bounce shot not linear before bounce");
+
+                // Wait past 0.09s bounce interval then simulate discrete wall bounce
+                Time.unscaledTime += 0.12f;
+                projectile.sprite.transform.position += new Vector3(1.2f, 0f, 0f);
+                projectile.specRigidbody.Velocity = new Vector2(-10f, 0f);
+                sender.sent.Clear();
+                sender.Step(0.051f);
+                byte[] bouncePkt = FirstFrame(sender);
+                Require(bouncePkt != null && entry.modelLinear && entry.modelBounceReanchorCount == 1,
+                    "discrete bounce did not re-anchor without demoting: linear=" + entry.modelLinear + " count=" + entry.modelBounceReanchorCount);
+                Require(ReceiveShots(receiver, bouncePkt) && rshot.modelEligible && rshot.modelBounceReanchors == 1 && !rshot.modelLinear,
+                    "receiver did not re-anchor bounce");
+
+                // 50ms later sender emits 1 confirmation warmup -> receiver re-enters modelLinear=true
+                projectile.sprite.transform.position += new Vector3(-0.51f, 0f, 0f);
+                sender.sent.Clear();
+                sender.Step(0.051f);
+                byte[] confirmPkt = FirstFrame(sender);
+                Require(confirmPkt != null && entry.modelLinear, "bounce confirmation warmup missing");
+                Require(ReceiveShots(receiver, confirmPkt) && rshot.modelLinear, "receiver did not resume modelLinear after post-bounce warmup");
+
+                // Second discrete bounce >= 0.09s later succeeds, then rapid consecutive velocity change (< 0.09s) demotes cleanly
+                Time.unscaledTime += 0.12f;
+                projectile.sprite.transform.position += new Vector3(-1.2f, 0f, 0f);
+                projectile.specRigidbody.Velocity = new Vector2(10f, 0f);
+                sender.sent.Clear();
+                sender.Step(0.051f);
+                Require(entry.modelLinear && entry.modelBounceReanchorCount == 2,
+                    "second discrete bounce did not re-anchor");
+
+                projectile.specRigidbody.Velocity = new Vector2(0f, 12f);
+                sender.sent.Clear();
+                sender.Step(0.051f);
+                Require(!entry.modelLinear && CounterIncreased(sender, "playerShotModelDemotions"),
+                    "rapid continuous velocity changes must still demote");
+            });
+
+            Case("C6-runtime-bouncy-bullets-reanchors", delegate {
+                // Plain gun prefab has NO BounceProjModifier, runtime projectile gets Bouncy Bullets!
+                EtgMultiplayerPlugin sender = Client(1);
+                EtgMultiplayerPlugin receiver = Client(2);
+                Projectile projectile = ModelShot(sender, 2f);
+                projectile.fixtureComponents = new Component[] { new BounceProjModifier() };
+                sender.Step();
+                byte[] f1 = FirstFrame(sender);
+                sender.sent.Clear();
+                projectile.sprite.transform.position = new Vector3(2.51f, 3, 4);
+                sender.Step();
+                byte[] f2 = FirstFrame(sender);
+                Require(ReceiveShots(receiver, f1) && ReceiveShots(receiver, f2), "runtime bounce warmup rejected");
+                PlayerShotProductionEntry entry = null;
+                foreach (PlayerShotProductionEntry v in sender.playerShotProduction.Values) entry = v;
+                Require(entry.modelLinear && entry.modelAllowsBounceReanchor, "runtime BounceProjModifier not enabled for reanchor");
+                Time.unscaledTime += 0.12f;
+                projectile.specRigidbody.Velocity = new Vector2(0f, -10f);
+                sender.sent.Clear();
+                sender.Step(0.051f);
+                byte[] bouncePkt = FirstFrame(sender);
+                Require(bouncePkt != null && entry.modelLinear && entry.modelBounceReanchorCount == 1,
+                    "runtime bounce did not re-anchor");
+                Require(ReceiveShots(receiver, bouncePkt) && OnlyShot(receiver).modelEligible && OnlyShot(receiver).modelBounceReanchors == 1,
+                    "receiver rejected runtime bounce re-anchor");
+            });
+
+            Case("C6-high-density-nonmodel-adaptive-interval", delegate {
+                Require(Math.Abs(PlayerShotNonModelInterval(0) - 0.05f) < 0.0001f, "interval 0");
+                Require(Math.Abs(PlayerShotNonModelInterval(48) - 0.05f) < 0.0001f, "interval 48");
+                Require(Math.Abs(PlayerShotNonModelInterval(49) - 0.075f) < 0.0001f, "interval 49");
+                Require(Math.Abs(PlayerShotNonModelInterval(120) - 0.075f) < 0.0001f, "interval 120");
+                Require(Math.Abs(PlayerShotNonModelInterval(121) - 0.10f) < 0.0001f, "interval 121");
+                PlayerShotProductionEntry nonModel = new PlayerShotProductionEntry { ended = false, modelLinear = false };
+                Require(Math.Abs(PlayerShotModelNextInterval(nonModel, 130) - 0.10f) < 0.0001f, "high density interval not applied");
+                nonModel.ended = true;
+                Require(Math.Abs(PlayerShotModelNextInterval(nonModel, 130) - 0.05f) < 0.0001f, "ended shot interval must stay 50ms");
+            });
+
+            Case("C6-teammate-shot-pool-and-dirty-gating", delegate {
+                EtgMultiplayerPlugin sender = Client(1);
+                EtgMultiplayerPlugin receiver = Client(2);
+                ModelShot(sender, 2f);
+                sender.Step();
+                byte[] pkt1 = FirstFrame(sender);
+                uint id1 = BitConverter.ToUInt32(pkt1, PlayerShotHeaderSize);
+                Require(ReceiveShots(receiver, pkt1), "pool create 1 failed");
+                PlayerShot s1 = OnlyShot(receiver);
+                receiver.TickTeammateShots(0f);
+                Require(s1.visual != null && s1.visualPrimed, "visual not primed");
+                int updatesAfterPrime = s1.visual.updates;
+                // Stationary ticks must NOT call UpdateZDepth again
+                BraveTime.DeltaTime = 0f;
+                receiver.TickTeammateShots(0f);
+                receiver.TickTeammateShots(0f);
+                Require(s1.visual.updates == updatesAfterPrime,
+                    "dirty gating still called UpdateZDepth unconditionally: before=" + updatesAfterPrime + " after=" + s1.visual.updates);
+                // Destroy and spawn new shot -> reuses pooled PlayerShot cleanly
+                Require(ReceiveEnds(receiver, Terminal(pkt1, 2)), "end 1 failed");
+                Require(receiver.teammateShotPool.Count == 1, "destroyed shot not pooled");
+                sender.sent.Clear();
+                ModelShot(sender, 5f);
+                sender.Step();
+                byte[] pkt2 = FirstFrame(sender);
+                uint id2 = BitConverter.ToUInt32(pkt2, PlayerShotHeaderSize);
+                Require(id2 != id1 && ReceiveShots(receiver, pkt2), "pool create 2 failed");
+                PlayerShot s2 = OnlyShot(receiver);
+                Require(ReferenceEquals(s1, s2) && receiver.teammateShotPoolHits == 1
+                    && !s2.visualPrimed && s2.modelBounceReanchors == 0 && s2.frame.id == id2,
+                    "pooled PlayerShot not cleanly reused/reset");
             });
 
             Console.WriteLine("PLAYER-SHOT-MODEL checks=" + checks + " failures=" + failures
