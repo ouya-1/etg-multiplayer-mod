@@ -1,5 +1,48 @@
 # Steam 联机卡顿源码审查
 
+## 2026-12-01：#2075 修补 PR #2074 审查回归
+
+基线`7faa5de0`，修补分支`fix/review-2074`。用户明确授权修订过时离线契约，原有效断言保留；下节#2073的旧失败只记录当时结果。本轮未部署、未启动游戏、未用WINDOW；没有改正式插件、存档、`.codegraph`或已有未跟踪`tools/_review_ildump.ps1`。独立实施、执行与静核分工；主树完整日志暂存`build/review2075-validation`。
+
+| 范围 | 修改文件（src/，测试均在tests/） | 核心逻辑 |
+|---|---|---|
+| A1/A3 | EtgMultiplayerReconnect.cs、Currency.cs、RecoveryCommit.cs、SessionLeave.cs | 保存结果区分不可捕获、在途、已持久及失败；不可捕获不阻断生命周期，真实失败按路径保留载荷，收入写入在读盘/切槽/重置前等待结算；远端离场重试不短路维护。Recovery相关夹具执行退局/切层/掉坑/大厅/断连与跨槽竞态。 |
+| A2/A4/A5 | EtgMultiplayerMod.cs、PastScene.cs、Environment.cs、Profiler.cs | inactive GunHand沿Transform祖先过滤；Ark缺失0.5s重试；环境HashSet登记去重；加载帧CPU/GC重武装，LateUpdate容忍管理器缺失。Visibility/Scene/Profiler及变异覆盖。 |
+| B1/B2/B4/B5 | EtgMultiplayerTransportPolicy.cs、SteamSocketsTransport.cs、StateCoalesce.cs、Mod.cs | 0x01/10/30/77不占普通State配额、不触发普通熔断；C0恢复Control豁免，BF保留软预算；独立解析校验magic/批版本/flags/count/信封长度，不依赖WireProtocol。Receive抽取执行真实收发方法，Coalesce保留零GC门禁。 |
+| B3/B5 | EtgMultiplayerAuthoredAudioTransport.cs、AuthoredAudioDelivery.cs | Duck事件不覆盖既有枪声追踪；运行时显式TryBorrowSend借用，TrySend恢复防御拷贝。#898保持旧位置包接收不重播的断言，新增枪声循环后Duck组合与ACK延迟模型。 |
+| C1–C5 | EtgMultiplayerProjectileMotion.cs、Projectiles.cs、PlayerShots.cs、WorkScheduler.cs | 乱序/回绕与持续重锚、墙钟速度/表现钟统一、限幅速度下限仅当帧生效、提交帧只推进一次且初始扫动限幅、保活按id错峰、脚本零速割线与真实停止区分、暂停存活和配额有限数校验。Motion与四子套回归补齐真实生产抽取。 |
+
+A批`6a0ae29d`、B批`111e55f1`、A退出重试补修`cbff572c`、C批`41ecec27`各自BuildOnly及安全检查通过。独立复核额外发现并补修跨槽失败丢失、会话结束后失败载荷无法重试、出生组提交首帧绕过限幅、共享表现钟半速落后和终值重放新序号误重锚。复核意见全部闭环。速度单位变为墙钟秒，兼容代387/版本0.387.0防止旧端混用；wire255及包布局不变。
+
+主树最终验收命令如下。`$game`实际值为`C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon`，`$repo`为其`multiplayer_mod`子目录；各测试命令均使用`pwsh -NonInteractive -NoProfile -File`前缀、CWD为`$repo`。表内输出为真实日志摘录，所有最终命令退出0。完整执行参数/初次失败保留于`build/review2075-validation/commands-results.txt`和各`.log`。
+
+| 实际脚本及参数 | 精确输出摘要 |
+|---|---|
+| `build_and_run.ps1 -BuildOnly` | `BUILD-OK NOT-DEPLOYED`，48条警告；A/B/C及最终编译分别有日志。 |
+| `python -I -B -X utf8 tools/gitea_sync.py check --revision HEAD`（四笔产品提交分别执行） | `PASS: 8005 files`，exit0；checker同时打印自身对象统计，不另作为验收指标。 |
+| `tests/test_20261201_audio_storm.ps1 -GameDirectory "$game" -OutputDirectory "$repo/build/review2075-validation/audio-output"` | `SUMMARY checks=496 failures=0 skipped=0 blocked=0 uncovered=0 only=all nativeUnityExecution=false`；`AUDIO_20261201_SUMMARY checks=21 failures=0 nativeUnityExecution=false`。无`-Only`。 |
+| `tests/test_20261201_receive.ps1` | `RECEIVE_20261201 checks=191 failures=0 nativeSteam=false` |
+| `tests/test_state_frame_coalesce.ps1` | `STATE_FRAME_COALESCE checks=535 failures=0`；`ZERO_GC_HOTPATH iterations=10000 subPackets=40000 allocatedBytes=0` |
+| `tests/test_20261201_motion.ps1 -Out build/verify-motion` | `MOTION_20261201 checks=40 failures=0 nativeUnity=false productionMembers=true` |
+| `tests/test_20261201_motion_regressions.ps1 -Out build/verify-motionreg-final -Game "$game"` | `SOURCE-OFFSET-ESTIMATOR checks=14 failures=0`；`Work governor clocks: 18 checks, 0 failures.`；`WORK-GOVERNOR-CLOCKBUDGET checks=8 failures=0`；`STRESS_SUMMARY passed=29 failed=0`；四套compileExit/testExit均0。 |
+| `tests/test_20261201_recovery.ps1 -OutputDirectory build/verify-recovery-final` | `SUMMARY checks=337 failures=0`；`RECOVERY_EXIT_CODE=0` |
+| `tests/test_20261201_visibility.ps1 -Mutations -OutputDirectory build/review2075-validation/visibility-output` | `VISIBILITY_20261201 PASS checks=65 nativeUnityExecution=False`；body534通过，13个变异拒绝，`VISIBILITY_20261201_SUMMARY failures=0 nativeUnityExecution=False`。 |
+| `tests/test_20261201_scene.ps1 -OutputDirectory build/verify-scene -GameDirectory "$game"` | `SCENE_20261201 checks=266 failures=0`；`SCENE_NATIVE_API Start-hooks=4 PASS`，仅程序集API检查。 |
+| `tests/test_20261201_profiler.ps1 -Mutations -OutputDirectory build/review2075-validation/profiler-output` | `PASS: 91 profiler alignment checks`，19个变异拒绝；帧首两个接线检查PASS。 |
+| `tests/test_playtest_20261130_stress.ps1` | `STRESS_SUMMARY passed=29 failed=0` |
+| `tests/test_gunhand_outline_visibility.ps1` | `GUNHAND-OUTLINE passed=214 failed=0 combinations=4 applyCalls=12 outlineQueries=4 nativeUnityExecution=False` |
+| `tests/test_birth_group_policy.ps1 -Out build/verify-birthgroup` | `BIRTH-GROUP-POLICY COMPLETE offline=PASS checks=30 failures=0`；原B22–B27明确UNCOVERED，未冒充覆盖。 |
+| `tests/test_meduzi_animation_sync.ps1 -NativeRoot C:/workbase/decompiled -HarmonyPath "$game/BepInEx/core/0Harmony.dll" -OutputDirectory "$repo/build/verify-meduzi"` | `MEDUZI_SYNC checks=217 failures=0 nativeUnityExecution=false`，精简WireProtocol stub实际编译成功。 |
+| `tests/test_receive_fairness.ps1 -Label review2075-final` | `SUMMARY checks=53 failures=0` |
+
+首次motionreg/stress因旧GunHand字符串断言失败28/1，更新为限定生产方法的祖先遍历契约后全套重跑通过；实际inactive行为由visibility提取执行和变异验证，未删除隐藏/枪手保护断言。`build/verify-motionreg`初次失败、恢复初次330项及工作者红态日志保留；重跑使用fresh后缀。Meduzi首次误传游戏根而缺`AIAnimator.cs`，改用实际`C:/workbase/decompiled`后217/0。收包fairness旧夹具缺依赖先编译失败，补齐后发现退役0x05断言，替换现役0x0B/0x0C并新增0x05不得抢占断言后53/0。A/B在各批提交前运行，C兼容代更新未重复无关套件；最终完整产品编译和C门禁使用387。
+
+联合运动模拟：正常速主机250ms顿帧`maxError=1.216763 minStep=0 maxStep=0.333333`；半速无顿帧`maxError=0.6083813 minStep=0 maxStep=0.154747`；半速顿帧`maxError=0.6083813 minStep=0 maxStep=0.1666665`。这些是固定50ms单向延迟、生产抽取路径的离线结果，不是实机误差。
+
+清理：恢复和coalesce脚本自身清理成功；主树新测试生成物及六个新隔离工作树的显式清理被自动审批拒绝（仅`blocked by policy`），已停止，未换路径/方法重试。保留生成物及轻量日志/补丁；未删除旧共享`build/stress-20261130`、旧receive目录、旧perf工作树或`local/`。Git仅提交源码/测试/本专题，已有未跟踪工具仍保留；不能声称磁盘清理完成。
+
+音频延迟模型使用生产sender/inbox：RTT100ms、BF额外350ms时3个原帧发送6次；再延迟ACK350ms会升至12次。C0豁免减少放大，BF延后超过重试间隔仍可重传，未声称持续拥塞无重试或真实网络包量改善。未执行真实多端联机；`ghosts 00:04:32`热点仍需新实机`PROFILE ghostParts:`数据定因，#377不关闭。
+
 ## 2026-12-01：#2073 三端弹幕与性能修复
 
 基线 `36327ae4`，保留 `b47dd656` 的0x22修复。仅源码和离线，三批独立编译；不改现有测试框架、未跟踪工具、正式插件、存档或.codegraph。父级AGENTS未找到，CodeGraph只读查询后以当前源码核实。
