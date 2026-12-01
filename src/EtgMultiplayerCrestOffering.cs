@@ -73,6 +73,11 @@ namespace EtgMultiplayer
 
         private void HandleCrestOfferingPacket(byte[] packet, PeerHandle source)
         {
+            QueueRecoveryReceive(packet, source);
+        }
+
+        private void ProcessReceivedCrestOffering(byte[] packet, PeerHandle source)
+        {
             CrestOfferingFrame frame;
             if (!sessionStarted || !CrestOfferingWire.TryRead(packet, out frame) || frame.epoch != sessionEpoch) return;
             CrestOfferingTransaction transaction;

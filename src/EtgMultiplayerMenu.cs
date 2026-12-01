@@ -340,9 +340,14 @@ namespace EtgMultiplayer
         {
             if (leavingSession) return;
             leavingSession = true;
-            reopenNetworkMenuAfterLeave = true;
             try
             {
+                if (!FlushRecoveryWrites(true, true))
+                {
+                    LogBoth("Cannot leave multiplayer before recovery writes complete; session retained.");
+                    return;
+                }
+                reopenNetworkMenuAfterLeave = true;
                 LogBoth("Leaving multiplayer session by pause-menu request.");
                 // V-1 遗留①：主动退出同样把全帧序列落盘（开关关闭时是空操作）。
                 DumpFrameSeries();

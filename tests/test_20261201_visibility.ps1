@@ -1,0 +1,93 @@
+param([switch]$Mutations)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+$project = Split-Path -Parent $PSScriptRoot
+$run = Join-Path $project ('build/visibility-20261201-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $run | Out-Null
+Write-Output "VISIBILITY_OUTPUT $run"
+$mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'))
+$parts = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerReplicaParts.cs'))
+function Extract([string]$Pattern) {
+    $matches = [regex]::Matches($mod, $Pattern)
+    if ($matches.Count -ne 1) { throw "Extraction mismatch: $Pattern" }
+    $matches[0].Value
+}
+$state = Extract '(?ms)^        private sealed class EnemyState\s*\{.*?^        \}'
+$presence = Extract '(?ms)^        private void ApplyEnemyPresence\([^)]*\)\s*\{.*?^        \}'
+$visibility = Extract '(?ms)^        private static void ApplyEnemyVisibility\([^)]*\)\s*\{.*?^        \}'
+$childVisibility = Extract '(?ms)^        private void ApplyEnemyChildVisibility\([^)]*\)\s*\{.*?^        \}'
+$tick = Extract '(?ms)^        private void TickEnemyGhosts\([^)]*\)\s*\{.*?^        \}'
+if ($tick.IndexOf('if (EnemyReplicaParked(st)) continue;') -lt 0 -or
+    $tick.IndexOf('if (EnemyReplicaParked(st)) continue;') -gt $tick.IndexOf('ApplyEnemyPresence(st);') -or
+    -not $tick.Contains('if (collisionChanged || bodyStale)')) { throw 'Existing parked/moving-body gates missing' }
+Write-Output 'VISIBILITY_GHOST_WIRING PASS parked and moved/collision gates retained; staticOnly=True'
+$runtime = [IO.File]::ReadAllText((Join-Path $project 'tests/ReplicaBodyMotionTests.cs'))
+function Replace-Once([string]$Text, [string]$Before, [string]$After) {
+    if ([regex]::Matches($Text, [regex]::Escape($Before)).Count -ne 1) { throw "Fixture adaptation mismatch: $Before" }
+    $Text.Replace($Before, $After)
+}
+foreach ($type in @('Component','Transform','GameObject','Renderer','AIActor','tk2dBaseSprite','SpeculativeRigidbody')) {
+    $runtime = Replace-Once $runtime "public class $type :" "public partial class $type :"
+}
+$runtime = Replace-Once $runtime 'public bool activeInHierarchy = true;' 'public bool activeInHierarchy { get { return activeSelf && (transform.parent == null || transform.parent.gameObject.activeInHierarchy); } }'
+$runtime = Replace-Once $runtime 'public bool enabled = true; public Material material;' 'public Material material;'
+$runtime = Replace-Once $runtime 'public void UpdateZDepth() { depthUpdates++; renderedHeight = HeightOffGround; }' 'public void UpdateZDepth() { depthUpdates++; renderedHeight = HeightOffGround; IsZDepthDirty = false; if (simulateDepth) { Vector3 current = transform.position; current.z = current.y - HeightOffGround + (depthUsesTrimmedBounds && IsPerpendicular ? 2f * GetBounds().min.y : 0f); transform.position = current; } }'
+$runtime = Replace-Once $runtime 'private sealed class EnemyState { public AIActor actor; public bool hittable = true; }' ''
+$runtimePath = Join-Path $run 'Runtime.cs'
+[IO.File]::WriteAllText($runtimePath, $runtime)
+$fixture = Join-Path $PSScriptRoot 'test_20261201_visibility.cs'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$shared = @('EtgMultiplayerReplaySpriteMesh.cs','EtgMultiplayerBossPartsWire.cs','EtgMultiplayerProtocol.cs',
+    'EtgMultiplayerReliableStream.cs','EtgMultiplayerEnemyGunPoseWire.cs') | ForEach-Object { Join-Path $project "src/$_" }
+function Run-Case([string]$Name, [string]$Visibility, [string]$Parts, [string]$Expected = '') {
+    $slice = Join-Path $run "$Name.cs"
+    $partPath = Join-Path $run "$Name-parts.cs"
+    $exe = Join-Path $run "$Name.exe"
+    [IO.File]::WriteAllText($slice, ('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
+        $state + $presence + $childVisibility + $Visibility + '} }'))
+    [IO.File]::WriteAllText($partPath, $Parts)
+    $compile = & $compiler -noconfig -nologo -utf8output -codepage:65001 -langversion:5 '-main:Visibility20261201Main' "-out:$exe" `
+        "-r:$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.dll" `
+        "-r:$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.Core.dll" $slice $partPath $runtimePath $fixture @shared 2>&1 | Out-String
+    [IO.File]::WriteAllText((Join-Path $run "$Name-compile.log"), $compile)
+    if ($LASTEXITCODE -ne 0) { throw "Compile failed: $Name; see $run/$Name-compile.log" }
+    $output = & $exe 2>&1 | Out-String
+    $testExit = $LASTEXITCODE
+    [IO.File]::WriteAllText((Join-Path $run "$Name.log"), $output)
+    if ($Expected) {
+        if ($testExit -eq 0 -or -not $output.Contains($Expected)) { throw "Mutation survived or failed unexpectedly: $Name : $output" }
+        Write-Output "MUTATION REJECTED $Name"
+    } else {
+        Write-Output $output.TrimEnd()
+        if ($testExit -ne 0) { throw "Tests failed: $Name" }
+    }
+}
+Run-Case 'baseline' $visibility $parts
+if ($Mutations) {
+    foreach ($mutation in @(
+        @('scan-every-frame', 'Time.unscaledTime >= state.visibilityRefreshAt', 'true', 'stable visibility performs no hierarchy scans'),
+        @('body-height', 'sprite.HeightOffGround = state.bodyHeight;', '', 'body height changes without visibility changes'),
+        @('nested-child', 'state.visibilityHierarchyCount != hierarchyCount', 'false', 'nested attachment hidden immediately'),
+        @('gunhand', 'renderer.GetComponentInParent<GunHandController>() == null', 'true', 'GunHand and particles remain separately controlled'),
+        @('native-hide', '|| !sprite.enabled || sprite.renderer.enabled != state.visible;', '|| !sprite.enabled;', 'native forced hide repaired'),
+        @('same-count-replacement', 'Time.unscaledTime >= state.visibilityRefreshAt', 'false', 'same-count nested replacement refreshed'),
+        @('geometry-depth', '|| state.visibilityDepthOffset != depthOffset', '', 'sprite frame trimmed bounds update depth'),
+        @('child-authority', 'if (child.Key != null && child.Key.enabled != child.Value) child.Key.enabled = child.Value;', 'if (child.Key != null) child.Key.enabled = true;', 'root restore retains child hidden authority')
+    )) {
+        $changed = Replace-Once $visibility $mutation[1] $mutation[2]
+        Run-Case $mutation[0] $changed $parts $mutation[3]
+    }
+    $originalChildVisibility = $childVisibility
+    $childVisibility = Replace-Once $childVisibility 'visible &= state.visible;' ''
+    Run-Case 'child-root-hidden' $visibility $parts 'root hidden clamps child channel immediately'
+    $childVisibility = $originalChildVisibility
+    foreach ($mutation in @(
+        @('rebuild-every-frame', 'if (!part.collisionPrimed || collisionChanged || shapeChanged', 'if (true || collisionChanged || shapeChanged', 'stationary body does not rebuild'),
+        @('collision-change', 'bool collisionChanged = part.body.CollideWithOthers != collides;', 'bool collisionChanged = false;', 'hittability change rebuilds'),
+        @('body-movement', '(position - part.bodyPosition).sqrMagnitude >= 0.0009765625f', 'false', 'accumulated subpixel movement rebuilds')
+    )) {
+        $changed = Replace-Once $parts $mutation[1] $mutation[2]
+        Run-Case $mutation[0] $visibility $changed $mutation[3]
+    }
+}
+Write-Output 'VISIBILITY_20261201_SUMMARY failures=0 nativeUnityExecution=False'

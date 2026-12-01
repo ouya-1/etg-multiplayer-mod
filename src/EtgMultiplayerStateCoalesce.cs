@@ -54,11 +54,7 @@ namespace EtgMultiplayer
 
             byte opcode = inner[offset + 4];
             if (!IsAllowedSubOpcode(opcode)) return false;
-
-            // Never coalesce packed 0x30/0x77 layouts that expect envelope-offset expansion.
-            if ((opcode == MsgProjectileSnapshotOpcode || opcode == MsgPlayerShotsOpcode)
-                && (inner[offset + 6] & 0x80) != 0)
-                return false;
+            if (opcode == MsgProjectileSnapshotOpcode || opcode == MsgPlayerShotsOpcode) return false;
 
             return true;
         }
@@ -191,6 +187,7 @@ namespace EtgMultiplayer
             public int SubCount;
             public int WritePos;
             public int FirstSubLength;
+            public bool HasRealtimeState;
 
             // Per-frame anti-backlog protection (inspired by MaxPacketsPerFlush).
             public int UnreliableSentThisFrame;
@@ -272,6 +269,7 @@ namespace EtgMultiplayer
                 slot.OriginBindingId = originBindingId;
                 slot.WritePos = StateFrameCoalesceWire.HeaderSize;
                 slot.FirstSubLength = innerLength;
+                slot.HasRealtimeState = false;
             }
 
             int pos = slot.WritePos;
@@ -280,6 +278,7 @@ namespace EtgMultiplayer
             Buffer.BlockCopy(inner, innerOffset, slot.InnerBuffer, pos + StateFrameCoalesceWire.LengthPrefixSize, innerLength);
             slot.WritePos = pos + entrySize;
             slot.SubCount++;
+            slot.HasRealtimeState |= EtgMultiplayerTransportPolicy.IsRealtimeState(inner[innerOffset + 4]);
             SubPacketsBuffered++;
             return true;
         }
@@ -464,8 +463,8 @@ namespace EtgMultiplayer
 
         private bool IsSlotRateCapped(PeerSlot slot)
         {
-            return slot.FrameDropTriggered
-                || (maxUnreliablePacketsPerFlush > 0 && slot.UnreliableSentThisFrame >= maxUnreliablePacketsPerFlush);
+            return !slot.HasRealtimeState && (slot.FrameDropTriggered
+                || (maxUnreliablePacketsPerFlush > 0 && slot.UnreliableSentThisFrame >= maxUnreliablePacketsPerFlush));
         }
 
         private void RecordSlotRateCapDrop(PeerSlot slot)

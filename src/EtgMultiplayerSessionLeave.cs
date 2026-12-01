@@ -6,14 +6,49 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private bool remoteLeavePending;
+        private Guid remoteLeaveWire;
+        private uint remoteLeaveEpoch;
+        private PeerHandle remoteLeaveSource;
+        private Peer remoteLeavePeer;
+        private float remoteLeaveRetryAt;
+
         private void HandleRemoteLeave()
         {
             if (!IsClient) return;
+            remoteLeavePending = true;
+            remoteLeaveWire = wireSessionId;
+            remoteLeaveEpoch = sessionEpoch;
+            remoteLeaveSource = manualPeer;
+            peers.TryGetValue(manualPeer, out remoteLeavePeer);
+        }
+
+        private bool TickRemoteLeave()
+        {
+            if (!remoteLeavePending) return false;
+            Peer peer;
+            if (!IsClient || wireSessionId != remoteLeaveWire || sessionEpoch != remoteLeaveEpoch
+                || !manualPeer.Equals(remoteLeaveSource) || !peers.TryGetValue(remoteLeaveSource, out peer)
+                || !ReferenceEquals(peer, remoteLeavePeer))
+            {
+                remoteLeavePending = false;
+                remoteLeaveRetryAt = 0f;
+                return false;
+            }
+            if (Time.unscaledTime < remoteLeaveRetryAt) return true;
+            if (!FlushRecoveryWrites(true, true))
+            {
+                remoteLeaveRetryAt = Time.unscaledTime + RecoveryPersistSeconds;
+                LogBoth("Host leave awaits recovery writes; session retained.");
+                return true;
+            }
+            remoteLeavePending = false;
+            remoteLeaveRetryAt = 0f;
             LogBoth("Host requested cooperative leave.");
             if (Foyer.DoMainMenu && networkMenu != null)
             {
                 CloseTeamRoom(MenuText("The host disbanded the team.", "房主已解散队伍。"), false);
-                return;
+                return true;
             }
             // V-1 遗留①：会话离开时把本进程的全帧序列落盘（开关关闭时是空操作）。
             DumpFrameSeries();
@@ -28,6 +63,7 @@ namespace EtgMultiplayer
                 GameManager.Instance.LoadMainMenu();
                 reopenNetworkMenuAfterLeave = true;
             }
+            return true;
         }
     }
 }

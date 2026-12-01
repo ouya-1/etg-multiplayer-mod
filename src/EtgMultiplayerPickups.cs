@@ -1071,7 +1071,8 @@ namespace EtgMultiplayer
             if (state == null || (packet[22] > MaxPeers && packet[22] != 255)) return;
             if (completedPickupGrants.Contains(id))
             {
-                if (PersistClientRecovery()) SendRunPacket(BuildPickupControl(MsgPickupAck, id), manualPeer);
+                pendingRecoveryPickupAcks.Add(id);
+                MarkClientRecoveryDirty();
                 return;
             }
             if (pickupOutcomes.ContainsKey(id)) return;
@@ -1221,7 +1222,18 @@ namespace EtgMultiplayer
             outcome.localPickup = null;
             completedPickupGrants.Add(id);
             LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + mine + " floor=" + myFloor);
-            if (PersistClientRecovery()) SendRunPacket(BuildPickupControl(MsgPickupAck, id), manualPeer);
+            pendingRecoveryPickupAcks.Add(id);
+            MarkClientRecoveryDirty();
+        }
+
+        private readonly HashSet<int> pendingRecoveryPickupAcks = new HashSet<int>();
+
+        private void AcknowledgeDurablePickupGrants(ClientRecoveryJournal journal)
+        {
+            if (pendingRecoveryPickupAcks.Count == 0) return;
+            foreach (int id in journal.grants)
+                if (pendingRecoveryPickupAcks.Remove(id))
+                    SendRunPacket(BuildPickupControl(MsgPickupAck, id), manualPeer);
         }
 
 
@@ -1371,7 +1383,7 @@ namespace EtgMultiplayer
             }
             DestroyGroundPickup(pending.escrow.pickup, "pending-cancel");
             pendingDrops.Remove(operation);
-            PersistClientRecovery();
+            MarkClientRecoveryDirty();
         }
 
         // Protocol 28, client -> host: withdraw a shared drop.  Only the peer that announced the
@@ -1601,6 +1613,7 @@ namespace EtgMultiplayer
             pickupOutcomes.Clear();
             deferredPickupOutcomes.Clear();
             completedPickupGrants.Clear();
+            pendingRecoveryPickupAcks.Clear();
             retiredPickupObjects.Clear();
             seenDropKeys.Clear();
             nextPickupNetId = nextDropId = 1;

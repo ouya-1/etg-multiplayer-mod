@@ -487,7 +487,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < AuthoredAudioPlaybackBudget; i++)
                 {
                     byte[] packet;
-                    if (!AuthoredAudioPlaybackCurrent(lease, stream) || !authoredAudioInbox.TryPeek(out packet)) break;
+                    if (!AuthoredAudioPlaybackCurrent(lease, stream) || !authoredAudioInbox.TryBorrowHead(out packet)) break;
                     AuthoredAudioDeliveryWire.Frame frame;
                     if (!AuthoredAudioDeliveryWire.TryRead(packet, ProtocolRevision, out frame)) break;
                     attempted = frame.Sequence;
@@ -538,7 +538,7 @@ namespace EtgMultiplayer
                 else if (attempted != 0)
                 {
                     byte[] stuck; AuthoredAudioDeliveryWire.Frame head;
-                    if (authoredAudioInbox.TryPeek(out stuck)
+                    if (authoredAudioInbox.TryBorrowHead(out stuck)
                         && AuthoredAudioDeliveryWire.TryRead(stuck, ProtocolRevision, out head)
                         && head.Sequence == attempted
                         && !AuthoredAudioPlaybackRetry(attempted))

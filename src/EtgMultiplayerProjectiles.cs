@@ -27,7 +27,8 @@ namespace EtgMultiplayer
         private const float HostProjectileDriftUnits = 0.18f;
         private const float PendingProjectileExpirySeconds = 2.0f;
         private const float RemoteProjectileExpirySeconds = 10.0f;
-        private const float RemoteProjectileExtrapolationLimit = 10.0f;
+        private const float RemoteProjectileExtrapolationLimit = 0.5f;
+        private const float HostProjectileKeepaliveSeconds = 0.4f;
         private readonly Dictionary<AIBulletBank, int> enemyScriptOwners = new Dictionary<AIBulletBank, int>();
         // ------------------------------------------------------------------
         // 陷阱/建筑类炮塔弹丸的唯一权威（缺陷：四端各发一份）
@@ -234,6 +235,7 @@ namespace EtgMultiplayer
             public bool birthBatchPending;
             // #246：共享表现钟与取样模式（逐实体）；relocateFrame 让 SOURCE_RELOCATED 帧豁免一次回正限速。
             public SourceSampleClock clock;
+            public int clockCalibration;
             public bool relocateFrame;
             public ProjectileReflectionReplicaState reflection;
             public ProjectileReflectionObservation reflectionObservation;
@@ -259,6 +261,7 @@ namespace EtgMultiplayer
             public bool hostConfirmSend;
             public Vector2 hostAnchorPos, hostAnchorVel, hostAnchorScale, hostLastReadPos;
             public float hostAnchorTime, hostLastReadTime, hostAnchorAngle, hostAnchorStoppingTrail;
+            public float hostGameTime, hostAnchorGameTime;
             public byte hostAnchorFlags;
             public ushort hostAnchorSpriteId;
             public Vector2 clientSmoothVel;
@@ -1257,46 +1260,48 @@ namespace EtgMultiplayer
 
         private static bool HostProjectileNeedsSend(NetworkProjectile state, float now)
         {
-            Vector2 prevReadPos = state.hostLastReadPos;
-            float prevReadTime = state.hostLastReadTime;
+            float gameDelta = BraveTime.DeltaTime;
+            if (!(gameDelta > 0f)) return false;
+            state.hostGameTime += gameDelta;
             state.hostLastReadPos = (Vector2)state.position;
             state.hostLastReadTime = now;
             if (state.hostSendCount < 1) return true;
+            bool velocityChanged = (state.velocity - state.hostAnchorVel).sqrMagnitude > 0.0625f;
+            if (state.hostSendCount == 1 && velocityChanged)
+            {
+                state.hostConfirmSend = true;
+                return true;
+            }
             // 单弹上限 30 Hz（距上次发包 >= 33 ms 才允许下一次纠偏发包），防止高刷检测在弹幕海下爆包。
             if (now - state.hostAnchorTime < 0.0329f) return false;
-            if (state.hostConfirmSend) { state.hostConfirmSend = false; return true; }
+            if (velocityChanged)
+            {
+                state.hostConfirmSend = true;
+                return true;
+            }
             if (state.flags != state.hostAnchorFlags || state.spriteId != state.hostAnchorSpriteId
                 || (state.scale - state.hostAnchorScale).sqrMagnitude > 0.0001f
                 || Mathf.Abs(state.stoppingTrailLifetime - state.hostAnchorStoppingTrail) > 0.01f) return true;
             if (Mathf.Abs(Mathf.DeltaAngle(state.angle, state.hostAnchorAngle)) > 2.0f) return true;
-            Vector2 predicted = state.hostAnchorPos + state.hostAnchorVel * (now - state.hostAnchorTime);
+            Vector2 predicted = state.hostAnchorPos + state.hostAnchorVel * (state.hostGameTime - state.hostAnchorGameTime);
             if (((Vector2)state.position - predicted).sqrMagnitude > HostProjectileDriftUnits * HostProjectileDriftUnits)
             {
-                if (now - state.hostAnchorTime > 0.15f) state.hostConfirmSend = true;
+                state.hostConfirmSend = true;
                 return true;
             }
-            if (prevReadTime > 0f && now - prevReadTime > 0.001f && state.hostAnchorVel.sqrMagnitude > 0.25f)
-            {
-                Vector2 instVel = ((Vector2)state.position - prevReadPos) / (now - prevReadTime);
-                if (instVel.sqrMagnitude < 0.01f)
-                {
-                    state.hostConfirmSend = true;
-                    return true;
-                }
-            }
-            return false;
+            if (state.hostConfirmSend) { state.hostConfirmSend = false; return true; }
+            return now - state.hostAnchorTime >= HostProjectileKeepaliveSeconds;
         }
 
         private static void MarkHostProjectileSent(NetworkProjectile state, float now)
         {
             Vector2 pos = (Vector2)state.position;
-            if (state.hostSendCount >= 1 && now - state.hostAnchorTime > 0.001f)
-                state.hostAnchorVel = (pos - state.hostAnchorPos) / (now - state.hostAnchorTime);
-            else
+            if (state.hostSendCount == 0 || BraveTime.DeltaTime > 0f)
                 state.hostAnchorVel = state.velocity;
             state.hostSendCount++;
             state.hostAnchorPos = pos;
             state.hostAnchorTime = now;
+            state.hostAnchorGameTime = state.hostGameTime;
             state.hostLastReadPos = pos;
             state.hostLastReadTime = now;
             state.hostAnchorAngle = state.angle;
@@ -1616,7 +1621,7 @@ namespace EtgMultiplayer
                         // 停钟）；历史覆盖内插值，超过最新样本有界外推，超限 HOLD 不再前进。
                         // 二次对照（ETGM_REPLICA_LEGACY_CLOCK=1）：查询用墙钟；默认按游戏时间推进。
                         if (legacyReplicaClock) state.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
-                        else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, nativeDelta);
+                        else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, nativeDelta, Time.frameCount);
                         sampleMode = state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
                             state.velocity.x, state.velocity.y, out x, out y, out z);
                         SourceClockCountMode(sampleMode);
@@ -1650,13 +1655,13 @@ namespace EtgMultiplayer
                         // #246：回正同样有界——单帧位移 ≤ max(recentSpeed×dt×2, 0.02px)，余量后续帧追，
                         // 不一次补完；SOURCE_RELOCATED 帧豁免一次。
                         if (state.relocateFrame) state.relocateFrame = false;
-                        else if (replicaJumpCap && state.motion.Count >= 3)
+                        else if (replicaJumpCap)
                         {
                             float tx = target.x, ty = target.y;
                             // #279：#246 回正限速改为表现钟实例内的 distance-ring 长帧拆分预算。
                             state.clock.ClampCorrection(ref tx, ref ty,
                                 projectile.transform.position.x, projectile.transform.position.y,
-                                state.motion.RecentSpeed(), nativeDelta);
+                                state.motion.RecentSpeed(), nativeDelta, state.velocity.magnitude);
                             target = new Vector2(tx, ty);
                         }
                     }
@@ -1837,7 +1842,11 @@ namespace EtgMultiplayer
             float mappedTime = arrivedAt;
             if (!SourceClock.Legacy)
             {
-                projectileSourceOffset.Observe(sourceMillis, arrivedAt);
+                if (!projectileSourceOffset.Observe(sourceMillis, arrivedAt))
+                {
+                    sourceClockAnomalies++;
+                    return;
+                }
                 mappedTime = SourceClock.Map(sourceMillis, projectileSourceOffset.Offset);
                 // #246 分类计数：源端停顿与网络缺口分开（只读，有界日志见 SourceClockDiagLog）。
                 byte gapKind = projectileSourceOffset.Classify(sourceMillis, arrivedAt);
@@ -1904,6 +1913,12 @@ namespace EtgMultiplayer
                     // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
                     bool firstSample = !state.clock.Seeded;
                     if (firstSample) state.clock.Seed(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
+                    if (state.clockCalibration != projectileSourceOffset.Recalibrations)
+                    {
+                        state.clockCalibration = projectileSourceOffset.Recalibrations;
+                        state.motion = new ProjectileMotionHistory();
+                        state.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
+                    }
                     if (relocated)
                     {
                         state.clock.Relocate(Time.unscaledTime - ProjectileMotionHistory.Delay);
@@ -1914,10 +1929,8 @@ namespace EtgMultiplayer
                     {
                         if (SourceClock.IsFutureSampleAnomaly(mappedTime, state.clock.DisplayTime, arrivedAt))
                         {
-                            // 丢该样本但刷新新鲜度，否则持续异常会让副本因 0.75s 无包被销毁（HOLD 变消失）。
                             state.clock.Anomaly();
                             sourceClockAnomalies++;
-                            state.lastPacket = arrivedAt;
                             continue;
                         }
                     }
@@ -2216,6 +2229,13 @@ namespace EtgMultiplayer
                 float spawnX, spawnY, spawnZ;
                 Vector3 spawnPosition = state.motion.TrySample(replicaPresentationTime,
                     out spawnX, out spawnY, out spawnZ) ? new Vector3(spawnX, spawnY, spawnZ) : state.position;
+                if (!SourceClock.Legacy && state.motion.Count > 0)
+                {
+                    state.clock.Align(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
+                    state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
+                        state.velocity.x, state.velocity.y, out spawnX, out spawnY, out spawnZ);
+                    spawnPosition = new Vector3(spawnX, spawnY, spawnZ);
+                }
                 // Issue #25 / g178: the fourth argument is `ignoresPools`
                 // (decompiled/SpawnManager.cs:233).  Passing `true` forced a raw
                 // Instantiate for every replica, which is the per-bullet allocation the
@@ -3239,19 +3259,11 @@ namespace EtgMultiplayer
             float newest = state.motion.Count > 0 ? state.motion.NewestTime : 0f;
             BirthCommitSample.Plan(state.clock.Seeded, replicaPresentationTime, newest);
             if (!state.clock.Seeded) state.clock.Align(replicaPresentationTime);
-            else state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, BraveTime.DeltaTime);
+            state.clock.Advance(Time.unscaledTime - ProjectileMotionHistory.Delay, BraveTime.DeltaTime, Time.frameCount);
             float x, y, z;
             state.clock.SampleTarget(state.motion, RemoteProjectileExtrapolationLimit,
                 state.velocity.x, state.velocity.y, out x, out y, out z);
-            float vx = 0f, vy = 0f;
-            if (state.motion.Count >= 2)
-            {
-                float px, py, pz;
-                state.motion.TrySample(state.clock.DisplayTime - 0.01f, out px, out py, out pz);
-                vx = (x - px) / 0.01f;
-                vy = (y - py) / 0.01f;
-            }
-            else { vx = state.velocity.x; vy = state.velocity.y; }
+            float vx = state.velocity.x, vy = state.velocity.y;
             state.clientSmoothVel = new Vector2(vx, vy);
             state.clientSnapped = false;
             state.clientHasPendingSample = false;

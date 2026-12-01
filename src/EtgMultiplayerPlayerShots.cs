@@ -771,7 +771,11 @@ namespace EtgMultiplayer
             float mappedSource = receivedAt;
             if (!SourceClock.Legacy)
             {
-                playerShotSourceOffset[slot].Observe(sourceMillis, receivedAt);
+                if (!playerShotSourceOffset[slot].Observe(sourceMillis, receivedAt))
+                {
+                    sourceClockAnomalies++;
+                    return false;
+                }
                 // #246 分类计数：源端停顿与网络缺口分开（只读；有界日志见 SourceClockDiagLog）。
                 byte gapKind = playerShotSourceOffset[slot].Classify(sourceMillis, receivedAt);
                 if (gapKind == 1) sourceClockNetGaps++;
@@ -831,14 +835,18 @@ namespace EtgMultiplayer
                     // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
                     bool firstSample = !shot.clock.Seeded;
                     if (firstSample) shot.clock.Seed(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
+                    if (shot.frame.clockCalibration != playerShotSourceOffset[slot].Recalibrations)
+                    {
+                        shot.frame.clockCalibration = playerShotSourceOffset[slot].Recalibrations;
+                        shot.motion = new ProjectileMotionHistory();
+                        shot.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
+                    }
                     // #829：网络延迟上升会让有序源样本落后表现钟；仍写入历史，否则持续来包也会永久停在旧点。
                     // seq/描述已在上方校验，历史自身合并非递增时间；这里只拒绝异常超前，不把迟到当时钟跳变。
                     if (!firstSample && SourceClock.IsFutureSampleAnomaly(mappedSource, shot.clock.DisplayTime, receivedAt))
                     {
                         shot.clock.Anomaly();
                         sourceClockAnomalies++;
-                        // 刷新新鲜度，避免持续异常让副本因 0.75s 无包被销毁（HOLD 变消失）。
-                        shot.frame.lastPacket = receivedAt;
                         continue;
                     }
                 }
@@ -1247,7 +1255,8 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    mode = shot.clock.SampleTarget(shot.motion, out x, out y, out z);
+                    mode = shot.clock.SampleTarget(shot.motion, SourceSampleClock.ExtrapolationLimit,
+                        shot.frame.velocity.x, shot.frame.velocity.y, out x, out y, out z);
                 }
                 SourceClockCountMode(mode);
                 SourceClockTraceRecord(1, shot.frame.owner, shot.frame.id, shot.frame.sourceMillis,
@@ -1256,7 +1265,7 @@ namespace EtgMultiplayer
                     // #279：#246 回正限速改为表现钟实例内的 distance-ring 长帧拆分预算。
                     shot.clock.ClampCorrection(ref x, ref y,
                         sprite.transform.position.x, sprite.transform.position.y,
-                        shot.motion.RecentSpeed(), BraveTime.DeltaTime);
+                        shot.motion.RecentSpeed(), BraveTime.DeltaTime, shot.frame.velocity.magnitude);
                 displayed = new Vector3(x, y, z);
             }
             else

@@ -1058,6 +1058,21 @@ namespace EtgMultiplayer
             public bool hittable = true;
             public bool visible = true;
             public float bodyHeight;
+            public Renderer[] visibilityRenderers;
+            public Renderer[] visibilityBodyRenderers;
+            public readonly List<Renderer> visibilityScratch = new List<Renderer>();
+            public tk2dBaseSprite visibilitySprite;
+            public GameObject visibilityShadowObject;
+            public Renderer visibilityOutline;
+            public Renderer visibilityShadow;
+            public int visibilityHierarchyCount;
+            public float visibilityRefreshAt;
+            public bool visibilityHasShooter;
+            public bool visibilityPrimed;
+            public bool visibilityApplied;
+            public Vector3 visibilityDepthPosition;
+            public float visibilityDepthOffset;
+            public Dictionary<Renderer, bool> visibilityChildren;
             public float clipFps;
             public float rootTimeScale = 1f;
             public bool gone;
@@ -2061,6 +2076,14 @@ namespace EtgMultiplayer
 
         private void Update()
         {
+            // unscaled: keep the transport and ghosts alive even when the game
+            // pauses itself (Time.timeScale = 0)
+            float dt = Time.unscaledDeltaTime;
+            // The frame delta IS the stutter signal the release gates talk
+            // about; the plugin's own Update duration is a separate metric.
+            ProfileBeginFrame(dt);
+            double profileFrameStart = Time.realtimeSinceStartup;
+            ProfileBegin();
             // #308：帧首 tick 一次 arm 轮换；本帧所有消费者（候选门控/探针）读同一个 Current。
             // 默认 ETGM_PERF_ARMS 未设（Count=1）时 Current 恒 0、Candidate 恒 false，不分配。
             PerfArms.Tick(Time.realtimeSinceStartup);
@@ -2071,12 +2094,14 @@ namespace EtgMultiplayer
             TickNpcConversationLocks(false);
             TickNpcTransactions();
             // Instance lazily creates GameManager; only native startup may do that.
-            if (!GameManager.HasInstance) return;
+            if (!GameManager.HasInstance)
+            {
+                ProfileMark("prelude");
+                ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
+                return;
+            }
             TickNpcGunslingTasks(false);
             TickNpcWinchesterGames();
-            // unscaled: keep the transport and ghosts alive even when the game
-            // pauses itself (Time.timeScale = 0)
-            float dt = Time.unscaledDeltaTime;
             // The native Gunon yield may be pending forever; its watchdog cannot live only in
             // that coroutine. TickGunonReplays polls bounds without advancing a pending yield.
             TickGunonReplays();
@@ -2084,16 +2109,12 @@ namespace EtgMultiplayer
             TickConvictReplays();
             // ALLOC-ATTR 帧首探针（A）：从这里到帧尾的差就是本插件整个 Update 的净堆增长。
             AllocFrameBegin();
-            double profileFrameStart = Time.realtimeSinceStartup;
             // R6 (plan 9.4 step 1): the frame begins once and every phase below
             // charges the same budget; no Tick re-arms it.
             workGovernor.BeginFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            // The frame delta IS the stutter signal the release gates talk
-            // about; the plugin's own Update duration is a separate metric.
-            ProfileBeginFrame(dt);
             ResetEnvironmentScanBudget();
             ResetHostHitBudget();
-            ProfileBegin();
+            ProfileMark("prelude");
             // #313：菜单/加载期的内容指纹预热（不占 TickSlot，不改 TickSections 的聚合口径）。
             // 指纹就绪后它每帧只读一个 bool；未就绪时按 ContentPrewarmRetrySeconds 节流重试。
             TickContentPrewarm();
@@ -2140,8 +2161,9 @@ namespace EtgMultiplayer
                 TickSend(dt);
                 if (udpTransport != null) udpTransport.TickNetworkEmulation();
                 workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);
-                ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
                 AllocFrameEnd();
+                ProfileMark("reset");
+                ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
                 return;
             }
             workGovernor.Enter(FrameWorkGovernor.PhaseControl, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -2181,7 +2203,7 @@ namespace EtgMultiplayer
             ProfileMark("session");
             AllocMarkSession();
             workGovernor.Enter(FrameWorkGovernor.PhaseState, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            TickGhosts(dt);
+            long ghostMark = ProfileGhostBegin(); TickGhosts(dt); ProfileGhostPart(GhostProfilePlayers, ghostMark);
             TickPlayerCosmicSource();
             TickPlayerCosmicBodies();
             TickCompatPersistentVisuals();
@@ -2196,10 +2218,10 @@ namespace EtgMultiplayer
             TickPlayerCigarette();
             TickPlayerDownwellAfterImage();
             // P5-12/P5-13：同伴/Guon 的全量表每拍推进（持有端上报；其余端本地重建表现体）。
-            TickCompanions(dt);
+            ghostMark = ProfileGhostBegin(); TickCompanions(dt); ProfileGhostPart(GhostProfileCompanions, ghostMark);
             TickCompanionPetting();
             TickBabyDragun();
-            TickEnemySync(dt);
+            ghostMark = ProfileGhostBegin(); TickEnemySync(dt); ProfileGhostPart(GhostProfileEnemies, ghostMark);
             TickEnemyStatus(dt);
             TickStatusCrystals(dt);
             // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
@@ -2410,7 +2432,6 @@ namespace EtgMultiplayer
             // R6 (plan 9.2.1/9.2.2): the frame closes with union, exclusive and
             // unknown times published next to the frame distribution.
             workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);
-            ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
             // #242/#23：GC 节拍器**已停用**（2026-10-19 实机判定失败）。
             // 证据（build/gcpace-run2-20261019-0128，head=7918b357，含本机制）：
             //   * 主机 boss 窗引擎收集 56→43（-23%，确实挪走了一部分）；
@@ -2424,12 +2445,15 @@ namespace EtgMultiplayer
             // 不再接入 Update。详见票 #242。
             TickLog(dt);
             AllocFrameEnd();
+            ProfileMark("epilogue");
+            ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
         }
 
         // ALLOC-ATTR: splits the "other" bucket into "rest of this frame" (other MonoBehaviours,
         // physics, coroutines) and "gap to the next Update" (rendering, engine workers, transport).
         private void LateUpdate()
         {
+            long lateProfileStart = profileEnabled ? profileClock.ElapsedTicks : 0L;
             TickBlackHoleAuthority();
             TickNpcGunslingTasks(true);
             TickNpcWinchesterGames();
@@ -2443,6 +2467,7 @@ namespace EtgMultiplayer
             FlushBirthGroupBatch(false);
             FlushStateCoalescer();
             if (steamSocketsTransport != null) steamSocketsTransport.FlushFrame();
+            ProfileLateUpdate(lateProfileStart);
         }
 
 
@@ -2611,7 +2636,10 @@ namespace EtgMultiplayer
             if (breachReturn != null)
             {
                 if (inst != null)
+                {
+                    if (!inst.FlushRecoveryWrites(true, true)) inst.LogBoth("Recovery Breach return flush incomplete; previous durable state retained.");
                     inst.LogBoth("LoadNextLevel passed through: native return to the Breach (" + breachReturn + ").");
+                }
                 return true;
             }
             if (inst != null && inst.IsClient && inst.sessionStarted && !inst.followingHostLoad) return false;
@@ -3572,10 +3600,31 @@ namespace EtgMultiplayer
                 try { body.SetActive(!state.inactive); }
                 finally { spawningDummy = previousSpawningDummy; }
                 state.collisionPrimed = false;
+                state.visibilityPrimed = false;
             }
             // Frozen replicas cannot run native wake-up/burrow transitions.
             // Collision-disabled is not equivalent to gone (for example, invulnerability).
             state.actor.IsGone = state.gone;
+        }
+
+        private void ApplyEnemyChildVisibility(int id, AIActor actor, Renderer renderer, bool visible)
+        {
+            if (renderer == null) return;
+            EnemyState state;
+            if (enemyStates.TryGetValue(id, out state) && state.actor == actor)
+            {
+                if (state.visibilityChildren == null) state.visibilityChildren = new Dictionary<Renderer, bool>();
+                bool previous;
+                if (!state.visibilityChildren.TryGetValue(renderer, out previous))
+                {
+                    state.visibilityRenderers = null;
+                    state.visibilityPrimed = false;
+                }
+                else if (previous != visible) state.visibilityPrimed = false;
+                state.visibilityChildren[renderer] = visible;
+                visible &= state.visible;
+            }
+            if (renderer.enabled != visible) renderer.enabled = visible;
         }
 
         private static void ApplyEnemyVisibility(EnemyState state)
@@ -3583,40 +3632,108 @@ namespace EtgMultiplayer
             if (state == null || state.actor == null) return;
             tk2dBaseSprite sprite = state.actor.sprite;
             if (sprite == null || sprite.renderer == null) return;
-            // Native OnEnable can hide unawakened prefabs; replicas do not run the wake-up AI.
-            sprite.enabled = true;
-            sprite.renderer.enabled = state.visible;
-            sprite.HeightOffGround = state.bodyHeight;
-            sprite.UpdateZDepth();
+            bool hasShooter = state.actor.aiShooter != null;
+            int hierarchyCount = state.actor.transform.hierarchyCount;
+            bool cacheChanged = state.visibilityRenderers == null || state.visibilitySprite != sprite
+                || state.visibilityShadowObject != state.actor.ShadowObject
+                || state.visibilityHierarchyCount != hierarchyCount || state.visibilityHasShooter != hasShooter;
+            bool refresh = cacheChanged || Time.unscaledTime >= state.visibilityRefreshAt;
+            if (refresh)
+            {
+                List<Renderer> renderers = state.visibilityScratch;
+                renderers.Clear();
+                if (state.visibilityChildren != null)
+                {
+                    foreach (Renderer child in state.visibilityChildren.Keys)
+                        if (child == null) renderers.Add(child);
+                    foreach (Renderer child in renderers) state.visibilityChildren.Remove(child);
+                    renderers.Clear();
+                }
+                state.actor.GetComponentsInChildren<Renderer>(true, renderers);
+                if (!cacheChanged)
+                {
+                    cacheChanged = renderers.Count != state.visibilityRenderers.Length;
+                    for (int index = 0; !cacheChanged && index < renderers.Count; index++)
+                        cacheChanged = renderers[index] != state.visibilityRenderers[index];
+                }
+                if (cacheChanged) state.visibilityRenderers = renderers.ToArray();
+                int kept = 0;
+                for (int index = 0; index < renderers.Count; index++)
+                {
+                    Renderer renderer = renderers[index];
+                    if (renderer != null && !(renderer is ParticleSystemRenderer)
+                        && renderer.GetComponentInParent<GunHandController>() == null)
+                        renderers[kept++] = renderer;
+                }
+                renderers.RemoveRange(kept, renderers.Count - kept);
+                bool bodyChanged = state.visibilityBodyRenderers == null
+                    || renderers.Count != state.visibilityBodyRenderers.Length;
+                for (int index = 0; !bodyChanged && index < renderers.Count; index++)
+                    bodyChanged = renderers[index] != state.visibilityBodyRenderers[index];
+                if (bodyChanged)
+                {
+                    state.visibilityBodyRenderers = renderers.ToArray();
+                    cacheChanged = true;
+                }
+                if (cacheChanged)
+                {
+                    Transform outline = sprite.transform.Find("BraveOutlineSprite");
+                    state.visibilityOutline = outline != null ? outline.GetComponent<Renderer>() : null;
+                    state.visibilityShadowObject = state.actor.ShadowObject;
+                    state.visibilityShadow = state.visibilityShadowObject != null
+                        ? state.visibilityShadowObject.GetComponent<Renderer>() : null;
+                    state.visibilitySprite = sprite;
+                    state.visibilityHierarchyCount = hierarchyCount;
+                    state.visibilityHasShooter = hasShooter;
+                    state.visibilityPrimed = false;
+                }
+                renderers.Clear();
+                state.visibilityRefreshAt = Time.unscaledTime + 0.5f;
+            }
+            bool apply = !state.visibilityPrimed || state.visibilityApplied != state.visible || refresh
+                || !sprite.enabled || sprite.renderer.enabled != state.visible;
+            if (!sprite.enabled) sprite.enabled = true;
+            float depthOffset = sprite.depthUsesTrimmedBounds && sprite.IsPerpendicular
+                ? 2f * sprite.GetBounds().min.y : 0f;
+            if (!state.visibilityPrimed || sprite.HeightOffGround != state.bodyHeight
+                || state.visibilityDepthOffset != depthOffset
+                || sprite.IsZDepthDirty || (sprite.transform.position - state.visibilityDepthPosition).sqrMagnitude > 0f)
+            {
+                sprite.HeightOffGround = state.bodyHeight;
+                sprite.UpdateZDepth();
+                state.visibilityDepthPosition = sprite.transform.position;
+                state.visibilityDepthOffset = depthOffset;
+            }
+            if (state.visible)
+            {
+                if (state.visibilityOutline != null && !state.visibilityOutline.enabled) state.visibilityOutline.enabled = true;
+                if (state.visibilityShadow != null && !state.visibilityShadow.enabled) state.visibilityShadow.enabled = true;
+            }
+            if (!apply) return;
+            state.visibilityPrimed = true;
+            state.visibilityApplied = state.visible;
+            if (sprite.renderer.enabled != state.visible) sprite.renderer.enabled = state.visible;
             if (!state.visible)
             {
-                Renderer[] allRenderers = state.actor.GetComponentsInChildren<Renderer>(true);
-                for (int i = 0; i < allRenderers.Length; i++)
-                    if (allRenderers[i] != null) allRenderers[i].enabled = false;
+                for (int index = 0; index < state.visibilityRenderers.Length; index++)
+                {
+                    Renderer renderer = state.visibilityRenderers[index];
+                    if (renderer != null && renderer.enabled) renderer.enabled = false;
+                }
                 return;
             }
-            Transform bodyOutline = sprite.transform.Find("BraveOutlineSprite");
-            if (bodyOutline != null)
+            if (!hasShooter)
             {
-                Renderer outlineRenderer = bodyOutline.GetComponent<Renderer>();
-                if (outlineRenderer != null) outlineRenderer.enabled = true;
-            }
-            if (state.actor.ShadowObject != null)
-            {
-                Renderer shadowRenderer = state.actor.ShadowObject.GetComponent<Renderer>();
-                if (shadowRenderer != null) shadowRenderer.enabled = true;
-            }
-            if (state.actor.aiShooter == null)
-            {
-                Renderer[] childRenderers = state.actor.GetComponentsInChildren<Renderer>(false);
-                for (int i = 0; i < childRenderers.Length; i++)
+                for (int index = 0; index < state.visibilityBodyRenderers.Length; index++)
                 {
-                    Renderer r = childRenderers[i];
-                    if (r != null && !(r is ParticleSystemRenderer)
-                        && r.GetComponentInParent<GunHandController>() == null)
-                        r.enabled = true;
+                    Renderer renderer = state.visibilityBodyRenderers[index];
+                    if (renderer != null && renderer.gameObject.activeInHierarchy && !renderer.enabled)
+                        renderer.enabled = true;
                 }
             }
+            if (state.visibilityChildren != null)
+                foreach (KeyValuePair<Renderer, bool> child in state.visibilityChildren)
+                    if (child.Key != null && child.Key.enabled != child.Value) child.Key.enabled = child.Value;
         }
 
         private void LogDummyStructure(GameObject go, int id, string guid)
@@ -7378,6 +7495,8 @@ namespace EtgMultiplayer
                 type = data[WorldEnvelopeSize + 4];
             }
             TransportOpcodePolicy receivePolicy;
+            if (type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage) return false;
+            if (EtgMultiplayerTransportPolicy.ContainsRealtimeState(data, 0, data.Length)) return true;
             if (EtgMultiplayerTransportPolicy.TryGet(type, out receivePolicy)
                 && receivePolicy.Channel == ChannelId.Control) return true;
             // R6-P12: the goop cell baseline is floor state with an ordered,
@@ -7419,7 +7538,6 @@ namespace EtgMultiplayer
                 || type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose
                 || type == EnemyExplosionWire.Message || type == CompatExploderVfxWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == ReinforcementVfxWire.Message
-                || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == ProjectileReflectionTransportWire.Message
                 || type == HelicopterDeathWire.Message
                 || type == RoomLightingWire.Message
@@ -9211,6 +9329,7 @@ namespace EtgMultiplayer
             if (localSessionLeftNatively) return;
             if (!GameManager.HasInstance || !GameManager.IsReturningToBreach) return;
             if (!sessionStarted && !hosting && !HasManualPeer) return;   // 本来就没在会话里
+            if (!FlushRecoveryWrites(true, true)) LogBoth("Recovery save-and-exit flush incomplete; previous durable state retained.");
             nativeSessionExitTeardownPending = true;
             byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
             if (IsClient)
@@ -9605,6 +9724,7 @@ namespace EtgMultiplayer
         private readonly StateFrameCoalescer stateCoalescer = new StateFrameCoalescer();
         private readonly StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch =
             new StateFrameCoalesceWire.CoalescedSubPacket[StateFrameCoalesceWire.MaxSubPackets];
+        private readonly byte[][] coalescedRealtimeBuffers = new byte[StateFrameCoalesceWire.MaxSubPacketBytes + 1][];
         private StateFrameCoalescer.SliceSendCallback cachedCoalesceSingleSend;
         private StateFrameCoalescer.BatchCompletionCallback cachedCoalesceBatchComplete;
 
@@ -9745,7 +9865,13 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 StateFrameCoalesceWire.CoalescedSubPacket slice = coalescedUnpackScratch[i];
-                byte[] sub = new byte[slice.Length];
+                bool borrow = EtgMultiplayerTransportPolicy.IsRealtimeState(slice.Opcode);
+                byte[] sub = borrow ? coalescedRealtimeBuffers[slice.Length] : null;
+                if (sub == null)
+                {
+                    sub = new byte[slice.Length];
+                    if (borrow) coalescedRealtimeBuffers[slice.Length] = sub;
+                }
                 Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
                 if (!IsCompletePacket(sub)) continue;
                 if (clientReceiving) HandleWorldPacket(sub, source);
@@ -10685,11 +10811,13 @@ namespace EtgMultiplayer
         private void OnApplicationQuit()
         {
             applicationQuitting = true;
+            ShutdownRecoveryWriter();
             try { AllocRecorderFlush("quit"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }
         }
 
         private void OnDestroy()
         {
+            if (!applicationQuitting) ShutdownRecoveryWriter();
             OwnedAudioEmitter.DestroyPools(playerImpactEmitters, kickableKickAudioEmitters);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= RecoveryChallengeSceneLoaded;
             try { AllocRecorderFlush("destroy"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }

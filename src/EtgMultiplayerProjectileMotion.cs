@@ -133,31 +133,18 @@ namespace EtgMultiplayer
             z = last.z + (last.z - previous.z) / span * forward;
         }
 
-        // Track 2：单样本（count == 1，仅收到出生包）或合并到达（span <= 0）时使用 0x30 包内已解码的
-        // fallbackVx/fallbackVy 做连续线性外推 pos + vel * dt，消除出膛冻结与 BirthGroup 回拉抽搐。
         internal void Extrapolate(float forward, float fallbackVx, float fallbackVy, out float x, out float y, out float z)
         {
             if (count < 1) { x = y = z = 0f; return; }
             Sample last = At(count - 1);
             x = last.x; y = last.y; z = last.z;
             if (!(forward > 0f)) return;
-            if (count >= 2)
-            {
-                Sample previous = At(count - 2);
-                float span = last.time - previous.time;
-                if (span > 0.0001f)
-                {
-                    x = last.x + (last.x - previous.x) / span * forward;
-                    y = last.y + (last.y - previous.y) / span * forward;
-                    z = last.z + (last.z - previous.z) / span * forward;
-                    return;
-                }
-            }
             if (Finite(fallbackVx) && Finite(fallbackVy))
             {
                 x = last.x + fallbackVx * forward;
                 y = last.y + fallbackVy * forward;
             }
+            else Extrapolate(forward, out x, out y, out z);
         }
 
         private static bool Finite(float value)
@@ -166,19 +153,9 @@ namespace EtgMultiplayer
         }
     }
 
-    // #246 hybrid-source-clock：源采样时刻的线量化与跨端映射（Unity-free，便于离线复算）。
-    // 口径（plan B.1，sisyphus 已批）：发送端写入 Time.unscaledTime 毫秒（真实时间域，hit-stop
-    // 照走；源端冻结时位置不动而时间前进 ⇒ 接收端插值自然表现为冻结，不触发外推）。接收端对每个
-    // owner 估计一个常数 offset = min(receivedAt - sourceSeconds)，只取前 N 个包；映射后的时间与
-    // 本地真实时间轴同域，可直接与"本地 Time.unscaledTime - Delay"比较。比较一律 wrap-safe。
     internal static class SourceClock
     {
         internal const int SeedPackets = 8;
-        // #267：源时刻=对端进程 uptime，启动先后是合法常数偏移；只有明显离谱的 |age| 才视为不可信。
-        // 300 s 覆盖进程启动差（实测 12.18 s）；u32 垃圾值落入 ±300 窗口的概率约 0.014%。
-        internal const float MaxSeedAge = 300f;
-        // #267 F0b：窗口内累计 32 次 Observe 仍无种子 ⇒ 回落到达时间轴（32×~50ms ≈ 1.6 s 有界）。
-        // 4×SeedPackets 留出重连/抖动余量，又远小于一次战斗段；回落只在"全部样本不可信"时触发。
         internal const int FallbackAttempts = 32;
         // #267 F0c/F0f：只读诊断快照（不进产品逻辑；估计器/表现钟内更新）。
         internal static float DiagOffset;
@@ -241,59 +218,107 @@ namespace EtgMultiplayer
         }
     }
 
-    // #246：每个 owner 一份 offset 估计器（0x77 按 slot、0x30 按 host）。只取前 N=8 个包的
-    // 最小 age = receivedAt - sourceSeconds；取到后按常数使用、不再修正（异常只走 HOLD，不回写）。
     internal struct SourceOffsetEstimator
     {
         private float offset;
         private int samples;
         private bool has;
-        private int attempts;          // 窗口内 Observe 次数（含被拒；闭合后停止增长）
-        private int rejectedAges;      // 窗口内不可信 age 次数
-        private bool fallback;         // F0b 已回落（一次性）
+        private int attempts;
+        private int rejectedAges;
+        private float[] minima;
+        private int bucket;
+        private float bucketStarted, observedAt, candidateAge;
+        private uint observedSource, candidateSource;
+        private int candidateSamples, recalibrations;
+        private float candidateMinimum;
         internal bool Has { get { return has; } }
         internal int Samples { get { return samples; } }
         internal float Offset { get { return offset; } }
         internal int Attempts { get { return attempts; } }
         internal int RejectedAges { get { return rejectedAges; } }
-        internal bool Fallback { get { return fallback; } }
+        internal bool Fallback { get { return false; } }
+        internal int Recalibrations { get { return recalibrations; } }
         internal bool Seeded { get { return has; } }   // 诊断口径 = Has（与旧 Has 相同时间点）
 
         internal void Reset()
         {
             offset = 0f; samples = 0; has = false;
-            attempts = 0; rejectedAges = 0; fallback = false;
+            attempts = 0; rejectedAges = 0;
+            bucket = 0; bucketStarted = observedAt = candidateAge = 0f; observedSource = candidateSource = 0;
+            candidateSamples = recalibrations = 0; candidateMinimum = 0f;
+            arrivalSeeded = false; lastArrival = arrivalEma = 0f; lastSourceMillis = 0;
             SourceClock.DiagOffset = 0f; SourceClock.DiagSamples = 0; SourceClock.DiagSeeded = false;
             SourceClock.DiagRejectedAges = 0; SourceClock.DiagFallback = false;
         }
 
-        internal void Observe(uint sourceMillis, float receivedAt)
+        internal bool Observe(uint sourceMillis, float receivedAt)
         {
-            if (has && (fallback || samples >= SourceClock.SeedPackets)) return;   // 窗口闭合（同旧早退语义）
             if (attempts < int.MaxValue) attempts++;
             float age = receivedAt - SourceClock.ToSeconds(sourceMillis);
-            bool plausible = !float.IsNaN(age) && !float.IsInfinity(age)
-                && age >= -SourceClock.MaxSeedAge && age <= SourceClock.MaxSeedAge;
-            if (plausible)
-            {
-                if (!has || age < offset) { offset = age; has = true; }
-                if (samples < int.MaxValue) samples++;
-            }
-            else
+            bool plausible = !float.IsNaN(age) && !float.IsInfinity(age);
+            if (!plausible)
             {
                 if (rejectedAges < int.MaxValue) rejectedAges++;
                 SourceClock.DiagRejectedAges++;
-                // F0b：窗口内 32 次仍无种子且该包 age 有限 ⇒ 用该包 age 作常数 offset（=到达轴）。
-                bool fallbackEligible = !float.IsNaN(age) && !float.IsInfinity(age);
-                if (fallbackEligible && !has && !fallback && attempts >= SourceClock.FallbackAttempts)
-                {
-                    offset = age; has = true; fallback = true;
-                    SourceClock.DiagFallback = true;
-                }
+                return false;
             }
-            SourceClock.DiagOffset = has ? offset : 0f;
+            if (has && sourceMillis == observedSource) return true;
+            if (candidateSamples > 0 && sourceMillis == candidateSource) return false;
+            bool recalibrated = false;
+            bool future = has && SourceClock.IsFutureSampleAnomaly(SourceClock.Map(sourceMillis, offset),
+                receivedAt - ProjectileMotionHistory.Delay, receivedAt);
+            bool older = has && !SourceClock.IsNewer(sourceMillis, observedSource);
+            if (future || (older && Math.Abs(age - offset) > SourceSampleClock.ClockAnomalyLimit))
+            {
+                if (candidateSamples > 0 && (!SourceClock.IsNewer(sourceMillis, candidateSource)
+                    || Math.Abs(age - candidateAge) > SourceSampleClock.ClockAnomalyLimit))
+                    candidateSamples = 0;
+                candidateMinimum = candidateSamples == 0 ? age : Math.Min(candidateMinimum, age);
+                candidateSamples++;
+                candidateSource = sourceMillis; candidateAge = age;
+                if (candidateSamples < 3)
+                {
+                    if (rejectedAges < int.MaxValue) rejectedAges++;
+                    SourceClock.DiagRejectedAges++;
+                    return false;
+                }
+                offset = candidateMinimum;
+                recalibrated = true;
+                recalibrations++;
+            }
+            candidateSamples = 0;
+            if (older && !recalibrated) return true;
+            if (!has || recalibrated)
+            {
+                if (minima == null) minima = new float[4];
+                for (int index = 0; index < minima.Length; index++) minima[index] = float.PositiveInfinity;
+                bucketStarted = receivedAt;
+                if (!has) offset = age;
+                has = true;
+            }
+            float elapsed = Math.Max(0f, receivedAt - observedAt);
+            int rotations = Math.Min(4, (int)Math.Max(0f, receivedAt - bucketStarted));
+            for (int index = 0; index < rotations; index++)
+            {
+                bucket = (bucket + 1) % minima.Length;
+                minima[bucket] = float.PositiveInfinity;
+            }
+            if (rotations > 0) bucketStarted = rotations == 4 ? receivedAt : bucketStarted + rotations;
+            minima[bucket] = Math.Min(minima[bucket], age);
+            float envelope = minima[0];
+            for (int index = 1; index < minima.Length; index++) envelope = Math.Min(envelope, minima[index]);
+            if (samples < SourceClock.SeedPackets) offset = Math.Min(offset, age);
+            else
+            {
+                float step = Math.Min(elapsed, 0.25f) * (envelope < offset ? 0.25f : 0.02f);
+                offset += Math.Max(-step, Math.Min(step, envelope - offset));
+            }
+            if (samples < int.MaxValue) samples++;
+            observedSource = sourceMillis; observedAt = receivedAt;
+            SourceClock.DiagOffset = offset;
             SourceClock.DiagSamples = samples;
             SourceClock.DiagSeeded = has;
+            return true;
         }
 
         // #246 分类（只读计数，plan B.1）：0=none，1=netGap（到达间隔 > 2×EMA 且源时间差≈到达差），
@@ -351,7 +376,6 @@ namespace EtgMultiplayer
         internal int interpFrames, extrapFrames, holdFrames, recoverFrames, relocateFrames, anomalyFrames;
 
         // #279：distance-ring 长帧拆分预算（PLAN-279-A1 rev5 §2.1(c)；顺序冻结，勿调换采样/退出/缩放）。
-        // 12 个固定槽 + 静态 scratch 插入排序，无逐帧分配；连续长帧=帧率阶跃交 legacy，60 帧只是安全帽。
         // #279b 统一口径（SPEC-UNIFIED-METRIC-279B §2）：环采样窗口 = PREREG 常态 4–30ms（dt 为本帧 game time）。
         // 旧口径 dt<=0.04 把 31–40ms 灰区天然步长收进预算，N_max 被 v×dt 抬高后 cap=1.05×N_max 越过 P1 gate；
         // 触发仍为 game dt>0.04 且上一帧非长帧，与判定侧 L 的 game dt 同源。
@@ -363,7 +387,7 @@ namespace EtgMultiplayer
         internal const float SplitNormalMaxDelta = 0.030f;   // #279b 常态环采样上界（31–40ms 灰区不入预算）
         internal const float SplitMinSpeed = 0.05f;
         internal const float WinsorFactor = 4f;
-        internal const int SplitMaxFrames = 60;
+        internal const int SplitMaxFrames = 8;
         private float normalStep0, normalStep1, normalStep2, normalStep3, normalStep4, normalStep5;
         private float normalStep6, normalStep7, normalStep8, normalStep9, normalStep10, normalStep11;
         private int sampleCount, sampleIndex;
@@ -371,6 +395,8 @@ namespace EtgMultiplayer
         private int splitFrames;
         private float splitLimit;
         private float lastDt;
+        private int advancedFrame;
+        private bool frameSeen;
         private static readonly float[] MedianScratch = new float[12];
 
         internal bool Seeded { get { return seeded; } }
@@ -379,6 +405,7 @@ namespace EtgMultiplayer
         internal void Reset()
         {
             displayTime = 0f; seeded = false; targetSeen = false;
+            frameSeen = false;
             interpFrames = extrapFrames = holdFrames = recoverFrames = relocateFrames = anomalyFrames = 0;
             sampleCount = 0; sampleIndex = 0; splitActive = false; splitFrames = 0; splitLimit = 0f; lastDt = 0f;
         }
@@ -412,6 +439,7 @@ namespace EtgMultiplayer
         {
             if (!(goal > 0f) || float.IsNaN(goal) || float.IsInfinity(goal)) return;
             if (!seeded) { displayTime = goal; seeded = true; return; }
+            if (!(gameDelta > 0f)) return;
             if (displayTime > goal + 1f) { displayTime = goal; targetSeen = false; return; }
             float gap = goal - displayTime;
             if (gap <= 0f) { displayTime = goal; return; }
@@ -421,6 +449,14 @@ namespace EtgMultiplayer
             float rate = gap > 0.25f ? 2f : 1.15f;
             float advance = step * rate;
             displayTime += advance > gap ? gap : advance;
+        }
+
+        internal void Advance(float goal, float gameDelta, int frame)
+        {
+            if (frameSeen && advancedFrame == frame) return;
+            frameSeen = true;
+            advancedFrame = frame;
+            Advance(goal, gameDelta);
         }
 
         // 取当前 displayTime 的目标位置：历史覆盖内插值；超过最新样本则 ≤120ms 有界外推，
@@ -494,15 +530,17 @@ namespace EtgMultiplayer
         // #279：distance-ring 长帧拆分预算（PLAN-279-A1 rev5 §2.1(c) 冻结顺序）；#279b 统一采样口径。
         // 常态帧逐位保持旧上限；GC 长帧当帧 target 一次前进 ~0.14 时，用 12 样本距离环的
         // N_med/N_max 给出 max(1.45×N_med, 1.05×N_max, 0.02) 的拆分预算，余量后续帧以同一限制追平。
-        // 连续长帧（帧率阶跃）清拆分交 legacy；60 帧安全帽。采样必须在夹前退出之前，否则环永远建不起来。
         internal void ClampCorrection(ref float x, ref float y, float hereX, float hereY,
-            float recentSpeed, float dt)
+            float recentSpeed, float dt, float instantaneousSpeed = 0f)
         {
+            if (!(dt > 0f)) { x = hereX; y = hereY; return; }
+            recentSpeed = Math.Max(recentSpeed, instantaneousSpeed);
             float dx = x - hereX, dy = y - hereY;
             float distance = (float)System.Math.Sqrt((double)(dx * dx + dy * dy));
-            float legacyLimit = recentSpeed * dt * 2f;
+            bool longFrame = dt > SplitTriggerDelta && lastDt > 0f && lastDt <= SplitTriggerDelta;
+            float stepDelta = longFrame ? Math.Min(dt, 1f / 30f) : dt;
+            float legacyLimit = recentSpeed * stepDelta * 2f;
             if (!(legacyLimit > SplitFloor)) legacyLimit = SplitFloor;
-            bool longFrame = dt > SplitTriggerDelta && lastDt <= SplitTriggerDelta;
             lastDt = dt;
             if (dt > SplitTriggerDelta && !longFrame) { splitActive = false; splitFrames = 0; }
             bool wasSplit = splitActive;
@@ -516,6 +554,7 @@ namespace EtgMultiplayer
                 splitFrames = 0;
             }
             float limit = legacyLimit;
+            if (splitActive) splitLimit = Math.Max(splitLimit, instantaneousSpeed * stepDelta);
             if (splitActive && splitLimit < limit) limit = splitLimit;
             if (!splitActive && !wasSplit && dt >= SplitNormalMinDelta && dt <= SplitNormalMaxDelta
                 && recentSpeed > SplitMinSpeed && distance > 0.0001f && distance <= legacyLimit)
@@ -531,7 +570,7 @@ namespace EtgMultiplayer
             float scale = limit / distance;
             x = hereX + dx * scale;
             y = hereY + dy * scale;
-            if (splitActive && ++splitFrames > SplitMaxFrames) { splitActive = false; splitFrames = 0; }
+            if (splitActive && ++splitFrames >= SplitMaxFrames) { splitActive = false; splitFrames = 0; }
         }
 
         private float NormalStepAt(int index)

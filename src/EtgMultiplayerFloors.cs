@@ -817,6 +817,7 @@ namespace EtgMultiplayer
 
         private void BeginHostFloor(FloorDescriptor floor)
         {
+            RequireRecovery(FlushRecoveryWrites(), "Cannot begin host floor before recovery writes complete.");
             floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
             RequireRatSolution(floor);
             pendingArkReset = 0;
@@ -953,12 +954,48 @@ namespace EtgMultiplayer
             {
                 if (!FloorDestinationAvailable(floor, gm)) return;
             }
+            QueueRecoveryFloor(floor);
+        }
+
+        private FloorDescriptor pendingRecoveryFloor;
+        private Guid pendingRecoveryFloorWire;
+        private PeerHandle pendingRecoveryFloorPeer;
+
+        private void QueueRecoveryFloor(FloorDescriptor floor)
+        {
             bool newSession = !sessionStarted || floor.epoch != sessionEpoch;
-            bool lobbyFirstLoad = newSession && floor.lobbyMembers != 0;
             if (sessionStarted && newSession && unchecked((int)(floor.epoch - sessionEpoch)) < 0) return;
             if (!newSession && currentFloorDescriptor != null && floor.generation <= currentFloorDescriptor.generation)
                 return;
             if (!newSession && floor.generation < myFloor) return;
+            if (pendingRecoveryFloor != null && (unchecked((int)(floor.epoch - pendingRecoveryFloor.epoch)) < 0
+                || (floor.epoch == pendingRecoveryFloor.epoch && floor.generation <= pendingRecoveryFloor.generation))) return;
+            pendingRecoveryFloor = floor;
+            pendingRecoveryFloorWire = wireSessionId;
+            pendingRecoveryFloorPeer = manualPeer;
+        }
+
+        private void TickRecoveryFloor()
+        {
+            FloorDescriptor floor = pendingRecoveryFloor;
+            if (floor == null) return;
+            if (!IsClient || pendingRecoveryFloorWire != wireSessionId || !pendingRecoveryFloorPeer.Equals(manualPeer))
+            {
+                pendingRecoveryFloor = null;
+                return;
+            }
+            bool captureClient = sessionStarted && currentFloorDescriptor != null && myFloor > 0
+                && lastFollowedFloor == myFloor && !clientRecoveryRequired && !clientHostResumeRequired;
+            if (!FlushRecoveryWrites(captureClient)) return;
+            pendingRecoveryFloor = null;
+            ApplyRecoveryFloor(floor);
+        }
+
+        private void ApplyRecoveryFloor(FloorDescriptor floor)
+        {
+            GameManager gm = GameManager.Instance;
+            bool newSession = !sessionStarted || floor.epoch != sessionEpoch;
+            bool lobbyFirstLoad = newSession && floor.lobbyMembers != 0;
             byte arkReset = !newSession && floor.generation > myFloor && !floor.resume
                 && (!clientRecoveryRequired || clientRecoveryApplied)
                 && !clientHostResumeRequired && gm != null && gm.PrimaryPlayer != null
@@ -1915,6 +1952,8 @@ namespace EtgMultiplayer
 
         private void ResetFloorDescriptors()
         {
+            recoveryReceiveQueue.Clear();
+            pendingRecoveryFloor = null;
             ClearNativeGenerationTrace();
             TraceFloorTransition("reset", true);
             ClearGenAuthority();

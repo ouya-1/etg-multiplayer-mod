@@ -1255,7 +1255,8 @@ namespace EtgMultiplayer
             catch (ArgumentOutOfRangeException) { SendsInvalidPackets++; return SendResult.InvalidPacket; }
 
             // Track 3: per-frame unreliable State rate-cap protection (never blocks reliable Control/Event/Bulk).
-            if (item.Policy.Channel == ChannelId.State && item.Policy.Delivery == DeliveryKind.UnreliableNoDelay)
+            if (item.Policy.Channel == ChannelId.State && item.Policy.Delivery == DeliveryKind.UnreliableNoDelay
+                && !EtgMultiplayerTransportPolicy.ContainsRealtimeState(item.Buffer, item.Offset, item.Count))
             {
                 if (record.UnreliableStateFrameCapped
                     || (maxUnreliableStatePacketsPerFrame > 0

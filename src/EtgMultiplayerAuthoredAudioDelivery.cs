@@ -188,10 +188,14 @@ namespace EtgMultiplayer
         }
         internal bool Enqueue(byte[] packet)
         {
+            return EnqueueOwned(packet == null ? null : (byte[])packet.Clone());
+        }
+        internal bool EnqueueOwned(byte[] packet)
+        {
             AuthoredAudioDeliveryWire.Frame f;
             if (!CanEnqueue || !AuthoredAudioDeliveryWire.TryRead(packet, Revision, out f)
                 || !AuthoredAudioDeliveryWire.IsDelivery(f.Kind) || f.Stream != Stream || f.Sequence != nextSequence) return false;
-            pending.Add(nextSequence++, new Pending { Packet = (byte[])packet.Clone() });
+            pending.Add(nextSequence++, new Pending { Packet = packet });
             return true;
         }
         internal bool TrySend(float now, out ulong sequence, out byte[] packet)
@@ -201,13 +205,13 @@ namespace EtgMultiplayer
             if (!opened)
             {
                 if (!Due(open, now)) return false;
-                packet = (byte[])open.Packet.Clone();
+                packet = open.Packet;
                 return true;
             }
             foreach (KeyValuePair<ulong, Pending> pair in pending)
                 if (Due(pair.Value, now))
                 {
-                    sequence = pair.Key; packet = (byte[])pair.Value.Packet.Clone(); return true;
+                    sequence = pair.Key; packet = pair.Value.Packet; return true;
                 }
             return false;
         }
@@ -279,9 +283,15 @@ namespace EtgMultiplayer
         }
         internal bool TryPeek(out byte[] packet)
         {
+            if (!TryBorrowHead(out packet)) return false;
+            packet = (byte[])packet.Clone();
+            return true;
+        }
+        internal bool TryBorrowHead(out byte[] packet)
+        {
             packet = null;
             if (packets.Count == 0) return false;
-            foreach (byte[] value in packets.Values) { packet = (byte[])value.Clone(); return true; }
+            foreach (byte[] value in packets.Values) { packet = value; return true; }
             return false;
         }
         internal bool Retire(ulong expectedStream, ulong sequence)

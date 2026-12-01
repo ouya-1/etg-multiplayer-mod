@@ -272,7 +272,7 @@ namespace EtgMultiplayer
         // 127ms on a client (STALL-OURS phases: world=127.3ms).  The work is now
         // bounded per frame; anything over budget stays pending and is retried on
         // the next frame, which is the plan's fair-budget rule.
-        private const int EnvironmentScansPerFrame = 2;
+        private const int EnvironmentScansPerFrame = 1;
         private const int EnvironmentStatesPerTick = 8;
         // Environment replay itself is the expensive part: a single
         // MsgEnvironmentState datagram costs 5-6ms because it runs a native
@@ -344,6 +344,7 @@ namespace EtgMultiplayer
         private const byte EnvironmentAckUnknown = 3;
         private const byte EnvironmentAckBusy = 4;
         private int environmentScansThisFrame;
+        private int environmentMaintenanceStage = -1;
         private long environmentScanBudgetHits;
         private int environmentReplaysThisFrame;
         private long environmentReplaysDeferred;
@@ -837,6 +838,9 @@ namespace EtgMultiplayer
 
         private void InstallEnvironmentHooks(Harmony harmony)
         {
+            foreach (Type type in new[] { typeof(MinorBreakable), typeof(MajorBreakable), typeof(BreakableObject), typeof(FlippableCover) })
+                harmony.Patch(AccessTools.Method(type, "Start"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnvironmentObjectStarted"));
             InstallTruthChestHooks(harmony);
             InstallMirrorShatterHooks(harmony);
             InstallFireplaceHooks(harmony);
@@ -5540,24 +5544,41 @@ namespace EtgMultiplayer
             return EnvironmentIndexRebuild(kind, cooldown, out budgetBlocked);
         }
 
+        private static void EnvironmentObjectStarted(Component __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            MinorBreakable minor = __instance as MinorBreakable;
+            MajorBreakable major = __instance as MajorBreakable;
+            BreakableObject breakable = __instance as BreakableObject;
+            FlippableCover table = __instance as FlippableCover;
+            if (minor != null && !plugin.minorList.Contains(minor)) plugin.minorList.Add(minor);
+            else if (major != null && !plugin.majorList.Contains(major)) plugin.majorList.Add(major);
+            else if (breakable != null && !plugin.breakableList.Contains(breakable)) plugin.breakableList.Add(breakable);
+            else if (table != null && !plugin.tableList.Contains(table)) plugin.tableList.Add(table);
+            plugin.environmentIndexMissingUntil.Clear();
+        }
+
         private bool EnvironmentIndexRebuild(byte kind, float cooldown, out bool budgetBlocked)
         {
             budgetBlocked = false;
+            if (kind >= environmentKindWarm.Length) return false;
+            float now = Time.unscaledTime;
+            if (now < environmentKindNextRebuildAt[kind]) return false;
             if (!EnvironmentScanAllowed())
             {
                 budgetBlocked = true;
                 return false;
             }
-            if (kind >= environmentKindWarm.Length) return false;
-            float now = Time.unscaledTime;
-            if (now < environmentKindNextRebuildAt[kind]) return false;
             environmentKindNextRebuildAt[kind] = now + cooldown;
+            bool cold = !environmentKindWarm[kind];
             environmentKindWarm[kind] = true;
             environmentIndexRebuilds++;
-            environmentIndexScans++;
+            if (cold) environmentIndexScans++;
             if (kind == EnvironmentMinor)
             {
-                CollectEnvironmentSceneObjects(minorList);
+                if (cold) CollectEnvironmentSceneObjects(minorList);
+                minorList.RemoveAll(item => item == null);
                 environmentFrozenIdLiveScratch.Clear();
                 foreach (MinorBreakable item in minorList)
                     if (item != null)
@@ -5569,7 +5590,8 @@ namespace EtgMultiplayer
             }
             else if (kind == EnvironmentMajor)
             {
-                CollectEnvironmentSceneObjects(majorList);
+                if (cold) CollectEnvironmentSceneObjects(majorList);
+                majorList.RemoveAll(item => item == null);
                 environmentFrozenIdLiveScratch.Clear();
                 foreach (MajorBreakable item in majorList)
                     if (item != null)
@@ -5581,7 +5603,8 @@ namespace EtgMultiplayer
             }
             else if (kind == EnvironmentObject)
             {
-                CollectEnvironmentSceneObjects(breakableList);
+                if (cold) CollectEnvironmentSceneObjects(breakableList);
+                breakableList.RemoveAll(item => item == null);
                 environmentFrozenIdLiveScratch.Clear();
                 foreach (BreakableObject item in breakableList)
                     if (item != null)
@@ -5593,7 +5616,8 @@ namespace EtgMultiplayer
             }
             else if (kind == EnvironmentTableSpawn)
             {
-                CollectEnvironmentSceneObjects(tableList);
+                if (cold) CollectEnvironmentSceneObjects(tableList);
+                tableList.RemoveAll(item => item == null);
             }
             // R6-P14 (plan 9.4 step 6 "index updates by dirty marks, not full walks"):
             // the same single scene walk that fills the list also seeds the id -> object
@@ -5640,7 +5664,11 @@ namespace EtgMultiplayer
             foreach (BreakableObject item in breakableList) FreezeEnvironmentId(EnvironmentObject, item);
             foreach (FlippableCover item in tableList) TableId(item);
             environmentIndexMissingUntil.Clear();
-            for (byte kind = EnvironmentMinor; kind <= EnvironmentTableSpawn; kind++) SeedEnvironmentKindIndex(kind);
+            for (byte kind = EnvironmentMinor; kind <= EnvironmentTableSpawn; kind++)
+            {
+                environmentKindWarm[kind] = true;
+                SeedEnvironmentKindIndex(kind);
+            }
             LogBoth("DUNGEON-OBJECTS registered minor=" + minorList.Count + " major=" + majorList.Count
                 + " breakable=" + breakableList.Count + " tables=" + tableList.Count);
         }
@@ -5955,9 +5983,13 @@ namespace EtgMultiplayer
             int id = state.id;
             Vector2 position = state.position;
             // Repeated births match the same table even after a push. A nearby scene table is not it.
-            if (!EnvironmentScanAllowed()) return false;
+            if (!environmentKindWarm[EnvironmentTableSpawn])
+            {
+                if (!EnvironmentIndexRebuild(EnvironmentTableSpawn, EnvironmentIndexRebuildSeconds)) return false;
+            }
+            else if (!EnvironmentScanAllowed()) return false;
             int replicaTables = 0;
-            foreach (FlippableCover tableCover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
+            foreach (FlippableCover tableCover in tableList)
             {
                 if (tableCover == null) continue;
                 if (TableId(tableCover) == id) return true;
@@ -5975,6 +6007,7 @@ namespace EtgMultiplayer
             go.name = "EtgmReplicaTable";
             FlippableCover cover = go.GetComponent<FlippableCover>();
             if (cover == null) return false;
+            if (!tableList.Contains(cover)) tableList.Add(cover);
             RoomHandler room = null;
             try
             {
@@ -6152,17 +6185,21 @@ namespace EtgMultiplayer
             DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
             TickHostEnvironmentRequests();
             environmentSnapshotTimer -= dt;
+            if (environmentSnapshotTimer <= 0f && environmentMaintenanceStage < 0) environmentMaintenanceStage = 0;
+            switch (environmentMaintenanceStage)
+            {
+                case 0: TickTorches(); break;
+                case 1: TickDemonFaceWater(); break;
+                case 2: WarmEnvironmentKindsForIdsDump(); break;
+                case 3: LogPathingTrapVis(); break;
+                case 4: if (IsClient) TickClientDragunBridge(); break;
+            }
+            if (environmentMaintenanceStage >= 0)
+                environmentMaintenanceStage = environmentMaintenanceStage == 4 ? -1 : environmentMaintenanceStage + 1;
             if (environmentSnapshotTimer > 0f) return;
             environmentSnapshotTimer = 0.75f;
-            TickTorches();
-            TickDemonFaceWater();
-            // R5：每层开局的身份转储热身（四端都要有 ENV-IDS 列表，见 `WarmEnvironmentKindsForIdsDump`）。
-            WarmEnvironmentKindsForIdsDump();
-            // B-1：PathingTrap 读数（2s 节流）。
-            LogPathingTrapVis();
             if (IsClient)
             {
-                TickClientDragunBridge();
                 foreach (EnvironmentState state in environmentStates.Values)
                     if (state.kind == EnvironmentSellPit && !state.terminalTrigger) ApplySellPitState(state);
                 // Bounded per tick: a room's whole snapshot arrives at once and
@@ -6411,6 +6448,7 @@ namespace EtgMultiplayer
             invisibleBridgeGeneration.Clear();
             invisibleBridgeRequestAt.Clear();
             environmentSnapshotTimer = 0f;
+            environmentMaintenanceStage = -1;
         }
     }
 }

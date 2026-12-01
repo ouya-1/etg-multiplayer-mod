@@ -57,6 +57,38 @@ namespace EtgMultiplayer
         internal const int LaneCount = 4;
         internal static readonly ushort[] LaneWeights = new ushort[] { 4, 8, 4, 1 };
 
+        internal static bool IsRealtimeState(byte opcode)
+        {
+            return opcode == 0x10 || opcode == 0x30 || opcode == 0x77;
+        }
+
+        internal static bool ContainsRealtimeState(byte[] packet, int offset, int length)
+        {
+            if (packet == null || offset < 0 || length < 8 || offset > packet.Length - length) return false;
+            int end = offset + length;
+            if (packet[offset + 4] == WireProtocol.MsgWorldEnvelope)
+            {
+                offset += WireProtocol.EnvelopeSize;
+                if (end - offset < 8) return false;
+            }
+            byte opcode = packet[offset + 4];
+            if (IsRealtimeState(opcode)) return true;
+            if (opcode != 0x2C) return false;
+            int count = packet[offset + 6];
+            int position = offset + 8;
+            bool realtime = false;
+            for (int index = 0; index < count; index++)
+            {
+                if (end - position < 2) return false;
+                int size = packet[position] | (packet[position + 1] << 8);
+                position += 2;
+                if (size < 8 || size > end - position) return false;
+                realtime |= IsRealtimeState(packet[position + 4]);
+                position += size;
+            }
+            return position == end && realtime;
+        }
+
         // 业务通道 -> SDK lane。P2/P3 的 Sockets adapter 在建 listen/connect 时按这张表申请 lanes。
         internal static TransportLane LaneOf(ChannelId channel)
         {

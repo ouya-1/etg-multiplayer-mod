@@ -130,8 +130,15 @@ namespace EtgMultiplayer
             private readonly TreadnaughtOwner owner;
             private readonly IEnumerator inner;
             private bool first = true;
+            private readonly FieldInfo flyerField;
+            private readonly List<TreadnaughtSource> saved = new List<TreadnaughtSource>();
             public TreadnaughtIterator(EtgMultiplayerPlugin plugin, TreadnaughtOwner owner, IEnumerator inner)
-            { this.plugin = plugin; this.owner = owner; this.inner = inner; }
+            {
+                this.plugin = plugin; this.owner = owner; this.inner = inner;
+                foreach (FieldInfo field in inner.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                    if (field.FieldType == typeof(tk2dSprite) && field.Name.IndexOf("flyingHatch", StringComparison.Ordinal) >= 0)
+                    { flyerField = field; break; }
+            }
             public object Current { get { return inner.Current; } }
             public bool MoveNext()
             {
@@ -140,18 +147,16 @@ namespace EtgMultiplayer
                 bool current = false;
                 try { current = plugin.TreadnaughtCurrent(owner); }
                 catch (Exception e) { plugin.TreadnaughtRejected("iterator-owner-" + e.Message); }
-                tk2dSprite[] before = null;
-                if (first && current)
-                    try { before = UnityEngine.Object.FindObjectsOfType<tk2dSprite>(); }
-                    catch (Exception e) { plugin.TreadnaughtRejected("flyer-before-" + e.Message); }
-                var saved = new List<TreadnaughtSource>(owner.sources);
+                saved.Clear();
+                saved.AddRange(owner.sources);
                 treadnaughtScope = current ? owner : null;
                 treadnaughtPoolScope = false;
                 try
                 {
                     bool moved = inner.MoveNext();
-                    if (first && before != null && current)
-                        try { if (plugin.TreadnaughtCurrent(owner)) plugin.CaptureTreadnaughtFlyer(owner, before); }
+                    if (first && current)
+                        try { if (plugin.TreadnaughtCurrent(owner)) plugin.CaptureTreadnaughtFlyer(owner,
+                            flyerField == null ? null : (tk2dSprite)flyerField.GetValue(inner)); }
                         catch (Exception e) { plugin.TreadnaughtRejected("flyer-" + e.Message); }
                     return moved;
                 }
@@ -214,28 +219,10 @@ namespace EtgMultiplayer
         { TreadnaughtEffectRetired(xform == null ? null : xform.gameObject); }
         private static void TreadnaughtPooledBorrowed(Transform __result)
         { TreadnaughtEffectRetired(__result == null ? null : __result.gameObject); }
-        private static bool TreadnaughtCloneName(string instance, string prefab)
-        {
-            if (string.IsNullOrEmpty(prefab) || instance == null) return false;
-            string prefix = prefab + "(Clone)";
-            if (!instance.StartsWith(prefix, StringComparison.Ordinal)) return false;
-            for (int i = prefix.Length; i < instance.Length; i++) if (instance[i] < '0' || instance[i] > '9') return false;
-            return true;
-        }
-        private void CaptureTreadnaughtFlyer(TreadnaughtOwner owner, tk2dSprite[] before)
+        private void CaptureTreadnaughtFlyer(TreadnaughtOwner owner, tk2dSprite found)
         {
             GameObject prefab = owner.controller.hatchPopObject;
             if (prefab == null) { TreadnaughtRejected("flyer-prefab-missing"); return; }
-            tk2dSprite[] after = UnityEngine.Object.FindObjectsOfType<tk2dSprite>();
-            if (before.Length > 8192 || after.Length > 8192) { TreadnaughtRejected("flyer-scan-capacity"); return; }
-            var known = new HashSet<tk2dSprite>(before);
-            tk2dSprite found = null;
-            foreach (tk2dSprite sprite in after)
-            {
-                if (sprite == null || known.Contains(sprite) || !TreadnaughtCloneName(sprite.gameObject.name, prefab.name)) continue;
-                if (found != null) { TreadnaughtRejected("flyer-not-unique"); return; }
-                found = sprite;
-            }
             if (found == null) { TreadnaughtRejected("flyer-instance-missing"); return; }
             CaptureTreadnaughtSprite(owner, prefab, found.gameObject, TreadnaughtPresentationWire.Flyer);
         }
@@ -592,6 +579,7 @@ namespace EtgMultiplayer
                         if (!view.stale) { view.stale = true; treadnaughtStale++; }
                         continue;
                     }
+                    if (!view.stale && view.sequence == pair.Value.Frame.Sequence) continue;
                     try { DrawTreadnaught(pair.Key, view, pair.Value.Frame); }
                     catch (Exception e) { HideTreadnaught(view); TreadnaughtRejected("draw-" + e.Message); }
                 }

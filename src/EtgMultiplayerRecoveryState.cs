@@ -608,7 +608,15 @@ namespace EtgMultiplayer
             return payload;
         }
 
+        private static readonly RecoveryFileWriter recoveryFileWriter = new RecoveryFileWriter(WriteRecoveryFileCore);
+        private const float RecoveryPersistSeconds = 3f;
+
         private static void WriteRecoveryFile(string path, byte kind, byte[] payload)
+        {
+            recoveryFileWriter.RequireSuccess(recoveryFileWriter.Enqueue(path, kind, payload));
+        }
+
+        private static void WriteRecoveryFileCore(string path, byte kind, byte[] payload)
         {
             path = Path.GetFullPath(path);
             string temporary = path + ".tmp";

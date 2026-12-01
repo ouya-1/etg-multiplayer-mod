@@ -455,6 +455,7 @@ namespace EtgMultiplayer
         private void PerfReset()
         {
             ResetPerfCpuSample();
+            profileFramePending = false;
             for (int i = 0; i < PerfBuckets; i++)
             {
                 perfFrameHistogram[i] = 0;
@@ -971,6 +972,9 @@ namespace EtgMultiplayer
 
         private double profileMarkTicks;
         private double profileRealFrameMs;
+        private bool profileFramePending;
+        private bool profileFrameLoading;
+        private double profilePendingSeconds;
         // R6 (plan 9.1/9.2): the governor owns the one per-frame work budget and
         // the phase interval accounting; the profiler only publishes its line.
         internal readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
@@ -982,6 +986,45 @@ namespace EtgMultiplayer
         // Per-frame phase breakdown, only kept so a stall can name the phase
         // that caused it instead of reporting a whole-window total.
         private readonly Dictionary<string, double> profileFramePhases = new Dictionary<string, double>();
+        private const int GhostProfilePlayers = 0;
+        private const int GhostProfileCompanions = 1;
+        private const int GhostProfileEnemies = 2;
+        private static readonly string[] GhostProfileNames = { "players", "companions", "enemies" };
+        private readonly long[] ghostProfileCount = new long[3];
+        private readonly double[] ghostProfileTotalMs = new double[3];
+        private readonly double[] ghostProfileMaxMs = new double[3];
+        private readonly int[] ghostProfilePeakFrame = new int[3];
+
+        private long ProfileGhostBegin()
+        {
+            return profileEnabled ? profileClock.ElapsedTicks : 0L;
+        }
+
+        private void ProfileGhostPart(int part, long startTicks)
+        {
+            if (!profileEnabled) return;
+            double milliseconds = ProfileSeconds(profileClock.ElapsedTicks - startTicks) * 1000.0;
+            ghostProfileCount[part]++;
+            ghostProfileTotalMs[part] += milliseconds;
+            if (milliseconds > ghostProfileMaxMs[part])
+            {
+                ghostProfileMaxMs[part] = milliseconds;
+                ghostProfilePeakFrame[part] = Time.frameCount;
+            }
+        }
+
+        private void ReportGhostProfile()
+        {
+            if (!profileEnabled) return;
+            StringBuilder line = new StringBuilder("PROFILE   ghostParts:");
+            for (int part = 0; part < GhostProfileNames.Length; part++)
+                line.Append(' ').Append(GhostProfileNames[part])
+                    .Append("[n=").Append(ghostProfileCount[part])
+                    .Append(" total=").Append(ghostProfileTotalMs[part].ToString("0.000", CultureInfo.InvariantCulture))
+                    .Append("ms max=").Append(ghostProfileMaxMs[part].ToString("0.000", CultureInfo.InvariantCulture))
+                    .Append("ms peakFrame=").Append(ghostProfilePeakFrame[part]).Append(']');
+            LogBoth(line.ToString());
+        }
 
         private double ProfileSeconds(long ticks)
         {
@@ -999,6 +1042,22 @@ namespace EtgMultiplayer
         private void ProfileBeginFrame(float unscaledDeltaSeconds)
         {
             profileRealFrameMs = unscaledDeltaSeconds * 1000.0;
+            if (!profileEnabled) ResetPerfCpuSample();
+            else if (profileFramePending) CompleteProfileFrame(profilePendingSeconds);
+            else
+            {
+                ResetPerfCpuSample();
+                PerfCpu(0.0);
+            }
+            profileFramePending = false;
+            perfFramePluginMs = 0.0;
+            profileFramePhases.Clear();
+            perfFrameWorkMs = 0.0;
+            perfFrameWorstItemMs = 0.0;
+            perfFrameItemsMs = 0.0;
+            perfFrameItems = 0;
+            perfFrameProjectileSpawns = 0;
+            perfFrameEnemySpawns = 0;
             ClearCombatProfileFrame();
         }
 
@@ -1126,6 +1185,35 @@ namespace EtgMultiplayer
 
         private void ProfileFrame(double frameSeconds)
         {
+            profileFramePending = profileEnabled;
+            if (!profileEnabled) { ResetPerfCpuSample(); return; }
+            profilePendingSeconds = frameSeconds;
+            profileFrameLoading = false;
+            try
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                profileFrameLoading = gm != null && gm.IsLoadingLevel;
+            }
+            catch (Exception) { }
+        }
+
+        private void ProfileLateUpdate(long startTicks)
+        {
+            if (!profileEnabled || !profileFramePending) return;
+            double seconds = ProfileSeconds(profileClock.ElapsedTicks - startTicks);
+            double total;
+            profileTotals.TryGetValue("late", out total);
+            profileTotals["late"] = total + seconds;
+            double framePhase;
+            profileFramePhases.TryGetValue("late", out framePhase);
+            profileFramePhases["late"] = framePhase + seconds;
+            perfFramePluginMs += seconds * 1000.0;
+            profilePendingSeconds += seconds;
+            profileFrameLoading |= GameManager.HasInstance && GameManager.Instance.IsLoadingLevel;
+        }
+
+        private void CompleteProfileFrame(double frameSeconds)
+        {
             if (!profileEnabled) { ResetPerfCpuSample(); return; }
             double now;
             try { now = profileClock.Elapsed.TotalSeconds; }
@@ -1144,13 +1232,7 @@ namespace EtgMultiplayer
             // distributions reports load cost as combat cost.  The long-frame
             // classification below already refuses to attribute such frames to
             // this mod, so the two views agree.
-            bool loading = false;
-            try
-            {
-                GameManager gm = GameManager.Instance;
-                loading = gm != null && gm.IsLoadingLevel;
-            }
-            catch (Exception) { }
+            bool loading = profileFrameLoading;
             // Only a real load marker excludes a frame: the old "any frame over
             // 500ms is a load" rule silently removed genuine freezes from the
             // distribution (review P1-06).  A long non-load frame is counted
@@ -1317,6 +1399,7 @@ namespace EtgMultiplayer
                         .Append((phases[i].Value * 1000.0).ToString("0")).Append("ms");
             LogBoth(phasesLine.ToString());
             ReportCombatProfile();
+            ReportGhostProfile();
 
             // Top types by accumulated handler time, with packet and entity
             // sizes side by side so a small number of huge packets is visible.
@@ -1356,6 +1439,10 @@ namespace EtgMultiplayer
         private void Reset()
         {
             ResetCombatProfileWindow();
+            Array.Clear(ghostProfileCount, 0, ghostProfileCount.Length);
+            Array.Clear(ghostProfileTotalMs, 0, ghostProfileTotalMs.Length);
+            Array.Clear(ghostProfileMaxMs, 0, ghostProfileMaxMs.Length);
+            Array.Clear(ghostProfilePeakFrame, 0, ghostProfilePeakFrame.Length);
             profileTotals.Clear();
             profileRecvCount.Clear();
             profileRecvBytes.Clear();

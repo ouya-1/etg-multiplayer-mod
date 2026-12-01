@@ -17,6 +17,8 @@ namespace EtgMultiplayer
             public bool posePrimed;
             public Vector2 offset;
             public float angle;
+            public bool collisionPrimed;
+            public Vector2 bodyPosition;
         }
 
         private sealed class ReplicaBodyFrame
@@ -234,21 +236,42 @@ namespace EtgMultiplayer
                     ApplyReplicaPartJammed(part, actor);
                     tk2dSprite sprite = part.sprite;
                     int spriteId = BitConverter.ToUInt16(packet, at + 2);
-                    if (spriteId < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(spriteId);
-                    ApplyReplicaBodyPose(part, actor.transform.position, packet, at, blend, resetPose);
-                    sprite.FlipX = (packet[at + 1] & 2) != 0;
-                    sprite.FlipY = (packet[at + 1] & 4) != 0;
+                    bool flipX = (packet[at + 1] & 2) != 0;
+                    bool flipY = (packet[at + 1] & 4) != 0;
                     bool perpendicular = (packet[at + 1] & 8) != 0;
+                    bool shapeChanged = sprite.FlipX != flipX || sprite.FlipY != flipY
+                        || sprite.IsPerpendicular != perpendicular;
+                    if (spriteId < sprite.Collection.spriteDefinitions.Length && sprite.spriteId != spriteId)
+                    {
+                        sprite.SetSprite(spriteId);
+                        shapeChanged = true;
+                    }
+                    Vector3 previousScale = sprite.transform.localScale;
+                    float previousAngle = part.angle;
+                    ApplyReplicaBodyPose(part, actor.transform.position, packet, at, blend, resetPose);
+                    shapeChanged |= previousAngle != part.angle
+                        || (previousScale - sprite.transform.localScale).sqrMagnitude > 0f;
+                    sprite.FlipX = flipX;
+                    sprite.FlipY = flipY;
                     part.mesh.Apply(sprite, perpendicular);
                     sprite.color = new Color32(packet[at + 28], packet[at + 29], packet[at + 30], packet[at + 31]);
                     sprite.renderer.enabled = (packet[at + 1] & 1) != 0 && actor.gameObject.activeInHierarchy;
                     sprite.UpdateZDepth();
                     if (part.body != null)
                     {
-                        part.body.CollideWithOthers = state.hittable && sprite.renderer.enabled
+                        bool collides = state.hittable && sprite.renderer.enabled
                             && actor.healthHaver != null && !actor.healthHaver.IsDead;
+                        bool collisionChanged = part.body.CollideWithOthers != collides;
+                        part.body.CollideWithOthers = collides;
                         part.body.Velocity = Vector2.zero;
-                        part.body.Reinitialize();
+                        Vector2 position = sprite.transform.position;
+                        if (!part.collisionPrimed || collisionChanged || shapeChanged
+                            || (position - part.bodyPosition).sqrMagnitude >= 0.0009765625f)
+                        {
+                            part.body.Reinitialize();
+                            part.bodyPosition = position;
+                            part.collisionPrimed = true;
+                        }
                     }
                 }
                 frame.resetPose = false;
@@ -345,6 +368,7 @@ namespace EtgMultiplayer
             // 否则解除黑化会把**上一个** prefab 的原始 shader 回填到新精灵上。
             part.phantomRestore = null;
             part.posePrimed = false;
+            part.collisionPrimed = false;
         }
 
         private void DropReplicaBodyPartsFor(AIActor actor)
