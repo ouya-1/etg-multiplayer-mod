@@ -793,14 +793,16 @@ namespace EtgMultiplayer
                 float waitStart = 0f;
                 while (waitStart < 15f && !TimeTubeCreditsController.IsTimeTubing)
                 {
-                    if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart)
+                    if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart
+                        || hostSequentialPastTransitioning || hostSequentialPastQueue.Count > 0)
                         yield break;
                     waitStart += Time.unscaledDeltaTime;
                     yield return null;
                 }
                 while (TimeTubeCreditsController.IsTimeTubing)
                 {
-                    if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart)
+                    if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart
+                        || hostSequentialPastTransitioning || hostSequentialPastQueue.Count > 0)
                         yield break;
                     yield return null;
                 }
@@ -811,13 +813,15 @@ namespace EtgMultiplayer
                 while (postWait < 22f)
                 {
                     if (!sessionStarted || IsClient || hostFloorCounter != floorAtStart || sessionEpoch != epochAtStart
-                        || settlementPending || settlementFinalized || victorySettlementRequested)
+                        || settlementPending || settlementFinalized || victorySettlementRequested
+                        || hostSequentialPastTransitioning || hostSequentialPastQueue.Count > 0)
                         yield break;
                     postWait += Time.unscaledDeltaTime;
                     yield return null;
                 }
                 if (sessionStarted && !IsClient && hostFloorCounter == floorAtStart && sessionEpoch == epochAtStart
-                    && !settlementPending && !settlementFinalized && !victorySettlementRequested)
+                    && !settlementPending && !settlementFinalized && !victorySettlementRequested
+                    && !hostSequentialPastTransitioning && hostSequentialPastQueue.Count == 0)
                 {
                     LogBoth("ENDING-WATCHDOG: forcing victory settlement after Lich/Past credits completed.");
                     if (AmmonomiconController.Instance != null)
@@ -1642,6 +1646,17 @@ namespace EtgMultiplayer
             // #620：Marine 的结局图集同样没有 `<名字>.prefab`——`Marine_Ending_Collection`
             // 是 `dungeons/finalscenario_soldier` 里 `FinalScenario_Soldier` 的子资源，
             // 该包 `m_Container` 只有那一条 prefab 路径。加载宿主管家后 collection 就进内存。
+            if (collectionName == "PastDioramaCollection")
+            {
+                BraveResources.Load("GungeonPastDiorama");
+                BraveResources.Load("GungeonTruePastDiorama");
+                foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
+                    if (candidate != null && candidate.spriteCollectionName == collectionName)
+                    {
+                        pastSceneCollections[collectionName] = candidate;
+                        return candidate;
+                    }
+            }
             string host = collectionName == "Timefall_Collection"
                 ? "assets/resourcesbundle/global prefabs/timefallcorpse.prefab"
                 : collectionName == "Marine_Ending_Collection"
@@ -1705,6 +1720,7 @@ namespace EtgMultiplayer
             }
             BraveResources.Load("Clockhair");
             BraveResources.Load("Global VFX/shatter_mask");
+            BraveResources.Load("Global Prefabs/ModTunnel_02");
             foreach (Texture texture in Resources.FindObjectsOfTypeAll<Texture>())
                 if (texture.name == name) { pastSceneTextures[name] = texture; return texture; }
             LogBoth("PAST-SCENE texture unavailable: " + name);
@@ -1987,6 +2003,7 @@ namespace EtgMultiplayer
             if (nowTimeTubing && !clientEndingAnthemPlayed)
             {
                 clientEndingAnthemPlayed = true;
+                clientBossMusicPlaying = false;
                 try
                 {
                     if (GameManager.HasInstance)
@@ -2177,6 +2194,7 @@ namespace EtgMultiplayer
             pastSceneRemovedScratch.Clear();
             pastSceneNextId = 32; pastSceneSequence = 0; pastSceneSampleAt = 0f; pastSceneControlAt = 0f; pastSceneDiscoverAt = 0f;
             pastSceneHostScanAt = 0f; pastSceneDiagAt = 0f;
+            clientEndingAnthemPlayed = false; hostEndingWatchdogActive = false;
             pastSceneCachedDioramas = EmptyPastComponents; pastSceneCachedTunnels = EmptyPastComponents;
         }
 

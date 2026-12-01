@@ -1219,14 +1219,65 @@ namespace EtgMultiplayer
             plugin.goopAddPointsAuthority = false;
         }
 
-        public static void GoopAddPositionPrefix()
+        public static void GoopAddPositionPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0, out bool __state)
         {
+            __state = false;
+            if (__instance != null && GoopMGoopedCellsField != null)
+            {
+                System.Collections.IDictionary cells = GoopMGoopedCellsField.GetValue(__instance) as System.Collections.IDictionary;
+                if (cells != null && cells.Contains(__0)) __state = true;
+            }
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null) plugin.goopAddPositionDepth++;
         }
 
+        private static readonly FieldInfo GoopMGoopedCellsField =
+            AccessTools.Field(typeof(DeadlyDeadlyGoopManager), "m_goopedCells");
+
+        private struct GoopCellRefreshKey : IEquatable<GoopCellRefreshKey>
+        {
+            public int managerId;
+            public int x;
+            public int y;
+
+            public bool Equals(GoopCellRefreshKey other)
+            {
+                return managerId == other.managerId && x == other.x && y == other.y;
+            }
+
+            public override int GetHashCode()
+            {
+                return ((managerId * 397) ^ x) * 397 ^ y;
+            }
+        }
+
+        private readonly Dictionary<GoopCellRefreshKey, float> goopCellRefreshSentAt =
+            new Dictionary<GoopCellRefreshKey, float>();
+        private const float GoopCellRefreshCooldownSeconds = 0.15f;
+
+        private bool ShouldThrottleGoopCellRefresh(DeadlyDeadlyGoopManager manager, IntVector2 cell)
+        {
+            if (manager == null) return false;
+            float now = Time.unscaledTime;
+            GoopCellRefreshKey key = new GoopCellRefreshKey
+            {
+                managerId = manager.GetInstanceID(),
+                x = cell.x,
+                y = cell.y
+            };
+            float lastAt;
+            if (goopCellRefreshSentAt.TryGetValue(key, out lastAt)
+                && now - lastAt < GoopCellRefreshCooldownSeconds)
+            {
+                return true;
+            }
+            if (goopCellRefreshSentAt.Count > 4096) goopCellRefreshSentAt.Clear();
+            goopCellRefreshSentAt[key] = now;
+            return false;
+        }
+
         public static void GoopAddPositionPostfix(DeadlyDeadlyGoopManager __instance,
-            IntVector2 __0, float __1, bool __2, int __3, int __4)
+            IntVector2 __0, float __1, bool __2, int __3, int __4, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
@@ -1266,6 +1317,7 @@ namespace EtgMultiplayer
                     plugin.goopCellAddArgs++;
                     return;
                 }
+                if (__state && plugin.ShouldThrottleGoopCellRefresh(__instance, __0)) return;
                 GoopRecordCell(plugin, __instance, GoopWire.OpAddCell, __0.x, __0.y, __1);
             }
             finally
@@ -2417,6 +2469,7 @@ namespace EtgMultiplayer
         private void ClearGoopState()
         {
             goopCellCreations.Clear();
+            goopCellRefreshSentAt.Clear();
             // S8 (#253): a floor that ends with holes is *pending*, not failed - the switch happens
             // before the next floor's first tick, and a teardown (session end / lobby) is counted
             // separately so a disconnect is never reported as an unconverged floor.

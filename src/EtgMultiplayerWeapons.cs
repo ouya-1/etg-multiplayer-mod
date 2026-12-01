@@ -849,6 +849,9 @@ namespace EtgMultiplayer
                 if (!GunInHand(gun, player)
                     || (secondary ? player.CurrentSecondaryGun != gun : player.CurrentGun != gun))
                     flags |= 32;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (gun != null && gun.IsTrickGun && plugin != null && plugin.IsLocalTrickGunAlternate(gun))
+                    flags |= 64;
             }
             catch (Exception) { }
             return flags;
@@ -947,7 +950,7 @@ namespace EtgMultiplayer
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
                 Gun gun = player != null ? player.CurrentGun : null;
                 variant = player != null ? (byte)player.characterIdentity : (byte)0;
-                if (gun != null) gunId = ToWireGunId(gun.PickupObjectId);
+                if (gun != null) gunId = ToWireGunId(EffectiveGunPickupId(gun));
                 if (gunId != NoRemoteGun)
                 {
                     tk2dBaseSprite gunSprite = gun.sprite;

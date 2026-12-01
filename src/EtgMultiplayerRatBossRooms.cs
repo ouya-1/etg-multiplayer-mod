@@ -540,49 +540,86 @@ namespace EtgMultiplayer
         }
 
         private bool hostRatPhaseTwoRemoteTriggered;
+        private bool hostRatRewardRemoteTriggered;
+        private bool hostBulletGunonRemoteTriggered;
+        private static readonly MethodInfo MechRoomRewardPitfallMethod =
+            AccessTools.Method(typeof(MetalGearRatRoomController), "HandlePitfallIntoReward", Type.EmptyTypes);
+        private static readonly MethodInfo BulletPastGunonPitfallMethod =
+            AccessTools.Method(typeof(BulletPastRoomController), "PitfallIntoGunonRoom", Type.EmptyTypes);
 
-        private void CheckHostRatPhaseTwoRemotePitfall()
+        private bool TryTriggerRemotePitfallTarget(RoomHandler srcRoom, Component controller,
+            MethodInfo pitfallMethod, ref bool triggered, string tag)
         {
-            // #18: If the host is downed (ghost) after Rat Phase 1 dies, a living client
-            // jumping into the grate pitfall warps into MetalGearRatRoom locally, but the
-            // host never triggers PitfallIntoMetalGearRatRoom unless we detect the remote
-            // client arriving in TargetPitfallRoom and fire it on the host.
-            if (hostRatPhaseTwoRemoteTriggered || !localDowned) return;
-            if ((ratBossRoomFlags & RatBossRoomWire.FlagGratePitfallsEnabled) == 0) return;
-            ResourcefulRatBossRoomController controller = UnityEngine.Object.FindObjectOfType<ResourcefulRatBossRoomController>();
-            if (controller == null || RatBossRoomField == null) return;
-            RoomHandler ratRoom = RatBossRoomField.GetValue(controller) as RoomHandler;
-            if (ratRoom == null || ratRoom.TargetPitfallRoom == null) return;
-            RoomHandler mechRoom = ratRoom.TargetPitfallRoom;
-            bool remoteInMech = false;
+            if (triggered || srcRoom == null || srcRoom.TargetPitfallRoom == null || controller == null) return false;
+            if (!GameManager.HasInstance || GameManager.Instance.Dungeon == null || GameManager.Instance.Dungeon.data == null)
+                return false;
+            RoomHandler dstRoom = srcRoom.TargetPitfallRoom;
+            bool remoteInDst = false;
             foreach (KeyValuePair<int, Peer> kv in remotePlayers)
             {
                 Peer peer = kv.Value;
-                if (peer == null || !peer.hasPos || peer.floor != hostFloorCounter
-                    || IsCoopDown(kv.Key)) continue;
+                if (peer == null || !peer.hasPos || peer.floor != hostFloorCounter || IsCoopDown(kv.Key)) continue;
                 RoomHandler peerRoom = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
                     ((Vector2)peer.netPos).ToIntVector2(VectorConversions.Floor));
-                if (peerRoom == mechRoom) { remoteInMech = true; break; }
+                if (peerRoom == dstRoom) { remoteInDst = true; break; }
             }
-            if (!remoteInMech) return;
-            hostRatPhaseTwoRemoteTriggered = true;
-            LogBoth("RAT-PHASE2-REMOTE-TRIGGER: living client entered MetalGearRatRoom while host downed; triggering host pitfall transition.");
+            if (!remoteInDst) return false;
+            triggered = true;
+            LogBoth(tag + ": living client entered TargetPitfallRoom while host downed; triggering host pitfall transition.");
             PlayerController hostPlayer = GameManager.Instance.PrimaryPlayer;
-            if (hostPlayer != null && mechRoom.area != null)
+            if (hostPlayer != null && dstRoom.area != null)
+                hostPlayer.WarpToPoint(dstRoom.area.UnitCenter);
+            if (pitfallMethod != null)
             {
-                Vector2 target = mechRoom.area.UnitCenter;
-                hostPlayer.WarpToPoint(target);
+                try { pitfallMethod.Invoke(controller, null); }
+                catch (Exception ex) { LogBoth(tag + " invoke error: " + ex.Message); }
             }
-            if (RatBossRoomPitfallMethod != null)
+            return true;
+        }
+
+        private void CheckHostRatPhaseTwoRemotePitfall()
+        {
+            // #18: If the host is downed (ghost) after multi-phase boss Phase 1/2 dies, a living client
+            // jumping into the pitfall warps into TargetPitfallRoom locally, so trigger host transition too.
+            if (!localDowned || !GameManager.HasInstance || GameManager.Instance.Dungeon == null
+                || GameManager.Instance.Dungeon.data == null)
+                return;
+            if (!hostRatPhaseTwoRemoteTriggered && (ratBossRoomFlags & RatBossRoomWire.FlagGratePitfallsEnabled) != 0)
             {
-                try { RatBossRoomPitfallMethod.Invoke(controller, null); }
-                catch (Exception ex) { LogBoth("RAT-PHASE2-REMOTE-TRIGGER invoke error: " + ex.Message); }
+                ResourcefulRatBossRoomController controller = UnityEngine.Object.FindObjectOfType<ResourcefulRatBossRoomController>();
+                RoomHandler ratRoom = controller != null && RatBossRoomField != null
+                    ? RatBossRoomField.GetValue(controller) as RoomHandler : null;
+                TryTriggerRemotePitfallTarget(ratRoom, controller, RatBossRoomPitfallMethod,
+                    ref hostRatPhaseTwoRemoteTriggered, "RAT-PHASE2-REMOTE-TRIGGER");
+            }
+            if (!hostRatRewardRemoteTriggered)
+            {
+                MetalGearRatRoomController mechCtrl = UnityEngine.Object.FindObjectOfType<MetalGearRatRoomController>();
+                RoomHandler mechRoom = mechCtrl != null
+                    ? GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(mechCtrl.transform.position.IntXY()) : null;
+                TryTriggerRemotePitfallTarget(mechRoom, mechCtrl, MechRoomRewardPitfallMethod,
+                    ref hostRatRewardRemoteTriggered, "RAT-REWARD-REMOTE-TRIGGER");
+            }
+            if (!hostBulletGunonRemoteTriggered)
+            {
+                BulletPastRoomController[] bulletRooms = UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>();
+                for (int i = 0; i < bulletRooms.Length; i++)
+                {
+                    BulletPastRoomController br = bulletRooms[i];
+                    if (br == null || br.RoomIdentifier != BulletPastRoomController.BulletRoomCategory.ROOM_C) continue;
+                    RoomHandler roomC = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(br.transform.position.IntXY());
+                    if (TryTriggerRemotePitfallTarget(roomC, br, BulletPastGunonPitfallMethod,
+                        ref hostBulletGunonRemoteTriggered, "BULLET-PAST-GUNON-REMOTE-TRIGGER"))
+                        break;
+                }
             }
         }
 
         private void ClearRatBossRooms()
         {
             hostRatPhaseTwoRemoteTriggered = false;
+            hostRatRewardRemoteTriggered = false;
+            hostBulletGunonRemoteTriggered = false;
             ReleaseClientMechCamera();
             ratBossRoomKey = 0;
             ratBossRoomFlags = 0;

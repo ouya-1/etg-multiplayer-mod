@@ -8790,7 +8790,8 @@ namespace EtgMultiplayer
             PlayerController owner = OrbitalFollowerOwnerField != null
                 ? OrbitalFollowerOwnerField.GetValue(__instance) as PlayerController : null;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            bool isLocal = owner != null && owner == primary;
+            bool isLocal = owner != null && owner == primary && !plugin.localDowned && !owner.IsGhost
+                && (owner.healthHaver == null || !owner.healthHaver.IsDead);
             if (!MasteryHiddenFloorRules.ShouldEmitOrbitalFollowerMicroBlank(
                 plugin.sessionStarted,
                 plugin.replayingBlank,
@@ -9321,7 +9322,8 @@ namespace EtgMultiplayer
             PlayerController owner = ComplexProjPlayerField != null
                 ? ComplexProjPlayerField.GetValue(__instance) as PlayerController : null;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            bool isLocal = owner != null && owner == primary;
+            bool isLocal = owner != null && owner == primary && !plugin.localDowned && !owner.IsGhost
+                && (owner.healthHaver == null || !owner.healthHaver.IsDead);
             if (!MasteryHiddenFloorRules.ShouldEmitLocalMicroBlank(
                 plugin.sessionStarted, plugin.replayingBlank, isLocal, true, __instance.BlankRadius))
             {
@@ -9337,7 +9339,9 @@ namespace EtgMultiplayer
             AIActor aiActor = BehaviorBaseAiActorField != null
                 ? BehaviorBaseAiActorField.GetValue(behavior) as AIActor : null;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            bool isLocal = aiActor != null && aiActor.CompanionOwner != null && aiActor.CompanionOwner == primary;
+            PlayerController owner = aiActor != null ? aiActor.CompanionOwner : null;
+            bool isLocal = owner != null && owner == primary && !plugin.localDowned && !owner.IsGhost
+                && (owner.healthHaver == null || !owner.healthHaver.IsDead);
             bool hasBody = aiActor != null && aiActor.specRigidbody != null;
             if (!MasteryHiddenFloorRules.ShouldEmitLocalMicroBlank(
                 plugin.sessionStarted, plugin.replayingBlank, isLocal, hasBody, blankRadius))

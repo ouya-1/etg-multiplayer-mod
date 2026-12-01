@@ -133,12 +133,14 @@ namespace EtgMultiplayer
                 player.Blanks = snap.blanks;
                 if (player.healthHaver != null)
                 {
-                    if (snap.maxHealth > 0f && player.healthHaver.GetMaxHealth() < snap.maxHealth)
-                        player.healthHaver.SetHealthMaximum(snap.maxHealth);
-                    if (snap.currentHealth > 0f)
-                        player.healthHaver.ForceSetCurrentHealth(Mathf.Min(snap.currentHealth, player.healthHaver.GetMaxHealth()));
-                    if (snap.armor > player.healthHaver.Armor)
-                        player.healthHaver.Armor = snap.armor;
+                    if (!player.ForceZeroHealthState && snap.maxHealth > 0f)
+                    {
+                        if (player.healthHaver.GetMaxHealth() < snap.maxHealth)
+                            player.healthHaver.SetHealthMaximum(snap.maxHealth);
+                        if (snap.currentHealth > 0f)
+                            player.healthHaver.ForceSetCurrentHealth(Mathf.Min(snap.currentHealth, player.healthHaver.GetMaxHealth()));
+                    }
+                    player.healthHaver.Armor = Mathf.Max(player.healthHaver.Armor, snap.armor);
                 }
                 preArkLoadoutClearedByPriorPast = false;
                 LogBoth("SEQUENTIAL-PAST: restored pre-Ark loadout snapshot for non-clearing Past.");
@@ -344,6 +346,13 @@ namespace EtgMultiplayer
                 yield return new WaitForSeconds(0.8f);
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 if (gm == null || !sessionStarted || IsClient) yield break;
+                ClearPastScene();
+                ClearBossDeathView();
+                ClearCoopPastDuel();
+                victorySettlementRequested = false;
+                settlementPending = false;
+                settlementFinalized = false;
+                if (GameUIRoot.HasInstance) GameUIRoot.Instance.ToggleUICamera(true);
                 GameManager.IsCoopPast = next.isCoopPast;
                 GameManager.IsGunslingerPast = next.isGunslingerPast;
                 pendingArkReset = next.isGunslingerPast ? (byte)2 : (byte)1;

@@ -156,13 +156,14 @@ namespace EtgMultiplayer
         {
             SetBossDeathViewLocked(false);
             // A loading fade or a newer local camera owner must not be overwritten on cleanup.
+            bool noOtherBossOwner = !clientBossIntro && !bossCameraLeaseApplied && !bossHostManualCamera
+                && (!GameManager.HasInstance || !GameManager.Instance.IsPaused);
             bool owned = bossDeathCamera != null && bossDeathCamera.ManualControl
-                && bossDeathCamera.OverridePosition == bossDeathAppliedPosition;
+                && (bossDeathCamera.OverridePosition == bossDeathAppliedPosition || noOtherBossOwner);
             if (owned)
             {
                 bool restoreManual = bossDeathSavedManual;
-                if (restoreManual && !clientBossIntro && !bossCameraLeaseApplied && !bossHostManualCamera
-                    && (!GameManager.HasInstance || !GameManager.Instance.IsPaused))
+                if (restoreManual && noOtherBossOwner)
                     restoreManual = false;
                 bossDeathCamera.SetManualControl(restoreManual, false);
                 bossDeathCamera.OverridePosition = bossDeathSavedPosition;
@@ -171,6 +172,15 @@ namespace EtgMultiplayer
                     bossDeathCamera.OverrideZoomScale = bossDeathSavedZoom;
                 if (bossDeathCamera.CurrentZoomScale == bossDeathAppliedCurrentZoom)
                     bossDeathCamera.CurrentZoomScale = bossDeathSavedCurrentZoom;
+            }
+            if (noOtherBossOwner && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
+            {
+                PlayerController lp = GameManager.Instance.PrimaryPlayer;
+                if (!lp.IsGhost && lp.sprite != null && lp.sprite.renderer != null)
+                {
+                    lp.IsVisible = true;
+                    lp.sprite.renderer.enabled = true;
+                }
             }
             // #91 独立核验指出的两件事，都靠这一行区分：
             // ① 守卫不成立时（位置被别的持有者抢写）根本没进还原块，若把日志写在块内，

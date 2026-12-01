@@ -682,7 +682,7 @@ namespace EtgMultiplayer
 
         public static void RoomChallengeBossScopePrefix(BraveBehaviour __instance)
         {
-            if (Instance != null && Instance.sessionStarted && __instance.aiActor != null)
+            if (Instance != null && Instance.sessionStarted && __instance && __instance.aiActor != null)
                 Instance.challengeBossRooms[__instance] = __instance.aiActor.ParentRoom;
         }
 

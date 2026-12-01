@@ -278,12 +278,13 @@ namespace EtgMultiplayer
                 int rightWall = (area.basePosition.x + area.dimensions.x) * 16 - 1;
                 if (maxX > rightWall) { validLocation = false; return; }
             }
-            if (delta.y < 0 && bossCameraLeaseApplied && bossHostManualCamera)
+            if (delta.y < 0 && bossCameraLeaseApplied && bossHostManualCamera
+                && clientDemonWallActor.healthHaver != null && !clientDemonWallActor.healthHaver.IsDead)
             {
                 int minY = baseCollider.MinY + pixelOffset.y;
                 int roomFloorMinY = area.basePosition.y * 16;
                 int effectiveMinY = Mathf.Max(roomFloorMinY, clientDemonWallCachedCameraMinY);
-                if (minY < effectiveMinY) validLocation = false;
+                if (baseCollider.MinY >= effectiveMinY && minY < effectiveMinY) validLocation = false;
             }
         }
 
