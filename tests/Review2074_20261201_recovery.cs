@@ -42,7 +42,9 @@ namespace EtgMultiplayer
         private void ResetClientHostContinuation() { }
         private void ClearClientInventoryPreparation() { }
         private void InitializeHostCheckpoint() { }
-        private void TryLoadBufferedClientJournal() { }
+        private object pickupWireMap = new object();
+        private bool liveCoinsInstalled;
+        private long incomeBaselineInstalls;
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
         private void SetCoopChestMode(bool enabled) { }
@@ -54,7 +56,24 @@ namespace EtgMultiplayer
         private sealed class GameObject { }
         private static RecoveryEscrowSnapshot CaptureRecoveryEscrow(PendingDrop drop) { throw new NotSupportedException(); }
         private static PlayerVitals CopyRecoveryVitals(PlayerVitals source) { return new PlayerVitals { sequence = source.sequence }; }
-        private static ClientRecoveryJournal DecodeClientJournal(byte[] bytes) { return new ClientRecoveryJournal(); }
+        private static ClientRecoveryJournal DecodeClientJournal(byte[] bytes)
+        {
+            using (var reader = new BinaryReader(new MemoryStream(bytes)))
+            {
+                var journal = new ClientRecoveryJournal();
+                journal.inventory.currency = reader.ReadInt32();
+                journal.floor = reader.ReadInt32();
+                journal.transactions = reader.ReadBytes(reader.ReadInt32());
+                journal.crest = reader.ReadBytes(reader.ReadInt32());
+                journal.identity = new Guid(reader.ReadBytes(16));
+                journal.host = new Guid(reader.ReadBytes(16));
+                journal.epoch = reader.ReadUInt32();
+                journal.nativeSaveSlot = (SaveManager.SaveSlot)reader.ReadInt32();
+                int grants = reader.ReadInt32();
+                for (int index = 0; index < grants; index++) journal.grants.Add(reader.ReadInt32());
+                return journal;
+            }
+        }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private bool RemoteIdentityAdmitted(int slot, uint binding, Peer peer) { return peer.participantId == host; }
         private float peerAnnounceTimer;
@@ -148,11 +167,15 @@ namespace EtgMultiplayer
                         plugin.QueueRecoveryFloor(new FloorDescriptor { epoch = 1, generation = 2 });
                         plugin.TickRecoveryFloor();
                     }
+                    bool disconnectedExit = names[index] == "disconnected" && action != 2;
                     Check((action == 2 ? plugin.myFloor == 2 && plugin.pendingRecoveryFloor == null : plugin.resetCalls == 1)
-                        && plugin.captures == capturesBefore && ReferenceEquals(plugin.availableClientJournal, durable)
-                        && BitConverter.ToInt32(ReadRecoveryFile(plugin.clientRecoveryPath, 2), 0) == 15
-                        && plugin.wallet.DurableAppliedCommit == 3 && plugin.pickupAcks == 0,
-                        name + "-transition-preserves-journal-skips-capture-drains-income-no-false-ack");
+                        && plugin.captures == capturesBefore + (disconnectedExit ? 1 : 0)
+                        && (disconnectedExit ? plugin.availableClientJournal.inventory.currency == 99
+                            : ReferenceEquals(plugin.availableClientJournal, durable))
+                        && BitConverter.ToInt32(ReadRecoveryFile(plugin.clientRecoveryPath, 2), 0) == (disconnectedExit ? 99 : 15)
+                        && plugin.wallet.DurableAppliedCommit == 3 && plugin.pickupAcks == (disconnectedExit ? 1 : 0),
+                        name + (disconnectedExit ? "-disconnected-exit-saves-latest-without-clearing-timeout"
+                            : "-transition-preserves-journal-skips-capture-drains-income-no-false-ack"));
                 }
 
             var pending = ReceivePlugin("unavailable-inflight", true);
@@ -252,7 +275,7 @@ namespace EtgMultiplayer
             slots.RefreshRecoverySaveSlot();
             Check(slots.clientRecoveryPath == pathA && slots.failedClientRecoveryWrites.Count == 0
                 && slots.captures == capturesBeforeReturn && slots.pickupAcks == acksBeforeReturn
-                && slots.availableClientJournal == null && BitConverter.ToInt32(slots.bufferedClientJournal, 0) == 25
+                && slots.availableClientJournal.inventory.currency == 25 && slots.pendingClientJournal.inventory.currency == 25
                 && BitConverter.ToInt32(ReadRecoveryFile(pathA, 2), 0) == 25
                 && BitConverter.ToInt32(ReadRecoveryFile(pathB, 2), 0) == 41,
                 "back-to-a-rewrites-retained-a-before-read-without-capturing-b-or-publishing-acks");
@@ -269,9 +292,10 @@ namespace EtgMultiplayer
             unavailable.RefreshRecoverySaveSlot();
             unavailable.clientRecoveryRequired = true;
             int before = unavailable.captures;
-            Check(!unavailable.FlushRecoveryWrites() && !unavailable.FlushRecoveryWrites()
-                && unavailable.failedClientRecoveryWrites.ContainsKey(pathA) && !File.Exists(pathB),
-                "unavailable-b-cannot-forget-persistent-a-disk-failure");
+            Check(unavailable.FlushRecoveryWrites() && unavailable.FlushRecoveryWrites()
+                && unavailable.failedClientRecoveryWrites.ContainsKey(pathA) && !File.Exists(pathB)
+                && unavailable.errors.Exists(message => message.Contains("Retired client journal write failed")),
+                "unavailable-b-retains-and-warns-a-failure-without-blocking-current-slot");
             failWrite = false;
             BlockWrites();
             bool flushed = false;
@@ -381,6 +405,7 @@ namespace EtgMultiplayer
             var reset = Create("income-latch-reset");
             WalletApplication previous = reset.wallet;
             Guid previousBranch = previous.BranchId;
+            reset.runBranchId = previousBranch;
             failWrite = true;
             StartBlockedIncome(reset, 9);
             RunBlockedBoundary(reset.ResetIncomeState, () => { }, "income-failing-reset");

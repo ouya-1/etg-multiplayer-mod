@@ -18,9 +18,11 @@ $members = [ordered]@{
     'EtgMultiplayerReconnect.cs' = @('PersistClientRecovery', 'MarkClientRecoveryDirty', 'SaveClientRecovery',
         'ClientRecoverySaveResult', 'ClientRecoveryBlocked', 'CompleteClientRecoveryWrite', 'TickClientRecoveryPersistence',
         'FlushRecoveryWrites', 'ShutdownRecoveryWriter', 'TickPendingRecoveryHandshake', 'RefreshRecoverySaveSlot',
-        'RecoverySlotPath', 'PrepareClientRecovery', 'RetryFailedClientRecoveryWrite')
+        'RecoverySlotPath', 'PrepareClientRecovery', 'RetryFailedClientRecoveryWrite',
+        'LoadBufferedClientJournal', 'TryLoadBufferedClientJournal')
     'EtgMultiplayerCurrency.cs' = @('RequestIncomePersist', 'TickIncomePersist', 'CompleteIncomeRecoveryWrite',
-        'WaitForIncomeRecoveryWrite', 'ReconcileIncomeJournal', 'ResetIncomeState',
+        'WaitForIncomeRecoveryWrite', 'ReconcileIncomeJournal', 'ResetIncomeState', 'AdoptIncomeContinuation',
+        'InstallLocalIncomeBaseline', 'baselineIdFrom',
         'WriteIncomeJournal', 'RequestIncomeBaseline', 'IncomePersistRetrySeconds', 'IncomePersistMaxAttempts',
         'RecoveryKindIncome', 'CoinBaselineRequestSeconds', 'AckDurable', 'AckNeedBaseline')
     'EtgMultiplayerPickups.cs' = @('AcknowledgeDurablePickupGrants', 'HandlePickupRemove', 'HandlePickupDropAck', 'SendPendingDrop')
@@ -68,7 +70,8 @@ $generated = Join-Path $output 'ProductMembers.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $output 'RecoveryTests.exe'
 $inputs = @($generated, (Join-Path $PSScriptRoot 'Test20261201_recovery.cs'), (Join-Path $PSScriptRoot 'Lifecycle20261201_recovery.cs'),
-    (Join-Path $PSScriptRoot 'Receive20261201_recovery.cs'), (Join-Path $PSScriptRoot 'Review2074_20261201_recovery.cs'))
+    (Join-Path $PSScriptRoot 'Receive20261201_recovery.cs'), (Join-Path $PSScriptRoot 'Review2074_20261201_recovery.cs'),
+    (Join-Path $PSScriptRoot 'Review2076_20261201_recovery.cs'))
 foreach ($file in @('EtgMultiplayerRecoveryFileWriter.cs', 'EtgMultiplayerRecoveryReceive.cs',
     'EtgMultiplayerIncome.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
     'NpcTradeWire.cs', 'NpcTradeLedger.cs', 'EtgMultiplayerCrestOfferingWire.cs', 'EtgMultiplayerNpcOxSourceWire.cs')) {
