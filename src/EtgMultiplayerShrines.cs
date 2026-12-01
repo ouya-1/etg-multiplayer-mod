@@ -77,9 +77,8 @@ namespace EtgMultiplayer
     // ============================================================================================
     public partial class EtgMultiplayerPlugin
     {
-        // 开关（设计包 §4.6：默认关；由 `Config.Bind("Gameplay","ShrineAuthority",false,…)` 打开）。
-        // 关掉时所有前缀立刻返回 true ⇒ 行为与今天逐字节相同。
-        public static bool ShrineAuthorityEnabled = false;
+        // 开关（默认开；由 `Config.Bind("Gameplay","ShrineAuthorityV2",true,…)` 控制）。
+        public static bool ShrineAuthorityEnabled = true;
 
         private const byte MsgShrineUse = ShrineRules.MsgUse;
         private const byte MsgShrineState = ShrineRules.MsgState;
@@ -1068,6 +1067,10 @@ namespace EtgMultiplayer
                 {
                     SetShrineUseCount(challenge, 100);
                     InvokeNoArg(challenge, typeof(ChallengeShrineController), "GetRidOfMinimapIcon");
+                    if (!ShrineLeaseCurrent(lease)) return false;
+                    RoomHandler room = ChallengeParentRoomField != null
+                        ? ChallengeParentRoomField.GetValue(challenge) as RoomHandler : null;
+                    if (room != null) room.DeregisterInteractable(challenge);
                     return ShrineLeaseCurrent(lease);
                 }
                 if (beholster != null)

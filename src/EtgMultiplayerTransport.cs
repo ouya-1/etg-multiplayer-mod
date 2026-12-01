@@ -110,6 +110,91 @@ namespace EtgMultiplayer
         bool IsPeerCongested(PeerHandle peer);
     }
 
+    internal interface IPacketRecycler
+    {
+        void RecycleReceivedPacket(ReceivedPacket packet);
+    }
+
+    // Bounded receive-buffer & DTO pool for immediate synchronous datagram handling.
+    // Zero-alloc steady state without unbounded memory growth; clears all references on recycle.
+    internal sealed class ReceivedPacketPool : IPacketRecycler
+    {
+        private const int MaxPooledPackets = 64;
+        private const int MaxPooledBuffersPerSize = 4;
+        private const int MaxPooledBuffersTotal = 64;
+        private readonly Stack<ReceivedPacket> packets = new Stack<ReceivedPacket>();
+        private readonly Stack<byte[]>[] buffersBySize = new Stack<byte[]>[WireProtocol.DatagramBudget + 1];
+        private int totalBuffers;
+
+        internal ReceivedPacket Rent(int size)
+        {
+            ReceivedPacket packet = packets.Count > 0 ? packets.Pop() : new ReceivedPacket();
+            byte[] data = RentBuffer(size);
+            packet.sender = null;
+            packet.peer = default(PeerHandle);
+            packet.synthetic = false;
+            packet.receivedAt = 0d;
+            packet.buffer = data;
+            packet.offset = 0;
+            packet.count = size;
+            packet.connectionToken = 0UL;
+            packet.lane = 0;
+            return packet;
+        }
+
+        private byte[] RentBuffer(int size)
+        {
+            if (size >= 0 && size < buffersBySize.Length)
+            {
+                Stack<byte[]> bucket = buffersBySize[size];
+                if (bucket != null && bucket.Count > 0)
+                {
+                    totalBuffers--;
+                    return bucket.Pop();
+                }
+            }
+            return new byte[size];
+        }
+
+        public void RecycleReceivedPacket(ReceivedPacket packet)
+        {
+            if (packet == null) return;
+            byte[] data = packet.buffer;
+            packet.buffer = null;
+            packet.sender = null;
+            packet.peer = default(PeerHandle);
+            packet.synthetic = false;
+            packet.receivedAt = 0d;
+            packet.offset = 0;
+            packet.count = 0;
+            packet.connectionToken = 0UL;
+            packet.lane = 0;
+            if (data != null && data.Length < buffersBySize.Length && totalBuffers < MaxPooledBuffersTotal)
+            {
+                Stack<byte[]> bucket = buffersBySize[data.Length];
+                if (bucket == null)
+                {
+                    bucket = new Stack<byte[]>();
+                    buffersBySize[data.Length] = bucket;
+                }
+                if (bucket.Count < MaxPooledBuffersPerSize)
+                {
+                    bucket.Push(data);
+                    totalBuffers++;
+                }
+            }
+            if (packets.Count < MaxPooledPackets) packets.Push(packet);
+        }
+
+        internal void Clear()
+        {
+            packets.Clear();
+            for (int i = 0; i < buffersBySize.Length; i++)
+                if (buffersBySize[i] != null) buffersBySize[i].Clear();
+            totalBuffers = 0;
+        }
+    }
+
     internal interface IReadySendBatch
     {
         void TrySendBatch(SteamSocketSend[] entries, int count);

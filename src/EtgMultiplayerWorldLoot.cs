@@ -12,6 +12,16 @@ namespace EtgMultiplayer
     {
         private readonly HashSet<RoomHandler> bossRewardRooms = new HashSet<RoomHandler>();
         private readonly HashSet<RoomHandler> adoptedSecretRooms = new HashSet<RoomHandler>();
+        private struct SecretRoomSpawnRecord
+        {
+            public Vector2 position;
+            public int pickupObjectId;
+        }
+        private readonly List<SecretRoomSpawnRecord> clientSecretRoomSpawns = new List<SecretRoomSpawnRecord>();
+        private readonly HashSet<RoomHandler> clientSweptSecretRooms = new HashSet<RoomHandler>();
+        private float clientSecretRoomSweepTimer;
+        private static readonly FieldInfo HealthPickedUpField = AccessTools.Field(typeof(HealthPickup), "m_pickedUp");
+        private static readonly FieldInfo KeyPickedUpField = AccessTools.Field(typeof(KeyBulletPickup), "m_hasBeenPickedUp");
         private readonly HashSet<int> convertedBossPedestals = new HashSet<int>();
         private readonly Dictionary<string, Dictionary<int, int>> personalRewardRolls = new Dictionary<string, Dictionary<int, int>>();
         private readonly Dictionary<int, HashSet<int>> personalSlotSeenPickups = new Dictionary<int, HashSet<int>>();
@@ -762,11 +772,67 @@ namespace EtgMultiplayer
         // 实例字段（夹具用 FieldOr 读实例字段，静态字段读不到）。
         private long metaCoinsAdopted;
 
+        private static bool IsOwnedOrNonGroundPickup(PickupObject pickup)
+        {
+            if (pickup == null || pickup.gameObject == null || !pickup.gameObject.activeInHierarchy
+                || pickup.IsBeingSold)
+                return true;
+            Vector3 pos = pickup.transform.position;
+            if (pos.sqrMagnitude <= 0.0001f) return true;
+            if (pickup.GetComponentInParent<PlayerController>() != null
+                || pickup.GetComponentInParent<AIActor>() != null
+                || pickup.GetComponentInParent<RewardPedestal>() != null
+                || pickup.GetComponentInParent<ShopItemController>() != null
+                || pickup.GetComponentInParent<Chest>() != null
+                || pickup.GetComponentInParent<GunHandController>() != null)
+                return true;
+            PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            Gun gun = pickup as Gun;
+            if (gun != null)
+            {
+                if (gun.CurrentOwner != null || NativeEnemyGuns.ContainsKey(gun)) return true;
+                if (!gun.IsInWorld && gun.HasBeenPickedUp
+                    && gun.GetComponent<DebrisObject>() == null && gun.transform.parent == null)
+                    return true;
+                if (primary != null && primary.inventory != null && primary.inventory.AllGuns != null
+                    && primary.inventory.AllGuns.Contains(gun))
+                    return true;
+                return false;
+            }
+            PassiveItem passive = pickup as PassiveItem;
+            if (passive != null)
+            {
+                if (passive.PickedUp || passive.Owner != null) return true;
+                if (primary != null && primary.passiveItems != null && primary.passiveItems.Contains(passive))
+                    return true;
+                return false;
+            }
+            PlayerItem active = pickup as PlayerItem;
+            if (active != null)
+            {
+                if (active.PickedUp) return true;
+                if (primary != null && primary.activeItems != null && primary.activeItems.Contains(active))
+                    return true;
+                return false;
+            }
+            HealthPickup health = pickup as HealthPickup;
+            if (health != null && HealthPickedUpField != null && Equals(HealthPickedUpField.GetValue(health), true))
+                return true;
+            KeyBulletPickup key = pickup as KeyBulletPickup;
+            if (key != null && KeyPickedUpField != null && Equals(KeyPickedUpField.GetValue(key), true))
+                return true;
+            AmmoPickup ammo = pickup as AmmoPickup;
+            if (ammo != null && ammo.pickedUp)
+                return true;
+            return false;
+        }
+
         private string EvaluateGroundLootVerdict(PickupObject pickup, out DebrisObject debris)
         {
             debris = null;
             if (RegisterNpcPersonalMimicDrop(pickup)) return "npc-personal";
-            if (!pickup.gameObject.activeInHierarchy) return "inactive";
+            if (IsOwnedOrNonGroundPickup(pickup)) return "owned-or-non-ground";
             if (pickup.sprite == null) return "no-sprite";
             if (!pickup.sprite.enabled) return "sprite-off";
             debris = pickup.GetComponent<DebrisObject>();
@@ -782,7 +848,20 @@ namespace EtgMultiplayer
 
         private void TickGroundLootSweep()
         {
-            if (!sessionStarted || spawningSharedPickup || IsClient) return;
+            if (!sessionStarted || spawningSharedPickup) return;
+            if (IsClient)
+            {
+                if (clientSecretRoomSweepTimer > 0f)
+                {
+                    clientSecretRoomSweepTimer -= Time.unscaledDeltaTime;
+                    return;
+                }
+                clientSecretRoomSweepTimer = 0.5f;
+                GameManager clientGm = GameManager.Instance;
+                if (clientGm != null && !clientGm.IsFoyer && !clientGm.IsLoadingLevel)
+                    SweepOpenedClientSecretRooms(clientGm);
+                return;
+            }
             // P2-5: fill in personal copies for participants that registered after the loot
             // was authored.  Runs before the early timer return so it is not gated on the
             // 1Hz sweep cadence.
@@ -926,8 +1005,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < all.Length; i++)
             {
                 PickupObject pickup = all[i];
-                if (pickup == null || pickup.gameObject == null || !pickup.gameObject.activeInHierarchy
-                    || pickup.IsBeingSold || pickup is NPCCellKeyItem) continue;
+                if (pickup is NPCCellKeyItem || IsOwnedOrNonGroundPickup(pickup)) continue;
                 int instance = pickup.GetInstanceID();
                 if (coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
                     || pendingLocalDrops.ContainsKey(instance) || retiredPickupObjects.Contains(instance)
@@ -958,10 +1036,81 @@ namespace EtgMultiplayer
             return (state.flags & 1) == 0 && bossRewardRooms.Contains(pickup.transform.position.GetAbsoluteRoom());
         }
 
+        private void RecordClientSecretRoomSpawn(Vector2 position, int pickupObjectId)
+        {
+            if (clientSecretRoomSpawns.Count >= 64) return;
+            for (int i = 0; i < clientSecretRoomSpawns.Count; i++)
+            {
+                SecretRoomSpawnRecord existing = clientSecretRoomSpawns[i];
+                if (existing.pickupObjectId == pickupObjectId
+                    && (existing.position - position).sqrMagnitude <= 0.04f)
+                    return;
+            }
+            clientSecretRoomSpawns.Add(new SecretRoomSpawnRecord
+            {
+                position = position,
+                pickupObjectId = pickupObjectId
+            });
+        }
+
+        private void CleanupClientSecretRoomPrePlacedDuplicates(Vector2 position, int pickupObjectId,
+            PickupObject excludePickup, PickupObject[] preloadedLocals = null)
+        {
+            if (!IsClient) return;
+            PickupObject[] locals = preloadedLocals ?? UnityEngine.Object.FindObjectsOfType<PickupObject>();
+            for (int i = 0; i < locals.Length; i++)
+            {
+                PickupObject localDup = locals[i];
+                if (localDup == null || ReferenceEquals(localDup, excludePickup)
+                    || localDup is CurrencyPickup || IsOwnedOrNonGroundPickup(localDup)) continue;
+                int localId = localDup.GetInstanceID();
+                if (netPickupsByObject.ContainsKey(localId) || pendingLocalDrops.ContainsKey(localId)
+                    || retiredPickupObjects.Contains(localId) || coinIdByObject.ContainsKey(localId)
+                    || ContainsAnnouncedCoin(localId)) continue;
+                float distSq = ((Vector2)localDup.transform.position - position).sqrMagnitude;
+                if ((localDup.PickupObjectId == pickupObjectId && distSq <= 4.0f) || distSq <= 1.0f)
+                    DestroyGroundPickup(localDup, "secret-room-preplaced");
+            }
+        }
+
+        private void SweepOpenedClientSecretRooms(GameManager gm)
+        {
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null) return;
+            List<RoomHandler> newlyOpened = null;
+            List<RoomHandler> rooms = gm.Dungeon.data.rooms;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                RoomHandler room = rooms[i];
+                if (IsOpenedSecretRoom(room) && !clientSweptSecretRooms.Contains(room))
+                {
+                    if (newlyOpened == null) newlyOpened = new List<RoomHandler>();
+                    newlyOpened.Add(room);
+                    clientSweptSecretRooms.Add(room);
+                }
+            }
+            if (newlyOpened == null) return;
+            PickupObject[] locals = UnityEngine.Object.FindObjectsOfType<PickupObject>();
+            for (int i = 0; i < clientSecretRoomSpawns.Count; i++)
+            {
+                SecretRoomSpawnRecord rec = clientSecretRoomSpawns[i];
+                RoomHandler spawnRoom = rec.position.GetAbsoluteRoom();
+                if (spawnRoom != null && newlyOpened.Contains(spawnRoom))
+                    CleanupClientSecretRoomPrePlacedDuplicates(rec.position, rec.pickupObjectId, null, locals);
+            }
+            foreach (NetPickup entry in netPickupsById.Values)
+            {
+                if (entry == null) continue;
+                RoomHandler entryRoom = entry.position.GetAbsoluteRoom();
+                if (entryRoom != null && newlyOpened.Contains(entryRoom))
+                    CleanupClientSecretRoomPrePlacedDuplicates(entry.position, entry.pickupObjectId, entry.pickup, locals);
+            }
+        }
+
         private void RegisterPersonalWorldLoot(PickupObject original, PickupState state, bool bossReward,
             RainbowLootGroup rainbowGroup = null)
         {
             if (original == null || netPickupsByObject.ContainsKey(original.GetInstanceID())) return;
+            if (IsOwnedOrNonGroundPickup(original)) return;
             NPCCellKeyItem jailKey = original as NPCCellKeyItem;
             if (jailKey != null && jailKey.IsBeingDestroyed) return;
             Vector2 position = original.transform.position;
@@ -1321,6 +1470,9 @@ namespace EtgMultiplayer
         {
             bossRewardRooms.Clear();
             adoptedSecretRooms.Clear();
+            clientSecretRoomSpawns.Clear();
+            clientSweptSecretRooms.Clear();
+            clientSecretRoomSweepTimer = 0f;
             convertedBossPedestals.Clear();
             personalRewardRolls.Clear();
             personalLootSequence = 0;

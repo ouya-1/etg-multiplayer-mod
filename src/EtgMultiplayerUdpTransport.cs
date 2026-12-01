@@ -17,12 +17,13 @@ namespace EtgMultiplayer
         //   * `PhysicalReceives` 只在 `Receive` 真的从 socket 读到时自增；
         //   * deferred drain（把上一帧存下的数据报再处理一遍）走 `DeferredDrains`，不计入物理收包。
         // 错误/截断/oversize 各有独立结果，**不返回"成功的空包"**。
-        private sealed class UdpTransport : ITransport
+        private sealed class UdpTransport : ITransport, IPacketRecycler
         {
             private UdpClient client;
             private TransportState state = TransportState.Closed;
             private int maxDatagramBytes = 65507;   // UDP 理论上限；实际发送仍受 DatagramBudget 约束
             private readonly byte[] receiveBuffer = new byte[65536];
+            private readonly ReceivedPacketPool packetPool = new ReceivedPacketPool();
 
             // 接收时刻的来源。默认是 Unity 的实时钟（产品路径）；离线合同测试注入自己的时钟，
             // 于是同一个 adapter 在有/无引擎两种环境下都是可测的，而不是把时钟硬写死。
@@ -207,18 +208,17 @@ namespace EtgMultiplayer
                 }
                 catch (ObjectDisposedException) { ReceivesRefusedClosed++; return ReceiveResult.Fatal; }
                 // Deferred consumers retain packets, so only the socket scratch buffer is reused.
-                byte[] data = new byte[count];
+                packet = packetPool.Rent(count);
+                byte[] data = packet.buffer;
                 Buffer.BlockCopy(receiveBuffer, 0, data, 0, count);
                 IPEndPoint sender = (IPEndPoint)from;
                 PhysicalReceives++;
-                packet = new ReceivedPacket();
                 packet.sender = sender;
                 packet.peer = HandleFor(sender);
                 packet.synthetic = false;
                 packet.receivedAt = Clock == null ? 0d : Clock();
-                packet.buffer = data;
                 packet.offset = 0;
-                packet.count = data.Length;
+                packet.count = count;
                 return ReceiveResult.Packet;
             }
 
@@ -498,12 +498,18 @@ namespace EtgMultiplayer
                 state = TransportState.Closed;
                 try { if (client != null) { client.Close(); client = null; } } catch { }
                 handleIds.Clear();
+                packetPool.Clear();
                 // 劣化层未启用时这里什么也不做（队列为 null）；启用时清掉待发包，别让它们留在内存里。
                 if (networkEmulationQueue != null)
                 {
                     networkEmulationQueue.Clear();
                     networkEmulationPendingBytes = 0;
                 }
+            }
+
+            public void RecycleReceivedPacket(ReceivedPacket packet)
+            {
+                packetPool.RecycleReceivedPacket(packet);
             }
         }
     }

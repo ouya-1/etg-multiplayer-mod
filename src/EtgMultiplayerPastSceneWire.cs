@@ -277,8 +277,67 @@ namespace EtgMultiplayer
                 public int Count;
             }
 
+            private const int MaxPooledItems = 8;
             private readonly Dictionary<uint, Pending> pending = new Dictionary<uint, Pending>();
             private readonly Dictionary<uint, uint> applied = new Dictionary<uint, uint>();
+            private readonly Stack<Pending> pendingPool = new Stack<Pending>();
+            private readonly List<byte[]> bodyPool = new List<byte[]>();
+            private readonly List<bool[]> receivedPool = new List<bool[]>();
+
+            private Pending RentPending(uint sequence, ushort floor, byte kind, int bodyLength, int fragmentCount)
+            {
+                Pending entry = pendingPool.Count > 0 ? pendingPool.Pop() : new Pending();
+                entry.Sequence = sequence;
+                entry.Floor = floor;
+                entry.Kind = kind;
+                entry.Count = 0;
+                entry.Body = RentBody(bodyLength);
+                entry.Received = RentReceived(fragmentCount);
+                return entry;
+            }
+
+            private byte[] RentBody(int bodyLength)
+            {
+                for (int i = bodyPool.Count - 1; i >= 0; i--)
+                {
+                    if (bodyPool[i].Length == bodyLength)
+                    {
+                        byte[] reused = bodyPool[i];
+                        bodyPool.RemoveAt(i);
+                        return reused;
+                    }
+                }
+                return new byte[bodyLength];
+            }
+
+            private bool[] RentReceived(int fragmentCount)
+            {
+                for (int i = receivedPool.Count - 1; i >= 0; i--)
+                {
+                    if (receivedPool[i].Length == fragmentCount)
+                    {
+                        bool[] reused = receivedPool[i];
+                        receivedPool.RemoveAt(i);
+                        Array.Clear(reused, 0, reused.Length);
+                        return reused;
+                    }
+                }
+                return new bool[fragmentCount];
+            }
+
+            private void ReturnPending(Pending entry)
+            {
+                if (entry == null) return;
+                if (entry.Body != null && bodyPool.Count < MaxPooledItems)
+                    bodyPool.Add(entry.Body);
+                if (entry.Received != null && receivedPool.Count < MaxPooledItems)
+                    receivedPool.Add(entry.Received);
+                entry.Body = null;
+                entry.Received = null;
+                entry.Count = 0;
+                if (pendingPool.Count < MaxPooledItems)
+                    pendingPool.Push(entry);
+            }
 
             public Frame Accept(byte[] packet)
             {
@@ -290,8 +349,9 @@ namespace EtgMultiplayer
                 if (!pending.TryGetValue(id, out value) || value.Sequence != sequence)
                 {
                     if (value != null && unchecked((int)(sequence - value.Sequence)) <= 0) return null;
-                    value = new Pending { Sequence = sequence, Floor = BitConverter.ToUInt16(packet, 16), Kind = packet[5],
-                        Body = new byte[BitConverter.ToInt32(packet, 24)], Received = new bool[BitConverter.ToUInt16(packet, 20)] };
+                    if (value != null) ReturnPending(value);
+                    value = RentPending(sequence, BitConverter.ToUInt16(packet, 16), packet[5],
+                        BitConverter.ToInt32(packet, 24), BitConverter.ToUInt16(packet, 20));
                     pending[id] = value;
                 }
                 if (value.Kind != packet[5] || value.Floor != BitConverter.ToUInt16(packet, 16)
@@ -303,17 +363,19 @@ namespace EtgMultiplayer
                 value.Count++;
                 if (value.Count != value.Received.Length) return null;
                 pending.Remove(id);
-                Frame frame;
+                Frame frame = null;
                 try { frame = Decode(value.Body, value.Kind, value.Floor, id, sequence); }
-                catch (InvalidDataException) { return null; }
-                catch (IOException) { return null; }
-                catch (ArgumentException) { return null; }
+                catch (InvalidDataException) { frame = null; }
+                catch (IOException) { frame = null; }
+                catch (ArgumentException) { frame = null; }
+                finally { ReturnPending(value); }
                 if (frame != null) applied[id] = sequence;
                 return frame;
             }
 
             public void Clear()
             {
+                foreach (Pending entry in pending.Values) ReturnPending(entry);
                 pending.Clear();
                 applied.Clear();
             }

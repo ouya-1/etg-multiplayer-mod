@@ -1084,12 +1084,25 @@ namespace EtgMultiplayer
         }
 
         // Called after the completeness gate; the stride is exact by construction there.
+        internal static int ExpandedLength(byte[] packet, byte type)
+        {
+            int head = type == 0x77 ? 24 : 16;
+            int count = packet[Inner + 6] & 0x7f;
+            return head + count * 52;
+        }
+
         internal static byte[] Expand(byte[] packet, byte type)
+        {
+            byte[] full = new byte[ExpandedLength(packet, type)];
+            ExpandInto(packet, type, full);
+            return full;
+        }
+
+        internal static void ExpandInto(byte[] packet, byte type, byte[] full)
         {
             int head = type == 0x77 ? 24 : 16, count = packet[Inner + 6] & 0x7f;
             int prefix = head + 52;
             int stride = (packet.Length - (Inner + prefix + 2)) / (count - 1);
-            byte[] full = new byte[head + count * 52];
             Buffer.BlockCopy(packet, Inner, full, 0, prefix);
             full[6] = (byte)count;
             int mask = BitConverter.ToUInt16(packet, Inner + prefix);
@@ -1106,7 +1119,6 @@ namespace EtgMultiplayer
                         full, prefix + row * 52 + start * 4, bytes);
                 if (varying) source += bytes;
             }
-            return full;
         }
     }
 

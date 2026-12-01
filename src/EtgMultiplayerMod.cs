@@ -1440,9 +1440,9 @@ namespace EtgMultiplayer
             FrameSeriesEnabled = cfgProfileFrameSeries.Value;
             cfgGodMode = Config.Bind("Debug", "GodMode", true,
                 "Debug-only local invulnerability. Ignored when debug mode is disabled.");
-            // P5-7/P5-8/P5-11：两条 feature gate（设计包 §4.6/§5.6 要求"默认关"；关闭时行为与今天逐字节相同）。
-            cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthority", false,
-                "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认关 = 每端各自的原生行为）。");
+            // P5-7/P5-8：默认开启神龛主机权威（包括客机与 Challenge Shrine / Blank 神龛交互）。
+            cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthorityV2", true,
+                "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认开，确保客机交互挑战神龛等由主机权威执行）。");
             ShrineAuthorityEnabled = cfgShrineAuthority.Value;
             cfgHeartStorageAuthority = Config.Bind("Gameplay", "HeartStorageAuthorityV2", true,
                 "P5-11：生命分配器的 4 槽存储由主机权威（默认开，确保四端同步存心与取出）。");
@@ -3692,7 +3692,8 @@ namespace EtgMultiplayer
                     state.visibilityPrimed = false;
                 }
                 renderers.Clear();
-                state.visibilityRefreshAt = Time.unscaledTime + 0.5f;
+                int staggerSeed = Math.Abs(state.actor.GetInstanceID()) & 31;
+                state.visibilityRefreshAt = Time.unscaledTime + 2.5f + staggerSeed * 0.08f;
             }
             bool apply = !state.visibilityPrimed || state.visibilityApplied != state.visible || refresh
                 || !sprite.enabled || sprite.renderer.enabled != state.visible;
@@ -5441,7 +5442,7 @@ namespace EtgMultiplayer
                 }
                 tk2dBaseSprite spr = null;
                 try { spr = st.actor.sprite; } catch { }
-                if (spr != null) spr.FlipX = st.flip;
+                if (spr != null && spr.FlipX != st.flip) spr.FlipX = st.flip;
                 // E2: body animation applied on the frozen sprite (its own
                 // animator stays disabled).  The native animator applies the
                 // frame's collection and sprite id as a pair
@@ -7854,6 +7855,7 @@ namespace EtgMultiplayer
                     // 到达（native 收到）的时刻——两者分开传，ProfileDatagram 才能把
                     // 原生批次排队也计入 receivedAt→appliedAt。
                     long handlerStartTicks = profileClock.ElapsedTicks;
+                    ITransport receivedTransport = activeTransport;
                     HandlePacket(data, from);
                     double handleMs = (Time.realtimeSinceStartup - handleStart) * 1000.0;
                     // A single datagram handler can be the whole frame's receive
@@ -7882,6 +7884,11 @@ namespace EtgMultiplayer
                         LogBoth("SLOW PACKET outer=0x" + (data.Length > 4 ? data[4].ToString("X2") : "??")
                             + " inner=0x" + InnerMessageType(data).ToString("X2")
                             + " len=" + data.Length + " ms=" + handleMs.ToString("0.00"));
+                    }
+                    if (receivedTransport == activeTransport && CanRecycleHandledDatagram(data))
+                    {
+                        IPacketRecycler recycler = receivedTransport as IPacketRecycler;
+                        if (recycler != null) recycler.RecycleReceivedPacket(received);
                     }
                     processed++;
                 }
@@ -7916,6 +7923,13 @@ namespace EtgMultiplayer
             double frameReceiveMs = ProfileSeconds(profileClock.ElapsedTicks - pumpStartTicks) * 1000.0;
             PerfReceive(frameReceiveMs);
             if (frameReceiveMs > 2.5) perfSlowReceiveFrames++;
+        }
+
+        private static bool CanRecycleHandledDatagram(byte[] data)
+        {
+            if (data == null || data.Length <= 4) return false;
+            byte outer = data[4];
+            return outer == MsgWorldEnvelope || outer == MsgPlayerState || outer == MsgHeartbeat;
         }
 
         private void HandleWorldPacket(byte[] data, PeerHandle from)
