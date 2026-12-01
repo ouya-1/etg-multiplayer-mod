@@ -376,7 +376,8 @@ namespace EtgMultiplayer
                     }
                 }
                 if (view.vfxSprite != null && view.vfxSprite.renderer != null)
-                    view.vfxSprite.renderer.enabled = (record.flags & EnemyChildPoseWire.FlagVisible) != 0;
+                    ApplyEnemyChildVisibility(record.id, view.actor, view.vfxSprite.renderer,
+                        (record.flags & EnemyChildPoseWire.FlagVisible) != 0);
                 ApplyEnemyChildPoseTransform(view.vfx, record);
             }
             else

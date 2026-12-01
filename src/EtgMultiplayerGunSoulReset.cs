@@ -347,7 +347,8 @@ namespace EtgMultiplayer
                 {
                     CompleteGunSoulWorldRecovery();
                     ReleaseRecoveryProtection();
-                    PersistClientRecovery();
+                    MarkClientRecoveryDirty();
+                    clientRecoveryTimer = 0f;
                 }
                 return;
             }

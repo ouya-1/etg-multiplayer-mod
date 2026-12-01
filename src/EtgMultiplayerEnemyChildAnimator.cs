@@ -667,7 +667,7 @@ namespace EtgMultiplayer
                     slot.emissiveMaterial.SetFloat("_EmissivePower", record.emissivePower);
                 }
                 bool visible = (record.flags & EnemyChildAnimatorWire.Visible) != 0;
-                if (sprite.renderer != null && sprite.renderer.enabled != visible) sprite.renderer.enabled = visible;
+                ApplyEnemyChildVisibility(record.id, actor, sprite.renderer, visible);
                 bool flip = (record.flags & EnemyChildAnimatorWire.FlipX) != 0;
                 if (sprite.FlipX != flip) sprite.FlipX = flip;
                 if ((record.flags & EnemyChildAnimatorWire.HasTransform) != 0)

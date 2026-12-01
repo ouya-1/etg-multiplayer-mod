@@ -355,6 +355,11 @@ namespace EtgMultiplayer
 
         private void HandleNpcTradeRequest(byte[] packet, PeerHandle source)
         {
+            QueueRecoveryReceive(packet, source);
+        }
+
+        private void ProcessReceivedNpcTradeRequest(byte[] packet, PeerHandle source)
+        {
             Peer connection;
             if (!hosting || IsClient || !sessionStarted || !peers.TryGetValue(source, out connection)
                 || connection.assignedSlot <= 0 || connection.participantId == Guid.Empty
@@ -393,6 +398,11 @@ namespace EtgMultiplayer
         }
 
         private void HandleNpcTradeReply(byte[] packet)
+        {
+            QueueRecoveryReceive(packet, manualPeer);
+        }
+
+        private void ProcessReceivedNpcTradeReply(byte[] packet)
         {
             if (!IsClient || !sessionStarted) return;
             try

@@ -16,6 +16,35 @@
 
 第二批旧失败：`test_projectile_motion.ps1`及`test_projectile_smooth_low_bw.ps1`夹具缺新常量HostProjectileKeepaliveSeconds及Time.frameCount，编译失败、业务未跑。新增`test_20261201_motion_regressions.ps1`复用旧套：offset14项7失败（旧绝对年龄、八包锁定/fallback契约）；quota夹具缺UpdatePhases/UpdateSpans/UpdateSpanTotal，编译失败；governor18/0及stress29/0。原框架未改，不报全套回归通过。
 
+修改点与源码（下表文件均在`src/`）：
+
+| 任务 | 文件 | 逻辑与验证边界 |
+|---|---|---|
+| P0-1 | EtgMultiplayerAuthoredAudioTransport.cs、EtgMultiplayerAuthoredAudioDelivery.cs、EtgMultiplayerAuthoredAudioPlayback.cs、EtgMultiplayerMod.cs | 10Hz/XY死区/休眠和duck处理、scratch与不可变包体、取消BF/C0预算豁免；95%+仅指定离线样本成立。 |
+| P0-2 | EtgMultiplayerStateCoalesce.cs、EtgMultiplayerTransportPolicy.cs、EtgMultiplayerSteamSocketsTransport.cs、EtgMultiplayerMod.cs | 出生与队友弹直发、实时批优先、普通配额分层、三个handler拆包缓存；不保证不可靠网络交付。 |
+| P0-3 | EtgMultiplayerProjectiles.cs、EtgMultiplayerProjectileMotion.cs | 周期保活、瞬时速度、hit-stop与0.5s有界外推。 |
+| P0-4 | EtgMultiplayerProjectileMotion.cs、EtgMultiplayerProjectiles.cs、EtgMultiplayerPlayerShots.cs | 持续估计、异常重锚及接收前拒收；跨进程起点与新ID异常回归。 |
+| P0-5 | EtgMultiplayerWorkScheduler.cs、EtgMultiplayerProjectiles.cs、EtgMultiplayerProjectileMotion.cs、EtgMultiplayerPlayerShots.cs、EtgMultiplayerDrawSmoothing.cs | 12次创建许可、有界初始对齐、单帧单次推进、限步和0.125格视觉上限；繁忙帧可能超过原4ms预算。 |
+| P1-1 | EtgMultiplayerRecoveryState.cs、EtgMultiplayerRecoveryFileWriter.cs、EtgMultiplayerReconnect.cs、EtgMultiplayerCurrency.cs、EtgMultiplayerPickups.cs及恢复/退出接线 | 后台串行写、3s合并、完成后durable/ACK、退出换层flush；关键事务等待与主线程快照编码成本另记。 |
+| P1-2 | EtgMultiplayerMod.cs、EtgMultiplayerReplicaParts.cs、EtgMultiplayerEnvironment.cs、EtgMultiplayerTreadnaughtPresentation.cs、EtgMultiplayerShadowPlayer.cs、EtgMultiplayerPastScene.cs | 可见性缓存、静止碰撞体、事件登记与分帧扫描、直接取舱盖实例、过场去重限频；Companions核查未改，旧日志不足以精确归因gun597/orbital。 |
+| P2-1 | EtgMultiplayerProfiler.cs、EtgMultiplayerMod.cs | 次帧结算前帧真实耗时，保留相位/GC/CPU关联；LateUpdate单独计时，不计入游戏间隔。最后退出帧无后继delta，不能完整归因。 |
+
+第三批：恢复快照和收入journal战斗中3s合并，后台单写线程保留WriteThrough、临时文件和原子替换，完成回执后才推进durable与拾取ACK。拾取移除/丢弃ACK只置脏；NPC、祭献、Ox收包事务移到业务tick，保留真实持久成功前不提交的语义。换层、菜单退出、远端离场、原生返厅、退出/卸载先flush；远端离场只在收包时登记，失败保留会话并重试。**低频NPC/祭献、换层及退出仍可能在主线程等待磁盘**；快照采集/编码仍在主线程，3s内未持久窗口明确存在。金币基线用`now >= coinBaselineRequestAt`，不再负号比较。
+
+可见性按renderer缓存和状态变化应用，0.5s复核拓扑，已知子动画/pose写入结合根hidden及权威子可见位；几何深度贡献变化触发更新。静止多部件仅首次/移动/形状或碰撞变更重建。环境首次房间扫描后由Start登记，周期维护分帧；舱盖直接读原生协程实例，无双次全场精灵扫描。0xF5连续姿态最高10Hz、静态1s保活，采样到的碰撞/输入/Ark离散开关变化立即发布，仍受原50ms采样及发送队列影响。
+
+实机原日志只读核实：客机2 `00:04:32.093`为`ghosts=3365ms`/561帧，附近gun597与三个companion proxies计数稳定；仅时间重合，**未精确归因到orbital/影子枪**。`00:07:32.255`的`0xF5 n=2372`/10秒也成立。world缺函数级时间，不能宣称每秒15–20ms毛刺已实测消除。新增ghostParts在相同窗口记录TickGhosts/TickCompanions/TickEnemySync的总量、峰值及峰值帧号，不重复计入plugin；它不是完整ghosts分解。
+
+第三批已执行：恢复新套83/0；可见性61/0及原body534项通过、12个变异拒绝；场景253/0及原生API只读检查；Profiler首轮54项通过、13个变异拒绝，随后帧首CPU/GC接线修订另验。原stress29/0、Bashellisk12项源码契约、combat-profile29/0、gunhand214/0、PastSceneWire277、opcode248值全部可达通过。最终整合日志`build/verification-2073-batch3`。旧夹具及额外失败以实际结果列明，不修改框架凑通过。
+
+第三批原入口12套独立执行为11套退出0、1套退出1：`test_tick_sections.ps1`动态37/0和19/0、11变异拒绝，末尾源码接线检查失败（net→session七个未逐tick计时调用，基线已存在）。详情`build/verification-2073-batch3/final-check-results.json`及`12-original-tick-sections.log`。执行者包装层的首次路径错误/WhatIf失败单列，不当产品失败或原脚本结果。工作者另实际运行的旧profiler_sampling/work_governor_reporting、coin_claim_recovery、recovery_completion、reconnect_wait、treadnaught、shadow_guns、companion_position等抽取夹具缺字段/重复定义编译失败，未改既有框架；新增回归覆盖本轮生产逻辑，不声称这些旧套通过。
+
+Profiler最终修订将前帧结算移至Update首条业务之前，避免本帧NPC前置工作污染前帧CPU/GC；补prelude、epilogue与GunSoul出口计时，无GameManager时不触发其懒初始化。独立最终`build_and_run.ps1 -BuildOnly`退出0、`BUILD-OK NOT-DEPLOYED`（48警告）；`test_20261201_profiler.ps1 -Mutations`退出0、`PASS: 67 profiler alignment checks`、17个变异全部拒绝，日志`build/verification-2073-batch3-final`。独立静核确认帧首污染问题闭合、无新增重复相位计费。恢复与场景修订亦分别独核，菜单退出、子渲染器隐藏及离散控制限频问题已闭合。
+
+#2073票面保留7/8：P0-1至P0-5、P1-1、P2-1的源码/离线项勾选；P1-2已完成源码优化及离线检查，但指定旧窗口精确热点仍缺证，整项不勾。按既有规则PR合入后可行政关闭功能票，不能把该关闭或通过断言数量当实机性能验收。
+
+输出与清理：未生成实机运行副本；保留主树当前编译候选、离线结果及本轮隔离候选作为复核输入。部分工作者生成物清理被自动审批以`blocked by policy`拒绝，相关build目录保留，未绕过。没有删除local、正式插件、游戏资源、存档或.codegraph。未用WINDOW。
+
 发行后续：本专题修复已随v0.325.0 / Release12发布，#1285/PR1286；含新构建的原生桥，双包实际下载独核完成。[发行说明](RELEASE-v0.325.0.md)。以下“未发行”指原审查结束时状态；原实机缺证、性能总表和失败保持。
 
 基线 `dea93db3`，2026-11-20；关联 #377 / #8。默认后端为 LegacyP2P，Sockets 仅显式启用。开场已 fetch，核对 main、39 张开放功能票、开放 PR 列表与3个里程碑；相关 #377/#8/#23/#248/#860 正文和全部评论另核。父目录 AGENTS 实际缺失，继续使用现行 PowerShell7/禁profile、CodeGraph优先规则。根工作区已有修改保留，本轮在隔离 worktree 编辑。

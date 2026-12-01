@@ -287,6 +287,11 @@ namespace EtgMultiplayer
 
         private void HandleNpcOxSource(byte[] packet)
         {
+            QueueRecoveryReceive(packet, manualPeer);
+        }
+
+        private void ProcessReceivedNpcOxSource(byte[] packet)
+        {
             if (packet[5] != NpcOxSourceWire.Snapshot || npcOxLocal == null) return;
             NpcOxProgress snapshot = NpcOxSourceWire.Read(packet);
             if (snapshot.Revision != npcOxLocal.Revision) return;

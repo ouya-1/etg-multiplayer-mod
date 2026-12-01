@@ -43,6 +43,10 @@ namespace EtgMultiplayer
         private uint clientRecoveryCompletedEpoch;
         private uint clientGunSoulRecoverySequence;
         private float clientRecoveryTimer, recoveryHandshakeTimer;
+        private bool clientRecoveryDirty;
+        private RecoveryFileWriter.Write clientRecoveryWrite;
+        private ClientRecoveryJournal writingClientJournal;
+        private byte[] writingClientJournalBytes;
         private string recoveryHandshakeRejectReason = "";
         private float recoveryHandshakeRejectTimer;
         private PlayerController recoveryProtectedPlayer;
@@ -51,6 +55,8 @@ namespace EtgMultiplayer
         // F4: escrow entries removed by the quarantine sweep.
         private long recoveryInvalidEscrow;
         private ClientRecoveryHandshake clientRecoveryHandshake;
+        private byte[] pendingRecoveryHandshakePacket;
+        private PeerHandle pendingRecoveryHandshakePeer;
 
         private sealed class ClientRecoveryHandshake
         {
@@ -219,6 +225,7 @@ namespace EtgMultiplayer
         {
             SaveManager.SaveSlot saveSlot = SaveManager.CurrentSaveSlot;
             if (recoverySaveSlot == saveSlot) return;
+            CompleteClientRecoveryWrite(true);
             ReleaseRecoveryProtection();
             availableHostCheckpoint = pendingHostCheckpoint = continuingHostCheckpoint = null;
             hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = false;
@@ -283,6 +290,7 @@ namespace EtgMultiplayer
 
         private void PrepareClientRecovery(PeerHandle target)
         {
+            CompleteClientRecoveryWrite(true);
             ClearBossRevival();
             ClearChestRevival();
             SetCoopChestMode(false);
@@ -543,9 +551,53 @@ namespace EtgMultiplayer
 
         private bool PersistClientRecovery()
         {
+            return SaveClientRecovery(true);
+        }
+
+        private void MarkClientRecoveryDirty()
+        {
+            clientRecoveryDirty = true;
+        }
+
+        private bool CompleteClientRecoveryWrite(bool wait)
+        {
+            if (clientRecoveryWrite == null) return true;
+            if (wait) recoveryFileWriter.Wait(clientRecoveryWrite);
+            else if (!recoveryFileWriter.IsCompleted(clientRecoveryWrite)) return false;
+            var write = clientRecoveryWrite;
+            var journal = writingClientJournal;
+            byte[] payload = writingClientJournalBytes;
+            clientRecoveryWrite = null;
+            writingClientJournal = null;
+            writingClientJournalBytes = null;
+            if (write.Error != null)
+            {
+                clientRecoveryDirty = true;
+                SetRecoveryError("Cannot save client state: " + write.Error.Message);
+                return false;
+            }
+            clientRecoveryWrites++;
+            if (write.Path == clientRecoveryPath && journal.identity == participantId
+                && journal.epoch == sessionEpoch && journal.host == ParticipantForSlot(0))
+            {
+                if (availableClientJournal == null || availableClientJournal.inventory.currency != journal.inventory.currency)
+                    walletPersistAfterLocalChange++;
+                lastClientJournalBytes = payload;
+                availableClientJournal = journal.ended ? null : journal;
+                recoveryError = "";
+                AcknowledgeDurablePickupGrants(journal);
+            }
+            return true;
+        }
+
+        private bool SaveClientRecovery(bool waitForWrite, bool allowDisconnected = false)
+        {
+            CompleteClientRecoveryWrite(waitForWrite);
+            if (clientRecoveryWrite != null) return false;
             if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted || currentFloorDescriptor == null) return true;
             if (applyingRecovery || npcShopPurchasing != 0 || npcWinchesterRewardAdvancing
-                || ClientRecoveryBlocked || pendingLocalDrops.Count > 0
+                || (ClientRecoveryBlocked && !(allowDisconnected && !clientRecoveryRequired
+                    && !clientHostResumeRequired && !gunSoulWorldRecovering && mySlot > 0)) || pendingLocalDrops.Count > 0
                 || !GameManager.HasInstance || !CanCreateEnemyDummies() || clientLoadingFloor != null
                 || lastFollowedFloor != myFloor || GameManager.Instance.PrimaryPlayer == null
                 || localVitals.sequence == 0 || ParticipantForSlot(0) == Guid.Empty) return false;
@@ -559,12 +611,17 @@ namespace EtgMultiplayer
                         if (payload[i] != lastClientJournalBytes[i]) { same = false; break; }
                 if (!same)
                 {
-                    WriteRecoveryFile(clientRecoveryPath, 2, payload);
-                    clientRecoveryWrites++;
-                    lastClientJournalBytes = payload;
+                    writingClientJournal = journal;
+                    writingClientJournalBytes = payload;
+                    clientRecoveryWrite = recoveryFileWriter.Enqueue(clientRecoveryPath, 2, payload);
+                    clientRecoveryDirty = false;
+                    clientRecoveryTimer = RecoveryPersistSeconds;
+                    return CompleteClientRecoveryWrite(waitForWrite);
                 }
                 availableClientJournal = journal.ended ? null : journal;
-                clientRecoveryTimer = 0.5f;
+                AcknowledgeDurablePickupGrants(journal);
+                clientRecoveryDirty = false;
+                clientRecoveryTimer = RecoveryPersistSeconds;
                 recoveryError = "";
                 return true;
             }
@@ -576,14 +633,12 @@ namespace EtgMultiplayer
                     {
                         ClientRecoveryJournal journal = CaptureClientJournal();
                         byte[] payload = EncodeClientJournal(journal);
-                        WriteRecoveryFile(clientRecoveryPath, 2, payload);
-                        clientRecoveryWrites++;
-                        lastClientJournalBytes = payload;
-                        availableClientJournal = journal.ended ? null : journal;
-                        clientRecoveryTimer = 0.5f;
-                        recoveryError = "";
-                        LogBoth("Recovery save recovered after quarantining invalid escrows.");
-                        return true;
+                        writingClientJournal = journal;
+                        writingClientJournalBytes = payload;
+                        clientRecoveryWrite = recoveryFileWriter.Enqueue(clientRecoveryPath, 2, payload);
+                        clientRecoveryDirty = false;
+                        clientRecoveryTimer = RecoveryPersistSeconds;
+                        return CompleteClientRecoveryWrite(waitForWrite);
                     }
                     catch (Exception retryError) { error = retryError; }
                 }
@@ -740,6 +795,10 @@ namespace EtgMultiplayer
 
         private void TickClientRecovery(float dt)
         {
+            TickRecoveryReceive();
+            TickPendingRecoveryHandshake();
+            TickRecoveryFloor();
+            CompleteClientRecoveryWrite(false);
             TryLoadBufferedHostCheckpoint();
             TryLoadBufferedClientJournal();
             if (clientJournalRestoreActive || clientRecoveryCompletionActive) return;
@@ -855,12 +914,57 @@ namespace EtgMultiplayer
             }
             if (pendingClientJournal != null && pendingClientJournal.epoch != sessionEpoch)
                 pendingClientJournal = null;
+            TickClientRecoveryPersistence(dt);
+        }
+
+        private void TickClientRecoveryPersistence(float dt)
+        {
             clientRecoveryTimer -= dt;
-            if (clientRecoveryTimer <= 0f)
+            if (clientRecoveryTimer > 0f) return;
+            clientRecoveryDirty = true;
+            clientRecoveryTimer = RecoveryPersistSeconds;
+            SaveClientRecovery(false);
+        }
+
+        private bool FlushRecoveryWrites(bool captureClient = true, bool allowDisconnected = false)
+        {
+            TickRecoveryReceive();
+            bool saved = CompleteClientRecoveryWrite(true);
+            if (captureClient && (clientRecoveryDirty || (IsClient && sessionStarted))) saved = SaveClientRecovery(true, allowDisconnected);
+            if (incomePersistPending) incomePersistAt = 0f;
+            TickIncomePersist(Time.unscaledTime);
+            if (incomeRecoveryWrite != null)
             {
-                clientRecoveryTimer = 0.5f;
-                PersistClientRecovery();
+                recoveryFileWriter.Wait(incomeRecoveryWrite);
+                CompleteIncomeRecoveryWrite(Time.unscaledTime);
             }
+            if (incomePersistPending && incomePersistAttempts == 0)
+            {
+                incomePersistAt = 0f;
+                TickIncomePersist(Time.unscaledTime);
+                if (incomeRecoveryWrite != null)
+                {
+                    recoveryFileWriter.Wait(incomeRecoveryWrite);
+                    CompleteIncomeRecoveryWrite(Time.unscaledTime);
+                }
+            }
+            return saved && !incomePersistPending && incomeRecoveryWrite == null;
+        }
+
+        private void ShutdownRecoveryWriter()
+        {
+            if (!FlushRecoveryWrites(true, true)) LogBoth("Recovery shutdown flush incomplete; see recovery write errors.");
+            recoveryFileWriter.Stop();
+        }
+
+        private void TickPendingRecoveryHandshake()
+        {
+            byte[] packet = pendingRecoveryHandshakePacket;
+            if (packet == null) return;
+            pendingRecoveryHandshakePacket = null;
+            if (!ClientRecoveryHandshakeMatches(packet, pendingRecoveryHandshakePeer)) return;
+            CompleteClientRecoveryHandshake(packet, pendingRecoveryHandshakePeer);
+            if (!clientRecoveryRequired && !clientHostResumeRequired) RepublishLocalDoctorPresentation();
         }
 
         private static byte[] BuildRecoveryHandshake(byte kind, byte slot, uint epoch, int floor, Guid process)
@@ -891,8 +995,8 @@ namespace EtgMultiplayer
                     || !(clientRecoveryRequired && clientRecoveryApplied
                         || clientHostResumeRequired && clientHostResumeApplied)
                     || !ClientRecoveryHandshakeMatches(packet, source)) return;
-                CompleteClientRecoveryHandshake(packet, source);
-                if (!clientRecoveryRequired && !clientHostResumeRequired) RepublishLocalDoctorPresentation();
+                pendingRecoveryHandshakePacket = packet;
+                pendingRecoveryHandshakePeer = source;
                 return;
             }
             Peer peer;
@@ -959,7 +1063,7 @@ namespace EtgMultiplayer
         private bool ReconnectCurrentClient(PeerHandle target)
         {
             if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted || !manualPeer.Equals(target)) return false;
-            PersistClientRecovery();
+            FlushRecoveryWrites();
             ResetCurrentClientForReconnect();
             return true;
         }
@@ -1010,7 +1114,7 @@ namespace EtgMultiplayer
 
             PeerHandle old = manualPeer;
             // 恢复日志写盘失败时保留现有有效 journal，不清成"首次加入"。
-            if (sessionStarted && recoveryRuntimeEnabled) PersistClientRecovery();
+            if (sessionStarted && recoveryRuntimeEnabled) FlushRecoveryWrites();
             SetManualPeer(target);
             steamSocketsBoundPeer = target;
             DropDeferredPacketsFrom(old);

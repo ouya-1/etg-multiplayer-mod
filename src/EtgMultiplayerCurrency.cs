@@ -275,7 +275,7 @@ namespace EtgMultiplayer
 
         // V-5①g：**纯本地扣款**（商店）不经任何网络事务，因此也不会触发恢复日志写入 —— 若此时断线，
         // 重连会恢复到扣款前的余额（实测 `same-floor`：25 → 37，凭空多钱）。这里记住"上次落盘时的本地
-        // 钱包值"，一变就调 `PersistClientRecovery()`（它自带去重，只有日志内容真的变了才写盘）。
+        // 钱包值"，一变就标脏，由恢复日志定时保存。
         private int clientWalletPersistValue = int.MinValue;
         private long walletPersistAfterLocalChange;
 
@@ -357,6 +357,11 @@ namespace EtgMultiplayer
         private bool incomePersistInFlight;
         private int incomePersistAttempts;
         private float incomePersistAt;
+        private RecoveryFileWriter.Write incomeRecoveryWrite;
+        private WalletApplication writingIncomeWallet;
+        private Guid writingIncomeBranch;
+        private ulong writingIncomeCommit;
+        private long writingIncomeCumulative;
         private ulong persistCommitSeq;
         private long persistCumulative;
         private float coinBaselineRequestAt;
@@ -1505,8 +1510,9 @@ namespace EtgMultiplayer
             WalletApplication wallet = LocalWallet();
             persistCommitSeq = wallet.InMemoryAppliedCommit;
             persistCumulative = wallet.InMemoryAppliedEarned;
+            if (!incomePersistPending && !incomePersistInFlight)
+                incomePersistAt = Math.Max(incomePersistAt, Time.unscaledTime + RecoveryPersistSeconds);
             incomePersistPending = true;
-            if (!incomePersistInFlight && wallet.Persist == PersistState.Dirty) wallet.MarkPersistStarted();
         }
 
         // Bounded, coalescing I/O: at most one write is outstanding and only the
@@ -1515,16 +1521,34 @@ namespace EtgMultiplayer
         // durable watermark and never lets an ACK claim it.
         private void TickIncomePersist(float now)
         {
-            if (!incomePersistPending || now < incomePersistAt) return;
+            CompleteIncomeRecoveryWrite(now);
+            if (incomeRecoveryWrite != null || !incomePersistPending || now < incomePersistAt) return;
             WalletApplication wallet = LocalWallet();
+            writingIncomeWallet = wallet;
+            writingIncomeBranch = wallet.BranchId;
+            writingIncomeCommit = persistCommitSeq;
+            writingIncomeCumulative = persistCumulative;
+            incomeRecoveryWrite = WriteIncomeJournal(wallet, writingIncomeCommit, writingIncomeCumulative);
             incomePersistPending = false;
             incomePersistInFlight = true;
-            long start = profileClock.ElapsedTicks;
-            try
+            incomePersistAt = now + RecoveryPersistSeconds;
+            wallet.MarkPersistStarted();
+        }
+
+        private void CompleteIncomeRecoveryWrite(float now)
+        {
+            if (incomeRecoveryWrite == null || !recoveryFileWriter.IsCompleted(incomeRecoveryWrite)) return;
+            var write = incomeRecoveryWrite;
+            var wallet = writingIncomeWallet;
+            incomeRecoveryWrite = null;
+            writingIncomeWallet = null;
+            incomePersistInFlight = false;
+            if (!ReferenceEquals(wallet, LocalWallet()) || wallet.BranchId != writingIncomeBranch)
             {
-                WriteIncomeJournal(wallet, persistCommitSeq, persistCumulative);
+                if (write.Error != null) LogBoth("Retired income journal write failed: " + write.Error.Message);
+                return;
             }
-            catch (Exception e)
+            if (write.Error != null)
             {
                 incomePersistFailures++;
                 incomePersistAttempts++;
@@ -1532,24 +1556,30 @@ namespace EtgMultiplayer
                     * (incomePersistAttempts > IncomePersistMaxAttempts ? 4f : 1f);
                 wallet.MarkPersistFailed();
                 if (incomePersistAttempts == 1 || incomePersistAttempts % 10 == 0)
-                    LogBoth("Income journal write failed (" + incomePersistAttempts + "): " + e.Message
+                    LogBoth("Income journal write failed (" + incomePersistAttempts + "): " + write.Error.Message
                         + " - the durable watermark stays at " + wallet.DurableAppliedCommit
                         + "/" + wallet.DurableAppliedEarned);
                 // A commit applied in memory but not yet in the file is still a
                 // real credit; it just must not be acknowledged as durable.
                 incomePersistPending = true;
-                incomePersistInFlight = false;
                 return;
             }
-            PerfDeferredWork(ProfileSeconds(profileClock.ElapsedTicks - start) * 1000.0, "income-persist");
-            wallet.MarkPersistCompleted(persistCommitSeq, persistCumulative);
+            wallet.MarkPersistCompleted(writingIncomeCommit, writingIncomeCumulative);
+            incomePersistPending = wallet.InMemoryAppliedCommit != writingIncomeCommit
+                || wallet.InMemoryAppliedEarned != writingIncomeCumulative;
+            if (incomePersistPending)
+            {
+                wallet.Persist = PersistState.Dirty;
+                wallet.DeltaSincePersist = wallet.InMemoryAppliedEarned - writingIncomeCumulative;
+                persistCommitSeq = wallet.InMemoryAppliedCommit;
+                persistCumulative = wallet.InMemoryAppliedEarned;
+            }
             incomePersistWrites++;
             incomePersistAttempts = 0;
-            incomePersistInFlight = false;
-            if (IsClient) SendIncomeAck(persistCommitSeq, AckDurable);
+            if (IsClient) SendIncomeAck(writingIncomeCommit, AckDurable);
         }
 
-        private void WriteIncomeJournal(WalletApplication wallet, ulong commitSeq, long cumulative)
+        private RecoveryFileWriter.Write WriteIncomeJournal(WalletApplication wallet, ulong commitSeq, long cumulative)
         {
             byte[] payload = new byte[16 + 8 + 8 + 4 + 4];
             Array.Copy(wallet.BranchId.ToByteArray(), 0, payload, 0, 16);
@@ -1557,7 +1587,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(cumulative), 0, payload, 24, 8);
             Array.Copy(BitConverter.GetBytes(wallet.WalletRevision), 0, payload, 32, 4);
             Array.Copy(BitConverter.GetBytes((uint)participantId.GetHashCode()), 0, payload, 36, 4);
-            WriteRecoveryFile(IncomeJournalPath(), RecoveryKindIncome, payload);
+            return recoveryFileWriter.Enqueue(IncomeJournalPath(), RecoveryKindIncome, payload);
         }
 
         // The durable layer is reconciled, never raised: if this process's own
@@ -2683,8 +2713,6 @@ namespace EtgMultiplayer
                     for (int i = 0; i < done.Count; i++) coinRemoveResends.Remove(done[i]);
             }
 
-            // V-5①g：本地钱包一变就补一次恢复日志（覆盖商店这类**纯本地扣款**，以及任何非网络来源的
-            // 货币变动）。`PersistClientRecovery()` 自带"内容没变就不写"的去重，所以这里可以每周期比对。
             if (IsClient && sessionStarted && GameManager.HasInstance)
             {
                 PlayerController walletPlayer = GameManager.Instance.PrimaryPlayer;
@@ -2694,7 +2722,7 @@ namespace EtgMultiplayer
                     if (walletNow != clientWalletPersistValue)
                     {
                         clientWalletPersistValue = walletNow;
-                        if (PersistClientRecovery()) walletPersistAfterLocalChange++;
+                        MarkClientRecoveryDirty();
                     }
                 }
             }
@@ -2827,7 +2855,7 @@ namespace EtgMultiplayer
             // arrives before it is held, and holding forever would be a silent
             // stall.
             if (IsClient && !incomeBaselineInstalled && mySlot > 0
-                && now - coinBaselineRequestAt > -CoinBaselineRequestSeconds * 0.5f)
+                && now >= coinBaselineRequestAt)
                 RequestIncomeBaseline("retry");
 
             // A host replica that the native world destroyed (lifetime coin,

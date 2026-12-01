@@ -1095,6 +1095,7 @@ namespace EtgMultiplayer
         {
             if (pc == null || pc.specRigidbody == null || ShadowBodyPositionField == null) return;
             Position pos = pc.specRigidbody.Position;
+            if (pos.UnitX == worldPos.x && pos.UnitY == worldPos.y) return;
             pos.UnitX = worldPos.x;
             pos.UnitY = worldPos.y;
             ShadowBodyPositionField.SetValue(pc.specRigidbody, pos);

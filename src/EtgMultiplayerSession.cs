@@ -1126,6 +1126,7 @@ namespace EtgMultiplayer
 
         private void TickPeerMaintenance(float dt)
         {
+            if (TickRemoteLeave()) return;
             TickLobbyRemovals();
             // A long main-thread stall (level streaming, shader compile)
             // shows up as one huge unscaledDeltaTime frame. Blaming the
