@@ -55,14 +55,15 @@ namespace EtgMultiplayer
     {
         private static readonly GameManager current = new GameManager();
         public static bool Available = true;
+        public static bool ReturnNull, ThrowOnRead;
         public static int InstanceReads;
         public static GameManager Instance
         {
             get
             {
                 InstanceReads++;
-                if (!Available) throw new InvalidOperationException("native GameManager absent");
-                return current;
+                if (!Available || ThrowOnRead) throw new InvalidOperationException("native GameManager absent");
+                return ReturnNull ? null : current;
             }
         }
         public static bool HasInstance { get { return Available; } }
@@ -218,6 +219,7 @@ namespace EtgMultiplayer
         {
             Process.CpuMs = 0; Process.FailRead = false; GC.Count = 0;
             GameManager.Available = true;
+            GameManager.ReturnNull = GameManager.ThrowOnRead = false;
             GameManager.Instance.IsLoadingLevel = false;
             GameManager.InstanceReads = 0;
             Time.unscaledTime = 5f;
@@ -340,11 +342,14 @@ namespace EtgMultiplayer
             probe.Begin(900, 300, 2);
             Check(probe.profileLoadFrames == 1 && Near(probe.profileLoadMs, 900)
                 && probe.perfFrameSamples == 1, "load flag follows its frame when next frame is gameplay");
-            Check(!probe.perfCpuBaselineValid && probe.perfFrameWorkMs == 0 && probe.perfFrameProjectileSpawns == 0,
-                "load resets CPU and per-frame work without contaminating combat");
+            Check(probe.perfCpuBaselineValid && !probe.perfLastFrameCpuValid && probe.perfLastFrameGc0 == 0
+                && probe.perfCpuSamples == 1 && probe.perfGc0Total == 0
+                && probe.perfFrameWorkMs == 0 && probe.perfFrameProjectileSpawns == 0,
+                "load rearms CPU baseline without recording loading work or collections");
             probe.Work(1, "world"); probe.End(false); probe.Begin(16, 320, 3);
-            Check(!probe.perfLastFrameCpuValid && probe.perfLastFrameGc0 == 0
-                && probe.loadingEndFrame == 3, "postload baseline excludes loading and frame identity advances once");
+            Check(probe.perfLastFrameCpuValid && Near(probe.perfLastFrameCpuMs, 20) && probe.perfLastFrameGc0 == 1
+                && probe.perfCpuSamples == 2 && probe.perfGc0Total == 1
+                && probe.loadingEndFrame == 3, "first postload CPU and GC cover only its own combat frame");
             Check(probe.perfFrameWorkMaxMs == 0 && probe.perfSpawnPeakPerFrame == 0,
                 "load work and spawns stay outside gameplay distributions");
             probe.Work(9, "world"); probe.End(false); probe.Begin(16, 332, 3);
@@ -410,8 +415,49 @@ namespace EtgMultiplayer
             GameManager.Instance.IsLoadingLevel = false;
             probe.Begin(900, 200, 2);
             Check(probe.profileLoadFrames == 1 && Near(probe.profileLoadMs, 900)
-                && probe.perfFrameSamples == 0 && !probe.perfCpuBaselineValid,
+                && probe.perfFrameSamples == 0 && probe.perfCpuBaselineValid && !probe.perfLastFrameCpuValid
+                && probe.perfCpuSamples == 0 && probe.perfGc0Total == 0,
                 "load started during LateUpdate stays out of gameplay distributions");
+
+            foreach (bool collected in new bool[] { false, true })
+            {
+                probe = Fresh(true); probe.Begin(7.2, 0, 0);
+                probe.Work(1, "world"); probe.End(true); probe.Begin(900, 1000, 20);
+                probe.Work(1, "world"); probe.End(true); probe.Begin(900, 3000, 50);
+                Check(probe.perfCpuSamples == 0 && probe.perfGc0Total == 0 && probe.perfCpuBaselineValid,
+                    "each loading frame refreshes baseline without sampling load cost");
+                probe.Work(183, "ghosts"); probe.End(false); probe.Begin(190, 3185, collected ? 51 : 50);
+                Check(probe.perfLastFrameCpuValid && Near(probe.perfLastFrameCpuMs, 185)
+                    && probe.PerfCpuLabel() == "185.0ms" && probe.perfCpuSamples == 1
+                    && probe.perfLastFrameGc0 == (collected ? 1 : 0) && probe.perfGc0Total == (collected ? 1 : 0),
+                    "first combat stall after loading has known CPU and its own GC delta");
+                Check(probe.perfStallsOther == 0 && probe.perfDescheduledStalls == 0
+                    && probe.perfGcStalls == (collected ? 1 : 0) && probe.perfGcWithWorkStalls == (collected ? 1 : 0)
+                    && probe.perfStallsAttributed == (collected ? 0 : 1),
+                    "first postload stall keeps GC-first or plugin classification");
+            }
+
+            foreach (bool alreadyLoading in new bool[] { false, true })
+                for (int missingMode = 0; missingMode < 3; missingMode++)
+                {
+                    probe = Fresh(false); probe.Begin(7.2, 0, 0);
+                    probe.Work(3, "world"); probe.End(alreadyLoading);
+                    int readsBefore = GameManager.InstanceReads;
+                    GameManager.Available = missingMode != 0;
+                    GameManager.ReturnNull = missingMode == 1;
+                    GameManager.ThrowOnRead = missingMode == 2;
+                    probe.latePastSceneMs = 2;
+                    bool lateThrew = false;
+                    try { probe.LateUpdate(); }
+                    catch (Exception) { lateThrew = true; }
+                    Check(!lateThrew, "missing LateUpdate singleton cannot throw into the game loop");
+                    Check(probe.profileFramePending && probe.profileFrameLoading == alreadyLoading
+                        && Near(probe.perfFramePluginMs, 5) && Near(probe.profilePendingSeconds * 1000, 5)
+                        && Near(probe.profileFramePhases["late"] * 1000, 2),
+                        "missing LateUpdate singleton preserves load marker and measured work");
+                    Check(GameManager.InstanceReads - readsBefore == (missingMode == 0 ? 0 : 1),
+                        "LateUpdate singleton lookup honors HasInstance without retrying");
+                }
 
             probe = Fresh(false); probe.latePastSceneMs = 180; probe.LateUpdate();
             Check(probe.perfFramePluginMs == 0 && probe.profileFramePhases.Count == 0,
@@ -511,6 +557,8 @@ namespace EtgMultiplayer
                 && GameManager.InstanceReads == 0, "menu frames settle normally without creating a GameManager");
             GameManager.Available = true;
             Console.WriteLine("PRELUDE_SPIKE frame=190.0ms plugin=180.0ms cpu=185.0ms previousCpu=3.0ms otherStalls=0");
+            Console.WriteLine("POSTLOAD_FIRST_COMBAT cpu=185.0ms gc=0/1 classification=plugin/gc loadingSamples=0");
+            Console.WriteLine("LATE_SINGLETON absent/null/throw loadMarker=preserved measuredWork=preserved");
             Console.WriteLine("UPDATE_EXITS epilogue=182.0ms reset=183.0ms menuInstanceReads=0");
             Console.WriteLine("GHOST_PARTS players=6/4ms companions=8/7ms enemies=8/5ms plugin=30ms reset=PASS disabledClockReads=0");
             Console.WriteLine("SPIKE frame=190.0ms plugin=183.0ms attributed=1 otherStalls=0");

@@ -3661,9 +3661,11 @@ namespace EtgMultiplayer
                 for (int index = 0; index < renderers.Count; index++)
                 {
                     Renderer renderer = renderers[index];
-                    if (renderer != null && !(renderer is ParticleSystemRenderer)
-                        && renderer.GetComponentInParent<GunHandController>() == null)
-                        renderers[kept++] = renderer;
+                    if (renderer == null || renderer is ParticleSystemRenderer) continue;
+                    Transform ancestor = renderer.transform;
+                    while (ancestor != null && ancestor.GetComponent<GunHandController>() == null)
+                        ancestor = ancestor.parent;
+                    if (ancestor == null) renderers[kept++] = renderer;
                 }
                 renderers.RemoveRange(kept, renderers.Count - kept);
                 bool bodyChanged = state.visibilityBodyRenderers == null

@@ -14,6 +14,9 @@ namespace EtgMultiplayer
             public PeerHandle handle;
             public int assignedSlot = 1, environmentInFlight;
             public bool recoveryRequired;
+            public float lastRx;
+            public bool contentVerified, hasIdentity;
+            public byte charIdentity;
         }
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private uint currentEnvelopeBinding = 17;

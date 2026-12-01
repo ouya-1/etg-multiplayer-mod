@@ -259,6 +259,7 @@ namespace EtgMultiplayer
         private readonly List<MajorBreakable> majorList = new List<MajorBreakable>();
         private readonly List<BreakableObject> breakableList = new List<BreakableObject>();
         private readonly List<FlippableCover> tableList = new List<FlippableCover>();
+        private readonly HashSet<Component> environmentSceneObjects = new HashSet<Component>();
         private const float EnvironmentIndexRebuildSeconds = 1f;
         // Per-kind warm-up and cooldown: a miss for pots must never pay for a
         // scene walk over tables, majors and breakables as well.  Measured at
@@ -5552,10 +5553,12 @@ namespace EtgMultiplayer
             MajorBreakable major = __instance as MajorBreakable;
             BreakableObject breakable = __instance as BreakableObject;
             FlippableCover table = __instance as FlippableCover;
-            if (minor != null && !plugin.minorList.Contains(minor)) plugin.minorList.Add(minor);
-            else if (major != null && !plugin.majorList.Contains(major)) plugin.majorList.Add(major);
-            else if (breakable != null && !plugin.breakableList.Contains(breakable)) plugin.breakableList.Add(breakable);
-            else if (table != null && !plugin.tableList.Contains(table)) plugin.tableList.Add(table);
+            if (minor == null && major == null && breakable == null && table == null) return;
+            if (!plugin.environmentSceneObjects.Add(__instance)) return;
+            if (minor != null) plugin.minorList.Add(minor);
+            else if (major != null) plugin.majorList.Add(major);
+            else if (breakable != null) plugin.breakableList.Add(breakable);
+            else plugin.tableList.Add(table);
             plugin.environmentIndexMissingUntil.Clear();
         }
 
@@ -5574,6 +5577,7 @@ namespace EtgMultiplayer
             bool cold = !environmentKindWarm[kind];
             environmentKindWarm[kind] = true;
             environmentIndexRebuilds++;
+            environmentSceneObjects.RemoveWhere(item => item == null);
             if (cold) environmentIndexScans++;
             if (kind == EnvironmentMinor)
             {
@@ -5637,18 +5641,18 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static void CollectEnvironmentSceneObjects<T>(List<T> target) where T : Component
+        private void CollectEnvironmentSceneObjects<T>(List<T> target) where T : Component
         {
+            foreach (T item in target) environmentSceneObjects.Remove(item);
             target.Clear();
-            HashSet<T> seen = new HashSet<T>();
             GameManager gm = GameManager.Instance;
             if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null)
                 foreach (RoomHandler room in gm.Dungeon.data.rooms)
                     if (room.hierarchyParent != null)
                         foreach (T item in room.hierarchyParent.GetComponentsInChildren<T>(true))
-                            if (item != null && seen.Add(item)) target.Add(item);
+                            if (item != null && environmentSceneObjects.Add(item)) target.Add(item);
             foreach (T item in UnityEngine.Object.FindObjectsOfType<T>())
-                if (item != null && seen.Add(item)) target.Add(item);
+                if (item != null && environmentSceneObjects.Add(item)) target.Add(item);
         }
 
         private void FreezeGeneratedEnvironmentIdentities()
@@ -5828,7 +5832,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < minorList.Count; i++)
                 {
                     MinorBreakable item = minorList[i];
-                    if (item == null) { minorList.RemoveAt(i--); continue; }
+                    if (item == null) { environmentSceneObjects.Remove(item); minorList.RemoveAt(i--); continue; }
                     environmentListWalkItems++;
                     if (EnvironmentId(kind, item) == id) return item;
                     if (!item.enabled || item.IsBroken) continue;
@@ -5847,7 +5851,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < majorList.Count; i++)
                 {
                     MajorBreakable item = majorList[i];
-                    if (item == null) { majorList.RemoveAt(i--); continue; }
+                    if (item == null) { environmentSceneObjects.Remove(item); majorList.RemoveAt(i--); continue; }
                     environmentListWalkItems++;
                     environmentResolveListLive++;
                     if (EnvironmentId(kind, item) == id) return item;
@@ -5859,7 +5863,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < breakableList.Count; i++)
                 {
                     BreakableObject item = breakableList[i];
-                    if (item == null) { breakableList.RemoveAt(i--); continue; }
+                    if (item == null) { environmentSceneObjects.Remove(item); breakableList.RemoveAt(i--); continue; }
                     environmentListWalkItems++;
                     environmentResolveListLive++;
                     if (EnvironmentId(kind, item) == id) return item;
@@ -5877,7 +5881,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < tableList.Count; i++)
                 {
                     FlippableCover cover = tableList[i];
-                    if (cover == null) { tableList.RemoveAt(i--); continue; }
+                    if (cover == null) { environmentSceneObjects.Remove(cover); tableList.RemoveAt(i--); continue; }
                     // 诊断修正（第 20 轮）：桌分支此前不给 `listLive` 计数 ⇒ ENV-MISS 里桌类恒报 0。
                     // （`environmentListWalkItems` 在桌分支依旧不计：那是既有读数口径，不改。）
                     environmentResolveListLive++;
@@ -6007,7 +6011,7 @@ namespace EtgMultiplayer
             go.name = "EtgmReplicaTable";
             FlippableCover cover = go.GetComponent<FlippableCover>();
             if (cover == null) return false;
-            if (!tableList.Contains(cover)) tableList.Add(cover);
+            if (environmentSceneObjects.Add(cover)) tableList.Add(cover);
             RoomHandler room = null;
             try
             {
@@ -6428,6 +6432,7 @@ namespace EtgMultiplayer
             majorList.Clear();
             breakableList.Clear();
             tableList.Clear();
+            environmentSceneObjects.Clear();
             for (int i = 0; i < environmentKindWarm.Length; i++)
             {
                 environmentKindWarm[i] = false;

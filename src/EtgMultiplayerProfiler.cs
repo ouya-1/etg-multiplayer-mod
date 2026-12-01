@@ -1209,7 +1209,12 @@ namespace EtgMultiplayer
             profileFramePhases["late"] = framePhase + seconds;
             perfFramePluginMs += seconds * 1000.0;
             profilePendingSeconds += seconds;
-            profileFrameLoading |= GameManager.HasInstance && GameManager.Instance.IsLoadingLevel;
+            try
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                profileFrameLoading |= gm != null && gm.IsLoadingLevel;
+            }
+            catch (Exception) { }
         }
 
         private void CompleteProfileFrame(double frameSeconds)
@@ -1240,6 +1245,7 @@ namespace EtgMultiplayer
             if (loading)
             {
                 ResetPerfCpuSample();
+                PerfCpu(0.0);
                 // R6 (plan 9.2.6): the real loading interval is marked where the
                 // native flag flips, never inferred from a long-frame threshold.
                 if (!loadingActive)

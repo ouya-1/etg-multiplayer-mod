@@ -16,15 +16,21 @@ $members = [ordered]@{
         'ClientJournalFormat', 'HostCheckpointFormat', 'MaxRecoveryBytes', 'RecoveryBodyFormat',
         'PackRecoveryFile', 'UnpackRecoveryFile', 'WriteRecoveryFileCore', 'WriteRecoveryFile', 'ReadRecoveryFile')
     'EtgMultiplayerReconnect.cs' = @('PersistClientRecovery', 'MarkClientRecoveryDirty', 'SaveClientRecovery',
-        'CompleteClientRecoveryWrite', 'TickClientRecoveryPersistence', 'FlushRecoveryWrites', 'ShutdownRecoveryWriter', 'TickPendingRecoveryHandshake')
+        'ClientRecoverySaveResult', 'ClientRecoveryBlocked', 'CompleteClientRecoveryWrite', 'TickClientRecoveryPersistence',
+        'FlushRecoveryWrites', 'ShutdownRecoveryWriter', 'TickPendingRecoveryHandshake', 'RefreshRecoverySaveSlot',
+        'RecoverySlotPath', 'PrepareClientRecovery', 'RetryFailedClientRecoveryWrite')
     'EtgMultiplayerCurrency.cs' = @('RequestIncomePersist', 'TickIncomePersist', 'CompleteIncomeRecoveryWrite',
+        'WaitForIncomeRecoveryWrite', 'ReconcileIncomeJournal', 'ResetIncomeState',
         'WriteIncomeJournal', 'RequestIncomeBaseline', 'IncomePersistRetrySeconds', 'IncomePersistMaxAttempts',
         'RecoveryKindIncome', 'CoinBaselineRequestSeconds', 'AckDurable', 'AckNeedBaseline')
     'EtgMultiplayerPickups.cs' = @('AcknowledgeDurablePickupGrants', 'HandlePickupRemove', 'HandlePickupDropAck', 'SendPendingDrop')
     'EtgMultiplayerFloors.cs' = @('QueueRecoveryFloor', 'TickRecoveryFloor', 'ApplyRecoveryFloor', 'BeginHostFloor')
-    'EtgMultiplayerMod.cs' = @('OnApplicationQuit', 'OnDestroy')
+    'EtgMultiplayerMod.cs' = @('OnApplicationQuit', 'OnDestroy', 'CanCreateEnemyDummies')
+    'EtgMultiplayerRecoveryCommit.cs' = @('ClientJournalRestore', 'CaptureClientJournalRestore',
+        'CopyRecoveryWallet', 'InstallRecoveryWallet', 'RecoveryWalletSame')
     'EtgMultiplayerMenu.cs' = @('LeaveMultiplayerToMainMenu')
     'EtgMultiplayerSessionLeave.cs' = @('HandleRemoteLeave', 'TickRemoteLeave')
+    'EtgMultiplayerSession.cs' = @('TickPeerMaintenance', 'PeerTimeout')
     'EtgMultiplayerNpcTradeNetwork.cs' = @('MsgNpcTradeRequest', 'MsgNpcTradeReply', 'NpcTradeNativeNotReadyException',
         'NpcTradeOutbound', 'HandleNpcTradeRequest', 'HandleNpcTradeReply', 'ProcessReceivedNpcTradeRequest',
         'ProcessReceivedNpcTradeReply', 'ProcessNpcTradeCommand', 'SameNpcRequestPayments', 'QueueNpcTradeMessage')
@@ -40,7 +46,7 @@ $pieces.Add('using System; using System.IO; using System.Text; using System.Secu
 foreach ($file in $members.Keys) {
     $text = [IO.File]::ReadAllText((Join-Path $source $file))
     foreach ($name in $members[$file]) {
-        $pattern = '(?ms)^        private (?:static )?(?:const [^\r\n]*\b' + $name + ' = [^\r\n]*;|(?:sealed class ' + $name + '[^\r\n]*|[^\r\n]*\b' + $name + '\([^\{]*?\))\r?\n        \{.*?^        \})'
+        $pattern = '(?ms)^        private (?:static )?(?:const [^\r\n]*\b' + $name + ' = [^\r\n]*;|(?:(?:sealed class |enum |bool )' + $name + '\b[^\r\n]*|[^\r\n]*\b' + $name + '\([^\{]*?\))\r?\n        \{.*?^        \})'
         $found = [regex]::Matches($text, $pattern)
         if ($found.Count -ne 1) { throw "Production member mismatch: $file $name" }
         $pieces.Add($found[0].Value)
@@ -62,7 +68,7 @@ $generated = Join-Path $output 'ProductMembers.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $output 'RecoveryTests.exe'
 $inputs = @($generated, (Join-Path $PSScriptRoot 'Test20261201_recovery.cs'), (Join-Path $PSScriptRoot 'Lifecycle20261201_recovery.cs'),
-    (Join-Path $PSScriptRoot 'Receive20261201_recovery.cs'))
+    (Join-Path $PSScriptRoot 'Receive20261201_recovery.cs'), (Join-Path $PSScriptRoot 'Review2074_20261201_recovery.cs'))
 foreach ($file in @('EtgMultiplayerRecoveryFileWriter.cs', 'EtgMultiplayerRecoveryReceive.cs',
     'EtgMultiplayerIncome.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
     'NpcTradeWire.cs', 'NpcTradeLedger.cs', 'EtgMultiplayerCrestOfferingWire.cs', 'EtgMultiplayerNpcOxSourceWire.cs')) {

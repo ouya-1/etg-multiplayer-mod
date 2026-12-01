@@ -24,8 +24,8 @@ function Read-Members([string]$file, [string[]]$names) {
     }
 }
 $members = @(
-    Read-Members 'EtgMultiplayerPastScene.cs' @('PastSceneSource','PastSceneSend','PublishPastSceneSample','PublishPastScene','SendPastSceneStates','pastSceneSampleStates','pastSceneControls','pastSceneLatestStates','pastSceneSends','pastSceneSequence','pastSceneSent','pastBodyPackets','pastSceneDiscoverAt','pastSceneDiscoverStage','pastSceneViewFlags')
-    Read-Members 'EtgMultiplayerEnvironment.cs' @('EnvironmentObjectStarted','EnvironmentIndexRebuild','EnvironmentScanAllowed','minorList','majorList','breakableList','tableList','environmentKindWarm','environmentKindNextRebuildAt','EnvironmentScansPerFrame','environmentScansThisFrame','environmentScanBudgetHits','environmentIndexRebuilds','environmentIndexScans','environmentMaintenanceStage','environmentSnapshotTimer')
+    Read-Members 'EtgMultiplayerPastScene.cs' @('PastSceneSource','PastSceneSend','PublishPastSceneSample','PublishPastScene','SendPastSceneStates','pastSceneSampleStates','pastSceneControls','pastSceneLatestStates','pastSceneSends','pastSceneSequence','pastSceneSent','pastBodyPackets','pastSceneDiscoverAt','pastSceneDiscoverStage','pastSceneViewFlags','pastSceneArk')
+    Read-Members 'EtgMultiplayerEnvironment.cs' @('EnvironmentObjectStarted','EnvironmentIndexRebuild','EnvironmentScanAllowed','CollectEnvironmentSceneObjects','minorList','majorList','breakableList','tableList','environmentSceneObjects','environmentKindWarm','environmentKindNextRebuildAt','EnvironmentScansPerFrame','environmentScansThisFrame','environmentScanBudgetHits','environmentIndexRebuilds','environmentIndexScans','environmentMaintenanceStage','environmentSnapshotTimer')
     Read-Members 'EtgMultiplayerShadowPlayer.cs' @('SyncShadowBodyPosition')
     Read-Members 'EtgMultiplayerTreadnaughtPresentation.cs' @('TreadnaughtIterator','CaptureTreadnaughtFlyer')
 )
@@ -46,6 +46,12 @@ foreach ($statement in $method.Body.Statements) {
 }
 if ($maintenance.Count -ne 6) { throw 'Maintenance statement range changed' }
 $members += 'private void TestMaintenanceTick(float dt) {' + ($maintenance -join "`n") + '}'
+$clearEnvironment = (Read-Members 'EtgMultiplayerEnvironment.cs' @('ClearEnvironmentState')) -join "`n"
+$clearTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText('class Slice {' + $clearEnvironment + '}').GetRoot()
+$clearMethod = @($clearTree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })[0]
+$cacheClears = @($clearMethod.Body.Statements | Where-Object { $_.ToString() -match '^(minorList|majorList|breakableList|tableList|environmentSceneObjects)\.Clear\(\);$' })
+if ($cacheClears.Count -ne 5) { throw 'Environment lists and membership must reset together' }
+$members += 'private void TestClearEnvironmentCaches() {' + (($cacheClears | ForEach-Object { $_.ToFullString() }) -join "`n") + '}'
 $slice = Join-Path $output 'SceneProduct.cs'
 [IO.File]::WriteAllText($slice, "using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }", [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

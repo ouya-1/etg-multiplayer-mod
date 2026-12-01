@@ -1,8 +1,10 @@
-param([switch]$Mutations)
+param([switch]$Mutations, [string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$outputDirectory = Join-Path $project ('build\20261201-profiler-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $project ('build\20261201-profiler-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
+$outputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+if (Test-Path -LiteralPath $outputDirectory) { throw 'Profiler output must be fresh.' }
 $null = New-Item -ItemType Directory -Path $outputDirectory
 $source = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerProfiler.cs') -Raw
 $mod = Get-Content -LiteralPath (Join-Path $project 'src\EtgMultiplayerMod.cs') -Raw
@@ -99,7 +101,7 @@ if ($Mutations) {
         @('skip-cpu-sample', 'PerfCpu(realFrameMs);', '', 'GC spike and plugin work share the completed game frame'),
         @('late-includes-game-gap', 'profileClock.ElapsedTicks - startTicks', 'profileClock.ElapsedTicks - (long)profileMarkTicks', 'LateUpdate measures its own work and excludes intervening game time'),
         @('late-does-not-add-plugin', 'perfFramePluginMs += seconds * 1000.0;', '', 'LateUpdate spike is attributed to the same pending frame'),
-        @('late-loses-load-marker', 'profileFrameLoading |= GameManager.HasInstance && GameManager.Instance.IsLoadingLevel;', '', 'load started during LateUpdate stays out of gameplay distributions'),
+        @('late-loses-load-marker', 'profileFrameLoading |= gm != null && gm.IsLoadingLevel;', '', 'load started during LateUpdate stays out of gameplay distributions'),
         @('ghost-double-plugin', 'ghostProfileTotalMs[part] += milliseconds;', 'ghostProfileTotalMs[part] += milliseconds; perfFramePluginMs += milliseconds;', 'ghost subphases do not double-count plugin time'),
         @('ghost-double-window', 'ghostProfileTotalMs[part] += milliseconds;', 'ghostProfileTotalMs[part] += milliseconds; profileTotals[GhostProfileNames[part]] = milliseconds / 1000.0;', 'ghost subphases stay outside parent phase totals'),
         @('ghost-reset-missing', 'Array.Clear(ghostProfileCount, 0, ghostProfileCount.Length);', '', 'ghost window reset clears count total max and peak identity'),
@@ -114,6 +116,15 @@ if ($Mutations) {
     Invoke-Case 'prelude-pollutes-previous-cpu' $source 'current prelude cannot pollute previous CPU or GC sample' $lateEntry
     Invoke-Case 'epilogue-not-marked' $source 'normal Update tail includes log and allocation-end work' $mod.Replace('ProfileMark("epilogue");', '')
     Invoke-Case 'reset-not-marked' $source 'GunSoul early return retains its remaining plugin work' $mod.Replace('ProfileMark("reset");', '')
-    Invoke-Case 'menu-instance-access' $source.Replace('GameManager.HasInstance ? GameManager.Instance : null', 'GameManager.Instance') 'menu early return does not access GameManager.Instance'
+    $frame = Get-Method $source 'ProfileFrame'
+    Invoke-Case 'menu-instance-access' $source.Replace($frame, $frame.Replace('GameManager.HasInstance ? GameManager.Instance : null', 'GameManager.Instance')) 'menu early return does not access GameManager.Instance'
+    $complete = Get-Method $source 'CompleteProfileFrame'
+    $withoutRearm = $complete.Replace('PerfCpu(0.0);', '')
+    if ($withoutRearm -eq $complete) { throw 'Missing loading baseline rearm mutation anchor' }
+    Invoke-Case 'load-baseline-not-rearmed' $source.Replace($complete, $withoutRearm) 'load rearms CPU baseline without recording loading work or collections'
+    $late = Get-Method $source 'ProfileLateUpdate'
+    $unsafeLookup = [regex]::Replace($late, '(?s)            try\s*\{.*?\}\s*catch \(Exception\) \{ \}', '            profileFrameLoading |= GameManager.HasInstance && GameManager.Instance.IsLoadingLevel;')
+    if ($unsafeLookup -eq $late) { throw 'Missing LateUpdate singleton mutation anchor' }
+    Invoke-Case 'late-singleton-unguarded' $source.Replace($late, $unsafeLookup) 'missing LateUpdate singleton cannot throw into the game loop'
 }
 Write-Output "PROFILER-ALIGNMENT output=$outputDirectory nativeUnityExecution=false"

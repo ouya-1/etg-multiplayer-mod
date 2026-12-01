@@ -35,12 +35,12 @@ namespace EtgMultiplayer
                 remoteLeaveRetryAt = 0f;
                 return false;
             }
-            if (Time.unscaledTime < remoteLeaveRetryAt) return true;
+            if (Time.unscaledTime < remoteLeaveRetryAt) return false;
             if (!FlushRecoveryWrites(true, true))
             {
                 remoteLeaveRetryAt = Time.unscaledTime + RecoveryPersistSeconds;
                 LogBoth("Host leave awaits recovery writes; session retained.");
-                return true;
+                return false;
             }
             remoteLeavePending = false;
             remoteLeaveRetryAt = 0f;

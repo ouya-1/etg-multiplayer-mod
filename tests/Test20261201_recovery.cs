@@ -24,25 +24,30 @@ namespace EtgMultiplayer
         }
 
         private bool recoveryRuntimeEnabled = true, IsClient = true, sessionStarted = true;
-        private bool applyingRecovery, npcWinchesterRewardAdvancing, ClientRecoveryBlocked;
+        private bool applyingRecovery, npcWinchesterRewardAdvancing;
         private bool clientRecoveryDirty, incomePersistPending, incomePersistInFlight, incomeBaselineInstalled;
+        private readonly Dictionary<string, byte[]> failedClientRecoveryWrites = new Dictionary<string, byte[]>();
         private int npcShopPurchasing, incomePersistAttempts, myFloor = 1, lastFollowedFloor = 1;
         private byte mySlot = 1;
         private readonly List<int> pendingLocalDrops = new List<int>();
         private FloorDescriptor currentFloorDescriptor = new FloorDescriptor { epoch = 1, generation = 1 }, clientLoadingFloor;
         private Guid participantId = Guid.NewGuid(), host = Guid.NewGuid();
         private uint sessionEpoch = 1;
-        private float clientRecoveryTimer, incomePersistAt, coinBaselineRequestAt;
+        private float clientRecoveryTimer, incomePersistAt, coinBaselineRequestAt, sinceLastRx;
         private ulong persistCommitSeq, writingIncomeCommit;
         private long persistCumulative, writingIncomeCumulative;
         private long clientRecoveryWrites, walletPersistAfterLocalChange, incomePersistWrites, incomePersistFailures;
         private string clientRecoveryPath, recoveryError = "", incomePath;
         private RecoveryFileWriter.Write clientRecoveryWrite, incomeRecoveryWrite;
-        private WalletApplication wallet = new WalletApplication(), writingIncomeWallet;
+        private byte[] writingIncomePayload, failedIncomeJournalBytes;
+        private string failedIncomeJournalPath;
+        private WalletApplication writingIncomeWallet;
+        private WalletApplication wallet { get { return LocalWallet(); } }
+        private readonly Dictionary<Guid, WalletApplication> incomeWallets = new Dictionary<Guid, WalletApplication>();
         private Guid writingIncomeBranch;
         private ClientRecoveryJournal availableClientJournal, writingClientJournal;
         private byte[] lastClientJournalBytes, writingClientJournalBytes;
-        private Vitals localVitals = new Vitals();
+        private PlayerVitals localVitals = new PlayerVitals();
         private int captures, acknowledgements, baselineRequests, snapshotCurrency, clientWalletPersistValue;
         private ulong acknowledgedCommit;
         private readonly List<string> errors = new List<string>();
@@ -50,7 +55,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
         private const byte RecoveryKindNpcHost = 4, NpcHostJournalFormat = 2;
 
-        private class Vitals { public uint sequence = 1; }
+        private class PlayerVitals { public uint sequence = 1; }
         private class Inventory { public int currency; }
         private class ClientRecoveryJournal
         {
@@ -58,6 +63,7 @@ namespace EtgMultiplayer
             public uint epoch;
             public bool ended;
             public int floor;
+            public string address = "fixture-host";
             public byte[] transactions, crest;
             public Inventory inventory = new Inventory();
             public readonly HashSet<int> grants = new HashSet<int>();
@@ -67,8 +73,8 @@ namespace EtgMultiplayer
         {
             public static bool HasInstance = true;
             public static GameManager Instance = new GameManager();
-            public bool IsLoadingLevel;
-            public object Dungeon = new object();
+            public bool IsLoadingLevel, IsFoyer;
+            public GameDungeon Dungeon = new GameDungeon();
             public bool IsPaused;
             public int mainMenuLoads;
             public void ForceUnpause() { IsPaused = false; }
@@ -78,18 +84,29 @@ namespace EtgMultiplayer
         private class PlayerController
         {
             public Consumables carriedConsumables = new Consumables();
+            public object inventory = new object(), healthHaver = new object(), CurrentRoom = fixtureRoom;
+            public bool IsFalling;
             public int characterIdentity;
             public void SetInputOverride(string input) { }
             public List<PassiveItem> passiveItems = new List<PassiveItem>();
             public void RemovePassiveItem(int id) { passiveItems.RemoveAll(item => item.PickupObjectId == id); }
         }
         private class Consumables { public int Currency; }
-        private bool CanCreateEnemyDummies() { return true; }
         private Guid ParticipantForSlot(int slot) { return host; }
         private bool QuarantineInvalidEscrows() { return false; }
         private void SetRecoveryError(string error) { recoveryError = error; errors.Add(error); }
         private void LogBoth(string error) { errors.Add(error); }
-        private WalletApplication LocalWallet() { return wallet; }
+        private WalletApplication LocalWallet()
+        {
+            WalletApplication current;
+            if (!incomeWallets.TryGetValue(participantId, out current))
+            {
+                current = new WalletApplication();
+                current.Reset(participantId, Guid.NewGuid());
+                incomeWallets[participantId] = current;
+            }
+            return current;
+        }
         private string IncomeJournalPath() { return incomePath; }
         private void SendIncomeAck(ulong commit, byte state)
         {
@@ -171,7 +188,11 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Create(string name)
         {
             Time.unscaledTime = 0;
+            GameManager.HasInstance = true;
+            GameManager.Instance = new GameManager();
+            Dungeonator.Dungeon.IsGenerating = false;
             var plugin = new EtgMultiplayerPlugin();
+            Instance = plugin;
             plugin.clientRecoveryPath = Path.Combine(output, name + "-client.bin");
             plugin.incomePath = Path.Combine(output, name + "-income.bin");
             plugin.wallet.Reset(plugin.participantId, Guid.NewGuid());
@@ -213,6 +234,11 @@ namespace EtgMultiplayer
                 LifecycleCases();
                 ReceiveCases();
                 SessionExitCases();
+                UnavailableSnapshotCases();
+                StickyWriteFailureCases();
+                ClientSlotFailureCases();
+                IncomeFailureLatchCases();
+                IncomeBoundaryRaceCases();
                 Console.WriteLine("SUMMARY checks=" + checks + " failures=0");
                 return 0;
             }

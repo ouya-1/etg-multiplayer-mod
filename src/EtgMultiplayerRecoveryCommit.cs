@@ -150,6 +150,7 @@ namespace EtgMultiplayer
 
         private ClientJournalRestore CaptureClientJournalRestore(ClientRecoveryJournal journal, PlayerController player)
         {
+            WaitForIncomeRecoveryWrite();
             // runId is host-local; clients use their admitted participant and wire session.
             RequireRecovery(Instance == this && IsClient && sessionStarted && GameManager.HasInstance
                 && player != null && player.inventory != null && player.carriedConsumables != null
