@@ -376,22 +376,49 @@ public static class Playtest20261130StressTests
             "NpcShopSetupPrefix", "NpcShopSetupFinalizer",
             // #25
             "PrepareSequentialPastQueueOnArk", "NotifyHostCustomLevelLoadedForSequentialPast",
-            "TryAdvanceToNextQueuedPast", "CapturePreArkLoadoutSnapshot", "RestorePreArkLoadoutSnapshot"
+            "TryAdvanceToNextQueuedPast", "CapturePreArkLoadoutSnapshot", "RestorePreArkLoadoutSnapshot",
+            // Round 1 Deep Audit additions (Batch B/C/D/E)
+            "LocalGunFinishReloadPostfix", "IsLocalTrickGunAlternate",
+            "HelicopterSeekTargetUpdatePrefix", "GuidePastDogGoingNutsPrefix",
+            "ShouldThrottleGoopCellRefresh", "IsPointNearDownedTeammate",
+            "PitTrapBeginStateRescuePrefix", "PathingTrapDamageRescueGuardPrefix"
         };
         List<string> missing = new List<string>();
         for (int i = 0; i < requiredMethods.Length; i++)
             if (FindMethod(pluginType, requiredMethods[i]) == null) missing.Add(requiredMethods[i]);
-        Check("All 36 fix/sibling methods compiled into EtgMultiplayerMod.dll",
+        Check("All 44 fix/sibling methods compiled into EtgMultiplayerMod.dll",
             missing.Count == 0, "missing=" + string.Join(", ", missing.ToArray()));
 
-        // Verify source guard for #25 same-character double-dequeue fix
+        // Verify source guard for #25 same-character double-dequeue fix & Robot armor-only snapshot
         string seqSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerSequentialPasts.cs"));
         Check("#25 Source contains hostSequentialPastTransitioning double-dequeue guard",
             seqSrc.Contains("hostSequentialPastTransitioning || string.IsNullOrEmpty(custom)"));
+        Check("#25 Source guards Robot zero-health in RestorePreArkLoadoutSnapshot",
+            seqSrc.Contains("!player.ForceZeroHealthState && snap.maxHealth > 0f"));
 
         // Verify #2 HeartStorageAuthorityEnabled default = true in source
         string heartSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerHeartStorage.cs"));
         Check("#2 Source sets HeartStorageAuthorityEnabled default true",
             heartSrc.Contains("HeartStorageAuthorityEnabled = true") || heartSrc.Contains("HeartStorageAuthorityEnabled => true") || !heartSrc.Contains("HeartStorageAuthorityEnabled = false"));
+
+        // Verify #26 BuildWeaponDescriptor primary EffectiveGunPickupId + bit 64 TrickGun parity
+        string weaponsSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerWeapons.cs"));
+        Check("#26 BuildWeaponDescriptor primary uses EffectiveGunPickupId and GunStateFlags sets bit 64",
+            weaponsSrc.Contains("ToWireGunId(EffectiveGunPickupId(gun))") && weaponsSrc.Contains("IsLocalTrickGunAlternate(gun)"));
+
+        // Verify #12/#13 RoomChallengeBossScopePrefix Unity destroyed-object guard
+        string chalSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerChallengeRooms.cs"));
+        Check("#12/#13 RoomChallengeBossScopePrefix null-guards __instance and aiActor",
+            chalSrc.Contains("Instance.sessionStarted && __instance && __instance.aiActor != null"));
+
+        // Verify #9/#18 GenericIntroDoer real field names (m_isRunning / m_hasTriggeredWalkIn)
+        string roomsSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerRooms.cs"));
+        Check("#9/#18 EtgMultiplayerRooms uses m_isRunning and m_hasTriggeredWalkIn (not m_hasTriggered)",
+            roomsSrc.Contains("\"m_isRunning\"") && roomsSrc.Contains("\"m_hasTriggeredWalkIn\"") && !roomsSrc.Contains("\"m_hasTriggered\""));
+
+        // Verify #11 EmitLocalBlank downed/ghost/dead guard
+        string blanksSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerBlanks.cs"));
+        Check("#11 EmitLocalBlank blocks localDowned/IsGhost/IsDead",
+            blanksSrc.Contains("if (localDowned) return;") && blanksSrc.Contains("localPrimary.IsGhost"));
     }
 }

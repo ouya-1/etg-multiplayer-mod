@@ -343,8 +343,10 @@ namespace EtgMultiplayer
             {
                 if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
                     || ShadowDrawsPlayerShot(player, projectile)) continue;
+                bool isBeam = projectile.GetComponent<BeamController>() != null;
+                if (isBeam && localPlayerMeshes.Count >= 4) continue;
                 tk2dBaseSprite body = PlayerShotSprite(projectile);
-                bool customBody = projectile.GetComponent<BeamController>() != null || body is tk2dTiledSprite;
+                bool customBody = isBeam || body is tk2dTiledSprite;
                 NetworkProjectile description = null;
                 perfArmsSpriteScratch.Clear();
                 projectile.GetComponentsInChildren<tk2dBaseSprite>(true, perfArmsSpriteScratch);

@@ -467,7 +467,9 @@ namespace EtgMultiplayer
             if (plugin.replayingBlank) return;
             // #20261129-6: Co-op ghost sneeze (PlayerController.cs:2499) calls ForceBlank;
             // dead/ghost players must never relay blanks to teammates.
-            if (__instance.IsGhost || plugin.localDowned) return;
+            if (__instance.IsGhost || plugin.localDowned
+                || (__instance.healthHaver != null && __instance.healthHaver.IsDead)
+                || IsShadowPlayer(__instance)) return;
             // PlayerController.ForceBlank(float overrideRadius, float
             // overrideTimeAtMaxRadius, bool silent, bool breaksWalls,
             // Vector2? overrideCenter, bool breaksObjects, float overrideForce)
@@ -522,6 +524,11 @@ namespace EtgMultiplayer
         private void EmitLocalBlank(Vector2 center, float radius, float timeAtMaxRadius, bool silent,
             bool breaksWalls, bool breaksObjects, string source)
         {
+            if (localDowned) return;
+            PlayerController localPrimary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (localPrimary != null && (localPrimary.IsGhost
+                || (localPrimary.healthHaver != null && localPrimary.healthHaver.IsDead)))
+                return;
             blankReplays++;
             if (!IsFinite(center.x) || !IsFinite(center.y)) return;
             if (!(radius > 0f) || radius > 100f || timeAtMaxRadius < 0f || timeAtMaxRadius > 10f)

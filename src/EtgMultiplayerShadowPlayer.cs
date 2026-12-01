@@ -87,12 +87,16 @@ namespace EtgMultiplayer
             public bool primaryFireHeld;
             public float semiAutoTimer;
             public float activeDynamicRelayUntil;
+            public float primaryBeamRestartNextAt;
+            public bool primaryTrickAlternate;
             public Gun secondaryGun;
             public ushort secondaryGunId = NoRemoteGun;
             public bool secondaryWasFiring;
             public bool secondaryFireHeld;
             public float secondarySemiAutoTimer;
             public float secondaryDynamicRelayUntil;
+            public float secondaryBeamRestartNextAt;
+            public bool secondaryTrickAlternate;
             public IntVector2 lastRoomCell;
             public bool hasRoomCell;
         }
@@ -266,11 +270,34 @@ namespace EtgMultiplayer
             MethodInfo majorDmg = AccessTools.Method(typeof(MajorBreakable), "ApplyDamage");
             if (majorDmg != null) { harmony.Patch(majorDmg, prefix: new HarmonyMethod(voidPrefix)); count++; }
 
-            MethodInfo goopTimed = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "TimedAddGoopCircle");
-            if (goopTimed != null) { harmony.Patch(goopTimed, prefix: new HarmonyMethod(voidPrefix)); count++; }
-
-            MethodInfo goopAdd = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "AddGoopCircle");
-            if (goopAdd != null) { harmony.Patch(goopAdd, prefix: new HarmonyMethod(voidPrefix)); count++; }
+            Type goopMgr = typeof(DeadlyDeadlyGoopManager);
+            string[] goopVoidMethods = new string[]
+            {
+                "TimedAddGoopCircle", "AddGoopCircle", "AddGoopLine", "AddGoopRing",
+                "AddGoopRect", "TimedAddGoopLine", "TimedAddGoopRect", "RemoveGoopCircle"
+            };
+            for (int i = 0; i < goopVoidMethods.Length; i++)
+            {
+                MethodInfo m = AccessTools.Method(goopMgr, goopVoidMethods[i]);
+                if (m != null) { harmony.Patch(m, prefix: new HarmonyMethod(voidPrefix)); count++; }
+            }
+            MethodInfo goopAddPts = AccessTools.Method(goopMgr, "AddGoopPoints",
+                new Type[] { typeof(List<Vector2>), typeof(float), typeof(Vector2), typeof(float) });
+            if (goopAddPts != null) { harmony.Patch(goopAddPts, prefix: new HarmonyMethod(voidPrefix)); count++; }
+            Type[] goopCircleTypes = new Type[] { typeof(Vector2), typeof(float) };
+            string[] goopCircleTransforms = new string[] { "IgniteGoopCircle", "FreezeGoopCircle", "ElectrifyGoopCircle" };
+            for (int i = 0; i < goopCircleTransforms.Length; i++)
+            {
+                MethodInfo m = AccessTools.Method(goopMgr, goopCircleTransforms[i], goopCircleTypes);
+                if (m != null) { harmony.Patch(m, prefix: new HarmonyMethod(voidPrefix)); count++; }
+            }
+            Type[] goopLineTypes = new Type[] { typeof(Vector2), typeof(Vector2), typeof(float) };
+            string[] goopLineTransforms = new string[] { "IgniteGoopLine", "FreezeGoopLine", "ElectrifyGoopLine" };
+            for (int i = 0; i < goopLineTransforms.Length; i++)
+            {
+                MethodInfo m = AccessTools.Method(goopMgr, goopLineTransforms[i], goopLineTypes);
+                if (m != null) { harmony.Patch(m, prefix: new HarmonyMethod(voidPrefix)); count++; }
+            }
 
             MethodInfo explode = AccessTools.Method(typeof(Exploder), "Explode", new Type[] {
                 typeof(Vector3), typeof(ExplosionData), typeof(Vector2), typeof(Action),
@@ -348,6 +375,15 @@ namespace EtgMultiplayer
                 harmony.Patch(gunTransform,
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShadowGunTransformPrefix")),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LocalGunTransformPostfix")));
+                count++;
+            }
+
+            MethodInfo gunFinishReload = AccessTools.Method(typeof(Gun), "FinishReload",
+                new Type[] { typeof(bool), typeof(bool), typeof(bool) });
+            if (gunFinishReload != null)
+            {
+                harmony.Patch(gunFinishReload,
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LocalGunFinishReloadPostfix")));
                 count++;
             }
 
@@ -518,7 +554,70 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<int, int> transformedGunTargetIds = new Dictionary<int, int>();
-        private float shadowBeamRestartNextAt;
+        private readonly Dictionary<int, bool> localTrickGunAlternate = new Dictionary<int, bool>();
+        private static readonly FieldInfo GunCachedHandednessField =
+            AccessTools.Field(typeof(Gun), "m_cachedGunHandedness");
+        private static readonly FieldInfo GunCarryPixelOffsetField =
+            AccessTools.Field(typeof(Gun), "carryPixelOffset");
+        private static readonly FieldInfo GunRawVolleyField =
+            AccessTools.Field(typeof(Gun), "rawVolley");
+
+        public static void LocalGunFinishReloadPostfix(Gun __instance, bool __1)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __1 || !__instance.IsTrickGun) return;
+            if (IsShadowPlayer(__instance.CurrentOwner)) return;
+            int instId = __instance.GetInstanceID();
+            if (plugin.localTrickGunAlternate.Count > 256) plugin.localTrickGunAlternate.Clear();
+            bool current = false;
+            plugin.localTrickGunAlternate.TryGetValue(instId, out current);
+            plugin.localTrickGunAlternate[instId] = !current;
+        }
+
+        internal bool IsLocalTrickGunAlternate(Gun gun)
+        {
+            if (gun == null || !gun.IsTrickGun) return false;
+            bool alt;
+            return localTrickGunAlternate.TryGetValue(gun.GetInstanceID(), out alt) && alt;
+        }
+
+        private static void SwapShadowTrickGunForm(ShadowPeerRig rig, Gun gun, bool wantAlt, ref bool currentAlt, ref bool wasFiring)
+        {
+            if (gun == null || !gun.IsTrickGun || wantAlt == currentAlt) return;
+            gun.CeaseAttack(false, null);
+            wasFiring = false;
+            if (!string.IsNullOrEmpty(gun.gunSwitchGroup) && !string.IsNullOrEmpty(gun.alternateSwitchGroup))
+                BraveUtility.Swap(ref gun.gunSwitchGroup, ref gun.alternateSwitchGroup);
+            BraveUtility.Swap(ref gun.reloadAnimation, ref gun.alternateReloadAnimation);
+            BraveUtility.Swap(ref gun.shootAnimation, ref gun.alternateShootAnimation);
+            if (!string.IsNullOrEmpty(gun.alternateIdleAnimation))
+                BraveUtility.Swap(ref gun.idleAnimation, ref gun.alternateIdleAnimation);
+            if (GunRawVolleyField != null)
+            {
+                ProjectileVolleyData oldRaw = GunRawVolleyField.GetValue(gun) as ProjectileVolleyData;
+                GunRawVolleyField.SetValue(gun, gun.alternateVolley);
+                gun.alternateVolley = oldRaw;
+            }
+            if (rig != null && rig.pc != null)
+            {
+                if (rig.pc.stats != null) rig.pc.stats.RecalculateStats(rig.pc);
+                if (gun.TrickGunAlternatesHandedness && GunCachedHandednessField != null)
+                {
+                    if (gun.Handedness == GunHandedness.OneHanded)
+                    {
+                        GunCachedHandednessField.SetValue(gun, GunHandedness.TwoHanded);
+                        if (GunCarryPixelOffsetField != null) GunCarryPixelOffsetField.SetValue(gun, new IntVector2(10, 0));
+                    }
+                    else if (gun.Handedness == GunHandedness.TwoHanded)
+                    {
+                        GunCachedHandednessField.SetValue(gun, GunHandedness.OneHanded);
+                        if (GunCarryPixelOffsetField != null) GunCarryPixelOffsetField.SetValue(gun, new IntVector2(0, 0));
+                    }
+                    rig.pc.ProcessHandAttachment();
+                }
+            }
+            currentAlt = wantAlt;
+        }
 
         public static bool ShadowGunTransformPrefix(Gun __instance)
         {
@@ -1031,6 +1130,8 @@ namespace EtgMultiplayer
                 rig.secondaryFireHeld = false;
                 rig.secondarySemiAutoTimer = 0f;
                 rig.secondaryDynamicRelayUntil = 0f;
+                rig.secondaryBeamRestartNextAt = 0f;
+                rig.secondaryTrickAlternate = false;
                 if (rig.pc != null && rig.pc.inventory != null && ShadowInvSecondaryGunField != null)
                     ShadowInvSecondaryGunField.SetValue(rig.pc.inventory, null);
             }
@@ -1042,6 +1143,8 @@ namespace EtgMultiplayer
                 rig.primaryFireHeld = false;
                 rig.semiAutoTimer = 0f;
                 rig.activeDynamicRelayUntil = 0f;
+                rig.primaryBeamRestartNextAt = 0f;
+                rig.primaryTrickAlternate = false;
                 if (rig.pc != null && rig.pc.inventory != null && ShadowInvCurrentGunField != null)
                     ShadowInvCurrentGunField.SetValue(rig.pc.inventory, null);
             }
@@ -1156,6 +1259,13 @@ namespace EtgMultiplayer
                 if (gun.sprite != null && gun.sprite.renderer != null && gun.sprite.renderer.enabled)
                     gun.sprite.renderer.enabled = false;
 
+                if (gun.IsTrickGun && rig != null)
+                {
+                    bool wantAlt = (state & 64) != 0;
+                    if (isSecondary) SwapShadowTrickGunForm(rig, gun, wantAlt, ref rig.secondaryTrickAlternate, ref wasFiring);
+                    else SwapShadowTrickGunForm(rig, gun, wantAlt, ref rig.primaryTrickAlternate, ref wasFiring);
+                }
+
                 bool held = (state & 1) != 0 || phase == PhaseFire || phase == PhaseCharge || phase == PhaseSlash;
                 bool shot = (state & ShadowShotBit) != 0 && operationId != 0 && operationId != lastShot;
                 if (shot) lastShot = operationId;
@@ -1192,11 +1302,17 @@ namespace EtgMultiplayer
                             gun.CeaseAttack(false, null);
                             wasFiring = false;
                         }
+                        float beamNextAt = rig != null
+                            ? (isSecondary ? rig.secondaryBeamRestartNextAt : rig.primaryBeamRestartNextAt) : 0f;
                         bool beamRestart = !gun.IsFiring && gun.HasShootStyle(ProjectileModule.ShootStyle.Beam)
-                            && Time.unscaledTime >= shadowBeamRestartNextAt;
+                            && Time.unscaledTime >= beamNextAt;
                         if (!wasFiring || beamRestart)
                         {
-                            if (beamRestart) shadowBeamRestartNextAt = Time.unscaledTime + 0.15f;
+                            if (beamRestart && rig != null)
+                            {
+                                if (isSecondary) rig.secondaryBeamRestartNextAt = Time.unscaledTime + 0.15f;
+                                else rig.primaryBeamRestartNextAt = Time.unscaledTime + 0.15f;
+                            }
                             gun.Attack(null, null);
                             if (rig != null)
                             {

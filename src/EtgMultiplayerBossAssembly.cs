@@ -80,6 +80,10 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(hooks, "GullDispatchedPhaseTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(BehaviorSpeculator), "Update"),
                 prefix: new HarmonyMethod(hooks.GetMethod("BossAssemblyBehaviorPrefix")));
+            System.Reflection.MethodInfo heliSeekUpdate = AccessTools.Method(typeof(HelicopterSeekTargetBehavior), "Update", Type.EmptyTypes);
+            if (heliSeekUpdate != null)
+                harmony.Patch(heliSeekUpdate,
+                    prefix: new HarmonyMethod(hooks.GetMethod("HelicopterSeekTargetUpdatePrefix")));
             harmony.Patch(typeof(HealthHaver).GetMethod("ApplyDamage", new Type[] {
                 typeof(float), typeof(Vector2), typeof(string), typeof(CoreDamageTypes),
                 typeof(DamageCategory), typeof(bool), typeof(PixelCollider), typeof(bool) }),
@@ -255,6 +259,80 @@ namespace EtgMultiplayer
             return generic != null ? (RoomHandler)BossAssemblyIntroRoom.GetValue(generic) : null;
         }
 
+        private static readonly System.Reflection.FieldInfo HeliBehaviorTimerField =
+            AccessTools.Field(typeof(HelicopterSeekTargetBehavior), "m_timer");
+        private static readonly System.Reflection.FieldInfo HeliBehaviorIsMovingField =
+            AccessTools.Field(typeof(HelicopterSeekTargetBehavior), "m_isMoving");
+        private static readonly System.Reflection.FieldInfo HeliBehaviorDeltaTimeField =
+            AccessTools.Field(typeof(BehaviorBase), "m_deltaTime");
+
+        public static bool HelicopterSeekTargetUpdatePrefix(HelicopterSeekTargetBehavior __instance,
+            ref BehaviorResult __result, AIActor ___m_aiActor)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient
+                || __instance == null || ___m_aiActor == null || ___m_aiActor.ParentRoom == null
+                || ___m_aiActor.specRigidbody == null)
+                return true;
+            RoomHandler bossRoom = ___m_aiActor.ParentRoom;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return true;
+
+            bool anyRemoteInRoom = false;
+            float maxTargetY = 0f;
+            foreach (KeyValuePair<int, Peer> kv in plugin.remotePlayers)
+            {
+                Peer peer = kv.Value;
+                if (peer == null || !peer.hasPos || peer.floor != plugin.hostFloorCounter
+                    || plugin.IsCoopDown(kv.Key)) continue;
+                Vector2 remotePos = peer.netPos;
+                if (gm.Dungeon.data.GetAbsoluteRoomFromPosition(remotePos.ToIntVector2(VectorConversions.Floor)) != bossRoom)
+                    continue;
+                PlayerVitals vitals;
+                if (plugin.playerVitals.TryGetValue(kv.Key, out vitals) && vitals != null)
+                    remotePos += vitals.hitboxOffset;
+                anyRemoteInRoom = true;
+                maxTargetY = Mathf.Max(maxTargetY, remotePos.y);
+            }
+            if (!anyRemoteInRoom) return true;
+
+            for (int i = 0; i < gm.AllPlayers.Length; i++)
+            {
+                PlayerController p = gm.AllPlayers[i];
+                if (p != null && p.healthHaver != null && p.healthHaver.IsAlive && !p.IsGhost
+                    && p.CurrentRoom == bossRoom && p.specRigidbody != null)
+                {
+                    maxTargetY = Mathf.Max(maxTargetY, p.specRigidbody.UnitCenter.y);
+                }
+            }
+
+            object dtObj = HeliBehaviorDeltaTimeField != null ? HeliBehaviorDeltaTimeField.GetValue(__instance) : null;
+            float dt = dtObj is float ? (float)dtObj : BraveTime.DeltaTime;
+            object tObj = HeliBehaviorTimerField != null ? HeliBehaviorTimerField.GetValue(__instance) : null;
+            float timer = tObj is float ? (float)tObj + dt : dt;
+            if (HeliBehaviorTimerField != null) HeliBehaviorTimerField.SetValue(__instance, timer);
+
+            Vector2 unitBottomLeft = bossRoom.area.UnitBottomLeft;
+            float localOffsetY = Mathf.Max(0f, maxTargetY - unitBottomLeft.y);
+            float px = __instance.period.x > 0.0001f ? Mathf.PingPong(timer, __instance.period.x) / __instance.period.x : 0f;
+            float py = __instance.period.y > 0.0001f ? Mathf.PingPong(timer, __instance.period.y) / __instance.period.y : 0f;
+            Vector2 desired = unitBottomLeft + new Vector2(
+                Mathf.SmoothStep(__instance.minPoint.x, __instance.maxPoint.x, px),
+                Mathf.SmoothStep(__instance.minPoint.y, __instance.maxPoint.y, py) + localOffsetY);
+            Vector2 delta = desired - ___m_aiActor.specRigidbody.UnitCenter;
+            Vector2 vel = Vector2.zero;
+            if (dt > 0f && delta.magnitude > 0f)
+            {
+                vel = delta / BraveTime.DeltaTime;
+                if (__instance.MaxSpeed >= 0f && vel.magnitude > __instance.MaxSpeed)
+                    vel = __instance.MaxSpeed * vel.normalized;
+            }
+            if (HeliBehaviorIsMovingField != null) HeliBehaviorIsMovingField.SetValue(__instance, true);
+            ___m_aiActor.OverridePathVelocity = vel;
+            __result = BehaviorResult.Continue;
+            return false;
+        }
+
         public static bool BossAssemblyBehaviorPrefix(AIActor ___m_aiActor)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -278,7 +356,11 @@ namespace EtgMultiplayer
             {
                 // #9: If a client already engaged/damaged Agunim on R&G Dept (4.5 floor)
                 // before the host walked in, do not keep the boss frozen indefinitely.
-                if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth())
+                GenericIntroDoer genIntro = ___m_aiActor.GetComponent<GenericIntroDoer>();
+                bool genRunning = genIntro != null && GenericIntroIsRunningField != null
+                    && (bool)GenericIntroIsRunningField.GetValue(genIntro);
+                if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth()
+                    || (plugin.hostTriggeredBossIntros.Contains(___m_aiActor.GetInstanceID()) && !genRunning))
                     return true;
                 return false;
             }

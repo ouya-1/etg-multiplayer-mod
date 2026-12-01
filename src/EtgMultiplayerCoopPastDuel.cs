@@ -406,6 +406,7 @@ namespace EtgMultiplayer
                     coopPastDuelSlotA, coopPastDuelSlotB, coopPastDuelConnectedMask,
                     CoopPastDuelWire.PhaseComplete, coopPastDuelFinalWinner, WireProtocol.Revision);
                 if (finalPacket != null) CoopPastDuelBroadcast(finalPacket);
+                if (!IsClient && hosting && TryAdvanceToNextQueuedPast()) return;
                 CoopPastDuelRequestSettlement();
                 return;
             }
@@ -413,6 +414,7 @@ namespace EtgMultiplayer
                 coopPastDuelSlotA, coopPastDuelSlotB, coopPastDuelConnectedMask,
                 CoopPastDuelWire.PhaseComplete, CoopPastDuelWire.NoSlot, WireProtocol.Revision);
             if (noChampionPacket != null) CoopPastDuelBroadcast(noChampionPacket);
+            if (!IsClient && hosting && TryAdvanceToNextQueuedPast()) return;
             CoopPastDuelRequestSettlement();
         }
 

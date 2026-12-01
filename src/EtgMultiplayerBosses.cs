@@ -1978,6 +1978,12 @@ namespace EtgMultiplayer
                 if (camera.ManualControl)
                     camera.SetManualControl(false, false);
                 camera.StartTrackingPlayer();
+                PlayerController lp = gm.PrimaryPlayer;
+                if (lp != null && !lp.IsGhost && lp.sprite != null && lp.sprite.renderer != null)
+                {
+                    lp.IsVisible = true;
+                    lp.sprite.renderer.enabled = true;
+                }
             }
             else if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
             {
@@ -1985,6 +1991,11 @@ namespace EtgMultiplayer
                 if (camera.ManualControl)
                     camera.SetManualControl(bossCameraLeaseSavedManual, false);
                 if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
+            }
+            else if (!deathViewOwns && !gm.IsPaused && camera.ManualControl && !bossHostManualCamera)
+            {
+                camera.SetManualControl(false, false);
+                camera.StartTrackingPlayer();
             }
             LogBoth("BOSS-CAMERA-LEASE release frames=" + bossCameraLeaseFrames
                 + " restored=" + (deathViewOwns ? (bossCameraLeaseSavedManual ? 1 : 0) : 0));
@@ -2214,12 +2225,12 @@ namespace EtgMultiplayer
                 // 必然是 false —— 所以这里**不需要** `TickBossCameraLease` 那条 `clientBossIntro` 守卫，
                 // 加了也是恒真。保留位置判据：锁若已被死亡演出之类改过就不动它
                 // （与 `EtgMultiplayerBossDeathView.ClearBossDeathView` 的 `OverridePosition == applied` 同形）。
-                if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
+                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual)
                 {
                     camera.OverridePosition = bossCameraLeaseSavedPosition;
                     if (camera.ManualControl)
-                        camera.SetManualControl(bossCameraLeaseSavedManual, false);
-                    if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
+                        camera.SetManualControl(false, false);
+                    camera.StartTrackingPlayer();
                 }
             }
             bossHostManualCamera = false;
@@ -2239,6 +2250,24 @@ namespace EtgMultiplayer
             ClearClientBossBlankLimiter();
             hostBossPitTilesBlocked = false;
             hostBossPitTilesRoom = IntVector2.Zero;
+        }
+
+        internal bool IsClientOfficegeonBossDefeated(Dungeonator.RoomHandler room)
+        {
+            if (room == null) return false;
+            bool sawHelicopter = false;
+            foreach (EnemyState st in enemyStates.Values)
+            {
+                if (st == null || st.floor != myFloor || st.actor == null) continue;
+                if (st.actor.ParentRoom != room) continue;
+                if (st.actor.GetComponent<HelicopterIntroDoer>() != null || (st.actor.healthHaver != null && st.actor.healthHaver.IsBoss))
+                {
+                    sawHelicopter = true;
+                    if (!st.actor.IsGone && st.actor.healthHaver != null && !st.actor.healthHaver.IsDead)
+                        return false;
+                }
+            }
+            return sawHelicopter;
         }
 
         internal bool HasActiveBossFrameInRoom(RoomHandler room)

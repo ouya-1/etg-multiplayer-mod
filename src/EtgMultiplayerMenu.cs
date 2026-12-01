@@ -372,6 +372,7 @@ namespace EtgMultiplayer
                 // R13（计划 16.3）：退出联机时把 Steam lobby 与 P2P 一起放掉（幂等），
                 // 但**不**碰游戏自己的 Steam runtime。
                 SteamSessionTeardown("leave-multiplayer");
+                ResetSequentialPastQueue();
                 ResetLocalSessionState();
                 linkError = "";
                 if (GameManager.HasInstance)

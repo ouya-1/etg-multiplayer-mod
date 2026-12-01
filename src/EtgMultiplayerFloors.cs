@@ -379,6 +379,10 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ArkEnteredRangePostfix")));
             harmony.Patch(AccessTools.Method(typeof(ArkController), "ResetPlayers"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ArkResetPlayersPrefix"));
+            MethodInfo guideDogMethod = AccessTools.Method(typeof(GuidePastController), "HandleDogGoingNuts", Type.EmptyTypes);
+            if (guideDogMethod != null)
+                harmony.Patch(guideDogMethod,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GuidePastDogGoingNutsPrefix"));
             InstallHostCheckpointHooks(harmony);
             InstallRecoveryChallengeHooks(harmony);
             LogBoth("Explicit native floor destination hooks applied.");
@@ -428,6 +432,26 @@ namespace EtgMultiplayer
             else if (plugin.IsClient)
                 TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
                     __instance.transform, 5f, "该入口只能由主机发起，客机不能自行进入。");
+        }
+
+        private static readonly FieldInfo GuidePastDogField = AccessTools.Field(typeof(GuidePastController), "m_dog");
+
+        private static System.Collections.IEnumerator EmptyPastCoroutine()
+        {
+            yield break;
+        }
+
+        public static bool GuidePastDogGoingNutsPrefix(GuidePastController __instance, ref System.Collections.IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            object dogObj = GuidePastDogField != null ? GuidePastDogField.GetValue(__instance) : null;
+            if ((dogObj as UnityEngine.Object) == null)
+            {
+                __result = EmptyPastCoroutine();
+                return false;
+            }
+            return true;
         }
 
         public static void ArkResetPlayersPrefix(bool isGunslingerPast)
@@ -956,6 +980,7 @@ namespace EtgMultiplayer
                 ResetRemotePoseState("floor-descriptor-epoch");
                 ResetCombatSession();
                 ResetFloorDescriptors();
+                ResetSequentialPastQueue();
                 sessionEpoch = floor.epoch;
                 sessionStarted = true;
                 if (floor.restart)

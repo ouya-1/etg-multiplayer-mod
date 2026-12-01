@@ -635,8 +635,11 @@ namespace EtgMultiplayer
             }
         }
 
-        private static readonly FieldInfo GenericIntroTriggeredField =
-            AccessTools.Field(typeof(GenericIntroDoer), "m_hasTriggered");
+        private static readonly FieldInfo GenericIntroIsRunningField =
+            AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
+        private static readonly FieldInfo GenericIntroWalkInField =
+            AccessTools.Field(typeof(GenericIntroDoer), "m_hasTriggeredWalkIn");
+        private readonly HashSet<int> hostTriggeredBossIntros = new HashSet<int>();
 
         private void ActivateRemoteBossZone(int slot, RoomHandler room)
         {
@@ -660,6 +663,7 @@ namespace EtgMultiplayer
                         ObjectVisibilityManager visibility = intro.GetComponent<ObjectVisibilityManager>();
                         if (visibility != null) visibility.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
                         remoteRoomEntryDepth++;
+                        hostTriggeredBossIntros.Add(actor.GetInstanceID());
                         try { intro.TriggerSequence(GameManager.Instance.PrimaryPlayer); zone.HasTriggered = true; }
                         finally { remoteRoomEntryDepth--; }
                         break;
@@ -678,8 +682,12 @@ namespace EtgMultiplayer
                         || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
                     GenericIntroDoer intro = actor.GetComponent<GenericIntroDoer>();
                     if (intro == null) continue;
-                    bool triggered = GenericIntroTriggeredField != null && (bool)GenericIntroTriggeredField.GetValue(intro);
-                    if (triggered) continue;
+                    bool isRunning = GenericIntroIsRunningField != null && (bool)GenericIntroIsRunningField.GetValue(intro);
+                    bool walkedIn = GenericIntroWalkInField != null && (bool)GenericIntroWalkInField.GetValue(intro);
+                    SpecificIntroDoer specific = actor.GetComponent<SpecificIntroDoer>();
+                    bool specFinished = specific != null && specific.IsIntroFinished;
+                    if (isRunning || walkedIn || specFinished || hostTriggeredBossIntros.Contains(actor.GetInstanceID()))
+                        continue;
                     bool isHeli = actor.GetComponent<HelicopterIntroDoer>() != null;
                     bool isMultiPhase = actor.GetComponent<MetalGearRatIntroDoer>() != null
                         || actor.GetComponent<MegalichIntroDoer>() != null
@@ -689,6 +697,7 @@ namespace EtgMultiplayer
                     ObjectVisibilityManager visibility = intro.GetComponent<ObjectVisibilityManager>();
                     if (visibility != null) visibility.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
                     remoteRoomEntryDepth++;
+                    hostTriggeredBossIntros.Add(actor.GetInstanceID());
                     try { intro.TriggerSequence(GameManager.Instance.PrimaryPlayer); }
                     finally { remoteRoomEntryDepth--; }
                     break;
@@ -1020,6 +1029,7 @@ namespace EtgMultiplayer
             admittedCombatRooms.Clear();
             deferredRoomEngagement.Clear();
             finishedRoomEngagement.Clear();
+            hostTriggeredBossIntros.Clear();
             foreach (Peer peer in remotePlayers.Values) ResetRemotePoseSpatialState(peer);
             ownRoomClearArmed.Clear();
             ownRoomClearsApplied.Clear();
