@@ -4,14 +4,15 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
-$out = Join-Path $project ('local/sync-implementation-20261009-084000/receive-fairness-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$out = Join-Path $project ('build/receive-fairness-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
 $members = @{
     'EtgMultiplayerMod.cs' = @('PumpReceive','InnerTypeOf','IsBudgetExemptDatagram',
         'SteamInboundStillAuthorized','PacketReceivedTicks','DropDeferredPacketsFrom',
         'MaxDatagramsPerFrame','ReceiveSoftSeconds','ReceiveHardSeconds','DeferredQueueCapacity',
         'DeferredQueueByteCapacity','MsgPlayerState','MsgEnemySnap','MsgEnemyRemove','MsgEnemySpawn',
-        '?receivePreferDeferred')
+        '?receivePreferDeferred', 'UsesSteamTransport', 'UsesUdpTransport', 'IsSteamPeerHandle')
+    'EtgMultiplayerEnemyShardFx.cs' = @('MsgEnemyShardBurst')
     'EtgMultiplayerWorld.cs' = @('MsgWorldEnvelope','WorldEnvelopeSize','MsgEnemyDeath')
     'EtgMultiplayerGoop.cs' = @('MsgGoopOps','MsgGoopRequest','MsgGoopBaselineBegin',
         'MsgGoopChunk','MsgGoopBaselineEnd','MsgGoopBaselineApplied')
@@ -45,6 +46,24 @@ foreach ($path in $paths) { Copy-Item -LiteralPath $path -Destination $inputs.Fu
 $generated = Join-Path $out 'ProductMembers.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $inputs.FullName -Out $generated `
     -Members $members -Usings @('System.Net.Sockets')
+$wireNames = @('TreadnaughtPresentationWire', 'BabyDragunWire', 'CompatExploderVfxWire',
+    'ReinforcementVfxWire', 'ProjectileReflectionTransportWire', 'ProjectileReflectionDeliveryWire',
+    'HelicopterDeathWire', 'EnemyTransmogrifyWire', 'EnemyDeathDropWire', 'EnemyFormWire',
+    'GhostShotWire', 'ProjectileDestroyAudioWire', 'EnemyChildPoseWire', 'LichCosmicWire')
+$wireDeclarations = foreach ($file in (Get-ChildItem -LiteralPath $sourceRoot -Filter '*.cs')) {
+    $text = Get-Content -LiteralPath $file.FullName -Raw
+    if (-not ($wireNames | Where-Object { $text -match ('\bclass\s+' + $_ + '\b') })) { continue }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
+    foreach ($node in $tree.GetRoot().DescendantNodes()) {
+        if ($node -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or $node.Identifier.ValueText -notin $wireNames) { continue }
+        $fields = @($node.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+            $_.Modifiers.ValueText -contains 'const' -and $_.Declaration.Type.ToString() -eq 'byte'
+        } | ForEach-Object { $_.ToFullString() })
+        'internal static class ' + $node.Identifier.ValueText + ' { ' + ($fields -join "`n") + ' }'
+    }
+}
+Add-Content -LiteralPath $generated -Value ("namespace EtgMultiplayer {`n" + ($wireDeclarations -join "`n") + "`n}")
 $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 $exe = Join-Path $out 'ReceiveFairnessTests.exe'
 $arguments = @('-nologo','-noconfig','-utf8output','-langversion:5','-optimize+',"-out:$exe",
@@ -75,12 +94,11 @@ if ($compileExit -eq 0) {
 $log | Where-Object { $_ -match '^(PASS|FAIL|SUMMARY)' -or $compileExit -ne 0 } | Write-Output
 function Identity($path) {
     $file = Get-Item -LiteralPath $path
-    [ordered]@{path=$file.FullName;size=$file.Length;sha256=(Get-FileHash -LiteralPath $file.FullName).Hash}
+    [ordered]@{path=$file.FullName}
 }
 [ordered]@{status=$(if ($compileExit -eq 0 -and $testExit -eq 0) {'PASS'} else {'FAIL'});
     compileExit=$compileExit;testExit=$testExit;command=@($compiler)+$arguments;runCommand=@($exe);
     inputs=@($paths | ForEach-Object { Identity $_ });
-    hashes=@(@(Get-ChildItem -LiteralPath $out -File -Recurse | ForEach-Object FullName)+@($compiler) | ForEach-Object { Identity $_ });
     nativeUnityExecution=$false;nativeTransport=$false;actualManagedAdapter=[bool]$Adapter;deterministicClock=$true} |
     ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 Write-Output "RECEIVE_FAIRNESS $out"

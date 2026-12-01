@@ -1086,9 +1086,9 @@ namespace EtgMultiplayer
 
         public bool TryConsumeCreate(int createClass, double now)
         {
+            if (double.IsNaN(now) || double.IsInfinity(now)) return false;
             if (createClass == CreateClassProjectile && createUsed[createClass] >= ProjectileCreateMinimumPerFrame &&
-                (double.IsNaN(now) || double.IsInfinity(now) ||
-                RemainingMsAt(now) < projectileCreateEstimateMs)) return false;
+                RemainingMsAt(now) < projectileCreateEstimateMs) return false;
             return TryConsumeCreate(createClass);
         }
 

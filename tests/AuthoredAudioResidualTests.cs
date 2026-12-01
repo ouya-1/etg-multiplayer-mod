@@ -370,14 +370,22 @@ public static partial class AudioCaptureTests
                 Require((int)Member(Get(fixture.source, "authoredAudioJournal"), "Count") == 0, "898-journal-drained");
                 fixture.local.gun.transform.position = new Vector3(8f, 13f, 0f);
                 Pump(fixture.source, 1.2f);
-                Require(fixture.source.fixtureSent.Count == 1, "898-lifecycle-position-count");
+                Require(fixture.source.fixtureSent.Count == 0, "898-duck-only-does-not-track-position");
+                EtgMultiplayer.AuthoredAudioDeliveryWire.Frame legacyPosition = latest;
+                legacyPosition.Kind = EtgMultiplayer.AuthoredAudioDeliveryWire.Position;
+                legacyPosition.Sequence++;
+                legacyPosition.X = 8f; legacyPosition.Y = 13f; legacyPosition.Z = 0f;
+                Require((bool)CoreCall(Get(fixture.source, "authoredAudioUplinkSender"), "Enqueue", ResidualEncode(legacyPosition)),
+                    "898-legacy-position-enqueued-in-production-sender");
+                Pump(fixture.source, 1.2f);
+                Require(fixture.source.fixtureSent.Count == 1, "898-legacy-position-count");
                 EtgMultiplayer.AuthoredAudioDeliveryWire.Frame position = ResidualRead(fixture.source.fixtureSent[0]);
                 Require(position.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Position && position.Site == 6
                     && position.Name == targetName && position.Stream == latest.Stream && position.Sequence > latest.Sequence
                     && position.CaptureSequence == latest.CaptureSequence && position.OwnerSlot == slot
                     && position.OwnerId == targetGunId && position.OwnerLease == latest.OwnerLease
                     && position.EmitterLease == latest.EmitterLease && position.Guid == latest.Guid
-                    && position.X == 8f && position.Y == 13f && position.Z == 0f, "898-real-position-same-tenure-new-sequence");
+                    && position.X == 8f && position.Y == 13f && position.Z == 0f, "898-legacy-position-same-tenure-new-sequence");
                 Require((ulong)Get(fixture.source, "authoredAudioSequence") == captureSequence
                     && Copy(fixture.source).Length == observations
                     && (int)Member(Get(fixture.source, "authoredAudioJournal"), "Count") == 0, "898-position-without-new-capture");

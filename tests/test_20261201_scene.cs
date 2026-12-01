@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public class Component
+    public class Component : Object
     {
         private static int nextId;
         private readonly int id = ++nextId;
@@ -14,13 +14,51 @@ namespace UnityEngine
     }
     public class Renderer : Component { }
     public class GameObject : Component { }
+    public class Transform : Component
+    {
+        public readonly List<Component> children = new List<Component>();
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Component
+        { return children.FindAll(item => item is T).ConvertAll(item => (T)item).ToArray(); }
+    }
     public struct Vector3 { public float x, y, z; }
     public static class Time { public static float unscaledTime; }
-    public static class Object
+    public class Object
     {
+        public bool destroyed;
+        public static bool operator ==(Object left, Object right)
+        {
+            bool leftNull = ReferenceEquals(left, null) || left.destroyed;
+            bool rightNull = ReferenceEquals(right, null) || right.destroyed;
+            return leftNull || rightNull ? leftNull && rightNull : ReferenceEquals(left, right);
+        }
+        public static bool operator !=(Object left, Object right) { return !(left == right); }
+        public override bool Equals(object other) { return ReferenceEquals(this, other); }
+        public override int GetHashCode() { return base.GetHashCode(); }
         public static int scans;
-        public static T[] FindObjectsOfType<T>() where T : new() { scans++; return new[] { new T() }; }
+        public static int environmentScans;
+        public static bool arkAvailable = true;
+        public static readonly List<Component> nativeObjects = new List<Component>();
+        public static T[] FindObjectsOfType<T>() where T : Component
+        {
+            if (typeof(T) == typeof(MinorBreakable) || typeof(T) == typeof(MajorBreakable)
+                || typeof(T) == typeof(BreakableObject) || typeof(T) == typeof(FlippableCover))
+            {
+                environmentScans++;
+                return nativeObjects.FindAll(item => item is T && item != null).ConvertAll(item => (T)item).ToArray();
+            }
+            scans++;
+            if (typeof(T) == typeof(ArkController) && !arkAvailable) return new T[0];
+            return new[] { Activator.CreateInstance<T>() };
+        }
     }
+}
+public class RoomHandler { public Transform hierarchyParent; }
+public class DungeonData { public readonly List<RoomHandler> rooms = new List<RoomHandler>(); }
+public class Dungeon { public readonly DungeonData data = new DungeonData(); }
+public class GameManager
+{
+    public static readonly GameManager Instance = new GameManager();
+    public readonly Dungeon Dungeon = new Dungeon();
 }
 public class MinorBreakable : Component { }
 public class MajorBreakable : Component { }
@@ -55,7 +93,8 @@ namespace EtgMultiplayer
         private bool IsClient = true;
         private int controllers;
         private readonly int[] maintenanceCalls = new int[5];
-        private void RegisterPastSceneController(Component controller) { controllers++; }
+        private void RegisterPastSceneController(Component controller)
+        { controllers++; if (controller is ArkController) pastSceneArk = (ArkController)controller; }
         private void TickTorches() { maintenanceCalls[0]++; }
         private void TickDemonFaceWater() { maintenanceCalls[1]++; }
         private void WarmEnvironmentKindsForIdsDump() { maintenanceCalls[2]++; }
@@ -65,17 +104,12 @@ namespace EtgMultiplayer
         private readonly HashSet<int> environmentFrozenIdLiveScratch = new HashSet<int>();
         private byte environmentKindsRebuiltMask;
         private bool environmentIdsDumped, environmentIdsWarmPending;
-        private int sceneScans, seeds;
-        private readonly List<Component> nativeObjects = new List<Component>();
+        private int seeds;
+        private int sceneScans { get { return UnityEngine.Object.environmentScans; } }
+        private readonly List<Component> nativeObjects = UnityEngine.Object.nativeObjects;
         private readonly List<byte[]> sent = new List<byte[]>();
         private bool sendAllowed = true;
         private bool BroadcastWorldPacket(byte[] packet) { if (!sendAllowed) return false; sent.Add(packet); return true; }
-        private void CollectEnvironmentSceneObjects<T>(List<T> target) where T : Component
-        {
-            sceneScans++;
-            target.Clear();
-            foreach (Component item in nativeObjects) if (item is T) target.Add((T)item);
-        }
         private void FreezeEnvironmentId(byte kind, Component item) { }
         private void PruneFrozenEnvironmentIds(byte kind) { }
         private void SeedEnvironmentKindIndex(byte kind) { seeds++; }
@@ -175,6 +209,10 @@ namespace EtgMultiplayer
             bool blocked;
             Check(EnvironmentIndexRebuild(EnvironmentMinor, 1f, out blocked), "cold floor seeds initial objects");
             Check(sceneScans == 1 && minorList.Count == 1, "cold floor scans exactly requested kind");
+            environmentIndexMissingUntil[999] = 999;
+            EnvironmentObjectStarted(minorList[0]);
+            Check(environmentSceneObjects.Count == 1 && minorList.Count == 1 && environmentIndexMissingUntil.Count == 1,
+                "initial scene cache seeds membership and duplicate Start preserves misses");
             for (int tick = 1; tick <= 100; tick++)
             {
                 environmentScansThisFrame = 0;
@@ -185,21 +223,44 @@ namespace EtgMultiplayer
             var spawned = new MinorBreakable();
             environmentIndexMissingUntil[spawned.GetInstanceID()] = 999;
             EnvironmentObjectStarted(spawned);
-            EnvironmentObjectStarted(spawned);
             Check(minorList.Count == 2 && environmentIndexMissingUntil.Count == 0, "dynamic start registers once and invalidates misses");
+            environmentIndexMissingUntil[999] = 999;
+            for (int repeat = 0; repeat < 10000; repeat++) EnvironmentObjectStarted(spawned);
+            Check(minorList.Count == 2 && environmentSceneObjects.Count == 2 && environmentIndexMissingUntil.Count == 1,
+                "repeated Start uses membership without invalidating negative cache");
             EnvironmentObjectStarted(new MajorBreakable());
             EnvironmentObjectStarted(new BreakableObject());
             EnvironmentObjectStarted(new FlippableCover());
             Check(majorList.Count == 1 && breakableList.Count == 1 && tableList.Count == 1, "all dynamic environment types registered");
-            minorList[0] = null;
+            Component retired = minorList[0];
+            retired.destroyed = true;
             environmentScansThisFrame = 0;
             Time.unscaledTime = 102;
             EnvironmentIndexRebuild(EnvironmentMinor, 1f, out blocked);
             Check(minorList.Count == 1 && minorList[0] == spawned, "destroyed entries pruned without scan");
+            Check(!environmentSceneObjects.Contains(retired), "destroyed membership pruned with cached list");
             environmentScansThisFrame = 0;
             Check(!EnvironmentIndexRebuild(EnvironmentMinor, 1f, out blocked) && !blocked, "cooldown does not consume budget");
             Check(EnvironmentIndexRebuild(EnvironmentMajor, 1f, out blocked), "other kind gets remaining budget");
             Check(!EnvironmentIndexRebuild(EnvironmentObject, 1f, out blocked) && blocked, "one expensive rebuild per frame");
+            var roomOnly = new MinorBreakable();
+            var room = new RoomHandler { hierarchyParent = new Transform() };
+            room.hierarchyParent.children.Add(roomOnly);
+            nativeObjects.Add(roomOnly);
+            GameManager.Instance.Dungeon.data.rooms.Add(room);
+            CollectEnvironmentSceneObjects(minorList);
+            Check(minorList.Count == 1 && minorList[0] == roomOnly && !environmentSceneObjects.Contains(spawned),
+                "room and global discovery deduplicates and replaces stale membership");
+            environmentIndexMissingUntil[999] = 999;
+            EnvironmentObjectStarted(roomOnly);
+            Check(minorList.Count == 1 && environmentIndexMissingUntil.Count == 1,
+                "scan-populated membership prevents duplicate Start invalidation");
+            TestClearEnvironmentCaches();
+            Check(environmentSceneObjects.Count == 0 && minorList.Count == 0 && majorList.Count == 0
+                && breakableList.Count == 0 && tableList.Count == 0, "floor reset clears lists and membership together");
+            EnvironmentObjectStarted(roomOnly);
+            Check(minorList.Count == 1 && environmentSceneObjects.Count == 1 && environmentIndexMissingUntil.Count == 0,
+                "Start after floor reset re-registers object and invalidates misses");
         }
         private static void TestControlToggle(byte kind, int field, float activeValue)
         {
@@ -295,6 +356,40 @@ namespace EtgMultiplayer
             pastSceneDiscoverAt = 0;
             for (int frame = 0; frame < 5; frame++) { Time.unscaledTime += 0.02f; TestDiscoveryTick(); }
             Check(controllers == 9, "late Ark activation reopens discovery");
+            pastSceneArk = null;
+            UnityEngine.Object.arkAvailable = false;
+            pastSceneDiscoverStage = 4;
+            pastSceneDiscoverAt = 0;
+            TestDiscoveryTick();
+            float retryAt = pastSceneDiscoverAt;
+            int scansBeforeRetry = UnityEngine.Object.scans;
+            Check(!float.IsInfinity(retryAt) && Math.Abs(retryAt - Time.unscaledTime - 0.5f) < 0.0001f
+                && pastSceneDiscoverStage == 4, "empty Ark scan schedules finite 0.5s retry at Ark stage");
+            Time.unscaledTime = retryAt - 0.01f;
+            TestDiscoveryTick();
+            Check(UnityEngine.Object.scans == scansBeforeRetry, "empty Ark scan does not rescan every frame");
+            Time.unscaledTime = retryAt;
+            TestDiscoveryTick();
+            Check(UnityEngine.Object.scans == scansBeforeRetry + 1 && pastSceneDiscoverAt == retryAt + 0.5f,
+                "repeated empty Ark scans retain finite retry");
+            UnityEngine.Object.arkAvailable = true;
+            Time.unscaledTime = pastSceneDiscoverAt;
+            TestDiscoveryTick();
+            Check(pastSceneArk != null && float.IsPositiveInfinity(pastSceneDiscoverAt)
+                && pastSceneDiscoverStage == 0, "late Ark object is discovered and ends retry");
+            pastSceneArk = null;
+            pastSceneViewFlags = PastSceneWire.ViewFlags.None;
+            pastSceneDiscoverStage = 4;
+            pastSceneDiscoverAt = 0;
+            TestDiscoveryTick();
+            Check(float.IsPositiveInfinity(pastSceneDiscoverAt), "Ark flag absent does not retry");
+            IsClient = false;
+            pastSceneViewFlags = PastSceneWire.ViewFlags.Ark;
+            pastSceneDiscoverStage = 4;
+            pastSceneDiscoverAt = 0;
+            TestDiscoveryTick();
+            Check(float.IsPositiveInfinity(pastSceneDiscoverAt), "host does not perform client Ark retry");
+            IsClient = true;
             for (int frame = 0; frame < 5; frame++)
             {
                 TestMaintenanceTick(0.02f);

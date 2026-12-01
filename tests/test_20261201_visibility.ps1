@@ -1,8 +1,10 @@
-param([switch]$Mutations)
+param([switch]$Mutations, [string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build/visibility-20261201-' + [Guid]::NewGuid().ToString('N'))
+$run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $project ('build/visibility-20261201-' + [Guid]::NewGuid().ToString('N')) }
+if (-not $run.StartsWith([IO.Path]::GetFullPath((Join-Path $project 'build')) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be below candidate build directory' }
+if (Test-Path -LiteralPath $run) { throw 'Fresh output required' }
 New-Item -ItemType Directory -Path $run | Out-Null
 Write-Output "VISIBILITY_OUTPUT $run"
 $mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'))
@@ -68,7 +70,8 @@ if ($Mutations) {
         @('scan-every-frame', 'Time.unscaledTime >= state.visibilityRefreshAt', 'true', 'stable visibility performs no hierarchy scans'),
         @('body-height', 'sprite.HeightOffGround = state.bodyHeight;', '', 'body height changes without visibility changes'),
         @('nested-child', 'state.visibilityHierarchyCount != hierarchyCount', 'false', 'nested attachment hidden immediately'),
-        @('gunhand', 'renderer.GetComponentInParent<GunHandController>() == null', 'true', 'GunHand and particles remain separately controlled'),
+        @('gunhand', 'ancestor.GetComponent<GunHandController>() == null', 'true', 'GunHand and particles remain separately controlled'),
+        @('inactive-gunhand', 'ancestor.GetComponent<GunHandController>() == null', '(!ancestor.gameObject.activeInHierarchy || ancestor.GetComponent<GunHandController>() == null)', 'inactive mimic cache excludes GunHand descendants'),
         @('native-hide', '|| !sprite.enabled || sprite.renderer.enabled != state.visible;', '|| !sprite.enabled;', 'native forced hide repaired'),
         @('same-count-replacement', 'Time.unscaledTime >= state.visibilityRefreshAt', 'false', 'same-count nested replacement refreshed'),
         @('geometry-depth', '|| state.visibilityDepthOffset != depthOffset', '', 'sprite frame trimmed bounds update depth'),

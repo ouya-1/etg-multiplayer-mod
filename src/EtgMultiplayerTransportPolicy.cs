@@ -59,22 +59,29 @@ namespace EtgMultiplayer
 
         internal static bool IsRealtimeState(byte opcode)
         {
-            return opcode == 0x10 || opcode == 0x30 || opcode == 0x77;
+            return opcode == 0x01 || opcode == 0x10 || opcode == 0x30 || opcode == 0x77;
         }
 
         internal static bool ContainsRealtimeState(byte[] packet, int offset, int length)
         {
             if (packet == null || offset < 0 || length < 8 || offset > packet.Length - length) return false;
+            if (!HasRealtimePacketMagic(packet, offset)) return false;
             int end = offset + length;
-            if (packet[offset + 4] == WireProtocol.MsgWorldEnvelope)
+            if (packet[offset + 4] == 0x0F)
             {
-                offset += WireProtocol.EnvelopeSize;
-                if (end - offset < 8) return false;
+                if (length < 44) return false;
+                int innerLength = packet[offset + 32] | (packet[offset + 33] << 8);
+                if (innerLength < 8 || innerLength > 1164 || innerLength != length - 36
+                    || packet[offset + 34] != 0 || packet[offset + 35] != 0) return false;
+                offset += 36;
+                if (!HasRealtimePacketMagic(packet, offset)) return false;
             }
             byte opcode = packet[offset + 4];
             if (IsRealtimeState(opcode)) return true;
-            if (opcode != 0x2C) return false;
+            if (opcode != 0x2C || end - offset > 1164 || packet[offset + 5] != 1
+                || packet[offset + 7] != 0) return false;
             int count = packet[offset + 6];
+            if (count < 2 || count > 64) return false;
             int position = offset + 8;
             bool realtime = false;
             for (int index = 0; index < count; index++)
@@ -82,11 +89,19 @@ namespace EtgMultiplayer
                 if (end - position < 2) return false;
                 int size = packet[position] | (packet[position + 1] << 8);
                 position += 2;
-                if (size < 8 || size > end - position) return false;
+                if (size < 8 || size > 1154 || size > end - position
+                    || !HasRealtimePacketMagic(packet, position)) return false;
+                if (packet[position + 4] == 0x0F || packet[position + 4] == 0x2C) return false;
                 realtime |= IsRealtimeState(packet[position + 4]);
                 position += size;
             }
             return position == end && realtime;
+        }
+
+        private static bool HasRealtimePacketMagic(byte[] packet, int offset)
+        {
+            return packet[offset] == 0x45 && packet[offset + 1] == 0x54
+                && packet[offset + 2] == 0x47 && packet[offset + 3] == 0x4D;
         }
 
         // 业务通道 -> SDK lane。P2/P3 的 Sockets adapter 在建 listen/connect 时按这张表申请 lanes。

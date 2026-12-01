@@ -44,6 +44,7 @@ namespace EtgMultiplayer
         private uint clientGunSoulRecoverySequence;
         private float clientRecoveryTimer, recoveryHandshakeTimer;
         private bool clientRecoveryDirty;
+        private readonly Dictionary<string, byte[]> failedClientRecoveryWrites = new Dictionary<string, byte[]>();
         private RecoveryFileWriter.Write clientRecoveryWrite;
         private ClientRecoveryJournal writingClientJournal;
         private byte[] writingClientJournalBytes;
@@ -226,6 +227,7 @@ namespace EtgMultiplayer
             SaveManager.SaveSlot saveSlot = SaveManager.CurrentSaveSlot;
             if (recoverySaveSlot == saveSlot) return;
             CompleteClientRecoveryWrite(true);
+            WaitForIncomeRecoveryWrite();
             ReleaseRecoveryProtection();
             availableHostCheckpoint = pendingHostCheckpoint = continuingHostCheckpoint = null;
             hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = false;
@@ -247,6 +249,7 @@ namespace EtgMultiplayer
             hostCheckpointRetry = hostCheckpointNoticeUntil = 0f;
             recoverySaveSlot = saveSlot;
             clientRecoveryPath = RecoverySlotPath("client", saveSlot);
+            RetryFailedClientRecoveryWrite(clientRecoveryPath);
             try
             {
                 bufferedClientJournal = ReadRecoveryFile(clientRecoveryPath, 2);
@@ -291,6 +294,7 @@ namespace EtgMultiplayer
         private void PrepareClientRecovery(PeerHandle target)
         {
             CompleteClientRecoveryWrite(true);
+            WaitForIncomeRecoveryWrite();
             ClearBossRevival();
             ClearChestRevival();
             SetCoopChestMode(false);
@@ -549,9 +553,20 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private enum ClientRecoverySaveResult
+        {
+            NotRequired,
+            Unavailable,
+            Pending,
+            RetryRequired,
+            Failed,
+            Durable
+        }
+
         private bool PersistClientRecovery()
         {
-            return SaveClientRecovery(true);
+            ClientRecoverySaveResult result = SaveClientRecovery(true);
+            return result == ClientRecoverySaveResult.Durable || result == ClientRecoverySaveResult.NotRequired;
         }
 
         private void MarkClientRecoveryDirty()
@@ -561,7 +576,8 @@ namespace EtgMultiplayer
 
         private bool CompleteClientRecoveryWrite(bool wait)
         {
-            if (clientRecoveryWrite == null) return true;
+            if (clientRecoveryWrite == null)
+                return clientRecoveryPath == null || !failedClientRecoveryWrites.ContainsKey(clientRecoveryPath);
             if (wait) recoveryFileWriter.Wait(clientRecoveryWrite);
             else if (!recoveryFileWriter.IsCompleted(clientRecoveryWrite)) return false;
             var write = clientRecoveryWrite;
@@ -572,12 +588,15 @@ namespace EtgMultiplayer
             writingClientJournalBytes = null;
             if (write.Error != null)
             {
+                failedClientRecoveryWrites[write.Path] = payload;
                 clientRecoveryDirty = true;
                 SetRecoveryError("Cannot save client state: " + write.Error.Message);
                 return false;
             }
+            failedClientRecoveryWrites.Remove(write.Path);
             clientRecoveryWrites++;
-            if (write.Path == clientRecoveryPath && journal.identity == participantId
+            if (write.Path == clientRecoveryPath || failedClientRecoveryWrites.Count == 0) recoveryError = "";
+            if (journal != null && write.Path == clientRecoveryPath && journal.identity == participantId
                 && journal.epoch == sessionEpoch && journal.host == ParticipantForSlot(0))
             {
                 if (availableClientJournal == null || availableClientJournal.inventory.currency != journal.inventory.currency)
@@ -590,17 +609,29 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private bool SaveClientRecovery(bool waitForWrite, bool allowDisconnected = false)
+        private void RetryFailedClientRecoveryWrite(string path)
+        {
+            byte[] payload;
+            if (!failedClientRecoveryWrites.TryGetValue(path, out payload)) return;
+            writingClientJournal = null;
+            writingClientJournalBytes = payload;
+            clientRecoveryWrite = recoveryFileWriter.Enqueue(path, 2, payload);
+            CompleteClientRecoveryWrite(true);
+        }
+
+        private ClientRecoverySaveResult SaveClientRecovery(bool waitForWrite)
         {
             CompleteClientRecoveryWrite(waitForWrite);
-            if (clientRecoveryWrite != null) return false;
-            if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted || currentFloorDescriptor == null) return true;
+            if (clientRecoveryWrite != null) return ClientRecoverySaveResult.Pending;
+            if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted)
+                return clientRecoveryPath != null && failedClientRecoveryWrites.ContainsKey(clientRecoveryPath)
+                    ? ClientRecoverySaveResult.RetryRequired : ClientRecoverySaveResult.NotRequired;
             if (applyingRecovery || npcShopPurchasing != 0 || npcWinchesterRewardAdvancing
-                || (ClientRecoveryBlocked && !(allowDisconnected && !clientRecoveryRequired
-                    && !clientHostResumeRequired && !gunSoulWorldRecovering && mySlot > 0)) || pendingLocalDrops.Count > 0
+                || ClientRecoveryBlocked || pendingLocalDrops.Count > 0 || currentFloorDescriptor == null
                 || !GameManager.HasInstance || !CanCreateEnemyDummies() || clientLoadingFloor != null
                 || lastFollowedFloor != myFloor || GameManager.Instance.PrimaryPlayer == null
-                || localVitals.sequence == 0 || ParticipantForSlot(0) == Guid.Empty) return false;
+                || localVitals.sequence == 0 || ParticipantForSlot(0) == Guid.Empty)
+                return ClientRecoverySaveResult.Unavailable;
             try
             {
                 ClientRecoveryJournal journal = CaptureClientJournal();
@@ -609,21 +640,22 @@ namespace EtgMultiplayer
                 if (same)
                     for (int i = 0; i < payload.Length; i++)
                         if (payload[i] != lastClientJournalBytes[i]) { same = false; break; }
-                if (!same)
+                if (!same || failedClientRecoveryWrites.ContainsKey(clientRecoveryPath))
                 {
                     writingClientJournal = journal;
                     writingClientJournalBytes = payload;
                     clientRecoveryWrite = recoveryFileWriter.Enqueue(clientRecoveryPath, 2, payload);
                     clientRecoveryDirty = false;
                     clientRecoveryTimer = RecoveryPersistSeconds;
-                    return CompleteClientRecoveryWrite(waitForWrite);
+                    return CompleteClientRecoveryWrite(waitForWrite) ? ClientRecoverySaveResult.Durable
+                        : clientRecoveryWrite != null ? ClientRecoverySaveResult.Pending : ClientRecoverySaveResult.Failed;
                 }
                 availableClientJournal = journal.ended ? null : journal;
                 AcknowledgeDurablePickupGrants(journal);
                 clientRecoveryDirty = false;
                 clientRecoveryTimer = RecoveryPersistSeconds;
                 recoveryError = "";
-                return true;
+                return ClientRecoverySaveResult.Durable;
             }
             catch (Exception error)
             {
@@ -638,12 +670,13 @@ namespace EtgMultiplayer
                         clientRecoveryWrite = recoveryFileWriter.Enqueue(clientRecoveryPath, 2, payload);
                         clientRecoveryDirty = false;
                         clientRecoveryTimer = RecoveryPersistSeconds;
-                        return CompleteClientRecoveryWrite(waitForWrite);
+                        return CompleteClientRecoveryWrite(waitForWrite) ? ClientRecoverySaveResult.Durable
+                            : clientRecoveryWrite != null ? ClientRecoverySaveResult.Pending : ClientRecoverySaveResult.Failed;
                     }
                     catch (Exception retryError) { error = retryError; }
                 }
                 SetRecoveryError("Cannot save client state: " + error.Message);
-                return false;
+                return ClientRecoverySaveResult.Failed;
             }
         }
 
@@ -929,26 +962,24 @@ namespace EtgMultiplayer
         private bool FlushRecoveryWrites(bool captureClient = true, bool allowDisconnected = false)
         {
             TickRecoveryReceive();
-            bool saved = CompleteClientRecoveryWrite(true);
-            if (captureClient && (clientRecoveryDirty || (IsClient && sessionStarted))) saved = SaveClientRecovery(true, allowDisconnected);
-            if (incomePersistPending) incomePersistAt = 0f;
+            CompleteClientRecoveryWrite(true);
+            ClientRecoverySaveResult result = ClientRecoverySaveResult.NotRequired;
+            if (captureClient && (clientRecoveryDirty || (IsClient && sessionStarted))) result = SaveClientRecovery(true);
+            if (result != ClientRecoverySaveResult.Failed && failedClientRecoveryWrites.Count > 0)
+                foreach (string path in new List<string>(failedClientRecoveryWrites.Keys))
+                    RetryFailedClientRecoveryWrite(path);
+            if (incomePersistPending || failedIncomeJournalBytes != null) incomePersistAt = 0f;
             TickIncomePersist(Time.unscaledTime);
-            if (incomeRecoveryWrite != null)
-            {
-                recoveryFileWriter.Wait(incomeRecoveryWrite);
-                CompleteIncomeRecoveryWrite(Time.unscaledTime);
-            }
+            WaitForIncomeRecoveryWrite();
             if (incomePersistPending && incomePersistAttempts == 0)
             {
                 incomePersistAt = 0f;
                 TickIncomePersist(Time.unscaledTime);
-                if (incomeRecoveryWrite != null)
-                {
-                    recoveryFileWriter.Wait(incomeRecoveryWrite);
-                    CompleteIncomeRecoveryWrite(Time.unscaledTime);
-                }
+                WaitForIncomeRecoveryWrite();
             }
-            return saved && !incomePersistPending && incomeRecoveryWrite == null;
+            return result != ClientRecoverySaveResult.Failed && result != ClientRecoverySaveResult.Pending
+                && failedClientRecoveryWrites.Count == 0 && failedIncomeJournalBytes == null
+                && !incomePersistPending && incomeRecoveryWrite == null;
         }
 
         private void ShutdownRecoveryWriter()

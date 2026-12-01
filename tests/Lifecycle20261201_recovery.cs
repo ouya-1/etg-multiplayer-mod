@@ -114,7 +114,6 @@ namespace EtgMultiplayer
         private void ResetCombatSession() { }
         private void ResetFloorDescriptors() { currentFloorDescriptor = null; pendingRecoveryFloor = null; }
         private void ResetSequentialPastQueue() { }
-        private void ResetIncomeState() { wallet.Reset(participantId, Guid.NewGuid()); }
         private void ResetHeartStorageSession() { }
         private object PrepareLocalClone(int floor, byte slot) { return null; }
         private void StartCoroutine(object routine) { }
@@ -278,18 +277,23 @@ namespace EtgMultiplayer
             retry.TickRemoteLeave();
             Check(retry.remoteLeavePending && retry.resetCalls == 0 && !retry.transportDestroyed
                 && retry.clientRecoveryDirty, "remote-leave-io-failure-retains-pending-owner-and-dirty-state");
-            failWrite = false;
-            retry.ClientRecoveryBlocked = true;
+            retry.sinceLastRx = 3f;
             Time.unscaledTime = 4;
             retry.TickRemoteLeave();
+            Check(retry.resetCalls == 0 && retry.remoteLeavePending && retry.failedClientRecoveryWrites.ContainsKey(retry.clientRecoveryPath),
+                "remote-leave-disconnected-retry-cannot-forget-previous-disk-failure");
+            failWrite = false;
+            retry.sinceLastRx = 0f;
+            Time.unscaledTime = 8;
+            retry.TickRemoteLeave();
             Check(retry.resetCalls == 1 && BitConverter.ToInt32(ReadRecoveryFile(retry.clientRecoveryPath, 2), 0) == 96,
-                "remote-leave-retry-can-save-after-host-heartbeat-expired");
+                "remote-leave-retries-real-write-after-capture-becomes-available");
 
             var restoring = ReceivePlugin("exit-during-restore", true);
-            restoring.ClientRecoveryBlocked = restoring.clientRecoveryRequired = true;
+            restoring.clientRecoveryRequired = true;
             restoring.LeaveMultiplayerToMainMenu();
-            Check(restoring.resetCalls == 0 && restoring.captures == 0,
-                "exit-disconnect-exception-does-not-snapshot-unfinished-native-recovery");
+            Check(restoring.resetCalls == 1 && restoring.captures == 0 && !File.Exists(restoring.clientRecoveryPath),
+                "exit-during-recovery-skips-unavailable-snapshot-and-allows-teardown");
             var stale = ReceivePlugin("remote-exit-stale", true);
             stale.HandleRemoteLeave();
             stale.wireSessionId = Guid.NewGuid();

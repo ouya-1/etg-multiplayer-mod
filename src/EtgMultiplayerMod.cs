@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.386.6";
+        public const string PluginVersion = "0.387.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -3661,9 +3661,11 @@ namespace EtgMultiplayer
                 for (int index = 0; index < renderers.Count; index++)
                 {
                     Renderer renderer = renderers[index];
-                    if (renderer != null && !(renderer is ParticleSystemRenderer)
-                        && renderer.GetComponentInParent<GunHandController>() == null)
-                        renderers[kept++] = renderer;
+                    if (renderer == null || renderer is ParticleSystemRenderer) continue;
+                    Transform ancestor = renderer.transform;
+                    while (ancestor != null && ancestor.GetComponent<GunHandController>() == null)
+                        ancestor = ancestor.parent;
+                    if (ancestor == null) renderers[kept++] = renderer;
                 }
                 renderers.RemoveRange(kept, renderers.Count - kept);
                 bool bodyChanged = state.visibilityBodyRenderers == null
@@ -7495,7 +7497,7 @@ namespace EtgMultiplayer
                 type = data[WorldEnvelopeSize + 4];
             }
             TransportOpcodePolicy receivePolicy;
-            if (type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage) return false;
+            if (type == AuthoredAudioDeliveryWire.Message) return false;
             if (EtgMultiplayerTransportPolicy.ContainsRealtimeState(data, 0, data.Length)) return true;
             if (EtgMultiplayerTransportPolicy.TryGet(type, out receivePolicy)
                 && receivePolicy.Channel == ChannelId.Control) return true;

@@ -8,6 +8,33 @@ if (-not $Out.StartsWith((Join-Path $project 'build') + '\', [StringComparison]:
 }
 $null = New-Item -ItemType Directory -Path $Out
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+foreach ($name in @('Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll')) { Add-Type -Path (Join-Path $PSHOME $name) }
+$mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'))
+$root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mod).GetRoot()
+$update = @($root.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'Update' -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })[0]
+$phases = [Collections.Generic.List[string]]::new()
+$spans = [Collections.Generic.List[int]]::new()
+$open = $null
+foreach ($statement in $update.Body.Statements) {
+    if ($statement.ToString() -match '^workGovernor.Enter\(FrameWorkGovernor\.(Phase\w+),') {
+        if ($null -ne $open) { throw 'Nested top-level governor phase.' }
+        $open = $statement
+        $phase = $Matches[1]
+    } elseif ($statement.ToString() -match '^workGovernor.Exit\(') {
+        if ($null -eq $open) { throw 'Governor exit without entry.' }
+        $phases.Add('EtgMultiplayer.FrameWorkGovernor.' + $phase)
+        $spans.Add($statement.GetLocation().GetLineSpan().EndLinePosition.Line - $open.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
+        $open = $null
+    }
+}
+if ($null -ne $open -or $phases.Count -lt 8) { throw 'Incomplete Update governor phase shape.' }
+$shape = Join-Path $Out 'quota-shape.cs'
+[IO.File]::WriteAllText($shape, 'public static partial class WorkGovernorClockBudgetTests {' +
+    'private static readonly int[] UpdatePhases = new int[] {' + ($phases -join ',') + '};' +
+    'private static readonly double[] UpdateSpans = new double[] {' + ($spans -join ',') + '};' +
+    'private const double UpdateSpanTotal = ' + ($spans | Measure-Object -Sum).Sum + '.0; }')
+[ordered]@{ phases=$phases; spans=$spans; source='src/EtgMultiplayerMod.cs'; syntheticTiming=$true } |
+    ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'quota-shape.json')
 $results = [Collections.Generic.List[object]]::new()
 foreach ($case in @(
     @('offset', 'EtgMultiplayerProjectileMotion.cs', 'SourceOffsetEstimatorTests.cs'),
@@ -15,7 +42,9 @@ foreach ($case in @(
     @('quota', 'EtgMultiplayerWorkScheduler.cs', 'WorkGovernorClockBudgetTests.cs')
 )) {
     $executable = Join-Path $Out ($case[0] + '.exe')
-    & $compiler -nologo -noconfig -utf8output -langversion:5 -r:System.dll -r:System.Core.dll "-out:$executable" (Join-Path $project ('src/' + $case[1])) (Join-Path $PSScriptRoot $case[2]) 2>&1 |
+    $inputs = @((Join-Path $project ('src/' + $case[1])), (Join-Path $PSScriptRoot $case[2]))
+    if ($case[0] -eq 'quota') { $inputs += $shape }
+    & $compiler -nologo -noconfig -utf8output -langversion:5 -r:System.dll -r:System.Core.dll "-out:$executable" @inputs 2>&1 |
         Tee-Object -FilePath (Join-Path $Out ($case[0] + '-compile.log'))
     $compiled = $LASTEXITCODE
     if ($compiled -ne 0) {

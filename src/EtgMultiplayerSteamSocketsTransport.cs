@@ -1282,7 +1282,8 @@ namespace EtgMultiplayer
             { SendsNotAttempted++; return SendResult.NotAttempted; }
             SendResult result = MapSdkSendResult(number, item.Policy.Delivery);
             bool isUnreliableState = item.Policy.Channel == ChannelId.State
-                && item.Policy.Delivery == DeliveryKind.UnreliableNoDelay;
+                && item.Policy.Delivery == DeliveryKind.UnreliableNoDelay
+                && !EtgMultiplayerTransportPolicy.ContainsRealtimeState(item.Buffer, item.Offset, item.Count);
             switch (result)
             {
                 case SendResult.Sent:

@@ -200,6 +200,12 @@ namespace EtgMultiplayer
         }
         internal bool TrySend(float now, out ulong sequence, out byte[] packet)
         {
+            if (!TryBorrowSend(now, out sequence, out packet)) return false;
+            packet = (byte[])packet.Clone();
+            return true;
+        }
+        internal bool TryBorrowSend(float now, out ulong sequence, out byte[] packet)
+        {
             sequence = 0; packet = null;
             if (!AuthoredAudioDeliveryWire.Finite(now)) return false;
             if (!opened)

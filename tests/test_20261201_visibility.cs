@@ -14,6 +14,7 @@ namespace UnityEngine
             GameObject.parentLookups++;
             for (Transform current = transform; current != null; current = current.parent)
             {
+                if (!current.gameObject.activeInHierarchy) continue;
                 T component = current.GetComponent<T>();
                 if (component != null) return component;
             }
@@ -303,6 +304,30 @@ namespace EtgMultiplayer
             Time.unscaledTime += 0.51f;
             ApplyEnemyVisibility(reparented);
             VisibilityCheck(attachment.enabled, "same-count reparent to body restores ownership");
+            EnemyState mimic = VisibilityState(false);
+            Renderer mimicHand = AddVisual(mimic.actor.transform, "mimicHand");
+            GunHandController mimicController = mimicHand.gameObject.AddComponent<GunHandController>();
+            Renderer mimicGun = AddVisual(mimicHand.transform, "mimicGun");
+            Renderer mimicOutline = AddVisual(mimicGun.transform, "BraveOutlineSprite");
+            mimic.actor.gameObject.SetActive(false);
+            VisibilityCheck(!mimicGun.gameObject.activeInHierarchy
+                && mimicGun.GetComponentInParent<GunHandController>() == null,
+                "Unity2017 parent lookup ignores inactive ancestors");
+            ApplyEnemyVisibility(mimic);
+            scans = GameObject.scans;
+            VisibilityCheck(Array.IndexOf(mimic.visibilityBodyRenderers, mimicHand) < 0
+                && Array.IndexOf(mimic.visibilityBodyRenderers, mimicGun) < 0
+                && Array.IndexOf(mimic.visibilityBodyRenderers, mimicOutline) < 0,
+                "inactive mimic cache excludes GunHand descendants");
+            mimic.visible = true;
+            plugin.ApplyEnemyPresence(mimic);
+            ApplyEnemyVisibility(mimic);
+            VisibilityCheck(mimicGun.gameObject.activeInHierarchy
+                && mimicGun.GetComponentInParent<GunHandController>() == mimicController,
+                "active mimic restores Unity2017 parent lookup");
+            VisibilityCheck(mimic.actor.sprite.renderer.enabled && !mimicHand.enabled
+                && !mimicGun.enabled && !mimicOutline.enabled && GameObject.scans == scans,
+                "inactive cached mimic wakes without enabling separately owned weapons");
             RunVisibilityChildChecks();
             RunVisibilityDepthChecks();
             RunVisibilityBodyChecks();

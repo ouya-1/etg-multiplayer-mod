@@ -973,7 +973,14 @@ namespace EtgMultiplayer
                 else if (stage == 3)
                     foreach (BulletPastRoomController controller in UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>()) RegisterPastSceneController(controller);
                 else if (IsClient && (pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0)
+                {
                     foreach (ArkController controller in UnityEngine.Object.FindObjectsOfType<ArkController>()) RegisterPastSceneController(controller);
+                    if (pastSceneArk == null)
+                    {
+                        pastSceneDiscoverStage = 4;
+                        pastSceneDiscoverAt = Time.unscaledTime + 0.5f;
+                    }
+                }
             }
             if (!pastSceneActive) return;
             if (Time.unscaledTime >= pastSceneDiagAt)

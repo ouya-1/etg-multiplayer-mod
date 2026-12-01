@@ -358,6 +358,8 @@ namespace EtgMultiplayer
         private int incomePersistAttempts;
         private float incomePersistAt;
         private RecoveryFileWriter.Write incomeRecoveryWrite;
+        private byte[] writingIncomePayload, failedIncomeJournalBytes;
+        private string failedIncomeJournalPath;
         private WalletApplication writingIncomeWallet;
         private Guid writingIncomeBranch;
         private ulong writingIncomeCommit;
@@ -1522,17 +1524,34 @@ namespace EtgMultiplayer
         private void TickIncomePersist(float now)
         {
             CompleteIncomeRecoveryWrite(now);
-            if (incomeRecoveryWrite != null || !incomePersistPending || now < incomePersistAt) return;
-            WalletApplication wallet = LocalWallet();
-            writingIncomeWallet = wallet;
-            writingIncomeBranch = wallet.BranchId;
-            writingIncomeCommit = persistCommitSeq;
-            writingIncomeCumulative = persistCumulative;
-            incomeRecoveryWrite = WriteIncomeJournal(wallet, writingIncomeCommit, writingIncomeCumulative);
+            if (incomeRecoveryWrite != null || now < incomePersistAt
+                || (!incomePersistPending && failedIncomeJournalBytes == null)) return;
+            if (incomePersistPending)
+            {
+                WalletApplication wallet = LocalWallet();
+                writingIncomeWallet = wallet;
+                writingIncomeBranch = wallet.BranchId;
+                writingIncomeCommit = persistCommitSeq;
+                writingIncomeCumulative = persistCumulative;
+                incomeRecoveryWrite = WriteIncomeJournal(wallet, writingIncomeCommit, writingIncomeCumulative);
+                wallet.MarkPersistStarted();
+            }
+            else
+            {
+                writingIncomeWallet = null;
+                writingIncomePayload = failedIncomeJournalBytes;
+                incomeRecoveryWrite = recoveryFileWriter.Enqueue(failedIncomeJournalPath, RecoveryKindIncome, writingIncomePayload);
+            }
             incomePersistPending = false;
             incomePersistInFlight = true;
             incomePersistAt = now + RecoveryPersistSeconds;
-            wallet.MarkPersistStarted();
+        }
+
+        private void WaitForIncomeRecoveryWrite()
+        {
+            if (incomeRecoveryWrite == null) return;
+            recoveryFileWriter.Wait(incomeRecoveryWrite);
+            CompleteIncomeRecoveryWrite(Time.unscaledTime);
         }
 
         private void CompleteIncomeRecoveryWrite(float now)
@@ -1543,6 +1562,25 @@ namespace EtgMultiplayer
             incomeRecoveryWrite = null;
             writingIncomeWallet = null;
             incomePersistInFlight = false;
+            if (write.Error != null)
+            {
+                failedIncomeJournalBytes = writingIncomePayload;
+                failedIncomeJournalPath = write.Path;
+                incomePersistFailures++;
+                incomePersistAttempts++;
+                incomePersistAt = now + IncomePersistRetrySeconds
+                    * (incomePersistAttempts > IncomePersistMaxAttempts ? 4f : 1f);
+            }
+            else
+            {
+                if (write.Path == failedIncomeJournalPath)
+                {
+                    failedIncomeJournalBytes = null;
+                    failedIncomeJournalPath = null;
+                }
+                incomePersistAttempts = 0;
+            }
+            writingIncomePayload = null;
             if (!ReferenceEquals(wallet, LocalWallet()) || wallet.BranchId != writingIncomeBranch)
             {
                 if (write.Error != null) LogBoth("Retired income journal write failed: " + write.Error.Message);
@@ -1550,10 +1588,6 @@ namespace EtgMultiplayer
             }
             if (write.Error != null)
             {
-                incomePersistFailures++;
-                incomePersistAttempts++;
-                incomePersistAt = now + IncomePersistRetrySeconds
-                    * (incomePersistAttempts > IncomePersistMaxAttempts ? 4f : 1f);
                 wallet.MarkPersistFailed();
                 if (incomePersistAttempts == 1 || incomePersistAttempts % 10 == 0)
                     LogBoth("Income journal write failed (" + incomePersistAttempts + "): " + write.Error.Message
@@ -1575,7 +1609,6 @@ namespace EtgMultiplayer
                 persistCumulative = wallet.InMemoryAppliedEarned;
             }
             incomePersistWrites++;
-            incomePersistAttempts = 0;
             if (IsClient) SendIncomeAck(writingIncomeCommit, AckDurable);
         }
 
@@ -1587,6 +1620,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(cumulative), 0, payload, 24, 8);
             Array.Copy(BitConverter.GetBytes(wallet.WalletRevision), 0, payload, 32, 4);
             Array.Copy(BitConverter.GetBytes((uint)participantId.GetHashCode()), 0, payload, 36, 4);
+            writingIncomePayload = payload;
             return recoveryFileWriter.Enqueue(IncomeJournalPath(), RecoveryKindIncome, payload);
         }
 
@@ -1597,6 +1631,7 @@ namespace EtgMultiplayer
         // another branch or ahead of the wallet is ignored.
         private void ReconcileIncomeJournal(WalletApplication preparedWallet = null)
         {
+            WaitForIncomeRecoveryWrite();
             WalletApplication wallet = preparedWallet ?? LocalWallet();
             byte[] payload;
             try
@@ -3037,6 +3072,7 @@ namespace EtgMultiplayer
 
         private void ResetIncomeState()
         {
+            WaitForIncomeRecoveryWrite();
             coinNamespace = 1;
             installingCoinNamespace = 0;
             replacingCoinNamespace = false;

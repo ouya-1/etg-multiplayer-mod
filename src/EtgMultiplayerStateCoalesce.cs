@@ -478,7 +478,7 @@ namespace EtgMultiplayer
         {
             if (result == SendResult.Sent || result == SendResult.BufferConsumed)
             {
-                slot.UnreliableSentThisFrame++;
+                if (!slot.HasRealtimeState) slot.UnreliableSentThisFrame++;
                 if (subCount == 1)
                 {
                     DirectRawDatagramsSent++;
@@ -497,7 +497,7 @@ namespace EtgMultiplayer
             }
             else if (result == SendResult.Dropped || result == SendResult.WouldBlock)
             {
-                slot.FrameDropTriggered = true;
+                if (!slot.HasRealtimeState) slot.FrameDropTriggered = true;
                 slot.UnreliableDroppedThisFrame++;
                 slot.UnreliableDroppedTotal++;
                 SdkDrops++;
