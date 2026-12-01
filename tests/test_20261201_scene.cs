@@ -352,10 +352,16 @@ namespace EtgMultiplayer
             Check(controllers == 4, "initial four directors discovered");
             for (int frame = 0; frame < 500; frame++) { Time.unscaledTime += 0.02f; TestDiscoveryTick(); }
             Check(UnityEngine.Object.scans == 4, "normal gameplay does not repeat global director discovery");
-            pastSceneViewFlags = PastSceneWire.ViewFlags.Ark;
-            pastSceneDiscoverAt = 0;
-            for (int frame = 0; frame < 5; frame++) { Time.unscaledTime += 0.02f; TestDiscoveryTick(); }
-            Check(controllers == 9, "late Ark activation reopens discovery");
+            var arkView = new PastSceneWire.Frame { Kind = PastSceneWire.View, Values = new float[26] };
+            arkView.Values[25] = (float)PastSceneWire.ViewFlags.Ark;
+            TestReceiveView(arkView);
+            Check(pastSceneDiscoverStage == 4 && pastSceneDiscoverAt == 0f, "Ark rising flag selects Ark discovery directly");
+            int scansBeforeArk = UnityEngine.Object.scans;
+            Time.unscaledTime += 0.02f; TestDiscoveryTick();
+            Check(controllers == 5 && UnityEngine.Object.scans == scansBeforeArk + 1,
+                "late Ark activation scans only Ark without repeating stages zero to three");
+            TestReceiveView(arkView);
+            Check(float.IsPositiveInfinity(pastSceneDiscoverAt), "unchanged Ark flag does not restart discovery");
             pastSceneArk = null;
             UnityEngine.Object.arkAvailable = false;
             pastSceneDiscoverStage = 4;

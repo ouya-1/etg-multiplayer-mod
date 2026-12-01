@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         {
             checks++;
             Time.unscaledDeltaTime = BraveTime.DeltaTime = 1f / 60f;
+            Time.timeScale = 1f;
             try { body(); Console.WriteLine("PASS " + name); }
             catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
         }
@@ -73,7 +74,7 @@ namespace EtgMultiplayer
             public byte[] packet;
             public float arrives;
         }
-        private static void SimulateJointMotion(float timeScale, bool stall)
+        private static void SimulateJointMotion(float timeScale, bool stall, float nativeCap = 1f / 30f)
         {
             EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
             Projectile native = new Projectile();
@@ -87,7 +88,8 @@ namespace EtgMultiplayer
             {
                 float wallDelta = stall && frame == 100 ? 0.25f : 1f / 60f;
                 Time.unscaledDeltaTime = wallDelta;
-                BraveTime.DeltaTime = Math.Min(wallDelta, 1f / 30f) * timeScale;
+                Time.timeScale = timeScale;
+                BraveTime.DeltaTime = Math.Min(wallDelta * timeScale, nativeCap);
                 now += wallDelta;
                 Time.unscaledTime = now;
                 Time.frameCount = frame + 1;
@@ -127,16 +129,280 @@ namespace EtgMultiplayer
                     if (frame > 150) Require(movement >= -0.005f, "steady keepalive caused periodic rebound");
                 }
             }
-            Console.WriteLine("JOINT_MOTION scale=" + timeScale + " stall=" + stall + " sent=" + sent
+            Console.WriteLine("JOINT_MOTION scale=" + timeScale + " stall=" + stall + " nativeCap=" + nativeCap + " sent=" + sent
                 + " maxError=" + maximumError + " minStep=" + minimumStep + " maxStep=" + maximumStep);
             Require(replica != null && replica.motion.Count > 1 && replica.clock.interpFrames > 0
                 && replica.clock.extrapFrames > 0, "joint test did not exercise production receive/interpolation/extrapolation");
             Require(Near(client.replicaPresentationTime, now - ProjectileMotionHistory.Delay), "shared presentation clock retained a slow-motion backlog");
             Require(sent < 40, "wall/game mismatch caused repeated drift sends");
-            Require(maximumError < 1.5f && minimumStep > -0.4f && maximumStep < 0.75f, "joint simulation exceeded bounded correction");
+            Require(maximumError < (nativeCap > 1f / 30f ? 2f : 1.5f) && minimumStep > -0.4f && maximumStep < 0.75f,
+                "joint simulation exceeded bounded correction");
         }
         public static int Main()
         {
+            Case("R1-production-gc-batch-and-latency-rise-admitted", delegate {
+                foreach (bool teammate in new bool[] { false, true })
+                    foreach (float delay in new float[] { 0.2f, 0.3f, 0.35f, 1f })
+                    foreach (float recoveryOffset in new float[] { 0f, -0.005f, -0.05f })
+                    {
+                        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                        plugin.IsClient = false;
+                        for (uint sample = 0; sample < 12; sample++)
+                            Require(plugin.ReceiveMotionPacket(teammate, 1u, sample + 1u, 10000u + sample * 50u, 20.05f + sample * 0.05f), "seed failed");
+                        for (uint sample = 12; sample < 18; sample++)
+                        {
+                            float arrival = delay == 0.35f ? 21f : 20.05f + sample * 0.05f + delay;
+                            Require(plugin.ReceiveMotionPacket(teammate, 1u, sample + 1u, 10000u + sample * 50u, arrival), "late batch blocked receive/relay");
+                            SourceOffsetEstimator estimator = teammate ? plugin.playerShotSourceOffset[2] : plugin.projectileSourceOffset;
+                            Require(estimator.Recalibrations == 0 && plugin.ReceivedHistory(teammate, 1u).Count == 8,
+                                "normal delay recalibrated or cleared history");
+                            NetworkProjectile received = teammate ? plugin.teammateShots[PlayerShotKey(2, 1u)].frame : plugin.pendingProjectiles[1u];
+                            Require(received.sequence == sample + 1u && received.clockCalibration == 0,
+                                "late batch handler allowed relay but dropped entity sample");
+                        }
+                        for (uint sample = 18; sample < 700; sample++)
+                        {
+                            float arrival = delay == 0.35f ? Math.Max(21f, 20.05f + sample * 0.05f)
+                                : 20.05f + sample * 0.05f + delay;
+                            Require(plugin.ReceiveMotionPacket(teammate, 1u, sample + 1u, 10000u + sample * 50u, arrival), "post-delay stream blocked");
+                        }
+                        SourceOffsetEstimator after = teammate ? plugin.playerShotSourceOffset[2] : plugin.projectileSourceOffset;
+                        Require(after.Recalibrations == 0 && after.RejectedAges == 0 && plugin.sourceClockAnomalies == 0,
+                            "normal latency produced anomaly or recalibration");
+                        Require(after.Confident, "sustained accepted stream never established estimator confidence");
+                        NetworkProjectile latest = teammate ? plugin.teammateShots[PlayerShotKey(2, 1u)].frame : plugin.pendingProjectiles[1u];
+                        Require(latest.sequence == 700u && latest.clockCalibration == 0 && plugin.ReceivedHistory(teammate, 1u).Count == 8,
+                            "sustained delay lost history or last entity sample");
+                        for (uint sample = 721; sample < 731; sample++)
+                        {
+                            float arrival = 20.05f + sample * 0.05f + recoveryOffset;
+                            Require(plugin.ReceiveMotionPacket(teammate, 1u, sample + 1u, 10000u + sample * 50u, arrival),
+                                "return to baseline latency blocked");
+                            after = teammate ? plugin.playerShotSourceOffset[2] : plugin.projectileSourceOffset;
+                            Require(latest.sequence == sample + 1u && latest.clockCalibration == 0
+                                && after.Recalibrations == 0 && plugin.sourceClockAnomalies == 0
+                                && plugin.ReceivedHistory(teammate, 1u).Count == 8
+                                && Near(plugin.ReceivedHistory(teammate, 1u).NewestTime, arrival),
+                                "recovery sample was rejected, retimed, or cleared history");
+                        }
+                        after = teammate ? plugin.playerShotSourceOffset[2] : plugin.projectileSourceOffset;
+                        Require(after.Recalibrations == 0 && plugin.ReceivedHistory(teammate, 1u).Count == 8
+                            && latest.sequence == 731u && latest.clockCalibration == 0 && plugin.sourceClockAnomalies == 0,
+                            "latency return cleared history");
+                    }
+            });
+            Case("R1-production-startup-delay-drop-before-confidence", delegate {
+                foreach (bool teammate in new bool[] { false, true })
+                {
+                    EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                    plugin.IsClient = false;
+                    Require(plugin.ReceiveMotionPacket(teammate, 1u, 1u, 10000u, 20.35f), "startup delayed sample rejected");
+                    Require(!(teammate ? plugin.playerShotSourceOffset[2] : plugin.projectileSourceOffset).Confident,
+                        "single delayed sample claimed mature estimate");
+                    Require(plugin.ReceiveMotionPacket(teammate, 1u, 2u, 10400u, 20.45f), "startup latency decrease rejected");
+                    SourceOffsetEstimator estimator = teammate ? plugin.playerShotSourceOffset[2] : plugin.projectileSourceOffset;
+                    Require(!estimator.Confident && estimator.Recalibrations == 0 && estimator.Samples == 2
+                        && Near(estimator.Offset, 10.05f) && plugin.ReceivedHistory(teammate, 1u).Count == 2
+                        && plugin.sourceClockAnomalies == 0, "provisional startup estimate cleared history");
+                }
+            });
+            Case("R2-production-real-timescale-ignores-capped-gc-delta", delegate {
+                EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                foreach (float scale in new float[] { 1f, 0.5f })
+                {
+                    Time.timeScale = scale;
+                    Time.unscaledDeltaTime = 1f / 60f;
+                    BraveTime.DeltaTime = Time.unscaledDeltaTime * scale;
+                    Projectile native = new Projectile();
+                    native.specRigidbody.Velocity = new Vector2(10f, 0f);
+                    NetworkProjectile state = new NetworkProjectile { id = 1u, projectile = native };
+                    PlayerShot shot = new PlayerShot { frame = new NetworkProjectile { projectile = native } };
+                    plugin.ReadHostProjectile(state);
+                    MarkHostProjectileSent(state, 10f);
+                    Time.unscaledDeltaTime = 0.25f;
+                    BraveTime.DeltaTime = 0.1f;
+                    native.transform.position = new Vector3(1f, 0f, 0f);
+                    plugin.ReadHostProjectile(state);
+                    ReadProductionPlayerVelocity(shot);
+                    Require(Near(state.velocity.x, 10f * scale) && Near(shot.frame.velocity.x, 10f * scale), "GC encoded false slowdown");
+                    Require(!PlayerShotVelocityChanged(shot.frame.velocity.x, 0f, 10f * scale, 0f), "GC demoted linear shot");
+                    state.hostKeepaliveAt = 11f;
+                    HostProjectileNeedsSend(state, 10.25f);
+                    Require(Near(state.hostAnchorVel.x, 10f * scale), "GC prediction changed sent velocity anchor");
+                }
+            });
+            Case("R2-production-gc-retains-linear-entry-real-speed-change-demotes", delegate {
+                foreach (float scale in new float[] { 1f, 0.5f })
+                {
+                    EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                    Projectile native = new Projectile();
+                    native.specRigidbody.Velocity = new Vector2(10f, 0f);
+                    PlayerShot shot = new PlayerShot { frame = new NetworkProjectile { projectile = native } };
+                    Time.timeScale = scale;
+                    Time.unscaledDeltaTime = 1f / 60f;
+                    BraveTime.DeltaTime = Time.unscaledDeltaTime * scale;
+                    ReadProductionPlayerVelocity(shot);
+                    PlayerShotProductionEntry entry = new PlayerShotProductionEntry { local = shot, modelLinear = true,
+                        modelAnchorVx = shot.frame.velocity.x, modelAnchorVy = shot.frame.velocity.y };
+                    entry.targets.Add(new PlayerShotProductionTarget { nextFrameAt = 99f });
+                    entry.targets.Add(new PlayerShotProductionTarget { nextFrameAt = 100f });
+                    Time.unscaledDeltaTime = 0.25f;
+                    BraveTime.DeltaTime = 0.1f;
+                    ReadProductionPlayerVelocity(shot);
+                    plugin.RunProductionVelocityDemotion(entry, 20.25f);
+                    Require(entry.modelLinear && plugin.playerShotModelDemotions == 0
+                        && entry.sendDecision == PlayerShotSendDecision.None,
+                        "production decision demoted linear entry after GC encoding");
+                    Require(Near(entry.targets[0].nextFrameAt, 99f) && Near(entry.targets[1].nextFrameAt, 100f),
+                        "GC demotion branch rescheduled recipients");
+                    native.specRigidbody.Velocity = new Vector2(16f, 0f);
+                    ReadProductionPlayerVelocity(shot);
+                    plugin.RunProductionVelocityDemotion(entry, 20.5f);
+                    Require(!entry.modelLinear && plugin.playerShotModelDemotions == 1
+                        && entry.sendDecision == PlayerShotSendDecision.Full,
+                        "real speed change failed to execute production demotion");
+                    Require(Near(entry.targets[0].nextFrameAt, 20.5f) && Near(entry.targets[1].nextFrameAt, 20.5f),
+                        "real speed change did not schedule full correction for every recipient");
+                }
+            });
+            Case("R2-joint-native-100ms-cap-stall", delegate { SimulateJointMotion(1f, true, 0.1f); });
+            Case("M4-production-normal-spawn-native-speed-and-same-frame-skip", delegate {
+                foreach (float scale in new float[] { 1f, 0.5f })
+                    foreach (float wallDelta in new float[] { 1f / 60f, 0.25f })
+                    {
+                        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                        Time.timeScale = scale;
+                        Time.unscaledDeltaTime = wallDelta;
+                        BraveTime.DeltaTime = Math.Min(0.1f, wallDelta * scale);
+                        Time.unscaledTime = 20.1f;
+                        Time.frameCount = 100;
+                        plugin.AdvanceReplicaPresentationClock();
+                        NetworkProjectile state = new NetworkProjectile { id = 1u, projectile = new Projectile(), velocity = new Vector2(10f * scale, 0f) };
+                        state.motion.Add(0f, 0f, 0f, 20f, 1u, 10f * scale, 0f);
+                        plugin.InitializeProductionSpawn(state);
+                        plugin.remoteProjectiles[1u] = state;
+                        float initial = state.projectile.specRigidbody.Velocity.x;
+                        Vector3 spawn = state.projectile.transform.position;
+                        Require(initial > 0f && initial * BraveTime.DeltaTime <= 10f * scale / 15f + 0.001f, "spawn first sweep exceeded cap");
+                        if (wallDelta < 0.04f) Require(Near(initial, 10f), "spawn failed to convert wall velocity to native");
+                        Require(Near(state.clientSmoothVel.x, initial) && Near(state.projectile.baseData.speed, 10f),
+                            "creation lost bounded smoothing or permanent native speed");
+                        plugin.TickProductionRemote(new List<NetworkProjectile> { state });
+                        Require(Near(state.projectile.specRigidbody.Velocity.x, initial) && state.projectile.transform.position == spawn,
+                            "normal spawn was overwritten in same frame");
+                        Camera.Before();
+                        Require(state.projectile.transform.position == spawn, "same-frame draw correction offset spawn");
+                        Camera.After();
+                        state.projectile.transform.position += new Vector3(initial * BraveTime.DeltaTime, 0f, 0f);
+                        Time.frameCount++;
+                        Time.unscaledDeltaTime = 1f / 60f;
+                        BraveTime.DeltaTime = Time.unscaledDeltaTime * scale;
+                        Time.unscaledTime += Time.unscaledDeltaTime;
+                        plugin.TickProductionRemote(new List<NetworkProjectile> { state });
+                        Require(Math.Abs(state.projectile.specRigidbody.Velocity.x * BraveTime.DeltaTime) <= 10f * scale / 30f + 0.001f,
+                            "post-spawn step unbounded");
+                    }
+            });
+            Case("M5-production-host-only-pause-keepalive-and-staggered-resume", delegate {
+                EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                Projectile native = new Projectile();
+                native.specRigidbody.Velocity = new Vector2(10f, 0f);
+                NetworkProjectile host = new NetworkProjectile { id = 1u, projectile = native };
+                MarkHostProjectileSent(host, 10f);
+                NetworkProjectile remote = new NetworkProjectile { id = 1u, projectile = new Projectile() };
+                remote.motion.Add(0f, 0f, 0f, 10f, 1u, 0f, 0f);
+                plugin.remoteProjectiles[1u] = remote;
+                uint sent = 0;
+                for (int frame = 1; frame <= 900; frame++)
+                {
+                    Time.frameCount = frame;
+                    Time.unscaledTime = 10f + frame / 60f;
+                    BraveTime.DeltaTime = 0f;
+                    Time.timeScale = 0f;
+                    plugin.ReadHostProjectile(host);
+                    if (HostProjectileNeedsSend(host, Time.unscaledTime))
+                    {
+                        MarkHostProjectileSent(host, Time.unscaledTime);
+                        byte[] packet = MotionPacket(false, 1u, ++sent, SourceClock.ToMillis(Time.unscaledTime));
+                        plugin.WriteProjectileRecord(packet, ProjectileHeaderSize, host);
+                        Time.timeScale = 1f;
+                        BraveTime.DeltaTime = 1f / 60f;
+                        plugin.HandleProjectileSnapshot(packet);
+                    }
+                    Time.timeScale = 1f;
+                    BraveTime.DeltaTime = 1f / 60f;
+                    plugin.TickProductionRemote(new List<NetworkProjectile> { remote });
+                    Require(plugin.remoteProjectiles.ContainsKey(1u), "unpaused client expired host-paused live bullet");
+                }
+                Require(sent >= 7 && sent <= 10, "host-only pause heartbeat not sparse");
+                int[] bins = new int[30];
+                for (uint id = 1; id <= 160; id++)
+                {
+                    NetworkProjectile state = new NetworkProjectile { id = id, hostPaused = true,
+                        hostSendCount = 2, hostAnchorVel = new Vector2(10f, 0f), velocity = new Vector2(10f, 0f) };
+                    for (int frame = 0; frame < bins.Length; frame++)
+                        if (HostProjectileNeedsSend(state, 30f + frame / 60f)) { bins[frame]++; break; }
+                }
+                int peak = 0, total = 0, used = 0;
+                foreach (int value in bins) { peak = Math.Max(peak, value); total += value; if (value > 0) used++; }
+                Require(total == 160 && peak <= 20 && used >= 12, "resume broadcast whole wave in one frame");
+            });
+            Case("R2-paused-newborn-first-speed-bypasses-resume-stagger", delegate {
+                EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                foreach (bool birthSent in new bool[] { false, true })
+                {
+                    Projectile native = new Projectile();
+                    native.specRigidbody.Velocity = new Vector2(10f, 0f);
+                    NetworkProjectile newborn = new NetworkProjectile { id = 31u, projectile = native };
+                    Time.timeScale = 0f;
+                    BraveTime.DeltaTime = 0f;
+                    plugin.ReadHostProjectile(newborn);
+                    if (birthSent) MarkHostProjectileSent(newborn, 10f);
+                    for (int frame = 1; frame <= 600; frame++)
+                    {
+                        bool due = HostProjectileNeedsSend(newborn, 10f + frame / 60f);
+                        if (birthSent && due) MarkHostProjectileSent(newborn, 10f + frame / 60f);
+                    }
+                    Require(newborn.hostSendCount == (birthSent ? 1 : 0), "paused heartbeats consumed newborn velocity warmup");
+                    Time.timeScale = 1f;
+                    BraveTime.DeltaTime = Time.unscaledDeltaTime = 0.006f;
+                    plugin.ReadHostProjectile(newborn);
+                    Require(HostProjectileNeedsSend(newborn, 20.006f), "newborn first speed waited for 375ms stagger");
+                    MarkHostProjectileSent(newborn, 20.006f);
+                    Require(Near(newborn.hostAnchorVel.x, 10f) && !newborn.hostPaused, "newborn resumed with stale zero anchor");
+                }
+            });
+            Case("R2-production-prepare-commit-in-one-capped-frame", delegate {
+                foreach (float scale in new float[] { 1f, 0.5f })
+                {
+                    EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                    Time.timeScale = scale;
+                    Time.unscaledDeltaTime = 0.25f;
+                    BraveTime.DeltaTime = 0.1f;
+                    Time.unscaledTime = 10.3f;
+                    Time.frameCount = 40;
+                    plugin.AdvanceReplicaPresentationClock();
+                    NetworkProjectile state = new NetworkProjectile { id = 1u, projectile = new Projectile(), velocity = new Vector2(10f * scale, 0f) };
+                    state.motion.Add(0f, 0f, 0f, 10.1f, 1u, 10f * scale, 0f);
+                    plugin.InitializeProductionSpawn(state, true);
+                    Require(plugin.CommitPreparedGroupMember(state, Time.unscaledTime), "prepared commit failed");
+                    float sweep = state.projectile.specRigidbody.Velocity.x * BraveTime.DeltaTime;
+                    Require(sweep > 0f && sweep <= 10f * scale / 15f + 0.001f, "prepare consumed first-frame cap before commit");
+                }
+            });
+            Case("M5-shared-clock-long-pause-reanchors-on-resume", delegate {
+                EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                Time.unscaledTime = 10f;
+                plugin.AdvanceReplicaPresentationClock();
+                float held = plugin.replicaPresentationTime;
+                BraveTime.DeltaTime = 0f;
+                Time.unscaledTime = 25f;
+                plugin.AdvanceReplicaPresentationClock();
+                Require(Near(plugin.replicaPresentationTime, held), "long pause advanced shared clock");
+                BraveTime.DeltaTime = 1f / 60f;
+                plugin.AdvanceReplicaPresentationClock();
+                Require(Near(plugin.replicaPresentationTime, 25f - ProjectileMotionHistory.Delay), "resume retained long stale clock");
+            });
             Case("host-straight-keepalive-and-loss-recovery", delegate {
                 NetworkProjectile state = new NetworkProjectile { velocity = new Vector2(10f, 0f) };
                 MarkHostProjectileSent(state, 10f);
@@ -178,7 +444,8 @@ namespace EtgMultiplayer
                 MarkHostProjectileSent(state, 10f);
                 BraveTime.DeltaTime = 0f;
                 state.velocity = Vector2.zero;
-                Require(!HostProjectileNeedsSend(state, 11f), "pause generated motion update");
+                Require(HostProjectileNeedsSend(state, 11f), "pause heartbeat missing");
+                MarkHostProjectileSent(state, 11f);
                 Require(Near(state.hostAnchorVel.x, 10f), "pause changed anchor velocity");
                 BraveTime.DeltaTime = 0.016f;
                 state.velocity = new Vector2(10f, 0f);
@@ -202,18 +469,21 @@ namespace EtgMultiplayer
                     native.specRigidbody.Velocity = new Vector2(10f, 0f);
                     NetworkProjectile state = new NetworkProjectile { projectile = native };
                     Time.unscaledDeltaTime = 1f / 60f;
+                    Time.timeScale = rate;
                     BraveTime.DeltaTime = Time.unscaledDeltaTime * rate;
                     plugin.ReadHostProjectile(state);
                     MarkHostProjectileSent(state, 10f);
                     BraveTime.DeltaTime = 0f;
+                    int pausedSends = 0;
                     for (int frame = 1; frame <= 900; frame++)
                     {
                         float now = 10f + frame / 60f;
                         plugin.ReadHostProjectile(state);
                         Require(state.velocity.sqrMagnitude == 0f, "paused native read published motion");
-                        Require(!HostProjectileNeedsSend(state, now), "paused host requested send/mark");
-                        Require(state.hostSendCount == 1 && Near(state.hostAnchorVel.x, 10f * rate), "pause polluted existing anchor");
+                        if (HostProjectileNeedsSend(state, now)) { MarkHostProjectileSent(state, now); pausedSends++; }
+                        Require(Near(state.hostAnchorVel.x, 10f * rate), "pause polluted existing anchor");
                     }
+                    Require(pausedSends >= 7 && pausedSends <= 9, "pause heartbeat missing or excessive");
                     MarkHostProjectileSent(state, 25f);
                     Require(Near(state.hostAnchorVel.x, 10f * rate), "zero-delta mark replaced live anchor velocity");
                     NetworkProjectile birth = new NetworkProjectile { projectile = native };
@@ -343,7 +613,7 @@ namespace EtgMultiplayer
             });
             Case("production-handlers-recover-from-invalid-first-source", delegate {
                 foreach (bool teammate in new bool[] { false, true })
-                    foreach (uint firstSource in new uint[] { 999000u, 10u, 2147484000u, 3999999999u })
+                    foreach (uint firstSource in new uint[] { 999000u, 10u, 2147484000u, 2500000000u, 3999999999u })
                     {
                         EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
                         Require(plugin.ReceiveMotionPacket(teammate, 1u, 1u, firstSource, 20f), "first source origin was absolutely restricted");
@@ -469,7 +739,7 @@ namespace EtgMultiplayer
                 }
             });
             Case("C2-sustained-clock-errors-both-signs-reanchor", delegate {
-                foreach (int jump in new int[] { -2000, 1000, 2000 })
+                foreach (int jump in new int[] { -5000, -2000, 1000, 2000, 5000 })
                 {
                     SourceOffsetEstimator estimator = new SourceOffsetEstimator();
                     estimator.Observe(10000u, 20f, 1u);
@@ -486,9 +756,8 @@ namespace EtgMultiplayer
                     if (sample <= 20)
                         Require(accepted && delayedReset.Recalibrations == 0 && delayedReset.Watermark == 10000u,
                             "one-second backward reset was not treated as possible replay");
-                    else if (sample < 23) Require(!accepted, "reset recalibrated before three forward inconsistent samples");
-                    else Require(accepted && delayedReset.Recalibrations == 1 && Near(delayedReset.Map(10150u), 21.15f),
-                        "sustained small reset did not recover after passing old watermark");
+                    else Require(accepted && delayedReset.Recalibrations == 0 && delayedReset.Map(9000u + sample * 50u) <= 20f + sample * 0.05f,
+                        "one-second lateness was rejected or abruptly recalibrated");
                 }
             });
             Case("projectile-minimum-survives-expensive-ghost-phase", delegate {
@@ -665,6 +934,7 @@ namespace EtgMultiplayer
             Case("production-shared-clock-half-speed-new-enemy-and-player", delegate {
                 EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
                 Time.unscaledDeltaTime = 1f / 60f;
+                Time.timeScale = 0.5f;
                 BraveTime.DeltaTime = Time.unscaledDeltaTime * 0.5f;
                 for (int frame = 0; frame <= 1200; frame++)
                 {
@@ -706,13 +976,15 @@ namespace EtgMultiplayer
                 PlayerShot shot = new PlayerShot { frame = new NetworkProjectile { projectile = new Projectile() } };
                 shot.frame.projectile.specRigidbody.Velocity = new Vector2(10f, 0f);
                 Time.unscaledDeltaTime = 1f / 60f;
+                Time.timeScale = 0.5f;
                 BraveTime.DeltaTime = Time.unscaledDeltaTime * 0.5f;
                 ReadProductionPlayerVelocity(shot);
                 Require(Near(shot.frame.velocity.x, 5f), "player velocity stayed in game time during slow motion");
                 Time.unscaledDeltaTime = 0.25f;
-                BraveTime.DeltaTime = 1f / 30f;
+                Time.timeScale = 1f;
+                BraveTime.DeltaTime = 0.1f;
                 ReadProductionPlayerVelocity(shot);
-                Require(Near(shot.frame.velocity.x, 10f / 7.5f), "player velocity overpredicted clamped stall");
+                Require(Near(shot.frame.velocity.x, 10f), "clamped delta changed published velocity");
             });
             Case("production-teammate-clock-and-correction-hold-during-pause", delegate {
                 foreach (bool linear in new bool[] { false, true })

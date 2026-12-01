@@ -555,7 +555,7 @@ namespace EtgMultiplayer
             Projectile projectile = shot.frame.projectile;
             tk2dBaseSprite sprite = PlayerShotSprite(projectile);
             shot.frame.velocity = projectile.specRigidbody != null ? projectile.specRigidbody.Velocity : Vector2.zero;
-            shot.frame.velocity *= Time.unscaledDeltaTime > 0f ? BraveTime.DeltaTime / Time.unscaledDeltaTime : 0f;
+            shot.frame.velocity *= BraveTime.DeltaTime > 0f ? Time.timeScale : 0f;
             if (sprite == null)
             {
                 Transform root = projectile.transform;

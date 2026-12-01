@@ -283,11 +283,11 @@ namespace EtgMultiplayer
             Check(retry.resetCalls == 0 && retry.remoteLeavePending && retry.failedClientRecoveryWrites.ContainsKey(retry.clientRecoveryPath),
                 "remote-leave-disconnected-retry-cannot-forget-previous-disk-failure");
             failWrite = false;
-            retry.sinceLastRx = 0f;
             Time.unscaledTime = 8;
             retry.TickRemoteLeave();
-            Check(retry.resetCalls == 1 && BitConverter.ToInt32(ReadRecoveryFile(retry.clientRecoveryPath, 2), 0) == 96,
-                "remote-leave-retries-real-write-after-capture-becomes-available");
+            Check(retry.resetCalls == 1 && retry.sinceLastRx == 3f
+                && BitConverter.ToInt32(ReadRecoveryFile(retry.clientRecoveryPath, 2), 0) == 96,
+                "remote-leave-retries-real-write-with-heartbeat-still-expired");
 
             var restoring = ReceivePlugin("exit-during-restore", true);
             restoring.clientRecoveryRequired = true;

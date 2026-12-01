@@ -360,6 +360,7 @@ namespace EtgMultiplayer
         private RecoveryFileWriter.Write incomeRecoveryWrite;
         private byte[] writingIncomePayload, failedIncomeJournalBytes;
         private string failedIncomeJournalPath;
+        private Guid failedIncomeJournalBranch;
         private WalletApplication writingIncomeWallet;
         private Guid writingIncomeBranch;
         private ulong writingIncomeCommit;
@@ -1525,7 +1526,8 @@ namespace EtgMultiplayer
         {
             CompleteIncomeRecoveryWrite(now);
             if (incomeRecoveryWrite != null || now < incomePersistAt
-                || (!incomePersistPending && failedIncomeJournalBytes == null)) return;
+                || (!incomePersistPending && (failedIncomeJournalBytes == null
+                    || failedIncomeJournalBranch != LocalWallet().BranchId))) return;
             if (incomePersistPending)
             {
                 WalletApplication wallet = LocalWallet();
@@ -1539,6 +1541,7 @@ namespace EtgMultiplayer
             else
             {
                 writingIncomeWallet = null;
+                writingIncomeBranch = failedIncomeJournalBranch;
                 writingIncomePayload = failedIncomeJournalBytes;
                 incomeRecoveryWrite = recoveryFileWriter.Enqueue(failedIncomeJournalPath, RecoveryKindIncome, writingIncomePayload);
             }
@@ -1566,6 +1569,7 @@ namespace EtgMultiplayer
             {
                 failedIncomeJournalBytes = writingIncomePayload;
                 failedIncomeJournalPath = write.Path;
+                failedIncomeJournalBranch = writingIncomeBranch;
                 incomePersistFailures++;
                 incomePersistAttempts++;
                 incomePersistAt = now + IncomePersistRetrySeconds
@@ -1577,6 +1581,7 @@ namespace EtgMultiplayer
                 {
                     failedIncomeJournalBytes = null;
                     failedIncomeJournalPath = null;
+                    failedIncomeJournalBranch = Guid.Empty;
                 }
                 incomePersistAttempts = 0;
             }
@@ -3166,6 +3171,13 @@ namespace EtgMultiplayer
         // checkpoint's commit number and cumulative forward.
         private void AdoptIncomeContinuation(Guid branch, ulong commitSeq, long cumulative)
         {
+            WaitForIncomeRecoveryWrite();
+            incomePersistPending = false;
+            incomePersistInFlight = false;
+            incomePersistAttempts = 0;
+            incomePersistAt = 0f;
+            persistCommitSeq = 0;
+            persistCumulative = 0;
             incomeLedger.Reset(branch);
             incomeLedger.CommitSeq = commitSeq;
             incomeLedger.TotalCommitted = cumulative;

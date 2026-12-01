@@ -13,19 +13,20 @@ namespace EtgMultiplayer
         private static int writeThread, writes, checks;
         private static string output;
         private static bool failWrite;
+        private static string failWritePath;
         private static void WriteBoundary(string path, byte kind, byte[] payload)
         {
             writeThread = Thread.CurrentThread.ManagedThreadId;
             writeEntered.Set();
             if (!allowWrite.WaitOne(5000)) throw new TimeoutException("fixture release missing");
-            if (failWrite) throw new IOException("injected disk failure");
+            if (failWrite || path == failWritePath) throw new IOException("injected disk failure");
             WriteRecoveryFileCore(path, kind, payload);
             Interlocked.Increment(ref writes);
         }
 
         private bool recoveryRuntimeEnabled = true, IsClient = true, sessionStarted = true;
         private bool applyingRecovery, npcWinchesterRewardAdvancing;
-        private bool clientRecoveryDirty, incomePersistPending, incomePersistInFlight, incomeBaselineInstalled;
+        private bool clientRecoveryDirty, clientRecoveryReloadRequired, incomePersistPending, incomePersistInFlight, incomeBaselineInstalled;
         private readonly Dictionary<string, byte[]> failedClientRecoveryWrites = new Dictionary<string, byte[]>();
         private int npcShopPurchasing, incomePersistAttempts, myFloor = 1, lastFollowedFloor = 1;
         private byte mySlot = 1;
@@ -41,6 +42,7 @@ namespace EtgMultiplayer
         private RecoveryFileWriter.Write clientRecoveryWrite, incomeRecoveryWrite;
         private byte[] writingIncomePayload, failedIncomeJournalBytes;
         private string failedIncomeJournalPath;
+        private Guid failedIncomeJournalBranch;
         private WalletApplication writingIncomeWallet;
         private WalletApplication wallet { get { return LocalWallet(); } }
         private readonly Dictionary<Guid, WalletApplication> incomeWallets = new Dictionary<Guid, WalletApplication>();
@@ -64,6 +66,7 @@ namespace EtgMultiplayer
             public bool ended;
             public int floor;
             public string address = "fixture-host";
+            public SaveManager.SaveSlot nativeSaveSlot;
             public byte[] transactions, crest;
             public Inventory inventory = new Inventory();
             public readonly HashSet<int> grants = new HashSet<int>();
@@ -102,7 +105,7 @@ namespace EtgMultiplayer
             if (!incomeWallets.TryGetValue(participantId, out current))
             {
                 current = new WalletApplication();
-                current.Reset(participantId, Guid.NewGuid());
+                current.Reset(participantId, runBranchId != Guid.Empty ? runBranchId : Guid.NewGuid());
                 incomeWallets[participantId] = current;
             }
             return current;
@@ -117,6 +120,7 @@ namespace EtgMultiplayer
         {
             captures++;
             var journal = new ClientRecoveryJournal { identity = participantId, host = host, epoch = sessionEpoch, floor = myFloor };
+            journal.nativeSaveSlot = recoverySaveSlot ?? SaveManager.CurrentSaveSlot;
             journal.inventory.currency = snapshotCurrency;
             journal.grants.UnionWith(completedPickupGrants);
             journal.transactions = NpcTradeCodec.Encode(npcTrades);
@@ -132,7 +136,14 @@ namespace EtgMultiplayer
                 writer.Write(journal.floor);
                 writer.Write(journal.transactions.Length);
                 writer.Write(journal.transactions);
+                writer.Write(journal.crest.Length);
                 writer.Write(journal.crest);
+                writer.Write(journal.identity.ToByteArray());
+                writer.Write(journal.host.ToByteArray());
+                writer.Write(journal.epoch);
+                writer.Write((int)journal.nativeSaveSlot);
+                writer.Write(journal.grants.Count);
+                foreach (int grant in journal.grants) writer.Write(grant);
                 return stream.ToArray();
             }
         }
@@ -192,6 +203,8 @@ namespace EtgMultiplayer
             GameManager.Instance = new GameManager();
             Dungeonator.Dungeon.IsGenerating = false;
             var plugin = new EtgMultiplayerPlugin();
+            SaveManager.CurrentSaveSlot = SaveManager.SaveSlot.A;
+            plugin.recoverySaveSlot = SaveManager.SaveSlot.A;
             Instance = plugin;
             plugin.clientRecoveryPath = Path.Combine(output, name + "-client.bin");
             plugin.incomePath = Path.Combine(output, name + "-income.bin");
@@ -239,6 +252,7 @@ namespace EtgMultiplayer
                 ClientSlotFailureCases();
                 IncomeFailureLatchCases();
                 IncomeBoundaryRaceCases();
+                Review2076RecoveryCases();
                 Console.WriteLine("SUMMARY checks=" + checks + " failures=0");
                 return 0;
             }

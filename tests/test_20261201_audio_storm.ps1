@@ -42,7 +42,7 @@ if ($LASTEXITCODE -ne 0) { throw "AUDIO_COMPILE_FAILED output=$out" }
 $runArgs = @()
 if ($Only) { $runArgs += "-only:$Only" }
 & $exe @runArgs 2>&1 | Tee-Object -FilePath (Join-Path $out 'run.log') |
-    Where-Object { "$_" -match '^(FAIL |SUMMARY |AUDIO_|PASS audio-(20261201|review2074|review2075))' }
+    Where-Object { "$_" -match '^(FAIL |SUMMARY |AUDIO_|PASS audio-(20261201|review2074|review2075|review2076))' }
 $testExit = $LASTEXITCODE
 Write-Output "AUDIO_OUTPUT $out"
 if ($testExit -ne 0) { throw "AUDIO_TEST_FAILED exit=$testExit" }

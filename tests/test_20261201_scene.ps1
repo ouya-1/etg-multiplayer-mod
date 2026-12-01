@@ -34,6 +34,11 @@ $pastTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText('class S
 $discovery = @($pastTree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'Time.unscaledTime >= pastSceneDiscoverAt' })
 if ($discovery.Count -ne 1) { throw 'Discovery statement not unique' }
 $members += 'private void TestDiscoveryTick() {' + $discovery[0].ToFullString() + '}'
+$applyView = (Read-Members 'EtgMultiplayerPastScene.cs' @('ApplyPastSceneFrame')) -join "`n"
+$applyTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText('class Slice {' + $applyView + '}').GetRoot()
+$view = @($applyTree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'frame.Kind == PastSceneWire.View' })
+if ($view.Count -ne 1) { throw 'View receive statement not unique' }
+$members += 'private PastSceneWire.Frame pastSceneViewFrame; private void TestReceiveView(PastSceneWire.Frame frame) {' + $view[0].ToFullString() + '}'
 $environmentTick = (Read-Members 'EtgMultiplayerEnvironment.cs' @('TickEnvironment')) -join "`n"
 $environmentTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText('class Slice {' + $environmentTick + '}').GetRoot()
 $method = @($environmentTree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })[0]

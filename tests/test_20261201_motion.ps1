@@ -20,7 +20,7 @@ $members = @('NetworkProjectile', 'RemoteProjectileCollision', 'RemoteProjectile
     'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ProjectileHeaderSize', 'ProjectileSourceOffset',
     'ProjectileRecordSize', 'MaxProjectileSnapshotRecords', 'MsgProjectileSnapshot',
     'ReadHostProjectile', 'WriteProjectileRecord', 'projectileTrailStoppingField', 'RemoteProjectileExpirySeconds', 'PendingProjectileExpirySeconds',
-    'AdvanceReplicaPresentationClock', 'replicaPresentationTime', 'replicaClockLogged')
+    'AdvanceReplicaPresentationClock', 'replicaPresentationTime', 'replicaClockLogged', 'InitialRemoteProjectileVelocity')
 foreach ($name in $members) {
     $nodes = @($root.DescendantNodes() | Where-Object {
         if ($_.Parent.Identifier.ValueText -ne 'EtgMultiplayerPlugin') { return $false }
@@ -36,7 +36,8 @@ foreach ($group in @(
     @{ file = 'EtgMultiplayerPlayerShots.cs'; names = @('HandlePlayerShots', 'ReadPlayerShotFrame', 'ValidatePlayerShotFrames',
         'PlayerShotKey', 'PlayerShotRecordSize', 'PlayerShotTerminalReplay', 'MsgPlayerShots', 'MsgPlayerShotEnds',
         'PlayerShotModel', 'LinearShotModel', 'PlayerShotModelExtrapolationLimit', 'BuildPlayerShotPacket',
-        'PlayerShotSendDecision', 'PlayerShotReplayWindow') },
+        'PlayerShotSendDecision', 'PlayerShotReplayWindow', 'PlayerShotVelocityChanged',
+        'PlayerShotModelVelocityAbsolute', 'PlayerShotModelVelocityFraction') },
     @{ file = 'EtgMultiplayerPlayerShotLease.cs'; names = @('PlayerShotHeaderSize', 'PlayerShotSourceOffset', 'IsCompletePlayerShotPacket',
         'BuildPlayerShotHeader', 'BuildPlayerShotEndsPacket', 'SourceMillisNow') },
     @{ file = 'EtgMultiplayerPlayerShotProduction.cs'; names = @('EndPlayerShotProduction', 'BuildPlayerShotProductionBatch') }
@@ -58,6 +59,17 @@ $create = @($root.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnaly
 $spawn = @($create.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax] -and $_.Identifier.ValueText -eq 'spawnPosition' })[0].Parent.Parent
 $next = @($spawn.Parent.Statements | Where-Object { $_.Span.Start -gt $spawn.Span.Start })[0]
 $null = $generated.Append("private Vector3 SampleProductionSpawn(NetworkProjectile state) { float spawnX, spawnY, spawnZ;`n").Append($spawn.ToString()).Append("`n").Append($next.ToString()).Append("`nreturn spawnPosition; }`n")
+$initial = @($create.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains 'initialVelocity' })
+if ($initial.Count -ne 1) { throw 'Expected one production initial velocity declaration.' }
+$nativeVelocity = @($create.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains 'nativeVelocity' })
+if ($nativeVelocity.Count -ne 1) { throw 'Expected one production native velocity declaration.' }
+$null = $generated.Append('private void InitializeProductionSpawn(NetworkProjectile state, bool staged = false) { Vector3 spawnPosition = SampleProductionSpawn(state); Projectile projectile = state.projectile; projectile.transform.position = spawnPosition;').Append($nativeVelocity[0].ToString()).Append("`n").Append($initial[0].ToString()).Append("`n")
+foreach ($assignment in @('state.clientSmoothVel', 'projectile.baseData.speed', 'projectile.specRigidbody.Velocity', 'state.committedFrame')) {
+    $statements = @($create.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and $_.Expression.Left.ToString() -ceq $assignment })
+    if ($statements.Count -ne 1) { throw "Expected one creation assignment: $assignment" }
+    $null = $generated.Append($statements[0].ToString()).Append("`n")
+}
+$null = $generated.Append("}`n")
 $tick = @($root.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq 'TickRemoteProjectiles' })[0]
 $clamp = @($tick.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq '!SourceClock.Legacy' })[0]
 $advance = @($tick.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'legacyReplicaClock' })[0]
@@ -71,6 +83,17 @@ $velocityStatements = @($readLocal.Body.Statements | Where-Object { $_.ToString(
 if ($velocityStatements.Count -ne 2) { throw 'Expected native velocity read and wall-time conversion.' }
 $null = $generated.Append('private static void ReadProductionPlayerVelocity(PlayerShot shot) { Projectile projectile = shot.frame.projectile;')
 foreach ($statement in $velocityStatements) { $null = $generated.Append($statement.ToString()).Append("`n") }
+$null = $generated.Append("}`n")
+$producerRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPlayerShotProduction.cs'))).GetRoot()
+$decisionMethods = @($producerRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'UpdatePlayerShotModelDecision' })
+if ($decisionMethods.Count -ne 1) { throw 'Expected one production player-shot model decision method.' }
+$velocityBranches = @($decisionMethods[0].Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Condition.Expression.ToString() -ceq 'PlayerShotVelocityChanged' })
+if ($velocityBranches.Count -ne 1) { throw 'Expected one production velocity demotion branch.' }
+$null = $generated.Append('private void RunProductionVelocityDemotion(PlayerShotProductionEntry entry, float now) {')
+foreach ($statement in $decisionMethods[0].Body.Statements) {
+    if ($statement.Span.Start -gt $velocityBranches[0].Span.Start) { break }
+    $null = $generated.Append($statement.ToString()).Append("`n")
+}
 $null = $generated.Append("}`n")
 $tickPlayer = @($playerRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickTeammateShot' })[0]
 $playerMotion = @($tickPlayer.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq '!SourceClock.Legacy && BraveTime.DeltaTime <= 0f' })

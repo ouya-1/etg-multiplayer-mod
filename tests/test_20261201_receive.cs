@@ -231,7 +231,25 @@ namespace EtgMultiplayer
                 check(IsBudgetExemptDatagram(EnvelopeCodec.Write(packet, 2, 1, 1, Guid.NewGuid(), 1)), "production wrapped exemption " + packet[4]);
             }
             check(!IsBudgetExemptDatagram(ordinary), "ordinary receives keep soft budget");
-            check(!IsBudgetExemptDatagram(Receive20261201.Packet(0xBF, 180)), "audio delivery keeps soft budget");
+            check(IsBudgetExemptDatagram(Receive20261201.Packet(0xBF, 180)), "audio delivery reaches inbox and ACK without soft-budget delay");
+            for (int opcode = 0; opcode <= byte.MaxValue; opcode++)
+            {
+                byte[] candidate = Receive20261201.Packet((byte)opcode, 32);
+                byte[] mixed = Batch(projectile, candidate);
+                bool expected = StateFrameCoalesceWire.IsAllowedSubOpcode((byte)opcode);
+                check(EtgMultiplayerTransportPolicy.ContainsRealtimeState(mixed, 0, mixed.Length) == expected,
+                    "mixed batch promotion agrees with decoder opcode " + opcode);
+                check(IsBudgetExemptDatagram(mixed) == expected, "mixed batch receive priority opcode " + opcode);
+            }
+            foreach (byte opcode in new byte[] { 0x30, 0x77 })
+            {
+                byte[] packed = Receive20261201.Packet(opcode, 68); packed[6] = 0x81;
+                foreach (byte[] invalid in new[] { Batch(projectile, packed), Batch(packed, projectile) })
+                {
+                    check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(invalid, 0, invalid.Length), "packed subpacket never promotes batch");
+                    check(!IsBudgetExemptDatagram(invalid), "packed subpacket never bypasses receive soft budget");
+                }
+            }
             foreach (int field in new[] { 0, 5, 6, 7, 10 })
             {
                 byte[] malformed = (byte[])batch.Clone(); malformed[field] = field == 6 ? (byte)1 : (byte)0xFF;

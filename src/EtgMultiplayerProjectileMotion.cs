@@ -235,8 +235,8 @@ namespace EtgMultiplayer
 
     internal struct SourceOffsetEstimator
     {
-        private double offset, sourceElapsed;
-        private int samples;
+        private double offset, sourceElapsed, minimumAge;
+        private int samples, envelopeSamples;
         private bool has;
         private int attempts;
         private int rejectedAges;
@@ -249,6 +249,7 @@ namespace EtgMultiplayer
         private double candidateMinimum;
         internal bool Has { get { return has; } }
         internal int Samples { get { return samples; } }
+        internal bool Confident { get { return envelopeSamples >= SourceClock.SeedPackets; } }
         internal float Offset { get { return has ? (float)(sourceElapsed + offset - observedSource / 1000.0) : 0f; } }
         internal uint Watermark { get { return observedSource; } }
         internal float Map(uint sourceMillis)
@@ -263,7 +264,7 @@ namespace EtgMultiplayer
 
         internal void Reset()
         {
-            offset = sourceElapsed = 0.0; samples = 0; has = false;
+            offset = sourceElapsed = minimumAge = 0.0; samples = envelopeSamples = 0; has = false;
             attempts = 0; rejectedAges = 0;
             bucket = 0; bucketStarted = observedAt = 0f; candidateAge = 0.0;
             observedSource = candidateSource = observedSequence = 0;
@@ -294,7 +295,11 @@ namespace EtgMultiplayer
             double proposedSource = sourceElapsed + sourceDelta;
             double age = receivedAt - proposedSource;
             bool recalibrated = false;
-            if (has && Math.Abs(age - offset) > SourceSampleClock.ClockAnomalyLimit - ProjectileMotionHistory.Delay)
+            double futureTolerance = SourceSampleClock.ClockAnomalyLimit
+                + (Confident ? -ProjectileMotionHistory.Delay : ProjectileMotionHistory.Delay);
+            bool futureEnvelope = has && age < minimumAge - futureTolerance;
+            if (has && !futureEnvelope && age < offset) offset = age;
+            if (has && (futureEnvelope || age - offset > 1.25))
             {
                 if (candidateSamples > 0 && (!SourceClock.IsNewer(sourceMillis, candidateSource)
                     || Math.Abs(age - candidateAge) > SourceSampleClock.ClockAnomalyLimit))
@@ -321,9 +326,12 @@ namespace EtgMultiplayer
                 for (int index = 0; index < minima.Length; index++) minima[index] = double.PositiveInfinity;
                 bucketStarted = receivedAt;
                 if (!has) offset = age;
+                minimumAge = offset;
+                envelopeSamples = 0;
                 minima[bucket] = offset;
                 has = true;
             }
+            minimumAge = Math.Min(minimumAge, age);
             float elapsed = Math.Max(0f, receivedAt - observedAt);
             int rotations = Math.Min(4, (int)Math.Max(0f, receivedAt - bucketStarted));
             for (int index = 0; index < rotations; index++)
@@ -342,6 +350,7 @@ namespace EtgMultiplayer
                 offset += Math.Max(-step, Math.Min(step, envelope - offset));
             }
             if (samples < int.MaxValue) samples++;
+            if (envelopeSamples < SourceClock.SeedPackets) envelopeSamples++;
             sourceElapsed = proposedSource;
             observedSource = sourceMillis; observedAt = receivedAt;
             if (packetSequence != 0) observedSequence = packetSequence;

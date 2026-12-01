@@ -57,7 +57,7 @@ namespace UnityEngine
         public static void Before() { if (onPreCull != null) onPreCull(main); }
         public static void After() { if (onPostRender != null) onPostRender(main); }
     }
-    public static class Time { public static float unscaledTime, unscaledDeltaTime = 1f / 60f; public static int frameCount; }
+    public static class Time { public static float unscaledTime, unscaledDeltaTime = 1f / 60f, timeScale = 1f; public static int frameCount; }
     public static class Mathf
     {
         public static float Abs(float value) { return Math.Abs(value); }
@@ -88,7 +88,7 @@ public class Projectile : Component
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public void UpdateCollisionMask() { }
 }
-public class ProjectileData { public float damage; }
+public class ProjectileData { public float damage, speed; }
 public class tk2dBaseSprite : Component { }
 public class tk2dSprite : tk2dBaseSprite { public int spriteId; public Vector3 scale; public bool FlipX, FlipY; }
 public class CustomTrailRenderer { public float lifeTime; public bool emit; }
@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         private int projectileSnapshotShapeRejected, projectileSnapshotsReceived, projectileTombstoneSkips, projectileLateCreateAttempted;
         private int shotHeaderRejected, shotFrameRejected, playerShotSnapshotsReceived, shotEndedLatchDrops;
         private int shotStaleSequenceDrops, shotDescriptionDrops, shotCapacityDrops, casingCalls;
-        private long playerShotModelExtrapFrames, playerShotModelHoldFrames;
+        private long playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotions;
         private sealed class PlayerShotOwnerLease { public int slot, floor; public uint binding; }
         private PlayerShotOwnerLease localPlayerShotOwner;
         private uint playerShotSequence;
@@ -162,6 +162,8 @@ namespace EtgMultiplayer
             public PlayerShotOwnerLease owner;
             public PlayerShotProductionContext context;
             public bool ended;
+            public bool modelLinear, modelCorrectionVisual, modelCorrectionAngle, modelCorrectionPosition;
+            public float modelAnchorVx, modelAnchorVy;
             public PlayerShotSendDecision sendDecision;
             public float replayUntil;
             public byte[] header, endHeader, record;
