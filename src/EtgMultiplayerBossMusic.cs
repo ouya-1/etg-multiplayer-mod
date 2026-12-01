@@ -341,8 +341,10 @@ namespace EtgMultiplayer
                 }
                 else if (!clientBossMusicPlaying)
                 {
-                    if (clientBossMusicVictoryEnding) gm.DungeonMusicController.EndBossMusic();
-                    else gm.DungeonMusicController.EndBossMusicNoVictory();
+                    if (clientBossMusicVictoryEnding && !clientEndingAnthemPlayed && !TimeTubeCreditsController.IsTimeTubing)
+                        gm.DungeonMusicController.EndBossMusic();
+                    else
+                        gm.DungeonMusicController.EndBossMusicNoVictory();
                     LogBoth("boss music client stopped by host state victory=" + clientBossMusicVictoryEnding);
                 }
                 clientBossMusicAppliedPlaying = clientBossMusicPlaying;

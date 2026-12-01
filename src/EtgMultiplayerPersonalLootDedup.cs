@@ -331,6 +331,17 @@ namespace EtgMultiplayer
                 || GameManager.Instance.ExtantShopTrackableGuids.Count == 0)) return false;
             List<GameObject> copy = originalExcluded != null
                 ? new List<GameObject>(originalExcluded) : new List<GameObject>();
+            Dictionary<PickupObject.ItemQuality, int> remainingAtTier = new Dictionary<PickupObject.ItemQuality, int>();
+            for (int i = 0; i < elements.Count; i++)
+            {
+                WeightedGameObject wgo = elements[i];
+                if (wgo == null || wgo.gameObject == null) continue;
+                PickupObject po = wgo.gameObject.GetComponent<PickupObject>();
+                if (po == null || copy.Contains(wgo.gameObject)) continue;
+                int count = 0;
+                remainingAtTier.TryGetValue(po.quality, out count);
+                remainingAtTier[po.quality] = count + 1;
+            }
             bool added = false;
             for (int i = 0; i < elements.Count; i++)
             {
@@ -339,6 +350,10 @@ namespace EtgMultiplayer
                 PickupObject po = wgo.gameObject.GetComponent<PickupObject>();
                 if (ShouldTeamDedupExclude(po, teamIds) && !copy.Contains(wgo.gameObject))
                 {
+                    int left = 0;
+                    remainingAtTier.TryGetValue(po.quality, out left);
+                    if (left <= 1) continue;
+                    remainingAtTier[po.quality] = left - 1;
                     copy.Add(wgo.gameObject);
                     added = true;
                 }

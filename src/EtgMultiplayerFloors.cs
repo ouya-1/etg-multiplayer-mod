@@ -962,7 +962,6 @@ namespace EtgMultiplayer
             byte arkReset = !newSession && floor.generation > myFloor && !floor.resume
                 && (!clientRecoveryRequired || clientRecoveryApplied)
                 && !clientHostResumeRequired && gm != null && gm.PrimaryPlayer != null
-                && !localDowned && !gm.PrimaryPlayer.IsGhost && gm.PrimaryPlayer.healthHaver.IsAlive
                 ? floor.arkReset : (byte)0;
             TraceFloorTransition("superseded", true);
             // A newer descriptor supersedes the old readiness waiter, not the native coroutine.
@@ -1792,7 +1791,7 @@ namespace EtgMultiplayer
                 clientArkReset = 0;
                 PlayerController arkPlayer = gm.PrimaryPlayer;
                 if (arkReset != 0 && !clientHostResumeRequired
-                    && (!clientRecoveryRequired || clientRecoveryApplied) && arkPlayer.healthHaver.IsAlive)
+                    && (!clientRecoveryRequired || clientRecoveryApplied) && arkPlayer != null)
                 {
                     if (gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
                         CapturePreArkLoadoutSnapshot();

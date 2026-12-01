@@ -664,7 +664,13 @@ namespace EtgMultiplayer
                         if (visibility != null) visibility.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
                         remoteRoomEntryDepth++;
                         hostTriggeredBossIntros.Add(actor.GetInstanceID());
-                        try { intro.TriggerSequence(GameManager.Instance.PrimaryPlayer); zone.HasTriggered = true; }
+                        try
+                        {
+                            PlayerController hp = GameManager.Instance.PrimaryPlayer;
+                            if (hp == null || hp.CurrentRoom != room || localDowned) intro.SkipWalkIn();
+                            intro.TriggerSequence(hp);
+                            zone.HasTriggered = true;
+                        }
                         finally { remoteRoomEntryDepth--; }
                         break;
                     }
@@ -698,7 +704,12 @@ namespace EtgMultiplayer
                     if (visibility != null) visibility.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
                     remoteRoomEntryDepth++;
                     hostTriggeredBossIntros.Add(actor.GetInstanceID());
-                    try { intro.TriggerSequence(GameManager.Instance.PrimaryPlayer); }
+                    try
+                    {
+                        PlayerController hp = GameManager.Instance.PrimaryPlayer;
+                        if (hp == null || hp.CurrentRoom != room || localDowned) intro.SkipWalkIn();
+                        intro.TriggerSequence(hp);
+                    }
                     finally { remoteRoomEntryDepth--; }
                     break;
                 }

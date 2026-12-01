@@ -3612,7 +3612,9 @@ namespace EtgMultiplayer
                 for (int i = 0; i < childRenderers.Length; i++)
                 {
                     Renderer r = childRenderers[i];
-                    if (r != null && !(r is ParticleSystemRenderer)) r.enabled = true;
+                    if (r != null && !(r is ParticleSystemRenderer)
+                        && r.GetComponentInParent<GunHandController>() == null)
+                        r.enabled = true;
                 }
             }
         }
@@ -5092,16 +5094,25 @@ namespace EtgMultiplayer
                         string stopEvent = null;
                         string stopEvent2 = null;
                         if (st.actor.GetComponent<BashelliskHeadController>() != null)
-                            stopEvent = "Stop_BOSS_bashellisk_move_01";
+                        {
+                            stopEvent = "Stop_BOSS_bashellisk_move_02";
+                            stopEvent2 = "Stop_BOSS_bashellisk_move_01";
+                        }
                         else if (st.actor.GetComponent<TankTreaderController>() != null)
                         {
                             stopEvent = "Stop_BOSS_tank_move_01";
                             stopEvent2 = "Stop_BOSS_tank_idle_01";
                         }
                         else if (st.actor.GetComponent<HelicopterIntroDoer>() != null)
+                        {
                             stopEvent = "Stop_boss_helicopter_loop_01";
+                            stopEvent2 = "Stop_State_Volume_Lower_01";
+                        }
                         else if (st.actor.GetComponent<MetalGearRatController>() != null)
+                        {
                             stopEvent = "Stop_BOSS_RatMech_Wizard_Spell_01";
+                            stopEvent2 = "Stop_BOSS_RatMech_Ambience_01";
+                        }
                         else if (st.actor.GetComponent<BeholsterController>() != null)
                             stopEvent = "Stop_ENM_deathray_loop_01";
                         else if (st.actor.GetComponent<BossStatueController>() != null)

@@ -1992,11 +1992,6 @@ namespace EtgMultiplayer
                     camera.SetManualControl(bossCameraLeaseSavedManual, false);
                 if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
             }
-            else if (!deathViewOwns && !gm.IsPaused && camera.ManualControl && !bossHostManualCamera)
-            {
-                camera.SetManualControl(false, false);
-                camera.StartTrackingPlayer();
-            }
             LogBoth("BOSS-CAMERA-LEASE release frames=" + bossCameraLeaseFrames
                 + " restored=" + (deathViewOwns ? (bossCameraLeaseSavedManual ? 1 : 0) : 0));
         }
@@ -2225,7 +2220,7 @@ namespace EtgMultiplayer
                 // 必然是 false —— 所以这里**不需要** `TickBossCameraLease` 那条 `clientBossIntro` 守卫，
                 // 加了也是恒真。保留位置判据：锁若已被死亡演出之类改过就不动它
                 // （与 `EtgMultiplayerBossDeathView.ClearBossDeathView` 的 `OverridePosition == applied` 同形）。
-                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual)
+                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual || !bossHostManualCamera)
                 {
                     camera.OverridePosition = bossCameraLeaseSavedPosition;
                     if (camera.ManualControl)

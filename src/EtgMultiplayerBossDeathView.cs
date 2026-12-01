@@ -173,7 +173,7 @@ namespace EtgMultiplayer
                 if (bossDeathCamera.CurrentZoomScale == bossDeathAppliedCurrentZoom)
                     bossDeathCamera.CurrentZoomScale = bossDeathSavedCurrentZoom;
             }
-            if (noOtherBossOwner && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
+            if ((owned || bossDeathView != null) && noOtherBossOwner && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
             {
                 PlayerController lp = GameManager.Instance.PrimaryPlayer;
                 if (!lp.IsGhost && lp.sprite != null && lp.sprite.renderer != null)
