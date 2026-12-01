@@ -1,6 +1,6 @@
 # 当前开发顺序
 
-当前：#2077定向修补R1–R4/M1–M6，基线`d60e1660`，15套离线门禁通过，待PR合入。C387/wire255，版本0.387.0。未实机/部署；真实Steam改善及ghosts `00:04:32`归因仍待新`PROFILE ghostParts:`日志。保留历史失败，本轮清理BLOCKED。命令与边界见[性能专题](steam-stutter-audit-20261120.md)。[兼容路线](mod-compat-roadmap.md)。
+当前：#2077定向修补R1–R4/M1–M6已由PR #2078合入`59895212`，10/10源码离线项、15套门禁通过。C387/wire255，版本0.387.0。源码已合入、实机未验，未部署；ghosts `00:04:32`归因仍待新`PROFILE ghostParts:`日志。保留历史失败，本轮清理BLOCKED。命令与边界见[性能专题](steam-stutter-audit-20261120.md)。[兼容路线](mod-compat-roadmap.md)。
 
 ## 第一梯队
 
