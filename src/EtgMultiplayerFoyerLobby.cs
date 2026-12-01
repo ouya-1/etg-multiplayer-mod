@@ -922,7 +922,26 @@ namespace EtgMultiplayer
                         && !IPAddress.IsLoopback(address) && !foyerLanAddresses.Contains(address.ToString()))
                         foyerLanAddresses.Add(address.ToString());
             }
-            catch (Exception e) { LogBoth("Local network address enumeration failed: " + e.GetType().Name); }
+            catch (Exception)
+            {
+                try
+                {
+                    foreach (System.Net.NetworkInformation.NetworkInterface ni in
+                        System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                    {
+                        if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                        foreach (System.Net.NetworkInformation.UnicastIPAddressInformation uni in
+                            ni.GetIPProperties().UnicastAddresses)
+                        {
+                            IPAddress address = uni.Address;
+                            if (address != null && address.AddressFamily == AddressFamily.InterNetwork
+                                && !IPAddress.IsLoopback(address) && !foyerLanAddresses.Contains(address.ToString()))
+                                foyerLanAddresses.Add(address.ToString());
+                        }
+                    }
+                }
+                catch (Exception e2) { LogBoth("Local network address enumeration failed: " + e2.GetType().Name); }
+            }
         }
 
         private Texture2D LobbySprite(string name, bool browser)

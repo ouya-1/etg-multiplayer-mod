@@ -114,9 +114,16 @@ namespace EtgMultiplayer
         {
             forgeHammerTargets.Clear();
             PlayerController local = GameManager.Instance.PrimaryPlayer;
-            if (IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room) forgeHammerTargets.Add(mySlot);
+            if (IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room
+                && !IsPointNearDownedTeammate(local.CenterPosition))
+                forgeHammerTargets.Add(mySlot);
             foreach (KeyValuePair<int, Peer> pair in remotePlayers)
-                if (ResolveRemoteRoom(pair.Value) == room) forgeHammerTargets.Add((byte)pair.Key);
+            {
+                if (ResolveRemoteRoom(pair.Value) != room) continue;
+                Vector2 pos;
+                if (TryCoopPosition(pair.Key, out pos) && IsPointNearDownedTeammate(pos)) continue;
+                forgeHammerTargets.Add((byte)pair.Key);
+            }
         }
 
         public static bool ForgeHammerUpdatePrefix(ForgeHammerController __instance)
@@ -242,6 +249,9 @@ namespace EtgMultiplayer
             }
             ForgeHammerController hammer = binding.Hammer;
             Vector3 position = hammer.transform.position;
+            int projCount = Math.Min(binding.ImpactProjectiles.Count, ForgeHammerWire.MaxImpactProjectiles);
+            uint[] projArray = projCount == 0 ? new uint[0] : new uint[projCount];
+            for (int p = 0; p < projCount; p++) projArray[p] = binding.ImpactProjectiles[p];
             ForgeHammerFrame frame = new ForgeHammerFrame {
                 HammerId = binding.Id, Sequence = ++binding.Sequence, SourceMillis = SourceMillisNow(),
                 RoomX = binding.Room.area.basePosition.x, RoomY = binding.Room.area.basePosition.y,
@@ -252,7 +262,7 @@ namespace EtgMultiplayer
                     | (hammer.specRigidbody.enabled ? ForgeHammerWire.BodyEnabled : 0)),
                 PositionX = position.x, PositionY = position.y, PositionZ = position.z,
                 TargetX = binding.TargetPosition.x, TargetY = binding.TargetPosition.y,
-                Projectiles = binding.ImpactProjectiles.ToArray()
+                Projectiles = projArray
             };
             for (int index = 0; index < binding.Animators.Length; index++)
             {
@@ -384,6 +394,7 @@ namespace EtgMultiplayer
                     PlayerController player = overlap.gameActor as PlayerController;
                     if (player == null || !overlap.CollideWithOthers || (player.DodgeRollIsBlink && player.IsDodgeRolling))
                         continue;
+                    if (IsPointNearDownedTeammate(player.CenterPosition)) continue;
                     Vector2 direction = overlap.UnitCenter - body.UnitCenter;
                     if (overlap.healthHaver != null)
                         overlap.healthHaver.ApplyDamage(0.5f, direction, StringTableManager.GetEnemiesString("#FORGE_HAMMER"));

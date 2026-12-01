@@ -616,7 +616,11 @@ namespace EtgMultiplayer
             NetPickup entry;
             if (!netPickupsByObject.TryGetValue(instanceId, out entry))
             {
-                if (!(pickup is NPCCellKeyItem)) return true;
+                RoomHandler pickupRoom = GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                    && GameManager.Instance.Dungeon.data != null
+                    ? pickup.transform.position.GetAbsoluteRoom() : null;
+                bool inOpenedSecret = IsOpenedSecretRoom(pickupRoom);
+                if (!(pickup is NPCCellKeyItem) && !inOpenedSecret) return true;
                 if (IsClient) return false;
                 RegisterPersonalWorldLoot(pickup, CapturePickupState(pickup), false);
                 if (!netPickupsByObject.TryGetValue(instanceId, out entry)) return false;
@@ -989,6 +993,25 @@ namespace EtgMultiplayer
             entry.position = position;
             debris.OnGrounded += delegate { AlignSharedPickup(entry); };
             TrackPickup(entry);
+            if (IsClient && GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && GameManager.Instance.Dungeon.data != null)
+            {
+                RoomHandler spawnRoom = position.GetAbsoluteRoom();
+                if (IsOpenedSecretRoom(spawnRoom))
+                {
+                    PickupObject[] locals = UnityEngine.Object.FindObjectsOfType<PickupObject>();
+                    for (int i = 0; i < locals.Length; i++)
+                    {
+                        PickupObject localDup = locals[i];
+                        if (localDup == null || localDup == pickup || localDup.IsBeingSold) continue;
+                        int localId = localDup.GetInstanceID();
+                        if (netPickupsByObject.ContainsKey(localId) || pendingLocalDrops.ContainsKey(localId)
+                            || retiredPickupObjects.Contains(localId)) continue;
+                        if (((Vector2)localDup.transform.position - position).sqrMagnitude <= 1.0f)
+                            DestroyGroundPickup(localDup, "secret-room-preplaced");
+                    }
+                }
+            }
             if (debris.Static) AlignSharedPickup(entry);
             LogBoth("PICKUP-CREATE net=" + id + " item=" + state.pickupId + " owner=" + owner
                 + " client=" + IsClient + " floor=" + (IsClient ? myFloor : hostFloorCounter));

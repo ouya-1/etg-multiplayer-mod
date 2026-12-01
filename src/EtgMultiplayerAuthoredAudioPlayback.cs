@@ -120,6 +120,23 @@ namespace EtgMultiplayer
             AuthoredAudioPlaybackPostEvent(AuthoredAudioPlaybackStop, manager);
         }
 
+        private void StopClientAuthoredAudioForEnemy(ushort ownerId, string stopEvent, string stopEvent2)
+        {
+            if (authoredAudioPlaybackEmitters.Count == 0) return;
+            foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackEmitters.Values)
+            {
+                if (emitter == null || emitter.ownerId != ownerId || emitter.gameObject == null) continue;
+                try
+                {
+                    if (stopEvent != null) AkSoundEngine.PostEvent(stopEvent, emitter.gameObject);
+                    if (stopEvent2 != null) AkSoundEngine.PostEvent(stopEvent2, emitter.gameObject);
+                    AkSoundEngine.PostEvent("Stop_ENM_attack_cancel_01", emitter.gameObject);
+                    AkSoundEngine.StopAll(emitter.gameObject);
+                }
+                catch (Exception) { }
+            }
+        }
+
         private void ClearAuthoredAudioPlayback()
         {
             authoredAudioPlaybackLease = new object();

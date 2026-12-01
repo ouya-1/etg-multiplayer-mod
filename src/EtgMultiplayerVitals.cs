@@ -697,7 +697,7 @@ namespace EtgMultiplayer
                         {
                             previous.equipText = incoming.equipText;
                             previous.equipmentRevision = incoming.equipmentRevision;
-                            if (!IsClient && !string.IsNullOrEmpty(incoming.equipText))
+                            if (!string.IsNullOrEmpty(incoming.equipText))
                                 RecordPersonalSlotEquipmentText(slot, incoming.equipText);
                             PlayerRunStats equipmentStats = GetRunStats(slot);
                             if (equipmentStats.cardItemsText != incoming.equipText)
@@ -705,7 +705,7 @@ namespace EtgMultiplayer
                                 ApplyCardItemsText(equipmentStats, incoming.equipText);
                                 equipmentStats.revision++;
                                 statsRevision++;
-                                statsTimer = 0f;
+                                MarkStatsBroadcastDirty();
                                 vitalsRevision++;
                                 vitalsBroadcastTimer = 0f;
                             }
@@ -729,7 +729,7 @@ namespace EtgMultiplayer
             if ((incoming.equipmentComplete || !string.IsNullOrEmpty(incoming.equipText))
                 && stats.cardItemsText != incoming.equipText)
                 ApplyCardItemsText(stats, incoming.equipText);
-            if (!IsClient && !string.IsNullOrEmpty(incoming.equipText))
+            if (!string.IsNullOrEmpty(incoming.equipText))
                 RecordPersonalSlotEquipmentText(slot, incoming.equipText);
             stats.revision++;
             stats.deaths += incoming.deaths - (previous != null ? previous.deaths : 0);
@@ -754,7 +754,7 @@ namespace EtgMultiplayer
                 coopLifeSendTimer = 0f;
             }
             statsRevision++;
-            statsTimer = 0f;
+            MarkStatsBroadcastDirty();
             vitalsRevision++;
             vitalsBroadcastTimer = 0f;
         }

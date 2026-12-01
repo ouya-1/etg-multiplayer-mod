@@ -1043,10 +1043,18 @@ namespace EtgMultiplayer
         // 措辞沿用 `src/EtgMultiplayerSharing.cs` 原来的那两句，不新造词。
         private string DropInfoShareHintText(PickupObject pickup)
         {
-            NetPickup entry;
-            if (pickup == null || !netPickupsByObject.TryGetValue(pickup.GetInstanceID(), out entry)
-                || entry != PrivatePickupToShare()) return "";
-            return DropInfoTextOwnerNote(entry.pendingShare ? 1 : 2, ShareKeyName());
+            if (pickup == null) return "";
+            NetPickup share = PrivatePickupToShare();
+            if (share == null) return "";
+            if (share.pickup == pickup)
+                return DropInfoTextOwnerNote(share.pendingShare ? 1 : 2, ShareKeyName());
+            PickupHighlightCandidate selected;
+            NetPickup pedEntry;
+            if (TryGetSelectedPickupHighlight(out selected) && selected.native is RewardPedestal
+                && pedestalPickups.TryGetValue((RewardPedestal)selected.native, out pedEntry)
+                && pedEntry == share)
+                return DropInfoTextOwnerNote(share.pendingShare ? 1 : 2, ShareKeyName());
+            return "";
         }
 
         private string DropInfoSelectionText()
@@ -1066,8 +1074,9 @@ namespace EtgMultiplayer
             tk2dBaseSprite shown = candidate.sprite;
             bool spriteVisible = shown != null && shown.renderer != null
                 && shown.renderer.enabled && shown.color.a > PickupHighlightMinAlpha;
+            bool isGroundCandidate = candidate.native == null || candidate.native is PickupObject;
             bool childMeshVisible = pickup != null && shown != null
-                && HasDrawnChildRenderer(pickup.transform, shown.renderer);
+                && HasDrawnChildRenderer(isGroundCandidate ? pickup.transform : shown.transform, shown.renderer);
             bool drawn = pickup != null && shown != null
                 && (spriteVisible || childMeshVisible)
                 && shown.gameObject.activeInHierarchy;

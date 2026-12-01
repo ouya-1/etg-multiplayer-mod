@@ -751,7 +751,9 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PickupObject) });
             if (pedestalDoMimic != null)
             {
-                harmony.Patch(pedestalDoMimic, postfix: new HarmonyMethod(hooks, "HostPedestalMimicFlagPostfix"));
+                harmony.Patch(pedestalDoMimic,
+                    prefix: new HarmonyMethod(hooks, "ClientBlockPedestalMimicPrefix"),
+                    postfix: new HarmonyMethod(hooks, "HostPedestalMimicFlagPostfix"));
             }
             MethodInfo chestForceUnlock = AccessTools.Method(typeof(Chest), "ForceUnlock", Type.EmptyTypes);
             if (chestForceUnlock != null)
@@ -4419,6 +4421,12 @@ namespace EtgMultiplayer
             }
         }
 
+        private static bool ClientBlockPedestalMimicPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
         private static void HostPedestalMimicFlagPostfix()
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -5111,71 +5119,81 @@ namespace EtgMultiplayer
                         StaticReferenceManager.AllEnemies.Remove(st.actor);
                 }
                 catch (Exception) { }
-                RemoveClientMimicChestAt(st.actor);
+                RemoveClientMimicChestAt(st.actor, st.wireId);
             }
         }
 
-        private static void RemoveClientMimicChestAt(AIActor mimic)
+        private readonly HashSet<int> cleanedClientMimicIds = new HashSet<int>();
+        private const string PedestalMimicGuid = "796a7ed4ad804984859088fc91672c7f";
+
+        private void RemoveClientMimicChestAt(AIActor mimic, int wireId = -1)
         {
             if (mimic == null || !GameManager.HasInstance || GameManager.Instance.Dungeon == null) return;
+            if (wireId >= 0 && !cleanedClientMimicIds.Add(wireId)) return;
+            if (mimic.GetComponent<WallMimicController>() != null) return;
             RoomHandler room = mimic.ParentRoom ?? mimic.GetAbsoluteParentRoom();
             if (room == null) return;
             System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> interactables = room.GetRoomInteractables();
             if (interactables == null) return;
-            Chest bestMimic = null;
-            float bestMimicDistSq = float.MaxValue;
-            Chest bestNearby = null;
-            float bestNearbyDistSq = 36f;
+            bool isPedestalMimic = mimic.EnemyGuid == PedestalMimicGuid;
             Vector2 pos = mimic.specRigidbody != null && mimic.specRigidbody.HitboxPixelCollider != null
                 ? mimic.CenterPosition
                 : (mimic.sprite != null ? mimic.sprite.WorldCenter : (Vector2)mimic.transform.position);
-            for (int i = 0; i < interactables.Count; i++)
+            if (!isPedestalMimic)
             {
-                Chest c = interactables[i] as Chest;
-                if (c == null || c.pickedUp || c.IsOpen || c.IsBroken) continue;
-                float d2 = (c.sprite != null ? (c.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)c.transform.position - pos).sqrMagnitude);
-                // A Mimic can chase players across the entire room before dying, so any un-opened
-                // IsMimic chest in the same room should be matched regardless of distance.
-                if (c.IsMimic && d2 < bestMimicDistSq) { bestMimicDistSq = d2; bestMimic = c; }
-                else if (d2 < bestNearbyDistSq) { bestNearbyDistSq = d2; bestNearby = c; }
-            }
-            Chest best = bestMimic ?? bestNearby;
-            if (best != null)
-            {
-                try
+                Chest bestMimic = null;
+                float bestMimicDistSq = float.MaxValue;
+                Chest bestNearby = null;
+                float bestNearbyDistSq = 2.25f; // <= 1.5 tiles around spawn position
+                for (int i = 0; i < interactables.Count; i++)
                 {
-                    if (best.specRigidbody != null && best.specRigidbody.PrimaryPixelCollider != null
-                        && GameManager.Instance.Dungeon.data != null)
+                    Chest c = interactables[i] as Chest;
+                    if (c == null || c.pickedUp || c.IsOpen || c.IsBroken) continue;
+                    float d2 = (c.sprite != null ? (c.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)c.transform.position - pos).sqrMagnitude);
+                    if (c.IsMimic && d2 < bestMimicDistSq) { bestMimicDistSq = d2; bestMimic = c; }
+                    else if (d2 < bestNearbyDistSq) { bestNearbyDistSq = d2; bestNearby = c; }
+                }
+                Chest best = bestMimic ?? bestNearby;
+                if (best != null)
+                {
+                    try
                     {
-                        IntVector2 bl = best.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
-                        IntVector2 tr = best.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
-                        for (int x = bl.x; x <= tr.x; x++)
-                            for (int y = bl.y; y <= tr.y; y++)
-                                if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
-                                    GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
+                        if (best.specRigidbody != null && best.specRigidbody.PrimaryPixelCollider != null
+                            && GameManager.Instance.Dungeon.data != null)
+                        {
+                            IntVector2 bl = best.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                            IntVector2 tr = best.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                            for (int x = bl.x; x <= tr.x; x++)
+                                for (int y = bl.y; y <= tr.y; y++)
+                                    if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
+                                        GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
+                        }
                     }
+                    catch (Exception) { }
+                    try
+                    {
+                        best.pickedUp = true;
+                        room.DeregisterInteractable(best);
+                        best.DeregisterChestOnMinimap();
+                        UnityEngine.Object.Destroy(best.gameObject);
+                    }
+                    catch (Exception) { }
+                    return;
                 }
-                catch (Exception) { }
-                try
-                {
-                    best.pickedUp = true;
-                    room.DeregisterInteractable(best);
-                    UnityEngine.Object.Destroy(best.gameObject);
-                }
-                catch (Exception) { }
-                return;
             }
-            // Sibling of #20261129-10: Pedestal Mimics (RewardPedestal.IsMimic) can also leave an
-            // un-transformed RewardPedestal interactable on client when the Mimic dies.
-            RewardPedestal bestPedestal = null;
+            RewardPedestal bestPedMimic = null;
             float bestPedDistSq = float.MaxValue;
+            RewardPedestal bestPedNearby = null;
+            float bestPedNearbySq = 2.25f;
             for (int i = 0; i < interactables.Count; i++)
             {
                 RewardPedestal p = interactables[i] as RewardPedestal;
-                if (p == null || p.pickedUp || !p.IsMimic) continue;
+                if (p == null || p.pickedUp) continue;
                 float d2 = (p.sprite != null ? (p.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)p.transform.position - pos).sqrMagnitude);
-                if (d2 < bestPedDistSq) { bestPedDistSq = d2; bestPedestal = p; }
+                if (p.IsMimic && d2 < bestPedDistSq) { bestPedDistSq = d2; bestPedMimic = p; }
+                else if (d2 < bestPedNearbySq) { bestPedNearbySq = d2; bestPedNearby = p; }
             }
+            RewardPedestal bestPedestal = bestPedMimic ?? bestPedNearby;
             if (bestPedestal == null) return;
             try
             {

@@ -916,6 +916,22 @@ namespace EtgMultiplayer
                 harmony.Patch(projTrapTrigger,
                     prefix: new HarmonyMethod(hooks.GetMethod("ProjectileTrapRescueGuardPrefix")));
 
+            Type trapStateType = ChallengeTrapPhase != null
+                ? ChallengeTrapPhase.FieldType
+                : AccessTools.Inner(typeof(BasicTrapController), "State");
+            MethodInfo pitTrapBeginState = trapStateType != null
+                ? AccessTools.Method(typeof(PitTrapController), "BeginState", new Type[] { trapStateType })
+                : null;
+            if (pitTrapBeginState != null)
+                harmony.Patch(pitTrapBeginState,
+                    prefix: new HarmonyMethod(hooks.GetMethod("PitTrapBeginStateRescuePrefix")));
+
+            MethodInfo pathingTrapDamage = AccessTools.Method(typeof(PathingTrapController), "Damage",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(float), typeof(float) });
+            if (pathingTrapDamage != null)
+                harmony.Patch(pathingTrapDamage,
+                    prefix: new HarmonyMethod(hooks.GetMethod("PathingTrapDamageRescueGuardPrefix")));
+
             MethodInfo mineCartSwitchCollision = AccessTools.Method(typeof(MineCartSwitch), "HandleRigidbodyCollision",
                 new Type[] { typeof(CollisionData) });
             if (mineCartSwitchCollision != null)
@@ -1207,8 +1223,17 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(CartTurretController), "m_parentRoom");
         private static readonly FieldInfo CartTurretTargetField =
             AccessTools.Field(typeof(CartTurretController), "m_targetPlayer");
+        private static readonly FieldInfo CartTurretActiveEnvField =
+            AccessTools.Field(typeof(CartTurretController), "m_active");
+        private static readonly FieldInfo CartTurretAwakeEnvField =
+            AccessTools.Field(typeof(CartTurretController), "m_awakeTimer");
+        private static readonly FieldInfo CartTurretFireEnvField =
+            AccessTools.Field(typeof(CartTurretController), "m_fireTimer");
+        private static readonly MethodInfo CartTurretFireBulletMethod =
+            AccessTools.Method(typeof(CartTurretController), "FireBullet",
+                new Type[] { typeof(Transform), typeof(float), typeof(string) });
 
-        private bool IsTrapNearDownedTeammate(Vector2 trapPos)
+        private bool IsPointNearDownedTeammate(Vector2 pos)
         {
             if (!sessionStarted) return false;
             const float SuppressRadiusSq = 2.6f * 2.6f;
@@ -1216,10 +1241,44 @@ namespace EtgMultiplayer
             {
                 if (!IsCoopDown(slot)) continue;
                 Vector2 downPos;
-                if (TryCoopPosition(slot, out downPos) && (downPos - trapPos).sqrMagnitude <= SuppressRadiusSq)
+                if (TryCoopPosition(slot, out downPos) && (downPos - pos).sqrMagnitude <= SuppressRadiusSq)
                     return true;
             }
             return false;
+        }
+
+        private bool IsTrapNearDownedTeammate(Vector2 trapPos)
+        {
+            return IsPointNearDownedTeammate(trapPos);
+        }
+
+        private bool IsSegmentNearDownedTeammate(Vector2 start, Vector2 end)
+        {
+            if (!sessionStarted) return false;
+            const float SuppressRadiusSq = 2.6f * 2.6f;
+            Vector2 seg = end - start;
+            float segLenSq = seg.sqrMagnitude;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (!IsCoopDown(slot)) continue;
+                Vector2 downPos;
+                if (!TryCoopPosition(slot, out downPos)) continue;
+                float t = segLenSq > 0.0001f ? Mathf.Clamp01(Vector2.Dot(downPos - start, seg) / segLenSq) : 0f;
+                Vector2 closest = start + seg * t;
+                if ((downPos - closest).sqrMagnitude <= SuppressRadiusSq)
+                    return true;
+            }
+            return false;
+        }
+
+        private bool ShouldSuppressTrapDamageForRescue(HealthHaver health, string sourceName, DamageCategory category)
+        {
+            if (!sessionStarted || health == null) return false;
+            PlayerController player = health.GetComponent<PlayerController>();
+            if (player == null) return false;
+            bool isTrapDamage = category == DamageCategory.Environment
+                || (!string.IsNullOrEmpty(sourceName) && string.Equals(sourceName, StringTableManager.GetEnemiesString("#TRAP"), StringComparison.Ordinal));
+            return isTrapDamage && IsPointNearDownedTeammate(player.CenterPosition);
         }
 
         private static readonly FieldInfo SimpleTurretParentRoomField =
@@ -1230,7 +1289,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null) return true;
             if (__0.GetComponent<PlayerController>() != null
-                && plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
+                && (plugin.IsPointNearDownedTeammate(__0.UnitCenter)
+                    || plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position)))
                 return false;
             return true;
         }
@@ -1240,6 +1300,32 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             if (plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
+                return false;
+            Vector2 origin = __instance.shootPoint != null
+                ? (Vector2)__instance.shootPoint.position
+                : (Vector2)__instance.transform.position;
+            Vector2 dir = DungeonData.GetIntVector2FromDirection(__instance.shootDirection).ToVector2();
+            if (plugin.IsSegmentNearDownedTeammate(origin, origin + dir * 24f))
+                return false;
+            return true;
+        }
+
+        public static bool PitTrapBeginStateRescuePrefix(PitTrapController __instance, object __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null) return true;
+            if (Convert.ToInt32(__0) == 2 && plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
+                return false;
+            return true;
+        }
+
+        public static bool PathingTrapDamageRescueGuardPrefix(PathingTrapController __instance, SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null) return true;
+            if (__0.gameActor is PlayerController
+                && (plugin.IsPointNearDownedTeammate(__0.UnitCenter)
+                    || plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position)))
                 return false;
             return true;
         }
@@ -1282,30 +1368,65 @@ namespace EtgMultiplayer
             RoomHandler parentRoom = CartTurretParentRoomField != null
                 ? CartTurretParentRoomField.GetValue(__instance) as RoomHandler : null;
             if (parentRoom == null) return true;
-            bool anyLivingInRoom = false;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            PlayerController host = gm != null ? gm.PrimaryPlayer : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
+            PlayerController host = gm.PrimaryPlayer;
             if (host != null && !host.healthHaver.IsDead && !host.IsGhost && host.CurrentRoom == parentRoom)
-                anyLivingInRoom = true;
-            if (!anyLivingInRoom)
+                return true;
+
+            Vector2 turretPos = __instance.transform.position;
+            bool hasRemoteTarget = false;
+            Vector2 bestTargetPos = Vector2.zero;
+            float bestDistSq = float.MaxValue;
+            foreach (KeyValuePair<int, Peer> kv in plugin.remotePlayers)
             {
-                for (int slot = 1; slot <= MaxPeers; slot++)
+                Peer peer = kv.Value;
+                if (peer == null || !peer.hasPos || peer.floor != plugin.hostFloorCounter
+                    || plugin.IsCoopDown(kv.Key)) continue;
+                RoomHandler peerRoom = gm.Dungeon.data.GetAbsoluteRoomFromPosition(
+                    ((Vector2)peer.netPos).ToIntVector2(VectorConversions.Floor));
+                if (peerRoom != parentRoom) continue;
+                Vector2 aimPos = peer.netPos;
+                PlayerVitals vitals;
+                if (plugin.playerVitals.TryGetValue(kv.Key, out vitals)) aimPos += vitals.hitboxOffset;
+                float distSq = (aimPos - turretPos).sqrMagnitude;
+                if (distSq < bestDistSq)
                 {
-                    if (plugin.IsCoopDown(slot)) continue;
-                    Vector2 pos;
-                    if (plugin.TryCoopPosition(slot, out pos) && pos.GetAbsoluteRoom() == parentRoom)
-                    {
-                        anyLivingInRoom = true;
-                        break;
-                    }
+                    bestDistSq = distSq;
+                    bestTargetPos = aimPos;
+                    hasRemoteTarget = true;
                 }
             }
-            if (!anyLivingInRoom)
+
+            if (!hasRemoteTarget)
             {
                 if (CartTurretTargetField != null) CartTurretTargetField.SetValue(__instance, null);
                 return false;
             }
-            return true;
+
+            object activeObj = CartTurretActiveEnvField != null ? CartTurretActiveEnvField.GetValue(__instance) : null;
+            if (!(activeObj is bool) || !(bool)activeObj)
+                return false;
+
+            object awakeObj = CartTurretAwakeEnvField != null ? CartTurretAwakeEnvField.GetValue(__instance) : null;
+            float awake = awakeObj is float ? (float)awakeObj - BraveTime.DeltaTime : 0f;
+            if (CartTurretAwakeEnvField != null) CartTurretAwakeEnvField.SetValue(__instance, awake);
+            if (awake > 0f) return false;
+
+            float angle = BraveMathCollege.Atan2Degrees(bestTargetPos - turretPos);
+            if (!float.IsNaN(angle) && !float.IsInfinity(angle))
+            {
+                __instance.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+                object fireObj = CartTurretFireEnvField != null ? CartTurretFireEnvField.GetValue(__instance) : null;
+                float fireTimer = fireObj is float ? (float)fireObj - BraveTime.DeltaTime : 0f;
+                if (fireTimer <= 0f && CartTurretFireBulletMethod != null && __instance.BarrelTransform != null)
+                {
+                    CartTurretFireBulletMethod.Invoke(__instance, new object[] { __instance.BarrelTransform, angle, "default" });
+                    fireTimer = __instance.TimeBetweenShots;
+                }
+                if (CartTurretFireEnvField != null) CartTurretFireEnvField.SetValue(__instance, fireTimer);
+            }
+            return false;
         }
 
         public static bool BasicTrapTriggerTrapPrefix(BasicTrapController __instance, SpeculativeRigidbody __0, out bool __state)
@@ -1316,12 +1437,20 @@ namespace EtgMultiplayer
                 ? (float)ChallengeTrapDisabledTimer.GetValue(__instance) : 0f;
             __state = state == 0 && disabled <= 0f;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsRegularBasicTrap(__instance)) return true;
-            if (__instance != null && plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (__instance != null && (plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position)
+                || (__0 != null && __0.gameActor is PlayerController && plugin.IsPointNearDownedTeammate(__0.UnitCenter))))
             {
+                if (__instance.triggerMethod == BasicTrapController.TriggerMethod.Timer && ChallengeTrapTriggerTimer != null)
+                {
+                    object curObj = ChallengeTrapTriggerTimer.GetValue(__instance);
+                    float cur = curObj is float ? (float)curObj : 0f;
+                    ChallengeTrapTriggerTimer.SetValue(__instance, Mathf.Max(cur, 1.5f));
+                }
                 __state = false;
                 return false;
             }
+            if (!plugin.IsRegularBasicTrap(__instance)) return true;
             if (plugin.replayingTrap) return true;
             if (__0 != null)
             {
@@ -2334,8 +2463,9 @@ namespace EtgMultiplayer
         public static bool MinorProjectileCollisionPrefix(MinorBreakable __instance, SpeculativeRigidbody otherRigidbody)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || __instance == null || otherRigidbody == null) return true;
-            if (!plugin.IsClient && otherRigidbody.gameActor == null && plugin.IsRemotePlayerBody(otherRigidbody))
+            if (plugin == null || !plugin.sessionStarted || __instance == null || otherRigidbody == null
+                || __instance.IsBroken) return true;
+            if (!plugin.IsClient && otherRigidbody.gameActor == null && plugin.IsRemoteTargetBody(otherRigidbody))
             {
                 // Remote client shadow rigidbodies have gameActor == null, which would bypass
                 // MinorBreakable.OnPreCollision's isInvulnerableToGameActors / isImpermeableToGameActors
@@ -2345,7 +2475,7 @@ namespace EtgMultiplayer
                     PhysicsEngine.SkipCollision = true;
                     return false;
                 }
-                if (__instance.isInvulnerableToGameActors || __instance.GetComponent<KickableObject>() != null)
+                if (__instance.isInvulnerableToGameActors || FindKickable(__instance) != null)
                     return false;
             }
             Projectile projectile = otherRigidbody.projectile;
@@ -4003,6 +4133,38 @@ namespace EtgMultiplayer
             plugin.NotifyCompatChestReconnectOpenChanged(id, true);
         }
 
+        private bool TryReplayChestMimicTransformed(int id, Vector2 position)
+        {
+            if (IsChestCarrySourceTerminal(id)) return true;
+            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
+            if (chest == null) return true;
+            try
+            {
+                if (chest.specRigidbody != null && chest.specRigidbody.PrimaryPixelCollider != null
+                    && GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null)
+                {
+                    IntVector2 bl = chest.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                    IntVector2 tr = chest.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                    for (int x = bl.x; x <= tr.x; x++)
+                        for (int y = bl.y; y <= tr.y; y++)
+                            if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
+                                GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                chest.pickedUp = true;
+                RoomHandler room = chest.transform.position.GetAbsoluteRoom();
+                if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
+                chest.DeregisterChestOnMinimap();
+                UnityEngine.Object.Destroy(chest.gameObject);
+            }
+            catch (Exception) { }
+            return true;
+        }
+
         private bool TryReplayChestOpen(int id, Vector2 position)
         {
             if (IsChestCarrySourceTerminal(id)) return true;
@@ -5122,6 +5284,8 @@ namespace EtgMultiplayer
             if (kind == EnvironmentChest && IsChestFuseStatus(packet[24]))
                 return TryReplayChestFuse(id, position, packet[24]);
             if (kind == EnvironmentChest && packet[24] == EnvironmentBroken && (packet[27] & 4) != 0) return true;
+            if (kind == EnvironmentChest && packet[24] == EnvironmentBroken && (packet[27] & 4) == 0)
+                return TryReplayChestMimicTransformed(id, position);
             if (kind == EnvironmentTrap)
             {
                 BasicTrapController trap = FindTrap(id, position);

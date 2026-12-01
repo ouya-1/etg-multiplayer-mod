@@ -125,7 +125,8 @@ namespace EtgMultiplayer
             if (pickup.armorAmount > 0f) return false;        // 机器人的心是护甲（台账 §1187）
             if (pickup.healAmount <= 0f) return false;
             if (player.healthHaver == null) return false;
-            if (player.healthHaver.GetCurrentHealthPercentage() < 1f) return false;
+            // Use negated >= 1f so Robot (0f / 0f = NaN, where NaN < 1f is false) cannot bypass!
+            if (!(player.healthHaver.GetCurrentHealthPercentage() >= 1f)) return false;
             return true;
         }
 
@@ -198,7 +199,8 @@ namespace EtgMultiplayer
             if (slot >= EtgMultiplayerHeartStorageWire.MaxSlots) { heartDepositsRejected++; return; }
             NetPickup entry = null;
             if (pickupNetId != 0 && (!netPickupsById.TryGetValue((int)pickupNetId, out entry)
-                || entry == null || entry.claimed || !(entry.pickup is HealthPickup)))
+                || entry == null || entry.claimed || !(entry.pickup is HealthPickup)
+                || (entry.owner != Guid.Empty && entry.owner != ParticipantForSlot(slot))))
             {
                 heartDepositsRejected++;
                 return;

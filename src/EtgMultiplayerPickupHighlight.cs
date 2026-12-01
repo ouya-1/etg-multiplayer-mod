@@ -306,6 +306,8 @@ namespace EtgMultiplayer
             return Input.GetKeyDown(PickupCycleKey);
         }
 
+        private int pickupHighlightLastMissingId;
+
         // 描边只服务"选中"那一件：选中变了 ⇒ 先把上一件还回去，再给新的一件上白。
         private void SyncPickupOutline(Vector2 position)
         {
@@ -314,9 +316,21 @@ namespace EtgMultiplayer
             if (pickupHighlight != null
                 && (!haveSelection || pickupHighlight.candidateId != selected.instanceId))
                 ReleasePickupHighlight(haveSelection ? "switch" : "left");
-            if (!haveSelection) return;
+            if (!haveSelection) { pickupHighlightLastMissingId = 0; return; }
             if (pickupHighlight == null)
+            {
+                if (!PickupHighlightDrawn(selected.sprite))
+                {
+                    if (pickupHighlightLastMissingId != selected.instanceId)
+                    {
+                        pickupHighlightLastMissingId = selected.instanceId;
+                        pickupHighlightMissing++;
+                    }
+                    return;
+                }
+                pickupHighlightLastMissingId = 0;
                 BeginPickupHighlight(selected, Mathf.Sqrt(selected.distanceSquared));
+            }
             // 奖励台/商店的展示 sprite 还没画出来时**不描边也不补边**，别在一件看不见的东西上建材质。
             else if (PickupHighlightDrawn(selected.sprite)) ReassertPickupOutline(pickupHighlight);
         }

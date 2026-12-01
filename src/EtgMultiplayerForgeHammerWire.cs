@@ -35,7 +35,7 @@ namespace EtgMultiplayer
     {
         internal const byte Message = 0xDD;
         internal const int Size = 108;
-        internal const int MaxImpactProjectiles = 12;
+        internal const int MaxImpactProjectiles = 64;
         internal const byte Active = 1, Left = 2, BodyEnabled = 4;
         internal const byte Visible = 1, ObjectActive = 2, Playing = 4;
         internal const ushort NoClip = ushort.MaxValue;

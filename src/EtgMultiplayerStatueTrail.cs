@@ -166,8 +166,25 @@ namespace EtgMultiplayer
                 && nodes.Length > 0;
             if (hasTrails)
             {
-                owner.level = (byte)level;
-                owner.visibleAt = now;
+                // L3: BossStatueController.LevelUpCR increments m_level BEFORE swapping m_currentEyeVfx
+                // (old level=2 has 1 trail while new level=3 expects 2 trails). Wait until the live
+                // EyeTrailVFX node count matches the authored prefab for `level` (or stick to owner.level).
+                GameObject levelPrefab = StatueTrailResources.PrefabForLevel(owner.statue, level);
+                int expectedNodes = levelPrefab != null ? levelPrefab.GetComponentsInChildren<TrailRenderer>(true).Length : 0;
+                if (expectedNodes > 0 && nodes.Length == expectedNodes)
+                {
+                    owner.level = (byte)level;
+                    owner.visibleAt = now;
+                }
+                else
+                {
+                    GameObject prevPrefab = StatueTrailResources.PrefabForLevel(owner.statue, owner.level);
+                    int prevExpected = prevPrefab != null ? prevPrefab.GetComponentsInChildren<TrailRenderer>(true).Length : 0;
+                    if (prevExpected > 0 && nodes.Length == prevExpected)
+                        owner.visibleAt = now;
+                    else
+                        hasTrails = false;
+                }
             }
             else if (now - owner.visibleAt > StatueTrailWire.EndReplayFor && owner.level == 0) return;
             if (++statueTrailSequence == 0) ++statueTrailSequence;

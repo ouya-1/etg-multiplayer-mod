@@ -138,6 +138,11 @@ namespace EtgMultiplayer
         private uint receivedStatsRevision;
         private bool hasReceivedStats;
         private float statsTimer;
+        private readonly Dictionary<Guid, uint> statsLastSentEquipRevision = new Dictionary<Guid, uint>();
+        private void MarkStatsBroadcastDirty()
+        {
+            if (statsTimer > 0.25f) statsTimer = 0.25f;
+        }
         private long enemyHitsReported;
         private long enemyHitsApplied;
         // R12（计划 14.3.3）：会话内单调 tick（每帧 +1，只在一局里递增），冻结结算把它记成
@@ -332,6 +337,7 @@ namespace EtgMultiplayer
         {
             if (Instance == null) return true;
             if (ShadowPlayerSuppressesDamage(__instance, sourceName)) return false;
+            if (Instance.ShouldSuppressTrapDamageForRescue(__instance, sourceName, damageCategory)) return false;
             if (Instance.BeforePlayerDamage(__instance, ref __state)) return true;
             return Instance.BeforeEnemyDamage(__instance, damage, direction, sourceName, damageTypes,
                 damageCategory, ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
@@ -388,7 +394,7 @@ namespace EtgMultiplayer
                 Instance.effectAttributedDamageEvents++;
             }
             Instance.statsRevision++;
-            Instance.statsTimer = 0f;
+            Instance.MarkStatsBroadcastDirty();
         }
 
         private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string source,
@@ -1197,7 +1203,7 @@ namespace EtgMultiplayer
                 killer.revision++;
                 if (killer.retired) statsRetiredDirty = true;
                 statsRevision++;
-                statsTimer = 0f;
+                MarkStatsBroadcastDirty();
             }
             LogBoth("STATS-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
                 + " participant=" + enemy.deathParticipant.ToString("N")
@@ -1353,10 +1359,30 @@ namespace EtgMultiplayer
             if (retired != null && retired.Count > StatsMaxHistoryRecords)
                 retired = retired.GetRange(retired.Count - StatsMaxHistoryRecords, StatsMaxHistoryRecords);
             foreach (PlayerRunStats stats in runStats.Values)
-                SendStatsEquipment(stats, Guid.Empty, stats.equipmentRevision, value => BroadcastWorldPacket(value));
+            {
+                uint sentEquip;
+                if (full || stats.participantId == Guid.Empty
+                    || !statsLastSentEquipRevision.TryGetValue(stats.participantId, out sentEquip)
+                    || sentEquip != stats.equipmentRevision)
+                {
+                    SendStatsEquipment(stats, Guid.Empty, stats.equipmentRevision, value => BroadcastWorldPacket(value));
+                    if (stats.participantId != Guid.Empty)
+                        statsLastSentEquipRevision[stats.participantId] = stats.equipmentRevision;
+                }
+            }
             if (retired != null)
                 foreach (PlayerRunStats stats in retired)
-                    SendStatsEquipment(stats, Guid.Empty, stats.equipmentRevision, value => BroadcastWorldPacket(value));
+                {
+                    uint sentEquip;
+                    if (full || stats.participantId == Guid.Empty
+                        || !statsLastSentEquipRevision.TryGetValue(stats.participantId, out sentEquip)
+                        || sentEquip != stats.equipmentRevision)
+                    {
+                        SendStatsEquipment(stats, Guid.Empty, stats.equipmentRevision, value => BroadcastWorldPacket(value));
+                        if (stats.participantId != Guid.Empty)
+                            statsLastSentEquipRevision[stats.participantId] = stats.equipmentRevision;
+                    }
+                }
             if (slots.Count == 0 && (retired == null || retired.Count == 0)) return;
             // 现役记录先发、退场记录跟在同一包后面：接收端按标志位分流，包内的顺序只是一种约定。
             List<PlayerRunStats> records = statsRecordScratch;
@@ -1821,6 +1847,7 @@ namespace EtgMultiplayer
             settlementEquipmentPages.Clear();
             statsSlotOwners.Clear();
             statsLastSentRevision.Clear();
+            statsLastSentEquipRevision.Clear();
             nextHitSequence = 0;
             statsRevision = 0;
             hasReceivedStats = false;

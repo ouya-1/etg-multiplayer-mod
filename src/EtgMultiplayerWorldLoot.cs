@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private readonly HashSet<RoomHandler> bossRewardRooms = new HashSet<RoomHandler>();
+        private readonly HashSet<RoomHandler> adoptedSecretRooms = new HashSet<RoomHandler>();
         private readonly HashSet<int> convertedBossPedestals = new HashSet<int>();
         private readonly Dictionary<string, Dictionary<int, int>> personalRewardRolls = new Dictionary<string, Dictionary<int, int>>();
         private readonly Dictionary<int, HashSet<int>> personalSlotSeenPickups = new Dictionary<int, HashSet<int>>();
@@ -151,6 +152,16 @@ namespace EtgMultiplayer
                     PickupObject candidate = entry.gameObject.GetComponent<PickupObject>();
                     if (candidate == null || candidate.PickupObjectId < 0
                         || candidate.PickupObjectId > ushort.MaxValue) continue;
+                    if (candidate.contentSource == ContentSource.EXCLUDED
+                        || candidate is ContentTeaserGun || candidate is ContentTeaserItem) continue;
+                    if (candidate.PickupObjectId == GlobalItemIds.UnfinishedGun
+                        && GameStatsManager.HasInstance && GameStatsManager.Instance != null
+                        && GameStatsManager.Instance.GetFlag(GungeonFlags.ITEMSPECIFIC_AMMONOMICON_COMPLETE))
+                    {
+                        PickupObject finished = PickupObjectDatabase.GetById(GlobalItemIds.FinishedGun);
+                        if (finished != null) candidate = finished;
+                        else continue;
+                    }
                     if (EquipmentKind(candidate) != original.kind) continue;
                     if (candidate is SpiceItem) continue;
                     if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
@@ -880,6 +891,7 @@ namespace EtgMultiplayer
                             }
                         }
                     }
+                    AdoptOpenedSecretRoomPrePlacedPickups(gm);
                 }
             }
             catch (Exception e)
@@ -891,6 +903,53 @@ namespace EtgMultiplayer
                 }
                 if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                     SweepTrace("sweep threw: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        private void AdoptOpenedSecretRoomPrePlacedPickups(GameManager gm)
+        {
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null) return;
+            List<RoomHandler> newlyOpened = null;
+            List<RoomHandler> rooms = gm.Dungeon.data.rooms;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                RoomHandler room = rooms[i];
+                if (IsOpenedSecretRoom(room) && !adoptedSecretRooms.Contains(room))
+                {
+                    if (newlyOpened == null) newlyOpened = new List<RoomHandler>();
+                    newlyOpened.Add(room);
+                    adoptedSecretRooms.Add(room);
+                }
+            }
+            if (newlyOpened == null) return;
+            PickupObject[] all = UnityEngine.Object.FindObjectsOfType<PickupObject>();
+            for (int i = 0; i < all.Length; i++)
+            {
+                PickupObject pickup = all[i];
+                if (pickup == null || pickup.gameObject == null || !pickup.gameObject.activeInHierarchy
+                    || pickup.IsBeingSold || pickup is NPCCellKeyItem) continue;
+                int instance = pickup.GetInstanceID();
+                if (coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
+                    || pendingLocalDrops.ContainsKey(instance) || retiredPickupObjects.Contains(instance)
+                    || ContainsAnnouncedCoin(instance)) continue;
+                RoomHandler pRoom = pickup.transform.position.GetAbsoluteRoom();
+                if (pRoom == null || !newlyOpened.Contains(pRoom)) continue;
+                CurrencyPickup coin = pickup as CurrencyPickup;
+                if (coin != null)
+                {
+                    if (coin.IsMetaCurrency) metaCoinsAdopted++;
+                    ObserveWorldCoin(coin);
+                    groundLootSweepAdopted++;
+                }
+                else if (EquipmentKind(pickup) != 0)
+                {
+                    PickupState state = CapturePickupState(pickup);
+                    if (state != null)
+                    {
+                        RegisterPersonalWorldLoot(pickup, state, false);
+                        groundLootSweepAdopted++;
+                    }
+                }
             }
         }
 
@@ -1176,18 +1235,13 @@ namespace EtgMultiplayer
             // 改成带上 `pickupNetId` 上行，主机加表后复用既有的权威移除广播（无受让人）。
             // 门禁逐条对应 `decompiled/HealthPickup.cs:283`：`!m_pickedUp && DispenserOnFloor
             // && armorAmount <= 0 && GetCurrentHealthPercentage() >= 1f`。
+            if (__0 != null && (__0.IsGhost || plugin.localDowned
+                || (__0.healthHaver != null && (__0.healthHaver.IsDead || __0.healthHaver.GetMaxHealth() <= 0f))))
+                return false;
             if (plugin.HeartStorageDepositApplies(__instance, __0))
             {
                 plugin.RequestHeartDeposit(__instance, __0);
                 return false;
-            }
-            // Fallback when an older config disabled HeartStorageAuthority: allow full-HP save-for-later
-            // interaction instead of silently swallowing the E press.
-            if (!plugin.HeartStorageOn() && __instance != null && __0 != null
-                && HeartDispenser.DispenserOnFloor && __instance.armorAmount <= 0
-                && __0.healthHaver != null && __0.healthHaver.GetCurrentHealthPercentage() >= 1f)
-            {
-                return true;
             }
             // Shared hearts stay in the world until a recipient needs them.
             // The native dispenser is local-only and would bypass ownership.
@@ -1259,6 +1313,7 @@ namespace EtgMultiplayer
         private void ClearWorldLootState()
         {
             bossRewardRooms.Clear();
+            adoptedSecretRooms.Clear();
             convertedBossPedestals.Clear();
             personalRewardRolls.Clear();
             personalLootSequence = 0;
