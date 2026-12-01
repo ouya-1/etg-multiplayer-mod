@@ -13,17 +13,30 @@ namespace EtgMultiplayer
         private sealed class RemoteProjectilePresentation
         {
             internal Projectile projectile;
-            internal ProjectileSpawnedTrailModifier[] spawned;
-            internal ProjectileTrailRendererController[] trailControllers;
+            internal readonly List<ProjectileSpawnedTrailModifier> spawned = new List<ProjectileSpawnedTrailModifier>();
+            internal readonly List<ProjectileTrailRendererController> trailControllers = new List<ProjectileTrailRendererController>();
             // TrailController is the native moving-tail renderer used by prefabs such as
             // Beholster_Homing_Missile (a `Trail` child with tk2dTiledSprite + TrailController).
             // It reads the replica's own rigidbody position and never applies damage.
-            internal TrailController[] tiledTrails;
+            internal readonly List<TrailController> tiledTrails = new List<TrailController>();
             // TrailController.Start reparents its Trail child out of this projectile and later
             // destroys it, so a pooled object would go back to the engine mangled. Decided once,
             // at presentation start, and reused by every tick.
             internal bool trailControllerSafe;
+
+            internal void Reset()
+            {
+                projectile = null;
+                spawned.Clear();
+                trailControllers.Clear();
+                tiledTrails.Clear();
+                trailControllerSafe = false;
+            }
         }
+        private const int RemoteProjectilePresentationPoolCap = 256;
+        private readonly Stack<RemoteProjectilePresentation> remoteProjectilePresentationPool =
+            new Stack<RemoteProjectilePresentation>();
+        private readonly List<Projectile> scratchRemotePresentationClear = new List<Projectile>();
         private readonly Dictionary<Projectile, RemoteProjectilePresentation> remoteProjectilePresentation =
             new Dictionary<Projectile, RemoteProjectilePresentation>();
         private readonly Dictionary<Projectile, uint> remoteProjectilePresentationIds =
@@ -32,30 +45,32 @@ namespace EtgMultiplayer
         private void StartRemoteProjectilePresentation(Projectile projectile)
         {
             if (!IsClient || projectile == null || remoteProjectilePresentation.ContainsKey(projectile)) return;
-            RemoteProjectilePresentation view = new RemoteProjectilePresentation {
-                projectile = projectile,
-                spawned = projectile.GetComponentsInChildren<ProjectileSpawnedTrailModifier>(true),
-                trailControllers = projectile.GetComponentsInChildren<ProjectileTrailRendererController>(true),
-                tiledTrails = projectile.GetComponentsInChildren<TrailController>(true)
-            };
+            RemoteProjectilePresentation view = remoteProjectilePresentationPool.Count > 0
+                ? remoteProjectilePresentationPool.Pop()
+                : new RemoteProjectilePresentation();
+            view.Reset();
+            view.projectile = projectile;
+            projectile.GetComponentsInChildren<ProjectileSpawnedTrailModifier>(true, view.spawned);
+            projectile.GetComponentsInChildren<ProjectileTrailRendererController>(true, view.trailControllers);
+            projectile.GetComponentsInChildren<TrailController>(true, view.tiledTrails);
             remoteProjectilePresentation.Add(projectile, view);
             uint id;
             if (remoteProjectileIds.TryGetValue(projectile, out id)) remoteProjectilePresentationIds[projectile] = id;
             // ProjectileSpawnedTrailModifier.Update is the native visual-only spawn clock:
             // it reads the current transform/rigidbody and calls SpawnVFX. No combat component
             // is re-enabled. The native audio call is fenced separately below for #334.
-            for (int i = 0; i < view.spawned.Length; i++)
+            for (int i = 0; i < view.spawned.Count; i++)
                 if (view.spawned[i] != null) view.spawned[i].enabled = true;
-            for (int i = 0; i < view.trailControllers.Length; i++)
+            for (int i = 0; i < view.trailControllers.Count; i++)
                 if (view.trailControllers[i] != null) view.trailControllers[i].enabled = true;
             // TrailController.Start reparents its own Trail child out of this projectile into
             // SpawnManager.VFX and later destroys it. A pooled replica would hand that mangled
             // prefab back to the engine, so only unpooled (raw Instantiate) replicas may run it.
             // Every TrailController user here is a subclass prefab, which the create path already
             // instantiates unpooled; the guard keeps that a checked precondition, not an accident.
-            view.trailControllerSafe = view.tiledTrails.Length > 0 && projectile.gameObject != null
+            view.trailControllerSafe = view.tiledTrails.Count > 0 && projectile.gameObject != null
                 && !SpawnManager.IsPooled(projectile.gameObject);
-            for (int i = 0; i < view.tiledTrails.Length; i++)
+            for (int i = 0; i < view.tiledTrails.Count; i++)
                 if (view.tiledTrails[i] != null && view.trailControllerSafe)
                     view.tiledTrails[i].enabled = true;
             if (projectile.ParticleTrail != null) BraveUtility.EnableEmission(projectile.ParticleTrail, true);
@@ -75,12 +90,12 @@ namespace EtgMultiplayer
             // Unity invokes the native spawned-trail Update; never simulate a second clock here.
             // `delta` belongs to the authoritative motion tick and is intentionally not reused as
             // another particle clock. Audio, if the prefab names an event, remains #334 scope.
-            for (int i = 0; i < view.spawned.Length; i++)
+            for (int i = 0; i < view.spawned.Count; i++)
                 if (view.spawned[i] != null && !view.spawned[i].enabled) view.spawned[i].enabled = true;
-            for (int i = 0; i < view.trailControllers.Length; i++)
+            for (int i = 0; i < view.trailControllers.Count; i++)
                 if (view.trailControllers[i] != null && !view.trailControllers[i].enabled)
                     view.trailControllers[i].enabled = true;
-            for (int i = 0; i < view.tiledTrails.Length; i++)
+            for (int i = 0; i < view.tiledTrails.Count; i++)
                 if (view.tiledTrails[i] != null && !view.tiledTrails[i].enabled && view.trailControllerSafe)
                     view.tiledTrails[i].enabled = true;
         }
@@ -94,18 +109,21 @@ namespace EtgMultiplayer
             if (terminal && IsClient) ReplayRemoteProjectileTerminal(projectile, effects);
             remoteProjectilePresentation.Remove(projectile);
             remoteProjectilePresentationIds.Remove(projectile);
-            for (int i = 0; i < view.spawned.Length; i++)
+            for (int i = 0; i < view.spawned.Count; i++)
                 if (view.spawned[i] != null) view.spawned[i].enabled = false;
-            for (int i = 0; i < view.trailControllers.Length; i++)
+            for (int i = 0; i < view.trailControllers.Count; i++)
                 if (view.trailControllers[i] != null) view.trailControllers[i].enabled = false;
             // Restoring the pool state is the disabled-component tracker's job; switching the
             // tail off here only stops it extending after this replica retires.
-            for (int i = 0; i < view.tiledTrails.Length; i++)
+            for (int i = 0; i < view.tiledTrails.Count; i++)
                 if (view.tiledTrails[i] != null) view.tiledTrails[i].enabled = false;
             if (projectile.ParticleTrail != null) BraveUtility.EnableEmission(projectile.ParticleTrail, false);
             if (projectile.TrailRenderer != null) projectile.TrailRenderer.Clear();
             if (projectile.CustomTrailRenderer != null) projectile.CustomTrailRenderer.Clear();
             if (!nativeDestruction && projectile is ArcProjectile) projectile.OnDespawned();
+            view.Reset();
+            if (remoteProjectilePresentationPool.Count < RemoteProjectilePresentationPoolCap)
+                remoteProjectilePresentationPool.Push(view);
         }
 
         private void ReplayRemoteProjectileTerminal(Projectile projectile, byte effects)
@@ -246,8 +264,12 @@ namespace EtgMultiplayer
 
         private void ClearRemoteProjectilePresentation()
         {
-            foreach (Projectile projectile in new List<Projectile>(remoteProjectilePresentation.Keys))
-                StopRemoteProjectilePresentation(projectile, false, 0);
+            scratchRemotePresentationClear.Clear();
+            foreach (Projectile projectile in remoteProjectilePresentation.Keys)
+                scratchRemotePresentationClear.Add(projectile);
+            for (int i = 0; i < scratchRemotePresentationClear.Count; i++)
+                StopRemoteProjectilePresentation(scratchRemotePresentationClear[i], false, 0);
+            scratchRemotePresentationClear.Clear();
             remoteProjectilePresentation.Clear();
             remoteProjectilePresentationIds.Clear();
         }

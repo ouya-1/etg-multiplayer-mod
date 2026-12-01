@@ -18,7 +18,9 @@ namespace EtgMultiplayer
             internal int floor;
         }
 
-        private long projectileDestroyAudioCaptured, projectileDestroyAudioSendFailed;
+        private long projectileDestroyAudioCaptured, projectileDestroyAudioSendFailed, projectileDestroyAudioThrottled;
+        private readonly ProjectileDestroyAudioBurstLimiter projectileDestroyAudioSenderLimiter =
+            new ProjectileDestroyAudioBurstLimiter(10);
 
         private void InstallProjectileDestroyAudioHooks(Harmony harmony)
         {
@@ -77,6 +79,13 @@ namespace EtgMultiplayer
             if (plugin.sessionEpoch != capture.epoch || plugin.wireSessionId != capture.session
                 || plugin.hostFloorCounter != capture.floor || !plugin.sessionStarted) return playingId;
             capture.projectile.destroyAudioPosted = true;
+            if (plugin.hostProjectiles.Count >= 12
+                && !plugin.projectileDestroyAudioSenderLimiter.Allow(
+                    ProjectileDestroyAudioBurstLimiter.MonotonicSeconds(), position.x, position.y))
+            {
+                plugin.projectileDestroyAudioThrottled++;
+                return playingId;
+            }
             plugin.projectileDestroyAudioCaptured++;
             if (!plugin.BroadcastWorldPacket(ProjectileDestroyAudioWire.Build(capture.projectile.id,
                 position.x, position.y, position.z, ProtocolRevision))) plugin.projectileDestroyAudioSendFailed++;

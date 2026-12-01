@@ -209,6 +209,8 @@ namespace EtgMultiplayer
     {
         public const uint SenderDedupWindowMs = 40u;
         public const uint OwnershipWindowMs = 250u;
+        public const uint SenderBurstWindowMs = 50u;
+        public const int SenderBurstMaxPerWindow = 6;
         private const int SenderRingSize = 16;
         private const int ReceiverRingSize = 64;
         private const int OwnershipRingSize = 32;
@@ -240,6 +242,9 @@ namespace EtgMultiplayer
 
         private readonly SenderDedupEntry[] senderRing = new SenderDedupEntry[SenderRingSize];
         private int senderCursor;
+        private bool senderBurstActive;
+        private uint senderBurstWindowStartMs;
+        private int senderBurstWindowCount;
         private readonly ReceiverDedupEntry[] receiverRing = new ReceiverDedupEntry[ReceiverRingSize];
         private int receiverCursor;
         private readonly SourceClaimEntry[] ownershipRing = new SourceClaimEntry[OwnershipRingSize];
@@ -322,6 +327,17 @@ namespace EtgMultiplayer
                 reason = CompatExploderSuppressReason.OwnedByPr18;
                 return false;
             }
+            if (!senderBurstActive || unchecked(nowMs - senderBurstWindowStartMs) >= SenderBurstWindowMs)
+            {
+                senderBurstActive = true;
+                senderBurstWindowStartMs = nowMs;
+                senderBurstWindowCount = 0;
+            }
+            if (senderBurstWindowCount >= SenderBurstMaxPerWindow)
+            {
+                reason = CompatExploderSuppressReason.DuplicateEvent;
+                return false;
+            }
             int qx = (int)Math.Round(frame.X * 16f);
             int qy = (int)Math.Round(frame.Y * 16f);
             int qr = (int)Math.Round(frame.Radius * 16f);
@@ -343,6 +359,7 @@ namespace EtgMultiplayer
             senderRing[senderCursor].QRadius = qr;
             senderRing[senderCursor].TimestampMs = nowMs;
             senderCursor = (senderCursor + 1) % SenderRingSize;
+            senderBurstWindowCount++;
             reason = CompatExploderSuppressReason.None;
             return true;
         }
@@ -381,6 +398,9 @@ namespace EtgMultiplayer
         {
             Array.Clear(senderRing, 0, senderRing.Length);
             senderCursor = 0;
+            senderBurstActive = false;
+            senderBurstWindowStartMs = 0u;
+            senderBurstWindowCount = 0;
             Array.Clear(receiverRing, 0, receiverRing.Length);
             receiverCursor = 0;
             Array.Clear(ownershipRing, 0, ownershipRing.Length);
@@ -580,10 +600,9 @@ namespace EtgMultiplayer
 
                 if ((frame.Flags & CompatExploderVfxWire.FlagPlayDefaultSfx) != 0)
                 {
-                    GameObject soundSource = new GameObject("EtgmCompatExplosionSound");
-                    soundSource.transform.position = position;
-                    AkSoundEngine.PostEvent("Play_WPN_grenade_blast_01", soundSource);
-                    UnityEngine.Object.Destroy(soundSource, 5f);
+                    GameObject soundSource = RentCompatExplosionSoundEmitter(position);
+                    if (soundSource != null)
+                        AkSoundEngine.PostEvent("Play_WPN_grenade_blast_01", soundSource);
                 }
 
                 // #20261129-9: Remote teammate explosive weapons (e.g. Lil' Bomber) should not
@@ -595,9 +614,36 @@ namespace EtgMultiplayer
             }
         }
 
+        private const int CompatExplosionSoundPoolSize = 8;
+        private readonly GameObject[] compatExplosionSoundPool = new GameObject[CompatExplosionSoundPoolSize];
+        private int compatExplosionSoundCursor;
+
+        private GameObject RentCompatExplosionSoundEmitter(Vector3 position)
+        {
+            int idx = compatExplosionSoundCursor;
+            compatExplosionSoundCursor = (compatExplosionSoundCursor + 1) % CompatExplosionSoundPoolSize;
+            GameObject soundSource = compatExplosionSoundPool[idx];
+            if (soundSource == null)
+            {
+                soundSource = new GameObject("EtgmCompatExplosionSound_" + idx);
+                compatExplosionSoundPool[idx] = soundSource;
+            }
+            soundSource.transform.position = position;
+            return soundSource;
+        }
+
         private void ClearCompatExploderVfx()
         {
             compatExploderVfxGate.Clear();
+            for (int i = 0; i < CompatExplosionSoundPoolSize; i++)
+            {
+                if (compatExplosionSoundPool[i] != null)
+                {
+                    UnityEngine.Object.Destroy(compatExplosionSoundPool[i], 0f);
+                    compatExplosionSoundPool[i] = null;
+                }
+            }
+            compatExplosionSoundCursor = 0;
         }
     }
 }
