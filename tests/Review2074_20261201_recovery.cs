@@ -311,6 +311,41 @@ namespace EtgMultiplayer
                 && BitConverter.ToInt32(ReadRecoveryFile(pathA, 2), 0) == 33
                 && BitConverter.ToInt32(ReadRecoveryFile(pathB, 2), 0) == 22,
                 "flush-repairs-remaining-b-without-replaying-superseded-a");
+
+            var exited = Create("client-failure-after-native-exit");
+            exited.snapshotCurrency = 19;
+            Check(exited.PersistClientRecovery(), "native-exit-retry-seeds-valid-journal");
+            exited.snapshotCurrency = 29;
+            exited.completedPickupGrants.Add(51);
+            exited.pendingRecoveryPickupAcks.Add(51);
+            failWrite = true;
+            Check(!exited.PersistClientRecovery() && exited.clientRecoveryDirty,
+                "native-exit-retry-retains-failed-snapshot-and-dirty-state");
+            exited.ResetLocalSessionState();
+            exited.IsClient = false;
+            exited.availableClientJournal = null;
+            exited.lastClientJournalBytes = null;
+            int capturesBeforeShutdown = exited.captures;
+            Check(!exited.PersistClientRecovery() && !exited.FlushRecoveryWrites()
+                && exited.failedClientRecoveryWrites.ContainsKey(exited.clientRecoveryPath)
+                && BitConverter.ToInt32(ReadRecoveryFile(exited.clientRecoveryPath, 2), 0) == 19,
+                "no-session-persist-and-failed-retry-cannot-claim-durable-success");
+            failWrite = false;
+            BlockWrites();
+            RunBlockedBoundary(exited.ShutdownRecoveryWriter,
+                () => Check(writeEntered.WaitOne(2000) && exited.failedClientRecoveryWrites.ContainsKey(exited.clientRecoveryPath)
+                    && exited.availableClientJournal == null && exited.pickupAcks == 0,
+                    "shutdown-after-native-reset-waits-for-retained-snapshot-rewrite"), "native-exit-shutdown");
+            Check(exited.failedClientRecoveryWrites.Count == 0 && exited.clientRecoveryWrite == null
+                && exited.recoveryError.Length == 0 && exited.captures == capturesBeforeShutdown
+                && BitConverter.ToInt32(ReadRecoveryFile(exited.clientRecoveryPath, 2), 0) == 29
+                && exited.availableClientJournal == null && exited.lastClientJournalBytes == null
+                && exited.pickupAcks == 0 && exited.pendingRecoveryPickupAcks.Contains(51)
+                && !exited.errors.Exists(message => message.Contains("Recovery shutdown flush incomplete")),
+                "shutdown-after-native-reset-rewrites-durably-without-journal-publication-or-ack");
+            int writesAfterShutdown = writes;
+            Check(exited.FlushRecoveryWrites() && writes == writesAfterShutdown,
+                "no-session-flush-reports-repaired-state-without-extra-write");
         }
 
         private static void IncomeFailureLatchCases()

@@ -558,6 +558,7 @@ namespace EtgMultiplayer
             NotRequired,
             Unavailable,
             Pending,
+            RetryRequired,
             Failed,
             Durable
         }
@@ -624,7 +625,7 @@ namespace EtgMultiplayer
             if (clientRecoveryWrite != null) return ClientRecoverySaveResult.Pending;
             if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted)
                 return clientRecoveryPath != null && failedClientRecoveryWrites.ContainsKey(clientRecoveryPath)
-                    ? ClientRecoverySaveResult.Failed : ClientRecoverySaveResult.NotRequired;
+                    ? ClientRecoverySaveResult.RetryRequired : ClientRecoverySaveResult.NotRequired;
             if (applyingRecovery || npcShopPurchasing != 0 || npcWinchesterRewardAdvancing
                 || ClientRecoveryBlocked || pendingLocalDrops.Count > 0 || currentFloorDescriptor == null
                 || !GameManager.HasInstance || !CanCreateEnemyDummies() || clientLoadingFloor != null
