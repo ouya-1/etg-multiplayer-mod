@@ -134,7 +134,7 @@ namespace EtgMultiplayer
         // #247 hybrid-player-linear 计数（发送端在 PlayerShotProduction 计数，收端在 Handle/Tick 计数）。
         private long playerShotModelCreated, playerShotModelWarmups, playerShotModelCorrectionsVisual,
             playerShotModelCorrectionsAngle, playerShotModelCorrectionsPosition, playerShotModelKeepalives,
-            playerShotModelDemotions, playerShotModelFramesSent, playerShotModelBytesSent, playerShotModelIneligible;
+            playerShotModelDemotions, playerShotModelBounceReanchors, playerShotModelFramesSent, playerShotModelBytesSent, playerShotModelIneligible;
         private long playerShotModelFramesRendered, playerShotModelCorrectionsApplied,
             playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotionsObserved;
         private long playerShotModelScanTicks, playerShotModelEncodeTicks;
@@ -145,6 +145,10 @@ namespace EtgMultiplayer
         private int teammateTrailZoneLogs;
         private bool teammateTrailZoneLogTruncated;
         private long teammateTrailZonesSpawned, teammateTrailZonesSkipped, teammateTrailZonesFailed;
+
+        private const int TeammateShotPoolCapacity = 512;
+        private readonly Stack<PlayerShot> teammateShotPool = new Stack<PlayerShot>();
+        private long teammateShotPoolHits, teammateShotPoolMisses;
 
         private sealed class PlayerShot
         {
@@ -170,6 +174,12 @@ namespace EtgMultiplayer
             public bool modelEligible, modelLinear;
             public int modelSamples;
             public LinearShotModel model;
+            public int modelBounceReanchors;
+            public float modelLastReanchorTime;
+            // Client visual property dirty-gating state.
+            public bool visualPrimed, appliedFlipX, appliedFlipY, appliedVisible;
+            public float appliedScaleX, appliedScaleY, appliedHeight, appliedPosY;
+            public int appliedColorKey;
             // #280：客机对 0x77 幽灵复现原版 trail zone（仅表现、无伤害）。字段全部由原版 prefab 的
             // ProjectileSpawnedTrailModifier 解析；寿命仍由原版 ProjectileTrailDamageZone 协程自净。
             // 只存已 stub 的类型（GameObject/Vector3/float/bool/int），不存 game 组件类型。
@@ -180,6 +190,97 @@ namespace EtgMultiplayer
             public float trailSpawnElapsed;
             public int trailZoneSpawns;
             public int trailFrame = -1;   // 同帧重入守卫，保证 C5「同 (slot,id,frame) ≤1」
+        }
+
+        private PlayerShot AcquireTeammateShot(PlayerShotOwnerLease lease, int clockCalibration)
+        {
+            PlayerShot shot;
+            if (teammateShotPool.Count > 0)
+            {
+                shot = teammateShotPool.Pop();
+                teammateShotPoolHits++;
+            }
+            else
+            {
+                shot = new PlayerShot { frame = new NetworkProjectile(), mesh = new ReplaySpriteMesh() };
+                teammateShotPoolMisses++;
+            }
+            ResetTeammateShot(shot, lease, clockCalibration);
+            return shot;
+        }
+
+        private static void ResetTeammateShot(PlayerShot shot, PlayerShotOwnerLease lease, int clockCalibration)
+        {
+            shot.ownerLease = lease;
+            if (shot.frame == null) shot.frame = new NetworkProjectile();
+            NetworkProjectile frame = shot.frame;
+            frame.id = 0u;
+            frame.sequence = 0u;
+            frame.sourceMillis = 0u;
+            frame.projectile = null;
+            frame.owner = 0;
+            frame.kind = 0;
+            frame.module = 0;
+            frame.variant = 0;
+            frame.flags = 0;
+            frame.template = 0;
+            frame.spriteId = 0;
+            frame.position = Vector3.zero;
+            frame.velocity = Vector2.zero;
+            frame.scale = Vector2.one;
+            frame.damage = 0f;
+            frame.angle = 0f;
+            frame.lastPacket = 0f;
+            frame.receivedAt = 0f;
+            frame.createdAt = 0f;
+            frame.damageTypes = CoreDamageTypes.None;
+            frame.clockCalibration = clockCalibration;
+            frame.silence = 0f;
+            frame.silenceFrame = -1;
+            shot.motion = default(ProjectileMotionHistory);
+            shot.clock.Reset();
+            shot.visual = null;
+            shot.shell = false;
+            shot.neutralVisual = false;
+            if (shot.mesh == null) shot.mesh = new ReplaySpriteMesh();
+            else shot.mesh.Reset();
+            shot.afterImage = null;
+            shot.height = 0f;
+            shot.color = default(Color32);
+            shot.firstSeen = 0f;
+            shot.replayUntil = 0f;
+            shot.countedMissing = false;
+            shot.modelEligible = false;
+            shot.modelLinear = false;
+            shot.modelSamples = 0;
+            shot.model = default(LinearShotModel);
+            shot.modelBounceReanchors = 0;
+            shot.modelLastReanchorTime = -10f;
+            shot.visualPrimed = false;
+            shot.appliedFlipX = false;
+            shot.appliedFlipY = false;
+            shot.appliedVisible = false;
+            shot.appliedScaleX = 0f;
+            shot.appliedScaleY = 0f;
+            shot.appliedHeight = 0f;
+            shot.appliedPosY = 0f;
+            shot.appliedColorKey = 0;
+            shot.trailResolved = false;
+            shot.trailZonePrefab = null;
+            shot.trailSpawnPeriod = 0f;
+            shot.trailSpawnOffset = Vector3.zero;
+            shot.trailSpawnElapsed = 0f;
+            shot.trailZoneSpawns = 0;
+            shot.trailFrame = -1;
+        }
+
+        private void ReleaseTeammateShotToPool(PlayerShot shot)
+        {
+            if (shot == null) return;
+            ReleaseTeammateShotVisual(shot);
+            ResetTeammateShot(shot, null, 0);
+            if (teammateShotPool.Count < TeammateShotPoolCapacity)
+                teammateShotPool.Push(shot);
         }
 
         private void InstallPlayerShotHooks(Harmony harmony)
@@ -830,8 +931,7 @@ namespace EtgMultiplayer
                         + slot + " id=" + id + " capacity=" + shotCapacityDrops);
                     continue;
                 }
-                if (!existing) shot = new PlayerShot { frame = new NetworkProjectile {
-                    clockCalibration = playerShotSourceOffset[slot].Recalibrations }, ownerLease = lease };
+                if (!existing) shot = AcquireTeammateShot(lease, playerShotSourceOffset[slot].Recalibrations);
                 if (!SourceClock.Legacy)
                 {
                     // #246：异常判在写历史前。0x77 没有源端重定位位 ⇒ 不可解释的跳变只计 unknown/HOLD，
@@ -1155,8 +1255,7 @@ namespace EtgMultiplayer
             teammateShots.Remove(key);
             ChallengeFriendlyFireVisualEnded(key);
             teammateShotsEnded++;
-            shot.mesh = null;
-            DestroyPlayerShotVisual(shot);
+            ReleaseTeammateShotToPool(shot);
         }
 
         private void TickPlayerShots(float dt)
@@ -1221,7 +1320,7 @@ namespace EtgMultiplayer
                     shot.neutralVisual = true;
                 }
                 string name = "EtgmTeammateShot_" + shot.frame.owner + "_" + shot.frame.id;
-                tk2dSprite created = shot.neutralVisual ? CompatShotShell.CreateNeutral(name) : CreateRocketSprite(sourceSprite, name);
+                tk2dSprite created = shot.neutralVisual ? CompatShotShell.CreateNeutral(name) : AcquireTeammateShotVisual(sourceSprite, name);
                 if (!PlayerShotRenderCurrent(key, shot))
                 {
                     if (created != null) UnityEngine.Object.Destroy(created.gameObject);
@@ -1229,6 +1328,8 @@ namespace EtgMultiplayer
                 }
                 if (created == null) return;
                 shot.visual = created;
+                shot.visualPrimed = false;
+                if (shot.mesh != null) shot.mesh.Reset();
                 shot.visual.transform.position = shot.frame.position;
                 afterImageSource = shot.neutralVisual ? null : sourceSprite;
                 refreshColliders = true;
@@ -1286,6 +1387,7 @@ namespace EtgMultiplayer
                 {
                     refreshColliders = true;
                     sprite.SetSprite(shot.frame.spriteId);
+                    shot.visualPrimed = false;
                 }
             }
             finally
@@ -1303,13 +1405,48 @@ namespace EtgMultiplayer
                 }
             }
             if (!PlayerShotRenderCurrent(key, shot) || !ReferenceEquals(shot.visual, sprite)) return;
-            sprite.scale = new Vector3(shot.frame.scale.x, shot.frame.scale.y, 1f);
-            sprite.FlipX = (shot.frame.flags & 2) != 0; sprite.FlipY = (shot.frame.flags & 4) != 0;
+            float scaleX = shot.frame.scale.x, scaleY = shot.frame.scale.y;
+            if (!shot.visualPrimed || shot.appliedScaleX != scaleX || shot.appliedScaleY != scaleY)
+            {
+                sprite.scale = new Vector3(scaleX, scaleY, 1f);
+                shot.appliedScaleX = scaleX;
+                shot.appliedScaleY = scaleY;
+            }
+            bool flipX = (shot.frame.flags & 2) != 0;
+            bool flipY = (shot.frame.flags & 4) != 0;
+            if (!shot.visualPrimed || shot.appliedFlipX != flipX)
+            {
+                sprite.FlipX = flipX;
+                shot.appliedFlipX = flipX;
+            }
+            if (!shot.visualPrimed || shot.appliedFlipY != flipY)
+            {
+                sprite.FlipY = flipY;
+                shot.appliedFlipY = flipY;
+            }
             if (shot.mesh == null) shot.mesh = new ReplaySpriteMesh();
             shot.mesh.Apply(sprite, (shot.frame.flags & 8) != 0);
-            sprite.HeightOffGround = shot.height; sprite.color = shot.color;
-            sprite.renderer.enabled = (shot.frame.flags & 1) != 0;
-            sprite.UpdateZDepth();
+            if (!shot.visualPrimed || shot.appliedHeight != shot.height)
+                sprite.HeightOffGround = shot.height;
+            int colorKey = PlayerShotModelColorKey(shot.color);
+            if (!shot.visualPrimed || shot.appliedColorKey != colorKey)
+            {
+                sprite.color = shot.color;
+                shot.appliedColorKey = colorKey;
+            }
+            bool visible = (shot.frame.flags & 1) != 0;
+            if (!shot.visualPrimed || shot.appliedVisible != visible)
+            {
+                sprite.renderer.enabled = visible;
+                shot.appliedVisible = visible;
+            }
+            if (!shot.visualPrimed || shot.appliedHeight != shot.height || Math.Abs(displayed.y - shot.appliedPosY) > 0.0001f)
+            {
+                sprite.UpdateZDepth();
+                shot.appliedHeight = shot.height;
+                shot.appliedPosY = displayed.y;
+            }
+            shot.visualPrimed = true;
             if (afterImageSource != null) shot.afterImage = PlayerShotAfterImage.Create(afterImageSource, sprite);
             TickTeammateTrailZone(shot, displayed);
         }
@@ -1470,6 +1607,12 @@ namespace EtgMultiplayer
         private const float PlayerShotModelMinCorrection = 0.5f;      // 世界单位（与 wire 位置同口径）
         private const float PlayerShotModelVelocityAbsolute = 1.0f;   // 世界单位/秒
         private const float PlayerShotModelVelocityFraction = 0.01f;
+        private const int PlayerShotModelMaxBounceReanchors = 8;
+        private const float PlayerShotModelMinBounceReanchorInterval = 0.09f;
+        private const int PlayerShotHighDensityMidThreshold = 48;
+        private const int PlayerShotHighDensityHighThreshold = 120;
+        private const float PlayerShotHighDensityMidInterval = 0.075f;
+        private const float PlayerShotHighDensityHighInterval = 0.10f;
 
         // A/B 与负控：同 DLL 上回到 136 语义（发送 50ms 全记录、收端不做模型续算）。只读一次环境变量。
         private static class PlayerShotModel
@@ -1625,9 +1768,28 @@ namespace EtgMultiplayer
                 if (component == null) continue;
                 string name = component.GetType().Name;
                 if (name == "BulletScriptBehavior" || name == "HomingModifier"
-                    || name == "LockOnHomingModifier" || name == "BounceProjModifier") return true;
+                    || name == "LockOnHomingModifier") return true;
             }
             return false;
+        }
+
+        private static bool PlayerShotHasBounceModifier(Projectile projectile)
+        {
+            if (projectile == null) return false;
+            Component[] components = projectile.GetComponents<Component>();
+            for (int i = 0; i < components.Length; i++)
+            {
+                Component component = components[i];
+                if (component != null && component.GetType().Name == "BounceProjModifier") return true;
+            }
+            return false;
+        }
+
+        private static float PlayerShotNonModelInterval(int activeLocalShotCount)
+        {
+            if (activeLocalShotCount > PlayerShotHighDensityHighThreshold) return PlayerShotHighDensityHighInterval;
+            if (activeLocalShotCount > PlayerShotHighDensityMidThreshold) return PlayerShotHighDensityMidInterval;
+            return ProjectileSnapshotInterval;
         }
 
         // 实弹面同构：同运行时类型，且实弹上不得出现禁用组件或运动模块覆写。不做整组件集相等比较
@@ -1659,6 +1821,8 @@ namespace EtgMultiplayer
                 shot.modelEligible = PlayerShotModelEligible(frame, ResolvePlayerShotPrefab(frame), null);
                 shot.modelSamples = 0;
                 shot.modelLinear = false;
+                shot.modelBounceReanchors = 0;
+                shot.modelLastReanchorTime = -10f;
                 if (shot.modelEligible) playerShotModelFramesRendered++;
             }
             else if (shot.modelEligible)
@@ -1675,7 +1839,21 @@ namespace EtgMultiplayer
             }
             if (PlayerShotVelocityChanged(vx, vy, shot.model.vx, shot.model.vy))
             {
-                // 速度明显变化 => 单向退模（此后按 120ms HOLD/外推路径，不再长续算）。
+                // 孤立的速度突变（例如撞墙反弹）在有界次数/间隔内按新速度重锚，不永久退模；
+                // 连续拐弯或耗尽次数再单向退回 120ms 路径。
+                bool canReanchor = shot.modelBounceReanchors < PlayerShotModelMaxBounceReanchors
+                    && (mappedSource - shot.modelLastReanchorTime) >= PlayerShotModelMinBounceReanchorInterval
+                    && IsFinite(vx) && IsFinite(vy) && (vx * vx + vy * vy) > 0.000001f;
+                if (canReanchor)
+                {
+                    shot.modelBounceReanchors++;
+                    shot.modelLastReanchorTime = mappedSource;
+                    shot.model.Seed(mappedSource, frame.position.x, frame.position.y, frame.position.z, vx, vy);
+                    shot.modelSamples = 1;
+                    shot.modelLinear = false;
+                    return;
+                }
+                // 速度持续变化 => 单向退模（此后按 120ms HOLD/外推路径，不再长续算）。
                 shot.modelEligible = false;
                 shot.modelLinear = false;
                 playerShotModelDemotionsObserved++;
@@ -1734,6 +1912,8 @@ namespace EtgMultiplayer
             playerShotTimer = 0f;
             teammateShotsEnded += retired.Count;
             foreach (PlayerShot shot in retired) DestroyPlayerShotVisual(shot);
+            ClearTeammateShotVisualPool();
+            teammateShotPool.Clear();
             ClearPlayerMeshState();
         }
     }

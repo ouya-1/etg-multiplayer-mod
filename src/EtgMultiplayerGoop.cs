@@ -951,6 +951,7 @@ namespace EtgMultiplayer
             byte op, float ax, float ay, float bx, float by, float cx, int sourceCause,
             bool suppressSplashes)
         {
+            if (!GoopWire.IsGeometryValid(op, ax, ay, bx, by, cx)) return;
             GoopDefinition def = manager.goopDefinition;
             if (def == null) return;
             ushort index = plugin.GoopDefinitionIndexFor(def);
@@ -1570,7 +1571,9 @@ namespace EtgMultiplayer
                 entry.suppressSplashes = op.suppressSplashes;
                 entry.kind = op.op;
                 entry.ax = op.ax; entry.ay = op.ay; entry.bx = op.bx; entry.by = op.by; entry.cx = op.cx;
-                entry.remainingTicks = RemainingTicks(op.recordedAt, op.lifespanSeconds);
+                uint remaining = RemainingTicks(op.recordedAt, op.lifespanSeconds);
+                if (!replay && remaining == GoopWire.MissingRemainingTicks) remaining = 1u;
+                entry.remainingTicks = remaining;
                 wire.Add(entry);
             }
             return GoopWire.BuildOps(wire, sequence, goopHostTick, replay, ProtocolRevision);
@@ -1597,8 +1600,7 @@ namespace EtgMultiplayer
             uint sequence;
             List<GoopOpWire> ops;
             GoopWireError error;
-            if (!GoopWire.TryReadOps(packet, ProtocolRevision,
-                    goopDefinitions.Count > 0 ? (int?)goopDefinitions.Count : null, out sequence, out ops, out error))
+            if (!GoopWire.TryReadOps(packet, ProtocolRevision, null, out sequence, out ops, out error))
             {
                 goopInvalidDrops++;
                 if (goopInvalidDrops <= 3)

@@ -406,6 +406,80 @@ namespace EtgMultiplayer
         }
     }
 
+    internal sealed class CompatProjectileImpactVfxBurstLimiter
+    {
+        internal const float CellSize = 2f;
+        internal const float SpatialCoalesceSeconds = 0.04f;
+        internal const float WindowSeconds = 0.05f;
+        internal const int RingCapacity = 16;
+
+        private struct Slot
+        {
+            internal ushort WireGunId;
+            internal byte Kind;
+            internal int CellX;
+            internal int CellY;
+            internal float At;
+            internal bool Active;
+        }
+
+        private readonly int maxPerWindow;
+        private readonly Slot[] ring = new Slot[RingCapacity];
+        private int cursor;
+        private float windowStart = float.NegativeInfinity;
+        private int windowCount;
+
+        internal CompatProjectileImpactVfxBurstLimiter(int maxPerWindow)
+        {
+            this.maxPerWindow = maxPerWindow > 0 ? maxPerWindow : 1;
+        }
+
+        internal bool Allow(float now, ushort wireGunId, byte kind, float posX, float posY)
+        {
+            if (float.IsNaN(now) || float.IsInfinity(now)) return false;
+            if (windowStart == float.NegativeInfinity || now < windowStart || now - windowStart >= WindowSeconds)
+            {
+                windowStart = now;
+                windowCount = 0;
+            }
+            if (windowCount >= maxPerWindow) return false;
+
+            int cx = (int)Math.Floor((double)(posX / CellSize));
+            int cy = (int)Math.Floor((double)(posY / CellSize));
+            for (int i = 0; i < RingCapacity; i++)
+            {
+                if (!ring[i].Active) continue;
+                if (ring[i].WireGunId == wireGunId && ring[i].Kind == kind
+                    && ring[i].CellX == cx && ring[i].CellY == cy
+                    && now >= ring[i].At && (now - ring[i].At) < SpatialCoalesceSeconds)
+                {
+                    return false;
+                }
+            }
+
+            ring[cursor] = new Slot
+            {
+                WireGunId = wireGunId,
+                Kind = kind,
+                CellX = cx,
+                CellY = cy,
+                At = now,
+                Active = true
+            };
+            cursor = (cursor + 1) % RingCapacity;
+            windowCount++;
+            return true;
+        }
+
+        internal void Clear()
+        {
+            Array.Clear(ring, 0, ring.Length);
+            cursor = 0;
+            windowStart = float.NegativeInfinity;
+            windowCount = 0;
+        }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgCompatProjectileImpactVfx = CompatProjectileImpactVfxWire.Message;
@@ -414,6 +488,10 @@ namespace EtgMultiplayer
             new CompatProjectileImpactVfxSenderState();
         private readonly CompatProjectileImpactVfxReceiverState compatProjectileImpactReceiver =
             new CompatProjectileImpactVfxReceiverState();
+        private readonly CompatProjectileImpactVfxBurstLimiter compatProjectileImpactSenderLimiter =
+            new CompatProjectileImpactVfxBurstLimiter(12);
+        private readonly CompatProjectileImpactVfxBurstLimiter compatProjectileImpactReceiverLimiter =
+            new CompatProjectileImpactVfxBurstLimiter(16);
         private static int compatProjectileImpactReplayDepth;
 
         // HarmonyX rule: ZERO __state parameters on any Projectile.* hook so we can never
@@ -596,6 +674,16 @@ namespace EtgMultiplayer
 
             if (projectile.hitEffects == null) return;
 
+            int localGunId = PlayerShotSourceId(projectile);
+            if (localGunId < 0 && projectile.PossibleSourceGun != null)
+                localGunId = projectile.PossibleSourceGun.PickupObjectId;
+            ushort wireGunId = localGunId >= 0 ? ToWireGunId(localGunId) : NoRemoteGun;
+
+            if (!compatProjectileImpactSenderLimiter.Allow(ImpactVfxNowSeconds(), wireGunId, kind, position.x, position.y))
+            {
+                return;
+            }
+
             uint eventKey;
             uint sequence;
             if (!compatProjectileImpactSender.TryRecord(projectile.GetInstanceID(), kind, flags,
@@ -603,11 +691,6 @@ namespace EtgMultiplayer
             {
                 return;
             }
-
-            int localGunId = PlayerShotSourceId(projectile);
-            if (localGunId < 0 && projectile.PossibleSourceGun != null)
-                localGunId = projectile.PossibleSourceGun.PickupObjectId;
-            ushort wireGunId = localGunId >= 0 ? ToWireGunId(localGunId) : NoRemoteGun;
 
             Vector2 velocity = projectile.specRigidbody != null
                 ? projectile.specRigidbody.Velocity : Vector2.zero;
@@ -687,6 +770,8 @@ namespace EtgMultiplayer
         // ForceDestruction, HealthHaver.ApplyDamage, or Exploder.Explode.
         private void PlayCompatProjectileImpactVfxVisual(ref CompatProjectileImpactVfxEvent ev)
         {
+            if (!compatProjectileImpactReceiverLimiter.Allow(ImpactVfxNowSeconds(), ev.WireGunId, ev.Kind, ev.PosX, ev.PosY))
+                return;
             ProjectileImpactVFXPool pool = ResolveCompatImpactVfxPool(ev.WireGunId);
             if (pool == null) return;
 
@@ -795,10 +880,18 @@ namespace EtgMultiplayer
             compatProjectileImpactReceiver.ClearSlot(slot);
         }
 
+        private static float ImpactVfxNowSeconds()
+        {
+            return (float)((double)System.Diagnostics.Stopwatch.GetTimestamp()
+                / (double)System.Diagnostics.Stopwatch.Frequency);
+        }
+
         private void ClearCompatProjectileImpactVfx()
         {
             compatProjectileImpactSender.Clear();
             compatProjectileImpactReceiver.Clear();
+            compatProjectileImpactSenderLimiter.Clear();
+            compatProjectileImpactReceiverLimiter.Clear();
             compatProjectileImpactReplayDepth = 0;
         }
     }
