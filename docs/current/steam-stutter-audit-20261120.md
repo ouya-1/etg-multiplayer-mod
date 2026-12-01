@@ -8,7 +8,13 @@
 
 独立执行（主工作树，PowerShell7无profile）：`./build_and_run.ps1 -BuildOnly` → `BUILD-OK NOT-DEPLOYED`；`./tests/test_20261201_audio_storm.ps1 -GameDirectory <游戏目录> -Only audio-20261201-` → 新音频12/0；159Hz、1u/s、10秒离线输入`AUDIO_TRAFFIC frames=1590 positions=33 ack=33 reduction=97.92% speed=1u/s`。这不是整局实测减量，快速声源仅保证10Hz。最终分流版`test_20261201_receive.ps1` → `RECEIVE_20261201 checks=68 failures=0 nativeSteam=false`（含4项源码接线检查）。`test_playtest_20261130_stress.ps1` → `STRESS_SUMMARY passed=29 failed=0`；`test_bashellisk_native_death.ps1` → `BASHELLISK-NATIVE-CONTRACT PASS checks=12 nativeUnityExecution=False productReplayTested=False`。
 
-旧音频496项初版通过，duck修订后实际为492通过/4失败，四项仍要求duck Position，保留旧断言。旧`test_state_frame_coalesce.ps1`最终完整执行：`STATE_FRAME_COALESCE checks=135 failures=23`；17项涉及旧0x30入包/数量/节省公式，6项为旧0x10配额契约。30000子包热路径分配0；旧节省率公式输入失效，不当当前节省证据。曾尝试的未提交重试队列在静核中发现容量/失败语义缺陷，已取消；其69/0不代表最终分流版。独立静核最终分流无阻塞发现，不等于实机通过。日志在`build/verification-2073-batch1*`，最终版为`-final-direct`。第二/三批待整合。总表#377不增勾。未用WINDOW，无双端窗口判定。
+旧音频496项初版通过，duck修订后实际为492通过/4失败，四项仍要求duck Position，保留旧断言。旧`test_state_frame_coalesce.ps1`最终完整执行：`STATE_FRAME_COALESCE checks=135 failures=23`；17项涉及旧0x30入包/数量/节省公式，6项为旧0x10配额契约。30000子包热路径分配0；旧节省率公式输入失效，不当当前节省证据。曾尝试的未提交重试队列在静核中发现容量/失败语义缺陷，已取消；其69/0不代表最终分流版。独立静核最终分流无阻塞发现，不等于实机通过。日志在`build/verification-2073-batch1*`，最终版为`-final-direct`。第一批提交`c93f9ca5`。总表#377不增勾。未用WINDOW，无双端窗口判定。
+
+第二批：敌弹0.4s保活、变化短确认，首次速度建立即纠偏；预测按推进的游戏时间，hit-stop不污染速度锚。外推上限0.5s，优先最新包瞬时速度，之后HOLD。offset采用四个一秒桶的低延迟包络，支持任意进程启动差、慢速漂移及连续异常重锚；被拒样本在新ID建历史前退出，合法同时间分包仍接纳。每帧前12次弹幕创建尝试不受ghosts已耗时间饿死；模板/就绪等现有条件仍有效。延迟创建有界对齐，首样本纠偏也限步，出生组与主循环同帧仅推进一次；拆分最多8帧，持续低帧率保留正常运动。Projectile视觉偏移上限0.125格。
+
+静核首轮发现新ID未来时间污染、异常首包永久阻挡及持续低帧率限慢，三项均另补生产handler回归并修订；修订静核无新阻断发现。主树独立执行：`build_and_run.ps1 -BuildOnly`为`BUILD-OK NOT-DEPLOYED`；`test_20261201_motion.ps1 -Out build/verification-2073-batch2-motion`为`MOTION_20261201 checks=21 failures=0 nativeUnity=false productionMembers=true`；`test_birth_group_policy.ps1`为30/0（B22–B27仍UNCOVERED），`test_birth_group_flush_seal.ps1`为5/0，原stress29/0。日志`build/verification-2073-batch2`。
+
+第二批旧失败：`test_projectile_motion.ps1`及`test_projectile_smooth_low_bw.ps1`夹具缺新常量HostProjectileKeepaliveSeconds及Time.frameCount，编译失败、业务未跑。新增`test_20261201_motion_regressions.ps1`复用旧套：offset14项7失败（旧绝对年龄、八包锁定/fallback契约）；quota夹具缺UpdatePhases/UpdateSpans/UpdateSpanTotal，编译失败；governor18/0及stress29/0。原框架未改，不报全套回归通过。
 
 发行后续：本专题修复已随v0.325.0 / Release12发布，#1285/PR1286；含新构建的原生桥，双包实际下载独核完成。[发行说明](RELEASE-v0.325.0.md)。以下“未发行”指原审查结束时状态；原实机缺证、性能总表和失败保持。
 

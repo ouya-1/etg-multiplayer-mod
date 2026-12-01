@@ -101,6 +101,7 @@ namespace EtgMultiplayer
         // g73's fixed eight replicas/frame delayed a 512-shot wave by one second.
         public const int CreateClassEnemy = 0;
         public const int CreateClassProjectile = 1;
+        public const int ProjectileCreateMinimumPerFrame = 12;
         public const int CreateClassCount = 2;
         private static readonly int[] CreateQuota = new int[] { 2, 128 };
         private readonly int[] createUsed = new int[CreateClassCount];
@@ -1085,7 +1086,7 @@ namespace EtgMultiplayer
 
         public bool TryConsumeCreate(int createClass, double now)
         {
-            if (createClass == CreateClassProjectile &&
+            if (createClass == CreateClassProjectile && createUsed[createClass] >= ProjectileCreateMinimumPerFrame &&
                 (double.IsNaN(now) || double.IsInfinity(now) ||
                 RemainingMsAt(now) < projectileCreateEstimateMs)) return false;
             return TryConsumeCreate(createClass);

@@ -16,6 +16,7 @@ namespace EtgMultiplayer
         }
 
         private const float MaxHop = 1.5f;
+        internal const float ProjectileMaxHop = 0.125f;
         private const float HalfLife = 0.045f;
         private static readonly Dictionary<int, Entry> entries = new Dictionary<int, Entry>();
         private static readonly List<int> gone = new List<int>();
@@ -37,7 +38,12 @@ namespace EtgMultiplayer
                 entries[id] = e;
             }
             Vector3 nextOff = e.Off + new Vector3(delta.x, delta.y, 0f);
-            if (delta.magnitude < MaxHop && nextOff.magnitude < MaxHop) e.Off = nextOff;
+            if (c is Projectile)
+            {
+                e.Off = delta.magnitude < ProjectileMaxHop
+                    ? Vector3.ClampMagnitude(nextOff, ProjectileMaxHop) : Vector3.zero;
+            }
+            else if (delta.magnitude < MaxHop && nextOff.magnitude < MaxHop) e.Off = nextOff;
             else e.Off = Vector3.zero;
         }
 
