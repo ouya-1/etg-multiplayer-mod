@@ -95,6 +95,8 @@ namespace EtgMultiplayer
         private readonly List<uint> scratchPendingProjectileIds = new List<uint>();
         private readonly List<uint> scratchExpiredProjectileIds = new List<uint>();
         private readonly List<NetworkProjectile> scratchRemoteProjectileStates = new List<NetworkProjectile>();
+        private readonly List<NetworkProjectile> scratchSingleHostProjectile = new List<NetworkProjectile>(1);
+        private readonly List<Rigidbody2D> scratchProjectileRigidbodies = new List<Rigidbody2D>();
         // #308 候选 B（arm 1 门控）：0x30 分包按 count 复用**精确长度**缓冲（索引=count）。
         // 复用安全的前提：BroadcastWorldPacket -> WrapWorldPacket -> EnvelopeCodec.Write 会为
         // 每个包新建 envelope 并 Array.Copy(inner)，inner 在发送返回后不再被引用；而包长度必须
@@ -1181,7 +1183,10 @@ namespace EtgMultiplayer
             {
                 // OFF 或 50ms 扫描补捕获（帧不可证）：保持旧逐弹单条包路径，不入组/不封口。
                 if (birthGroupScanCapture) birthGroupLateCaptures++;
-                BroadcastProjectileChunk(new List<NetworkProjectile> { state }, 0, 1, captureMillis);
+                scratchSingleHostProjectile.Clear();
+                scratchSingleHostProjectile.Add(state);
+                BroadcastProjectileChunk(scratchSingleHostProjectile, 0, 1, captureMillis);
+                scratchSingleHostProjectile.Clear();
                 MarkHostProjectileSent(state, Time.unscaledTime);
                 return;
             }
@@ -1365,7 +1370,20 @@ namespace EtgMultiplayer
             BroadcastWorldPacket(packet);
         }
 
-        private static bool HostProjectileNeedsSend(NetworkProjectile state, float now)
+        internal const int HostProjectileDensityMidThreshold = 60;
+        internal const int HostProjectileDensityHighThreshold = 140;
+        internal const float HostProjectileBaseMinInterval = 0.0329f;
+        internal const float HostProjectileMidDensityInterval = 0.050f;
+        internal const float HostProjectileHighDensityInterval = 0.066f;
+
+        internal static float HostProjectileMinCorrectionInterval(int activeHostProjectileCount)
+        {
+            if (activeHostProjectileCount > HostProjectileDensityHighThreshold) return HostProjectileHighDensityInterval;
+            if (activeHostProjectileCount > HostProjectileDensityMidThreshold) return HostProjectileMidDensityInterval;
+            return HostProjectileBaseMinInterval;
+        }
+
+        private static bool HostProjectileNeedsSend(NetworkProjectile state, float now, int activeHostProjectileCount = 0)
         {
             float gameDelta = BraveTime.DeltaTime;
             if (!(gameDelta > 0f))
@@ -1397,8 +1415,10 @@ namespace EtgMultiplayer
                 state.hostResumeAt = 0f;
                 return true;
             }
-            // 单弹上限 30 Hz（距上次发包 >= 33 ms 才允许下一次纠偏发包），防止高刷检测在弹幕海下爆包。
-            if (now - state.hostAnchorTime < 0.0329f) return false;
+            // 按活跃敌弹海密度自适应纠偏上限（<=60 弹 30Hz / 61~140 弹 20Hz / >140 弹 15Hz），
+            // 防止 Boss 满屏变速/曲率弹幕海在 30Hz 纠偏下爆包。
+            float minInterval = HostProjectileMinCorrectionInterval(activeHostProjectileCount);
+            if (now - state.hostAnchorTime < minInterval) return false;
             if (velocityChanged)
             {
                 state.hostConfirmSend = true;
@@ -1615,7 +1635,7 @@ namespace EtgMultiplayer
                         continue;
                     }
                     ReadHostProjectile(entry.Value);
-                    if (HostProjectileNeedsSend(entry.Value, now))
+                    if (HostProjectileNeedsSend(entry.Value, now, hostProjectiles.Count))
                     {
                         MarkHostProjectileSent(entry.Value, now);
                         live.Add(entry.Value);
@@ -2554,8 +2574,11 @@ namespace EtgMultiplayer
                 if (visualOnlyReplicas)
                 {
                     projectile.specRigidbody.enabled = false;
-                    Rigidbody2D[] replicaBodies = go.GetComponentsInChildren<Rigidbody2D>(true);
-                    for (int i = 0; i < replicaBodies.Length; i++) replicaBodies[i].simulated = false;
+                    scratchProjectileRigidbodies.Clear();
+                    go.GetComponentsInChildren<Rigidbody2D>(true, scratchProjectileRigidbodies);
+                    for (int i = 0; i < scratchProjectileRigidbodies.Count; i++)
+                        if (scratchProjectileRigidbodies[i] != null) scratchProjectileRigidbodies[i].simulated = false;
+                    scratchProjectileRigidbodies.Clear();
                     projectile.enabled = false;
                 }
                 return true;

@@ -1731,8 +1731,8 @@ namespace EtgMultiplayer
         // 覆写运动模块用反射探测 Projectile.OverrideMotionModule（存在且非 null 即拒）——都不硬引用 game
         // 子类型，离线夹具可同源抽取/断言。实弹面（类型/禁用组件/运动模块覆写）由 sender 额外核对；
         // 收端无实弹，只能按 prefab 判定。
-        private static Type playerShotOverrideMotionType;
-        private static System.Reflection.FieldInfo playerShotOverrideMotionField;
+        private static readonly Dictionary<Type, System.Reflection.FieldInfo> playerShotOverrideMotionFields =
+            new Dictionary<Type, System.Reflection.FieldInfo>();
 
         private bool PlayerShotModelEligible(NetworkProjectile identity, Projectile prefab, Projectile live)
         {
@@ -1746,17 +1746,18 @@ namespace EtgMultiplayer
         }
 
         // Projectile.OverrideMotionModule（decompiled/Projectile.cs:256）是字段而不是组件；反射探测避免
-        // 硬引用 game 类型，按 prefab 类型缓存 FieldInfo（每发只判一次、无逐帧分配）。
+        // 硬引用 game 类型，按 Type 字典缓存 FieldInfo（多武器/多子类切换不 thrash、无逐帧分配）。
         private static bool PlayerShotHasOverrideMotion(Projectile prefab)
         {
             Type type = prefab.GetType();
-            if (playerShotOverrideMotionType != type)
+            System.Reflection.FieldInfo field;
+            if (!playerShotOverrideMotionFields.TryGetValue(type, out field))
             {
-                playerShotOverrideMotionType = type;
-                playerShotOverrideMotionField = type.GetField("OverrideMotionModule",
+                field = type.GetField("OverrideMotionModule",
                     System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                playerShotOverrideMotionFields[type] = field;
             }
-            return playerShotOverrideMotionField != null && playerShotOverrideMotionField.GetValue(prefab) != null;
+            return field != null && field.GetValue(prefab) != null;
         }
 
         private static bool PlayerShotHasForbiddenComponent(Projectile prefab)
@@ -1773,6 +1774,8 @@ namespace EtgMultiplayer
             return false;
         }
 
+        // 识别可发生离散拐点或瞬时变速的直线模型弹修饰器（反弹/传送/穿透/吞弹），
+        // 使其走有界分段直线重锚而不是首次速度跳变就永久退回高频全量发包。
         private static bool PlayerShotHasBounceModifier(Projectile projectile)
         {
             if (projectile == null) return false;
@@ -1780,7 +1783,13 @@ namespace EtgMultiplayer
             for (int i = 0; i < components.Length; i++)
             {
                 Component component = components[i];
-                if (component != null && component.GetType().Name == "BounceProjModifier") return true;
+                if (component == null) continue;
+                string name = component.GetType().Name;
+                if (name == "BounceProjModifier"
+                    || name == "TeleportProjModifier"
+                    || name == "PierceProjModifier"
+                    || name == "HungryProjectileModifier")
+                    return true;
             }
             return false;
         }

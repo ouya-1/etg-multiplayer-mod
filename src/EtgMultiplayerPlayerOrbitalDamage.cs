@@ -39,6 +39,8 @@ namespace EtgMultiplayer
             }
         }
 
+        private readonly List<AIActor> scratchBlueGuonTargets = new List<AIActor>();
+
         private static void BlueGuonOrbitalRoomAction(RoomHandler room, Vector2 position, float radius,
             Action<AIActor, float> action, PlayerOrbital orbital)
         {
@@ -53,7 +55,8 @@ namespace EtgMultiplayer
 
             if (plugin.IsClient)
             {
-                List<AIActor> targets = plugin.PlayerReplicaRoomTargets(room, new List<AIActor>());
+                plugin.scratchBlueGuonTargets.Clear();
+                List<AIActor> targets = plugin.PlayerReplicaRoomTargets(room, plugin.scratchBlueGuonTargets);
                 float squaredRadius = radius * radius;
                 foreach (AIActor actor in targets)
                 {

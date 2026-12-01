@@ -41,6 +41,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<SpeculativeRigidbody, GhostShot> ghostShotBodies = new Dictionary<SpeculativeRigidbody, GhostShot>();
         private readonly Dictionary<int, GhostShotEmitter> ghostShotEmitters = new Dictionary<int, GhostShotEmitter>();
         private readonly List<GhostShot> scratchGhostShots = new List<GhostShot>();
+        private readonly List<GhostShotFrame> scratchGhostShotFrames = new List<GhostShotFrame>();
+        private readonly List<GhostShot> scratchGhostShotClear = new List<GhostShot>();
         private uint nextGhostShotId, localGhostShotSequence, ghostShotSampleSequence, receivedGhostShotSequence;
         private float ghostShotTime, nextLocalGhostShotAt, ghostShotSendTimer;
         private long ghostShotIntents, ghostShotHits, ghostShotBlocked;
@@ -275,17 +277,21 @@ namespace EtgMultiplayer
         private void BroadcastGhostShotState()
         {
             uint sequence = ++ghostShotSampleSequence;
-            List<GhostShotFrame> frames = new List<GhostShotFrame>();
+            scratchGhostShotFrames.Clear();
             foreach (GhostShot shot in ghostShots.Values)
             {
-                frames.Add(shot.frame);
-                if (frames.Count == GhostShotWire.MaxStateRecords)
+                scratchGhostShotFrames.Add(shot.frame);
+                if (scratchGhostShotFrames.Count == GhostShotWire.MaxStateRecords)
                 {
-                    BroadcastWorldPacket(GhostShotWire.BuildState(ProtocolRevision, sequence, frames));
-                    frames.Clear();
+                    BroadcastWorldPacket(GhostShotWire.BuildState(ProtocolRevision, sequence, scratchGhostShotFrames));
+                    scratchGhostShotFrames.Clear();
                 }
             }
-            if (frames.Count > 0) BroadcastWorldPacket(GhostShotWire.BuildState(ProtocolRevision, sequence, frames));
+            if (scratchGhostShotFrames.Count > 0)
+            {
+                BroadcastWorldPacket(GhostShotWire.BuildState(ProtocolRevision, sequence, scratchGhostShotFrames));
+                scratchGhostShotFrames.Clear();
+            }
         }
 
         private void HandleGhostShotState(byte[] packet)
@@ -352,8 +358,11 @@ namespace EtgMultiplayer
 
         private void ClearGhostShots(int slot = -1)
         {
-            foreach (GhostShot shot in new List<GhostShot>(ghostShots.Values))
-                if (slot < 0 || shot.frame.Slot == slot) EndGhostShot(shot, GhostShotWire.Cleared);
+            scratchGhostShotClear.Clear();
+            foreach (GhostShot shot in ghostShots.Values) scratchGhostShotClear.Add(shot);
+            for (int i = 0; i < scratchGhostShotClear.Count; i++)
+                if (slot < 0 || scratchGhostShotClear[i].frame.Slot == slot) EndGhostShot(scratchGhostShotClear[i], GhostShotWire.Cleared);
+            scratchGhostShotClear.Clear();
             if (slot < 0) ghostShotEmitters.Clear();
             else ghostShotEmitters.Remove(slot);
             nextLocalGhostShotAt = 0f;

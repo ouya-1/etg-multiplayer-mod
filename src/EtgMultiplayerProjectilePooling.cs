@@ -102,8 +102,11 @@ namespace EtgMultiplayer
             {
                 projectile.enabled = true;
                 if (projectile.specRigidbody != null) projectile.specRigidbody.enabled = true;
-                Rigidbody2D[] bodies = projectile.GetComponentsInChildren<Rigidbody2D>(true);
-                for (int i = 0; i < bodies.Length; i++) bodies[i].simulated = true;
+                scratchProjectileRigidbodies.Clear();
+                projectile.GetComponentsInChildren<Rigidbody2D>(true, scratchProjectileRigidbodies);
+                for (int i = 0; i < scratchProjectileRigidbodies.Count; i++)
+                    if (scratchProjectileRigidbodies[i] != null) scratchProjectileRigidbodies[i].simulated = true;
+                scratchProjectileRigidbodies.Clear();
             }
             List<MonoBehaviour> disabled;
             if (pooledDisabledComponents.TryGetValue(projectile, out disabled))
