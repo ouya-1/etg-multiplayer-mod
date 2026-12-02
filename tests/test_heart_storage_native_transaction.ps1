@@ -99,9 +99,9 @@ using UnityEngine;
 public partial class HeartDispenser {
  public static int CurrentHalfHeartsStored {
   get $getter
-  set { int captured = NativeHooks.BeforeSet(); $setter NativeHooks.AfterSet(captured); }
+  set { int captured = NativeHooks.BeforeSet(); NativeHooks.CheckWrite(); $setter NativeHooks.AfterSet(captured); }
  }
- public static void ClearPerLevelData() { NativeHooks.Clear(true); $clear NativeHooks.Clear(false); }
+ public static void ClearPerLevelData() { NativeHooks.Clear(() => $clear); }
  public void Interact(PlayerController interactor) {
   if (NativeHooks.AllowDispenserInteract(interactor)) NativeInteract(interactor);
  }

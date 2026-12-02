@@ -33,9 +33,9 @@ namespace EtgMultiplayer
         private void InstallDevolverHooks(Harmony harmony)
         {
             harmony.Patch(AccessTools.Method(typeof(Projectile), "OnRigidbodyCollision"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverProjectilePrefix"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"),
-                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverScopeFinalizer"));
+                prefix: new HarmonyMethod(typeof(DevolverCollisionHooks), "DevolverProjectilePrefix"),
+                transpiler: new HarmonyMethod(typeof(DevolverCollisionHooks), "DevolverTranspiler"),
+                finalizer: new HarmonyMethod(typeof(DevolverCollisionHooks), "Finalizer"));
             harmony.Patch(AccessTools.Method(typeof(BasicBeamController), "FrameUpdate"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverBeamPrefix"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverScopeFinalizer"));
@@ -78,9 +78,23 @@ namespace EtgMultiplayer
             return scope;
         }
 
-        public static void DevolverProjectilePrefix(Projectile __instance, ref object __state)
+        private static class DevolverCollisionHooks
         {
-            if (Instance != null) __state = Instance.BeginDevolverScope(__instance, collision: true);
+            public static void DevolverProjectilePrefix(Projectile __instance, ref object __state)
+            {
+                if (Instance != null) __state = Instance.BeginDevolverScope(__instance, collision: true);
+            }
+
+            public static IEnumerable<CodeInstruction> DevolverTranspiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
+            {
+                return EtgMultiplayerPlugin.DevolverTranspiler(instructions, original);
+            }
+
+            public static Exception Finalizer(object __state, Exception __exception)
+            {
+                DevolverScopeFinalizer(__state);
+                return __exception;
+            }
         }
 
         public static void DevolverBeamPrefix(BasicBeamController __instance, ref object __state)

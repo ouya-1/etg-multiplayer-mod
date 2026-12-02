@@ -9,7 +9,8 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(GameManager), "LoadCustomFlowForDebug"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("BossRushFlowPrefix")),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")));
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NativeFloorLoadFinalizer"));
             harmony.Patch(AccessTools.Method(typeof(GameManager), "DelayedLoadBossrushFloor"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientDelayedFloorGuard")));
         }

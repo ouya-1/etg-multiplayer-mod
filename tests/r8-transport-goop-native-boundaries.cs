@@ -54,8 +54,8 @@ public static class BraveTime
 }
 public class GoopDefinition
 {
-    public bool usesLifespan = true, eternal, CanBeFrozen, CanBeIgnited, SelfIgnites, ignitionChangesLifetime;
-    public float lifespan = 2f, fadePeriod = 1f, selfIgniteDelay, ignitedLifetime = 2f;
+    public bool usesLifespan = true, eternal, CanBeFrozen, CanBeIgnited, CanBeElectrified, SelfIgnites, ignitionChangesLifetime;
+    public float lifespan = 2f, fadePeriod = 1f, selfIgniteDelay, ignitedLifetime = 2f, freezeLifespan;
     public object baseColor32;
     public float GetLifespan(float fraction) { return usesLifespan ? lifespan : float.MaxValue; }
 }
@@ -124,10 +124,14 @@ public partial class DeadlyDeadlyGoopManager
     private void FreezeCell(IntVector2 position) { GoopPositionData data; if (Cells.TryGetValue(position, out data)) data.IsFrozen = true; }
     public void AddGoopLine(Vector2 first, Vector2 second, float radius) { AddGoopCircle(first, radius); }
     public void AddGoopRect(Vector2 first, Vector2 second) { AddGoopedPosition(first.ToIntVector2(), 0f, false, -1, -1); }
+    public void AddGoopPoints(List<Vector2> points, float radius, Vector2 excludeCenter, float excludeRadius)
+    {
+        foreach (Vector2 point in points) AddGoopedPosition(point.ToIntVector2());
+    }
     public void IgniteGoopCircle(Vector2 center, float radius) { }
     public void FreezeGoopCircle(Vector2 center, float radius) { }
     public void ElectrifyGoopCircle(Vector2 center, float radius) { }
-    public void IgniteGoopLine(Vector2 first, Vector2 second, float radius) { }
+    public void IgniteGoopLine(Vector2 p1, Vector2 p2, float radius) { }
     public void FreezeGoopLine(Vector2 first, Vector2 second, float radius) { }
     public void ElectrifyGoopLine(Vector2 first, Vector2 second, float radius) { }
 }

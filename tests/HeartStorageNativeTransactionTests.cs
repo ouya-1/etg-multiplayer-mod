@@ -116,10 +116,11 @@ namespace HarmonyLib
     }
     public sealed class Harmony
     {
-        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod transpiler = null)
+        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null,
+            HarmonyMethod transpiler = null, HarmonyMethod finalizer = null)
         {
             NativeHooks.methods[original.Name] = new[] { prefix == null ? null : prefix.method,
-                postfix == null ? null : postfix.method };
+                postfix == null ? null : postfix.method, finalizer == null ? null : finalizer.method };
             if (transpiler != null)
             {
                 List<CodeInstruction> input = new List<CodeInstruction> { new CodeInstruction {
@@ -148,6 +149,7 @@ public static class NativeHooks
 {
     public static readonly Dictionary<string, MethodInfo[]> methods = new Dictionary<string, MethodInfo[]>();
     public static MethodInfo spawnReplacement;
+    public static Exception nextWriteFailure;
     public static void MoveNext() { }
     public static bool AllowDispenserInteract(PlayerController player)
     {
@@ -185,11 +187,29 @@ public static class NativeHooks
         if (methods.TryGetValue("set_CurrentHalfHeartsStored", out hooks) && hooks[1] != null)
             hooks[1].Invoke(null, new object[] { state });
     }
-    public static void Clear(bool before)
+    public static void CheckWrite()
+    {
+        Exception failure = nextWriteFailure;
+        nextWriteFailure = null;
+        if (failure != null) throw failure;
+    }
+    public static void Clear(Action original)
     {
         MethodInfo[] hooks;
-        if (methods.TryGetValue("ClearPerLevelData", out hooks) && hooks[before ? 0 : 1] != null)
-            hooks[before ? 0 : 1].Invoke(null, new object[0]);
+        if (!methods.TryGetValue("ClearPerLevelData", out hooks)) { original(); return; }
+        object[] state = new object[hooks[0] == null ? 0 : hooks[0].GetParameters().Length];
+        Exception failure = null;
+        try
+        {
+            if (hooks[0] != null) hooks[0].Invoke(null, state);
+            original();
+            if (hooks[1] != null) hooks[1].Invoke(null, new object[0]);
+        }
+        catch (Exception error) { failure = error; throw; }
+        finally
+        {
+            if (hooks[2] != null) hooks[2].Invoke(null, new object[] { state[0], failure });
+        }
     }
 }
 public static class NativeClock
@@ -1015,6 +1035,31 @@ namespace EtgMultiplayer
         }
 
 #if HEART_STORAGE_R11
+        private static void NativeWriteFailures()
+        {
+            EtgMultiplayerPlugin host = Host();
+            Activate(host);
+            host.heartHalfHearts[0] = 1;
+            Exception clearFailure = new InvalidOperationException("injected native clear write failure");
+            NativeHooks.nextWriteFailure = clearFailure;
+            Exception seen = null;
+            try { HeartDispenser.ClearPerLevelData(); }
+            catch (Exception error) { seen = error; }
+            Check("finalizer.clear-failure-restores-flag-and-propagates", ReferenceEquals(seen, clearFailure)
+                && !host.heartWritingNative && host.heartFloorClears == 0, State(host));
+            Exception mirrorFailure = new InvalidOperationException("injected native mirror write failure");
+            NativeHooks.nextWriteFailure = mirrorFailure;
+            seen = null;
+            try { host.HeartStorageMirrorToNative(); }
+            catch (Exception error) { seen = error; }
+            Check("finalizer.mirror-failure-restores-flag-and-propagates", ReferenceEquals(seen, mirrorFailure)
+                && !host.heartWritingNative && host.heartMirrorWrites == 0, State(host));
+            host.HeartStorageMirrorToNative();
+            new HeartDispenser().Interact(new PlayerController());
+            Check("finalizer.normal-withdraw-works-after-failure", host.heartHalfHearts[0] == 0
+                && host.heartWithdrawsApplied == 1 && !host.heartWritingNative, State(host));
+        }
+
         private static void OrdinaryEscrowSaturation()
         {
             EtgMultiplayerPlugin host = Host(), client = Client(1);
@@ -1124,6 +1169,7 @@ namespace EtgMultiplayer
             Run("slot-assignment", UnassignedSlotRecovery);
             Run("ordinary-and-concurrent", OrdinaryDropsAndMultipleSpawns);
 #if HEART_STORAGE_R11
+            Run("native-write-failure", NativeWriteFailures);
             Run("ordinary-capacity", OrdinaryEscrowSaturation);
             Run("host-capacity", HostCapacityRejectsPaidHeart);
 #endif

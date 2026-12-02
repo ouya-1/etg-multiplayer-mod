@@ -56,9 +56,7 @@ public partial class PlayerController {
 $($fireBranch[0].ToFullString())
     }
     public void RunBurnSource() {
-        HarmonyLib.Harmony.Invoke("$($sites[0].method)", true, this);
-        $($sites[0].method)();
-        HarmonyLib.Harmony.Invoke("$($sites[0].method)", false);
+        HarmonyLib.Harmony.InvokeScoped("$($sites[0].method)", this, $($sites[0].method));
     }
 }
 "@

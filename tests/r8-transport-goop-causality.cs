@@ -21,6 +21,9 @@ namespace EtgMultiplayer
             goopCellRmReadd, goopCellRmOp4, goopCellRmForceClear, goopCellRmOther,
             goopCellRmAbsent, goopCellRmBulkSnapshot, goopNativeCellForceClears;
         private int observedAddPrefixDepth, observedAddPrefixCalls;
+#if GOOP_DEPTH_FINALIZERS
+        private long goopNativeCellAddPointsCalls, goopNativeReads, goopTransformUnknowns;
+#endif
 
         private static EtgMultiplayerPlugin CausalClient()
         {
@@ -271,15 +274,22 @@ namespace EtgMultiplayer
                 + " partialGeometry=true nativeUnityExecution=false");
         }
 
-        public static int RunCausalCases()
+        public static int RunCausalCases(string scopeNegativeControl)
         {
             Harmony harmony = new Harmony("etgm.r8.goop-causality");
             Type plugin = typeof(EtgMultiplayerPlugin), manager = typeof(DeadlyDeadlyGoopManager);
             harmony.Patch(AccessTools.Method(manager, "SetDirty"),
                 postfix: new HarmonyMethod(plugin.GetMethod("RecordNativeDirty")));
+#if GOOP_DEPTH_FINALIZERS
+            harmony.Patch(AccessTools.Method(manager, "AddGoopedPosition"),
+                prefix: new HarmonyMethod(typeof(GoopAddPositionScope), "Prefix"),
+                postfix: new HarmonyMethod(typeof(GoopAddPositionScope), "Postfix"),
+                finalizer: new HarmonyMethod(typeof(GoopAddPositionScope), "Finalizer"), ilmanipulator: null);
+#else
             harmony.Patch(AccessTools.Method(manager, "AddGoopedPosition"),
                 prefix: new HarmonyMethod(plugin.GetMethod("GoopAddPositionPrefix")),
                 postfix: new HarmonyMethod(plugin.GetMethod("GoopAddPositionPostfix")));
+#endif
             harmony.Patch(AccessTools.Method(manager, "AddGoopedPosition"),
                 prefix: new HarmonyMethod(plugin.GetMethod("GoopCausalAddPrefix")),
                 transpiler: new HarmonyMethod(plugin.GetMethod("GoopCausalAddTranspiler")));
@@ -296,9 +306,16 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(manager, "RemoveGoopedPosition", new Type[] { typeof(IntVector2) }),
                 prefix: new HarmonyMethod(plugin.GetMethod("GoopCausalRemovePrefix")),
                 postfix: new HarmonyMethod(plugin.GetMethod("GoopCausalRemovePostfix")));
+#if GOOP_DEPTH_FINALIZERS
+            harmony.Patch(AccessTools.Method(manager, "ForceClearGoopsInCell"),
+                prefix: new HarmonyMethod(typeof(GoopForceClearScope), "Prefix"),
+                postfix: new HarmonyMethod(typeof(GoopForceClearScope), "Postfix"),
+                finalizer: new HarmonyMethod(typeof(GoopForceClearScope), "Finalizer"), ilmanipulator: null);
+#else
             harmony.Patch(AccessTools.Method(manager, "ForceClearGoopsInCell"),
                 prefix: new HarmonyMethod(plugin.GetMethod("GoopForceClearPrefix")),
                 postfix: new HarmonyMethod(plugin.GetMethod("GoopForceClearPostfix")));
+#endif
             harmony.Patch(AccessTools.Method(manager, "ClearPerLevelData"),
                 postfix: new HarmonyMethod(plugin.GetMethod("GoopCausalClearPostfix")));
             foreach (byte removal in new byte[] { GoopWire.OpRemoveCircle, GoopWire.OpRemoveCell, GoopWire.OpForceClearCell })
@@ -307,10 +324,85 @@ namespace EtgMultiplayer
             FailedAndRefreshedCreation();
             ExactRemoveAddReplayOrder();
             CombinedHookDepthCases();
+#if GOOP_DEPTH_FINALIZERS
+            CheckScopeFaults(harmony, scopeNegativeControl);
+#endif
             BraveTime.scaledTime = null;
             Console.WriteLine("R8_GOOP_CAUSALITY checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
         }
+
+#if GOOP_DEPTH_FINALIZERS
+        private static readonly Exception scopeFault = new InvalidOperationException("R8 scope fault");
+        private static MethodBase faultTarget;
+
+        public static void ThrowAfterScopePrefix(MethodBase __originalMethod)
+        {
+            if (__originalMethod == faultTarget) throw scopeFault;
+        }
+
+        private static void CheckScopeFaults(Harmony harmony, string mutant)
+        {
+            Type managerType = typeof(DeadlyDeadlyGoopManager), pluginType = typeof(EtgMultiplayerPlugin);
+            MethodInfo primitive = AccessTools.Method(managerType, "AddGoopCircle");
+            MethodInfo transform = AccessTools.Method(managerType, "IgniteGoopLine");
+            MethodInfo points = AccessTools.Method(managerType, "AddGoopPoints");
+            MethodInfo position = AccessTools.Method(managerType, "AddGoopedPosition");
+            MethodInfo force = AccessTools.Method(managerType, "ForceClearGoopsInCell");
+            harmony.Patch(primitive, prefix: new HarmonyMethod(typeof(GoopPrimitiveScope), "Prefix"),
+                postfix: new HarmonyMethod(pluginType, "GoopCirclePostfix"),
+                finalizer: new HarmonyMethod(typeof(GoopPrimitiveScope), "Finalizer"), ilmanipulator: null);
+            harmony.Patch(transform, prefix: new HarmonyMethod(typeof(GoopTransformScope), "LinePrefix"),
+                postfix: new HarmonyMethod(pluginType, "GoopTransformLinePostfix"),
+                finalizer: new HarmonyMethod(typeof(GoopTransformScope), "Finalizer"), ilmanipulator: null);
+            harmony.Patch(points, prefix: new HarmonyMethod(pluginType, "GoopAddPointsPrefix"),
+                finalizer: new HarmonyMethod(pluginType, "GoopAddPointsFinalizer"));
+            MethodInfo[] targets = { primitive, transform, points, position, force };
+            string[] labels = { "primitive", "transform", "points", "position", "force" };
+            Vector2 zero = new Vector2();
+            object[][] arguments = { new object[] { zero, 0f, -1, false, -1 }, new object[] { zero, zero, 0f },
+                new object[] { new List<Vector2>(), 0f, zero, 0f },
+                new object[] { new IntVector2(9, 9), 0f, false, -1, -1 }, new object[] { new IntVector2(0, 0) } };
+            for (int index = 0; index < targets.Length; index++)
+            {
+                MethodInfo target = targets[index];
+                harmony.Patch(target, prefix: new HarmonyMethod(pluginType, "ThrowAfterScopePrefix") { priority = Priority.Last });
+                if (labels[index] == mutant) harmony.Unpatch(target, HarmonyPatchType.Finalizer, harmony.Id);
+                EtgMultiplayerPlugin host = CausalClient();
+                host.hosting = true;
+                DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Current;
+                if (target == position)
+                {
+                    goopTimedRectScope = manager;
+                    GameManager.Instance.Dungeon.data.cell.OnCellGooped = delegate { throw scopeFault; };
+                }
+                else faultTarget = target;
+                Exception thrown = null;
+                try { target.Invoke(manager, arguments[index]); }
+                catch (TargetInvocationException error) { thrown = error.InnerException; }
+                finally { faultTarget = null; goopTimedRectScope = null; }
+                Check(ReferenceEquals(thrown, scopeFault), "R8 scope preserves exception " + labels[index]);
+                Check(host.goopPrimitiveDepth == 0 && host.goopTransformDepth == 0 && host.goopAddPointsDepth == 0
+                    && host.goopAddPositionDepth == 0 && host.goopForceClearDepth == 0
+                    && !host.goopAddPointsAuthority && !host.goopAddObservation.active,
+                    "R8 scope unwinds " + labels[index]);
+                Check(host.goopJournal.Count == 0, "R8 scope fault cannot publish " + labels[index]);
+            }
+            EtgMultiplayerPlugin reset = CausalClient();
+            reset.goopPrimitiveDepth = reset.goopTransformDepth = reset.goopAddPointsDepth = 2;
+            reset.goopAddPositionDepth = reset.goopForceClearDepth = 2;
+            reset.goopPrimitiveChanged = reset.goopTransformChanged = reset.goopAddPointsAuthority = true;
+            reset.goopForceClearPublishable = reset.goopRemoveCellPublishable = true;
+            reset.goopAddObservation = new GoopAddObservation { active = true, refreshed = new object() };
+            goopTimedRectScope = DeadlyDeadlyGoopManager.Current;
+            reset.ClearGoopCaptureScopes();
+            Check(reset.goopPrimitiveDepth == 0 && reset.goopTransformDepth == 0 && reset.goopAddPointsDepth == 0
+                && reset.goopAddPositionDepth == 0 && reset.goopForceClearDepth == 0, "R8 floor reset clears five depths");
+            Check(!reset.goopPrimitiveChanged && !reset.goopTransformChanged && !reset.goopAddPointsAuthority
+                && !reset.goopForceClearPublishable && !reset.goopRemoveCellPublishable && !reset.goopAddObservation.active
+                && reset.goopAddObservation.refreshed == null && goopTimedRectScope == null, "R8 floor reset clears capture state");
+        }
+#endif
 
         public static void RecordNativeDirty(DeadlyDeadlyGoopManager __instance, IntVector2 __0)
         {
@@ -370,7 +462,7 @@ namespace EtgMultiplayer
                 string path = Path.Combine(arguments[0], new AssemblyName(request.Name).Name + ".dll");
                 return File.Exists(path) ? Assembly.LoadFrom(path) : null;
             };
-            return EtgMultiplayerPlugin.RunCausalCases();
+            return EtgMultiplayerPlugin.RunCausalCases(arguments[1]);
         }
     }
 }

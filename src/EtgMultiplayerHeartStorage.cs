@@ -77,8 +77,8 @@ namespace EtgMultiplayer
             MethodInfo clear = AccessTools.Method(typeof(HeartDispenser), "ClearPerLevelData", Type.EmptyTypes);
             if (clear != null)
                 harmony.Patch(clear, prefix: new HarmonyMethod(
-                    typeof(EtgMultiplayerPlugin).GetMethod("HeartDispenserClearPrefix")),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("HeartDispenserClearPostfix")));
+                    typeof(HeartDispenserClearPatch).GetMethod("Prefix")),
+                    finalizer: new HarmonyMethod(typeof(HeartDispenserClearPatch).GetMethod("Finalizer")));
             MethodInfo setter = AccessTools.Method(typeof(HeartDispenser), "set_CurrentHalfHeartsStored", new[] { typeof(int) });
             if (setter != null)
                 harmony.Patch(setter, prefix: new HarmonyMethod(
@@ -105,18 +105,31 @@ namespace EtgMultiplayer
             plugin.HeartStorageMirrorToNative();
         }
 
-        public static void HeartDispenserClearPrefix()
+        private static class HeartDispenserClearPatch
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.HeartStorageOn()) plugin.heartWritingNative = true;
-        }
+            public struct State
+            {
+                public EtgMultiplayerPlugin plugin;
+                public bool wasWriting;
+            }
 
-        public static void HeartDispenserClearPostfix()
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.HeartStorageOn()) return;
-            plugin.heartWritingNative = false;
-            plugin.OnHeartFloorCleared();
+            public static void Prefix(out State __state)
+            {
+                __state = new State();
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.HeartStorageOn()) return;
+                __state.plugin = plugin;
+                __state.wasWriting = plugin.heartWritingNative;
+                plugin.heartWritingNative = true;
+            }
+
+            public static void Finalizer(State __state, Exception __exception)
+            {
+                EtgMultiplayerPlugin plugin = __state.plugin;
+                if (plugin == null) return;
+                plugin.heartWritingNative = __state.wasWriting;
+                if (__exception == null && !__state.wasWriting) plugin.OnHeartFloorCleared();
+            }
         }
 
         // ------------------------------------------------------------------ 存入（由 `WorldHeartStoragePrefix` 调用）
@@ -449,9 +462,10 @@ namespace EtgMultiplayer
             authoritative = Math.Max(0, authoritative);
             if (heartMirrorWritten == authoritative
                 && HeartDispenser.CurrentHalfHeartsStored == authoritative) return;
+            bool wasWriting = heartWritingNative;
             heartWritingNative = true;
-            HeartDispenser.CurrentHalfHeartsStored = authoritative;
-            heartWritingNative = false;
+            try { HeartDispenser.CurrentHalfHeartsStored = authoritative; }
+            finally { heartWritingNative = wasWriting; }
             heartMirrorWritten = authoritative;
             heartMirrorWrites++;
         }

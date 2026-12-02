@@ -203,7 +203,7 @@ try {
             $expected = 'FAIL same cheese reference stays native outside the direct field call OnHitEnemy'
         }
         'missing-projectile-transmog' {
-            $devolver = Mutate $devolver 'transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"),' ''
+            $devolver = Mutate $devolver 'transpiler: new HarmonyMethod(typeof(DevolverCollisionHooks), "DevolverTranspiler"),' ''
             $expected = 'FAIL plain projectile sends damage and selected GUID together'
         }
         'missing-hook' {
@@ -346,7 +346,7 @@ try {
         }
         'after-only' {
             $explosion = Mutate $explosion 'finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionMoveNextFinalizer")' 'finalizer: null'
-            $explosion = Mutate $explosion 'delegate(PlayerExplosionSource value) { activePlayerExplosionSource = value; }, null);' 'delegate(PlayerExplosionSource value) { activePlayerExplosionSource = value; }, delegate(PlayerExplosionSource value) { PlayerExplosionMoveNextFinalizer(); });'
+            $explosion = Mutate $explosion 'delegate(PlayerExplosionSource value) { activePlayerExplosionSource = value; }, null);' 'delegate(PlayerExplosionSource value) { activePlayerExplosionSource = value; }, delegate(PlayerExplosionSource value) { PlayerExplosionMoveNextFinalizer(null); });'
             $expected = 'FAIL exception MoveNext finalizer flushes completed target before scope restoration'
         }
         'lost-host-owner' {
@@ -443,6 +443,10 @@ try {
     $consumables = Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
     if (Test-Path -LiteralPath $consumables) { $sources += $consumables }
     $sources += Generated 'FreezeBlueBoundary.cs' 'using System; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private const byte EnemyHitNativeBlueGuon = 0x34; private void InstallBlueGuonOrbitalHooks(Harmony harmony) {} } }'
+    if ($Suite -eq 'ExplosionFreeze') {
+        $pieces += Members $combat 'EtgMultiplayerPlugin' @('MarkStatsBroadcastDirty')
+        $pieces += 'private bool ShouldSuppressTrapDamageForRescue(HealthHaver health, string sourceName, DamageCategory category) { return false; }'
+    }
     $sources += Generated 'FreezeCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
     $sources += Generated 'FreezeProduct.cs' $freeze
     $sources += Generated 'FreezeDevolver.cs' $devolver
@@ -666,6 +670,7 @@ try {
         $boundary = Mutate $boundary 'public static float value { get { draws++; return sample; } }' 'public static float value { get { draws++; return samples.Count > 0 ? samples.Dequeue() : sample; } }'
     }
     if ($Suite -eq 'ExplosionFreeze') {
+        $boundary = Mutate $boundary 'Normal, DoT, Collision, Environment, BlackBullet, Unstoppable' 'Normal, DoT, Collision, Environment, BlackBullet, Unstoppable, DamageOverTime = DoT'
         $boundary = $boundary.Replace('public sealed class CollisionData ', 'public sealed partial class CollisionData ').Replace('public sealed class Dungeon ', 'public sealed partial class Dungeon ')
         $boundary = $boundary.Replace('public class MonoBehaviour', 'public partial class MonoBehaviour')
         $boundary = Mutate $boundary 'return !ReferenceEquals(value, null);' 'return !ReferenceEquals(value, null) && !value.destroyRequested && (!(value is Component) || !((Component)value).gameObject.destroyRequested);'

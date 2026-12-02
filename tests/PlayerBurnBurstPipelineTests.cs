@@ -55,15 +55,36 @@ namespace HarmonyLib
     {
         public static readonly Dictionary<string, HarmonyMethod> Prefixes = new Dictionary<string, HarmonyMethod>();
         public static readonly Dictionary<string, HarmonyMethod> Postfixes = new Dictionary<string, HarmonyMethod>();
-        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null)
+        public static readonly Dictionary<string, HarmonyMethod> Finalizers = new Dictionary<string, HarmonyMethod>();
+        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod finalizer = null)
         {
             if (prefix != null) Prefixes[method.Name] = prefix;
             if (postfix != null) Postfixes[method.Name] = postfix;
+            if (finalizer != null) Finalizers[method.Name] = finalizer;
         }
         public static void Invoke(string name, bool prefix, params object[] arguments)
         {
             HarmonyMethod hook;
             if ((prefix ? Prefixes : Postfixes).TryGetValue(name, out hook)) hook.Method.Invoke(null, arguments);
+        }
+
+        public static void InvokeScoped(string name, object instance, Action body)
+        {
+            HarmonyMethod finalizer;
+            if (!Finalizers.TryGetValue(name, out finalizer))
+            {
+                Invoke(name, true, instance);
+                body();
+                Invoke(name, false);
+                return;
+            }
+            object[] arguments = { instance, null };
+            Invoke(name, true, arguments);
+            Exception thrown = null;
+            try { body(); }
+            catch (Exception error) { thrown = error; }
+            Exception result = (Exception)finalizer.Method.Invoke(null, new object[] { arguments[1], thrown });
+            if (result != null) throw result;
         }
     }
 }
@@ -346,10 +367,10 @@ public static class PlayerBurnBurstPipelineTests
         Case("nonradial-and-shape", delegate {
             Host.Activate();
             GlobalSparksDoer.DoRadialParticleBurst(12, new Vector3(), new Vector3(), 15, 2.25f, 1, null, null, Color.red);
-            EtgMultiplayerPlugin.PlayerBurnBurstScopePrefix(Host.Player);
-            GlobalSparksDoer.DoRadialParticleBurst(30, new Vector3(), new Vector3(), 15, 2.25f, 1,
-                null, null, Color.red, GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
-            EtgMultiplayerPlugin.PlayerBurnBurstScopePostfix();
+            HarmonyLib.Harmony.InvokeScoped("LateUpdate", Host.Player, delegate {
+                GlobalSparksDoer.DoRadialParticleBurst(30, new Vector3(), new Vector3(), 15, 2.25f, 1,
+                    null, null, Color.red, GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
+            });
             BurnNetwork.Pump(); Check(Host.Attempts.Count == 0, "outside source scope and continuous-fire shape excluded");
         });
         Case("host-retry", delegate {

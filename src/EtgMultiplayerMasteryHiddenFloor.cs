@@ -1515,8 +1515,8 @@ namespace EtgMultiplayer
             if (projRigidbodyCollision != null)
             {
                 harmony.Patch(projRigidbodyCollision,
-                    prefix: new HarmonyMethod(hooks, "ClientOrbitalShieldOrShootableContactPrefix"),
-                    postfix: new HarmonyMethod(hooks, "ClientOrbitalShieldOrShootableContactPostfix"));
+                    prefix: new HarmonyMethod(typeof(OrbitalCollisionHooks), "ClientOrbitalShieldOrShootableContactPrefix"),
+                    postfix: new HarmonyMethod(typeof(OrbitalCollisionHooks), "ClientOrbitalShieldOrShootableContactPostfix"));
             }
             if (applyTrap != null)
             {
@@ -11620,53 +11620,55 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ClientOrbitalShieldOrShootableContactPrefix(
-            Projectile __instance, CollisionData rigidbodyCollision, ref ClientBulletContactState __state)
+        private static class OrbitalCollisionHooks
         {
-            __state = null;
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
-                || __instance == null || rigidbodyCollision == null || rigidbodyCollision.OtherRigidbody == null)
+            private static void ClientOrbitalShieldOrShootableContactPrefix(
+                Projectile __instance, CollisionData rigidbodyCollision, ref ClientBulletContactState __state)
             {
-                return;
-            }
-            uint id;
-            if (!plugin.remoteProjectileIds.TryGetValue(__instance, out id) || id == 0u) return;
-            SpeculativeRigidbody other = rigidbodyCollision.OtherRigidbody;
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (primary == null) return;
+                __state = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                    || __instance == null || rigidbodyCollision == null || rigidbodyCollision.OtherRigidbody == null)
+                {
+                    return;
+                }
+                uint id;
+                if (!plugin.remoteProjectileIds.TryGetValue(__instance, out id) || id == 0u) return;
+                SpeculativeRigidbody other = rigidbodyCollision.OtherRigidbody;
+                PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                if (primary == null) return;
 
-            PlayerOrbital orbital = other.GetComponent<PlayerOrbital>();
-            bool isLocalOrbital = orbital != null && orbital.Owner == primary;
-            BreakableShieldController shield = other.GetComponent<BreakableShieldController>();
-            PlayerController shieldOwner = shield != null && BreakableShieldOwnerField != null
-                ? BreakableShieldOwnerField.GetValue(shield) as PlayerController : null;
-            bool isLocalShield = shieldOwner != null && shieldOwner == primary;
+                PlayerOrbital orbital = other.GetComponent<PlayerOrbital>();
+                bool isLocalOrbital = orbital != null && orbital.Owner == primary;
+                BreakableShieldController shield = other.GetComponent<BreakableShieldController>();
+                PlayerController shieldOwner = shield != null && BreakableShieldOwnerField != null
+                    ? BreakableShieldOwnerField.GetValue(shield) as PlayerController : null;
+                bool isLocalShield = shieldOwner != null && shieldOwner == primary;
 
-            if (MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(
-                plugin.IsClient, plugin.sessionStarted, true, isLocalOrbital, isLocalShield))
-            {
-                ClientBulletContactState blockerState = new ClientBulletContactState();
-                blockerState.id = id;
-                blockerState.isBlocker = true;
-                __state = blockerState;
-                return;
-            }
+                if (MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(
+                    plugin.IsClient, plugin.sessionStarted, true, isLocalOrbital, isLocalShield))
+                {
+                    ClientBulletContactState blockerState = new ClientBulletContactState();
+                    blockerState.id = id;
+                    blockerState.isBlocker = true;
+                    __state = blockerState;
+                    return;
+                }
 
-            Projectile otherProj = other.projectile;
-            if (MasteryHiddenFloorRules.ShouldForwardClientShootableProjectileHit(
-                plugin.IsClient,
-                plugin.sessionStarted,
-                true,
-                __instance.collidesWithProjectiles,
-                otherProj != null && otherProj.Owner == primary))
-            {
-                ClientBulletContactState hitState = new ClientBulletContactState();
-                hitState.id = id;
-                hitState.isPlayerBullet = true;
-                hitState.preHitHealth = __instance.projectileHitHealth;
-                __state = hitState;
-            }
+                Projectile otherProj = other.projectile;
+                if (MasteryHiddenFloorRules.ShouldForwardClientShootableProjectileHit(
+                    plugin.IsClient,
+                    plugin.sessionStarted,
+                    true,
+                    __instance.collidesWithProjectiles,
+                    otherProj != null && otherProj.Owner == primary))
+                {
+                    ClientBulletContactState hitState = new ClientBulletContactState();
+                    hitState.id = id;
+                    hitState.isPlayerBullet = true;
+                    hitState.preHitHealth = __instance.projectileHitHealth;
+                    __state = hitState;
+                }
         }
 
         private static void ClientOrbitalShieldOrShootableContactPostfix(
@@ -11698,6 +11700,8 @@ namespace EtgMultiplayer
                         unchecked((int)__state.id), new Vector2(delta, 0f), ClientShootableProjectileHitTrapAction);
                 }
             }
+        }
+
         }
 
         private static bool ApplyClientShootableProjectileHitTrapPrefix(

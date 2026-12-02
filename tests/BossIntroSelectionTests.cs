@@ -78,15 +78,13 @@ public partial class EtgMultiplayerPlugin
     private NativeRoomEntryScope activeNativeRoomEntry;
     private RoomHandler ownedArrivalRoom;
     private bool BossAssemblyOwnsArrival(RoomHandler room) { return room != null && room == ownedArrivalRoom; }
-    private sealed class BossAssembly { public byte phase; public RoomHandler room; public Component selectedIntro; }
-    private RoomHandler heldRoom;
+    private sealed class BossAssembly { public byte phase; public bool introPending; public RoomHandler room; public Component selectedIntro; }
     private BossAssembly testGate;
     private BossAssembly GetBossAssembly(RoomHandler room) { return testGate != null && testGate.room == room ? testGate : null; }
     private static readonly FieldInfo BossAssemblyIntroRoom = typeof(GenericIntroDoer)
         .GetField("m_room", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo BossTwinIntroInitialized = typeof(BulletBrosIntroDoer)
         .GetField("m_initialized", BindingFlags.Instance | BindingFlags.NonPublic);
-    private bool BossAssemblyHolding(RoomHandler room) { return room != null && room == heldRoom; }
     private static int checks, failures;
     private static void Check(bool value, string name)
     {
@@ -213,13 +211,16 @@ public partial class EtgMultiplayerPlugin
             "room resolution covers independent and actor intros");
         Instance = null;
         Check(BossAssemblyIntroPrefix(root), "no plugin leaves native trigger alone");
-        Instance = new EtgMultiplayerPlugin { sessionStarted = false, heldRoom = room };
+        Instance = new EtgMultiplayerPlugin { sessionStarted = false, testGate = new BossAssembly { room = room } };
         Check(BossAssemblyIntroPrefix(root), "offline native trigger unchanged");
         Instance.sessionStarted = true;
         Check(!BossAssemblyIntroPrefix(root), "uncommitted independent intro blocked");
         Check(!BossAssemblyIntroPrefix(actorIntro), "uncommitted actor intro blocked");
         Check(BossAssemblyIntroPrefix(new GenericIntroDoer(other)), "unrelated room not blocked");
-        Instance.heldRoom = null;
+        Instance.testGate.phase = 2;
+        Instance.testGate.introPending = true;
+        Check(!BossAssemblyIntroPrefix(root), "terminal grace blocks duplicate native intro while host retry owns it");
+        Instance.testGate.introPending = false;
         Check(BossAssemblyIntroPrefix(root), "committed room can start native intro");
         Instance.IsClient = true;
         Check(!BossAssemblyIntroPrefix(root), "client cannot execute a committed room-owned intro");

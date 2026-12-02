@@ -24,7 +24,8 @@ namespace HarmonyLib
     public sealed class HarmonyMethod { public HarmonyMethod(MethodInfo method) { } }
     public sealed class Harmony
     {
-        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null) { }
+        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null,
+            HarmonyMethod finalizer = null) { }
     }
     public static class AccessTools
     {

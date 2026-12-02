@@ -5,6 +5,7 @@ param(
     [string]$BaselineRef = '',
     [switch]$NativeGeometry,
     [switch]$FirstFix,
+    [ValidateSet('none','primitive','transform','points','position','force')][string]$ScopeNegativeControl = 'none',
     [string]$GameRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon'
 )
 $ErrorActionPreference = 'Stop'
@@ -50,6 +51,7 @@ Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.CSharp.dll')
 $declarations = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
 $hasAddObserver = $false
+$hasScopeFinalizers = $false
 foreach ($file in $members.Keys) {
     $text = if ($BaselineRef) {
         $content = & git -C (Split-Path $SourceRoot -Parent) show "${BaselineRef}:src/$file"
@@ -77,6 +79,14 @@ foreach ($file in $members.Keys) {
             if ($identifiers -ccontains 'goopCellRefreshExpiry') { $names += 'goopCellRefreshExpiry' }
         }
         $hasAddObserver = $identifiers -ccontains 'GoopObserveAddTranspiler'
+        $hasScopeFinalizers = $identifiers -ccontains 'GoopAddPositionScope'
+        if ($hasScopeFinalizers) {
+            $names += @('GoopPrimitiveScope', 'GoopPrimitivePrefix', 'GoopPrimitiveExit', 'GoopCirclePostfix',
+                'GoopTransformScope', 'GoopTransformPrefix', 'GoopTransformCirclePrefix', 'GoopTransformExit',
+                'GoopTransformKind', 'GoopTransformLinePostfix', 'GoopPublishAllowed', 'GoopAddPointsPrefix',
+                'GoopAddPointsPostfix', 'GoopAddPointsFinalizer', 'GoopAddPositionScope', 'GoopForceClearScope',
+                'ClearGoopCaptureScopes')
+        }
         if ($hasAddObserver) {
             $names += @('GoopObserveAddTranspiler', 'GoopObserveAddCreation', 'GoopObserveAddRefresh',
                 'GoopAddChanged', 'GoopAddObservation', 'goopAddObservation', 'GoopAddObservationHook')
@@ -89,6 +99,7 @@ foreach ($file in $members.Keys) {
             $names += @('ReadGoopAddRefreshFast', 'GoopNativeAddRefresh')
         }
         if ($hasAddObserver) { $names += @('GoopReadAddRefresh', 'BuildGoopAddRefreshReader') }
+        if ($hasScopeFinalizers) { $names += 'GoopNativeTryReadLight' }
     }
     $seen = [Collections.Generic.HashSet[int]]::new()
     foreach ($name in $names) {
@@ -97,6 +108,9 @@ foreach ($file in $members.Keys) {
                 ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
                     $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
         })
+        if ($name -eq 'GoopNativeTryReadLight') {
+            $matches = @($matches | Where-Object { $_.ParameterList.Parameters[0].Type.ToString() -ceq 'System.Collections.IDictionary' })
+        }
         if ($matches.Count -ne 1) { throw "Ambiguous/missing member $file $name" }
         $node = $matches[0]
         if ($FirstFix -and $name -eq 'GoopRecord') {
@@ -201,6 +215,8 @@ $arguments = @('/nologo', '/noconfig', '/langversion:5', '/define:GOOP_REMOVE_OR
         ForEach-Object { Join-Path $SourceRoot $_ }) +
     $fixturePaths + $extraReferences
 if ($hasAddObserver) { $arguments += '/define:GOOP_OBSERVED_ADD' }
+if ($hasScopeFinalizers) { $arguments += '/define:GOOP_DEPTH_FINALIZERS' }
+if ($ScopeNegativeControl -ne 'none' -and !$hasScopeFinalizers) { throw 'Scope controls require the current causal projection.' }
 & $compiler @arguments > (Join-Path $OutputRoot 'compile.log') 2>&1
 if ($LASTEXITCODE) { Get-Content (Join-Path $OutputRoot 'compile.log'); exit 2 }
 $start = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -209,6 +225,7 @@ $start.CreateNoWindow = $true
 $start.RedirectStandardOutput = $true
 $start.RedirectStandardError = $true
 $start.ArgumentList.Add((Join-Path $GameRoot 'BepInEx/core'))
+$start.ArgumentList.Add($ScopeNegativeControl)
 $process = [Diagnostics.Process]::Start($start)
 $stdout = $process.StandardOutput.ReadToEndAsync()
 $stderr = $process.StandardError.ReadToEndAsync()
@@ -229,7 +246,8 @@ if ($checks -le 0 -or ($failures -eq 0 -and $exitCode -ne 0) -or
     ($failures -gt 0 -and $exitCode -ne 1)) { throw 'R8 summary and exit disagree.' }
 $result = [ordered]@{ sourceRoot = $SourceRoot; baselineRef = $BaselineRef;
     members = @($spans); exitCode = $exitCode; checks = $checks; failures = $failures;
-    nativeUnityExecution = $false; nativeGeometry = [bool]$NativeGeometry; firstFix = [bool]$FirstFix; summary = $summary }
+    nativeUnityExecution = $false; nativeGeometry = [bool]$NativeGeometry; firstFix = [bool]$FirstFix;
+    scopeNegativeControl = $ScopeNegativeControl; summary = $summary }
 $result | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputRoot 'result.json')
 for ($entry = Get-Item -LiteralPath $OutputRoot; $entry; $entry = $entry.Parent) {
     if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Cleanup reparse ancestor.' }

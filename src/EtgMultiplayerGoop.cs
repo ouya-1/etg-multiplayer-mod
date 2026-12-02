@@ -747,49 +747,54 @@ namespace EtgMultiplayer
             foreach (string name in primitives)
             {
                 expected++;
-                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name), "GoopPrimitivePrefix", null))
+                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name), "Prefix", null,
+                    typeof(GoopPrimitiveScope), "Finalizer"))
                     installed++;
             }
             Type[] circleArgs = new Type[] { typeof(Vector2), typeof(float) };
             foreach (string name in new string[] { "IgniteGoopCircle", "FreezeGoopCircle", "ElectrifyGoopCircle" })
             {
                 expected++;
-                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name, circleArgs), "GoopTransformCirclePrefix", null))
+                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name, circleArgs), "CirclePrefix", null,
+                    typeof(GoopTransformScope), "Finalizer"))
                     installed++;
             }
             Type[] lineArgs = new Type[] { typeof(Vector2), typeof(Vector2), typeof(float) };
             foreach (string name in new string[] { "IgniteGoopLine", "FreezeGoopLine", "ElectrifyGoopLine" })
             {
                 expected++;
-                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name, lineArgs), "GoopTransformPrefix", null))
+                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name, lineArgs), "LinePrefix", null,
+                    typeof(GoopTransformScope), "Finalizer"))
                     installed++;
             }
             MethodInfo addPoints = AccessTools.Method(manager, "AddGoopPoints",
                 new Type[] { typeof(List<Vector2>), typeof(float), typeof(Vector2), typeof(float) });
             expected++;
-            if (PatchGoopCellHook(harmony, addPoints, "GoopAddPointsPrefix", "GoopAddPointsPostfix")) installed++;
+            if (PatchGoopCellHook(harmony, addPoints, "GoopAddPointsPrefix", null,
+                finalizerName: "GoopAddPointsFinalizer")) installed++;
             MethodInfo addPosition = AccessTools.Method(manager, "AddGoopedPosition",
                 new Type[] { typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int) });
             expected++;
-            if (PatchGoopCellHook(harmony, addPosition, "GoopAddPositionPrefix", "GoopAddPositionPostfix")) installed++;
-            harmony.Patch(addPosition,
-                prefix: new HarmonyMethod(GetType().GetMethod("GoopCausalAddPrefix")),
-                transpiler: new HarmonyMethod(GetType().GetMethod("GoopCausalAddTranspiler")));
-            harmony.Patch(addPosition, transpiler: new HarmonyMethod(GetType().GetMethod("GoopObserveAddTranspiler")));
+            bool addCapture = PatchGoopCellHook(harmony, addPosition, "Prefix", "Postfix",
+                typeof(GoopAddPositionScope), "Finalizer");
+            bool addCausality = PatchGoopCellHook(harmony, addPosition, "GoopCausalAddPrefix", null,
+                transpilerName: "GoopCausalAddTranspiler");
+            bool addObservation = PatchGoopCellHook(harmony, addPosition, null, null,
+                transpilerName: "GoopObserveAddTranspiler");
+            if (addCapture && addCausality && addObservation) installed++;
             MethodInfo removePosition = AccessTools.Method(manager, "RemoveGoopedPosition",
                 new Type[] { typeof(IntVector2) });
             expected++;
-            if (PatchGoopCellHook(harmony, removePosition, "GoopRemovePositionPrefix", "GoopRemovePositionPostfix"))
-                installed++;
-            harmony.Patch(removePosition,
-                prefix: new HarmonyMethod(GetType().GetMethod("GoopCausalRemovePrefix")),
-                postfix: new HarmonyMethod(GetType().GetMethod("GoopCausalRemovePostfix")));
-            harmony.Patch(AccessTools.Method(manager, "ClearPerLevelData"),
-                postfix: new HarmonyMethod(GetType().GetMethod("GoopCausalClearPostfix")));
+            bool removeCapture = PatchGoopCellHook(harmony, removePosition, "GoopRemovePositionPrefix", "GoopRemovePositionPostfix");
+            bool removeCausality = PatchGoopCellHook(harmony, removePosition, "GoopCausalRemovePrefix", "GoopCausalRemovePostfix");
+            bool clearCausality = PatchGoopCellHook(harmony, AccessTools.Method(manager, "ClearPerLevelData"),
+                null, "GoopCausalClearPostfix");
+            if (removeCapture && removeCausality && clearCausality) installed++;
             MethodInfo forceClear = AccessTools.Method(manager, "ForceClearGoopsInCell",
                 new Type[] { typeof(IntVector2) });
             expected++;
-            if (PatchGoopCellHook(harmony, forceClear, "GoopForceClearPrefix", "GoopForceClearPostfix")) installed++;
+            if (PatchGoopCellHook(harmony, forceClear, "Prefix", "Postfix",
+                typeof(GoopForceClearScope), "Finalizer")) installed++;
             // The IgniteCell *postfix* is the one the original surface already installed; only the
             // prefix (transition pre-state) is added here.
             expected++;
@@ -800,22 +805,28 @@ namespace EtgMultiplayer
         }
 
         private bool PatchGoopCellHook(Harmony harmony, MethodBase target, string prefixName,
-            string postfixName)
+            string postfixName, Type scope = null, string finalizerName = null, string transpilerName = null)
         {
             if (target == null)
             {
                 goopCellHookFailures++;
-                LogBoth("Goop cell hook: native entry missing (" + prefixName + ")");
+                LogBoth("Goop cell hook: native entry missing (" + (scope == null ? "" : scope.Name + ".")
+                    + (prefixName ?? postfixName ?? transpilerName) + ")");
                 return false;
             }
             try
             {
                 BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
                 HarmonyMethod prefix = prefixName == null ? null
-                    : new HarmonyMethod(GetType().GetMethod(prefixName, flags));
+                    : new HarmonyMethod((scope ?? GetType()).GetMethod(prefixName, flags));
                 HarmonyMethod postfix = postfixName == null ? null
-                    : new HarmonyMethod(GetType().GetMethod(postfixName, flags));
-                harmony.Patch(target, prefix: prefix, postfix: postfix);
+                    : new HarmonyMethod((scope ?? GetType()).GetMethod(postfixName, flags));
+                HarmonyMethod finalizer = finalizerName == null ? null
+                    : new HarmonyMethod((scope ?? GetType()).GetMethod(finalizerName, flags));
+                HarmonyMethod transpiler = transpilerName == null ? null
+                    : new HarmonyMethod(GetType().GetMethod(transpilerName, flags));
+                harmony.Patch(target, prefix: prefix, postfix: postfix, finalizer: finalizer, transpiler: transpiler,
+                    ilmanipulator: null);
                 return true;
             }
             catch (Exception exception)
@@ -1191,6 +1202,23 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.goopPrimitiveDepth > 0) plugin.goopPrimitiveDepth--;
         }
 
+        private static class GoopPrimitiveScope
+        {
+            public static void Prefix(out int? __state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                __state = plugin == null ? (int?)null : plugin.goopPrimitiveDepth;
+                GoopPrimitivePrefix();
+            }
+
+            public static Exception Finalizer(int? __state, Exception __exception)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && __state.HasValue) plugin.goopPrimitiveDepth = __state.Value;
+                return __exception;
+            }
+        }
+
         public static void GoopTimedRectIteratorPostfix(DeadlyDeadlyGoopManager __instance,
             ref IEnumerator __result)
         {
@@ -1256,6 +1284,31 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.goopTransformDepth > 0) plugin.goopTransformDepth--;
         }
 
+        private static class GoopTransformScope
+        {
+            public static void CirclePrefix(DeadlyDeadlyGoopManager __instance,
+                Vector2 __0, float __1, MethodBase __originalMethod, out int? __state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                __state = plugin == null ? (int?)null : plugin.goopTransformDepth;
+                GoopTransformCirclePrefix(__instance, __0, __1, __originalMethod);
+            }
+
+            public static void LinePrefix(out int? __state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                __state = plugin == null ? (int?)null : plugin.goopTransformDepth;
+                GoopTransformPrefix();
+            }
+
+            public static Exception Finalizer(int? __state, Exception __exception)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && __state.HasValue) plugin.goopTransformDepth = __state.Value;
+                return __exception;
+            }
+        }
+
         // ④ AddGoopPoints: the beam floor.  The depth it opens is what lets the AddGoopedPosition
         // postfix publish the per-cell adds the bitmap produced; the gate runs once here, so a client
         // replay of the same call does not count every inner add.
@@ -1263,8 +1316,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            plugin.goopAddPointsDepth++;
-            plugin.goopAddPointsAuthority = GoopCellCaptureGate(plugin);
+            if (plugin.goopAddPointsDepth++ == 0)
+                plugin.goopAddPointsAuthority = GoopCellCaptureGate(plugin);
             if (plugin.goopAddPointsAuthority) plugin.goopNativeCellAddPointsCalls++;
         }
 
@@ -1272,8 +1325,14 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            if (plugin.goopAddPointsDepth > 0) plugin.goopAddPointsDepth--;
-            plugin.goopAddPointsAuthority = false;
+            if (plugin.goopAddPointsDepth > 0 && --plugin.goopAddPointsDepth == 0)
+                plugin.goopAddPointsAuthority = false;
+        }
+
+        public static Exception GoopAddPointsFinalizer(Exception __exception)
+        {
+            GoopAddPointsPostfix();
+            return __exception;
         }
 
         public struct GoopAddObservation
@@ -1453,6 +1512,33 @@ namespace EtgMultiplayer
                 || !observation.before.SameAs(ref after);
         }
 
+        private static class GoopAddPositionScope
+        {
+            public static void Prefix(DeadlyDeadlyGoopManager __instance, out GoopAddObservation __state)
+            {
+                GoopAddPositionPrefix(__instance, out __state);
+            }
+
+            public static void Postfix(DeadlyDeadlyGoopManager __instance, IntVector2 __0, float __1,
+                bool __2, int __3, int __4, ref GoopAddObservation __state)
+            {
+                GoopAddObservation previous = __state;
+                __state.entered = false;
+                GoopAddPositionPostfix(__instance, __0, __1, __2, __3, __4, previous);
+            }
+
+            public static Exception Finalizer(GoopAddObservation __state, Exception __exception)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && __state.entered && plugin.goopAddPositionDepth > 0)
+                {
+                    plugin.goopAddObservation = __state;
+                    plugin.goopAddPositionDepth--;
+                }
+                return __exception;
+            }
+        }
+
         // ② RemoveGoopedPosition: decay/expiry (LateUpdate removes through the List overload, which
         // loops this single-cell one), plus everything else that clears cells.  The pre-state decides
         // between "the host really dropped a cell" and "a parent entry this op family already covers".
@@ -1535,6 +1621,32 @@ namespace EtgMultiplayer
             finally
             {
                 if (plugin.goopForceClearDepth > 0) plugin.goopForceClearDepth--;
+            }
+        }
+
+        private static class GoopForceClearScope
+        {
+            public static void Prefix(IntVector2 __0, out int? __state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                __state = plugin == null ? (int?)null : plugin.goopForceClearDepth;
+                GoopForceClearPrefix(__0);
+            }
+
+            public static void Postfix(IntVector2 __0)
+            {
+                EtgMultiplayerPlugin.GoopForceClearPostfix(__0);
+            }
+
+            public static Exception Finalizer(int? __state, Exception __exception)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && __state.HasValue)
+                {
+                    plugin.goopForceClearDepth = __state.Value;
+                    if (__state.Value == 0) plugin.goopForceClearPublishable = false;
+                }
+                return __exception;
             }
         }
 
@@ -2613,8 +2725,18 @@ namespace EtgMultiplayer
             goopBaselineSentOrder.Clear();
         }
 
+        private void ClearGoopCaptureScopes()
+        {
+            goopPrimitiveDepth = goopTransformDepth = goopAddPointsDepth = goopAddPositionDepth = goopForceClearDepth = 0;
+            goopPrimitiveChanged = goopTransformChanged = goopAddPointsAuthority = false;
+            goopForceClearPublishable = goopRemoveCellPublishable = false;
+            goopAddObservation = default(GoopAddObservation);
+            goopTimedRectScope = null;
+        }
+
         private void ClearGoopState()
         {
+            ClearGoopCaptureScopes();
             goopCellCreations.Clear();
             goopCellRefreshSentAt.Clear();
             goopCellRefreshExpiry.Clear();

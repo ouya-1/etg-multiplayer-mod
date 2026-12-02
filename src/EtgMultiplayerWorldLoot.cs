@@ -305,17 +305,18 @@ namespace EtgMultiplayer
                 if (method.Name != "SpawnCurrency" && method.Name != "SpawnCurrencyManual") continue;
                 ParameterInfo[] parameters = method.GetParameters();
                 if (parameters.Length == 0 || parameters[0].ParameterType != typeof(Vector2)) continue;
-                if (method.Name == "SpawnCurrencyManual")
+                bool personal = method.Name == "SpawnCurrencyManual";
+                string label = method.Name + (personal ? "/personal/" : "/") + parameters.Length + "/" + currencyHooks;
+                try
                 {
                     harmony.Patch(method,
-                        prefix: new HarmonyMethod(hooks.GetMethod("PersonalCurrencySpawnPrefix")),
-                        finalizer: new HarmonyMethod(hooks.GetMethod("PersonalCurrencySpawnFinalizer")));
-                    InstallTrace("OK SpawnCurrencyManual/personal/" + parameters.Length + "/" + currencyHooks);
+                        prefix: new HarmonyMethod(hooks.GetMethod(personal ? "PersonalCurrencySpawnPrefix" : "CurrencySpawnPrefix")),
+                        finalizer: new HarmonyMethod(hooks.GetMethod(personal ? "PersonalCurrencySpawnFinalizer" : "CurrencySpawnFinalizer")));
+                    InstallTrace("OK " + label);
                 }
-                else
+                catch (Exception error)
                 {
-                    InstallPatch(harmony, "SpawnCurrency/" + parameters.Length + "/" + currencyHooks,
-                        method, "CurrencySpawnPrefix", "CurrencySpawnPostfix");
+                    InstallTrace("ERR " + label + ": " + error.GetType().Name + ": " + error.Message);
                 }
                 currencyHooks++;
             }
@@ -565,9 +566,10 @@ namespace EtgMultiplayer
             currencySpawnDepth++;
         }
 
-        public static void CurrencySpawnPostfix()
+        public static Exception CurrencySpawnFinalizer(Exception __exception)
         {
             if (currencySpawnDepth > 0) currencySpawnDepth--;
+            return __exception;
         }
 
         public static void PersonalCurrencySpawnPrefix()
@@ -1507,6 +1509,7 @@ namespace EtgMultiplayer
 
         private void ClearWorldLootState()
         {
+            currencySpawnDepth = 0;
             bossRewardRooms.Clear();
             adoptedSecretRooms.Clear();
             clientSecretRoomSpawns.Clear();

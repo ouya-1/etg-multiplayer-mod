@@ -130,8 +130,8 @@ $mutations = @(
     },
     @{
         Name = 'independent-intro-bypass'
-        Before = 'return !plugin.BossAssemblyHolding(BossIntroRoom(__instance));'
-        After = 'return __instance.GetComponent<AIActor>() == null || !plugin.BossAssemblyHolding(BossIntroRoom(__instance));'
+        Before = 'return gate == null || (gate.phase == 2 && !gate.introPending);'
+        After = 'return __instance.GetComponent<AIActor>() == null || gate == null || (gate.phase == 2 && !gate.introPending);'
         Expected = 'FAIL uncommitted independent intro blocked'
     },
     @{

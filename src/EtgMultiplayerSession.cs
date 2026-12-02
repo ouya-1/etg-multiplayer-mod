@@ -1133,6 +1133,7 @@ namespace EtgMultiplayer
             {
                 if (gunSoulReset != null) BeginGunSoulWorldRecovery();
                 pendingDrillRoomEvents.Clear();
+                ClearBossAssemblies();
                 ClearPingSnapshot();
                 ClearPlayerShotState();
                 ClearCoopPastDuel();
