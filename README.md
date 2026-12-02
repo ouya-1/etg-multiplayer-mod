@@ -4,12 +4,12 @@
 
 ## 最新下载
 
-[v0.388.2 正式发布 · 2026-12-02](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.388.2)。**联机的所有玩家都要用 0.388.2**（兼容代 **`388`**、玩法内包字节 **`255`**）；兼容代仍为 `388`，为了避免弹幕轨迹与联机同步错位，请主机和客机一起升级到 `0.388.2`。
+[v0.388.3 正式发布 · 2026-12-02](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.388.3)。**联机的所有玩家都要用 0.388.3**（兼容代 **`388`**、玩法内包字节 **`255`**）；兼容代仍为 `388`，本版在弹幕池化/减卡、主线程防冻结、内存防 GC 与长局流量上做了大幅减负，请主机与客机同步升级。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.2/EtG-Multiplayer-v0.388.2-full-20261202.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.2/EtG-Multiplayer-v0.388.2.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起换到 `BepInEx/plugins/`，不要只换 DLL（当前使用 ABI 5 原生桥 `2026112704`，无需单独降级/替换外部加载器）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.3/EtG-Multiplayer-v0.388.3-full-20261202.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.3/EtG-Multiplayer-v0.388.3.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起换到 `BepInEx/plugins/`，不要只换 DLL（当前使用 ABI 5 原生桥 `2026112704`，无需单独降级/替换外部加载器）。
 
-[累计说明与已知限制](docs/current/RELEASE-v0.388.2.md)用大白话讲清了这次 `v0.388.2` 的 5 大实机修复（[上一版 v0.388.1 说明](docs/current/RELEASE-v0.388.1.md)）：隐藏房护甲/空响弹终于能正常捡也能共享；主机的随身装备不再“莫名掉在隐藏房走廊地上”；客机摸挑战祭坛（Challenge Shrine）开始管用；满屏弹幕和队友拿反弹武器（比如“细胞膜 The Membrane”配合弹射）时客机画面不再疯狂掉帧；顺手修好火油/毒水地面的中层贴图和持续时间显示。双包已通过完整编译、回归测试、双开实机验证与离线打包校验。
+[累计说明与已知限制](docs/current/RELEASE-v0.388.3.md)用大白话讲清了这次 `v0.388.3` 的全面流畅度升级（[上一版 v0.388.2 说明](docs/current/RELEASE-v0.388.2.md)）：满屏敌弹/激光/残影/爆炸特效自动降频合并池化、去掉每帧重算全层地图哈希与每 2.5 秒全堆扫隐藏层机关、静止代理刚体和门锁不再乱触发重扫、日志改为缓冲写入且砍掉 ~85% 冗余字节、收包缓冲池不再开局 2 秒卡死、没人拿超热表/血围巾/反射道具就停发空转包，并大幅压低过去场景、Boss 子部件、陷阱搜索和音频 ACK 开销。双包已通过完整编译、回归测试、双开实机对比与离线打包校验。
 
 ## 默认 Steam Sockets 使用说明（v0.383.0 起）
 
