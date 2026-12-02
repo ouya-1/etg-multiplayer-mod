@@ -1,4 +1,0 @@
-FOYER_LOBBY_RULES 60 PASS
-TEAM_ENTRY_WIRE PASS checks=62
-LOBBY_NAVIGATION PASS checks=14
-FOYER_LOBBY_INTEGRATION PASS native assembly, default duplicates, no floating-panel dependency, pause-room exit

@@ -1,6 +1,0 @@
-PERSONAL-PAUSE STATIC SOURCE ONLY: no compile, native execution or product acceptance.
-.................
-----------------------------------------------------------------------
-Ran 17 tests in 0.008s
-
-OK

@@ -1,1 +1,0 @@
-FOYER_LOBBY_INTEGRATION PASS native assembly, default duplicates, no floating-panel dependency, pause-room exit

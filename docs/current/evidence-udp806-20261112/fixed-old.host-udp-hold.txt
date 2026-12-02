@@ -1,8 +1,0 @@
-CHECK|host-udp-hold.clientTarget.unchanged|PASS
-CHECK|host-udp-hold.old.removed|PASS
-CHECK|host-udp-hold.cleanup|PASS
-CHECK|host-udp-hold.seat.path|PASS
-CHECK|host-udp-hold.close.newId|PASS
-CHECK|host-udp-hold.listener.retained|PASS
-CHECK|host-udp-hold.clientState.unchanged|PASS
-SUMMARY|host-udp-hold|7|0|True

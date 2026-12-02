@@ -1,1 +1,0 @@
-LAN connection entry: 250 checks, 0 failures.

@@ -1,6 +1,0 @@
-PASS closed-and-empty-results
-PASS packet-lengths-and-held-buffer-ownership
-PASS source-endpoints-and-stable-peer-handles
-PASS send-offset-and-caller-buffer-ownership
-PASS dispose-and-rebind-do-not-reuse-peer-identity
-UDP_RECEIVE checks=5 failures=0

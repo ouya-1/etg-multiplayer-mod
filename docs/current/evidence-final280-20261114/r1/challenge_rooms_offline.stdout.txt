@@ -1,7 +1,0 @@
-tests\ChallengeRoomDriverTests.cs(118,45): warning CS0649: 浠庢湭瀵瑰瓧娈碘€淓tgMultiplayer.EtgMultiplayerPlugin.IsClient鈥濊祴鍊硷紝瀛楁灏嗕竴鐩翠繚鎸佸叾榛樿鍊?false
-tests\ChallengeRoomDriverTests.cs(119,22): warning CS0649: 浠庢湭瀵瑰瓧娈碘€淓tgMultiplayer.EtgMultiplayerPlugin.mySlot鈥濊祴鍊硷紝瀛楁灏嗕竴鐩翠繚鎸佸叾榛樿鍊?0
-tests\ChallengeRoomDriverTests.cs(120,24): warning CS0649: 浠庢湭瀵瑰瓧娈碘€淓tgMultiplayer.EtgMultiplayerPlugin.manualPeer鈥濊祴鍊硷紝瀛楁灏嗕竴鐩翠繚鎸佸叾榛樿鍊?null
-tests\ChallengeRoomDriverTests.cs(99,38): warning CS0649: 浠庢湭瀵瑰瓧娈碘€淓tgMultiplayer.EtgMultiplayerPlugin.ChallengeBinding.Modifier鈥濊祴鍊硷紝瀛楁灏嗕竴鐩翠繚鎸佸叾榛樿鍊?null
-tests\ChallengeRoomDriverTests.cs(133,57): warning CS0649: 浠庢湭瀵瑰瓧娈碘€淓tgMultiplayer.EtgMultiplayerPlugin.RescueChannel.target鈥濊祴鍊硷紝瀛楁灏嗕竴鐩翠繚鎸佸叾榛樿鍊?0
-CHALLENGE_ROOM_DRIVER_WIRE checks=104 failures=0 native=false
-CHALLENGE_NATIVE_METADATA selectionSites=2 iteratorOwners=3 gameMethodsExecuted=false

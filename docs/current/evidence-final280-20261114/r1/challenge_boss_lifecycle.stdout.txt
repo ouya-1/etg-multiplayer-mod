@@ -1,9 +1,0 @@
-tests\ChallengeBossLifecycleTests.cs(206,33): warning CS0649: 浠庢湭瀵瑰瓧娈碘€淓tgMultiplayer.EtgMultiplayerPlugin.ChallengeBinding.Bank鈥濊祴鍊硷紝瀛楁灏嗕竴鐩翠繚鎸佸叾榛樿鍊?null
-SCENARIO HighPriestRestoreAndRestart
-SCENARIO HighPriestSiblingUnaffected
-SCENARIO DragunRestoresNonDefaultTimeScale
-SCENARIO KingCrownAndDeathEventRestart
-SCENARIO BestForLastAndSiblingUnaffected
-SCENARIO DemonWallStopsOnlyItsSnipers
-CHALLENGE_BOSS_LIFECYCLE scenarios=6 checks=46 status=PASS
-RESULT_FILE=C:\Users\admin\AppData\Local\Temp\etgm-final280-20261114-r1-challenge_boss_lifecycle\result.json

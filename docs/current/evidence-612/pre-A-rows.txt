@@ -1,4 +1,0 @@
-68.84 BOSS-FIXTURE DWROW|A|6043|sniper|role=A i=0 name=BulletRifleMan(Clone) height=7.000 y=89.125 order=0 renderer=1 laserH=7.000 laserD=90.000
-68.84 BOSS-FIXTURE DWROW|A|6043|sniper|role=A i=1 name=BulletRifleMan(Clone) height=7.000 y=89.125 order=0 renderer=1 laserH=7.000 laserD=90.000
-68.88 BOSS-FIXTURE DWROW|A|6049|sniper|role=A i=0 name=BulletRifleMan(Clone) height=7.000 y=89.125 order=0 renderer=1 laserH=7.000 laserD=90.000
-68.88 BOSS-FIXTURE DWROW|A|6049|sniper|role=A i=1 name=BulletRifleMan(Clone) height=7.000 y=89.125 order=0 renderer=1 laserH=7.000 laserD=90.000

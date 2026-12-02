@@ -1,2 +1,0 @@
-MUTATION_DETECTED flag-payload
-DAY_RUINER_ACHIEVEMENT checks=84 failures=4 testExit=1 mutation=flag-payload out=C:\Users\admin\AppData\Local\Temp\etgm-final280-20261114-r1-day_ruiner-flag-payload

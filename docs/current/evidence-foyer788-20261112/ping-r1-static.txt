@@ -1,8 +1,0 @@
-PASS hud-reads-the-published-snapshot
-PASS hud-has-no-local-rtt-fallback
-PASS hud-logs-once-after-all-rows
-PASS lobby-does-not-blank-the-own-row
-PASS no-second-display-reader-left
-PASS session-reset-clears-the-snapshot
-PASS seat-release-invalidates-its-slot
-PASS roster-removal-invalidates-its-slot

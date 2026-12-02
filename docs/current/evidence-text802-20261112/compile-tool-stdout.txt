@@ -1,3 +1,0 @@
-C:\Users\17559\AppData\Local\Temp\lan802-build-f9-20261112
-PASS stage=compiled sources=451 png=63 refs=18 warnings=102 retained=no cleanup=DELETED result=C:\Users\17559\AppData\Local\Temp\lan802-build-f9-20261112\result.json
-CHECK_802_COMPLETED suite=build

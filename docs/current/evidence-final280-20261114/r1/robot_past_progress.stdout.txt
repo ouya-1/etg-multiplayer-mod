@@ -1,9 +1,0 @@
-ROBOT_PAST_PROGRESS mutation=None checks=40 failures=0 compile=0 test=0
-ROBOT_PAST_PROGRESS mutation=MissingRoleSource checks=11 failures=5 compile=0 test=1
-ROBOT_PAST_PROGRESS mutation=WrongRobotKind checks=16 failures=2 compile=0 test=1
-ROBOT_PAST_PROGRESS mutation=MissingRobotWorld checks=11 failures=6 compile=0 test=1
-ROBOT_PAST_PROGRESS mutation=WrongConsumerRole checks=16 failures=1 compile=0 test=1
-ROBOT_PAST_PROGRESS mutation=InventedPastCount checks=40 failures=4 compile=0 test=1
-ROBOT_PAST_PROGRESS mutation=DuplicateSideEffect checks=40 failures=2 compile=0 test=1
-ROBOT_PAST_PROGRESS mutation=MissingBinding checks=40 failures=1 compile=0 test=1
-ROBOT_PAST_PROGRESS mutation=ClientDirectorGateDisabled checks=40 failures=2 compile=0 test=1

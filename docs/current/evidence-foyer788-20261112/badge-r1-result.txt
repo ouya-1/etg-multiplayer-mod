@@ -1,1 +1,0 @@
-VERSION-BADGE checks=42 failures=0

@@ -1,2 +1,0 @@
-C:\Users\admin\AppData\Local\Temp\etgm944-946-current-20261114-full
-PASS stage=compiled sources=482 png=63 refs=18 warnings=101 retained=yes cleanup=DELETED result=C:\Users\admin\AppData\Local\Temp\etgm944-946-current-20261114-full\result.json

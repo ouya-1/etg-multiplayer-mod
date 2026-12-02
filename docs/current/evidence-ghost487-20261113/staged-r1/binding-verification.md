@@ -1,7 +1,0 @@
-# S4 已定位签名与直接目标补核
-
-前`verify-ghost487-direct-hooks`6calls仍unverifiable，因只public/private检索未见protected签名、Environment/Ghost绑定未闭合；保其原结论。其已支持BossAssembly68–71/206–210只在HealthHaver.ApplyDamage包装挂boolprefix，无ref damage/source或Directional store编辑；GhostForm144–165仅PitRespawn协程调用伤害后的分支。
-
-主控定位新证据后，独立Opus`verify-ghost487-located-binding`恰3Read/3源文件限定confirmed：native HealthHaver597为protected非static Directional，第一floatdamage/第三stringdamageSource，故arg0this/arg1damage/arg3source语义与给定S4读取一致。Lifecycle149–150最终transpiler绑定Directional；159–160DownSpeed绑定Die，215–216Pit绑定iteratorMoveNext，后两不在同Directional方法。Environment737–741为MajorBreakable五参数ApplyDamage前后缀，不HealthHaverDirectional。
-
-只所给三片段静态事实，不将前核unverifiable改写。未重新读S4body/实际CecilIL、安装Harmony、运行伤害、全体patch交互或验证index一致。候选W17stage/base0cda/MERGEaeb/停写与实际diff均main操作来源；不是此核Git执行。未发现所指定片段的直接store冲突，不证明整体无冲突。

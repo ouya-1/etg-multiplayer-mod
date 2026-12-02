@@ -1,8 +1,0 @@
-c:\Users\admin\AppData\Local\Temp\etgm944-946-current-20261114-body\BodyConsumer.cs(98,22): warning CS0162: 检测到无法访问的代码
-tests\EnemyBodyAnimationClockTests.cs(66,23): warning CS0414: 字段“EtgMultiplayer.EtgMultiplayerPlugin.replicaFrameNudgeAt”已赋值，但是其值从未使用过
-tests\EnemyBodyAnimationClockTests.cs(63,83): warning CS0649: 从未对字段“EtgMultiplayer.EtgMultiplayerPlugin.EnemyState.clipIndex”赋值，字段将一直保持其默认值 0
-PASS corrected-clock
-PASS per-entity-clocks
-PASS unchanged-branches
-PASS pingpong-direction
-BODY_ANIMATION_CLOCK cases=4 checks=9 failures=0

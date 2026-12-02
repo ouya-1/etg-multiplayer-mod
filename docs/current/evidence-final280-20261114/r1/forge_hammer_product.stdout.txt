@@ -1,8 +1,0 @@
-FORGE-HAMMER-PRODUCT-OUTPUT C:\Users\admin\AppData\Local\Temp\etgm-final280-20261114-r1-forge_hammer_product
-checks=67 failures=0
-FORGE-HAMMER-PRODUCT-EVIDENCE C:\Users\admin\AppData\Local\Temp\etgm-final280-20261114-r1-forge_hammer_product
-MUTATION-CAUGHT repeated-impact
-MUTATION-CAUGHT no-danger-body
-MUTATION-CAUGHT replay-native-events
-MUTATION-CAUGHT wrong-projectile-kind
-MUTATION-CAUGHT lose-impact-identities

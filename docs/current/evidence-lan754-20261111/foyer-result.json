@@ -1,7 +1,0 @@
-{
-  "status": "passed",
-  "source": "tests/test_foyer_lobby.ps1",
-  "executed": "all checks before separate heartbeat invocation",
-  "heartbeat": "skipped: legacy runner records retired hash manifest",
-  "error": null
-}

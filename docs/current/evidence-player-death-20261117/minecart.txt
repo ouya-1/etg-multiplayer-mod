@@ -1,7 +1,0 @@
-issue=1219 source=C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\.claude\worktrees\player-death-audit-20261117\src baseline=03d04cbca4c7076f2f0a6de91b6540c69aba1154
-LIMITS: Complete product members; fixture native objects and cached cart lookup. Live Tick infrastructure is recorded without authority/transport/scene effects; unexpected endpoints throw. No game, Unity, native physics, resurrection, whole-product build or WINDOW pairing. Null player cannot clean an unavailable body. Execution role is reported by caller.
-candidate compile=0 runtime=0 green=True expectedRed=False
-SUMMARY cases=34 checks=774 failures=0 unexpected=0
-baseline compile=0 runtime=1 green=False expectedRed=True
-SUMMARY cases=34 checks=774 failures=144 unexpected=0
-RESULT PASS cleanup=REMOVED; retained=compiler/runtime/result logs only

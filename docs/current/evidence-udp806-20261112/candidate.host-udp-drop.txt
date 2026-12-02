@@ -1,8 +1,0 @@
-CHECK|host-udp-drop.clientTarget.unchanged|PASS
-CHECK|host-udp-drop.old.removed|PASS
-CHECK|host-udp-drop.cleanup|PASS
-CHECK|host-udp-drop.seat.path|PASS
-CHECK|host-udp-drop.close.newId|PASS
-CHECK|host-udp-drop.listener.retained|PASS
-CHECK|host-udp-drop.clientState.unchanged|PASS
-SUMMARY|host-udp-drop|7|0|True

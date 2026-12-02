@@ -1,5 +1,0 @@
-[31;1mException: [0mC:\Users\admin\AppData\Local\Temp\etgm-final280-exec-20261114-r1\tests\test_projectile_creation.ps1:125[0m
-[31;1m[0m[36;1mLine |[0m
-[31;1m[0m[36;1m[36;1m 125 | [0m … $LASTEXITCODE -ne 0) { [36;1mthrow 'Creation fixture compilation failed.'[0m }[0m
-[31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m     | [31;1m                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~[0m
-[31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m[31;1m[31;1m[36;1m     | [31;1mCreation fixture compilation failed.[0m

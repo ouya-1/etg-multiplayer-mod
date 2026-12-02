@@ -1,7 +1,0 @@
-HELL_CLEAR_PROGRESS mutation=None checks=64 failures=0 compile=0 test=0
-HELL_CLEAR_PROGRESS mutation=NoIteratorHook checks=64 failures=11 compile=0 test=1
-HELL_CLEAR_PROGRESS mutation=NoPersonalConsumer checks=64 failures=11 compile=0 test=1
-HELL_CLEAR_PROGRESS mutation=HostRoleCopy checks=64 failures=5 compile=0 test=1
-HELL_CLEAR_PROGRESS mutation=ReplaySideEffect checks=64 failures=7 compile=0 test=1
-HELL_CLEAR_PROGRESS mutation=WrongKind checks=64 failures=14 compile=0 test=1
-HELL_CLEAR_PROGRESS mutation=MissingRecipientBinding checks=64 failures=4 compile=0 test=1

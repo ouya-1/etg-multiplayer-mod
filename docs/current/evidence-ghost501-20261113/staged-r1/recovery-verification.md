@@ -1,7 +1,0 @@
-# S5 恢复限定核
-
-独立Opus`verify-ghost501-recovery-current`，8calls/3source与当前diff，未执行。恢复条件分支限定confirmed：Recovery224–244保hostDown/heal谓词，0HP/0甲与本人anchor/speed、缺ghost补native；246–267 staleghost用原RestoreNative，2秒无敌只heal；297–313 down取hostphase，restoredAlive/FloorLoad且hostAlive时不误Recovering。capture97/validate143–144两枪保，无inventory写。Lifecycle967–1003保表现退出/ownsSnapshot，只加清本地anchor/speed；普通FloorLoad落点旁路在1129–1174专用路由之后。未见scope内具体产品反例。
-
-不能扩大为所有hostAlive立即同步本地Alive：309只restoredAlive或FloorLoad写phase。RAW本地原Recovering/healthy/noGhost/noDown/noSnapshot、hostAlive/Recovered未恢复分支可能保持Recovering；可达性及是否正常2秒恢复未核，另独立反驳，不先修。全部外部caller/Clone/NumberTwo/nativecallback/存档phase持久化未验证。
-
-4contract/13mutation仅定义本核亲读，运行另主控实际结果；旧RecoveryCompletion hashwrapperNOTRUN，不新增验收。candidate停写17stage/base7f929a/MERGE30c0bd/diff由main实际Git来源；不是本核Git或运行验证。

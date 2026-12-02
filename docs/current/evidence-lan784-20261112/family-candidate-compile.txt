@@ -1,1 +1,0 @@
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan784-f9\build\lan784-family2-direct-20261112-f9\candidate.generated.cs(31,22): warning CS0649: 从未对字段“EtgMultiplayer.EtgMultiplayerPlugin.listenFailed”赋值，字段将一直保持其默认值 false

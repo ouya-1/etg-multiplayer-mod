@@ -1,2 +1,0 @@
-CHALLENGE_BURST_PLACEMENT_OUTPUT C:\Users\admin\AppData\Local\Temp\etgm488-27a6fd88e8da4bc4a33f52fa969846e3
-CHALLENGE_BURST_PLACEMENT_RESULT C:\Users\admin\AppData\Local\Temp\etgm488-27a6fd88e8da4bc4a33f52fa969846e3\result.json

@@ -1,9 +1,0 @@
-CHECK|client-steam.close.original|PASS
-CHECK|client-steam.target.unchanged|PASS
-CHECK|client-steam.attempt.unchanged|PASS
-CHECK|client-steam.udp.notRebound|PASS
-CHECK|client-steam.cleanup|PASS
-CHECK|client-steam.lobby.failure|PASS
-CHECK|client-steam.state|PASS
-CHECK|client-steam.source.afterGate|PASS
-SUMMARY|client-steam|8|0|True

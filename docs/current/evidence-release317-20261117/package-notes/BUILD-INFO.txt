@@ -1,9 +1,0 @@
-产品版本：0.317.0
-兼容代：317
-玩法内包wire byte：255
-构建：528源码、63嵌入PNG、18引用；0错误、103警告
-构建边界：编译成功不代表运行、安装、实机或产品验收
-产品源码：ee79cc54f19f88cebca3d90a5179477d2075a31b
-上一实际发行：v0.315.0，709ba977a2539f950f877c97a6cbfd96101df33c
-工具：tools/build_review_candidate.ps1 和 tools/release_packages.ps1
-依赖：上一实际v0.315.0整包，保加载器、12个core、原生桥及既有stamp和许可

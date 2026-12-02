@@ -1,5 +1,0 @@
-[31;1mException: [0mC:\Users\admin\AppData\Local\Temp\etgm-final280-exec-20261114-r1\tests\test_gunslinger_past_flags.ps1:84[0m
-[31;1m[0m[36;1mLine |[0m
-[31;1m[0m[36;1m[36;1m  84 | [0m … $compileExit -ne 0) { [36;1mthrow "Fixture compilation failed: $mutation"[0m }[0m
-[31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m     | [31;1m                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~[0m
-[31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m[31;1m[31;1m[36;1m     | [31;1mFixture compilation failed: None[0m

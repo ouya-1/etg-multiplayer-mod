@@ -1,4 +1,0 @@
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan788-f9\build\lan788-ping-20261112-f9\PingDisplayProduct.cs(178,15): warning CS0414: 字段“EtgMultiplayer.EtgMultiplayerPlugin.gameplayHeartbeatTimer”已赋值，但是其值从未使用过
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan788-f9\tests\PingDisplayTests.cs(44,21): warning CS0649: 从未对字段“EtgMultiplayer.EtgMultiplayerPlugin.myFloor”赋值，字段将一直保持其默认值 0
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan788-f9\tests\PingDisplayTests.cs(44,30): warning CS0649: 从未对字段“EtgMultiplayer.EtgMultiplayerPlugin.hostFloorCounter”赋值，字段将一直保持其默认值 0
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan788-f9\tests\PingDisplayTests.cs(37,55): warning CS0649: 从未对字段“EtgMultiplayer.EtgMultiplayerPlugin.Peer.datagramsSentTo”赋值，字段将一直保持其默认值 0

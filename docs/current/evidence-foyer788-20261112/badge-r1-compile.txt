@@ -1,1 +1,0 @@
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan788-f9\build\lan788-badge-20261112-f9\EtgMultiplayerHudCorner.cs(24,24): warning CS0649: 从未对字段“EtgMultiplayer.EtgMultiplayerPlugin.hudCornerShift”赋值，字段将一直保持其默认值 0

@@ -1,6 +1,0 @@
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan784-f9\build\lan784-check2-direct-20261112-f9\no-shared.generated.cs(27,41): warning CS0414: 字段“EtgMultiplayer.EtgMultiplayerPlugin.requestedSteamBackend”已赋值，但是其值从未使用过
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan784-f9\build\lan784-check2-direct-20261112-f9\no-shared.generated.cs(36,22): warning CS0414: 字段“EtgMultiplayer.EtgMultiplayerPlugin.hosting”已赋值，但是其值从未使用过
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan784-f9\build\lan784-check2-direct-20261112-f9\no-shared.generated.cs(36,31): warning CS0414: 字段“EtgMultiplayer.EtgMultiplayerPlugin.perfReportAlways”已赋值，但是其值从未使用过
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan784-f9\build\lan784-check2-direct-20261112-f9\no-shared.generated.cs(36,69): warning CS0414: 字段“EtgMultiplayer.EtgMultiplayerPlugin.panelOpen”已赋值，但是其值从未使用过
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan784-f9\build\lan784-check2-direct-20261112-f9\no-shared.generated.cs(39,22): warning CS0414: 字段“EtgMultiplayer.EtgMultiplayerPlugin.wantWindow”已赋值，但是其值从未使用过
-g:\SteamLibrary\steamapps\common\Enter the Gungeon\etgm-lan784-f9\build\lan784-check2-direct-20261112-f9\no-shared.generated.cs(39,34): warning CS0414: 字段“EtgMultiplayer.EtgMultiplayerPlugin.wantWindowPosition”已赋值，但是其值从未使用过

@@ -1,9 +1,0 @@
-CHECK|stale-queued-peer.replacement.retained|PASS
-CHECK|stale-queued-peer.pending.drained|PASS
-CHECK|stale-queued-peer.target.unchanged|PASS
-CHECK|stale-queued-peer.attempt.unchanged|PASS
-CHECK|stale-queued-peer.cleanup.notCalled|PASS
-CHECK|stale-queued-peer.replacement.notClosed|PASS
-CHECK|stale-queued-peer.source.accept|PASS
-CHECK|stale-queued-peer.state.unchanged|PASS
-SUMMARY|stale-queued-peer|8|0|True

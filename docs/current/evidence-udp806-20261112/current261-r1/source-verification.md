@@ -1,7 +1,0 @@
-# 当前两行UDP恢复独立核
-
-限定静态confirmed，受检3c43e123、父bf6c6ceb。此前缺当前diff的unverifiable保留；主控补实际Git父子diff后，同一有界任务读取当前四产品文件完成核验，不拿原260diff替代。结论从该会话真实transcript读取，非主控执行静态代理命令。
-
-Mod8308–8335先核pending仍属旧Peer，移除Peer/deferred、Close、Discard后才两行UDP客机重绑。UdpTransport469–491 Close删除endpoint映射，HandleFor重新分配/登记id；Receive182–222按同映射取peer。Mod670–681真实SetManualPeer在id变化时更新admissionAttempt、目标及有效标记；Transport265–267按id比较，Session80–91来源不匹配计数并return。新映射源能过该来源门，旧id/不同endpoint仍拒，不等于完整Dispatcher或握手成功。Host/Steam不进入新UDPsetter，原阈值、timeout/reset/协议不变。
-
-只当前diff产品两行；diff来源主控Git，不是verifier运行Git。完整编译/54与旧9FAIL仅独立checker汇总，未逐raw亲读；raw解释由另一独立verifier完成。没有真实Steam/Unity/副作用、原生、完整握手、部署或WINDOW。合入PR811之后src及专用UDPfixture/runner/构建输入实际空diff，仅Glass测试/文档补入，不冒新full重跑。

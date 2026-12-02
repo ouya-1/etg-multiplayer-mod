@@ -1,5 +1,0 @@
-ParserError: G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\tests\run_gun_sync_fixture.ps1:302
-Line |
- 302 |              -or -not $result.inputRestored -or $result.frameRows -le  …
-     |              ~~~
-     | Missing closing ')' after expression in 'if' statement.

@@ -1,9 +1,0 @@
-# 缓存夹具修后独立核
-
-受检b28e9df0，源产品相对814e66ff不变是主控Git来源；独立代理只做静态核，不执行命令。
-
-限定confirmed：两测试文件修正绕缓存的模型差异；实际GhostBody/ghostBodies/GhostBodyFor/BodySpriteFor AST span编进fixture，FindBodySprite/Animator仍明确发现边界。正控raw163PASS/0FAIL及原checks被亲读；同ghost补组件仍pending、原替换清缓存后完成，不将这个未证实生命周期写成nativebug。原生同对象迟加组件可达性unverifiable，不新增产品guard。
-
-五负控compile0/test1/163cases、具名late-bodyFAIL及2/4/1/2/1失败数由checker汇总支持；该verifier未逐份亲读五raw或变体diff，不说全面独立核验。执行者已读全部五FAIL/SUMMARY并核新六根登记scratch消失，物理清理为执行者来源。固定外层0与产品未改为主控/checker来源，不造额外独立Git证明。
-
-12调查预算已结束，未追加调用或重新审全原21负控/full。旧r1结果保，新的正控纠正覆盖口径而非改写旧通过。

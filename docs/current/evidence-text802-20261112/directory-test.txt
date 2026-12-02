@@ -1,1 +1,0 @@
-STEAM_DIRECTORY PASS checks=52 product-methods=actual transport=offline

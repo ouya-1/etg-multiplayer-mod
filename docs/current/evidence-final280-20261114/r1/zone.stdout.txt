@@ -1,2 +1,0 @@
-CHALLENGE_ZONE_PROGRESS_OUTPUT C:\Users\admin\AppData\Local\Temp\etgm493-db1a37c0561442a8b076625866eebf90
-CHALLENGE_ZONE_PROGRESS_RESULT C:\Users\admin\AppData\Local\Temp\etgm493-db1a37c0561442a8b076625866eebf90\result.json

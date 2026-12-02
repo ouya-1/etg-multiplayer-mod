@@ -1,9 +1,0 @@
-# 迟到身体模型独立反驳
-
-初最终产品源审：限定claim refuted，仅“同一ghost首次解析null后补sprite可恢复”的子句；其余检查分支未发现新缺陷，不是整体正确证明。该代理原12calls/6sources；原消息送team-lead未在主控通知可见，主控读取同会话真实transcript取得结论，没有重跑代理。
-
-随后另一独立静态代理窄反驳，12calls/4sources：模型覆盖缺口confirmed，原生产品缺陷unverifiable。实际PlayerPresentation331–340缓存第一sprite包括null，334同ghost复用；Transactions918–920保持pending。fixture442直读当前ghost.sprite；815–835先放bodylessghost再赋sprite，绕缓存。repeat-first855–874是ghost完全缺席后发布完整身体，不是同ghost缓存null。
-
-实际TickGhosts→MakeGhost→ghosts发布在Mod5384–5387；clone/bodypruning在5622、5672–5691、5801完成，fallback5818–5833先加tk2dSprite再返回。现替换5377、删除5482、clear6176清缓存。未建立原生晚补同ghost组件的真实路径；prefab/Unitycallback未独立查，不把模型反例升格nativebug或新增理论缓存guard。
-
-主控仅维护fixture/runner以执行真实缓存AST，明确componentdiscovery边界；同ghost补组件保持pending、按原bodyreplacement清缓存后恢复分别记录。旧r1真实163/0不改写，不能当缓存子句通过；修后检查另记。

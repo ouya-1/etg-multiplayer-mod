@@ -1,7 +1,0 @@
-{
-  "status": "FAIL",
-  "cleanup": "DELETED_SCRATCH_LOGS_RETAINED",
-  "sourceDirectory": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-play-flow-20261115\\src",
-  "nativeUnityExecution": false,
-  "failure": "NPC_PAYMENT_BASELINE_FAILED: C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-flow1018-checkpoint-npc-r2\\scratch"
-}

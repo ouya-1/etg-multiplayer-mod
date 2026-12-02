@@ -1,2 +1,0 @@
-59.85 BOSS-FIXTURE DWROW|B|4900|sniper|role=B i=0 name=EtgmEnemy_74 height=7.000 y=88.994 order=0 renderer=1 laserH=0.250 laserD=30.000
-59.85 BOSS-FIXTURE DWROW|B|4900|sniper|role=B i=1 name=EtgmEnemy_75 height=7.000 y=88.964 order=0 renderer=1 laserH=0.250 laserD=30.000

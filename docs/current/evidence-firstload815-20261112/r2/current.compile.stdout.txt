@@ -1,3 +1,0 @@
-build\lan815-admission-20261112-f9-r2\current.generated.cs(87,29): error CS0103: ��ǰ�������в��������ơ�RejectReasonRemoved��
-tests\FirstLoadAdmissionTests.cs(196,173): error CS0103: ��ǰ�������в��������ơ�RejectReasonRemoved��
-tests\FirstLoadAdmissionTests.cs(197,244): error CS0103: ��ǰ�������в��������ơ�RejectReasonRemoved��

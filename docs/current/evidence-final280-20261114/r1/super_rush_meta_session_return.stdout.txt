@@ -1,2 +1,0 @@
-PASS native-session-null-falls-through-log-and-ret-nonnull-branches-past-ret
-SUPER_RUSH_META_SESSION_RETURN checks=1 failures=0

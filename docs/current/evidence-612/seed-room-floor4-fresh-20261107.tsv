@@ -1,7 +1,0 @@
-seed	floor	room	dungeonSha	saveMode	pinBeforeClear	timesReachedGungeon	gull02Encountered	gull02EncounteredAfter	pinAfterGen
-3	4	DemonWallRoom01	551B4C89	fresh	0	0	0	0	1
-7	4	DemonWallRoom01	0C511687	fresh	1	0	0	0	1
-10	4	HighPriestRoom01	6BFBF703	fresh	1	0	0	0	1
-11	4	HighPriestRoom01	0FCA5914	fresh	1	0	0	0	1
-13	4	BossStatuesRoom01	3C17BDE9	fresh	1	0	0	0	1
-17	4	DemonWallRoom01	E64DC19A	fresh	1	0	0	0	1

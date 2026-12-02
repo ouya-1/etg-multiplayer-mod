@@ -1,6 +1,0 @@
-{
-  "checks": 48,
-  "failures": 0,
-  "output": "V04_RETRANSMIT mode=full\r\nV04_RETRANSMIT checks=48 failures=0\r\n",
-  "nativeExecuted": false
-}

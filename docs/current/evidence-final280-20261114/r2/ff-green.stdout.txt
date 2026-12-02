@@ -1,3 +1,0 @@
-tests\ChallengeFriendlyFireTests.cs(562,19): warning CS0649: 浠庢湭瀵瑰瓧娈碘€淧rojectile.m_hasImpactedEnemy鈥濊祴鍊硷紝瀛楁灏嗕竴鐩翠繚鎸佸叾榛樿鍊?false
-CHALLENGE_FRIENDLY_FIRE scenarios=26 checks=139 status=PASS
-RESULT_FILE=C:\Users\admin\AppData\Local\Temp\etgm-final280-20261114-r2-ff-green\result.json
