@@ -35,10 +35,16 @@ public static class PickupObjectDatabase
     public static object GetById(int id) { return Guns[id]; }
 }
 
+public sealed class FixturePickupMap
+{
+    public Gun ShadowGun(ushort id) { return PickupObjectDatabase.Guns[id]; }
+}
+
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private readonly FixturePickupMap pickupWireMap = new FixturePickupMap();
         private const int MaxPeers = 3;
         private const ushort NoRemoteGun = ushort.MaxValue;
         private const byte PhaseIdle = 0, PhaseReload = 2;
@@ -98,12 +104,12 @@ namespace EtgMultiplayer
             if (!condition) failures++;
             Console.WriteLine((condition ? "PASS " : "FAIL ") + name);
         }
-        private static EtgMultiplayerPlugin Rig(bool secondary)
+        private static EtgMultiplayerPlugin Rig(bool secondary, bool immediate = false)
         {
             PickupObjectDatabase.Guns.Clear();
             PickupObjectDatabase.Guns[35] = new Gun {
-                shellCasing = new GameObject(), shellsToLaunchOnReload = 6, reloadShellLaunchFrame = 2,
-                clipObject = new GameObject(), clipsToLaunchOnReload = 1, reloadClipLaunchFrame = 3,
+                shellCasing = new GameObject(), shellsToLaunchOnReload = 6, reloadShellLaunchFrame = immediate ? 0 : 2,
+                clipObject = new GameObject(), clipsToLaunchOnReload = 1, reloadClipLaunchFrame = immediate ? 0 : 3,
                 reloadAnimation = "reload"
             };
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
@@ -122,6 +128,9 @@ namespace EtgMultiplayer
         private static void ClockCases(bool secondary)
         {
             string hand = secondary ? "secondary" : "primary";
+            EtgMultiplayerPlugin zeroDelay = Rig(secondary, true);
+            zeroDelay.Advance(0.016f, 0.016f);
+            Check(zeroDelay.shellCalls == 6 && zeroDelay.clipCalls == 1 && zeroDelay.routines.Count == 0, "zero-delay-first-update-" + hand);
             EtgMultiplayerPlugin plugin = Rig(secondary);
             plugin.Advance(0.35f, 0.1f);
             Check(plugin.shellCalls == 0 && plugin.clipCalls == 0 && plugin.routines.Count == 1,

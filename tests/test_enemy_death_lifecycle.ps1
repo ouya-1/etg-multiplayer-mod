@@ -49,6 +49,23 @@ if ($Suite -eq 'Death') {
         'private IEnumerator PlayDeathAnimationThenCorpse', 'private void ClearDeathFx')) {
         $members.Add((Read-Method $death $method))
     }
+    $queuedDeath = $death.Contains('private void QueueEnemyDeathVisuals(')
+    if ($queuedDeath) {
+        $members.Add((Read-Method $death 'private void PrewarmCorpseShaders'))
+        $floors = Read-Method (Read-Product 'EtgMultiplayerFloors.cs') 'private void TickExplicitFloor'
+        $nativeReadyAt = $floors.IndexOf('TraceFloorTransition("native-ready");')
+        $readyPacketAt = $floors.IndexOf('byte[] ready = BuildPacket(MsgFloorReady,')
+        $firstWarmAt = $floors.IndexOf('PrewarmCorpseShaders();')
+        $lastWarmAt = $floors.LastIndexOf('PrewarmCorpseShaders();')
+        if ($nativeReadyAt -lt 0 -or $firstWarmAt -le $nativeReadyAt -or $lastWarmAt -le $firstWarmAt -or $lastWarmAt -ge $readyPacketAt) {
+            throw 'Corpse shaders must prewarm at native readiness and before the first floor-ready packet.'
+        }
+        $enemyTick = Read-Method $mod 'private void TickEnemySync'
+        if ($enemyTick.IndexOf('PrewarmCorpseShaders();') -lt 0 -or
+            $enemyTick.IndexOf('PrewarmCorpseShaders();') -ge $enemyTick.IndexOf('TickEnemyDeathPresentations();')) {
+            throw 'Legacy-floor prewarm must precede the first death presentation.'
+        }
+    }
     foreach ($method in @('private IEnumerator ReplayRatBurrowDeathShowRoutine',
         'private static Vector2 RatBurrowTarget', 'private bool PlayRetiringBossClip', 'private void RetireBossBody')) {
         $members.Add((Read-Method $boss $method))
@@ -150,6 +167,7 @@ try {
     [IO.File]::WriteAllText($generatedPath, $generated)
     $compileArguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
         '/nowarn:0169,0649,0414', '/reference:System.dll', '/reference:System.Core.dll', '/main:Issue1293Runner', "/out:$executable", $generatedPath) + $inputs.ToArray()
+    if ($queuedDeath) { $compileArguments += '/define:QUEUED_ENEMY_DEATH' }
     $compileLog = @(& $compiler @compileArguments 2>&1)
     $compileExit = $LASTEXITCODE
     $compileLog | Set-Content -LiteralPath (Join-Path $outputRoot 'compile.log') -Encoding utf8

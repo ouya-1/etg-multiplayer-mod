@@ -1698,6 +1698,7 @@ namespace EtgMultiplayer
                     + " epoch=" + clientLoadingFloor.epoch
                     + " waited=" + (Time.unscaledTime - clientNativeLoadStartedAt).ToString("0.0"));
                 TraceFloorTransition("native-ready");
+                if (!corpseShadersPrewarmed) PrewarmCorpseShaders();
                 if (floorTimingClientFloor == clientLoadingFloor.generation)
                 {
                     floorTimingClientLoadEndAt = Time.unscaledTime;
@@ -1739,6 +1740,7 @@ namespace EtgMultiplayer
                     TraceFloorTransition("readiness-wait");
                     return;
                 }
+                if (!corpseShadersPrewarmed) PrewarmCorpseShaders();
                 clientFloorWait = null;
                 pendingStartSeen = false;
                 if (hasPendingRoomSeal)

@@ -19,6 +19,13 @@ namespace UnityEngine
     {
         public float x, y;
         public static Vector2 zero { get { return new Vector2(); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2 { x = value.x, y = value.y }; }
+        public static Vector2 operator +(Vector2 a, Vector2 b) { throw new InvalidOperationException(); }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { throw new InvalidOperationException(); }
+        public static Vector2 operator *(Vector2 value, float scale) { throw new InvalidOperationException(); }
+        public static Vector2 operator /(Vector2 value, float scale) { throw new InvalidOperationException(); }
+        public static Vector2 Lerp(Vector2 a, Vector2 b, float t) { throw new InvalidOperationException(); }
     }
     public struct Vector3
     {
@@ -33,6 +40,7 @@ namespace UnityEngine
     {
         public static float Exp(float value) { return (float)Math.Exp(value); }
         public static float Abs(float value) { return Math.Abs(value); }
+        public static float Max(float left, float right) { return Math.Max(left, right); }
     }
 }
 public sealed class AIActor
@@ -41,6 +49,13 @@ public sealed class AIActor
     public readonly Transform transform = new Transform();
     public SpeculativeRigidbody specRigidbody;
     public tk2dBaseSprite sprite;
+    public float BeamStatusAmount;
+}
+public static class BraveTime { public static float DeltaTime; }
+public static class DrawSmoothing
+{
+    public static void Clear(AIActor actor) { throw new InvalidOperationException(); }
+    public static void Corrected(AIActor actor, Vector2 before, Vector2 after) { throw new InvalidOperationException(); }
 }
 public sealed class tk2dBaseSprite { public bool FlipX; }
 public sealed class SpeculativeRigidbody
@@ -65,9 +80,11 @@ namespace EtgMultiplayer
             public AIActor actor;
             public float lastPacket, createdAt;
             public bool hittable, flip, collisionPrimed, collideWithOthers;
+            public Vector2 smoothVel;
         }
         private struct EnemyDeathDescriptor { }
         private bool IsClient = true;
+        private bool verboseLogs = false;
         private const float EnemySnapInterval = .1f, EnemySnapshotTimeout = 3f, ReplicaBodyResyncEpsilon = 1f / 32f;
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<int, float> replicaDiscardDeadlines = new Dictionary<int, float>();
@@ -77,7 +94,7 @@ namespace EtgMultiplayer
             replicaBodyResyncs, replicaDiscardFallbacks, enemyReplicasDiscarded;
         private EnemyState replayedState;
         private void TickReplicaBodyParts() { bodyPartTicks++; }
-        private void ReplayEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor)
+        private void QueueEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor)
         {
             replayCalls++;
             if (!descriptor.HasValue) nullReplayCalls++;
@@ -86,6 +103,7 @@ namespace EtgMultiplayer
         private void LogBoth(string text) { throw new InvalidOperationException("Unexpected nonempty tick"); }
         private bool LocalGameplayViewport(out Rect bounds) { bounds = new Rect(); return false; }
         private bool EnemyReplicaParked(EnemyState state, Rect local, bool hasViewport) { throw new InvalidOperationException(); }
+        private void DropClientSpecialEnemyReplica(int id) { throw new InvalidOperationException(); }
         private bool EnemyReplicaHeldByOutage(float age) { throw new InvalidOperationException(); }
         private void ApplyEnemyPresence(EnemyState state) { throw new InvalidOperationException(); }
         private Vector3 InterpEnemyHistory(EnemyState state, float interval) { throw new InvalidOperationException(); }
@@ -151,7 +169,7 @@ namespace EtgMultiplayer
             Check(ReferenceEquals(taken, lateState) && !late.HasCorpseGrace(8) && late.corpseGraceResolved == 1,
                 "late Take returns the real held state and consumes its grace");
             // Model only the caller's replay handoff, not descriptor decoding or native animation.
-            if (taken != null) late.ReplayEnemyDeathVisuals(taken, (EnemyDeathDescriptor?)new EnemyDeathDescriptor());
+            if (taken != null) late.QueueEnemyDeathVisuals(taken, (EnemyDeathDescriptor?)new EnemyDeathDescriptor());
             Check(late.replayCalls == 1 && late.nullReplayCalls == 0 && ReferenceEquals(late.replayedState, lateState),
                 "late descriptor caller replays the state returned by Take");
             Check(late.TakeCorpseGrace(8) == null && late.corpseGraceResolved == 1,

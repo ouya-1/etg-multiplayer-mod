@@ -15,7 +15,7 @@ namespace EtgMultiplayer
     // unique (PeerHandleAllocator), so each handle unambiguously routes to its owning backend.
     // Ownership of underlying transports remains with EtgMultiplayerPlugin; Dispose() only
     // clears routing state without disposing the child adapters.
-    public sealed class CompositeHostTransport : ITransport, IReadySendBatch, IPeerConnectionProbe, IPeerCongestionProbe, IPacketRecycler, ILanDrainReceive
+    public sealed class CompositeHostTransport : ITransport, IReadySendBatch, IPeerConnectionProbe, IPeerCongestionProbe, IPacketRecycler, ILanDrainReceive, IReceiveBacklogProbe
     {
         private readonly ITransport udpBackend;
         private readonly ITransport steamBackend;
@@ -32,6 +32,16 @@ namespace EtgMultiplayer
 
         public bool HasUdp { get { return IsBackendAlive(udpBackend); } }
         public bool HasSteam { get { return IsBackendAlive(steamBackend); } }
+
+        public bool HasPendingReceive
+        {
+            get
+            {
+                IReceiveBacklogProbe udp = udpBackend as IReceiveBacklogProbe;
+                IReceiveBacklogProbe steam = steamBackend as IReceiveBacklogProbe;
+                return (HasUdp && udp != null && udp.HasPendingReceive) || (HasSteam && steam != null && steam.HasPendingReceive);
+            }
+        }
 
         private static bool IsBackendAlive(ITransport backend)
         {

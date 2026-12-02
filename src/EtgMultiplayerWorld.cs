@@ -175,12 +175,12 @@ namespace EtgMultiplayer
                 corpseGraceExpired++;
                 // 第 27 轮续⑭（2026-09-21）：宽限过期以前是**直接销毁复制体**（"和终端路径原来一样"），
                 // 结果是"战斗越密死得越难看"（台账 W-1 原话）。现在改成走**无描述符的死亡表现**：
-                // `ReplayEnemyDeathVisuals(..., null)` 会用尸体自身朝向解析方向 clip（`fbk` 计数），
+                // 无描述符死亡表现会用尸体自身朝向解析方向 clip（`fbk` 计数），
                 // 播完再由它自己收尾（尸体/销毁）—— 语义与旧路径一致，只是多了那段动画。
                 EnemyState expired = grace.state;
                 if (expired != null && expired.actor != null && expired.actor.gameObject != null)
                 {
-                    ReplayEnemyDeathVisuals(expired, (EnemyDeathDescriptor?)null);
+                    QueueEnemyDeathVisuals(expired, null);
                     enemyReplicasDiscarded++;   // 与旧路径同一个事实：这具复制体被丢弃了
                 }
             }
@@ -1301,6 +1301,7 @@ namespace EtgMultiplayer
         // 尸体宽限 / pending 缓存 / 毒因与 tint 计数全部照旧）。
         private void ParseDeathRecords(byte[] data)
         {
+            long terminalStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             int n = data[6];
             float now = Time.unscaledTime;
             for (int i = 0; i < n && 8 + EnemyDeathProfiles.WireRecordSize * i
@@ -1312,11 +1313,14 @@ namespace EtgMultiplayer
                 // resurrect anything: the id is never reused, so the descriptor is simply dropped - and it is
                 // counted, because a descriptor that arrives after its own terminal is a real wire order
                 // (fault-delayed), not a silent no-op.
-                if (IsEnemyTombstoned(id) && !HasCorpseGrace(id))
+                bool graced = HasCorpseGrace(id);
+                if (IsEnemyTombstoned(id) && !graced)
                 {
                     deathDescriptorsTombstoned++;
                     continue;
                 }
+                EnemyState state;
+                if (!graced && enemyStates.TryGetValue(id, out state)) ApplyEnemyTerminal(state, terminalStarted);
                 if (pendingDeathDescriptors.Count >= MaxPendingDeathDescriptors)
                     DropOldestDeathDescriptor();
                 EnemyDeathDescriptor d = new EnemyDeathDescriptor();
@@ -1348,7 +1352,6 @@ namespace EtgMultiplayer
                 // queued as pending - there is no later terminal left to consume it - and every
                 // counter below still sees it, so the cause evidence a run/FIXTURE reads is
                 // unchanged (`deathCausePoisonedReceived` is asserted by the T06 cases).
-                bool graced = HasCorpseGrace(id);
                 if (!graced) pendingDeathDescriptors[id] = d;
                 deathDescriptorsReceived++;
                 if ((d.causeFlags & EnemyDeathProfiles.StatusPoisoned) != 0) deathCausePoisonedReceived++;
@@ -1359,7 +1362,7 @@ namespace EtgMultiplayer
                 if (graced)
                 {
                     EnemyState gracedState = TakeCorpseGrace(id);
-                    if (gracedState != null) ReplayEnemyDeathVisuals(gracedState, (EnemyDeathDescriptor?)d);
+                    if (gracedState != null) QueueEnemyDeathVisuals(gracedState, d);
                 }
             }
         }

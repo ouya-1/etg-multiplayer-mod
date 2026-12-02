@@ -237,6 +237,11 @@ namespace EtgMultiplayer
         void Close(PeerHandle peer, DisconnectReason reason);
     }
 
+    internal interface IReceiveBacklogProbe
+    {
+        bool HasPendingReceive { get; }
+    }
+
     internal interface ILanDrainReceive
     {
         ReceiveResult Receive(out ReceivedPacket packet, ref bool lanDrained);

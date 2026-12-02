@@ -618,7 +618,7 @@ namespace EtgMultiplayer
                 || gunSoulWorldRecovering) && !gunSoulWorldRecoveryReady;
         }
 
-        private void DeferEnvironmentReplay(int id, byte[] packet)
+        private void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false)
         {
             if (!pendingEnvironmentReplays.ContainsKey(id) && pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity) return;
             if (!pendingEnvironmentReplays.ContainsKey(id)) environmentReplaysDeferred++;
@@ -632,7 +632,7 @@ namespace EtgMultiplayer
                 pendingEnvironmentReplayFirstAt[id] = Time.unscaledTime;
             }
             pendingEnvironmentReplayAttempts[id] = replayAttempts + 1;
-            pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentReplayRetrySeconds;
+            pendingEnvironmentReplayAt[id] = Time.unscaledTime + (readyForUpdate ? 0f : EnvironmentReplayRetrySeconds);
             if (pendingEnvironmentReplayAttempts[id] >= EnvironmentReplayMaxAttempts)
                 pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
             // Isolation identity at admission: the drain re-checks it before
@@ -4196,9 +4196,9 @@ namespace EtgMultiplayer
             if (chest.LockAnimator != null) chest.LockAnimator.PlayAndDestroyObject(chest.LockOpenAnim);
         }
 
-        private bool TryReplayMajorHitPoints(int id, Vector2 position, float hitPoints)
+        private bool TryReplayMajorHitPoints(int id, Vector2 position, float hitPoints, Component target = null)
         {
-            Component target = FindEnvironmentObject(id, EnvironmentMajor, position, EnvironmentSourceState);
+            if (target == null) target = FindEnvironmentObject(id, EnvironmentMajor, position, EnvironmentSourceState);
             if (target == null) return false;
             MajorBreakable major = (MajorBreakable)target;
             if (BossRewardChestSpawning(major.GetComponent<Chest>())) return false;
@@ -5287,6 +5287,16 @@ namespace EtgMultiplayer
                 DeferEnvironmentReplay(id, packet);
                 return;
             }
+            Component indexed = null;
+            if (kind <= EnvironmentObject)
+            {
+                indexed = FindEnvironmentObject(id, kind, position, EnvironmentSourceState, indexedOnly: true);
+                if (indexed == null)
+                {
+                    DeferEnvironmentReplay(id, packet, readyForUpdate: true);
+                    return;
+                }
+            }
             if (kind == EnvironmentChest && !TryReplayBossRewardChestBirth(id))
             {
                 DeferEnvironmentReplay(id, packet);
@@ -5295,7 +5305,8 @@ namespace EtgMultiplayer
             if (status == EnvironmentSpawned && kind == EnvironmentChest) return;
             if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
             {
-                if (!TrySpawnFoldingTable(state)) DeferEnvironmentReplay(id, packet);
+                if (!environmentKindWarm[EnvironmentTableSpawn]) DeferEnvironmentReplay(id, packet, readyForUpdate: true);
+                else if (!TrySpawnFoldingTable(state)) DeferEnvironmentReplay(id, packet);
                 else pendingEnvironmentStates.Remove(id);
                 return;
             }
@@ -5319,14 +5330,14 @@ namespace EtgMultiplayer
             }
             if (status == EnvironmentAlive && kind == EnvironmentMajor)
             {
-                if (!TryReplayMajorHitPoints(id, position, hitPoints)) DeferEnvironmentReplay(id, packet);
+                if (!TryReplayMajorHitPoints(id, position, hitPoints, indexed)) DeferEnvironmentReplay(id, packet);
                 else pendingEnvironmentStates.Remove(id);
                 return;
             }
-            if (!TryReplayEnvironmentState(packet)) DeferEnvironmentReplay(id, packet);
+            if (!TryReplayEnvironmentState(packet, indexed, indexedOnly: true)) DeferEnvironmentReplay(id, packet);
         }
 
-        private bool TryReplayEnvironmentState(byte[] packet)
+        private bool TryReplayEnvironmentState(byte[] packet, Component target = null, bool indexedOnly = false)
         {
             int id = BitConverter.ToInt32(packet, 8);
             byte kind = packet[25];
@@ -5427,7 +5438,7 @@ namespace EtgMultiplayer
                 if (column == null) return false;
                 return ReplayColumnState(column, columnStatus);
             }
-            Component target = FindEnvironmentObject(id, kind, position, EnvironmentSourceState);
+            if (target == null) target = FindEnvironmentObject(id, kind, position, EnvironmentSourceState, indexedOnly);
             if (verboseLogs || target == null)
                 EnvironmentLogThrottled("env-target", "Environment target id=" + id + " kind=" + kind + " found=" + (target != null));
             if (target == null) return false;
@@ -5469,7 +5480,7 @@ namespace EtgMultiplayer
             finally { replayingEnvironment = false; replayingCoopChestBreak = false; }
         }
 
-        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source)
+        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source, bool indexedOnly = false)
         {
             if (id <= 0 || !EnvironmentSceneReady()) return null;
             ProfileLookup();
@@ -5506,6 +5517,7 @@ namespace EtgMultiplayer
                 environmentIndexStale++;
                 environmentResolveIndexStale = true;   // 诊断：这个 id 曾进过索引、但被判"活体不符"
             }
+            if (indexedOnly) return null;
 
             // The cached per-floor lists first: this is the path every request
             // actually takes, and it must not walk the scene graph.

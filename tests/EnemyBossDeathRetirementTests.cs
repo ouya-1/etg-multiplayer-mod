@@ -31,6 +31,7 @@ class Pixelator
 
 public partial class DeathTimingFixture
 {
+    private bool clientEndingReplayAborted;
     private bool IsClient = true, guideReplayHooksInstalled = true, convictReplayHooksInstalled = true;
     private long guideDeathShows, guideReplayCompletions, guideEndingRefusals;
     private long convictDeathShows, convictReplayCompletions, convictEndingRefusals;

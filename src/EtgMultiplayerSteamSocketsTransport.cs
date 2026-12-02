@@ -37,7 +37,7 @@ using System.Text;
 
 namespace EtgMultiplayer
 {
-    internal sealed class SteamSocketsTransport : ISteamPeerTransport, IReadySendBatch, IPeerCongestionProbe, IPacketRecycler
+    internal sealed class SteamSocketsTransport : ISteamPeerTransport, IReadySendBatch, IPeerCongestionProbe, IPacketRecycler, IReceiveBacklogProbe
     {
         // ---- SDK 连接状态（`steamnetworkingtypes.h` 的 `ESteamNetworkingConnectionState` 数值）----
         private const int StateNone = 0;
@@ -913,6 +913,7 @@ namespace EtgMultiplayer
         // 计划 §8.3：物理读的额度由调用方（收包泵）每一轮给出，adapter 只负责不超过它。
         internal int StagingCapacity { get { return ReceiveBatchSlots; } }
         internal int StagedCount { get { return pendingPackets.Count; } }
+        public bool HasPendingReceive { get { return StagedCount != 0; } }
         internal int ReceiveBatchLimit { get { return receiveBatchLimit; } }
 
         internal void SetReceiveBatchLimit(int limit)

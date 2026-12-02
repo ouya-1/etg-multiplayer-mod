@@ -84,6 +84,7 @@ namespace EtgMultiplayer
             public float lastPacket, lastPoseAt, createdAt;
             public float positionReceivedAt = -99f;
             public long poses;
+            public bool clientTerminal = false;
             public PositionSampleHistory history = new PositionSampleHistory(0.1f);
             public bool flip, hittable, visible, gone, inactive, engaged, bodyFrameRewound;
             public byte clipIndex, frameIndex, shadowSprite;

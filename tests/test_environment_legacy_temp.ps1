@@ -79,7 +79,7 @@ try {
     # Original terminal wrapper's two contiguous product regions, no mutation or hash wrapper.
     $source = $sources['EtgMultiplayerEnvironment.cs']
     $methods = Region $source '        private bool EnvironmentReplayAllowed()' '        private bool EnvironmentScanAllowed()'
-    $methods += Region $source '        private void HandleEnvironmentState(byte[] packet)' '        private bool TryReplayEnvironmentState(byte[] packet)'
+    $methods += Region $source '        private void HandleEnvironmentState(byte[] packet)' '        private bool TryReplayEnvironmentState(byte[] packet'
     foreach ($name in @('EnvironmentColumn', 'EnvironmentColumnCracked', 'environmentColumnRegressions')) {
         $match = [regex]::Matches($source, '(?m)^        private (?:const )?[^;\r\n]*\b' + $name + '\b[^;]*;')
         if ($match.Count -ne 1) { throw "Terminal dependency declaration mismatch: $name" }

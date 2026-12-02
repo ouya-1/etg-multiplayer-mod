@@ -60,7 +60,7 @@ class Harness
     {
         throw new NotSupportedException("Column replay is outside the minor/major completion fixture.");
     }
-    UnityEngine.Component FindEnvironmentObject(int id, byte kind, UnityEngine.Vector2 p, byte source) { return target; }
+    UnityEngine.Component FindEnvironmentObject(int id, byte kind, UnityEngine.Vector2 p, byte source, bool indexedOnly = false) { return target; }
     void EnvironmentLogThrottled(string key, string text) { }
     void LogBoth(string text) { }
     bool PrepareKickableBreak(UnityEngine.Component component, UnityEngine.Vector2 position) { return true; }

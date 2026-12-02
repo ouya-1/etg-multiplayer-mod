@@ -58,7 +58,7 @@ Check 'native-five-arguments-preserved' ($body.Contains('major.ApplyDamage(delta
 Check 'missing-and-destroyed-semantics-preserved' ($body.Contains('if (target == null) return false;') -and $body.Contains('if (major.IsDestroyed) return true;')) $consumer
 Check 'already-reached-hp-does-no-work' ($body.Contains('float delta = major.HitPoints - hitPoints;') -and $body.Contains('if (delta <= 0f) return true;')) $consumer
 Check 'replay-flag-finally-preserved' ($body.Contains('replayingEnvironment = true;') -and $body.Contains('finally') -and $body.Contains('replayingEnvironment = false;')) $consumer
-Check 'initial-hp-failure-is-enqueued' ($handler.Body.ToString().Contains('if (!TryReplayMajorHitPoints(id, position, hitPoints)) DeferEnvironmentReplay(id, packet);')) $handler
+Check 'initial-hp-failure-is-enqueued' ($handler.Body.ToString() -match 'if \(!TryReplayMajorHitPoints\(id, position, hitPoints(?:, indexed)?\)\) DeferEnvironmentReplay\(id, packet\);') $handler
 Check 'failed-major-alive-drain-requeues' ($drain.Body.ToString().Contains('if (!done)') -and $drain.Body.ToString().Contains('else DeferEnvironmentReplay(id, packet);') -and $drain.Body.ToString().Contains('done = TryReplayMajorHitPoints(id,')) $drain
 Check 'ordinary-alive-has-no-work' ($drain.Body.ToString().Contains('else if (status == EnvironmentAlive) done = true;')) $drain
 $revisionGate = @($handler.Body.DescendantNodes() | Where-Object {

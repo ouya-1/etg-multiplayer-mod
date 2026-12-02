@@ -19,7 +19,7 @@ $pieces = New-Object System.Collections.Generic.List[string]
 $pieces.Add('using System; using System.Collections.Generic; using System.Net.Sockets; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 $specs = @(
     @{Path='src/EtgMultiplayerMod.cs'; Methods=@(
-        'PumpReceive','InnerTypeOf','IsBudgetExemptDatagram','SteamInboundStillAuthorized',
+        'PumpReceive','CountReceiveHardStop','InnerTypeOf','IsBudgetExemptDatagram','SteamInboundStillAuthorized',
         'PacketReceivedTicks','DropDeferredPacketsFrom','NoteUntoleratedDrop',
         'ProcessTransportRecovery','SetManualPeer','BroadcastPacket','SendTo','TrySendTo','ChannelIdOf','PeerSendable')},
     @{Path='src/EtgMultiplayerProfiler.cs'; Methods=@('InnerMessageType')}

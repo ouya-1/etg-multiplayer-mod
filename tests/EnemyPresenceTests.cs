@@ -7,6 +7,8 @@ public struct Vector3
     public float x, y, z;
     public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
 }
+public struct Vector2 { public static Vector2 zero { get { return new Vector2(); } } }
+public struct Color { public Color(float r, float g, float b, float a) { } }
 public sealed class Transform { public Vector3 position; }
 public sealed class GameObject
 {
@@ -24,11 +26,18 @@ public sealed class GameObject
 public sealed class Renderer { public bool enabled = true; }
 public sealed class tk2dBaseSprite { public Renderer renderer = new Renderer(); public GameObject gameObject = new GameObject(); }
 public sealed class tk2dSpriteAnimator { }
-public sealed class SpeculativeRigidbody { public bool enabled = true, CollideWithOthers = true; }
+public sealed class tk2dSpriteAnimationClip { }
+public sealed class tk2dSpriteAnimation { }
+public sealed class SpeculativeRigidbody
+{
+    public bool enabled = true, CollideWithOthers = true, CollideWithTileMap = true;
+    public Vector2 Velocity;
+    public void Reinitialize() { }
+}
 public sealed class HealthHaver { public bool IsDead; }
 public sealed class CompanionController { }
 public sealed class AIBeamShooter { }
-public sealed class NetworkEnemyReplica { public bool engaged; }
+public sealed class NetworkEnemyReplica { public bool engaged; public ushort wireId; }
 public sealed class AIActor
 {
     public bool IsGone, HasBeenEngaged, gunDrawn = true, handDrawn = true;
@@ -50,7 +59,9 @@ public sealed class PositionSampleHistory
 public sealed class Tests
 {
     private bool IsClient = true, listenFailed, spawningDummy;
+    private bool verboseLogs = false;
     private int myFloor = 2;
+    private float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
     private const byte MsgEnemySnap = 0x10;
     private const int MaxPendingEnemyPoses = 4096, MaxMissingEnemyIds = 1024;
     private int snapRxCount, snapInvalidCount, snapUndefinedFlagCount, enemyPoseRejects,
@@ -60,6 +71,14 @@ public sealed class Tests
     private readonly Dictionary<int, object> pendingEnemySpawns = new Dictionary<int, object>();
     private readonly HashSet<int> missingEnemyIds = new HashSet<int>(), tombstones = new HashSet<int>();
     private readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
+    private const int MaxPendingDeathDescriptors = 256;
+    private readonly Dictionary<int, EnemyDeathDescriptor> pendingDeathDescriptors = new Dictionary<int, EnemyDeathDescriptor>();
+    private long deathDescriptorsTombstoned, deathDescriptorsReceived, deathCausePoisonedReceived,
+        deathCauseTintReceived, deathDescriptorsCorpseNone, deathDescriptorsCorpseVisual;
+    private bool HasCorpseGrace(int id) { return false; }
+    private void DropOldestDeathDescriptor() { throw new InvalidOperationException(); }
+    private EnemyState TakeCorpseGrace(int id) { throw new InvalidOperationException(); }
+    private void QueueEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor) { throw new InvalidOperationException(); }
     private bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
     private float SampleArrivalTime() { return Time.unscaledTime; }
     private void ProfileEntityRecords(int value) { }
@@ -68,7 +87,8 @@ public sealed class Tests
     private void ProfileStaleSample(int value) { }
     private void LogBoth(string value) { }
     private static void ApplyEnemyVisibility(EnemyState state) { }
-    private static EnemyGunPose SampleAuthorityWeaponRenderBits(AIActor a, out bool gunDrawn, out bool handDrawn)
+    private void NeutralizeReplicaTouchDamage(EnemyState state) { }
+    private static EnemyGunPose SampleAuthorityWeaponRenderBits(EnemyState state, AIActor a, out bool gunDrawn, out bool handDrawn)
     { gunDrawn = a.gunDrawn; handDrawn = a.handDrawn; return new EnemyGunPose(); }
 
     /* PRODUCT */
@@ -76,9 +96,9 @@ public sealed class Tests
     private static bool CombatActorIncluded(AIActor actor) { return !(/* COMBAT FILTER */); }
     private byte Encode(AIActor a, bool flip)
     {
-        var pkt = new byte[14]; int off = 0;
+        EnemyState state = null;
         /* ENCODER */
-        return pkt[6];
+        return snapFlags;
     }
     private void Adopt(int id, EnemyState st)
     {
@@ -92,15 +112,15 @@ public sealed class Tests
     }
     private static byte[] Packet(int id, uint seq, byte flags)
     {
-        var data = new byte[8 + EnemySnapshotRecordSize]; data[6] = 1;
-        Array.Copy(BitConverter.GetBytes((ushort)id), 0, data, 8, 2);
-        data[14] = flags; data[17] = 255;
-        Array.Copy(BitConverter.GetBytes(seq), 0, data, 18, 4);
+        var data = new byte[EnemySnapWire.HeaderSize + EnemySnapWire.BaseRecordSize]; data[6] = 1;
+        ProjectileWire.WriteUInt32(data, 8, seq);
+        EnemySnapWire.WriteRecord(data, EnemySnapWire.HeaderSize, (ushort)id, 0, 0, flags, 0, 255,
+            EnemySnapWire.DefaultShadowSprite, 0f, default(EnemyGunPose), 0, 0f, EnemySnapWire.DefaultTimeScale);
         return data;
     }
     private EnemyState Add(int id)
     {
-        var state = new EnemyState { actor = new AIActor(), replica = new NetworkEnemyReplica(), floor = myFloor };
+        var state = new EnemyState { actor = new AIActor(), replica = new NetworkEnemyReplica(), floor = myFloor, wireId = (ushort)id };
         enemyStates[id] = state; return state;
     }
     private static void Cases()
@@ -266,9 +286,49 @@ public sealed class Tests
         t.ApplyEnemyPresence(s);
         Check(s.actor.gameObject.activeSelf, "failed lifecycle can retry");
     }
+    private static void TerminalStaysOff()
+    {
+        var test = new Tests();
+        var state = test.Add(300);
+        test.HandleEnemySnap(Packet(300, 1, 134));
+        var body = state.actor.specRigidbody;
+        var descriptor = new byte[8 + EnemyDeathProfiles.WireRecordSize];
+        descriptor[6] = 1;
+        ProjectileWire.WriteUInt16(descriptor, 8, 300);
+        test.ParseDeathRecords(descriptor);
+        Check(test.pendingDeathDescriptors.ContainsKey(300) && test.enemyStates.ContainsKey(300),
+            "descriptor-first keeps the replica for the removal route");
+        Check(state.clientTerminal && state.actor.IsGone && !state.hittable && !state.replica.engaged
+            && !body.enabled && !body.CollideWithOthers, "descriptor immediately stops gameplay and collision");
+        var timingState = test.Add(302);
+        long started = System.Diagnostics.Stopwatch.GetTimestamp() - System.Diagnostics.Stopwatch.Frequency / 100;
+        test.ApplyEnemyTerminal(timingState, started);
+        Check(test.terminalToCollisionOffMs >= 9f && test.terminalToCollisionOffMaxMs == test.terminalToCollisionOffMs,
+            "terminal latency uses a sub-frame clock even while Unity time is fixed");
+        test.HandleEnemySnap(Packet(300, 2, 134));
+        test.ApplyEnemyPresence(state);
+        Check(state.sampleSeq == 2 && state.visible && state.gone && !state.hittable && !state.replica.engaged
+            && !body.enabled && !body.CollideWithOthers, "newer pose preserves terminal shutdown and visual sample");
+        test.pendingDeathDescriptors.Remove(300);
+        state.actor = new AIActor();
+        state.replica = new NetworkEnemyReplica { engaged = true };
+        test.ConfigureEnemyHitCollider(state);
+        Check(state.replica.wireId == 300 && state.actor.IsGone && !state.replica.engaged
+            && !state.actor.specRigidbody.enabled && !state.actor.specRigidbody.CollideWithOthers,
+            "transmogrified actor inherits the terminal latch after descriptor expiry");
+        ProjectileWire.WriteUInt16(descriptor, 8, 301);
+        test.ParseDeathRecords(descriptor);
+        test.HandleEnemySnap(Packet(301, 1, 134));
+        var pending = test.Add(301);
+        test.ConfigureEnemyHitCollider(pending);
+        test.Adopt(301, pending);
+        Check(pending.visible && pending.gone && !pending.hittable && !pending.replica.engaged
+            && !pending.actor.specRigidbody.enabled, "pending pose cannot arm a terminal spawn");
+    }
+
     public static int Main()
     {
-        try { Cases(); ActivityCases(); Console.WriteLine("PASS checks=" + checks); return 0; }
+        try { Cases(); ActivityCases(); TerminalStaysOff(); Console.WriteLine("PASS checks=" + checks); return 0; }
         catch (Exception e) { Console.WriteLine(e.Message); return 1; }
     }
 }

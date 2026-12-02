@@ -1628,7 +1628,7 @@ namespace EtgMultiplayer
 
         private void RemoteReloadLog(string message)
         {
-            if (remoteReloadLogs >= RemoteReloadLogLimit) return;
+            if (!verboseLogs || remoteReloadLogs >= RemoteReloadLogLimit) return;
             float now = Time.unscaledTime;
             if (now - remoteReloadLogAt < RemoteReloadLogSeconds) return;
             remoteReloadLogAt = now;
@@ -1721,6 +1721,8 @@ namespace EtgMultiplayer
             float elapsed = 0f;
             while (!shellDone || !clipDone)
             {
+                yield return null;
+                elapsed += BraveTime.DeltaTime;
                 RemoteSecondarySample secSample = default(RemoteSecondarySample);
                 if (secondary) remoteSecondarySamples.TryGetValue(slot, out secSample);
                 if (!RemoteReloadRoutineCurrent(slot, peer, gunId, operation, secondary))
@@ -1761,9 +1763,6 @@ namespace EtgMultiplayer
                     remoteReloadClips += clipCount;
                     clipDone = true;
                 }
-                if (shellDone && clipDone) break;
-                yield return null;
-                elapsed += BraveTime.DeltaTime;
             }
             RemoteReloadLog("reload spawn" + config + " shells=" + remoteReloadShells
                 + " clips=" + remoteReloadClips + " mountS=" + shellMount

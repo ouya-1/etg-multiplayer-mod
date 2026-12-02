@@ -5,6 +5,7 @@ using System.Collections.Generic;
 public partial class DeathTimingFixture
 {
     private readonly Dictionary<int, float> replicaDiscardDeadlines = new Dictionary<int, float>();
+    private readonly Dictionary<int, EnemyDeathDescriptor> pendingDeathDescriptors = new Dictionary<int, EnemyDeathDescriptor>();
     private long enemyReplicasDiscarded;
 
     private void StepDeathRoutines(int frames)
@@ -84,10 +85,47 @@ public partial class DeathTimingFixture
         actor.spriteAnimator.CurrentClip = null;
         ReplayEnemyDeathVisuals(new EnemyState { actor = actor, wireId = 2 },
             new EnemyDeathDescriptor { corpsePolicy = 2 });
+#if QUEUED_ENEMY_DEATH
+        Check(!actor.gameObject.destroyed && built == 0 && scheduled.Count == 1, "missing clip yields before corpse creation");
+        StepDeathRoutines(1);
+        Check(actor.gameObject.destroyed && built == 1 && scheduled.Count == 0, "missing clip completes after one yield");
+#else
         Check(actor.gameObject.destroyed && built == 1 && scheduled.Count == 0, "no clip completes synchronously");
+#endif
         ClearOwnedDeaths();
         Check(stopped == 0 && nativeCorpses.Count == 0, "synchronous completion leaves no active coroutine");
     }
+
+#if QUEUED_ENEMY_DEATH
+    private void QueuedShortDeath(int frameCount, bool resetBeforeUpdate)
+    {
+        var actor = new AIActor();
+        actor.spriteAnimator.CurrentClip.frames = new tk2dSpriteAnimationFrame[frameCount];
+        actor.spriteAnimator.CurrentClip.wrapMode = tk2dSpriteAnimationClip.WrapMode.Loop;
+        int effects = SpawnManager.effects;
+        QueueEnemyDeathVisuals(new EnemyState { actor = actor, wireId = 6 }, new EnemyDeathDescriptor { corpsePolicy = 2 });
+        Check(SpawnManager.effects == effects && scheduled.Count == 0 && built == 0, "queue does no presentation work on receipt");
+        if (resetBeforeUpdate) ClearOwnedDeaths();
+        TickEnemyDeathPresentations();
+        Check(SpawnManager.effects == effects + (resetBeforeUpdate ? 0 : 1), "Update starts only the still-owned presentation");
+        Check(built == 0 && actor.gameObject.destroyed == resetBeforeUpdate, "empty and single-frame clips defer the corpse handoff");
+        StepDeathRoutines(1);
+        Check(built == (resetBeforeUpdate ? 0 : 1) && actor.gameObject.destroyed, "first resume honors queue cancellation and completes live short clips");
+    }
+
+    private void ResetPrewarmAndDescriptors()
+    {
+        ShaderCache.acquired.Clear();
+        PrewarmCorpseShaders();
+        Check(corpseShadersPrewarmed && ShaderCache.acquired.Count == 2
+            && ShaderCache.acquired[0] == CorpseShadowShader && ShaderCache.acquired[1] == CorpseShadowPaletteShader,
+            "floor prewarms both native corpse shaders");
+        pendingDeathDescriptors[3] = new EnemyDeathDescriptor();
+        ClearOwnedDeaths();
+        Check(!corpseShadersPrewarmed && pendingDeathDescriptors.Count == 0,
+            "partial floor reset clears unpaired descriptors and rearms prewarm for the next floor");
+    }
+#endif
 
     private void FireQuality()
     {
@@ -115,6 +153,12 @@ public partial class DeathTimingFixture
         foreach (string outcome in new[] { "pending", "descriptor", "expired" })
             new DeathTimingFixture().ClearGrace(outcome);
         new DeathTimingFixture().CompleteImmediately();
+#if QUEUED_ENEMY_DEATH
+        new DeathTimingFixture().QueuedShortDeath(0, false);
+        new DeathTimingFixture().QueuedShortDeath(1, false);
+        new DeathTimingFixture().QueuedShortDeath(1, true);
+        new DeathTimingFixture().ResetPrewarmAndDescriptors();
+#endif
         new DeathTimingFixture().FireQuality();
         Console.WriteLine("DEATH1293 checks={0} failures={1}", checks, failures);
         return failures == 0 ? 0 : 1;

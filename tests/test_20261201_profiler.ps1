@@ -31,7 +31,7 @@ function Invoke-Case([string]$Name, [string]$Text, [string]$ExpectedFailure, [st
     $methods = @('PerfBucket', 'PerfReset', 'ResetPerfCpuSample', 'PerfCpuLabel', 'PerfCpu',
         'PerfPlugin', 'PerfFrame', 'TopFramePhases', 'ProfileSeconds', 'ProfileBegin',
         'ProfileBeginFrame', 'ProfileMark', 'ProfileFrame', 'ProfileLateUpdate', 'CompleteProfileFrame',
-        'ProfileGhostBegin', 'ProfileGhostPart', 'ReportGhostProfile', 'ProfileQueueQuantile', 'Report', 'Reset') |
+        'ProfileGhostBegin', 'ProfileGhostPart', 'ReportGhostProfile', 'ProfileQueueQuantile', 'Report', 'ReportCoalescedChildren', 'Reset') |
         ForEach-Object { Get-Method $Text $_ }
     $methods += Get-Method $ModText 'LateUpdate'
     $updateBody = Get-Method $ModText 'Update'
@@ -51,11 +51,14 @@ function Invoke-Case([string]$Name, [string]$Text, [string]$ExpectedFailure, [st
     }
     $methods += "private void GhostTicks(float dt) {`n" + ($ghostCalls -join "`n") + "`n}"
     $ghostFields = foreach ($field in @('GhostProfilePlayers', 'GhostProfileCompanions', 'GhostProfileEnemies',
-        'GhostProfileNames', 'ghostProfileCount', 'ghostProfileTotalMs', 'ghostProfileMaxMs', 'ghostProfilePeakFrame')) {
+        'GhostProfileNames', 'ghostProfileCount', 'ghostProfileTotalMs', 'ghostProfileMaxMs', 'ghostProfilePeakFrame', 'profileCoalescedChildren')) {
         $declaration = [regex]::Match($Text, '(?m)^        private [^\r\n;]*\b' + $field + '\s*=[^;]+;')
-        if (-not $declaration.Success) { throw "Missing production ghost field: $field" }
+        if (-not $declaration.Success) { throw "Missing production profile field: $field" }
         $declaration.Value
     }
+    $childProfile = [regex]::Match($Text, '(?ms)^        private struct CoalescedChildProfile\s*\{.*?^        \}')
+    if (-not $childProfile.Success) { throw 'Missing production coalesced child profile' }
+    $ghostFields += $childProfile.Value
     $constants = foreach ($constantName in @('PerfBuckets', 'PerfFrameBucketMs', 'PerfReceiveBucketMs',
         'PerfFrameWorkBurstMs', 'PerfReportSeconds', 'FrameSeriesCapacity', 'QueueBuckets')) {
         $constant = [regex]::Match($Text, 'private const (?:int|double) ' + $constantName + ' = [^;]+;')

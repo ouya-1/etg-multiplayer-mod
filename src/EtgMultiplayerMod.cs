@@ -1043,6 +1043,7 @@ namespace EtgMultiplayer
             public NetworkEnemyReplica replica;
             public object authoredAudioLease = new object();
             public bool deathObserved;
+            public bool clientTerminal;
             public bool displacerImage;
             public Guid deathParticipant;
             public bool roomDeathRecorded;
@@ -3531,6 +3532,11 @@ namespace EtgMultiplayer
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
             enemyStates[id] = st;
+            if (pendingDeathDescriptors.ContainsKey(id))
+            {
+                st.replica.wireId = st.wireId;
+                ApplyEnemyTerminal(st, 0L);
+            }
             NoteClientRoomClearBirth(id, st.actor, haveSpawnPosition ? spawnPosition : go.transform.position);
             if (pendingTransmogrifiedIds.Remove(id) && st.actor != null)
                 st.actor.IsTransmogrified = true;
@@ -3556,7 +3562,7 @@ namespace EtgMultiplayer
                 st.visible = false;
                 ApplyEnemyVisibility(st);
             }
-            ConfigureEnemyHitCollider(st);
+            if (!st.clientTerminal) ConfigureEnemyHitCollider(st);
             if (st.actor != null && st.actor.IsMimicEnemy)
                 RemoveClientMimicChestAt(st.actor, id);
             RestoreReplicaNativeVisuals(st);
@@ -3752,7 +3758,7 @@ namespace EtgMultiplayer
 
         private void ApplyEnemyPresence(EnemyState state)
         {
-            if (!IsClient || state == null || state.actor == null
+            if (!IsClient || state == null || state.clientTerminal || state.actor == null
                 || state.floor != myFloor || state.lastPacket < -50f) return;
             GameObject body = state.actor.gameObject;
             if (body != null && body.activeSelf == state.inactive)
@@ -4085,7 +4091,12 @@ namespace EtgMultiplayer
                 }
                 GameManager gm = GameManager.Instance;
                 if (gm != null && !gm.IsLoadingLevel && !pendingStartSeen && followLoadTimer < 0f)
+                {
+                    if (!corpseShadersPrewarmed && sessionStarted && !gm.IsFoyer
+                        && gm.Dungeon != null && !Dungeonator.Dungeon.IsGenerating) PrewarmCorpseShaders();
                     TickEnemyGhosts(dt);
+                    TickEnemyDeathPresentations();
+                }
             }
         }
 
@@ -5087,11 +5098,11 @@ namespace EtgMultiplayer
             state.bodyHeight = sample.height;
             state.gunPose = sample.gunPose;
             state.beamHoldActive = sample.beamHoldActive;
-            state.hittable = sample.hittable;
+            state.hittable = !state.clientTerminal && sample.hittable;
             state.visible = sample.visible;
-            state.gone = sample.gone;
+            state.gone = state.clientTerminal || sample.gone;
             state.inactive = sample.inactive;
-            state.engaged = sample.engaged;
+            state.engaged = !state.clientTerminal && sample.engaged;
             state.replica.engaged = state.engaged;
             state.gunHidden = sample.gunHidden;
             state.handHidden = sample.handHidden;
@@ -5117,11 +5128,11 @@ namespace EtgMultiplayer
                 state.beamHoldActive = pose.beamHoldActive;
                 state.gunHidden = pose.gunHidden;
                 state.handHidden = pose.handHidden;
-                state.hittable = pose.hittable;
+                state.hittable = !state.clientTerminal && pose.hittable;
                 state.visible = pose.visible;
-                state.gone = pose.gone;
+                state.gone = state.clientTerminal || pose.gone;
                 state.inactive = pose.inactive;
-                state.engaged = pose.engaged;
+                state.engaged = !state.clientTerminal && pose.engaged;
                 state.replica.engaged = state.engaged;
                 state.sampleSeq = pose.seq;
                 state.hasSampleSeq = true;
@@ -5308,11 +5319,42 @@ namespace EtgMultiplayer
             }
         }
 
+        private void ApplyEnemyTerminal(EnemyState state, long terminalStarted)
+        {
+            if (state == null) return;
+            bool firstTerminal = !state.clientTerminal;
+            state.clientTerminal = true;
+            state.hittable = false;
+            state.gone = true;
+            state.engaged = false;
+            if (state.replica != null) state.replica.engaged = false;
+            AIActor actor = state.actor;
+            if (actor == null) return;
+            actor.IsGone = true;
+            SpeculativeRigidbody body = actor.specRigidbody;
+            if (body == null) return;
+            body.CollideWithOthers = false;
+            body.CollideWithTileMap = false;
+            body.Velocity = Vector2.zero;
+            body.enabled = false;
+            if (!firstTerminal || terminalStarted == 0L) return;
+            terminalToCollisionOffMs = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - terminalStarted)
+                * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            if (terminalToCollisionOffMs > terminalToCollisionOffMaxMs)
+                terminalToCollisionOffMaxMs = terminalToCollisionOffMs;
+        }
+
         private void HandleEnemyRemove(byte[] data)
         {
-            float terminalStarted = Time.unscaledTime;
+            long terminalStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             int n = data[6];
             ProfileEntityRecords(n);
+            for (int i = 0, terminalOffset = 8; i < n && terminalOffset + 3 <= data.Length; i++, terminalOffset += 3)
+            {
+                EnemyState state;
+                if (enemyStates.TryGetValue(BitConverter.ToUInt16(data, terminalOffset), out state))
+                    ApplyEnemyTerminal(state, terminalStarted);
+            }
             int off = 8;
             for (int i = 0; i < n && off + 3 <= data.Length; i++, off += 3)
             {
@@ -5410,7 +5452,7 @@ namespace EtgMultiplayer
                         // destroys the body exactly as before.
                         BeginCorpseGrace(id, st);
                     }
-                    else if (!streamedDeath) ReplayEnemyDeathVisuals(st, (EnemyDeathDescriptor?)descriptor);
+                    else if (!streamedDeath) QueueEnemyDeathVisuals(st, descriptor);
                     // #19: Stop looping boss/enemy movement/idle audio on BOTH the replica, GameManager,
                     // AND all authored-audio synthetic emitter GameObjects (0xBF) when boss dies so
                     // Ammoconda / Treadnaught / Helicopter / Door Lord / Beholster / Kill Pillars audio never leaks.
@@ -5418,31 +5460,35 @@ namespace EtgMultiplayer
                     {
                         string stopEvent = null;
                         string stopEvent2 = null;
-                        if (st.actor.GetComponent<BashelliskHeadController>() != null)
+                        bool boss = st.actor.healthHaver != null && st.actor.healthHaver.IsBoss;
+                        if (boss)
                         {
-                            stopEvent = "Stop_BOSS_bashellisk_move_02";
-                            stopEvent2 = "Stop_BOSS_bashellisk_move_01";
+                            if (st.actor.GetComponent<BashelliskHeadController>() != null)
+                            {
+                                stopEvent = "Stop_BOSS_bashellisk_move_02";
+                                stopEvent2 = "Stop_BOSS_bashellisk_move_01";
+                            }
+                            else if (st.actor.GetComponent<TankTreaderController>() != null)
+                            {
+                                stopEvent = "Stop_BOSS_tank_move_01";
+                                stopEvent2 = "Stop_BOSS_tank_idle_01";
+                            }
+                            else if (st.actor.GetComponent<HelicopterIntroDoer>() != null)
+                            {
+                                stopEvent = "Stop_boss_helicopter_loop_01";
+                                stopEvent2 = "Stop_State_Volume_Lower_01";
+                            }
+                            else if (st.actor.GetComponent<MetalGearRatController>() != null)
+                            {
+                                stopEvent = "Stop_BOSS_RatMech_Wizard_Spell_01";
+                                stopEvent2 = "Stop_BOSS_RatMech_Ambience_01";
+                            }
+                            else if (st.actor.GetComponent<BeholsterController>() != null)
+                                stopEvent = "Stop_ENM_deathray_loop_01";
+                            else if (st.actor.GetComponent<BossStatueController>() != null)
+                                stopEvent = "Stop_ENM_statue_ring_01";
                         }
-                        else if (st.actor.GetComponent<TankTreaderController>() != null)
-                        {
-                            stopEvent = "Stop_BOSS_tank_move_01";
-                            stopEvent2 = "Stop_BOSS_tank_idle_01";
-                        }
-                        else if (st.actor.GetComponent<HelicopterIntroDoer>() != null)
-                        {
-                            stopEvent = "Stop_boss_helicopter_loop_01";
-                            stopEvent2 = "Stop_State_Volume_Lower_01";
-                        }
-                        else if (st.actor.GetComponent<MetalGearRatController>() != null)
-                        {
-                            stopEvent = "Stop_BOSS_RatMech_Wizard_Spell_01";
-                            stopEvent2 = "Stop_BOSS_RatMech_Ambience_01";
-                        }
-                        else if (st.actor.GetComponent<BeholsterController>() != null)
-                            stopEvent = "Stop_ENM_deathray_loop_01";
-                        else if (st.actor.GetComponent<BossStatueController>() != null)
-                            stopEvent = "Stop_ENM_statue_ring_01";
-                        else if (st.actor.EnemyGuid == "9189f46c47564ed588b9108965f975c9") // Door Lord
+                        if (stopEvent == null && st.actor.EnemyGuid == "9189f46c47564ed588b9108965f975c9") // Door Lord
                             stopEvent = "Stop_BOSS_doormimic_turn_01";
                         try
                         {
@@ -5456,7 +5502,7 @@ namespace EtgMultiplayer
                                     if (stopEvent2 != null) AkSoundEngine.PostEvent(stopEvent2, GameManager.Instance.gameObject);
                                 }
                             }
-                            if (st.actor.healthHaver != null && st.actor.healthHaver.IsBoss)
+                            if (boss)
                                 AkSoundEngine.StopAll(st.actor.gameObject);
                             StopClientAuthoredAudioForEnemy((ushort)id, stopEvent, stopEvent2);
                         }
@@ -5473,13 +5519,6 @@ namespace EtgMultiplayer
                     enemyStates.Remove(id);
                 }
             }
-            // R5 (plan 8.6): terminalReceived -> collisionOff.  The gameplay kill is
-            // synchronous with the terminal's handling, so this is the whole cost of
-            // the terminal on the receiving frame - the "within two frames" target
-            // is asserted live against this number.
-            terminalToCollisionOffMs = (Time.unscaledTime - terminalStarted) * 1000f;
-            if (terminalToCollisionOffMs > terminalToCollisionOffMaxMs)
-                terminalToCollisionOffMaxMs = terminalToCollisionOffMs;
         }
 
         private void SilentRetireCompanionReplica(int id, EnemyState st, bool hadState)
@@ -7858,6 +7897,12 @@ namespace EtgMultiplayer
             return (long)(Math.Min(value, now) * System.Diagnostics.Stopwatch.Frequency);
         }
 
+        private void CountReceiveHardStop()
+        {
+            IReceiveBacklogProbe probe = activeTransport as IReceiveBacklogProbe;
+            if (deferredDatagrams.Count != 0 || (probe != null && probe.HasPendingReceive)) pumpHardStop++;
+        }
+
         private void PumpReceive()
         {
             if (!TransportReady) { ClearDeferredDatagrams(); return; }
@@ -7895,7 +7940,7 @@ namespace EtgMultiplayer
                         received.Release();
                         received = null;
                     }
-                    if (profileClock.Elapsed.TotalSeconds > hardDeadline) { pumpHardStop++; break; }
+                    if (profileClock.Elapsed.TotalSeconds > hardDeadline) { CountReceiveHardStop(); break; }
                     bool nativeReady = !nativeUnavailable && activeTransport != null
                         && activeTransport.State != TransportState.Closed
                         && activeTransport.State != TransportState.Failed;
@@ -7958,7 +8003,7 @@ namespace EtgMultiplayer
                     }
                     if (!nativeReady || !nativeRoom)
                     {
-                        if (nativeReady) pumpHardStop++;
+                        if (nativeReady) CountReceiveHardStop();
                         break;
                     }
                     receivePreferDeferred = true;
@@ -7973,7 +8018,7 @@ namespace EtgMultiplayer
                         // Budget spent: leave the rest in the OS socket buffer.
                         // Reading on (even just to defer) would keep spending
                         // main-thread time we have already decided not to.
-                        pumpHardStop++;
+                        CountReceiveHardStop();
                         break;
                     }
                     bool pastSoft = now > softDeadline;
@@ -8023,7 +8068,7 @@ namespace EtgMultiplayer
                         // adapter 自己已经不可继续（UDP：句柄已关/已 Dispose；Steam：adapter 已 Failed）。
                         // 这里明确计数后停泵，**不**把"不能继续"静默当成"这一帧没包"。
                         receiveFatal++;
-                        pumpHardStop++;
+                        CountReceiveHardStop();
                         break;
                     }
                     if (receivedResult == ReceiveResult.Rejected)
@@ -8109,7 +8154,7 @@ namespace EtgMultiplayer
                                 peers.TryGetValue(from, out overflowPeer);
                                 NoteUntoleratedDrop(overflowPeer, droppedType, "receive-backlog-overflow");
                             }
-                            pumpHardStop++;
+                            CountReceiveHardStop();
                             break;
                         }
                         pumpDeferred++;
@@ -10138,6 +10183,7 @@ namespace EtgMultiplayer
 
         private void DispatchStateCoalescedBatch(byte[] data, PeerHandle source, bool clientReceiving, int count)
         {
+            bool profileChildren = profileEnabled;
             for (int i = 0; i < count; i++)
             {
                 StateFrameCoalesceWire.CoalescedSubPacket slice = coalescedUnpackScratch[i];
@@ -10153,8 +10199,10 @@ namespace EtgMultiplayer
                 }
                 Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
                 if (!validated && !IsCompletePacket(sub)) continue;
+                long childStart = profileChildren ? profileClock.ElapsedTicks : 0L;
                 if (clientReceiving) HandleWorldPacket(sub, source);
                 else HandleClientWorldPacket(sub, source);
+                if (profileChildren) ProfileCoalescedChild(slice.Opcode, profileClock.ElapsedTicks - childStart);
             }
         }
 

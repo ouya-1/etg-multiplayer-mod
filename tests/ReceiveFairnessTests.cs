@@ -20,9 +20,10 @@ namespace EtgMultiplayer
             internal long ElapsedTicks { get { return (long)(seconds * Stopwatch.Frequency); } }
             internal TimeSpan Elapsed { get { return TimeSpan.FromTicks((long)(seconds * TimeSpan.TicksPerSecond)); } }
         }
-        internal class FixtureTransport : ITransport
+        internal class FixtureTransport : ITransport, IReceiveBacklogProbe
         {
             internal readonly Queue<ReceivedPacket> incoming = new Queue<ReceivedPacket>();
+            public bool HasPendingReceive { get { return incoming.Count != 0; } }
             internal TransportState State = TransportState.Connected;
             internal ReceiveResult result = ReceiveResult.Packet;
             internal int calls, rejectRemaining;
@@ -249,6 +250,14 @@ namespace EtgMultiplayer
                 p.nativeCost = .004; p.deferredCost = .004;
                 p.PumpReceive(); p.PumpReceive();
                 Check(p.handled.Count == 2 && p.handled[0][7] == 0 && p.handled[1][7] == 1);
+            });
+            Case("slow-final-packet-only-counts-confirmed-backlog", delegate {
+                var last = new EtgMultiplayerPlugin(); last.nativeCost = .004; last.Fresh(1, 0x10); last.PumpReceive();
+                Check(last.handled.Count == 1 && last.pumpHardStop == 0);
+                var native = new EtgMultiplayerPlugin(); native.nativeCost = .004; native.Fresh(2, 0x10); native.PumpReceive();
+                Check(native.handled.Count == 1 && native.pumpHardStop == 1);
+                var deferred = new EtgMultiplayerPlugin(); deferred.nativeCost = .004; deferred.Backlog(1, 0x22); deferred.Fresh(1, 0x10); deferred.PumpReceive();
+                Check(deferred.handled.Count == 1 && deferred.pumpHardStop == 1);
             });
             Case("old-expensive-cannot-starve-new-across-frames", delegate {
                 var p = new EtgMultiplayerPlugin(); p.Backlog(10, 0x22); p.Fresh(10, 0x10);

@@ -117,7 +117,21 @@ public class GameObject
     internal bool activeSelf = true;
     internal void SetActive(bool active) { activeSelf = active; }
 }
-class Renderer { public UnityEngine.Material material = new UnityEngine.Material(); }
+class Renderer
+{
+    public UnityEngine.Material material = new UnityEngine.Material();
+    public UnityEngine.Material sharedMaterial { get { return material; } set { material = value; } }
+}
+static class OwnedPresentationMaterial
+{
+    public static UnityEngine.Material Get(Renderer renderer) { return renderer != null ? renderer.material : null; }
+    public static void Copy(Renderer renderer, UnityEngine.Material source) { renderer.material = source; }
+}
+static class ShaderCache
+{
+    public static readonly List<string> acquired = new List<string>();
+    public static void Acquire(string shader) { acquired.Add(shader); }
+}
 class tk2dBaseSprite
 {
     public Renderer renderer = new Renderer();
@@ -141,7 +155,7 @@ class tk2dSpriteAnimationClip
 {
     public enum WrapMode { Once, Loop, LoopSection }
     public WrapMode wrapMode;
-    public readonly tk2dSpriteAnimationFrame[] frames = new tk2dSpriteAnimationFrame[9];
+    public tk2dSpriteAnimationFrame[] frames = new tk2dSpriteAnimationFrame[9];
     public string name = "die";
     public int loopStart;
     public float fps = 8f;
@@ -238,6 +252,7 @@ class AIActor
 class DisplacedImageController { }
 static class SpriteOutlineManager
 {
+    public static tk2dSprite[] GetOutlineSprites(tk2dBaseSprite sprite) { return new tk2dSprite[0]; }
     public static UnityEngine.Material GetOutlineMaterial(tk2dBaseSprite sprite)
     { return sprite != null && sprite.hasOutline ? sprite.renderer.material : null; }
 }
@@ -342,6 +357,7 @@ public partial class DeathTimingFixture
         string tag = String.Format("stealth={0} dissolve={1} clip={2} loop={3}", stealth, dissolve, hasClip, loop);
         Check(SpawnManager.effects == 1, "deathEffect at death entry " + tag);
         if (hasClip || dissolve) Check(actor.OnCorpseVFX.positions.Count == 0, "corpse VFX absent on entry " + tag);
+        bool deferred = !actor.gameObject.destroyed;
         actor.specRigidbody.hitboxCenter = new Vector2(6, 8);
         if (hasClip && !dissolve)
         {
@@ -356,7 +372,7 @@ public partial class DeathTimingFixture
         var points = actor.OnCorpseVFX.positions;
         bool expect = !stealth && !dissolve;
         Check(points.Count == (expect ? 1 : 0), "corpse VFX count " + tag);
-        if (expect) Check(points.Count == 1 && points[0].Equals(hasClip ? new Vector2(6,8) : new Vector2(3,5)), "completion HitBox " + tag);
+        if (expect) Check(points.Count == 1 && points[0].Equals(deferred ? new Vector2(6,8) : new Vector2(3,5)), "completion HitBox " + tag);
     }
 
     private void DeathWithoutDescriptor(bool timeout)
