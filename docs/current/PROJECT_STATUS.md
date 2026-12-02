@@ -1,6 +1,6 @@
 # 当前项目状态
 
-2026-12-02。**`v0.388.4` 已发布（Release 30 / tag `v0.388.4` → `eb4dd333`）**（C388/wire255，ABI5 原生桥 `2026112704`）：合入 **PR #2104**（Fixes `#2103`），修复战利品袋（Loot Bag）/`LootEngine.SpawnCurrencyManual` 受击掉钱被全队重复拾取刷钱漏洞（改为双端可见、禁用远端磁吸、严格 6s 寿命+最后 25% 闪烁、经 `0x1C` 个人返还协议仅退回原主且守恒 `ΔTeam <= 0`），并修复隐藏启动测试场景下的 `UnityWndClass` 主窗口查找。新增单测 `test_personal_spilled_coin.ps1`（42/0）、版本角标 `test_version_badge.ps1`（42/0）、全量编译 `BUILD-OK NOT-DEPLOYED`、同机双开 3,120 帧战斗基准 `FrameTimingPair Combat`（`RECORDED`、零异常）与双端普通金币 `PickupSweep Currency`（`PICKUP-SWEEP PASS`），以及双包 `Build` 468 / 下载复验 `Verify` 460 均通过（未永久部署到正式插件目录）。[v0.388.4 说明](RELEASE-v0.388.4.md) · [v0.388.3 说明](RELEASE-v0.388.3.md) · [台账](RELEASES-LEDGER.md)。
+Release 30 [`v0.388.4`](RELEASE-v0.388.4.md)（`eb4dd333`）；C388/wire255/ABI5 `2026112704`。#2105 仅在分支待审：十项指定回归通过，双端各 3,120 帧零异常，普通房不替代下水道复测。临时目录清理被拒；未发布、未部署。[逐批证据](steam-stutter-audit-20261120.md) · [发行台账](RELEASES-LEDGER.md)。
 
 
 ## 检查点与发行

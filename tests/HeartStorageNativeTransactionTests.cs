@@ -13,10 +13,31 @@ namespace UnityEngine
     {
         private static int nextId;
         private readonly int id = ++nextId;
+        private bool destroyed;
         public int GetInstanceID() { return id; }
-        public static implicit operator bool(Object value) { return !ReferenceEquals(value, null); }
+        public static bool operator ==(Object left, Object right)
+        {
+            if (ReferenceEquals(left, right)) return true;
+            if (ReferenceEquals(left, null)) return right.destroyed;
+            return ReferenceEquals(right, null) && left.destroyed;
+        }
+        public static bool operator !=(Object left, Object right) { return !(left == right); }
+        public override bool Equals(object other) { return ReferenceEquals(this, other); }
+        public override int GetHashCode() { return id; }
+        public static implicit operator bool(Object value) { return value != null; }
         public static T Instantiate<T>(T value, Vector3 position, Quaternion rotation) where T : Object { return value; }
-        public static void Destroy(Object value) { }
+        public static void Destroy(Object value)
+        {
+            if (value == null) return;
+            value.destroyed = true;
+            GameObject target = value as GameObject;
+            if (ReferenceEquals(target, null)) return;
+            target.SetActive(false);
+            PickupObject pickup = target.pickup;
+            if (pickup == null) return;
+            ((Object)pickup).destroyed = true;
+            if (pickup.debris != null) ((Object)pickup.debris).destroyed = true;
+        }
     }
     public class GameObject : Object
     {
@@ -37,6 +58,7 @@ namespace UnityEngine
         public float sqrMagnitude { get { return 0; } }
         public static Vector2 zero, down;
         public static Vector2 operator -(Vector2 left, Vector2 right) { return left; }
+        public static Vector2 operator /(Vector2 value, float divisor) { return new Vector2(value.x / divisor, value.y / divisor); }
     }
     public struct Vector3
     {
@@ -54,10 +76,12 @@ namespace UnityEngine
         public WaitForSeconds(float duration) { seconds = duration; }
     }
     public static class Time { public static float unscaledTime; }
+    public static class Random { public static int Range(int min, int max) { return min; } }
     public static class Mathf
     {
         public static float Sqrt(float value) { return (float)Math.Sqrt(value); }
         public static int FloorToInt(float value) { return (int)Math.Floor(value); }
+        public static int CeilToInt(float value) { return (int)Math.Ceiling(value); }
     }
 }
 namespace Dungeonator
@@ -80,6 +104,8 @@ namespace Dungeonator
         public enum ActiveEnemyType { All }
         public List<AIActor> GetActiveEnemies(ActiveEnemyType kind) { return null; }
     }
+    public static class FixtureRoomLookup
+    { public static RoomHandler GetAbsoluteRoom(this UnityEngine.Vector3 position) { return null; } }
 }
 namespace HarmonyLib
 {
@@ -123,6 +149,12 @@ public static class NativeHooks
     public static readonly Dictionary<string, MethodInfo[]> methods = new Dictionary<string, MethodInfo[]>();
     public static MethodInfo spawnReplacement;
     public static void MoveNext() { }
+    public static bool AllowDispenserInteract(PlayerController player)
+    {
+        MethodInfo[] hooks;
+        return !methods.TryGetValue("Interact", out hooks) || hooks[0] == null
+            || (bool)hooks[0].Invoke(null, new object[] { player });
+    }
     public static IEnumerator WrapDelayed(IEnumerator routine)
     {
         MethodInfo[] hooks;
@@ -187,6 +219,7 @@ public class tk2dSpriteCollectionData : UnityEngine.Object { }
 public class tk2dBaseSprite : UnityEngine.Object
 {
     public tk2dSpriteCollectionData Collection;
+    public Vector2 WorldCenter;
     public int spriteId;
     public Bounds GetBounds() { return new Bounds(); }
 }
@@ -197,6 +230,15 @@ public class tk2dSprite : tk2dBaseSprite
 }
 public class Collider { public Vector2 UnitCenter; }
 public class SpecRigidbody { public readonly Collider PrimaryPixelCollider = new Collider(); }
+public class SpeculativeRigidbody : SpecRigidbody
+{
+    public PlayerController player;
+    public HealthHaver healthHaver { get { return player.healthHaver; } }
+    public Vector2 Velocity;
+    public T GetComponent<T>() where T : class { return player as T; }
+    public void RegisterTemporaryCollisionException(SpeculativeRigidbody other, float duration) { }
+}
+public class CollisionData { }
 public class DungeonPlaceableBehaviour : UnityEngine.Object
 {
     public readonly SpriteAnimator spriteAnimator = new SpriteAnimator();
@@ -216,33 +258,51 @@ public class PickupObject : UnityEngine.Object
     public bool IgnoredByRat, ClearIgnoredByRatFlagOnPickup, IsBeingSold;
     public DebrisObject debris;
     public PickupObject() { gameObject.pickup = this; }
+    public virtual void Pickup(PlayerController player) { }
     public T GetComponent<T>() where T : class { return debris as T; }
     public T GetComponentInParent<T>() where T : class { return debris as T; }
 }
 public partial class HealthPickup : PickupObject
 {
-    public float healAmount, armorAmount;
+    public float healAmount;
+    public int armorAmount;
+    public GameObject healVFX, armorVFX;
+    public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     private bool m_pickedUp;
+    private void HandleEncounterable(PlayerController player) { }
+    private void GetRidOfMinimapIcon() { }
     private void ToggleLabel(bool enabledValue) { }
 }
 public sealed class HealthHaver
 {
-    public float percentage = 0.5f;
+    public float percentage = 0.5f, healing, Armor;
+    public PlayerController player;
     public bool IsDead;
     public float GetMaxHealth() { return 3f; }
     public float GetCurrentHealthPercentage() { return percentage; }
+    public float GetCurrentHealth() { return percentage * GetMaxHealth(); }
+    public T GetComponent<T>() where T : class { return player as T; }
+    public void ApplyHealing(float amount)
+    { healing += amount; percentage = Math.Min(1f, percentage + amount / GetMaxHealth()); }
 }
+public enum CustomSynergyType { COIN_KING_OF_HEARTS }
 public class PlayerController : UnityEngine.Object
 {
     public readonly HealthHaver healthHaver = new HealthHaver();
     public readonly Dungeonator.RoomHandler CurrentRoom = new Dungeonator.RoomHandler();
     public Vector2 CenterPosition;
     public IPlayerInteractable interactable;
-    public bool IsGhost;
+    public bool IsGhost, HealthAndArmorSwapped;
+    public Gun CurrentGun;
+    public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public PlayerInventory inventory = new PlayerInventory();
+    public readonly List<PickupObject> additionalItems = new List<PickupObject>();
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public readonly List<PlayerItem> activeItems = new List<PlayerItem>();
+    public PlayerController() { healthHaver.player = this; specRigidbody.player = this; }
     public IPlayerInteractable GetLastInteractable() { return interactable; }
+    public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return false; }
+    public void PlayEffectOnActor(GameObject effect, Vector3 offset) { }
 }
 public partial class HeartDispenser : DungeonPlaceableBehaviour, IPlayerInteractable
 {
@@ -271,18 +331,20 @@ public class AmmoPickup : PickupObject
     public bool pickedUp;
 }
 public class KeyBulletPickup : PickupObject { }
-public class SilencerItem : PickupObject { }
+public class SilencerItem : PickupObject { public bool ForceAsExtant; }
 public class DebrisObject : UnityEngine.Object
 {
     public bool IsPickupObject;
     public bool Static, HasBeenTriggered = true;
-    public readonly GameObject gameObject = new GameObject();
+    public readonly GameObject gameObject;
+    public DebrisObject(GameObject value = null) { gameObject = value ?? new GameObject(); }
     public PickupObject pickup;
     public event Action OnGrounded;
     public readonly Transform transform = new Transform();
     public T GetComponent<T>() where T : class { return pickup as T; }
     public T GetComponentInChildren<T>() where T : class { return pickup as T; }
     public void Ground() { Static = true; if (OnGrounded != null) OnGrounded(); }
+    public void ApplyVelocity(Vector2 velocity) { }
 }
 public static class StaticReferenceManager { public static List<DebrisObject> AllDebris; }
 public class JournalData { public string PrimaryDisplayName; }
@@ -297,6 +359,7 @@ public static class PickupObjectDatabase
 public static class LootEngine
 {
     public static int spawned;
+    public static void SpawnCurrency(Vector2 position, int amount) { }
     public static readonly List<DebrisObject> products = new List<DebrisObject>();
     public static DebrisObject SpawnItem(GameObject item, Vector3 position, Vector2 direction, float force,
         bool invalidUntilGrounded = true, bool doDefaultItemPoof = false, bool disableHeightBoost = false)
@@ -304,7 +367,7 @@ public static class LootEngine
         spawned++;
         HealthPickup pickup = new HealthPickup { healAmount = 0.5f };
         pickup.transform.position = position;
-        DebrisObject debris = new DebrisObject { pickup = pickup };
+        DebrisObject debris = new DebrisObject(pickup.gameObject) { pickup = pickup };
         debris.transform.position = position;
         pickup.debris = debris; products.Add(debris);
         return debris;
@@ -323,7 +386,8 @@ public static class ArkController { public static bool IsResettingPlayers; }
 public class Gun : PickupObject
 {
     public object CurrentOwner;
-    public bool IsInWorld, HasBeenPickedUp;
+    public bool IsInWorld, HasBeenPickedUp, CanGainAmmo, InfiniteAmmo;
+    public int ammo, AdjustedMaxAmmo;
     public DebrisObject DropGun(float force) { return new DebrisObject(); }
 }
 public class PlayerInventory { public readonly List<Gun> AllGuns = new List<Gun>(); }
@@ -339,7 +403,11 @@ public class RewardPedestal { }
 public class ShopItemController { }
 public class Chest { }
 public class GunHandController { }
-public class NPCCellKeyItem : PickupObject { }
+public class NPCCellKeyItem : PickupObject
+{
+    public bool IsBeingDestroyed, enabled;
+    public void DropLogic() { }
+}
 public class SellCellController : PickupObject { public void AttemptSellItem(PickupObject pickup) { } }
 
 namespace EtgMultiplayer
@@ -348,6 +416,11 @@ namespace EtgMultiplayer
     internal sealed class CompatPickupCatalog
     {
         internal bool TryGetKey(int id, out string key) { key = null; return false; }
+    }
+    internal static class MetaCoinRules
+    {
+        internal static bool ShouldBlockMetaCollision(bool toucher, bool primary, bool noGame, bool loading, bool transition)
+        { throw new InvalidOperationException("Heart fixture does not use the meta-coin collision path."); }
     }
 #endif
     public partial class EtgMultiplayerPlugin
@@ -388,6 +461,7 @@ namespace EtgMultiplayer
             public uint epoch, heartStorageTransaction;
             public int floor;
         }
+#if !HEART_STORAGE_R11
         private sealed class PendingDrop
         {
             public byte[] packet;
@@ -397,9 +471,10 @@ namespace EtgMultiplayer
             public bool rejected, durable;
             public int retractNetId, retractAttempts;
         }
+        private readonly Dictionary<string, int> seenDropKeys = new Dictionary<string, int>();
+#endif
         private readonly Dictionary<int, LocalDrop> pendingLocalDrops = new Dictionary<int, LocalDrop>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
-        private readonly Dictionary<string, int> seenDropKeys = new Dictionary<string, int>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
@@ -419,7 +494,23 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte[]> pendingPickupSpawns = new Dictionary<int, byte[]>();
         private readonly HashSet<int> pickupDefinitionsLogged = new HashSet<int>(), completedPickupGrants = new HashSet<int>(),
             publishedPickupIds = new HashSet<int>(), retiredPickupObjects = new HashSet<int>();
-        private readonly Dictionary<int, object> pickupOutcomes = new Dictionary<int, object>(), sellPickupRemovals = new Dictionary<int, object>();
+#if HEART_STORAGE_R11
+        private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
+        private readonly Dictionary<PickupState, object> pickupAcquisitions = new Dictionary<PickupState, object>();
+        private bool applyingPickupGrant, ClientRecoveryBlocked;
+        private int metaGhostTouches;
+        private static bool IsOpenedSecretRoom(Dungeonator.RoomHandler room) { return false; }
+        private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)
+        {
+            if (state.kind != 4) throw new InvalidOperationException("Heart fixture only handles consumable recovery.");
+            return player != null && player.inventory != null && TryAcquireWorldConsumable(state, pickup, player);
+        }
+        private static void ApplyPickupState(PickupObject pickup, PickupState state, bool held)
+        { ((HealthPickup)pickup).healAmount = state.timeCooldown; }
+#else
+        private readonly Dictionary<int, object> pickupOutcomes = new Dictionary<int, object>();
+#endif
+        private readonly Dictionary<int, object> sellPickupRemovals = new Dictionary<int, object>();
         private bool spawningSharedPickup, droppingGunSoulIntoPile, pendingStartSeen;
         private object clientLoadingFloor, hostCheckpointBarrier;
         private float followLoadTimer = -1;
@@ -442,8 +533,8 @@ namespace EtgMultiplayer
         private void BroadcastWorldPacket(byte[] packet) { broadcasts.Add(packet); }
         private void LogBoth(string message) { }
         private void CommitHostPickup(NetPickup pickup, byte winner) { pickup.claimed = true; removals++; }
-        private bool IsNetworkGroundPickup(HealthPickup pickup) { return netPickupsByObject.ContainsKey(pickup.GetInstanceID()); }
-        private static bool EquipmentPickupPrefix(HealthPickup pickup, PlayerController player) { return false; }
+        private bool IsNetworkGroundPickup(PickupObject pickup) { return netPickupsByObject.ContainsKey(pickup.GetInstanceID()); }
+        private static bool EquipmentPickupPrefix(PickupObject pickup, PlayerController player) { return false; }
         private bool RegisterNpcPersonalMimicDrop(PickupObject pickup) { return false; }
         private static byte EquipmentKind(PickupObject pickup) { return pickup is HealthPickup ? (byte)4 : (byte)0; }
         private void TraceNpcRewardOrigin(PickupObject pickup, string stage, DebrisObject debris) { }
@@ -466,6 +557,7 @@ namespace EtgMultiplayer
         private void SendTo(byte[] packet, Peer peer) { runPackets.Add(packet); }
         private void SendRunPacket(byte[] packet, PeerHandle peer) { runPackets.Add(packet); }
         private void DetachPickupInteraction(PickupObject pickup) { }
+        private void DestroyGroundPickup(PickupObject pickup) { DestroyGroundPickup(pickup, ""); }
         private void DestroyGroundPickup(PickupObject pickup, string reason) { destroyedEscrows++; pickup.gameObject.SetActive(false); }
         private bool CanCreateEnemyDummies() { return true; }
         private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)
@@ -819,8 +911,16 @@ namespace EtgMultiplayer
             Check("normal.escrow-retry-reuses-same-packet", client.runPackets.Count == 2
                 && ReferenceEquals(client.runPackets[0], client.runPackets[1]), "actual SendPendingDrop retry");
             host.HandlePickupDrop(client.runPackets[1], connection);
+#if HEART_STORAGE_R11
+            DropReceiptWindow waitingWindow;
+            int unearnedReceipt;
+            bool hasUnearnedReceipt = host.dropReceiptWindows.TryGetValue(client.participantId, out waitingWindow)
+                && waitingWindow.TryGet(1, out unearnedReceipt);
+#else
+            bool hasUnearnedReceipt = host.seenDropKeys.Count != 0;
+#endif
             Check("normal.drop-before-debit-waits-without-terminal-refusal", host.runPackets.Count == 0
-                && host.seenDropKeys.Count == 0 && host.netPickupsById.Count == 0, State(host));
+                && !hasUnearnedReceipt && host.netPickupsById.Count == 0, State(host));
             Dispatch(host, client, 0);
             host.HandlePickupDrop(client.runPackets[0], connection);
             Check("normal.paid-drop-registered-and-broadcast", host.netPickupsById.Count == 1
@@ -914,6 +1014,95 @@ namespace EtgMultiplayer
             }
         }
 
+#if HEART_STORAGE_R11
+        private static void OrdinaryEscrowSaturation()
+        {
+            EtgMultiplayerPlugin host = Host(), client = Client(1);
+            Seed(host, client, 5);
+            for (int operation = 1; operation <= PickupDropJournalCapacity; operation++)
+                client.pendingDrops.Add(operation, new PendingDrop { state = new PickupState { flags = 1 } });
+            client.nextDropId = PickupDropJournalCapacity + 1;
+            HeartDispenser dispenser = new HeartDispenser();
+            PlayerController player = new PlayerController { interactable = dispenser };
+            for (int attempt = 0; attempt < 3; attempt++) dispenser.Interact(player);
+            NativeClock.Advance(1.125f);
+            Check("capacity.ordinary-full-does-not-debit-or-spawn", HeartDispenser.CurrentHalfHeartsStored == 5
+                && client.pendingHeartRequests.Count == 0 && client.sent.Count == 0 && client.runPackets.Count == 0
+                && client.pendingHeartStorageDropSpawns.Count == 0 && LootEngine.spawned == 0, State(client));
+            EmptyBottleItem bottle = new EmptyBottleItem(); bottle.Use(player);
+            Check("capacity.full-escrow-does-not-block-bottle-debits", HeartDispenser.CurrentHalfHeartsStored == 3
+                && bottle.Contents == EmptyBottleItem.EmptyBottleContents.FULL_HEART
+                && client.pendingHeartRequests.Count == 2 && client.sent.Count == 2
+                && client.pendingHeartStorageDropSpawns.Count == 0, State(client));
+            client.pendingDrops.Remove(PickupDropJournalCapacity);
+            dispenser.Interact(player);
+            dispenser.Interact(player);
+            Check("capacity.last-slot-reserved-during-native-delay", HeartDispenser.CurrentHalfHeartsStored == 2
+                && client.pendingHeartRequests.Count == 3 && client.sent.Count == 3
+                && client.pendingHeartStorageDropSpawns.Count == 1 && LootEngine.spawned == 0, State(client));
+            NativeClock.Advance(2.25f);
+            dispenser.Interact(player);
+            Check("capacity.reservation-transfers-to-ungrounded-heart", LootEngine.spawned == 1
+                && client.pendingHeartStorageDropSpawns.Count == 0 && client.pendingLocalDrops.Count == 1
+                && client.sent.Count == 3 && HeartDispenser.CurrentHalfHeartsStored == 2, State(client));
+            if (LootEngine.products.Count == 1) LootEngine.products[0].Ground();
+            dispenser.Interact(player);
+            Check("capacity.grounded-heart-keeps-last-slot-until-ack", client.pendingLocalDrops.Count == 0
+                && client.pendingDrops.Count == PickupDropJournalCapacity && client.runPackets.Count == 1
+                && client.sent.Count == 3 && HeartDispenser.CurrentHalfHeartsStored == 2, State(client));
+            client.pendingDrops.Remove(PickupDropJournalCapacity - 1);
+            dispenser.Interact(player);
+            client.myFloor++;
+            client.ResetHeartStorageFloor();
+            NativeClock.Advance(3.375f);
+            Check("capacity.floor-reset-releases-heart-reservations-only", client.pendingHeartStorageDropSpawns.Count == 0
+                && client.pendingLocalDrops.Count == 0 && client.pendingDrops.Count == PickupDropJournalCapacity - 2
+                && client.pendingHeartRequests.Count == 0 && LootEngine.spawned == 1, State(client));
+        }
+
+        private static void HostCapacityRejectsPaidHeart()
+        {
+            EtgMultiplayerPlugin host = Host(), client = Client(1);
+            Seed(host, client, 1);
+            PlayerController player = new PlayerController();
+            GameManager.Instance.PrimaryPlayer = player;
+            new HeartDispenser().Interact(player);
+            NativeClock.Advance(1.125f);
+            DebrisObject actual = LootEngine.products[0];
+            actual.Ground();
+            for (int id = 1; id <= PickupSpawnCapacity; id++) host.netPickupsById.Add(id, new NetPickup());
+            PeerHandle connection = new PeerHandle { value = 1 };
+            host.peers.Add(connection, new Peer { assignedSlot = 1, participantId = client.participantId });
+            Dispatch(host, client, 0);
+            client.HandleHeartStoragePacket(host.broadcasts[host.broadcasts.Count - 1]);
+            host.HandlePickupDrop(client.runPackets[0], connection);
+            host.netPickupsById.Remove(PickupSpawnCapacity);
+            host.HandlePickupDrop(client.runPackets[0], connection);
+            Check("capacity.host-rejection-replay-stays-rejected-after-slot-frees", host.heartHalfHearts[1] == 0
+                && host.heartWithdrawsApplied == 1 && host.privateDrops == 0 && host.pickupPackets.Count == 0
+                && host.runPackets.Count == 2 && BitConverter.ToInt32(host.runPackets[0], 12) == 0
+                && BitConverter.ToInt32(host.runPackets[1], 12) == 0, State(host));
+            client.HandlePickupDropAck(host.runPackets[1]);
+            player.healthHaver.percentage = 1f;
+            NativeClock.Advance(2f);
+            client.TickPendingDrops();
+            Check("capacity.rejected-heart-not-public-while-in-escrow", client.pendingDrops.Count == 0
+                || !actual.gameObject.activeInHierarchy, "full HP; active=" + actual.gameObject.activeInHierarchy
+                + " escrow=" + client.pendingDrops.Count);
+            player.healthHaver.percentage = 0.5f;
+            HealthPickup exposed = (HealthPickup)actual.pickup;
+            if (actual.gameObject.activeInHierarchy && exposed != null)
+                exposed.OnTrigger(player.specRigidbody, exposed.specRigidbody, null);
+            NativeClock.Advance(3f);
+            client.TickPendingDrops();
+            NativeClock.Advance(6f);
+            client.TickPendingDrops();
+            Check("capacity.rejected-heart-cannot-heal-twice", player.healthHaver.healing == 0.5f
+                && client.pendingDrops.Count == 0 && host.privateDrops == 0 && client.sent.Count == 1,
+                "paid half-heart; applied healing=" + player.healthHaver.healing + " escrow=" + client.pendingDrops.Count);
+        }
+#endif
+
         public static int Main(string[] arguments)
         {
             bool defaultOff = !HeartStorageAuthorityEnabled;
@@ -934,11 +1123,16 @@ namespace EtgMultiplayer
             Run("drop-lease", SpawnLeaseAndHostOwnership);
             Run("slot-assignment", UnassignedSlotRecovery);
             Run("ordinary-and-concurrent", OrdinaryDropsAndMultipleSpawns);
+#if HEART_STORAGE_R11
+            Run("ordinary-capacity", OrdinaryEscrowSaturation);
+            Run("host-capacity", HostCapacityRejectsPaidHeart);
+#endif
             string result = "{\"checks\":[" + string.Join(",", results.ToArray()) + "],\"failures\":["
                 + string.Join(",", failures.ConvertAll(Quote).ToArray()) + "],\"limitations\":["
                 + "\"native method bodies extracted from decompiled; modeled setter hook dispatch\","
                 + "\"actual ObserveLocalDrop/GroundedLocalDrop/SendPendingDrop/HandlePickupDrop/Ack/Spawn executed\","
                 + "\"actual PickupState Encode/Decode and Build/Read pickup packet methods executed\","
+                + "\"capacity checks execute actual drop admission, receipts, retries, consumable acquisition and native heart trigger/pickup; fixture supplies collision timing and destroyed-object equality\","
                 + "\"Unity, clock, hook dispatch, PickupState capture, host materialization and delivery are substitutes\","
                 + "\"live-process reconnect only; restarting a process loses pending heart transactions\","
                 + "\"shared namespace/floor-ready/recovery wiring is integrated and reviewed by main thread\","
