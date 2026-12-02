@@ -149,6 +149,59 @@ public static partial class AudioCaptureTests
     }
     private static void RunTransportCases()
     {
+        Test("batch-a2-transport-owner-lookup-stays-bounded-as-roster-grows", delegate {
+            foreach (int extraEnemies in new[] { 0, 1024 })
+            {
+                EtgMultiplayer.EtgMultiplayerPlugin host, client;
+                EventPacket(out host, out client);
+                for (int index = 0; index < extraEnemies; index++)
+                    host.FixtureEnemy(100 + index, new AIActor(), 2);
+                object roster = Get(host, "enemyStates");
+                int lookups = (int)Member(roster, "lookups");
+                int enumerations = (int)Member(roster, "enumerations");
+                Pump(host, 1.05f);
+                Require((int)Member(roster, "lookups") - lookups == 1
+                    && (int)Member(roster, "enumerations") == enumerations, "lifecycle-uses-one-roster-lookup");
+                lookups = (int)Member(roster, "lookups");
+                Pump(host, 1.25f);
+                int sweepLookups = (int)Member(roster, "lookups") - lookups;
+                Require(sweepLookups > 0 && sweepLookups <= 3
+                    && (int)Member(roster, "enumerations") == enumerations, "lease-sweep-does-not-enumerate-roster");
+            }
+        });
+        Test("batch-a2-transport-death-owner-still-requires-original-state-and-lease", delegate {
+            var host = New();
+            AIActor actor = AudioOwner(host);
+            actor.healthHaver = new HealthHaver { currentDead = true };
+            object owner = Invoke(host, "CaptureAuthoredAudioEnemyOwner", actor, 3);
+            object state = Member(owner, "state");
+            host.FixtureRemoveEnemy(10);
+            Require((bool)Invoke(host, "AuthoredAudioEnemyOwnerCurrent", owner, actor, 3), "death-frame-keeps-owner");
+            host.FixtureEnemy(10, actor, 2);
+            Require(!(bool)Invoke(host, "AuthoredAudioEnemyOwnerCurrent", owner, actor, 3), "replacement-retires-old-owner");
+            host.FixtureRemoveEnemy(10);
+            state.GetType().GetField("authoredAudioLease").SetValue(state, new object());
+            Require(!(bool)Invoke(host, "AuthoredAudioEnemyOwnerCurrent", owner, actor, 3), "renewed-lease-retires-death-owner");
+        });
+        Test("batch-a2-transport-end-does-not-wait-for-identity-sweep", delegate {
+            EtgMultiplayer.EtgMultiplayerPlugin host, client;
+            byte[] packet = EventPacket(out host, out client);
+            Feed(client, packet);
+            Ack(host, client.fixtureSent[0], 1);
+            host.fixtureSent.Clear();
+            host.FixtureRemoveEnemy(10);
+            Pump(host, 1.05f);
+            EtgMultiplayer.AuthoredAudioDeliveryWire.Frame end;
+            Require(host.fixtureSent.Count == 1
+                && EtgMultiplayer.AuthoredAudioDeliveryWire.TryRead(host.fixtureSent[0], packet[7], out end)
+                && end.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.End
+                && end.EmitterLease == BitConverter.ToUInt64(packet, 48), "end-sent-during-throttle-window");
+            var owners = (IDictionary)Get(host, "authoredAudioOwnerIds");
+            Require(owners.Count == 1 && ((IDictionary)Get(host, "authoredAudioEmitterIds")).Count == 0,
+                "end-removes-emitter-while-owners-await-sweep");
+            Pump(host, 1.25f);
+            Require(owners.Count == 0, "next-sweep-removes-retired-owner");
+        });
         Test("delivery-live-hook-drains-to-peer-outbox-not-native-playback", delegate {
             var h = New(); h.FixturePeer(1, false); var a = AudioOwner(h); Play(a, 3);
             Pump(h, 0);

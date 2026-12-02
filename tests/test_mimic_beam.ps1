@@ -182,18 +182,18 @@ $mutations = @(
        Expected='FAIL cease frame never draws' },
     # --- runtime host capture ---
     @{ Name='client-captures'; Suite='runtime'; File='EtgMultiplayerMimicBeam.cs';
-       Before='!sessionStarted || !CanCreateEnemyDummies() || IsClient || !hosting'; After='!sessionStarted || !CanCreateEnemyDummies() || !hosting';
+       Before='if (!sessionStarted || IsClient || !hosting) return;'; After='if (!sessionStarted || !hosting) return;';
        Expected='FAIL client cannot capture host beams' },
     @{ Name='old-floor-sampled'; Suite='runtime'; File='EtgMultiplayerMimicBeam.cs';
        Before='if (floor != hostFloorCounter) return;'; After='if (false) return;';
        Expected='FAIL cached shooter cannot sample an old floor' },
     @{ Name='guid-unchecked'; Suite='runtime'; File='EtgMultiplayerMimicBeam.cs';
-       Before='bool alive = HasCapturedEnemyBeam(actor) && actor.CompanionOwner == null';
+       Before='bool alive = capturedOwner && actor.CompanionOwner == null';
        After='bool alive = actor.CompanionOwner == null';
        Expected='FAIL non-mimic beam not observed' },
     @{ Name='companion-beamed'; Suite='runtime'; File='EtgMultiplayerMimicBeam.cs';
-       Before='bool alive = HasCapturedEnemyBeam(actor) && actor.CompanionOwner == null';
-       After='bool alive = HasCapturedEnemyBeam(actor)';
+       Before='bool alive = capturedOwner && actor.CompanionOwner == null';
+       After='bool alive = capturedOwner';
        Expected='FAIL companion beam not observed as enemy' },
     @{ Name='renderer-disabled'; Suite='runtime'; File='EtgMultiplayerMimicBeam.cs';
        Before='bool visible = alive && renderer != null && renderer.enabled && mesh != null'; After='bool visible = alive && renderer != null && mesh != null';

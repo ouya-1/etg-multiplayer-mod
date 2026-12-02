@@ -200,17 +200,17 @@ namespace EtgMultiplayer
         //   * an enemy whose floor is not the authority's is never published (the
         //     caller's floor gate, kept exactly as it was);
         //   * anything this predicate cannot resolve answers "send" (fail-open).
-        private bool ShouldSyncEnemy(EnemyState state)
+        private bool ShouldSyncEnemy(EnemyState state, int viewportCount)
         {
             if (!sessionStarted) return true;
             if (state == null || state.floor != hostFloorCounter) return false;
-            return PublishedEnemyScope(state.actor);
+            return PublishedEnemyScope(state.actor, viewportCount);
         }
 
         // Gathers the Unity inputs for EnemyScopeConvergence.ShouldSend.  Every failure
         // to read an input is reported as "unresolved", never as a boolean false, so the
         // table's fail-open direction is the only place that decides.
-        private bool PublishedEnemyScope(AIActor actor)
+        private bool PublishedEnemyScope(AIActor actor, int viewportCount)
         {
             GameManager gm = GameManager.Instance;
             bool loading = gm == null || gm.IsLoadingLevel || Dungeonator.Dungeon.IsGenerating;
@@ -231,7 +231,7 @@ namespace EtgMultiplayer
             bool roomResolved = false, roomAwake = false, roomVisible = false;
             if (haveTable && pointResolved)
                 ResolveScopeRoom(x, y, out roomResolved, out roomAwake, out roomVisible);
-            bool inViewport = pointResolved && InAnyPlayerViewport(x, y);
+            bool inViewport = pointResolved && EnemyScopeConvergence.AnyViewportContains(enemyScopeViewports, viewportCount, x, y);
             return EnemyScopeConvergence.ShouldSend(loading, enemyScopeRosterObserved, pointResolved,
                 inViewport, roomResolved, roomAwake, roomVisible);
         }
@@ -272,7 +272,7 @@ namespace EtgMultiplayer
         // union, so an enemy only the host can see is still published.
         private readonly ScopeRect[] enemyScopeViewports = new ScopeRect[MaxPeers + 1];
 
-        private bool InAnyPlayerViewport(float x, float y)
+        private int CollectEnemyScopeViewports()
         {
             int count = 0;
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
@@ -293,7 +293,7 @@ namespace EtgMultiplayer
                 if (LocalGameplayViewport(out local))
                     enemyScopeViewports[count++] = new ScopeRect(local.xMin, local.yMin, local.xMax, local.yMax);
             }
-            return EnemyScopeConvergence.AnyViewportContains(enemyScopeViewports, count, x, y);
+            return count;
         }
 
         // This process's own gameplay camera.  On the authority it is part of the published
@@ -302,7 +302,22 @@ namespace EtgMultiplayer
         // a live run (menu, foyer, a load in progress) this term contributes nothing, because
         // the awake-room term already covers the local player's room and the trim must not
         // depend on the menu camera being somewhere sensible.
+        private int localViewportFrame = -1;
+        private Rect localViewportBounds;
+        private bool localViewportValid;
+
         private bool LocalGameplayViewport(out Rect bounds)
+        {
+            if (localViewportFrame != Time.frameCount)
+            {
+                localViewportFrame = Time.frameCount;
+                localViewportValid = ReadLocalGameplayViewport(out localViewportBounds);
+            }
+            bounds = localViewportBounds;
+            return localViewportValid;
+        }
+
+        private bool ReadLocalGameplayViewport(out Rect bounds)
         {
             bounds = new Rect();
             try
@@ -336,7 +351,7 @@ namespace EtgMultiplayer
         private const float EnemyReplicaStaleSeconds = 1.2f;   // the stale-reclaim window
         private const float EnemyReplicaParkRadius = 26f;      // used only if the camera is unreadable
 
-        private bool EnemyReplicaParked(EnemyState state)
+        private bool EnemyReplicaParked(EnemyState state, Rect local, bool hasViewport)
         {
             if (!IsClient || state == null) return false;
             if (Time.unscaledTime - state.lastPoseAt <= EnemyReplicaStaleSeconds) return false;
@@ -353,8 +368,7 @@ namespace EtgMultiplayer
             catch (Exception) { return false; }
             // The local screen is the honest test: an enemy this client can see may well be
             // mid-packet-loss, so it keeps the ordinary reclaim and the ordinary destroy.
-            Rect local;
-            if (LocalGameplayViewport(out local))
+            if (hasViewport)
             {
                 ScopeRect screen = new ScopeRect(local.xMin, local.yMin, local.xMax, local.yMax);
                 return !screen.Contains(point.x, point.y, EnemyScopeConvergence.ViewportPad);

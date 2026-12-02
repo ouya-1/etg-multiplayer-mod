@@ -53,19 +53,6 @@ namespace EtgMultiplayer
             return owner;
         }
 
-        private void TrackCannonbalrogEyeOwners()
-        {
-            // Native PlayVfx can precede network enrollment. Retained live roots
-            // allow the next sample to catch up without replaying native events.
-            foreach (var pair in enemyStates)
-            {
-                AIActor actor = pair.Value.actor;
-                if (actor == null || actor.EnemyGuid != CannonbalrogEyeGuid) continue;
-                try { TrackCannonbalrogEyeOwner(pair.Key, actor); }
-                catch (Exception e) { ChargeObservationFailed(e); }
-            }
-        }
-
         private void InstallCannonbalrogEyeHooks(Harmony harmony)
         {
             harmony.Patch(AccessTools.Method(typeof(AIAnimator), "PlayVfx",

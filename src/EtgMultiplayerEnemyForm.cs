@@ -107,60 +107,41 @@ namespace EtgMultiplayer
                 + " attack=" + attackCount + " other=" + otherCount;
         }
 
-        private static bool ReadEnemyForm(AIActor actor, out byte adapter, out byte state, out byte flags)
+        private static object ResolveEnemyForm(AIActor actor, out byte adapter)
         {
             adapter = EnemyFormWire.AdapterNone;
-            state = 0;
-            flags = 0;
-            if (actor == null || actor.gameObject == null) return false;
-            if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
-            if (!go_Collides(actor)) flags |= EnemyFormWire.FlagNoCollision;
             BehaviorSpeculator speculator = null;
             try { speculator = actor.behaviorSpeculator; } catch (Exception) { speculator = null; }
             WizardSpinShootBehavior wizard = FindBehavior<WizardSpinShootBehavior>(speculator);
             if (wizard != null && WizardSpinState != null)
             {
                 adapter = EnemyFormWire.AdapterWizardSpin;
-                state = (byte)IntOf(WizardSpinState, wizard, 0);
-                if (BoolOf(WizardSpinCharmed, wizard)) flags |= EnemyFormWire.FlagWizardCharmed;
-                return true;
+                return wizard;
             }
             GameObject go = actor.gameObject;
             BloodbulonController blood = go.GetComponent<BloodbulonController>();
             if (blood != null && BloodbulonState != null)
             {
                 adapter = EnemyFormWire.AdapterBloodbulon;
-                state = (byte)IntOf(BloodbulonState, blood, 0);
-                if (BoolOf(BloodbulonTransitioning, blood)) flags |= EnemyFormWire.FlagTransitioning;
-                return true;
+                return blood;
             }
             TBulonController tbulon = go.GetComponent<TBulonController>();
             if (tbulon != null && TBulonState != null)
             {
                 adapter = EnemyFormWire.AdapterTBulon;
-                state = (byte)IntOf(TBulonState, tbulon, 0);
-                // Transforming / Enraged 两个阶段都在播形态动画。
-                if (state == 1 || state == 2) flags |= EnemyFormWire.FlagTransitioning;
-                return true;
+                return tbulon;
             }
             ShelletonRespawnController shelleton = go.GetComponent<ShelletonRespawnController>();
             if (shelleton != null && ShelletonState != null)
             {
                 adapter = EnemyFormWire.AdapterShelleton;
-                state = (byte)IntOf(ShelletonState, shelleton, 0);
-                // Both regen paths use SkullRegeneration, but the pit path also disables the skull.
-                var boxes = actor.specRigidbody.PixelColliders;
-                flags |= EnemyFormWire.FlagShelletonHitboxes;
-                if (boxes[1].Enabled) flags |= EnemyFormWire.FlagShelletonBody;
-                if (boxes[2].Enabled) flags |= EnemyFormWire.FlagShelletonSkull;
-                return true;
+                return shelleton;
             }
             GripMasterController grip = go.GetComponent<GripMasterController>();
             if (grip != null && GripMasterIsEnemy != null)
             {
                 adapter = EnemyFormWire.AdapterGripMaster;
-                state = BoolOf(GripMasterIsEnemy, grip) ? (byte)1 : (byte)0;
-                return true;
+                return grip;
             }
             // 这两个是**行为**而不是组件：`TransformBehavior : BasicAttackBehavior`、
             // `KeybulletFleeBehavior : MovementBehaviorBase`，都挂在 `behaviorSpeculator` 的列表里，
@@ -169,19 +150,71 @@ namespace EtgMultiplayer
             if (transform != null && TransformStateField != null)
             {
                 adapter = EnemyFormWire.AdapterTransform;
-                state = (byte)IntOf(TransformStateField, transform, 0);
-                if (state == 1 || state == 3) flags |= EnemyFormWire.FlagTransitioning;
-                return true;
+                return transform;
             }
             KeybulletFleeBehavior flee = FindBehavior<KeybulletFleeBehavior>(speculator);
             if (flee != null && KeybulletState != null)
             {
                 adapter = EnemyFormWire.AdapterKeybullet;
-                state = (byte)IntOf(KeybulletState, flee, 0);
-                if (state == 3) flags |= EnemyFormWire.FlagTransitioning;
-                return true;
+                return flee;
             }
-            return false;
+            return null;
+        }
+
+        private static bool ReadEnemyForm(EnemyState enemy, out byte adapter, out byte state, out byte flags)
+        {
+            adapter = EnemyFormWire.AdapterNone;
+            state = 0;
+            flags = 0;
+            AIActor actor = enemy.actor;
+            if (actor == null) return false;
+            if (!ReferenceEquals(enemy.formActor, actor))
+            {
+                if (actor.gameObject == null) return false;
+                enemy.formSource = ResolveEnemyForm(actor, out enemy.formAdapter);
+                enemy.formActor = actor;
+            }
+            adapter = enemy.formAdapter;
+            if (adapter == EnemyFormWire.AdapterNone) return false;
+            if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
+            if (!go_Collides(actor)) flags |= EnemyFormWire.FlagNoCollision;
+            object source = enemy.formSource;
+            switch (adapter)
+            {
+                case EnemyFormWire.AdapterWizardSpin:
+                    state = (byte)IntOf(WizardSpinState, source, 0);
+                    if (BoolOf(WizardSpinCharmed, source)) flags |= EnemyFormWire.FlagWizardCharmed;
+                    break;
+                case EnemyFormWire.AdapterBloodbulon:
+                    state = (byte)IntOf(BloodbulonState, source, 0);
+                    if (BoolOf(BloodbulonTransitioning, source)) flags |= EnemyFormWire.FlagTransitioning;
+                    break;
+                case EnemyFormWire.AdapterTBulon:
+                    state = (byte)IntOf(TBulonState, source, 0);
+                    // Transforming / Enraged 两个阶段都在播形态动画。
+                    if (state == 1 || state == 2) flags |= EnemyFormWire.FlagTransitioning;
+                    break;
+                case EnemyFormWire.AdapterShelleton:
+                    state = (byte)IntOf(ShelletonState, source, 0);
+                    // Both regen paths use SkullRegeneration, but the pit path also disables the skull.
+                    var boxes = actor.specRigidbody.PixelColliders;
+                    flags |= EnemyFormWire.FlagShelletonHitboxes;
+                    if (boxes[1].Enabled) flags |= EnemyFormWire.FlagShelletonBody;
+                    if (boxes[2].Enabled) flags |= EnemyFormWire.FlagShelletonSkull;
+                    break;
+                case EnemyFormWire.AdapterGripMaster:
+                    state = BoolOf(GripMasterIsEnemy, source) ? (byte)1 : (byte)0;
+                    break;
+                case EnemyFormWire.AdapterTransform:
+                    state = (byte)IntOf(TransformStateField, source, 0);
+                    if (state == 1 || state == 3) flags |= EnemyFormWire.FlagTransitioning;
+                    break;
+                case EnemyFormWire.AdapterKeybullet:
+                    state = (byte)IntOf(KeybulletState, source, 0);
+                    if (state == 3) flags |= EnemyFormWire.FlagTransitioning;
+                    break;
+            }
+            return true;
         }
 
         // 五个公开列表都扫一遍；同一类型出现多次时按列表顺序取第一个（预制体里只装一份）。
@@ -300,7 +333,7 @@ namespace EtgMultiplayer
                     ReadDisplacerVisual(state.actor, out formState, out flags, out shadowAlpha);
                     state.displacerImage = (flags & EnemyFormWire.FlagDisplacerImage) != 0;
                 }
-                else if (!ReadEnemyForm(state.actor, out adapter, out formState, out flags))
+                else if (!ReadEnemyForm(state, out adapter, out formState, out flags))
                 {
                     if (EnemyFormTraceAll() && enemyFormSkipped.Add(id))
                         EnemyFormTrace("skip id=" + id + " guid=" + EnemyFormGuid(state.actor)
@@ -436,6 +469,7 @@ namespace EtgMultiplayer
                     {
                         enemy.wizardSpinPhase = record.state;
                         enemy.wizardSpinCharmed = (record.flags & EnemyFormWire.FlagWizardCharmed) != 0;
+                        TrackClientGunjurerSpin(record.id, enemy);
                     }
                 }
                 enemyFormApplied++;

@@ -72,7 +72,7 @@ namespace EtgMultiplayer
             public Inventory inventory = new Inventory();
             public readonly HashSet<int> grants = new HashSet<int>();
         }
-        private static class Time { public static float unscaledTime; }
+        private static class Time { public static float unscaledTime; public static int frameCount; }
         private class GameManager
         {
             public static bool HasInstance = true;
@@ -88,7 +88,8 @@ namespace EtgMultiplayer
         private class PlayerController
         {
             public Consumables carriedConsumables = new Consumables();
-            public object inventory = new object(), healthHaver = new object(), CurrentRoom = fixtureRoom;
+            public object inventory = new object(), healthHaver = new object();
+            public RoomHandler CurrentRoom = fixtureRoom;
             public bool IsFalling;
             public int characterIdentity;
             public void SetInputOverride(string input) { }

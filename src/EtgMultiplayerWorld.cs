@@ -1155,6 +1155,8 @@ namespace EtgMultiplayer
             sequence = BitConverter.ToUInt32(data, positionOffset + 13);
             return true;
         }
+        private readonly List<int> enemyRecoveryIds = new List<int>(100);
+
         private void TickEnemyRecovery(float dt)
         {
             MaintainEnemyCaches();
@@ -1163,7 +1165,8 @@ namespace EtgMultiplayer
             // 不会被登记进 `missingEnemyIds`，而它恰恰是"主机早已终结、移除包在我们到达之前就播完"的那种。
             if (enemyRecoveryTimer > 0f || !TransportReady) return;
             enemyRecoveryTimer = 0.25f;
-            List<int> ids = new List<int>();
+            List<int> ids = enemyRecoveryIds;
+            ids.Clear();
             foreach (int id in missingEnemyIds)
             {
                 if (pendingEnemySpawns.ContainsKey(id)) continue;
@@ -1183,6 +1186,8 @@ namespace EtgMultiplayer
             {
                 float staleBefore = Time.unscaledTime - 1.2f;   // P3-2：窗口收紧（快照间隔 ~0.1s），避免稀疏姿态刷新掩盖真陈旧
                 int staleQueued = 0;
+                Rect localViewport;
+                bool hasViewport = LocalGameplayViewport(out localViewport);
                 foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
                 {
                     if (staleQueued >= 32) break;
@@ -1192,7 +1197,7 @@ namespace EtgMultiplayer
                     // 规格 A：收敛出视口的活体副本是"停放的"，不是"缺原体的幽灵"——它不收姿态也不再
                     // 每 0.25s 发 `0x14` 请求（否则就是不收敛时的请求风暴）。走回本地玩家视野时，
                     // 正常重校验会给它一次请求，由主机答复决定去留。
-                    if (EnemyReplicaParked(staleState)) continue;
+                    if (EnemyReplicaParked(staleState, localViewport, hasViewport)) continue;
                     if (missingEnemyIds.Contains(kv.Key)) continue;
                     ids.Add(kv.Key);
                     staleQueued++;

@@ -7,6 +7,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int AuthoredAudioPlaybackEmitterLimit = 128, AuthoredAudioPlaybackBudget = 32;
+        private const int AuthoredAudioPlaybackIdleLimit = 32;
         // The reliable layer acknowledges a frame on receipt and re-acknowledges duplicates, so
         // an acknowledged frame is never retransmitted and only local ticks can retry it. A head
         // frame is retried in place this many times, which keeps the published "a transient
@@ -28,6 +29,8 @@ namespace EtgMultiplayer
             internal ushort ownerId;
             internal string guid;
             internal bool registrationAttempted, registered, postAttempted, stopped, unregistered;
+            internal bool playedEnemySwitchEvent;
+            internal object recycleLease;
             // #220: Site 5 switch state is applied through the native SetSwitch; a Site 6 duck
             // entry owns no GameObject and remembers whether the global mix is still lowered.
             internal byte site;
@@ -37,6 +40,8 @@ namespace EtgMultiplayer
             = new Dictionary<ulong, AuthoredAudioPlaybackEmitter>();
         private readonly List<AuthoredAudioPlaybackEmitter> authoredAudioPlaybackCleanup
             = new List<AuthoredAudioPlaybackEmitter>();
+        private readonly Stack<GameObject> authoredAudioPlaybackIdle = new Stack<GameObject>();
+        private readonly Dictionary<string, string> authoredAudioEnemySwitches = new Dictionary<string, string>();
         private readonly Dictionary<ulong, List<byte[]>> authoredAudioPlaybackHold
             = new Dictionary<ulong, List<byte[]>>();
         private readonly List<ulong> authoredAudioPlaybackHoldOrder = new List<ulong>();
@@ -119,6 +124,25 @@ namespace EtgMultiplayer
             return AuthoredAudioNativeSetSwitch(AuthoredAudioSwitchGroup, state, target);
         }
 
+        private string AuthoredAudioEnemySwitch(AuthoredAudioDeliveryWire.Frame frame)
+        {
+            EnemyState owner;
+            if (enemyStates.TryGetValue(frame.OwnerId, out owner) && owner.floor == myFloor
+                && owner.guid == frame.Guid && owner.actor != null)
+            {
+                string liveSwitch = owner.actor.EnemySwitchState;
+                if (!string.IsNullOrEmpty(liveSwitch)) return liveSwitch;
+            }
+            string prefabSwitch;
+            if (!authoredAudioEnemySwitches.TryGetValue(frame.Guid, out prefabSwitch))
+            {
+                AIActor template = EnemyDatabase.GetOrLoadByGuid(frame.Guid);
+                if (template != null)
+                    authoredAudioEnemySwitches[frame.Guid] = prefabSwitch = template.EnemySwitchState;
+            }
+            return prefabSwitch;
+        }
+
         // Bounded once-per-end (or once-per-scope) duck recovery: the native lower/stop pair is
         // the only real mixer state, so a retired lease that never saw its stop must not leave the
         // receiving machine's mix lowered forever.
@@ -134,23 +158,34 @@ namespace EtgMultiplayer
         private void StopClientAuthoredAudioForEnemy(ushort ownerId, string stopEvent, string stopEvent2)
         {
             if (authoredAudioPlaybackEmitters.Count == 0) return;
-            foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackEmitters.Values)
+            object lease = authoredAudioPlaybackLease;
+            bool wasBusy = authoredAudioPlaybackBusy;
+            authoredAudioPlaybackBusy = true;
+            try
             {
-                if (emitter == null || emitter.ownerId != ownerId || emitter.gameObject == null) continue;
-                try
+                foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackEmitters.Values)
                 {
-                    if (stopEvent != null) AkSoundEngine.PostEvent(stopEvent, emitter.gameObject);
-                    if (stopEvent2 != null) AkSoundEngine.PostEvent(stopEvent2, emitter.gameObject);
-                    AkSoundEngine.PostEvent("Stop_ENM_attack_cancel_01", emitter.gameObject);
-                    AkSoundEngine.StopAll(emitter.gameObject);
+                    if (emitter == null || emitter.ownerId != ownerId || emitter.gameObject == null) continue;
+                    try
+                    {
+                        if (stopEvent != null) AkSoundEngine.PostEvent(stopEvent, emitter.gameObject);
+                        if (stopEvent2 != null) AkSoundEngine.PostEvent(stopEvent2, emitter.gameObject);
+                        AkSoundEngine.PostEvent("Stop_ENM_attack_cancel_01", emitter.gameObject);
+                        AkSoundEngine.StopAll(emitter.gameObject);
+                    }
+                    catch (Exception) { }
+                    if (!object.ReferenceEquals(lease, authoredAudioPlaybackLease)) break;
                 }
-                catch (Exception) { }
             }
+            finally { authoredAudioPlaybackBusy = wasBusy; }
         }
 
         private void ClearAuthoredAudioPlayback()
         {
             authoredAudioPlaybackLease = new object();
+            while (authoredAudioPlaybackIdle.Count != 0)
+                UnityEngine.Object.Destroy(authoredAudioPlaybackIdle.Pop());
+            authoredAudioEnemySwitches.Clear();
             authoredAudioPlaybackRetrySequence = 0;
             authoredAudioPlaybackRetryCount = 0;
             // A rebound stream must not inherit anything from the old one: not a held frame of
@@ -196,7 +231,10 @@ namespace EtgMultiplayer
                                     continue;
                                 emitter.unregistered = true;
                             }
-                            UnityEngine.Object.Destroy(emitter.gameObject);
+                            if (emitter.unregistered && object.ReferenceEquals(emitter.recycleLease, authoredAudioPlaybackLease)
+                                && authoredAudioPlaybackIdle.Count < AuthoredAudioPlaybackIdleLimit)
+                                authoredAudioPlaybackIdle.Push(emitter.gameObject);
+                            else UnityEngine.Object.Destroy(emitter.gameObject);
                         }
                         authoredAudioPlaybackCleanup.RemoveAt(--index);
                     }
@@ -461,10 +499,15 @@ namespace EtgMultiplayer
                     >= AuthoredAudioPlaybackEmitterLimit)
                     return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
                 emitter = new AuthoredAudioPlaybackEmitter {
-                    gameObject = frame.Site == 6 ? null
-                        : new GameObject("EtgmAudio_" + stream + "_" + frame.EmitterLease),
-                    ownerLease = frame.OwnerLease, ownerId = frame.OwnerId, guid = frame.Guid, site = frame.Site,
-                    duckLowered = false };
+                    ownerLease = frame.OwnerLease, ownerId = frame.OwnerId, guid = frame.Guid, site = frame.Site };
+                if (frame.Site != 6)
+                {
+                    string name = "EtgmAudio_" + stream + "_" + frame.EmitterLease;
+                    if (frame.Site <= 4 && authoredAudioPlaybackIdle.Count != 0)
+                        emitter.gameObject = authoredAudioPlaybackIdle.Pop();
+                    if (emitter.gameObject == null) emitter.gameObject = new GameObject(name);
+                    else emitter.gameObject.name = name;
+                }
                 authoredAudioPlaybackEmitters.Add(frame.EmitterLease, emitter);
                 if (emitter.gameObject != null)
                 {
@@ -520,6 +563,7 @@ namespace EtgMultiplayer
             {
                 if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
                 AuthoredAudioPlaybackDuckRecover(ref emitter.duckLowered);
+                if (emitter.playedEnemySwitchEvent) emitter.recycleLease = lease;
                 QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
                 return true;
             }
@@ -556,19 +600,22 @@ namespace EtgMultiplayer
                 0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success)
                 return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
             if (!AuthoredAudioPlaybackCurrent(lease, stream)) return AbandonAuthoredAudioPlayback(held);
-            if (frame.Kind == AuthoredAudioDeliveryWire.Event && frame.Site <= 4
+            bool enemySwitchEvent = frame.Kind == AuthoredAudioDeliveryWire.Event && frame.Site <= 4
                 && (string.Equals(frame.Name, "Play_ENM_hurt", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(frame.Name, "Play_ENM_death", StringComparison.OrdinalIgnoreCase)))
+                    || string.Equals(frame.Name, "Play_ENM_death", StringComparison.OrdinalIgnoreCase));
+            if (enemySwitchEvent)
             {
-                AIActor template = EnemyDatabase.GetOrLoadByGuid(frame.Guid);
-                if (template != null && !string.IsNullOrEmpty(template.EnemySwitchState)
-                    && AkSoundEngine.SetSwitch("CHR_Enemy", template.EnemySwitchState, emitter.gameObject)
-                        != AKRESULT.AK_Success)
+                string enemySwitch = AuthoredAudioEnemySwitch(frame);
+                bool applied = string.IsNullOrEmpty(enemySwitch)
+                    || AkSoundEngine.SetSwitch("CHR_Enemy", enemySwitch, emitter.gameObject) == AKRESULT.AK_Success;
+                if (!object.ReferenceEquals(lease, authoredAudioPlaybackLease)) return AbandonAuthoredAudioPlayback(held);
+                if (!applied)
                     return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
             }
             // Once PostEvent is entered its outcome can be indeterminate. Never retry it blindly.
             if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
             if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;
+            if (enemySwitchEvent) emitter.playedEnemySwitchEvent = true;
             emitter.postAttempted = true;
             AuthoredAudioPlaybackPostEvent(frame.Name,
                 frame.Site == 3 && frame.Name == "Play_OBJ_crystal_shatter_01"

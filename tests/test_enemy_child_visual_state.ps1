@@ -46,7 +46,14 @@ public void SetFrame(int frame, bool events) {
 }
 '@)
     $boundary = $boundary.Replace('shownFrame = (int)clipTime;', 'SetFrame(Math.Min((int)clipTime, clip.frames.Length - 1), false);')
-    $dependencies = "using System;`n$boundary`nnamespace EtgMultiplayer {`n"
+    $dependencies = @"
+using System;
+$boundary
+namespace UnityEngine {
+    public static class Shader { public static int PropertyToID(string name) { return name == "_EmissivePower" ? 1 : 0; } }
+}
+namespace EtgMultiplayer {
+"@
     $protocol = Product 'EtgMultiplayerProtocol.cs'
     $dependencies += "public static class WireProtocol {`n"
     foreach ($name in 'Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload') {
@@ -59,6 +66,16 @@ public void SetFrame(int frame, bool events) {
         $dependencies += "}`n"
     }
     $dependencies += "}`n"
+    $visibility = [regex]::Match((Product 'EtgMultiplayerMod.cs'), '(?ms)^        private void ApplyEnemyChildVisibility\([^)]*\).*?^        \}')
+    $dependencies += @"
+namespace EtgMultiplayer {
+    using System.Collections.Generic;
+    using UnityEngine;
+    public partial class EtgMultiplayerPlugin {
+$($visibility.Value)
+    }
+}
+"@
     $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'EnemyChildVisualStateTests.cs'))
     if ($NativeRoot) {
         $native = [IO.File]::ReadAllText((Join-Path $NativeRoot 'tk2dBaseSprite.cs'))

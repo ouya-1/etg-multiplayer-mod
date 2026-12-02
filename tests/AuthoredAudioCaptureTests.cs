@@ -318,7 +318,23 @@ namespace EtgMultiplayer
             public string guid;
             public object authoredAudioLease = new object();
         }
-        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private sealed class FixtureEnemyRoster : Dictionary<int, EnemyState>
+        {
+            public int lookups, enumerations;
+
+            public new bool TryGetValue(int id, out EnemyState state)
+            {
+                lookups++;
+                return base.TryGetValue(id, out state);
+            }
+
+            public new Dictionary<int, EnemyState>.Enumerator GetEnumerator()
+            {
+                enumerations++;
+                return base.GetEnumerator();
+            }
+        }
+        private readonly FixtureEnemyRoster enemyStates = new FixtureEnemyRoster();
         private sealed class EnemyChildSlotTable { public string[] paths; }
         private EnemyChildSlotTable EnemyChildTableFor(string guid)
         {
@@ -330,9 +346,9 @@ namespace EtgMultiplayer
         {
             return child.parent == root ? child.gameObject.name + "#0" : null;
         }
-        public void FixtureEnemy(int id, AIActor actor, int floor)
+        public void FixtureEnemy(int id, AIActor actor, int floor, string guid = null)
         {
-            enemyStates[id] = new EnemyState { actor = actor, floor = floor, guid = "resource_" + id };
+            enemyStates[id] = new EnemyState { actor = actor, floor = floor, guid = guid ?? "resource_" + id };
         }
         public void FixtureRemoveEnemy(int id) { enemyStates.Remove(id); }
     }

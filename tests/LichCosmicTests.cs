@@ -117,6 +117,8 @@ namespace EtgMultiplayer
         private bool sessionStarted = true;
         private const byte ProtocolRevision = 212;
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly Dictionary<int, EnemyState> hostBossCandidates = new Dictionary<int, EnemyState>();
+        private bool HasLiveBosses { get { return hostBossCandidates.Count != 0; } }
         private readonly List<byte[]> sent = new List<byte[]>();
 
         private static void Check(bool value, string label)
@@ -186,6 +188,7 @@ namespace EtgMultiplayer
 
             AIActor host = CosmicActor("cosmic");
             enemyStates[7] = new EnemyState { actor = host };
+            hostBossCandidates[7] = enemyStates[7];
             TickLichCosmic(0f);
             Check(sent.Count == 1 && LichCosmicWire.IsActive(sent[0])
                 && LichCosmicWire.ReadShader(sent[0]) == "Brave/PlayerShaderEevee"
@@ -202,6 +205,7 @@ namespace EtgMultiplayer
             Check(sent.Count == 2, "ordinary jammed is not captured");
             AIActor normal = OrdinaryActor("Sprites/Default");
             enemyStates[9] = new EnemyState { actor = normal };
+            hostBossCandidates[9] = enemyStates[9];
             TickLichCosmic(6f);
             Check(sent.Count == 2, "ordinary lich is not captured");
 

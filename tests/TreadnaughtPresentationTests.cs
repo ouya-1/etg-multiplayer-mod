@@ -202,6 +202,8 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = WireProtocol.Revision;
         private sealed class EnemyState { public AIActor actor; public int floor = 7; public bool visible = true; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly Dictionary<int, EnemyState> hostBossCandidates = new Dictionary<int, EnemyState>();
+        private bool HasLiveBosses { get { return hostBossCandidates.Count != 0; } }
         private readonly HashSet<int> tombstones = new HashSet<int>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly List<string> logs = new List<string>();
@@ -233,7 +235,9 @@ namespace EtgMultiplayer
             var exhaust = new GameObject("exhaust"); exhaust.transform.parent = go.transform;
             exhaust.GetComponent<Renderer>().sharedMaterial = Material("exhaust-material");
             var system = exhaust.AddComponent<ParticleSystem>(); tank.SetExhaust(new[] { system });
-            enemyStates[id] = new EnemyState { actor = actor }; return tank;
+            enemyStates[id] = new EnemyState { actor = actor };
+            if (hosting) hostBossCandidates[id] = enemyStates[id];
+            return tank;
         }
         private static tk2dSprite NativeSprite(GameObject prefab, string suffix)
         {

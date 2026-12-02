@@ -7,6 +7,18 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private struct ClientBossPlayCandidate
+        {
+            public EnemyState state;
+            public DemonWallController wall;
+            public DraGunController dragun;
+            public AgunimIntroDoer agunim;
+            public HighPriestIntroDoer highPriest;
+        }
+
+        private readonly Dictionary<int, ClientBossPlayCandidate> clientBossPlayCandidates =
+            new Dictionary<int, ClientBossPlayCandidate>();
+        private readonly Dictionary<int, EnemyState> clientGunjurerSpins = new Dictionary<int, EnemyState>();
         private AdditionalBraveLight clientDragunSpotlight;
         private GameObject clientDragunSpotlightSprite;
         private float clientDragunSpotlightElapsed;
@@ -21,6 +33,36 @@ namespace EtgMultiplayer
         private bool clientAgunimCameraApplied, clientAgunimSavedPreventAimLook;
         private GameObject clientAgunimFocusPoint;
         private RoomHandler clientAgunimTorchesClearedRoom;
+
+        private void TrackClientBossPlayCandidate(EnemyState state)
+        {
+            AIActor actor = state.actor;
+            var candidate = new ClientBossPlayCandidate {
+                state = state,
+                wall = actor.GetComponent<DemonWallController>(),
+                dragun = actor.GetComponent<DraGunController>(),
+                agunim = actor.GetComponent<AgunimIntroDoer>(),
+                highPriest = actor.GetComponent<HighPriestIntroDoer>()
+            };
+            if (candidate.wall != null || candidate.dragun != null
+                || candidate.agunim != null || candidate.highPriest != null)
+                clientBossPlayCandidates[state.wireId] = candidate;
+            else clientBossPlayCandidates.Remove(state.wireId);
+            TrackClientGunjurerSpin(state.wireId, state);
+        }
+
+        private void DropClientSpecialEnemyReplica(int id)
+        {
+            clientBossPlayCandidates.Remove(id);
+            clientGunjurerSpins.Remove(id);
+        }
+
+        private void TrackClientGunjurerSpin(int id, EnemyState state)
+        {
+            if (!state.wizardSpinCharmed && (state.wizardSpinPhase == 1 || state.wizardSpinPhase == 2))
+                clientGunjurerSpins[id] = state;
+            else clientGunjurerSpins.Remove(id);
+        }
 
         internal static bool ShouldMeduziStoneWaveHit(Vector2 playerCenter, float facingDegrees,
             Vector2 waveCenter, float prevWaveDist, float currentRadius)
@@ -290,7 +332,8 @@ namespace EtgMultiplayer
 
         private void TickClientDemonWallPlay(GameManager gm)
         {
-            if (!IsClient || !sessionStarted || gm == null || gm.IsLoadingLevel || gm.IsPaused || clientBossIntro)
+            if (clientBossPlayCandidates.Count == 0 || !IsClient || !sessionStarted
+                || gm == null || gm.IsLoadingLevel || gm.IsPaused || clientBossIntro)
             {
                 ClearClientDemonWallPlay();
                 return;
@@ -305,12 +348,13 @@ namespace EtgMultiplayer
             }
 
             AIActor wall = null;
-            foreach (EnemyState st in enemyStates.Values)
+            foreach (ClientBossPlayCandidate candidate in clientBossPlayCandidates.Values)
             {
-                if (st == null || st.actor == null || st.floor != myFloor || !st.actor.gameObject.activeInHierarchy
+                if (candidate.wall == null) continue;
+                EnemyState st = candidate.state;
+                if (st.actor == null || st.floor != myFloor || !st.actor.gameObject.activeInHierarchy
                     || st.actor.healthHaver == null || st.actor.healthHaver.IsDead || st.actor.IsGone)
                     continue;
-                if (st.actor.GetComponent<DemonWallController>() == null) continue;
                 if (st.actor.ParentRoom == player.CurrentRoom || HasActiveBossFrameInRoom(player.CurrentRoom))
                 {
                     wall = st.actor;
@@ -429,7 +473,8 @@ namespace EtgMultiplayer
 
         private void TickClientBossArenaPlay(GameManager gm)
         {
-            if (!IsClient || !sessionStarted || gm == null || gm.IsLoadingLevel || gm.IsPaused || clientBossIntro)
+            if (clientBossPlayCandidates.Count == 0 || !IsClient || !sessionStarted
+                || gm == null || gm.IsLoadingLevel || gm.IsPaused || clientBossIntro)
             {
                 ClearClientBossArenaPlay();
                 return;
@@ -448,15 +493,16 @@ namespace EtgMultiplayer
             bool hasMinY = false, hasMaxY = false, matchedAgunim = false;
             int minY = 0, maxY = 0;
 
-            foreach (EnemyState st in enemyStates.Values)
+            foreach (ClientBossPlayCandidate candidate in clientBossPlayCandidates.Values)
             {
-                if (st == null || st.actor == null || st.floor != myFloor || !st.actor.gameObject.activeInHierarchy
+                EnemyState st = candidate.state;
+                if (st.actor == null || st.floor != myFloor || !st.actor.gameObject.activeInHierarchy
                     || st.actor.healthHaver == null || st.actor.healthHaver.IsDead || st.actor.IsGone)
                     continue;
                 AIActor actor = st.actor;
                 if (actor.ParentRoom != room && !hasBossFrame) continue;
 
-                if (actor.GetComponent<DraGunController>() != null)
+                if (candidate.dragun != null)
                 {
                     if (!hasBossBar) continue;
                     hasMinY = true;
@@ -466,7 +512,7 @@ namespace EtgMultiplayer
                     break;
                 }
 
-                AgunimIntroDoer agunim = actor.GetComponent<AgunimIntroDoer>();
+                AgunimIntroDoer agunim = candidate.agunim;
                 if (agunim != null && hasBossFrame)
                 {
                     matchedAgunim = true;
@@ -496,7 +542,7 @@ namespace EtgMultiplayer
                     break;
                 }
 
-                if (actor.GetComponent<HighPriestIntroDoer>() != null && hasBossFrame)
+                if (candidate.highPriest != null && hasBossFrame)
                 {
                     hasMinY = true;
                     minY = room.area.basePosition.y * 16 + 8;
@@ -577,9 +623,9 @@ namespace EtgMultiplayer
 
         private void TickClientGunjurerBulletAbsorb()
         {
-            if (!IsClient || !sessionStarted || !GameManager.HasInstance) return;
+            if (clientGunjurerSpins.Count == 0 || !IsClient || !sessionStarted || !GameManager.HasInstance) return;
             GameManager gm = GameManager.Instance;
-            if (gm.IsLoadingLevel || gm.IsPaused || enemyStates.Count == 0) return;
+            if (gm.IsLoadingLevel || gm.IsPaused) return;
 
             for (int i = StaticReferenceManager.AllProjectiles.Count - 1; i >= 0; i--)
             {
@@ -591,12 +637,11 @@ namespace EtgMultiplayer
                 if (owner == null || IsNetworkGhost(owner)) continue;
                 Vector2 bulletPos = p.specRigidbody.UnitCenter;
 
-                foreach (EnemyState st in enemyStates.Values)
+                foreach (EnemyState st in clientGunjurerSpins.Values)
                 {
-                    AIActor actor = st != null ? st.actor : null;
+                    AIActor actor = st.actor;
                     if (actor == null || st.floor != myFloor || !actor.gameObject.activeInHierarchy
-                        || actor.healthHaver == null || actor.healthHaver.IsDead || actor.IsGone
-                        || st.wizardSpinCharmed || (st.wizardSpinPhase != 1 && st.wizardSpinPhase != 2))
+                        || actor.healthHaver == null || actor.healthHaver.IsDead || actor.IsGone)
                         continue;
                     WizardSpinShootBehavior wiz = FindBehavior<WizardSpinShootBehavior>(actor.behaviorSpeculator);
                     if (wiz == null) continue;

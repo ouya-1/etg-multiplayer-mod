@@ -14,6 +14,7 @@ namespace UnityEngine
     }
     public sealed class GameObject : Object { }
     public sealed class Transform { public Vector3 position; }
+    public struct Rect { }
     public struct Vector2
     {
         public float x, y;
@@ -83,7 +84,8 @@ namespace EtgMultiplayer
             replayedState = state;
         }
         private void LogBoth(string text) { throw new InvalidOperationException("Unexpected nonempty tick"); }
-        private bool EnemyReplicaParked(EnemyState state) { throw new InvalidOperationException(); }
+        private bool LocalGameplayViewport(out Rect bounds) { bounds = new Rect(); return false; }
+        private bool EnemyReplicaParked(EnemyState state, Rect local, bool hasViewport) { throw new InvalidOperationException(); }
         private bool EnemyReplicaHeldByOutage(float age) { throw new InvalidOperationException(); }
         private void ApplyEnemyPresence(EnemyState state) { throw new InvalidOperationException(); }
         private Vector3 InterpEnemyHistory(EnemyState state, float interval) { throw new InvalidOperationException(); }

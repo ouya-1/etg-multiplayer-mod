@@ -35,6 +35,7 @@ namespace EtgMultiplayer
             Time.unscaledTime = 10;
             var plugin = new EtgMultiplayerPlugin { IsClient = client, hosting = !client };
             plugin.enemyStates[0] = new EnemyState { actor = CannonActor() };
+            if (!client) plugin.RegisterChargeCandidate(0, plugin.enemyStates[0]);
             Instance = plugin;
             return plugin;
         }

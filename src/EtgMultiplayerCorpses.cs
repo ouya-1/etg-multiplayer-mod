@@ -195,10 +195,21 @@ namespace EtgMultiplayer
                 TickCorpseKickReports(dt);
                 return;
             }
+            corpseSendTimer += dt;
+            bool corpseDue = corpseSendTimer >= CorpseSendInterval;
+            // #412：正在演死亡剪辑的本体每帧都在被击退推动（实测 die 帧之间单帧位移约 1 单位），
+            // 而尸体通道是 10 Hz —— 那样每一帧都会有最多一个采样间隔的残差。这一路单独每帧发，
+            // 仍复用同一条记录格式与同一条包，只是不受 `CorpseSendInterval` 节流。
+            if (!corpseDue)
+            {
+                SendDyingBodyPositions();
+                return;
+            }
+            corpseSendTimer = 0f;
+            if (corpseClaims.Count > 0 || corpseBoundObjects.Count > 0) FillCorpseScan();
             // 认领：把刚出现的、位置对得上的那一具绑到实体 id 上（一具只绑一次）。
             if (corpseClaims.Count > 0)
             {
-                FillCorpseScan();
                 for (int c = corpseClaims.Count - 1; c >= 0; c--)
                 {
                     CorpseClaim claim = corpseClaims[c];
@@ -215,6 +226,7 @@ namespace EtgMultiplayer
                         corpseEntityByInstance[instance] = claim.entityId;
                         corpseBoundObjects[instance] = go;
                         corpseObjectByEntity[claim.entityId] = go;
+                        RegisterGullOutroSource(claim.entityId, go);
                         corpseClaims.RemoveAt(c);
                         corpseClaimsBound++;
                         break;
@@ -224,7 +236,6 @@ namespace EtgMultiplayer
             // 移除：绑定的那一具"没了"（被销毁，或被移出注册表）就排队一条移除发给其余端。
             if (corpseBoundObjects.Count > 0)
             {
-                FillCorpseScan();
                 corpseRemoveScratch.Clear();
                 foreach (KeyValuePair<int, GameObject> kv in corpseBoundObjects)
                 {
@@ -255,14 +266,7 @@ namespace EtgMultiplayer
                     corpseLastSample.Remove(instance);
                 }
             }
-            corpseSendTimer += dt;
-            bool corpseDue = corpseSendTimer >= CorpseSendInterval;
-            if (corpseDue) corpseSendTimer = 0f;
-            // #412：正在演死亡剪辑的本体每帧都在被击退推动（实测 die 帧之间单帧位移约 1 单位），
-            // 而尸体通道是 10 Hz —— 那样每一帧都会有最多一个采样间隔的残差。这一路单独每帧发，
-            // 仍复用同一条记录格式与同一条包，只是不受 `CorpseSendInterval` 节流。
             SendDyingBodyPositions();
-            if (!corpseDue) return;
             SendCorpseRemovals();
             corpseRemovalResendTimer += CorpseSendInterval;
             if (corpseRemovalResendTimer >= CorpseRemovalResendPeriod)

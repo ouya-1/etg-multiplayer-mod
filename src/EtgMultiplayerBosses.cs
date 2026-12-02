@@ -2088,6 +2088,10 @@ namespace EtgMultiplayer
         }
         private float bossBarHostDiagAt = -99f;
         private string bossBarDiagLast = "";
+        private static readonly FieldInfo BossBarHealthHaversField =
+            AccessTools.Field(typeof(GameUIBossHealthController), "m_healthHavers");
+        private static readonly FieldInfo BossBarActiveField =
+            AccessTools.Field(typeof(GameUIBossHealthController), "m_barsActive");
         private void LogBossBarDiag(string why, int visibleCount)
         {
             GameUIRoot ui = GameUIRoot.Instance;
@@ -2115,10 +2119,10 @@ namespace EtgMultiplayer
             if (c == null) return "null";
             try
             {
-                FieldInfo havers = AccessTools.Field(typeof(GameUIBossHealthController), "m_healthHavers");
-                FieldInfo bars = AccessTools.Field(typeof(GameUIBossHealthController), "m_barsActive");
-                System.Collections.IList h = havers == null ? null : havers.GetValue(c) as System.Collections.IList;
-                System.Collections.IList b = bars == null ? null : bars.GetValue(c) as System.Collections.IList;
+                System.Collections.IList h = BossBarHealthHaversField == null ? null
+                    : BossBarHealthHaversField.GetValue(c) as System.Collections.IList;
+                System.Collections.IList b = BossBarActiveField == null ? null
+                    : BossBarActiveField.GetValue(c) as System.Collections.IList;
                 // #621：原生 `LateUpdate` 用的是 `m_healthHavers` 里的那一具，
                 // 而产品自己的 `bossBarHealth` 字典可能是别的对象。这两者不一致时
                 // "hp 看起来正常但 active 恒 0" 就会出现 —— 所以直接读原生那份的数值。
@@ -2162,10 +2166,16 @@ namespace EtgMultiplayer
 
         private void UpdateClientBossBars(List<HealthHaver> visible, RoomHandler room, string signature)
         {
+            if (visible.Count == 0 && bossBarHealth.Count == 0)
+            {
+                bossBarRoom = room;
+                bossBarSignature = "";
+                return;
+            }
             if (GameUIRoot.Instance == null) { LogBossBarDiag("no-uiroot", visible.Count); return; }
             bossBarUpdates++;
             // #621：`BOSS-BAR` 只在值变化时打印，所以它只能回答「曾经点亮」，
-            // 回答不了「亮着的时间占多少」。这两个计数逐帧累加、放在所有提前返回之前，
+            // 回答不了「亮着的时间占多少」。有当前或上一帧的血条时逐帧计数，
             // 直接给出「血条亮着」与「该有血条」两类帧数。
             BossBarCountFrames(visible.Count);
             bool removalsOnly = room == bossBarRoom;
@@ -2313,6 +2323,8 @@ namespace EtgMultiplayer
             bossHostSpotlight = false;
             bossHostBlankLimited = false;
             ClearClientDragunSpotlight();
+            clientBossPlayCandidates.Clear();
+            clientGunjurerSpins.Clear();
             ClearClientDemonWallPlay();
             ClearClientBossArenaPlay();
             ClearClientBossBlankLimiter();

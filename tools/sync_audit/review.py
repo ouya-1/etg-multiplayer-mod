@@ -112,12 +112,14 @@ def mimic_intro_state(sources):
             "EtgMultiplayerCannonbalrogEyes.cs": ('if (name == "intro_shoot") { plugin.ObserveMimicIntro(id, actor); return; }',),
             "EtgMultiplayerBeholsterCharge.cs": (
                 "DiscoverChargeSources(owner, owner.mimicIntroPool, BeholsterChargeWire.MimicIntro);",
-                "kind == BeholsterChargeWire.MimicIntro ? MimicIntroPool(view.actor)",
-                "TrackMimicIntroOwners();"),
+                "kind == BeholsterChargeWire.MimicIntro ? MimicIntroPool(view.actor)"),
             "EtgMultiplayerBeholsterChargeWire.cs": ("MimicIntro = 6", "&& sprite.Kind != MimicIntro"),
         }
         state = "candidate_handled" if all(marker in sources.get(name, "") for name, parts in markers.items()
                                           for marker in parts) else "unrecognized"
+        if not ("TrackMimicIntroOwners();" in visual or ("TrackChargeCandidates();" in visual
+                and "TrackMimicIntroOwner(id, actor);" in capture)):
+            state = "unrecognized"
         if ".PlayVfx(" in capture or "AnimationEventTriggered(" in capture:
             state = "unrecognized"
     return {"ruleVersion": 1, "state": state, "verificationCeiling": "source_evidence",

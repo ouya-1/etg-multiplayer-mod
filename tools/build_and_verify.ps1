@@ -1,0 +1,28 @@
+#requires -Version 7.0
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$game = Split-Path -Parent $project
+$pwsh = Join-Path $PSHOME 'pwsh.exe'
+& $pwsh -NoProfile -NonInteractive -File (Join-Path $project 'build_and_run.ps1') -BuildOnly
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$suites = @(
+    'forge_hammer_product', 'compat_beam_relay', 'boss_intro_selection', 'boss_intro_native_il',
+    'boss_assembly_behavior', 'boss_assembly_doors', 'boss_boarding_ownership', 'past_scene_outcome',
+    'past_scene_send_states', 'past_scene_bursts', 'floor5_past_perf_cache', 'scene_assets_2105',
+    'environment_trap_index', 'sewer_perf_latency_fix', 'state_frame_coalesce', 'simple_packet_range',
+    'packet_range_2096', 'version_badge'
+)
+$failed = @()
+foreach ($suite in $suites) {
+    $arguments = @()
+    if ($suite -in 'past_scene_outcome', 'past_scene_send_states', 'past_scene_bursts') {
+        $arguments = @('-OutputDirectory', (Join-Path $env:TEMP ("etgm-$suite-" + [guid]::NewGuid().ToString('N'))))
+    }
+    if ($suite -eq 'packet_range_2096') { $arguments = @('-GameRoot', $game) }
+    Write-Output "RUN test_$suite"
+    & $pwsh -NoProfile -NonInteractive -File (Join-Path $project "tests/test_$suite.ps1") @arguments
+    if ($LASTEXITCODE -ne 0) { $failed += $suite }
+}
+Write-Output ("Core offline suites: {0}/{1} passed" -f ($suites.Count - $failed.Count), $suites.Count)
+if ($failed.Count) { throw "Failed suites: $($failed -join ', ')" }

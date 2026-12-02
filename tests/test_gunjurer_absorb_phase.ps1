@@ -24,11 +24,15 @@ $pieces.Add('using System; using System.Collections.Generic; using System.Reflec
 foreach ($field in $formTree.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]
 }) { $pieces.Add($field.ToString()) }
+foreach ($field in $specialTree.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Declaration.Variables[0].Identifier.ValueText -ceq 'clientGunjurerSpins'
+}) { $pieces.Add($field.ToString()) }
 foreach ($selection in @(
-    @{ Tree=$formTree; Names=@('FieldOf', 'ReadEnemyForm', 'FindBehavior', 'Scan', 'ScanGroup', 'IntOf',
+    @{ Tree=$formTree; Names=@('FieldOf', 'ResolveEnemyForm', 'ReadEnemyForm', 'FindBehavior', 'Scan', 'ScanGroup', 'IntOf',
         'BoolOf', 'go_IsGone', 'go_Collides', 'TickEnemyForm', 'FlushEnemyForm', 'HandleEnemyForm',
         'ApplyEnemyForm', 'ClearEnemyForm') },
-    @{ Tree=$specialTree; Names=@('TickClientGunjurerBulletAbsorb', 'IsWithinGunjurerCatchRadius') }
+    @{ Tree=$specialTree; Names=@('TrackClientGunjurerSpin', 'TickClientGunjurerBulletAbsorb', 'IsWithinGunjurerCatchRadius') }
 )) {
     foreach ($name in $selection.Names) {
         $methods = @($selection.Tree.DescendantNodes() | Where-Object {

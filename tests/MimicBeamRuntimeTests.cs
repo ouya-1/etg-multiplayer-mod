@@ -259,7 +259,7 @@ namespace EtgMultiplayer
         {
             public AIActor actor;
             public int floor = 7;
-            public bool visible = true, gunHidden;
+            public bool visible = true, gunHidden, hasCapturedBeam;
         }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly HashSet<int> tombstones = new HashSet<int>();
@@ -311,6 +311,7 @@ namespace EtgMultiplayer
             AIActor actor = new GameObject("enemy-" + id).AddComponent<AIActor>();
             actor.transform.position = new Vector3(x, y, 3f);
             enemyStates[id] = new EnemyState { actor = actor };
+            if (hosting) RegisterMimicBeamOwner(id, enemyStates[id]);
             return actor;
         }
         // A native-authority stand-in: an AIActor plus AIBeamShooter whose LaserBeam

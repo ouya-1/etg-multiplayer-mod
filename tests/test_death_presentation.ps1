@@ -75,6 +75,8 @@ try {
     $declarations += 'private void SendPresentationSlice(byte[] pkt) { ' + (($writeCalls | ForEach-Object ToFullString) -join "`n") + ' }'
     $declarations += 'private void ReceivePresentationSlice(Peer peer, byte[] data) { ' + (($readCalls | ForEach-Object ToFullString) -join "`n") + ' }'
     $mod = Plugin-Members 'EtgMultiplayerMod.cs'
+    $declarations += $mod | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'RemoteSpecialFlagsId' } |
+        ForEach-Object ToFullString
     $validator = @($mod | Where-Object { $_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq 'IsCompletePacket' })[0]
     $poseSection = @($validator.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and

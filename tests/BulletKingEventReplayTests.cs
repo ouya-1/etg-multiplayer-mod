@@ -101,7 +101,7 @@ namespace UnityEngine
     public class Renderer { public bool enabled; }
     public class WaitForSeconds { public float delay; public WaitForSeconds(float delay) { this.delay = delay; } }
     public struct Color { public float r, g, b, a; }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static int frameCount; }
     public struct Vector2
     {
         public float x, y;
@@ -301,6 +301,7 @@ namespace EtgMultiplayer
                         float delay = ((WaitForSeconds)host.scheduled[0].Current).delay;
                         late.workGovernor.EndFrame(Time.unscaledTime * 1000, delay * 1000);
                         Time.unscaledTime += delay;
+                        Time.frameCount++;
                         late.workGovernor.BeginFrame(Time.unscaledTime * 1000);
                         if (quota)
                             for (int j = 0; j < 2; j++)
@@ -328,6 +329,7 @@ namespace EtgMultiplayer
                 GameManager.Instance.PrimaryPlayer.IsFalling = false;
                 late.workGovernor.EndFrame(Time.unscaledTime * 1000, 100);
                 Time.unscaledTime += .016f;
+                Time.frameCount++;
                 late.workGovernor.BeginFrame(Time.unscaledTime * 1000);
                 late.DrainForTest();
                 var replica = late.enemyStates[0].actor.gameObject.toadie;
@@ -367,6 +369,7 @@ namespace EtgMultiplayer
                 birthState.guid = scenario == "new-prefab" ? BulletKingToadieWire.AngryToadieGuid : BulletKingToadieWire.ToadieGuid;
                 birthState.sampleSeq++;
                 GameManager.Instance.PrimaryPlayer.IsFalling = false;
+                Time.frameCount++;
                 late.workGovernor.BeginFrame(0);
                 late.ReceiveForTest(host.BuildEnemyDefinition(0, birthState));
                 if (scenario == "tombstone")

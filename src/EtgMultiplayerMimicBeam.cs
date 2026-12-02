@@ -34,6 +34,13 @@ namespace EtgMultiplayer
                 || actor.GetComponent<AIBeamShooter>() != null);
         }
 
+        private void RegisterMimicBeamOwner(int id, EnemyState state)
+        {
+            state.hasCapturedBeam = HasCapturedEnemyBeam(state.actor);
+            if (state.hasCapturedBeam) hostMimicBeamCandidates.Add(id);
+            else hostMimicBeamCandidates.Remove(id);
+        }
+
         // The mimic's beam uses VFX_Enemy_Collection. We resolve it client-side through
         // the reachable `Global VFX/VFX_LaserSight_Enemy` resource (whose own tiled
         // sprite shares that collection) purely to obtain the AUTHORED sprite
@@ -113,6 +120,7 @@ namespace EtgMultiplayer
             public readonly Dictionary<uint, string> collectionNames = new Dictionary<uint, string>();
         }
 
+        private readonly HashSet<int> hostMimicBeamCandidates = new HashSet<int>();
         private readonly Dictionary<int, HostMimicBeam> hostMimicBeams = new Dictionary<int, HostMimicBeam>();
         private readonly Dictionary<AIBeamShooter, int> hostMimicBeamShooters = new Dictionary<AIBeamShooter, int>();
         private readonly Dictionary<ulong, MimicBeamPending> mimicBeamPending = new Dictionary<ulong, MimicBeamPending>();
@@ -173,8 +181,7 @@ namespace EtgMultiplayer
 
         private void ObserveMimicBeam(AIBeamShooter shooter)
         {
-            if (shooter == null || !sessionStarted || !CanCreateEnemyDummies()) return;
-            if (IsClient || !hosting) return;
+            if (shooter == null || !sessionStarted || IsClient || !hosting) return;
             AIActor actor = shooter.aiActor;
             if (actor == null) return;
             // MetalGearRat shooters [1..4] belong to EtgMultiplayerEnemyBeamHold; capture only [0] (FastBeam).
@@ -200,12 +207,20 @@ namespace EtgMultiplayer
         // than lingering, so a stopped/ dead shooter never leaves a ghost beam.
         public void CaptureMimicBeam(int id, AIActor actor, AIBeamShooter shooter, Component beam)
         {
-            if (!sessionStarted || !CanCreateEnemyDummies() || IsClient || !hosting) return;
+            if (!sessionStarted || IsClient || !hosting) return;
             if (actor == null || id < 0 || id > ushort.MaxValue) return;
             int floor = myFloor;
             EnemyState state;
             if (enemyStates.TryGetValue(id, out state)) floor = state.floor;
             if (floor != hostFloorCounter) return;
+
+            bool capturedOwner = HasCapturedEnemyBeam(actor);
+            if (capturedOwner && state != null && state.actor == actor && !state.hasCapturedBeam)
+            {
+                state.hasCapturedBeam = true;
+                hostMimicBeamCandidates.Add(id);
+            }
+            if (!CanCreateEnemyDummies()) return;
 
             int beamId = id;
             if (shooter != null && !hostMimicBeamShooters.TryGetValue(shooter, out beamId))
@@ -216,7 +231,7 @@ namespace EtgMultiplayer
             }
             HostMimicBeam host;
             bool tracked = hostMimicBeams.TryGetValue(beamId, out host);
-            bool alive = HasCapturedEnemyBeam(actor) && actor.CompanionOwner == null
+            bool alive = capturedOwner && actor.CompanionOwner == null
                 && !actor.IsGone && (actor.healthHaver == null || !actor.healthHaver.IsDead)
                 && actor.gameObject != null && actor.gameObject.activeInHierarchy;
 
@@ -745,15 +760,18 @@ namespace EtgMultiplayer
                 mimicBeamSampleTimer += dt;
                 if (mimicBeamSampleTimer < MimicBeamWire.SampleInterval) return;
                 mimicBeamSampleTimer = 0f;
-                foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                mimicBeamExpired.Clear();
+                foreach (int id in hostMimicBeamCandidates)
                 {
-                    AIActor actor = pair.Value.actor;
-                    if (!HasCapturedEnemyBeam(actor)) continue;
+                    EnemyState state;
+                    if (!enemyStates.TryGetValue(id, out state)) { mimicBeamExpired.Add(id); continue; }
+                    AIActor actor = state.actor;
+                    if (actor == null || !state.hasCapturedBeam) continue;
                     if (actor.EnemyGuid == BeholsterBeamGuid)
                     {
                         BeholsterController beholster = actor.GetComponent<BeholsterController>();
                         if (beholster != null)
-                            CaptureMimicBeam(pair.Key, actor, null, beholster.LaserBeam);
+                            CaptureMimicBeam(id, actor, null, beholster.LaserBeam);
                         continue;
                     }
                     AIBeamShooter[] shooters = actor.GetComponents<AIBeamShooter>();
@@ -762,9 +780,10 @@ namespace EtgMultiplayer
                         if (actor.EnemyGuid == MetalGearRatBeamGuid && slot > 0) break;
                         AIBeamShooter shooter = shooters[slot];
                         Component beam = MimicBeamBeam(shooter);
-                        CaptureMimicBeam(pair.Key, actor, shooter, beam);
+                        CaptureMimicBeam(id, actor, shooter, beam);
                     }
                 }
+                foreach (int id in mimicBeamExpired) hostMimicBeamCandidates.Remove(id);
                 mimicBeamExpired.Clear();
                 foreach (int id in hostMimicBeams.Keys)
                     if (!enemyStates.ContainsKey(id & ushort.MaxValue)) mimicBeamExpired.Add(id & ushort.MaxValue);
@@ -1061,7 +1080,7 @@ namespace EtgMultiplayer
             }
             mimicBeamViews.Clear(); mimicBeamReplay.Clear(); mimicBeamPending.Clear();
             mimicBeamPendingExpired.Clear(); mimicBeamPendingRemoved.Clear();
-            hostMimicBeams.Clear(); hostMimicBeamShooters.Clear(); mimicBeamTemplate = null;
+            hostMimicBeamCandidates.Clear(); hostMimicBeams.Clear(); hostMimicBeamShooters.Clear(); mimicBeamTemplate = null;
             beholsterBeamTemplate = null; metalGearRatBeamTemplate = null;
             genericBeamTemplates.Clear();
             mimicBeamExpired.Clear(); mimicBeamSequence = 0; mimicBeamSampleTimer = 0f;

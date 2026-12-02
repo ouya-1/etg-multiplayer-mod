@@ -28,8 +28,11 @@ namespace UnityEngine
         public Material() { }
         public Material(Material source) { copies++; emissive = source.emissive; power = source.power; shader = source.shader; }
         public bool HasProperty(string name) { return emissive; }
+        public bool HasProperty(int id) { return id == 1 && emissive; }
         public float GetFloat(string name) { if (!emissive) throw new Exception("absent property read"); return power; }
+        public float GetFloat(int id) { return GetFloat("_EmissivePower"); }
         public void SetFloat(string name, float value) { if (!emissive) throw new Exception("absent property write"); power = value; }
+        public void SetFloat(int id, float value) { SetFloat("_EmissivePower", value); }
     }
     public class Renderer
     {
@@ -139,7 +142,15 @@ namespace EtgMultiplayer
         private bool IsClient { get { return !hosting; } }
         private int hostFloorCounter;
         private const byte ProtocolRevision = 255;
-        private sealed class EnemyState { public AIActor actor; public string guid = "fixture"; public int floor; }
+        private sealed class EnemyState
+        {
+            public AIActor actor;
+            public string guid = "fixture";
+            public int floor;
+            public bool visible = true, visibilityPrimed;
+            public Renderer[] visibilityRenderers;
+            public Dictionary<Renderer, bool> visibilityChildren;
+        }
         private sealed class EnemyVfxDyingBody { public AIActor actor; public float until; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<ushort, EnemyVfxDyingBody> enemyVfxDying = new Dictionary<ushort, EnemyVfxDyingBody>();
@@ -433,11 +444,33 @@ namespace EtgMultiplayer
             multi.animator.clipTime = 0; host.Sample(4, 5);
             Check(multi.generation == 2, "Loop wrap does not advance generation");
         }
+
+        private static void ClipMetadataFollowsLibraryAndName()
+        {
+            var host = new EtgMultiplayerPlugin { hosting = true };
+            var clip = Clip("idle", 2);
+            var slot = host.Add(0, clip);
+            var record = new EnemyChildAnimatorWire.Record();
+            string name;
+            ReadEnemyChildSlot(slot, false, ref record, out name);
+            Check(record.clipIndex == 0 && record.clipHash == EnemyChildAnimatorWire.HashText("idle"),
+                "initial clip metadata matches the animation library");
+            slot.animator.Library.clips = new[] { Clip("other", 2), clip };
+            ReadEnemyChildSlot(slot, false, ref record, out name);
+            Check(record.clipIndex == 1 && record.clipHash == EnemyChildAnimatorWire.HashText("idle"),
+                "replacing the clip array updates the index for the same clip");
+            clip.name = "changed";
+            ReadEnemyChildSlot(slot, false, ref record, out name);
+            Check(record.clipIndex == 1 && record.clipHash == EnemyChildAnimatorWire.HashText("changed"),
+                "renaming the same clip updates the hash");
+        }
+
         public static int Main()
         {
             enemyChildTraceMode = 0; enemyChildHooksReady = true;
             EmissionAndHeight(); MaterialTransitions(); PendingAndMaterialReset(); StaticOnce();
             OrdinaryMaterialCost(); ClipAndCollectionMaterials();
+            ClipMetadataFollowsLibraryAndName();
             Console.WriteLine("CHILD_VISUAL checks=" + checks + " failures=" + failures + " offline native-boundary stubs");
             return failures == 0 ? 0 : 1;
         }
