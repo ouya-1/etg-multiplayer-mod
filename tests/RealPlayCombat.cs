@@ -12,6 +12,9 @@ using UnityEngine;
 public sealed partial class RealPlayProbe
 {
     private bool combatActive, combatHolding;
+    private int combatObservationSeconds, combatObservationFloor;
+    private float combatObservationStart = -1f, combatObservationElapsed;
+    private bool combatObservationReady, combatObservationPaired, combatObservationPassed;
     private readonly List<Vector2> combatPath = new List<Vector2>();
     private int combatPathAt, combatShots, combatHits, combatEnemyShots, combatDeaths, combatRolls;
     private int combatFloors, combatBossRooms, combatClears, combatTransitions;
@@ -158,6 +161,33 @@ public sealed partial class RealPlayProbe
     private const int c_combatApproachLogBudget = 12;
     private bool CombatMode { get { return Arg("-etgm-real-combat") == "true"; } }
     private bool NativeCombatMode { get { return CombatMode || FullRunMode || FloorProgressionMode; } }
+
+    private void CheckCombatObservationFloor(int floor)
+    {
+        GameManager game = GameManager.Instance;
+        Check(Field<bool>("sessionStarted") && Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") == floor
+            && !game.IsFoyer && !game.IsLoadingLevel && game.PrimaryPlayer == combatPlayer
+            && !Field<bool>("localDowned") && !combatPlayer.healthHaver.IsDead && !combatPlayer.healthHaver.PreventAllDamage,
+            "COMBAT-OBSERVATION live session on floor " + floor);
+    }
+
+    private bool CombatObservationComplete(int floor)
+    {
+        if (combatObservationSeconds == 0 || combatObservationStart < 0f) return false;
+        if (combatObservationPaired) return true;
+        if (!combatObservationReady)
+        {
+            float elapsed = Time.realtimeSinceStartup - combatObservationStart;
+            if (elapsed < combatObservationSeconds || combatShots <= 0 || combatHits <= 0) return false;
+            CheckCombatObservationFloor(floor);
+            combatObservationElapsed = elapsed;
+            File.WriteAllText(Path.Combine(root, role + "-combat-observation-ready.ok"), "ready");
+            combatObservationReady = true;
+        }
+        foreach (string participant in roles)
+            if (!File.Exists(Path.Combine(root, participant + "-combat-observation-ready.ok"))) return false;
+        return combatObservationPaired = true;
+    }
 
     private void InstallCombatProbe()
     {
@@ -2143,6 +2173,7 @@ public sealed partial class RealPlayProbe
         Vector2 walkGoal = goal;
         while (combatPlayer.CurrentRoom != room || Vector2.Distance(combatPlayer.CenterPosition, goal) > 3f)
         {
+            if (CombatObservationComplete(floor)) { CombatWalkDisarm(); yield break; }
             if (Time.realtimeSinceStartup > until)
             {
                 // Keep the greppable throw text and record the fallback detail next to it.
@@ -2161,7 +2192,7 @@ public sealed partial class RealPlayProbe
             // to be ticked here as well as in the fight loop below.
             BossShotsTick(room);
             CombatTick("walk", walkGoal);
-            CombatWalkStuckEscape(room, goal);
+            if (combatObservationSeconds == 0) CombatWalkStuckEscape(room, goal);
             yield return null;
             if (combatPlayer.CurrentRoom == room && CombatEnemies(room).Count > 0) break;
         }
@@ -2171,6 +2202,7 @@ public sealed partial class RealPlayProbe
         float clearSince = -1f, fightUntil = Time.realtimeSinceStartup + 180f;
         while (true)
         {
+            if (CombatObservationComplete(floor)) yield break;
             if (FullRunMode && !clearedBossRevisit && FullRunCoopRoomPending(room)
                 && !combatPlayer.IsInputOverridden && !GameManager.IsBossIntro && CombatEnemies(room).Count > 0)
             {
@@ -2196,6 +2228,15 @@ public sealed partial class RealPlayProbe
             // #242: 20 Hz capture of the client's boss room (see BossShotsTick in RealPlayCapture.cs).
             BossShotsTick(room);
             int enemies = CombatEnemies(room).Count;
+            if (combatObservationSeconds > 0 && combatObservationStart < 0f && combatPlayer.CurrentRoom == room
+                && enemies > 0 && !combatPlayer.IsInputOverridden && !GameManager.IsBossIntro)
+            {
+                CheckCombatObservationFloor(floor);
+                combatObservationStart = Time.realtimeSinceStartup;
+                combatObservationFloor = floor;
+                Log("COMBAT-OBSERVATION begin floor=" + floor + " room=" + room.GetRoomName());
+                Call("LogBoth", "PROBE-COMBAT-OBSERVATION begin");
+            }
             sawEnemy |= enemies > 0;
             bool clear = enemies == 0 && !room.IsSealed;
             if (FullRunMode) clear = FullRunRoomClear(enemies, room.IsSealed,
@@ -2242,7 +2283,9 @@ public sealed partial class RealPlayProbe
         // the barrier is ever written. See WaitForPhotoFrame (tests/RealPlayProbe.cs).
         yield return WaitForPhotoFrame("combat-f" + floor + "-room" + step);
         CaptureProbeScreenshot(Path.Combine(output, "combat-f" + floor + "-room" + step + ".png"));
-        yield return Barrier("combat-f" + floor + "-room" + step);
+        if (combatObservationSeconds > 0)
+            yield return Barrier("combat-f" + floor + "-room" + step, delegate { return CombatObservationComplete(floor); });
+        else yield return Barrier("combat-f" + floor + "-room" + step);
     }
     // ------------------------------------------------------------------ route-level detour
     // Why a walk failure is a routing answer: CombatRoute returns the shortest room-graph path over
@@ -2371,6 +2414,7 @@ public sealed partial class RealPlayProbe
                     catch (TimeoutException error) { failed = room; walkError = error; break; }
                     if (!done) yield return walk.Current;
                 }
+                if (combatObservationPaired) yield break;
                 if (failed != null) break;
             }
             if (failed == null) yield break;
@@ -2468,6 +2512,22 @@ public sealed partial class RealPlayProbe
                 combatRouteStep = step;
                 yield return WalkCombatRoute(route, boss, null, floor, null);
                 step = combatRouteStep;
+            }
+            if (combatObservationSeconds > 0)
+            {
+                CombatTrigger(false);
+                combatPlayer.forceAimPoint = null;
+                combatPlayer.usingForcedInput = false; combatPlayer.forcedInput = Vector2.zero;
+                Check(combatObservationStart >= 0f && combatShots > 0 && combatHits > 0,
+                    "COMBAT-OBSERVATION native combat room, shots and hits");
+                yield return Wait("COMBAT-OBSERVATION both ends ready", delegate { return CombatObservationComplete(floor); },
+                    combatObservationSeconds + 150f, delegate { return BarrierWaitDetail("combat-observation-ready"); });
+                CheckCombatObservationFloor(floor);
+                yield return Barrier("combat-observation-complete");
+                Call("LogBoth", "PROBE-COMBAT-OBSERVATION end");
+                Log("COMBAT-OBSERVATION end floor=" + floor + " shots=" + combatShots + " hits=" + combatHits);
+                combatObservationPassed = true;
+                yield break;
             }
             Check(combatShots > 0 && combatHits > 0 && combatMoved > 5, "COMBAT actual movement, gun projectiles and contacts");
             if (role == "A") Check(combatDeaths > 0 && combatEnemyShots > 0, "COMBAT real enemy attacks and native deaths");
@@ -2600,12 +2660,13 @@ public sealed partial class RealPlayProbe
         bool pedestalPassed = !FullRunMode || FinishFullRunPedestals(out pedestalComplete);
         bool coopComplete = false;
         bool coopPassed = !FullRunMode || FinishFullRunCoop(out coopComplete);
-        bool pass = result == "PASS real play" && combatFloors == expectedFloors
+        bool observation = combatObservationSeconds > 0;
+        bool pass = result == "PASS real play" && (observation ? combatObservationPassed : combatFloors == expectedFloors
             && (FullRunBossRush ? bossExitsPassed : combatBossRooms == expectedFloors)
             && combatTransitions == expectedFloors - 1 && combatShots > 0 && combatHits > 0 && combatMoved > 5
             && bossExitsPassed && fireplacePassed && routePassed && pedestalPassed && coopPassed
             && (!FullRunMode || ((FullRunBossRush ? fullRunRushSettlement : fullRunVictory && fullRunEndingEntered)
-                && fullRunEnhancements == 1 && fullRunGunVerified));
+                && fullRunEnhancements == 1 && fullRunGunVerified)));
         File.WriteAllText(Path.Combine(output, "combat-result.json"), "{\"passed\":" + (pass ? "true" : "false")
             + ",\"floors\":" + combatFloors + ",\"bossRooms\":" + combatBossRooms + ",\"nativeTransitions\":" + combatTransitions
             + ",\"clearedCombatRooms\":" + combatClears + ",\"shots\":" + combatShots + ",\"contacts\":" + combatHits
@@ -2624,8 +2685,13 @@ public sealed partial class RealPlayProbe
             + ",\"bossRushCoveragePassed\":" + (FullRunBossRush && bossExitsPassed ? "true" : "false")
             + ",\"endingEntered\":" + (fullRunEndingEntered ? "true" : "false")
             + ",\"enhancementApplications\":" + fullRunEnhancements + ",\"testGunId\":" + fullRunGunId
-            + ",\"nativeGunVerified\":" + (fullRunGunVerified ? "true" : "false") + "}");
+            + ",\"nativeGunVerified\":" + (fullRunGunVerified ? "true" : "false")
+            + (observation ? ",\"observationSeconds\":" + combatObservationSeconds
+                + ",\"observationElapsedSeconds\":" + combatObservationElapsed.ToString("R", CultureInfo.InvariantCulture)
+                + ",\"observationFloor\":" + combatObservationFloor
+                + ",\"observationRoomEntered\":" + (combatObservationStart >= 0f ? "true" : "false") : "") + "}");
         RestoreFullRunBindings();
-        return pass ? result : "FAIL combat progression incomplete; " + result;
+        if (!pass) return (observation ? "FAIL combat observation incomplete; " : "FAIL combat progression incomplete; ") + result;
+        return observation ? "RECORDED combat observation" : result;
     }
 }

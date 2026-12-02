@@ -1,4 +1,5 @@
 param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$Round2, [switch]$Combat,
+    [ValidateRange(60,1799)][int]$CombatObservationSeconds,
     [switch]$Response, [switch]$FullRun, [switch]$WaterFixture, [switch]$CombatResponse, [switch]$IsolationOnly, [switch]$UserAuthorizedLive, [switch]$SaveProtectionWaived, [switch]$PickupHotfix, [switch]$PickupSweep, [switch]$RecoveryCompletion, [switch]$RecoveryRestart,
     [ValidateSet('None','HealthCallback','InventoryAfterDestroy','InputRelease','Persistence')][string]$RecoveryFault = 'None',
     [switch]$HostContinuationFault, [switch]$HostRestart, [switch]$HostRestartWorldMutation,
@@ -154,7 +155,7 @@ if ($PSBoundParameters.ContainsKey('FullRunFrameRate') -and -not $FullRun) { thr
 if ($PSBoundParameters.ContainsKey('FullRunHeapFrames') -and (-not $FullRun -or $env:ETGM_NATIVE_HEAP_SNAPSHOT -ne '1')) { throw 'FULLRUN_HEAP_FRAMES_REQUIRES_FULLRUN_SNAPSHOT' }
 if ($FrameTimingPair) {
     $pairParameters = @('FrameTimingPair','PairScenario','PairFrames','PairFrameRate','PairFloor','Seed','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
-        'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds','NetworkProfile','NetworkSeed')
+        'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds','NetworkProfile','NetworkSeed','ScreenshotCapture','PerfCounters')
     foreach ($name in $PSBoundParameters.Keys) {
         if ($name -notin $pairParameters) { throw ('FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED: ' + $name) }
     }
@@ -164,7 +165,7 @@ if ($FrameTimingPair) {
     if ($TimeoutSeconds -lt ([Math]::Ceiling($PairFrames / $PairFrameRate) + 180)) { throw 'FRAME_TIMING_PAIR_TIMEOUT_TOO_SHORT' }
     if ($PairFloor -ne 1 -and $PairScenario -ne 'Boss') { throw 'FRAME_TIMING_PAIR_LATER_FLOOR_REQUIRES_BOSS' }
     $ProbeProfile = 'Performance'
-    $ScreenshotCapture = 'desktop'
+    if (!$PSBoundParameters.ContainsKey('ScreenshotCapture')) { $ScreenshotCapture = 'desktop' }
     $CameraView = 'native'
     $ClockSource = 'product'
 }
@@ -349,6 +350,33 @@ if ($IsolationOnly -and ($Combat -or $Response -or $Round2 -or $Tables -or $Prep
     throw 'IsolationOnly must not start gameplay or a relay session.'
 }
 if ($Combat -and ($Round2 -or $Tables -or $PreplacedTables -or $FloorCount -ne 2)) { throw 'Combat is a distinct two-floor native gameplay mode.' }
+if ($CombatObservationSeconds -and (-not $Combat -or $RoleCount -ne 2 -or $FloorProgression -or $TimeoutSeconds -le $CombatObservationSeconds)) {
+    throw 'CombatObservationSeconds requires two-role Combat without FloorProgression and a longer TimeoutSeconds.'
+}
+function Assert-CombatObservationEvidence([string]$Runtime, [string]$Role, [int]$ProcessId, [int]$Seconds) {
+    $receipt = Get-Content -LiteralPath (Join-Path $Runtime 'combat-result.json') -Raw | ConvertFrom-Json
+    if ($receipt.passed -ne $true -or $receipt.observationSeconds -ne $Seconds -or
+        $receipt.observationElapsedSeconds -lt $Seconds -or $receipt.observationFloor -ne 1 -or
+        $receipt.observationRoomEntered -ne $true -or $receipt.shots -le 0 -or $receipt.contacts -le 0) {
+        throw "COMBAT_OBSERVATION_INCOMPLETE $Role"
+    }
+    $productLog = Join-Path $Runtime "BepInEx\plugins\etgm_logs\etgm_pid$ProcessId.log"
+    $started = $false; $ended = $false; $profileWindows = 0; $allocWindows = 0
+    $allocRole = if ($Role -eq 'A') { 'host' } else { 'client' }
+    foreach ($line in [IO.File]::ReadAllLines($productLog)) {
+        if ($line -match '^\S+ PROBE-COMBAT-OBSERVATION begin$') { $started = $true; continue }
+        if (-not $started) { continue }
+        if ($line -match '^\S+ PROBE-COMBAT-OBSERVATION end$') { $ended = $true; break }
+        if ($line -match '^\S+ PROFILE window=\S+ frames=[1-9]\d*\b') { $profileWindows++ }
+        if ($line -match "^\S+ ALLOC-ATTR role=$allocRole t=\S+ win=\S+ frames=[1-9]\d*\b") { $allocWindows++ }
+    }
+    $fullProfile = [Math]::Max(0, $profileWindows - 1)
+    $fullAlloc = [Math]::Max(0, $allocWindows - 1)
+    if (-not $ended -or $fullProfile -lt 3 -or $fullAlloc -lt 3) {
+        throw "COMBAT_OBSERVATION_WINDOWS_MISSING $Role PROFILE=$fullProfile ALLOC-ATTR=$fullAlloc end=$ended"
+    }
+    Write-Output "COMBAT-OBSERVATION role=$Role fullProfileWindows=$fullProfile fullAllocWindows=$fullAlloc"
+}
 # The floor-progression entry is a separate two-peer native run with its own per-floor receipt.
 if ($FloorProgression -and ($FullRun -or $Round2 -or $Response -or $WaterFixture -or $Tables -or $PreplacedTables -or $IsolationOnly -or $PickupHotfix -or $RecoveryCompletion -or $RecoveryRestart -or $RecoveryFault -ne 'None' -or $HostContinuationFault -or $HostRestart -or $HostRestartWorldMutation -or $RelayRoot -or $RoleCount -ne 2)) {
     throw 'FloorProgression is a separate two-peer native progression run.'
@@ -862,7 +890,8 @@ $networkPorts = [ordered]@{}
 $networkCleanup = $null
 $networkPlan = $null
 $roles = @(if ($PassiveClient) { 'B' } else { @('A','B','C','D')[0..($RoleCount - 1)] })
-$expectedDone = if ($PassiveClient) { 'RECORDED passive-client' } elseif ($FrameTimingPair) { 'RECORDED frame-timing-pair' } else { 'PASS real play' }
+$expectedDone = if ($PassiveClient) { 'RECORDED passive-client' } elseif ($FrameTimingPair) { 'RECORDED frame-timing-pair' }
+    elseif ($CombatObservationSeconds) { 'RECORDED combat observation' } else { 'PASS real play' }
 $failure = ''
 $fixtureHash = $null
 $faultCheckCompleted = $false
@@ -1716,6 +1745,7 @@ try {
         if ($FrameTimingPair -and $PSBoundParameters.ContainsKey('PairFloor')) { $argsList += @('-etgm-pair-floor',$PairFloor.ToString()) }
         if ($RelayRoot) { $argsList += @('-etgm-real-relay-root',"`"$RelayRoot`"") }
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
+        if ($CombatObservationSeconds) { $argsList += @('-etgm-combat-observation-seconds',$CombatObservationSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)) }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
         if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $argsList += @('-etgm-fullrun-fps',$FullRunFrameRate.ToString()) }
         if ($PSBoundParameters.ContainsKey('FullRunHeapFrames')) { $argsList += @('-etgm-fullrun-heap-frames',$FullRunHeapFrames.ToString()) }
@@ -1880,6 +1910,9 @@ try {
         if (-not $owner.Interrupted -and (-not (Test-Path -LiteralPath $done) -or [IO.File]::ReadAllText($done).Trim() -ne $expectedDone)) {
             throw "INCOMPLETE $($owner.Role)"
         }
+        if ($CombatObservationSeconds) {
+            Assert-CombatObservationEvidence -Runtime $owner.Runtime -Role $owner.Role -ProcessId $owner.Pid -Seconds $CombatObservationSeconds
+        }
         if ($PassiveClient) {
             $recording = Get-Content -LiteralPath (Join-Path $owner.Runtime 'passive-recording.json') -Raw | ConvertFrom-Json
             if ($recording.status -ne 'RECORDED' -or $recording.role -ne 'B' -or $recording.recorderReady -ne $true -or
@@ -1893,6 +1926,18 @@ try {
                 $pairStart.isClient -ne ($owner.Role -eq 'B') -or $pairEnd.isClient -ne ($owner.Role -eq 'B') -or
                 $pairStart.floor -ne $PairFloor -or $pairEnd.floor -ne $PairFloor) {
                 throw ('FRAME_TIMING_PAIR_RECORDING_INCOMPLETE: ' + $owner.Role)
+            }
+            if ($ScreenshotCapture -eq 'unity') {
+                $images = @('pair-floor-one.png')
+                if ($PairScenario -ne 'Idle') {
+                    $suffix = if ($PairFloor -eq 1) { '' } else { "-f$PairFloor" }
+                    $images += "pair-combat-start$suffix.png",'pair-combat-end.png'
+                }
+                foreach ($image in $images) {
+                    if (!(Test-Path -LiteralPath (Join-Path $owner.Runtime $image) -PathType Leaf)) {
+                        throw "PAIR_UNITY_IMAGE_MISSING $($owner.Role) $image"
+                    }
+                }
             }
         }
         if ($RecoveryCompletion) {
@@ -2249,7 +2294,8 @@ try {
                 hostContinuationFault=[bool]$HostContinuationFault;
                 hostRestart=[bool]$HostRestart;
                 hostRestartWorldMutation=[bool]$HostRestartWorldMutation;
-                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; pickupSweep=[bool]$PickupSweep; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; uiCapture=[bool]$UiCapture; uiLargeRole=$UiLargeRole; uiSettlement=$UiSettlement; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
+                combatObservationSeconds=$(if ($CombatObservationSeconds) { $CombatObservationSeconds } else { $null });
+                differentCharacters=[bool]$DifferentCharacters; pickupHotfix=[bool]$PickupHotfix; pickupSweep=[bool]$PickupSweep; recoveryCompletion=[bool]$RecoveryCompletion; floorCount=$FloorCount; round2=[bool]$Round2; combat=[bool]$Combat; fullRun=[bool]$FullRun; uiCapture=[bool]$UiCapture; uiLargeRole=$UiLargeRole; uiSettlement=$UiSettlement; fullRunRoute=$FullRunRoute; bossRushSkipPayment=[bool]$BossRushSkipPayment; expectedWorldCount=$(if ($CombatObservationSeconds) { 1 } elseif ($FloorProgression) { $ProgressionFloors } elseif ($FullRun -and $FullRunRoute -eq 'Abbey') { 7 } else { $FloorCount }); response=[bool]$Response; combatResponse=[bool]$CombatResponse; relayRoot=$RelayRoot;
                 # Pilot (#91) whitelisted dual mode: the argv really carries floor progression, so the
                 # receipt must not claim the default 5/300 while launch.json says 4/120.
                 floorProgression=[bool]($FloorProgression -or $BossRoomEntry);

@@ -6,7 +6,15 @@
 
 `31e4cd65` 与 #2095 候选以同一 23 房间、36,000 帧的 CLR 夹具运行。布局指纹从计算 36,000 次、分配 137,963,264 B、耗时 460.16 ms，降到 300 次、0 B、8.29 ms。计时为单次离线样本。另有 164 项布局哈希对照，覆盖多文化、负数、Unicode 替换、同数量变更和按序哈希。复跑 `tests/test_floor_fingerprint_budget.ps1 -CompareBaseline`，哈希等价用 `tests/test_layout_hash.ps1 -OutputDirectory <TEMP 下新目录>`。
 
-当前双开入口若未豁免，会因 `NATIVE_STORAGE_ISOLATION_UNVERIFIED` 拒绝启动。开启豁免后原生 Analytics 仍会写正式持久化目录。本机尚缺已隔离的游戏测试环境。#2095 保留双开、候选 ALLOC-ATTR/PROFILE 和实局日志量验收。#2096 依赖 #2095 合入，#2097 依赖 #2096 合入。未用 WINDOW。
+本机按用户 12 月 2 日确认使用存档豁免，`nativeStorageIsolationVerified=false`。候选 `ca803d4f` 与 `31e4cd65` 对照，双方在同一首层原生战斗房各录制 3,120 帧，60 FPS、800×450、相同种子和 loopback UDP。两次采集均 `RECORDED`。候选 A/B 的产品、Unity 和探针日志异常均为 0。两端均有活跃敌人与敌弹。测试目录单独加载 DLL。正式目录根部 14 个文件的名称、长度和修改时间一致，退出后 EtG 进程为 0。未用 WINDOW。
+
+| 基线 → Batch 1 | 主机 | 客机 |
+|---|---|---|
+| mod / pre / mid，KB/f | 19.17 / 9.29 / 9.26 → 14.65 / 4.30 / 9.67 | 18.86 / 13.85 / 4.27 → 11.98 / 7.36 / 3.90 |
+| tail / session / net，ms/f | .6568 / .3152 / .1287 → .0708 / .1361 / .1332 | .0312 / .2100 / .1809 → .0287 / .1410 / .1800 |
+| vitals / telegraphs / bossPresentation，ms/f | .0756 / .1330 / .3654 → .0712 / .1397 / .3620 | 缺 / .0403 / .0592 → 缺 / .0420 / .0559 |
+
+数据从 `tools/analyze_batch_play_probe.py build/real-play-b1-unity-candidate-162914 build/real-play-b1-unity-baseline-163206` 复算。客机 vitals 未进入 top-8。另一次自然枪战双端分别命中 83 / 82 次，后续步行上电梯超时。首轮冷启动、两次被遮挡的桌面截图、部分限时探针前厅寻路失败均留原记录。固定帧场景改用 Unity 截图，原有桌面保留可选。
 
 | #2095 离线对照 | 基线 | 独立分支候选 |
 |---|---:|---:|

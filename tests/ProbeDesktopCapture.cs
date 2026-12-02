@@ -133,9 +133,10 @@ internal static class ProbeDesktopCapture
         Point point = new Point();
         if (process.HasExited || pid != process.Id || !IsWindowVisible(window) || IsIconic(window)
             || !GetClientRect(window, out client) || !ClientToScreen(window, ref point)
-            || client.Right != 960 || client.Bottom != 540)
+            || !((client.Right == 960 && client.Bottom == 540) || (client.Right == 800 && client.Bottom == 450
+                && Environment.GetEnvironmentVariable("ETGM_PROBE_COMPACT_WINDOW") == "1")))
             throw new InvalidOperationException("Owned capture window unavailable");
-        Rect screen = new Rect { Left = point.X, Top = point.Y, Right = point.X + 960, Bottom = point.Y + 540 };
+        Rect screen = new Rect { Left = point.X, Top = point.Y, Right = point.X + client.Right, Bottom = point.Y + client.Bottom };
         // Require one real monitor to contain the whole client, not the primary's
         // origin nor the bounding rectangle of a virtual desktop with gaps.
         IntPtr monitor = MonitorFromWindow(window, 0);
@@ -227,7 +228,7 @@ internal static class ProbeDesktopCapture
                             {
                                 Marshal.ThrowExceptionForHR(CaptureWindow(window, imagePath));
                             }
-                            else using (Bitmap bitmap = new Bitmap(960, 540, PixelFormat.Format24bppRgb))
+                            else using (Bitmap bitmap = new Bitmap(bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, PixelFormat.Format24bppRgb))
                             {
                                 managedPhase = "desktop-copy";
                                 using (Graphics graphics = Graphics.FromImage(bitmap))
@@ -247,7 +248,7 @@ internal static class ProbeDesktopCapture
                                 method = mode == "window" ? "window-wgc-client" : "desktop-gdi-client", unobscured = mode == "desktop",
                                 image = image,
                                 capturedUtc = DateTime.UtcNow.ToString("o"), requestAgeMs = age,
-                                durationMs = timer.Elapsed.TotalMilliseconds, width = 960, height = 540,
+                                durationMs = timer.Elapsed.TotalMilliseconds, width = bounds.Right - bounds.Left, height = bounds.Bottom - bounds.Top,
                                 left = bounds.Left, top = bounds.Top };
                             // Retain the old diagnostic filename as well as every immutable numbered capture.
                             managedPhase = "publish-receipt";

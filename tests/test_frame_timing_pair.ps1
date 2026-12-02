@@ -27,8 +27,9 @@ function Test-PairAdmission {
     if ($Expected) {
         if (-not $failure.Contains($Expected)) { throw ('Wrong pair rejection: ' + $Name + ': ' + $failure) }
     } else {
+        $capture = if ($Changes.ContainsKey('ScreenshotCapture')) { $Changes.ScreenshotCapture } else { 'desktop' }
         if ($failure -or $result.profile -ne 'Performance' -or $result.camera -ne 'native' -or
-            $result.clock -ne 'product' -or $result.capture -ne 'desktop') { throw ('Pair settings mismatch: ' + $Name + ': ' + $failure) }
+            $result.clock -ne 'product' -or $result.capture -ne $capture) { throw ('Pair settings mismatch: ' + $Name + ': ' + $failure) }
         $expectedSeed = if ($Changes.ContainsKey('Seed')) { $Changes.Seed } else { 892748981 }
         if ($result.seed -ne $expectedSeed) { throw ('Pair seed mismatch: ' + $Name) }
     }
@@ -37,6 +38,7 @@ function Test-PairAdmission {
 Test-PairAdmission 'default 3120 frames 60 fps' @{}
 Test-PairAdmission 'explicit frame/fps plan' @{PairFrames=6000;PairFrameRate=60;TimeoutSeconds=360}
 Test-PairAdmission 'natural combat scenario' @{PairScenario='Combat'}
+Test-PairAdmission 'native Unity image with combat timings' @{PairScenario='Combat';ScreenshotCapture='unity';PerfCounters=$true}
 Test-PairAdmission 'seeded external network proxy' @{PairScenario='Combat';NetworkProfile='Loss80';NetworkSeed=892748981}
 Test-PairAdmission 'natural boss scenario' @{PairScenario='Boss';TimeoutSeconds=900}
 Test-PairAdmission 'later natural boss floor' @{PairScenario='Boss';PairFloor=2;TimeoutSeconds=1800}
