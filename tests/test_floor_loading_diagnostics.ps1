@@ -36,7 +36,7 @@ public class FloorLogProbe {
     private void ProfileLog() { }
     private void LogBoth(string message) { WriteFileLog(message, false); }
     private void TraceFloorTransition(string reason) { LogBoth(reason); }
-    public FloorLogProbe() { fileLog = new StreamWriter(bytes); fileLog.WriteLine("prior buffered line"); }
+    public FloorLogProbe() { fileLog = new StreamWriter(bytes); LogBoth("prior buffered line"); }
     public void Emit(LogType type) { CaptureNativeFloorError("native failure", "native stack", type); }
     public void FailNativeInvoke() {
         try { throw new InvalidOperationException("injected native loader failure"); }
@@ -87,6 +87,9 @@ foreach ($mode in @('session', 'host', 'ready', 'writer')) {
     }
     $probe.Emit([LogType]::Exception)
     Check ($probe.Count -eq 0) "inactive capture: $mode"
+    if ($mode -ne 'writer') {
+        Check ($probe.Text.Contains('prior buffered line')) "exception flushes earlier buffered messages: $mode"
+    }
 }
 $probe = [FloorLogProbe]::new()
 $probe.CloseWriter()

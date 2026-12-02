@@ -60,13 +60,30 @@ namespace EtgMultiplayer
 
         private void ReportCombatProfile()
         {
+            bool detailed = verboseLogs || perfReportAlways;
+            StringBuilder packed = null;
             for (int i = 0; i < CombatProfileNames.Length; i++)
-                if (combatProfileCount[i] > 0)
+            {
+                if (combatProfileCount[i] <= 0) continue;
+                string total = combatProfileTotal[i].ToString("0.000", CultureInfo.InvariantCulture);
+                string max = combatProfileMax[i].ToString("0.000", CultureInfo.InvariantCulture);
+                if (detailed)
+                {
                     LogBoth("PROFILE   combat-part=" + CombatProfileNames[i]
                         + " n=" + combatProfileCount[i]
-                        + " total=" + combatProfileTotal[i].ToString("0.000", CultureInfo.InvariantCulture) + "ms"
-                        + " max=" + combatProfileMax[i].ToString("0.000", CultureInfo.InvariantCulture) + "ms"
+                        + " total=" + total + "ms"
+                        + " max=" + max + "ms"
                         + " peakFrame=" + combatProfilePeakFrame[i]);
+                    continue;
+                }
+                if (packed == null)
+                    packed = new StringBuilder("PROFILE   combat-parts(name,n,totalMs,maxMs,peakFrame):");
+                packed.Append(' ').Append(CombatProfileNames[i]).Append(',')
+                    .Append(combatProfileCount[i].ToString(CultureInfo.InvariantCulture)).Append(',')
+                    .Append(total).Append(',').Append(max).Append(',')
+                    .Append(combatProfilePeakFrame[i].ToString(CultureInfo.InvariantCulture));
+            }
+            if (packed != null) LogBoth(packed.ToString());
         }
 
         private void ResetCombatProfileWindow()

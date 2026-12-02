@@ -72,6 +72,7 @@ try {
     $combat = Product 'EtgMultiplayerCombat.cs'
     $devolver = Product 'EtgMultiplayerDevolver.cs'
     $result.boundary += ' Freeze, stun, health/fire, explosion-freeze and Wolf hit dependencies and installers are non-applicable stubs; healthEffectDamageSlot stays null. Health/Fire types preserve native inheritance for scope eligibility only, and BehaviorSpeculator.Stun(float,bool) is a signature-only boundary. No freeze/stun/health/fire/Wolf authority, DOT ownership, kind-3 through kind-8 action or 0x2C-0x33 packet coverage.'
+    $result.boundary += ' Production shadow/rescue guards and stats deadline run against enemy targets; player trap rescue proximity is outside the fixture.'
     $expected = ''
     switch ($NegativeControl) {
         'missing-install' {
@@ -131,7 +132,7 @@ try {
         'DeferredHostHitQueue','DeferredHitQueueFor','DequeueFairHit','DeferredHostHit','PendingEnemyHit',
         'hostHitBudget','HitHistory','DamageObservation','InstallCombatHooks','NetworkDamagePrefix',
         'NetworkDamagePostfix','BeforeEnemyDamage','TryFindEnemy','QueueEnemyHit','HandleEnemyHit',
-        'DrainDeferredHostHits','BuildHitAck','HandleEnemyHitAck','TickCombat','statsTimer','StatsSnapshotSeconds',
+        'DrainDeferredHostHits','BuildHitAck','HandleEnemyHitAck','TickCombat','statsTimer','StatsSnapshotSeconds','MarkStatsBroadcastDirty',
         'damagePostfixCalls','damagePostfixLastSeen','hostAttributionSlot','hostAttributionTotal',
         'hostAttributionLast','worldUnknownDamage','worldUnknownDamageEvents','effectAttributedDamage',
         'effectAttributedDamageEvents','statsRevision','PlayerRunStats','runStats','participantHistory',
@@ -141,6 +142,9 @@ try {
     $pieces = @(Members $combat 'EtgMultiplayerPlugin' $names)
     $pieces += Members (Product 'EtgMultiplayerBlackHoleAuthority.cs') 'EtgMultiplayerPlugin' @('EnemyHitBlackHoleNova')
     $pieces += Members (Product 'EtgMultiplayerInstantSingle.cs') 'EtgMultiplayerPlugin' @('EnemyHitInstantSingle')
+    $pieces += Members (Product 'EtgMultiplayerShadowPlayer.cs') 'EtgMultiplayerPlugin' @('ShadowPlayerSuppressesDamage',
+        'ShadowPlayerActorName','shadowPlayerSet','shadowActionDepth','shadowEffectDepth','IsShadowPlayer')
+    $pieces += Members (Product 'EtgMultiplayerEnvironment.cs') 'EtgMultiplayerPlugin' @('ShouldSuppressTrapDamageForRescue')
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces += Members $mod 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader','PluginVersion')
     foreach ($selection in @(

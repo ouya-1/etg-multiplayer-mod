@@ -22,6 +22,7 @@ public class PlayerController : GameActor
     public PlayerStats stats = new PlayerStats();
     public Gun CurrentGun = new Gun();
     public byte characterIdentity;
+    public Vector2 CenterPosition;
 }
 
 public class HealthHaver : BraveBehaviour
@@ -99,6 +100,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly List<byte[]> sent = new List<byte[]>();
         public static int AttributionAtSink() { return Instance == null ? -1 : Instance.applyingEffectAttributionSlot; }
+        private bool IsPointNearDownedTeammate(Vector2 position) { throw new NotSupportedException("Player trap rescue is outside knife attribution coverage."); }
         private bool BeforePlayerDamage(HealthHaver health, ref object observation) { return health.gameActor is PlayerController; }
         private void AfterPlayerDamage(HealthHaver health, PlayerDamageObservation observation) { throw new InvalidOperationException("Player damage is outside fixture scope"); }
         private bool IsGhostDamage(HealthHaver health, string source) { return false; }
@@ -109,5 +111,6 @@ namespace EtgMultiplayer
         private byte[] WrapWorldPacket(byte[] packet) { return packet; }
         private void SendTo(byte[] packet, PeerHandle peer) { sent.Add(packet); }
         private void LogBoth(string text) { }
+        private bool verboseLogs = false;
     }
 }

@@ -3115,10 +3115,11 @@ namespace EtgMultiplayer
                 + " overshoots=" + goopInstallBudgetOvershoots);
             int logged = 0;
             for (int i = 0; i < count && logged < GoopBaselineInstallSampleLogs; i++, logged++)
-                LogBoth("Goop baseline " + clientGoopBaselineId + " install frame "
-                    + goopInstallSampleFrame[i] + ":" + goopInstallSampleMs[i].ToString("F2")
-                    + "ms batches=" + goopInstallSampleBatches[i] + " cells=" + goopInstallSampleCells[i]
-                    + " extras=" + goopInstallSampleExtras[i] + " gc=" + goopInstallSampleGc[i]);
+                if (verboseLogs || perfReportAlways || goopInstallSampleMs[i] >= 5f || goopInstallSampleGc[i] != 0)
+                    LogBoth("Goop baseline " + clientGoopBaselineId + " install frame "
+                        + goopInstallSampleFrame[i] + ":" + goopInstallSampleMs[i].ToString("F2")
+                        + "ms batches=" + goopInstallSampleBatches[i] + " cells=" + goopInstallSampleCells[i]
+                        + " extras=" + goopInstallSampleExtras[i] + " gc=" + goopInstallSampleGc[i]);
             for (int i = 0; i < GoopBaselineInstallBuckets; i++)
                 goopInstallRunBuckets[i] += goopInstallClaimBuckets[i];
         }

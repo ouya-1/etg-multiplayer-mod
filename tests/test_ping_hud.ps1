@@ -84,12 +84,15 @@ try {
     if (Test-Path -LiteralPath $rowPath) { $pieces.Add([IO.File]::ReadAllText($rowPath)) }
     $candidate = $pieces -join "`n"
     $labelArgument = 'pingRowText[slot], teamLatencyStyle);'
+    $quietGuard = 'if (!verboseLogs || Time.unscaledTime < nextPingProbeAt) return;'
     if ([regex]::Matches($candidate, [regex]::Escape($labelArgument)).Count -ne 1) { throw 'Expected one latency GUI.Label mutation site.' }
     if ([regex]::Matches($drop, [regex]::Escape('ClearPingSnapshot();')).Count -ne 1) { throw 'Expected one disconnect snapshot-clear mutation site.' }
+    if ([regex]::Matches($candidate, [regex]::Escape($quietGuard)).Count -ne 1) { throw 'Expected one quiet HUD log mutation site.' }
     $variants = @(
         [pscustomobject]@{ name = 'candidate'; text = $candidate; target = '' },
         [pscustomobject]@{ name = 'fixed-300ms-label'; text = $candidate.Replace($labelArgument, '"300ms", teamLatencyStyle);'); target = 'FAIL gui/host-peer-60ms-actual-label' },
-        [pscustomobject]@{ name = 'drop-retains-table'; text = $candidate.Replace($drop, $drop.Replace('ClearPingSnapshot();', '')); target = 'FAIL drop/real-drop-connection-clears-ping-table-and-age' }
+        [pscustomobject]@{ name = 'drop-retains-table'; text = $candidate.Replace($drop, $drop.Replace('ClearPingSnapshot();', '')); target = 'FAIL drop/real-drop-connection-clears-ping-table-and-age' },
+        [pscustomobject]@{ name = 'hud-logs-in-quiet-mode'; text = $candidate.Replace($quietGuard, 'if (Time.unscaledTime < nextPingProbeAt) return;'); target = 'FAIL log/quiet-hud-renders-the-table-without-detail' }
     )
     foreach ($variant in $variants) {
         $product = Join-Path $run ($variant.name + '.cs')
@@ -109,7 +112,7 @@ try {
         $output | Set-Content -LiteralPath (Join-Path $run ($variant.name + '-test.log')) -Encoding utf8
         $record.summary = @($output | Where-Object { $_ -like 'PING-HUD *' })
         $record.failures = @($output | Where-Object { $_ -like 'FAIL *' })
-        $record.accepted = if ($variant.target) { $record.testExitCode -eq 1 -and $record.failures -contains $variant.target }
+        $record.accepted = if ($variant.target) { $record.testExitCode -eq 1 -and $record.summary.Count -eq 1 -and $record.failures -contains $variant.target }
             else { $record.testExitCode -eq 0 -and $record.summary.Count -eq 1 -and $record.failures.Count -eq 0 }
         Write-Host ($variant.name + ': ' + ($record.summary -join '; ') + ' accepted=' + $record.accepted)
         $record.failures | ForEach-Object { Write-Host $_ }

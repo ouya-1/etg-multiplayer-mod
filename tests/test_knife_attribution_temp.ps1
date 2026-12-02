@@ -104,6 +104,10 @@ $selections = [ordered]@{
 $failed = $false
 try {
     if ($Control -eq 'Current') {
+        $selections['EtgMultiplayerCombat.cs'] += 'MarkStatsBroadcastDirty'
+        $selections['EtgMultiplayerShadowPlayer.cs'] = @('ShadowPlayerSuppressesDamage', 'ShadowPlayerActorName',
+            'shadowPlayerSet', 'shadowActionDepth', 'shadowEffectDepth', 'IsShadowPlayer')
+        $selections['EtgMultiplayerEnvironment.cs'] = @('ShouldSuppressTrapDamageForRescue')
         $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
         $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll')
         $selections['EtgMultiplayerPlayerExplosionDamage.cs'] = @('EnemyHitNativePlayerExplosion')
@@ -117,7 +121,7 @@ try {
         $sources.Add((Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'))
         $sources.Add((Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'))
         $sources.Add((Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'))
-        $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
+        $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage. Production shadow/rescue guards and stats deadline run against enemy targets; player trap rescue proximity is outside the fixture.'
     }
     foreach ($file in $selections.Keys) {
         $null = Generated $file (Product $file)
@@ -141,7 +145,8 @@ try {
         'GameObject', 'Vector2', 'Vector3', 'Quaternion', 'Mathf', 'Time')
     $types = SelectMembers $shared '' @('BraveBehaviour', 'GameActor', 'PlayerStats', 'Gun', 'PunchoutGunController',
         'Projectile', 'PixelCollider', 'CollisionData', 'PhysicsEngine', 'SpeculativeRigidbody',
-        'CoreDamageTypes', 'DamageCategory', 'GameManager', 'tk2dSprite', 'tk2dSpriteAnimator')
+        'CoreDamageTypes', 'GameManager', 'tk2dSprite', 'tk2dSpriteAnimator', 'StringTableManager')
+    $sources.Add((Join-Path $NativeRoot 'DamageCategory.cs'))
     $sources.Add((Generated 'SharedModel.cs' ('using System; using System.Collections.Generic; using UnityEngine;' +
         'namespace UnityEngine {' + ($unity -join "`n") + '}' + ($types -join "`n"))))
     $sources.Add((Join-Path $PSScriptRoot 'KnifeAttributionModel.cs'))

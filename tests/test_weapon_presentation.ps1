@@ -8,10 +8,10 @@ if ($Label -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid label' }
 $run = Join-Path $project ('local\weapon-presentation-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (Test-Path -LiteralPath $run) { throw 'Evidence exists' }
 $inputs = New-Item -ItemType Directory -Path (Join-Path $run 'inputs')
-foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerPlayerShots.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerGunPresentation.cs','EtgMultiplayerStats.cs','EtgMultiplayerStatsWire.cs')) {
+foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerPlayerShots.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerGunPresentation.cs','EtgMultiplayerStats.cs','EtgMultiplayerStatsWire.cs','EtgMultiplayerProjectileWire.cs')) {
     Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $inputs.FullName
 }
-foreach ($name in @('EtgMultiplayerPlayerPresentation.cs','EtgMultiplayerMod.cs')) {
+foreach ($name in @('EtgMultiplayerPlayerPresentation.cs','EtgMultiplayerMod.cs','EtgMultiplayerPastSceneWire.cs','EtgMultiplayerShadowPlayer.cs')) {
     $path = Join-Path $SourceDirectory $name
     if (!(Test-Path -LiteralPath $path)) { $path = Join-Path $project "src/$name" }
     Copy-Item -LiteralPath $path -Destination $inputs.FullName
@@ -86,20 +86,30 @@ $members = @{
         'RemotePoseFresh','ReplicaHeldByOutage','EnemyOutageHoldSlack','EnemyOutageRecoveryGrace',
         'sinceLastRx','lastDownlinkGap','lastDownlinkGapEndedAt')
 }
+$members['EtgMultiplayerWeapons.cs'] += @('?FromWireGunId','?ToWireGunId','?ShipAimAngleField')
+$members['EtgMultiplayerMod.cs'] += '?Instance'
+$members['EtgMultiplayerShadowPlayer.cs'] = @('?EffectiveGunPickupId','?transformedGunTargetIds','?IsLocalTrickGunAlternate','?localTrickGunAlternate')
 & (Join-Path $project 'tools\extract_product_members.ps1') -Source $inputs.FullName `
-    -Out (Join-Path $inputs.FullName 'Product.cs') -Members $members -Usings @('System.Diagnostics','System.Collections')
+    -Out (Join-Path $inputs.FullName 'Product.cs') -Members $members -Usings @('System.Diagnostics','System.Collections','HarmonyLib')
 $protocol = Get-Content -LiteralPath (Join-Path $inputs.FullName 'EtgMultiplayerProtocol.cs') -Raw
 $revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);').Groups[1].Value
 if (!$revision) { throw 'Protocol revision not found' }
 $fixture = Get-Content -LiteralPath (Join-Path $inputs.FullName 'WeaponPresentationTests.cs') -Raw
-[IO.File]::WriteAllText((Join-Path $inputs.FullName 'Fixture.cs'), $fixture.Replace('/* REVISION */121', $revision))
+$pastScene = [IO.File]::ReadAllText((Join-Path $inputs.FullName 'EtgMultiplayerPastSceneWire.cs'))
+$viewFlags = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($pastScene).GetRoot().DescendantNodes() |
+    Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.EnumDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'ViewFlags' -and $_.Parent.Identifier.ValueText -ceq 'PastSceneWire' })
+if ($viewFlags.Count -ne 1) { throw 'Expected one PastSceneWire.ViewFlags product declaration' }
+$fixture = $fixture.Replace('/* REVISION */121', $revision) + "`nnamespace EtgMultiplayer { public static class PastSceneWire {`n" +
+    $viewFlags[0].ToFullString() + "`n} }`n"
+[IO.File]::WriteAllText((Join-Path $inputs.FullName 'Fixture.cs'), $fixture)
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'WeaponPresentationTests.exe'
 $framework = Split-Path -Parent $compiler
 $compileArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',"-out:$exe",
     "-r:$framework\System.dll","-r:$framework\System.Core.dll",
     (Join-Path $inputs.FullName 'Product.cs'), (Join-Path $inputs.FullName 'Fixture.cs'),
-    (Join-Path $inputs.FullName 'EtgMultiplayerStatsWire.cs'),
+    (Join-Path $inputs.FullName 'EtgMultiplayerStatsWire.cs'), (Join-Path $inputs.FullName 'EtgMultiplayerProjectileWire.cs'),
     (Join-Path $inputs.FullName 'WeaponDescriptorTests.cs'), (Join-Path $inputs.FullName 'WeaponPresentationTickTests.cs'))
 $output = @(& $compiler @compileArgs 2>&1 | ForEach-Object { "$_" })
 $compileExit = $LASTEXITCODE
@@ -115,7 +125,7 @@ $hashes = @(Get-ChildItem -LiteralPath $run -File -Recurse | ForEach-Object {
 })
 @{compileExit=$compileExit;testExit=$testExit;source=$SourceDirectory;protocol=[int]$revision;
     command=@($compiler)+$compileArgs; runCommand=$exe; hashes=$hashes; nativeUnityExecution=$false;
-    boundaries='Native object/material storage, SetSprite/UpdateZDepth, deferred destruction, database/catalog and packet sends are explicit stand-ins. Actual footer, descriptor, resource lookup, draw, release, TickPresentation/ApplyPresentation, body cache and floor mismatch timer execute. Outline writes and meter ticks are recorded boundaries; active pose admission and full recovery barrier are verified separately.'} |
+    boundaries='Native object/material storage, SetSprite/UpdateZDepth, deferred destruction, same-ID pickup catalogue and packet sends are stand-ins. Actual footer, descriptor, resource lookup, draw, release, logging gate, TickPresentation/ApplyPresentation, body cache and floor mismatch timer execute. Remapped catalogues, outline effects, active pose admission and full recovery barrier are outside this fixture.'} |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 $output | Write-Output
 Write-Output "WEAPON_OUTPUT $run"
@@ -153,7 +163,7 @@ else {
         "-r:$framework\System.dll","-r:$framework\System.Core.dll",
         '-main:EtgMultiplayer.MimicGunPresentationEntry',
         (Join-Path $inputs.FullName 'Product.cs'), (Join-Path $inputs.FullName 'Fixture.cs'),
-        (Join-Path $inputs.FullName 'EtgMultiplayerStatsWire.cs'),
+        (Join-Path $inputs.FullName 'EtgMultiplayerStatsWire.cs'), (Join-Path $inputs.FullName 'EtgMultiplayerProjectileWire.cs'),
         (Join-Path $inputs.FullName 'WeaponDescriptorTests.cs'), (Join-Path $inputs.FullName 'WeaponPresentationTickTests.cs'),
         (Join-Path $inputs.FullName 'MimicGunPresentationTests.cs'))
     $mimicCompileOutput = @(& $compiler @mimicCompileArgs 2>&1 | ForEach-Object { "$_" })

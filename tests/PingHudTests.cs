@@ -90,6 +90,12 @@ namespace EtgMultiplayer
             public int rttEchoMisses = 0;
         }
         private sealed class PlayerVitals { public float health = 3f, maximum = 6f, armor = 1f; }
+        private sealed class GunSoulResetPlan { }
+        private interface ITransport { }
+        private sealed class CompositeHostTransport : ITransport
+        {
+            public void ForgetPeer(PeerHandle peer) { throw new NotSupportedException("This fixture has no hybrid transport."); }
+        }
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
         private readonly Dictionary<int, object> remotePlayers = new Dictionary<int, object>();
@@ -99,7 +105,10 @@ namespace EtgMultiplayer
         private readonly List<int> pendingDrillRoomEvents = new List<int>();
         private readonly List<int> pendingEnemyHits = new List<int>();
         private readonly List<string> logs = new List<string>();
-        private bool verboseLogs = true;
+        private readonly GunSoulResetPlan gunSoulReset = null;
+        private readonly CompositeHostTransport hybridHostTransport = null;
+        private readonly ITransport activeTransport = null;
+        private bool verboseLogs;
         private bool sessionStarted = true, settlementVisible = false, gameOverRequested = false, hosting, fixtureClient;
         private bool IsClient { get { return fixtureClient; } }
         private byte mySlot, lobbyFoyerMask = 15;
@@ -118,10 +127,13 @@ namespace EtgMultiplayer
         private void LogBoth(string message) { logs.Add(message); }
         private void ResetLobbyReadiness() { }
         private void DiscardConnectionWork(Peer peer) { discardedConnections++; }
+        private void BeginGunSoulWorldRecovery() { throw new NotSupportedException("This fixture has no Gun Soul recovery."); }
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }
         private void ClearGhosts() { }
+        private void ClearRemotePlayers() { remotePlayers.Clear(); }
+        private void ResetMidRunJoinState() { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
         private void DumpLinkLedger(Peer peer, string reason) { }
 
@@ -132,12 +144,13 @@ namespace EtgMultiplayer
             Console.WriteLine((condition ? "PASS " : "FAIL ") + name);
         }
 
-        private static EtgMultiplayerPlugin Ready(byte ownSlot, float now)
+        private static EtgMultiplayerPlugin Ready(byte ownSlot, float now, bool verbose = true)
         {
             Time.unscaledTime = now;
             GameManager.Instance = new GameManager();
             GameUIRoot.Instance = new GameUIRoot();
-            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { mySlot = ownSlot, fixtureClient = ownSlot != 0, hosting = ownSlot == 0 };
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin
+                { mySlot = ownSlot, fixtureClient = ownSlot != 0, hosting = ownSlot == 0, verboseLogs = verbose };
             for (int slot = 0; slot < 4; slot++)
             {
                 plugin.playerVitals.Add(slot, new PlayerVitals());
@@ -197,9 +210,7 @@ namespace EtgMultiplayer
             Check(first[0] == "--" && first[2] == "90ms" && first[3] == "120ms", "gui/host-unknown-and-other-peer-labels");
             Check(host.pingVisibleMask == 15, "visible/all-four-rows");
             host.CheckLog(first, 15, "log/initial-rows-match-gui");
-            EtgMultiplayerPlugin quiet = Ready(0, 100f);
-            quiet.verboseLogs = false;
-            quiet.logs.Clear();
+            EtgMultiplayerPlugin quiet = Ready(0, 100f, false);
             Dictionary<int, string> quietRows = quiet.Draw();
             Check(quietRows.Count == 4 && quietRows[1] == "60ms" && quiet.logs.Count == 0,
                 "log/quiet-hud-renders-the-table-without-detail");

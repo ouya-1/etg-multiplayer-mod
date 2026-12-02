@@ -1205,9 +1205,10 @@ namespace EtgMultiplayer
                 statsRevision++;
                 MarkStatsBroadcastDirty();
             }
-            LogBoth("STATS-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
-                + " participant=" + enemy.deathParticipant.ToString("N")
-                + " totalCredited=" + (killer != null) + " room=" + RoomLedgerKey(health));
+            if (verboseLogs || killer == null || health.IsBoss)
+                LogBoth("STATS-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
+                    + " participant=" + enemy.deathParticipant.ToString("N")
+                    + " totalCredited=" + (killer != null) + " room=" + RoomLedgerKey(health));
             // The native body may disappear before the next host sweep.
             RecordEnemyRoomDeath(enemy, health, health.IsBoss);
         }
@@ -1242,18 +1243,19 @@ namespace EtgMultiplayer
                 && object.ReferenceEquals(recordedBody, health)) return;
             recordedRoomDeathBodies[nativeId] = health;
             enemy.roomDeathRecorded = true;
-            RecordRoomKill(health, boss, enemy.deathObserved
-                ? FindRecordedParticipant(enemy.deathParticipant) : null);
-            LogBoth("STATS-ROOM-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
-                + " observed=" + enemy.deathObserved + " participant=" + enemy.deathParticipant.ToString("N")
-                + " room=" + RoomLedgerKey(health) + " boss=" + boss);
+            PlayerRunStats killer = enemy.deathObserved ? FindRecordedParticipant(enemy.deathParticipant) : null;
+            string room = RoomLedgerKey(health);
+            RecordRoomKill(room, boss, killer);
+            if (verboseLogs || boss || killer == null || room.Length == 0)
+                LogBoth("STATS-ROOM-DEATH floor=" + enemy.floor + " native=" + nativeId
+                    + " observed=" + enemy.deathObserved + " participant=" + enemy.deathParticipant.ToString("N")
+                    + " room=" + room + " boss=" + boss);
         }
 
         // 一个敌人真的死了：击杀算它**死时所在**的房间；首领另外记一次（判据与结算的"首领数"
         // 同一处：`HealthHaver.IsBoss`）。
-        private void RecordRoomKill(HealthHaver health, bool boss, PlayerRunStats killer)
+        private void RecordRoomKill(string room, bool boss, PlayerRunStats killer)
         {
-            string room = RoomLedgerKey(health);
             if (room.Length == 0) return;
             RoomLedgerEntry entry = RoomLedgerFor(room);
             entry.kills++;

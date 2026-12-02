@@ -847,6 +847,8 @@ namespace EtgMultiplayer
         private int connectionRetryCount;
         private float sendAccumulator;
         private float logAccumulator;
+        private LinkState lastLoggedLink;
+        private int lastLoggedPeerCount = -1;
         private bool listenFailed;
         private string readyFilePath;
         private long packetsIn;
@@ -10487,9 +10489,12 @@ namespace EtgMultiplayer
         private void TickLog(float dt)
         {
             logAccumulator -= dt;
-            if (logAccumulator > 0f) return;
-            logAccumulator = verboseLogs || perfReportAlways ? cfgLogInterval.Value : 30f;
-            if (verboseLogs || perfReportAlways) LogDiagnosticSnapshot();
+            bool detailed = verboseLogs || perfReportAlways;
+            if (logAccumulator > 0f && (detailed || (lastLoggedLink == link && lastLoggedPeerCount == peers.Count))) return;
+            logAccumulator = detailed ? cfgLogInterval.Value : 30f;
+            lastLoggedLink = link;
+            lastLoggedPeerCount = peers.Count;
+            if (detailed) LogDiagnosticSnapshot();
             LogBoth("LINK tag=" + (tag.Length > 0 ? tag : "-") + " link=" + link
                 + " peers=" + peers.Count + " " + DescribePeerLinks());
         }
@@ -10937,6 +10942,7 @@ namespace EtgMultiplayer
             AppendPeerTrace(sb, expiring);
             LogBoth(sb.ToString());
             LogBoth("LINK-EXPIRED   ledger " + DescribePeerLinks());
+            FlushFileLog();
         }
 
         private bool applicationQuitting;

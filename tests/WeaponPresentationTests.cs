@@ -7,7 +7,10 @@ namespace UnityEngine
 {
     public class Object
     {
+        private static int nextInstanceId;
+        private readonly int instanceId = ++nextInstanceId;
         public bool destroyQueued;
+        public int GetInstanceID() { return instanceId; }
         public static void Destroy(Object value) { if (value != null) value.destroyQueued = true; }
     }
     public class Component : Object
@@ -199,7 +202,7 @@ public class Gun : UnityEngine.Object
     public readonly Transform transform = new Transform();
     public Transform barrelOffset;
     public bool IsFiring, IsReloading, IsCharging, IsPreppedForThrow, DidTransformGunThisFrame;
-    public bool IsHeroSword;
+    public bool IsHeroSword, IsTrickGun;
     public tk2dSpriteAnimator spriteAnimator;
     public string shootAnimation;
     public string reloadAnimation, emptyReloadAnimation;
@@ -345,6 +348,17 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private readonly List<string> logs = new List<string>();
+        private sealed class FixturePickupWireMap
+        {
+            public int ToWirePickupId(int localId, bool gunOnly) { return localId; }
+            public int FromWirePickupId(int wireId, bool gunOnly) { return wireId; }
+            public Gun ShadowGun(int localId)
+            {
+                Gun gun;
+                return PickupObjectDatabase.Guns.TryGetValue(localId, out gun) ? gun : null;
+            }
+        }
+        private readonly FixturePickupWireMap pickupWireMap = new FixturePickupWireMap();
         private int sends;
         private readonly List<byte[]> outbound = new List<byte[]>();
         private const int MaxPeers = 4;
@@ -494,6 +508,23 @@ namespace EtgMultiplayer
             Console.WriteLine((passed ? "PASS " : "FAIL ") + name);
         }
         private static bool Near(float a, float b) { return Math.Abs(a - b) < .001f; }
+        private static void RemoteGunLogModeCases()
+        {
+            Case("quiet gun draw leaves diagnostic log and throttle untouched", delegate {
+                var r = new Rig();
+                r.p.verboseLogs = false;
+                r.Draw();
+                return r.Present && r.Sprite.spriteId == 2 && r.p.logs.Count == 0 && r.p.remoteGunLogAt.Count == 0;
+            });
+            Case("verbose gun draw emits one throttled REMOTE-GUN diagnostic", delegate {
+                var r = new Rig();
+                r.p.verboseLogs = true;
+                r.Draw(); r.Draw();
+                return r.Present && r.Sprite.spriteId == 2 && r.p.logs.Count == 1
+                    && r.p.logs[0].StartsWith("REMOTE-GUN slot=1 gunId=10 spriteId=2 ", StringComparison.Ordinal)
+                    && r.p.logs[0].EndsWith(" reason=drawn", StringComparison.Ordinal);
+            });
+        }
         private static void WeaponLifetimeCases()
         {
             Action<Rig>[] retire = {
@@ -699,6 +730,7 @@ namespace EtgMultiplayer
             WeaponDescriptorCases();
             WeaponLifetimeCases();
             WeaponPresentationTickCases();
+            RemoteGunLogModeCases();
             Console.WriteLine("WEAPON checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
         }

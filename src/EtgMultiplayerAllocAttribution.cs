@@ -42,6 +42,7 @@ namespace EtgMultiplayer
         private float aaWinWorstFrameMs, aaWinWorstHookMs;
         private int aaWinWorstCalls;
         private float aaReportAt = -100f;
+        private float aaNextIdleReportAt;
         private int allocGcPrev = -1;
         private int allocGcCount;
         private long allocNegativeFrames;
@@ -231,16 +232,20 @@ namespace EtgMultiplayer
 
         private void AaReport(float now)
         {
-            double f = allocFrames > 0 ? allocFrames : 1;
-            double totalHookMs = aaWinTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            LogBoth("AUDIO-HOOK role=" + (IsClient ? "client" : "host")
-                + " t=" + now.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " calls=" + aaWinCalls
-                + " perFrame=" + ((double)aaWinCalls / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " hookMsTotal=" + totalHookMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " worstFrameMs=" + aaWinWorstFrameMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " worstFrameHookMs=" + aaWinWorstHookMs.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
-                + " worstFrameCalls=" + aaWinWorstCalls);
+            if (verboseLogs || perfReportAlways || aaWinCalls != 0 || now >= aaNextIdleReportAt)
+            {
+                double frames = allocFrames > 0 ? allocFrames : 1;
+                double totalHookMs = aaWinTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                LogBoth("AUDIO-HOOK role=" + (IsClient ? "client" : "host")
+                    + " t=" + now.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " calls=" + aaWinCalls
+                    + " perFrame=" + ((double)aaWinCalls / frames).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " hookMsTotal=" + totalHookMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " worstFrameMs=" + aaWinWorstFrameMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " worstFrameHookMs=" + aaWinWorstHookMs.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                    + " worstFrameCalls=" + aaWinWorstCalls);
+                aaNextIdleReportAt = aaWinCalls == 0 ? now + 120f : now;
+            }
             aaReportAt = now;
             aaWinCalls = 0;
             aaWinTicks = 0;

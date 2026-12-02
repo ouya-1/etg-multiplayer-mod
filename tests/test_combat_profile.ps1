@@ -1,3 +1,4 @@
+param([switch]$Timing)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -16,19 +17,20 @@ $manifest | Export-Csv -LiteralPath (Join-Path $run 'inputs.csv') -NoTypeInforma
 $source = Join-Path $run 'src/EtgMultiplayerCombatProfile.cs'
 $fixture = Join-Path $run 'tests/CombatProfileTests.cs'
 $baseline = [IO.File]::ReadAllText($source)
-function Compile-Run([string]$Name, [string]$Text) {
+function Compile-Run([string]$Name, [string]$Text, [string[]]$TestArgs = @()) {
     $cs = Join-Path $run "$Name.cs"
     $exe = Join-Path $run "$Name.exe"
     [IO.File]::WriteAllText($cs, $Text)
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -langversion:5 -utf8output "-out:$exe" $cs $fixture
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -langversion:5 -utf8output -optimize+ "-out:$exe" $cs $fixture
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $Name" }
-    $output = @(& $exe)
+    $output = @(& $exe @TestArgs)
     $exit = $LASTEXITCODE
     $output | Set-Content -LiteralPath (Join-Path $run "$Name.log") -Encoding utf8
     if (-not ($output -match '^COMBAT-PROFILE checks=')) { throw "Test did not finish: $Name" }
     return [pscustomobject]@{exit=$exit; output=$output -join "`n"}
 }
-$result = Compile-Run 'baseline' $baseline
+$testArgs = if ($Timing) { @('--timing') } else { @() }
+$result = Compile-Run 'baseline' $baseline $testArgs
 if ($result.exit -ne 0) { throw $result.output }
 Write-Host $result.output
 $mutations = @(
@@ -39,7 +41,10 @@ $mutations = @(
     @('peak-min', 'ms > combatProfileMax[i]', 'ms < combatProfileMax[i]', 'peak identity'),
     @('frame-reset', 'Array.Clear(combatProfileFrame, 0, combatProfileFrame.Length);', '', 'frame reset'),
     @('window-reset', 'Array.Clear(combatProfileCount, 0, combatProfileCount.Length);', '', 'window reset all fields'),
-    @('culture', 'CultureInfo.InvariantCulture', 'CultureInfo.CurrentCulture', 'window invariant format and identity')
+    @('culture', 'CultureInfo.InvariantCulture', 'CultureInfo.CurrentCulture', 'window invariant format and identity'),
+    @('quiet-reverts-to-legacy', 'bool detailed = verboseLogs || perfReportAlways;', 'bool detailed = true;', 'all nine parts retain fields and order on one line'),
+    @('ignore-verbose', 'bool detailed = verboseLogs || perfReportAlways;', 'bool detailed = perfReportAlways;', 'verbose keeps legacy lines exactly'),
+    @('ignore-perf', 'bool detailed = verboseLogs || perfReportAlways;', 'bool detailed = verboseLogs;', 'perf keeps legacy lines exactly')
 )
 foreach ($m in $mutations) {
     if (-not $baseline.Contains($m[1])) { throw "Mutation target missing: $($m[0])" }

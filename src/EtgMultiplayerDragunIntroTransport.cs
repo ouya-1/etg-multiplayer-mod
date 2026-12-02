@@ -90,8 +90,19 @@ namespace EtgMultiplayer
 
         private void LogDragunIntroApply()
         {
-            if (!verboseLogs || dragunIntroApplyLogAt > Time.unscaledTime) return;
-            dragunIntroApplyLogAt = Time.unscaledTime + 10f;
+            int faultKinds = (dragunIntroApplyActorMissing != 0 ? 1 : 0)
+                | (dragunIntroApplyWrongActor != 0 ? 2 : 0) | (dragunIntroApplyResourceMissing != 0 ? 4 : 0)
+                | (dragunIntroApplyRoomMiss != 0 ? 8 : 0) | (dragunIntroApplyThrew != 0 ? 16 : 0)
+                | (dragunIntroStreamsDropped != 0 ? 32 : 0);
+            long faults = (long)dragunIntroApplyActorMissing + dragunIntroApplyWrongActor + dragunIntroApplyResourceMissing
+                + dragunIntroApplyRoomMiss + dragunIntroApplyThrew + dragunIntroStreamsDropped;
+            bool kindsChanged = faultKinds != dragunIntroLoggedFaultKinds;
+            float now = Time.unscaledTime;
+            if (now < dragunIntroApplyLogAt && (verboseLogs || !kindsChanged)) return;
+            if (!verboseLogs && !kindsChanged && faults == dragunIntroLoggedFaults) return;
+            dragunIntroApplyLogAt = now + 10f;
+            dragunIntroLoggedFaultKinds = faultKinds;
+            dragunIntroLoggedFaults = faults;
             LogBoth("dragun-intro apply ok=" + dragunIntroApplyOk
                 + " sameSeq=" + dragunIntroApplySameSeq
                 + " actorMissing=" + dragunIntroApplyActorMissing
@@ -106,6 +117,8 @@ namespace EtgMultiplayer
         }
 
         private float dragunIntroApplyLogAt;
+        private int dragunIntroLoggedFaultKinds;
+        private long dragunIntroLoggedFaults;
 
         private void TickDragunIntroStreams()
         {
@@ -240,6 +253,9 @@ namespace EtgMultiplayer
         // World reset only: drop the retained closed-owner/order history.
         private void ClearDragunIntroStreams()
         {
+            dragunIntroApplyLogAt = 0f;
+            dragunIntroLoggedFaultKinds = 0;
+            dragunIntroLoggedFaults = 0;
             if (dragunIntroStreams.Count == 0) { dragunIntroStreamsDropped = 0; return; }
             dragunIntroApplyOk = dragunIntroApplySameSeq = dragunIntroApplyActorMissing =
                 dragunIntroApplyWrongActor = dragunIntroApplyResourceMissing = dragunIntroApplyRoomMiss =

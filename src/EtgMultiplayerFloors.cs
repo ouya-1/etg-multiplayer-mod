@@ -1612,9 +1612,12 @@ namespace EtgMultiplayer
 
         private void CaptureNativeFloorError(string message, string stackTrace, LogType type)
         {
-            if (!sessionStarted || !IsClient || clientLoadingFloor == null || fileLog == null
-                || (type != LogType.Exception && type != LogType.Error && type != LogType.Assert)
-                || clientNativeLoadErrors >= 16) return;
+            if (fileLog == null || (type != LogType.Exception && type != LogType.Error && type != LogType.Assert)) return;
+            if (!sessionStarted || !IsClient || clientLoadingFloor == null || clientNativeLoadErrors >= 16)
+            {
+                FlushFileLog();
+                return;
+            }
             clientNativeLoadErrors++;
             // Do not feed Unity's log callback back through the Unity/BepInEx logger.
             try

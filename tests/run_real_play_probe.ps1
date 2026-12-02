@@ -264,7 +264,7 @@ function Get-ProjectileAimOptionsPlan {
     return $extra
 }
 Assert-CaptureProfileCombination -ProbeProfile $ProbeProfile -ProjectileMotionTrace ([bool]$ProjectileMotionTrace) -ProjectileAllocationTrace ([bool]$ProjectileAllocationTrace) -TeammateCapture $TeammateCapture
-$captureLaunchPlan = Get-CaptureProfileLaunchPlan -ProbeProfile $ProbeProfile -TeammateCapture $TeammateCapture -FrameTiming ([bool]$FrameTiming) -VerboseProductLogs ([bool]$VerboseProductLogs)
+$captureLaunchPlan = Get-CaptureProfileLaunchPlan -ProbeProfile $ProbeProfile -TeammateCapture $TeammateCapture -FrameTiming ([bool]$FrameTiming) -VerboseProductLogs ([bool]$VerboseProductLogs -or [bool]$GenerationTrace)
 $teammateCaptureEffective = $captureLaunchPlan.teammateCaptureEffective
 Assert-ProjectileAimBAdmission -ProjectileInstance $ProjectileInstance -ProjectileAimRole $ProjectileAimRole -ProjectileDistanceTrace ([bool]$ProjectileDistanceTrace) -ProjectileApproachWindow $ProjectileApproachWindow
 $projectileAimOptions = @(Get-ProjectileAimOptionsPlan -ProjectileAimRole $ProjectileAimRole -ProjectileDistanceTrace ([bool]$ProjectileDistanceTrace) -ProjectileApproachWindow $ProjectileApproachWindow)

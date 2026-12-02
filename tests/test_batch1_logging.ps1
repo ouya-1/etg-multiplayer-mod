@@ -12,7 +12,7 @@ $methods = foreach ($name in $names) {
     if (-not $match.Success) { throw "Missing product logging method: $name" }
     $match.Value
 }
-$fields = [regex]::Matches($mod, '(?m)^        private (?:const )?\w+ (?:fileLog\w*|FileLog\w*|verboseLogs|logAccumulator)\b[^;]*;')
+$fields = [regex]::Matches($mod, '(?m)^        private (?:const )?\w+ (?:fileLog\w*|FileLog\w*|verboseLogs|logAccumulator|lastLoggedLink|lastLoggedPeerCount)\b[^;]*;')
 $statusLog = [regex]::Match($mod, '(?ms)^        private struct StatusLogSample\r?\n        \{.*?^        \}')
 if (-not $statusLog.Success) { throw 'Missing product status log state' }
 Add-Type -TypeDefinition @"
@@ -57,7 +57,9 @@ public sealed class Batch1LogProbe
     private readonly Interval cfgLogInterval = new Interval();
     private readonly Sink Log = new Sink();
     private readonly System.Collections.Generic.List<int> peers = new System.Collections.Generic.List<int>();
-    private readonly string tag = "test", link = "Listening";
+    private enum LinkState { Listening, Connected }
+    private readonly string tag = "test";
+    private LinkState link = LinkState.Listening;
     private bool perfReportAlways;
     private int profileLogs, snapshots;
     private static int checks;
@@ -117,6 +119,16 @@ $($methods -join "`n")
         probe.TickLog(5f);
         Check(probe.snapshots == 3, "existing performance flag still requests detailed snapshots");
         var quiet = new Batch1LogProbe { verboseLogs = false };
+        var connection = new Batch1LogProbe();
+        connection.TickLog(0f);
+        connection.peers.Add(1);
+        connection.TickLog(0.1f);
+        connection.link = LinkState.Connected;
+        connection.TickLog(0.1f);
+        connection.TickLog(29.9f);
+        Check(connection.Log.Infos == 3, "quiet LINK emits peer count and link transitions before the heartbeat");
+        connection.TickLog(0.2f);
+        Check(connection.Log.Infos == 4 && connection.snapshots == 0, "stable quiet link retains its heartbeat");
         var idle = new StatusLogSample();
         var other = new StatusLogSample();
         quiet.LogStatusSample(ref idle, "idle", 0f, true);

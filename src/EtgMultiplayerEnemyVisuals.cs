@@ -1394,10 +1394,11 @@ namespace EtgMultiplayer
                         // 一行证明"补上了、且挂在比较器看得见的层级上"。fixture 的节点路径是相对
                         // AIActor 根拼的（`BossCaseNodePath`，`tests/FourPlayerBossCasesScenario.cs:602-615`），
                         // 这里按同一套拼出来对照。
-                        LogBoth("replica hand outline id=" + view.id + " hand=" + ReplicaNodePath(view.actor, hand.transform)
-                            + " child=" + ReplicaOutlinePath(view.actor, entry.outlines)
-                            + " created=" + (created ? 1 : 0)
-                            + " sprites=" + CountOutlineSprites(entry.outlines));
+                        if (verboseLogs || !created)
+                            LogBoth("replica hand outline id=" + view.id + " hand=" + ReplicaNodePath(view.actor, hand.transform)
+                                + " child=" + ReplicaOutlinePath(view.actor, entry.outlines)
+                                + " created=" + (created ? 1 : 0)
+                                + " sprites=" + CountOutlineSprites(entry.outlines));
                     }
                 }
                 catch (Exception e)
