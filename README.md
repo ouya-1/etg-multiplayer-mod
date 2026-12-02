@@ -128,6 +128,17 @@
 
 ---
 
+## 交流群 (Community)
+
+欢迎加入 QQ 交流群一起约联机、反馈 Bug 或参与测试：
+
+- **QQ 群名称**：挺进地牢联机mod测试
+- **QQ 群号**：`1124314985`
+
+<img src="img/qq-group-qr.png" alt="挺进地牢联机mod测试 QQ 交流群二维码" width="260" />
+
+---
+
 ## 支持与赞助 (Sponsor)
 
 如果这个 Mod 为你和朋友带来了欢乐，欢迎通过爱发电请作者喝杯咖啡，支持项目持续维护与实机测试：
@@ -138,7 +149,9 @@
 
 ---
 
-## Contributors
+## 致谢与第三方声明 (Credits & Third-Party Notices)
+
+### Contributors
 
 感谢以下作者与 AI 协作伙伴在本项目开发、测试与文档建设中的贡献：
 
@@ -150,6 +163,11 @@
 - **GLM**
 - **Kimi**
 - **HY**
+
+### 技术框架与项目参考
+
+- 本项目基于 [BepInEx](https://github.com/BepInEx/BepInEx) 和 [HarmonyX](https://github.com/BepInEx/HarmonyX) 构建（详见 [第三方声明](THIRD-PARTY-NOTICES.md)）。
+- 特别感谢开源项目 [Hero88go/GungeonOnlineCoOpMod](https://github.com/Hero88go/GungeonOnlineCoOpMod)，在后期部分弹幕优化方面为本项目提供了很好的参考。
 
 ---
 

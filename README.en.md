@@ -82,6 +82,17 @@ Current version: **`v0.388.2`** (`compat=388` / `wire=255`).
 
 ---
 
+## Community
+
+Join our QQ group to find co-op teammates, report bugs, or join playtesting:
+
+- **QQ Group Name**: 挺进地牢联机mod测试
+- **QQ Group ID**: `1124314985`
+
+<img src="img/qq-group-qr.png" alt="QQ Group QR Code (1124314985)" width="260" />
+
+---
+
 ## Support & Sponsorship
 
 If this mod brings fun co-op sessions to you and your friends, consider supporting ongoing development and live playtesting on Afdian:
@@ -92,7 +103,9 @@ If this mod brings fun co-op sessions to you and your friends, consider supporti
 
 ---
 
-## Contributors
+## Credits & Third-Party Notices
+
+### Contributors
 
 Thanks to the maintainer and AI collaborators who contributed to development, testing, and documentation:
 
@@ -104,6 +117,11 @@ Thanks to the maintainer and AI collaborators who contributed to development, te
 - **GLM**
 - **Kimi**
 - **HY**
+
+### Frameworks & References
+
+- Built on [BepInEx](https://github.com/BepInEx/BepInEx) and [HarmonyX](https://github.com/BepInEx/HarmonyX) ([third-party notices](THIRD-PARTY-NOTICES.md)).
+- Special thanks to [Hero88go/GungeonOnlineCoOpMod](https://github.com/Hero88go/GungeonOnlineCoOpMod), which provided valuable reference for part of our late-stage projectile/bullet-hell optimizations.
 
 ---
 
