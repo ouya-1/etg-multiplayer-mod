@@ -65,11 +65,15 @@ namespace EtgMultiplayer
         public bool enabled, CollideWithOthers, CollideWithTileMap;
         public void Reinitialize() { }
     }
-    public class DimensionFogController : Component { public bool enabled; public float radius, targetRadius; }
+    public class WarpPointHandler : Component { public bool DISABLED_TEMPORARILY; }
+    public class DimensionFogController : Component { public enum State { Active } public bool enabled; public float radius, targetRadius; public State m_state; }
     public class BulletPastRoomController : Component
     {
+        public SpeculativeRigidbody ThroneRoomDoorTrigger;
+        public WarpPointHandler ExitWarp;
         public SpeculativeRigidbody AgunimFlightCollider;
         public void TriggerAgumimFloorBreak() { }
+        public void HandleFlightCollider() { }
     }
     public class PlayerController
     {

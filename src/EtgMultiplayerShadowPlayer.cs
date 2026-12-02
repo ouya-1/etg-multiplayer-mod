@@ -43,27 +43,6 @@ namespace EtgMultiplayer
         private static int shadowActionDepth;
         private static int shadowEffectDepth;
 
-        private static readonly FieldInfo ShadowBodyPositionField =
-            AccessTools.Field(typeof(SpeculativeRigidbody), "m_position");
-
-        private static readonly FieldInfo ShadowCurrentRoomField =
-            AccessTools.Field(typeof(PlayerController), "m_currentRoom");
-        private static readonly FieldInfo ShadowInvCurrentGunField =
-            AccessTools.Field(typeof(GunInventory), "m_currentGun");
-        private static readonly FieldInfo ShadowInvSecondaryGunField =
-            AccessTools.Field(typeof(GunInventory), "m_currentSecondaryGun");
-        private static readonly FieldInfo ShadowInvGunsField =
-            AccessTools.Field(typeof(GunInventory), "m_guns");
-        private static readonly FieldInfo ShadowInvStowedField =
-            AccessTools.Field(typeof(GunInventory), "m_gunStowedTime");
-        private static readonly FieldInfo ShadowStatValuesField =
-            AccessTools.Field(typeof(PlayerStats), "StatValues");
-        private static readonly FieldInfo ShadowInputGuidedDumbfireField =
-            AccessTools.Field(typeof(InputGuidedProjectile), "m_dumbfireTimer");
-        private static readonly FieldInfo ShadowCerebralBoreExplodedField =
-            AccessTools.Field(typeof(CerebralBoreProjectile), "m_hasExploded");
-        private static readonly FieldInfo ShadowCerebralBoreTargetField =
-            AccessTools.Field(typeof(CerebralBoreProjectile), "m_targetEnemy");
         private static readonly FieldInfo ShadowProjOnDestructionField =
             AccessTools.Field(typeof(Projectile), "OnDestruction");
 
@@ -484,12 +463,12 @@ namespace EtgMultiplayer
         {
             if (__instance == null || !IsShadowProjectile(__instance)) return true;
             bool canSteer = true;
-            if (__instance.dumbfireTime > 0f && ShadowInputGuidedDumbfireField != null)
+            if (__instance.dumbfireTime > 0f)
             {
-                float timer = (float)ShadowInputGuidedDumbfireField.GetValue(__instance);
+                float timer = __instance.m_dumbfireTimer;
                 if (timer < __instance.dumbfireTime)
                 {
-                    ShadowInputGuidedDumbfireField.SetValue(__instance, timer + BraveTime.DeltaTime);
+                    __instance.m_dumbfireTimer = timer + BraveTime.DeltaTime;
                     canSteer = false;
                 }
             }
@@ -666,12 +645,12 @@ namespace EtgMultiplayer
 
         private static void CopyBaseStatsToShadow(PlayerStats stats)
         {
-            if (stats == null || stats.BaseStatValues == null || ShadowStatValuesField == null) return;
-            List<float> values = ShadowStatValuesField.GetValue(stats) as List<float>;
+            if (stats == null || stats.BaseStatValues == null) return;
+            List<float> values = stats.StatValues;
             if (values == null)
             {
                 values = new List<float>();
-                ShadowStatValuesField.SetValue(stats, values);
+                stats.StatValues = values;
             }
             values.Clear();
             for (int i = 0; i < stats.BaseStatValues.Count; i++)
@@ -784,10 +763,8 @@ namespace EtgMultiplayer
             if (discard)
             {
                 bore.explosionData = MakeSilentNoOpExplosion();
-                if (ShadowCerebralBoreExplodedField != null)
-                    ShadowCerebralBoreExplodedField.SetValue(bore, true);
-                if (ShadowCerebralBoreTargetField != null)
-                    ShadowCerebralBoreTargetField.SetValue(bore, null);
+                bore.m_hasExploded = true;
+                bore.m_targetEnemy = null;
                 if (bore.SparksSystem != null)
                     bore.SparksSystem.Stop(true);
             }
@@ -1093,12 +1070,12 @@ namespace EtgMultiplayer
 
         private static void SyncShadowBodyPosition(PlayerController pc, Vector3 worldPos)
         {
-            if (pc == null || pc.specRigidbody == null || ShadowBodyPositionField == null) return;
+            if (pc == null || pc.specRigidbody == null) return;
             Position pos = pc.specRigidbody.Position;
             if (pos.UnitX == worldPos.x && pos.UnitY == worldPos.y) return;
             pos.UnitX = worldPos.x;
             pos.UnitY = worldPos.y;
-            ShadowBodyPositionField.SetValue(pc.specRigidbody, pos);
+            pc.specRigidbody.m_position = pos;
             pc.specRigidbody.UpdateColliderPositions();
         }
 
@@ -1113,11 +1090,9 @@ namespace EtgMultiplayer
                     oldGun.CeaseAttack(false, null);
                     if (rig.pc != null && rig.pc.inventory != null)
                     {
-                        List<Gun> guns = ShadowInvGunsField != null
-                            ? ShadowInvGunsField.GetValue(rig.pc.inventory) as List<Gun> : null;
+                        List<Gun> guns = rig.pc.inventory.m_guns;
                         if (guns != null) guns.Remove(oldGun);
-                        Dictionary<Gun, float> stowed = ShadowInvStowedField != null
-                            ? ShadowInvStowedField.GetValue(rig.pc.inventory) as Dictionary<Gun, float> : null;
+                        Dictionary<Gun, float> stowed = rig.pc.inventory.m_gunStowedTime;
                         if (stowed != null) stowed.Remove(oldGun);
                     }
                     UnityEngine.Object.Destroy(oldGun.gameObject);
@@ -1134,8 +1109,8 @@ namespace EtgMultiplayer
                 rig.secondaryDynamicRelayUntil = 0f;
                 rig.secondaryBeamRestartNextAt = 0f;
                 rig.secondaryTrickAlternate = false;
-                if (rig.pc != null && rig.pc.inventory != null && ShadowInvSecondaryGunField != null)
-                    ShadowInvSecondaryGunField.SetValue(rig.pc.inventory, null);
+                if (rig.pc != null && rig.pc.inventory != null)
+                    rig.pc.inventory.m_currentSecondaryGun = null;
             }
             else
             {
@@ -1147,8 +1122,8 @@ namespace EtgMultiplayer
                 rig.activeDynamicRelayUntil = 0f;
                 rig.primaryBeamRestartNextAt = 0f;
                 rig.primaryTrickAlternate = false;
-                if (rig.pc != null && rig.pc.inventory != null && ShadowInvCurrentGunField != null)
-                    ShadowInvCurrentGunField.SetValue(rig.pc.inventory, null);
+                if (rig.pc != null && rig.pc.inventory != null)
+                    rig.pc.inventory.m_currentGun = null;
             }
 
             if (gunId == NoRemoteGun || rig.pc == null || rig.root == null || pickupWireMap == null) return;
@@ -1193,22 +1168,14 @@ namespace EtgMultiplayer
 
                 if (rig.pc.inventory != null)
                 {
-                    List<Gun> guns = ShadowInvGunsField != null
-                        ? ShadowInvGunsField.GetValue(rig.pc.inventory) as List<Gun> : null;
+                    List<Gun> guns = rig.pc.inventory.m_guns;
                     if (guns != null) guns.Add(gun);
-                    Dictionary<Gun, float> stowed = ShadowInvStowedField != null
-                        ? ShadowInvStowedField.GetValue(rig.pc.inventory) as Dictionary<Gun, float> : null;
+                    Dictionary<Gun, float> stowed = rig.pc.inventory.m_gunStowedTime;
                     if (stowed != null) stowed[gun] = 0f;
                     if (secondary)
-                    {
-                        if (ShadowInvSecondaryGunField != null)
-                            ShadowInvSecondaryGunField.SetValue(rig.pc.inventory, gun);
-                    }
+                        rig.pc.inventory.m_currentSecondaryGun = gun;
                     else
-                    {
-                        if (ShadowInvCurrentGunField != null)
-                            ShadowInvCurrentGunField.SetValue(rig.pc.inventory, gun);
-                    }
+                        rig.pc.inventory.m_currentGun = gun;
                 }
 
                 // Activate AFTER binding inventory.CurrentGun/CurrentSecondaryGun: Gun.OnEnable()
@@ -1401,7 +1368,7 @@ namespace EtgMultiplayer
             SyncShadowBodyPosition(rig.pc, ghostPos);
             if (rig.pc.sprite != null) rig.pc.sprite.FlipX = p.presFlip;
 
-            if (ShadowCurrentRoomField != null && GameManager.HasInstance && GameManager.Instance.Dungeon != null
+            if (GameManager.HasInstance && GameManager.Instance.Dungeon != null
                 && GameManager.Instance.Dungeon.data != null)
             {
                 IntVector2 cell = new IntVector2(Mathf.FloorToInt(ghostPos.x), Mathf.FloorToInt(ghostPos.y));
@@ -1410,7 +1377,7 @@ namespace EtgMultiplayer
                     rig.lastRoomCell = cell;
                     rig.hasRoomCell = true;
                     RoomHandler room = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
-                    ShadowCurrentRoomField.SetValue(rig.pc, room);
+                    rig.pc.m_currentRoom = room;
                 }
             }
 

@@ -55,7 +55,6 @@ namespace EtgMultiplayer
         private bool IsClient, hosting = true, sessionStarted = true;
         private int replies, lastAck, environmentActorSlot, environmentAcksSent;
         private float environmentActorExpiresAt;
-        private static readonly System.Reflection.FieldInfo FlamePipeHasBurstField, BrazierFlippedField;
         private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return null; }
         private static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return null; }
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return null; }

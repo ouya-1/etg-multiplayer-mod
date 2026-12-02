@@ -11,12 +11,6 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const string PastSceneInput = "etgm-host-past-scene";
-        private static readonly FieldInfo ArkHeldPastGunField = AccessTools.Field(typeof(ArkController), "m_heldPastGun");
-        private static readonly FieldInfo ArkNebulaActiveField = AccessTools.Field(typeof(EndTimesNebulaController), "m_isActive");
-        private static readonly FieldInfo ArkNebulaPartialTargetField = AccessTools.Field(typeof(EndTimesNebulaController), "m_partiallyActiveRenderTarget");
-        private static readonly FieldInfo ArkNebulaPortalMaterialField = AccessTools.Field(typeof(EndTimesNebulaController), "m_portalMaterial");
-        private static readonly MethodInfo FogUpdateParticleSystem = AccessTools.Method(typeof(DimensionFogController), "UpdateParticleSystem");
-        private static readonly MethodInfo FogUpdateBitsParticleSystem = AccessTools.Method(typeof(DimensionFogController), "UpdateBitsParticleSystem");
         private static readonly Dictionary<Type, Dictionary<string, FieldInfo>> PastSceneFields = new Dictionary<Type, Dictionary<string, FieldInfo>>();
         private static readonly Dictionary<Type, FieldInfo[]> PastSceneControllerFields = new Dictionary<Type, FieldInfo[]>();
         private static readonly Dictionary<Type, FieldInfo[]> PastSceneDeathFields = new Dictionary<Type, FieldInfo[]>();
@@ -503,8 +497,8 @@ namespace EtgMultiplayer
             if (__instance != null && GameManager.HasInstance && !GameManager.Instance.IsPaused
                 && !GameManager.Instance.IsLoadingLevel && __instance.particleSystem != null)
             {
-                if (FogUpdateParticleSystem != null) FogUpdateParticleSystem.Invoke(__instance, null);
-                if (FogUpdateBitsParticleSystem != null) FogUpdateBitsParticleSystem.Invoke(__instance, null);
+                __instance.UpdateParticleSystem();
+                __instance.UpdateBitsParticleSystem();
             }
             return false;
         }
@@ -573,9 +567,10 @@ namespace EtgMultiplayer
                 PilotPastController pilot = controller as PilotPastController;
                 if (pilot != null)
                 {
-                    PastSceneField(typeof(PilotPastController), "m_pilot").SetValue(pilot, GameManager.Instance.PrimaryPlayer);
-                    PastSceneField(typeof(PilotPastController), "m_coop").SetValue(pilot,
-                        GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER ? GameManager.Instance.SecondaryPlayer : null);
+                    pilot.m_pilot = GameManager.Instance.PrimaryPlayer;
+                    pilot.m_coop = GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER
+                        ? GameManager.Instance.SecondaryPlayer
+                        : null;
                 }
                 foreach (TalkDoerLite talker in controller.GetComponentsInChildren<TalkDoerLite>(true))
                 {
@@ -616,7 +611,7 @@ namespace EtgMultiplayer
                     RegisterPastSceneValue(ark.ParallaxTransforms[index], identity + "/parallax/" + index);
                 if (!IsClient)
                 {
-                    Transform heldGun = (Transform)ArkHeldPastGunField.GetValue(ark);
+                    Transform heldGun = ark.m_heldPastGun;
                     if (heldGun != null) RegisterPastSceneObject(heldGun.gameObject, identity + "/held-gun");
                 }
             }
@@ -635,7 +630,7 @@ namespace EtgMultiplayer
             RobotPastController robot = controller as RobotPastController;
             if (robot != null && !IsClient)
             {
-                IDictionary robots = (IDictionary)PastSceneField(typeof(RobotPastController), "m_extantRobots").GetValue(robot);
+                IDictionary robots = robot.m_extantRobots;
                 foreach (DictionaryEntry entry in robots) RegisterPastSceneValue(entry.Value, identity + "/robot/" + entry.Key);
             }
         }
@@ -704,7 +699,7 @@ namespace EtgMultiplayer
             // 要么这个 postfix 根本没被调（patch 没挂上），要么 `m_laserBeam` 一直 null。
             // 两个计数直接分开这两种情况。
             plugin.pastBeamCalls++;
-            BasicBeamController beam = (BasicBeamController)PastSceneField(typeof(BossFinalRogueLaserGun), "m_laserBeam").GetValue(__instance);
+            BasicBeamController beam = __instance.m_laserBeam;
             if (beam != null) { plugin.pastBeamNonNull++; plugin.RegisterPastSceneObject(beam.gameObject, "rogue-beam/" + plugin.PastSceneId("rogue-beam-instance/" + beam.GetInstanceID())); }
             plugin.RegisterPastSceneObject(__instance.gameObject, "rogue-gun/" + BossChildPath(__instance.transform, __instance.ship.transform));
         }
@@ -791,7 +786,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || __instance.AgunimFloorChunk == null) return;
-            IntVector2 cell = (IntVector2)PastSceneField(typeof(BulletPastRoomController), "m_agunimFloorBasePosition").GetValue(__instance);
+            IntVector2 cell = __instance.m_agunimFloorBasePosition;
             plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.FloorBreak, Id = 6,
                 Source = "BulletPastRoomController/" + __instance.RoomIdentifier, Values = new[] { (float)cell.x, cell.y } }, true);
         }
@@ -1279,7 +1274,7 @@ namespace EtgMultiplayer
                     string identity = "marine-fog/" + BossChildPath(fog.transform, fog.transform.root);
                     RegisterPastSceneObject(fog.gameObject, identity);
                     PublishPastSceneSample(new PastSceneWire.Frame { Kind = PastSceneWire.Fog, Id = PastSceneId(identity + "/state"), Source = identity,
-                        Values = new[] { fog.radius, fog.targetRadius, Convert.ToSingle(PastSceneField(typeof(DimensionFogController), "m_state").GetValue(fog)) } }, false);
+                        Values = new[] { fog.radius, fog.targetRadius, (float)(int)fog.m_state } }, false);
                 }
             }
             foreach (TitleDioramaController diorama in pastSceneCachedDioramas)
@@ -1438,7 +1433,7 @@ namespace EtgMultiplayer
                     pixelator.DoFinalNonFadedLayer ? 1f : 0f, pixelator.DoOcclusionLayer ? 1f : 0f,
                     Shader.GetGlobalFloat("_Tubiness"), pixelator.DoMinimap ? 1f : 0f,
                     bloom != null ? bloom.bloomIntensity : 0f, pixelator.saturation,
-                    (float)PastSceneField(typeof(Pixelator), "m_gammaAdjustment").GetValue(pixelator),
+                    pixelator.m_gammaAdjustment,
                     GameUIRoot.Instance.Manager.RenderCamera.enabled ? 1f : 0f, camera.LockToRoom ? 1f : 0f,
                     camera.controllerCamera.isTransitioning ? 1f : 0f, (float)pastSceneViewFlags }, Materials = passes.ToArray() }, false);
         }
@@ -1455,15 +1450,14 @@ namespace EtgMultiplayer
                 return;
             }
             PastSceneId("clockhair-observed");
-            Type type = typeof(ClockhairController);
             Vector2 center = hostPastClockhair.sprite.WorldCenter;
             PublishPastSceneSample(new PastSceneWire.Frame { Kind = PastSceneWire.Clockhair, Id = 2, Visible = true,
                 Values = new[] { center.x, center.y, hostPastClockhair.transform.position.z,
-                    (bool)PastSceneField(type, "m_shouldDesat").GetValue(hostPastClockhair) ? 1f : 0f,
-                    (float)PastSceneField(type, "m_desatRadius").GetValue(hostPastClockhair),
-                    (float)PastSceneField(type, "m_distortIntensity").GetValue(hostPastClockhair),
-                    (float)PastSceneField(type, "m_distortRadius").GetValue(hostPastClockhair),
-                    (float)PastSceneField(type, "m_edgeRadius").GetValue(hostPastClockhair) } }, false);
+                    hostPastClockhair.m_shouldDesat ? 1f : 0f,
+                    hostPastClockhair.m_desatRadius,
+                    hostPastClockhair.m_distortIntensity,
+                    hostPastClockhair.m_distortRadius,
+                    hostPastClockhair.m_edgeRadius } }, false);
         }
 
         private void PublishPastSceneCamera(Camera camera, string identity)
@@ -1731,16 +1725,10 @@ namespace EtgMultiplayer
                 if (bulletRoom != null)
                 {
                     bool unlocked = frame.Values[0] != 0f;
-                    FieldInfo triggerField = PastSceneField(typeof(BulletPastRoomController), "ThroneRoomDoorTrigger");
-                    SpeculativeRigidbody trigger = triggerField != null ? triggerField.GetValue(bulletRoom) as SpeculativeRigidbody : null;
+                    SpeculativeRigidbody trigger = bulletRoom.ThroneRoomDoorTrigger;
                     if (trigger != null) trigger.enabled = unlocked;
-                    FieldInfo warpField = PastSceneField(typeof(BulletPastRoomController), "ExitWarp");
-                    object exitWarp = warpField != null ? warpField.GetValue(bulletRoom) : null;
-                    if (exitWarp != null)
-                    {
-                        FieldInfo disabledField = PastSceneField(exitWarp.GetType(), "DISABLED_TEMPORARILY");
-                        if (disabledField != null) disabledField.SetValue(exitWarp, !unlocked);
-                    }
+                    WarpPointHandler exitWarp = bulletRoom.ExitWarp;
+                    if (exitWarp != null) exitWarp.DISABLED_TEMPORARILY = !unlocked;
                 }
                 return;
             }
@@ -1770,8 +1758,7 @@ namespace EtgMultiplayer
                     {
                         fog.enabled = true;
                         fog.radius = frame.Values[0]; fog.targetRadius = frame.Values[1];
-                        FieldInfo state = PastSceneField(typeof(DimensionFogController), "m_state");
-                        state.SetValue(fog, Enum.ToObject(state.FieldType, (int)frame.Values[2]));
+                        fog.m_state = (DimensionFogController.State)(int)frame.Values[2];
                     }
                 return;
             }
@@ -1811,11 +1798,7 @@ namespace EtgMultiplayer
                 {
                     controller.TriggerAgumimFloorBreak();
                     if (controller.AgunimFlightCollider != null)
-                    {
-                        MethodInfo handler = AccessTools.Method(typeof(BulletPastRoomController), "HandleFlightCollider");
-                        controller.AgunimFlightCollider.OnTriggerCollision += (SpeculativeRigidbody.OnTriggerDelegate)
-                            Delegate.CreateDelegate(typeof(SpeculativeRigidbody.OnTriggerDelegate), controller, handler);
-                    }
+                        controller.AgunimFlightCollider.OnTriggerCollision += controller.HandleFlightCollider;
                 }
                 for (int column = 0; column < 4; column++)
                     for (int row = 0; row < 4; row++) GameManager.Instance.Dungeon.data[
@@ -1848,7 +1831,7 @@ namespace EtgMultiplayer
             foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
                 if (candidate != null && candidate.spriteCollectionName == collectionName) return candidate;
             string suffix = "/" + collectionName.ToLowerInvariant() + ".prefab";
-            Dictionary<string, AssetBundle> bundles = (Dictionary<string, AssetBundle>)PastSceneField(typeof(ResourceManager), "LoadedBundles").GetValue(null);
+            Dictionary<string, AssetBundle> bundles = ResourceManager.LoadedBundles;
             if (bundles == null) return null;
             foreach (AssetBundle bundle in bundles.Values)
             {
@@ -2035,7 +2018,7 @@ namespace EtgMultiplayer
                     arkSceneSavedMinimap = Minimap.Instance.TemporarilyPreventMinimap;
                     arkSceneSavedBackgroundCamera = pixelator.AdditionalBGCamera;
                     arkSceneNebula = UnityEngine.Object.FindObjectOfType<EndTimesNebulaController>();
-                    arkSceneSavedNebulaActive = arkSceneNebula != null && (bool)ArkNebulaActiveField.GetValue(arkSceneNebula);
+                    arkSceneSavedNebulaActive = arkSceneNebula != null && arkSceneNebula.m_isActive;
                     arkSceneDungeon.IsEndTimes = true;
                     Minimap.Instance.ToggleMinimap(false);
                     Minimap.Instance.TemporarilyPreventMinimap = true;
@@ -2068,7 +2051,7 @@ namespace EtgMultiplayer
             SENaturalBloomAndDirtyLens bloom = pixelator.GetComponent<SENaturalBloomAndDirtyLens>();
             if (bloom != null) bloom.bloomIntensity = frame.Values[19];
             pixelator.saturation = frame.Values[20];
-            PastSceneField(typeof(Pixelator), "m_gammaAdjustment").SetValue(pixelator, frame.Values[21]);
+            pixelator.m_gammaAdjustment = frame.Values[21];
             GameUIRoot.Instance.ToggleUICamera(frame.Values[22] != 0f);
             camera.LockToRoom = frame.Values[23] != 0f;
             camera.controllerCamera.isTransitioning = frame.Values[24] != 0f;
@@ -2324,17 +2307,17 @@ namespace EtgMultiplayer
                 if (arkSceneNebula != null && !arkSceneSavedNebulaActive)
                 {
                     arkSceneNebula.BecomeInactive(false);
-                    if ((RenderTexture)ArkNebulaPartialTargetField.GetValue(arkSceneNebula) == null)
+                    if (arkSceneNebula.m_partiallyActiveRenderTarget == null)
                     {
                         if (GameManager.Options.ShaderQuality == GameOptions.GenericHighMedLowOption.LOW
                             || GameManager.Options.ShaderQuality == GameOptions.GenericHighMedLowOption.VERY_LOW)
                         {
                             RenderTexture target = RenderTexture.GetTemporary(Pixelator.Instance.CurrentMacroResolutionX,
                                 Pixelator.Instance.CurrentMacroResolutionY, 0, RenderTextureFormat.Default);
-                            ArkNebulaPartialTargetField.SetValue(arkSceneNebula, target);
+                            arkSceneNebula.m_partiallyActiveRenderTarget = target;
                             arkSceneNebula.NebulaCamera.targetTexture = target;
                             arkSceneNebula.NebulaCamera.enabled = true;
-                            Material portal = (Material)ArkNebulaPortalMaterialField.GetValue(arkSceneNebula);
+                            Material portal = arkSceneNebula.m_portalMaterial;
                             if (portal != null) portal.SetTexture("_PortalTex", target);
                             Shader.SetGlobalTexture("_EndTimesVortex", target);
                         }

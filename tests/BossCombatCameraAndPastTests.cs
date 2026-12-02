@@ -228,15 +228,15 @@ public sealed class DraGunRoomPlaceable : Component
 public sealed class DimensionFogController : Component { public bool enabled; public float radius, targetRadius; }
 public sealed class EndTimesNebulaController : Component
 {
-    private bool m_isActive;
-    private object m_partiallyActiveRenderTarget;
-    private Material m_portalMaterial;
+    public bool m_isActive;
+    public object m_partiallyActiveRenderTarget;
+    public Material m_portalMaterial;
     public void BecomeActive() { }
     public void BecomeInactive(bool d) { }
 }
 public sealed class ArkController : Component
 {
-    private Transform m_heldPastGun;
+    public Transform m_heldPastGun;
 }
 public sealed class SENaturalBloomAndDirtyLens : Component { public float bloomIntensity; }
 public sealed class Pixelator : Component
@@ -244,7 +244,7 @@ public sealed class Pixelator : Component
     public static Pixelator Instance = new Pixelator();
     public static bool HasInstance { get { return Instance != null; } }
     public float fade, saturation = 1f;
-    private float m_gammaAdjustment;
+    public float m_gammaAdjustment;
     public int FadeCalls;
     public float LastFadeTime;
     public bool LastFadeReverse;
@@ -325,11 +325,6 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         static partial void OnPastSceneObstacleReinitialized(object obstacle);
-        private static readonly FieldInfo ArkNebulaActiveField = AccessTools.Field(typeof(EndTimesNebulaController), "m_isActive");
-        private static readonly FieldInfo ArkNebulaPartialTargetField = AccessTools.Field(typeof(EndTimesNebulaController), "m_partiallyActiveRenderTarget");
-        private static readonly FieldInfo ArkNebulaPortalMaterialField = AccessTools.Field(typeof(EndTimesNebulaController), "m_portalMaterial");
-        private static readonly FieldInfo DraGunRoomField = AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room");
-        private static readonly FieldInfo DraGunControllerField = AccessTools.Field(typeof(DraGunRoomPlaceable), "m_dragunController");
 
         private const byte ProtocolRevision = WireProtocol.Revision;
         private const string PastSceneInput = "etgm-host-past-scene";

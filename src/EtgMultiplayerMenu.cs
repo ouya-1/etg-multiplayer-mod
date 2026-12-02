@@ -135,7 +135,7 @@ namespace EtgMultiplayer
         // 基类 dfTextbox 只在 OnKeyDown 里处理组合键且走失效的 dfClipboardHelper——所以真机
         // Ctrl+V/C/X/A 什么都不发生（2026-09-19 用户实测）。这里两层都接管，执行体统一进
         // 插件的 AddressClipboardShortcut（Win32 剪贴板 + 帧号去重）。
-        protected override void OnKeyPress(dfKeyEventArgs args)
+        public override void OnKeyPress(dfKeyEventArgs args)
         {
             EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
             if (args != null && plugin != null && plugin.AddressClipboardShortcut(this, args.Character))
@@ -148,7 +148,7 @@ namespace EtgMultiplayer
             base.OnKeyPress(args);
         }
 
-        protected override void OnKeyDown(dfKeyEventArgs args)
+        public override void OnKeyDown(dfKeyEventArgs args)
         {
             if (args != null && ApplyEditKey(args.KeyCode, args.Control))
             {

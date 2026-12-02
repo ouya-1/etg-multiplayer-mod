@@ -78,18 +78,22 @@ public class SpeculativeRigidbody : Component
     public bool enabled, CollideWithOthers, CollideWithTileMap;
     public void Reinitialize() { }
 }
+public class WarpPointHandler : Component { public bool DISABLED_TEMPORARILY; }
 public class DimensionFogController : Component
 {
-    private enum FogState { Idle, Active }
-    private FogState m_state;
+    public enum State { Idle, Active }
+    public State m_state;
     public bool enabled;
     public float radius, targetRadius;
-    public bool IsActive { get { return m_state == FogState.Active; } }
+    public bool IsActive { get { return m_state == State.Active; } }
 }
 public class BulletPastRoomController : Component
 {
+    public SpeculativeRigidbody ThroneRoomDoorTrigger;
+    public WarpPointHandler ExitWarp;
     public SpeculativeRigidbody AgunimFlightCollider;
     public void TriggerAgumimFloorBreak() { }
+    public void HandleFlightCollider() { }
 }
 namespace EtgMultiplayer
 {

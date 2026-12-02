@@ -69,8 +69,7 @@ $members = @(
     Get-Members 'EtgMultiplayerShadowPlayer.cs' @(
         'ShadowPlayerGunsEnabled','shadowPlayerSet','shadowProjectiles','shadowBeams',
         'shadowProjectilesCreated','shadowBeamsCreated','shadowEffectFrames','shadowActionDepth',
-        'shadowEffectDepth','ShadowPeerRig','shadowPeers','ShadowInvCurrentGunField',
-        'ShadowInvSecondaryGunField','ShadowInvGunsField','ShadowInvStowedField',
+        'shadowEffectDepth','ShadowPeerRig','shadowPeers',
         'IsShadowPlayer','IsShadowProjectile','IsShadowBeam',
         'ShadowBeamEffectEnter','ShadowBeamEffectExit','TickShadowPlayer','EquipShadowGun'
     )

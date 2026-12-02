@@ -64,7 +64,7 @@ if ($LASTEXITCODE -ne 0) { throw "Boss intro regression failed: $run" }
 $mutations = @(
     @{
         Name = 'twins-ignore-native-initialization'
-        Before = '!(bool)BossTwinIntroInitialized.GetValue(twins)'
+        Before = '!twins.m_initialized'
         After = 'false'
         Expected = 'FAIL twins cannot select sibling before native initialization'
     },

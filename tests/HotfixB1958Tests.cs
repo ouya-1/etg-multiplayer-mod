@@ -228,7 +228,7 @@ public class Projectile : Behaviour
     }
 }
 
-public class InputGuidedProjectile : Projectile { public float dumbfireTime; public float trackingSpeed = 180f; private float m_dumbfireTimer; }
+public class InputGuidedProjectile : Projectile { public float dumbfireTime; public float trackingSpeed = 180f; public float m_dumbfireTimer; }
 public class RobotechProjectile : Projectile { }
 public class HomingProjectile : Projectile { }
 public class BeeProjectile : Projectile { }
@@ -237,8 +237,8 @@ public class CerebralBoreProjectile : Projectile
 {
     public ExplosionData explosionData = new ExplosionData();
     public ParticleSystem SparksSystem = new ParticleSystem();
-    private bool m_hasExploded;
-    private AIActor m_targetEnemy = new AIActor();
+    public bool m_hasExploded;
+    public AIActor m_targetEnemy = new AIActor();
     public bool HasExploded { get { return m_hasExploded; } }
     public AIActor TargetEnemy { get { return m_targetEnemy; } }
     public int ExplodeCalls;

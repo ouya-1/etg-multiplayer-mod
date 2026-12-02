@@ -33,8 +33,6 @@ $members = @(
         'creatingShadowPlayer',
         'shadowActionDepth',
         'shadowEffectDepth',
-        'ShadowBodyPositionField',
-        'ShadowStatValuesField',
         'ShadowPeerRig',
         'shadowPeers',
         'IsShadowPlayer',
