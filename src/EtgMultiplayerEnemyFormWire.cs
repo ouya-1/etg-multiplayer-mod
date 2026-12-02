@@ -126,18 +126,23 @@ namespace EtgMultiplayer
         // 严格长度 + revision + 保留字节 + adapter/flags/seq 白名单：截断的包绝不半解码成「某几种形态」。
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != Message) return false;
-            if (data[7] != 0) return false;
-            int count = data[5];
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize) return false;
+            if (BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic) return false;
+            if (data[packetOffset + 4] != Message) return false;
+            if (data[packetOffset + 7] != 0) return false;
+            int count = data[packetOffset + 5];
             if (count <= 0 || count > MaxRecords) return false;
-            if (data[6] != revision) return false;
-            if (data.Length != HeaderSize + RecordSize * count) return false;
+            if (data[packetOffset + 6] != revision) return false;
+            if (packetLength != HeaderSize + RecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
                 int off = HeaderSize + i * RecordSize;
-                if (data[off + 7] != 0 || !ValidRecord(data[off + 2], data[off + 4], data[off + 5], data[off + 6]))
+                if (data[packetOffset + off + 7] != 0 || !ValidRecord(data[packetOffset + off + 2], data[packetOffset + off + 4], data[packetOffset + off + 5], data[packetOffset + off + 6]))
                     return false;
             }
             return true;

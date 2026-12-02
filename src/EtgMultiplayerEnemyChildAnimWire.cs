@@ -243,18 +243,23 @@ namespace EtgMultiplayer
         // 严格长度是刻意的——截断的数据报绝不能被半解码成"某几个敌人的子相位"。
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != Message || data[RevisionOffset] != revision) return false;
-            if (data[ReservedOffset] != 0) return false;
-            int count = data[CountOffset];
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize) return false;
+            if (BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic) return false;
+            if (data[packetOffset + 4] != Message || data[packetOffset + RevisionOffset] != revision) return false;
+            if (data[packetOffset + ReservedOffset] != 0) return false;
+            int count = data[packetOffset + CountOffset];
             if (count <= 0 || count > MaxRecords) return false;
-            if (data.Length != HeaderSize + RecordSize * count) return false;
+            if (packetLength != HeaderSize + RecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
                 int off = HeaderSize + i * RecordSize;
-                if (data[off + RecordReservedOffset] != 0) return false;
-                if ((data[off + FlagsOffset] & ~KnownFlags) != 0) return false;
+                if (data[packetOffset + off + RecordReservedOffset] != 0) return false;
+                if ((data[packetOffset + off + FlagsOffset] & ~KnownFlags) != 0) return false;
             }
             return true;
         }

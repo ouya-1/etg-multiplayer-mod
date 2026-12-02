@@ -134,8 +134,13 @@ namespace EtgMultiplayer
         // 完整性：定长 32、版本一致、epoch 非 0（0 = "还不知道本局"，永远不是合法发布值）。
         public static bool IsAssignShape(byte[] data, byte protocolRevision)
         {
-            if (data == null || data.Length != AssignSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            return IsAssignShapeSlice(new PacketSlice(data), protocolRevision);
+        }
+
+        internal static bool IsAssignShapeSlice(PacketSlice data, byte protocolRevision)
+        {
+            if (data.Length != AssignSize) return false;
+            if (data.ReadUInt32(0) != WireProtocol.Magic) return false;
             if (data[4] != MsgAssign || data[7] != protocolRevision) return false;
             if (data[5] == 0) return false;
             if ((data[6] & ~(FlagJammed | FlagBoss | FlagForced)) != 0) return false;
@@ -145,8 +150,13 @@ namespace EtgMultiplayer
         // 完整性：长度必须**恰好**是 `14 + 4×count`（截断的包不许被半解码），分块号与块数都在界内。
         public static bool IsStateShape(byte[] data, byte protocolRevision)
         {
-            if (data == null || data.Length < StateHeader) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            return IsStateShapeSlice(new PacketSlice(data), protocolRevision);
+        }
+
+        internal static bool IsStateShapeSlice(PacketSlice data, byte protocolRevision)
+        {
+            if (data.Length < StateHeader) return false;
+            if (data.ReadUInt32(0) != WireProtocol.Magic) return false;
             if (data[4] != MsgState || data[7] != protocolRevision) return false;
             if (data[5] == 0) return false;
             int count = data[6];

@@ -120,7 +120,8 @@ $commitStatements = @($restore.DescendantNodes() | Where-Object {
 if ($commitStatements.Count -ne 2) { throw 'Journal successful position installation missing or ambiguous.' }
 $generated += 'private void FixtureCommitJournalPosition(ClientJournalRestore restore) {' +
     (($commitStatements | ForEach-Object ToString) -join "`n") + "}}}`n"
-$productFiles = @('EtgMultiplayerRatTrapdoor.cs', 'EtgMultiplayerRatTrapdoorState.cs', 'EtgMultiplayerRatTrapdoorWire.cs', 'EtgMultiplayerScopedNativeIterator.cs')
+$productFiles = @('EtgMultiplayerRatTrapdoor.cs', 'EtgMultiplayerRatTrapdoorState.cs', 'EtgMultiplayerRatTrapdoorWire.cs',
+    'EtgMultiplayerScopedNativeIterator.cs', 'EtgMultiplayerPacketSlice.cs')
 $mutations = @{
     'dirty-not-cleared' = @('EtgMultiplayerRatTrapdoor.cs', 'RatBlendDirty.SetValue(door, false);', ';', 'FAIL native upload clears dirty so idle digging never reuploads')
     'drop-client-dig' = @('EtgMultiplayerRatTrapdoor.cs', 'binding.Digs[pixel] = amount + __2;', ';', 'FAIL client native movement submits digging rather than only host state')

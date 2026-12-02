@@ -105,6 +105,13 @@ $magic = [regex]::Match($modText, '(?m)^\s*private const uint Magic = (0x[0-9A-F
 $maxPeers = [regex]::Match($modText, '(?m)^\s*private const int MaxPeers = (\d+);')
 if (-not $revision.Success -or -not $compatibility.Success -or -not $magic.Success -or -not $maxPeers.Success) { throw 'Product constants not found.' }
 $validation = $packetReturn[0].Expression.ToString()
+$shapeMembers = ''
+$shapeInputs = @()
+if ($validation.Contains('IsCompleteTableFlipSlice(')) {
+    $shapeFile = Join-Path $sourceRoot 'EtgMultiplayerMidWorldRange.cs'
+    $shapeMembers = Get-Method $shapeFile 'EtgMultiplayerPlugin' 'IsCompleteTableFlipSlice'
+    $shapeInputs += Join-Path $sourceRoot 'EtgMultiplayerPacketSlice.cs'
+}
 $gameRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $AssemblyPath))
 $cecilPath = Join-Path $gameRoot 'BepInEx/core/Mono.Cecil.dll'
 if (-not (Test-Path -LiteralPath $AssemblyPath) -or -not (Test-Path -LiteralPath $cecilPath)) { throw 'Installed game metadata input unavailable.' }
@@ -152,6 +159,9 @@ $fixture = $fixture.Replace('TABLE_REVISION', $revision.Groups[1].Value)
 $fixture = $fixture.Replace('TABLE_MAX_PEERS', $maxPeers.Groups[1].Value)
 $fixture = $fixture.Replace('TABLE_COMPATIBILITY', $compatibility.Groups[1].Value)
 $fixture = $fixture.Replace('TABLE_FLIP_VALIDATION', $validation)
+if ($shapeMembers) {
+    $fixture += "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $shapeMembers } }"
+}
 $fixturePath = Join-Path $scratch 'TableRageTests.cs'
 $exe = Join-Path $scratch 'TableRageTests.exe'
 [IO.File]::WriteAllText($fixturePath, $fixture)
@@ -177,7 +187,7 @@ foreach ($entry in $variants.GetEnumerator()) {
         $source = Join-Path $scratch ($entry.Key + '.cs')
         [IO.File]::WriteAllText($source, $entry.Value.text)
     }
-    $compile = Invoke-OfflineFixtureProcess $run $compiler @('-nologo', '-codepage:65001', '-langversion:5', "-out:$exe", $fixturePath, $source) ($entry.Key + '-compile')
+    $compile = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo', '-codepage:65001', '-langversion:5', "-out:$exe", $fixturePath, $source) + $shapeInputs) ($entry.Key + '-compile')
     if ($compile.ExitCode -ne 0) { throw "Compilation failed: $($entry.Key)" }
     if ($CompileOnly) { continue }
     $execution = Invoke-OfflineFixtureProcess $run $exe @() ($entry.Key + '-behavior')

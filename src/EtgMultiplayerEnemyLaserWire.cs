@@ -41,16 +41,24 @@ namespace EtgMultiplayer
         public static bool ValidFrame(Frame frame)
         {
             // Enemy id zero is valid (EntityIdAllocator starts at zero).
-            return frame != null && frame.Sequence != 0 && (frame.Flags & ~31) == 0
-                && ((frame.Flags & Visible) == 0 || frame.Collection != 0)
-                && Finite(frame.X, 128f) && Finite(frame.Y, 128f) && Finite(frame.Z, 128f)
-                && Finite(frame.Angle, 360f)
-                && Finite(frame.Length, 2048f) && frame.Length >= 0f
-                && Finite(frame.Width, 4f) && frame.Width > 0f && frame.Length * frame.Width <= 4096f
-                && Finite(frame.Height, 128f)
-                && Finite(frame.ScaleX, 16f) && Finite(frame.ScaleY, 16f);
+            return frame != null && ValidFields(frame.Sequence, frame.Flags, frame.Collection, frame.X,
+                frame.Y, frame.Z, frame.Angle, frame.Length, frame.Width, frame.Height, frame.ScaleX, frame.ScaleY);
         }
 
+        private static bool ValidFields(uint sequence, byte flags, uint collection, float x, float y, float z,
+            float angle, float length, float width, float height, float scaleX, float scaleY)
+        {
+            return sequence != 0 && (flags & ~31) == 0 && ((flags & Visible) == 0 || collection != 0)
+                && Finite(x, 128f) && Finite(y, 128f) && Finite(z, 128f) && Finite(angle, 360f)
+                && Finite(length, 2048f) && length >= 0f && Finite(width, 4f) && width > 0f && length * width <= 4096f
+                && Finite(height, 128f) && Finite(scaleX, 16f) && Finite(scaleY, 16f);
+        }
+
+        private static bool ValidHeader(byte[] data, int offset, int length, byte revision)
+        {
+            return length == PacketSize && BitConverter.ToUInt32(data, offset) == WireProtocol.Magic
+                && data[offset + 4] == MsgEnemyLaser && data[offset + 6] == 0 && data[offset + 7] == revision;
+        }
         public static byte[] Encode(Frame frame, byte revision)
         {
             if (!ValidFrame(frame)) return null;
@@ -77,9 +85,7 @@ namespace EtgMultiplayer
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
             frame = null;
-            if (data == null || data.Length != PacketSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != MsgEnemyLaser || data[6] != 0 || data[7] != revision) return false;
+            if (data == null || !ValidHeader(data, 0, data.Length, revision)) return false;
             Frame value = new Frame {
                 Flags = data[5], Sequence = BitConverter.ToUInt32(data, 8),
                 EnemyId = BitConverter.ToUInt16(data, 12), SpriteId = BitConverter.ToUInt16(data, 14),
@@ -97,8 +103,16 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            Frame ignored;
-            return TryRead(data, revision, out ignored);
+            return data != null && ValidRange(data, 0, data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int offset, int length, byte revision)
+        {
+            return ValidHeader(data, offset, length, revision)
+                && ValidFields(BitConverter.ToUInt32(data, offset + 8), data[offset + 5], BitConverter.ToUInt32(data, offset + 16),
+                    BitConverter.ToSingle(data, offset + 20), BitConverter.ToSingle(data, offset + 24), BitConverter.ToSingle(data, offset + 28),
+                    BitConverter.ToSingle(data, offset + 32), BitConverter.ToSingle(data, offset + 36), BitConverter.ToSingle(data, offset + 40),
+                    BitConverter.ToSingle(data, offset + 44), BitConverter.ToSingle(data, offset + 48), BitConverter.ToSingle(data, offset + 52));
         }
 
         public static bool CanDraw(Frame frame, float receivedAt, float now,

@@ -294,39 +294,44 @@ namespace EtgMultiplayer
         /// <summary>Zero-allocation structural and bounds validation for inbound packets.</summary>
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize) return false;
-            if (ReadUInt32(packet, 0) != PacketMagic) return false;
-            if (packet[4] != Message) return false;
-            if (packet[5] > MaxSlot) return false;
-            if (packet[6] != revision) return false;
-            byte kind = packet[7];
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize) return false;
+            if (ReadUInt32(packet, start) != PacketMagic) return false;
+            if (packet[start + 4] != Message) return false;
+            if (packet[start + 5] > MaxSlot) return false;
+            if (packet[start + 6] != revision) return false;
+            byte kind = packet[start + 7];
             if (kind == KindDetach)
             {
-                if (packet.Length != DetachPacketSize) return false;
-                return ReadUInt32(packet, 12) != 0u;
+                if (packetLength != DetachPacketSize) return false;
+                return ReadUInt32(packet, start + 12) != 0u;
             }
             if (kind == KindAttach)
             {
                 int next;
-                if (!ValidateEntryBytes(packet, HeaderSize, out next)) return false;
-                if (next != packet.Length) return false;
-                return packet[HeaderSize] == packet[5];
+                if (!ValidateEntryBytesRange(packet, start, packetLength, HeaderSize, out next)) return false;
+                if (next != packetLength) return false;
+                return packet[start + HeaderSize] == packet[start + 5];
             }
             if (kind == KindSnapshot)
             {
-                if (packet.Length < SnapshotHeaderSize) return false;
-                if (packet[5] != 0) return false;
-                if (packet[13] != 0 || packet[14] != 0 || packet[15] != 0) return false;
-                int count = packet[12];
+                if (packetLength < SnapshotHeaderSize) return false;
+                if (packet[start + 5] != 0) return false;
+                if (packet[start + 13] != 0 || packet[start + 14] != 0 || packet[start + 15] != 0) return false;
+                int count = packet[start + 12];
                 if (count > MaxSnapshotEntries) return false;
                 int offset = SnapshotHeaderSize;
                 for (int i = 0; i < count; ++i)
                 {
                     int next;
-                    if (!ValidateEntryBytes(packet, offset, out next)) return false;
+                    if (!ValidateEntryBytesRange(packet, start, packetLength, offset, out next)) return false;
                     offset = next;
                 }
-                return offset == packet.Length;
+                return offset == packetLength;
             }
             return false;
         }
@@ -375,25 +380,30 @@ namespace EtgMultiplayer
 
         private static bool ValidateEntryBytes(byte[] packet, int offset, out int nextOffset)
         {
+            return ValidateEntryBytesRange(packet, 0, packet.Length, offset, out nextOffset);
+        }
+
+        private static bool ValidateEntryBytesRange(byte[] packet, int start, int packetLength, int offset, out int nextOffset)
+        {
             nextOffset = offset;
-            if (offset < 0 || offset > packet.Length - EntryFixedSize) return false;
-            byte slot = packet[offset];
-            byte flags = packet[offset + 1];
-            byte keyLen = packet[offset + 2];
-            byte reserved = packet[offset + 3];
+            if (offset < 0 || offset > packetLength - EntryFixedSize) return false;
+            byte slot = packet[start + offset];
+            byte flags = packet[start + offset + 1];
+            byte keyLen = packet[start + offset + 2];
+            byte reserved = packet[start + offset + 3];
             if (slot > MaxSlot || (flags & ~KnownFlagsMask) != 0 || reserved != 0) return false;
             if (keyLen < CompatPersistentVisualAssetRegistry.MinKeyBytes || keyLen > CompatPersistentVisualAssetRegistry.MaxKeyBytes) return false;
-            if (offset + EntryFixedSize + keyLen > packet.Length) return false;
-            uint instanceId = ReadUInt32(packet, offset + 4);
+            if (offset + EntryFixedSize + keyLen > packetLength) return false;
+            uint instanceId = ReadUInt32(packet, start + offset + 4);
             if (instanceId == 0u) return false;
-            float ox = BitConverter.ToSingle(packet, offset + 8);
-            float oy = BitConverter.ToSingle(packet, offset + 12);
-            float oz = BitConverter.ToSingle(packet, offset + 16);
-            float sx = BitConverter.ToSingle(packet, offset + 20);
-            float sy = BitConverter.ToSingle(packet, offset + 24);
-            float sz = BitConverter.ToSingle(packet, offset + 28);
+            float ox = BitConverter.ToSingle(packet, start + offset + 8);
+            float oy = BitConverter.ToSingle(packet, start + offset + 12);
+            float oz = BitConverter.ToSingle(packet, start + offset + 16);
+            float sx = BitConverter.ToSingle(packet, start + offset + 20);
+            float sy = BitConverter.ToSingle(packet, start + offset + 24);
+            float sz = BitConverter.ToSingle(packet, start + offset + 28);
             if (!IsValidTransform(ox, oy, oz, sx, sy, sz)) return false;
-            if (!CompatPersistentVisualAssetRegistry.IsValidStableKeyBytes(packet, offset + EntryFixedSize, keyLen)) return false;
+            if (!CompatPersistentVisualAssetRegistry.IsValidStableKeyBytes(packet, start + offset + EntryFixedSize, keyLen)) return false;
             nextOffset = offset + EntryFixedSize + keyLen;
             return true;
         }

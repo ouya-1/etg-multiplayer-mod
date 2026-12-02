@@ -119,8 +119,13 @@ namespace EtgMultiplayer
 
         internal static bool IsComplete(byte[] packet, uint magic, byte revision)
         {
-            return packet != null && packet.Length >= Size && packet.Length == Size + packet[39]
-                && BitConverter.ToUInt32(packet, 0) == magic
+            return IsCompleteSlice(new PacketSlice(packet), magic, revision);
+        }
+
+        internal static bool IsCompleteSlice(PacketSlice packet, uint magic, byte revision)
+        {
+            return packet.Length >= Size && packet.Length == Size + packet[39]
+                && packet.ReadUInt32(0) == magic
                 && packet[4] == Message && packet[7] == revision;
         }
 

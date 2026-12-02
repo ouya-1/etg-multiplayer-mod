@@ -65,19 +65,23 @@ namespace EtgMultiplayer
         }
         public static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != Message
-                || packet[5] > MaxParts || packet[6] > PerPacket || packet[7] != revision
-                || packet.Length != HeaderSize + packet[6] * RecordSize
-                || BitConverter.ToUInt32(packet, 8) == 0
-                || packet[15] != Math.Max(1, (packet[5] + PerPacket - 1) / PerPacket)
-                || packet[14] >= packet[15]
-                || packet[6] != Math.Min(PerPacket, packet[5] - packet[14] * PerPacket)) return false;
-            for (int i = 0; i < packet[6]; i++)
+            return packet != null && ValidRange(packet, 0, packet.Length, revision);
+        }
+        internal static bool ValidRange(byte[] packet, int offset, int length, byte revision)
+        {
+            if (length < HeaderSize || length > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic || packet[offset + 4] != Message
+                || packet[offset + 5] > MaxParts || packet[offset + 6] > PerPacket || packet[offset + 7] != revision
+                || length != HeaderSize + packet[offset + 6] * RecordSize
+                || BitConverter.ToUInt32(packet, offset + 8) == 0
+                || packet[offset + 15] != Math.Max(1, (packet[offset + 5] + PerPacket - 1) / PerPacket)
+                || packet[offset + 14] >= packet[offset + 15]
+                || packet[offset + 6] != Math.Min(PerPacket, packet[offset + 5] - packet[offset + 14] * PerPacket)) return false;
+            int start = offset + HeaderSize;
+            for (int at = start; at < offset + length; at += RecordSize)
             {
-                int at = HeaderSize + i * RecordSize;
                 byte id = packet[at];
-                for (int prior = HeaderSize; prior < at; prior += RecordSize)
+                for (int prior = start; prior < at; prior += RecordSize)
                     if (packet[prior] == id) return false;
                 if (id >= MaxParts || (packet[at + 1] & ~31) != 0
                     || BitConverter.ToUInt32(packet, at + 4) == 0) return false;

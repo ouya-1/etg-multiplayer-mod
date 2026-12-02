@@ -82,41 +82,51 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
+            return ValidSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice data, byte revision)
+        {
             uint seq;
             Record[] records;
-            return TryRead(data, revision, out seq, out records);
+            return TryReadSlice(data, revision, false, out seq, out records);
         }
 
         public static bool TryRead(byte[] data, byte revision, out uint sequence, out Record[] records)
         {
+            return TryReadSlice(new PacketSlice(data), revision, true, out sequence, out records);
+        }
+
+        private static bool TryReadSlice(PacketSlice data, byte revision, bool decode, out uint sequence, out Record[] records)
+        {
             sequence = 0;
             records = null;
-            if (data == null || data.Length < HeaderSize + RecordSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            if (data.Length < HeaderSize + RecordSize) return false;
+            if (data.ReadUInt32(0) != WireProtocol.Magic) return false;
             if (data[4] != Message || data[5] != 0 || data[7] != revision) return false;
             int count = data[6];
             if (count <= 0 || count > MaxRecords) return false;
             if (data.Length != HeaderSize + count * RecordSize) return false;
-            sequence = BitConverter.ToUInt32(data, 8);
+            sequence = data.ReadUInt32(8);
             if (sequence == 0) return false;
 
-            Record[] parsed = new Record[count];
+            Record[] parsed = decode ? new Record[count] : null;
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderSize + i * RecordSize;
                 Record rec = new Record {
-                    Id = BitConverter.ToInt32(data, at),
+                    Id = data.ReadInt32(at),
                     Kind = data[at + 4],
                     Flags = data[at + 5],
-                    CurrentIndex = BitConverter.ToUInt16(data, at + 6),
-                    X = BitConverter.ToSingle(data, at + 8),
-                    Y = BitConverter.ToSingle(data, at + 12),
-                    Value = BitConverter.ToSingle(data, at + 16),
-                    WaitSeconds = BitConverter.ToSingle(data, at + 20),
-                    WaitSequence = BitConverter.ToUInt32(data, at + 24),
+                    CurrentIndex = data.ReadUInt16(at + 6),
+                    X = data.ReadSingle(at + 8),
+                    Y = data.ReadSingle(at + 12),
+                    Value = data.ReadSingle(at + 16),
+                    WaitSeconds = data.ReadSingle(at + 20),
+                    WaitSequence = data.ReadUInt32(at + 24),
                 };
                 if (!ValidRecord(rec)) return false;
-                parsed[i] = rec;
+                if (decode) parsed[i] = rec;
             }
             records = parsed;
             return true;

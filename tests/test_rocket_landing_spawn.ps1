@@ -60,6 +60,16 @@ $fixture = [IO.File]::ReadAllText((Join-Path $root 'tests/RocketLandingSpawnTest
 $fixtureTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($fixture)
 if (@($fixtureTree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' }).Count) { throw 'FIXTURE_SYNTAX_ERROR' }
 $methods = @('BuildRocketPacket', 'IsCompleteRocketPacket', 'ReadRocketPacket', 'HandleRocketEnd', 'TickRocketSync', 'ApplyRocketLanding', 'DestroyRocketVisual')
+$packetSlice = ''
+if ($source.Contains('IsCompleteRocketPacketSlice(')) {
+    $methods += 'IsCompleteRocketPacketSlice'
+    $sliceText = if ($Variant -eq 'Baseline') {
+        $lines = & git -C $root show ($Baseline + ':src/EtgMultiplayerPacketSlice.cs')
+        if ($LASTEXITCODE -ne 0) { throw 'Baseline PacketSlice not found' }
+        $lines -join "`n"
+    } else { [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerPacketSlice.cs')) }
+    $packetSlice = ([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($sliceText).GetRoot().Members.ToFullString() -join "`n")
+}
 $classes = @('RocketFrame', 'HostRocket', 'RocketVisual', 'RocketEnd')
 $members = foreach ($name in $classes) { (Member 'ClassDeclarationSyntax' $name).ToString() }
 $members += foreach ($name in $methods) { (Member 'MethodDeclarationSyntax' $name).ToString() }
@@ -73,7 +83,7 @@ if ($extra.Count -eq 1) {
 }
 $counter = @($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq 'rocketLandingsApplied' }).Count -eq 1 })
 if ($counter.Count -ne 1) { throw 'COUNTER_NOT_UNIQUE' }
-$prepared = $fixture + "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n" + $counter[0].ToString() + "`n} }`n"
+$prepared = $fixture + "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n" + $counter[0].ToString() + "`n} }`n" + $packetSlice
 $preparedTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($prepared)
 if (@($preparedTree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' }).Count) { throw 'PREPARED_SOURCE_SYNTAX_ERROR' }
 $failed = @($rows | Where-Object { $_.status -eq 'FAIL' })

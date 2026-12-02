@@ -151,7 +151,7 @@ internal static class Receive20261201
     }
 }
 
-namespace UnityEngine { internal static class ReceiveFixtureMarker { } }
+namespace UnityEngine { internal static class Time { internal static float unscaledTime = 1f; } }
 
 namespace EtgMultiplayer
 {
@@ -165,6 +165,9 @@ namespace EtgMultiplayer
             internal List<byte[]> worldPackets = new List<byte[]>();
         }
         private sealed class Peer { internal byte assignedSlot = 1; internal float lastRx; }
+        private sealed class EnemyState { internal AIActor actor = new AIActor(); }
+        private sealed class AIActor { internal readonly object healthHaver = new object(); }
+        private const byte ProtocolRevision = WireProtocol.Revision;
         private const float PeerTimeout = 10f;
         private bool IsClient, localSessionLeftNatively;
         private bool TransportReady = true, HasManualPeer = true, sessionStarted = true;
@@ -175,11 +178,15 @@ namespace EtgMultiplayer
         private long worldPacketsDroppedNoSession, broadcastPeerSends, broadcastPeerSkips, envelopeRejects;
         private PeerHandle manualPeer = new PeerHandle { id = PeerHandleAllocator.Next() };
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly BossChildrenWire.Assembler bossChildrenAssembler = new BossChildrenWire.Assembler();
         private StateFrameCoalescer.SliceSendCallback cachedCoalesceSingleSend;
         private readonly List<byte> sentOpcodes = new List<byte>();
-        private readonly List<byte[]> dispatched = new List<byte[]>();
-        private readonly List<byte> dispatchedValues = new List<byte>();
         private int hostDispatches, clientDispatches, invalidPackets;
+        private int borrowedDispatches, projectileValues, appliedHealth;
+        private int enemyHealthReceived, enemyHealthMissing, enemyHealthDeferredExpired, enemyHealthDeferred;
+        private double healthChecksum;
+        private byte[] assembledChildren;
 
         private bool PeerSendable(PeerHandle peer) { return peer.IsValid; }
         private uint LocalOriginBinding() { return 1; }
@@ -194,14 +201,23 @@ namespace EtgMultiplayer
         private void SendTo(byte[] packet, PeerHandle peer) { BroadcastPacket(packet); }
         private void ProfileInvalidPacket(byte opcode) { invalidPackets++; }
         private static bool IsCompletePacket(byte[] packet)
-        { return packet[4] == EnemyHealthWire.Message && EnemyHealthWire.Validate(packet, WireProtocol.Revision); }
-        private static bool TryValidatePacketShape(byte[] packet, int offset, int length, byte opcode, out bool valid)
-        { valid = length == 68; return opcode == 0x30; }
-        private static bool CanBorrowEnvelopeInner(byte opcode) { return opcode == 0x30; }
+        { return packet[4] == BossChildrenWire.MsgBossChildren && BossChildrenWire.Valid(packet, ProtocolRevision); }
         private void HandleWorldPacket(byte[] packet, PeerHandle peer)
-        { clientDispatches++; dispatched.Add(packet); dispatchedValues.Add(packet[8]); }
+        {
+            clientDispatches++;
+            if (Object.ReferenceEquals(packet, coalescedRealtimeBuffers[packet.Length])) borrowedDispatches++;
+            if (packet[4] == EnemyHealthWire.Message) HandleEnemyHealth(packet);
+            else if (packet[4] == BossChildrenWire.MsgBossChildren)
+                assembledChildren = bossChildrenAssembler.Accept(packet, ProtocolRevision);
+            else if (packet[4] == 0x30) projectileValues = projectileValues * 100 + packet[8];
+        }
         private void HandleClientWorldPacket(byte[] packet, PeerHandle peer)
-        { hostDispatches++; dispatched.Add(packet); dispatchedValues.Add(packet[8]); }
+        { hostDispatches++; }
+        private void ApplyEnemyHealth(int id, AIActor actor, byte mode, float current, float max, uint seq)
+        {
+            appliedHealth++;
+            healthChecksum += id + mode + current + max + seq;
+        }
 
         private static byte[] Batch(params byte[][] packets)
         {
@@ -218,6 +234,78 @@ namespace EtgMultiplayer
                 position += packet.Length;
             }
             return result;
+        }
+
+        private static byte[] Health(ushort id, float current, float maximum, uint sequence)
+        {
+            return EnemyHealthWire.Build(EnemyHealthWire.ModeDelta, ProtocolRevision, new[] { id }, new[] { current },
+                new[] { maximum }, new[] { sequence }, 0, 1);
+        }
+
+        private static void VerifyHealthBorrowing(Action<bool, string> check)
+        {
+            var receiver = new EtgMultiplayerPlugin { IsClient = true };
+            byte[] first = Health(33, 5f, 11f, 7), second = Health(44, 8f, 13f, 10);
+            byte[] invalid = (byte[])second.Clone(); invalid[6] = 2;
+            byte[] batch = Batch(first, invalid, second);
+            receiver.HandleStateCoalescedBatch(batch, receiver.manualPeer, true);
+            Array.Clear(batch, 0, batch.Length);
+            PendingEnemyHealth deferredFirst, deferredSecond;
+            check(receiver.clientDispatches == 2 && receiver.enemyHealthPending.TryGetValue(33, out deferredFirst)
+                && receiver.enemyHealthPending.TryGetValue(44, out deferredSecond)
+                && deferredFirst.current == 5f && deferredFirst.max == 11f && deferredFirst.seq == 7
+                && deferredSecond.current == 8f && deferredSecond.max == 13f && deferredSecond.seq == 10,
+                "range rejects truncated health and product consumer preserves both typed deferred samples");
+            check(receiver.borrowedDispatches == 2, "both valid health slices reuse the exact-size dispatch scratch");
+            receiver.IsClient = false;
+            receiver.HandleStateCoalescedBatch(Batch(first, second), receiver.manualPeer, false);
+            check(receiver.hostDispatches == 2 && receiver.enemyHealthReceived == 2, "host does not consume health uplink samples");
+
+            var hot = new EtgMultiplayerPlugin { IsClient = true };
+            hot.enemyStates[33] = new EnemyState();
+            hot.enemyStates[44] = new EnemyState();
+            byte[] mixed = Batch(first, second);
+            for (int index = 0; index < 1000; index++) hot.HandleStateCoalescedBatch(mixed, hot.manualPeer, true);
+            var allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            const int iterations = 100000;
+            int appliedBefore = hot.appliedHealth;
+            double checksumBefore = hot.healthChecksum;
+            long before = allocated();
+            for (int index = 0; index < iterations; index++) hot.HandleStateCoalescedBatch(mixed, hot.manualPeer, true);
+            long bytes = allocated() - before;
+            check(hot.appliedHealth - appliedBefore == iterations * 2 && hot.healthChecksum - checksumBefore == iterations * 131d,
+                "hot validated health records reach the consumer with exact values");
+            check(bytes == 0, "hot health dispatch has no allocation after warmup");
+            Console.WriteLine("HEALTH_0x2C batches={0} records={1} allocated={2}B", iterations, iterations * 2, bytes);
+        }
+
+        private static void VerifyRetainedBossChildren(Action<bool, string> check)
+        {
+            var receiver = new EtgMultiplayerPlugin { IsClient = true };
+            int total = BossChildrenWire.PartsPerPacket * 2;
+            byte[] frame = Receive20261201.Packet(BossChildrenWire.MsgBossChildren,
+                BossChildrenWire.HeaderSize + total * BossChildrenWire.RecordSize);
+            frame[5] = frame[6] = (byte)total;
+            frame[7] = ProtocolRevision;
+            frame[8] = 1;
+            for (int index = 0; index < total; index++)
+                frame[BossChildrenWire.HeaderSize + index * BossChildrenWire.RecordSize] = (byte)(index + 1);
+            byte[][] fragments = BossChildrenWire.Split(frame);
+            byte[] neighbor = Health(33, 5f, 11f, 7);
+            byte[] backing = Batch(neighbor, fragments[0]);
+            receiver.HandleStateCoalescedBatch(backing, receiver.manualPeer, true);
+            check(receiver.assembledChildren == null, "real assembler waits for the second fragment");
+            byte[] next = Batch(neighbor, fragments[1]);
+            Buffer.BlockCopy(next, 0, backing, 0, next.Length);
+            receiver.HandleStateCoalescedBatch(backing, receiver.manualPeer, true);
+            Array.Clear(backing, 0, backing.Length);
+            byte[] assembled = receiver.assembledChildren;
+            bool intact = assembled != null && assembled[6] == total && BossChildrenWire.ValidPayload(assembled, ProtocolRevision);
+            for (int index = 0; intact && index < total; index++)
+                intact = assembled[BossChildrenWire.HeaderSize + index * BossChildrenWire.RecordSize] == index + 1;
+            check(intact && !CanBorrowEnvelopeInner(BossChildrenWire.MsgBossChildren),
+                "real assembler retains distinct exact fragments across reused receive storage");
         }
 
         internal static void RunReceiveContracts()
@@ -294,19 +382,15 @@ namespace EtgMultiplayer
             byte[] first = Receive20261201.Packet(0x30, 68); first[8] = 11;
             byte[] second = Receive20261201.Packet(0x30, 68); second[8] = 22;
             receiver.HandleStateCoalescedBatch(Batch(first, second), receiver.manualPeer, true);
-            check(receiver.clientDispatches == 2 && receiver.dispatchedValues[0] == 11 && receiver.dispatchedValues[1] == 22,
+            check(receiver.clientDispatches == 2 && receiver.projectileValues == 1122,
                 "production unpack synchronous dispatch sees both payloads");
-            check(Object.ReferenceEquals(receiver.dispatched[0], receiver.dispatched[1]), "production realtime buffer borrowed by size");
-            byte[] retainedFirst = Receive20261201.Packet(EnemyHealthWire.Message, 8 + EnemyHealthWire.RecordSize);
-            retainedFirst[5] = EnemyHealthWire.ModeDelta;
-            retainedFirst[7] = WireProtocol.Revision; retainedFirst[8] = 33;
-            byte[] retainedSecond = (byte[])retainedFirst.Clone(); retainedSecond[8] = 44;
-            byte[] invalidLegacy = (byte[])retainedSecond.Clone(); invalidLegacy[6] = 2;
-            byte[] legacyBatch = Batch(retainedFirst, invalidLegacy, retainedSecond);
-            receiver.HandleStateCoalescedBatch(legacyBatch, receiver.manualPeer, false);
-            Array.Clear(legacyBatch, 0, legacyBatch.Length);
-            check(receiver.hostDispatches == 2 && !Object.ReferenceEquals(receiver.dispatched[2], receiver.dispatched[3])
-                && receiver.dispatched[2][8] == 33 && receiver.dispatched[3][8] == 44, "ordinary retained payloads keep independent ownership");
+            check(receiver.borrowedDispatches == 2, "production realtime buffer borrowed by size");
+            foreach (byte opcode in new[] { MsgRunStats, MsgCorpseState, MsgCorpseRemove, MsgCorpseKick, MsgCorpseBlastFx })
+                check(CanBorrowEnvelopeInner(opcode), "audited synchronous world consumer borrows opcode " + opcode.ToString("X2"));
+            check(StateFrameCoalesceWire.IsAllowedSubOpcode(MsgCorpseState) && !StateFrameCoalesceWire.IsAllowedSubOpcode(MsgRunStats),
+                "corpse state is batch eligible while run-scoped stats stay in world envelopes");
+            VerifyHealthBorrowing(check);
+            VerifyRetainedBossChildren(check);
             batch[7] = 1;
             receiver.HandleStateCoalescedBatch(batch, receiver.manualPeer, true);
             check(receiver.invalidPackets == 1 && receiver.envelopeRejects == 1 && receiver.clientDispatches == 2,

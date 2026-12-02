@@ -45,19 +45,25 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != 40 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+            return ValidSlice(new PacketSlice(packet), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice packet, byte revision)
+        {
+            if (packet.Length != 40 || packet.ReadUInt32(0) != WireProtocol.Magic
                 || packet[4] != 0x7D || packet[7] != revision || packet[25] != EnvironmentKind
                 || (packet[24] != 5 && packet[24] != 6) || packet[26] > 1 || packet[27] != 0) return false;
-            NpcBlocknerFrame value = Read(packet);
-            return value.Id > 0 && value.Sequence != 0 && value.Attempt != 0
-                && !float.IsNaN(value.X) && !float.IsInfinity(value.X)
-                && !float.IsNaN(value.Y) && !float.IsInfinity(value.Y)
-                && !float.IsNaN(value.Facing) && !float.IsInfinity(value.Facing)
-                && value.Enemy >= -1 && value.Enemy <= ushort.MaxValue
-                && (value.Request ? value.Slot >= 1 && value.Slot <= 3
-                    && (value.Phase == Approach || value.Phase == Intro)
-                    && value.X == 0f && value.Y == 0f && value.Facing == 0f && value.Enemy == -1 && !value.Rewarded
-                    : value.Slot == 0 && value.Phase <= Retry);
+            float horizontal = packet.ReadSingle(16), vertical = packet.ReadSingle(20), facing = packet.ReadSingle(32);
+            int enemy = packet.ReadInt32(36);
+            byte phase = packet[6], slot = packet[5];
+            return packet.ReadInt32(8) > 0 && packet.ReadUInt32(12) != 0 && packet.ReadUInt32(28) != 0
+                && !float.IsNaN(horizontal) && !float.IsInfinity(horizontal)
+                && !float.IsNaN(vertical) && !float.IsInfinity(vertical)
+                && !float.IsNaN(facing) && !float.IsInfinity(facing)
+                && enemy >= -1 && enemy <= ushort.MaxValue
+                && (packet[24] == 6 ? slot >= 1 && slot <= 3 && (phase == Approach || phase == Intro)
+                    && horizontal == 0f && vertical == 0f && facing == 0f && enemy == -1 && packet[26] == 0
+                    : slot == 0 && phase <= Retry);
         }
     }
 }

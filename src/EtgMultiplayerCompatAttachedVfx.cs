@@ -506,33 +506,38 @@ namespace EtgMultiplayer
 
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize + RecordSize) return false;
-            if (ReadUInt32(data, 0) != WireProtocol.Magic || data[4] != Message
-                || data[7] != revision || data[6] > MaxOwnerSlot)
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int start, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize + RecordSize) return false;
+            if (ReadUInt32(data, start) != WireProtocol.Magic || data[start + 4] != Message
+                || data[start + 7] != revision || data[start + 6] > MaxOwnerSlot)
                 return false;
-            int count = data[5];
-            if (count < 1 || count > MaxRecords || data.Length != HeaderSize + RecordSize * count)
+            int count = data[start + 5];
+            if (count < 1 || count > MaxRecords || packetLength != HeaderSize + RecordSize * count)
                 return false;
 
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderSize + i * RecordSize;
-                ushort sourceWireItemId = ReadUInt16(data, at);
+                ushort sourceWireItemId = ReadUInt16(data, start + at);
                 if (!IsValidSourceWireItemId(sourceWireItemId)) return false;
-                if ((data[at + 2] & ~ValidFlagsMask) != 0) return false;
-                int keyLen = data[at + 3];
+                if ((data[start + at + 2] & ~ValidFlagsMask) != 0) return false;
+                int keyLen = data[start + at + 3];
                 if (keyLen < KeyMin || keyLen > KeyMax) return false;
-                if (ReadUInt32(data, at + 4) == 0) return false;
-                if (!IsValidOffset(ReadSingle(data, at + 8))
-                    || !IsValidOffset(ReadSingle(data, at + 12))
-                    || !IsValidOffset(ReadSingle(data, at + 16)))
+                if (ReadUInt32(data, start + at + 4) == 0) return false;
+                if (!IsValidOffset(ReadSingle(data, start + at + 8))
+                    || !IsValidOffset(ReadSingle(data, start + at + 12))
+                    || !IsValidOffset(ReadSingle(data, start + at + 16)))
                     return false;
-                if (!IsValidRotation(ReadSingle(data, at + 20))) return false;
+                if (!IsValidRotation(ReadSingle(data, start + at + 20))) return false;
                 for (int r = 0; r < 8; r++)
-                    if (data[at + 24 + r] != 0) return false;
-                if (!IsValidEffectKeyBytes(data, at + KeyOffset, keyLen)) return false;
+                    if (data[start + at + 24 + r] != 0) return false;
+                if (!IsValidEffectKeyBytes(data, start + at + KeyOffset, keyLen)) return false;
                 for (int n = keyLen; n < KeyMax; n++)
-                    if (data[at + KeyOffset + n] != 0) return false;
+                    if (data[start + at + KeyOffset + n] != 0) return false;
             }
             return true;
         }

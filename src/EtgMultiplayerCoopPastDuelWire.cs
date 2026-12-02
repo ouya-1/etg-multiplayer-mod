@@ -86,15 +86,19 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, byte revision, out Packet packet)
         {
+            return TryReadSlice(new PacketSlice(data), revision, out packet);
+        }
+
+        private static bool TryReadSlice(PacketSlice data, byte revision, out Packet packet)
+        {
             packet = new Packet();
-            if (data == null || data.Length != Size
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+            if (data.Length != Size || data.ReadUInt32(0) != WireProtocol.Magic
                 || data[4] != Message || data[6] != 0 || data[7] != revision) return false;
             byte kind = data[5];
             if (kind < KindState || kind > KindClear) return false;
-            uint sequence = BitConverter.ToUInt32(data, 8);
+            uint sequence = data.ReadUInt32(8);
             if (sequence == 0u) return false;
-            ushort round = BitConverter.ToUInt16(data, 12);
+            ushort round = data.ReadUInt16(12);
             byte slotA = data[14];
             byte slotB = data[15];
             byte connectedMask = data[16];
@@ -129,12 +133,12 @@ namespace EtgMultiplayer
                     if (phase != PhaseFight || winner != NoSlot) return false;
                     byte attacker = data[20];
                     byte target = data[21];
-                    uint shotId = BitConverter.ToUInt32(data, 22);
-                    float damage = BitConverter.ToSingle(data, 26);
-                    float directionX = BitConverter.ToSingle(data, 34);
-                    float directionY = BitConverter.ToSingle(data, 38);
-                    float hitX = BitConverter.ToSingle(data, 42);
-                    float hitY = BitConverter.ToSingle(data, 46);
+                    uint shotId = data.ReadUInt32(22);
+                    float damage = data.ReadSingle(26);
+                    float directionX = data.ReadSingle(34);
+                    float directionY = data.ReadSingle(38);
+                    float hitX = data.ReadSingle(42);
+                    float hitY = data.ReadSingle(46);
                     if (!ValidDuelSlot(attacker, slotA, slotB, connectedMask)
                         || !ValidDuelSlot(target, slotA, slotB, connectedMask)
                         || attacker == target || shotId == 0u || !Finite(damage) || damage <= 0f
@@ -153,20 +157,25 @@ namespace EtgMultiplayer
             packet.Winner = winner;
             packet.Attacker = data[20];
             packet.Target = data[21];
-            packet.ShotId = BitConverter.ToUInt32(data, 22);
-            packet.Damage = BitConverter.ToSingle(data, 26);
-            packet.DamageTypes = BitConverter.ToInt32(data, 30);
-            packet.DirectionX = BitConverter.ToSingle(data, 34);
-            packet.DirectionY = BitConverter.ToSingle(data, 38);
-            packet.HitX = BitConverter.ToSingle(data, 42);
-            packet.HitY = BitConverter.ToSingle(data, 46);
+            packet.ShotId = data.ReadUInt32(22);
+            packet.Damage = data.ReadSingle(26);
+            packet.DamageTypes = data.ReadInt32(30);
+            packet.DirectionX = data.ReadSingle(34);
+            packet.DirectionY = data.ReadSingle(38);
+            packet.HitX = data.ReadSingle(42);
+            packet.HitY = data.ReadSingle(46);
             return true;
         }
 
         public static bool IsComplete(byte[] data, byte revision)
         {
+            return IsCompleteSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool IsCompleteSlice(PacketSlice data, byte revision)
+        {
             Packet packet;
-            return TryRead(data, revision, out packet);
+            return TryReadSlice(data, revision, out packet);
         }
 
         private static byte[] Build(byte kind, uint sequence, ushort round, int slotA, int slotB,

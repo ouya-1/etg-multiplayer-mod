@@ -192,7 +192,8 @@ try {
     foreach ($fixture in $fixtures) { $null = Write-Scratch $fixture ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $fixture))) }
     $npc = Read-Product 'src/EtgMultiplayerNpcBlockner.cs'
     $conversation = Read-Product 'src/EtgMultiplayerNpcConversationLocks.cs'
-    $null = Write-Scratch 'NpcBlocknerWire.cs' (Read-Product 'src/EtgMultiplayerNpcBlocknerWire.cs')
+    $blocknerWire = Read-Product 'src/EtgMultiplayerNpcBlocknerWire.cs'
+    $null = Write-Scratch 'NpcBlocknerWire.cs' $blocknerWire
     $null = Write-Scratch 'TransactionLedger.cs' (Read-Product 'src/EtgMultiplayerTransactionLedger.cs')
     $null = Write-Scratch 'ReadinessPolicy.cs' (Read-Product 'src/EtgMultiplayerReadinessPolicy.cs')
     $environment = Read-Product 'src/EtgMultiplayerEnvironment.cs'
@@ -205,6 +206,11 @@ try {
             $name
         }
     })
+    if ($blocknerWire.Contains('PacketSlice')) {
+        $name = 'EtgMultiplayerPacketSlice.cs'
+        $null = Write-Scratch $name (Read-Product "src/$name")
+        $wireInputs += $name
+    }
     $environmentNames = @(
         'MsgEnvironmentState','EnvironmentPacketSize','EnvironmentMinor','EnvironmentMajor','EnvironmentObject','EnvironmentChest',
         'EnvironmentTrap','EnvironmentTableSpawn','EnvironmentDamaged','EnvironmentFlipRequest','EnvironmentTrapRequest',

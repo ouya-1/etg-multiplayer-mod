@@ -45,6 +45,9 @@ namespace EtgMultiplayer
                 || innerType == 0x31    // MsgProjectileRemove
                 || innerType == MsgVitalsReport || innerType == MsgVitalsSnapshot
                 || innerType == MsgBossState || innerType == MsgRoomState || innerType == MsgSpectrePhase
+                || innerType == MsgRunStats || innerType == EnemyHealthWire.Message
+                || innerType == MsgCorpseState || innerType == MsgCorpseRemove
+                || innerType == MsgCorpseKick || innerType == MsgCorpseBlastFx
                 || innerType == MsgSuperhotReport || innerType == MsgSuperhotState;
         }
 
@@ -575,9 +578,10 @@ namespace EtgMultiplayer
             byte innerType;
             if (!TryReadWorldPayload(data, offset, length, out envelope, out innerType)) return false;
             int innerOffset = envelope.InnerOffset, innerLength = envelope.InnerLength;
-            return ShotRecordLayout.IsPackedAt(data, innerOffset, innerLength, innerType)
-                ? ShotRecordLayout.IsCompleteAt(data, innerOffset, innerLength, innerType)
-                : IsCompletePacket(data, innerOffset, innerLength);
+            if (ShotRecordLayout.IsPackedAt(data, innerOffset, innerLength, innerType))
+                return ShotRecordLayout.IsCompleteAt(data, innerOffset, innerLength, innerType);
+            bool valid;
+            return TryValidatePacketRange(data, innerOffset, innerLength, out valid) && valid;
         }
 
         private static bool TryReadWorldPayload(byte[] data, int offset, int length, out WireEnvelope envelope, out byte innerType)

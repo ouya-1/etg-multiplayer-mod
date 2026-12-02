@@ -109,18 +109,25 @@ namespace EtgMultiplayer
         public static bool TryReadRecord(byte[] data, int at, out int key, out byte flags, out byte kind,
             out int clip, out int frame, out int angle, out int defOffset, out int defLength, out int next)
         {
+            return TryReadRecordSlice(new PacketSlice(data), at, out key, out flags, out kind,
+                out clip, out frame, out angle, out defOffset, out defLength, out next);
+        }
+
+        private static bool TryReadRecordSlice(PacketSlice data, int at, out int key, out byte flags, out byte kind,
+            out int clip, out int frame, out int angle, out int defOffset, out int defLength, out int next)
+        {
             key = 0; flags = 0; kind = 0; clip = 0; frame = 0; angle = 0;
             defOffset = 0; defLength = 0; next = at;
-            if (data == null || at < 0 || at > data.Length - RecordHeaderSize) return false;
-            key = BitConverter.ToInt32(data, at);
+            if (at < 0 || at > data.Length - RecordHeaderSize) return false;
+            key = data.ReadInt32(at);
             flags = data[at + 4];
             kind = data[at + 5];
             clip = data[at + 6];
             frame = data[at + 7];
             angle = data[at + 8];
             defLength = data[at + 9];
-            float worldX = BitConverter.ToSingle(data, at + 10);
-            float worldY = BitConverter.ToSingle(data, at + 14);
+            float worldX = data.ReadSingle(at + 10);
+            float worldY = data.ReadSingle(at + 14);
             if (float.IsNaN(worldX) || float.IsInfinity(worldX)
                 || float.IsNaN(worldY) || float.IsInfinity(worldY)) return false;
             if (kind != KindActor && kind != KindOrbital && kind != KindOrbitalUpgrade && kind != KindHover)
@@ -140,7 +147,7 @@ namespace EtgMultiplayer
                 // clip/frame/angle 是 kind=1..3 的动画/相位语义，悬浮枪不借这几个字段表达 aim。
                 if (clip != 0 || frame != 0 || angle != 0) return false;
                 int hoverDefOffset = at + RecordHeaderSize;
-                if (BitConverter.ToUInt16(data, hoverDefOffset + HoverGunIdOffset) == 0) return false;
+                if (data.ReadUInt16(hoverDefOffset + HoverGunIdOffset) == 0) return false;
                 byte hoverCreatorKind = data[hoverDefOffset + HoverCreatorKindOffset];
                 if (hoverCreatorKind != HoverCreatorKindWeapon && hoverCreatorKind != HoverCreatorKindItem)
                     return false;
@@ -155,7 +162,7 @@ namespace EtgMultiplayer
                 {
                     // 4 字节 LE 物品 id（旧格式到此为止）+ 可选 ASCII 变体标记。
                     if (defLength < 4 || defLength > 4 + OrbitalVariantMax) return false;
-                    if (BitConverter.ToInt32(data, at + RecordHeaderSize) <= 0) return false;
+                    if (data.ReadInt32(at + RecordHeaderSize) <= 0) return false;
                     for (int i = 4; i < defLength; i++)
                     {
                         byte v = data[at + RecordHeaderSize + i];
@@ -276,11 +283,16 @@ namespace EtgMultiplayer
 
         public static bool IsStateShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length < StateHeader || data.Length > MaxStateBytes) return false;
+            return IsStateShapeSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool IsStateShapeSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length < StateHeader || data.Length > MaxStateBytes) return false;
             if (data[4] != MsgState || data[7] != revision) return false;
             if (data[5] > MaxSlot) return false;
             if (data[6] > MaxRecords) return false;
-            if (BitConverter.ToInt32(data,12) <= 0 || BitConverter.ToUInt32(data,16) == 0) return false;
+            if (data.ReadInt32(12) <= 0 || data.ReadUInt32(16) == 0) return false;
             if (data[20] != 0 || data[21] != 0) return false;
             int at = StateHeader;
             for (int i = 0; i < data[6]; i++)
@@ -288,13 +300,13 @@ namespace EtgMultiplayer
                 int key, defOffset, defLength, next;
                 byte flags, kind;
                 int clip, frame, angle;
-                if (!TryReadRecord(data, at, out key, out flags, out kind, out clip, out frame, out angle,
+                if (!TryReadRecordSlice(data, at, out key, out flags, out kind, out clip, out frame, out angle,
                         out defOffset, out defLength, out next)) return false;
                 if (key == 0) return false;
                 int previousAt = StateHeader;
                 for (int j = 0; j < i; j++)
                 {
-                    if (BitConverter.ToInt32(data, previousAt) == key) return false;
+                    if (data.ReadInt32(previousAt) == key) return false;
                     previousAt += RecordHeaderSize + data[previousAt + 9];
                 }
                 at = next;
@@ -304,14 +316,19 @@ namespace EtgMultiplayer
 
         public static bool IsEndsShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length < EndsHeader) return false;
+            return IsEndsShapeSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool IsEndsShapeSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length < EndsHeader) return false;
             if (data[4] != MsgEnds || data[7] != revision) return false;
             if (data[5] > MaxSlot) return false;
             if (data[6] > MaxRecords) return false;
-            if (BitConverter.ToInt32(data,12) <= 0 || BitConverter.ToUInt32(data,16) == 0) return false;
+            if (data.ReadInt32(12) <= 0 || data.ReadUInt32(16) == 0) return false;
             if (data.Length != EndsHeader + data[6] * 4) return false;
             for (int i = 0; i < data[6]; i++)
-                if (BitConverter.ToInt32(data, EndsHeader + i * 4) == 0) return false;
+                if (data.ReadInt32(EndsHeader + i * 4) == 0) return false;
             return true;
         }
 

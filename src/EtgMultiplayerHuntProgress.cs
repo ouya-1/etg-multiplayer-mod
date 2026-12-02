@@ -81,13 +81,18 @@ namespace EtgMultiplayer
 
         private static bool HuntProgressPacketValid(byte[] data)
         {
+            return HuntProgressPacketValidSlice(new PacketSlice(data));
+        }
+
+        private static bool HuntProgressPacketValidSlice(PacketSlice data)
+        {
             if (data[7] != ProtocolRevision || data[5] != 0) return false;
             if (data[4] == MsgHuntProgressAck)
-                return data[6] == 0 && data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
+                return data[6] == 0 && data.Length == 12 && data.ReadUInt32(8) != 0u;
             if (data[6] == 1)
-                return data.Length == 16 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u;
+                return data.Length == 16 && data.ReadUInt32(8) != 0u && data.ReadUInt32(12) != 0u;
             if (data[6] != 0) return false;
-            if (data.Length != 48 || BitConverter.ToUInt32(data, 8) == 0u || BitConverter.ToUInt32(data, 12) == 0u) return false;
+            if (data.Length != 48 || data.ReadUInt32(8) == 0u || data.ReadUInt32(12) == 0u) return false;
             for (int index = 16; index < 48; index++)
                 if (data[index] < '0' || data[index] > '9' && data[index] < 'a' || data[index] > 'f') return false;
             return true;

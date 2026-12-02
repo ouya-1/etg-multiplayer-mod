@@ -234,10 +234,9 @@ public static class PacketRangeValidation2096Tests
         byte[] visualEnvelope = wrap(visual);
         byte[] legacyBacking = Embed(visualEnvelope);
         object[] result = Prepare(prepare, legacyBacking, visualEnvelope.Length, slices, true);
-        byte[] owned = (byte[])result[5];
-        Check(owned.Length == visual.Length && !Object.ReferenceEquals(legacyBacking, owned), "legacy gets exact owned payload");
+        Check(result[5] == null, "validating a visual at a nonzero offset needs no owned payload");
         legacyBacking[Start + EnvelopeSize + 6] = 1;
-        Check(owned[6] == 0, "recycling receive buffer cannot overwrite legacy payload");
+        Check(visual[6] == 0, "nested receive range leaves caller's original payload independent");
         Prepare(prepare, legacyBacking, visualEnvelope.Length, slices, false);
         Check(!ranged(legacyBacking, Start, visualEnvelope.Length), "legacy codec rejects truncated declared record");
         Check(Prepare(prepare, Embed(spectreDatagram), spectreDatagram.Length, slices, true)[5] == null,

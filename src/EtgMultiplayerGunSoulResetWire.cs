@@ -82,8 +82,13 @@ namespace EtgMultiplayer
 
         internal static bool IsCompletePacket(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || packet[4] != Message || packet[7] != revision) return false;
-            int count = BitConverter.ToUInt16(packet, 24);
+            return IsCompleteSlice(new PacketSlice(packet), revision);
+        }
+
+        internal static bool IsCompleteSlice(PacketSlice packet, byte revision)
+        {
+            if (packet.Length < HeaderSize || packet[4] != Message || packet[7] != revision) return false;
+            int count = packet.ReadUInt16(24);
             return count <= StepsPerPart && packet.Length == HeaderSize + count * StepSize;
         }
 

@@ -105,36 +105,41 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != (data[5] == KindPose ? MsgBabyDragunPose : Message) || data[7] != revision
-                || BitConverter.ToUInt32(data, 8) == 0
-                || BitConverter.ToUInt32(data, 12) == 0
-                || BitConverter.ToUInt32(data, 16) == 0
-                || data[20] > 3 || data[21] != 0 || data[22] != 0 || data[23] != 0) return false;
-            switch (data[5])
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int start, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize
+                || BitConverter.ToUInt32(data, start) != WireProtocol.Magic
+                || data[start + 4] != (data[start + 5] == KindPose ? MsgBabyDragunPose : Message) || data[start + 7] != revision
+                || BitConverter.ToUInt32(data, start + 8) == 0
+                || BitConverter.ToUInt32(data, start + 12) == 0
+                || BitConverter.ToUInt32(data, start + 16) == 0
+                || data[start + 20] > 3 || data[start + 21] != 0 || data[start + 22] != 0 || data[start + 23] != 0) return false;
+            switch (data[start + 5])
             {
                 case KindBirth:
-                    return data.Length == BirthSize && data[6] >= 1 && data[6] <= MaxSegments
-                        && BitConverter.ToInt32(data, BirthItemOffset) > 0;
+                    return packetLength == BirthSize && data[start + 6] >= 1 && data[start + 6] <= MaxSegments
+                        && BitConverter.ToInt32(data, start + BirthItemOffset) > 0;
                 case KindTerminal:
-                    return data.Length == HeaderSize && data[6] == 0;
+                    return packetLength == HeaderSize && data[start + 6] == 0;
                 case KindPose:
                 {
-                    int count = data[6];
-                    if (count < 1 || count > MaxParts || data.Length != HeaderSize + count * PartSize)
+                    int count = data[start + 6];
+                    if (count < 1 || count > MaxParts || packetLength != HeaderSize + count * PartSize)
                         return false;
                     uint seen = 0;
                     for (int partIndex = 0; partIndex < count; partIndex++)
                     {
                         int at = HeaderSize + partIndex * PartSize;
-                        int index = data[at + PartIndexOffset];
+                        int index = data[start + at + PartIndexOffset];
                         uint bit = 1u << index;
-                        if (index >= count || (seen & bit) != 0 || (data[at + PartFlagsOffset] & ~FlagKnown) != 0)
+                        if (index >= count || (seen & bit) != 0 || (data[start + at + PartFlagsOffset] & ~FlagKnown) != 0)
                             return false;
                         seen |= bit;
                         for (int offset = PartXOffset; offset <= PartHeightOffset; offset += 4)
-                            if (!Finite(BitConverter.ToSingle(data, at + offset)))
+                            if (!Finite(BitConverter.ToSingle(data, start + at + offset)))
                                 return false;
                     }
                     return true;

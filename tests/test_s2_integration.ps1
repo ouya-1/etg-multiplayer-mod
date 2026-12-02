@@ -1,5 +1,6 @@
 param([string]$OutputDirectory = '', [string]$SourceRoot = '', [switch]$RegressionOnly)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 
 # === K2 owned-Temp + bounded-child harness ====================================
@@ -997,13 +998,18 @@ foreach ($spec in $specs) {
         # call them directly; no replacement implementation is supplied for old code.
         if ($RegressionOnly -and $found.Count -eq 0 -and $name -in @(
             'ProcessTransportRecovery','CanOpenBaselineTransfers','ClearGoopBaselineSender')) { continue }
-        if ($found.Count -ne 1) { throw "Extraction mismatch: $($spec.Path) $name" }
+        if ($name -eq 'InnerTypeOf') {
+            $methodText = (Get-FixtureInnerTypeOverloads $body | ForEach-Object { $_.ToString() }) -join "`n"
+        } else {
+            if ($found.Count -ne 1) { throw "Extraction mismatch: $($spec.Path) $name" }
+            $methodText = $found[0].Value
+        }
         $label = $spec.Path + '::' + $name
         $expect = if ($clockStrict -and $clockExpect.ContainsKey($label)) { $clockExpect[$label] } else { $null }
         $sync = if ($expect) {
-            Sync-ClockProviderText -Text $found[0].Value -Label $label -ExpectMs $expect[0] -ExpectSec $expect[1]
+            Sync-ClockProviderText -Text $methodText -Label $label -ExpectMs $expect[0] -ExpectSec $expect[1]
         } else {
-            Sync-ClockProviderText -Text $found[0].Value -Label $label
+            Sync-ClockProviderText -Text $methodText -Label $label
         }
         $clockTotal += $sync.ms + $sync.sec
         $clockHits.Add([pscustomobject]@{

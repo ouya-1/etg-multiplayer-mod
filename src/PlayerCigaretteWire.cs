@@ -145,17 +145,22 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length <= HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || (packet[4] != StateMessage && packet[4] != EventMessage)
-                || packet[5] > 3 || packet[6] != revision || packet[7] != 0
-                || BitConverter.ToUInt32(packet, 8) == 0 || BitConverter.ToUInt32(packet, 12) == 0) return false;
-            int length = BitConverter.ToInt32(packet, 20), chunk = BitConverter.ToUInt16(packet, 24);
-            int chunks = BitConverter.ToUInt16(packet, 26);
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength <= HeaderSize || packetLength > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || (packet[start + 4] != StateMessage && packet[start + 4] != EventMessage)
+                || packet[start + 5] > 3 || packet[start + 6] != revision || packet[start + 7] != 0
+                || BitConverter.ToUInt32(packet, start + 8) == 0 || BitConverter.ToUInt32(packet, start + 12) == 0) return false;
+            int length = BitConverter.ToInt32(packet, start + 20), chunk = BitConverter.ToUInt16(packet, start + 24);
+            int chunks = BitConverter.ToUInt16(packet, start + 26);
             return length >= BodySize && length <= MaxBodySize
                 && (length - BodySize) % ParticleSize == 0
                 && chunks == (length + ChunkBytes - 1) / ChunkBytes && chunk < chunks
-                && packet.Length == HeaderSize + Math.Min(ChunkBytes, length - chunk * ChunkBytes);
+                && packetLength == HeaderSize + Math.Min(ChunkBytes, length - chunk * ChunkBytes);
         }
 
         private static Frame ReadBody(byte[] body)

@@ -161,6 +161,11 @@ namespace EtgMultiplayer
 
         private bool IsCompletePlayerNamePacket(byte[] packet)
         {
+            return IsCompletePlayerNamePacketSlice(new PacketSlice(packet));
+        }
+
+        private static bool IsCompletePlayerNamePacketSlice(PacketSlice packet)
+        {
             return packet.Length >= 8 && packet[6] <= PlayerNameMaxBytes
                 && packet.Length == 8 + packet[6] && packet[7] == ProtocolRevision
                 && packet[5] <= MaxPeers + 1;

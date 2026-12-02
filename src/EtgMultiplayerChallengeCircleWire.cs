@@ -118,7 +118,12 @@ namespace EtgMultiplayer
 
         internal static bool IsShapeValid(byte[] packet, byte revision)
         {
-            return packet != null && packet.Length >= HeaderSize && packet.Length <= WireProtocol.MaxInnerPayload;
+            return IsShapeValidSlice(new PacketSlice(packet));
+        }
+
+        internal static bool IsShapeValidSlice(PacketSlice packet)
+        {
+            return packet.Length >= HeaderSize && packet.Length <= WireProtocol.MaxInnerPayload;
         }
 
         private static void WriteHeader(byte[] packet, byte kind, byte revision, int room, uint generation,

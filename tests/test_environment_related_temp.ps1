@@ -175,7 +175,8 @@ try {
         $compileArgs = @('/nologo', '/utf8output', '/langversion:5', ('/out:' + $exe),
             $productPath, $wirePath, $fixturePath, (Join-Path $inputs 'EtgMultiplayerTransactionLedger.cs'),
             (Join-Path $SourceDirectory 'EtgMultiplayerTorchWire.cs'),
-            (Join-Path $SourceDirectory 'EtgMultiplayerDemonFaceWaterWire.cs'), $protocolPath, $boundaryPath)
+            (Join-Path $SourceDirectory 'EtgMultiplayerDemonFaceWaterWire.cs'),
+            (Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs'), $protocolPath, $boundaryPath)
     } else {
         # Explicit caller-selected real Harmony dependencies; no game-path
         # derivation from an isolated worktree. They are scratch copies only.
@@ -194,7 +195,7 @@ try {
             ('-out:' + $exe), ('-r:' + (Join-Path $scratch '0Harmony.dll')), ('-r:' + (Join-Path $scratch 'Mono.Cecil.dll')),
             ('-r:' + (Join-Path $framework 'System.dll')), ('-r:' + (Join-Path $framework 'System.Core.dll')),
             $productPath, $queuePath)
-        foreach ($name in $wireNames) { $compileArgs += Join-Path $SourceDirectory $name }
+        foreach ($name in ($wireNames + 'EtgMultiplayerPacketSlice.cs')) { $compileArgs += Join-Path $SourceDirectory $name }
         $compileArgs += @((Join-Path $SourceDirectory 'EtgMultiplayerTransactionLedger.cs'),
             (Join-Path $sourceRootFull ('tests/' + $fixtureName)))
         $runArgs = @((Join-Path $ManagedDirectory 'Assembly-CSharp.dll'), $SourceDirectory)

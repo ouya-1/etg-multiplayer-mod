@@ -334,19 +334,29 @@ namespace EtgMultiplayer
 
         private static bool IsNpcPersonalVariantPacket(byte[] packet)
         {
-            return packet != null && packet.Length >= EnvironmentPacketSize && packet[25] == NpcPersonalVariantKind;
+            return IsNpcPersonalVariantPacketSlice(new PacketSlice(packet));
+        }
+
+        private static bool IsNpcPersonalVariantPacketSlice(PacketSlice packet)
+        {
+            return packet.Length >= EnvironmentPacketSize && packet[25] == NpcPersonalVariantKind;
         }
 
         private static bool ValidNpcPersonalVariantPacket(byte[] packet)
         {
-            if (packet == null || packet.Length < NpcPersonalVariantHeader || packet[7] != ProtocolRevision
+            return ValidNpcPersonalVariantPacketSlice(new PacketSlice(packet));
+        }
+
+        private static bool ValidNpcPersonalVariantPacketSlice(PacketSlice packet)
+        {
+            if (packet.Length < NpcPersonalVariantHeader || packet[7] != ProtocolRevision
                 || packet[24] != EnvironmentDamaged || packet[26] > 1 || packet[27] > 5
-                || BitConverter.ToInt32(packet, 8) <= 0 || BitConverter.ToUInt32(packet, 12) == 0
-                || packet.Length != NpcPersonalVariantHeader + BitConverter.ToUInt16(packet, 52) * 2
+                || packet.ReadInt32(8) <= 0 || packet.ReadUInt32(12) == 0
+                || packet.Length != NpcPersonalVariantHeader + packet.ReadUInt16(52) * 2
                 || packet.Length > WireProtocol.MaxInnerPayload) return false;
             for (int at = 16; at <= 20; at += 4)
-                if (!IsFinite(BitConverter.ToSingle(packet, at))) return false;
-            return packet[26] == 0 || BitConverter.ToUInt16(packet, 52) == 0;
+                if (!IsFinite(packet.ReadSingle(at))) return false;
+            return packet[26] == 0 || packet.ReadUInt16(52) == 0;
         }
 
         private static Chest NpcPersonalChestTemplate(byte template)

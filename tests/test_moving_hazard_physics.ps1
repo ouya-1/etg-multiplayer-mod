@@ -77,8 +77,9 @@ if ($CancelWaitRegression) {
     $productPhysics = $productPhysics.Remove($waitBranch[0].Span.Start, $waitBranch[0].Span.Length).Insert($waitBranch[0].Span.Start, 'mover.CancelInvoke("PathToNextNode");')
 }
 $productWire = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMovingHazardWire.cs'))
+$packetSlice = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'))
 $combinedUsings = [Collections.Generic.HashSet[string]]::new()
-$combinedMembers = foreach ($source in @($fixture, $productPhysics, $productWire)) {
+$combinedMembers = foreach ($source in @($fixture, $productPhysics, $productWire, $packetSlice)) {
     $sourceTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot()
     foreach ($using in $sourceTree.Usings) { [void]$combinedUsings.Add($using.ToString()) }
     foreach ($member in $sourceTree.Members) { $member.ToFullString() }

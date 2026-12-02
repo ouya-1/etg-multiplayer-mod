@@ -7,6 +7,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1')
 
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -1004,7 +1005,10 @@ foreach ($bodySpec in $bodySpecs) {
     $sourcePath = $bodySpec[0]
     $methodName = $bodySpec[1]
     $expect = if ($clockExpect.ContainsKey($methodName)) { $clockExpect[$methodName] } else { $null }
-    $raw = Get-OneMethod $sourcePath $methodName
+    $raw = if ($methodName -eq 'InnerTypeOf') {
+        $text = [IO.File]::ReadAllText($sourcePath)
+        (Get-FixtureInnerTypeOverloads $text | ForEach-Object { $_.ToString() }) -join "`n"
+    } else { Get-OneMethod $sourcePath $methodName }
     $label = (Split-Path -Leaf $sourcePath) + '::' + $methodName
     $sync = if ($expect) {
         Sync-ClockProviderText -Text $raw -Label $label -ExpectMs $expect[0] -ExpectSec $expect[1]

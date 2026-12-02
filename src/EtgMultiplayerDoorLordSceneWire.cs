@@ -42,9 +42,13 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
+            return TryReadSlice(new PacketSlice(data), revision, out frame);
+        }
+
+        internal static bool TryReadSlice(PacketSlice data, byte revision, out Frame frame)
+        {
             frame = new Frame();
-            if (data == null || data.Length != PacketSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+            if (data.Length != PacketSize || data.ReadUInt32(0) != WireProtocol.Magic
                 || data[4] != Message || data[7] != revision)
                 return false;
             for (int index = 60; index < PacketSize; index++)
@@ -52,20 +56,20 @@ namespace EtgMultiplayer
             Frame candidate = new Frame();
             candidate.kind = data[5];
             candidate.flags = data[6];
-            candidate.enemy = BitConverter.ToUInt16(data, 8);
-            candidate.ordinal = BitConverter.ToUInt16(data, 10);
-            candidate.sequence = BitConverter.ToUInt32(data, 12);
-            candidate.doorX = BitConverter.ToSingle(data, 16);
-            candidate.doorY = BitConverter.ToSingle(data, 20);
-            candidate.doorZ = BitConverter.ToSingle(data, 24);
-            candidate.blockerX = BitConverter.ToSingle(data, 28);
-            candidate.blockerY = BitConverter.ToSingle(data, 32);
-            candidate.blockerZ = BitConverter.ToSingle(data, 36);
-            candidate.eyeTime = BitConverter.ToSingle(data, 40);
-            candidate.eyeClip = BitConverter.ToInt32(data, 44);
-            candidate.blockerVariant = BitConverter.ToInt32(data, 48);
-            candidate.roomX = BitConverter.ToInt32(data, 52);
-            candidate.roomY = BitConverter.ToInt32(data, 56);
+            candidate.enemy = data.ReadUInt16(8);
+            candidate.ordinal = data.ReadUInt16(10);
+            candidate.sequence = data.ReadUInt32(12);
+            candidate.doorX = data.ReadSingle(16);
+            candidate.doorY = data.ReadSingle(20);
+            candidate.doorZ = data.ReadSingle(24);
+            candidate.blockerX = data.ReadSingle(28);
+            candidate.blockerY = data.ReadSingle(32);
+            candidate.blockerZ = data.ReadSingle(36);
+            candidate.eyeTime = data.ReadSingle(40);
+            candidate.eyeClip = data.ReadInt32(44);
+            candidate.blockerVariant = data.ReadInt32(48);
+            candidate.roomX = data.ReadInt32(52);
+            candidate.roomY = data.ReadInt32(56);
             if (candidate.kind < KindIntro || candidate.kind > KindClear
                 || (candidate.flags & ~KnownFlags) != 0
                 || candidate.sequence == 0 || candidate.ordinal == 0

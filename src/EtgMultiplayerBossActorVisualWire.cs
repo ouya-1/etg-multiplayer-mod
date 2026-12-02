@@ -37,18 +37,23 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            if (!(data != null && data.Length == Size
-                && BitConverter.ToUInt32(data, 0) == WireProtocol.Magic
-                && data[4] == Message && data[5] == BroEnrage && (data[6] & ~Active) == 0
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (!(data != null && packetLength == Size
+                && BitConverter.ToUInt32(data, packetOffset + 0) == WireProtocol.Magic
+                && data[packetOffset + 4] == Message && data[packetOffset + 5] == BroEnrage && (data[packetOffset + 6] & ~Active) == 0
                 // Id 0 is a valid enemy id (`EntityIdAllocator`: ids start at 0 and 0 is never a
                 // sentinel), so only the sequence must be nonzero here.
-                && data[7] == revision && BitConverter.ToUInt32(data, 10) != 0
-                && data[14] <= FaceOut && data[15] == 0)) return false;
-            float elapsed = ReadFaceElapsed(data);
-            float clipTime = ReadFaceClipTime(data);
+                && data[packetOffset + 7] == revision && BitConverter.ToUInt32(data, packetOffset + 10) != 0
+                && data[packetOffset + 14] <= FaceOut && data[packetOffset + 15] == 0)) return false;
+            float elapsed = BitConverter.ToSingle(data, packetOffset + 16);
+            float clipTime = BitConverter.ToSingle(data, packetOffset + 20);
             return elapsed >= 0f && !float.IsInfinity(elapsed)
                 && clipTime >= 0f && !float.IsInfinity(clipTime)
-                && (IsActive(data) || data[14] == FaceNone);
+                && ((data[packetOffset + 6] & Active) != 0 || data[packetOffset + 14] == FaceNone);
         }
 
         public static bool IsActive(byte[] data) { return (data[6] & Active) != 0; }

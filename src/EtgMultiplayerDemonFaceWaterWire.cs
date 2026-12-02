@@ -34,11 +34,16 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+            return ValidSlice(new PacketSlice(packet), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice packet, byte revision)
+        {
+            if (packet.Length != Size || packet.ReadUInt32(0) != WireProtocol.Magic
                 || packet[4] != 0x7D || packet[6] != 0 || packet[7] != revision || packet[25] != EnvironmentKind
                 || (packet[24] == 6 ? packet[5] < 1 || packet[5] > 3 : packet[24] != 5 || packet[5] != 0)
-                || BitConverter.ToInt32(packet, 8) <= 0 || BitConverter.ToUInt32(packet, 12) == 0) return false;
-            float horizontal = BitConverter.ToSingle(packet, 16), vertical = BitConverter.ToSingle(packet, 20);
+                || packet.ReadInt32(8) <= 0 || packet.ReadUInt32(12) == 0) return false;
+            float horizontal = packet.ReadSingle(16), vertical = packet.ReadSingle(20);
             if (float.IsNaN(horizontal) || float.IsInfinity(horizontal)
                 || float.IsNaN(vertical) || float.IsInfinity(vertical)) return false;
             for (int index = 26; index < Size; index++) if (packet[index] != 0) return false;

@@ -31,8 +31,13 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            return data != null && data.Length <= WireProtocol.MaxInnerPayload
-                && ValidPayload(data, revision, false);
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            return data != null && packetLength <= WireProtocol.MaxInnerPayload
+                && ValidPayloadRange(data, packetOffset, packetLength, revision, false);
         }
 
         public static bool ValidPayload(byte[] data, byte revision)
@@ -42,53 +47,58 @@ namespace EtgMultiplayer
 
         private static bool ValidPayload(byte[] data, byte revision, bool complete)
         {
-            if (data == null || data.Length < HeaderSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != MsgBossChildren
-                || data[5] > MaxParts || data[6] > (complete ? MaxParts : PartsPerPacket)
-                || data[7] != revision || BitConverter.ToUInt32(data, 8) == 0) return false;
+            return ValidPayloadRange(data, 0, data == null ? 0 : data.Length, revision, complete);
+        }
+
+        private static bool ValidPayloadRange(byte[] data, int packetOffset, int packetLength, byte revision, bool complete)
+        {
+            if (data == null || packetLength < HeaderSize
+                || BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic || data[packetOffset + 4] != MsgBossChildren
+                || data[packetOffset + 5] > MaxParts || data[packetOffset + 6] > (complete ? MaxParts : PartsPerPacket)
+                || data[packetOffset + 7] != revision || BitConverter.ToUInt32(data, packetOffset + 8) == 0) return false;
             if (complete)
             {
-                if (data[5] != data[6]) return false;
+                if (data[packetOffset + 5] != data[packetOffset + 6]) return false;
             }
-            else if (data[15] != Math.Max(1, (data[5] + PartsPerPacket - 1) / PartsPerPacket)
-                || data[14] >= data[15]
-                || data[6] != Math.Min(PartsPerPacket, data[5] - data[14] * PartsPerPacket)) return false;
-            int expected = HeaderSize + data[6] * RecordSize;
-            if (data.Length == expected + OverrideColorSize)
+            else if (data[packetOffset + 15] != Math.Max(1, (data[packetOffset + 5] + PartsPerPacket - 1) / PartsPerPacket)
+                || data[packetOffset + 14] >= data[packetOffset + 15]
+                || data[packetOffset + 6] != Math.Min(PartsPerPacket, data[packetOffset + 5] - data[packetOffset + 14] * PartsPerPacket)) return false;
+            int expected = HeaderSize + data[packetOffset + 6] * RecordSize;
+            if (packetLength == expected + OverrideColorSize)
             {
-                if (!complete && data[14] != data[15] - 1) return false;
-                for (int n = expected; n < data.Length; n += 4)
+                if (!complete && data[packetOffset + 14] != data[packetOffset + 15] - 1) return false;
+                for (int n = expected; n < packetLength; n += 4)
                 {
-                    float value = BitConverter.ToSingle(data, n);
+                    float value = BitConverter.ToSingle(data, packetOffset + n);
                     if (float.IsNaN(value) || float.IsInfinity(value) || value < 0f || value > 1f)
                         return false;
                 }
             }
-            else if (data.Length != expected) return false;
-            for (int i = 0; i < data[6]; i++)
+            else if (packetLength != expected) return false;
+            for (int i = 0; i < data[packetOffset + 6]; i++)
             {
                 int at = HeaderSize + i * RecordSize;
-                uint key = BitConverter.ToUInt32(data, at);
+                uint key = BitConverter.ToUInt32(data, packetOffset + at);
                 for (int prior = HeaderSize; prior < at; prior += RecordSize)
-                    if (BitConverter.ToUInt32(data, prior) == key) return false;
-                if ((data[at + 10] & ~15) != 0
-                    || (data[at + 11] & ~CrackMaterial) != 0) return false;
+                    if (BitConverter.ToUInt32(data, packetOffset + prior) == key) return false;
+                if ((data[packetOffset + at + 10] & ~15) != 0
+                    || (data[packetOffset + at + 11] & ~CrackMaterial) != 0) return false;
                 for (int n = 12; n <= 36; n += 4)
                 {
-                    float value = BitConverter.ToSingle(data, at + n);
+                    float value = BitConverter.ToSingle(data, packetOffset + at + n);
                     if (float.IsNaN(value) || float.IsInfinity(value) || Math.Abs(value) > 10000f)
                         return false;
                 }
-                if ((data[at + 11] & CrackMaterial) == 0)
+                if ((data[packetOffset + at + 11] & CrackMaterial) == 0)
                 {
                     for (int n = 44; n < RecordSize; n++)
-                        if (data[at + n] != 0) return false;
+                        if (data[packetOffset + at + n] != 0) return false;
                 }
                 else
                 {
                     for (int n = 48; n <= 68; n += 4)
                     {
-                        float value = BitConverter.ToSingle(data, at + n);
+                        float value = BitConverter.ToSingle(data, packetOffset + at + n);
                         float limit = n == 48 ? 1f : 50000f;
                         if (float.IsNaN(value) || float.IsInfinity(value) || value < 0f || value > limit)
                             return false;

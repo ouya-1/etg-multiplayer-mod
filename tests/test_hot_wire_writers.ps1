@@ -47,7 +47,7 @@ try {
     [IO.File]::WriteAllText($generated, $fixture.Replace('__PRODUCT_MEMBERS__', ($members -join "`n")).Replace('__WEAPON_FOOTER__', $footer))
     $sources = @($generated)
     foreach ($name in 'EtgMultiplayerProjectileWire.cs','EtgMultiplayerRoomFootprintWire.cs',
-        'EtgMultiplayerCompanionsWire.cs','EtgMultiplayerMeterWire.cs') {
+        'EtgMultiplayerCompanionsWire.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerPacketSlice.cs') {
         $path = Join-Path $run.Scratch $name
         [IO.File]::WriteAllText($path, (Read-Product $name))
         $sources += $path

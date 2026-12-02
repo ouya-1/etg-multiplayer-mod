@@ -120,32 +120,37 @@ namespace EtgMultiplayer
 
         internal static bool IsValid(byte[] packet)
         {
-            if (packet == null || packet.Length < 12 || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != Message)
+            return IsValidSlice(new PacketSlice(packet));
+        }
+
+        internal static bool IsValidSlice(PacketSlice packet)
+        {
+            if (packet.Length < 12 || packet.Length > WireProtocol.MaxInnerPayload
+                || packet.ReadUInt32(0) != WireProtocol.Magic || packet[4] != Message)
                 return false;
             if (packet[5] != Snapshot)
                 return packet.Length == 32 && packet[5] <= StoneWave && packet[5] >= OwnerProfile
-                    && IsFinite(BitConverter.ToSingle(packet, 20))
-                    && IsFinite(BitConverter.ToSingle(packet, 24))
-                    && (packet[5] == OwnerProfile || BitConverter.ToUInt32(packet, 28) == 0);
+                    && IsFinite(packet.ReadSingle(20))
+                    && IsFinite(packet.ReadSingle(24))
+                    && (packet[5] == OwnerProfile || packet.ReadUInt32(28) == 0);
             if (packet[6] > 4 || packet[7] > 3 || (packet[6] != 0 && packet[7] == 0)) return false;
             int offset = 12;
             for (int index = 0; index < packet[6]; index++)
             {
                 if (offset + 18 > packet.Length
-                    || BitConverter.ToUInt32(packet, offset + 4) == 0
+                    || packet.ReadUInt32(offset + 4) == 0
                     || packet[offset + 8] != packet[7]
                     || packet[offset + 9] > 26 || packet[offset + 10] > 11 || packet[offset + 11] != 0
-                    || !IsFinite(BitConverter.ToSingle(packet, offset + 12))
-                    || BitConverter.ToUInt16(packet, offset + 16) >= (1 << packet[offset + 10])) return false;
-                int room = BitConverter.ToInt32(packet, offset);
+                    || !IsFinite(packet.ReadSingle(offset + 12))
+                    || packet.ReadUInt16(offset + 16) >= (1 << packet[offset + 10])) return false;
+                int room = packet.ReadInt32(offset);
                 for (int prior = 12; prior < offset; prior += 18 + packet[prior + 9] * 2 + packet[prior + 10] * 8)
-                    if (BitConverter.ToInt32(packet, prior) == room) return false;
+                    if (packet.ReadInt32(prior) == room) return false;
                 int positions = offset + 18 + packet[offset + 9] * 2;
                 int end = positions + packet[offset + 10] * 8;
                 if (end > packet.Length) return false;
                 for (int position = positions; position < end; position += 4)
-                    if (!IsFinite(BitConverter.ToSingle(packet, position))) return false;
+                    if (!IsFinite(packet.ReadSingle(position))) return false;
                 offset = end;
             }
             return offset == packet.Length;

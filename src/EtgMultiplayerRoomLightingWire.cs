@@ -14,19 +14,22 @@ namespace EtgMultiplayer
         // Floats: ambient, player radius, player intensity, point multiplier, RGBA.
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length != Size
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[6] != 0 || data[7] != revision
-                || (data[5] & ~7) != 0 || ((data[5] & Dark) != 0 && (data[5] & Active) == 0)
-                || BitConverter.ToUInt32(data, 8) == 0) return false;
+            return data != null && ValidRange(data, 0, data.Length, revision);
+        }
+        internal static bool ValidRange(byte[] data, int offset, int length, byte revision)
+        {
+            if (length != Size || BitConverter.ToUInt32(data, offset) != WireProtocol.Magic
+                || data[offset + 4] != Message || data[offset + 6] != 0 || data[offset + 7] != revision
+                || (data[offset + 5] & ~7) != 0 || ((data[offset + 5] & Dark) != 0 && (data[offset + 5] & Active) == 0)
+                || BitConverter.ToUInt32(data, offset + 8) == 0) return false;
             for (int at = 12; at <= 16; at += 4)
             {
-                int value = BitConverter.ToInt32(data, at);
+                int value = BitConverter.ToInt32(data, offset + at);
                 if (value < 0 || value > 10000) return false;
             }
             for (int i = 0; i < 8; i++)
             {
-                float value = BitConverter.ToSingle(data, 20 + i * 4);
+                float value = BitConverter.ToSingle(data, offset + 20 + i * 4);
                 float max = i == 1 ? 128f : i == 2 ? 64f : i < 4 ? 8f : 16f;
                 if (float.IsNaN(value) || float.IsInfinity(value) || value < 0f || value > max)
                     return false;

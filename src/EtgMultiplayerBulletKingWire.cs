@@ -143,24 +143,29 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, byte revision, out Batch batch)
         {
+            return TryReadRange(data, 0, data == null ? 0 : data.Length, revision, out batch);
+        }
+
+        private static bool TryReadRange(byte[] data, int packetOffset, int packetLength, byte revision, out Batch batch)
+        {
             batch = null;
-            if (data == null || data.Length < HeaderSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[ReservedOffset] != 0 || data[RevisionOffset] != revision
-                || data[CountOffset] > MaxRecords
-                || data.Length != HeaderSize + data[CountOffset] * RecordSize) return false;
-            Batch value = new Batch { Records = new Record[data[CountOffset]] };
+            if (data == null || packetLength < HeaderSize
+                || BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic
+                || data[packetOffset + 4] != Message || data[packetOffset + ReservedOffset] != 0 || data[packetOffset + RevisionOffset] != revision
+                || data[packetOffset + CountOffset] > MaxRecords
+                || packetLength != HeaderSize + data[packetOffset + CountOffset] * RecordSize) return false;
+            Batch value = new Batch { Records = new Record[data[packetOffset + CountOffset]] };
             for (int i = 0; i < value.Records.Length; i++)
             {
                 int at = HeaderSize + i * RecordSize;
                 value.Records[i] = new Record
                 {
-                    Id = BitConverter.ToUInt16(data, at + IdOffset),
-                    Kind = data[at + KindOffset],
-                    Flags = data[at + FlagsOffset],
-                    DirectionX = BitConverter.ToInt16(data, at + DirectionXOffset),
-                    DirectionY = BitConverter.ToInt16(data, at + DirectionYOffset),
-                    Sequence = BitConverter.ToUInt32(data, at + SequenceOffset)
+                    Id = BitConverter.ToUInt16(data, packetOffset + at + IdOffset),
+                    Kind = data[packetOffset + at + KindOffset],
+                    Flags = data[packetOffset + at + FlagsOffset],
+                    DirectionX = BitConverter.ToInt16(data, packetOffset + at + DirectionXOffset),
+                    DirectionY = BitConverter.ToInt16(data, packetOffset + at + DirectionYOffset),
+                    Sequence = BitConverter.ToUInt32(data, packetOffset + at + SequenceOffset)
                 };
             }
             if (!Valid(value)) return false;
@@ -170,8 +175,13 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
             Batch ignored;
-            return TryRead(data, revision, out ignored);
+            return TryReadRange(data, packetOffset, packetLength, revision, out ignored);
         }
     }
 }

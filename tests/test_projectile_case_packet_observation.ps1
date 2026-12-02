@@ -15,11 +15,14 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('all')][string]$Case = 'all'
+    [ValidateSet('all')][string]$Case = 'all',
+    [string]$GameDirectory = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
+$projection = Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1'
+. $projection
 $Out = [IO.Path]::GetFullPath($Out)
 $buildRoot = (Join-Path $project 'build') + [IO.Path]::DirectorySeparatorChar
 if (-not $Out.StartsWith($buildRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -58,13 +61,20 @@ $product = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRel
     'EtgMultiplayerProjectileReflectionTransport.cs')) { Join-Path $project "src/$name" })
 $memberFiles = @(foreach ($name in @('EtgMultiplayerWorld.cs', 'EtgMultiplayerMod.cs',
     'EtgMultiplayerProjectiles.cs', 'EtgMultiplayerSession.cs')) { Join-Path $project "src/$name" })
+$rangeName = 'EtgMultiplayerPacketValidation.cs'
+$rangePath = Join-Path $project "src/$rangeName"
+$ranged = Test-Path -LiteralPath $rangePath -PathType Leaf
+if ($ranged) {
+    $memberFiles += $rangePath
+    $product += (Join-Path $project 'src/EtgMultiplayerStateCoalesce.cs'), (Join-Path $PSScriptRoot 'ReflectionWorldRangeFixture.cs')
+}
 $observer = Join-Path $PSScriptRoot 'RealPlayProjectilePacketObservation.cs'
 $fixture = Join-Path $PSScriptRoot 'ProjectileCasePacketObservationTests.cs'
 $probeHost = Join-Path $PSScriptRoot 'RealPlayProbe.cs'
 $caseHost = Join-Path $PSScriptRoot 'RealPlayProjectileCases.cs'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$core = Join-Path (Split-Path $project -Parent) 'BepInEx/core'
-$parserRoot = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$core = Join-Path $GameDirectory 'BepInEx/core'
+$parserRoot = $PSHOME
 $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
     Join-Path $parserRoot $name
 })
@@ -175,13 +185,10 @@ function Test-HostWiring([string]$ProbeHostPath, [string]$CaseHostPath, [string]
     }
     $handle = @($exact['EtgMultiplayerSession.cs'].root.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
-        $_.Identifier.ValueText -ceq 'HandlePacket' -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+        $_.Identifier.ValueText -ceq 'HandlePacket' -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+        (($_.ParameterList.Parameters | ForEach-Object { $_.Type.ToString() }) -join ',') -ceq 'byte[],PeerHandle'
     })
-    if ($handle.Count -ne 1) { throw 'Expected exactly one product HandlePacket declaration.' }
-    $handleSignature = @($handle[0].ParameterList.Parameters | ForEach-Object { $_.Type.ToString() })
-    if (($handleSignature -join ',') -cne 'byte[],PeerHandle') {
-        throw "The product HandlePacket signature changed: $($handleSignature -join ',')"
-    }
+    if ($handle.Count -ne 1) { throw 'Expected exactly one whole-buffer HandlePacket declaration for this observer.' }
     $dispatch = @($exact['EtgMultiplayerMod.cs'].root.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
         $_.Expression.ToString() -ceq 'HandleProjectileReflectionTransport'
@@ -206,7 +213,7 @@ $result = [ordered]@{
     expectedUncovered=1
     checks=0; fixtureChecks=0; fixtureFailures=0; uncovered=0; failures=@(); summary=@()
     harmonyExecution=$false; unityExecution=$false; nativeExecution=$false; networkExecution=$false
-    compilation='Twelve complete product files plus seven verbatim World/Mod envelope members and four constants; the observer members are extracted verbatim and the real Harmony library installs the real patches'
+    compilation='Complete reflection product files and projected World envelope/game-send members, including the actual range gate when present; real Harmony patches the extracted observer members'
     boundary='The Unity clock, the plugin peer tables, the physical send boundary and the product session-level HandlePacket entry are explicit stand-ins, named in the fixture header. The real envelope handler, the real reflection transport handler, the real delivery channel and the real message codec execute. This is not a real game, not a native reflection acceptance and not a performance pass.'
     generatedArtifacts=@(); inputs=$inputs
     powerShell=$PSVersionTable.PSVersion.ToString(); compilerExit=$null; testExit=$null
@@ -294,30 +301,34 @@ try {
     $worldMembers = [Text.StringBuilder]::new()
     $null = $worldMembers.Append("using System; using UnityEngine;`nnamespace EtgMultiplayer {")
     $null = $worldMembers.Append(" public partial class EtgMultiplayerPlugin {`n")
-    function Add-ProductMember([string]$file, [string]$name, [string]$kind) {
+    function Add-ProductMember([string]$file, [string]$name, [string]$kind, $node = $null) {
         $path = $memberFiles | Where-Object { [IO.Path]::GetFileName($_) -ceq $file }
-        $nodes = @($memberRoot[$path].DescendantNodes() | Where-Object {
-            if ($_.Parent.Identifier.ValueText -ne 'EtgMultiplayerPlugin') { return $false }
-            if ($kind -eq 'method') {
-                $_.Identifier.ValueText -ceq $name -and
-                    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
-            } else {
-                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-                    $_.Declaration.Variables.Identifier.ValueText -contains $name
-            }
-        })
-        if ($nodes.Count -ne 1) { throw "Expected one product member: $file $name ($($nodes.Count))" }
-        $node = $nodes[0]
+        if ($null -eq $node) {
+            $nodes = @($memberRoot[$path].DescendantNodes() | Where-Object {
+                if ($_.Parent.Identifier.ValueText -ne 'EtgMultiplayerPlugin') { return $false }
+                if ($kind -eq 'method') {
+                    $_.Identifier.ValueText -ceq $name -and
+                        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
+                } else {
+                    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+                        $_.Declaration.Variables.Identifier.ValueText -contains $name
+                }
+            })
+            if ($nodes.Count -ne 1) { throw "Expected one product member: $file $name ($($nodes.Count))" }
+            $node = $nodes[0]
+        }
         $spans.Add([ordered]@{ source=$path; sha256=(Get-FileHash -LiteralPath $path).Hash; member=$name
             kind=$kind; start=$node.Span.Start; length=$node.Span.Length; emitted=$true
             sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1 })
         $null = $worldMembers.Append($memberText[$path].Substring($node.Span.Start, $node.Span.Length)).Append("`n")
     }
-    foreach ($name in @('WrapWithScope', 'WrapWorldPacket', 'TrySendWorldPacketToPeer', 'HandleWorldEnvelope')) {
-        Add-ProductMember 'EtgMultiplayerWorld.cs' $name 'method'
+    $roots = @{}
+    foreach ($path in $memberFiles) { $roots[[IO.Path]::GetFileName($path)] = $memberRoot[$path] }
+    foreach ($member in (Get-ReflectionWorldProjection $roots)) {
+        Add-ProductMember $member.File $member.Node.Identifier.ValueText 'method' -Node $member.Node
     }
-    foreach ($name in @('TrySendTo', 'InnerTypeOf', 'ChannelIdOf')) {
-        Add-ProductMember 'EtgMultiplayerMod.cs' $name 'method'
+    if ($ranged) {
+        $null = $worldMembers.Append((Get-ReflectionPacketShapeProjection $roots[$rangeName] $roots['EtgMultiplayerWorld.cs'])).Append("`n")
     }
     foreach ($name in @('MaxPeers', 'MsgPlayerState', 'MsgEnemyRemove')) {
         Add-ProductMember 'EtgMultiplayerMod.cs' $name 'field'

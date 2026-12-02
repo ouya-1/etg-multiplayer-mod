@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1')
 $PSNativeCommandUseErrorActionPreference = $false
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 if (-not $SourceDirectory) { $SourceDirectory = $project }
@@ -229,7 +230,7 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
         (Member 'EtgMultiplayerWorld.cs' $name).ToString()
     }
     $members += (Member 'EtgMultiplayerPlayerShotLease.cs' 'PlayerShotPeer').ToString()
-    $sendMethods = @('SendTo','TrySendTo','InnerTypeOf','ChannelIdOf','BroadcastPacket')
+    $sendMethods = @('SendTo','TrySendTo','ChannelIdOf','BroadcastPacket')
     if ($hasReadyBatch) {
         $sendMethods += 'RejectSendTo','CompleteSendTo','SubmitReadySends'
         $members += 'private long sendNotAttempted; private readonly SteamSocketSend[] broadcastSends = new SteamSocketSend[MaxPeers];'
@@ -237,6 +238,7 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     foreach ($name in $sendMethods) {
         $members += (Member 'EtgMultiplayerMod.cs' $name).ToString()
     }
+    $members += @(Get-FixtureInnerTypeOverloads (Syntax (Product 'EtgMultiplayerMod.cs')) | ForEach-Object { $_.ToString() })
     $complete = Member 'EtgMultiplayerMod.cs' 'IsCompletePacket'
     $completeSections = foreach ($label in @('InstantSlowWire.Message','MsgIdentity','MsgWorldEnvelope')) {
         $sections = @($complete.DescendantNodes() | Where-Object {

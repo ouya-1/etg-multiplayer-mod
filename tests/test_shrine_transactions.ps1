@@ -25,7 +25,14 @@ while ($null -ne $ancestor) {
     if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Reparse output ancestor.' }
     $ancestor = $ancestor.Parent
 }
-$names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs', 'EtgMultiplayerShrineTransactions.cs', 'EtgMultiplayerShrineChestResults.cs')
+$names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs',
+    'EtgMultiplayerShrineTransactions.cs', 'EtgMultiplayerShrineChestResults.cs')
+$rules = if ($SourceRevision) {
+    $lines = & git -C (Split-Path -Parent $Source) show "${SourceRevision}:src/EtgMultiplayerShrineRules.cs"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read ${SourceRevision}:src/EtgMultiplayerShrineRules.cs" }
+    $lines -join "`n"
+} else { [IO.File]::ReadAllText((Join-Path $Source 'EtgMultiplayerShrineRules.cs')) }
+if ($rules.Contains('PacketSlice')) { $names += 'EtgMultiplayerPacketSlice.cs' }
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
 $inputs += Join-Path $Source 'EtgMultiplayerPlayerPresentation.cs'
 $inputs += Join-Path $PSScriptRoot 'ShrineTransactionTests.cs'

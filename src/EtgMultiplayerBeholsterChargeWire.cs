@@ -72,7 +72,7 @@ namespace EtgMultiplayer
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
             frame = null;
-            if (!ValidHeader(data, revision)) return false;
+            if (data == null || !ValidHeader(data, 0, data.Length, revision, Message)) return false;
             Frame value = new Frame { Enemy = BitConverter.ToUInt16(data, 12),
                 Sequence = BitConverter.ToUInt32(data, 8), Sprites = new Sprite[data[6]] };
             for (int i = 0; i < value.Sprites.Length; i++)
@@ -90,24 +90,32 @@ namespace EtgMultiplayer
             if (!ValidFrame(value)) return false;
             frame = value; return true;
         }
-        private static bool ValidHeader(byte[] data, byte revision)
+        private static bool ValidHeader(byte[] data, int offset, int length, byte revision, byte message)
         {
-            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[5] != 0 || data[7] != revision || data[14] != 0 || data[15] != 0)
+            if (length < HeaderSize || BitConverter.ToUInt32(data, offset) != WireProtocol.Magic
+                || data[offset + 4] != message || data[offset + 5] != 0 || data[offset + 7] != revision
+                || data[offset + 14] != 0 || data[offset + 15] != 0)
                 return false;
-            return data[6] <= MaxSprites && data.Length == HeaderSize + data[6] * RecordSize;
+            return data[offset + 6] <= MaxSprites && length == HeaderSize + data[offset + 6] * RecordSize;
         }
         public static bool Valid(byte[] data, byte revision)
         {
-            if (!ValidHeader(data, revision) || BitConverter.ToUInt32(data, 8) == 0) return false;
-            for (int at = HeaderSize; at < data.Length; at += RecordSize)
+            return data != null && ValidRange(data, 0, data.Length, revision, Message);
+        }
+        internal static bool ValidRange(byte[] data, int offset, int length, byte revision, byte message, bool eyesOnly = false)
+        {
+            if (!ValidHeader(data, offset, length, revision, message) || BitConverter.ToUInt32(data, offset + 8) == 0
+                || (eyesOnly && data[offset + 6] > 8)) return false;
+            int start = offset + HeaderSize;
+            for (int at = start; at < offset + length; at += RecordSize)
             {
                 uint id = BitConverter.ToUInt32(data, at);
-                if (id == 0 || !ValidSprite(BitConverter.ToUInt32(data, at + 4), data[at + 10], data[at + 11],
+                if (id == 0 || (eyesOnly && data[at + 10] != Up)
+                    || !ValidSprite(BitConverter.ToUInt32(data, at + 4), data[at + 10], data[at + 11],
                     BitConverter.ToSingle(data, at + 12), BitConverter.ToSingle(data, at + 16), BitConverter.ToSingle(data, at + 20),
                     BitConverter.ToSingle(data, at + 24), BitConverter.ToSingle(data, at + 28), BitConverter.ToSingle(data, at + 32),
                     BitConverter.ToSingle(data, at + 36))) return false;
-                for (int earlier = HeaderSize; earlier < at; earlier += RecordSize)
+                for (int earlier = start; earlier < at; earlier += RecordSize)
                     if (BitConverter.ToUInt32(data, earlier) == id) return false;
             }
             return true;

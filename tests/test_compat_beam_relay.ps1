@@ -53,6 +53,8 @@ $meshMembers = @(
     'HandlePlayerMeshEnds','RetirePlayerMeshes','DestroyPlayerMesh','DestroyPlayerMeshVisual',
     'ClearPlayerMeshState'
 )
+$usePacketSlice = (Get-SourceText 'EtgMultiplayerPlayerMeshes.cs').Contains('IsCompletePlayerMeshSlice(')
+if ($usePacketSlice) { $meshMembers += 'IsCompletePlayerMeshSlice' }
 if (-not $isBaseline) {
     $meshMembers += @(
         'genericBeamEncodeScratch','genericBeamReceiver','ResolveLocalBeamGunId',
@@ -78,6 +80,7 @@ $members = @(
 )
 
 $wholeNames = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatDiscovery.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatShadowGuns.cs')
+if ($usePacketSlice) { $wholeNames += 'EtgMultiplayerPacketSlice.cs' }
 if (-not $isBaseline) {
     $wholeNames += 'EtgMultiplayerCompatBeamRelay.cs'
 }

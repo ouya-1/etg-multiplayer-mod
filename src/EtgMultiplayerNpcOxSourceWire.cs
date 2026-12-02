@@ -49,12 +49,20 @@ namespace EtgMultiplayer
 
         internal static bool IsValid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < 18 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[6] != 0 || packet[7] != revision
-                || (packet[5] != Report && packet[5] != Snapshot)
-                || packet.Length != (packet[5] == Report ? 18 : 40)
-                || (packet[5] == Snapshot && (packet[17] != 0 || packet[29] != 0))) return false;
-            return Valid(Read(packet));
+            return packet != null && IsValidRange(packet, 0, packet.Length, revision);
+        }
+
+        internal static bool IsValidRange(byte[] packet, int offset, int length, byte revision)
+        {
+            if (length < 18 || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic
+                || packet[offset + 4] != Message || packet[offset + 6] != 0 || packet[offset + 7] != revision
+                || !ValidProgress(BitConverter.ToUInt32(packet, offset + 8), packet[offset + 12], packet[offset + 13],
+                    packet[offset + 14], packet[offset + 15])) return false;
+            if (packet[offset + 5] == Report)
+                return length == 18 && packet[offset + 16] <= SourceGone && packet[offset + 17] <= SourceGone;
+            return packet[offset + 5] == Snapshot && length == 40 && packet[offset + 17] == 0 && packet[offset + 29] == 0
+                && ValidSource(packet[offset + 16], BitConverter.ToSingle(packet, offset + 20), BitConverter.ToSingle(packet, offset + 24))
+                && ValidSource(packet[offset + 28], BitConverter.ToSingle(packet, offset + 32), BitConverter.ToSingle(packet, offset + 36));
         }
 
         internal static NpcOxProgress Read(byte[] packet)
@@ -103,13 +111,19 @@ namespace EtgMultiplayer
 
         internal static bool Valid(NpcOxProgress progress)
         {
-            if (progress.Revision == 0 || progress.Stage > 5 || progress.Flags > 31
-                || progress.Requested > 3 || progress.Taken > 3) return false;
-            foreach (NpcOxSource source in new[] { progress.Arm, progress.Balloons })
-                if (source.State > SourceGone || float.IsNaN(source.X) || float.IsInfinity(source.X)
-                    || float.IsNaN(source.Y) || float.IsInfinity(source.Y)
-                    || Math.Abs(source.X) > 100000f || Math.Abs(source.Y) > 100000f) return false;
-            return true;
+            return ValidProgress(progress.Revision, progress.Stage, progress.Flags, progress.Requested, progress.Taken)
+                && ValidSource(progress.Arm.State, progress.Arm.X, progress.Arm.Y)
+                && ValidSource(progress.Balloons.State, progress.Balloons.X, progress.Balloons.Y);
+        }
+
+        private static bool ValidProgress(uint revision, byte stage, byte flags, byte requested, byte taken)
+        {
+            return revision != 0 && stage <= 5 && flags <= 31 && requested <= 3 && taken <= 3;
+        }
+
+        private static bool ValidSource(byte state, float x, float y)
+        {
+            return state <= SourceGone && Math.Abs(x) <= 100000f && Math.Abs(y) <= 100000f;
         }
     }
 }

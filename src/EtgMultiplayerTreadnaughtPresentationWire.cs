@@ -102,36 +102,46 @@ namespace EtgMultiplayer
         private static void Put(byte[] data, int at, byte[] value) { Array.Copy(value, 0, data, at, value.Length); }
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
+            return TryReadRange(data, 0, data == null ? 0 : data.Length, revision, out frame);
+        }
+
+        private static bool TryReadRange(byte[] data, int packetOffset, int packetLength, byte revision, out Frame frame)
+        {
             frame = null;
-            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[5] != 0 || data[7] != revision || data[15] != 0
-                || data[22] != 0 || data[23] != 0 || data[6] > MaxParticles || data[14] > MaxSprites
-                || data.Length != HeaderSize + data[6] * ParticleSize + data[14] * SpriteSize) return false;
-            var value = new Frame { Enemy = BitConverter.ToUInt16(data, 12), Sequence = BitConverter.ToUInt32(data, 8),
-                PathHash = BitConverter.ToUInt32(data, 16), PathCount = BitConverter.ToUInt16(data, 20),
-                Particles = new Particle[data[6]], Sprites = new Sprite[data[14]] };
+            if (data == null || packetLength < HeaderSize || BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic
+                || data[packetOffset + 4] != Message || data[packetOffset + 5] != 0 || data[packetOffset + 7] != revision || data[packetOffset + 15] != 0
+                || data[packetOffset + 22] != 0 || data[packetOffset + 23] != 0 || data[packetOffset + 6] > MaxParticles || data[packetOffset + 14] > MaxSprites
+                || packetLength != HeaderSize + data[packetOffset + 6] * ParticleSize + data[packetOffset + 14] * SpriteSize) return false;
+            var value = new Frame { Enemy = BitConverter.ToUInt16(data, packetOffset + 12), Sequence = BitConverter.ToUInt32(data, packetOffset + 8),
+                PathHash = BitConverter.ToUInt32(data, packetOffset + 16), PathCount = BitConverter.ToUInt16(data, packetOffset + 20),
+                Particles = new Particle[data[packetOffset + 6]], Sprites = new Sprite[data[packetOffset + 14]] };
             int at = HeaderSize;
             for (int i = 0; i < value.Particles.Length; i++, at += ParticleSize)
             {
-                if (data[at + 7] != 0) return false;
-                value.Particles[i] = new Particle { Path = BitConverter.ToUInt32(data, at),
-                    Component = BitConverter.ToUInt16(data, at + 4), Flags = data[at + 6], Resource = BitConverter.ToUInt32(data, at + 8) };
+                if (data[packetOffset + at + 7] != 0) return false;
+                value.Particles[i] = new Particle { Path = BitConverter.ToUInt32(data, packetOffset + at),
+                    Component = BitConverter.ToUInt16(data, packetOffset + at + 4), Flags = data[packetOffset + at + 6], Resource = BitConverter.ToUInt32(data, packetOffset + at + 8) };
             }
             for (int i = 0; i < value.Sprites.Length; i++, at += SpriteSize)
             {
-                if (data[at + 49] != 0 || data[at + 50] != 0 || data[at + 51] != 0) return false;
-                value.Sprites[i] = new Sprite { Id = BitConverter.ToUInt32(data, at), Collection = BitConverter.ToUInt32(data, at + 4),
-                    Frame = BitConverter.ToUInt16(data, at + 8), Kind = data[at + 10], Flags = data[at + 11],
-                    X = BitConverter.ToSingle(data, at + 12), Y = BitConverter.ToSingle(data, at + 16), Z = BitConverter.ToSingle(data, at + 20),
-                    Angle = BitConverter.ToSingle(data, at + 24), ScaleX = BitConverter.ToSingle(data, at + 28),
-                    ScaleY = BitConverter.ToSingle(data, at + 32), Height = BitConverter.ToSingle(data, at + 36),
-                    R = data[at + 40], G = data[at + 41], B = data[at + 42], A = data[at + 43],
-                    Material = BitConverter.ToUInt32(data, at + 44), Layer = data[at + 48] };
+                if (data[packetOffset + at + 49] != 0 || data[packetOffset + at + 50] != 0 || data[packetOffset + at + 51] != 0) return false;
+                value.Sprites[i] = new Sprite { Id = BitConverter.ToUInt32(data, packetOffset + at), Collection = BitConverter.ToUInt32(data, packetOffset + at + 4),
+                    Frame = BitConverter.ToUInt16(data, packetOffset + at + 8), Kind = data[packetOffset + at + 10], Flags = data[packetOffset + at + 11],
+                    X = BitConverter.ToSingle(data, packetOffset + at + 12), Y = BitConverter.ToSingle(data, packetOffset + at + 16), Z = BitConverter.ToSingle(data, packetOffset + at + 20),
+                    Angle = BitConverter.ToSingle(data, packetOffset + at + 24), ScaleX = BitConverter.ToSingle(data, packetOffset + at + 28),
+                    ScaleY = BitConverter.ToSingle(data, packetOffset + at + 32), Height = BitConverter.ToSingle(data, packetOffset + at + 36),
+                    R = data[packetOffset + at + 40], G = data[packetOffset + at + 41], B = data[packetOffset + at + 42], A = data[packetOffset + at + 43],
+                    Material = BitConverter.ToUInt32(data, packetOffset + at + 44), Layer = data[packetOffset + at + 48] };
             }
             if (!ValidFrame(value)) return false;
             frame = value; return true;
         }
-        public static bool Valid(byte[] data, byte revision) { Frame frame; return TryRead(data, revision, out frame); }
+        public static bool Valid(byte[] data, byte revision)
+        {
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision) { Frame frame; return TryReadRange(data, packetOffset, packetLength, revision, out frame); }
         public static bool Fresh(float at, float now)
         { return Finite(at, float.MaxValue) && Finite(now, float.MaxValue) && now >= at && now - at <= StaleAfter; }
         public sealed class Replay

@@ -52,17 +52,21 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+            return ValidSlice(new PacketSlice(packet), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice packet, byte revision)
+        {
+            if (packet.Length != Size || packet.ReadUInt32(0) != WireProtocol.Magic
                 || packet[4] != Message || packet[7] != revision) return false;
             if (packet[6] == AttemptKind)
                 return packet[5] >= 1 && packet[5] <= 3
-                    && BitConverter.ToUInt32(packet, 12) != 0
-                    && BitConverter.ToUInt32(packet, 16) != 0;
+                    && packet.ReadUInt32(12) != 0
+                    && packet.ReadUInt32(16) != 0;
             if (packet[6] != SnapshotKind || packet[5] != 0
-                || BitConverter.ToUInt32(packet, 8) == 0) return false;
-            int rooms = BitConverter.ToInt32(packet, 12);
-            float multiplier = BitConverter.ToSingle(packet, 16);
+                || packet.ReadUInt32(8) == 0) return false;
+            int rooms = packet.ReadInt32(12);
+            float multiplier = packet.ReadSingle(16);
             return rooms >= 0 && !float.IsNaN(multiplier) && !float.IsInfinity(multiplier)
                 && multiplier >= 1f && (rooms != 0 || multiplier == 1f);
         }

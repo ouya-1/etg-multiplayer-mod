@@ -27,17 +27,32 @@ namespace EtgMultiplayer
         { return !float.IsNaN(x) && !float.IsInfinity(x) && Math.Abs(x) <= bound; }
         public static bool ValidFrame(Frame f)
         {
-            return f != null && f.Kind <= MechDeath && (f.Kind == Pulse ? f.Sequence == 0 : f.Sequence != 0)
-                && (f.Kind == Pulse || f.Enemy != Guid.Empty) && f.Component < 256
-                && (f.Kind == End ? f.Target != 0 : f.Target == 0)
-                && (!f.DefaultEffect || f.Kind == Blast || f.Kind == ChainBlast)
-                && Math.Abs((long)f.RoomX) <= 65536 && Math.Abs((long)f.RoomY) <= 65536
-                && Finite(f.X,65536) && Finite(f.Y,65536) && Finite(f.Z,65536)
-                && Finite(f.Angle,360) && Finite(f.NormalX,65536) && Finite(f.NormalY,65536)
-                && Finite(f.Fps,10000) && f.Fps >= 0 && (f.Kind != Warning || f.Fps > 0)
-                && Finite(f.Height,128) && Finite(f.ScaleX,128) && Finite(f.ScaleY,128) && Finite(f.ScaleZ,128)
-                && Finite(f.PhaseSeconds,float.MaxValue) && f.PhaseSeconds >= 0
-                && unchecked(f.SentMs - f.CreatedMs) <= 10000;
+            return f != null && ValidIdentity(f.Kind, f.Sequence, f.Target, f.Enemy != Guid.Empty, f.Component,
+                    f.DefaultEffect, f.RoomX, f.RoomY, f.CreatedMs, f.SentMs)
+                && ValidPose(f.Kind, f.X, f.Y, f.Z, f.Angle, f.NormalX, f.NormalY, f.Fps, f.Height,
+                    f.ScaleX, f.ScaleY, f.ScaleZ, f.PhaseSeconds);
+        }
+        private static bool ValidIdentity(byte kind, uint sequence, uint target, bool hasEnemy, ushort component,
+            bool defaultEffect, int roomX, int roomY, uint created, uint sent)
+        {
+            return kind <= MechDeath && (kind == Pulse ? sequence == 0 : sequence != 0)
+                && (kind == Pulse || hasEnemy) && component < 256 && (kind == End ? target != 0 : target == 0)
+                && (!defaultEffect || kind == Blast || kind == ChainBlast)
+                && Math.Abs((long)roomX) <= 65536 && Math.Abs((long)roomY) <= 65536 && unchecked(sent - created) <= 10000;
+        }
+        private static bool ValidPose(byte kind, float x, float y, float z, float angle, float normalX, float normalY,
+            float fps, float height, float scaleX, float scaleY, float scaleZ, float phase)
+        {
+            return Finite(x,65536) && Finite(y,65536) && Finite(z,65536)
+                && Finite(angle,360) && Finite(normalX,65536) && Finite(normalY,65536)
+                && Finite(fps,10000) && fps >= 0 && (kind != Warning || fps > 0)
+                && Finite(height,128) && Finite(scaleX,128) && Finite(scaleY,128) && Finite(scaleZ,128)
+                && Finite(phase,float.MaxValue) && phase >= 0;
+        }
+        private static bool ValidHeader(byte[] data, int offset, int length, byte revision)
+        {
+            return length == Size && BitConverter.ToUInt32(data, offset) == WireProtocol.Magic && data[offset + 4] == Message
+                && data[offset + 5] == 0 && data[offset + 6] == 0 && data[offset + 7] == revision && data[offset + 35] <= 1;
         }
         public static byte[] Encode(Frame f, byte revision)
         {
@@ -56,8 +71,7 @@ namespace EtgMultiplayer
         public static bool TryRead(byte[] b,byte revision,out Frame f)
         {
             f=null;
-            if(b==null||b.Length!=Size||BitConverter.ToUInt32(b,0)!=WireProtocol.Magic||b[4]!=Message
-                ||b[5]!=0||b[6]!=0||b[7]!=revision||b[35]>1)return false;
+            if (b == null || !ValidHeader(b, 0, b.Length, revision)) return false;
             byte[] guid=new byte[16];Array.Copy(b,16,guid,0,16);
             var x=new Frame{Sequence=BitConverter.ToUInt32(b,8),Target=BitConverter.ToUInt32(b,12),Enemy=new Guid(guid),
                 Component=BitConverter.ToUInt16(b,32),Kind=b[34],DefaultEffect=b[35]!=0,
@@ -69,7 +83,23 @@ namespace EtgMultiplayer
                 PhaseSeconds=BitConverter.ToSingle(b,96)};
             if(!ValidFrame(x))return false;f=x;return true;
         }
-        public static bool Valid(byte[] b,byte revision){Frame f;return TryRead(b,revision,out f);}
+        public static bool Valid(byte[] data, byte revision)
+        { return data != null && ValidRange(data, 0, data.Length, revision); }
+
+        internal static bool ValidRange(byte[] data, int offset, int length, byte revision)
+        {
+            if (!ValidHeader(data, offset, length, revision)) return false;
+            byte kind = data[offset + 34];
+            return ValidIdentity(kind, BitConverter.ToUInt32(data, offset + 8), BitConverter.ToUInt32(data, offset + 12),
+                    (BitConverter.ToUInt64(data, offset + 16) | BitConverter.ToUInt64(data, offset + 24)) != 0,
+                    BitConverter.ToUInt16(data, offset + 32), data[offset + 35] != 0, BitConverter.ToInt32(data, offset + 36),
+                    BitConverter.ToInt32(data, offset + 40), BitConverter.ToUInt32(data, offset + 88), BitConverter.ToUInt32(data, offset + 92))
+                && ValidPose(kind, BitConverter.ToSingle(data, offset + 44), BitConverter.ToSingle(data, offset + 48),
+                    BitConverter.ToSingle(data, offset + 52), BitConverter.ToSingle(data, offset + 56), BitConverter.ToSingle(data, offset + 60),
+                    BitConverter.ToSingle(data, offset + 64), BitConverter.ToSingle(data, offset + 68), BitConverter.ToSingle(data, offset + 72),
+                    BitConverter.ToSingle(data, offset + 76), BitConverter.ToSingle(data, offset + 80),
+                    BitConverter.ToSingle(data, offset + 84), BitConverter.ToSingle(data, offset + 96));
+        }
         public sealed class Replay
         {
             private readonly HashSet<uint> seen=new HashSet<uint>(),closed=new HashSet<uint>();

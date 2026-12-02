@@ -94,7 +94,8 @@ $projection = Join-Path $output 'LegacyProjection.cs'
     $legacyBody, ($helperCode -join "`n"), ('private static readonly byte[] Covered = { ' + ($labels -join ', ') + ' };'), '} }') -join "`n"))
 $wire = @('Protocol','ReliableStream','ProjectileWire','DeathStreamWire','EnemyHealthWire','ProjectileDescriptor','GunSoulResetWire') |
     ForEach-Object { Join-Path $source "EtgMultiplayer$_.cs" }
-$types = Add-Type -Path (@($candidate, $projection, $fixture) + $wire) -CompilerOptions '/langversion:5' -PassThru
+$slice = Join-Path $root 'src/EtgMultiplayerPacketSlice.cs'
+$types = Add-Type -Path (@($candidate, $projection, $fixture, $slice) + $wire) -CompilerOptions '/langversion:5' -PassThru
 $productType = $types | Where-Object FullName -ceq 'EtgMultiplayer.EtgMultiplayerPlugin'
 $result = $productType::RunSimplePacketRangeTests()
 $result | Set-Content -LiteralPath (Join-Path $output 'result.txt') -Encoding utf8

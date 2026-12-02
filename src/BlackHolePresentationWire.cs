@@ -55,17 +55,22 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[5] > 3 || packet[6] != revision || BitConverter.ToUInt32(packet, 8) == 0)
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 5] > 3 || packet[start + 6] != revision || BitConverter.ToUInt32(packet, start + 8) == 0)
                 return false;
-            if (packet[4] == EndMessage)
-                return packet[7] == 0 ? packet.Length == HeaderSize : packet[7] == 1 && packet.Length == 28
-                    && packet[16] <= 3 && packet[17] == 0 && packet[18] == 0 && packet[19] == 0
-                    && BitConverter.ToUInt32(packet, 20) != 0 && BitConverter.ToInt32(packet, 24) > 0;
-            if (packet[4] != StateMessage || packet.Length != StateSize || (packet[7] & ~7) != 0) return false;
+            if (packet[start + 4] == EndMessage)
+                return packet[start + 7] == 0 ? packetLength == HeaderSize : packet[start + 7] == 1 && packetLength == 28
+                    && packet[start + 16] <= 3 && packet[start + 17] == 0 && packet[start + 18] == 0 && packet[start + 19] == 0
+                    && BitConverter.ToUInt32(packet, start + 20) != 0 && BitConverter.ToInt32(packet, start + 24) > 0;
+            if (packet[start + 4] != StateMessage || packetLength != StateSize || (packet[start + 7] & ~7) != 0) return false;
             for (int offset = 16; offset < StateSize; offset += 4)
             {
-                float value = ProjectileWire.ReadSingle(packet, offset);
+                float value = ProjectileWire.ReadSingle(packet, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
                 if (offset >= 44 && value < 0f) return false;
             }

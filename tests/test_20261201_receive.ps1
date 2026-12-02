@@ -6,9 +6,15 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 $generated = Join-Path $out ('ReceiveMembers-' + [Guid]::NewGuid().ToString('N') + '.cs')
 $members = @{
     'EtgMultiplayerMod.cs' = @('InnerTypeOf', 'IsBudgetExemptDatagram', 'HandleStateCoalescedBatch', 'DispatchStateCoalescedBatch',
-        'TryCoalesceWorldBroadcast', 'stateCoalescer', 'coalescedUnpackScratch', 'coalescedRealtimeBuffers')
-    'EtgMultiplayerWorld.cs' = @('MsgWorldEnvelope', 'WorldEnvelopeSize', 'BroadcastWorldPacket', 'WrapWorldPacket', 'WrapWithScope')
+        'TryCoalesceWorldBroadcast', 'stateCoalescer', 'coalescedUnpackScratch', 'coalescedRealtimeBuffers', 'IsEnemySampleNewer')
+    'EtgMultiplayerWorld.cs' = @('MsgWorldEnvelope', 'WorldEnvelopeSize', 'BroadcastWorldPacket', 'WrapWorldPacket', 'WrapWithScope',
+        'CanBorrowEnvelopeInner')
     'EtgMultiplayerIdentity.cs' = @('EnsureWireSession')
+    'EtgMultiplayerProjectiles.cs' = @('ProjectileRecordSize')
+    'EtgMultiplayerCombat.cs' = @('IsFinite')
+    'EtgMultiplayerSimplePacketRange.cs' = @('IsCompleteSimpleEnemyHealth')
+    'EtgMultiplayerEnemyHealth.cs' = @('HandleEnemyHealth', 'DeferEnemyHealth', 'PendingEnemyHealth', 'enemyHealthPending',
+        'EnemyHealthPendingMax', 'EnemyHealthPendingSeconds')
 }
 $sourceFiles = Get-ChildItem -LiteralPath $SourceDirectory -Filter '*.cs'
 $texts = @{}
@@ -19,6 +25,8 @@ $end = $modText.IndexOf('private ', $start + 20)
 $exemption = $modText.Substring($start, $end - $start)
 $constantNames = @([regex]::Matches($exemption, '(?<!\.)\b(?:Msg[A-Za-z0-9_]+|WorldEnvelopeSize)\b') |
     ForEach-Object Value | Sort-Object -Unique)
+$constantNames += @('MsgVitalsReport', 'MsgVitalsSnapshot', 'MsgBossState', 'MsgRoomState', 'MsgSpectrePhase', 'MsgSuperhotReport',
+    'MsgSuperhotState', 'MsgRunStats', 'MsgCorpseState', 'MsgCorpseRemove', 'MsgCorpseKick', 'MsgCorpseBlastFx')
 foreach ($assembly in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$assembly.dll")
 }
@@ -66,8 +74,20 @@ foreach ($group in ($qualified | Group-Object { $_.Split('.')[0] })) {
     if ($declarations.Count -ne $group.Count) { throw "Missing wire class $($group.Name)" }
     $stubs.Add('internal static class ' + $group.Name + ' { ' + ($declarations -join "`n") + ' }')
 }
-Add-Content -LiteralPath $generated -Value ("namespace EtgMultiplayer {`n" + ($stubs -join "`n") + "`n}")
-$files = @('Protocol', 'ReliableStream', 'Transport', 'TransportPolicy', 'SteamSocketsNative', 'SteamSocketsTransport', 'StateCoalesce', 'EnemyHealthWire', 'ProjectileWire') |
+$shapeCases = foreach ($selection in @(
+        @{ File = 'EtgMultiplayerPacketValidation.cs'; Opcode = 'MsgProjectileSnapshot' },
+        @{ File = 'EtgMultiplayerSimplePacketRange.cs'; Opcode = 'EnemyHealthWire.Message' })) {
+    $pattern = '(?m)^                case ' + [regex]::Escape($selection.Opcode) + ':\s*valid = [^;]+;\s*return true;'
+    $matched = [regex]::Match($texts[$selection.File], $pattern)
+    if (-not $matched.Success) { throw "Missing product shape: $($selection.Opcode)" }
+    $matched.Value
+}
+$shape = 'public partial class EtgMultiplayerPlugin { private static bool TryValidatePacketShape(byte[] data, int offset, int length, byte opcode, out bool valid) {' +
+    'int count = data[offset + 6]; byte revision = data[offset + 7]; switch(opcode) {' + ($shapeCases -join "`n") +
+    'default: valid = false; return false; } } }'
+Add-Content -LiteralPath $generated -Value ("namespace EtgMultiplayer {`n" + ($stubs -join "`n") + "`n$shape`n}")
+$files = @('Protocol', 'ReliableStream', 'Transport', 'TransportPolicy', 'SteamSocketsNative', 'SteamSocketsTransport',
+    'StateCoalesce', 'EnemyHealthWire', 'ProjectileWire', 'BossChildrenWire') |
     ForEach-Object { Join-Path $SourceDirectory "EtgMultiplayer$_.cs" }
 $files += Join-Path $PSScriptRoot 'steam-sockets/FakeBridgeExports.cs'
 $files += Join-Path $PSScriptRoot 'test_20261201_receive.cs'

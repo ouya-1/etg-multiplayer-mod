@@ -20,7 +20,7 @@ $exe = Join-Path $run 'RatBossRoomsWireTests.exe'
 
 try {
     & $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" `
-        "-r:$framework\System.dll" "-r:$framework\System.Core.dll" $wire $test
+        "-r:$framework\System.dll" "-r:$framework\System.Core.dll" $wire $test (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs')
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $run" }
     $out = & $exe
     if ($LASTEXITCODE -ne 0) { throw "Tests failed: $out" }

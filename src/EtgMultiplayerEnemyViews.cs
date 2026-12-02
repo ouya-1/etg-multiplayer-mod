@@ -57,11 +57,17 @@ namespace EtgMultiplayer
 
         private static bool IsCompletePlayerViewport(byte[] packet)
         {
+            return IsCompletePlayerViewportSlice(new PacketSlice(packet));
+        }
+
+        private static bool IsCompletePlayerViewportSlice(PacketSlice packet)
+        {
             if (packet.Length != PlayerViewportSize || packet[5] == 0 || packet[5] > MaxPeers
-                || packet[6] != 0 || packet[7] != ProtocolRevision || ReadParticipantId(packet, 8) == Guid.Empty)
+                || packet[6] != 0 || packet[7] != ProtocolRevision
+                || (packet.ReadUInt64(8) == 0 && packet.ReadUInt64(16) == 0))
                 return false;
-            float xMin = BitConverter.ToSingle(packet, 28), yMin = BitConverter.ToSingle(packet, 32);
-            float xMax = BitConverter.ToSingle(packet, 36), yMax = BitConverter.ToSingle(packet, 40);
+            float xMin = packet.ReadSingle(28), yMin = packet.ReadSingle(32);
+            float xMax = packet.ReadSingle(36), yMax = packet.ReadSingle(40);
             float width = xMax - xMin, height = yMax - yMin;
             return Math.Abs(xMin) <= 1000000f && Math.Abs(yMin) <= 1000000f
                 && Math.Abs(xMax) <= 1000000f && Math.Abs(yMax) <= 1000000f

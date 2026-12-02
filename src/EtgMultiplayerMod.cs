@@ -8914,24 +8914,9 @@ namespace EtgMultiplayer
                         && data[7] == ProtocolRevision
                         && data.Length == CorpseBlastFxHeader + data[6] * CorpseBlastFxPointSize;
                 case MsgTableFlip:
-                    return data.Length == 32 && data[7] == ProtocolRevision && data[6] <= 1
-                        && (data[6] == 1 || (data[27] == 255
-                            ? BitConverter.ToUInt32(data, 28) == 0
-                            : data[27] <= MaxPeers && BitConverter.ToUInt32(data, 28) != 0));
+                    return IsCompleteTableFlipSlice(new PacketSlice(data));
                 case MsgEnvironmentState:
-                    if (data.Length >= RatTrapdoorWire.Header && data[25] == RatTrapdoorWire.EnvironmentKind)
-                        return RatTrapdoorWire.Valid(data, ProtocolRevision);
-                    if (data.Length == RatBossRoomWire.Size && data[25] == RatBossRoomWire.EnvironmentKind)
-                        return RatBossRoomWire.Valid(data, Magic, ProtocolRevision);
-                    return IsNpcPersonalVariantPacket(data) ? ValidNpcPersonalVariantPacket(data)
-                        : (data.Length == 40 || data.Length == BossRewardChestPacketSize
-                            && data[25] == EnvironmentChest && (data[27] & 8) != 0) && data[7] == ProtocolRevision
-                        && (data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision))
-                        && (data[25] != DemonFaceWaterWire.EnvironmentKind || DemonFaceWaterWire.Valid(data, ProtocolRevision))
-                        && (data[25] != NpcBlocknerWire.EnvironmentKind || NpcBlocknerWire.Valid(data, ProtocolRevision))
-                        && (data[25] != BigShotgunEnvironmentKind || ValidBigShotgunRequest(data, ProtocolRevision))
-                        && (data[25] != CrestDoorWire.EnvironmentKind
-                            || CrestDoorWire.IsCompletePacket(data, Magic, ProtocolRevision));
+                    return IsCompleteEnvironmentStateSlice(new PacketSlice(data));
                 case CrestOfferingWire.Message:
                     return data.Length >= CrestOfferingWire.Header && data.Length <= CrestOfferingWire.Header + 128;
                 case MsgGenAuthority:

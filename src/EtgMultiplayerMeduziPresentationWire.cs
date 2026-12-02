@@ -38,69 +38,104 @@ namespace EtgMultiplayer
         }
         private static bool Header(byte[] data, int size, byte type, byte revision)
         {
-            return data != null && data.Length == size && U32(data, 0) == WireProtocol.Magic
-                && data[4] == type && data[5] == 0 && data[6] == 0 && data[7] == revision
-                && U32(data, 8) != 0;
+            return HeaderRange(data, 0, data == null ? 0 : data.Length, size, type, revision);
+        }
+
+        private static bool HeaderRange(byte[] data, int packetOffset, int packetLength, int size, byte type, byte revision)
+        {
+            return data != null && packetLength == size && U32(data, packetOffset + 0) == WireProtocol.Magic
+                && data[packetOffset + 4] == type && data[packetOffset + 5] == 0 && data[packetOffset + 6] == 0 && data[packetOffset + 7] == revision
+                && U32(data, packetOffset + 8) != 0;
         }
         public static bool ValidState(byte[] data, byte revision)
         {
-            if (!Header(data, StateSize, StateMessage, revision)) return false;
-            if ((data[14] & ~StateFlags) != 0 || data[15] > 3 || data[5] != 0 || data[6] != 0) return false;
-            int sprite = BitConverter.ToInt32(data, 20);
-            if (sprite < -1 || (data[14] & CrawlSprite) != 0 && sprite < 0) return false;
-            return Finite(F32(data, 16), 1f) && F32(data, 16) >= 0f
-                && Finite(F32(data, 24), 10000f) && U32(data, 28) == 0;
+            return ValidStateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidStateRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (!HeaderRange(data, packetOffset, packetLength, StateSize, StateMessage, revision)) return false;
+            if ((data[packetOffset + 14] & ~StateFlags) != 0 || data[packetOffset + 15] > 3 || data[packetOffset + 5] != 0 || data[packetOffset + 6] != 0) return false;
+            int sprite = BitConverter.ToInt32(data, packetOffset + 20);
+            if (sprite < -1 || (data[packetOffset + 14] & CrawlSprite) != 0 && sprite < 0) return false;
+            return Finite(F32(data, packetOffset + 16), 1f) && F32(data, packetOffset + 16) >= 0f
+                && Finite(F32(data, packetOffset + 24), 10000f) && U32(data, packetOffset + 28) == 0;
         }
         public static bool ValidProjectile(byte[] data, byte revision)
         {
-            if (!Header(data, ProjectileSize, ProjectileMessage, revision) || U32(data, 12) == 0) return false;
-            if ((data[16] != ProjectileUv && data[16] != ProjectileArc) || data[17] > 1 || data[18] != 0 || data[19] != 0
-                || U32(data, 52) != 0) return false;
-            for (int at = 20; at < 52; at += 4) if (!Finite(F32(data, at), 10000f)) return false;
-            if (data[16] == ProjectileUv) return F32(data, 20) >= -10000f;
-            return F32(data, 28) > 0f && F32(data, 28) <= 256f && F32(data, 44) >= 0f
-                && F32(data, 48) >= 0f && F32(data, 48) <= 3600f;
+            return ValidProjectileRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidProjectileRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (!HeaderRange(data, packetOffset, packetLength, ProjectileSize, ProjectileMessage, revision) || U32(data, packetOffset + 12) == 0) return false;
+            if ((data[packetOffset + 16] != ProjectileUv && data[packetOffset + 16] != ProjectileArc) || data[packetOffset + 17] > 1 || data[packetOffset + 18] != 0 || data[packetOffset + 19] != 0
+                || U32(data, packetOffset + 52) != 0) return false;
+            for (int at = 20; at < 52; at += 4) if (!Finite(F32(data, packetOffset + at), 10000f)) return false;
+            if (data[packetOffset + 16] == ProjectileUv) return F32(data, packetOffset + 20) >= -10000f;
+            return F32(data, packetOffset + 28) > 0f && F32(data, packetOffset + 28) <= 256f && F32(data, packetOffset + 44) >= 0f
+                && F32(data, packetOffset + 48) >= 0f && F32(data, packetOffset + 48) <= 3600f;
         }
 
         public static bool ValidAnimation(byte[] data, byte revision)
         {
-            return Header(data, AnimationSize, AnimationMessage, revision)
-                && data[14] == UnityAnimation && ValidAnimationFields(data);
+            return ValidAnimationRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidAnimationRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            return HeaderRange(data, packetOffset, packetLength, AnimationSize, AnimationMessage, revision)
+                && data[packetOffset + 14] == UnityAnimation && ValidAnimationFieldsRange(data, packetOffset, packetLength);
         }
 
         public static bool ValidAnimationCommand(byte[] data, byte revision)
         {
-            return Header(data, AnimationSize, EventMessage, revision)
-                && data[14] != UnityAnimation && ValidAnimationFields(data);
+            return ValidAnimationCommandRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        private static bool ValidAnimationCommandRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            return HeaderRange(data, packetOffset, packetLength, AnimationSize, EventMessage, revision)
+                && data[packetOffset + 14] != UnityAnimation && ValidAnimationFieldsRange(data, packetOffset, packetLength);
         }
 
         private static bool ValidAnimationFields(byte[] data)
         {
-            if (data[14] < 1 || data[14] > VfxStop
-                || data[15] > 3 || !Finite(F32(data, 16), 10000f)) return false;
-            if (data[14] <= UnityAnimation)
-                return U32(data, 20) == 0 && F32(data, 16) >= 0f && F32(data, 16) <= 120f
-                    && (data[14] != UnityAnimation || data[15] >= 1);
-            if (data[14] == BodyCancelled || data[14] == BodyFinished)
-                return U32(data, 20) != 0 && data[15] <= 2 && F32(data, 16) == 0f;
-            if (data[14] == BodyEnd) return data[15] == 0 && F32(data, 16) == 0f;
-            if (data[14] == BodyFacing) return data[15] <= 1 && U32(data, 20) == 0;
-            if (data[14] == VfxPlay || data[14] == VfxStop)
-                return data[15] == 0 && F32(data, 16) == 0f && U32(data, 20) != 0;
-            return data[15] == 0 && F32(data, 16) == 0f;
+            return ValidAnimationFieldsRange(data, 0, data == null ? 0 : data.Length);
+        }
+
+        private static bool ValidAnimationFieldsRange(byte[] data, int packetOffset, int packetLength)
+        {
+            if (data[packetOffset + 14] < 1 || data[packetOffset + 14] > VfxStop
+                || data[packetOffset + 15] > 3 || !Finite(F32(data, packetOffset + 16), 10000f)) return false;
+            if (data[packetOffset + 14] <= UnityAnimation)
+                return U32(data, packetOffset + 20) == 0 && F32(data, packetOffset + 16) >= 0f && F32(data, packetOffset + 16) <= 120f
+                    && (data[packetOffset + 14] != UnityAnimation || data[packetOffset + 15] >= 1);
+            if (data[packetOffset + 14] == BodyCancelled || data[packetOffset + 14] == BodyFinished)
+                return U32(data, packetOffset + 20) != 0 && data[packetOffset + 15] <= 2 && F32(data, packetOffset + 16) == 0f;
+            if (data[packetOffset + 14] == BodyEnd) return data[packetOffset + 15] == 0 && F32(data, packetOffset + 16) == 0f;
+            if (data[packetOffset + 14] == BodyFacing) return data[packetOffset + 15] <= 1 && U32(data, packetOffset + 20) == 0;
+            if (data[packetOffset + 14] == VfxPlay || data[packetOffset + 14] == VfxStop)
+                return data[packetOffset + 15] == 0 && F32(data, packetOffset + 16) == 0f && U32(data, packetOffset + 20) != 0;
+            return data[packetOffset + 15] == 0 && F32(data, packetOffset + 16) == 0f;
         }
 
         public static bool ValidEvent(byte[] data, byte revision)
         {
-            if (data != null && data.Length == AnimationSize) return ValidAnimationCommand(data, revision);
-            if (!Header(data, EventSize, EventMessage, revision)) return false;
-            if (data[14] != StoneDistortion || data[15] != 0) return false;
+            return ValidEventRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidEventRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data != null && packetLength == AnimationSize) return ValidAnimationCommandRange(data, packetOffset, packetLength, revision);
+            if (!HeaderRange(data, packetOffset, packetLength, EventSize, EventMessage, revision)) return false;
+            if (data[packetOffset + 14] != StoneDistortion || data[packetOffset + 15] != 0) return false;
             for (int at = 16; at < 40; at += 4)
-                if (!Finite(F32(data, at), 10000f)) return false;
-            return F32(data, 16) > 0f && F32(data, 16) <= 30f
-                && F32(data, 28) >= 0f && F32(data, 28) <= 1f
-                && F32(data, 32) > 0f && F32(data, 32) <= 1f
-                && F32(data, 36) > 0f && F32(data, 36) <= 128f;
+                if (!Finite(F32(data, packetOffset + at), 10000f)) return false;
+            return F32(data, packetOffset + 16) > 0f && F32(data, packetOffset + 16) <= 30f
+                && F32(data, packetOffset + 28) >= 0f && F32(data, packetOffset + 28) <= 1f
+                && F32(data, packetOffset + 32) > 0f && F32(data, packetOffset + 32) <= 1f
+                && F32(data, packetOffset + 36) > 0f && F32(data, packetOffset + 36) <= 128f;
         }
     }
 }

@@ -154,7 +154,12 @@ namespace EtgMultiplayer
                     valid = GhostShotWire.ValidateShapeSlice(new PacketSlice(data, offset, length), ProtocolRevision);
                     return true;
                 default:
-                    return TryValidateSimplePacketRange(data, offset, length, opcode, out valid);
+                    if (TryValidateSimplePacketRange(data, offset, length, opcode, out valid)) return true;
+                    if (opcode < 0x70) return TryValidateLowWorldRange(data, offset, length, opcode, out valid);
+                    if (opcode < 0xA0) return TryValidateMidWorldRange(data, offset, length, opcode, out valid);
+                    if (opcode >= 0xB0 && opcode < 0xC0) return TryValidateBWorldRange(data, offset, length, opcode, out valid);
+                    if (opcode >= 0xE0) return TryValidateTopWorldRange(data, offset, length, opcode, out valid);
+                    return TryValidateHighWorldRange(data, offset, length, opcode, out valid);
             }
         }
 

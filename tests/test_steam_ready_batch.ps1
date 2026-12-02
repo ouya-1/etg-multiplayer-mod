@@ -3,6 +3,7 @@ param([string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) '
     [ValidateSet('Current','Baseline','FanOutSingles','LoseCompletion','ReplayRejected')][string]$Control = 'Current')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+. (Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1')
 function Source($file) {
     if ($Control -eq 'Baseline') {
         $lines = git -C (Split-Path -Parent $PSScriptRoot) show "9ff4208e:src/$file.cs"
@@ -16,6 +17,10 @@ function Members($file,[string[]]$names,$owner='EtgMultiplayerPlugin') {
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
     $class = @($root.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $owner })
     foreach ($name in $names) {
+        if ($name -eq 'InnerTypeOf' -and $owner -eq 'EtgMultiplayerPlugin') {
+            Get-FixtureInnerTypeOverloads $root
+            continue
+        }
         $m = @($class.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
         if ($m.Count -ne 1) { throw "Missing/ambiguous $file $owner.$name" }
         $m[0]

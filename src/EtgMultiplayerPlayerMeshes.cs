@@ -236,8 +236,13 @@ namespace EtgMultiplayer
 
         private static bool IsCompletePlayerMesh(byte[] packet)
         {
+            return IsCompletePlayerMeshSlice(new PacketSlice(packet));
+        }
+
+        private static bool IsCompletePlayerMeshSlice(PacketSlice packet)
+        {
             if (packet.Length < PlayerMeshHeaderSize || packet[7] != ProtocolRevision) return false;
-            int count = packet[6], total = BitConverter.ToUInt16(packet, 26), start = BitConverter.ToUInt16(packet, 28);
+            int count = packet[6], total = packet.ReadUInt16(26), start = packet.ReadUInt16(28);
             return count > 0 && count <= PlayerMeshChunkVertices && count % 4 == 0
                 && total > 0 && total <= MaxPlayerMeshVertices && total % 4 == 0
                 && start < total && start % PlayerMeshChunkVertices == 0

@@ -112,14 +112,19 @@ namespace EtgMultiplayer
 
         private static bool ValidBigShotgunRequest(byte[] packet, byte revision)
         {
-            return packet != null && packet.Length == EnvironmentPacketSize
-                && BitConverter.ToUInt32(packet, 0) == Magic && packet[4] == MsgEnvironmentState
+            return ValidBigShotgunRequestSlice(new PacketSlice(packet), revision);
+        }
+
+        private static bool ValidBigShotgunRequestSlice(PacketSlice packet, byte revision)
+        {
+            return packet.Length == EnvironmentPacketSize
+                && packet.ReadUInt32(0) == Magic && packet[4] == MsgEnvironmentState
                 && packet[5] >= 1 && packet[5] <= 3 && packet[6] == 0 && packet[7] == revision
-                && BitConverter.ToInt32(packet, 8) >= 0 && BitConverter.ToInt32(packet, 8) <= ushort.MaxValue
-                && BitConverter.ToUInt32(packet, 12) != 0 && IsFinite(BitConverter.ToSingle(packet, 16))
-                && IsFinite(BitConverter.ToSingle(packet, 20)) && packet[24] == EnvironmentTrapRequest
+                && packet.ReadInt32(8) >= 0 && packet.ReadInt32(8) <= ushort.MaxValue
+                && packet.ReadUInt32(12) != 0 && IsFinite(packet.ReadSingle(16))
+                && IsFinite(packet.ReadSingle(20)) && packet[24] == EnvironmentTrapRequest
                 && packet[25] == BigShotgunEnvironmentKind && packet[26] == 0 && packet[27] == 0
-                && IsFinite(BitConverter.ToSingle(packet, 36));
+                && IsFinite(packet.ReadSingle(36));
         }
 
         private byte ApplyBigShotgunRequest(byte[] packet, int slot)

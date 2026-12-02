@@ -17,7 +17,8 @@ $form = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerEnemyForm.cs'))
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
 foreach ($spec in @(
-    @{ Body=$status; Methods=@('TickEnemyStatus', 'SendEnemyStatusPacket', 'ResetEnemyStatusState', 'ValidEnemyStatusPacket') },
+    @{ Body=$status; Methods=@('TickEnemyStatus', 'SendEnemyStatusPacket', 'ResetEnemyStatusState', 'ValidEnemyStatusPacket') +
+        @(if ($status.Contains('ValidEnemyStatusPacketSlice(')) { 'ValidEnemyStatusPacketSlice' }) },
     @{ Body=$form; Methods=@('FieldOf', 'ReadEnemyForm', 'ReadDisplacerVisual', 'FindBehavior', 'Scan', 'ScanGroup', 'IntOf', 'BoolOf',
         'go_IsGone', 'go_Collides', 'TickEnemyForm', 'FlushEnemyForm',
         'HandleEnemyForm', 'ApplyEnemyForm', 'ApplyDisplacerVisual', 'ClearEnemyForm') }
@@ -75,6 +76,7 @@ $extracted = Join-Path $run 'EnemySnapshotMethods.cs'
 [IO.File]::WriteAllText($extracted, $baseline)
 $fixture = Join-Path $PSScriptRoot 'EnemySnapshotRefreshTests.cs'
 $formWire = @((Join-Path $source 'EtgMultiplayerEnemyFormWire.cs'), (Join-Path $source 'EtgMultiplayerProjectileWire.cs'))
+if ($status.Contains('ValidEnemyStatusPacketSlice(')) { $formWire += Join-Path $source 'EtgMultiplayerPacketSlice.cs' }
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemySnapshotRefreshTests.exe'
 Write-Output 'BOUNDARY: Wolf debuffVfx remains null; no Wolf sampling, resource, effect or icon coverage.'

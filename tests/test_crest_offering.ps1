@@ -6,7 +6,7 @@ $out = Join-Path $project ('build/crest-offering-' + (Get-Date -Format 'yyyyMMdd
 $null = New-Item -ItemType Directory -Path $out
 $sources = @{}
 foreach ($name in @('EtgMultiplayerCrestState.cs','EtgMultiplayerCrestWire.cs','EtgMultiplayerCrestOfferingWire.cs',
-    'EtgMultiplayerCrestOffering.cs','EtgMultiplayerCrestRecovery.cs','EtgMultiplayerTransactionLedger.cs')) {
+    'EtgMultiplayerCrestOffering.cs','EtgMultiplayerCrestRecovery.cs','EtgMultiplayerTransactionLedger.cs','EtgMultiplayerPacketSlice.cs')) {
     $sources[$name] = [IO.File]::ReadAllText((Join-Path $project "src/$name"))
 }
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrestOfferingTests.cs'))

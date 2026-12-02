@@ -38,22 +38,28 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+            return ValidSlice(new PacketSlice(packet), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice packet, byte revision)
+        {
+            if (packet.Length != Size || packet.ReadUInt32(0) != WireProtocol.Magic
                 || packet[4] != 0x7D || packet[6] != 0 || packet[7] != revision || packet[25] != EnvironmentKind
-                || packet[38] != 0 || packet[39] != 0 || BitConverter.ToInt32(packet, 8) <= 0
-                || BitConverter.ToUInt32(packet, 12) == 0) return false;
+                || packet[38] != 0 || packet[39] != 0 || packet.ReadInt32(8) <= 0
+                || packet.ReadUInt32(12) == 0) return false;
             if (packet[24] == HitRequest)
             {
                 if (packet[5] < 1 || packet[5] > 3) return false;
             }
             else if ((packet[24] != Lit && packet[24] != Doused) || packet[5] != 0
-                || BitConverter.ToInt32(packet, 26) != 0) return false;
-            foreach (int offset in new[] { 16, 20, 30, 34 })
-            {
-                float number = BitConverter.ToSingle(packet, offset);
-                if (float.IsNaN(number) || float.IsInfinity(number)) return false;
-            }
-            return true;
+                || packet.ReadInt32(26) != 0) return false;
+            return Finite(packet.ReadSingle(16)) && Finite(packet.ReadSingle(20))
+                && Finite(packet.ReadSingle(30)) && Finite(packet.ReadSingle(34));
+        }
+
+        private static bool Finite(float number)
+        {
+            return !float.IsNaN(number) && !float.IsInfinity(number);
         }
 
         internal static TorchEvent Read(byte[] packet)
