@@ -26,11 +26,17 @@ $specs = @(
 )
 foreach ($spec in $specs) {
     $body = [IO.File]::ReadAllText((Join-Path $root $spec.Path))
+    if ($spec.Path -eq 'src/EtgMultiplayerMod.cs') {
+        $deferred = [regex]::Match($body, '(?ms)^        private struct DeferredDatagram.*?(?=^        // R05)')
+        if (-not $deferred.Success) { throw 'Deferred receive ownership members not found' }
+        $pieces.Add($deferred.Value)
+    }
     foreach ($name in $spec.Methods) {
         $pattern = '(?ms)^        private [^\r\n]*\b' + [regex]::Escape($name) + '\b.*?^        \{.*?^        \}'
         $found = [regex]::Matches($body, $pattern)
-        if ($found.Count -ne 1) { throw "Extraction mismatch: $($spec.Path) $name ($($found.Count))" }
-        $pieces.Add($found[0].Value)
+        $expected = if ($name -in 'InnerTypeOf','InnerMessageType') { 2 } else { 1 }
+        if ($found.Count -ne $expected) { throw "Extraction mismatch: $($spec.Path) $name ($($found.Count))" }
+        foreach ($method in $found) { $pieces.Add($method.Value) }
     }
 }
 $constants = @(

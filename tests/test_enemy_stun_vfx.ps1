@@ -99,7 +99,18 @@ try {
     [IO.File]::WriteAllText($wire, $sources['EtgMultiplayerProjectileWire.cs'], [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $fixture = Join-Path $PSScriptRoot 'EnemyStunVfxTests.cs'
-    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$executable" $status $protocol $reliable $wire $extracted $fixture 2>&1)
+    $sliceSource = @()
+    if ($sources['EtgMultiplayerEnemyStatus.cs'].Contains('ValidEnemyStatusPacketSlice(')) {
+        $dependency = 'EtgMultiplayerPacketSlice.cs'
+        $body = if ($BaselineRevision) {
+            $text = & git -C $sourceProject show ($BaselineRevision + ':src/' + $dependency)
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline source: $dependency" }
+            $text -join "`n"
+        } else { [IO.File]::ReadAllText((Join-Path $SourceDirectory $dependency)) }
+        $sliceSource += Join-Path $output $dependency
+        [IO.File]::WriteAllText($sliceSource[0], $body, [Text.UTF8Encoding]::new($false))
+    }
+    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$executable" $status $protocol $reliable $wire $extracted $fixture @sliceSource 2>&1)
     $compileExit = $LASTEXITCODE
     $compilerOutput | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8NoBOM
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
@@ -116,7 +127,7 @@ try {
                 ($_.CommandLine -and $_.CommandLine.Contains($output)))
         })
         if ($consumers.Count) { throw 'Output has active consumers.' }
-        foreach ($path in @($executable, $status, $protocol, $reliable, $wire, $extracted)) {
+        foreach ($path in (@($executable, $status, $protocol, $reliable, $wire, $extracted) + $sliceSource)) {
             $resolved = [IO.Path]::GetFullPath($path)
             if ([IO.Path]::GetDirectoryName($resolved) -ne $output) { throw 'Cleanup escapes owned output' }
             if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Force }

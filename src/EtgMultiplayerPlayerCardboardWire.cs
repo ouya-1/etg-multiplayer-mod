@@ -67,20 +67,25 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[5] > 3 || data[7] != revision
-                || BitConverter.ToUInt32(data, 8) == 0 || data[6] > MaxRecords
-                || data.Length != HeaderSize + data[6] * RecordSize) return false;
-            for (int index = 0; index < data[6]; index++)
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int start, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize || BitConverter.ToUInt32(data, start) != WireProtocol.Magic
+                || data[start + 4] != Message || data[start + 5] > 3 || data[start + 7] != revision
+                || BitConverter.ToUInt32(data, start + 8) == 0 || data[start + 6] > MaxRecords
+                || packetLength != HeaderSize + data[start + 6] * RecordSize) return false;
+            for (int index = 0; index < data[start + 6]; index++)
             {
                 int offset = HeaderSize + index * RecordSize;
-                uint instance = BitConverter.ToUInt32(data, offset);
-                if (instance == 0 || (data[offset + 4] & ~31) != 0 || data[offset + 11] > 31) return false;
+                uint instance = BitConverter.ToUInt32(data, start + offset);
+                if (instance == 0 || (data[start + offset + 4] & ~31) != 0 || data[start + offset + 11] > 31) return false;
                 for (int previous = 0; previous < index; previous++)
-                    if (BitConverter.ToUInt32(data, HeaderSize + previous * RecordSize) == instance) return false;
+                    if (BitConverter.ToUInt32(data, start + HeaderSize + previous * RecordSize) == instance) return false;
                 for (int field = 24; field < 68; field += 4)
                 {
-                    float value = BitConverter.ToSingle(data, offset + field);
+                    float value = BitConverter.ToSingle(data, start + offset + field);
                     if (float.IsNaN(value) || float.IsInfinity(value)) return false;
                 }
             }

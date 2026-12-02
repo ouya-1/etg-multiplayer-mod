@@ -15,7 +15,7 @@ namespace EtgMultiplayer
     // unique (PeerHandleAllocator), so each handle unambiguously routes to its owning backend.
     // Ownership of underlying transports remains with EtgMultiplayerPlugin; Dispose() only
     // clears routing state without disposing the child adapters.
-    public sealed class CompositeHostTransport : ITransport, IReadySendBatch, IPeerConnectionProbe, IPeerCongestionProbe, IPacketRecycler
+    public sealed class CompositeHostTransport : ITransport, IReadySendBatch, IPeerConnectionProbe, IPeerCongestionProbe, IPacketRecycler, ILanDrainReceive
     {
         private readonly ITransport udpBackend;
         private readonly ITransport steamBackend;
@@ -181,23 +181,42 @@ namespace EtgMultiplayer
 
         public ReceiveResult Receive(out ReceivedPacket packet)
         {
+            bool lanDrained = false;
+            return Receive(out packet, ref lanDrained);
+        }
+
+        ReceiveResult ILanDrainReceive.Receive(out ReceivedPacket packet, ref bool lanDrained)
+        {
+            return Receive(out packet, ref lanDrained);
+        }
+
+        private ReceiveResult Receive(out ReceivedPacket packet, ref bool lanDrained)
+        {
             packet = null;
             bool steamFirst = preferSteamNext;
             preferSteamNext = !preferSteamNext;
 
             ReceiveResult first = steamFirst
                 ? TryReceiveFrom(steamBackend, PeerTransportOrigin.Steam, out packet)
-                : TryReceiveFrom(udpBackend, PeerTransportOrigin.Lan, out packet);
+                : TryReceiveLan(out packet, ref lanDrained);
             if (first == ReceiveResult.Packet) return ReceiveResult.Packet;
 
             ReceiveResult second = steamFirst
-                ? TryReceiveFrom(udpBackend, PeerTransportOrigin.Lan, out packet)
+                ? TryReceiveLan(out packet, ref lanDrained)
                 : TryReceiveFrom(steamBackend, PeerTransportOrigin.Steam, out packet);
             if (second == ReceiveResult.Packet) return ReceiveResult.Packet;
 
             if (first == ReceiveResult.Empty || second == ReceiveResult.Empty) return ReceiveResult.Empty;
             if (first == ReceiveResult.Rejected || second == ReceiveResult.Rejected) return ReceiveResult.Rejected;
             return ReceiveResult.Fatal;
+        }
+
+        private ReceiveResult TryReceiveLan(out ReceivedPacket packet, ref bool lanDrained)
+        {
+            if (lanDrained) { packet = null; return ReceiveResult.Empty; }
+            ReceiveResult result = TryReceiveFrom(udpBackend, PeerTransportOrigin.Lan, out packet);
+            lanDrained = result == ReceiveResult.Empty;
+            return result;
         }
 
         private ReceiveResult TryReceiveFrom(ITransport backend, PeerTransportOrigin origin, out ReceivedPacket packet)
@@ -245,10 +264,7 @@ namespace EtgMultiplayer
 
         public void RecycleReceivedPacket(ReceivedPacket packet)
         {
-            if (packet == null) return;
-            IPacketRecycler target = (packet.sender != null || packet.peer.endpoint != null)
-                ? udpBackend as IPacketRecycler : steamBackend as IPacketRecycler;
-            if (target != null) target.RecycleReceivedPacket(packet);
+            if (packet != null) packet.Release();
         }
     }
 }

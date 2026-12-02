@@ -156,16 +156,22 @@ namespace EtgMultiplayer
 
         private static bool ValidHeader(Frame frame)
         {
-            if (frame == null || (frame.Flags & ~31) != 0) return false;
-            if ((frame.Flags & Visible) != 0 && frame.Collection == 0) return false;
-            if (!Finite(frame.X, 4096f) || !Finite(frame.Y, 4096f) || !Finite(frame.Z, 4096f)) return false;
-            if (!Finite(frame.Radius, 16384f) || frame.Radius < 0f) return false;
-            if (!Finite(frame.ScaleX, 32f) || !Finite(frame.ScaleY, 32f) || !Finite(frame.ScaleZ, 32f)) return false;
-            if (frame.Layer > 31 || !Finite(frame.SortingOrder, 32768f) || frame.SortingOrder > 32767f) return false;
+            if (frame == null || !ValidPresentation(frame.Flags, frame.Collection, frame.X, frame.Y, frame.Z,
+                frame.Radius, frame.ScaleX, frame.ScaleY, frame.ScaleZ, frame.Layer, frame.SortingOrder)) return false;
             if (frame.SortingLayerName != null)
                 for (int i = 0; i < frame.SortingLayerName.Length; i++)
                     if (i >= SortingLayerNameSize || frame.SortingLayerName[i] == 0 || frame.SortingLayerName[i] > 127) return false;
             return true;
+        }
+
+        private static bool ValidPresentation(byte flags, uint collection, float x, float y, float z,
+            float radius, float scaleX, float scaleY, float scaleZ, byte layer, float sortingOrder)
+        {
+            return (flags & ~31) == 0 && ((flags & Visible) == 0 || collection != 0)
+                && Finite(x, 4096f) && Finite(y, 4096f) && Finite(z, 4096f)
+                && Finite(radius, 16384f) && radius >= 0f
+                && Finite(scaleX, 32f) && Finite(scaleY, 32f) && Finite(scaleZ, 32f)
+                && layer <= 31 && Finite(sortingOrder, 32768f) && sortingOrder <= 32767f;
         }
 
         // Number of multipart fragments a frame needs. A cease frame (Visible clear,
@@ -379,46 +385,60 @@ namespace EtgMultiplayer
         public static bool TryReadFragment(byte[] data, byte revision, out ushort enemyId,
             out uint sequence, out int chunk, out int chunks, out int totalVertices, out int totalIndices)
         {
+            return TryReadFragment(data, 0, data == null ? 0 : data.Length, revision, out enemyId,
+                out sequence, out chunk, out chunks, out totalVertices, out totalIndices);
+        }
+
+        private static bool TryReadFragment(byte[] data, int offset, int length, byte revision, out ushort enemyId,
+            out uint sequence, out int chunk, out int chunks, out int totalVertices, out int totalIndices)
+        {
             enemyId = 0; sequence = 0; chunk = 0; chunks = 0; totalVertices = 0; totalIndices = 0;
-            if (data == null || data.Length < HeaderSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[6] != revision) return false;
-            chunks = data[7]; chunk = data[80];
+            if (length < HeaderSize || BitConverter.ToUInt32(data, offset) != WireProtocol.Magic
+                || data[offset + 4] != Message || data[offset + 6] != revision) return false;
+            chunks = data[offset + 7]; chunk = data[offset + 80];
             if (chunks == 0 || chunk >= chunks) return false;
-            enemyId = BitConverter.ToUInt16(data, 12);
-            sequence = BitConverter.ToUInt32(data, 8);
+            enemyId = BitConverter.ToUInt16(data, offset + 12);
+            sequence = BitConverter.ToUInt32(data, offset + 8);
             if (sequence == 0) return false;
-            totalVertices = BitConverter.ToUInt16(data, 82);
-            totalIndices = BitConverter.ToUInt16(data, 84);
+            totalVertices = BitConverter.ToUInt16(data, offset + 82);
+            totalIndices = BitConverter.ToUInt16(data, offset + 84);
             return true;
         }
 
         // Validate a fragment (envelope + slice bounds) WITHOUT allocating a frame.
         // The reassembler uses this so a malformed fragment never grows pending state.
         public static bool ValidFragment(byte[] data, byte revision)
+        { return data != null && ValidRange(data, 0, data.Length, revision); }
+
+        internal static bool ValidRange(byte[] data, int offset, int length, byte revision)
         {
             int chunk, chunks, totalVertices, totalIndices; ushort enemyId; uint sequence;
-            if (!TryReadFragment(data, revision, out enemyId, out sequence, out chunk, out chunks,
+            if (!TryReadFragment(data, offset, length, revision, out enemyId, out sequence, out chunk, out chunks,
                 out totalVertices, out totalIndices)) return false;
-            if (!ValidHeader(HeaderOnly(data))) return false;
-            for (int i = 94; i < HeaderSize; i++) if (data[i] != 0) return false;
+            byte flags = data[offset + 5];
+            if (!ValidPresentation(flags, BitConverter.ToUInt32(data, offset + 16), BitConverter.ToSingle(data, offset + 20),
+                BitConverter.ToSingle(data, offset + 24), BitConverter.ToSingle(data, offset + 28),
+                BitConverter.ToSingle(data, offset + 32), BitConverter.ToSingle(data, offset + 36),
+                BitConverter.ToSingle(data, offset + 40), BitConverter.ToSingle(data, offset + 44),
+                data[offset + 48], BitConverter.ToInt16(data, offset + 74))) return false;
+            for (int i = 94; i < HeaderSize; i++) if (data[offset + i] != 0) return false;
             bool endedName = false;
             for (int i = 50; i < 74; i++)
             {
-                if (data[i] == 0) endedName = true;
-                else if (endedName || data[i] > 127) return false;
+                if (data[offset + i] == 0) endedName = true;
+                else if (endedName || data[offset + i] > 127) return false;
             }
-            if ((data[5] & Visible) == 0)
+            if ((flags & Visible) == 0)
                 return chunks == 1 && chunk == 0 && totalVertices == 0 && totalIndices == 0
-                    && BitConverter.ToUInt16(data, 86) == 0 && BitConverter.ToUInt16(data, 88) == 0
-                    && BitConverter.ToUInt16(data, 90) == 0 && BitConverter.ToUInt16(data, 92) == 0
-                    && data.Length == HeaderSize;
+                    && BitConverter.ToUInt16(data, offset + 86) == 0 && BitConverter.ToUInt16(data, offset + 88) == 0
+                    && BitConverter.ToUInt16(data, offset + 90) == 0 && BitConverter.ToUInt16(data, offset + 92) == 0
+                    && length == HeaderSize;
             if (totalVertices < 4 || totalVertices > MaxVertices || totalVertices % 4 != 0) return false;
             if (totalIndices < 6 || totalIndices > MaxIndices || totalIndices % 3 != 0) return false;
-            int startVertex = BitConverter.ToUInt16(data, 86);
-            int startIndex = BitConverter.ToUInt16(data, 88);
-            int vertexCount = BitConverter.ToUInt16(data, 90);
-            int indexCount = BitConverter.ToUInt16(data, 92);
+            int startVertex = BitConverter.ToUInt16(data, offset + 86);
+            int startIndex = BitConverter.ToUInt16(data, offset + 88);
+            int vertexCount = BitConverter.ToUInt16(data, offset + 90);
+            int indexCount = BitConverter.ToUInt16(data, offset + 92);
             if (startVertex != Math.Min(chunk * ChunkVertices, totalVertices)
                 || startIndex != Math.Min(chunk * ChunkIndices, totalIndices)) return false;
             if (vertexCount > ChunkVertices || vertexCount % 4 != 0
@@ -428,11 +448,11 @@ namespace EtgMultiplayer
             int expectedChunks = Math.Max((totalVertices + ChunkVertices - 1) / ChunkVertices,
                 (totalIndices + ChunkIndices - 1) / ChunkIndices);
             if (chunks != expectedChunks) return false;
-            if (data.Length != HeaderSize + vertexCount * VertexSize + indexCount * IndexSize) return false;
+            if (length != HeaderSize + vertexCount * VertexSize + indexCount * IndexSize) return false;
             for (int i = 0; i < vertexCount; i++)
                 for (int n = 14; n < VertexSize; n += 2)
-                    if (BitConverter.ToInt16(data, HeaderSize + i * VertexSize + n) == short.MinValue) return false;
-            int indexBase = HeaderSize + vertexCount * VertexSize;
+                    if (BitConverter.ToInt16(data, offset + HeaderSize + i * VertexSize + n) == short.MinValue) return false;
+            int indexBase = offset + HeaderSize + vertexCount * VertexSize;
             for (int i = 0; i < indexCount; i++)
                 if (BitConverter.ToUInt16(data, indexBase + i * IndexSize) >= totalVertices) return false;
             return true;

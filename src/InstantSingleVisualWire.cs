@@ -73,36 +73,41 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || (packet[6] & ~7) != 0 || packet[7] != revision
-                || BitConverter.ToUInt32(packet, 8) == 0 || BitConverter.ToInt32(packet, 12) < 0
-                || packet[16] > MaxCalls || packet[17] > MaxPoses || packet[18] != 0 || packet[19] != 0
-                || packet[16] + packet[17] == 0
-                || packet.Length != HeaderSize + packet[16] * CallSize + packet[17] * PoseSize) return false;
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 4] != Message || packet[start + 5] > 3 || (packet[start + 6] & ~7) != 0 || packet[start + 7] != revision
+                || BitConverter.ToUInt32(packet, start + 8) == 0 || BitConverter.ToInt32(packet, start + 12) < 0
+                || packet[start + 16] > MaxCalls || packet[start + 17] > MaxPoses || packet[start + 18] != 0 || packet[start + 19] != 0
+                || packet[start + 16] + packet[start + 17] == 0
+                || packetLength != HeaderSize + packet[start + 16] * CallSize + packet[start + 17] * PoseSize) return false;
             byte flags = 0;
             int offset = HeaderSize;
-            for (int index = 0; index < packet[16]; index++, offset += CallSize)
+            for (int index = 0; index < packet[start + 16]; index++, offset += CallSize)
             {
-                byte kind = packet[offset], options = packet[offset + 1];
+                byte kind = packet[start + offset], options = packet[start + offset + 1];
                 if ((kind != White && kind != Friction && kind != Freeze)
                     || options > (kind == White ? 1 : kind == Friction ? 3 : 0)
-                    || packet[offset + 2] != 0 || packet[offset + 3] != 0) return false;
+                    || packet[start + offset + 2] != 0 || packet[start + offset + 3] != 0) return false;
                 for (int scalar = 4; scalar < CallSize; scalar += 4)
                 {
-                    float value = BitConverter.ToSingle(packet, offset + scalar);
+                    float value = BitConverter.ToSingle(packet, start + offset + scalar);
                     if (float.IsNaN(value) || float.IsInfinity(value)) return false;
                 }
-                if (BitConverter.ToSingle(packet, offset + 4) < 0f) return false;
+                if (BitConverter.ToSingle(packet, start + offset + 4) < 0f) return false;
                 flags |= kind;
             }
-            if (packet[6] != flags) return false;
-            for (int index = 0; index < packet[17]; index++, offset += PoseSize)
+            if (packet[start + 6] != flags) return false;
+            for (int index = 0; index < packet[start + 17]; index++, offset += PoseSize)
             {
-                if ((packet[offset] & ~15) != 0 || packet[offset + 1] != 0
-                    || packet[offset + 2] != 0 || packet[offset + 3] != 0) return false;
+                if ((packet[start + offset] & ~15) != 0 || packet[start + offset + 1] != 0
+                    || packet[start + offset + 2] != 0 || packet[start + offset + 3] != 0) return false;
                 for (int scalar = 4; scalar < PoseSize; scalar += 4)
                 {
-                    float value = BitConverter.ToSingle(packet, offset + scalar);
+                    float value = BitConverter.ToSingle(packet, start + offset + scalar);
                     if (float.IsNaN(value) || float.IsInfinity(value)) return false;
                 }
             }

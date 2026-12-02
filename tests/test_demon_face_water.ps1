@@ -118,6 +118,7 @@ try {
             (Join-Path $scratch 'product.cs') (Join-Path $scratch 'queue.cs') `
             (Join-Path $SourceDirectory 'EtgMultiplayerDemonFaceWaterWire.cs') `
             (Join-Path $SourceDirectory 'EtgMultiplayerTorchWire.cs') `
+            (Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs') `
             (Join-Path $SourceDirectory 'EtgMultiplayerTransactionLedger.cs') `
             (Join-Path $PSScriptRoot 'DemonFaceWaterTests.cs') 2>&1 | ForEach-Object { "$_" })
         $compileExit = $LASTEXITCODE

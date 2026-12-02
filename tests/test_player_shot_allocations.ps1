@@ -109,7 +109,8 @@ $lease = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPlayerSho
 if ($mod -notmatch 'case MsgPlayerShots:\s*return IsCompletePlayerShotPacket\(data, false\);' -or
     $mod -notmatch 'case MsgPlayerShotEnds:\s*return IsCompletePlayerShotPacket\(data, true\);' -or
     -not $lease.Contains('private const int PlayerShotHeaderSize = 24;') -or
-    -not $lease.Contains('data.Length == PlayerShotHeaderSize + data[6] * (ending ? 4 : PlayerShotRecordSize)')) {
+    -not $lease.Contains('if (length < 0) length = data.Length - offset;') -or
+    -not $lease.Contains('length == PlayerShotHeaderSize + data[offset + 6] * (ending ? 4 : PlayerShotRecordSize)')) {
     throw 'Packet bound contract changed'
 }
 [ordered]@{passed=$true; nativeUnityExecution=$false; mutations=$mutations.Count; wiringChecks=1} |

@@ -39,6 +39,7 @@ $parts = @(
     "public partial class RuntimePrototypeRoomData { $unsealPolicy }"
     "namespace Dungeonator { public partial class RoomHandler { $native } }"
     Get-Product 'EtgMultiplayerRoomFootprintWire.cs'
+    Get-Product 'EtgMultiplayerProjectileWire.cs'
     if ($hasRules) { Get-Product 'RoomEntrySealRules.cs' }
     'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
     Get-Region $rooms '        private const byte MsgRoomState' '        private static readonly MethodInfo NativeRoomEntered'
@@ -58,7 +59,7 @@ $parts = @(
     [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RoomEntrySealTests.cs'))
 )
 # Keep native source and the compiled fixture in process memory only. No Unity or game DLL.
-$code = "using System; using System.Collections.Generic; using System.Reflection; using Dungeonator; using UnityEngine;`n" + (($parts -replace '(?m)^using [^;\r\n]+;', '') -join "`n")
+$code = "using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using Dungeonator; using UnityEngine;`n" + (($parts -replace '(?m)^using [^;\r\n]+;', '') -join "`n")
 Write-Output "ROOM-ENTRY-SEAL product=$src revision=$ProductRevision native=$NativeRoomSource output=in-memory"
 $defines = if ((Get-Method $mod 'UnsealRoomPostfix') -match 'bool __runOriginal') { 'ROOM_ENTRY_SEAL;DOOR_ACTION_POSTFIX' } else { 'ROOM_ENTRY_SEAL' }
 Add-Type -TypeDefinition $code -CompilerOptions '/warn:0',"/define:$defines"

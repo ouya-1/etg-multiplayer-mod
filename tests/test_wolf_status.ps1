@@ -42,7 +42,8 @@ function Extract-Method([string]$text, [string]$name) {
 }
 try {
     $compileSources = [Collections.Generic.List[string]]::new()
-    foreach ($name in @('EtgMultiplayerEnemyStatus.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileWire.cs')) {
+    foreach ($name in @('EtgMultiplayerEnemyStatus.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
+        'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerPacketSlice.cs')) {
         $body = [IO.File]::ReadAllText((Join-Path $SourceDirectory $name))
         if ($name -eq 'EtgMultiplayerEnemyStatus.cs' -and $Mutation -and $Mutation -ne 'skip-terminal-drop') {
             $from = switch ($Mutation) {

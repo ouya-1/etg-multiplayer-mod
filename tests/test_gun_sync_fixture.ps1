@@ -266,7 +266,7 @@ function Invoke-GunHoverWireShapeProbe {
         $exe = Join-Path $work 'hover-wire-shape.exe'
         $compileArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',
             "-out:$exe", "-r:$framework\System.dll", "-r:$framework\System.Core.dll",
-            $probePath, $wireCopy)
+            $probePath, $wireCopy, (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'))
         $compileLog = @(& $compiler @compileArgs 2>&1)
         if ($LASTEXITCODE -ne 0) { throw ('kind4 wire probe compile failed: ' + ($compileLog -join ' ')) }
         $probeLog = @(& $exe 2>&1)

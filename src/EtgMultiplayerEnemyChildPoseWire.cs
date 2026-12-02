@@ -205,25 +205,30 @@ namespace EtgMultiplayer
         // 严格长度是刻意的——截断的数据报绝不能被半解码成"某几个子相位"。
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != Message) return false;
-            if (data[ReservedOffset] != 0) return false;
-            int count = data[CountOffset];
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize) return false;
+            if (BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic) return false;
+            if (data[packetOffset + 4] != Message) return false;
+            if (data[packetOffset + ReservedOffset] != 0) return false;
+            int count = data[packetOffset + CountOffset];
             if (count <= 0 || count > MaxRecords) return false;
-            if (data[RevisionOffset] != revision) return false;
-            if (data.Length != HeaderSize + RecordSize * count) return false;
+            if (data[packetOffset + RevisionOffset] != revision) return false;
+            if (packetLength != HeaderSize + RecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
                 int off = HeaderSize + i * RecordSize;
                 // visible/enabled 均为 false 是正常入场的关闭状态，不是空记录。
-                if ((data[off + FlagsOffset] & ~KnownFlags) != 0) return false;
-                if (data[off + PadOffset] != 0) return false;
+                if ((data[packetOffset + off + FlagsOffset] & ~KnownFlags) != 0) return false;
+                if (data[packetOffset + off + PadOffset] != 0) return false;
                 // ClipFps 是 0..65535 的任意量化值，不再要求为 0（见 `ClipFpsOffset`）。
-                if (BitConverter.ToUInt32(data, off + ChildHashOffset) == 0) return false;
-                if (BitConverter.ToUInt32(data, off + SeqOffset) == 0) return false;
+                if (BitConverter.ToUInt32(data, packetOffset + off + ChildHashOffset) == 0) return false;
+                if (BitConverter.ToUInt32(data, packetOffset + off + SeqOffset) == 0) return false;
                 string ignored;
-                if (!TryGetChildName(BitConverter.ToUInt32(data, off + ChildHashOffset), out ignored)) return false;
+                if (!TryGetChildName(BitConverter.ToUInt32(data, packetOffset + off + ChildHashOffset), out ignored)) return false;
             }
             return true;
         }

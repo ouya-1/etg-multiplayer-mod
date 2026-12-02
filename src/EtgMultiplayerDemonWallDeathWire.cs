@@ -95,14 +95,18 @@ namespace EtgMultiplayer
         // Validation does not allocate decoded objects or arrays.
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize || Get(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[5] != revision || data[6] > 1
-                || data[7] != 0 || data[11] != 0 || Get(data, 12) == 0) return false;
-            if (data[6] == 1) return data.Length == HeaderSize && data[10] == 0;
-            if (data.Length != FrameSize || data[10] != PartCount) return false;
+            return data != null && ValidateRange(data, 0, data.Length, revision);
+        }
+        internal static bool ValidateRange(byte[] data, int offset, int length, byte revision)
+        {
+            if (length < HeaderSize || Get(data, offset) != WireProtocol.Magic
+                || data[offset + 4] != Message || data[offset + 5] != revision || data[offset + 6] > 1
+                || data[offset + 7] != 0 || data[offset + 11] != 0 || Get(data, offset + 12) == 0) return false;
+            if (data[offset + 6] == 1) return length == HeaderSize && data[offset + 10] == 0;
+            if (length != FrameSize || data[offset + 10] != PartCount) return false;
             for (int i = 0; i < PartCount; i++)
             {
-                int at = HeaderSize + i * RecordSize;
+                int at = offset + HeaderSize + i * RecordSize;
                 if ((data[at] & 1) == 0)
                 {
                     for (int n = 0; n < RecordSize; n++) if (data[at + n] != 0) return false;

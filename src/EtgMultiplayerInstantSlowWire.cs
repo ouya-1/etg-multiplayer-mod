@@ -40,14 +40,19 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || packet[6] != 0 || packet[7] != revision
-                || BitConverter.ToUInt32(packet, SequenceOffset) == 0) return false;
-            float inTime = BitConverter.ToSingle(packet, InTimeOffset);
-            float holdTime = BitConverter.ToSingle(packet, HoldTimeOffset);
-            float outTime = BitConverter.ToSingle(packet, OutTimeOffset);
-            float modifier = BitConverter.ToSingle(packet, ModifierOffset);
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength != Size
+                || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 4] != Message || packet[start + 5] > 3 || packet[start + 6] != 0 || packet[start + 7] != revision
+                || BitConverter.ToUInt32(packet, start + SequenceOffset) == 0) return false;
+            float inTime = BitConverter.ToSingle(packet, start + InTimeOffset);
+            float holdTime = BitConverter.ToSingle(packet, start + HoldTimeOffset);
+            float outTime = BitConverter.ToSingle(packet, start + OutTimeOffset);
+            float modifier = BitConverter.ToSingle(packet, start + ModifierOffset);
             return Finite(inTime) && Finite(holdTime) && Finite(outTime) && Finite(modifier)
                 && inTime >= 0f && holdTime >= 0f && outTime >= 0f
                 && modifier >= 0f && modifier <= 1f;

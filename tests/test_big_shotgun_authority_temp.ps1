@@ -344,6 +344,9 @@ try {
         $bigShotgun = Product 'EtgMultiplayerBigShotgun.cs'
         $null = Parse-Root $bigShotgun 'src/EtgMultiplayerBigShotgun.cs'
         $sources += Generated 'BigShotgunProduct.cs' $bigShotgun 'Actual complete BigShotgun product'
+        if ($bigShotgun.Contains('ValidBigShotgunRequestSlice(')) {
+            $sources += Generated 'PacketSlice.cs' (Product 'EtgMultiplayerPacketSlice.cs') 'Actual packet slice dependency'
+        }
         $spans.Add([ordered]@{file='src/EtgMultiplayerBigShotgun.cs';member='COMPLETE_FILE'})
         $install = @($modRoot.DescendantNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq 'InstallBigShotgunHooks'

@@ -327,45 +327,52 @@ namespace EtgMultiplayer
         // Diagnostic-only: records which existing rule refused a packet. Every rule below is
         // unchanged; a native "sampled pose rejected" otherwise names no field at all.
         public static bool Valid(byte[] packet, byte revision)
+        { return ValidCore(packet, 0, packet == null ? 0 : packet.Length, revision, true); }
+
+        internal static bool ValidRange(byte[] packet, int offset, int length, byte revision)
+        { return ValidCore(packet, offset, length, revision, false); }
+
+        private static bool ValidCore(byte[] packet, int offset, int length, byte revision, bool diagnostic)
         {
-            LastRejection = null;
-            rejectionPart = -1;
-            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != Message
-                || (packet[5] & ~End) != 0 || packet[18] != revision || packet[19] > MaterialFormat
-                || BitConverter.ToUInt32(packet, 8) == 0) return Reject("header");
-            bool materials = packet[19] == MaterialFormat;
+            if (diagnostic) { LastRejection = null; rejectionPart = -1; }
+            if (length < HeaderSize || length > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic || packet[offset + 4] != Message
+                || (packet[offset + 5] & ~End) != 0 || packet[offset + 18] != revision || packet[offset + 19] > MaterialFormat
+                || BitConverter.ToUInt32(packet, offset + 8) == 0) return diagnostic && Reject("header");
+            bool materials = packet[offset + 19] == MaterialFormat;
             int stride = materials ? MaterialRecordSize : RecordSize;
             int capacity = materials ? MaterialPerPacket : PerPacket;
-            int total = BitConverter.ToUInt16(packet, 6), count = BitConverter.ToUInt16(packet, 16);
-            if (total > MaxParts || count > capacity || ((packet[5] & End) != 0 && total != 0)
+            int total = BitConverter.ToUInt16(packet, offset + 6), count = BitConverter.ToUInt16(packet, offset + 16);
+            if (total > MaxParts || count > capacity || ((packet[offset + 5] & End) != 0 && total != 0)
                 || (materials && total == 0)
-                || packet.Length != HeaderSize + count * stride
-                || packet[15] != Math.Max(1, (total + capacity - 1) / capacity)
-                || packet[14] >= packet[15]
-                || count != Math.Min(capacity, total - packet[14] * capacity)) return Reject("counts");
-            var ids = new HashSet<ushort>();
+                || length != HeaderSize + count * stride
+                || packet[offset + 15] != Math.Max(1, (total + capacity - 1) / capacity)
+                || packet[offset + 14] >= packet[offset + 15]
+                || count != Math.Min(capacity, total - packet[offset + 14] * capacity)) return diagnostic && Reject("counts");
+            int start = offset + HeaderSize;
             for (int i = 0; i < count; i++)
             {
-                int at = HeaderSize + i * stride;
-                rejectionPart = i;
-                rejectionKind = packet[at + 3];
+                int at = start + i * stride;
                 byte kind = packet[at + 3];
+                if (diagnostic) { rejectionPart = i; rejectionKind = kind; }
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
-                if (!ids.Add(BitConverter.ToUInt16(packet, at))
-                    || packet[at + 7] != 0 || packet[at + 6] > (materials ? 1 : 0)
+                ushort id = BitConverter.ToUInt16(packet, at);
+                bool duplicate = false;
+                for (int earlier = start; earlier < at; earlier += stride)
+                    if (BitConverter.ToUInt16(packet, earlier) == id) { duplicate = true; break; }
+                if (duplicate || packet[at + 7] != 0 || packet[at + 6] > (materials ? 1 : 0)
                     || !ValidIdentity(kind, packet[at + 2], BitConverter.ToUInt32(packet, at + 8)))
-                    return Reject("identity flags=" + packet[at + 2] + " sprite=" + sprite
+                    return diagnostic && Reject("identity flags=" + packet[at + 2] + " sprite=" + sprite
                         + " collection=" + BitConverter.ToUInt32(packet, at + 8).ToString("X8"));
                 if (materials)
                 {
                     if (packet[at + 6] != 0)
                     {
-                        if (kind == KindParticle || !ValidMaterial(packet, at + RecordSize)) return Reject("material kind=" + kind + " valid=" + ValidMaterial(packet, at + RecordSize));
+                        if (kind == KindParticle || !ValidMaterial(packet, at + RecordSize)) return diagnostic && Reject("material kind=" + kind + " valid=" + ValidMaterial(packet, at + RecordSize));
                     }
                     else
                         for (int n = RecordSize; n < MaterialRecordSize; n++)
-                            if (packet[at + n] != 0) return Reject("material-reserved+" + n);
+                            if (packet[at + n] != 0) return diagnostic && Reject("material-reserved+" + n);
                 }
                 // A particle part is a single authored effect root: the sprite frame
                 // channel must stay empty so a particle can never be reinterpreted as,
@@ -377,9 +384,9 @@ namespace EtgMultiplayer
                 if (!ValidPose(kind, sprite, MaterialFloat(packet, at + 12), MaterialFloat(packet, at + 16),
                     MaterialFloat(packet, at + 20), MaterialFloat(packet, at + 24), MaterialFloat(packet, at + 28),
                     MaterialFloat(packet, at + 32), MaterialFloat(packet, at + 36), MaterialFloat(packet, at + 40),
-                    MaterialFloat(packet, at + 44))) return Reject("pose");
+                    MaterialFloat(packet, at + 44))) return diagnostic && Reject("pose");
                 bool presentation = (packet[at + 2] & FlagRuntimePresentation) != 0;
-                if (presentation && kind == KindParticle) return Reject("presentation-on-particle");
+                if (presentation && kind == KindParticle) return diagnostic && Reject("presentation-on-particle");
                 if (presentation)
                 {
                     // The presentation extension is exactly +52..+63. +64..+76 belong to a
@@ -388,7 +395,7 @@ namespace EtgMultiplayer
                     // whole stream. The clip range/finite checks below still cover those bytes.
                     if (packet[at + 52] != 1 || packet[at + 53] > 31 || packet[at + 54] != 0
                         || packet[at + 55] != 0 || packet[at + 62] > 1 || packet[at + 63] != 0)
-                    return Reject("presentation-bytes 52=" + packet[at + 52] + " 53=" + packet[at + 53]
+                    return diagnostic && Reject("presentation-bytes 52=" + packet[at + 52] + " 53=" + packet[at + 53]
                         + " 54=" + packet[at + 54] + " 55=" + packet[at + 55] + " 62=" + packet[at + 62]
                         + " 63=" + packet[at + 63] + " 75=" + packet[at + 75] + " 76=" + packet[at + 76]
                         + " sortingLayer=" + BitConverter.ToInt32(packet, at + 56)
@@ -398,10 +405,10 @@ namespace EtgMultiplayer
                     for (int n = 52; n <= 60; n += 4)
                     {
                         float value = BitConverter.ToSingle(packet, at + n);
-                        if (!ValidExtension(kind, value)) return Reject("pose52+" + n + "=" + value);
+                        if (!ValidExtension(kind, value)) return diagnostic && Reject("pose52+" + n + "=" + value);
                     }
                 if (!ValidClip(kind, MaterialFloat(packet, at + 64), MaterialFloat(packet, at + 68),
-                    MaterialFloat(packet, at + 72), MaterialFloat(packet, at + 76))) return Reject("clip");
+                    MaterialFloat(packet, at + 72), MaterialFloat(packet, at + 76))) return diagnostic && Reject("clip");
             }
             return true;
         }

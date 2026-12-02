@@ -499,25 +499,30 @@ namespace EtgMultiplayer
         // ---- 形状校验（`IsCompletePacket` 的真源；与 JammedRules 同形）----
         public static bool IsUseShape(byte[] data, byte revision)
         {
-            if (data == null || (data.Length != UseSize && data.Length != ChestResultSize)) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireMagic || data[4] != MsgUse || data[7] != revision) return false;
+            return IsUseShapeSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool IsUseShapeSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length != UseSize && data.Length != ChestResultSize) return false;
+            if (data.ReadUInt32(0) != WireMagic || data[4] != MsgUse || data[7] != revision) return false;
             if (data[5] > MaxSlots - 1) return false;
             byte flags = data[UseFlagsOffset];
             if ((flags & ~UseFlagKnown) != 0) return false;
-            uint decision = BitConverter.ToUInt32(data, UseDecisionOffset);
+            uint decision = data.ReadUInt32(UseDecisionOffset);
             if ((decision & ~UseKnownDecisionBits) != 0) return false;
             uint mode = decision & ~UseOutcomeHostDecided;
             if (mode == UseOutcomeRelay)
             {
                 if (data.Length != ChestResultSize || data[32] < 1 || data[32] > 7
                     || data[33] < 1 || data[33] > 2 || data[34] > 2 || data[35] > 2) return false;
-                ushort chestFlags = BitConverter.ToUInt16(data, 36);
+                ushort chestFlags = data.ReadUInt16(36);
                 if ((chestFlags & ~127) != 0) return false;
                 if (!StateRelayPending(data[50]) || StateOutcomeOf(data[50]) != OutcomeOf(flags)
                     || StateDonationSlotOf(data[50]) > DonationSlotCount) return false;
                 for (int offset = 38; offset < 50; offset += 4)
                 {
-                    float coordinate = BitConverter.ToSingle(data, offset);
+                    float coordinate = data.ReadSingle(offset);
                     if (float.IsNaN(coordinate) || float.IsInfinity(coordinate)) return false;
                 }
             }
@@ -525,11 +530,11 @@ namespace EtgMultiplayer
             if (mode != UseEffectRequested && mode != UseOutcomeRequested
                 && mode != UseOutcomeRelay && mode != UseCancelled && mode != UseFailed) return false;
             if ((decision & UseOutcomeHostDecided) != 0 && mode != UseOutcomeRelay) return false;
-            if (BitConverter.ToInt32(data, UseShrineIdOffset) <= 0) return false;
-            uint txn = BitConverter.ToUInt32(data, UseTxnOffset);
-            if (txn == 0 || txn == uint.MaxValue || BitConverter.ToUInt32(data, UseBindingOffset) == 0) return false;
-            float x = BitConverter.ToSingle(data, UseXOffset);
-            float y = BitConverter.ToSingle(data, UseYOffset);
+            if (data.ReadInt32(UseShrineIdOffset) <= 0) return false;
+            uint txn = data.ReadUInt32(UseTxnOffset);
+            if (txn == 0 || txn == uint.MaxValue || data.ReadUInt32(UseBindingOffset) == 0) return false;
+            float x = data.ReadSingle(UseXOffset);
+            float y = data.ReadSingle(UseYOffset);
             if (float.IsNaN(x) || float.IsInfinity(x) || float.IsNaN(y) || float.IsInfinity(y)) return false;
             byte outcome = (byte)(flags & UseFlagOutcomeMask);
             if (outcome > (byte)ShrineOutcome.RoomClearChest) return false;
@@ -547,24 +552,29 @@ namespace EtgMultiplayer
 
         public static bool IsStateShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length != StateSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireMagic || data[4] != MsgState || data[7] != revision) return false;
+            return IsStateShapeSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool IsStateShapeSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length != StateSize) return false;
+            if (data.ReadUInt32(0) != WireMagic || data[4] != MsgState || data[7] != revision) return false;
             if (data[5] != 0) return false;
             if ((data[StateFlagsOffset] & ~StateFlagKnown) != 0) return false;
             if (data[StateVerdictOffset] > (byte)ShrineVerdict.Recipe
                 || data[StateDonationMaskOffset] > ShrineMeta.DonationMaskAll
-                || BitConverter.ToUInt32(data, StateDonationCompletedRevisionOffset)
-                    > BitConverter.ToUInt32(data, StateDonationRevisionOffset)) return false;
+                || data.ReadUInt32(StateDonationCompletedRevisionOffset)
+                    > data.ReadUInt32(StateDonationRevisionOffset)) return false;
             if (data[StateVerdictOffset] == (byte)ShrineVerdict.Recipe)
-                return BitConverter.ToInt32(data, StateShrineIdOffset) == 0
-                    && BitConverter.ToUInt32(data, StateTxnOffset) == 0
+                return data.ReadInt32(StateShrineIdOffset) == 0
+                    && data.ReadUInt32(StateTxnOffset) == 0
                     && data[StateRequesterOffset] == 0 && data[StateFlagsOffset] == 0
-                    && BitConverter.ToUInt32(data, StateBindingOffset) != 0
-                    && BitConverter.ToUInt32(data, StateDonationRevisionOffset) != 0;
-            if (BitConverter.ToInt32(data, StateShrineIdOffset) <= 0) return false;
+                    && data.ReadUInt32(StateBindingOffset) != 0
+                    && data.ReadUInt32(StateDonationRevisionOffset) != 0;
+            if (data.ReadInt32(StateShrineIdOffset) <= 0) return false;
             if (data[StateRequesterOffset] > MaxSlots - 1) return false;
-            uint txn = BitConverter.ToUInt32(data, StateTxnOffset);
-            if (txn == 0 || BitConverter.ToUInt32(data, StateBindingOffset) == 0) return false;
+            uint txn = data.ReadUInt32(StateTxnOffset);
+            if (txn == 0 || data.ReadUInt32(StateBindingOffset) == 0) return false;
             byte flags = data[StateFlagsOffset];
             if (StateDonationSlotOf(flags) > DonationSlotCount
                 || StateOutcomeOf(flags) > (byte)ShrineOutcome.RoomClearChest) return false;

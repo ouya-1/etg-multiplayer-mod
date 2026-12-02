@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Out
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1')
 $PSNativeCommandUseErrorActionPreference = $false
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
 $root = (Resolve-Path -LiteralPath $SourceRoot).Path
@@ -138,9 +139,10 @@ try {
         $sessionAst = Parse $sessionText
         $removalAst = Parse $removalText
         $pieces = [Collections.Generic.List[string]]::new()
-        foreach ($name in @('ProcessTransportRecovery', 'SetManualPeer', 'NoteUntoleratedDrop', 'InnerTypeOf')) {
+        foreach ($name in @('ProcessTransportRecovery', 'SetManualPeer', 'NoteUntoleratedDrop')) {
             $pieces.Add((SpanText $modText (Method $modAst $name)))
         }
+        foreach ($node in (Get-FixtureInnerTypeOverloads $modAst)) { $pieces.Add((SpanText $modText $node)) }
         foreach ($name in @('udpTransport', 'activeTransport', 'activeTransportKind', 'manualPeer',
             'HasManualPeer', 'UntoleratedDropLimit')) {
             $pieces.Add((SpanText $modText (Field $modAst $name)))

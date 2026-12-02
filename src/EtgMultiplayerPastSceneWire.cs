@@ -152,17 +152,24 @@ namespace EtgMultiplayer
 
         public static bool ValidPacket(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length <= HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || (packet[4] != Message && packet[4] != MsgPastSceneControl)
-                || packet[5] < View || packet[5] > Player || packet[4] != (IsControl(packet[5]) ? MsgPastSceneControl : Message)
-                || packet[6] != 0 || packet[7] != revision
-                || BitConverter.ToUInt32(packet, 8) == 0 || packet[22] != 0 || packet[23] != 0) return false;
-            int length = BitConverter.ToInt32(packet, 24);
+            return packet != null && ValidPacketRange(packet, 0, packet.Length, revision);
+        }
+
+        internal static bool ValidPacketRange(byte[] packet, int offset, int count, byte revision)
+        {
+            if (count <= HeaderSize || count > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic) return false;
+            byte opcode = packet[offset + 4], kind = packet[offset + 5];
+            if ((opcode != Message && opcode != MsgPastSceneControl)
+                || kind < View || kind > Player || opcode != (IsControl(kind) ? MsgPastSceneControl : Message)
+                || packet[offset + 6] != 0 || packet[offset + 7] != revision
+                || BitConverter.ToUInt32(packet, offset + 8) == 0 || packet[offset + 22] != 0 || packet[offset + 23] != 0) return false;
+            int length = BitConverter.ToInt32(packet, offset + 24);
             int capacity = WireProtocol.MaxInnerPayload - HeaderSize;
-            int count = BitConverter.ToUInt16(packet, 20);
-            int fragment = BitConverter.ToUInt16(packet, 18);
-            return length > 0 && length <= MaxFrameBytes && count == (length + capacity - 1) / capacity
-                && fragment < count && packet.Length == HeaderSize + Math.Min(capacity, length - fragment * capacity);
+            int fragments = BitConverter.ToUInt16(packet, offset + 20);
+            int fragment = BitConverter.ToUInt16(packet, offset + 18);
+            return length > 0 && length <= MaxFrameBytes && fragments == (length + capacity - 1) / capacity
+                && fragment < fragments && count == HeaderSize + Math.Min(capacity, length - fragment * capacity);
         }
 
         public static bool IsControl(byte kind)

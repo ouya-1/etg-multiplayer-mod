@@ -636,7 +636,17 @@ namespace EtgMultiplayer
         // 主机支持 Hybrid 复合传输（Steam + 局域网 UDP 同时开放，按 PeerHandle 路由）。
         private UdpTransport udpTransport;
         private CompositeHostTransport hybridHostTransport;
-        private ITransport activeTransport;
+        private ITransport boundReceiveTransport;
+        private ITransport activeTransport
+        {
+            get { return boundReceiveTransport; }
+            set
+            {
+                if (boundReceiveTransport == value) return;
+                ClearDeferredDatagrams();
+                boundReceiveTransport = value;
+            }
+        }
         private TransportKind activeTransportKind = TransportKind.None;
 
         internal enum TransportKind { None = 0, Udp = 1, Steam = 2, Hybrid = 3 }
@@ -2336,6 +2346,7 @@ namespace EtgMultiplayer
             TickDeathSummary(dt);
             ProfileCombatMark(CombatProfilePart.DeathSummary);
             TickProjectileSync(dt);
+            UpdateProjectileReflectionLeasePrefetch();
             TickProjectileReflectionTransport();
             ProfileCombatMark(CombatProfilePart.Projectiles);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -7480,12 +7491,32 @@ namespace EtgMultiplayer
         {
             return Time.unscaledTime - (float)currentDatagramQueueDelay;
         }
-        private readonly Queue<byte[]> deferredDatagrams = new Queue<byte[]>();
+        private struct DeferredDatagram
+        {
+            internal readonly ReceivedPacket Packet;
+            internal readonly long ReceivedTicks;
+
+            internal DeferredDatagram(ReceivedPacket packet, long receivedTicks)
+            {
+                Packet = packet;
+                ReceivedTicks = receivedTicks;
+            }
+        }
+
+        private readonly Queue<DeferredDatagram> deferredDatagrams = new Queue<DeferredDatagram>();
         private bool receivePreferDeferred;
-        // Arrival timestamp per deferred datagram, so the queue-delay metric
-        // covers the time a message actually waited in our own backlog.
-        private readonly Queue<long> deferredReceivedTicks = new Queue<long>();
-        private readonly Queue<PeerHandle> deferredSources = new Queue<PeerHandle>();
+
+        private bool AuthorizeReceivedDatagram(ReceivedPacket packet)
+        {
+            return SteamInboundStillAuthorized(packet.peer, packet.buffer, packet.offset, packet.count);
+        }
+
+        private void ClearDeferredDatagrams()
+        {
+            while (deferredDatagrams.Count != 0) deferredDatagrams.Dequeue().Packet.Release();
+            deferredQueueBytes = 0;
+            receivePreferDeferred = false;
+        }
 
         // R05（细则 §6.2）：换绑/摘连接时把**属于旧对端**的暂存包一起丢掉。否则重连之后旧连接
         // 排队的数据会在新连接上被重新处理——来源校验只看 handle，而 handle 会复用。
@@ -7494,17 +7525,13 @@ namespace EtgMultiplayer
             int count = deferredDatagrams.Count;
             for (int i = 0; i < count; i++)
             {
-                byte[] bytes = deferredDatagrams.Dequeue();
-                PeerHandle source = deferredSources.Dequeue();
-                long received = deferredReceivedTicks.Dequeue();
-                if (source.Equals(old))
+                DeferredDatagram deferred = deferredDatagrams.Dequeue();
+                if (deferred.Packet.peer.Equals(old))
                 {
-                    deferredQueueBytes -= bytes.Length;
-                    continue;
+                    deferredQueueBytes -= deferred.Packet.count;
+                    deferred.Packet.Release();
                 }
-                deferredDatagrams.Enqueue(bytes);
-                deferredSources.Enqueue(source);
-                deferredReceivedTicks.Enqueue(received);
+                else deferredDatagrams.Enqueue(deferred);
             }
             if (deferredQueueBytes < 0) deferredQueueBytes = 0;
         }
@@ -7577,28 +7604,28 @@ namespace EtgMultiplayer
         // way IsBudgetExemptDatagram does (R6-P12 uses it for per-type pump counters).
         private static byte InnerTypeOf(byte[] data)
         {
-            if (data == null || data.Length < 8) return 0;
-            byte type = data[4];
+            return data == null ? (byte)0 : InnerTypeOf(data, 0, data.Length);
+        }
+
+        private static byte InnerTypeOf(byte[] data, int offset, int count)
+        {
+            if (count < 8) return 0;
+            byte type = data[offset + 4];
             if (type == MsgWorldEnvelope)
             {
-                if (data.Length < WorldEnvelopeSize + 8) return 0;
-                return data[WorldEnvelopeSize + 4];
+                if (count < WorldEnvelopeSize + 8) return 0;
+                return data[offset + WorldEnvelopeSize + 4];
             }
             return type;
         }
 
-        private static bool IsBudgetExemptDatagram(byte[] data)
+        private static bool IsBudgetExemptDatagram(byte[] data, int offset, int count)
         {
-            if (data == null || data.Length < 8) return false;
-            byte type = data[4];
-            if (type == MsgWorldEnvelope)
-            {
-                if (data.Length < WorldEnvelopeSize + 8) return false;
-                type = data[WorldEnvelopeSize + 4];
-            }
+            byte type = InnerTypeOf(data, offset, count);
+            if (type == 0) return false;
             TransportOpcodePolicy receivePolicy;
             if (type == AuthoredAudioDeliveryWire.Message) return true;
-            if (EtgMultiplayerTransportPolicy.ContainsRealtimeState(data, 0, data.Length)) return true;
+            if (EtgMultiplayerTransportPolicy.ContainsRealtimeState(data, offset, count)) return true;
             if (EtgMultiplayerTransportPolicy.TryGet(type, out receivePolicy)
                 && receivePolicy.Channel == ChannelId.Control) return true;
             // R6-P12: the goop cell baseline is floor state with an ordered,
@@ -7668,15 +7695,12 @@ namespace EtgMultiplayer
         }
 
         // R08（细则 §9.5）：入站授权是**时序**判据——入队时成立不代表排出时仍成立。
-        // 主路径与 deferred 排出共用这一个判据。`SteamIdOfPeer` 走 adapter 的活记录表，
-        // 所以 peer 一离场（记录被 Release）这里就返回空 id，等于"已不连接"。
+        // 主路径与 deferred 排出共用这一个判据；adapter 当前的数值身份记录被释放后不再命中。
         // 返回 false 时把两个既有计数照旧打上：拒收的原因对诊断来说是一样的。
-        private bool SteamInboundStillAuthorized(PeerHandle from, byte[] data)
+        private bool SteamInboundStillAuthorized(PeerHandle from, byte[] data, int offset, int count)
         {
             if (!IsSteamPeerHandle(from)) return true;
-            string senderId = SteamIdOfPeer(from);
-            if (senderId.Length == 0 || steamLobby == null
-                || !SteamPacketAuthorized(senderId, data))
+            if (!SteamPeerPacketAuthorized(from, data, offset, count))
             {
                 pumpUnattributed++;
                 steamUnexpectedPeers++;
@@ -7701,16 +7725,19 @@ namespace EtgMultiplayer
 
         private void PumpReceive()
         {
-            if (!TransportReady) return;
+            if (!TransportReady) { ClearDeferredDatagrams(); return; }
             long pumpStartTicks = profileClock.ElapsedTicks;
             // §8.3：Sockets adapter 是批量读的——一次 native 调用可能把好几条拷进 staging，
             // 而本帧只交付其中一部分。物理收包要算在读出它们的那一帧，所以这里按帧快照。
             SteamSocketsTransport socketsForReceive = UsesSteamTransport
                 ? steamSocketsTransport : null;
             long socketsReadBefore = socketsForReceive == null ? 0L : socketsForReceive.ReceiveMessagesReceived;
+            ILanDrainReceive lanDrainOwner = null;
+            bool lanDrained = false;
             double start = ProfileSeconds(pumpStartTicks);
             double softDeadline = start + ReceiveSoftSeconds;
             double hardDeadline = start + ReceiveHardSeconds;
+            ReceivedPacket received = null;
             try
             {
                 // R08（细则 §9.5）：三个互相独立的预算。
@@ -7728,6 +7755,11 @@ namespace EtgMultiplayer
                 // not permanently prevent either lane from getting a turn.
                 while (processed < MaxDatagramsPerFrame && attempts < MaxDatagramsPerFrame)
                 {
+                    if (received != null)
+                    {
+                        received.Release();
+                        received = null;
+                    }
                     if (profileClock.Elapsed.TotalSeconds > hardDeadline) { pumpHardStop++; break; }
                     bool nativeReady = !nativeUnavailable && activeTransport != null
                         && activeTransport.State != TransportState.Closed
@@ -7744,12 +7776,14 @@ namespace EtgMultiplayer
                         attempts++;
                         // R12（计划 15.2 第 4 条）：deferred drain **不算物理收包**——
                         // 它是把上一帧已经读进来的数据报再处理一遍。物理收包的唯一拥有者是 adapter。
-                        byte[] buffered = deferredDatagrams.Dequeue();
-                        PeerHandle bufferedFrom = deferredSources.Dequeue();
-                        long bufferedReceived = deferredReceivedTicks.Dequeue();
+                        DeferredDatagram deferred = deferredDatagrams.Dequeue();
+                        received = deferred.Packet;
+                        PeerHandle bufferedFrom = received.peer;
+                        long bufferedReceived = deferred.ReceivedTicks;
+                        int bufferedCount = received.count;
                         if (udpTransport != null && UsesUdpTransport && bufferedFrom.endpoint != null)
                             udpTransport.DeferredDrains++;
-                        deferredQueueBytes -= buffered.Length;
+                        deferredQueueBytes -= bufferedCount;
                         if (deferredQueueBytes < 0) deferredQueueBytes = 0;
                         // F8: this datagram was already counted as one physical
                         // receive (packetsIn/PerfReceiveBytes) when the socket
@@ -7757,27 +7791,33 @@ namespace EtgMultiplayer
                         // traffic statistics by every deferred packet.  The drain
                         // is accounted separately.
                         deferredDrainedPackets++;
-                        deferredDrainedBytes += buffered.Length;
+                        deferredDrainedBytes += bufferedCount;
                         // R08（细则 §9.5）：入队时通过的授权不代表现在仍成立（peer 可能已离场，
                         // 或 lobby 名册已把它移除）。排出前按**当前**状态重新授权；attempts
                         // 已经扣过，所以无效 deferred 不能绕过条数上限。
-                        if (!SteamInboundStillAuthorized(bufferedFrom, buffered)) continue;
+                        if (received.Owner != null && received.Owner.IsClosed) continue;
+                        byte[] buffered = received.buffer;
+                        int bufferedOffset = received.offset;
+                        if (!AuthorizeReceivedDatagram(received)) continue;
+                        if (received.connectionToken != 0UL
+                            && (steamSocketsTransport == null || !steamSocketsTransport.IsCurrentReceivedPacket(received))) continue;
                         long bufferedStart = profileClock.ElapsedTicks;
                         pendingDatagramQueueDelay = ProfileSeconds(bufferedStart - bufferedReceived);
-                        HandlePacket(buffered, bufferedFrom);
+                        HandlePacket(buffered, bufferedOffset, bufferedCount, bufferedFrom);
                         double bufferedMs = ProfileSeconds(profileClock.ElapsedTicks - bufferedStart) * 1000.0;
-                        ProfileDatagram(buffered, bufferedStart, bufferedReceived);
+                        if (profileEnabled) ProfileDatagram(buffered, bufferedOffset, bufferedCount, bufferedStart, bufferedReceived);
+                        byte bufferedType = InnerTypeOf(buffered, bufferedOffset, bufferedCount);
                         if (bufferedMs > perfWorstHandlerMs)
                         {
                             perfWorstHandlerMs = bufferedMs;
-                            perfWorstHandlerType = InnerMessageType(buffered);
+                            perfWorstHandlerType = bufferedType;
                         }
                         PerfFrameItem(bufferedMs);
                         if (bufferedMs > 20.0)
                             LogBoth("SLOW PACKET (deferred) outer=0x"
-                                + (buffered.Length > 4 ? buffered[4].ToString("X2") : "??")
-                                + " inner=0x" + InnerMessageType(buffered).ToString("X2")
-                                + " len=" + buffered.Length + " ms=" + bufferedMs.ToString("0"));
+                                + (bufferedCount > 4 ? buffered[bufferedOffset + 4].ToString("X2") : "??")
+                                + " inner=0x" + bufferedType.ToString("X2")
+                                + " len=" + bufferedCount + " ms=" + bufferedMs.ToString("0"));
                         processed++;
                         continue;
                     }
@@ -7789,7 +7829,8 @@ namespace EtgMultiplayer
                     receivePreferDeferred = true;
                     // R14（计划 5.2）：`PendingBytes` 退出控制流契约后，这里只剩 UDP 专有的
                     // "内核里还有多少字节可读"这个**诊断**读数（Sockets 侧没有对应概念，用 0 代替）。
-                    if (UsesUdpTransport && udpTransport != null)
+                    ILanDrainReceive hybridReceive = activeTransport as ILanDrainReceive;
+                    if (hybridReceive == null && UsesUdpTransport && udpTransport != null)
                         ProfileKernelPendingBytes(udpTransport.PendingBytes);
                     double now = profileClock.Elapsed.TotalSeconds;
                     if (now > hardDeadline)
@@ -7827,8 +7868,13 @@ namespace EtgMultiplayer
                         beforeRead = socketsForReceive.ReceiveMessagesReceived;
                     }
                     attempts++;
-                    ReceivedPacket received;
-                    ReceiveResult receivedResult = activeTransport.Receive(out received);
+                    if (lanDrainOwner != hybridReceive)
+                    {
+                        lanDrainOwner = hybridReceive;
+                        lanDrained = false;
+                    }
+                    ReceiveResult receivedResult = hybridReceive == null ? activeTransport.Receive(out received)
+                        : hybridReceive.Receive(out received, ref lanDrained);
                     if (trackSocketsBudget)
                     {
                         // 物理收包预算按 adapter 的**消费**计数差量扣减：被流控/校验拒收的槽位
@@ -7862,6 +7908,12 @@ namespace EtgMultiplayer
                     // Steam 实现里它来自 `ReadP2PPacket` 返回的**真实** SteamID。
                     PeerHandle from = received.peer;
                     byte[] data = received.buffer;
+                    int offset = received.offset, count = received.count;
+                    if (data == null || offset < 0 || count < 0 || offset > data.Length - count)
+                    {
+                        receiveRejected++;
+                        continue;
+                    }
                     if (!from.IsValid)
                     {
                         // 没有可归属来源的包不许进入业务层：身份不明就不是这个会话的包。
@@ -7871,7 +7923,7 @@ namespace EtgMultiplayer
                     // R13.3（计划 16.2 第 6 条）：Steam 会话里 sender 必须来自 lobby 的预期名册。
                     // 主机不接受名册外的 P2P 会话，客户端只认 host——这条闸门在业务层之前。
                     // R08（细则 §9.5）：与 deferred 排出共用同一个"现在仍授权吗"判据。
-                    if (!SteamInboundStillAuthorized(from, data)) continue;
+                    if (!AuthorizeReceivedDatagram(received)) continue;
                     // R09（细则 §10.3）：adapter 交出来的是用 SDK 时钟换算过的本机秒
                     // （与 profileClock 同源），这里一次性转成 ticks——deferred 与立即处理
                     // 两条路径都用这一个值，不再各自取"现在"。
@@ -7881,20 +7933,21 @@ namespace EtgMultiplayer
                     // the socket, so "delivered by the proxy but never handled" can be
                     // split into "never read" (wire/buffer) vs "read then lost in the
                     // receive path" without guessing.
-                    if (InnerTypeOf(data) == MsgGoopChunk) goopChunkReadFromSocket++;
-                    if (InnerTypeOf(data) == MsgEnemySnap) snapReadFromSocket++;
-                    PerfReceiveBytes(data.Length);
-                    if ((pastSoft || deferredDatagrams.Count > 0) && !IsBudgetExemptDatagram(data))
+                    byte innerType = InnerTypeOf(data, offset, count);
+                    if (innerType == MsgGoopChunk) goopChunkReadFromSocket++;
+                    if (innerType == MsgEnemySnap) snapReadFromSocket++;
+                    PerfReceiveBytes(count);
+                    if ((pastSoft || deferredDatagrams.Count > 0) && !IsBudgetExemptDatagram(data, offset, count))
                     {
                         // Bulk work must not push replaceable state or lifecycle
                         // events out of this frame, so it goes to the bounded
                         // backlog and the critical traffic behind it keeps
                         // flowing up to the hard allowance.
                         if (deferredDatagrams.Count >= DeferredQueueCapacity
-                            || deferredQueueBytes + data.Length > DeferredQueueByteCapacity)
+                            || deferredQueueBytes + count > DeferredQueueByteCapacity)
                         {
                             pumpOverflow++;
-                            pumpOverflowBytes += data.Length;
+                            pumpOverflowBytes += count;
                             // R6-P12: a dropped datagram that no later retry can
                             // reconstruct is counted by type family; the baseline
                             // belongs to the retry-able family only because it has a
@@ -7903,12 +7956,12 @@ namespace EtgMultiplayer
                             // baseline rides the world envelope, so a data[4] test
                             // never saw it (the counter was blind to exactly the
                             // datagrams it was added for).
-                            if (InnerTypeOf(data) == MsgGoopChunk) goopChunkBacklogDrops++;
-                            if (InnerTypeOf(data) == MsgGoopBaselineBegin) goopBaselineBacklogDrops++;
+                            if (innerType == MsgGoopChunk) goopChunkBacklogDrops++;
+                            if (innerType == MsgGoopBaselineBegin) goopBaselineBacklogDrops++;
                             // Round 3: the op family is now exempt above, so this can only fire for a
                             // build that predates that change - which is exactly why it is counted:
                             // "the receiver never applied these ids" had no per-type number before.
-                            byte droppedType = InnerTypeOf(data);
+                            byte droppedType = innerType;
                             if (droppedType == MsgGoopOps || droppedType == MsgGoopRequest
                                 || droppedType == MsgGoopBaselineApplied) goopOpBacklogDrops++;
                             // P3 §8.4：溢出丢的是**本地排队**，SDK 不会补发 ⇒ 可丢语义（State 快照/
@@ -7925,12 +7978,11 @@ namespace EtgMultiplayer
                             break;
                         }
                         pumpDeferred++;
-                        if (InnerTypeOf(data) == MsgGoopChunk) goopChunkPumpDeferred++;
+                        if (innerType == MsgGoopChunk) goopChunkPumpDeferred++;
                         ProfileDeferred();
-                        deferredDatagrams.Enqueue(data);
-                        deferredSources.Enqueue(from);
-                        deferredReceivedTicks.Enqueue(receivedTicks);
-                        deferredQueueBytes += data.Length;
+                        deferredDatagrams.Enqueue(new DeferredDatagram(received, receivedTicks));
+                        deferredQueueBytes += count;
+                        received = null;
                         // Plan 7.1: the 200-datagram protection counts every
                         // type together, including datagrams parked in the raw
                         // backlog (review P2-12).
@@ -7947,13 +7999,12 @@ namespace EtgMultiplayer
                     // never reaches the dispatcher can only be lost inside HandlePacket
                     // (every gate there is counted), so this number splits the
                     // "read 512 / dispatched 128" gap definitively.
-                    if (InnerTypeOf(data) == MsgGoopChunk) goopChunkHandedToPacket++;
+                    if (innerType == MsgGoopChunk) goopChunkHandedToPacket++;
                     // R09（细则 §10.3）：处理耗时从"处理开始"算，而 receivedTicks 是这条包真正
                     // 到达（native 收到）的时刻——两者分开传，ProfileDatagram 才能把
                     // 原生批次排队也计入 receivedAt→appliedAt。
                     long handlerStartTicks = profileClock.ElapsedTicks;
-                    ITransport receivedTransport = activeTransport;
-                    HandlePacket(data, from);
+                    HandlePacket(data, offset, count, from);
                     double handleMs = (Time.realtimeSinceStartup - handleStart) * 1000.0;
                     // A single datagram handler can be the whole frame's receive
                     // cost (a big snapshot or mesh chunk).  It is a measured
@@ -7961,15 +8012,15 @@ namespace EtgMultiplayer
                     // be recorded as one instead of showing up as unexplained
                     // over-budget work.
                     PerfFrameItem(handleMs);
-                    ProfileDatagram(data, handlerStartTicks, receivedTicks);
+                    if (profileEnabled) ProfileDatagram(data, offset, count, handlerStartTicks, receivedTicks);
                     if (handleMs > perfWorstHandlerMs)
                     {
                         perfWorstHandlerMs = handleMs;
-                        perfWorstHandlerType = InnerMessageType(data);
+                        perfWorstHandlerType = innerType;
                     }
                     if (handleMs > 2.0 && slowHandlerSamples.Count < 8)
                         slowHandlerSamples.Add(handleMs.ToString("0.00") + "@0x"
-                            + InnerMessageType(data).ToString("X2") + " len=" + data.Length);
+                            + innerType.ToString("X2") + " len=" + count);
                     if (handleMs > 20.0 && Time.unscaledTime - slowPacketLogAt > 1.0f)
                     {
                         // Pathological handler only.  A low threshold is a
@@ -7978,20 +8029,22 @@ namespace EtgMultiplayer
                         // 1/s measurably inflates the receive p99 it is meant to
                         // explain (a 2ms threshold pushed it to ~5ms).
                         slowPacketLogAt = Time.unscaledTime;
-                        LogBoth("SLOW PACKET outer=0x" + (data.Length > 4 ? data[4].ToString("X2") : "??")
-                            + " inner=0x" + InnerMessageType(data).ToString("X2")
-                            + " len=" + data.Length + " ms=" + handleMs.ToString("0.00"));
-                    }
-                    if (receivedTransport == activeTransport && CanRecycleHandledDatagram(data))
-                    {
-                        IPacketRecycler recycler = receivedTransport as IPacketRecycler;
-                        if (recycler != null) recycler.RecycleReceivedPacket(received);
+                        LogBoth("SLOW PACKET outer=0x" + (count > 4 ? data[offset + 4].ToString("X2") : "??")
+                            + " inner=0x" + innerType.ToString("X2")
+                            + " len=" + count + " ms=" + handleMs.ToString("0.00"));
                     }
                     processed++;
                 }
             }
             catch (SocketException) { }
             catch (ObjectDisposedException) { }
+            finally
+            {
+                if (received != null)
+                {
+                    received.Release();
+                }
+            }
             if (socketsForReceive != null)
             {
                 // §8.3：这一帧真正从 native 读出来的条数（含还没交付、留在 staging 的那些）。
@@ -8006,9 +8059,12 @@ namespace EtgMultiplayer
             {
                 // R12：可读字节数也走 adapter。`udp.Available` 是唯一还能读到 socket 的地方，
                 // 留着它就等于留了一条绕过边界的路。
-                int left = udpTransport == null ? 0 : udpTransport.PendingBytes;
+                ILanDrainReceive hybrid = activeTransport as ILanDrainReceive;
+                int left = udpTransport == null || (hybrid != null && lanDrained && lanDrainOwner == hybrid)
+                    ? 0 : udpTransport.PendingBytes;
                 if (left > 0)
                 {
+                    if (hybrid != null) ProfileKernelPendingBytes(left);
                     pumpFramesWithLeftover++;
                     if (left > pumpLeftoverPeak) pumpLeftoverPeak = left;
                     if (left > pumpLeftoverEpochPeak) pumpLeftoverEpochPeak = left;
@@ -8020,13 +8076,6 @@ namespace EtgMultiplayer
             double frameReceiveMs = ProfileSeconds(profileClock.ElapsedTicks - pumpStartTicks) * 1000.0;
             PerfReceive(frameReceiveMs);
             if (frameReceiveMs > 2.5) perfSlowReceiveFrames++;
-        }
-
-        private static bool CanRecycleHandledDatagram(byte[] data)
-        {
-            if (data == null || data.Length <= 4) return false;
-            byte outer = data[4];
-            return outer == MsgWorldEnvelope || outer == MsgPlayerState || outer == MsgHeartbeat;
         }
 
         private void HandleWorldPacket(byte[] data, PeerHandle from)
@@ -8421,7 +8470,7 @@ namespace EtgMultiplayer
                     // W-1：客户端回报的本层 terminal 水位（12 字节定长，带 revision 校验）。
                     return DeathStreamWire.IsAck(data, ProtocolRevision);
                 case MsgEnemySpawn:
-                    return data.Length >= 9 && data[8] > 0 && data.Length >= 9 + data[8];
+                    return IsCompleteEnemySpawn(data, 0, data.Length);
                 case ProjectileDescriptorWire.MsgEnemyTerminalDefinition:
                     // R5: the descriptor carries its own revision and an exact
                     // length, so a truncated or foreign descriptor can never be
@@ -8436,15 +8485,7 @@ namespace EtgMultiplayer
                             out floor, out fingerprint, out error);
                     }
                 case ProjectileDescriptorCatalog.MsgTemplateCatalog:
-                    {
-                        ushort floor;
-                        int part, parts, total;
-                        uint fingerprint;
-                        List<ProjectileDescriptorWire2> entries;
-                        ProjectileDescriptorCatalog.CatalogError error;
-                        return ProjectileDescriptorCatalog.ValidateCatalogChunk(data, ProtocolRevision, out floor,
-                            out part, out parts, out total, out fingerprint, out entries, out error);
-                    }
+                    return ProjectileDescriptorCatalog.ValidateCatalogShape(data, 0, data.Length, ProtocolRevision);
                 case MsgPlayerState:
                     // F3: exact length - the pose sequence is part of the
                     // identity of a valid state packet under protocol 17.
@@ -8521,25 +8562,7 @@ namespace EtgMultiplayer
                 case MsgProjectileSnapshot:
                     return data.Length >= 12 && data[6] <= 24 && data.Length >= 12 + data[6] * ProjectileRecordSize;
                 case MsgProjectileRemove:
-                {
-                    if (data[6] != 1) return data[7] == 0 && data.Length == 8 + data[6] * 4;
-                    if (data.Length == 12) return (data[7] & 1) == 0;
-                    if (data.Length != 28 && data.Length != 44) return false;
-                    if (data.Length == 44 && (data[7] & 1) == 0) return false;
-                    if (data.Length == 28 && ((data[7] & 1) != 0 || (data[7] & 56) == 0)) return false;
-                    if ((data[7] & 56) != 0 || data.Length == 44)
-                        for (int offset = 12; offset < 28; offset += 4)
-                            if (!IsFinite(BitConverter.ToSingle(data, offset))) return false;
-                    if (data.Length == 44)
-                    {
-                        if ((data[7] & 56) == 0)
-                            for (int offset = 12; offset < 28; offset += 4)
-                                if (BitConverter.ToUInt32(data, offset) != 0) return false;
-                        for (int offset = 28; offset < 44; offset += 4)
-                            if (!IsFinite(BitConverter.ToSingle(data, offset))) return false;
-                    }
-                    return true;
-                }
+                    return IsCompleteProjectileRemoveRange(data, 0, data.Length);
                 case MsgPlayerShots:
                     return IsCompletePlayerShotPacket(data, false);
                 case MsgPlayerShotEnds:
@@ -8891,24 +8914,9 @@ namespace EtgMultiplayer
                         && data[7] == ProtocolRevision
                         && data.Length == CorpseBlastFxHeader + data[6] * CorpseBlastFxPointSize;
                 case MsgTableFlip:
-                    return data.Length == 32 && data[7] == ProtocolRevision && data[6] <= 1
-                        && (data[6] == 1 || (data[27] == 255
-                            ? BitConverter.ToUInt32(data, 28) == 0
-                            : data[27] <= MaxPeers && BitConverter.ToUInt32(data, 28) != 0));
+                    return IsCompleteTableFlipSlice(new PacketSlice(data));
                 case MsgEnvironmentState:
-                    if (data.Length >= RatTrapdoorWire.Header && data[25] == RatTrapdoorWire.EnvironmentKind)
-                        return RatTrapdoorWire.Valid(data, ProtocolRevision);
-                    if (data.Length == RatBossRoomWire.Size && data[25] == RatBossRoomWire.EnvironmentKind)
-                        return RatBossRoomWire.Valid(data, Magic, ProtocolRevision);
-                    return IsNpcPersonalVariantPacket(data) ? ValidNpcPersonalVariantPacket(data)
-                        : (data.Length == 40 || data.Length == BossRewardChestPacketSize
-                            && data[25] == EnvironmentChest && (data[27] & 8) != 0) && data[7] == ProtocolRevision
-                        && (data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision))
-                        && (data[25] != DemonFaceWaterWire.EnvironmentKind || DemonFaceWaterWire.Valid(data, ProtocolRevision))
-                        && (data[25] != NpcBlocknerWire.EnvironmentKind || NpcBlocknerWire.Valid(data, ProtocolRevision))
-                        && (data[25] != BigShotgunEnvironmentKind || ValidBigShotgunRequest(data, ProtocolRevision))
-                        && (data[25] != CrestDoorWire.EnvironmentKind
-                            || CrestDoorWire.IsCompletePacket(data, Magic, ProtocolRevision));
+                    return IsCompleteEnvironmentStateSlice(new PacketSlice(data));
                 case CrestOfferingWire.Message:
                     return data.Length >= CrestOfferingWire.Header && data.Length <= CrestOfferingWire.Header + 128;
                 case MsgGenAuthority:
@@ -9987,10 +9995,18 @@ namespace EtgMultiplayer
                 ProfileInvalidPacket(StateFrameCoalesceWire.Message);
                 return;
             }
+            DispatchStateCoalescedBatch(data, source, clientReceiving, count);
+        }
+
+        private void DispatchStateCoalescedBatch(byte[] data, PeerHandle source, bool clientReceiving, int count)
+        {
             for (int i = 0; i < count; i++)
             {
                 StateFrameCoalesceWire.CoalescedSubPacket slice = coalescedUnpackScratch[i];
-                bool borrow = EtgMultiplayerTransportPolicy.IsRealtimeState(slice.Opcode);
+                bool valid;
+                bool validated = TryValidatePacketShape(data, slice.Offset, slice.Length, slice.Opcode, out valid);
+                if (validated && !valid) continue;
+                bool borrow = validated && CanBorrowEnvelopeInner(slice.Opcode);
                 byte[] sub = borrow ? coalescedRealtimeBuffers[slice.Length] : null;
                 if (sub == null)
                 {
@@ -9998,7 +10014,7 @@ namespace EtgMultiplayer
                     if (borrow) coalescedRealtimeBuffers[slice.Length] = sub;
                 }
                 Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
-                if (!IsCompletePacket(sub)) continue;
+                if (!validated && !IsCompletePacket(sub)) continue;
                 if (clientReceiving) HandleWorldPacket(sub, source);
                 else HandleClientWorldPacket(sub, source);
             }
@@ -10958,6 +10974,7 @@ namespace EtgMultiplayer
 
         private void OnDestroy()
         {
+            ClearDeferredDatagrams();
             FlushFileLog();
             if (!applicationQuitting) ShutdownRecoveryWriter();
             OwnedAudioEmitter.DestroyPools(playerImpactEmitters, kickableKickAudioEmitters);

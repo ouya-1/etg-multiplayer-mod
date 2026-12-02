@@ -290,49 +290,52 @@ namespace EtgMultiplayer
             return order;
         }
 
-        private static bool ReadNode(byte[] data, int at, int length, out TrailNode node, out int consumed)
+        private static bool ReadNode(byte[] data, int at, int end, bool materialize, out TrailNode node, out int consumed)
         {
             node = null; consumed = 0;
-            if (at + RecordSize > length) return false;
+            if (end - at < RecordSize) return false;
             uint count = BitConverter.ToUInt32(data, at + 4);
             if (count > MaxPoints || BitConverter.ToUInt32(data, at + 12) > 1) return false;
             int total = RecordSize + (int)count * 12;
-            if (at + total > length) return false;
-            TrailNode value = new TrailNode {
-                Id = BitConverter.ToUInt32(data, at),
+            if (end - at < total) return false;
+            uint id = BitConverter.ToUInt32(data, at);
+            float startWidth = BitConverter.ToSingle(data, at + 16), endWidth = BitConverter.ToSingle(data, at + 20);
+            float multiplier = BitConverter.ToSingle(data, at + 24);
+            uint corners = BitConverter.ToUInt32(data, at + 28), caps = BitConverter.ToUInt32(data, at + 32);
+            uint alignment = BitConverter.ToUInt32(data, at + 36), texture = BitConverter.ToUInt32(data, at + 40);
+            if (!ValidNodeSettings(id, startWidth, endWidth, multiplier, corners, caps, alignment, texture)) return false;
+            TrailNode value = materialize ? new TrailNode {
+                Id = id,
                 MaterialIndex = BitConverter.ToUInt32(data, at + 8),
                 Enabled = BitConverter.ToUInt32(data, at + 12) != 0,
-                StartWidth = BitConverter.ToSingle(data, at + 16),
-                EndWidth = BitConverter.ToSingle(data, at + 20),
-                WidthMultiplier = BitConverter.ToSingle(data, at + 24),
-                NumCornerVertices = BitConverter.ToUInt32(data, at + 28),
-                NumCapVertices = BitConverter.ToUInt32(data, at + 32),
-                Alignment = BitConverter.ToUInt32(data, at + 36),
-                TextureMode = BitConverter.ToUInt32(data, at + 40),
-                WorldPoints = new float[count * 3] };
+                StartWidth = startWidth, EndWidth = endWidth, WidthMultiplier = multiplier,
+                NumCornerVertices = corners, NumCapVertices = caps, Alignment = alignment, TextureMode = texture,
+                WorldPoints = new float[count * 3] } : null;
             for (int p = 0; p < count; p++)
             {
                 int pat = at + RecordSize + p * 12;
                 float x = BitConverter.ToSingle(data, pat), y = BitConverter.ToSingle(data, pat + 4),
                     z = BitConverter.ToSingle(data, pat + 8);
                 if (!Finite(x, MaxWorld) || !Finite(y, MaxWorld) || !Finite(z, MaxWorld)) return false;
-                value.WorldPoints[p * 3] = x; value.WorldPoints[p * 3 + 1] = y; value.WorldPoints[p * 3 + 2] = z;
+                if (materialize)
+                { value.WorldPoints[p * 3] = x; value.WorldPoints[p * 3 + 1] = y; value.WorldPoints[p * 3 + 2] = z; }
             }
-            if (!ValidNode(value)) return false;
             node = value; consumed = total; return true;
+        }
+
+        private static bool ValidNodeSettings(uint id, float start, float end, float multiplier,
+            uint corners, uint caps, uint alignment, uint texture)
+        {
+            return id != 0 && Finite(start, MaxWidth) && Finite(end, MaxWidth) && Finite(multiplier, MaxWidthMultiplier)
+                && start >= 0f && end >= 0f && (start > 0f || end > 0f)
+                && corners <= MaxCapVertices && caps <= MaxCapVertices && alignment <= 1 && texture <= 3;
         }
 
         private static bool ValidNode(TrailNode node)
         {
-            if (node == null || node.Id == 0) return false;
-            if (node.WorldPoints == null || node.WorldPoints.Length % 3 != 0 || node.PointCount > MaxPoints) return false;
-            if (!Finite(node.StartWidth, MaxWidth) || !Finite(node.EndWidth, MaxWidth)) return false;
-            if (!Finite(node.WidthMultiplier, MaxWidthMultiplier)) return false;
-            if (node.StartWidth < 0f || node.EndWidth < 0f) return false;
-            if (node.StartWidth <= 0f && node.EndWidth <= 0f) return false;
-            if (node.NumCornerVertices > MaxCapVertices || node.NumCapVertices > MaxCapVertices) return false;
-            if (node.Alignment > 1) return false;                 // LineAlignment: 0/1
-            if (node.TextureMode > 3) return false;               // LineTextureMode: 0..3
+            if (node == null || node.WorldPoints == null || node.WorldPoints.Length % 3 != 0 || node.PointCount > MaxPoints
+                || !ValidNodeSettings(node.Id, node.StartWidth, node.EndWidth, node.WidthMultiplier,
+                    node.NumCornerVertices, node.NumCapVertices, node.Alignment, node.TextureMode)) return false;
             for (int p = 0; p < node.PointCount; p++)
             {
                 if (!Finite(node.WorldPoints[p * 3], MaxWorld)
@@ -342,13 +345,13 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static bool ReadTable(byte[] data, int at, int length, out string[] materials)
+        private static bool ReadTable(byte[] data, int at, int length, bool materialize, out string[] materials)
         {
             materials = null;
             if (at < 0 || at + 1 > length) return false;
             int count = data[at];
             if (count > MaxMaterials) return false;
-            string[] result = new string[count];
+            string[] result = materialize ? new string[count] : null;
             int cursor = at + 1;
             for (int i = 0; i < count; i++)
             {
@@ -356,7 +359,7 @@ namespace EtgMultiplayer
                 int byteLen = BitConverter.ToUInt16(data, cursor);
                 cursor += 2;
                 if (byteLen > MaxMaterialBytes || cursor + byteLen > length) return false;
-                result[i] = byteLen == 0 ? "" : System.Text.Encoding.UTF8.GetString(data, cursor, byteLen);
+                if (materialize) result[i] = byteLen == 0 ? "" : System.Text.Encoding.UTF8.GetString(data, cursor, byteLen);
                 cursor += byteLen;
             }
             if (cursor + 1 != length || data[cursor] != 0) return false;
@@ -369,41 +372,55 @@ namespace EtgMultiplayer
         public static bool TryReadChunk(byte[] data, byte revision, out Frame frame, out byte index,
             out byte count, out string[] materials)
         {
+            return TryReadChunk(data, 0, data == null ? 0 : data.Length, revision, true,
+                out frame, out index, out count, out materials);
+        }
+
+        internal static bool ValidChunkRange(byte[] data, int offset, int length, byte revision)
+        {
+            Frame frame; byte index, count; string[] materials;
+            return TryReadChunk(data, offset, length, revision, false, out frame, out index, out count, out materials);
+        }
+
+        private static bool TryReadChunk(byte[] data, int offset, int length, byte revision, bool materialize,
+            out Frame frame, out byte index, out byte count, out string[] materials)
+        {
             frame = null; index = 0; count = 0; materials = null;
-            if (data == null || data.Length < HeaderSize || data.Length > WireProtocol.MaxInnerPayload) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != Message
-                || data[5] != Variant || data[18] != revision || data[19] != 0
-                || (data[15] & ~1) != 0 || data[14] >= LevelCount) return false;
-            int total = BitConverter.ToUInt16(data, 6);
+            if (length < HeaderSize || length > WireProtocol.MaxInnerPayload) return false;
+            if (BitConverter.ToUInt32(data, offset) != WireProtocol.Magic || data[offset + 4] != Message
+                || data[offset + 5] != Variant || data[offset + 18] != revision || data[offset + 19] != 0
+                || (data[offset + 15] & ~1) != 0 || data[offset + 14] >= LevelCount) return false;
+            int total = BitConverter.ToUInt16(data, offset + 6);
             if (total > MaxTrails) return false;
-            index = data[16]; count = data[17];
+            index = data[offset + 16]; count = data[offset + 17];
             if (count == 0 || count > Math.Max(1, total) || index >= count
-                || BitConverter.ToUInt32(data, 8) == 0) return false;
-            int cursor = HeaderSize;
-            List<TrailNode> nodes = new List<TrailNode>();
-            int pointBytes = 0;
-            while (cursor < data.Length)
+                || BitConverter.ToUInt32(data, offset + 8) == 0) return false;
+            int cursor = offset + HeaderSize, end = offset + length;
+            List<TrailNode> nodes = materialize ? new List<TrailNode>() : null;
+            int pointBytes = 0, nodeCount = 0;
+            while (cursor < end)
             {
                 TrailNode node;
                 int consumed;
-                if (!ReadNode(data, cursor, data.Length, out node, out consumed)) break;
-                pointBytes += (int)node.PointCount * 12;
+                if (!ReadNode(data, cursor, end, materialize, out node, out consumed)) break;
+                pointBytes += consumed - RecordSize;
                 if (pointBytes > MaxPointBytes) return false;
-                nodes.Add(node);
+                if (materialize) nodes.Add(node);
+                nodeCount++;
                 cursor += consumed;
             }
             if (index == 0)
             {
                 string[] table;
-                if (!ReadTable(data, cursor, data.Length, out table)) return false;
+                if (!ReadTable(data, cursor, end, materialize, out table)) return false;
                 materials = table;
             }
-            else if (cursor != data.Length) return false;
-            if (nodes.Count > total) return false;
-            if (count == 1 && nodes.Count != total) return false;
-            frame = new Frame { Level = data[14], Enemy = BitConverter.ToUInt16(data, 12),
-                Sequence = BitConverter.ToUInt32(data, 8), Visible = (data[15] & 1) != 0,
-                Trails = nodes.ToArray() };
+            else if (cursor != end) return false;
+            if (nodeCount > total || (count == 1 && nodeCount != total)) return false;
+            if (materialize)
+                frame = new Frame { Level = data[offset + 14], Enemy = BitConverter.ToUInt16(data, offset + 12),
+                    Sequence = BitConverter.ToUInt32(data, offset + 8), Visible = (data[offset + 15] & 1) != 0,
+                    Trails = nodes.ToArray() };
             return true;
         }
 

@@ -89,7 +89,7 @@ Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $out 'audit_live_2
 $extracted = Join-Path $out 'ProductMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
 $exe = Join-Path $out 'Live20260929Round2Audit.exe'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $ledgerCopy 2>&1 |
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $ledgerCopy (Join-Path $SourceRoot 'src/EtgMultiplayerPacketSlice.cs') 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'Audit compilation failed.' }
 & $exe 2>&1 | Tee-Object -FilePath (Join-Path $out 'witnesses.log')

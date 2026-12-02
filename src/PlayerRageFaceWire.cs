@@ -45,22 +45,27 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || (packet[4] != StateMessage && packet[4] != EventMessage) || packet[5] > 3 || packet[6] != revision
-                || (packet[7] & ~127) != 0 || BitConverter.ToUInt32(packet, 16) == 0) return false;
-            if ((packet[7] & Alive) == 0) return packet.Length == HeaderSize && packet[7] == 0;
-            if (packet.Length != StateSize || packet[22] > 31 || packet[23] != 0) return false;
-            ushort sprite = BitConverter.ToUInt16(packet, 20), clip = BitConverter.ToUInt16(packet, 92);
-            ushort animationFrame = BitConverter.ToUInt16(packet, 94);
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || (packet[start + 4] != StateMessage && packet[start + 4] != EventMessage) || packet[start + 5] > 3 || packet[start + 6] != revision
+                || (packet[start + 7] & ~127) != 0 || BitConverter.ToUInt32(packet, start + 16) == 0) return false;
+            if ((packet[start + 7] & Alive) == 0) return packetLength == HeaderSize && packet[start + 7] == 0;
+            if (packetLength != StateSize || packet[start + 22] > 31 || packet[start + 23] != 0) return false;
+            ushort sprite = BitConverter.ToUInt16(packet, start + 20), clip = BitConverter.ToUInt16(packet, start + 92);
+            ushort animationFrame = BitConverter.ToUInt16(packet, start + 94);
             if (sprite < 190 || sprite > 205 || (clip != ushort.MaxValue && clip != 25 && clip != 26)
                 || (clip == 25 && animationFrame >= 11) || (clip == 26 && animationFrame >= 5)
                 || (clip == ushort.MaxValue && animationFrame != 0)) return false;
             for (int offset = 32; offset <= 80; offset += 4)
             {
-                float value = BitConverter.ToSingle(packet, offset);
+                float value = BitConverter.ToSingle(packet, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
-            float depth = BitConverter.ToSingle(packet, 88);
+            float depth = BitConverter.ToSingle(packet, start + 88);
             return !float.IsNaN(depth) && !float.IsInfinity(depth);
         }
 

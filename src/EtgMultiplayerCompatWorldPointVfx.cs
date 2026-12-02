@@ -510,43 +510,48 @@ namespace EtgMultiplayer
         /// </summary>
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize + RecordFixedSize + 1
-                || data.Length > WireProtocol.MaxInnerPayload)
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int start, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize + RecordFixedSize + 1
+                || packetLength > WireProtocol.MaxInnerPayload)
                 return false;
-            if (ReadUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message
-                || data[7] != revision
-                || data[6] > MaxOwnerSlot)
+            if (ReadUInt32(data, start) != WireProtocol.Magic
+                || data[start + 4] != Message
+                || data[start + 7] != revision
+                || data[start + 6] > MaxOwnerSlot)
                 return false;
-            int count = data[5];
+            int count = data[start + 5];
             if (count < 1 || count > MaxRecords)
                 return false;
             int cursor = HeaderSize;
             for (int i = 0; i < count; i++)
             {
-                if (cursor > data.Length - RecordFixedSize)
+                if (cursor > packetLength - RecordFixedSize)
                     return false;
-                if (data[cursor + 21] != 0 || data[cursor + 22] != 0 || data[cursor + 23] != 0)
+                if (data[start + cursor + 21] != 0 || data[start + cursor + 22] != 0 || data[start + cursor + 23] != 0)
                     return false;
-                uint seq = ReadUInt32(data, cursor);
+                uint seq = ReadUInt32(data, start + cursor);
                 if (seq == 0) return false;
-                float x = ReadSingle(data, cursor + 4);
-                float y = ReadSingle(data, cursor + 8);
-                float z = ReadSingle(data, cursor + 12);
-                float rotZ = ReadSingle(data, cursor + 16);
+                float x = ReadSingle(data, start + cursor + 4);
+                float y = ReadSingle(data, start + cursor + 8);
+                float z = ReadSingle(data, start + cursor + 12);
+                float rotZ = ReadSingle(data, start + cursor + 16);
                 if (!IsValidCoordinate(x) || !IsValidCoordinate(y) || !IsValidCoordinate(z) || !IsFinite(rotZ))
                     return false;
-                int keyLen = data[cursor + 20];
+                int keyLen = data[start + cursor + 20];
                 if (keyLen < 1 || keyLen > MaxKeyBytes)
                     return false;
                 int keyOffset = cursor + RecordFixedSize;
-                if (keyOffset > data.Length - keyLen)
+                if (keyOffset > packetLength - keyLen)
                     return false;
-                if (!IsValidStableKeyBytes(data, keyOffset, keyLen))
+                if (!IsValidStableKeyBytes(data, start + keyOffset, keyLen))
                     return false;
                 cursor = keyOffset + keyLen;
             }
-            return cursor == data.Length;
+            return cursor == packetLength;
         }
 
         public static bool TryRead(byte[] data, byte revision, out byte ownerSlot, out Record[] records)

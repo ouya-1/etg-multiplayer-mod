@@ -34,15 +34,20 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+            return ValidSlice(new PacketSlice(packet), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice packet, byte revision)
+        {
+            if (packet.Length != Size || packet.ReadUInt32(0) != WireProtocol.Magic
                 || packet[4] != Message || packet[5] > 3 || packet[6] > 1 || packet[7] != revision
-                || BitConverter.ToUInt32(packet, 8) == 0) return false;
+                || packet.ReadUInt32(8) == 0) return false;
             for (int offset = 12; offset < Size; offset += 4)
             {
-                float value = BitConverter.ToSingle(packet, offset);
+                float value = packet.ReadSingle(offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
-            return BitConverter.ToSingle(packet, 24) >= 0f;
+            return packet.ReadSingle(24) >= 0f;
         }
 
         public static PlayerArmorDropEvent Read(byte[] packet)

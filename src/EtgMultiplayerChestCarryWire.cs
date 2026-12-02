@@ -319,18 +319,28 @@ namespace EtgMultiplayer
 
         public static bool ValidateCarry(byte[] data)
         {
+            return ValidateCarrySlice(new PacketSlice(data));
+        }
+
+        internal static bool ValidateCarrySlice(PacketSlice data)
+        {
             byte slot;
             uint token;
             List<Record> records;
-            return ReadCarry(data, out slot, out token, out records);
+            return ReadCarrySlice(data, false, out slot, out token, out records);
         }
 
         public static bool ReadCarry(byte[] data, out byte slot, out uint token, out List<Record> records)
         {
+            return ReadCarrySlice(new PacketSlice(data), true, out slot, out token, out records);
+        }
+
+        private static bool ReadCarrySlice(PacketSlice data, bool decode, out byte slot, out uint token, out List<Record> records)
+        {
             slot = 0;
             token = 0u;
             records = null;
-            if (data == null || data.Length < CarryHeaderSize) return false;
+            if (data.Length < CarryHeaderSize) return false;
             if (data[RevisionOffset] != WireProtocol.Revision) return false;
             byte count = data[CarryCountOffset];
             if (count < 1 || count > CarryMaxCount) return false;
@@ -338,9 +348,9 @@ namespace EtgMultiplayer
             if (data.Length != CarryHeaderSize + CarryRecordSize * count) return false;
             if (data[SlotOffset] > MaxSlots) return false;
             slot = data[SlotOffset];
-            token = BitConverter.ToUInt32(data, TokenOffset);
+            token = data.ReadUInt32(TokenOffset);
             if (token == 0u) return false;
-            List<Record> list = new List<Record>(count);
+            List<Record> list = decode ? new List<Record>(count) : null;
             for (int i = 0; i < count; i++)
             {
                 int at = CarryRecordOffset + CarryRecordSize * i;
@@ -348,13 +358,13 @@ namespace EtgMultiplayer
                 record.quality = unchecked((sbyte)data[at + RecordQualityOffset]);
                 record.flags = (byte)(data[at + RecordFlagsOffset] & FlagMask);
                 record.pad = (byte)(data[at + RecordPadOffset] & PadMask);
-                record.x = BitConverter.ToSingle(data, at + RecordXYOffset);
-                record.y = BitConverter.ToSingle(data, at + RecordXYOffset + 4);
-                record.sourceId = BitConverter.ToInt32(data, at + RecordSourceIdOffset);
-                record.sourceFloor = BitConverter.ToInt32(data, at + RecordSourceFloorOffset);
+                record.x = data.ReadSingle(at + RecordXYOffset);
+                record.y = data.ReadSingle(at + RecordXYOffset + 4);
+                record.sourceId = data.ReadInt32(at + RecordSourceIdOffset);
+                record.sourceFloor = data.ReadInt32(at + RecordSourceFloorOffset);
                 if (!IsUsableRecord(record)) return false;
                 if (record.sourceId != 0 && count != 1) return false;
-                list.Add(record);
+                if (decode) list.Add(record);
             }
             records = list;
             return true;
@@ -386,21 +396,32 @@ namespace EtgMultiplayer
 
         public static bool ValidateCarryAck(byte[] data)
         {
+            return ValidateCarryAckSlice(new PacketSlice(data));
+        }
+
+        internal static bool ValidateCarryAckSlice(PacketSlice data)
+        {
             uint token;
             byte status, reason;
             List<Record> records;
-            return ReadAck(data, out token, out status, out reason, out records);
+            return ReadAckSlice(data, false, out token, out status, out reason, out records);
         }
 
         public static bool ReadAck(byte[] data, out uint token, out byte status, out byte reason, out List<Record> records)
+        {
+            return ReadAckSlice(new PacketSlice(data), true, out token, out status, out reason, out records);
+        }
+
+        private static bool ReadAckSlice(PacketSlice data, bool decode, out uint token, out byte status, out byte reason,
+            out List<Record> records)
         {
             token = 0u;
             status = 0;
             reason = 0;
             records = null;
-            if (data == null || data.Length < AckSize) return false;
+            if (data.Length < AckSize) return false;
             if (data[RevisionOffset] != WireProtocol.Revision) return false;
-            token = BitConverter.ToUInt32(data, TokenOffset);
+            token = data.ReadUInt32(TokenOffset);
             if (token == 0u) return false;
             status = data[AckStatusOffset];
             if (status < AckRegistered || status > AckRejected) return false;
@@ -408,7 +429,7 @@ namespace EtgMultiplayer
             int count = data[CarryCountOffset];
             if (count > CarryMaxCount || data.Length != AckSize + AckRecordSize * count
                 || (status == AckRegistered && count == 0) || (status == AckRejected && count != 0)) return false;
-            List<Record> accepted = new List<Record>(count);
+            List<Record> accepted = decode ? new List<Record>(count) : null;
             for (int index = 0; index < count; index++)
             {
                 int offset = AckSize + AckRecordSize * index;
@@ -417,7 +438,7 @@ namespace EtgMultiplayer
                 if (!IsKnownQuality(record.quality)) return false;
                 record.flags = (byte)(data[offset + 1] & FlagMask);
                 record.pad = (byte)(data[offset + 2] & PadMask);
-                accepted.Add(record);
+                if (decode) accepted.Add(record);
             }
             records = accepted;
             return true;
@@ -454,40 +475,50 @@ namespace EtgMultiplayer
 
         public static bool ValidateCarryRemove(byte[] data)
         {
+            return ValidateCarryRemoveSlice(new PacketSlice(data));
+        }
+
+        internal static bool ValidateCarryRemoveSlice(PacketSlice data)
+        {
             uint token;
             List<RemoveRecord> entries;
-            return ReadRemove(data, out token, out entries);
+            return ReadRemoveSlice(data, false, out token, out entries);
         }
 
         public static bool ReadRemove(byte[] data, out uint token, out List<RemoveRecord> entries)
         {
+            return ReadRemoveSlice(new PacketSlice(data), true, out token, out entries);
+        }
+
+        private static bool ReadRemoveSlice(PacketSlice data, bool decode, out uint token, out List<RemoveRecord> entries)
+        {
             token = 0u;
             entries = null;
-            if (data == null || data.Length < RemoveHeaderSize) return false;
+            if (data.Length < RemoveHeaderSize) return false;
             if (data[RevisionOffset] != WireProtocol.Revision) return false;
             if (data[SlotOffset] > MaxSlots) return false;
             byte count = data[RemoveCountOffset];
             if (count < 1 || count > RemoveMaxCount) return false;
             if (data.Length != RemoveHeaderSize + RemoveRecordSize * count) return false;
-            token = BitConverter.ToUInt32(data, TokenOffset);
+            token = data.ReadUInt32(TokenOffset);
             if (token == 0u) return false;
-            List<RemoveRecord> list = new List<RemoveRecord>(count);
+            List<RemoveRecord> list = decode ? new List<RemoveRecord>(count) : null;
             for (int i = 0; i < count; i++)
             {
                 int at = RemoveRecordOffset + RemoveRecordSize * i;
                 RemoveRecord entry = new RemoveRecord();
-                entry.ordinal = BitConverter.ToUInt16(data, at + RemoveRecordOrdinalOffset);
-                entry.x = BitConverter.ToSingle(data, at + RemoveRecordXYOffset);
-                entry.y = BitConverter.ToSingle(data, at + RemoveRecordXYOffset + 4);
+                entry.ordinal = data.ReadUInt16(at + RemoveRecordOrdinalOffset);
+                entry.x = data.ReadSingle(at + RemoveRecordXYOffset);
+                entry.y = data.ReadSingle(at + RemoveRecordXYOffset + 4);
                 entry.quality = unchecked((sbyte)data[at + RemoveRecordQualityOffset]);
                 entry.flags = (byte)(data[at + RemoveRecordFlagsOffset] & FlagMask);
                 entry.pad = (byte)(data[at + RemoveRecordPadOffset] & PadMask);
-                entry.floor = BitConverter.ToInt32(data, at + RemoveRecordFloorOffset);
+                entry.floor = data.ReadInt32(at + RemoveRecordFloorOffset);
                 if (entry.ordinal >= RemoveMaxCount) return false;
                 if (entry.floor < 0) return false;
                 if (!IsKnownQuality(entry.quality)) return false;
                 if (!IsCell(entry.x) || !IsCell(entry.y)) return false;
-                list.Add(entry);
+                if (decode) list.Add(entry);
             }
             entries = list;
             return true;

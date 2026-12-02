@@ -215,10 +215,15 @@ namespace EtgMultiplayer
 
         private static bool IsCompleteRocketPacket(byte[] packet)
         {
+            return IsCompleteRocketPacketSlice(new PacketSlice(packet));
+        }
+
+        private static bool IsCompleteRocketPacketSlice(PacketSlice packet)
+        {
             return packet.Length >= RocketHeaderSize && packet[7] == ProtocolRevision
-                && BitConverter.ToUInt16(packet, 68) > 0 && BitConverter.ToUInt16(packet, 68) <= 96
-                && (BitConverter.ToUInt16(packet, 70) == 0 || BitConverter.ToUInt16(packet, 70) == 32)
-                && packet.Length == RocketHeaderSize + BitConverter.ToUInt16(packet, 68) + BitConverter.ToUInt16(packet, 70);
+                && packet.ReadUInt16(68) > 0 && packet.ReadUInt16(68) <= 96
+                && (packet.ReadUInt16(70) == 0 || packet.ReadUInt16(70) == 32)
+                && packet.Length == RocketHeaderSize + packet.ReadUInt16(68) + packet.ReadUInt16(70);
         }
 
         private static RocketFrame ReadRocketPacket(byte[] packet)

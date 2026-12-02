@@ -212,7 +212,7 @@ namespace EtgMultiplayer
             if (id == 0 || pendingProjectileContacts.ContainsKey(id) || pendingProjectileContacts.Count >= 512) return;
             byte[] packet = BuildPacket(MsgProjectileContact, mySlot, Vector3.zero);
             packet[6] = (byte)(killedEarly ? 1 : 0);
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            ProjectileWire.WriteUInt32(packet, 8, id);
             PendingProjectileContact pending = new PendingProjectileContact();
             pending.packet = WrapWorldPacket(packet);
             if (pending.packet == null) { pendingContactsDroppedNoSession++; return; }
@@ -231,7 +231,7 @@ namespace EtgMultiplayer
                 projectileContactsAccepted++;
             }
             byte[] ack = BuildPacket(MsgProjectileContactAck, 0, Vector3.zero);
-            Array.Copy(BitConverter.GetBytes(id), 0, ack, 8, 4);
+            ProjectileWire.WriteUInt32(ack, 8, id);
             SendWorldPacket(ack, source);
         }
 
@@ -345,7 +345,7 @@ namespace EtgMultiplayer
         private byte[] BuildVitalsReportPacket(int slot)
         {
             byte[] packet = new byte[20 + VitalsRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgVitalsReport;
             packet[5] = (byte)slot;
             // 本机自己那一槽：发送前把装备读成当下的真实值（只有本机读得到自己的背包）。
@@ -357,9 +357,9 @@ namespace EtgMultiplayer
                 vitalsReportPage = 0;
             }
             WriteVitalsNetworkRecord(packet, 8, slot, localVitals, 0);
-            Array.Copy(BitConverter.GetBytes(localDownAnchor.x), 0, packet, 8 + VitalsRecordSize, 4);
-            Array.Copy(BitConverter.GetBytes(localDownAnchor.y), 0, packet, 12 + VitalsRecordSize, 4);
-            Array.Copy(BitConverter.GetBytes(localGhostSpeed), 0, packet, 16 + VitalsRecordSize, 4);
+            ProjectileWire.WriteSingle(packet, 8 + VitalsRecordSize, localDownAnchor.x);
+            ProjectileWire.WriteSingle(packet, 12 + VitalsRecordSize, localDownAnchor.y);
+            ProjectileWire.WriteSingle(packet, 16 + VitalsRecordSize, localGhostSpeed);
             return packet;
         }
 
@@ -480,17 +480,21 @@ namespace EtgMultiplayer
             // 不会出现非零保留位，那几位可以安全留给未来。长度不变 ⇒ 旧端读作 0 ⇒ 不升版。
             packet[offset + MeterWire.StatusOffsetInCore] =
                 MeterWire.Mask(vitals == null ? (byte)0 : vitals.statusBits);
-            Array.Copy(BitConverter.GetBytes(vitals.sequence), 0, packet, offset + 4, 4);
-            Array.Copy(BitConverter.GetBytes(vitals.health), 0, packet, offset + 8, 4);
-            Array.Copy(BitConverter.GetBytes(vitals.maximum), 0, packet, offset + 12, 4);
-            Array.Copy(BitConverter.GetBytes(vitals.armor), 0, packet, offset + 16, 4);
-            Array.Copy(BitConverter.GetBytes(vitals.damageTaken), 0, packet, offset + 20, 8);
-            Array.Copy(BitConverter.GetBytes(vitals.armorLost), 0, packet, offset + 28, 8);
-            Array.Copy(BitConverter.GetBytes(vitals.deaths), 0, packet, offset + 36, 4);
-            Array.Copy(BitConverter.GetBytes(vitals.hitboxOffset.x), 0, packet, offset + 40, 4);
-            Array.Copy(BitConverter.GetBytes(vitals.hitboxOffset.y), 0, packet, offset + 44, 4);
-            Array.Copy(BitConverter.GetBytes(vitals.hitboxSize.x), 0, packet, offset + 48, 4);
-            Array.Copy(BitConverter.GetBytes(vitals.hitboxSize.y), 0, packet, offset + 52, 4);
+            ProjectileWire.WriteUInt32(packet, offset + 4, vitals.sequence);
+            ProjectileWire.WriteSingle(packet, offset + 8, vitals.health);
+            ProjectileWire.WriteSingle(packet, offset + 12, vitals.maximum);
+            ProjectileWire.WriteSingle(packet, offset + 16, vitals.armor);
+            ulong damageBits = unchecked((ulong)BitConverter.DoubleToInt64Bits(vitals.damageTaken));
+            ulong armorBits = unchecked((ulong)BitConverter.DoubleToInt64Bits(vitals.armorLost));
+            ProjectileWire.WriteUInt32(packet, offset + 20, unchecked((uint)damageBits));
+            ProjectileWire.WriteUInt32(packet, offset + 24, (uint)(damageBits >> 32));
+            ProjectileWire.WriteUInt32(packet, offset + 28, unchecked((uint)armorBits));
+            ProjectileWire.WriteUInt32(packet, offset + 32, (uint)(armorBits >> 32));
+            ProjectileWire.WriteUInt32(packet, offset + 36, unchecked((uint)vitals.deaths));
+            ProjectileWire.WriteSingle(packet, offset + 40, vitals.hitboxOffset.x);
+            ProjectileWire.WriteSingle(packet, offset + 44, vitals.hitboxOffset.y);
+            ProjectileWire.WriteSingle(packet, offset + 48, vitals.hitboxSize.x);
+            ProjectileWire.WriteSingle(packet, offset + 52, vitals.hitboxSize.y);
         }
 
         // 核心记录的读法（恢复握手回包）。校验与 `ReadVitalsRecord` 相同，只是不碰装备区：
@@ -769,10 +773,10 @@ namespace EtgMultiplayer
                 int page = vitalsSnapshotPage % pages;
                 vitalsSnapshotPage = (page + 1) % pages;
                 byte[] packet = new byte[12 + playerVitals.Count * VitalsRecordSize];
-                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                ProjectileWire.WriteUInt32(packet, 0, Magic);
                 packet[4] = MsgVitalsSnapshot;
                 packet[6] = (byte)playerVitals.Count;
-                Array.Copy(BitConverter.GetBytes(vitalsRevision), 0, packet, 8, 4);
+                ProjectileWire.WriteUInt32(packet, 8, vitalsRevision);
                 int index = 0;
                 foreach (KeyValuePair<int, PlayerVitals> entry in playerVitals)
                 {

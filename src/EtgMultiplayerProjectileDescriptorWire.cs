@@ -52,13 +52,19 @@ namespace EtgMultiplayer
         public static bool ValidateTerminalDefinition(byte[] data, byte revision, out ushort owner, out uint catalogId,
             out uint fingerprint, out DescriptorError error)
         {
+            return ValidateTerminalDefinitionRange(data, 0, data == null ? 0 : data.Length, revision, out owner, out catalogId, out fingerprint, out error);
+        }
+
+        internal static bool ValidateTerminalDefinitionRange(byte[] data, int start, int packetLength, byte revision, out ushort owner, out uint catalogId,
+            out uint fingerprint, out DescriptorError error)
+        {
             owner = 0; catalogId = 0; fingerprint = 0;
-            if (data == null || data.Length != TerminalDefinitionSize) { error = DescriptorError.NullOrShort; return false; }
-            if (data[4] != MsgEnemyTerminalDefinition) { error = DescriptorError.WrongType; return false; }
-            if (data[5] != revision) { error = DescriptorError.WrongRevision; return false; }
-            owner = BitConverter.ToUInt16(data, 6);
-            catalogId = BitConverter.ToUInt32(data, 8);
-            fingerprint = BitConverter.ToUInt32(data, 12);
+            if (data == null || packetLength != TerminalDefinitionSize) { error = DescriptorError.NullOrShort; return false; }
+            if (data[start + 4] != MsgEnemyTerminalDefinition) { error = DescriptorError.WrongType; return false; }
+            if (data[start + 5] != revision) { error = DescriptorError.WrongRevision; return false; }
+            owner = BitConverter.ToUInt16(data, start + 6);
+            catalogId = BitConverter.ToUInt32(data, start + 8);
+            fingerprint = BitConverter.ToUInt32(data, start + 12);
             if (catalogId == 0) { error = DescriptorError.CatalogId; return false; }
             error = DescriptorError.None;
             return true;

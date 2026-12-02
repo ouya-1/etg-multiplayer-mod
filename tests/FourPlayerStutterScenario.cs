@@ -3308,7 +3308,7 @@ public sealed partial class FourPlayerScenario
         stutterSendTo = typeof(EtgMultiplayerPlugin).GetMethod("SendTo", Hidden);
         stutterBroadcastWorld = typeof(EtgMultiplayerPlugin).GetMethod("BroadcastWorldPacket", Hidden);
         Harmony harmony = new Harmony("com.local.etg.multiplayer.fourtest.stutter");
-        harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("HandlePacket", Hidden),
+        harmony.Patch(HandlePacketMethod(),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("BlockStutterIncoming")));
         harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("SendTo", Hidden),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("BlockStutterOutgoing")));

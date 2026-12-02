@@ -31,6 +31,9 @@ if (!$BaselineRevision -and $status.Contains('private void DropEnemyFlash(')) {
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 foreach ($match in [regex]::Matches($status, '(?ms)^        private (?:static readonly|readonly|const) [^;]+;|^        private (?:float|bool|long|int|uint) [^;\r\n(]+;|^        private sealed class \w+\s*\{.*?^        \}')) { $pieces.Add($match.Value) }
+if ($status.Contains('ValidEnemyStatusPacketSlice(')) {
+    $pieces.Add([regex]::Match($status, '(?ms)^        private static bool ValidEnemyStatusPacketSlice\([^)]*\).*?^        \}').Value)
+}
 foreach ($name in @('ReadEnemyStatus', 'TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus', 'ReceiveEnemyFlashSequence', 'FlashSeqOf', 'TickEnemyFlash', 'ApplyEnemyStatusToActor', 'SyncMirrorOverrideMaterial', 'StatusEffectFor', 'SyncEnemyStatusVfx', 'TickBurningSparks', 'DropEnemyStatusVfx', 'DeferEnemyStatus', 'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState', 'RestoreEnemyFlash', 'ValidEnemyStatusPacket', 'DropEnemyFlash', 'AddEnemyFlashSprite', 'SyncRegisteredEnemyStatusBodies')) {
     $found = [regex]::Matches($status, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\)[^\r\n]*\r?\n        \{.*?^        \}')
     if ($found.Count -eq 0 -and $name -in @('RestoreEnemyFlash', 'ValidEnemyStatusPacket', 'DropEnemyFlash', 'AddEnemyFlashSprite', 'SyncRegisteredEnemyStatusBodies')) { continue }
@@ -103,6 +106,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $run 'Status1288.exe'
 $entry = if ($IndependentFlashChecks) { 'EtgMultiplayer.EnemyIndependentFlashEntry' } elseif ($AllocationChecks) { 'EtgMultiplayer.EnemyStatusAllocationEntry' } else { 'EtgMultiplayer.EnemyStatusRegressionEntry' }
 [string[]]$extraSources = if ($IndependentFlashChecks) { @(Join-Path $PSScriptRoot 'EnemyIndependentFlashTests.cs') } elseif ($AllocationChecks) { @(Join-Path $PSScriptRoot 'EnemyStatusAllocationTests.cs') } else { @() }
+if ($status.Contains('ValidEnemyStatusPacketSlice(')) { $extraSources += Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs' }
 $fixturePath = Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs'
 if ($IndependentFlashChecks) {
     if (!$NativeRoot) { throw 'NATIVE_ROOT_REQUIRED_FOR_REGISTRATION_METHOD' }

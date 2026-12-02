@@ -59,12 +59,17 @@ namespace EtgMultiplayer
 
         internal static bool Validate(byte[] packet)
         {
-            if (packet == null || packet.Length < Header || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+            return ValidateSlice(new PacketSlice(packet));
+        }
+
+        internal static bool ValidateSlice(PacketSlice packet)
+        {
+            if (packet.Length < Header || packet.Length > WireProtocol.MaxInnerPayload
+                || packet.ReadUInt32(0) != WireProtocol.Magic
                 || packet[4] != Message || packet[5] != WireProtocol.Revision
-                || packet[6] != 0 || packet[7] != 0 || BitConverter.ToUInt64(packet, 8) == 0) return false;
-            int size = BitConverter.ToInt32(packet, 16), offset = BitConverter.ToInt32(packet, 20);
-            int floor = BitConverter.ToInt32(packet, 24);
+                || packet[6] != 0 || packet[7] != 0 || packet.ReadUInt64(8) == 0) return false;
+            int size = packet.ReadInt32(16), offset = packet.ReadInt32(20);
+            int floor = packet.ReadInt32(24);
             return size >= 54 && size <= MaxBytes && offset >= 0 && offset < size && offset % Chunk == 0
                 && floor >= 1 && floor <= ushort.MaxValue
                 && packet.Length == Header + Math.Min(Chunk, size - offset);

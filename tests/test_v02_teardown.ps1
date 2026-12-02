@@ -11,6 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
@@ -60,11 +61,12 @@ foreach ($name in @('InstallSteamSocketsBackend', 'UninstallSteamSocketsBackend'
 # ---- 抽取发送路径方法（tests/SendBoundaryTests.cs 的 D01-D06 依赖它们） ----
 $modPath = Join-Path $root 'src/EtgMultiplayerMod.cs'
 $modText = Get-Content -LiteralPath $modPath -Raw -Encoding UTF8
-foreach ($name in @('SendTo', 'TrySendTo', 'InnerTypeOf', 'ChannelIdOf')) {
+foreach ($name in @('SendTo', 'TrySendTo', 'ChannelIdOf')) {
     $body = Get-One 'src/EtgMultiplayerMod.cs' $modText $name
     $body = [regex]::Replace($body, '(?m)^        private ', '        internal ')
     $pieces.Add($body)
 }
+foreach ($node in (Get-FixtureInnerTypeOverloads $modText)) { $pieces.Add($node.ToString()) }
 
 # ---- 抽取 tracker 的生产清理漏斗（退房 / ClearPeerState / OnDestroy 都经它） ----
 $goopPath = Join-Path $root 'src/EtgMultiplayerGoopBaseline.cs'

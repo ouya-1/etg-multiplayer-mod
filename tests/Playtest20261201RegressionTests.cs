@@ -70,11 +70,12 @@ public static class Playtest20261201RegressionTests
 
         // #2085: Hot-path pooling & dirty gating wiring in Mod / World / Projectiles / Meduzi.
         Check(world.Contains("private readonly byte[][] envelopeBorrowBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];")
-            && world.Contains("ShotRecordLayout.ExpandInto(packet, innerType, inner);"),
+            && world.Contains("inner = BorrowEnvelopeInnerBuffer(expandedLength);")
+            && world.Contains("ShotRecordLayout.ExpandIntoAt(packet, innerOffset, envelope.InnerLength, innerType, inner);"),
             "#2085 HandleWorldEnvelope borrows buffers and calls ExpandInto");
-        Check(mod.Contains("if (receivedTransport == activeTransport && CanRecycleHandledDatagram(data))")
-            && mod.Contains("recycler.RecycleReceivedPacket(received);"),
-            "#2085 PumpReceive recycles eligible immediately-handled datagrams");
+        Check(mod.Contains("HandlePacket(data, offset, count, from);")
+            && mod.Contains("received.Release();") && mod.Contains("deferred.Packet.Release();"),
+            "#2096 PumpReceive dispatches valid bytes and returns immediate and deferred leases");
         Check(mod.Contains("Math.Abs(state.actor.GetInstanceID()) & 31")
             && mod.Contains("if (spr != null && spr.FlipX != st.flip) spr.FlipX = st.flip;"),
             "#2085 Staggered enemy visibility refresh and guarded FlipX");
@@ -127,9 +128,9 @@ public static class Playtest20261201RegressionTests
     private static void TestReceivedPacketPoolAndHybridRouter()
     {
         ReceivedPacketPool pool = new ReceivedPacketPool();
-        ReceivedPacket first = pool.Rent(128);
+        ReceivedPacket first = pool.Rent(113);
         byte[] firstBuf = first.buffer;
-        Check(firstBuf != null && firstBuf.Length == 128, "#2085 Rent gives exact buffer size");
+        Check(firstBuf != null && firstBuf.Length == 128 && first.count == 113, "#2096 Rent keeps valid length distinct from capacity");
         first.sender = new System.Net.IPEndPoint(0x0100007fL, 7777);
         first.count = 64;
         first.connectionToken = 999UL;
@@ -138,26 +139,27 @@ public static class Playtest20261201RegressionTests
         Check(first.buffer == null && first.sender == null && first.connectionToken == 0UL && first.lane == 0,
             "#2085 RecycleReceivedPacket scrubs all fields and detaches buffer");
 
-        ReceivedPacket second = pool.Rent(128);
+        ReceivedPacket second = pool.Rent(121);
         Check(object.ReferenceEquals(first, second) && object.ReferenceEquals(firstBuf, second.buffer),
-            "#2085 Rent reuses pooled ReceivedPacket and exact-size byte[]");
+            "#2096 Rent reuses the same bucket across nearby lengths");
         pool.RecycleReceivedPacket(second);
 
-        // Verify per-size bucket cap (4) and total pool cap (64).
-        ReceivedPacket[] held = new ReceivedPacket[8];
-        for (int i = 0; i < 8; i++) held[i] = pool.Rent(200);
-        for (int i = 0; i < 8; i++) pool.RecycleReceivedPacket(held[i]);
-        int reused = 0;
-        byte[][] bufs = new byte[8][];
-        for (int i = 0; i < 8; i++)
+        ReceivedPacket[] held = new ReceivedPacket[40];
+        var initial = new System.Collections.Generic.HashSet<byte[]>();
+        for (int index = 0; index < held.Length; index++)
         {
-            ReceivedPacket p = pool.Rent(200);
-            bufs[i] = p.buffer;
+            held[index] = pool.Rent(200);
+            initial.Add(held[index].buffer);
         }
-        for (int i = 0; i < 4; i++)
-            for (int j = 4; j < 8; j++)
-                if (object.ReferenceEquals(bufs[i], bufs[j])) reused++;
-        Check(reused == 0, "#2085 Per-size bucket cap avoids unbounded pooling");
+        foreach (ReceivedPacket packet in held) packet.Release();
+        int reused = 0;
+        for (int index = 0; index < held.Length; index++)
+        {
+            held[index] = pool.Rent(220);
+            if (initial.Remove(held[index].buffer)) reused++;
+        }
+        foreach (ReceivedPacket packet in held) packet.Release();
+        Check(reused == 32, "#2096 One bucket retains at most 32 buffers");
 
         // Verify CompositeHostTransport implements IPacketRecycler without throwing on null/LAN/Steam routing.
         CompositeHostTransport composite = new CompositeHostTransport(null, null);

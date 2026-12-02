@@ -48,6 +48,7 @@ $methods = foreach ($file in $members.Keys) {
 $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerCoinBaselineTransfer','EtgMultiplayerIncome',
     'EtgMultiplayerRecoveryReadiness','EtgMultiplayerProtocol','EtgMultiplayerReliableStream','EtgMultiplayerMetaCoinRules',
     'EtgMultiplayerTransport') | ForEach-Object { Read-Product $_ }
+if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
 $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($methods -join "`n") + '}}'
 $units += @('RecoveryPluginTests','RecoveryLiveCoinTests','CoinBaselineFloorTests') | ForEach-Object {
     [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$_.cs"))

@@ -31,7 +31,7 @@ public sealed partial class FourPlayerScenario
         Harmony harmony = new Harmony("com.local.etg.multiplayer.fourtest.host-resume");
         harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("SendTo", Hidden),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("HoldHostCheckpointUpload")));
-        harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("HandlePacket", Hidden),
+        harmony.Patch(HandlePacketMethod(),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("DropHostRestoreChunk")));
         harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("HandleRecoveryHandshake", Hidden),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("DropHostRestoreAcknowledgement")));
@@ -65,17 +65,16 @@ public sealed partial class FourPlayerScenario
         return false;
     }
 
-    public static bool DropHostRestoreChunk(byte[] __0)
+    public static bool DropHostRestoreChunk(byte[] data, int offset, int count)
     {
-        byte[] data = __0;
         FourPlayerScenario test = activeScenario;
-        if (test == null || test.role == "A") return true;
-        if (test.mod != null && !test.HostContinuationTest && data.Length == 24 && data[4] == 0x07
-            && BitConverter.ToUInt32(data, 8) >= 4000
-            && BitConverter.ToUInt32(data, 12) == test.Field<uint>("sessionEpoch"))
-            test.hostPrecrashRoster = (byte[])data.Clone();
-        if (data.Length < 104 || data[4] != 0x0E
-            || data[5] != 7 || test.hostRestoreChunkDropped) return true;
+        if (test == null || test.role == "A" || !HasPacketBytes(data, offset, count, 6)) return true;
+        if (test.mod != null && !test.HostContinuationTest && count == 24 && data[offset + 4] == 0x07
+            && BitConverter.ToUInt32(data, offset + 8) >= 4000
+            && BitConverter.ToUInt32(data, offset + 12) == test.Field<uint>("sessionEpoch"))
+            test.hostPrecrashRoster = Subarray(data, offset, count);
+        if (count < 104 || data[offset + 4] != 0x0E
+            || data[offset + 5] != 7 || test.hostRestoreChunkDropped) return true;
         test.hostRestoreChunkDropped = true;
         test.Log("TEST DROP first host continuation chunk");
         return false;
@@ -401,7 +400,7 @@ public sealed partial class FourPlayerScenario
             uint revision = Field<uint>("lastRosterRevision");
             uint epoch = Field<uint>("lastRosterEpoch");
             int count = Map("remotePlayers").Count;
-            InvokeEquipment("HandlePacket", hostPrecrashRoster, Field<PeerHandle>("manualPeer"));
+            InvokeHandlePacket(hostPrecrashRoster, Field<PeerHandle>("manualPeer"));
             Check(Field<uint>("lastRosterRevision") == revision && Field<uint>("lastRosterEpoch") == epoch
                 && Map("remotePlayers").Count == count,
                 "replaying the actual pre-crash high roster cannot poison the restored party");
@@ -425,7 +424,7 @@ public sealed partial class FourPlayerScenario
         if (failed) yield break;
         byte[] inventoryBeforeReplay = ReconnectInventory();
         if (role != "A")
-            InvokeEquipment("HandlePacket", File.ReadAllBytes(Path.Combine(directory, "host-late-old-transaction.bin")),
+            InvokeHandlePacket(File.ReadAllBytes(Path.Combine(directory, "host-late-old-transaction.bin")),
                 Field<PeerHandle>("manualPeer"));
         Check(Convert.ToBase64String(inventoryBeforeReplay) == Convert.ToBase64String(ReconnectInventory()),
             "a delayed transaction from the crashed epoch cannot mutate the restored timeline");

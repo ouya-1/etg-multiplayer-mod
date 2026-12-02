@@ -178,21 +178,26 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
+            return TryReadRange(data, 0, data == null ? 0 : data.Length, revision, out frame);
+        }
+
+        internal static bool TryReadRange(byte[] data, int start, int packetLength, byte revision, out Frame frame)
+        {
             frame = new Frame();
-            if (data == null || data.Length != Size) return false;
-            if (ReadUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != Message || data[7] != revision) return false;
-            frame.OwnerSlot = data[5];
-            frame.Flags = data[6];
-            frame.Sequence = ReadUInt32(data, 8);
-            frame.X = ReadSingle(data, 12);
-            frame.Y = ReadSingle(data, 16);
-            frame.NormalX = ReadSingle(data, 20);
-            frame.NormalY = ReadSingle(data, 24);
-            frame.Radius = ReadSingle(data, 28);
-            frame.ShakeMagnitude = ReadSingle(data, 32);
-            frame.ShakeTime = ReadSingle(data, 36);
-            frame.EffectHash = ReadUInt32(data, 40);
+            if (data == null || packetLength != Size) return false;
+            if (ReadUInt32(data, start) != WireProtocol.Magic) return false;
+            if (data[start + 4] != Message || data[start + 7] != revision) return false;
+            frame.OwnerSlot = data[start + 5];
+            frame.Flags = data[start + 6];
+            frame.Sequence = ReadUInt32(data, start + 8);
+            frame.X = ReadSingle(data, start + 12);
+            frame.Y = ReadSingle(data, start + 16);
+            frame.NormalX = ReadSingle(data, start + 20);
+            frame.NormalY = ReadSingle(data, start + 24);
+            frame.Radius = ReadSingle(data, start + 28);
+            frame.ShakeMagnitude = ReadSingle(data, start + 32);
+            frame.ShakeTime = ReadSingle(data, start + 36);
+            frame.EffectHash = ReadUInt32(data, start + 40);
             return ValidFrame(ref frame);
         }
 

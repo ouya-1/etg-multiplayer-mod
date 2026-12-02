@@ -216,21 +216,26 @@ namespace EtgMultiplayer
         // 严格长度是刻意的——截断的数据报绝不能被半解码成"某几个子相位"。
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != Message) return false;
-            if (data[ReservedOffset] != 0) return false;
-            int count = data[CountOffset];
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int start, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize) return false;
+            if (BitConverter.ToUInt32(data, start) != WireProtocol.Magic) return false;
+            if (data[start + 4] != Message) return false;
+            if (data[start + ReservedOffset] != 0) return false;
+            int count = data[start + CountOffset];
             if (count <= 0 || count > MaxRecords) return false;
-            if (data[RevisionOffset] != revision) return false;
-            if (data.Length != HeaderSize + RecordSize * count) return false;
+            if (data[start + RevisionOffset] != revision) return false;
+            if (packetLength != HeaderSize + RecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
                 int off = HeaderSize + i * RecordSize;
-                if (data[off + SlotOffset] != SlotEyes) return false;
-                if ((data[off + FlagsOffset] & ~KnownFlags) != 0) return false;
-                if (data[off + NameLengthOffset] > MaxNameLength) return false;
-                if (BitConverter.ToUInt32(data, off + SeqOffset) == 0u) return false;
+                if (data[start + off + SlotOffset] != SlotEyes) return false;
+                if ((data[start + off + FlagsOffset] & ~KnownFlags) != 0) return false;
+                if (data[start + off + NameLengthOffset] > MaxNameLength) return false;
+                if (BitConverter.ToUInt32(data, start + off + SeqOffset) == 0u) return false;
             }
             return true;
         }

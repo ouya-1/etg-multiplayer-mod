@@ -80,12 +80,15 @@ namespace EtgMultiplayer
 
         internal static byte[] WrapDelivery(byte[] packet)
         {
-            ProjectileReflectionDeliveryWire.Frame frame;
-            if (!ProjectileReflectionDeliveryWire.TryRead(packet, out frame)) return null;
+            ProjectileReflectionDeliveryWire.RouteFields route;
+            ulong sequence;
+            uint hash;
+            if (packet == null || !ProjectileReflectionDeliveryWire.TryReadHeader(packet, 0, packet.Length,
+                out route, out sequence, out hash)) return null;
             using (MemoryStream stream = new MemoryStream(HeaderSize + packet.Length))
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
-                Header(writer, Delivery, frame.Route.Local.Slot);
+                Header(writer, Delivery, route.Local.Slot);
                 writer.Write(packet);
                 return stream.ToArray();
             }
@@ -93,58 +96,65 @@ namespace EtgMultiplayer
 
         internal static bool Validate(byte[] packet)
         {
-            Frame frame;
-            return TryRead(packet, out frame);
+            return Validate(packet, 0, packet == null ? 0 : packet.Length);
+        }
+
+        internal static bool Validate(byte[] packet, int offset, int length)
+        {
+            Frame ignored;
+            return TryRead(packet, offset, length, false, out ignored);
         }
 
         internal static bool TryRead(byte[] packet, out Frame frame)
         {
+            return TryRead(packet, 0, packet == null ? 0 : packet.Length, true, out frame);
+        }
+
+        private static bool TryRead(byte[] packet, int offset, int length, bool materialize, out Frame frame)
+        {
             frame = null;
-            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != Message
-                || packet[5] >= 4 || packet[7] != WireProtocol.Revision) return false;
-            byte kind = packet[6], slot = packet[5];
+            if (packet == null || offset < 0 || length < HeaderSize || length > WireProtocol.MaxInnerPayload
+                || offset > packet.Length - length || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic
+                || packet[offset + 4] != Message || packet[offset + 5] >= 4
+                || packet[offset + 7] != WireProtocol.Revision) return false;
+            byte kind = packet[offset + 6], slot = packet[offset + 5];
+            ProjectileReflectionDeliveryWire.RouteFields route;
             if (kind == Delivery)
             {
-                byte[] inner = new byte[packet.Length - HeaderSize];
-                Array.Copy(packet, HeaderSize, inner, 0, inner.Length);
-                ProjectileReflectionDeliveryWire.Frame delivery;
-                if (!ProjectileReflectionDeliveryWire.TryRead(inner, out delivery)
-                    || delivery.Route.Local.Slot != slot) return false;
-                frame = new Frame { Kind = kind, Slot = slot, Route = delivery.Route, Packet = inner };
+                int deliveryLength = length - HeaderSize;
+                ulong sequence;
+                uint hash;
+                if (!ProjectileReflectionDeliveryWire.TryReadHeader(packet, offset + HeaderSize, deliveryLength,
+                    out route, out sequence, out hash) || route.Local.Slot != slot) return false;
+                if (materialize)
+                {
+                    byte[] inner = new byte[deliveryLength];
+                    Buffer.BlockCopy(packet, offset + HeaderSize, inner, 0, inner.Length);
+                    frame = new Frame { Kind = kind, Slot = slot, Route = route.ToRoute(), Packet = inner };
+                }
                 return true;
             }
-            if ((kind == Hello && (slot == 0 || packet.Length != HelloSize))
-                || ((kind == Offer || kind == Accept) && packet.Length != OfferSize)
-                || (kind != Hello && kind != Offer && kind != Accept)) return false;
-            using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))
+            if (kind == Hello ? (slot == 0 || length != HelloSize)
+                : ((kind != Offer && kind != Accept) || length != OfferSize)) return false;
+            ulong clientGeneration = BitConverter.ToUInt64(packet, offset + HeaderSize);
+            Guid challenge = EnvelopeCodec.ReadGuid(packet, offset + HeaderSize + 8);
+            if (!Generation(clientGeneration) || challenge == Guid.Empty) return false;
+            if (kind == Hello)
             {
-                reader.BaseStream.Position = HeaderSize;
-                Frame decoded = new Frame { Kind = kind, Slot = slot,
-                    ClientGeneration = reader.ReadUInt64(), Challenge = new Guid(reader.ReadBytes(16)) };
-                if (!Generation(decoded.ClientGeneration) || decoded.Challenge == Guid.Empty) return false;
-                if (kind == Hello)
-                {
-                    decoded.ClientBinding = reader.ReadUInt32();
-                    decoded.HostBinding = reader.ReadUInt32();
-                    if (decoded.ClientBinding == 0 || decoded.HostBinding == 0) return false;
-                }
-                else
-                {
-                    decoded.HostGeneration = reader.ReadUInt64();
-                    Guid session = new Guid(reader.ReadBytes(16)), branch = new Guid(reader.ReadBytes(16));
-                    Guid authority = new Guid(reader.ReadBytes(16));
-                    ushort floor = reader.ReadUInt16();
-                    Guid stream = new Guid(reader.ReadBytes(16));
-                    decoded.Route = new ProjectileReflectionDeliveryRoute(session, branch, authority,
-                        floor, stream, ProjectileReflectionDeliveryWire.ReadParticipant(reader),
-                        ProjectileReflectionDeliveryWire.ReadParticipant(reader));
-                    if (!Generation(decoded.HostGeneration) || !AuthorityRoute(decoded.Route)
-                        || slot != (kind == Offer ? (byte)0 : decoded.Route.Remote.Slot)) return false;
-                }
-                frame = decoded;
+                uint clientBinding = BitConverter.ToUInt32(packet, offset + HeaderSize + 24);
+                uint hostBinding = BitConverter.ToUInt32(packet, offset + HeaderSize + 28);
+                if (clientBinding == 0 || hostBinding == 0) return false;
+                if (materialize) frame = new Frame { Kind = kind, Slot = slot, ClientGeneration = clientGeneration,
+                    Challenge = challenge, ClientBinding = clientBinding, HostBinding = hostBinding };
                 return true;
             }
+            ulong hostGeneration = BitConverter.ToUInt64(packet, offset + HeaderSize + 24);
+            route = ProjectileReflectionDeliveryWire.ReadRouteFields(packet, offset + HeaderSize + 32);
+            if (!Generation(hostGeneration) || !route.IsValid || route.Branch == Guid.Empty || route.Local.Slot != 0
+                || route.Local.Incarnation != route.Authority || slot != (kind == Offer ? (byte)0 : route.Remote.Slot)) return false;
+            if (materialize) frame = new Frame { Kind = kind, Slot = slot, ClientGeneration = clientGeneration,
+                Challenge = challenge, HostGeneration = hostGeneration, Route = route.ToRoute() };
+            return true;
         }
     }
 }

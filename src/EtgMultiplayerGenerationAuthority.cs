@@ -275,17 +275,22 @@ namespace EtgMultiplayer
 
         private static bool IsCompleteGenAuthorityPacket(byte[] packet)
         {
-            if (packet == null || packet.Length < GenAuthorityHeaderSize
-                || BitConverter.ToUInt32(packet, 0) != Magic || packet[4] != MsgGenAuthority
-                || packet[5] != 0 || packet[6] != 0 || packet[7] != ProtocolRevision) return false;
-            int floor = BitConverter.ToInt32(packet, 8);
-            uint epoch = BitConverter.ToUInt32(packet, 12);
-            int total = BitConverter.ToInt32(packet, 16);
-            int offset = BitConverter.ToInt32(packet, 20);
+            return IsCompleteGenAuthorityPacketRange(packet, 0, packet == null ? 0 : packet.Length);
+        }
+
+        private static bool IsCompleteGenAuthorityPacketRange(byte[] packet, int packetOffset, int packetLength)
+        {
+            if (packet == null || packetLength < GenAuthorityHeaderSize
+                || BitConverter.ToUInt32(packet, packetOffset + 0) != Magic || packet[packetOffset + 4] != MsgGenAuthority
+                || packet[packetOffset + 5] != 0 || packet[packetOffset + 6] != 0 || packet[packetOffset + 7] != ProtocolRevision) return false;
+            int floor = BitConverter.ToInt32(packet, packetOffset + 8);
+            uint epoch = BitConverter.ToUInt32(packet, packetOffset + 12);
+            int total = BitConverter.ToInt32(packet, packetOffset + 16);
+            int offset = BitConverter.ToInt32(packet, packetOffset + 20);
             return floor > 0 && floor <= ushort.MaxValue && epoch != 0u
                 && total > 0 && total <= (1 << 20) && offset >= 0 && offset < total
                 && offset % GenAuthorityChunkBytes == 0
-                && packet.Length == GenAuthorityHeaderSize + Math.Min(GenAuthorityChunkBytes, total - offset);
+                && packetLength == GenAuthorityHeaderSize + Math.Min(GenAuthorityChunkBytes, total - offset);
         }
 
         // 客户端收到一片：按 offset+位图重组，收齐并校验 digest 后装入覆盖表。

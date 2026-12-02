@@ -151,20 +151,25 @@ namespace EtgMultiplayer
         /// </summary>
         public static bool IsCompletePacket(byte[] data, byte expectedRevision)
         {
-            if (data == null || data.Length < HeaderSize) return false;
-            if (data[5] != 0 || data[7] != expectedRevision) return false;
-            int n = data[6];
-            int off = HeaderSize;
+            return data != null && IsCompleteRange(data, 0, data.Length, expectedRevision);
+        }
+
+        internal static bool IsCompleteRange(byte[] data, int offset, int length, byte expectedRevision)
+        {
+            if (length < HeaderSize || data[offset + 5] != 0 || data[offset + 7] != expectedRevision) return false;
+            int n = data[offset + 6];
+            int end = offset + length;
+            int off = offset + HeaderSize;
             for (int i = 0; i < n; i++)
             {
-                if (off + BaseRecordSize > data.Length) return false;
+                if (off > end - BaseRecordSize) return false;
                 byte optMask = data[off + 9];
                 if ((optMask & ~OptDefinedMask) != 0) return false;
                 int recSize = BaseRecordSize + OptionalTailSize(optMask);
-                if (off + recSize > data.Length) return false;
+                if (off > end - recSize) return false;
                 off += recSize;
             }
-            return off == data.Length;
+            return off == end;
         }
 
         /// <summary>

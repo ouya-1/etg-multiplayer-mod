@@ -76,7 +76,7 @@ if ($equipmentTextDependency -or $RecoveryContainers) {
 $recoveryRefs = $RecoveryContainers -and (Read-Source 'EtgMultiplayerHostCheckpointState.cs' $SourceRevision).Contains('RecoveryPickupRefs')
 $wholeSources = @()
 if ($RecoveryContainers) {
-    $wholeSources += 'EtgMultiplayerCrestOfferingWire.cs'
+    $wholeSources += @('EtgMultiplayerCrestOfferingWire.cs', 'EtgMultiplayerProjectileWire.cs')
     $members['EtgMultiplayerHostCheckpointState.cs'] += @('WriteCheckpointString', 'ReadCheckpointString',
         'ReadCheckpointBool', 'EncodeHostCheckpoint', 'DecodeHostCheckpoint')
     $classes['EtgMultiplayerHostCheckpointState.cs'] += 'HostCheckpoint'

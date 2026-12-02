@@ -29,7 +29,7 @@ try {
     $plugin = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin')
     $protocolType = $assembly.GetType('EtgMultiplayer.WireProtocol')
     $revision = [int]$protocolType.GetField('Revision').GetRawConstantValue()
-    $complete = $plugin.GetMethod('IsCompletePacket', [Reflection.BindingFlags]'Static,NonPublic')
+    $complete = $plugin.GetMethod('IsCompletePacket', [Reflection.BindingFlags]'Static,NonPublic', $null, [type[]]@([byte[]]), $null)
     $ops = [IO.File]::ReadAllBytes($OpsFile)
     $request = [IO.File]::ReadAllBytes($RequestFile)
     $opsOk = $false

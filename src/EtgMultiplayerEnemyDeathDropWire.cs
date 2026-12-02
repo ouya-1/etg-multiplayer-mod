@@ -183,20 +183,25 @@ namespace EtgMultiplayer
         // 严格长度 + revision + 保留字节 0 + kind 白名单：截断的包绝不半解码成「某几个附属物」。
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != Message) return false;
-            if (data[7] != 0) return false;
-            int count = data[5];
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize) return false;
+            if (BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic) return false;
+            if (data[packetOffset + 4] != Message) return false;
+            if (data[packetOffset + 7] != 0) return false;
+            int count = data[packetOffset + 5];
             if (count <= 0 || count > MaxRecords) return false;
-            if (data[6] != revision) return false;
-            if (data.Length != HeaderSize + RecordSize * count) return false;
+            if (data[packetOffset + 6] != revision) return false;
+            if (packetLength != HeaderSize + RecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
                 int off = HeaderSize + i * RecordSize;
-                if ((data[off + 2] & ~KindMask) != 0) return false;
+                if ((data[packetOffset + off + 2] & ~KindMask) != 0) return false;
                 // 身份哈希是必填：没有它的记录等于「随便挑一个预制体」，不允许上线。
-                if (BitConverter.ToUInt32(data, off + 28) == 0u) return false;
+                if (BitConverter.ToUInt32(data, packetOffset + off + 28) == 0u) return false;
             }
             return true;
         }

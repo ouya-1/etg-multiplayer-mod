@@ -34,6 +34,8 @@ namespace EtgMultiplayer
         private ReinforcementVfxWire.Receiver reinforcementReceiver = new ReinforcementVfxWire.Receiver();
         private uint reinforcementSnapshotSequence;
         private int reinforcementSnapshotFrame = -1;
+        private IdleBroadcastCadence reinforcementBroadcast;
+        private bool reinforcementAudioWake;
         private double reinforcementClockOffset;
         private bool reinforcementClockSeeded;
         private uint reinforcementSnapshotLocalMs;
@@ -90,7 +92,11 @@ namespace EtgMultiplayer
         private void RememberReinforcementAudio(AIActor actor, string name, ulong sequence)
         {
             if (actor.reinforceType == AIActor.ReinforceType.FullVfx && actor.IsInReinforcementLayer
-                && ReinforcementAudioName(actor, name)) reinforcementAudioCaptures[actor] = sequence;
+                && ReinforcementAudioName(actor, name))
+            {
+                reinforcementAudioCaptures[actor] = sequence;
+                reinforcementAudioWake = true;
+            }
         }
 
         public static void ObserveNativeReinforcementVfx(AIActor actor, tk2dBaseSprite sprite, int kind)
@@ -141,6 +147,10 @@ namespace EtgMultiplayer
                 records.Add(record);
             }
             foreach (ulong sequence in ended) reinforcementSources.Remove(sequence);
+            ended.Clear();
+            bool active = records.Count != 0 || reinforcementAudioWake;
+            reinforcementAudioWake = false;
+            if (!reinforcementBroadcast.ShouldSend(Time.unscaledTime, active)) return;
             uint snapshotSequence = ++reinforcementSnapshotSequence;
             if (snapshotSequence == 0) snapshotSequence = ++reinforcementSnapshotSequence;
             ReinforcementVfxWire.Snapshot snapshot = new ReinforcementVfxWire.Snapshot {
@@ -152,7 +162,7 @@ namespace EtgMultiplayer
                 BroadcastWorldPacket(ReinforcementVfxWire.Encode(snapshot, start, ProtocolRevision));
                 start += ReinforcementVfxWire.MaxRecords;
             } while (start < records.Count);
-            records.Clear(); ended.Clear();
+            records.Clear();
         }
 
         private void HandleReinforcementVfx(byte[] packet)
@@ -263,6 +273,8 @@ namespace EtgMultiplayer
             reinforcementLiveSequences.Clear(); reinforcementViewKeys.Clear();
             reinforcementReceiver = new ReinforcementVfxWire.Receiver();
             reinforcementClockSeeded = false; reinforcementSnapshotFrame = -1;
+            reinforcementBroadcast = default(IdleBroadcastCadence);
+            reinforcementAudioWake = false;
         }
     }
 }

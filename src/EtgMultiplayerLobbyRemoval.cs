@@ -112,25 +112,26 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool HandleRemovedPeerPacket(byte[] packet, PeerHandle from)
+        private bool HandleRemovedPeerPacket(byte[] packet, PeerHandle from, int offset = 0)
         {
             if (IsClient || !hosting) return false;
+            byte opcode = packet[offset + 4];
             Guid acknowledged = Guid.Empty;
             foreach (KeyValuePair<Guid, PendingLobbyRemoval> entry in pendingLobbyRemovals)
             {
                 PendingLobbyRemoval pending = entry.Value;
                 if (!pending.handle.Equals(from)) continue;
-                if (packet[4] == MsgLobbyKick && packet[6] == 1
-                    && ReadParticipantId(packet, 24) == pending.attempt)
+                if (opcode == MsgLobbyKick && packet[offset + 6] == 1
+                    && ReadParticipantId(packet, offset + 24) == pending.attempt)
                 {
                     acknowledged = entry.Key;
                     break;
                 }
                 // A fresh Hello can carry a new attempt after the client restarts.
-                return packet[4] != MsgHello;
+                return opcode != MsgHello;
             }
             if (acknowledged != Guid.Empty) FinishLobbyRemoval(acknowledged);
-            return packet[4] == MsgLobbyKick;
+            return opcode == MsgLobbyKick;
         }
 
         private void AcceptLobbyRemoval(byte[] packet)

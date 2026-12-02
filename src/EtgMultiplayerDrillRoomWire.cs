@@ -105,15 +105,19 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] packet, byte revision)
         {
-            if (packet != null && packet.Length == AcknowledgementSize)
-                return BitConverter.ToUInt32(packet, 0) == WireProtocol.Magic
-                    && packet[4] == Message && packet[5] == (byte)DrillRoomOperation.Acknowledgement
-                    && packet[6] == 0 && packet[7] == revision;
-            if (packet == null || packet.Length != Size || packet[4] != Message
-                || (packet[6] & 3) == 3 || packet[7] != revision
-                || (packet[53] & ~15) != 0 || packet[54] != 0 || packet[55] != 0
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic) return false;
-            DrillRoomEvent value = Read(packet);
+            return Valid(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool Valid(byte[] packet, int offset, int length, byte revision)
+        {
+            if (packet == null || offset < 0 || (length != Size && length != AcknowledgementSize)
+                || offset > packet.Length - length || packet[offset + 4] != Message
+                || packet[offset + 7] != revision || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic) return false;
+            if (length == AcknowledgementSize)
+                return packet[offset + 5] == (byte)DrillRoomOperation.Acknowledgement && packet[offset + 6] == 0;
+            if ((packet[offset + 6] & 3) == 3 || (packet[offset + 53] & ~15) != 0
+                || packet[offset + 54] != 0 || packet[offset + 55] != 0) return false;
+            DrillRoomEvent value = Read(packet, offset);
             if (value.Operation == DrillRoomOperation.CreepyEye)
                 return value.Sequence != 0 && value.TargetX >= 0 && value.TargetY >= 0
                     && value.TargetX <= short.MaxValue && value.TargetY <= short.MaxValue
@@ -143,18 +147,25 @@ namespace EtgMultiplayer
 
         public static DrillRoomEvent Read(byte[] packet)
         {
-            byte[] participant = new byte[16];
-            Array.Copy(packet, 56, participant, 0, 16);
+            return Read(packet, 0);
+        }
+
+        private static DrillRoomEvent Read(byte[] packet, int offset)
+        {
+            int guid = offset + 56;
             return new DrillRoomEvent {
-                Operation = (DrillRoomOperation)packet[5], Sequence = BitConverter.ToUInt32(packet, 8),
-                SourceX = BitConverter.ToInt32(packet, 12), SourceY = BitConverter.ToInt32(packet, 16),
-                TargetX = BitConverter.ToInt32(packet, 20), TargetY = BitConverter.ToInt32(packet, 24),
-                Width = BitConverter.ToInt32(packet, 28), Height = BitConverter.ToInt32(packet, 32),
-                ChestId = BitConverter.ToInt32(packet, 36), ChestFlags = (DrillChestFlags)packet[6],
-                ChestX = BitConverter.ToSingle(packet, 40), ChestY = BitConverter.ToSingle(packet, 44),
-                ChestZ = BitConverter.ToSingle(packet, 48), Slot = packet[52],
-                ParticipantState = (DrillParticipantState)packet[53], Participant = new Guid(participant),
-                PlayerX = BitConverter.ToSingle(packet, 72), PlayerY = BitConverter.ToSingle(packet, 76)
+                Operation = (DrillRoomOperation)packet[offset + 5], Sequence = BitConverter.ToUInt32(packet, offset + 8),
+                SourceX = BitConverter.ToInt32(packet, offset + 12), SourceY = BitConverter.ToInt32(packet, offset + 16),
+                TargetX = BitConverter.ToInt32(packet, offset + 20), TargetY = BitConverter.ToInt32(packet, offset + 24),
+                Width = BitConverter.ToInt32(packet, offset + 28), Height = BitConverter.ToInt32(packet, offset + 32),
+                ChestId = BitConverter.ToInt32(packet, offset + 36), ChestFlags = (DrillChestFlags)packet[offset + 6],
+                ChestX = BitConverter.ToSingle(packet, offset + 40), ChestY = BitConverter.ToSingle(packet, offset + 44),
+                ChestZ = BitConverter.ToSingle(packet, offset + 48), Slot = packet[offset + 52],
+                ParticipantState = (DrillParticipantState)packet[offset + 53],
+                Participant = new Guid(BitConverter.ToInt32(packet, guid), BitConverter.ToInt16(packet, guid + 4),
+                    BitConverter.ToInt16(packet, guid + 6), packet[guid + 8], packet[guid + 9], packet[guid + 10],
+                    packet[guid + 11], packet[guid + 12], packet[guid + 13], packet[guid + 14], packet[guid + 15]),
+                PlayerX = BitConverter.ToSingle(packet, offset + 72), PlayerY = BitConverter.ToSingle(packet, offset + 76)
             };
         }
     }

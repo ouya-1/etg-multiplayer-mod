@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using EtgMultiplayer;
 
 public static class HybridTransportAndMidRunJoinTests
@@ -12,12 +14,14 @@ public static class HybridTransportAndMidRunJoinTests
         public readonly Queue<ReceivedPacket> Inbox = new Queue<ReceivedPacket>();
         public readonly List<int> SentPeerIds = new List<int>();
         public readonly List<int> ClosedPeerIds = new List<int>();
+        public int ReceiveCalls;
 
         public TransportState State { get { return CurrentState; } }
         public int MaxDatagramBytes { get { return MaxBytes; } }
 
         public ReceiveResult Receive(out ReceivedPacket packet)
         {
+            ReceiveCalls++;
             if (Inbox.Count == 0) { packet = null; return ReceiveResult.Empty; }
             packet = Inbox.Dequeue();
             return ReceiveResult.Packet;
@@ -90,8 +94,107 @@ public static class HybridTransportAndMidRunJoinTests
         if (!condition) throw new Exception("ASSERT FAILED: " + message);
     }
 
+#if HYBRID_LAN_DRAIN
+    private static int SteamBurstOverFrames(bool passScoped)
+    {
+        FakeTransport udp = new FakeTransport();
+        FakeTransport steam = new FakeTransport();
+        CompositeHostTransport hybrid = new CompositeHostTransport(udp, steam);
+        const int frames = 120;
+        const int burst = 32;
+        PeerHandle steamPeer = new PeerHandle { id = 303 };
+        ReceivedPacket sample = new ReceivedPacket { peer = steamPeer, buffer = new byte[] { 2 }, count = 1 };
+        int forwarded = 0;
+        for (int frame = 0; frame < frames; frame++)
+        {
+            bool lanDrained = false;
+            for (int index = 0; index < burst; index++) steam.Inbox.Enqueue(sample);
+            for (int index = 0; index <= burst; index++)
+            {
+                ReceivedPacket packet;
+                ReceiveResult result = passScoped
+                    ? ((ILanDrainReceive)hybrid).Receive(out packet, ref lanDrained) : hybrid.Receive(out packet);
+                if (index == burst) Assert(result == ReceiveResult.Empty, "the pass terminates at Empty");
+                else
+                {
+                    Assert(result == ReceiveResult.Packet && packet == sample, "every Steam packet is forwarded");
+                    forwarded++;
+                }
+            }
+            if (passScoped) Assert(lanDrained && udp.ReceiveCalls == frame + 1, "probe empty UDP once per pass");
+        }
+        Console.WriteLine("HYBRID_UDP_PROBES passScoped={0} frames={1} forwarded={2} udpReceiveCalls={3}",
+            passScoped, frames, forwarded, udp.ReceiveCalls);
+        return udp.ReceiveCalls;
+    }
+
+    private static void LanDrainChecks()
+    {
+        Assert(SteamBurstOverFrames(false) == 2040, "uncached case probes empty UDP on alternate attempts and fallback");
+        Assert(SteamBurstOverFrames(true) == 120, "cached case probes empty UDP once per frame");
+
+        FakeTransport udp = new FakeTransport();
+        FakeTransport steam = new FakeTransport();
+        ILanDrainReceive hybrid = new CompositeHostTransport(udp, steam);
+        PeerHandle lanPeer = new PeerHandle { id = 300, endpoint = new IPEndPoint(IPAddress.Loopback, 7778) };
+        ReceivedPacket lan = new ReceivedPacket { peer = lanPeer, count = 1 };
+        ReceivedPacket steamPacket = new ReceivedPacket { peer = new PeerHandle { id = 301 }, count = 1 };
+        for (int index = 0; index < 4; index++)
+        {
+            udp.Inbox.Enqueue(lan);
+            steam.Inbox.Enqueue(steamPacket);
+        }
+        bool lanDrained = false;
+        for (int index = 0; index < 8; index++)
+        {
+            ReceivedPacket packet;
+            Assert(hybrid.Receive(out packet, ref lanDrained) == ReceiveResult.Packet
+                && packet == (index % 2 == 0 ? lan : steamPacket), "both busy backends alternate fairly");
+        }
+
+        IPEndPoint destination;
+        using (ITransport loopback = EtgMultiplayerPlugin.BindHybridFixtureLan(out destination))
+        using (UdpClient sender = new UdpClient())
+        {
+            FakeTransport busySteam = new FakeTransport();
+            CompositeHostTransport dualStack = new CompositeHostTransport(loopback, busySteam);
+            lanDrained = false;
+            busySteam.Inbox.Enqueue(steamPacket);
+            ReceivedPacket first;
+            Assert(((ILanDrainReceive)dualStack).Receive(out first, ref lanDrained) == ReceiveResult.Packet
+                && first == steamPacket && lanDrained, "first pass records real empty LAN while delivering Steam");
+            sender.Send(new byte[] { 49 }, 1, destination);
+            busySteam.Inbox.Enqueue(steamPacket);
+            Assert(((ILanDrainReceive)dualStack).Receive(out first, ref lanDrained) == ReceiveResult.Packet
+                && first == steamPacket, "empty LAN remains cached for the current pass");
+
+            var timer = Stopwatch.StartNew();
+            while (timer.ElapsedMilliseconds < 2000)
+            {
+                lanDrained = false;
+                busySteam.Inbox.Enqueue(steamPacket);
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    ReceivedPacket incoming;
+                    ReceiveResult result = ((ILanDrainReceive)dualStack).Receive(out incoming, ref lanDrained);
+                    if (result != ReceiveResult.Packet || incoming == steamPacket) continue;
+                    Assert(incoming.count == 1 && incoming.buffer[incoming.offset] == 49
+                        && dualStack.GetPeerOrigin(incoming.peer) == PeerTransportOrigin.Lan, "new real LAN sender is routed correctly");
+                    Console.WriteLine("HYBRID_UDP_LOOPBACK newLan=true steamBusy=true");
+                    return;
+                }
+                System.Threading.Thread.Sleep(1);
+            }
+            throw new TimeoutException("The next receive passes never discovered the new LAN sender.");
+        }
+    }
+#endif
+
     public static int Main()
     {
+#if HYBRID_LAN_DRAIN
+        LanDrainChecks();
+#endif
         // 1. CompositeHostTransport dual-stack receive + routing
         FakeTransport udp = new FakeTransport { MaxBytes = 1200 };
         FakeTransport steam = new FakeTransport { MaxBytes = 1100 };
@@ -226,3 +329,35 @@ public static class HybridTransportAndMidRunJoinTests
         return 0;
     }
 }
+
+#if HYBRID_LAN_DRAIN
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        public static ITransport BindHybridFixtureLan(out IPEndPoint destination)
+        {
+            UdpTransport udp = new UdpTransport();
+            int port;
+            SocketError error;
+            string log;
+            if (!udp.TryBind(0, 1, out port, out error, out log))
+            {
+                udp.Dispose();
+                throw new InvalidOperationException(log);
+            }
+            udp.Clock = delegate { return 0d; };
+            destination = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)udp.Client.Client.LocalEndPoint).Port);
+            return udp;
+        }
+    }
+}
+
+namespace UnityEngine
+{
+    public static class Time
+    {
+        public static float realtimeSinceStartup { get { throw new InvalidOperationException("Inject the UDP fixture clock."); } }
+    }
+}
+#endif

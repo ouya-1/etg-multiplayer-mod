@@ -19,10 +19,15 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] packet, byte revision)
         {
-            return packet != null && packet.Length == Size
-                && BitConverter.ToUInt32(packet, 0) == WireProtocol.Magic
-                && packet[4] == Message && packet[7] == revision
-                && packet[5] == 0 && packet[6] == 0 && packet[10] == 0 && packet[11] == 0;
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int packetOffset, int packetLength, byte revision)
+        {
+            return packet != null && packetLength == Size
+                && BitConverter.ToUInt32(packet, packetOffset + 0) == WireProtocol.Magic
+                && packet[packetOffset + 4] == Message && packet[packetOffset + 7] == revision
+                && packet[packetOffset + 5] == 0 && packet[packetOffset + 6] == 0 && packet[packetOffset + 10] == 0 && packet[packetOffset + 11] == 0;
         }
     }
 }

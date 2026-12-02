@@ -72,20 +72,26 @@ namespace EtgMultiplayer
         }
 
         internal static bool TryHeader(byte[] data, byte revision, out Header header)
+        { return TryHeader(data, 0, data == null ? 0 : data.Length, revision, out header); }
+
+        internal static bool ValidateRange(byte[] data, int offset, int length, byte revision)
+        { Header ignored; return TryHeader(data, offset, length, revision, out ignored); }
+
+        private static bool TryHeader(byte[] data, int offset, int count, byte revision, out Header header)
         {
             header = new Header();
-            if (data == null || data.Length < HeaderSize + 1 || data.Length > WireProtocol.MaxInnerPayload
-                || Get32(data, 0) != WireProtocol.Magic || data[4] != Message || data[5] != revision
-                || data[6] > 1 || data[7] != 0 || data[18] != 0 || data[19] != 0) return false;
-            uint length = Get32(data, 20), sequence = Get32(data, 8);
+            if (count < HeaderSize + 1 || count > WireProtocol.MaxInnerPayload
+                || Get32(data, offset) != WireProtocol.Magic || data[offset + 4] != Message || data[offset + 5] != revision
+                || data[offset + 6] > 1 || data[offset + 7] != 0 || data[offset + 18] != 0 || data[offset + 19] != 0) return false;
+            uint length = Get32(data, offset + 20), sequence = Get32(data, offset + 8);
             if (sequence == 0 || length < CannonbalrogSmokeCodec.HeaderSize + 1
                 || length > CannonbalrogSmokeCodec.MaxEncodedSize) return false;
-            int chunks = Get16(data, 16), chunk = Get16(data, 14);
+            int chunks = Get16(data, offset + 16), chunk = Get16(data, offset + 14);
             if (chunks != (length + ChunkBytes - 1) / ChunkBytes || chunks > MaxChunks
-                || chunk >= chunks || data.Length != HeaderSize + Math.Min(ChunkBytes, (int)length - chunk * ChunkBytes)
-                || (data[6] == 1 && length > CannonbalrogSmokeCodec.HeaderSize + CannonbalrogSmokeCodec.PrefixSize))
+                || chunk >= chunks || count != HeaderSize + Math.Min(ChunkBytes, (int)length - chunk * ChunkBytes)
+                || (data[offset + 6] == 1 && length > CannonbalrogSmokeCodec.HeaderSize + CannonbalrogSmokeCodec.PrefixSize))
                 return false;
-            header = new Header { EnemyId = Get16(data, 12), Sequence = sequence, Ended = data[6] == 1,
+            header = new Header { EnemyId = Get16(data, offset + 12), Sequence = sequence, Ended = data[offset + 6] == 1,
                 Length = (int)length, Chunk = chunk, Chunks = chunks };
             return true;
         }

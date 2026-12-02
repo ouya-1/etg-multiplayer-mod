@@ -39,7 +39,7 @@ namespace EtgMultiplayer
         {
             if (packet == null) throw new InvalidOperationException("Invalid fixture " + name);
             Compare(packet, WireProtocol.Revision, name);
-            Compare(packet, (byte)(WireProtocol.Revision + 1), name + "-revision");
+            Compare(packet, unchecked((byte)(WireProtocol.Revision + 1)), name + "-revision");
             for (int length = 0; length < packet.Length; length++)
             {
                 byte[] shortPacket = new byte[length];

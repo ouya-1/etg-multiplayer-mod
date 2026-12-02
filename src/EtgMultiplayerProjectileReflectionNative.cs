@@ -2145,6 +2145,7 @@ namespace EtgMultiplayer
                 }
                 bool forwarded = projection == ClientReflectionProjection.Live
                     && ForwardClientReflectionRequest(p, newOwner, retarget, minimumSpeed, scale, damage, spread);
+                if (projection == ClientReflectionProjection.Unavailable) NoteProjectileReflectionLeaseDemand(clientId, p);
                 if (!forwarded) clientReflectionRejected++;
                 // Nothing of this parent entry may touch a host projection: not
                 // the native body, and not the synchronous tail that follows it

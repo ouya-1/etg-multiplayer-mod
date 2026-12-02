@@ -86,9 +86,14 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, uint magic, byte revision)
         {
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != magic
+            return ValidSlice(new PacketSlice(packet), magic, revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice packet, uint magic, byte revision)
+        {
+            if (packet.Length != Size || packet.ReadUInt32(0) != magic
                 || packet[4] != 0x7D || packet[5] != 0 || packet[6] != 0 || packet[7] != revision
-                || packet[25] != EnvironmentKind || BitConverter.ToUInt32(packet, 12) == 0)
+                || packet[25] != EnvironmentKind || packet.ReadUInt32(12) == 0)
                 return false;
             for (int offset = 27; offset < Size; offset++)
                 if (packet[offset] != 0) return false;
@@ -103,8 +108,8 @@ namespace EtgMultiplayer
             if (operation == OperationMouseTrap)
             {
                 if (packet[26] > MaxMouseTrapVariant) return false;
-                float x = BitConverter.ToSingle(packet, 16);
-                float y = BitConverter.ToSingle(packet, 20);
+                float x = packet.ReadSingle(16);
+                float y = packet.ReadSingle(20);
                 return !float.IsNaN(x) && !float.IsInfinity(x) && Math.Abs(x) <= 100000f
                     && !float.IsNaN(y) && !float.IsInfinity(y) && Math.Abs(y) <= 100000f;
             }

@@ -7,6 +7,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const float ReflectionLeaseQueryInterval = 0.05f, ReflectionLeaseQueryTimeout = 2f;
+        private const float ReflectionLeaseDemandSeconds = 2 * ReflectionLeaseQueryTimeout;
 
         private sealed class PendingReflectionLeaseQuery
         {
@@ -18,6 +19,22 @@ namespace EtgMultiplayer
         }
 
         private long reflectionLeaseQueries, reflectionLeaseReplies, reflectionLeaseRejected, reflectionLeaseExpired;
+        private bool reflectionLeasePrefetch = true;
+
+        private bool WantsProjectileReflectionLease(NetworkProjectile state, float now)
+        {
+            if (reflectionLeasePrefetch || now < state.reflectionLeaseDemandUntil) return true;
+            if (!state.reflectionLeaseNativeSource.HasValue)
+                state.reflectionLeaseNativeSource = state.projectile.GetComponents<AgunimReflectProjectile>().Length != 0;
+            return state.reflectionLeaseNativeSource.Value;
+        }
+
+        private void NoteProjectileReflectionLeaseDemand(uint id, Projectile projectile)
+        {
+            NetworkProjectile state;
+            if (remoteProjectiles.TryGetValue(id, out state) && ReflectionLeaseObjectCurrent(state, projectile))
+                state.reflectionLeaseDemandUntil = Time.unscaledTime + ReflectionLeaseDemandSeconds;
+        }
 
         private bool ReflectionLeaseObjectCurrent(NetworkProjectile state, Projectile projectile)
         {
@@ -114,6 +131,7 @@ namespace EtgMultiplayer
                 ProjectileReflectionLeaseLookup known;
                 if (!ReflectionLeaseObjectCurrent(state, state.projectile) || peer.leaseQueries.ContainsKey(state.id)
                     || TryGetProjectileReflectionLease(peer, state, out known)
+                    || !WantsProjectileReflectionLease(state, now)
                     || (ReferenceEquals(state.reflectionLeaseChannel, peer.delivery)
                         // First discovery must not wait behind another object's retry clock.
                         && (!retryDue || (now >= state.reflectionLeaseAttemptAt

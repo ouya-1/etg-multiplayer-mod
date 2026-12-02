@@ -33,7 +33,7 @@ $inputs = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs -Force
 
 $names = @('EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerProtocol.cs',
-    'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerRoomFootprintWire.cs',
+    'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerProjectileWire.cs',
     'EtgMultiplayerExits.cs', 'EtgMultiplayerPlayout.cs')
 $manifest = foreach ($path in @($names | ForEach-Object { Join-Path $repo ('src/' + $_) }) +
     @((Join-Path $tests 'HasPosAvailabilityTests.cs'), $PSCommandPath)) {
@@ -86,6 +86,7 @@ $sources = @($methodsPath,
     (Join-Path $inputs 'EtgMultiplayerReliableStream.cs'),
     (Join-Path $inputs 'EtgMultiplayerSampleHistory.cs'),
     (Join-Path $inputs 'EtgMultiplayerRoomFootprintWire.cs'),
+    (Join-Path $inputs 'EtgMultiplayerProjectileWire.cs'),
     (Join-Path $inputs 'EtgMultiplayerPlayout.cs'),
     (Join-Path $inputs 'HasPosAvailabilityTests.cs'))
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"

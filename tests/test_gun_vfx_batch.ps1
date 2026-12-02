@@ -272,7 +272,10 @@ try {
             $footprint = Join-Path $run "$control-Footprint.cs"
             $generated.Add($footprint)
             [IO.File]::WriteAllText($footprint, (Read-Source 'src/EtgMultiplayerRoomFootprintWire.cs' $revision), [Text.UTF8Encoding]::new($false))
-            $fixtureSources += @((Join-Path $PSScriptRoot 'ChargeMuzzleOverrideTests.cs'), $nativeSlice, $footprint)
+            $projectileWire = Join-Path $run "$control-ProjectileWire.cs"
+            $generated.Add($projectileWire)
+            [IO.File]::WriteAllText($projectileWire, (Read-Source 'src/EtgMultiplayerProjectileWire.cs' $revision), [Text.UTF8Encoding]::new($false))
+            $fixtureSources += @((Join-Path $PSScriptRoot 'ChargeMuzzleOverrideTests.cs'), $nativeSlice, $footprint, $projectileWire)
             $references += "/r:$harmony"
             $mainType = 'ChargeMuzzleOverrideTests'
             if ($ArbitrationDelta) {

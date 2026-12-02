@@ -342,6 +342,7 @@ namespace EtgMultiplayer.SteamSocketsTests
             // c) 当前连接上带着裸 listenerTag（非法的 0 之上、负数的旧快照）：同样挡掉。
             fake.QueueState(connB.Handle, Net.Connected, Net.ClosedByPeer, 1000, FixtureEnvironment.Host, 0,
                 -2L, "listener-tag");
+            clock.Advance(1d);
             transport.PumpEvents();
 
             SteamPeerEvent ev;
@@ -352,7 +353,7 @@ namespace EtgMultiplayer.SteamSocketsTests
                 "a wrong user data on a bound record is a generation problem (two of the three callbacks)");
             Assert.Equal(contradictedBefore + 1L, transport.EventsContradicted,
                 "a released handle is not adoptable any more");
-            // 被挡掉的三条回调都不算对账；这一轮里唯一一次刷新来自有界对账本身（活着的记录每泵至多一次）。
+            // 被挡掉的三条回调都不算对账；这一轮唯一一次刷新来自已到期的有界对账。
             Assert.Equal(reconciledBefore + 1L, transport.EventsReconciled,
                 "only the bounded reconciliation may refresh a live record in this pump");
         }
@@ -388,6 +389,7 @@ namespace EtgMultiplayer.SteamSocketsTests
             fake.VanishConnection(conn.Handle);
             Assert.True(fake.Find(conn.Handle) == null, "the live object must be gone for this case");
             long closeCheckedBefore = fake.CloseCheckedCalls;
+            clock.Advance(1d);
             transport.PumpEvents();
 
             Assert.True(transport.TryDequeueEvent(out ev), "a vanished object must still end its business record");
@@ -736,6 +738,11 @@ namespace EtgMultiplayer.SteamSocketsTests
             Assert.Equal(first, packet.peer, "the batch is delivered in arrival order");
             Assert.Equal(3L, transport.ReceiveMessagesReceived, "the whole batch was physically read");
             Assert.Equal(2, transport.StagedCount, "the rest of the batch waits in staging");
+            packet.Release();
+            var staging = (Queue<ReceivedPacket>)typeof(SteamSocketsTransport).GetField("pendingPackets",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(transport);
+            ReceivedPacket retiring = staging.Peek();
+            Assert.True(retiring.Owner != null, "the staged packet still owns a live buffer");
 
             // 业务层关掉第一条连接：checked close 发出，记录连同它的暂存包一起收尾。
             transport.Close(first, DisconnectReason.LocalClose);
@@ -743,6 +750,7 @@ namespace EtgMultiplayer.SteamSocketsTests
             Assert.True(fake.Find(firstConn.Handle) == null, "the close must have removed the native object");
             Assert.True(!transport.IsPeerConnected(first), "the closed peer must not stay connected");
             Assert.Equal(1, transport.StagedCount, "only the closed peer's staged packet is dropped");
+            Assert.True(retiring.Owner == null && retiring.buffer == null, "peer close returns its staged lease");
             Assert.Equal(0L, transport.ReceiveRefused, "a connection's own cleanup is not a consumer refusal");
 
             // 另一条连接的包必须在原地，并且还能正常交付。
@@ -754,6 +762,9 @@ namespace EtgMultiplayer.SteamSocketsTests
             Assert.Equal(2L, transport.MessagesDelivered, "both deliveries are counted");
             Assert.Equal(3L, transport.ReceiveMessagesReceived,
                 "the physical consumption is a past fact and must not be rewritten");
+            transport.Dispose();
+            packet.Release();
+            Assert.True(packet.Owner == null && packet.buffer == null, "late release after dispose detaches its lease");
         }
 
         // ---------------------------------------------------------------- A44（P3 §9.3）
@@ -1928,6 +1939,7 @@ namespace EtgMultiplayer.SteamSocketsTests
             conn.UserData = (long)(token + 777UL);
             long checkedBefore = fake.CloseCheckedCalls;
             long contradictedBefore = transport.EventsContradicted;
+            clock.Advance(1d);
             transport.PumpEvents();
 
             Assert.Equal(checkedBefore + 1L, (long)fake.CloseCheckedCalls,

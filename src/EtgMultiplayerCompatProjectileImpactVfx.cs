@@ -215,26 +215,31 @@ namespace EtgMultiplayer
 
         internal static bool TryRead(byte[] packet, byte expectedRevision, out CompatProjectileImpactVfxEvent ev)
         {
-            ev = default(CompatProjectileImpactVfxEvent);
-            if (packet == null || packet.Length != PacketSize) return false;
-            if (ReadUInt32(packet, 0) != WireProtocol.Magic) return false;
-            if (packet[4] != Message) return false;
-            if (packet[7] != expectedRevision) return false;
-            if (packet[19] != 0) return false;
+            return TryReadRange(packet, 0, packet == null ? 0 : packet.Length, expectedRevision, out ev);
+        }
 
-            ev.Slot = packet[5];
-            ev.Kind = packet[6];
-            ev.Sequence = ReadUInt32(packet, 8);
-            ev.ProjectileEventKey = ReadUInt32(packet, 12);
-            ev.WireGunId = ReadUInt16(packet, 16);
-            ev.Flags = packet[18];
-            ev.PosX = ReadSingle(packet, 20);
-            ev.PosY = ReadSingle(packet, 24);
-            ev.NormalX = ReadSingle(packet, 28);
-            ev.NormalY = ReadSingle(packet, 32);
-            ev.VelX = ReadSingle(packet, 36);
-            ev.VelY = ReadSingle(packet, 40);
-            ev.RotationDeg = ReadSingle(packet, 44);
+        internal static bool TryReadRange(byte[] packet, int start, int packetLength, byte expectedRevision, out CompatProjectileImpactVfxEvent ev)
+        {
+            ev = default(CompatProjectileImpactVfxEvent);
+            if (packet == null || packetLength != PacketSize) return false;
+            if (ReadUInt32(packet, start) != WireProtocol.Magic) return false;
+            if (packet[start + 4] != Message) return false;
+            if (packet[start + 7] != expectedRevision) return false;
+            if (packet[start + 19] != 0) return false;
+
+            ev.Slot = packet[start + 5];
+            ev.Kind = packet[start + 6];
+            ev.Sequence = ReadUInt32(packet, start + 8);
+            ev.ProjectileEventKey = ReadUInt32(packet, start + 12);
+            ev.WireGunId = ReadUInt16(packet, start + 16);
+            ev.Flags = packet[start + 18];
+            ev.PosX = ReadSingle(packet, start + 20);
+            ev.PosY = ReadSingle(packet, start + 24);
+            ev.NormalX = ReadSingle(packet, start + 28);
+            ev.NormalY = ReadSingle(packet, start + 32);
+            ev.VelX = ReadSingle(packet, start + 36);
+            ev.VelY = ReadSingle(packet, start + 40);
+            ev.RotationDeg = ReadSingle(packet, start + 44);
             if (!IsEventValid(ref ev))
             {
                 ev = default(CompatProjectileImpactVfxEvent);

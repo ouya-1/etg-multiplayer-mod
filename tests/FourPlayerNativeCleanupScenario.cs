@@ -279,7 +279,7 @@ public sealed partial class FourPlayerScenario
     {
         const string stage = "native-cleanup-timeout";
         HarmonyLib.Harmony fault = new HarmonyLib.Harmony("com.local.etg.multiplayer.fourtest.nativecleanuptimeout");
-        fault.Patch(typeof(EtgMultiplayer.EtgMultiplayerPlugin).GetMethod("HandlePacket", Hidden),
+        fault.Patch(HandlePacketMethod(),
             prefix: new HarmonyLib.HarmonyMethod(typeof(FourPlayerScenario).GetMethod("BlockReconnectIncoming")));
         fault.Patch(typeof(EtgMultiplayer.EtgMultiplayerPlugin).GetMethod("SendTo", Hidden),
             prefix: new HarmonyLib.HarmonyMethod(typeof(FourPlayerScenario).GetMethod("DropReconnectGrantReceipt")));

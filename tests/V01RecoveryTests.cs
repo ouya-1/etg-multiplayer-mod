@@ -52,9 +52,6 @@ namespace EtgMultiplayer
         internal UdpTransport udpTransport;
         internal TransportKind activeTransportKind = TransportKind.None;
         internal readonly Stopwatch profileClock = Stopwatch.StartNew();
-        internal readonly Queue<byte[]> deferredDatagrams = new Queue<byte[]>();
-        internal readonly Queue<PeerHandle> deferredSources = new Queue<PeerHandle>();
-        internal readonly Queue<long> deferredReceivedTicks = new Queue<long>();
         internal long deferredQueueBytes;
         internal long deferredDrainedPackets, deferredDrainedBytes;
         internal long pumpDeferred, pumpOverflow, pumpOverflowBytes, pumpHardStop;
@@ -133,9 +130,10 @@ namespace EtgMultiplayer
 
         // ---- 分析器/日志桩（真身写 Profiler 与 BepInEx） ----
         internal int stubProfileDeferredCalls, stubProfileDatagramCalls, stubPerfFrameItems;
+        private bool profileEnabled = true;
         private double ProfileSeconds(long ticks) { return (double)ticks / Stopwatch.Frequency; }
         private void ProfileDeferred() { stubProfileDeferredCalls++; }
-        private void ProfileDatagram(byte[] data, long startTicks, long receivedTicks) { stubProfileDatagramCalls++; }
+        private void ProfileDatagram(byte[] data, int offset, int count, long startTicks, long receivedTicks) { stubProfileDatagramCalls++; }
         private void ProfileKernelPendingBytes(long bytes) { }
         private void PerfReceiveBytes(int bytes) { }
         private void PerfFrameItem(double ms) { stubPerfFrameItems++; }
@@ -146,13 +144,23 @@ namespace EtgMultiplayer
         internal readonly List<byte[]> handled = new List<byte[]>();
         internal readonly List<PeerHandle> handledFrom = new List<PeerHandle>();
         internal double stubSpinMs;
-        private void HandlePacket(byte[] data, PeerHandle from)
+        private void HandlePacket(byte[] buffer, int offset, int count, PeerHandle from)
         {
+            byte[] data = new byte[count];
+            Buffer.BlockCopy(buffer, offset, data, 0, count);
             handled.Add(data);
             handledFrom.Add(from);
             if (stubSpinMs <= 0.0 || data == null || data.Length < 8 || data[7] != 0x01) return;
             long until = Stopwatch.GetTimestamp() + (long)(stubSpinMs / 1000.0 * Stopwatch.Frequency);
             while (Stopwatch.GetTimestamp() < until) { }
+        }
+
+        internal void ParkDeferred(byte[] data, PeerHandle peer, long receivedTicks)
+        {
+            deferredDatagrams.Enqueue(new DeferredDatagram(new ReceivedPacket {
+                buffer = data, count = data.Length, peer = peer
+            }, receivedTicks));
+            deferredQueueBytes += data.Length;
         }
 
         // ---- 入站授权桩：真身读 adapter 活记录表 + lobby 名册 ----
@@ -165,6 +173,8 @@ namespace EtgMultiplayer
             return authorizedPeers.Contains(handle) ? stubSteamId : "";
         }
         private bool SteamPacketAuthorized(string id, byte[] packet) { return stubPacketAuthorized; }
+        private bool SteamPeerPacketAuthorized(PeerHandle peer, byte[] packet, int offset, int count)
+        { return SteamIdOfPeer(peer).Length != 0 && stubPacketAuthorized; }
 
         // ---- 恢复出口桩（真身在 Session.cs / FoyerLobby.cs；S2 套件覆盖真身） ----
         internal int discardCalls, tryHoldSeatCalls, dropConnectionCalls;
@@ -438,10 +448,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p = s.Plugin;
             for (int i = 0; i < 2; i++)
             {
-                p.deferredDatagrams.Enqueue(Cheap(Untolerated));
-                p.deferredSources.Enqueue(s.Peer);
-                p.deferredReceivedTicks.Enqueue(p.profileClock.ElapsedTicks);
-                p.deferredQueueBytes += 64;
+                p.ParkDeferred(Cheap(Untolerated), s.Peer, p.profileClock.ElapsedTicks);
             }
             p.authorizedPeers.Remove(s.Peer);
             p.PumpReceive();
@@ -455,10 +462,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin q = t.Plugin;
             for (int i = 0; i < 2; i++)
             {
-                q.deferredDatagrams.Enqueue(Cheap(Untolerated));
-                q.deferredSources.Enqueue(t.Peer);
-                q.deferredReceivedTicks.Enqueue(q.profileClock.ElapsedTicks);
-                q.deferredQueueBytes += 64;
+                q.ParkDeferred(Cheap(Untolerated), t.Peer, q.profileClock.ElapsedTicks);
             }
             q.PumpReceive();
             Same(2, q.handled.Count, "the same backlog is dispatched while the peer is still authorized");
@@ -477,20 +481,14 @@ namespace EtgMultiplayer
 
             for (int i = 0; i < 3; i++)
             {
-                p.deferredDatagrams.Enqueue(Cheap(Untolerated));
-                p.deferredSources.Enqueue(s.Peer);
-                p.deferredReceivedTicks.Enqueue(p.profileClock.ElapsedTicks);
-                p.deferredQueueBytes += 64;
+                p.ParkDeferred(Cheap(Untolerated), s.Peer, p.profileClock.ElapsedTicks);
             }
             byte[] survivorFirst = Cheap(Untolerated);
             byte[] survivorSecond = Cheap(Untolerated);
-            p.deferredDatagrams.Enqueue(survivorFirst);
-            p.deferredSources.Enqueue(other);
-            p.deferredReceivedTicks.Enqueue(p.profileClock.ElapsedTicks);
-            p.deferredDatagrams.Enqueue(survivorSecond);
-            p.deferredSources.Enqueue(other);
-            p.deferredReceivedTicks.Enqueue(p.profileClock.ElapsedTicks);
-            p.deferredQueueBytes += 128;
+            survivorFirst[8] = 1;
+            survivorSecond[8] = 2;
+            p.ParkDeferred(survivorFirst, other, p.profileClock.ElapsedTicks);
+            p.ParkDeferred(survivorSecond, other, p.profileClock.ElapsedTicks);
 
             p.DropDeferredPacketsFrom(s.Peer);
             Same(2, p.deferredDatagrams.Count, "only the departed peer's backlog is purged");
@@ -499,9 +497,10 @@ namespace EtgMultiplayer
             p.authorizedPeers.Remove(s.Peer);
             p.PumpReceive();
             Same(2, p.handled.Count, "the surviving peer's datagrams are still delivered");
-            Check(ReferenceEquals(p.handled[0], survivorFirst) && ReferenceEquals(p.handled[1], survivorSecond),
+            Check(p.handled.Count == 2 && SameBytes(survivorFirst, p.handled[0]) && SameBytes(survivorSecond, p.handled[1]),
                 "the surviving peer's order is preserved");
-            Check(p.handledFrom[0].Equals(other), "the delivered datagrams belong to the other peer");
+            Check(p.handledFrom.Count == 2 && p.handledFrom[0].Equals(other) && p.handledFrom[1].Equals(other),
+                "the delivered datagrams belong to the other peer");
             Same(0, p.deferredDatagrams.Count, "the backlog is empty afterwards");
         }
 
@@ -696,10 +695,7 @@ namespace EtgMultiplayer
         // 往延迟队列塞一条（同步字节账），模拟"前几帧留下的积压"。只有 C10 用。
         private static void SeedBacklog(EtgMultiplayerPlugin p, BoundaryScene s, byte[] data)
         {
-            p.deferredDatagrams.Enqueue(data);
-            p.deferredSources.Enqueue(s.Peer);
-            p.deferredReceivedTicks.Enqueue(p.profileClock.ElapsedTicks);
-            p.deferredQueueBytes += data.Length;
+            p.ParkDeferred(data, s.Peer, p.profileClock.ElapsedTicks);
         }
 
         // 接收积压溢出分支（`pumpOverflow` + `receive-backlog-overflow` 记账）的**可达性证明**。

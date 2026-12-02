@@ -40,25 +40,30 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length != Size || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || (data[5] != Stopped && data[5] != Playing)
-                || (data[6] & ~(FlagVictory | FlagDragunTwo)) != 0
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength != Size || BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic
+                || data[packetOffset + 4] != Message || (data[packetOffset + 5] != Stopped && data[packetOffset + 5] != Playing)
+                || (data[packetOffset + 6] & ~(FlagVictory | FlagDragunTwo)) != 0
                 // victory 只在 stop 帧、dragunTwo 只在 play 帧，两者互斥（断言在 Build 里同构）。
-                || (data[5] == Playing && (data[6] & FlagVictory) != 0)
-                || (data[5] == Stopped && (data[6] & FlagDragunTwo) != 0)
-                || data[7] != revision || data[14] != 0 || data[15] != 0) return false;
-            if (BitConverter.ToUInt32(data, 8) == 0) return false;
-            int roomX = BitConverter.ToInt32(data, 16), roomY = BitConverter.ToInt32(data, 20);
+                || (data[packetOffset + 5] == Playing && (data[packetOffset + 6] & FlagVictory) != 0)
+                || (data[packetOffset + 5] == Stopped && (data[packetOffset + 6] & FlagDragunTwo) != 0)
+                || data[packetOffset + 7] != revision || data[packetOffset + 14] != 0 || data[packetOffset + 15] != 0) return false;
+            if (BitConverter.ToUInt32(data, packetOffset + 8) == 0) return false;
+            int roomX = BitConverter.ToInt32(data, packetOffset + 16), roomY = BitConverter.ToInt32(data, packetOffset + 20);
             if (roomX < -10000 || roomX > 10000 || roomY < -10000 || roomY > 10000) return false;
-            int count = BitConverter.ToUInt16(data, 24);
+            int count = BitConverter.ToUInt16(data, packetOffset + 24);
             if (count > NameBytes) return false;
-            if (data[5] == Playing && count == 0) return false;
-            if (data[5] == Stopped && count != 0) return false;
-            for (int i = 26 + count; i < Size; i++) if (data[i] != 0) return false;
+            if (data[packetOffset + 5] == Playing && count == 0) return false;
+            if (data[packetOffset + 5] == Stopped && count != 0) return false;
+            for (int i = 26 + count; i < Size; i++) if (data[packetOffset + i] != 0) return false;
             if (count == 0) return true;
             try
             {
-                string name = Text.GetString(data, 26, count);
+                string name = Text.GetString(data, packetOffset + 26, count);
                 if (name.Length == 0 || name.IndexOf('\0') >= 0) return false;
                 for (int i = 0; i < name.Length; i++)
                     if (char.IsControl(name[i])) return false;

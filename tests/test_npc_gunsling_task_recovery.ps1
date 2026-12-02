@@ -305,6 +305,7 @@ try {
     } else {
         $null = Write-Scratch 'NpcTradeLedger.cs' (Read-Product 'src/NpcTradeLedger.cs')
         $null = Write-Scratch 'MeterWire.cs' (Read-Product 'src/EtgMultiplayerMeterWire.cs')
+        $null = Write-Scratch 'ProjectileWire.cs' (Read-Product 'src/EtgMultiplayerProjectileWire.cs')
         $null = Write-Scratch 'NpcOxSourceWire.cs' (Read-Product 'src/EtgMultiplayerNpcOxSourceWire.cs')
         foreach ($name in @('GunslingChallengeType.cs', 'PlayableCharacters.cs', 'ChallengeModeType.cs', 'GungeonFlags.cs')) {
             $null = Write-Scratch $name ([IO.File]::ReadAllText((Join-Path $decompiled $name)))
@@ -313,7 +314,7 @@ try {
     $exe = Join-Path $output 'NpcGunslingTaskTests.exe'
     $scratch.Add($exe)
     $sources = if ($Case -eq 'schema') {
-        @('ProductMembers.cs', 'NpcTradeLedger.cs', 'MeterWire.cs', 'NpcOxSourceWire.cs', 'GunslingChallengeType.cs', 'PlayableCharacters.cs', 'ChallengeModeType.cs', 'GungeonFlags.cs') + $fixtures
+        @('ProductMembers.cs', 'NpcTradeLedger.cs', 'MeterWire.cs', 'ProjectileWire.cs', 'NpcOxSourceWire.cs', 'GunslingChallengeType.cs', 'PlayableCharacters.cs', 'ChallengeModeType.cs', 'GungeonFlags.cs') + $fixtures
     } else { @('ProductMembers.cs', 'GunslingTaskProduct.cs', 'NpcTradeLedger.cs', 'NativeMembers.cs') + $fixtures }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         '/r:System.dll', '/r:System.Core.dll', ('/r:"{0}"' -f (Join-Path $output '0Harmony.dll')),

@@ -57,19 +57,24 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || packet[6] != revision || (packet[7] & ~7) != 0) return false;
-            if ((packet[7] & Present) == 0)
-                return packet.Length == HeaderSize && (packet[7] & Visible) == 0;
-            if (packet.Length != StateSize || BitConverter.ToUInt16(packet, 16) == ushort.MaxValue
-                || BitConverter.ToUInt16(packet, 18) == 0 || packet[20] > 31 || packet[21] > 3
-                || packet[22] > 2 || packet[23] > 2) return false;
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 4] != Message || packet[start + 5] > 3 || packet[start + 6] != revision || (packet[start + 7] & ~7) != 0) return false;
+            if ((packet[start + 7] & Present) == 0)
+                return packetLength == HeaderSize && (packet[start + 7] & Visible) == 0;
+            if (packetLength != StateSize || BitConverter.ToUInt16(packet, start + 16) == ushort.MaxValue
+                || BitConverter.ToUInt16(packet, start + 18) == 0 || packet[start + 20] > 31 || packet[start + 21] > 3
+                || packet[start + 22] > 2 || packet[start + 23] > 2) return false;
             for (int offset = 28; offset < StateSize; offset += 4)
             {
-                float value = ProjectileWire.ReadSingle(packet, offset);
+                float value = ProjectileWire.ReadSingle(packet, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
-            return ProjectileWire.ReadSingle(packet, 84) >= 0f && ProjectileWire.ReadSingle(packet, 88) >= 0f;
+            return ProjectileWire.ReadSingle(packet, start + 84) >= 0f && ProjectileWire.ReadSingle(packet, start + 88) >= 0f;
         }
 
         internal static Frame ReadValidated(byte[] packet)

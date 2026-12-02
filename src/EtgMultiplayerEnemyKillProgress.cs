@@ -92,10 +92,15 @@ namespace EtgMultiplayer
 
         private static bool EnemyKillProgressPacketValid(byte[] data)
         {
+            return EnemyKillProgressPacketValidSlice(new PacketSlice(data));
+        }
+
+        private static bool EnemyKillProgressPacketValidSlice(PacketSlice data)
+        {
             if (data[7] != ProtocolRevision || data[5] != 0 || data[6] != 0) return false;
-            if (data[4] == MsgEnemyKillProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
-            return data.Length == 20 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u
-                && sharedKillProgressStats.Contains((TrackedStats)BitConverter.ToInt32(data, 16));
+            if (data[4] == MsgEnemyKillProgressAck) return data.Length == 12 && data.ReadUInt32(8) != 0u;
+            return data.Length == 20 && data.ReadUInt32(8) != 0u && data.ReadUInt32(12) != 0u
+                && sharedKillProgressStats.Contains((TrackedStats)data.ReadInt32(16));
         }
 
         private void HandleEnemyKillProgress(byte[] packet)

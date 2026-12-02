@@ -90,28 +90,34 @@ namespace EtgMultiplayer
         }
 
         internal static bool TryHeader(byte[] data, byte revision, out Header header)
+        { return TryHeader(data, 0, data == null ? 0 : data.Length, revision, out header); }
+
+        internal static bool ValidateRange(byte[] data, int offset, int length, byte revision)
+        { Header ignored; return TryHeader(data, offset, length, revision, out ignored); }
+
+        private static bool TryHeader(byte[] data, int offset, int length, byte revision, out Header header)
         {
             header = new Header();
-            if (data == null || data.Length < HeaderSize || data.Length > WireProtocol.MaxInnerPayload
-                || Get32(data, 0) != WireProtocol.Magic || data[4] != Message || data[5] != revision
-                || data[6] > 2 || data[23] != 0 || data[31] != 0) return false;
-            int count = Get16(data, 20), chunk = data[7], chunks = data[22];
-            if (Get32(data, 8) == 0 || Get32(data, 12) == 0
+            if (length < HeaderSize || length > WireProtocol.MaxInnerPayload
+                || Get32(data, offset) != WireProtocol.Magic || data[offset + 4] != Message || data[offset + 5] != revision
+                || data[offset + 6] > 2 || data[offset + 23] != 0 || data[offset + 31] != 0) return false;
+            int count = Get16(data, offset + 20), chunk = data[offset + 7], chunks = data[offset + 22];
+            if (Get32(data, offset + 8) == 0 || Get32(data, offset + 12) == 0
                 || count > MineFlayerTrailSampler.MaxVertices
                 || (count != 0 && (count < 4 || count % 2 != 0))
-                || (data[6] == 1) != (count != 0)
-                || chunks != ChunkCount(count) || chunk >= chunks || data[30] > 31) return false;
+                || (data[offset + 6] == 1) != (count != 0)
+                || chunks != ChunkCount(count) || chunk >= chunks || data[offset + 30] > 31) return false;
             int size = Math.Min(ChunkVertices, count - chunk * ChunkVertices);
-            if (data.Length != HeaderSize + size * VertexSize) return false;
-            if (data[6] == 2 && (Get32(data, 24) != 0 || Get16(data, 28) != 0 || data[30] != 0)) return false;
-            for (int at = HeaderSize; at < data.Length; at += 4)
+            if (length != HeaderSize + size * VertexSize) return false;
+            if (data[offset + 6] == 2 && (Get32(data, offset + 24) != 0 || Get16(data, offset + 28) != 0 || data[offset + 30] != 0)) return false;
+            for (int at = offset + HeaderSize; at < offset + length; at += 4)
                 if (!Finite(GetFloat(data, at))) return false;
             header = new Header {
-                ProjectileId = Get32(data, 12), Sequence = Get32(data, 8),
-                Owner = (ushort)Get16(data, 16), Template = (ushort)Get16(data, 18),
-                Count = count, Chunk = chunk, Chunks = chunks, Ended = data[6] == 2,
-                Layer = data[30], SortingLayer = unchecked((int)Get32(data, 24)),
-                SortingOrder = unchecked((short)Get16(data, 28))
+                ProjectileId = Get32(data, offset + 12), Sequence = Get32(data, offset + 8),
+                Owner = (ushort)Get16(data, offset + 16), Template = (ushort)Get16(data, offset + 18),
+                Count = count, Chunk = chunk, Chunks = chunks, Ended = data[offset + 6] == 2,
+                Layer = data[offset + 30], SortingLayer = unchecked((int)Get32(data, offset + 24)),
+                SortingOrder = unchecked((short)Get16(data, offset + 28))
             };
             return true;
         }

@@ -14,18 +14,21 @@ namespace EtgMultiplayer
 
         public static bool Complete(byte[] packet)
         {
-            if (packet == null || packet.Length < Header + 1 || packet.Length > Header + Chunk
-                || BitConverter.ToUInt32(packet, 0) != 0x4D475445u
-                || (packet[4] != Request && packet[4] != Reply) || packet[5] != Version
-                || packet[6] < (byte)NpcTradeCommand.Reserve || packet[6] > (byte)NpcTradeCommand.Deferred
-                || (packet[4] == Request && packet[6] >= (byte)NpcTradeCommand.Rejected)
-                || packet[7] != 0) return false;
-            byte[] id = new byte[16]; Array.Copy(packet, 8, id, 0, 16);
-            if (new Guid(id) == Guid.Empty) return false;
-            int length = BitConverter.ToInt32(packet, 24), index = BitConverter.ToUInt16(packet, 28);
-            int count = BitConverter.ToUInt16(packet, 30);
+            return packet != null && CompleteRange(packet, 0, packet.Length);
+        }
+
+        internal static bool CompleteRange(byte[] packet, int offset, int size)
+        {
+            if (size < Header + 1 || size > Header + Chunk || BitConverter.ToUInt32(packet, offset) != 0x4D475445u
+                || (packet[offset + 4] != Request && packet[offset + 4] != Reply) || packet[offset + 5] != Version
+                || packet[offset + 6] < (byte)NpcTradeCommand.Reserve || packet[offset + 6] > (byte)NpcTradeCommand.Deferred
+                || (packet[offset + 4] == Request && packet[offset + 6] >= (byte)NpcTradeCommand.Rejected)
+                || packet[offset + 7] != 0) return false;
+            if ((BitConverter.ToUInt64(packet, offset + 8) | BitConverter.ToUInt64(packet, offset + 16)) == 0) return false;
+            int length = BitConverter.ToInt32(packet, offset + 24), index = BitConverter.ToUInt16(packet, offset + 28);
+            int count = BitConverter.ToUInt16(packet, offset + 30);
             return length >= 20 && length <= NpcTradeCodec.MaxBytes && count == (length + Chunk - 1) / Chunk
-                && index < count && packet.Length == Header + Math.Min(Chunk, length - index * Chunk);
+                && index < count && size == Header + Math.Min(Chunk, length - index * Chunk);
         }
 
         public static byte[] Payload(NpcTrade trade, Guid payment, Func<byte[], bool, byte[]> projectEquipment = null)

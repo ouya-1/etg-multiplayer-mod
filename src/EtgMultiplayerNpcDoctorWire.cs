@@ -56,21 +56,26 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || packet[6] > 6 || (packet[6] & 3) == 3 || packet[7] != revision
-                || BitConverter.ToUInt32(packet, 8) == 0) return false;
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength != Size || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 4] != Message || packet[start + 5] > 3 || packet[start + 6] > 6 || (packet[start + 6] & 3) == 3 || packet[start + 7] != revision
+                || BitConverter.ToUInt32(packet, start + 8) == 0) return false;
             for (int offset = 12; offset < 20; offset += 4)
             {
-                float value = BitConverter.ToSingle(packet, offset);
+                float value = BitConverter.ToSingle(packet, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
             for (int index = 0; index < 5; index++)
             {
                 int offset = Header + index * VisualSize;
-                if (BitConverter.ToInt32(packet, offset) < 0 || packet[offset + 4] > 7) return false;
+                if (BitConverter.ToInt32(packet, start + offset) < 0 || packet[start + offset + 4] > 7) return false;
                 for (int field = 0; field < 6; field++)
                 {
-                    float value = BitConverter.ToSingle(packet, offset + 5 + field * 4);
+                    float value = BitConverter.ToSingle(packet, start + offset + 5 + field * 4);
                     if (float.IsNaN(value) || float.IsInfinity(value)) return false;
                 }
             }

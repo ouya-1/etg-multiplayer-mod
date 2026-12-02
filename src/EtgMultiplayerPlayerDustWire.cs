@@ -41,14 +41,19 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || packet[6] < (byte)PlayerDustKind.Run
-                || packet[6] > (byte)PlayerDustKind.Land || packet[7] != revision
-                || BitConverter.ToUInt32(packet, 8) == 0 || packet[12] > 10
-                || (packet[13] & ~15) != 0 || packet[14] != 0 || packet[15] != 0) return false;
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int packetOffset, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength != Size || BitConverter.ToUInt32(packet, packetOffset + 0) != WireProtocol.Magic
+                || packet[packetOffset + 4] != Message || packet[packetOffset + 5] > 3 || packet[packetOffset + 6] < (byte)PlayerDustKind.Run
+                || packet[packetOffset + 6] > (byte)PlayerDustKind.Land || packet[packetOffset + 7] != revision
+                || BitConverter.ToUInt32(packet, packetOffset + 8) == 0 || packet[packetOffset + 12] > 10
+                || (packet[packetOffset + 13] & ~15) != 0 || packet[packetOffset + 14] != 0 || packet[packetOffset + 15] != 0) return false;
             for (int offset = 16; offset < Size; offset += 4)
             {
-                float value = BitConverter.ToSingle(packet, offset);
+                float value = BitConverter.ToSingle(packet, packetOffset + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
             return true;

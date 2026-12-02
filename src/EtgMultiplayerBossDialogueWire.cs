@@ -65,17 +65,22 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize + PayloadFixed
-                || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[7] != revision
-                || (packet[5] & ~FlagVisible) != 0 || packet[15] != 0
-                || BitConverter.ToUInt32(packet, 8) == 0) return false;
-            int length = (packet[6] << 8) | packet[14];
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int packetOffset, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize + PayloadFixed
+                || packetLength > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, packetOffset + 0) != WireProtocol.Magic
+                || packet[packetOffset + 4] != Message || packet[packetOffset + 7] != revision
+                || (packet[packetOffset + 5] & ~FlagVisible) != 0 || packet[packetOffset + 15] != 0
+                || BitConverter.ToUInt32(packet, packetOffset + 8) == 0) return false;
+            int length = (packet[packetOffset + 6] << 8) | packet[packetOffset + 14];
             if (length < PayloadFixed || length > PayloadFixed + MaxTextBytes
-                || packet.Length != HeaderSize + length) return false;
+                || packetLength != HeaderSize + length) return false;
             for (int n = 0; n < PayloadFixed; n += 4)
-                if (!Finite(BitConverter.ToSingle(packet, HeaderSize + n))) return false;
+                if (!Finite(BitConverter.ToSingle(packet, packetOffset + HeaderSize + n))) return false;
             return true;
         }
 

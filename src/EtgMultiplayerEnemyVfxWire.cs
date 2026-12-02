@@ -105,15 +105,20 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize + RecordSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != Message
-                || data[6] != 0 || data[7] != revision || BitConverter.ToUInt32(data, 8) == 0u) return false;
-            int count = data[5];
-            if (count < 1 || count > MaxRecords || data.Length != HeaderSize + RecordSize * count) return false;
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize + RecordSize
+                || BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic || data[packetOffset + 4] != Message
+                || data[packetOffset + 6] != 0 || data[packetOffset + 7] != revision || BitConverter.ToUInt32(data, packetOffset + 8) == 0u) return false;
+            int count = data[packetOffset + 5];
+            if (count < 1 || count > MaxRecords || packetLength != HeaderSize + RecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
                 Record record;
-                if (!TryRead(data, i, out record) || !ValidRecord(record)) return false;
+                if (!TryReadRange(data, packetOffset, packetLength, i, out record) || !ValidRecord(record)) return false;
             }
             return true;
         }
@@ -123,21 +128,26 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, int index, out Record record)
         {
+            return TryReadRange(data, 0, data == null ? 0 : data.Length, index, out record);
+        }
+
+        private static bool TryReadRange(byte[] data, int packetOffset, int packetLength, int index, out Record record)
+        {
             record = new Record();
             if (data == null || index < 0) return false;
             int at = HeaderSize + index * RecordSize;
-            if (at + RecordSize > data.Length) return false;
-            record.id = BitConverter.ToUInt16(data, at);
-            record.kind = data[at + 2];
-            record.flags = data[at + 3];
-            record.nameHash = BitConverter.ToUInt32(data, at + 4);
-            record.hostMillis = BitConverter.ToUInt32(data, at + 8);
-            record.positionX = BitConverter.ToSingle(data, at + 12);
-            record.positionY = BitConverter.ToSingle(data, at + 16);
-            record.normalX = BitConverter.ToSingle(data, at + 20);
-            record.normalY = BitConverter.ToSingle(data, at + 24);
-            record.velocityX = BitConverter.ToSingle(data, at + 28);
-            record.velocityY = BitConverter.ToSingle(data, at + 32);
+            if (at + RecordSize > packetLength) return false;
+            record.id = BitConverter.ToUInt16(data, packetOffset + at);
+            record.kind = data[packetOffset + at + 2];
+            record.flags = data[packetOffset + at + 3];
+            record.nameHash = BitConverter.ToUInt32(data, packetOffset + at + 4);
+            record.hostMillis = BitConverter.ToUInt32(data, packetOffset + at + 8);
+            record.positionX = BitConverter.ToSingle(data, packetOffset + at + 12);
+            record.positionY = BitConverter.ToSingle(data, packetOffset + at + 16);
+            record.normalX = BitConverter.ToSingle(data, packetOffset + at + 20);
+            record.normalY = BitConverter.ToSingle(data, packetOffset + at + 24);
+            record.velocityX = BitConverter.ToSingle(data, packetOffset + at + 28);
+            record.velocityY = BitConverter.ToSingle(data, packetOffset + at + 32);
             return true;
         }
 

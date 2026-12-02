@@ -128,7 +128,7 @@ try {
     $null = $product.AppendLine('}')
     [IO.File]::WriteAllText((Join-Path $scratch 'ProductMembers.cs'), $product.ToString())
     foreach ($file in @('EtgMultiplayerNpcOxSources.cs','EtgMultiplayerNpcOxSourceWire.cs','EtgMultiplayerNpcOxJournal.cs',
-        'EtgMultiplayerNpcOxRecovery.cs','NpcTradeLedger.cs','EtgMultiplayerMeterWire.cs')) {
+        'EtgMultiplayerNpcOxRecovery.cs','NpcTradeLedger.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerProjectileWire.cs')) {
         Copy-Item -LiteralPath (Join-Path $source "src/$file") -Destination $scratch
     }
     $nativeMembers = [ordered]@{

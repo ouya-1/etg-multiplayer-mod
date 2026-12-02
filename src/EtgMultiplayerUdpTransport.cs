@@ -498,7 +498,7 @@ namespace EtgMultiplayer
                 state = TransportState.Closed;
                 try { if (client != null) { client.Close(); client = null; } } catch { }
                 handleIds.Clear();
-                packetPool.Clear();
+                packetPool.Close();
                 // 劣化层未启用时这里什么也不做（队列为 null）；启用时清掉待发包，别让它们留在内存里。
                 if (networkEmulationQueue != null)
                 {

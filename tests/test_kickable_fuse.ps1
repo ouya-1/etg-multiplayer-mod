@@ -264,10 +264,11 @@ try {
         $fixtureRoot = Parse-Source ($fixture.Remove($harmonyStub[0].Span.Start, $harmonyStub[0].Span.Length))
         $ledgerRoot = Parse-Source (Read-Product 'EtgMultiplayerTransactionLedger.cs')
         $torchRoot = Parse-Source (Read-Product 'EtgMultiplayerTorchWire.cs')
+        $sliceRoot = Parse-Source (Read-Product 'EtgMultiplayerPacketSlice.cs')
         $magicField = One-Field $protocolRoot 'Magic'
         $prepared = "using System; using System.Collections.Generic; using System.Reflection; using Dungeonator; using UnityEngine; using HarmonyLib;`n"
         $prepared += 'namespace EtgMultiplayer { public static class WireProtocol { ' + $magicField.ToString() + " } }`n"
-        foreach ($sourceRoot in @($fixtureRoot, $root, $wireRoot, $ledgerRoot, $torchRoot)) {
+        foreach ($sourceRoot in @($fixtureRoot, $root, $wireRoot, $ledgerRoot, $torchRoot, $sliceRoot)) {
             foreach ($member in $sourceRoot.Members) { $prepared += $member.ToFullString() + "`n" }
         }
         $null = Parse-Source $prepared

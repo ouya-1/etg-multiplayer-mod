@@ -279,10 +279,7 @@ namespace EtgMultiplayer
                 case MsgGoopRequest:
                     return ValidateRequest(data, revision, out error);
                 case MsgGoopDefinitions:
-                    {
-                        List<GoopDefinitionWire> table;
-                        return ValidateDefinitions(data, revision, out table, out error);
-                    }
+                    return ValidateDefinitionsShape(data, 0, data.Length, revision);
                 case MsgGoopBaselineBegin:
                     {
                         uint id, tick;
@@ -290,12 +287,7 @@ namespace EtgMultiplayer
                         return ValidateBaselineBegin(data, revision, out id, out tick, out chunks, out error);
                     }
                 case MsgGoopChunk:
-                    {
-                        if (data.Length < ChunkHeaderSize + ChunkHashSize) return false;
-                        GoopChunkWire chunk;
-                        List<GoopCellRecord> cells;
-                        return ValidateChunk(data, revision, ReadUInt32(data, 6), 0, out chunk, out cells, out error);
-                    }
+                    return ValidateChunkShape(data, 0, data.Length, revision);
                 case MsgGoopBaselineEnd:
                     if (data.Length != BaselineEndSize) return false;
                     return ValidateBaselineEnd(data, revision, ReadUInt32(data, 6), ReadUInt32(data, 10), out error);
@@ -362,8 +354,17 @@ namespace EtgMultiplayer
             out GoopWireError error)
         {
             cells = new List<GoopCellRecord>();
+            int decoded, maxDefinition;
+            return ScanCells(source, offset, length, cells, out decoded, out maxDefinition, out error);
+        }
+
+        private static bool ScanCells(byte[] source, int offset, int length, List<GoopCellRecord> cells,
+            out int decoded, out int maxDefinition, out GoopWireError error)
+        {
+            decoded = 0;
+            maxDefinition = -1;
             error = GoopWireError.None;
-            if (source == null || offset < 0 || length < 0 || offset + length > source.Length)
+            if (source == null || offset < 0 || length < 0 || offset > source.Length - length)
             {
                 error = GoopWireError.TooShort;
                 return false;
@@ -394,12 +395,15 @@ namespace EtgMultiplayer
                     error = GoopWireError.NonFinite;
                     return false;
                 }
-                if (cells.Count + count > MaxDecodedCellsPerChunk)
+                if (decoded + count > MaxDecodedCellsPerChunk)
                 {
                     error = GoopWireError.DecodedCapExceeded;
                     return false;
                 }
-                for (int i = 0; i < count; i++) cells.Add(cell);
+                decoded += count;
+                if (cell.definitionIndex > maxDefinition) maxDefinition = cell.definitionIndex;
+                if (cells != null)
+                    for (int i = 0; i < count; i++) cells.Add(cell);
                 at += 1 + CellRecordSize;
             }
             return true;
@@ -500,29 +504,35 @@ namespace EtgMultiplayer
         public static bool ValidateOps(byte[] data, byte expectedRevision, int? definitionCount,
             out GoopWireError error)
         {
+            return ValidateOpsRange(data, 0, data == null ? 0 : data.Length, expectedRevision, definitionCount, out error);
+        }
+
+        internal static bool ValidateOpsRange(byte[] data, int start, int packetLength, byte expectedRevision, int? definitionCount,
+            out GoopWireError error)
+        {
             error = GoopWireError.None;
-            if (data == null || data.Length < OpsHeaderSize) { error = GoopWireError.TooShort; return false; }
-            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
-            if (data[4] != MsgGoopOps) { error = GoopWireError.BadType; return false; }
-            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
-            int count = data[OpsCountOffset];
+            if (data == null || packetLength < OpsHeaderSize) { error = GoopWireError.TooShort; return false; }
+            if (ReadUInt32(data, start) != 0x4D475445u) { error = GoopWireError.BadMagic; return false; }
+            if (data[start + 4] != MsgGoopOps) { error = GoopWireError.BadType; return false; }
+            if (data[start + 5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            int count = data[start + OpsCountOffset];
             if (count == 0) { error = GoopWireError.ZeroCount; return false; }
             if (count > MaxOpsPerMessage) { error = GoopWireError.TooManyOps; return false; }
-            if (data.Length != OpsHeaderSize + count * OpRecordSize)
+            if (packetLength != OpsHeaderSize + count * OpRecordSize)
             {
                 error = GoopWireError.TrailingBytes;
                 return false;
             }
-            if (data[OpsFlagsOffset] != 0 && data[OpsFlagsOffset] != OpsFlagReplay)
+            if (data[start + OpsFlagsOffset] != 0 && data[start + OpsFlagsOffset] != OpsFlagReplay)
             {
                 error = GoopWireError.ReservedNotZero;
                 return false;
             }
             for (int i = 0, at = OpsHeaderSize; i < count; i++, at += OpRecordSize)
             {
-                byte kind = data[at + 22];
+                byte kind = data[start + at + 22];
                 if (kind > OpKindMax) { error = GoopWireError.BadOpKind; return false; }
-                if (definitionCount.HasValue && ReadUInt16(data, at + 16) >= definitionCount.Value)
+                if (definitionCount.HasValue && ReadUInt16(data, start + at + 16) >= definitionCount.Value)
                 {
                     error = GoopWireError.UnknownDefinition;
                     return false;
@@ -533,38 +543,38 @@ namespace EtgMultiplayer
                 // snapshot in the same answer carries its cells).  Rejecting it made the whole
                 // datagram invalid - and the receiver's own sentinel branch in ApplyGoopOp
                 // unreachable - so a single settled id inside a replay discarded up to 14 ops.
-                if (ReadUInt32(data, at + 12) == 0u && data[OpsFlagsOffset] != OpsFlagReplay)
+                if (ReadUInt32(data, start + at + 12) == 0u && data[start + OpsFlagsOffset] != OpsFlagReplay)
                 { error = GoopWireError.ZeroRemainingTicks; return false; }
                 for (int f = 0; f < 5; f++)
                 {
-                    float value = ReadSingle(data, at + 23 + f * 4);
+                    float value = ReadSingle(data, start + at + 23 + f * 4);
                     if (float.IsNaN(value) || float.IsInfinity(value)) { error = GoopWireError.NonFinite; return false; }
                 }
                 if (IsCellKind(kind))
                 {
                     // Same non-finite gate as every record ran above; here the values must also be
                     // integral native cell coordinates inside the shape families' bound.
-                    if (!CellCoordinateInRange(ReadSingle(data, at + 23))
-                        || !CellCoordinateInRange(ReadSingle(data, at + 27)))
+                    if (!CellCoordinateInRange(ReadSingle(data, start + at + 23))
+                        || !CellCoordinateInRange(ReadSingle(data, start + at + 27)))
                     { error = GoopWireError.AreaOutOfRange; return false; }
-                    float fraction = ReadSingle(data, at + 31);
+                    float fraction = ReadSingle(data, start + at + 31);
                     if (kind == OpAddCell)
                     {
                         if (!(fraction >= 0f && fraction <= 1f)) { error = GoopWireError.RadiusOutOfRange; return false; }
                     }
                     else if (fraction != 0f) { error = GoopWireError.RadiusOutOfRange; return false; }
-                    if (ReadSingle(data, at + 35) != 0f || ReadSingle(data, at + 39) != 0f)
+                    if (ReadSingle(data, start + at + 35) != 0f || ReadSingle(data, start + at + 39) != 0f)
                     { error = GoopWireError.AreaOutOfRange; return false; }
                     continue;
                 }
                 if (IsCircleKind(kind))
                 {
-                    if (!RadiusInRange(ReadSingle(data, at + 31))) { error = GoopWireError.RadiusOutOfRange; return false; }
+                    if (!RadiusInRange(ReadSingle(data, start + at + 31))) { error = GoopWireError.RadiusOutOfRange; return false; }
                 }
                 else if (kind == OpRing)
                 {
-                    float minRadius = ReadSingle(data, at + 31);
-                    float maxRadius = ReadSingle(data, at + 35);
+                    float minRadius = ReadSingle(data, start + at + 31);
+                    float maxRadius = ReadSingle(data, start + at + 35);
                     if (!NonNegativeRadiusInRange(minRadius) || !RadiusInRange(maxRadius) || maxRadius < minRadius)
                     {
                         error = GoopWireError.RadiusOutOfRange;
@@ -573,9 +583,9 @@ namespace EtgMultiplayer
                 }
                 else if (IsLineKind(kind))
                 {
-                    if (!RadiusInRange(ReadSingle(data, at + 39))) { error = GoopWireError.RadiusOutOfRange; return false; }
-                    if (!PointInRange(ReadSingle(data, at + 23), ReadSingle(data, at + 27))
-                        || !PointInRange(ReadSingle(data, at + 31), ReadSingle(data, at + 35)))
+                    if (!RadiusInRange(ReadSingle(data, start + at + 39))) { error = GoopWireError.RadiusOutOfRange; return false; }
+                    if (!PointInRange(ReadSingle(data, start + at + 23), ReadSingle(data, start + at + 27))
+                        || !PointInRange(ReadSingle(data, start + at + 31), ReadSingle(data, start + at + 35)))
                     {
                         error = GoopWireError.AreaOutOfRange;
                         return false;
@@ -583,8 +593,8 @@ namespace EtgMultiplayer
                 }
                 else if (kind == OpRect)
                 {
-                    if (!RectInRange(ReadSingle(data, at + 23), ReadSingle(data, at + 27),
-                            ReadSingle(data, at + 31), ReadSingle(data, at + 35)))
+                    if (!RectInRange(ReadSingle(data, start + at + 23), ReadSingle(data, start + at + 27),
+                            ReadSingle(data, start + at + 31), ReadSingle(data, start + at + 35)))
                     {
                         error = GoopWireError.AreaOutOfRange;
                         return false;
@@ -643,16 +653,23 @@ namespace EtgMultiplayer
         public static bool ValidateBaselineApplied(byte[] data, byte expectedRevision, out uint baselineId,
             out ushort floor, out int cells, out uint aggregateHash, out GoopWireError error)
         {
+            return ValidateBaselineAppliedRange(data, 0, data == null ? 0 : data.Length, expectedRevision,
+                out baselineId, out floor, out cells, out aggregateHash, out error);
+        }
+
+        internal static bool ValidateBaselineAppliedRange(byte[] data, int offset, int length, byte expectedRevision,
+            out uint baselineId, out ushort floor, out int cells, out uint aggregateHash, out GoopWireError error)
+        {
             baselineId = 0; floor = 0; cells = 0; aggregateHash = 0;
             error = GoopWireError.None;
-            if (data == null || data.Length != BaselineAppliedSize) { error = GoopWireError.TooShort; return false; }
-            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
-            if (data[4] != MsgGoopBaselineApplied) { error = GoopWireError.BadType; return false; }
-            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
-            baselineId = ReadUInt32(data, 6);
-            floor = ReadUInt16(data, 10);
-            cells = ReadInt32(data, 12);
-            aggregateHash = ReadUInt32(data, 16);
+            if (length != BaselineAppliedSize) { error = GoopWireError.TooShort; return false; }
+            if (ReadUInt32(data, offset) != 0x4D475445u) { error = GoopWireError.BadMagic; return false; }
+            if (data[offset + 4] != MsgGoopBaselineApplied) { error = GoopWireError.BadType; return false; }
+            if (data[offset + 5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            baselineId = ReadUInt32(data, offset + 6);
+            floor = ReadUInt16(data, offset + 10);
+            cells = ReadInt32(data, offset + 12);
+            aggregateHash = ReadUInt32(data, offset + 16);
             if (baselineId == 0 || floor == 0 || cells < 0) { error = GoopWireError.BadRequest; return false; }
             return true;
         }
@@ -672,14 +689,19 @@ namespace EtgMultiplayer
 
         public static bool ValidateRequest(byte[] data, byte expectedRevision, out GoopWireError error)
         {
+            return ValidateRequestRange(data, 0, data == null ? 0 : data.Length, expectedRevision, out error);
+        }
+
+        internal static bool ValidateRequestRange(byte[] data, int start, int packetLength, byte expectedRevision, out GoopWireError error)
+        {
             error = GoopWireError.None;
-            if (data == null || data.Length != RequestSize) { error = GoopWireError.BadRequest; return false; }
-            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
-            if (data[4] != MsgGoopRequest) { error = GoopWireError.BadType; return false; }
-            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
-            if (ReadUInt16(data, 6) == 0) { error = GoopWireError.BadRequest; return false; }
-            if (data[13] != 0) { error = GoopWireError.ReservedNotZero; return false; }
-            byte want = data[12];
+            if (data == null || packetLength != RequestSize) { error = GoopWireError.BadRequest; return false; }
+            if (ReadUInt32(data, start) != 0x4D475445u) { error = GoopWireError.BadMagic; return false; }
+            if (data[start + 4] != MsgGoopRequest) { error = GoopWireError.BadType; return false; }
+            if (data[start + 5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            if (ReadUInt16(data, start + 6) == 0) { error = GoopWireError.BadRequest; return false; }
+            if (data[start + 13] != 0) { error = GoopWireError.ReservedNotZero; return false; }
+            byte want = data[start + 12];
             if (want == 0
                 || (want & ~(RequestWantReplay | RequestWantBaseline | RequestWantDefinitions)) != 0)
             {
@@ -781,6 +803,63 @@ namespace EtgMultiplayer
             return true;
         }
 
+        [ThreadStatic] private static DefinitionShapeScratch definitionShapeScratch;
+
+        private sealed class DefinitionShapeScratch
+        {
+            internal readonly int stride = Encoding.UTF8.GetMaxCharCount(MaxDefinitionName);
+            internal readonly char[] names;
+            internal readonly byte[] normalized;
+            internal readonly Decoder decoder = Encoding.UTF8.GetDecoder();
+            internal readonly int[] nameLengths = new int[MaxDefinitions];
+            internal readonly ushort[] indices = new ushort[MaxDefinitions];
+            internal readonly ulong[] fingerprints = new ulong[MaxDefinitions];
+
+            internal DefinitionShapeScratch()
+            {
+                names = new char[stride * MaxDefinitions];
+                normalized = new byte[Encoding.UTF8.GetMaxByteCount(stride)];
+            }
+        }
+
+        internal static bool ValidateDefinitionsShape(byte[] data, int offset, int length, byte revision)
+        {
+            if (length < DefinitionsHeaderSize || ReadUInt32(data, offset) != 0x4D475445u
+                || data[offset + 4] != MsgGoopDefinitions || data[offset + 5] != revision) return false;
+            int count = ReadUInt16(data, offset + 6);
+            if (count == 0 || count > MaxDefinitions) return false;
+            DefinitionShapeScratch scratch = definitionShapeScratch;
+            if (scratch == null) scratch = definitionShapeScratch = new DefinitionShapeScratch();
+            int at = offset + DefinitionsHeaderSize, end = offset + length;
+            for (int entry = 0; entry < count; entry++)
+            {
+                if (at > end - DefinitionEntryFixed) return false;
+                int bytes = data[at + 14];
+                int nameOffset = at + DefinitionEntryFixed;
+                if (bytes == 0 || bytes > MaxDefinitionName || nameOffset > end - bytes) return false;
+                ushort index = ReadUInt16(data, at);
+                ulong fingerprint = ReadUInt64(data, at + 6);
+                int nameChars = entry * scratch.stride;
+                int chars = scratch.decoder.GetChars(data, nameOffset, bytes, scratch.names, nameChars, true);
+                int normalizedBytes = Encoding.UTF8.GetBytes(scratch.names, nameChars, chars, scratch.normalized, 0);
+                if ((chars == 0 ? 1u : Fnv1a(scratch.normalized, 0, normalizedBytes)) != ReadUInt32(data, at + 2)) return false;
+                for (int prior = 0; prior < entry; prior++)
+                {
+                    if (scratch.indices[prior] == index) return false;
+                    if (scratch.fingerprints[prior] != fingerprint || scratch.nameLengths[prior] != chars) continue;
+                    int priorChars = prior * scratch.stride;
+                    int pos = 0;
+                    while (pos < chars && scratch.names[priorChars + pos] == scratch.names[nameChars + pos]) pos++;
+                    if (pos == chars) return false;
+                }
+                scratch.indices[entry] = index;
+                scratch.fingerprints[entry] = fingerprint;
+                scratch.nameLengths[entry] = chars;
+                at = nameOffset + bytes;
+            }
+            return at == end;
+        }
+
         // ---- cell baseline -------------------------------------------------
 
         public static byte[] BuildBaselineBegin(uint baselineId, uint hostTick, int chunkCount,
@@ -802,17 +881,23 @@ namespace EtgMultiplayer
         public static bool ValidateBaselineBegin(byte[] data, byte expectedRevision,
             out uint baselineId, out uint hostTick, out int chunkCount, out GoopWireError error)
         {
+            return ValidateBaselineBeginRange(data, 0, data == null ? 0 : data.Length, expectedRevision, out baselineId, out hostTick, out chunkCount, out error);
+        }
+
+        internal static bool ValidateBaselineBeginRange(byte[] data, int start, int packetLength, byte expectedRevision,
+            out uint baselineId, out uint hostTick, out int chunkCount, out GoopWireError error)
+        {
             baselineId = 0u; hostTick = 0u; chunkCount = 0;
             error = GoopWireError.None;
-            if (data == null || data.Length != BaselineBeginSize) { error = GoopWireError.TooShort; return false; }
-            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
-            if (data[4] != MsgGoopBaselineBegin) { error = GoopWireError.BadType; return false; }
-            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
-            baselineId = ReadUInt32(data, 6);
-            hostTick = ReadUInt32(data, 10);
-            chunkCount = ReadUInt16(data, 14);
-            uint decoded = ReadUInt32(data, 24);
-            if (ReadUInt64(data, 28) == ulong.MaxValue) { error = GoopWireError.BadBaselineId; return false; }
+            if (data == null || packetLength != BaselineBeginSize) { error = GoopWireError.TooShort; return false; }
+            if (ReadUInt32(data, start) != 0x4D475445u) { error = GoopWireError.BadMagic; return false; }
+            if (data[start + 4] != MsgGoopBaselineBegin) { error = GoopWireError.BadType; return false; }
+            if (data[start + 5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            baselineId = ReadUInt32(data, start + 6);
+            hostTick = ReadUInt32(data, start + 10);
+            chunkCount = ReadUInt16(data, start + 14);
+            uint decoded = ReadUInt32(data, start + 24);
+            if (ReadUInt64(data, start + 28) == ulong.MaxValue) { error = GoopWireError.BadBaselineId; return false; }
             if (baselineId == BaselineNoId || chunkCount > 4096)
             {
                 error = GoopWireError.BadBaselineId;
@@ -851,66 +936,81 @@ namespace EtgMultiplayer
             int definitionCount, out GoopChunkWire chunk, out List<GoopCellRecord> cells,
             out GoopWireError error)
         {
-            chunk = new GoopChunkWire();
             cells = new List<GoopCellRecord>();
+            return ReadChunk(data, 0, data == null ? 0 : data.Length, expectedRevision, expectedBaselineId,
+                definitionCount, cells, out chunk, out error);
+        }
+
+        internal static bool ValidateChunkShape(byte[] data, int offset, int length, byte revision)
+        {
+            if (length < ChunkHeaderSize + ChunkHashSize) return false;
+            GoopChunkWire chunk;
+            GoopWireError error;
+            return ReadChunk(data, offset, length, revision, ReadUInt32(data, offset + 6), 0, null, out chunk, out error);
+        }
+
+        private static bool ReadChunk(byte[] data, int offset, int length, byte expectedRevision, uint expectedBaselineId,
+            int definitionCount, List<GoopCellRecord> cells, out GoopChunkWire chunk, out GoopWireError error)
+        {
+            chunk = new GoopChunkWire();
             error = GoopWireError.None;
-            if (data == null || data.Length < ChunkHeaderSize + ChunkHashSize)
+            if (length < ChunkHeaderSize + ChunkHashSize)
             {
                 error = GoopWireError.TooShort;
                 return false;
             }
-            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
-            if (data[4] != MsgGoopChunk) { error = GoopWireError.BadType; return false; }
-            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
-            chunk.baselineId = ReadUInt32(data, 6);
+            if (ReadUInt32(data, offset) != 0x4D475445u) { error = GoopWireError.BadMagic; return false; }
+            if (data[offset + 4] != MsgGoopChunk) { error = GoopWireError.BadType; return false; }
+            if (data[offset + 5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            chunk.baselineId = ReadUInt32(data, offset + 6);
             if (chunk.baselineId != expectedBaselineId)
             {
                 error = GoopWireError.StaleBaseline;
                 return false;
             }
-            chunk.partIndex = ReadUInt16(data, 10);
-            chunk.partCount = ReadUInt16(data, 12);
+            chunk.partIndex = ReadUInt16(data, offset + 10);
+            chunk.partCount = ReadUInt16(data, offset + 12);
             if (chunk.partCount == 0 || chunk.partCount > MaxChunkParts
                 || chunk.partIndex >= chunk.partCount)
             {
                 error = GoopWireError.BadChunkPart;
                 return false;
             }
-            chunk.chunkX = ReadInt32(data, 14);
-            chunk.chunkY = ReadInt32(data, 18);
-            chunk.revision = ReadUInt32(data, 22);
-            chunk.roomId = ReadInt32(data, 26);
-            chunk.cellCount = ReadUInt16(data, 30);
-            int payloadLength = ReadUInt16(data, 32);
+            chunk.chunkX = ReadInt32(data, offset + 14);
+            chunk.chunkY = ReadInt32(data, offset + 18);
+            chunk.revision = ReadUInt32(data, offset + 22);
+            chunk.roomId = ReadInt32(data, offset + 26);
+            chunk.cellCount = ReadUInt16(data, offset + 30);
+            int payloadLength = ReadUInt16(data, offset + 32);
             if (chunk.cellCount == 0 || chunk.cellCount > MaxDecodedCellsPerChunk)
             {
                 error = GoopWireError.DecodedCapExceeded;
                 return false;
             }
-            if (data.Length != ChunkHeaderSize + payloadLength + ChunkHashSize)
+            if (length != ChunkHeaderSize + payloadLength + ChunkHashSize)
             {
                 error = GoopWireError.TrailingBytes;
                 return false;
             }
-            uint stored = ReadUInt32(data, ChunkHeaderSize + payloadLength);
-            if (Fnv1a(data, ChunkHeaderSize, payloadLength) != stored)
+            int payloadOffset = offset + ChunkHeaderSize;
+            uint stored = ReadUInt32(data, payloadOffset + payloadLength);
+            if (Fnv1a(data, payloadOffset, payloadLength) != stored)
             {
                 error = GoopWireError.HashMismatch;
                 return false;
             }
-            if (!TryDecodeCells(data, ChunkHeaderSize, payloadLength, out cells, out error)) return false;
-            if (cells.Count != chunk.cellCount)
+            int decoded, maxDefinition;
+            if (!ScanCells(data, payloadOffset, payloadLength, cells, out decoded, out maxDefinition, out error)) return false;
+            if (decoded != chunk.cellCount)
             {
                 error = GoopWireError.CellCountMismatch;
                 return false;
             }
-            if (definitionCount > 0)
-                for (int i = 0; i < cells.Count; i++)
-                    if (cells[i].definitionIndex >= definitionCount)
-                    {
-                        error = GoopWireError.UnknownDefinition;
-                        return false;
-                    }
+            if (definitionCount > 0 && maxDefinition >= definitionCount)
+            {
+                error = GoopWireError.UnknownDefinition;
+                return false;
+            }
             return true;
         }
 
@@ -936,13 +1036,19 @@ namespace EtgMultiplayer
         public static bool ValidateBaselineEnd(byte[] data, byte expectedRevision, uint expectedBaselineId,
             uint expectedAggregate, out GoopWireError error)
         {
+            return ValidateBaselineEndRange(data, 0, data == null ? 0 : data.Length, expectedRevision, expectedBaselineId, expectedAggregate, out error);
+        }
+
+        internal static bool ValidateBaselineEndRange(byte[] data, int start, int packetLength, byte expectedRevision, uint expectedBaselineId,
+            uint expectedAggregate, out GoopWireError error)
+        {
             error = GoopWireError.None;
-            if (data == null || data.Length != BaselineEndSize) { error = GoopWireError.TooShort; return false; }
-            if (!HasMagic(data)) { error = GoopWireError.BadMagic; return false; }
-            if (data[4] != MsgGoopBaselineEnd) { error = GoopWireError.BadType; return false; }
-            if (data[5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
-            if (ReadUInt32(data, 6) != expectedBaselineId) { error = GoopWireError.StaleBaseline; return false; }
-            if (ReadUInt32(data, 10) != expectedAggregate) { error = GoopWireError.HashMismatch; return false; }
+            if (data == null || packetLength != BaselineEndSize) { error = GoopWireError.TooShort; return false; }
+            if (ReadUInt32(data, start) != 0x4D475445u) { error = GoopWireError.BadMagic; return false; }
+            if (data[start + 4] != MsgGoopBaselineEnd) { error = GoopWireError.BadType; return false; }
+            if (data[start + 5] != expectedRevision) { error = GoopWireError.BadRevision; return false; }
+            if (ReadUInt32(data, start + 6) != expectedBaselineId) { error = GoopWireError.StaleBaseline; return false; }
+            if (ReadUInt32(data, start + 10) != expectedAggregate) { error = GoopWireError.HashMismatch; return false; }
             return true;
         }
 

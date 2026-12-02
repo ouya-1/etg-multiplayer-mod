@@ -149,16 +149,27 @@ namespace EtgMultiplayer
 
         public static bool ValidateRequest(byte[] data)
         {
+            return ValidateRequestRange(data, 0, data == null ? 0 : data.Length);
+        }
+
+        internal static bool ValidateRequestRange(byte[] data, int packetOffset, int packetLength)
+        {
             uint txn;
             byte slot, doorClass;
             int doorId;
             float x, y;
             byte lockMode;
-            return ReadRequest(data, out txn, out slot, out doorClass, out doorId, out x, out y, out lockMode);
+            return ReadRequestRange(data, packetOffset, packetLength, out txn, out slot, out doorClass, out doorId, out x, out y, out lockMode);
         }
 
         // `want` 不在 out 参数里：调用者直接读 `packet[WantOffset]`（`ReadRequest` 只做域校验）。
         public static bool ReadRequest(byte[] data, out uint txn, out byte slot, out byte doorClass, out int doorId,
+            out float x, out float y, out byte lockMode)
+        {
+            return ReadRequestRange(data, 0, data == null ? 0 : data.Length, out txn, out slot, out doorClass, out doorId, out x, out y, out lockMode);
+        }
+
+        private static bool ReadRequestRange(byte[] data, int packetOffset, int packetLength, out uint txn, out byte slot, out byte doorClass, out int doorId,
             out float x, out float y, out byte lockMode)
         {
             txn = 0u;
@@ -168,22 +179,22 @@ namespace EtgMultiplayer
             x = 0f;
             y = 0f;
             lockMode = 0;
-            if (data == null || data.Length != RequestSize) return false;
-            if (data[RevisionOffset] != WireProtocol.Revision) return false;
-            slot = data[SlotOffset];
+            if (data == null || packetLength != RequestSize) return false;
+            if (data[packetOffset + RevisionOffset] != WireProtocol.Revision) return false;
+            slot = data[packetOffset + SlotOffset];
             if (slot > MaxSlots) return false;
-            doorClass = data[RequestDoorClassOffset];
+            doorClass = data[packetOffset + RequestDoorClassOffset];
             if (doorClass != ClassDoorController && doorClass != ClassInteractableLock) return false;
-            txn = BitConverter.ToUInt32(data, TxnOffset);
+            txn = BitConverter.ToUInt32(data, packetOffset + TxnOffset);
             if (txn == 0u) return false;
-            doorId = BitConverter.ToInt32(data, DoorIdOffset);
+            doorId = BitConverter.ToInt32(data, packetOffset + DoorIdOffset);
             if (doorId <= 0) return false;
-            x = BitConverter.ToSingle(data, XYOffset);
-            y = BitConverter.ToSingle(data, XYOffset + 4);
+            x = BitConverter.ToSingle(data, packetOffset + XYOffset);
+            y = BitConverter.ToSingle(data, packetOffset + XYOffset + 4);
             if (!IsFinite(x) || !IsFinite(y)) return false;
-            lockMode = data[RequestLockModeOffset];
+            lockMode = data[packetOffset + RequestLockModeOffset];
             if (doorClass == ClassInteractableLock && !IsSyncedLockMode(lockMode)) return false;
-            if (data[WantOffset] > WantBusted) return false;
+            if (data[packetOffset + WantOffset] > WantBusted) return false;
             return true;
         }
 
@@ -215,12 +226,17 @@ namespace EtgMultiplayer
 
         public static bool ValidateState(byte[] data)
         {
-            byte doorClass, state, unlockedBy, lockMode, revision;
+            return ValidateStateRange(data, 0, data == null ? 0 : data.Length);
+        }
+
+        internal static bool ValidateStateRange(byte[] data, int packetOffset, int packetLength)
+        {
+            byte doorClass, state, unlockedBy, lockMode, revision, flags;
             int doorId;
             uint txn;
             float x, y;
-            return ReadState(data, out doorClass, out state, out doorId, out txn, out x, out y, out unlockedBy,
-                out lockMode, out revision);
+            return ReadStateRange(data, packetOffset, packetLength, out doorClass, out state, out doorId, out txn, out x, out y, out unlockedBy,
+                out lockMode, out revision, out flags);
         }
 
         public static bool ReadState(byte[] data, out byte doorClass, out byte state, out int doorId, out uint txn,
@@ -234,6 +250,12 @@ namespace EtgMultiplayer
         public static bool ReadState(byte[] data, out byte doorClass, out byte state, out int doorId, out uint txn,
             out float x, out float y, out byte unlockedBy, out byte lockMode, out byte doorRevision, out byte flags)
         {
+            return ReadStateRange(data, 0, data == null ? 0 : data.Length, out doorClass, out state, out doorId, out txn, out x, out y, out unlockedBy, out lockMode, out doorRevision, out flags);
+        }
+
+        private static bool ReadStateRange(byte[] data, int packetOffset, int packetLength, out byte doorClass, out byte state, out int doorId, out uint txn,
+            out float x, out float y, out byte unlockedBy, out byte lockMode, out byte doorRevision, out byte flags)
+        {
             doorClass = 0;
             state = 0;
             doorId = 0;
@@ -244,29 +266,29 @@ namespace EtgMultiplayer
             lockMode = 0;
             doorRevision = 0;
             flags = 0;
-            if (data == null || data.Length != StateSize) return false;
-            if (data[RevisionOffset] != WireProtocol.Revision) return false;
-            doorClass = data[StateDoorClassOffset];
+            if (data == null || packetLength != StateSize) return false;
+            if (data[packetOffset + RevisionOffset] != WireProtocol.Revision) return false;
+            doorClass = data[packetOffset + StateDoorClassOffset];
             if (doorClass != ClassDoorController && doorClass != ClassInteractableLock) return false;
-            state = data[StateOffset];
+            state = data[packetOffset + StateOffset];
             if (state > StateBusted) return false;
-            doorId = BitConverter.ToInt32(data, DoorIdOffset);
+            doorId = BitConverter.ToInt32(data, packetOffset + DoorIdOffset);
             if (doorId <= 0) return false;
-            txn = BitConverter.ToUInt32(data, TxnOffset);
-            x = BitConverter.ToSingle(data, XYOffset);
-            y = BitConverter.ToSingle(data, XYOffset + 4);
+            txn = BitConverter.ToUInt32(data, packetOffset + TxnOffset);
+            x = BitConverter.ToSingle(data, packetOffset + XYOffset);
+            y = BitConverter.ToSingle(data, packetOffset + XYOffset + 4);
             if (!IsFinite(x) || !IsFinite(y)) return false;
-            unlockedBy = data[StateUnlockedByOffset];
+            unlockedBy = data[packetOffset + StateUnlockedByOffset];
             if (state == StateUnlocked)
             {
                 if (unlockedBy > MaxSlots && unlockedBy != NoUnlocker) return false;
             }
             else if (unlockedBy != NoUnlocker) return false;
-            lockMode = data[StateLockModeOffset];
+            lockMode = data[packetOffset + StateLockModeOffset];
             if (doorClass == ClassInteractableLock && !IsSyncedLockMode(lockMode)) return false;
-            doorRevision = data[StateDoorRevisionOffset];
+            doorRevision = data[packetOffset + StateDoorRevisionOffset];
             if (doorRevision == 0) return false;
-            flags = data[StateFlagsOffset];
+            flags = data[packetOffset + StateFlagsOffset];
             return true;
         }
 

@@ -11,7 +11,11 @@ $wanted = [ordered]@{
 $parts = foreach ($file in $wanted.Keys) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $SourceDirectory $file)))
     $members = ($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
-    foreach ($name in $wanted[$file]) {
+    $names = $wanted[$file]
+    if ($file -eq 'EtgMultiplayerEnemyViews.cs' -and $members.Identifier.ValueText -ccontains 'IsCompletePlayerViewportSlice') {
+        $names += 'IsCompletePlayerViewportSlice'
+    }
+    foreach ($name in $names) {
         $member = @($members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
         if ($member.Count -ne 1) { throw "Expected one $file / $name" }
         $member[0].ToString()
@@ -24,6 +28,10 @@ $revision = ($root.Members[0].Members | Where-Object { $_.Identifier.ValueText -
 $parts += 'private static class WireProtocol {' + $revision.ToString() + '}'
 $parts += & "$PSScriptRoot/extract_envelope_guid.ps1" $protocol
 $wire = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs'))
+if ($parts -match 'IsCompletePlayerViewportSlice\(') {
+    $slice = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs')))
+    $wire += "`n" + ($slice.GetRoot().Members.ToFullString() -join "`n")
+}
 $fixture = @'
 namespace EtgMultiplayer {
 public static class ViewportReportChecks {

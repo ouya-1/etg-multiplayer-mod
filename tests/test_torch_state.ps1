@@ -100,6 +100,7 @@ try {
             "-r:$framework\System.dll" "-r:$framework\System.Core.dll" `
             (Join-Path $scratch 'product.cs') (Join-Path $scratch 'queue.cs') `
             (Join-Path $SourceDirectory 'EtgMultiplayerTorchWire.cs') (Join-Path $SourceDirectory 'EtgMultiplayerDemonFaceWaterWire.cs') `
+            (Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs') `
             (Join-Path $SourceDirectory 'EtgMultiplayerTransactionLedger.cs') `
             (Join-Path $PSScriptRoot 'TorchStateTests.cs') 2>&1 | ForEach-Object { "$_" })
         $compileExit = $LASTEXITCODE

@@ -18,7 +18,7 @@ if ((Join-Path $inputRoot 'HandshakeProductMembers.cs.identity.json').Length -ge
 }
 New-Item -ItemType Directory -Path $inputRoot | Out-Null
 $sources = @('EtgMultiplayerReconnect.cs', 'EtgMultiplayerHostContinuation.cs',
-    'EtgMultiplayerVitals.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs',
+    'EtgMultiplayerVitals.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerProjectileWire.cs',
     'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerIdentity.cs')
 $manifest = @()
 foreach ($name in $sources + @('RecoveryHandshakeTests.cs', 'test_recovery_handshake.ps1')) {
@@ -48,7 +48,7 @@ $projected = Join-Path $inputRoot 'HandshakeProductMembers.cs'
 $hasNonce = [IO.File]::ReadAllText((Join-Path $inputRoot 'EtgMultiplayerReconnect.cs')).Contains('class ClientRecoveryHandshake')
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'RecoveryHandshakeTests.exe'
-$compiled = @($projected) + @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs',
+$compiled = @($projected) + @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerProjectileWire.cs',
     'EtgMultiplayerReliableStream.cs', 'RecoveryHandshakeTests.cs' |
     ForEach-Object { Join-Path $inputRoot $_ })
 $arguments = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $compiled

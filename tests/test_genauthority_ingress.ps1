@@ -49,7 +49,7 @@ try {
     $revision = [byte]$wire.GetField('Revision').GetRawConstantValue()
     $magic = [uint32]$wire.GetField('Magic').GetRawConstantValue()
     $scope = [byte]$wire.GetField('ScopeFloor').GetRawConstantValue()
-    $complete = $plugin.GetMethod('IsCompletePacket', $flags)
+    $complete = $plugin.GetMethod('IsCompletePacket', $flags, $null, [type[]]@([byte[]]), $null)
     $world = $plugin.GetMethod('IsWorldPayload', $flags)
     $checks = 0
     function Check([bool]$ok, [string]$label) {

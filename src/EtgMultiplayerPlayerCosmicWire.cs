@@ -36,12 +36,17 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            return packet != null && packet.Length >= HeaderSize
-                && BitConverter.ToUInt32(packet, 0) == WireProtocol.Magic
-                && packet[4] == Message && packet[5] <= 3 && packet[6] == revision
-                && (packet[7] & ~(CanonicalRoot | CanonicalBinding)) == 0
-                && ((packet[7] & CanonicalBinding) == 0 || (packet[7] & CanonicalRoot) != 0)
-                && packet.Length == HeaderSize + packet[12];
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            return packet != null && packetLength >= HeaderSize
+                && BitConverter.ToUInt32(packet, start) == WireProtocol.Magic
+                && packet[start + 4] == Message && packet[start + 5] <= 3 && packet[start + 6] == revision
+                && (packet[start + 7] & ~(CanonicalRoot | CanonicalBinding)) == 0
+                && ((packet[start + 7] & CanonicalBinding) == 0 || (packet[start + 7] & CanonicalRoot) != 0)
+                && packetLength == HeaderSize + packet[start + 12];
         }
 
         internal static Frame ReadValidated(byte[] packet)

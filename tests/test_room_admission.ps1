@@ -11,7 +11,7 @@ if ($ProductRoot -or $NativeRoomSource) { throw 'Use -SealOnly when selecting th
 $run = Join-Path $project ('build\room-admission-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory
-$names = @('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerRoomMusic.cs',
+$names = @('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerRoomMusic.cs',
     'EtgMultiplayerRooms.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerTargets.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs',
     'EtgMultiplayerMod.cs', 'EtgMultiplayerPlayout.cs')
@@ -63,7 +63,7 @@ $extracted = Join-Path $run 'RoomMethods.cs'
 @($manifest) + @([pscustomobject]@{ source = 'extracted product methods'; snapshot = $extracted;
     sha256 = (Get-FileHash -LiteralPath $extracted).Hash }) |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
-$sources = @($extracted) + @(@('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerRoomMusic.cs',
+$sources = @($extracted) + @(@('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerRoomMusic.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerPlayout.cs',
     'RoomAdmissionTests.cs', 'RoomAdmissionIntegrationTests.cs', 'RoomEntryScopeTests.cs') | ForEach-Object { Join-Path $inputDirectory $_ })
 if ($names -contains 'EtgMultiplayerRoomEntryScope.cs') { $sources += Join-Path $inputDirectory 'EtgMultiplayerRoomEntryScope.cs' }

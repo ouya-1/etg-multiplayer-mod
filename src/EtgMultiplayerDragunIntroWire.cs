@@ -112,25 +112,32 @@ namespace EtgMultiplayer
         }
         public static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != Message
-                || (packet[5] & ~End) != 0 || packet[18] != revision || packet[19] != 0
-                || BitConverter.ToUInt32(packet, 8) == 0) return false;
-            int total = BitConverter.ToUInt16(packet, 6), count = BitConverter.ToUInt16(packet, 16);
-            if (total > MaxParts || count > PerPacket || ((packet[5] & End) != 0 && total != 0)
-                || packet.Length != HeaderSize + count * RecordSize
-                || packet[15] != Math.Max(1, (total + PerPacket - 1) / PerPacket)
-                || packet[14] >= packet[15]
-                || count != Math.Min(PerPacket, total - packet[14] * PerPacket)) return false;
-            var ids = new HashSet<ushort>();
+            return packet != null && ValidRange(packet, 0, packet.Length, revision);
+        }
+        internal static bool ValidRange(byte[] packet, int offset, int length, byte revision)
+        {
+            if (length < HeaderSize || length > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic || packet[offset + 4] != Message
+                || (packet[offset + 5] & ~End) != 0 || packet[offset + 18] != revision || packet[offset + 19] != 0
+                || BitConverter.ToUInt32(packet, offset + 8) == 0) return false;
+            int total = BitConverter.ToUInt16(packet, offset + 6), count = BitConverter.ToUInt16(packet, offset + 16);
+            if (total > MaxParts || count > PerPacket || ((packet[offset + 5] & End) != 0 && total != 0)
+                || length != HeaderSize + count * RecordSize
+                || packet[offset + 15] != Math.Max(1, (total + PerPacket - 1) / PerPacket)
+                || packet[offset + 14] >= packet[offset + 15]
+                || count != Math.Min(PerPacket, total - packet[offset + 14] * PerPacket)) return false;
+            int start = offset + HeaderSize;
             for (int i = 0; i < count; i++)
             {
-                int at = HeaderSize + i * RecordSize;
+                int at = start + i * RecordSize;
                 byte kind = packet[at + 3];
                 if (kind != KindSprite && kind != KindParticle && kind != KindAmbient && kind != KindFade && kind != KindSpotlight)
                     return false;
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
-                if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~31) != 0
+                ushort id = BitConverter.ToUInt16(packet, at);
+                for (int prior = start; prior < at; prior += RecordSize)
+                    if (BitConverter.ToUInt16(packet, prior) == id) return false;
+                if ((packet[at + 2] & ~31) != 0
                     || (packet[at + 6] != NoLayer && packet[at + 6] > 31)
                     || packet[at + 7] != 0
                     || BitConverter.ToUInt32(packet, at + 8) == 0) return false;

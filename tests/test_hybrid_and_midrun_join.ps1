@@ -24,16 +24,23 @@ $midRunTypes = foreach ($typeName in @('MidRunCatchUpPackage', 'MidRunJoinRules'
 
 $units = @(
     (Read-Product 'EtgMultiplayerTransport'),
+    (Read-Product 'EtgMultiplayerProtocol'),
+    (Read-Product 'EtgMultiplayerReliableStream'),
     (Read-Product 'EtgMultiplayerHybridTransport'),
     (Read-Product 'EtgMultiplayerSteamLobby'),
     (Read-Product 'EtgMultiplayerSteamRejoinRules'),
     ('using System; namespace EtgMultiplayer { ' + ($midRunTypes -join "`n") + ' }'),
     [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'HybridTransportAndMidRunJoinTests.cs'))
 )
+$options = @('/nowarn:0649,0414,0169,0108')
+if (-not $SourceRevision -or $units[0].Contains('interface ILanDrainReceive')) {
+    $units += Read-Product 'EtgMultiplayerUdpTransport'
+    $options += '/define:HYBRID_LAN_DRAIN'
+}
 $units = $units.TrimStart([char]0xFEFF)
 $usings = [regex]::Matches(($units -join "`n"), '(?m)^using [\w.]+;') | ForEach-Object Value | Sort-Object -Unique
 $source = ($usings -join "`n") + "`n" + (($units -replace '(?m)^using [\w.]+;', '') -join "`n")
-Add-Type -TypeDefinition $source -CompilerOptions @('/nowarn:0649,0414,0169,0108')
+Add-Type -TypeDefinition $source -CompilerOptions $options
 $rc = [HybridTransportAndMidRunJoinTests]::Main()
 if ($rc -ne 0) { throw "HybridTransportAndMidRunJoinTests returned $rc" }
 

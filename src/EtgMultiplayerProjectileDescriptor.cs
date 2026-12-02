@@ -174,36 +174,55 @@ namespace EtgMultiplayer
             out int parts, out int totalEntries, out uint fingerprint, out List<ProjectileDescriptorWire2> entries,
             out CatalogError error)
         {
+            return ReadCatalogChunk(data, 0, data == null ? 0 : data.Length, revision, true,
+                out floor, out part, out parts, out totalEntries, out fingerprint, out entries, out error);
+        }
+
+        internal static bool ValidateCatalogShape(byte[] data, int offset, int length, byte revision)
+        {
+            ushort floor;
+            int part, parts, totalEntries;
+            uint fingerprint;
+            List<ProjectileDescriptorWire2> entries;
+            CatalogError error;
+            return ReadCatalogChunk(data, offset, length, revision, false,
+                out floor, out part, out parts, out totalEntries, out fingerprint, out entries, out error);
+        }
+
+        private static bool ReadCatalogChunk(byte[] data, int start, int length, byte revision, bool decode,
+            out ushort floor, out int part, out int parts, out int totalEntries, out uint fingerprint,
+            out List<ProjectileDescriptorWire2> entries, out CatalogError error)
+        {
             floor = 0; part = 0; parts = 0; totalEntries = 0; fingerprint = 0; entries = null;
-            if (data == null || data.Length < ChunkHeaderSize) { error = CatalogError.NullOrShort; return false; }
-            if (data[4] != MsgTemplateCatalog) { error = CatalogError.WrongType; return false; }
-            if (data[5] != revision) { error = CatalogError.WrongRevision; return false; }
-            floor = BitConverter.ToUInt16(data, 6);
-            part = data[8];
-            parts = data[9];
-            totalEntries = BitConverter.ToUInt16(data, 10);
-            fingerprint = BitConverter.ToUInt32(data, 12);
+            if (length < ChunkHeaderSize) { error = CatalogError.NullOrShort; return false; }
+            if (data[start + 4] != MsgTemplateCatalog) { error = CatalogError.WrongType; return false; }
+            if (data[start + 5] != revision) { error = CatalogError.WrongRevision; return false; }
+            floor = BitConverter.ToUInt16(data, start + 6);
+            part = data[start + 8];
+            parts = data[start + 9];
+            totalEntries = BitConverter.ToUInt16(data, start + 10);
+            fingerprint = BitConverter.ToUInt32(data, start + 12);
             if (parts < 1 || part >= parts) { error = CatalogError.PartRange; return false; }
             if (totalEntries < 0 || totalEntries > MaxCatalogEntries) { error = CatalogError.CountRange; return false; }
-            entries = new List<ProjectileDescriptorWire2>();
-            int offset = ChunkHeaderSize;
-            while (offset < data.Length)
+            if (decode) entries = new List<ProjectileDescriptorWire2>();
+            int offset = start + ChunkHeaderSize, end = start + length, count = 0;
+            while (offset < end)
             {
-                if (offset + EntryFixedSize > data.Length) { error = CatalogError.EntryRange; return false; }
-                ProjectileDescriptorWire2 entry = new ProjectileDescriptorWire2();
-                entry.kind = data[offset];
-                entry.template = BitConverter.ToUInt16(data, offset + 1);
-                entry.module = data[offset + 3];
-                entry.variant = data[offset + 4];
-                int length = data[offset + 5];
-                if (length > MaxGuidLength) { error = CatalogError.GuidLength; return false; }
-                if (offset + EntryFixedSize + length > data.Length) { error = CatalogError.EntryRange; return false; }
-                entry.guid = length == 0 ? string.Empty : Encoding.ASCII.GetString(data, offset + EntryFixedSize, length);
-                if (entry.kind > 3) { error = CatalogError.EntryRange; return false; }
-                entries.Add(entry);
-                offset += EntryFixedSize + length;
+                if (offset > end - EntryFixedSize) { error = CatalogError.EntryRange; return false; }
+                int guidLength = data[offset + 5];
+                if (guidLength > MaxGuidLength) { error = CatalogError.GuidLength; return false; }
+                if (offset > end - EntryFixedSize - guidLength || data[offset] > 3)
+                { error = CatalogError.EntryRange; return false; }
+                if (decode)
+                    entries.Add(new ProjectileDescriptorWire2 {
+                        kind = data[offset], template = BitConverter.ToUInt16(data, offset + 1),
+                        module = data[offset + 3], variant = data[offset + 4],
+                        guid = guidLength == 0 ? string.Empty : Encoding.ASCII.GetString(data, offset + EntryFixedSize, guidLength)
+                    });
+                count++;
+                offset += EntryFixedSize + guidLength;
             }
-            if (offset != data.Length || entries.Count > MaxEntriesPerChunk) { error = CatalogError.EntryRange; return false; }
+            if (count > MaxEntriesPerChunk) { error = CatalogError.EntryRange; return false; }
             error = CatalogError.None;
             return true;
         }

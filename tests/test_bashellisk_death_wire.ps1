@@ -23,7 +23,7 @@ $mutations = @(
     @('terminal', 'if (ended || !Valid', 'if (false || !Valid', 'terminal cannot resurrect'),
     @('clone', '(byte[])packet.Clone()', 'packet', 'ingress clone'),
     @('sequence', 'if (!BossChildrenWire.IsNewer(incoming, sequence))', 'if (false)', 'old frame cannot replace'),
-    @('reserved', 'packet[19] > MaterialFormat', 'false', 'header or reserved corruption'),
+    @('reserved', 'packet[offset + 19] > MaterialFormat', 'false', 'header or reserved corruption'),
     @('finite', '!float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= 10000f', 'true', 'nonfinite or out of bound pose'),
     @('particle-pose', 'if (!Finite(x) ||', 'if (kind != KindParticle && !Finite(x) ||', 'particle nonfinite or out of bound pose'),
     @('uint-seed', 'return sprite == 0 && localXOrAge >= 0 && height == 0;', 'return sprite == 0 && localXOrAge >= 0 && height == 0 && Finite(localYOrSeed);', 'uint seed'),

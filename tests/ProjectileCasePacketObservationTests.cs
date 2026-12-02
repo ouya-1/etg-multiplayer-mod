@@ -283,7 +283,10 @@ namespace EtgMultiplayer
         private ITransport activeTransport;
         private long nativeLeaveSendsBlocked, sendAttempts, sendNotConnected, sendInvalidPackets;
         private long sendErrors, packetsOutDroppedNoTransport, sendUnknownOpcodes, sendBulkPaused;
-        private long packetsOut, sendWouldBlock, sendDropped;
+        private long packetsOut, sendWouldBlock, sendDropped, sendNotAttempted;
+        private float lastStateBackpressureAt;
+        private static bool CanBorrowEnvelopeInner(byte type) { return false; }
+        private byte[] BorrowEnvelopeInnerBuffer(int length) { throw new NotSupportedException(); }
         private int dispatches, invalidPackets;
         private int snapshotApplyAttempts, snapshotsApplied;
         private bool snapshotMetadataReady = true;

@@ -106,15 +106,20 @@ namespace EtgMultiplayer
 
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize || data.Length > WireProtocol.MaxInnerPayload)
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int start, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize || packetLength > WireProtocol.MaxInnerPayload)
                 return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != Message || data[RevisionOffset] != revision) return false;
-            byte flags = data[FlagsOffset];
+            if (BitConverter.ToUInt32(data, start) != WireProtocol.Magic) return false;
+            if (data[start + 4] != Message || data[start + RevisionOffset] != revision) return false;
+            byte flags = data[start + FlagsOffset];
             if ((flags & ~DefinedFlags) != 0) return false;
-            int guidLen = data[GuidLengthOffset];
+            int guidLen = data[start + GuidLengthOffset];
             if (guidLen < 1 || guidLen > MaxGuidLength) return false;
-            int vfxLen = data[VfxLengthOffset];
+            int vfxLen = data[start + VfxLengthOffset];
             bool hasVfx = (flags & FlagHasVfx) != 0;
             if (hasVfx)
             {
@@ -124,15 +129,15 @@ namespace EtgMultiplayer
             {
                 return false;
             }
-            if (data.Length != HeaderSize + guidLen + vfxLen) return false;
-            if ((flags & FlagHasNewEntityId) == 0 && BitConverter.ToUInt16(data, NewEntityIdOffset) != NoEntityId)
+            if (packetLength != HeaderSize + guidLen + vfxLen) return false;
+            if ((flags & FlagHasNewEntityId) == 0 && BitConverter.ToUInt16(data, start + NewEntityIdOffset) != NoEntityId)
                 return false;
-            if (BitConverter.ToUInt32(data, SequenceOffset) == 0u) return false;
-            float posX = BitConverter.ToSingle(data, PosXOffset);
-            float posY = BitConverter.ToSingle(data, PosYOffset);
+            if (BitConverter.ToUInt32(data, start + SequenceOffset) == 0u) return false;
+            float posX = BitConverter.ToSingle(data, start + PosXOffset);
+            float posY = BitConverter.ToSingle(data, start + PosYOffset);
             if (!IsFinite(posX) || !IsFinite(posY)) return false;
-            if (!IsAsciiBytes(data, HeaderSize, guidLen, false)) return false;
-            if (vfxLen > 0 && !IsAsciiBytes(data, HeaderSize + guidLen, vfxLen, true)) return false;
+            if (!IsAsciiBytes(data, start + HeaderSize, guidLen, false)) return false;
+            if (vfxLen > 0 && !IsAsciiBytes(data, start + HeaderSize + guidLen, vfxLen, true)) return false;
             return true;
         }
 
