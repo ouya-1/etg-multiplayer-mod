@@ -130,15 +130,17 @@ namespace EtgMultiplayer
                     && (packet[5] == OwnerProfile || BitConverter.ToUInt32(packet, 28) == 0);
             if (packet[6] > 4 || packet[7] > 3 || (packet[6] != 0 && packet[7] == 0)) return false;
             int offset = 12;
-            HashSet<int> rooms = new HashSet<int>();
             for (int index = 0; index < packet[6]; index++)
             {
-                if (offset + 18 > packet.Length || !rooms.Add(BitConverter.ToInt32(packet, offset))
+                if (offset + 18 > packet.Length
                     || BitConverter.ToUInt32(packet, offset + 4) == 0
                     || packet[offset + 8] != packet[7]
                     || packet[offset + 9] > 26 || packet[offset + 10] > 11 || packet[offset + 11] != 0
                     || !IsFinite(BitConverter.ToSingle(packet, offset + 12))
                     || BitConverter.ToUInt16(packet, offset + 16) >= (1 << packet[offset + 10])) return false;
+                int room = BitConverter.ToInt32(packet, offset);
+                for (int prior = 12; prior < offset; prior += 18 + packet[prior + 9] * 2 + packet[prior + 10] * 8)
+                    if (BitConverter.ToInt32(packet, prior) == room) return false;
                 int positions = offset + 18 + packet[offset + 9] * 2;
                 int end = positions + packet[offset + 10] * 8;
                 if (end > packet.Length) return false;

@@ -35,8 +35,6 @@ namespace EtgMultiplayer
         private long envFloorGoopOpRejects;
         private long envelopeOriginRejects;
         private long envelopedPosePacketsIn;
-        // Borrowed scratch table for synchronous inner-payload dispatch inside HandleWorldEnvelope.
-        // Separate from coalescedRealtimeBuffers so 0x0F -> 0x2C -> 0x30/0x10 never aliases.
         private readonly byte[][] envelopeBorrowBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
 
         private static bool CanBorrowEnvelopeInner(byte innerType)
@@ -44,9 +42,10 @@ namespace EtgMultiplayer
             return innerType == 0x30    // MsgProjectileSnapshot
                 || innerType == 0x77    // MsgPlayerShots
                 || innerType == 0x10    // MsgEnemySnap
-                || innerType == 0x2C    // StateFrameCoalesceWire.Message
                 || innerType == 0x31    // MsgProjectileRemove
-                || innerType == 0xF5;   // PastSceneWire.Message
+                || innerType == MsgVitalsReport || innerType == MsgVitalsSnapshot
+                || innerType == MsgBossState || innerType == MsgRoomState || innerType == MsgSpectrePhase
+                || innerType == MsgSuperhotReport || innerType == MsgSuperhotState;
         }
 
         private byte[] BorrowEnvelopeInnerBuffer(int length)
@@ -567,25 +566,47 @@ namespace EtgMultiplayer
         }
         private static bool IsCompleteWorldEnvelope(byte[] data)
         {
+            return data != null && IsCompleteWorldEnvelopeRange(data, 0, data.Length);
+        }
+
+        private static bool IsCompleteWorldEnvelopeRange(byte[] data, int offset, int length)
+        {
             WireEnvelope envelope;
+            byte innerType;
+            if (!TryReadWorldPayload(data, offset, length, out envelope, out innerType)) return false;
+            int innerOffset = envelope.InnerOffset, innerLength = envelope.InnerLength;
+            return ShotRecordLayout.IsPackedAt(data, innerOffset, innerLength, innerType)
+                ? ShotRecordLayout.IsCompleteAt(data, innerOffset, innerLength, innerType)
+                : IsCompletePacket(data, innerOffset, innerLength);
+        }
+
+        private static bool TryReadWorldPayload(byte[] data, int offset, int length, out WireEnvelope envelope, out byte innerType)
+        {
+            innerType = 0;
             string error;
-            if (!EnvelopeCodec.TryRead(data, data.Length, out envelope, out error)) return false;
-            byte innerType = data[WorldEnvelopeSize + 4];
-            // A pose rides the same envelope but is not a world payload: the
-            // envelope gate, not this completeness check, decides its legality.
-            if (!IsWorldPayload(innerType) && innerType != MsgPlayerState) return false;
-            if (ShotRecordLayout.IsPacked(data, innerType))
-                return ShotRecordLayout.IsComplete(data, innerType);
-            // Validate the hot snapshot in place. Dispatch still owns its copy;
-            // keep the same magic, count cap and trailing-byte rule as the bare packet.
-            if (innerType == MsgProjectileSnapshot)
-                return envelope.InnerLength >= 12
-                    && BitConverter.ToUInt32(data, WorldEnvelopeSize) == Magic
-                    && data[WorldEnvelopeSize + 6] <= 24
-                    && envelope.InnerLength >= 12 + data[WorldEnvelopeSize + 6] * ProjectileRecordSize;
-            byte[] inner = new byte[data.Length - WorldEnvelopeSize];
-            Array.Copy(data, WorldEnvelopeSize, inner, 0, inner.Length);
-            return IsCompletePacket(inner);
+            if (!EnvelopeCodec.TryRead(data, offset, length, out envelope, out error)) return false;
+            innerType = data[envelope.InnerOffset + 4];
+            return IsWorldPayload(innerType) || innerType == MsgPlayerState;
+        }
+
+        private static bool TryPrepareWorldEnvelope(byte[] data, int offset, int length,
+            StateFrameCoalesceWire.CoalescedSubPacket[] slices, out WireEnvelope envelope, out byte[] ownedInner,
+            out int batchCount)
+        {
+            ownedInner = null;
+            batchCount = 0;
+            byte innerType;
+            if (!TryReadWorldPayload(data, offset, length, out envelope, out innerType)) return false;
+            int innerOffset = envelope.InnerOffset;
+            int innerLength = envelope.InnerLength;
+            if (ShotRecordLayout.IsPackedAt(data, innerOffset, innerLength, innerType))
+                return ShotRecordLayout.IsCompleteAt(data, innerOffset, innerLength, innerType);
+            if (innerType == StateFrameCoalesceWire.Message && slices != null)
+                return StateFrameCoalesceWire.TryUnpackSlices(data, innerOffset, innerLength, slices, out batchCount);
+            bool valid;
+            if (TryValidatePacketRange(data, innerOffset, innerLength, out valid)) return valid;
+            ownedInner = CopyPacket(data, innerOffset, innerLength);
+            return IsCompletePacket(ownedInner);
         }
         // Two main-thread slots: synchronous pose dispatch and wire fan-out can overlap.
         private readonly PoseBufferSlot poseReceiveBuffer = new PoseBufferSlot(PlayerStatePacketSize);
@@ -598,7 +619,7 @@ namespace EtgMultiplayer
             EnsureWireSession();
             return EnvelopeCodec.Write(inner, scope, floor, sessionEpoch, wireSessionId, LocalOriginBinding());
         }
-        private byte[] WrapWorldPacket(byte[] inner)
+        private byte[] WrapWorldPacket(byte[] inner, bool synchronous = false)
         {
             // 没开会话时**不能裸发**：裸包在 `HandleWorldEnvelope` 那一关一定被拒
             // （它拿不到 epoch/wire session 去比对），于是内容静默消失、计数还留在原地。
@@ -606,7 +627,9 @@ namespace EtgMultiplayer
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty) return null;
             byte scope = WireProtocol.ScopeOf(inner.Length > 4 ? inner[4] : (byte)0);
             if (scope != WireProtocol.ScopeRun && scope != WireProtocol.ScopeFloor) scope = WireProtocol.ScopeFloor;
-            return WrapWithScope(inner, (ushort)(IsClient ? myFloor : hostFloorCounter), scope);
+            ushort floor = (ushort)(IsClient ? myFloor : hostFloorCounter);
+            if (synchronous) return EnvelopeCodec.RentForSend(inner, scope, floor, sessionEpoch, wireSessionId, LocalOriginBinding());
+            return WrapWithScope(inner, floor, scope);
         }
         // A pose is floor state but it travels around session control, so it
         // uses the same envelope entry point as world traffic.
@@ -658,9 +681,10 @@ namespace EtgMultiplayer
                 return false;
             }
             if (TryCoalesceWorldBroadcast(packet)) return true;
-            byte[] wrapped = WrapWorldPacket(packet);
+            byte[] wrapped = WrapWorldPacket(packet, true);
             if (wrapped == null) { worldPacketsDroppedNoSession++; return false; }
-            BroadcastPacket(wrapped);
+            try { BroadcastPacket(wrapped); }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
             return true;
         }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
@@ -671,9 +695,10 @@ namespace EtgMultiplayer
                 return;
             }
             if (TryCoalesceWorldSend(packet, target)) return;
-            byte[] wrapped = WrapWorldPacket(packet);
+            byte[] wrapped = WrapWorldPacket(packet, true);
             if (wrapped == null) { worldPacketsDroppedNoSession++; return; }
-            SendTo(wrapped, target);
+            try { SendTo(wrapped, target); }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }
         // P4 (plan 10.3)：per-peer 基线传输的游标只有在 SDK 真的收下数据报时才能推进，所以这条
         // 路径必须拿到投递结果。上面的 `SendWorldPacket` 保持 `void`（它原有的调用点都处理不了结果，
@@ -703,14 +728,23 @@ namespace EtgMultiplayer
         private void HandleWorldEnvelope(byte[] packet, PeerHandle source)
         {
             WireEnvelope envelope;
-            string error;
-            if (!EnvelopeCodec.TryRead(packet, packet.Length, out envelope, out error))
+            byte[] ownedInner;
+            int batchCount;
+            if (!TryPrepareWorldEnvelope(packet, 0, packet.Length, coalescedUnpackScratch,
+                out envelope, out ownedInner, out batchCount))
             {
                 envelopeRejects++;
                 ProfileInvalidPacket(MsgWorldEnvelope);
                 return;
             }
-            byte innerType = packet[WorldEnvelopeSize + 4];
+            DispatchWorldEnvelope(packet, source, envelope, ownedInner, batchCount);
+        }
+
+        private void DispatchWorldEnvelope(byte[] packet, PeerHandle source, WireEnvelope envelope,
+            byte[] ownedInner, int batchCount)
+        {
+            int innerOffset = envelope.InnerOffset;
+            byte innerType = packet[innerOffset + 4];
             bool posePayload = innerType == MsgPlayerState;
             // The epoch must always match.  A pose may arrive before the run
             // starts (lobby/foyer), but any other world traffic still requires a
@@ -775,29 +809,9 @@ namespace EtgMultiplayer
             currentEnvelopeBinding = envelope.OriginBindingId;
             if (posePayload)
             {
-                // Only pose dispatch borrows an inner buffer. Gameplay handlers below can retain theirs.
                 TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.PoseRoute);
                 ApplyEnvelopedRemotePose(packet, source, envelope);
                 return;
-            }
-            byte[] inner;
-            if (ShotRecordLayout.IsPacked(packet, innerType))
-            {
-                int expandedLength = ShotRecordLayout.ExpandedLength(packet, innerType);
-                inner = CanBorrowEnvelopeInner(innerType) && expandedLength <= WireProtocol.MaxInnerPayload
-                    ? BorrowEnvelopeInnerBuffer(expandedLength)
-                    : new byte[expandedLength];
-                ShotRecordLayout.ExpandInto(packet, innerType, inner);
-            }
-            else if (CanBorrowEnvelopeInner(innerType) && envelope.InnerLength <= WireProtocol.MaxInnerPayload)
-            {
-                inner = BorrowEnvelopeInnerBuffer(envelope.InnerLength);
-                Buffer.BlockCopy(packet, WorldEnvelopeSize, inner, 0, envelope.InnerLength);
-            }
-            else
-            {
-                inner = new byte[envelope.InnerLength];
-                Array.Copy(packet, WorldEnvelopeSize, inner, 0, inner.Length);
             }
             if (IsClient)
             {
@@ -814,22 +828,53 @@ namespace EtgMultiplayer
                 // R6-P12: the last point before the dispatch chain, counted for the
                 // baseline chunk type so "entered the envelope handler" and "reached
                 // the dispatch" can be compared directly.
-                if (inner[4] == MsgGoopChunk) envChunkToDispatch++;
+                if (innerType == MsgGoopChunk) envChunkToDispatch++;
                 TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.Dispatch);
-                HandleWorldPacket(inner, source);
             }
+            if (batchCount != 0)
+            {
+                Peer connection;
+                if (IsClient || TryGetClientWorldSender(source, innerType, out connection))
+                    DispatchStateCoalescedBatch(packet, source, IsClient, batchCount);
+                return;
+            }
+            byte[] inner = ownedInner;
+            if (inner == null)
+            {
+                if (ShotRecordLayout.IsPackedAt(packet, innerOffset, envelope.InnerLength, innerType))
+                {
+                    int expandedLength = ShotRecordLayout.ExpandedLengthAt(packet, innerOffset, innerType);
+                    inner = BorrowEnvelopeInnerBuffer(expandedLength);
+                    ShotRecordLayout.ExpandIntoAt(packet, innerOffset, envelope.InnerLength, innerType, inner);
+                }
+                else if (CanBorrowEnvelopeInner(innerType))
+                {
+                    inner = BorrowEnvelopeInnerBuffer(envelope.InnerLength);
+                    Buffer.BlockCopy(packet, innerOffset, inner, 0, inner.Length);
+                }
+                else inner = CopyPacket(packet, innerOffset, envelope.InnerLength);
+            }
+            if (IsClient) HandleWorldPacket(inner, source);
             else HandleClientWorldPacket(inner, source);
         }
+
+        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection)
+        {
+            connection = null;
+            if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
+            {
+                if (opcode == MsgPlayerViewport)
+                    ViewportGateRejected("host peer lookup", "hosting=" + hosting + " known=" + peers.ContainsKey(source));
+                return false;
+            }
+            connection.lastRx = 0f;
+            return true;
+        }
+
         private void HandleClientWorldPacket(byte[] packet, PeerHandle source)
         {
             Peer connection;
-            if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)
-            {
-                if (packet[4] == MsgPlayerViewport)
-                    ViewportGateRejected("host peer lookup", "hosting=" + hosting + " known=" + peers.ContainsKey(source));
-                return;
-            }
-            connection.lastRx = 0f;
+            if (!TryGetClientWorldSender(source, packet[4], out connection)) return;
             if (packet[4] == CrestOfferingWire.Message
                 && (packet[6] == (byte)CrestOfferingCommand.Ack
                     || packet[6] == (byte)CrestOfferingCommand.Query

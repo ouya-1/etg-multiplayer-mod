@@ -398,6 +398,9 @@ public static class ScarfMeshModelTests
                 "absent report carries count 0 and no vertices");
             Check(first != null && BitConverter.ToUInt32(first, 12) == 1u, "absent report carries seq 1");
             Tick(host);
+            Check(ReferenceEquals(LastPacket(host), first), "steady absence does not send on the next active-rate tick");
+            UnityEngine.Time.unscaledTime += 2f;
+            Tick(host);
             byte[] second = LastPacket(host);
             Check(second != null && BitConverter.ToUInt32(second, 12) == 2u, "absent report repeats with next seq");
             Check(Counter(host, "scarfMeshAbsent") == 2, "absent capture counted twice (periodic)");

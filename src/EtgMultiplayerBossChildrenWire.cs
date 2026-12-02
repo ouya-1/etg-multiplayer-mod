@@ -65,11 +65,13 @@ namespace EtgMultiplayer
                 }
             }
             else if (data.Length != expected) return false;
-            HashSet<uint> keys = new HashSet<uint>();
             for (int i = 0; i < data[6]; i++)
             {
                 int at = HeaderSize + i * RecordSize;
-                if (!keys.Add(BitConverter.ToUInt32(data, at)) || (data[at + 10] & ~15) != 0
+                uint key = BitConverter.ToUInt32(data, at);
+                for (int prior = HeaderSize; prior < at; prior += RecordSize)
+                    if (BitConverter.ToUInt32(data, prior) == key) return false;
+                if ((data[at + 10] & ~15) != 0
                     || (data[at + 11] & ~CrackMaterial) != 0) return false;
                 for (int n = 12; n <= 36; n += 4)
                 {

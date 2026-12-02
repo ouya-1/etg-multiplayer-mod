@@ -85,9 +85,6 @@ namespace EtgMultiplayer
         {
             count = 0;
             if (output == null || output.Length == 0) return false;
-            int verifiedCount;
-            if (!ValidateAndScan(data, offset, length, null, out verifiedCount)) return false;
-            if (verifiedCount > output.Length) return false;
             return ValidateAndScan(data, offset, length, output, out count);
         }
 
@@ -104,6 +101,7 @@ namespace EtgMultiplayer
 
             int declaredCount = data[offset + 6];
             if (declaredCount < 2 || declaredCount > MaxSubPackets) return false;
+            if (output != null && declaredCount > output.Length) return false;
             if (data[offset + 7] != 0) return false;
 
             int end = offset + length;

@@ -1034,6 +1034,22 @@ public sealed partial class FourPlayerScenario : BaseUnityPlugin
         return method.Invoke(mod, args);
     }
 
+    private static MethodInfo HandlePacketMethod()
+    {
+        return typeof(EtgMultiplayerPlugin).GetMethod("HandlePacket", Hidden, null,
+            new[] { typeof(byte[]), typeof(int), typeof(int), typeof(PeerHandle) }, null);
+    }
+
+    private void InvokeHandlePacket(byte[] data, PeerHandle from)
+    {
+        HandlePacketMethod().Invoke(mod, new object[] { data, 0, data.Length, from });
+    }
+
+    private static bool HasPacketBytes(byte[] data, int offset, int count, int minimum)
+    {
+        return data != null && count >= minimum && offset >= 0 && offset <= data.Length - count;
+    }
+
     // Nested read for a product object's *property* (NestedField only sees public
     // fields, and a missing member would silently read as default - a check that
     // always passes).  Used for the retiring-visual ledger, whose counters are

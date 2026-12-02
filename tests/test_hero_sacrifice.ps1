@@ -19,8 +19,9 @@ $heroPath = Join-Path $source 'EtgMultiplayerHeroSacrifice.cs'
 $lifePath = Join-Path $source 'EtgMultiplayerLifecycle.cs'
 $vitalsPath = Join-Path $source 'EtgMultiplayerVitals.cs'
 $meterPath = Join-Path $source 'EtgMultiplayerMeterWire.cs'
+$projectileWire = Join-Path $source 'EtgMultiplayerProjectileWire.cs'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')
-foreach ($path in @($fixture, $compiler, $heroPath, $lifePath, $vitalsPath, $meterPath, $GameAssembly)) {
+foreach ($path in @($fixture, $compiler, $heroPath, $lifePath, $vitalsPath, $meterPath, $projectileWire, $GameAssembly)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "INPUT_MISSING: $path" }
 }
 Write-Output "HERO_OUTPUT=$output"
@@ -111,7 +112,7 @@ try {
                 ('-r:' + (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.dll')),
                 ('-r:' + (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.Core.dll')),
                 ('-r:' + (Join-Path $output '0Harmony.dll')), ('-r:' + (Join-Path $output 'Mono.Cecil.dll')),
-                "-out:$executable", $fixture, $heroInput, $meterPath, $membersPath)) { $start.ArgumentList.Add($argument) }
+                "-out:$executable", $fixture, $heroInput, $meterPath, $projectileWire, $membersPath)) { $start.ArgumentList.Add($argument) }
         } else { $start.ArgumentList.Add($GameAssembly) }
         $child = [Diagnostics.Process]::new(); $child.StartInfo = $start
         [void]$child.Start(); $children.Add($child)

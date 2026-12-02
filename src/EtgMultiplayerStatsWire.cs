@@ -140,12 +140,12 @@ namespace EtgMultiplayer
         {
             int slot;
             float[] values;
-            return Decode(data, revision, out slot, out values);
+            return Decode(data, 0, data == null ? 0 : data.Length, revision, false, out slot, out values);
         }
 
         public static bool Read(byte[] data, byte revision, out int slot, out float[] values)
         {
-            if (!Decode(data, revision, out slot, out values))
+            if (!Decode(data, 0, data == null ? 0 : data.Length, revision, true, out slot, out values))
             {
                 slot = -1;
                 values = null;
@@ -154,23 +154,36 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static bool Decode(byte[] data, byte revision, out int slot, out float[] values)
+        internal static bool ValidateRange(byte[] data, int offset, int length, byte opcode, byte revision)
+        {
+            if (opcode == MsgPlayerStatsSnapshot)
+            {
+                uint snapshotRevision;
+                return DecodeSnapshot(data, offset, length, revision, out snapshotRevision, null);
+            }
+            int slot;
+            float[] values;
+            return Decode(data, offset, length, revision, false, out slot, out values);
+        }
+
+        private static bool Decode(byte[] data, int offset, int length, byte revision, bool materialize,
+            out int slot, out float[] values)
         {
             slot = -1;
             values = null;
-            if (data == null || data.Length != PacketSize) return false;
-            if (data[4] != MsgPlayerStats || data[6] != CountValue || data[7] != revision) return false;
-            if (data[5] > MaxSnapshotRecords - 1) return false;
-            float[] decoded = new float[StatIndexCount];
+            if (length != PacketSize) return false;
+            if (data[offset + 4] != MsgPlayerStats || data[offset + 6] != CountValue || data[offset + 7] != revision) return false;
+            if (data[offset + 5] > MaxSnapshotRecords - 1) return false;
+            float[] decoded = materialize ? new float[StatIndexCount] : null;
             for (int i = 0; i < StatIndexCount; i++)
             {
-                int off = HeaderSize + i * 5;
+                int off = offset + HeaderSize + i * 5;
                 if (data[off] != indices[i]) return false;      // 索引漂移 ⇒ 整包非法
                 float value = BitConverter.ToSingle(data, off + 1);
                 if (!IsWithinDomain(value)) return false;       // 非有限 / 越界 ⇒ 整包非法
-                decoded[i] = value;
+                if (materialize) decoded[i] = value;
             }
-            slot = data[5];
+            slot = data[offset + 5];
             values = decoded;
             return true;
         }
@@ -212,8 +225,7 @@ namespace EtgMultiplayer
         public static bool ValidateSnapshot(byte[] data, byte revision)
         {
             uint snapshotRevision;
-            Dictionary<int, float[]> rows = new Dictionary<int, float[]>();
-            return DecodeSnapshot(data, revision, out snapshotRevision, rows);
+            return DecodeSnapshot(data, 0, data == null ? 0 : data.Length, revision, out snapshotRevision, null);
         }
 
         public static bool ReadSnapshot(byte[] data, byte revision, out uint snapshotRevision,
@@ -221,38 +233,38 @@ namespace EtgMultiplayer
         {
             if (into == null) into = new Dictionary<int, float[]>();
             into.Clear();
-            return DecodeSnapshot(data, revision, out snapshotRevision, into);
+            return DecodeSnapshot(data, 0, data == null ? 0 : data.Length, revision, out snapshotRevision, into);
         }
 
-        private static bool DecodeSnapshot(byte[] data, byte revision, out uint snapshotRevision,
+        private static bool DecodeSnapshot(byte[] data, int offset, int length, byte revision, out uint snapshotRevision,
             Dictionary<int, float[]> into)
         {
             snapshotRevision = 0u;
-            if (data == null || data.Length < SnapshotHeaderSize) return false;
-            if (data[4] != MsgPlayerStatsSnapshot || data[7] != revision) return false;
-            if (data[5] != 0) return false;
-            int count = data[6];
+            if (length < SnapshotHeaderSize) return false;
+            if (data[offset + 4] != MsgPlayerStatsSnapshot || data[offset + 7] != revision) return false;
+            if (data[offset + 5] != 0) return false;
+            int count = data[offset + 6];
             if (count < 0 || count > MaxSnapshotRecords) return false;
-            if (data.Length != SnapshotHeaderSize + count * SnapshotRecordSize) return false;
-            snapshotRevision = BitConverter.ToUInt32(data, 8);
+            if (length != SnapshotHeaderSize + count * SnapshotRecordSize) return false;
+            snapshotRevision = BitConverter.ToUInt32(data, offset + 8);
             int previousSlot = -1;
             for (int r = 0; r < count; r++)
             {
-                int off = SnapshotHeaderSize + r * SnapshotRecordSize;
+                int off = offset + SnapshotHeaderSize + r * SnapshotRecordSize;
                 int slot = data[off];
                 if (slot < 0 || slot > MaxSnapshotRecords - 1) return false;
                 if (slot <= previousSlot) return false;         // 严格递增、不得重复
                 previousSlot = slot;
                 if (data[off + 1] != CountValue) return false;
                 if (data[off + 2] != 0 || data[off + 3] != 0) return false;   // 保留位必须为 0
-                float[] row = new float[StatIndexCount];
+                float[] row = into == null ? null : new float[StatIndexCount];
                 for (int i = 0; i < StatIndexCount; i++)
                 {
                     int at = off + 4 + i * 5;
                     if (data[at] != indices[i]) return false;
                     float value = BitConverter.ToSingle(data, at + 1);
                     if (!IsWithinDomain(value)) return false;
-                    row[i] = value;
+                    if (row != null) row[i] = value;
                 }
                 if (into != null) into[slot] = row;
             }

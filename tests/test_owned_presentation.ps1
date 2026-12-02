@@ -307,8 +307,8 @@ try {
     $exe = Join-Path $work 'OwnedPresentationTests.exe'
     # `EtgMultiplayerProtocol.cs` 只进身份围栏、**不进编译集**：它依赖 ReliableTransactionReceiver 等
     # 一整片产品文件。真正的绑定是上面那次 pin 改写 —— fixture 拿到的就是刚从真实源读出来的值。
-    $sources = @('Product.cs','EtgMultiplayerCompanionsWire.cs','OwnedPresentationTests.cs') |
-        ForEach-Object { Join-Path $work $_ }
+    $sources = @('Product.cs','EtgMultiplayerCompanionsWire.cs','OwnedPresentationTests.cs' |
+        ForEach-Object { Join-Path $work $_ }) + (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs')
     $framework = Split-Path -Parent $compiler
     $cscArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',"-out:$exe",
         "-r:$framework\System.dll","-r:$framework\System.Core.dll") + $sources

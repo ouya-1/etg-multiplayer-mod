@@ -96,6 +96,7 @@ try {
     $pieces.Add('} }')
     Write-Generated 'GhostEquipmentProduct.cs' ($pieces -join "`n")
     Write-Generated 'CompanionsWire.cs' (Read-Product 'EtgMultiplayerCompanionsWire.cs')
+    Write-Generated 'ProjectileWire.cs' (Read-Product 'EtgMultiplayerProjectileWire.cs')
     $hooks = if ($BaselineRevision) {
         & git -C $project cat-file -e ($BaselineRevision + ':src/EtgMultiplayerGhostEquipment.cs') 2>$null
         if ($LASTEXITCODE -eq 0) { Read-Product 'EtgMultiplayerGhostEquipment.cs' } else { '' }

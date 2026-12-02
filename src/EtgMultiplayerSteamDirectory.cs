@@ -54,36 +54,75 @@ namespace EtgMultiplayer
         private readonly SteamParticipantBindings steamParticipantBindings = new SteamParticipantBindings();
         private bool steamRoomPublicationPending;
         private float steamRoomPublicationAt;
-        private readonly List<string> steamMembershipSnapshot = new List<string>(SteamLobbySession.Capacity);
-        private int steamMembershipFrame = -1;
+        private const float SteamMembershipRefreshSeconds = 1f;
+        private readonly Dictionary<ulong, string> steamMembershipSnapshot = new Dictionary<ulong, string>(SteamLobbySession.Capacity);
+        private readonly List<ulong> steamMembershipOrder = new List<ulong>(SteamLobbySession.Capacity);
+        private readonly List<string> steamMembershipNames = new List<string>(SteamLobbySession.Capacity);
+        private float steamMembershipRefreshAt = -1f;
         private ulong steamMembershipLobby;
         private SteamLobbySession steamMembershipSession;
         private int steamMembershipOperation;
-        private string steamMembershipOwnId = "";
+        private int steamMembershipPublishedVersion;
 
-        private bool IsActualSteamMember(string id)
+        private bool RefreshSteamMembership(ulong departed = 0UL)
         {
-            if (steamLobby == null || steamLobbyId.m_SteamID == 0UL || string.IsNullOrEmpty(id)) return false;
-            if (steamMembershipFrame != Time.frameCount || steamMembershipLobby != steamLobbyId.m_SteamID
-                || steamMembershipSession != steamLobby || steamMembershipOperation != steamLobby.OperationGeneration)
+            if (steamLobby == null || steamLobbyId.m_SteamID == 0UL) return false;
+            bool scopeChanged = steamMembershipLobby != steamLobbyId.m_SteamID || steamMembershipSession != steamLobby
+                || steamMembershipOperation != steamLobby.OperationGeneration;
+            bool publish = false;
+            float now = Time.unscaledTime;
+            if (scopeChanged || now >= steamMembershipRefreshAt)
             {
-                steamMembershipFrame = Time.frameCount;
+                steamMembershipRefreshAt = now + SteamMembershipRefreshSeconds;
                 steamMembershipLobby = steamLobbyId.m_SteamID;
                 steamMembershipSession = steamLobby;
                 steamMembershipOperation = steamLobby.OperationGeneration;
-                steamMembershipSnapshot.Clear();
-                steamMembershipOwnId = OwnSteamId();
+                steamMembershipOrder.Clear();
                 try
                 {
                     int count = SteamMatchmaking.GetNumLobbyMembers(steamLobbyId);
-                    if (count < 1 || count > SteamLobbySession.Capacity) return false;
-                    for (int index = 0; index < count; index++)
-                        steamMembershipSnapshot.Add(SteamMatchmaking.GetLobbyMemberByIndex(steamLobbyId, index)
-                            .m_SteamID.ToString(CultureInfo.InvariantCulture));
+                    if (count >= 1 && count <= SteamLobbySession.Capacity)
+                        for (int index = 0; index < count; index++)
+                        {
+                            ulong member = SteamMatchmaking.GetLobbyMemberByIndex(steamLobbyId, index).m_SteamID;
+                            if (member != 0UL && member != departed && !steamMembershipOrder.Contains(member))
+                                steamMembershipOrder.Add(member);
+                        }
                 }
-                catch (Exception) { steamMembershipSnapshot.Clear(); }
+                catch (Exception) { steamMembershipOrder.Clear(); }
+
+                bool changed = scopeChanged || steamMembershipOrder.Count != steamMembershipSnapshot.Count;
+                if (!changed)
+                    foreach (ulong member in steamMembershipOrder)
+                        if (!steamMembershipSnapshot.ContainsKey(member)) { changed = true; break; }
+                if (changed)
+                {
+                    steamMembershipSnapshot.Clear();
+                    steamMembershipNames.Clear();
+                    foreach (ulong member in steamMembershipOrder)
+                    {
+                        string text = member.ToString(CultureInfo.InvariantCulture);
+                        steamMembershipSnapshot.Add(member, text);
+                        steamMembershipNames.Add(text);
+                    }
+                    publish = true;
+                }
             }
-            return steamMembershipSnapshot.Contains(id);
+            if (steamMembershipOrder.Count == 0) return false;
+            if (publish || steamMembershipPublishedVersion != steamLobby.LobbyMembersVersion)
+            {
+                steamLobby.SetLobbyMembers(steamMembershipNames);
+                steamMembershipPublishedVersion = steamLobby.LobbyMembersVersion;
+            }
+            return true;
+        }
+
+        private bool IsActualSteamMember(string id)
+        {
+            ulong member;
+            string known;
+            return ulong.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out member)
+                && RefreshSteamMembership() && steamMembershipSnapshot.TryGetValue(member, out known) && known == id;
         }
 
         private static bool IsActualSteamMember(CSteamID lobby, string id)
@@ -103,9 +142,17 @@ namespace EtgMultiplayer
 
         private bool IsExpectedSteamMember(string id)
         {
-            if (steamLobby == null || lobbyRemovedSteamIds.Contains(id) || !IsActualSteamMember(id)) return false;
-            bool host = id == steamLobby.HostSteamId;
-            bool hostSide = steamLobby.HostSteamId.Length > 0 && steamLobby.HostSteamId == steamMembershipOwnId;
+            ulong member;
+            string known;
+            return ulong.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out member)
+                && RefreshSteamMembership() && steamMembershipSnapshot.TryGetValue(member, out known)
+                && known == id && !lobbyRemovedSteamIds.Contains(known) && ExpectedSteamLobbyMember(member, known);
+        }
+
+        private bool ExpectedSteamLobbyMember(ulong member, string id)
+        {
+            ulong host = steamLobby.HostSteamIdValue;
+            bool hostSide = SteamIsHostSide();
             bool retained = steamParticipantBindings.Contains(id);
             if (hostSide && (sessionStarted || lobbyReturning || lobbyStage != 0) && !retained)
             {
@@ -117,12 +164,10 @@ namespace EtgMultiplayer
             if (hostSide && steamRoomVisibility == SteamRoomVisibility.Friends
                 && !retained && steamLobby.SlotOf(id) < 0)
             {
-                ulong value;
-                if (!ulong.TryParse(id, out value) || SteamFriends.GetFriendRelationship(new CSteamID(value))
+                if (SteamFriends.GetFriendRelationship(new CSteamID(member))
                     != EFriendRelationship.k_EFriendRelationshipFriend) return false;
             }
-            if (hostSide) steamLobby.SetLobbyMembers(steamMembershipSnapshot);
-            return steamLobby.ExpectedPeer(id, host);
+            return steamLobby.ExpectedLobbyMember(id, member == host);
         }
 
         private bool BindSteamParticipant(PeerHandle handle, Guid identity, int slot)
@@ -138,16 +183,23 @@ namespace EtgMultiplayer
 
         private bool IsSteamControlPeer(string id)
         {
-            // Removed members may only finish the removal handshake, never rejoin the roster.
-            return IsExpectedSteamMember(id) || (SteamIsHostSide()
-                && lobbyRemovedSteamIds.Contains(id) && IsActualSteamMember(id));
+            ulong member;
+            string known;
+            if (!ulong.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out member)
+                || !RefreshSteamMembership() || !steamMembershipSnapshot.TryGetValue(member, out known) || known != id) return false;
+            return lobbyRemovedSteamIds.Contains(known) ? SteamIsHostSide() : ExpectedSteamLobbyMember(member, known);
         }
 
-        private bool SteamPacketAuthorized(string id, byte[] packet)
+        private bool SteamPacketAuthorized(ulong member, byte[] packet, int offset, int count)
         {
-            if (!lobbyRemovedSteamIds.Contains(id)) return IsExpectedSteamMember(id);
-            return IsSteamControlPeer(id) && IsCompletePacket(packet)
-                && (packet[4] == MsgHello || (packet[4] == MsgLobbyKick && packet[6] == 1));
+            string id;
+            if (!RefreshSteamMembership() || !steamMembershipSnapshot.TryGetValue(member, out id)) return false;
+            if (!lobbyRemovedSteamIds.Contains(id)) return ExpectedSteamLobbyMember(member, id);
+            if (!SteamIsHostSide() || packet == null || count < 8 || offset < 0 || offset > packet.Length - count)
+                return false;
+            byte opcode = packet[offset + 4];
+            return (opcode == MsgHello || (opcode == MsgLobbyKick && packet[offset + 6] == 1))
+                && IsCompletePacket(packet, offset, count);
         }
 
         private void ReleaseSteamParticipant(Guid identity)

@@ -342,7 +342,7 @@ try {
     foreach ($control in $controls) {
         $revision = if ($control -eq 'baseline') { $result.baseline } elseif ($control -eq 'regression') { $result.regression } else { '' }
         $product = Extract-Product $members $control $revision
-        $controlFixtures = @($fixtures)
+        $controlFixtures = @($fixtures) + (Write-Generated "$control-ProjectileWire.cs" (Read-Source 'src/EtgMultiplayerProjectileWire.cs' $revision))
         $controlChecks = $expectedChecks
         if ($Suite -eq 'ContinuousMuzzle' -and $control -ne 'candidate') {
             $controlFixtures = @($controlFixtures | Where-Object { [IO.Path]::GetFileName($_) -ne 'ContinuousMuzzleTests.cs' })

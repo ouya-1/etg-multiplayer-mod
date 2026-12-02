@@ -1277,7 +1277,7 @@ namespace EtgMultiplayer
                 }
                 entry.definitionUnresolved = false;
                 byte[] orbitalBytes = new byte[4 + extra];
-                BitConverter.GetBytes(wireItem).CopyTo(orbitalBytes, 0);
+                ProjectileWire.WriteUInt32(orbitalBytes, 0, (uint)wireItem);
                 for (int i = 0; i < extra; i++) orbitalBytes[4 + i] = (byte)entry.guid[i];
                 entry.definition = orbitalBytes;
                 entry.definitionLength = orbitalBytes.Length;
@@ -1348,15 +1348,15 @@ namespace EtgMultiplayer
                     end++;
                 }
                 byte[] packet = new byte[size];
-                BitConverter.GetBytes(Magic).CopyTo(packet, 0);
+                ProjectileWire.WriteUInt32(packet, 0, Magic);
                 packet[4] = MsgCompanionState;
                 packet[5] = IsClient ? mySlot : (byte)0;
                 packet[6] = (byte)(end - first);
                 packet[7] = ProtocolRevision;
-                BitConverter.GetBytes(++companionSequence).CopyTo(packet, 8);
-                BitConverter.GetBytes(IsClient ? myFloor : hostFloorCounter).CopyTo(packet, 12);
-                BitConverter.GetBytes(LocalOriginBinding()).CopyTo(packet, 16);
-                BitConverter.GetBytes(sourceTick).CopyTo(packet, 22);
+                ProjectileWire.WriteUInt32(packet, 8, ++companionSequence);
+                ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
+                ProjectileWire.WriteUInt32(packet, 16, LocalOriginBinding());
+                ProjectileWire.WriteUInt32(packet, 22, sourceTick);
                 int at = CompanionsWire.StateHeader;
                 for (int index = first; index < end; index++)
                 {
@@ -1384,17 +1384,16 @@ namespace EtgMultiplayer
             int count = Math.Min(companionRemovedKeys.Count, CompanionsWire.MaxRecords);
             if (count <= 0) return;
             byte[] packet = new byte[CompanionsWire.EndsHeader + count * 4];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgCompanionEnds;
             packet[5] = IsClient ? mySlot : (byte)0;
             packet[6] = (byte)count;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++companionSequence), 0, packet, 8, 4);
-            BitConverter.GetBytes(IsClient ? myFloor : hostFloorCounter).CopyTo(packet, 12);
-            BitConverter.GetBytes(LocalOriginBinding()).CopyTo(packet, 16);
+            ProjectileWire.WriteUInt32(packet, 8, ++companionSequence);
+            ProjectileWire.WriteUInt32(packet, 12, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
+            ProjectileWire.WriteUInt32(packet, 16, LocalOriginBinding());
             for (int i = 0; i < count; i++)
-                Array.Copy(BitConverter.GetBytes(companionRemovedKeys[i]), 0, packet,
-                    CompanionsWire.EndsHeader + i * 4, 4);
+                ProjectileWire.WriteUInt32(packet, CompanionsWire.EndsHeader + i * 4, companionRemovedKeys[i]);
             if (IsClient) SendWorldPacket(packet, manualPeer);
             else BroadcastWorldPacket(packet);
             companionEndsSent++;

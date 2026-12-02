@@ -281,7 +281,9 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient, hosting = true, localDowned = true, applyingNetworkRoom;
         private byte mySlot;
-        private int hostFloorCounter = 1;
+        private int myFloor = 1, hostFloorCounter = 1;
+        private readonly uint sessionEpoch = 1;
+        private readonly Guid wireSessionId = new Guid("50ef6c33-7792-4eeb-87f9-78e942b5620e");
         private PlayerController coopProtectedPlayer;
         private bool localCloneWaiting, localHeroEligible;
         private IEnumerator heroSacrificeRoutine;
@@ -325,10 +327,22 @@ namespace EtgMultiplayer
         { foreach (IEnumerator routine in new List<IEnumerator>(routines)) if (!routine.MoveNext()) { routines.Remove(routine); ((IDisposable)routine).Dispose(); } }
         private sealed class Delivery { public int from, to; public byte[] packet; }
         private static readonly List<Delivery> deliveries = new List<Delivery>();
-        private byte[] WrapWorldPacket(byte[] packet) { return packet; }
+        private void EnsureWireSession()
+        { if (wireSessionId == Guid.Empty) throw new InvalidOperationException("Fixture has no wire session."); }
+        private uint LocalOriginBinding() { return (uint)(mySlot + 1); }
+        private static byte[] CopyInnerDatagram(byte[] packet)
+        {
+            WireEnvelope envelope;
+            string error;
+            if (!EnvelopeCodec.TryRead(packet, packet.Length, out envelope, out error))
+                throw new InvalidOperationException("Invalid fixture world envelope: " + error);
+            byte[] inner = new byte[envelope.InnerLength];
+            Buffer.BlockCopy(packet, envelope.InnerOffset, inner, 0, inner.Length);
+            return inner;
+        }
         private void BroadcastPacket(byte[] packet)
-        { for (int slot = 1; slot <= MaxPeers; slot++) if (connected[slot]) deliveries.Add(new Delivery { from = mySlot, to = slot, packet = (byte[])packet.Clone() }); }
-        private void SendTo(byte[] packet, PeerHandle target) { deliveries.Add(new Delivery { from = mySlot, to = target.slot, packet = (byte[])packet.Clone() }); }
+        { for (int slot = 1; slot <= MaxPeers; slot++) if (connected[slot]) deliveries.Add(new Delivery { from = mySlot, to = slot, packet = CopyInnerDatagram(packet) }); }
+        private void SendTo(byte[] packet, PeerHandle target) { deliveries.Add(new Delivery { from = mySlot, to = target.slot, packet = CopyInnerDatagram(packet) }); }
         private long worldPacketsDroppedNoSession;
         private static int checks, failures;
         private static void Check(bool accepted, string name)

@@ -122,7 +122,7 @@ public sealed partial class FourPlayerScenario
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("DropReconnectConfirmation")));
         harmony.Patch(typeof(PlayerController).GetMethod("BraveOnLevelWasLoaded"),
             postfix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("ObserveReconnectFloorEvent")));
-        harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("HandlePacket", Hidden),
+        harmony.Patch(HandlePacketMethod(),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("BlockReconnectIncoming")));
         harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("RescueActionHeld", Hidden),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("InjectedRescueAction")));

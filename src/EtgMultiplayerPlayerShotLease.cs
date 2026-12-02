@@ -26,17 +26,19 @@ namespace EtgMultiplayer
         private object playerShotLifetime = new object();
         private PlayerShotOwnerLease localPlayerShotOwner;
 
-        private static bool IsCompletePlayerShotPacket(byte[] data, bool ending)
+        private static bool IsCompletePlayerShotPacket(byte[] data, bool ending, int offset = 0, int length = -1)
         {
-            return data != null && data.Length >= PlayerShotHeaderSize
-                && BitConverter.ToUInt32(data, 0) == Magic
-                && data[4] == (ending ? MsgPlayerShotEnds : MsgPlayerShots)
-                && data[5] <= MaxPeers && data[6] > 0 && data[6] <= (ending ? 240 : 20)
-                && data[7] == ProtocolRevision
-                && data.Length == PlayerShotHeaderSize + data[6] * (ending ? 4 : PlayerShotRecordSize)
-                && BitConverter.ToUInt32(data, 8) != 0
-                && BitConverter.ToInt32(data, 12) >= 0
-                && BitConverter.ToUInt32(data, 16) != 0;
+            if (data == null) return false;
+            if (length < 0) length = data.Length - offset;
+            return length >= PlayerShotHeaderSize
+                && BitConverter.ToUInt32(data, offset) == Magic
+                && data[offset + 4] == (ending ? MsgPlayerShotEnds : MsgPlayerShots)
+                && data[offset + 5] <= MaxPeers && data[offset + 6] > 0 && data[offset + 6] <= (ending ? 240 : 20)
+                && data[offset + 7] == ProtocolRevision
+                && length == PlayerShotHeaderSize + data[offset + 6] * (ending ? 4 : PlayerShotRecordSize)
+                && BitConverter.ToUInt32(data, offset + 8) != 0
+                && BitConverter.ToInt32(data, offset + 12) >= 0
+                && BitConverter.ToUInt32(data, offset + 16) != 0;
         }
 
         private Peer PlayerShotPeer(int slot)

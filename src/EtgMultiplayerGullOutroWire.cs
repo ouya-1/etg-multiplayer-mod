@@ -73,11 +73,13 @@ namespace EtgMultiplayer
                 || packet[15] != Math.Max(1, (packet[5] + PerPacket - 1) / PerPacket)
                 || packet[14] >= packet[15]
                 || packet[6] != Math.Min(PerPacket, packet[5] - packet[14] * PerPacket)) return false;
-            HashSet<byte> ids = new HashSet<byte>();
             for (int i = 0; i < packet[6]; i++)
             {
                 int at = HeaderSize + i * RecordSize;
-                if (packet[at] >= MaxParts || !ids.Add(packet[at]) || (packet[at + 1] & ~31) != 0
+                byte id = packet[at];
+                for (int prior = HeaderSize; prior < at; prior += RecordSize)
+                    if (packet[prior] == id) return false;
+                if (id >= MaxParts || (packet[at + 1] & ~31) != 0
                     || BitConverter.ToUInt32(packet, at + 4) == 0) return false;
                 for (int n = 8; n <= 40; n += 4)
                     if (!Finite(BitConverter.ToSingle(packet, at + n))) return false;

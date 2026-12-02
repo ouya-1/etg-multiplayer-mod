@@ -4,7 +4,7 @@
 // `PrimaryPlayer.passiveItems` 里那件 `BlinkPassiveItem`，用一次缓存好的 `FieldInfo` 读它的
 // 私有字段 `m_scarf`，再读原生那个 `ScarfAttachmentDoer` 的私有 `m_mesh` / `m_mr`。
 // 这样会话开始前就拿到物品、之后被 Drop/销毁的情形都能被看见：读到 null 就发**缺席**包
-// （不是一次性的 end），下一拍仍在扫，重建后自然恢复。
+// （退场连发，之后低频校正），下一拍仍在扫，重建后自然恢复。
 //
 // 身份不靠 `PickupObjectDatabase.GetId`（那是 `Objects.IndexOf(clone)`，背包里是克隆，
 // 恒 -1 —— #640/#647 已经踩过这条），只用 `BlinkPassiveItem` 这个类型 + 它的 `m_scarf` 实例。
@@ -42,6 +42,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, uint> scarfMeshSeen = new Dictionary<int, uint>();
         private uint scarfMeshNextSeq;
         private float scarfMeshAt;
+        private IdleBroadcastCadence scarfMeshBroadcast;
         private static readonly FieldInfo scarfMeshScarfField = typeof(BlinkPassiveItem).GetField("m_scarf",
             BindingFlags.NonPublic | BindingFlags.Instance);
         private static readonly FieldInfo scarfMeshMeshField = typeof(ScarfAttachmentDoer).GetField("m_mesh",
@@ -127,6 +128,7 @@ namespace EtgMultiplayer
                 }
             }
             int count = vertices == null ? ScarfMeshWire.AbsentCount : ScarfMeshWire.VertexCount;
+            if (!scarfMeshBroadcast.ShouldSend(scarfMeshAt, vertices != null)) return;
             uint seq = ++scarfMeshNextSeq;
             if (seq == 0u) seq = ++scarfMeshNextSeq;
             byte[] packet = ScarfMeshWire.Build(IsClient ? (byte)mySlot : (byte)0,
@@ -285,6 +287,7 @@ namespace EtgMultiplayer
 
         private void ReleaseAllScarfMesh()
         {
+            scarfMeshBroadcast = default(IdleBroadcastCadence);
             if (scarfMeshViews.Count == 0)
             {
                 scarfMeshSeen.Clear();

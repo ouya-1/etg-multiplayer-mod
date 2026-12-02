@@ -1078,17 +1078,17 @@ namespace EtgMultiplayer
 
         // One datagram: classify by inner message type, record its size and
         // how long its handler took.  The stopwatch read is the only cost.
-        private void ProfileDatagram(byte[] data, long startTicks, long receivedTicks)
+        private void ProfileDatagram(byte[] data, int offset, int count, long startTicks, long receivedTicks)
         {
             if (!profileEnabled) return;
-            byte type = InnerMessageType(data);
+            byte type = InnerMessageType(data, offset, count);
             long nowTicks = profileClock.ElapsedTicks;
             long ticks = nowTicks - startTicks;
             // receivedAt -> appliedAt, including any time this datagram spent
             // in our own deferred queue.
             PerfDelay(ProfileSeconds(nowTicks - receivedTicks) * 1000.0);
             Bump(profileRecvCount, type, 1L);
-            Bump(profileRecvBytes, type, data.Length);
+            Bump(profileRecvBytes, type, count);
             Bump(profileHandlerTicks, type, ticks);
             long previousMax;
             if (!profileHandlerMaxTicks.TryGetValue(type, out previousMax) || ticks > previousMax)
@@ -1489,9 +1489,14 @@ namespace EtgMultiplayer
         // the inner message the report can attribute work to.
         private static byte InnerMessageType(byte[] data)
         {
-            if (data == null || data.Length < 8) return 0;
-            byte type = data[4];
-            if (type == MsgWorldEnvelope && data.Length >= WorldEnvelopeSize + 8) return data[WorldEnvelopeSize + 4];
+            return data == null ? (byte)0 : InnerMessageType(data, 0, data.Length);
+        }
+
+        private static byte InnerMessageType(byte[] data, int offset, int count)
+        {
+            if (count < 8) return 0;
+            byte type = data[offset + 4];
+            if (type == MsgWorldEnvelope && count >= WorldEnvelopeSize + 8) return data[offset + WorldEnvelopeSize + 4];
             return type;
         }
     }

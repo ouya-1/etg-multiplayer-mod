@@ -29,17 +29,23 @@ namespace EtgMultiplayer
         {
             return !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= limit;
         }
+        private static bool ValidLine(uint collection, byte kind, byte flags, float x, float y, float z,
+            float angle, float scaleX, float scaleY, float height, float length, float width)
+        {
+            return collection != 0 && (kind == Rat || kind == Knife) && (flags & ~7) == 0
+                && Finite(x, 10000f) && Finite(y, 10000f) && Finite(z, 10000f)
+                && Finite(angle, 360f) && Finite(scaleX, 16f) && Finite(scaleY, 16f)
+                && Finite(height, 128f) && Finite(length, 2048f) && length >= 0f
+                && Finite(width, 16f) && width > 0f;
+        }
         public static bool ValidFrame(Frame frame)
         {
             if (frame == null || frame.Sequence == 0 || frame.Lines == null || frame.Lines.Length > MaxLines) return false;
             HashSet<uint> ids = new HashSet<uint>();
             foreach (Line line in frame.Lines)
-                if (line == null || line.Id == 0 || !ids.Add(line.Id) || line.Collection == 0
-                    || (line.Kind != Rat && line.Kind != Knife) || (line.Flags & ~7) != 0
-                    || !Finite(line.X, 10000f) || !Finite(line.Y, 10000f) || !Finite(line.Z, 10000f)
-                    || !Finite(line.Angle, 360f) || !Finite(line.ScaleX, 16f) || !Finite(line.ScaleY, 16f)
-                    || !Finite(line.Height, 128f) || !Finite(line.Length, 2048f) || line.Length < 0
-                    || !Finite(line.Width, 16f) || line.Width <= 0) return false;
+                if (line == null || line.Id == 0 || !ids.Add(line.Id)
+                    || !ValidLine(line.Collection, line.Kind, line.Flags, line.X, line.Y, line.Z,
+                        line.Angle, line.ScaleX, line.ScaleY, line.Height, line.Length, line.Width)) return false;
             return true;
         }
         public static byte[] Encode(Frame frame, byte revision)
@@ -69,9 +75,7 @@ namespace EtgMultiplayer
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
             frame = null;
-            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[5] != 0 || data[7] != revision || data[14] != 0 || data[15] != 0
-                || data[6] > MaxLines || data.Length != HeaderSize + data[6] * RecordSize) return false;
+            if (!ValidHeader(data, revision)) return false;
             Frame value = new Frame { Enemy = BitConverter.ToUInt16(data, 12),
                 Sequence = BitConverter.ToUInt32(data, 8), Lines = new Line[data[6]] };
             for (int i = 0; i < value.Lines.Length; i++)
@@ -90,9 +94,28 @@ namespace EtgMultiplayer
             if (!ValidFrame(value)) return false;
             frame = value; return true;
         }
+        private static bool ValidHeader(byte[] data, byte revision)
+        {
+            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+                || data[4] != Message || data[5] != 0 || data[7] != revision || data[14] != 0 || data[15] != 0)
+                return false;
+            return data[6] <= MaxLines && data.Length == HeaderSize + data[6] * RecordSize;
+        }
         public static bool Valid(byte[] data, byte revision)
         {
-            Frame ignored; return TryRead(data, revision, out ignored);
+            if (!ValidHeader(data, revision) || BitConverter.ToUInt32(data, 8) == 0) return false;
+            for (int at = HeaderSize; at < data.Length; at += RecordSize)
+            {
+                uint id = BitConverter.ToUInt32(data, at);
+                if (id == 0 || !ValidLine(BitConverter.ToUInt32(data, at + 4), data[at + 10], data[at + 11],
+                    BitConverter.ToSingle(data, at + 12), BitConverter.ToSingle(data, at + 16), BitConverter.ToSingle(data, at + 20),
+                    BitConverter.ToSingle(data, at + 24), BitConverter.ToSingle(data, at + 28), BitConverter.ToSingle(data, at + 32),
+                    BitConverter.ToSingle(data, at + 36), BitConverter.ToSingle(data, at + 40), BitConverter.ToSingle(data, at + 44)))
+                    return false;
+                for (int earlier = HeaderSize; earlier < at; earlier += RecordSize)
+                    if (BitConverter.ToUInt32(data, earlier) == id) return false;
+            }
+            return true;
         }
         public sealed class Replay
         {

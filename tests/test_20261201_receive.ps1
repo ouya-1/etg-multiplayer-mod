@@ -5,9 +5,10 @@ $out = Join-Path $project ('build/review2074-receive-' + [Guid]::NewGuid().ToStr
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $generated = Join-Path $out ('ReceiveMembers-' + [Guid]::NewGuid().ToString('N') + '.cs')
 $members = @{
-    'EtgMultiplayerMod.cs' = @('IsBudgetExemptDatagram', 'HandleStateCoalescedBatch',
+    'EtgMultiplayerMod.cs' = @('InnerTypeOf', 'IsBudgetExemptDatagram', 'HandleStateCoalescedBatch', 'DispatchStateCoalescedBatch',
         'TryCoalesceWorldBroadcast', 'stateCoalescer', 'coalescedUnpackScratch', 'coalescedRealtimeBuffers')
-    'EtgMultiplayerWorld.cs' = @('BroadcastWorldPacket')
+    'EtgMultiplayerWorld.cs' = @('MsgWorldEnvelope', 'WorldEnvelopeSize', 'BroadcastWorldPacket', 'WrapWorldPacket', 'WrapWithScope')
+    'EtgMultiplayerIdentity.cs' = @('EnsureWireSession')
 }
 $sourceFiles = Get-ChildItem -LiteralPath $SourceDirectory -Filter '*.cs'
 $texts = @{}
@@ -66,7 +67,7 @@ foreach ($group in ($qualified | Group-Object { $_.Split('.')[0] })) {
     $stubs.Add('internal static class ' + $group.Name + ' { ' + ($declarations -join "`n") + ' }')
 }
 Add-Content -LiteralPath $generated -Value ("namespace EtgMultiplayer {`n" + ($stubs -join "`n") + "`n}")
-$files = @('Protocol', 'ReliableStream', 'Transport', 'TransportPolicy', 'SteamSocketsNative', 'SteamSocketsTransport', 'StateCoalesce') |
+$files = @('Protocol', 'ReliableStream', 'Transport', 'TransportPolicy', 'SteamSocketsNative', 'SteamSocketsTransport', 'StateCoalesce', 'EnemyHealthWire', 'ProjectileWire') |
     ForEach-Object { Join-Path $SourceDirectory "EtgMultiplayer$_.cs" }
 $files += Join-Path $PSScriptRoot 'steam-sockets/FakeBridgeExports.cs'
 $files += Join-Path $PSScriptRoot 'test_20261201_receive.cs'

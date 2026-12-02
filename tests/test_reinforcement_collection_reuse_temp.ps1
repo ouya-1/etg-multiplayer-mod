@@ -186,10 +186,12 @@ try {
         $protocol = Write-Generated ($label + '-protocol.cs') ("using System;`nusing System.Text;`nnamespace EtgMultiplayer {`n" + $protocolClass + "`n}`n")
         $test = Write-Generated ($label + '-fixture.cs') $fixture
         $oldTest = Write-Generated ($label + '-old-wire-tests.cs') $oldFixture
+        $cadence = Join-Path $SourceRoot 'src/EtgMultiplayerIdleBroadcastCadence.cs'
+        $extraSources = @(if ($label -eq 'current' -and (Test-Path -LiteralPath $cadence -PathType Leaf)) { $cadence })
         $exe = Join-Path $scratch ($label + '.exe'); $generated.Add($exe)
-        $compile = Invoke-Child $compiler @('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
+        $compile = Invoke-Child $compiler (@('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
             '-r:System.dll', '-r:System.Core.dll', '-main:ReinforcementCollectionReuseTests', ('-out:' + $exe),
-            $product, $wire, $writer, $protocol, $test, $oldTest) ($label + '-compile')
+            $product, $wire, $writer, $protocol, $test, $oldTest) + $extraSources) ($label + '-compile')
         $row.compile = $compile
         if ($compile.timedOut) { throw "$label compile timeout." }
         if ($compile.exit -ne 0) { $row.status = 'failed'; throw "$label compile failed; negative control must compile successfully." }

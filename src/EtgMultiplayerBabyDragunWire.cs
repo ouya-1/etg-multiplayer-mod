@@ -124,14 +124,15 @@ namespace EtgMultiplayer
                     int count = data[6];
                     if (count < 1 || count > MaxParts || data.Length != HeaderSize + count * PartSize)
                         return false;
-                    bool[] seen = new bool[MaxParts];
+                    uint seen = 0;
                     for (int partIndex = 0; partIndex < count; partIndex++)
                     {
                         int at = HeaderSize + partIndex * PartSize;
                         int index = data[at + PartIndexOffset];
-                        if (index < 0 || index >= count || seen[index] || (data[at + PartFlagsOffset] & ~FlagKnown) != 0)
+                        uint bit = 1u << index;
+                        if (index >= count || (seen & bit) != 0 || (data[at + PartFlagsOffset] & ~FlagKnown) != 0)
                             return false;
-                        seen[index] = true;
+                        seen |= bit;
                         for (int offset = PartXOffset; offset <= PartHeightOffset; offset += 4)
                             if (!Finite(BitConverter.ToSingle(data, at + offset)))
                                 return false;

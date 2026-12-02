@@ -63,6 +63,7 @@ $sources = @(
     (Join-Path $project 'src\EtgMultiplayerProjectileTemplateCache.cs'),
     (Join-Path $project 'src\EtgMultiplayerProjectileDescriptorWire.cs'),
     (Join-Path $project 'src\EtgMultiplayerMapTeleportWire.cs'),
+    (Join-Path $project 'src\EtgMultiplayerPacketSlice.cs'),
     (Join-Path $project 'src\EtgMultiplayerProjectileDescriptor.cs'),
     (Join-Path $project 'src\EtgMultiplayerEntityIds.cs'),
     (Join-Path $project 'src\EtgMultiplayerRetiring.cs'),

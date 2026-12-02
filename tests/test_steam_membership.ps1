@@ -5,6 +5,8 @@ $null = New-Item -ItemType Directory -Path $run
 $out = Join-Path $run 'SteamMembershipTests.exe'
 $sources = @(
     (Join-Path $project 'src\EtgMultiplayerTransport.cs'),
+    (Join-Path $project 'src\EtgMultiplayerProtocol.cs'),
+    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs'),
     (Join-Path $project 'src\EtgMultiplayerSteamLobby.cs'),
     (Join-Path $project 'src\EtgMultiplayerSteamParticipantBindings.cs'),
     (Join-Path $project 'src\EtgMultiplayerSteamRejoinRules.cs'),

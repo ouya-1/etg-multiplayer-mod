@@ -31,6 +31,8 @@ $parts['EtgMultiplayerMod.cs'] += 'MaxPeers'
 $parts['EtgMultiplayerScoreboard.cs'] = @('ApplyCardItemsText')
 $parts['EtgMultiplayerPersonalLootDedup.cs'] = @('RecordPersonalSlotEquipmentText')
 $parts['EtgMultiplayerIdentity.cs'] = @('pickupWireMap')
+$parts['EtgMultiplayerCombat.cs'] += 'MarkStatsBroadcastDirty'
+$parts['EtgMultiplayerMenu.cs'] = @('MenuText')
 $product = foreach ($file in $parts.Keys) {
     $plugin = Get-Plugin (Read-Syntax (Join-Path $src $file))
     $names = $parts[$file] -replace '^\?'
@@ -60,7 +62,7 @@ $wire = $protocol.Members | Where-Object { $_.Declaration.Variables.Identifier.V
 $text = $text -replace '/\*REVISION\*/\d+', 'WireProtocol.Revision'
 $boundary = Join-Path $out Boundary.cs
 [IO.File]::WriteAllText($boundary,$text + "`nnamespace EtgMultiplayer { internal static class WireProtocol {" + (($wire | ForEach-Object {$_.ToString()}) -join "`n") + '} }')
-$sources = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerVitalsEquipmentWire.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerPersonalLootDedupRules.cs') | ForEach-Object { Join-Path $src $_ }
+$sources = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerVitalsEquipmentWire.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerPersonalLootDedupRules.cs','EtgMultiplayerProjectileWire.cs') | ForEach-Object { Join-Path $src $_ }
 $refs = Join-Path $src EtgMultiplayerCompatEquipmentRefs.cs
 if (Test-Path -LiteralPath $refs) { $sources += $refs }
 $exe = Join-Path $out Equipment.exe

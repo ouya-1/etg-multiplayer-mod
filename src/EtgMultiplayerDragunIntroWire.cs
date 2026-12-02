@@ -122,7 +122,6 @@ namespace EtgMultiplayer
                 || packet[15] != Math.Max(1, (total + PerPacket - 1) / PerPacket)
                 || packet[14] >= packet[15]
                 || count != Math.Min(PerPacket, total - packet[14] * PerPacket)) return false;
-            var ids = new HashSet<ushort>();
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderSize + i * RecordSize;
@@ -130,7 +129,10 @@ namespace EtgMultiplayer
                 if (kind != KindSprite && kind != KindParticle && kind != KindAmbient && kind != KindFade && kind != KindSpotlight)
                     return false;
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
-                if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~31) != 0
+                ushort id = BitConverter.ToUInt16(packet, at);
+                for (int prior = HeaderSize; prior < at; prior += RecordSize)
+                    if (BitConverter.ToUInt16(packet, prior) == id) return false;
+                if ((packet[at + 2] & ~31) != 0
                     || (packet[at + 6] != NoLayer && packet[at + 6] > 31)
                     || packet[at + 7] != 0
                     || BitConverter.ToUInt32(packet, at + 8) == 0) return false;

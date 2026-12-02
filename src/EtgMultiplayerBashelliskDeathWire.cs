@@ -344,7 +344,6 @@ namespace EtgMultiplayer
                 || packet[15] != Math.Max(1, (total + capacity - 1) / capacity)
                 || packet[14] >= packet[15]
                 || count != Math.Min(capacity, total - packet[14] * capacity)) return Reject("counts");
-            var ids = new HashSet<ushort>();
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderSize + i * stride;
@@ -352,8 +351,11 @@ namespace EtgMultiplayer
                 rejectionKind = packet[at + 3];
                 byte kind = packet[at + 3];
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
-                if (!ids.Add(BitConverter.ToUInt16(packet, at))
-                    || packet[at + 7] != 0 || packet[at + 6] > (materials ? 1 : 0)
+                ushort id = BitConverter.ToUInt16(packet, at);
+                bool duplicate = false;
+                for (int earlier = HeaderSize; earlier < at; earlier += stride)
+                    if (BitConverter.ToUInt16(packet, earlier) == id) { duplicate = true; break; }
+                if (duplicate || packet[at + 7] != 0 || packet[at + 6] > (materials ? 1 : 0)
                     || !ValidIdentity(kind, packet[at + 2], BitConverter.ToUInt32(packet, at + 8)))
                     return Reject("identity flags=" + packet[at + 2] + " sprite=" + sprite
                         + " collection=" + BitConverter.ToUInt32(packet, at + 8).ToString("X8"));

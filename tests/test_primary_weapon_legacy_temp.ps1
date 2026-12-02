@@ -71,13 +71,13 @@ try {
     $hasposPieces = & ([scriptblock]::Create($hasposExtract + "`nreturn (`$pieces -join [Environment]::NewLine)"))
     $hasposSource = Join-Path $out 'HasPosMethods.cs'
     [IO.File]::WriteAllText($hasposSource, $hasposPieces, $utf8); $generated.Add($hasposSource)
-    $hasposFiles = @($hasposSource) + @('EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerSampleHistory.cs','EtgMultiplayerRoomFootprintWire.cs','EtgMultiplayerPlayout.cs' | ForEach-Object { Join-Path $CandidateRoot "src/$_" }) + @((Join-Path $CandidateRoot 'tests/HasPosAvailabilityTests.cs'))
+    $hasposFiles = @($hasposSource) + @('EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerSampleHistory.cs','EtgMultiplayerRoomFootprintWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerPlayout.cs' | ForEach-Object { Join-Path $CandidateRoot "src/$_" }) + @((Join-Path $CandidateRoot 'tests/HasPosAvailabilityTests.cs'))
     $roomsWrapper = Read-Input 'test_room_admission.ps1'
     $roomExtract = Region $roomsWrapper 'function Extract-Method(' '$extracted = Join-Path $run'
     $roomPieces = & ([scriptblock]::Create($roomExtract + "`nreturn (`$pieces -join [Environment]::NewLine)"))
     $roomSource = Join-Path $out 'RoomMethods.cs'
     [IO.File]::WriteAllText($roomSource, $roomPieces, $utf8); $generated.Add($roomSource)
-    $roomFiles = @($roomSource) + @('EtgMultiplayerRoomAdmission.cs','EtgMultiplayerRoomFootprintWire.cs','EtgMultiplayerRoomMusic.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerSampleHistory.cs','EtgMultiplayerPlayout.cs' | ForEach-Object { Join-Path $CandidateRoot "src/$_" }) + @('RoomAdmissionTests.cs','RoomAdmissionIntegrationTests.cs','RoomEntryScopeTests.cs' | ForEach-Object { Join-Path $CandidateRoot "tests/$_" })
+    $roomFiles = @($roomSource) + @('EtgMultiplayerRoomAdmission.cs','EtgMultiplayerRoomFootprintWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerRoomMusic.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerSampleHistory.cs','EtgMultiplayerPlayout.cs' | ForEach-Object { Join-Path $CandidateRoot "src/$_" }) + @('RoomAdmissionTests.cs','RoomAdmissionIntegrationTests.cs','RoomEntryScopeTests.cs' | ForEach-Object { Join-Path $CandidateRoot "tests/$_" })
     if (Test-Path -LiteralPath (Join-Path $CandidateRoot 'src/EtgMultiplayerRoomEntryScope.cs')) { $roomFiles += Join-Path $CandidateRoot 'src/EtgMultiplayerRoomEntryScope.cs' }
     if (Test-Path -LiteralPath (Join-Path $CandidateRoot 'src/RoomEntrySealRules.cs')) { $roomFiles += Join-Path $CandidateRoot 'src/RoomEntrySealRules.cs' }
     foreach ($dll in Get-ChildItem -LiteralPath $CoreDirectory -Filter '*.dll' -File) {

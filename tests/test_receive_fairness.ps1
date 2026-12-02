@@ -1,6 +1,7 @@
-param([string]$SourceDirectory = '', [string]$Label = 'current', [switch]$Adapter)
+param([string]$SourceDirectory = '', [string]$Label = 'current', [switch]$Adapter, [switch]$QueueAudit)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
+if ($Adapter -and $QueueAudit) { throw 'Choose Adapter or QueueAudit.' }
 $project = Split-Path $PSScriptRoot -Parent
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
@@ -9,9 +10,11 @@ $inputs = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
 $members = @{
     'EtgMultiplayerMod.cs' = @('PumpReceive','InnerTypeOf','IsBudgetExemptDatagram',
         'SteamInboundStillAuthorized','PacketReceivedTicks','DropDeferredPacketsFrom',
+        'DeferredDatagram','deferredDatagrams',
+        'AuthorizeReceivedDatagram','ClearDeferredDatagrams',
         'MaxDatagramsPerFrame','ReceiveSoftSeconds','ReceiveHardSeconds','DeferredQueueCapacity',
         'DeferredQueueByteCapacity','MsgPlayerState','MsgEnemySnap','MsgEnemyRemove','MsgEnemySpawn',
-        '?receivePreferDeferred', 'UsesSteamTransport', 'UsesUdpTransport', 'IsSteamPeerHandle')
+        '?receivePreferDeferred', 'UsesSteamTransport', 'UsesUdpTransport', 'IsSteamPeerHandle', 'MsgHeartbeat')
     'EtgMultiplayerEnemyShardFx.cs' = @('MsgEnemyShardBurst')
     'EtgMultiplayerWorld.cs' = @('MsgWorldEnvelope','WorldEnvelopeSize','MsgEnemyDeath')
     'EtgMultiplayerGoop.cs' = @('MsgGoopOps','MsgGoopRequest','MsgGoopBaselineBegin',
@@ -32,6 +35,8 @@ if ($Adapter) {
         'BroadcastPacket','SendTo','TrySendTo','ChannelIdOf','PeerSendable','UntoleratedDropLimit')
     $members['EtgMultiplayerSession.cs'] = @('PeerTimeout')
     $members['EtgMultiplayerProfiler.cs'] = @('InnerMessageType')
+}
+if ($Adapter -or $QueueAudit) {
     $full += @('EtgMultiplayerSteamSocketsTransport.cs','EtgMultiplayerSteamSocketsNative.cs',
         'EtgMultiplayerWorkScheduler.cs','EtgMultiplayerBaselineTransfer.cs')
 }
@@ -42,6 +47,7 @@ if ($Adapter) {
     $paths += @('ReceiveAdapterTests.cs','SendBoundaryTests.cs','V01RecoveryTests.cs',
         'steam-sockets/FakeBridgeExports.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 }
+if ($QueueAudit) { $paths += Join-Path $PSScriptRoot 'steam-sockets/FakeBridgeExports.cs' }
 foreach ($path in $paths) { Copy-Item -LiteralPath $path -Destination $inputs.FullName }
 $generated = Join-Path $out 'ProductMembers.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $inputs.FullName -Out $generated `
@@ -71,6 +77,7 @@ $arguments = @('-nologo','-noconfig','-utf8output','-langversion:5','-optimize+'
     "-r:$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.Core.dll",
     $generated,(Join-Path $inputs.FullName 'ReceiveFairnessTests.cs'))
 $arguments += @($full | ForEach-Object { Join-Path $inputs.FullName $_ })
+if ($QueueAudit) { $arguments += @('-define:QUEUE_AUDIT',(Join-Path $inputs.FullName 'FakeBridgeExports.cs')) }
 if ($Adapter) {
     $fixture = [IO.File]::ReadAllText((Join-Path $inputs.FullName 'SendBoundaryTests.cs'))
     $fixture = $fixture.Replace('internal static class Time', 'internal static partial class Time').
@@ -99,7 +106,7 @@ function Identity($path) {
 [ordered]@{status=$(if ($compileExit -eq 0 -and $testExit -eq 0) {'PASS'} else {'FAIL'});
     compileExit=$compileExit;testExit=$testExit;command=@($compiler)+$arguments;runCommand=@($exe);
     inputs=@($paths | ForEach-Object { Identity $_ });
-    nativeUnityExecution=$false;nativeTransport=$false;actualManagedAdapter=[bool]$Adapter;deterministicClock=$true} |
+    nativeUnityExecution=$false;nativeTransport=$false;actualManagedAdapter=[bool]($Adapter -or $QueueAudit);deterministicClock=$true} |
     ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 Write-Output "RECEIVE_FAIRNESS $out"
 if ($compileExit -ne 0 -or $testExit -ne 0) { throw 'Receive fairness regression failed; evidence retained.' }

@@ -115,51 +115,40 @@ namespace EtgMultiplayer
         void RecycleReceivedPacket(ReceivedPacket packet);
     }
 
-    // Bounded receive-buffer & DTO pool for immediate synchronous datagram handling.
-    // Zero-alloc steady state without unbounded memory growth; clears all references on recycle.
     internal sealed class ReceivedPacketPool : IPacketRecycler
     {
         private const int MaxPooledPackets = 64;
-        private const int MaxPooledBuffersPerSize = 4;
-        private const int MaxPooledBuffersTotal = 64;
+        private const int MaxPooledBuffersPerBucket = 32;
+        private static readonly int[] Capacities = { 64, 128, 256, 512, 1024, WireProtocol.DatagramBudget };
         private readonly Stack<ReceivedPacket> packets = new Stack<ReceivedPacket>();
-        private readonly Stack<byte[]>[] buffersBySize = new Stack<byte[]>[WireProtocol.DatagramBudget + 1];
-        private int totalBuffers;
+        private readonly Stack<byte[]>[] buffers = new Stack<byte[]>[Capacities.Length];
+        private bool closed;
+        internal bool IsClosed { get { return closed; } }
 
         internal ReceivedPacket Rent(int size)
         {
             ReceivedPacket packet = packets.Count > 0 ? packets.Pop() : new ReceivedPacket();
-            byte[] data = RentBuffer(size);
-            packet.sender = null;
-            packet.peer = default(PeerHandle);
-            packet.synthetic = false;
-            packet.receivedAt = 0d;
-            packet.buffer = data;
-            packet.offset = 0;
+            packet.Owner = this;
+            int index = BucketIndex(size);
+            Stack<byte[]> bucket = index < 0 ? null : buffers[index];
+            packet.buffer = bucket != null && bucket.Count > 0 ? bucket.Pop()
+                : new byte[index < 0 ? size : Capacities[index]];
             packet.count = size;
-            packet.connectionToken = 0UL;
-            packet.lane = 0;
             return packet;
         }
 
-        private byte[] RentBuffer(int size)
+        private static int BucketIndex(int size)
         {
-            if (size >= 0 && size < buffersBySize.Length)
-            {
-                Stack<byte[]> bucket = buffersBySize[size];
-                if (bucket != null && bucket.Count > 0)
-                {
-                    totalBuffers--;
-                    return bucket.Pop();
-                }
-            }
-            return new byte[size];
+            for (int index = 0; index < Capacities.Length; index++)
+                if (size <= Capacities[index]) return index;
+            return -1;
         }
 
         public void RecycleReceivedPacket(ReceivedPacket packet)
         {
-            if (packet == null) return;
+            if (packet == null || packet.Owner != this) return;
             byte[] data = packet.buffer;
+            packet.Owner = null;
             packet.buffer = null;
             packet.sender = null;
             packet.peer = default(PeerHandle);
@@ -168,30 +157,28 @@ namespace EtgMultiplayer
             packet.offset = 0;
             packet.count = 0;
             packet.connectionToken = 0UL;
+            packet.receivePumpSerial = 0L;
             packet.lane = 0;
-            if (data != null && data.Length < buffersBySize.Length && totalBuffers < MaxPooledBuffersTotal)
+            if (closed) return;
+            int index = data == null ? -1 : BucketIndex(data.Length);
+            if (index >= 0 && data.Length == Capacities[index])
             {
-                Stack<byte[]> bucket = buffersBySize[data.Length];
+                Stack<byte[]> bucket = buffers[index];
                 if (bucket == null)
                 {
-                    bucket = new Stack<byte[]>();
-                    buffersBySize[data.Length] = bucket;
+                    bucket = new Stack<byte[]>(MaxPooledBuffersPerBucket);
+                    buffers[index] = bucket;
                 }
-                if (bucket.Count < MaxPooledBuffersPerSize)
-                {
-                    bucket.Push(data);
-                    totalBuffers++;
-                }
+                if (bucket.Count < MaxPooledBuffersPerBucket) bucket.Push(data);
             }
             if (packets.Count < MaxPooledPackets) packets.Push(packet);
         }
 
-        internal void Clear()
+        internal void Close()
         {
+            closed = true;
             packets.Clear();
-            for (int i = 0; i < buffersBySize.Length; i++)
-                if (buffersBySize[i] != null) buffersBySize[i].Clear();
-            totalBuffers = 0;
+            Array.Clear(buffers, 0, buffers.Length);
         }
     }
 
@@ -211,6 +198,7 @@ namespace EtgMultiplayer
     // 一次物理接收。`buffer` 由调用方在**用完之前**持有租约；adapter 不得在返回后复用同一块。
     public sealed class ReceivedPacket
     {
+        internal ReceivedPacketPool Owner;
         // `sender` 仅是 UDP adapter 的兼容诊断字段；业务身份必须使用 `peer`。
         public IPEndPoint sender;
         public PeerHandle peer;
@@ -221,10 +209,16 @@ namespace EtgMultiplayer
         public int count;
         public int Length { get { return count; } }
 
+        internal void Release()
+        {
+            if (Owner != null) Owner.RecycleReceivedPacket(this);
+        }
+
         // R08（细则 §9.1）：纯 managed 元数据，不进入游戏 wire payload。
         // `connectionToken`：UDP 恒为 0；Sockets 为交付这条包时那条记录的 token。它让上层能够回答
         // "这条包属于哪一次连接尝试"，而不必再用会被 native 复用的 raw handle 去猜。
         public ulong connectionToken;
+        internal long receivePumpSerial;
         // `lane`：UDP 不使用（恒 0）；Sockets 为 SDK 报回的 `m_idxLane`。
         public int lane;
     }
@@ -241,6 +235,11 @@ namespace EtgMultiplayer
         SendResult TrySend(PeerHandle peer, TransportSendPolicy policy, byte[] buffer, int offset, int count);
 
         void Close(PeerHandle peer, DisconnectReason reason);
+    }
+
+    internal interface ILanDrainReceive
+    {
+        ReceiveResult Receive(out ReceivedPacket packet, ref bool lanDrained);
     }
 
     // 计划 5.3：Steam 专用传输接口。Steam 后端**不是**"又一个 ITransport"——它多了三件

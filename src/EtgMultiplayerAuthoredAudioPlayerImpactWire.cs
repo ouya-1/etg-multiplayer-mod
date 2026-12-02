@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 
 namespace EtgMultiplayer
 {
@@ -128,25 +129,36 @@ namespace EtgMultiplayer
 
         internal static bool Validate(byte[] data, byte revision)
         {
+            return Validate(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool Validate(byte[] data, int offset, int length, byte revision)
+        {
             PlayerImpactAudioPacket packet;
-            return TryRead(data, revision, out packet);
+            return TryRead(data, offset, length, revision, false, out packet);
         }
 
         internal static bool TryRead(byte[] data, byte revision, out PlayerImpactAudioPacket packet)
         {
+            return TryRead(data, 0, data == null ? 0 : data.Length, revision, true, out packet);
+        }
+
+        private static bool TryRead(byte[] data, int offset, int length, byte revision, bool materialize,
+            out PlayerImpactAudioPacket packet)
+        {
             packet = default(PlayerImpactAudioPacket);
-            if (data == null || data.Length < HeaderSize + RecordSize
-                || data.Length > HeaderSize + MaxRecords * RecordSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != Magic || data[4] != Message) return false;
-            int count = data[6];
+            if (data == null || offset < 0 || length < HeaderSize + RecordSize
+                || length > HeaderSize + MaxRecords * RecordSize || offset > data.Length - length) return false;
+            if (BitConverter.ToUInt32(data, offset) != Magic || data[offset + 4] != Message) return false;
+            int count = data[offset + 6];
             if (count <= 0 || count > MaxRecords) return false;
-            if (data[7] != revision || data[10] != 0 || data[11] != 0) return false;
-            if (data[5] > MaxOwnerSlot) return false;
-            if (data.Length != HeaderSize + count * RecordSize) return false;
-            PlayerImpactAudioRecord[] records = new PlayerImpactAudioRecord[count];
+            if (data[offset + 7] != revision || data[offset + 10] != 0 || data[offset + 11] != 0) return false;
+            if (data[offset + 5] > MaxOwnerSlot) return false;
+            if (length != HeaderSize + count * RecordSize) return false;
+            PlayerImpactAudioRecord[] records = materialize ? new PlayerImpactAudioRecord[count] : null;
             for (int i = 0; i < count; i++)
             {
-                int o = HeaderSize + i * RecordSize;
+                int o = offset + HeaderSize + i * RecordSize;
                 // exact shape gate：flags 与 reserved 必须 0，token 尾部必须 NUL 填充。
                 if (data[o + 7] != 0) return false;
                 int nameLen = data[o + 6];
@@ -157,27 +169,18 @@ namespace EtgMultiplayer
                 float y = BitConverter.ToSingle(data, o + 16);
                 float z = BitConverter.ToSingle(data, o + 20);
                 if (!IsFinite(x) || !IsFinite(y) || !IsFinite(z)) return false;
-                char[] chars = new char[nameLen];
                 for (int n = 0; n < nameLen; n++)
-                {
-                    byte value = data[o + TokenOffset + n];
-                    if (!IsTokenByte(value)) return false;
-                    chars[n] = (char)value;
-                }
+                    if (!IsTokenByte(data[o + TokenOffset + n])) return false;
                 for (int n = nameLen; n < TokenMax; n++)
                     if (data[o + TokenOffset + n] != 0) return false;
-                PlayerImpactAudioRecord record;
-                record.shotId = shotId;
-                record.ordinal = (ushort)(data[o + 4] | (data[o + 5] << 8));
-                record.sourceMillis = BitConverter.ToUInt32(data, o + 8);
-                record.x = x;
-                record.y = y;
-                record.z = z;
-                record.token = new string(chars);
-                records[i] = record;
+                if (materialize)
+                    records[i] = new PlayerImpactAudioRecord { shotId = shotId,
+                        ordinal = (ushort)(data[o + 4] | (data[o + 5] << 8)),
+                        sourceMillis = BitConverter.ToUInt32(data, o + 8), x = x, y = y, z = z,
+                        token = Encoding.ASCII.GetString(data, o + TokenOffset, nameLen) };
             }
-            packet.ownerSlot = data[5];
-            packet.generation = (ushort)(data[8] | (data[9] << 8));
+            packet.ownerSlot = data[offset + 5];
+            packet.generation = (ushort)(data[offset + 8] | (data[offset + 9] << 8));
             packet.records = records;
             return true;
         }

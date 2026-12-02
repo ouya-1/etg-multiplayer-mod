@@ -78,7 +78,7 @@ $generated = 'using System; using System.Collections.Generic; using System.Globa
 $null = New-Item -ItemType Directory -Path $Out
 $productFile = Join-Path $Out 'VitalsInventoryProduct.cs'
 [IO.File]::WriteAllText($productFile, $generated)
-$inputs = @($productFile, (Join-Path $PSScriptRoot 'VitalsInventoryTests.cs'), (Join-Path $project 'src/EtgMultiplayerMeterWire.cs'))
+$inputs = @($productFile, (Join-Path $PSScriptRoot 'VitalsInventoryTests.cs'), (Join-Path $project 'src/EtgMultiplayerMeterWire.cs'), (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'))
 if ($Control -eq 'Current') {
     $inputs += Join-Path $project 'src/EtgMultiplayerVitalsEquipmentWire.cs'
     $inputs += Join-Path $project 'src/EtgMultiplayerStatsEquipment.cs'

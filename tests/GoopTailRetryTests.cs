@@ -78,11 +78,15 @@ namespace EtgMultiplayer
             internal uint datagramsSentTo;
         }
         readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        enum TransportKind { Udp }
+        TransportKind activeTransportKind = TransportKind.Udp;
+        bool listenFailed;
         ITransport activeTransport;
         readonly ScriptedTransport sdk = new ScriptedTransport();
         long nativeLeaveSendsBlocked, sendAttempts, sendNotConnected, sendInvalidPackets;
         long sendErrors, packetsOutDroppedNoTransport, sendUnknownOpcodes, sendBulkPaused;
-        long packetsOut, sendWouldBlock, sendDropped, worldPacketsDroppedNoSession;
+        long packetsOut, sendWouldBlock, sendDropped, sendNotAttempted, worldPacketsDroppedNoSession;
+        float lastStateBackpressureAt;
         void EnsureWireSession() { }
         uint LocalOriginBinding() { return 9u; }
         void LogBoth(string text) { }

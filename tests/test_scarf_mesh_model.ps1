@@ -22,6 +22,7 @@ $run = [IO.Path]::GetFullPath($run)
 $inputs = @(
     (Join-Path $source 'EtgMultiplayerScarfMesh.cs'),
     (Join-Path $source 'EtgMultiplayerScarfMeshWire.cs'),
+    (Join-Path $source 'EtgMultiplayerIdleBroadcastCadence.cs'),
     (Join-Path $PSScriptRoot 'ScarfMeshModelTests.cs'))
 foreach ($path in $inputs) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('missing input: ' + $path) } }
 

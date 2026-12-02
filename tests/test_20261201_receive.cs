@@ -189,12 +189,15 @@ namespace EtgMultiplayer
                 cachedCoalesceSingleSend = delegate(PeerHandle peer, TransportSendPolicy policy, byte[] data, int offset, int count)
                 { sentOpcodes.Add(data[offset + WireProtocol.EnvelopeSize + 4]); return SendResult.Sent; };
         }
-        private byte[] WrapWorldPacket(byte[] packet)
-        { return EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 1, sessionEpoch, wireSessionId, 1); }
+        private void BeginWireSession() { throw new InvalidOperationException("Fixture requires a prebound wire session."); }
         private void BroadcastPacket(byte[] packet) { sentOpcodes.Add(packet[WireProtocol.EnvelopeSize + 4]); }
         private void SendTo(byte[] packet, PeerHandle peer) { BroadcastPacket(packet); }
         private void ProfileInvalidPacket(byte opcode) { invalidPackets++; }
-        private static bool IsCompletePacket(byte[] packet) { return packet.Length >= 8; }
+        private static bool IsCompletePacket(byte[] packet)
+        { return packet[4] == EnemyHealthWire.Message && EnemyHealthWire.Validate(packet, WireProtocol.Revision); }
+        private static bool TryValidatePacketShape(byte[] packet, int offset, int length, byte opcode, out bool valid)
+        { valid = length == 68; return opcode == 0x30; }
+        private static bool CanBorrowEnvelopeInner(byte opcode) { return opcode == 0x30; }
         private void HandleWorldPacket(byte[] packet, PeerHandle peer)
         { clientDispatches++; dispatched.Add(packet); dispatchedValues.Add(packet[8]); }
         private void HandleClientWorldPacket(byte[] packet, PeerHandle peer)
@@ -227,11 +230,13 @@ namespace EtgMultiplayer
             byte[] batch = Batch(projectile, seal);
             foreach (byte[] packet in new[] { projectile, seal, shot, batch, Receive20261201.Packet(0x01, 48), Receive20261201.Packet(0xC0, 28) })
             {
-                check(IsBudgetExemptDatagram(packet), "production raw realtime/ack exemption " + packet[4]);
-                check(IsBudgetExemptDatagram(EnvelopeCodec.Write(packet, 2, 1, 1, Guid.NewGuid(), 1)), "production wrapped exemption " + packet[4]);
+                check(IsBudgetExemptDatagram(packet, 0, packet.Length), "production raw realtime/ack exemption " + packet[4]);
+                byte[] enveloped = EnvelopeCodec.Write(packet, 2, 1, 1, Guid.NewGuid(), 1);
+                check(IsBudgetExemptDatagram(enveloped, 0, enveloped.Length), "production wrapped exemption " + packet[4]);
             }
-            check(!IsBudgetExemptDatagram(ordinary), "ordinary receives keep soft budget");
-            check(IsBudgetExemptDatagram(Receive20261201.Packet(0xBF, 180)), "audio delivery reaches inbox and ACK without soft-budget delay");
+            check(!IsBudgetExemptDatagram(ordinary, 0, ordinary.Length), "ordinary receives keep soft budget");
+            byte[] audio = Receive20261201.Packet(0xBF, 180);
+            check(IsBudgetExemptDatagram(audio, 0, audio.Length), "audio delivery reaches inbox and ACK without soft-budget delay");
             for (int opcode = 0; opcode <= byte.MaxValue; opcode++)
             {
                 byte[] candidate = Receive20261201.Packet((byte)opcode, 32);
@@ -239,7 +244,7 @@ namespace EtgMultiplayer
                 bool expected = StateFrameCoalesceWire.IsAllowedSubOpcode((byte)opcode);
                 check(EtgMultiplayerTransportPolicy.ContainsRealtimeState(mixed, 0, mixed.Length) == expected,
                     "mixed batch promotion agrees with decoder opcode " + opcode);
-                check(IsBudgetExemptDatagram(mixed) == expected, "mixed batch receive priority opcode " + opcode);
+                check(IsBudgetExemptDatagram(mixed, 0, mixed.Length) == expected, "mixed batch receive priority opcode " + opcode);
             }
             foreach (byte opcode in new byte[] { 0x30, 0x77 })
             {
@@ -247,14 +252,14 @@ namespace EtgMultiplayer
                 foreach (byte[] invalid in new[] { Batch(projectile, packed), Batch(packed, projectile) })
                 {
                     check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(invalid, 0, invalid.Length), "packed subpacket never promotes batch");
-                    check(!IsBudgetExemptDatagram(invalid), "packed subpacket never bypasses receive soft budget");
+                    check(!IsBudgetExemptDatagram(invalid, 0, invalid.Length), "packed subpacket never bypasses receive soft budget");
                 }
             }
             foreach (int field in new[] { 0, 5, 6, 7, 10 })
             {
                 byte[] malformed = (byte[])batch.Clone(); malformed[field] = field == 6 ? (byte)1 : (byte)0xFF;
                 check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(malformed, 0, malformed.Length), "bad batch field rejected " + field);
-                check(!IsBudgetExemptDatagram(malformed), "bad batch not receive exempt " + field);
+                check(!IsBudgetExemptDatagram(malformed, 0, malformed.Length), "bad batch not receive exempt " + field);
             }
             byte[] tooMany = (byte[])batch.Clone(); tooMany[6] = 65;
             check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(tooMany, 0, tooMany.Length), "batch count upper bound");
@@ -265,7 +270,8 @@ namespace EtgMultiplayer
                 check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(malformed, 0, malformed.Length), "bad envelope field rejected " + field);
             }
             byte[] shifted = new byte[wrapped.Length + 7]; Buffer.BlockCopy(wrapped, 0, shifted, 3, wrapped.Length);
-            check(EtgMultiplayerTransportPolicy.ContainsRealtimeState(shifted, 3, wrapped.Length), "offset slice validates bounded envelope");
+            check(EtgMultiplayerTransportPolicy.ContainsRealtimeState(shifted, 3, wrapped.Length)
+                && IsBudgetExemptDatagram(shifted, 3, wrapped.Length), "offset slice validates bounded envelope");
             check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(wrapped, 0, wrapped.Length - 1), "truncated envelope rejected");
             check(!EtgMultiplayerTransportPolicy.ContainsRealtimeState(wrapped, int.MaxValue, 8), "invalid offset rejected");
             foreach (bool client in new[] { false, true })
@@ -291,9 +297,14 @@ namespace EtgMultiplayer
             check(receiver.clientDispatches == 2 && receiver.dispatchedValues[0] == 11 && receiver.dispatchedValues[1] == 22,
                 "production unpack synchronous dispatch sees both payloads");
             check(Object.ReferenceEquals(receiver.dispatched[0], receiver.dispatched[1]), "production realtime buffer borrowed by size");
-            byte[] retainedFirst = (byte[])ordinary.Clone(); retainedFirst[8] = 33;
-            byte[] retainedSecond = (byte[])ordinary.Clone(); retainedSecond[8] = 44;
-            receiver.HandleStateCoalescedBatch(Batch(retainedFirst, retainedSecond), receiver.manualPeer, false);
+            byte[] retainedFirst = Receive20261201.Packet(EnemyHealthWire.Message, 8 + EnemyHealthWire.RecordSize);
+            retainedFirst[5] = EnemyHealthWire.ModeDelta;
+            retainedFirst[7] = WireProtocol.Revision; retainedFirst[8] = 33;
+            byte[] retainedSecond = (byte[])retainedFirst.Clone(); retainedSecond[8] = 44;
+            byte[] invalidLegacy = (byte[])retainedSecond.Clone(); invalidLegacy[6] = 2;
+            byte[] legacyBatch = Batch(retainedFirst, invalidLegacy, retainedSecond);
+            receiver.HandleStateCoalescedBatch(legacyBatch, receiver.manualPeer, false);
+            Array.Clear(legacyBatch, 0, legacyBatch.Length);
             check(receiver.hostDispatches == 2 && !Object.ReferenceEquals(receiver.dispatched[2], receiver.dispatched[3])
                 && receiver.dispatched[2][8] == 33 && receiver.dispatched[3][8] == 44, "ordinary retained payloads keep independent ownership");
             batch[7] = 1;

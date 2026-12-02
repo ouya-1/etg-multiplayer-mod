@@ -42,6 +42,16 @@ namespace EtgMultiplayer
 
         private void HandlePacket(byte[] data, PeerHandle from)
         {
+            HandlePacketRange(data, 0, data == null ? 0 : data.Length, from, true);
+        }
+
+        private void HandlePacket(byte[] data, int offset, int count, PeerHandle from)
+        {
+            HandlePacketRange(data, offset, count, from, false);
+        }
+
+        private void HandlePacketRange(byte[] wireData, int offset, int count, PeerHandle from, bool owned)
+        {
             // Plan 6.3: a datagram that sat in our own backlog must not be
             // mistaken for a fresh network sample.  The pump records the wait
             // for the datagram it is about to hand over; handlers read it via
@@ -52,20 +62,46 @@ namespace EtgMultiplayer
             Peer recoveryPeer;
             if (peers.TryGetValue(from, out recoveryPeer) && recoveryPeer != null
                 && recoveryPeer.transportRecoveryPending) return;
-            if (!IsCompletePacket(data) || from.IsValid == false)
+            if (wireData == null || offset < 0 || count < 8 || offset > wireData.Length - count)
             {
-                ProfileInvalidPacket(data != null && data.Length > 4 ? InnerMessageType(data) : (byte)0);
+                ProfileInvalidPacket(0);
                 return;
             }
-            byte type = data[4];
+            byte type = wireData[offset + 4];
+            byte innerType = type == MsgWorldEnvelope && count >= WorldEnvelopeSize + 8
+                ? wireData[offset + WorldEnvelopeSize + 4] : type;
+            WireEnvelope envelope = default(WireEnvelope);
+            byte[] data = null, ownedInner = null;
+            int batchCount = 0;
+            bool complete;
+            if (type == MsgWorldEnvelope)
+                complete = TryPrepareWorldEnvelope(wireData, offset, count, coalescedUnpackScratch,
+                    out envelope, out ownedInner, out batchCount);
+            else if (type == StateFrameCoalesceWire.Message)
+                complete = StateFrameCoalesceWire.TryUnpackSlices(wireData, offset, count, coalescedUnpackScratch, out batchCount);
+            else
+            {
+                data = owned ? wireData : CopyPacket(wireData, offset, count);
+                complete = IsCompletePacket(data);
+            }
+            if (!complete || !from.IsValid)
+            {
+                ProfileInvalidPacket(innerType);
+                return;
+            }
             // V-1②：通过完整性闸门的每一条数据报都算"本端为这条连接解出的"——这正是对端心跳
             // 自报的累计发送数的对照物。只更新**已存在**的连接记录（未握手的端点在会话意义上还不是
             // 一条连接，也不给它建记录：裸扫描不该在名册里留下垃圾）。
             {
                 Peer datagramPeer;
                 if (peers.TryGetValue(from, out datagramPeer) && datagramPeer != null)
+                {
                     // 第 16 轮：同一步记下类型/通道/时刻（"最后一条来自对端的是什么"）。
-                    NotePeerDatagramDecoded(datagramPeer, type, (byte)ChannelIdOf(data));
+                    TransportOpcodePolicy policy;
+                    ChannelId channel = EtgMultiplayerTransportPolicy.TryGet(innerType, out policy)
+                        ? policy.Channel : EtgMultiplayerTransportPolicy.LiveChannelFor(innerType);
+                    NotePeerDatagramDecoded(datagramPeer, type, (byte)channel);
+                }
             }
             // 规格 B②（第 24 轮）：本端已按原生"保存并退出"离开本局 ⇒ 在延迟清理完成之前**不再处理
             // 任何会话内消息**。不清脆的后果是：主机此刻若正在换层，`MsgFloorDescriptor` 会让已经
@@ -86,7 +122,7 @@ namespace EtgMultiplayer
                     // than the configured peer (a direct host path next to the proxy
                     // path, say) vanishes here with no trace.
                     srcMismatch++;
-                    if (InnerTypeOf(data) == MsgGoopChunk) srcMismatchChunk++;
+                    if (innerType == MsgGoopChunk) srcMismatchChunk++;
                     return;
                 }
                 if (type == MsgSlotAssign && (LocalContentFingerprint() == 0u || !CompatCatalogHello.Matches(data,
@@ -119,7 +155,7 @@ namespace EtgMultiplayer
                 }
                 if (type == MsgWorldEnvelope)
                 {
-                    HandleWorldEnvelope(data, from);
+                    DispatchWorldEnvelope(wireData, from, envelope, ownedInner, batchCount);
                     return;
                 }
                 if (IsWorldPayload(type) && sessionStarted && sessionEpoch != 0)
@@ -275,13 +311,12 @@ namespace EtgMultiplayer
                     ApplyRemotePlayerPacket(data, data[5], from);
                     return;
                 }
-                HandleWorldPacket(data, from);
+                if (type == StateFrameCoalesceWire.Message) DispatchStateCoalescedBatch(wireData, from, true, batchCount);
+                else HandleWorldPacket(data, from);
                 return;
             }
 
-            if (HandleRemovedPeerPacket(data, from)) return;
-            if (IsSteamPeerHandle(from)
-                && !SteamPacketAuthorized(SteamIdOfPeer(from), data)) return;
+            if (HandleRemovedPeerPacket(wireData, from, offset)) return;
             if (type == MsgIdentity)
             {
                 HandleIdentityAnnouncement(data, from);
@@ -308,7 +343,7 @@ namespace EtgMultiplayer
             }
             if (type == MsgWorldEnvelope)
             {
-                HandleWorldEnvelope(data, from);
+                DispatchWorldEnvelope(wireData, from, envelope, ownedInner, batchCount);
                 return;
             }
             if (type == MsgFloorReady)
@@ -513,7 +548,7 @@ namespace EtgMultiplayer
             try
             {
                 Array.Copy(packet, envelope.InnerOffset, inner, 0, inner.Length);
-                if (!IsCompletePacket(inner) || inner[4] != MsgPlayerState)
+                if (inner[4] != MsgPlayerState)
                 {
                     poseDropEnvelope++;
                     envelopeRejects++;
@@ -921,6 +956,7 @@ namespace EtgMultiplayer
         private void DiscardConnectionWork(Peer connection)
         {
             if (connection == null) return;
+            DropDeferredPacketsFrom(connection.handle);
             if (IsClient) coopSignals.Clear(); // Losing the host route also retires signals relayed from other seats.
             connection.lastSentStamp = 0u;
             connection.lastPeerStamp = 0u;
@@ -1029,6 +1065,7 @@ namespace EtgMultiplayer
 
         private void ClearPeerState()
         {
+            ClearDeferredDatagrams();
             ClearSuperhotClock();
             ClearGoopBaselineSender();
             pendingTransportRecovery.Clear();

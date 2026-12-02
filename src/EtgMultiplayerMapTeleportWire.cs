@@ -58,8 +58,13 @@ namespace EtgMultiplayer
 
         public static bool IsRequest(byte[] data, byte revision)
         {
-            if (data == null || data.Length != RequestSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            return IsRequestSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool IsRequestSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length != RequestSize) return false;
+            if (data.ReadUInt32(0) != WireProtocol.Magic) return false;
             if (data[4] != MsgMapTeleportRequest || data[6] != 0 || data[7] != revision) return false;
             for (int i = 20; i < RequestSize; i++)
                 if (data[i] != 0) return false;   // 保留位必须 0（畸形即拒，C16 同款）
@@ -101,8 +106,13 @@ namespace EtgMultiplayer
 
         public static bool IsVerdict(byte[] data, byte revision)
         {
-            if (data == null || data.Length != VerdictSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            return IsVerdictSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool IsVerdictSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length != VerdictSize) return false;
+            if (data.ReadUInt32(0) != WireProtocol.Magic) return false;
             if (data[4] != MsgMapTeleportVerdict || data[7] != revision) return false;
             if (data[6] != VerdictGrant && data[6] != VerdictReject) return false;
             for (int i = 13; i < VerdictSize; i++)

@@ -10,6 +10,7 @@ namespace EtgMultiplayer
     {
         private const byte MsgSuperhotReport = 0xFE;
         private const byte MsgSuperhotState = 0xD9;
+        private const byte SuperhotCadenceMarker = 1;
 
         private struct SuperhotSample
         {
@@ -23,6 +24,8 @@ namespace EtgMultiplayer
         private float superhotMultiplier = 1f;
         private float superhotSendTimer;
         private uint superhotSendSequence, superhotReceivedSequence;
+        private bool superhotRemoteActive;
+        private IdleBroadcastCadence superhotBroadcast;
 
         private void InstallSuperhotHooks(Harmony harmony)
         {
@@ -82,6 +85,7 @@ namespace EtgMultiplayer
                 }
             }
 
+            bool watchesPresent = local.watchCount != 0;
             if (IsClient)
             {
                 ApplySuperhotMultiplier(floorEstablished ? superhotMultiplier : 1f);
@@ -96,6 +100,7 @@ namespace EtgMultiplayer
                         || peer.recoveryRequired || peer.transportRecoveryPending || peer.lastRx >= PeerTimeout)
                         continue;
                     movementRatio = Mathf.Max(movementRatio, peer.superhot.movementRatio);
+                    watchesPresent |= peer.superhot.watchCount != 0;
                     if (!peer.superhot.rolling) watches += peer.superhot.watchCount;
                 }
                 superhotMultiplier = floorEstablished
@@ -106,10 +111,12 @@ namespace EtgMultiplayer
             superhotSendTimer -= dt;
             if (superhotSendTimer > 0f) return;
             superhotSendTimer = 1f / Mathf.Max(cfgSendRateHz.Value, 1f);
+            bool active = floorEstablished && (watchesPresent || (IsClient && superhotRemoteActive));
+            if (!superhotBroadcast.ShouldSend(Time.unscaledTime, active)) return;
             if (++superhotSendSequence == 0) superhotSendSequence++;
             byte[] packet = BuildPacket(IsClient ? MsgSuperhotReport : MsgSuperhotState,
                 IsClient ? mySlot : (byte)0, Vector3.zero,
-                IsClient && local.rolling ? (byte)1 : (byte)0, ProtocolRevision,
+                (IsClient ? local.rolling : active) ? (byte)1 : (byte)0, ProtocolRevision,
                 (ushort)(IsClient ? myFloor : hostFloorCounter));
             Array.Copy(BitConverter.GetBytes(superhotSendSequence), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(IsClient ? local.movementRatio : superhotMultiplier), 0, packet, 12, 4);
@@ -118,7 +125,11 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(local.watchCount), 0, packet, 16, 4);
                 SendWorldPacket(packet, manualPeer);
             }
-            else BroadcastWorldPacket(packet);
+            else
+            {
+                packet[16] = SuperhotCadenceMarker;
+                BroadcastWorldPacket(packet);
+            }
         }
 
         private void HandleSuperhotReport(byte[] packet, Peer peer)
@@ -141,6 +152,7 @@ namespace EtgMultiplayer
             if (superhotReceivedSequence != 0 && unchecked((int)(sequence - superhotReceivedSequence)) <= 0) return;
             superhotReceivedSequence = sequence;
             superhotMultiplier = BitConverter.ToSingle(packet, 12);
+            superhotRemoteActive = packet[16] != SuperhotCadenceMarker || packet[6] != 0;
         }
 
         private void ApplySuperhotMultiplier(float multiplier)
@@ -166,6 +178,8 @@ namespace EtgMultiplayer
             superhotMultiplier = 1f;
             superhotReceivedSequence = 0;
             superhotSendTimer = 0f;
+            superhotRemoteActive = false;
+            superhotBroadcast = default(IdleBroadcastCadence);
             foreach (Peer peer in peers.Values)
             {
                 peer.superhot = new SuperhotSample();

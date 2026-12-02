@@ -22,7 +22,7 @@ $protocol = Join-Path $out 'AudioFixtureProtocol.cs'
 $sources = @($hook, $protocol, (Join-Path $PSScriptRoot 'test_20261201_audio_storm.cs'))
 $sources += @('AuthoredAudioCapture', 'AuthoredAudioEmitterLease', 'AuthoredAudioJournal',
     'AuthoredAudioDelivery', 'AuthoredAudioTransport', 'AuthoredAudioPlayback',
-    'DragunThunderAudio', 'EnemyScriptAudio', 'RoomFootprintWire') | ForEach-Object { Join-Path $source "EtgMultiplayer$_.cs" }
+    'DragunThunderAudio', 'EnemyScriptAudio', 'RoomFootprintWire', 'ProjectileWire') | ForEach-Object { Join-Path $source "EtgMultiplayer$_.cs" }
 $sources += @('Capture', 'Emitter', 'Quarantine', 'Listener', 'Order', 'Journal', 'Transport',
     'Playback', 'Lifecycle', 'Recovery', 'Residual', 'RelayEnd', 'ColdCapture', 'Child') |
     ForEach-Object { Join-Path $PSScriptRoot "AuthoredAudio$($_)Tests.cs" }

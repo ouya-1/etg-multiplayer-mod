@@ -344,7 +344,7 @@ namespace EtgMultiplayer
                 || BitConverter.ToInt32(packet, 8) <= 0 || BitConverter.ToUInt32(packet, 12) == 0
                 || packet.Length != NpcPersonalVariantHeader + BitConverter.ToUInt16(packet, 52) * 2
                 || packet.Length > WireProtocol.MaxInnerPayload) return false;
-            foreach (int at in new int[] { 16, 20 })
+            for (int at = 16; at <= 20; at += 4)
                 if (!IsFinite(BitConverter.ToSingle(packet, at))) return false;
             return packet[26] == 0 || BitConverter.ToUInt16(packet, 52) == 0;
         }

@@ -103,7 +103,7 @@ try {
         'private void NoteGoopUnresolved(ulong opId, bool stamped)', 'private ulong MinGoopUnresolved()',
         'private void RequestGoopReplay(string reason)', 'private void TickGoopRepair()', 'private uint GoopCut()')
     $worldMethods = @('private byte[] WrapWithScope(byte[] inner, ushort floor, byte scope)',
-        'private byte[] WrapWorldPacket(byte[] inner)',
+        'private byte[] WrapWorldPacket(',
         'private void SendWorldPacket(byte[] packet, PeerHandle target)',
         'private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle target)')
     $modMethods = @('private SendResult SendTo(byte[] pkt, PeerHandle to)',
@@ -134,7 +134,31 @@ try {
         }
         foreach ($signature in $goopMethods) { $members.Add((Get-Method $source['EtgMultiplayerGoop.cs'] $signature)) }
         foreach ($signature in $worldMethods) { $members.Add((Get-Method $source['EtgMultiplayerWorld.cs'] $signature)) }
-        foreach ($signature in $modMethods) { $members.Add((Get-Method $source['EtgMultiplayerMod.cs'] $signature)) }
+        $mod = $source['EtgMultiplayerMod.cs']
+        $compileInputs = $fullInputs
+        foreach ($signature in $modMethods) { $members.Add((Get-Method $mod $signature)) }
+        foreach ($signature in @('private static byte InnerTypeOf(byte[] data, int offset, int count)',
+            'private SendResult? RejectSendTo(', 'private SendResult CompleteSendTo(')) {
+            if ($mod.Contains($signature)) { $members.Add((Get-Method $mod $signature)) }
+        }
+        if ($source['EtgMultiplayerWorld.cs'].Contains('if (TryCoalesceWorldSend(packet, target))')) {
+            $coalesceFile = 'EtgMultiplayerStateCoalesce.cs'
+            $coalesce = if ($mode -eq 'current') { [IO.File]::ReadAllText((Join-Path $SourceRoot "src/$coalesceFile")) } else {
+                $lines = & git -C $SourceRoot show ($resolvedOriginal + ':src/' + $coalesceFile)
+                if ($LASTEXITCODE -ne 0) { throw "git show failed: $coalesceFile" }
+                $lines -join "`n"
+            }
+            Write-Generated (Join-Path $output ($mode + '.input.' + $coalesceFile)) $coalesce
+            $compileInputs += $coalesceFile
+            foreach ($signature in @('private bool TransportReady', 'private bool TryCoalesceWorldSend(',
+                'private void EnsureCoalesceDelegates()', 'private SendResult SendCoalescedSliceTo(',
+                'private void CompleteCoalescedBatchItem(', 'private SendResult CompleteCoalescedSliceSend(')) {
+                $members.Add((Get-Method $mod $signature))
+            }
+            foreach ($field in @('stateCoalescer', 'cachedCoalesceSingleSend', 'cachedCoalesceBatchComplete')) {
+                $members.Add((Get-Field $mod $field))
+            }
+        }
         $slice = "using System; using System.Collections.Generic; using UnityEngine;`n" +
             "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
             ($members -join "`n") + "`n} }"
@@ -147,7 +171,7 @@ try {
         $arguments = @('/nologo', '/noconfig', '/langversion:5', '/target:exe',
             '/r:System.dll', '/r:System.Core.dll', ('/out:"' + $exe + '"'),
             ('"' + $fixturePath + '"'), ('"' + $slicePath + '"'))
-        foreach ($name in $fullInputs) {
+        foreach ($name in $compileInputs) {
             $arguments += '"' + (Join-Path $output ($mode + '.input.' + $name)) + '"'
         }
         $compile = Run-Child $compiler $arguments ($mode + '.compile')

@@ -69,7 +69,7 @@ try {
     $wireMembers = Members (Join-Path $PSScriptRoot 'RoomAdmissionTests.cs') @('checks','Check','Box','Packet','WireCases')
     $wireSlice = Write-Generated 'RoomWireCases.cs' ('using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { ' +
         ($wireMembers -join "`n") + ' public static int Main() { WireCases(); Console.WriteLine("ROOM-WIRE checks=" + checks + " failures=" + failures); return failures == 0 ? 0 : 1; } } }')
-    Run-Case 'room-wire' @($wireSlice, (Join-Path $project 'src/EtgMultiplayerRoomFootprintWire.cs')) @()
+    Run-Case 'room-wire' @($wireSlice, (Join-Path $project 'src/EtgMultiplayerRoomFootprintWire.cs'), (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs')) @()
     $result.status = 'PASS'
 } catch {
     $result.status = 'FAILED'; $result.failure = $_.Exception.Message

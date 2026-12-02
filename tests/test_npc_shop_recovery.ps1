@@ -118,7 +118,7 @@ try {
     foreach ($member in (Read-Members (Join-Path $source 'src/EtgMultiplayerProtocol.cs') 'WireProtocol' @('Magic','Revision','EnvelopeSize','MsgWorldEnvelope'))) { $null = $builder.AppendLine($member) }
     $null = $builder.AppendLine('}}')
     [IO.File]::WriteAllText((Join-Path $scratch 'ProductMembers.cs'), $builder.ToString())
-    foreach ($file in @('EtgMultiplayerNpcShopRecovery.cs','NpcTradeLedger.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerBelloReactionWire.cs')) {
+    foreach ($file in @('EtgMultiplayerNpcShopRecovery.cs','NpcTradeLedger.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerBelloReactionWire.cs')) {
         Copy-Item -LiteralPath (Join-Path $source "src/$file") -Destination $scratch
     }
     $nativeMembers = [ordered]@{
