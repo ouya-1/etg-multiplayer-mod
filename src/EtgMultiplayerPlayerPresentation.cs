@@ -327,6 +327,7 @@ namespace EtgMultiplayer
         {
             public GameObject ghost;
             public tk2dBaseSprite sprite;
+            public tk2dBaseSprite animatorSprite;
             public tk2dSpriteAnimator animator;
         }
 
@@ -338,8 +339,9 @@ namespace EtgMultiplayer
             if (ghostBodies.TryGetValue(key, out cached) && cached.ghost == ghost) return cached;
             GhostBody body = new GhostBody();
             body.ghost = ghost;
-            body.sprite = FindBodySprite(ghost);
             body.animator = FindBodyAnimator(ghost);
+            body.animatorSprite = body.animator != null ? body.animator.GetComponent<tk2dBaseSprite>() : null;
+            body.sprite = body.animatorSprite != null ? body.animatorSprite : ghost.GetComponentInChildren<tk2dBaseSprite>(true);
             ghostBodies[key] = body;
             return body;
         }

@@ -54,6 +54,10 @@ foreach ($file in $members.Keys) {
         $pieces.Add($found[0].Value)
     }
 }
+$mod = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))
+$readinessFields = [regex]::Matches($mod, '(?m)^        private (?:int enemyDummiesFrame|RoomHandler enemyDummiesRoom|List<RoomHandler> enemyDummiesRooms|bool canCreateEnemyDummiesThisFrame)\b[^;]*;')
+if ($readinessFields.Count -ne 4) { throw 'Enemy readiness cache fields missing.' }
+foreach ($field in $readinessFields) { $pieces.Add($field.Value) }
 $currency = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerCurrency.cs'))
 $baseline = [regex]::Match($currency, '(?s)            if \(IsClient && !incomeBaselineInstalled && mySlot > 0\s+&& [^;]+RequestIncomeBaseline\("retry"\);')
 if (-not $baseline.Success) { throw 'TickCurrency baseline branch missing.' }

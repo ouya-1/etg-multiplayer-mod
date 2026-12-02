@@ -1,6 +1,9 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
+using AudioPlugin = EtgMultiplayer.EtgMultiplayerPlugin;
+using AudioWire = EtgMultiplayer.AuthoredAudioDeliveryWire;
 
 public static partial class AudioCaptureTests
 {
@@ -31,8 +34,185 @@ public static partial class AudioCaptureTests
         }
         return EtgMultiplayer.AuthoredAudioDeliveryWire.Encode(frame, packet[7]);
     }
+    private static AudioWire.Frame ReadPlaybackFrame(byte[] packet)
+    {
+        AudioWire.Frame frame;
+        Require(AudioWire.TryRead(packet, packet[7], out frame));
+        return frame;
+    }
+
+    private static void PlayWireFrame(AudioPlugin client, AudioWire.Frame frame, float now)
+    {
+        Feed(client, AudioWire.Encode(frame, EtgMultiplayer.AudioFixtureProtocol.Revision));
+        Pump(client, now);
+    }
+
+    private static AudioWire.Frame NextEnemyPlaybackLease(AudioWire.Frame frame, ushort ownerId, string guid)
+    {
+        frame.Kind = AudioWire.Event;
+        frame.Sequence++;
+        frame.CaptureSequence++;
+        frame.OwnerLease++;
+        frame.EmitterLease++;
+        frame.OwnerId = ownerId;
+        frame.Guid = guid;
+        return frame;
+    }
+
+    private static void RunBatchA2PlaybackCases()
+    {
+        Test("batch-a2-playback-live-switch-and-guid-fallback", delegate {
+            AudioPlugin host, client;
+            AudioWire.Frame frame = ReadPlaybackFrame(EnemySwitchPacket("Play_ENM_hurt", "PrefabSwitch", 3,
+                AudioWire.Event, out host, out client));
+            var liveActor = new AIActor { EnemySwitchState = "LiveSwitch" };
+            client.FixtureEnemy(frame.OwnerId, liveActor, 2, frame.Guid);
+            PlayWireFrame(client, frame, 2);
+            Require(EnemyDatabase.lookupCalls == 0 && AkSoundEngine.FixtureEnemySwitch(AkSoundEngine.lastEmitter) == "LiveSwitch",
+                "matching-live-owner-avoids-prefab-lookup");
+
+            client.FixtureEnemy(frame.OwnerId, liveActor, 3, frame.Guid);
+            frame.Sequence++;
+            PlayWireFrame(client, frame, 3);
+            Require(EnemyDatabase.lookupCalls == 1 && AkSoundEngine.FixtureEnemySwitch(AkSoundEngine.lastEmitter) == "PrefabSwitch",
+                "wrong-floor-owner-uses-prefab-guid");
+
+            client.FixtureEnemy(frame.OwnerId, liveActor, 2, "different-guid");
+            frame.Sequence++;
+            PlayWireFrame(client, frame, 4);
+            Require(EnemyDatabase.lookupCalls == 1 && AkSoundEngine.FixtureEnemySwitch(AkSoundEngine.lastEmitter) == "PrefabSwitch",
+                "wrong-guid-owner-uses-cached-prefab");
+
+            frame = NextEnemyPlaybackLease(frame, 11, frame.Guid);
+            PlayWireFrame(client, frame, 5);
+            Require(EnemyDatabase.lookupCalls == 1 && AkSoundEngine.FixtureEnemySwitch(AkSoundEngine.lastEmitter) == "PrefabSwitch",
+                "another-owner-and-emitter-share-the-guid-cache");
+
+            client.FixtureEnemy(frame.OwnerId, liveActor, 2, frame.Guid);
+            frame.Sequence++;
+            PlayWireFrame(client, frame, 6);
+            Require(EnemyDatabase.lookupCalls == 1 && AkSoundEngine.FixtureEnemySwitch(AkSoundEngine.lastEmitter) == "LiveSwitch"
+                && AkSoundEngine.calls == 5 && Inbox(client) == 0, "live-owner-takes-precedence-over-cached-guid");
+        });
+        Test("batch-a2-playback-reused-emitter-stops-unregisters-and-rebinds-without-stale-switch", delegate {
+            AudioPlugin host, client;
+            AudioWire.Frame frame = ReadPlaybackFrame(EnemySwitchPacket("Play_ENM_death", "FirstSwitch", 3,
+                AudioWire.Event, out host, out client));
+            PlayWireFrame(client, frame, 2);
+            GameObject firstEmitter = AkSoundEngine.lastEmitter;
+            Require(AkSoundEngine.FixtureEnemySwitch(firstEmitter) == "FirstSwitch", "first-emitter-has-a-switch-to-clear");
+
+            var operations = new List<string>();
+            AkSoundEngine.onStop = delegate { operations.Add("stop"); };
+            AkSoundEngine.onUnregister = delegate { operations.Add("unregister"); };
+            AkSoundEngine.onRegister = delegate { operations.Add("register"); };
+            AkSoundEngine.onPosition = delegate { operations.Add("position"); };
+            string switchAtPost = "unobserved";
+            AkSoundEngine.during = delegate {
+                operations.Add("post");
+                switchAtPost = AkSoundEngine.FixtureEnemySwitch(AkSoundEngine.lastEmitter);
+            };
+
+            frame.Kind = AudioWire.End;
+            frame.Sequence++;
+            PlayWireFrame(client, frame, 3);
+            Require(firstEmitter != null && LiveEmitters(client) == 0
+                && string.Join(",", operations) == "stop,unregister", "retired-emitter-is-stopped-and-unregistered-before-reuse");
+            frame = NextEnemyPlaybackLease(frame, 11, "missing-prefab-guid");
+            frame.X = 13f;
+            frame.Y = -3f;
+            PlayWireFrame(client, frame, 4);
+            Require(ReferenceEquals(firstEmitter, AkSoundEngine.lastEmitter) && LiveEmitters(client) == 1
+                && string.Join(",", operations) == "stop,unregister,register,position,post",
+                "same-object-is-registered-and-positioned-for-the-new-lease");
+            Require(switchAtPost == null && AkSoundEngine.switches.Count == 1 && EnemyDatabase.lookupCalls == 2
+                && AkSoundEngine.positions[1][0] == 13f && AkSoundEngine.positions[1][2] == -3f,
+                "missing-new-switch-does-not-inherit-the-retired-lease-switch");
+
+            Invoke(client, "StopClientAuthoredAudioForEnemy", (ushort)10, "Stop_retired_owner", null);
+            Require(AkSoundEngine.stopped.Count == 1 && AkSoundEngine.calls == 2,
+                "cancel-for-retired-owner-cannot-stop-reused-emitter");
+            Invoke(client, "StopClientAuthoredAudioForEnemy", (ushort)11, "Stop_current_owner", null);
+            Require(AkSoundEngine.stopped.Count == 2 && ReferenceEquals(AkSoundEngine.stopped[1], firstEmitter)
+                && AkSoundEngine.lastName == "Stop_ENM_attack_cancel_01", "cancel-follows-rebound-owner");
+        });
+        Test("batch-a2-playback-unregister-refusal-keeps-emitter-out-of-pool", delegate {
+            AudioPlugin host, client;
+            AudioWire.Frame frame = ReadPlaybackFrame(EnemySwitchPacket("Play_ENM_hurt", "FirstSwitch", 3,
+                AudioWire.Event, out host, out client));
+            PlayWireFrame(client, frame, 2);
+            GameObject retiringEmitter = AkSoundEngine.lastEmitter;
+            AkSoundEngine.unregisterResult = AKRESULT.AK_Fail;
+            frame.Kind = AudioWire.End;
+            frame.Sequence++;
+            PlayWireFrame(client, frame, 3);
+            Require(AkSoundEngine.stopped.Count == 1 && AkSoundEngine.unregistered.Count == 1
+                && AkSoundEngine.FixtureEnemySwitch(retiringEmitter) == "FirstSwitch", "failed-unregister-keeps-native-state");
+
+            frame = NextEnemyPlaybackLease(frame, 11, "resource_11");
+            PlayWireFrame(client, frame, 4);
+            Require(!ReferenceEquals(retiringEmitter, AkSoundEngine.lastEmitter)
+                && AkSoundEngine.stopped.Count == 1 && LiveEmitters(client) == 1, "pending-cleanup-cannot-be-rented-or-restopped");
+
+            AkSoundEngine.unregisterResult = AKRESULT.AK_Success;
+            Pump(client, 5);
+            frame = NextEnemyPlaybackLease(frame, 12, "resource_12");
+            PlayWireFrame(client, frame, 6);
+            Require(ReferenceEquals(retiringEmitter, AkSoundEngine.lastEmitter) && AkSoundEngine.FixtureEnemySwitch(retiringEmitter) == null
+                && AkSoundEngine.stopped.Count == 1 && LiveEmitters(client) == 2, "successful-retry-allows-clean-reuse");
+        });
+        Test("batch-a2-playback-stream-rebind-clears-idle-emitters-and-guid-cache", delegate {
+            AudioPlugin host, client;
+            AudioWire.Frame frame = ReadPlaybackFrame(EnemySwitchPacket("Play_ENM_hurt", "FirstSwitch", 3,
+                AudioWire.Event, out host, out client));
+            PlayWireFrame(client, frame, 2);
+            GameObject retiringEmitter = AkSoundEngine.lastEmitter;
+            frame.Kind = AudioWire.End;
+            frame.Sequence++;
+            PlayWireFrame(client, frame, 3);
+            Require(retiringEmitter != null && LiveEmitters(client) == 0, "old-stream-has-an-idle-object");
+
+            frame.Stream++;
+            PlayWireFrame(client, new AudioWire.Frame { Kind = AudioWire.Open, Stream = frame.Stream }, 4);
+            Require(retiringEmitter == null && AkSoundEngine.stopped.Count == 1 && AkSoundEngine.unregistered.Count == 1,
+                "new-stream-destroys-idle-object-without-native-cleanup-again");
+            EnemyDatabase.Prefabs[frame.Guid].EnemySwitchState = "NewStreamSwitch";
+            frame.Kind = AudioWire.Event;
+            frame.Sequence = 1;
+            PlayWireFrame(client, frame, 5);
+            Require(EnemyDatabase.lookupCalls == 2 && AkSoundEngine.FixtureEnemySwitch(AkSoundEngine.lastEmitter) == "NewStreamSwitch"
+                && !ReferenceEquals(retiringEmitter, AkSoundEngine.lastEmitter) && Inbox(client) == 0,
+                "new-stream-loads-current-switch-and-creates-fresh-object");
+        });
+        Test("batch-a2-playback-reentrant-cancel-keeps-end-queued-until-native-stops-return", delegate {
+            AudioPlugin host, client;
+            AudioWire.Frame frame = ReadPlaybackFrame(EnemySwitchPacket("Play_ENM_hurt", "FirstSwitch", 3,
+                AudioWire.Event, out host, out client));
+            PlayWireFrame(client, frame, 2);
+            GameObject activeEmitter = AkSoundEngine.lastEmitter;
+            frame.Kind = AudioWire.End;
+            frame.Sequence++;
+            Feed(client, AudioWire.Encode(frame, EtgMultiplayer.AudioFixtureProtocol.Revision));
+            int queuedDuringCancel = -1;
+            AkSoundEngine.during = delegate {
+                if (AkSoundEngine.lastName != "Stop_owner") return;
+                Pump(client, 3);
+                queuedDuringCancel = Inbox(client);
+            };
+            Invoke(client, "StopClientAuthoredAudioForEnemy", frame.OwnerId, "Stop_owner", null);
+            AkSoundEngine.during = null;
+            Require(queuedDuringCancel == 1 && AkSoundEngine.unregistered.Count == 0
+                && AkSoundEngine.stopped.Count == 1 && ReferenceEquals(AkSoundEngine.stopped[0], activeEmitter),
+                "native-cancel-cannot-reenter-end-and-return-its-active-object");
+            Pump(client, 4);
+            Require(Inbox(client) == 0 && LiveEmitters(client) == 0 && AkSoundEngine.unregistered.Count == 1,
+                "normal-tick-retires-cancelled-emitter");
+        });
+    }
+
     private static void RunPlaybackCases()
     {
+        RunBatchA2PlaybackCases();
         foreach (string eventName in new[] { "Play_ENM_hurt", "Play_ENM_death", "Play_ENM_Hurt", "Play_ENM_Death" })
         {
             string namedEvent = eventName;

@@ -113,7 +113,8 @@ $negative = foreach ($mutation in $mutations) {
     [pscustomobject]@{name=$mutation.Name; compiled=$true; completed=$true; expected=$mutation.Expected; caught=$true}
 }
 $wiringChecks = @(
-    $main.Contains('InstallNativeCorpseHooks(h);'),
+    ($main.Contains('InstallNativeCorpseHooks(h);') -or
+        $main.Contains('TryInstallStartupHook("InstallNativeCorpseHooks", () => InstallNativeCorpseHooks(h));')),
     (Read-Method $corpses 'private void ResetCorpseState(string reason)').Contains('ResetNativeCorpseCapture();'),
     (Read-Method $corpses 'private void TickCorpseSync(float dt)').Contains('PruneNativeCorpseOwners();'),
     $corpses.Contains('if (nativeCorpseOwners.ContainsKey(claim.entityId)) continue;')

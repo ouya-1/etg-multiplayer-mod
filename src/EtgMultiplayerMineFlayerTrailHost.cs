@@ -24,7 +24,12 @@ namespace EtgMultiplayer
             var gm = GameManager.Instance;
             return mineFlayerTrailBound && CanCaptureMineFlayerTrails()
                 && gm != null && !gm.IsLoadingLevel && gm.Dungeon != null
-                && object.ReferenceEquals(mineFlayerTrailWorld, gm.Dungeon)
+                && MineFlayerTrailScopeMatches(gm);
+        }
+
+        private bool MineFlayerTrailScopeMatches(GameManager gm)
+        {
+            return object.ReferenceEquals(mineFlayerTrailWorld, gm.Dungeon)
                 && mineFlayerTrailFloor == hostFloorCounter
                 && mineFlayerTrailEpoch == sessionEpoch && mineFlayerTrailSession == wireSessionId;
         }
@@ -41,7 +46,7 @@ namespace EtgMultiplayer
             }
             float now = Time.unscaledTime;
             if (!MineFlayerTrailWire.Finite(now) || now < mineFlayerTrailHostClock) return;
-            if (mineFlayerTrailBound && !MineFlayerTrailHostScope())
+            if (mineFlayerTrailBound && !MineFlayerTrailScopeMatches(gm))
             {
                 ClearMineFlayerTrailCaptures();
                 ClearMineFlayerTrailSender();
@@ -52,6 +57,7 @@ namespace EtgMultiplayer
             mineFlayerTrailEpoch = sessionEpoch;
             mineFlayerTrailSession = wireSessionId;
             mineFlayerTrailHostClock = now;
+            if (mineFlayerTrailPending.Count == 0 && mineFlayerTrailSender.ActiveCount == 0) return;
             if (mineFlayerTrailPumped && mineFlayerTrailPumpFrame == workGovernor.FrameId) return;
             mineFlayerTrailPumped = true;
             mineFlayerTrailPumpFrame = workGovernor.FrameId;

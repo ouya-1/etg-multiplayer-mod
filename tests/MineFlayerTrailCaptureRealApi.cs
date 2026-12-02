@@ -26,6 +26,7 @@ namespace EtgMultiplayer
             public Projectile projectile;
         }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private bool HasLiveBosses { get { return enemyStates.Count != 0; } }
         private readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();

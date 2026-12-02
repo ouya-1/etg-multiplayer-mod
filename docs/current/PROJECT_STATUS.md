@@ -1,6 +1,8 @@
 # 当前项目状态
 
-Release 32 [`v0.388.6`](RELEASE-v0.388.6.md)（`8f69aa7c`）；C388/wire255/ABI5 `2026120301`（沿用 `v0.388.5` 原生桥）。已合入 **PR #2110**（Fixes `#2109`：接入社区 Publicized `Assembly-CSharp.dll` + 可移植 Cecil 兜底，完成影子玩家、美杜莎弹幕弧线、锻造锤、Boss 集结/直升机/枪龙、过去关卡与全图机关/宝箱/炮台 6 大核心热点文件去反射与去装箱），并完成全量编译（`BUILD-OK NOT-DEPLOYED`，0 错误）、Cecil IL 复核（已改热方法 `reflect_ops=0`）、18 套核心离线回归全绿、`Build` 468 / 本地 `Verify` 460 / 下载回读 `Verify` 460 及双开 3,120 帧战斗实测（`RECORDED`、0 异常、无残留进程，未永久部署）。[上一版 v0.388.5](RELEASE-v0.388.5.md) · [性能台账](steam-stutter-audit-20261120.md) · [发行台账](RELEASES-LEDGER.md)。
+Release 32 [`v0.388.6`](RELEASE-v0.388.6.md)（`8f69aa7c`）已发布，C388/wire255/ABI5 `2026120301`。#2109/PR #2110 去反射首批已完成 IL 检查、18 套离线回归、双包回读和双开 3,120 帧基线，未永久部署。[发行台账](RELEASES-LEDGER.md)
+
+#2111 性能 Batch A 已实现普通房 Boss、预警和敌怪表现优化。C# 5 编译和 18 套离线通过，双端帧耗待复测。[性能台账](steam-stutter-audit-20261120.md)
 
 
 ## 检查点与发行

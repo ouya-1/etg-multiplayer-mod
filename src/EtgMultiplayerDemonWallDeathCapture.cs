@@ -44,34 +44,33 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FinishDemonWallDeathObservation"));
         }
 
-        private bool DemonWallCaptureReady()
+        private bool DemonWallCaptureReady(GameManager gm)
         {
-            var gm = GameManager.Instance;
             return !IsClient && hosting && sessionStarted && sessionEpoch != 0
                 && wireSessionId != Guid.Empty && CanCreateEnemyDummies()
                 && gm != null && gm.Dungeon != null && !gm.IsLoadingLevel;
         }
 
-        private bool DemonWallCaptureScopeCurrent()
+        private bool DemonWallCaptureScopeMatches(Dungeonator.Dungeon world)
         {
-            return DemonWallCaptureReady()
-                && object.ReferenceEquals(demonWallCaptureWorld, GameManager.Instance.Dungeon)
+            return object.ReferenceEquals(demonWallCaptureWorld, world)
                 && demonWallCaptureFloor == hostFloorCounter
                 && demonWallCaptureEpoch == sessionEpoch && demonWallCaptureSession == wireSessionId;
         }
 
         private bool EnsureDemonWallCaptureScope()
         {
-            if (!DemonWallCaptureReady())
+            GameManager gm = GameManager.Instance;
+            if (!DemonWallCaptureReady(gm))
             {
                 if (!object.ReferenceEquals(demonWallCaptureWorld, null) || demonWallDeathCaptures.Count != 0
                     || demonWallCaptureRoutine != null) ClearDemonWallDeathCaptures();
                 return false;
             }
-            if (!DemonWallCaptureScopeCurrent())
+            if (!DemonWallCaptureScopeMatches(gm.Dungeon))
             {
                 ClearDemonWallDeathCaptures();
-                demonWallCaptureWorld = GameManager.Instance.Dungeon;
+                demonWallCaptureWorld = gm.Dungeon;
                 demonWallCaptureFloor = hostFloorCounter;
                 demonWallCaptureEpoch = sessionEpoch;
                 demonWallCaptureSession = wireSessionId;
@@ -121,7 +120,7 @@ namespace EtgMultiplayer
             try
             {
                 __state = plugin.BeginDemonWallDeathCapture(__instance);
-                if (__state != null) plugin.TickDemonWallDeathCaptures();
+                if (__state != null) plugin.TickDemonWallDeathCaptures(true);
             }
             catch (Exception error) { plugin.DemonWallCaptureFailed(error); }
         }
@@ -144,9 +143,9 @@ namespace EtgMultiplayer
                 try { LogBoth("DemonWall death observation failed: " + error); } catch { }
         }
 
-        private void TickDemonWallDeathCaptures()
+        private void TickDemonWallDeathCaptures(bool scopeReady = false)
         {
-            if (!EnsureDemonWallCaptureScope() || demonWallCaptureRoutine != null) return;
+            if ((!scopeReady && !EnsureDemonWallCaptureScope()) || demonWallCaptureRoutine != null) return;
             foreach (var capture in demonWallDeathCaptures.Values)
                 if (!capture.closed)
                 {
@@ -167,7 +166,8 @@ namespace EtgMultiplayer
                     // Observe native animation and depth updates after the frame has run.
                     yield return endOfFrame;
                     if (!object.ReferenceEquals(generation, demonWallCaptureGeneration)) yield break;
-                    if (!DemonWallCaptureScopeCurrent())
+                    GameManager gm = GameManager.Instance;
+                    if (!DemonWallCaptureReady(gm) || !DemonWallCaptureScopeMatches(gm.Dungeon))
                     {
                         demonWallCaptureRoutine = null;
                         ClearDemonWallDeathCaptures();

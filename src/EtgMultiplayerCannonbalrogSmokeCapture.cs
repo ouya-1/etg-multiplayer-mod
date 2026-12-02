@@ -43,7 +43,7 @@ namespace EtgMultiplayer
 
         private void TickCannonbalrogSmokeCaptures()
         {
-            if (!CanCaptureCannonbalrogSmoke() || cannonbalrogSmokeRoutine != null) return;
+            if (!HasLiveBosses || cannonbalrogSmokeRoutine != null || !CanCaptureCannonbalrogSmoke()) return;
             cannonbalrogSmokeRoutine = StartCoroutine(
                 ObserveCannonbalrogSmoke(cannonbalrogSmokeGeneration));
         }
@@ -71,6 +71,7 @@ namespace EtgMultiplayer
                     if (now < sampleAt) continue;
                     sampleAt = now + 0.05f;
                     SampleCannonbalrogSmokeCaptures();
+                    if (!HasLiveBosses) yield break;
                 }
             }
             finally

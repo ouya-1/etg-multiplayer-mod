@@ -46,6 +46,7 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, TreadnaughtOwner> treadnaughtOwners = new Dictionary<int, TreadnaughtOwner>();
         private readonly Dictionary<int, TreadnaughtView> treadnaughtViews = new Dictionary<int, TreadnaughtView>();
+        private readonly List<int> treadnaughtIds = new List<int>();
         private readonly TreadnaughtPresentationWire.Replay treadnaughtReplay = new TreadnaughtPresentationWire.Replay();
         private static readonly FieldInfo TreadnaughtExhaust = AccessTools.Field(typeof(TankTreaderController), "m_exhaustParticleSystems");
         private object treadnaughtGeneration = new object();
@@ -552,10 +553,13 @@ namespace EtgMultiplayer
             if (!IsClient)
             {
                 if (!hosting) { ClearTreadnaughtPresentation(); return; }
-                foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                if (!HasLiveBosses && treadnaughtOwners.Count == 0) return;
+                foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
                     try { TrackTreadnaught(pair.Key, pair.Value); }
                     catch (Exception e) { TreadnaughtRejected("track-" + e.Message); }
-                foreach (int id in new List<int>(treadnaughtOwners.Keys))
+                treadnaughtIds.Clear();
+                treadnaughtIds.AddRange(treadnaughtOwners.Keys);
+                foreach (int id in treadnaughtIds)
                 {
                     TreadnaughtOwner owner = treadnaughtOwners[id];
                     if (!TreadnaughtCurrent(owner)) { DropTreadnaughtPresentation(id); continue; }
@@ -600,7 +604,9 @@ namespace EtgMultiplayer
         }
         private void ClearTreadnaughtPresentation()
         {
-            foreach (int id in new List<int>(treadnaughtViews.Keys)) DestroyTreadnaughtView(id);
+            treadnaughtIds.Clear();
+            treadnaughtIds.AddRange(treadnaughtViews.Keys);
+            foreach (int id in treadnaughtIds) DestroyTreadnaughtView(id);
             foreach (TreadnaughtOwner owner in treadnaughtOwners.Values) owner.sources.Clear();
             treadnaughtOwners.Clear(); treadnaughtReplay.Clear(); treadnaughtGeneration = new object();
             // Keep the monotonic watermark across a transient dummy/session gate.

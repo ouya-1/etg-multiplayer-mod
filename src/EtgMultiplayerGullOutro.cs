@@ -35,10 +35,12 @@ namespace EtgMultiplayer
         }
         private static readonly FieldInfo GullCrowsField = typeof(GatlingGullOutroDoer).GetField(
             "m_extantCrows", BindingFlags.Instance | BindingFlags.NonPublic);
+        private readonly Dictionary<int, GatlingGullOutroDoer> gullOutroWaiting = new Dictionary<int, GatlingGullOutroDoer>();
         private readonly Dictionary<int, GullOutroSource> gullOutroSources = new Dictionary<int, GullOutroSource>();
         private readonly Dictionary<int, GullOutroReplica> gullOutroReplicas = new Dictionary<int, GullOutroReplica>();
         private readonly Dictionary<int, GullOutroPending> gullOutroPending = new Dictionary<int, GullOutroPending>();
         private readonly HashSet<int> gullOutroFinished = new HashSet<int>();
+        private readonly List<int> gullOutroIds = new List<int>();
         private uint gullOutroSequence;
         private float gullOutroAt;
         private int gullOutroErrors, gullOutroFrames;
@@ -66,6 +68,14 @@ namespace EtgMultiplayer
                         foreach (tk2dSpriteAnimationFrame frame in clip.frames)
                             if (frame != null) AddChargeCollection(template, frame.spriteCollection);
             return template;
+        }
+        private bool RegisterGullOutroSource(int id, GameObject corpse)
+        {
+            GatlingGullOutroDoer outro = corpse.GetComponent<GatlingGullOutroDoer>();
+            if (outro != null && GullCrowsField != null
+                && !gullOutroSources.ContainsKey(id) && !gullOutroFinished.Contains(id))
+                gullOutroWaiting[id] = outro;
+            return outro != null;
         }
         private void RegisterGullOutroReplica(int id, GameObject corpse)
         {
@@ -112,7 +122,9 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 if (gullOutroReplicas.Count == 0 && gullOutroPending.Count == 0) return;
-                foreach (int id in new List<int>(gullOutroReplicas.Keys))
+                gullOutroIds.Clear();
+                gullOutroIds.AddRange(gullOutroReplicas.Keys);
+                foreach (int id in gullOutroIds)
                 {
                     GullOutroReplica replica = gullOutroReplicas[id];
                     GullOutroPending pending;
@@ -132,29 +144,41 @@ namespace EtgMultiplayer
                     }
                     catch (Exception error) { FinishGullOutro(id); GullOutroFailed(error); }
                 }
-                foreach (int id in new List<int>(gullOutroPending.Keys))
-                    if (!gullOutroReplicas.ContainsKey(id) && now - gullOutroPending[id].at > 10f)
-                        gullOutroPending.Remove(id);
+                gullOutroIds.Clear();
+                foreach (KeyValuePair<int, GullOutroPending> pair in gullOutroPending)
+                    if (!gullOutroReplicas.ContainsKey(pair.Key) && now - pair.Value.at > 10f)
+                        gullOutroIds.Add(pair.Key);
+                foreach (int id in gullOutroIds) gullOutroPending.Remove(id);
                 return;
             }
             if (!hosting || now < gullOutroAt) return;
             gullOutroAt = now + GullOutroWire.SampleInterval;
-            foreach (KeyValuePair<int, GameObject> pair in corpseObjectByEntity)
+            if (gullOutroSources.Count == 0 && gullOutroWaiting.Count == 0) return;
+            gullOutroIds.Clear();
+            gullOutroIds.AddRange(gullOutroWaiting.Keys);
+            foreach (int id in gullOutroIds)
             {
-                if (pair.Value == null || gullOutroSources.ContainsKey(pair.Key) || gullOutroFinished.Contains(pair.Key)) continue;
+                GatlingGullOutroDoer outro = gullOutroWaiting[id];
+                GameObject corpse;
+                if (outro == null || !corpseObjectByEntity.TryGetValue(id, out corpse) || corpse != outro.gameObject)
+                {
+                    gullOutroWaiting.Remove(id);
+                    continue;
+                }
                 try
                 {
-                    GatlingGullOutroDoer outro = pair.Value.GetComponent<GatlingGullOutroDoer>();
-                    if (outro == null || GullCrowsField == null) continue;
                     List<GatlingGullCrowController> crows = GullCrowsField.GetValue(outro) as List<GatlingGullCrowController>;
                     if (crows == null) continue; // Native BossKillCam has not triggered the sequence yet.
-                    gullOutroSources.Add(pair.Key, new GullOutroSource { corpse = pair.Value, outro = outro,
-                        crows = crows, shadow = GullShadow(pair.Value), lifetime = new BossPresentationLifetime(false, now, BraveTime.ScaledTimeSinceStartup) });
-                    LogBoth("GULL OUTRO source enemy=" + pair.Key + " crows=" + crows.Count);
+                    gullOutroSources.Add(id, new GullOutroSource { corpse = corpse, outro = outro,
+                        crows = crows, shadow = GullShadow(corpse), lifetime = new BossPresentationLifetime(false, now, BraveTime.ScaledTimeSinceStartup) });
+                    gullOutroWaiting.Remove(id);
+                    LogBoth("GULL OUTRO source enemy=" + id + " crows=" + crows.Count);
                 }
-                catch (Exception error) { FinishGullOutro(pair.Key); GullOutroFailed(error); }
+                catch (Exception error) { FinishGullOutro(id); GullOutroFailed(error); }
             }
-            foreach (int id in new List<int>(gullOutroSources.Keys))
+            gullOutroIds.Clear();
+            gullOutroIds.AddRange(gullOutroSources.Keys);
+            foreach (int id in gullOutroIds)
             {
                 GullOutroSource source = gullOutroSources[id];
                 try
@@ -276,7 +300,7 @@ namespace EtgMultiplayer
                 }
                 gullOutroReplicas.Remove(id);
             }
-            gullOutroSources.Remove(id); gullOutroPending.Remove(id); gullOutroFinished.Add(id);
+            gullOutroWaiting.Remove(id); gullOutroSources.Remove(id); gullOutroPending.Remove(id); gullOutroFinished.Add(id);
         }
         // ── #80 只读量具：客机群鸦副本的字段级快照（纯值拷贝）───────────────────────────
         // 客机的群鸦是产品按 0xB7 自建的 EtgmGullCrow_N_M 精灵（`replica.birds`），**不是**原生
@@ -327,9 +351,10 @@ namespace EtgMultiplayer
 
         private void ClearGullOutro()
         {
-            if (gullOutroReplicas.Count != 0)
-                foreach (int id in new List<int>(gullOutroReplicas.Keys)) FinishGullOutro(id);
-            gullOutroSources.Clear(); gullOutroPending.Clear(); gullOutroFinished.Clear(); gullOutroAt = 0f;
+            gullOutroIds.Clear();
+            gullOutroIds.AddRange(gullOutroReplicas.Keys);
+            foreach (int id in gullOutroIds) FinishGullOutro(id);
+            gullOutroWaiting.Clear(); gullOutroSources.Clear(); gullOutroPending.Clear(); gullOutroFinished.Clear(); gullOutroAt = 0f;
         }
     }
 }

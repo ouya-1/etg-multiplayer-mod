@@ -30,7 +30,7 @@ mutations = [
     ("EtgMultiplayerMimicIntro.cs", "sprites.Length == 1 && sprites[0] is tk2dSprite"),
     ("EtgMultiplayerMimicIntro.cs", '"2ebf8ef6728648089babb507dec4edb7"'),
     ("EtgMultiplayerCannonbalrogEyes.cs", 'if (name == "intro_shoot") { plugin.ObserveMimicIntro(id, actor); return; }'),
-    ("EtgMultiplayerBeholsterCharge.cs", "TrackMimicIntroOwners();"),
+    ("EtgMultiplayerBeholsterCharge.cs", "TrackChargeCandidates();"),
     ("EtgMultiplayerBeholsterChargeWire.cs", "&& sprite.Kind != MimicIntro"),
 ]
 for name, marker in mutations:

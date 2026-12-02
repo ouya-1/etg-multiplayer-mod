@@ -37,6 +37,8 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, HostEnemyLaser> hostEnemyLasers = new Dictionary<int, HostEnemyLaser>();
         private readonly Dictionary<Gun, HostEnemyLaser> hostEnemyLaserGuns = new Dictionary<Gun, HostEnemyLaser>();
+        private readonly Dictionary<AIActor, int> hostEnemyLaserCandidates = new Dictionary<AIActor, int>();
+        private readonly List<AIActor> enemyLaserCandidateExpired = new List<AIActor>();
         private readonly EnemyLaserWire.Replay enemyLaserReplay = new EnemyLaserWire.Replay();
         private readonly Dictionary<int, EnemyLaserView> enemyLaserViews = new Dictionary<int, EnemyLaserView>();
         private readonly Dictionary<bool, EnemyLaserTemplate> enemyLaserTemplates = new Dictionary<bool, EnemyLaserTemplate>();
@@ -76,19 +78,31 @@ namespace EtgMultiplayer
             plugin.ObserveEnemyLaserGun(__instance.GetComponentInParent<Gun>());
         }
 
+        private void RegisterEnemyLaserCandidate(int id, EnemyState state)
+        {
+            AIActor actor = state.actor;
+            Gun gun = actor.aiShooter != null ? actor.aiShooter.CurrentGun : null;
+            if (gun != null && gun.LaserSight != null) hostEnemyLaserCandidates[actor] = id;
+        }
+
         private void ObserveEnemyLaserGun(Gun gun)
         {
-            if (gun == null || !CanCreateEnemyDummies()) return;
+            if (gun == null) return;
             HostEnemyLaser known;
             bool tracked = hostEnemyLaserGuns.TryGetValue(gun, out known);
             tk2dBaseSprite source = gun.LaserSight;
-            if (!tracked && (source == null || source.renderer == null || !source.renderer.enabled)) return;
+            if (!tracked && source == null) return;
             AIActor actor = gun.CurrentOwner as AIActor;
             if (actor == null || actor.CompanionOwner != null) return;
             int id;
             if (tracked && known.actor == actor) id = known.id;
-            else if (!TryFindEnemyActor(actor, out id)) return;
-            CaptureEnemyLaser(id, actor, gun);
+            else if (!hostEnemyLaserCandidates.TryGetValue(actor, out id))
+            {
+                if (!TryFindEnemyActor(actor, out id)) return;
+                hostEnemyLaserCandidates[actor] = id;
+            }
+            if ((tracked || (source.renderer != null && source.renderer.enabled)) && CanCreateEnemyDummies())
+                CaptureEnemyLaser(id, actor, gun);
         }
 
         private void CaptureEnemyLaser(int id, AIActor actor, Gun gun)
@@ -288,12 +302,17 @@ namespace EtgMultiplayer
                 enemyLaserSampleTimer = 0f;
                 // Periodic samples repair dropped edges and catch gun visibility or
                 // destruction paths which do not call ResetCountdown.
-                foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                enemyLaserCandidateExpired.Clear();
+                foreach (KeyValuePair<AIActor, int> pair in hostEnemyLaserCandidates)
                 {
-                    AIActor actor = pair.Value.actor;
+                    EnemyState state;
+                    if (!enemyStates.TryGetValue(pair.Value, out state) || !ReferenceEquals(state.actor, pair.Key))
+                    { enemyLaserCandidateExpired.Add(pair.Key); continue; }
+                    AIActor actor = state.actor;
                     Gun gun = actor != null && actor.aiShooter != null ? actor.aiShooter.CurrentGun : null;
-                    CaptureEnemyLaser(pair.Key, actor, gun);
+                    CaptureEnemyLaser(pair.Value, actor, gun);
                 }
+                foreach (AIActor actor in enemyLaserCandidateExpired) hostEnemyLaserCandidates.Remove(actor);
                 enemyLaserExpired.Clear();
                 foreach (int id in hostEnemyLasers.Keys)
                     if (!enemyStates.ContainsKey(id)) enemyLaserExpired.Add(id);
@@ -349,6 +368,7 @@ namespace EtgMultiplayer
                 }
             enemyLaserViews.Clear(); enemyLaserReplay.Clear();
             hostEnemyLasers.Clear(); hostEnemyLaserGuns.Clear(); enemyLaserTemplates.Clear();
+            hostEnemyLaserCandidates.Clear(); enemyLaserCandidateExpired.Clear();
             enemyLaserExpired.Clear(); enemyLaserSequence = 0; enemyLaserSampleTimer = 0f;
         }
     }

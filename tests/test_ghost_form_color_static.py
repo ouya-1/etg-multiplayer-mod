@@ -16,14 +16,19 @@ def method(source, name):
 
 
 def material_contract(sources):
-    body = method(sources["Mod"], "ApplyRemoteOverrideColor")
+    mod = sources["Mod"]
+    body = method(mod, "ApplyRemoteOverrideColor")
+    for symbol, property_name in (("OverrideColor", "_OverrideColor"), ("FlatColor", "_FlatColor"), ("SpecialFlags", "_SpecialFlags")):
+        assert f'Remote{symbol}Id = Shader.PropertyToID("{property_name}");' in mod
     assert "coopLives.TryGetValue(p.assignedSlot, out life) && life.downed" in body
     assert "Color want = downed ? Color.clear" in body
     assert "Color wantFlat = downed ? GhostFormColor" in body
     assert "presentation.ghostMaterial != material" in body
     assert "presentation.ghostShaderFlag = flags.x;" in body
     assert "flags.x = 1f;" in body
-    assert 'material.SetVector("_SpecialFlags", flags);' in body
+    assert "material.SetVector(RemoteSpecialFlagsId, flags);" in body
+    assert "if (material.GetColor(RemoteOverrideColorId) != want) material.SetColor(RemoteOverrideColorId, want);" in body
+    assert "if (material.GetColor(RemoteFlatColorId) != wantFlat) material.SetColor(RemoteFlatColorId, wantFlat);" in body
     assert "body.usesOverrideMaterial = true;" in body
     assert "p.remoteFlatColorShownValue = wantFlat;" in body
     assert "p.remoteOverrideColorShownValue = want;" in body
@@ -57,22 +62,36 @@ def restore_contract(sources):
     assert released.index("RestoreRemoteGhostFormMaterial(presentation);") < released.index("remotePresentations.Remove(slot);")
     restored = method(sources["Mod"], "RestoreRemoteGhostFormMaterial")
     assert "flags.x = presentation.ghostShaderFlag;" in restored
-    assert 'presentation.ghostMaterial.SetVector("_SpecialFlags", flags);' in restored
+    assert "presentation.ghostMaterial.SetVector(RemoteSpecialFlagsId, flags);" in restored
     assert "presentation.ghostMaterial = null;" in restored
     assert "ReleasePresentation(PeerSlotForKey(kv.Key));" in method(sources["Mod"], "ClearGhosts")
 
 
-CHECKS = (material_contract, local_contract, presentation_contract, restore_contract)
+def animator_sprite_contract(sources):
+    lookup = method(sources["PlayerPresentation"], "GhostBodyFor")
+    assert "cached.ghost == ghost) return cached;" in lookup
+    assert "body.animatorSprite = body.animator != null ? body.animator.GetComponent<tk2dBaseSprite>() : null;" in lookup
+    assert "body.sprite = body.animatorSprite != null ? body.animatorSprite : ghost.GetComponentInChildren<tk2dBaseSprite>(true);" in lookup
+    drive = method(sources["Mod"], "DriveGhostAnimation")
+    assert "GhostBody ghostBody = GhostBodyFor(key, go);" in drive
+    assert "shipSpr = ghostBody.animatorSprite;" in drive
+    assert "bodySpr = ghostBody.animatorSprite;" in drive
+    assert "GetComponent<tk2dBaseSprite>()" not in drive
+
+
+CHECKS = (material_contract, local_contract, presentation_contract, restore_contract, animator_sprite_contract)
 MUTATIONS = (
     (material_contract, "Mod", "flags.x = 1f;", "flags.x = 0f;"),
     (material_contract, "Mod", "Color want = downed ? Color.clear", "Color want = downed ? Color.red"),
     (material_contract, "Mod", "Color wantFlat = downed ? GhostFormColor", "Color wantFlat = downed ? Color.white"),
     (material_contract, "Mod", "presentation.ghostMaterial != material", "false"),
+    (material_contract, "Mod", "if (material.GetColor(RemoteFlatColorId) != wantFlat) ", ""),
     (local_contract, "GhostForm", "targetColor = GhostFormColor;", "targetColor = Color.white;"),
     (local_contract, "Lifecycle", "player.OnOverrideColorsChanged();", ""),
     (presentation_contract, "PlayerPresentation", "!downed && flash", "flash"),
     (presentation_contract, "PlayerPresentation", "visible && !downed", "visible"),
     (restore_contract, "Mod", "flags.x = presentation.ghostShaderFlag;", "flags.x = 1f;"),
+    (animator_sprite_contract, "Mod", "shipSpr = ghostBody.animatorSprite;", "shipSpr = anim.GetComponent<tk2dBaseSprite>();"),
 )
 
 

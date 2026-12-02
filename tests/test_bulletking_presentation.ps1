@@ -22,7 +22,8 @@ $members = @{
         'enemyCacheMaintainAt', 'enemyCacheLogAt', 'enemyMissingClears', 'enemyTombstoneEvictions',
         'evictedEnemyTombstoneCount', 'exactDeadEnemyIds', 'IsEnemyTombstoned', 'BuryEnemyId', 'MaxEnemyTombstones')
     'EtgMultiplayerMod.cs' = @('Magic', 'MsgEnemySpawn', 'pendingEnemySpawns', 'scratchPendingEnemySpawnIds',
-        'HandleEnemySpawn', 'CanCreateEnemyDummies', 'IsEnemySampleNewer', 'EnemyGuidFromSpawnPacket')
+        'HandleEnemySpawn', 'CanCreateEnemyDummies', '?enemyDummiesFrame', '?enemyDummiesRoom', '?enemyDummiesRooms',
+        '?canCreateEnemyDummiesThisFrame', 'IsEnemySampleNewer', 'EnemyGuidFromSpawnPacket')
 }
 if ($Revision) {
     $source = $OutputDirectory
@@ -33,7 +34,7 @@ if ($Revision) {
     $PresentationSource = Join-Path $source 'EtgMultiplayerBulletKingPresentation.cs'
 }
 $slice = Join-Path $OutputDirectory 'ProductMembers.cs'
-& (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $slice -Usings System.Collections -Members $members
+& (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $slice -Usings @('System.Collections', 'Dungeonator') -Members $members
 $mod = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))
 # Keep the two real dispatch arms and the client tick's drain loop; omit unrelated opcodes and frame work.
 $dispatch = foreach ($type in 'MsgEnemySpawn', 'BulletKingToadieWire.Message') {

@@ -57,7 +57,7 @@ namespace EtgMultiplayer
             public int site;
             public Transform sourceParent;
             public string childSlot;
-            public int id, floor;
+            public int id, floor, rosterCount;
             public string guid;
             public AIActor actor;
             public EnemyState state;
@@ -840,33 +840,40 @@ namespace EtgMultiplayer
                     || string.IsNullOrEmpty(state.guid)) return default(AuthoredAudioEnemyOwner);
                 owner = new AuthoredAudioEnemyOwner { id = pair.Key, floor = state.floor,
                     guid = state.guid, actor = actor, state = state, lease = state.authoredAudioLease,
-                    source = source, site = site, sourceParent = sourceParent, childSlot = childSlot };
+                    source = source, site = site, sourceParent = sourceParent, childSlot = childSlot,
+                    rosterCount = enemyStates.Count };
             }
             return owner;
         }
 
         private bool AuthoredAudioEnemyOwnerCurrent(AuthoredAudioEnemyOwner owner, UnityEngine.Object source, int site)
         {
+            if (owner.state == null || owner.actor == null || owner.actor.CompanionOwner != null
+                || owner.floor != hostFloorCounter || owner.state.floor != owner.floor
+                || owner.state.guid != owner.guid || !object.ReferenceEquals(owner.state.actor, owner.actor)
+                || !object.ReferenceEquals(owner.state.authoredAudioLease, owner.lease)) return false;
+            EnemyState current;
+            if (enemyStates.TryGetValue(owner.id, out current))
+            {
+                if (!object.ReferenceEquals(current, owner.state)) return false;
+            }
+            // 死亡当帧：`TickEnemySync` 先于 `TickAuthoredAudioTransport` 跑，并在同一帧把死者移出
+            // `enemyStates`。窗口 `native91phase1`/`audiofix1`/`phase2` 曾因此漏掉同帧的
+            // `Play_ENM_death` / `Play_CHR_general_death_01`；保留同一身体和租约上已捕获的声音。
+            else if (owner.actor.healthHaver == null || !owner.actor.healthHaver.IsDead) return false;
             Transform sourceParent;
             string childSlot;
-            if (owner.state == null || owner.actor == null || owner.actor.CompanionOwner != null
-                || !object.ReferenceEquals(AuthoredAudioSourceActor(source, site, out sourceParent, out childSlot), owner.actor)
-                || !object.ReferenceEquals(owner.sourceParent, sourceParent) || childSlot != owner.childSlot) return false;
-            AuthoredAudioEnemyOwner current = CaptureAuthoredAudioEnemyOwner(source, site);
-            if (current.state != null)
-                return current.id == owner.id && current.floor == owner.floor && current.guid == owner.guid
-                    && object.ReferenceEquals(current.state, owner.state)
-                    && object.ReferenceEquals(current.lease, owner.lease);
-            // 死亡当帧：`TickEnemySync` 先于 `TickAuthoredAudioTransport` 跑，并在同一帧把死者移出
-            // `enemyStates`。与死亡同帧发出的两条音效（`decompiled/HealthHaver.cs:817-818` 的
-            // `Play_ENM_death` / `Play_CHR_general_death_01`）于是在这里查不到 owner，被判陈旧丢掉。
-            // 窗口 `native91phase1`/`audiofix1`/`phase2` 客机各少这 2 条，`vfx3` 因为音效比移除早一帧才齐。
-            //
-            // 接受条件是「这具身体确实死了」而不是「它不在表里」：`IsDead` 把死亡移除与换层/主动
-            // 退役区分开，后者仍按原判据丢弃。
-            return owner.floor == hostFloorCounter && owner.actor.healthHaver != null
-                && owner.actor.healthHaver.IsDead
-                && object.ReferenceEquals(owner.state.actor, owner.actor);
+            return object.ReferenceEquals(AuthoredAudioSourceActor(source, site, out sourceParent, out childSlot), owner.actor)
+                && object.ReferenceEquals(owner.sourceParent, sourceParent) && childSlot == owner.childSlot;
+        }
+
+        private bool AuthoredAudioEnemyOwnerConflictedDuringPost(AuthoredAudioEnemyOwner owner)
+        {
+            if (enemyStates.Count == owner.rosterCount) return false;
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                if (pair.Key != owner.id && pair.Value.floor == owner.floor
+                    && object.ReferenceEquals(pair.Value.actor, owner.actor)) return true;
+            return false;
         }
 
         private void RenewAuthoredAudioEnemyLease(AIActor actor)
@@ -889,7 +896,8 @@ namespace EtgMultiplayer
                 || (site < 3 ? !(source is tk2dSpriteAnimator)
                     : site == 3 ? !(source is AIActor)
                     : !(source is AudioAnimatorListener || source is AIBulletBank || source is GenericIntroDoer))
-                || (owner.state != null && !AuthoredAudioEnemyOwnerCurrent(owner, source, site))
+                || (owner.state != null && (!AuthoredAudioEnemyOwnerCurrent(owner, source, site)
+                    || AuthoredAudioEnemyOwnerConflictedDuringPost(owner)))
                 || (emitterOwner.lease != null && !AuthoredAudioEmitterOwnerCurrent(emitterOwner, emitter))
                 || sequence == 0)
             {

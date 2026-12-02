@@ -51,7 +51,8 @@ namespace EtgMultiplayer
                 ApplyPendingLichCosmics();
                 return;
             }
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            if (!HasLiveBosses && lichCosmics.Count == 0) return;
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value == null ? null : pair.Value.actor;
                 LichCosmicState state;
@@ -62,8 +63,8 @@ namespace EtgMultiplayer
                 if (actor != null && actor.sprite != null && actor.sprite.renderer != null)
                 {
                     LichIntroDoer doer = actor.GetComponentInChildren<LichIntroDoer>(true);
-                    material = actor.sprite.renderer.sharedMaterial;
-                    if (doer != null && material != null
+                    if (doer != null) material = actor.sprite.renderer.sharedMaterial;
+                    if (material != null
                         && material.shader != null
                         && material.shader.name == "Brave/PlayerShaderEevee")
                     {

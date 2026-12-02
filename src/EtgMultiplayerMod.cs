@@ -1035,7 +1035,11 @@ namespace EtgMultiplayer
             public byte wizardSpinPhase;
             public bool wizardSpinCharmed;
             public AIBeamShooter[] hostBeamHoldShooters;
+            public bool hasCapturedBeam;
             public AIActor actor;
+            public AIActor formActor;
+            public byte formAdapter;
+            public object formSource;
             public NetworkEnemyReplica replica;
             public object authoredAudioLease = new object();
             public bool deathObserved;
@@ -1085,6 +1089,7 @@ namespace EtgMultiplayer
             public int visibilityHierarchyCount;
             public float visibilityRefreshAt;
             public bool visibilityHasShooter;
+            public bool visibilityHasGunHandController;
             public bool visibilityPrimed;
             public bool visibilityApplied;
             public Vector3 visibilityDepthPosition;
@@ -1136,9 +1141,16 @@ namespace EtgMultiplayer
             // seq wrap-safe）。Transform/Animator/Sprite 是两端的解析缓存；x/y/z/rot/scale 是线上
             // 量化后的 last-sent/last-applied 值，也是证据里子相位行的真源。
             public uint childAnimPathHash;
+            public string hostChildAnimPath;
+            public AIActor childAnimActor;
             public Transform childAnimTransform;
             public tk2dSpriteAnimator childAnimAnimator;
             public tk2dBaseSprite childAnimSprite;
+            public tk2dSpriteAnimationClip childAnimLastClip;
+            public tk2dSpriteAnimationClip[] childAnimLastClips;
+            public string childAnimLastClipName;
+            public uint childAnimLastClipHash;
+            public byte childAnimLastClipIndex;
             public uint childAnimSeq;
             public uint childAnimHostUtcMs;
             public uint childAnimAppliedUtcMs;
@@ -3216,6 +3228,9 @@ namespace EtgMultiplayer
                     if (existing.Value.actor == actor && existing.Value.floor == hostFloorCounter)
                     {
                         TrackHostBossCandidate(existing.Key, existing.Value);
+                        RegisterMimicBeamOwner(existing.Key, existing.Value);
+                        RegisterChargeCandidate(existing.Key, existing.Value);
+                        RegisterEnemyLaserCandidate(existing.Key, existing.Value);
                         BroadcastWorldPacket(BuildEnemyDefinition(existing.Key, existing.Value));
                         return;
                     }
@@ -3241,7 +3256,11 @@ namespace EtgMultiplayer
                 int id = wireId;
                 st.wireId = wireId;
                 enemyStates[id] = st;
+                TrackHostEnemyChild(id, st);
                 TrackHostBossCandidate(id, st);
+                RegisterMimicBeamOwner(id, st);
+                RegisterChargeCandidate(id, st);
+                RegisterEnemyLaserCandidate(id, st);
                 NoteTransmogrifySpawnedEnemy(id, guid);
                 ObserveEnemyShooter(actor);
                 BroadcastWorldPacket(BuildEnemyDefinition(id, st));
@@ -3626,6 +3645,7 @@ namespace EtgMultiplayer
         private void RestoreReplicaNativeVisuals(EnemyState state)
         {
             if (state == null || state.actor == null) return;
+            if (IsClient) TrackClientBossPlayCandidate(state);
             AIActor actor = state.actor;
             try
             {
@@ -3801,11 +3821,14 @@ namespace EtgMultiplayer
                         cacheChanged = renderers[index] != state.visibilityRenderers[index];
                 }
                 if (cacheChanged) state.visibilityRenderers = renderers.ToArray();
+                state.visibilityHasGunHandController = state.actor.GetComponentInChildren<GunHandController>(true) != null
+                    || state.actor.GetComponentInParent<GunHandController>() != null;
                 int kept = 0;
                 for (int index = 0; index < renderers.Count; index++)
                 {
                     Renderer renderer = renderers[index];
                     if (renderer == null || renderer is ParticleSystemRenderer) continue;
+                    if (!state.visibilityHasGunHandController) { renderers[kept++] = renderer; continue; }
                     Transform ancestor = renderer.transform;
                     while (ancestor != null && ancestor.GetComponent<GunHandController>() == null)
                         ancestor = ancestor.parent;
@@ -4066,6 +4089,11 @@ namespace EtgMultiplayer
             }
         }
 
+        private int enemyDummiesFrame = -1;
+        private RoomHandler enemyDummiesRoom;
+        private List<RoomHandler> enemyDummiesRooms;
+        private bool canCreateEnemyDummiesThisFrame;
+
         private bool CanCreateEnemyDummies()
         {
             GameManager gm = GameManager.Instance;
@@ -4074,8 +4102,17 @@ namespace EtgMultiplayer
             if (pendingStartSeen || followLoadTimer >= 0f || gm.IsFoyer || gm.Dungeon == null
                 || gm.Dungeon.data == null || gm.PrimaryPlayer == null) return false;
             PlayerController player = gm.PrimaryPlayer;
-            return !player.IsFalling && player.CurrentRoom != null
-                && gm.Dungeon.data.rooms.Contains(player.CurrentRoom);
+            RoomHandler room = player.CurrentRoom;
+            if (player.IsFalling || room == null) return false;
+            List<RoomHandler> rooms = gm.Dungeon.data.rooms;
+            if (enemyDummiesFrame != Time.frameCount || room != enemyDummiesRoom || rooms != enemyDummiesRooms)
+            {
+                enemyDummiesFrame = Time.frameCount;
+                enemyDummiesRoom = room;
+                enemyDummiesRooms = rooms;
+                canCreateEnemyDummiesThisFrame = rooms.Contains(room);
+            }
+            return canCreateEnemyDummiesThisFrame;
         }
 
         private void InitializeSeed(int seed)
@@ -4445,6 +4482,7 @@ namespace EtgMultiplayer
             scratchPrunedDeadIds.Clear();
             scratchDeaths.Clear();
             List<EnemyDeathDescriptor> deaths = scratchDeaths;
+            int viewportCount = sessionStarted ? CollectEnemyScopeViewports() : 0;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
                 if (TryRetireCompanionEnemy(kv.Key, kv.Value))
@@ -4547,7 +4585,7 @@ namespace EtgMultiplayer
                         scratchPrunedDeadIds.Add(kv.Key);
                         continue;
                     }
-                    if (ShouldSyncEnemy(kv.Value)) alive.Add(kv);
+                    if (ShouldSyncEnemy(kv.Value, viewportCount)) alive.Add(kv);
                 }
             }
             for (int i = 0; i < scratchPrunedDeadIds.Count; i++)
@@ -4571,6 +4609,7 @@ namespace EtgMultiplayer
                 if (enemyStates.TryGetValue(removeIds[i], out removed) && !string.IsNullOrEmpty(removed.guid))
                     RememberDeadEnemyGuid(removeIds[i], removed.guid);
                 enemyStates.Remove(removeIds[i]);
+                hostEnemyChildAnimCandidates.Remove(removeIds[i]);
                 RemoveHostBossCandidate(removeIds[i]);
             }
 
@@ -4864,6 +4903,7 @@ namespace EtgMultiplayer
             if (deathInstance != 0) NoteDeathDropDeathId(deathInstance, id);
             // #368：同一处登记这具身体（含 id 0），死亡剪辑帧事件与死亡控制器的具名 VFX 继续按它转发。
             NoteEnemyVfxDying(id, a);
+            if (a != null) TrackHostEnemyChildAnimator((ushort)id, a.EnemyGuid);
             if (deathInstance != 0)
             {
                 byte angle;
@@ -5429,6 +5469,7 @@ namespace EtgMultiplayer
                     // P3-2：无论走了哪条可视化分支，都登记一次**兜底复核**（3s 后仍在且存活 ⇒ 强制销毁）。
                     if (!streamedDeath && !HasCorpseGrace(id))
                         replicaDiscardDeadlines[id] = Time.unscaledTime + 3f;
+                    DropClientSpecialEnemyReplica(id);
                     enemyStates.Remove(id);
                 }
             }
@@ -5462,6 +5503,7 @@ namespace EtgMultiplayer
                 // 没有活体（已销毁/未落地）：仍执行关卡内其余按 id 记账的清理。
                 DropReplicaBodyParts(id);
             }
+            DropClientSpecialEnemyReplica(id);
             if (hadState && enemyStates.Remove(id)) companionReplicaRetiredClient++;
         }
 
@@ -5516,6 +5558,8 @@ namespace EtgMultiplayer
             float interval = EnemySnapInterval;
             scratchGoneIds.Clear();
             List<int> gone = scratchGoneIds;
+            Rect localViewport;
+            bool hasViewport = LocalGameplayViewport(out localViewport);
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
                 EnemyState st = kv.Value;
@@ -5526,7 +5570,7 @@ namespace EtgMultiplayer
                 {
                     // 规格 A（用户已裁定采纳）：已收敛出"已唤醒房间 ∪ 任一玩家视口"的活体副本停在原地，
                     // 不销毁也不回收——它只是不再收姿态；一有姿态回来（lastPoseAt 刷新）就自动解除停放。
-                    if (EnemyReplicaParked(st)) continue;
+                    if (EnemyReplicaParked(st, localViewport, hasViewport)) continue;
                     // 2026-10-27（客机体验）：整条下行都停了说明是断流，不是这只敌人没了 —— 冻在原地等链路恢复，
                     // 不把屏幕里的敌人删掉再靠 0x14 一只只补回来。链路活着却单独收不到它，才按原规则销毁。
                     // 判定见 EnemyReplicaHeldByOutage（#366：按「断流能解释它的静默」判，不与同一时限比；
@@ -5645,6 +5689,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < gone.Count; i++)
             {
                 DropReplicaBodyParts(gone[i]);
+                DropClientSpecialEnemyReplica(gone[i]);
                 enemyStates.Remove(gone[i]);
             }
         }
@@ -5866,6 +5911,7 @@ namespace EtgMultiplayer
 
         private readonly List<EnemyChildAnimWire.Record> enemyChildAnimBatch =
             new List<EnemyChildAnimWire.Record>();
+        private readonly Dictionary<int, EnemyState> hostEnemyChildAnimCandidates = new Dictionary<int, EnemyState>();
         private readonly EnemyChildAnimWire.Record enemyChildAnimScratchRecord = new EnemyChildAnimWire.Record();
         private readonly Dictionary<int, PendingEnemyChildAnim> enemyChildAnimPending =
             new Dictionary<int, PendingEnemyChildAnim>();
@@ -5894,8 +5940,9 @@ namespace EtgMultiplayer
         private bool BindEnemyChildAnimState(EnemyState state, string path)
         {
             if (state == null || state.actor == null) return false;
-            state.childAnimPathHash = EnemyChildAnimWire.HashText(path);
-            if (state.childAnimTransform != null && state.childAnimAnimator != null && state.childAnimSprite != null)
+            if (ReferenceEquals(state.childAnimActor, state.actor) && state.childAnimTransform != null
+                && state.childAnimAnimator != null && state.childAnimSprite != null
+                && state.childAnimTransform.IsChildOf(state.actor.transform))
                 return true;
             Transform child = null;
             try { child = state.actor.transform.Find(path); }
@@ -5941,42 +5988,56 @@ namespace EtgMultiplayer
                 enemyChildAnimResolveFailed++;
                 return false;
             }
+            state.childAnimActor = state.actor;
+            state.childAnimPathHash = EnemyChildAnimWire.HashText(path);
             state.childAnimTransform = child;
             state.childAnimAnimator = animator;
             state.childAnimSprite = sprite;
+            if (hosting) state.childAnimPrimed = false;
             return true;
+        }
+
+        private void TrackHostEnemyChild(int id, EnemyState state)
+        {
+            if (EnemyChildAnimWire.TryGetChildPath(state.guid, out state.hostChildAnimPath))
+                hostEnemyChildAnimCandidates[id] = state;
+            else
+                TrackHostEnemyChildAnimator((ushort)id, state.guid);
         }
 
         // 主机：只采样注册表里的 enemy，变化或心跳才排队；组包成功才记账（会话未开时下一帧重试）。
         private void TickEnemyChildAnim()
         {
-            if (enemyStates.Count == 0) { enemyChildAnimQueued = 0; return; }
+            if (hostEnemyChildAnimCandidates.Count == 0) { enemyChildAnimQueued = 0; return; }
             // 会话未开时单机不该为这一票的怪反复组包：没有接收方，广播必然失败，
             // 记账也不会前进（childAnimSentFrame 不动 → 每帧都“变化”）。直接跳过，
             // 会话一旦开始 childAnimPrimed 仍是 false，第一条变化记录会把当前相位补齐。
             if (!sessionStarted) { enemyChildAnimQueued = 0; return; }
             int frame = Time.frameCount;
-            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+            foreach (KeyValuePair<int, EnemyState> kv in hostEnemyChildAnimCandidates)
             {
                 EnemyState state = kv.Value;
-                if (state == null || state.actor == null) continue;
-                string path;
-                if (!EnemyChildAnimWire.TryGetChildPath(state.guid, out path)) continue;
-                if (sessionStarted && state.floor != hostFloorCounter) continue;
-                if (!BindEnemyChildAnimState(state, path)) continue;
+                if (state.floor != hostFloorCounter || !BindEnemyChildAnimState(state, state.hostChildAnimPath)) continue;
                 tk2dSpriteAnimator animator = state.childAnimAnimator;
                 Transform child = state.childAnimTransform;
                 if (animator == null || child == null) continue;
                 tk2dSpriteAnimationClip clip = animator.CurrentClip;
                 if (clip == null || clip.frames == null || clip.frames.Length == 0) continue;
                 if (clip.name == null) continue;
-                uint clipHash = EnemyChildAnimWire.HashText(clip.name);
-                byte clipIndex = 0;
-                if (animator.Library != null && animator.Library.clips != null)
+                tk2dSpriteAnimation library = animator.Library;
+                tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
+                if (!ReferenceEquals(state.childAnimLastClip, clip) || !ReferenceEquals(state.childAnimLastClips, clips)
+                    || state.childAnimLastClipName != clip.name)
                 {
-                    int index = Array.IndexOf(animator.Library.clips, clip);
-                    if (index >= 0 && index <= 255) clipIndex = (byte)index;
+                    int index = clips != null ? Array.IndexOf(clips, clip) : -1;
+                    state.childAnimLastClip = clip;
+                    state.childAnimLastClips = clips;
+                    state.childAnimLastClipName = clip.name;
+                    state.childAnimLastClipHash = EnemyChildAnimWire.HashText(clip.name);
+                    state.childAnimLastClipIndex = index >= 0 && index <= byte.MaxValue ? (byte)index : (byte)0;
                 }
+                uint clipHash = state.childAnimLastClipHash;
+                byte clipIndex = state.childAnimLastClipIndex;
                 int frameIndex = Mathf.Clamp(animator.CurrentFrame, 0, clip.frames.Length - 1);
                 bool visible = false;
                 tk2dBaseSprite sprite = state.childAnimSprite;
@@ -6268,6 +6329,7 @@ namespace EtgMultiplayer
         private void ResetEnemyChildAnimState()
         {
             enemyChildAnimQueued = 0;
+            hostEnemyChildAnimCandidates.Clear();
             enemyChildAnimPending.Clear();
             enemyChildAnimScratch.Clear();
             enemyChildAnimLogAt.Clear();
@@ -7098,7 +7160,8 @@ namespace EtgMultiplayer
                 // fall back to the animator with the most clips.
                 // Resolved once per ghost (the cache also keeps the presentation tick free of this
                 // search): scanning the children every frame allocated an array per frame.
-                tk2dSpriteAnimator anim = GhostBodyFor(key, go).animator;
+                GhostBody ghostBody = GhostBodyFor(key, go);
+                tk2dSpriteAnimator anim = ghostBody.animator;
                 if (anim == null || anim.Library == null || anim.Library.clips == null) return;
                 ApplyRemoteCostume(p, anim);
 
@@ -7131,7 +7194,7 @@ namespace EtgMultiplayer
                     }
                     if (want != null && anim.CurrentClip != want) anim.Play(want);
                     bool firing = want != null && want.name != null && want.name.StartsWith("fire");
-                    tk2dBaseSprite shipSpr = anim.GetComponent<tk2dBaseSprite>();
+                    tk2dBaseSprite shipSpr = ghostBody.animatorSprite;
                     if (shipSpr != null)
                     {
                         ApplyRemoteOverrideColor(p, shipSpr);
@@ -7271,7 +7334,7 @@ namespace EtgMultiplayer
                     ghostFrameNudges++;
                     anim.SetFrame(Mathf.Clamp((int)p.presFrame, 0, c.frames.Length - 1), false);
                 }
-                tk2dBaseSprite bodySpr = anim.GetComponent<tk2dBaseSprite>();
+                tk2dBaseSprite bodySpr = ghostBody.animatorSprite;
                 if (bodySpr != null)
                 {
                     // R10.3 (protocol 46): 射手身上那份覆盖色（燃烧等效果的颜色）落到同一具身体的材质上——
@@ -7289,6 +7352,9 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
+        private static readonly int RemoteOverrideColorId = Shader.PropertyToID("_OverrideColor");
+        private static readonly int RemoteFlatColorId = Shader.PropertyToID("_FlatColor");
+        private static readonly int RemoteSpecialFlagsId = Shader.PropertyToID("_SpecialFlags");
         private long remoteOverrideColorApplied, remoteOverrideColorMissing, remoteOverrideColorChanges;
         private long remoteFlatColorApplied, remoteFlatColorMissing, remoteFlatColorChanges;
         // 幽灵动画相位纠正的**限流**与计数（见 `DriveGhostAnimation`）：抖动下"漂移就重启 clip"
@@ -7320,15 +7386,15 @@ namespace EtgMultiplayer
                 if (presentation.ghostMaterial != null && (!downed || presentation.ghostMaterial != material))
                     RestoreRemoteGhostFormMaterial(presentation);
                 if (downed && presentation.ghostMaterial == null && material != null
-                    && material.HasProperty("_SpecialFlags"))
+                    && material.HasProperty(RemoteSpecialFlagsId))
                 {
-                    Vector4 flags = material.GetVector("_SpecialFlags");
+                    Vector4 flags = material.GetVector(RemoteSpecialFlagsId);
                     presentation.ghostMaterial = material;
                     presentation.ghostShaderFlag = flags.x;
                     flags.x = 1f;
-                    material.SetVector("_SpecialFlags", flags);
+                    material.SetVector(RemoteSpecialFlagsId, flags);
                 }
-                if (material == null || !material.HasProperty("_OverrideColor"))
+                if (material == null || !material.HasProperty(RemoteOverrideColorId))
                 {
                     remoteOverrideColorMissing++;
                 }
@@ -7336,7 +7402,7 @@ namespace EtgMultiplayer
                 {
                     Color want = downed ? Color.clear
                         : p.hasRemoteOverrideColor ? p.remoteOverrideColor : new Color(1f, 1f, 1f, 0f);
-                    material.SetColor("_OverrideColor", want);
+                    if (material.GetColor(RemoteOverrideColorId) != want) material.SetColor(RemoteOverrideColorId, want);
                     remoteOverrideColorApplied++;
                     p.remoteOverrideColorShown = true;
                     if (p.remoteOverrideColorShownValue != want)
@@ -7345,14 +7411,14 @@ namespace EtgMultiplayer
                         remoteOverrideColorChanges++;
                     }
                 }
-                if (material == null || !material.HasProperty("_FlatColor"))
+                if (material == null || !material.HasProperty(RemoteFlatColorId))
                 {
                     remoteFlatColorMissing++;
                     return;
                 }
                 Color wantFlat = downed ? GhostFormColor
                     : p.hasRemoteFlatColor ? p.remoteFlatColor : new Color(0f, 0f, 0f, 0f);
-                material.SetColor("_FlatColor", wantFlat);
+                if (material.GetColor(RemoteFlatColorId) != wantFlat) material.SetColor(RemoteFlatColorId, wantFlat);
                 remoteFlatColorApplied++;
                 p.remoteFlatColorShown = true;
                 if (p.remoteFlatColorShownValue != wantFlat)
@@ -7366,9 +7432,9 @@ namespace EtgMultiplayer
 
         private static void RestoreRemoteGhostFormMaterial(RemotePresentation presentation)
         {
-            Vector4 flags = presentation.ghostMaterial.GetVector("_SpecialFlags");
+            Vector4 flags = presentation.ghostMaterial.GetVector(RemoteSpecialFlagsId);
             flags.x = presentation.ghostShaderFlag;
-            presentation.ghostMaterial.SetVector("_SpecialFlags", flags);
+            presentation.ghostMaterial.SetVector(RemoteSpecialFlagsId, flags);
             presentation.ghostMaterial = null;
         }
 

@@ -117,6 +117,7 @@ public static class AccessTools {
 }
 
 public partial class EtgMultiplayerPlugin {
+    private void TrackClientGunjurerSpin(int id, EnemyState state) { }
     private sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; public byte wizardSpinPhase; public bool wizardSpinCharmed; }
     private sealed class EnemyStatusVfx {
         public GameObject stunVfx;

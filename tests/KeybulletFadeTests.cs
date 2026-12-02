@@ -156,7 +156,19 @@ public static class SpriteOutlineManager
     { return sprite == null || !sprite.hasOutline || sprite.renderer == null ? null : sprite.renderer.sharedMaterial; }
 }
 
-public sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; public byte wizardSpinPhase; public bool wizardSpinCharmed; }
+public sealed class EnemyState
+{
+    public AIActor actor;
+    public string guid;
+    public bool displacerImage;
+    public byte wizardSpinPhase;
+    public bool wizardSpinCharmed;
+#if ENEMY_FORM_RECEIVER
+    public AIActor formActor;
+    public byte formAdapter;
+    public object formSource;
+#endif
+}
 
 #if !ENEMY_FORM_RECEIVER
 public static class EnemyFormWire { public const byte AdapterKeybullet = 6; }
@@ -166,6 +178,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void TrackClientGunjurerSpin(int id, EnemyState state) { }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly List<string> logs = new List<string>();
 #if !ENEMY_FORM_RECEIVER

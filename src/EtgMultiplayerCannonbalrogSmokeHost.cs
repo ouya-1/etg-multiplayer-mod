@@ -43,6 +43,7 @@ namespace EtgMultiplayer
             cannonbalrogSmokeEpoch = sessionEpoch;
             cannonbalrogSmokeSession = wireSessionId;
             cannonbalrogSmokeHostClock = now;
+            if (cannonbalrogSmokeCaptures.Count == 0 && cannonbalrogSmokeSender.Count == 0) return;
             if (cannonbalrogSmokePumped && cannonbalrogSmokePumpFrame == workGovernor.FrameId) return;
             cannonbalrogSmokePumped = true;
             cannonbalrogSmokePumpFrame = workGovernor.FrameId;

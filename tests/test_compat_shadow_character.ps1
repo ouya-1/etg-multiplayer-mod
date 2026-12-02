@@ -49,6 +49,9 @@ $members = @(
     Get-Members 'EtgMultiplayerMod.cs' @('MakeGhost', 'MakeFallbackGhost', 'PrefabBodyAnimator', 'DriveGhostAnimation', 'ApplyRemoteCostume', 'GhostCostume', 'ghostCostumes', 'costumeSwaps', 'ghostShips', 'shipShaders', 'shipPalettes', 'loggedPlayerStructure', 'ghostPokeLogAt', 'ghostShipLogAt', 'ghostFrameNudgeAt', 'GhostFrameNudgeSeconds', 'ghostFrameNudges', 'ApplyRemoteOverrideColor', 'remoteOverrideColorApplied', 'remoteFlatColorApplied', 'RestoreRemoteGhostFormMaterial')
     Get-Members 'EtgMultiplayerPlayerPresentation.cs' @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'FindBodySprite', 'FindBodyAnimator')
 )
+if ((Get-Source 'EtgMultiplayerMod.cs').Contains('int RemoteSpecialFlagsId =')) {
+    $members += Get-Members 'EtgMultiplayerMod.cs' @('RemoteOverrideColorId','RemoteFlatColorId','RemoteSpecialFlagsId')
+}
 
 # Run the first sendable position sample as a whole, including defaults, native-body lookup,
 # missing animation state, and frame sampling. Only transport scheduling and footers are outside it.

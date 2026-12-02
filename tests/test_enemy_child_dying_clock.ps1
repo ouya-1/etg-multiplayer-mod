@@ -9,8 +9,8 @@ if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory) -or (Test-Path -Liter
 $null = New-Item -ItemType Directory -Path $out
 $child = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildAnimator.cs'))
 $vfx = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyVfx.cs'))
-$members = foreach ($name in 'TickEnemyChildAnimator','ObserveEnemyChildren') {
-    $found = [regex]::Matches($child, '(?ms)^        private void ' + $name + '\([^)]*\).*?^        \}')
+$members = foreach ($name in 'TickEnemyChildAnimator','ObserveEnemyChildren','TrackHostEnemyChildAnimator','EnemyChildTableRetry') {
+    $found = [regex]::Matches($child, '(?ms)^        private (?:static )?\w+ ' + $name + '\([^)]*\).*?^        \}')
     if ($found.Count -ne 1) { throw "CHILD_METHOD_NOT_UNIQUE $name" }
     $found[0].Value
 }

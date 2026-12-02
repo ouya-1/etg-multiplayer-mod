@@ -7,9 +7,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private static readonly object fixtureRoom = new object();
+        private sealed class RoomHandler { }
+        private static readonly RoomHandler fixtureRoom = new RoomHandler();
         private sealed class GameDungeon { public DungeonData data = new DungeonData(); }
-        private sealed class DungeonData { public List<object> rooms = new List<object> { fixtureRoom }; }
+        private sealed class DungeonData { public List<RoomHandler> rooms = new List<RoomHandler> { fixtureRoom }; }
         private static class Dungeonator { public static class Dungeon { public static bool IsGenerating; } }
         private static EtgMultiplayerPlugin Instance;
         private static class SaveManager

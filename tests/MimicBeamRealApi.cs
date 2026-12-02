@@ -11,6 +11,7 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = WireProtocol.Revision;
         private sealed class EnemyState
         {
+            public bool hasCapturedBeam;
             public AIActor actor;
             public int floor;
             public bool visible, gunHidden;

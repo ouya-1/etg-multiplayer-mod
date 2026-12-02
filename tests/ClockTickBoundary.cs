@@ -12,6 +12,7 @@ namespace UnityEngine
     }
     public sealed class Transform { public Vector3 position; }
     public sealed class GameObject : Object { public readonly Transform transform = new Transform(); }
+    public struct Rect { }
     public struct Vector2
     {
         public float x, y;
@@ -48,7 +49,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> replicaDiscardDeadlines = new Dictionary<int, float>();
         private readonly HashSet<int> corpseGraces = new HashSet<int>();
         private bool IsClient { get { return true; } }
-        private bool EnemyReplicaParked(EnemyState state) { return false; }
+        private bool LocalGameplayViewport(out Rect bounds) { bounds = new Rect(); return false; }
+        private bool EnemyReplicaParked(EnemyState state, Rect local, bool hasViewport) { return false; }
         private void TickReplicaBodyParts() { }
         private void ApplyEnemyPresence(EnemyState state) { }
         private void ApplyEnemyBodyFrame(int id, EnemyState state, tk2dBaseSprite sprite) { }

@@ -69,6 +69,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, StatueTrailOwner> statueTrailOwners = new Dictionary<int, StatueTrailOwner>();
         private readonly Dictionary<int, StatueTrailView> statueTrailViews = new Dictionary<int, StatueTrailView>();
+        private readonly List<int> statueTrailIds = new List<int>();
         private readonly Dictionary<ushort, StatueTrailAssembler> statueTrailPending =
             new Dictionary<ushort, StatueTrailAssembler>();
         private readonly Dictionary<ushort, StatueTrailWire.Replay.Entry> statueTrailReplay =
@@ -83,21 +84,8 @@ namespace EtgMultiplayer
         private void StatueTrailFailed(Exception error)
         { if (++statueTrailErrors <= 8) LogBoth("Statue trail observation/render failed: " + error); }
 
-        // Called from TickStatueEyeGlow right after the intro sample/draw pass, so the
-        // combat trails share the same session gate and room resolution but their own
-        // independent sampling cadence, replay table and per-owner bookkeeping.
-        private void TickStatueTrailGlow(float now)
+        private void TickStatueTrailGlow(float now, RoomHandler room)
         {
-            if (!sessionStarted || !CanCreateEnemyDummies())
-            {
-                foreach (int id in new List<int>(statueTrailViews.Keys)) DestroyStatueTrailView(id);
-                statueTrailOwners.Clear();
-                statueTrailReplay.Clear();
-                statueTrailPending.Clear();
-                return;
-            }
-            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            RoomHandler room = player == null ? null : player.CurrentRoom;
             if (IsClient) { TickStatueTrailClient(now, room); return; }
             TickStatueTrailHost(now, room);
         }
@@ -131,9 +119,9 @@ namespace EtgMultiplayer
 
         private void TickStatueTrailHost(float now, RoomHandler room)
         {
-            bool due = now >= statueTrailAt;
-            if (due) statueTrailAt = now + StatueTrailWire.SampleInterval;
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            if (now < statueTrailAt) return;
+            statueTrailAt = now + StatueTrailWire.SampleInterval;
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value.actor;
                 if (actor == null || pair.Value.floor != hostFloorCounter || actor.ParentRoom != room) continue;
@@ -145,12 +133,13 @@ namespace EtgMultiplayer
                     if (statueTrailOwners.Count >= StatueTrailWire.MaxOwners) continue;
                     statueTrailOwners[pair.Key] = owner = new StatueTrailOwner { actor = actor, statue = statue };
                 }
-                if (!due) continue;
                 try { SampleStatueTrail(pair.Key, owner, now); }
                 catch (Exception error) { StatueTrailFailed(error); }
             }
-            foreach (int id in new List<int>(statueTrailOwners.Keys))
-                if (!enemyStates.ContainsKey(id) || statueTrailOwners[id].actor == null) statueTrailOwners.Remove(id);
+            statueTrailIds.Clear();
+            foreach (KeyValuePair<int, StatueTrailOwner> pair in statueTrailOwners)
+                if (!enemyStates.ContainsKey(pair.Key) || pair.Value.actor == null) statueTrailIds.Add(pair.Key);
+            foreach (int id in statueTrailIds) statueTrailOwners.Remove(id);
         }
 
         private void SampleStatueTrail(int id, StatueTrailOwner owner, float now)
@@ -517,7 +506,9 @@ namespace EtgMultiplayer
 
         private void ClearStatueTrailGlow()
         {
-            foreach (int id in new List<int>(statueTrailViews.Keys)) DestroyStatueTrailView(id);
+            statueTrailIds.Clear();
+            statueTrailIds.AddRange(statueTrailViews.Keys);
+            foreach (int id in statueTrailIds) DestroyStatueTrailView(id);
             statueTrailOwners.Clear(); statueTrailReplay.Clear(); statueTrailAt = 0;
             statueTrailPending.Clear();
             statueTrailEpoch++;

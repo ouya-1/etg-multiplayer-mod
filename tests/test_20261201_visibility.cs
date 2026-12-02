@@ -9,13 +9,19 @@ namespace UnityEngine
     {
         public void GetComponentsInChildren<T>(bool includeInactive, List<T> result) where T : Component
         { gameObject.GetComponentsInChildren(includeInactive, result); }
+        public T GetComponentInChildren<T>(bool includeInactive) where T : Component
+        {
+            List<T> matches = new List<T>();
+            gameObject.GetComponentsInChildren(includeInactive, matches);
+            return matches.Count == 0 ? null : matches[0];
+        }
         public T GetComponentInParent<T>() where T : class
         {
             GameObject.parentLookups++;
             for (Transform current = transform; current != null; current = current.parent)
             {
                 if (!current.gameObject.activeInHierarchy) continue;
-                T component = current.GetComponent<T>();
+                T component = current.gameObject.GetComponent<T>();
                 if (component != null) return component;
             }
             return null;
@@ -58,7 +64,7 @@ namespace UnityEngine
     }
     public partial class GameObject
     {
-        public static int scans, finds, parentLookups;
+        public static int scans, finds, parentLookups, gunHandComponentLookups;
         public bool activeSelf = true;
         public int activeChanges;
         public Action onEnable;
@@ -93,6 +99,7 @@ namespace UnityEngine
     }
     public class ParticleSystemRenderer : Renderer { }
     public struct Bounds { public Vector3 min; }
+    public partial struct Vector3 { public static Vector3 zero { get { return new Vector3(); } } }
 }
 
 public class GunHandController : Component { }
@@ -121,6 +128,9 @@ public partial class tk2dBaseSprite
 public sealed class VisibilitySpriteDefinition { public float centerY, extentY; }
 public partial class AIActor
 {
+    private static int nextInstanceId;
+    private readonly int instanceId = ++nextInstanceId;
+    public int GetInstanceID() { return instanceId; }
     public tk2dBaseSprite sprite;
     public GameObject ShadowObject;
     public AIShooter aiShooter;
@@ -138,6 +148,8 @@ namespace EtgMultiplayer
         private const int ReplicaPlayerBodyIgnoreMask = 1;
         private bool spawningDummy;
         private int myFloor = 2;
+        private readonly Dictionary<int, EnemyState> hostBossCandidates = new Dictionary<int, EnemyState>();
+        private bool HasLiveBosses { get { return hostBossCandidates.Count != 0; } }
         private static int visibilityChecks;
         private static void VisibilityCheck(bool condition, string message)
         {
@@ -194,7 +206,7 @@ namespace EtgMultiplayer
                 "hidden steady state constant work without renderer writes");
             VisibilityCheck(actor.sprite.depthUpdates == depths, "hidden steady state skips depth updates");
             Console.WriteLine("VISIBILITY_STEADY frames=200 renderers=" + cached.Length + " scans=0 writes=0 depthUpdates=0");
-            Time.unscaledTime = 0.5f;
+            Time.unscaledTime = state.visibilityRefreshAt;
             ApplyEnemyVisibility(state);
             VisibilityCheck(state.visibilityRenderers == cached && state.visibilityBodyRenderers == cachedBody,
                 "periodic topology probe reuses unchanged arrays");
@@ -244,12 +256,12 @@ namespace EtgMultiplayer
             ApplyEnemyVisibility(state);
             UnityEngine.Object.Destroy(nested);
             Renderer replacement = nested.gameObject.AddComponent<Renderer>();
-            Time.unscaledTime = 1.01f;
+            Time.unscaledTime = state.visibilityRefreshAt;
             ApplyEnemyVisibility(state);
             VisibilityCheck(!replacement.enabled && Array.IndexOf(state.visibilityRenderers, replacement) >= 0,
                 "same-count nested replacement refreshed");
             bodyChild.enabled = true;
-            Time.unscaledTime = 1.52f;
+            Time.unscaledTime = state.visibilityRefreshAt;
             ApplyEnemyVisibility(state);
             VisibilityCheck(!bodyChild.enabled, "child-only native enable repaired at refresh");
             state.visible = true;
@@ -261,7 +273,7 @@ namespace EtgMultiplayer
             ApplyEnemyVisibility(state);
             VisibilityCheck(bodyChild.enabled && !gun.enabled, "shooter removal refreshes body policy");
             inactiveChild.gameObject.SetActive(true);
-            Time.unscaledTime = 2.03f;
+            Time.unscaledTime = state.visibilityRefreshAt;
             ApplyEnemyVisibility(state);
             VisibilityCheck(inactiveChild.enabled, "newly active cached child restored at refresh");
             tk2dBaseSprite previousSprite = actor.sprite;
@@ -297,11 +309,11 @@ namespace EtgMultiplayer
             ApplyEnemyVisibility(reparented);
             attachment.transform.parent = hand;
             attachment.enabled = false;
-            Time.unscaledTime += 0.51f;
+            Time.unscaledTime = reparented.visibilityRefreshAt;
             ApplyEnemyVisibility(reparented);
             VisibilityCheck(!attachment.enabled, "same-count reparent under GunHand refilters ownership");
             attachment.transform.parent = branch;
-            Time.unscaledTime += 0.51f;
+            Time.unscaledTime = reparented.visibilityRefreshAt;
             ApplyEnemyVisibility(reparented);
             VisibilityCheck(attachment.enabled, "same-count reparent to body restores ownership");
             EnemyState mimic = VisibilityState(false);
@@ -315,7 +327,8 @@ namespace EtgMultiplayer
                 "Unity2017 parent lookup ignores inactive ancestors");
             ApplyEnemyVisibility(mimic);
             scans = GameObject.scans;
-            VisibilityCheck(Array.IndexOf(mimic.visibilityBodyRenderers, mimicHand) < 0
+            VisibilityCheck(mimic.visibilityHasGunHandController
+                && Array.IndexOf(mimic.visibilityBodyRenderers, mimicHand) < 0
                 && Array.IndexOf(mimic.visibilityBodyRenderers, mimicGun) < 0
                 && Array.IndexOf(mimic.visibilityBodyRenderers, mimicOutline) < 0,
                 "inactive mimic cache excludes GunHand descendants");
@@ -328,11 +341,56 @@ namespace EtgMultiplayer
             VisibilityCheck(mimic.actor.sprite.renderer.enabled && !mimicHand.enabled
                 && !mimicGun.enabled && !mimicOutline.enabled && GameObject.scans == scans,
                 "inactive cached mimic wakes without enabling separately owned weapons");
+            RunLateGunHandVisibilityChecks();
+            RunOrdinaryVisibilityChecks();
             RunVisibilityChildChecks();
             RunVisibilityDepthChecks();
             RunVisibilityBodyChecks();
             Console.WriteLine("VISIBILITY_20261201 PASS checks=" + visibilityChecks + " nativeUnityExecution=False");
         }
+        private static void RunLateGunHandVisibilityChecks()
+        {
+            EnemyState state = VisibilityState(false);
+            Renderer hand = AddVisual(state.actor.transform, "lateHand");
+            Renderer weapon = AddVisual(hand.transform, "weapon");
+            ApplyEnemyVisibility(state);
+            Renderer[] cached = state.visibilityRenderers;
+            hand.gameObject.SetActive(false);
+            hand.gameObject.AddComponent<GunHandController>();
+            Time.unscaledTime = state.visibilityRefreshAt;
+            ApplyEnemyVisibility(state);
+            VisibilityCheck(state.visibilityRenderers == cached, "late GunHand preserves the renderer inventory");
+            hand.gameObject.SetActive(true);
+            state.visible = true;
+            ApplyEnemyVisibility(state);
+            VisibilityCheck(state.actor.sprite.renderer.enabled && !hand.enabled && !weapon.enabled,
+                "late inactive GunHand keeps its weapon hidden on wake");
+        }
+
+        private static void RunOrdinaryVisibilityChecks()
+        {
+            EnemyState state = VisibilityState(false);
+            Renderer branch = AddVisual(state.actor.transform, "ordinaryBranch");
+            Renderer child = AddVisual(branch.transform, "ordinaryChild");
+            ParticleSystemRenderer particles = new GameObject("ordinaryParticles").AddComponent<ParticleSystemRenderer>();
+            particles.transform.parent = branch.transform;
+            int lookups = GameObject.gunHandComponentLookups;
+            ApplyEnemyVisibility(state);
+            VisibilityCheck(GameObject.gunHandComponentLookups == lookups,
+                "ordinary visibility skips per-renderer GunHand lookups");
+            VisibilityCheck(!branch.enabled && !child.enabled && !particles.enabled,
+                "ordinary hidden body still hides all renderers");
+            Renderer[] cachedBody = state.visibilityBodyRenderers;
+            state.visible = true;
+            Time.unscaledTime = state.visibilityRefreshAt;
+            int scans = GameObject.scans;
+            ApplyEnemyVisibility(state);
+            VisibilityCheck(GameObject.scans > scans && GameObject.gunHandComponentLookups == lookups,
+                "ordinary scheduled refresh skips per-renderer GunHand lookups");
+            VisibilityCheck(state.visibilityBodyRenderers == cachedBody && branch.enabled && child.enabled && !particles.enabled,
+                "ordinary refresh reuses body cache and restores body renderers only");
+        }
+
         private static void RunVisibilityChildChecks()
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
@@ -351,7 +409,7 @@ namespace EtgMultiplayer
             ApplyEnemyVisibility(state);
             VisibilityCheck(visibleChild.enabled && !hiddenChild.enabled, "root restore retains child hidden authority");
             VisibilityCheck(GameObject.scans == scans, "root restore uses cached child membership");
-            Time.unscaledTime = 10.6f;
+            Time.unscaledTime = state.visibilityRefreshAt;
             ApplyEnemyVisibility(state);
             VisibilityCheck(!hiddenChild.enabled, "periodic refresh retains child hidden authority");
             scans = GameObject.scans;

@@ -102,6 +102,8 @@ namespace EtgMultiplayer
         readonly Dictionary<int, AIActor> stubActors = new Dictionary<int, AIActor>();
         class EnemyState { public AIActor actor; public string guid="dragun"; public int floor = 1; public Vector2 net = new Vector2 { x = 4, y = 5 }; }
         readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        Dictionary<int, EnemyState> hostBossCandidates { get { return enemyStates; } }
+        bool HasLiveBosses { get { return hostBossCandidates.Count != 0; } }
         readonly HashSet<int> tombstones = new HashSet<int>();
         int hostFloorCounter = 1;
         bool canCreate = true;

@@ -161,6 +161,7 @@ namespace EtgMultiplayer
             corpseEntityByInstance[instance] = owner.entity;
             corpseBoundObjects[instance] = corpse;
             corpseObjectByEntity[owner.entity] = corpse;
+            bool gull = RegisterGullOutroSource(owner.entity, corpse);
             nativeCorpseOwners.Remove(owner.entity);
             for (int i = corpseClaims.Count - 1; i >= 0; i--)
                 if (corpseClaims[i].entityId == owner.entity) corpseClaims.RemoveAt(i);
@@ -168,7 +169,7 @@ namespace EtgMultiplayer
             if (++nativeCorpsesCaptured <= 32)
                 LogBoth("Native corpse captured enemy=" + owner.entity + " instance=" + instance
                     + " debris=" + (corpse.GetComponent<DebrisObject>() != null)
-                    + " gull=" + (corpse.GetComponent<GatlingGullOutroDoer>() != null));
+                    + " gull=" + gull);
         }
     }
 }
