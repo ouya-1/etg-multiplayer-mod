@@ -1,6 +1,6 @@
 # Enter the Gungeon — 4-Player Multiplayer Mod
 
-[中文说明 (Chinese README)](README.md) | [Changelog](CHANGELOG.md) | [Development Guide](DEVELOPMENT.md) | [Contributing](CONTRIBUTING.md) | [Sponsor (Afdian)](https://ifdian.net/a/ouya_1)
+[中文说明 (Chinese README)](README.md) | [Mod vs Vanilla Co-op](docs/COOP_VS_MOD.en.md) | [Changelog](CHANGELOG.md) | [Development Guide](DEVELOPMENT.md) | [Contributing](CONTRIBUTING.md) | [Sponsor (Afdian)](https://ifdian.net/a/ouya_1)
 
 An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting **up to 4 players co-op** with independent player cameras and movement. Supports **LAN / Direct IP-UDP (Recommended)** and **Steam Networking Sockets**.
 
@@ -18,6 +18,9 @@ An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting 
   - Live-verified sync for 257 enemies, multi-phase bosses, bullet-hell projectile pooling/GC optimizations, chests, shrines, NPCs, shops, goop, and personal/shared loot.
 - **Co-op Resilience & Communication**:
   - Downed-player ghost & revive flow, disconnect slot reservation with optional host pause and original-slot reconnect, quick-signal wheel (`T`), map ping (`H`), item sharing (`F`), and full English / Simplified Chinese UI.
+
+> **Curious how this mod differs from vanilla couch co-op?**  
+> Read our plain-English deep dive: [Mod vs. Vanilla Co-op & 37 Single-Player Conflict Resolutions](docs/COOP_VS_MOD.en.md) ([中文版](docs/COOP_VS_MOD.md)), covering independent cameras, scaling differences, per-player loot/currency ledgers, and how items/modes like Super Hot Watch, Clone, 14 Shrines, Bello, Parallel Punch-Out, and Personal Pause are adapted for 4 players.
 
 ---
 

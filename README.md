@@ -1,6 +1,6 @@
 # 挺进地牢四人联机 Mod (Enter the Gungeon 4-Player Multiplayer Mod)
 
-[English README](README.en.md) | [更新日志 (CHANGELOG)](CHANGELOG.md) | [开发与编译指南](DEVELOPMENT.md) | [参与贡献](CONTRIBUTING.md) | [爱发电赞助 (Sponsor)](https://ifdian.net/a/ouya_1)
+[English README](README.en.md) | [大白话机制对比 (vs 原版合作)](docs/COOP_VS_MOD.md) | [更新日志 (CHANGELOG)](CHANGELOG.md) | [开发与编译指南](DEVELOPMENT.md) | [参与贡献](CONTRIBUTING.md) | [爱发电赞助 (Sponsor)](https://ifdian.net/a/ouya_1)
 
 让《挺进地牢》（*Enter the Gungeon*）从原版的单人 / 本地同屏双人，扩展为支持**最多 4 名玩家协同联机**的开源 Mod（MIT 协议）。支持**局域网 / IP 直连（首选推荐）**与 **Steam 在线联机**，每位玩家拥有独立视角与走位空间，一起探索地牢、分工迎战 Boss 与分配战利品。
 
@@ -21,6 +21,9 @@
   - **倒地与救援**：队友阵亡后进入幽灵状态，支持队友协作救援复活。
   - **掉线保座与重连**：已开局队友意外掉线后自动保留原席位，房主可选择**暂停等待**或继续推进，掉线玩家可重连回原席位。
   - **无麦快捷沟通**：内置快捷信号轮盘、地图标点、道具分享提示与完整的简体中文 / 英文双语界面。
+
+> **想了解联机 Mod 和原版双人合作到底有什么区别？**  
+> 我们整理了一篇大白话对比指南：[《联机 Mod vs 原版双人合作：底层机制与 37 类单人冲突化解》](docs/COOP_VS_MOD.md)（[English](docs/COOP_VS_MOD.en.md)），用通俗例子讲清了独立视角、数值倍率、经济账本，以及澡堂表、克隆体、14 种神龛、Bello 商店、鼠王并行拳击、个人暂停等单人机制在多人下的全部改造。
 
 ---
 
