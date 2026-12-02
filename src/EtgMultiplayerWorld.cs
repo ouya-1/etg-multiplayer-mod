@@ -549,6 +549,7 @@ namespace EtgMultiplayer
                 || type == MsgCoinAdopt || type == MsgCoinResult
                 || type == MsgCoinGrant || type == MsgCoinGrantAck || type == MsgCoinLedger
                 || type == MsgCoinBaseline
+                || type == PersonalCoinRules.MsgCoinPersonalCredit
                 // Goop primitives, the negotiated definition table, journal
                 // requests and the cell baseline are all floor state (G/R4).
                 || type == MsgGoopOps || type == MsgGoopRequest
@@ -1028,6 +1029,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgCoinClaim) HandleCoinClaim(packet, connection);
             else if (packet[4] == MsgCoinAnnounce) HandleCoinAnnounce(packet, connection);
             else if (packet[4] == MsgCoinGrantAck) HandleCoinGrantAck(packet, connection);
+            else if (packet[4] == PersonalCoinRules.MsgCoinPersonalCredit) HandleCoinPersonalCredit(packet, connection);
             else if (packet[4] == MsgPickupClaim) HandlePickupClaim(packet, source);
             else if (packet[4] == MsgPickupAck) HandlePickupAck(packet, source);
             else if (packet[4] == MsgNpcTradeRequest) HandleNpcTradeRequest(packet, source);

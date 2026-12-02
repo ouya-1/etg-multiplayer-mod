@@ -8,6 +8,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class ProbeWindowNative {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] private struct MonitorInfo {
@@ -34,6 +35,43 @@ public static class ProbeWindowNative {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    private delegate bool WindowCallback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int maxCount);
+    [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr window);
+    public static IntPtr FindProcessWindowHandle(uint processId) {
+        if (processId == 0) return IntPtr.Zero;
+        IntPtr bestUnity = IntPtr.Zero;
+        long bestUnityArea = 0;
+        IntPtr bestTitled = IntPtr.Zero;
+        long bestTitledArea = 0;
+        StringBuilder className = new StringBuilder(128);
+        WindowCallback callback = delegate(IntPtr window, IntPtr data) {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != processId) return true;
+            if (!IsWindowVisible(window)) return true;
+            Rect client;
+            if (!GetClientRect(window, out client) || client.Right <= 0 || client.Bottom <= 0) return true;
+            long area = (long)client.Right * (long)client.Bottom;
+            className.Length = 0;
+            int classLen = GetClassName(window, className, className.Capacity);
+            if (classLen > 0 && string.Equals(className.ToString(), "UnityWndClass", StringComparison.OrdinalIgnoreCase)) {
+                if (area > bestUnityArea) {
+                    bestUnity = window;
+                    bestUnityArea = area;
+                }
+                return true;
+            }
+            if (GetWindowTextLength(window) > 0 && area > bestTitledArea) {
+                bestTitled = window;
+                bestTitledArea = area;
+            }
+            return true;
+        };
+        EnumWindows(callback, IntPtr.Zero);
+        return bestUnity != IntPtr.Zero ? bestUnity : bestTitled;
+    }
     public static Display[] Displays() {
         List<Display> displays = new List<Display>();
         Exception failure = null;
@@ -305,9 +343,20 @@ function Get-ProbeWindowCell {
         clientHeight=$(if ($isLarge) { [int]$Grid.largeClientHeight } else { [int]$Grid.clientHeight })
     }
 }
+function Get-ProbeProcessWindowHandle {
+    param($Process)
+    if ($null -eq $Process) { return [IntPtr]::Zero }
+    try {
+        if ([ProbeWindowNative].GetMethod('FindProcessWindowHandle')) {
+            $resolved = [ProbeWindowNative]::FindProcessWindowHandle([uint32]$Process.Id)
+            if ($resolved -ne [IntPtr]::Zero) { return $resolved }
+        }
+    } catch { }
+    return $Process.MainWindowHandle
+}
 function Get-ProbeWindowEvidence {
     param($Process, [int]$Index, $Grid)
-    $handle = $Process.MainWindowHandle
+    $handle = Get-ProbeProcessWindowHandle -Process $Process
     if ($handle -eq [IntPtr]::Zero) { return $null }
     $previous = [ProbeWindowNative]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
     if ($previous -eq [IntPtr]::Zero) { throw 'Unable to inspect physical window bounds.' }
@@ -344,7 +393,7 @@ function Get-ProbeWindowState {
     if ($null -eq $Process) { return $null }
     try {
         if ($Process.HasExited) { return $null }
-        $handle = $Process.MainWindowHandle
+        $handle = Get-ProbeProcessWindowHandle -Process $Process
         if ($handle -eq [IntPtr]::Zero) { return $null }
         $previous = [ProbeWindowNative]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
         if ($previous -eq [IntPtr]::Zero) { return $null }

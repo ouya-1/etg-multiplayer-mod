@@ -753,6 +753,7 @@ namespace EtgMultiplayer
             0x44, // MsgCoinGrantAck
             0x45, // MsgCoinLedger
             0x4B, // MsgCoinBaseline (R3: income + live-coin install)
+            0x1C, // MsgCoinPersonalCredit (owner-only spilled coin return + ACK)
             0x50, // MsgPickupDrop
             0x53, // MsgPickupRemove
             0x54, // MsgSettlement
