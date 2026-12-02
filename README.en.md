@@ -1,6 +1,6 @@
 # Enter the Gungeon — 4-Player Multiplayer Mod
 
-[中文说明 (Chinese README)](README.md) | [Changelog](CHANGELOG.md) | [Development Guide](DEVELOPMENT.md) | [Contributing](CONTRIBUTING.md)
+[中文说明 (Chinese README)](README.md) | [Changelog](CHANGELOG.md) | [Development Guide](DEVELOPMENT.md) | [Contributing](CONTRIBUTING.md) | [Sponsor (Afdian)](https://ifdian.net/a/ouya_1)
 
 An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting **up to 4 players co-op** with independent player cameras and movement. Supports **LAN / Direct IP-UDP (Recommended)** and **Steam Networking Sockets**.
 
@@ -79,6 +79,16 @@ Current version: **`v0.388.2`** (`compat=388` / `wire=255`).
 | `V` | Cycle Overlapping Pickups |
 | `T` | Open Quick-Signal Wheel |
 | `H` | Ping Location / Minimap |
+
+---
+
+## Support & Sponsorship
+
+If this mod brings fun co-op sessions to you and your friends, consider supporting ongoing development and live playtesting on Afdian:
+
+[![Sponsor on Afdian](https://img.shields.io/badge/Afdian-Sponsor-946ce6?style=for-the-badge)](https://ifdian.net/a/ouya_1)
+
+- Afdian: https://ifdian.net/a/ouya_1
 
 ---
 

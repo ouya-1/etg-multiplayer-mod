@@ -1,6 +1,6 @@
 # 挺进地牢四人联机 Mod (Enter the Gungeon 4-Player Multiplayer Mod)
 
-[English README](README.en.md) | [更新日志 (CHANGELOG)](CHANGELOG.md) | [开发与编译指南](DEVELOPMENT.md) | [参与贡献](CONTRIBUTING.md)
+[English README](README.en.md) | [更新日志 (CHANGELOG)](CHANGELOG.md) | [开发与编译指南](DEVELOPMENT.md) | [参与贡献](CONTRIBUTING.md) | [爱发电赞助 (Sponsor)](https://ifdian.net/a/ouya_1)
 
 让《挺进地牢》（*Enter the Gungeon*）从原版的单人 / 本地同屏双人，扩展为支持**最多 4 名玩家协同联机**的开源 Mod（MIT 协议）。支持**局域网 / IP 直连（首选推荐）**与 **Steam 在线联机**，每位玩家拥有独立视角与走位空间，一起探索地牢、分工迎战 Boss 与分配战利品。
 
@@ -125,6 +125,16 @@
 - `assets/` / `docs/` — 原创大厅 UI 资源、架构图与分析文档
 
 如需从源码编译或参与代码贡献，请阅读 [开发与编译指南 (DEVELOPMENT.md)](DEVELOPMENT.md) 与 [参与贡献 (CONTRIBUTING.md)](CONTRIBUTING.md)。
+
+---
+
+## 支持与赞助 (Sponsor)
+
+如果这个 Mod 为你和朋友带来了欢乐，欢迎通过爱发电请作者喝杯咖啡，支持项目持续维护与实机测试：
+
+[![爱发电赞助](https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%E4%BD%9C%E8%80%85-946ce6?style=for-the-badge)](https://ifdian.net/a/ouya_1)
+
+- 爱发电主页：https://ifdian.net/a/ouya_1
 
 ---
 
