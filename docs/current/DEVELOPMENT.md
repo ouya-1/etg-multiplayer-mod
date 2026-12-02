@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Path build -Force | Out-Null
 .\build_and_run.ps1 -BuildOnly
 ```
 
-`BuildOnly` 只编译托管插件，不需要先有原生桥，不部署或启动游戏。默认 Sockets 候选的 Steam 运行则需要同版 x64 桥和 stamp；手动安装不能只复制插件 DLL。用 `-etgm-steam-backend p2p` 的回退须全队重启，只用于好友房，不能作为缺桥时的自动替代。见[仓库首页的候选安装说明](../../README.md)。正式部署和游戏运行是独立动作，不复用旧一次性部署许可。
+`BuildOnly` 只编译托管插件，不需要先有原生桥，不部署或启动游戏。构建脚本支持通过 `-PublicizedAssemblyCSharp` 引用社区 Publicized `Assembly-CSharp.dll`（缺失时自动用 `Mono.Cecil` 生成可移植去私有化副本到 `build/publicized/Assembly-CSharp.dll`，配合 `IgnoresAccessChecksTo` 与 `-unsafe+` 编译）。默认 Sockets 候选的 Steam 运行则需要同版 x64 桥和 stamp；手动安装不能只复制插件 DLL。用 `-etgm-steam-backend p2p` 的回退须全队重启，只用于好友房，不能作为缺桥时的自动替代。见[仓库首页的候选安装说明](../../README.md)与[协作审查/去反射/实机与发版工作流](WORKFLOW_PLAYBOOK.md)。正式部署和游戏运行是独立动作，不复用旧一次性部署许可。
 
 隔离工作树或需避免共享构建输出时，从实际游戏目录中的主仓调用：
 

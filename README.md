@@ -27,6 +27,7 @@
 | 按需文档 | 内容 |
 |---|---|
 | [开发验证](docs/current/DEVELOPMENT.md) | 构建、测试与本地依赖 |
+| [开发与发版工作流](docs/current/WORKFLOW_PLAYBOOK.md) | 多 Agent 审校、Publicized 去反射、双开实机与发版 SOP |
 | [Gitea协作](docs/current/GITEA_WORKFLOW.md) | API、明确路径提交与同步 |
 | [文档导航](docs/README.md) | 专题与授权入口 |
 | [Git历史](docs/history/INDEX.md) | 已退役文档与旧接续，只读查询 |
