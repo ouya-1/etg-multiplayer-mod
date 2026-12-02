@@ -11,8 +11,8 @@ namespace EtgMultiplayer
 {
     public sealed class NpcDoctorSprite : tk2dSprite
     {
-        protected override void UpdateCollider() { }
-        protected override void CreateCollider() { }
+        public override void UpdateCollider() { }
+        public override void CreateCollider() { }
     }
 
     public partial class EtgMultiplayerPlugin

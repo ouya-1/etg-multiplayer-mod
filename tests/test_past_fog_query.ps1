@@ -22,7 +22,7 @@ class PastLabMarineController : Component { }
 class Transform { public string name; public Transform root { get { return this; } } }
 class DimensionFogController {
     public Transform transform = new Transform(); public object gameObject { get { return this; } }
-    public float radius, targetRadius; private int m_state;
+    public float radius, targetRadius; public int m_state;
     public DimensionFogController(string name, float r, float t, int state) { transform.name=name; radius=r; targetRadius=t; m_state=state; }
 }
 namespace UnityEngine { static class Object {

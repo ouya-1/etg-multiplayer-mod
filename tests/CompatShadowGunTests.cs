@@ -51,10 +51,10 @@ namespace UnityEngine {
     public struct Quaternion { public static Quaternion identity; }
     public struct Color32 { public byte r,g,b,a; }
     public struct Vector2 { public float x,y; public static Vector2 zero; public Vector2(float x,float y){this.x=x;this.y=y;} public float sqrMagnitude {get{return x*x+y*y;}} public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);} }
-    public class Transform { public Transform parent; public Quaternion localRotation; public Vector3 localPosition,position; }
+    public class Transform { public GameObject gameObject; public Transform parent; public Quaternion localRotation; public Vector3 localPosition,position; }
     public class GameObject {
         public Gun gun; public bool activeSelf=true; public bool activeInHierarchy = true; public readonly Transform transform = new Transform();
-        public GameObject(string name="") {} public void SetActive(bool active){activeSelf=active;}
+        public GameObject(string name="") { transform.gameObject = this; } public void SetActive(bool active){activeSelf=active;}
         public T[] GetComponentsInChildren<T>(bool inactive) where T:class {return new T[]{gun.sprite.renderer as T};}
         public T GetComponent<T>() where T:class { return gun as T; }
     }
@@ -183,7 +183,7 @@ public class PlayerController : GameActor {
     public Gun CurrentGun { get { return inventory.m_currentGun; } }
     public Gun CurrentSecondaryGun { get { return inventory.m_currentSecondaryGun; } }
     public void DoVibration(){} public void DoScreenShakeVibration(){} public void DoSustainedVibration(){}
-    public tk2dBaseSprite sprite; public SpeculativeRigidbody specRigidbody;
+    public tk2dBaseSprite sprite; public SpeculativeRigidbody specRigidbody; public RoomHandler m_currentRoom;
 }
 public class PlayerSpaceshipController : PlayerController { }
 public class EnemyDatabaseEntry { public string myGuid = "enemy"; }

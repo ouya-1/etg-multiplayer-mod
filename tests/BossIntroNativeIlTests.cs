@@ -32,10 +32,7 @@ internal static class BossIntroNativeIlTests
     }
     private static bool ReadsReadiness(MethodDefinition method)
     {
-        return method.Body.Instructions.Any(i => Field(i, Code.Ldsfld, "BossTwinIntroInitialized"))
-            && method.Body.Instructions.Any(i => Call(i, "GetValue"))
-            && method.Body.Instructions.Any(i => i.OpCode.Code == Code.Unbox_Any
-                && ((TypeReference)i.Operand).FullName == "System.Boolean");
+        return method.Body.Instructions.Any(i => Field(i, Code.Ldfld, "m_initialized"));
     }
     private static void Dump(StreamWriter writer, MethodDefinition method)
     { writer.WriteLine(method.FullName); foreach (var i in method.Body.Instructions) writer.WriteLine(i); }
@@ -83,7 +80,7 @@ internal static class BossIntroNativeIlTests
                 Check(ReadsReadiness(select), "product reads native readiness");
                 Check(Array.FindIndex(code, i => Call(i, "ChangeToVisibility")) >= 0
                     && Array.FindIndex(code, i => Call(i, "ChangeToVisibility"))
-                        < Array.FindIndex(code, i => Call(i, "GetValue")),
+                        < Array.FindIndex(code, i => Field(i, Code.Ldfld, "m_initialized")),
                     "visibility preparation precedes readiness read in selector");
                 Check(!code.Any(i => Call(i, "SetValue") || Call(i, "Update") || Call(i, "StartIntro")
                     || Field(i, Code.Stfld, "m_initialized")),
@@ -121,7 +118,7 @@ internal static class BossIntroNativeIlTests
                 var initialized = update.Body.Instructions.First(i => Field(i, Code.Stfld, "m_initialized"));
                 initialized.OpCode = OpCodes.Nop; initialized.Operand = null;
                 Check(!NativeReadyAfterBindings(update), "missing native readiness write mutation rejected");
-                var read = select.Body.Instructions.First(i => Call(i, "GetValue"));
+                var read = select.Body.Instructions.First(i => Field(i, Code.Ldfld, "m_initialized"));
                 read.OpCode = OpCodes.Nop; read.Operand = null;
                 Check(!ReadsReadiness(select), "missing readiness read mutation rejected");
             }

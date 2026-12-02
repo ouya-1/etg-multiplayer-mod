@@ -163,7 +163,6 @@ namespace EtgMultiplayer
         }
         private const byte EnvironmentTrap = 6, EnvironmentTriggered = 5;
         private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
-        private static readonly FieldInfo NativeHangingHasFallen = typeof(HangingObjectController).GetField("m_hasFallen");
         private long hangingTriggerPublishes;
         private static int EnvironmentId(byte kind, HangingObjectController h) { return h.id; }
         private void EnvironmentLogThrottled(string a, string b) { }

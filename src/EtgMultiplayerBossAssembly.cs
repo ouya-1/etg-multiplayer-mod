@@ -25,14 +25,6 @@ namespace EtgMultiplayer
         private int localBossBoardingKey;
         private long bossBoardingsApplied;
         private long bossAssemblyIntrosStarted;
-        private static readonly System.Reflection.FieldInfo BossAssemblyIntroRoom =
-            AccessTools.Field(typeof(GenericIntroDoer), "m_room");
-        private static readonly System.Reflection.FieldInfo BossTwinIntroInitialized =
-            AccessTools.Field(typeof(BulletBrosIntroDoer), "m_initialized");
-        private static readonly System.Reflection.FieldInfo DraGunRoomField =
-            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room");
-        private static readonly System.Reflection.FieldInfo DraGunControllerField =
-            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_dragunController");
 
         private sealed class BossAssembly
         {
@@ -113,16 +105,16 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin p = Instance;
             if (p == null || !p.sessionStarted || !p.IsClient || __instance == null || __instance.DraGunKilled) return;
-            RoomHandler room = DraGunRoomField.GetValue(__instance) as RoomHandler;
+            RoomHandler room = __instance.m_room;
             if (room == null) return;
-            DraGunController ctrl = DraGunControllerField.GetValue(__instance) as DraGunController;
+            DraGunController ctrl = __instance.m_dragunController;
             if (ctrl == null)
             {
                 List<DraGunController> controllers = room.GetComponentsAbsoluteInRoom<DraGunController>();
                 if (controllers != null && controllers.Count > 0)
                 {
                     ctrl = controllers[0];
-                    DraGunControllerField.SetValue(__instance, ctrl);
+                    __instance.m_dragunController = ctrl;
                 }
             }
             if (ctrl != null && !ctrl.HasDoneIntro && (p.clientBossIntro || p.bossCombatViewLeaseApplied || p.HasActiveBossFrameInRoom(room)))
@@ -158,21 +150,19 @@ namespace EtgMultiplayer
         {
             yield return null;
             if (placeable == null) yield break;
-            RoomHandler room = (RoomHandler)AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room").GetValue(placeable);
+            RoomHandler room = placeable.m_room;
             while (room == null && placeable != null)
             {
                 yield return null;
-                room = (RoomHandler)AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room").GetValue(placeable);
+                room = placeable.m_room;
             }
             if (placeable == null) yield break;
             List<DraGunController> controllers = room.GetComponentsAbsoluteInRoom<DraGunController>();
             // Native Update already rebinds a missing controller. Start must still
             // initialize the bridge/bounds when the authoritative boss has not arrived.
-            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_dragunController")
-                .SetValue(placeable, controllers.Count == 0 ? null : controllers[0]);
-            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_deathBridge")
-                .SetValue(placeable, placeable.GetComponentInChildren<MovingPlatform>());
-            AccessTools.Method(typeof(DraGunRoomPlaceable), "FindPitBounds").Invoke(placeable, null);
+            placeable.m_dragunController = controllers.Count == 0 ? null : controllers[0];
+            placeable.m_deathBridge = placeable.GetComponentInChildren<MovingPlatform>();
+            placeable.FindPitBounds();
         }
 
         private BossAssembly GetBossAssembly(RoomHandler room)
@@ -260,15 +250,8 @@ namespace EtgMultiplayer
             AIActor actor = intro.GetComponent<AIActor>();
             if (actor != null) return actor.ParentRoom;
             GenericIntroDoer generic = intro as GenericIntroDoer;
-            return generic != null ? (RoomHandler)BossAssemblyIntroRoom.GetValue(generic) : null;
+            return generic != null ? generic.m_room : null;
         }
-
-        private static readonly System.Reflection.FieldInfo HeliBehaviorTimerField =
-            AccessTools.Field(typeof(HelicopterSeekTargetBehavior), "m_timer");
-        private static readonly System.Reflection.FieldInfo HeliBehaviorIsMovingField =
-            AccessTools.Field(typeof(HelicopterSeekTargetBehavior), "m_isMoving");
-        private static readonly System.Reflection.FieldInfo HeliBehaviorDeltaTimeField =
-            AccessTools.Field(typeof(BehaviorBase), "m_deltaTime");
 
         public static bool HelicopterSeekTargetUpdatePrefix(HelicopterSeekTargetBehavior __instance,
             ref BehaviorResult __result, AIActor ___m_aiActor)
@@ -310,11 +293,9 @@ namespace EtgMultiplayer
                 }
             }
 
-            object dtObj = HeliBehaviorDeltaTimeField != null ? HeliBehaviorDeltaTimeField.GetValue(__instance) : null;
-            float dt = dtObj is float ? (float)dtObj : BraveTime.DeltaTime;
-            object tObj = HeliBehaviorTimerField != null ? HeliBehaviorTimerField.GetValue(__instance) : null;
-            float timer = tObj is float ? (float)tObj + dt : dt;
-            if (HeliBehaviorTimerField != null) HeliBehaviorTimerField.SetValue(__instance, timer);
+            float dt = __instance.m_deltaTime;
+            float timer = __instance.m_timer + dt;
+            __instance.m_timer = timer;
 
             Vector2 unitBottomLeft = bossRoom.area.UnitBottomLeft;
             float localOffsetY = Mathf.Max(0f, maxTargetY - unitBottomLeft.y);
@@ -331,7 +312,7 @@ namespace EtgMultiplayer
                 if (__instance.MaxSpeed >= 0f && vel.magnitude > __instance.MaxSpeed)
                     vel = __instance.MaxSpeed * vel.normalized;
             }
-            if (HeliBehaviorIsMovingField != null) HeliBehaviorIsMovingField.SetValue(__instance, true);
+            __instance.m_isMoving = true;
             ___m_aiActor.OverridePathVelocity = vel;
             __result = BehaviorResult.Continue;
             return false;
@@ -361,8 +342,7 @@ namespace EtgMultiplayer
                 // #9: If a client already engaged/damaged Agunim on R&G Dept (4.5 floor)
                 // before the host walked in, do not keep the boss frozen indefinitely.
                 GenericIntroDoer genIntro = ___m_aiActor.GetComponent<GenericIntroDoer>();
-                bool genRunning = genIntro != null && GenericIntroIsRunningField != null
-                    && (bool)GenericIntroIsRunningField.GetValue(genIntro);
+                bool genRunning = genIntro != null && genIntro.m_isRunning;
                 bool walkedIn = genIntro != null && GenericIntroWalkInField != null
                     && (bool)GenericIntroWalkInField.GetValue(genIntro);
                 if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth()
@@ -659,7 +639,7 @@ namespace EtgMultiplayer
                 }
                 BulletBrosIntroDoer twins = actor.GetComponent<BulletBrosIntroDoer>();
                 if (twins != null && (!twins.enabled || !twins.gameObject.activeInHierarchy
-                    || BossTwinIntroInitialized == null || !(bool)BossTwinIntroInitialized.GetValue(twins)))
+                    || !twins.m_initialized))
                     twinsReady = false;
             }
             if (!twinsReady) return null;

@@ -10,13 +10,6 @@ namespace EtgMultiplayer
     {
         private const byte MsgMeduziProjectileVisual = MeduziPresentationWire.ProjectileMessage;
         private const int MeduziProjectileVisualLimit = 512;
-        private static readonly FieldInfo ArcCenter = AccessTools.Field(typeof(BulletArcLightningController), "m_center");
-        private static readonly FieldInfo ArcVelocity = AccessTools.Field(typeof(BulletArcLightningController), "m_velocity");
-        private static readonly FieldInfo ArcRadius = AccessTools.Field(typeof(BulletArcLightningController), "m_currentRadius");
-        private static readonly FieldInfo ArcStart = AccessTools.Field(typeof(BulletArcLightningController), "m_startAngle");
-        private static readonly FieldInfo ArcEnd = AccessTools.Field(typeof(BulletArcLightningController), "m_endAngle");
-        private static readonly MethodInfo ArcDraw = AccessTools.Method(typeof(BulletArcLightningController), "UpdateRendering");
-        private static readonly MethodInfo ArcRetire = AccessTools.Method(typeof(BulletArcLightningController), "OnDespawned");
         private readonly Dictionary<uint, uint> meduziProjectileSequences = new Dictionary<uint, uint>();
         private readonly Dictionary<uint, byte[]> meduziProjectilePending = new Dictionary<uint, byte[]>();
         private readonly Dictionary<uint, byte[]> meduziProjectileLatest = new Dictionary<uint, byte[]>();
@@ -72,7 +65,7 @@ namespace EtgMultiplayer
         public static void MeduziArcInitializePostfix(BulletArcLightningController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || plugin.meduziArcReplayDepth > 0 || __instance == null || ArcRadius == null) return;
+            if (plugin == null || !plugin.hosting || plugin.meduziArcReplayDepth > 0 || __instance == null) return;
             Projectile projectile = __instance.GetComponent<Projectile>(); uint id;
             if (projectile == null) return;
             if (plugin.hostProjectileIds.TryGetValue(projectile, out id))
@@ -83,17 +76,17 @@ namespace EtgMultiplayer
 
         private void CaptureMeduziProjectileVisual(uint id, Projectile projectile)
         {
-            if (!hosting || projectile == null || ArcRadius == null) return;
+            if (!hosting || projectile == null) return;
             BulletArcLightningController arc = projectile.GetComponent<BulletArcLightningController>();
             if (arc == null) return;
             byte[] old;
-            float radius = (float)ArcRadius.GetValue(arc);
+            float radius = arc.m_currentRadius;
             if (meduziProjectileLatest.TryGetValue(id, out old) && old[16] == MeduziPresentationWire.ProjectileArc
                 && Mathf.Abs(BitConverter.ToSingle(old, 32) - radius) < 0.125f) return;
             SendMeduziProjectileVisual(id, MeduziPresentationWire.ProjectileArc, 0,
-                ((Vector2)ArcCenter.GetValue(arc)).x, ((Vector2)ArcCenter.GetValue(arc)).y,
-                (float)ArcVelocity.GetValue(arc), radius, (float)ArcStart.GetValue(arc),
-                (float)ArcEnd.GetValue(arc), Mathf.Max(0f, radius / Mathf.Max(0.01f, (float)ArcVelocity.GetValue(arc))));
+                arc.m_center.x, arc.m_center.y,
+                arc.m_velocity, radius, arc.m_startAngle,
+                arc.m_endAngle, Mathf.Max(0f, radius / Mathf.Max(0.01f, arc.m_velocity)));
         }
 
         private void SendMeduziProjectileVisual(uint id, byte kind, byte reset,
@@ -168,16 +161,15 @@ namespace EtgMultiplayer
                     arc.Initialize(new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24)),
                         BitConverter.ToSingle(packet, 28), "Meduzi", BitConverter.ToSingle(packet, 36),
                         BitConverter.ToSingle(packet, 40), BitConverter.ToSingle(packet, 32));
-                ArcCenter.SetValue(arc, new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24)));
-                ArcVelocity.SetValue(arc, BitConverter.ToSingle(packet, 28));
-                ArcStart.SetValue(arc, BitConverter.ToSingle(packet, 36));
-                ArcEnd.SetValue(arc, BitConverter.ToSingle(packet, 40));
+                arc.m_center = new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24));
+                arc.m_velocity = BitConverter.ToSingle(packet, 28);
+                float startAngle = BitConverter.ToSingle(packet, 36);
+                arc.m_startAngle = startAngle;
                 // Native Initialize normalizes a wrapped interval into a positive angular span.
                 // Do the same on subsequent packets, where Initialize must not recreate the line.
-                float startAngle = BitConverter.ToSingle(packet, 36);
                 float endAngle = BitConverter.ToSingle(packet, 40);
                 while (endAngle < startAngle) endAngle += 360f;
-                ArcEnd.SetValue(arc, endAngle);
+                arc.m_endAngle = endAngle;
                 meduziArcAge[id] = BitConverter.ToSingle(packet, 44);
             }
             catch (Exception exception)
@@ -216,19 +208,19 @@ namespace EtgMultiplayer
                     continue;
                 }
                 BulletArcLightningController arc = state.projectile.GetComponent<BulletArcLightningController>();
-                if (arc == null || ArcVelocity == null) continue;
+                if (arc == null) continue;
                 float delta = BraveTime.DeltaTime;
                 float age;
                 if (meduziArcAge.TryGetValue(id, out age)) meduziArcAge[id] = age + delta;
-                meduziArcRadius[id] = radius + delta * (float)ArcVelocity.GetValue(arc);
+                meduziArcRadius[id] = radius + delta * arc.m_velocity;
                 DrawMeduziArc(id, arc);
             }
         }
 
         private void DrawMeduziArc(uint id, BulletArcLightningController arc)
         {
-            if (ArcRadius == null || ArcDraw == null || arc == null) return;
-            try { ArcRadius.SetValue(arc, meduziArcRadius[id]); ArcDraw.Invoke(arc, null); }
+            if (arc == null) return;
+            try { arc.m_currentRadius = meduziArcRadius[id]; arc.UpdateRendering(); }
             catch (Exception exception) { if (meduziArcLogs.Add(id)) LogBoth("meduzi arc render failed: " + exception); }
         }
 
@@ -242,12 +234,12 @@ namespace EtgMultiplayer
             if (!meduziArcProjectiles.ContainsKey(id) && !meduziArcRadius.ContainsKey(id)) return;
             BulletArcLightningController arc = projectile.GetComponent<BulletArcLightningController>();
             meduziArcRadius.Remove(id); meduziArcAge.Remove(id); meduziArcProjectiles.Remove(id);
-            if (arc == null || ArcRetire == null) return;
+            if (arc == null) return;
             // This is the projectile's own visual retirement, not a separately fabricated effect.
             // Native OnDespawned zeroes/destroys the LineRenderer and controller. Damage remains
             // owned by the authority; disabling Update never adds a second collision source.
             arc.enabled = false;
-            try { ArcRetire.Invoke(arc, null); }
+            try { arc.OnDespawned(); }
             catch (Exception exception) { LogBoth("meduzi arc retire failed id=" + id + ": " + exception.Message); }
         }
 

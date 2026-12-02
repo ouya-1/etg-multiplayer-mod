@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$BuildOnly,
     [switch]$DeployOnly,
     # 原生存储隔离仍未验收；部署/启动按 docs/current/NATIVE_TEST_AUTHORIZATION.md 的长期授权执行。
@@ -6,7 +6,8 @@ param(
     [switch]$UserAuthorizedLive,
     [switch]$SaveProtectionWaived,
     # Only -BuildOnly can read installation references from outside this checkout.
-    [string]$BuildGameRoot
+    [string]$BuildGameRoot,
+    [string]$PublicizedAssemblyCSharp
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,66 @@ $src = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.c
     Sort-Object Name | ForEach-Object { $_.FullName })
 $managed = Join-Path $root 'EtG_Data\Managed'
 
+$defaultPublicized = 'C:\workbase\挺进地牢mod开发社区推荐工具\publicized-dll\Assembly-CSharp.dll'
+$assemblyCSharpRef = if ($PublicizedAssemblyCSharp) {
+    $PublicizedAssemblyCSharp
+} elseif ($env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP) {
+    $env:ETGM_PUBLICIZED_ASSEMBLY_CSHARP
+} elseif (Test-Path -LiteralPath $defaultPublicized -PathType Leaf) {
+    $defaultPublicized
+} else {
+    $rawAsmPath = Join-Path $managed 'Assembly-CSharp.dll'
+    $pubDir = Join-Path $PSScriptRoot 'build\publicized'
+    $pubAsmPath = Join-Path $pubDir 'Assembly-CSharp.dll'
+    $pubStampPath = $pubAsmPath + '.stamp'
+    $rawInfo = Get-Item -LiteralPath $rawAsmPath
+    $wantStamp = "$($rawInfo.Length):$($rawInfo.LastWriteTimeUtc.Ticks)"
+    $haveStamp = if (Test-Path -LiteralPath $pubStampPath -PathType Leaf) {
+        (Get-Content -LiteralPath $pubStampPath -Raw).Trim()
+    } else { '' }
+    if (-not (Test-Path -LiteralPath $pubAsmPath -PathType Leaf) -or $haveStamp -cne $wantStamp) {
+        New-Item -ItemType Directory -Force -Path $pubDir | Out-Null
+        $cecilPath = Join-Path $root 'BepInEx\core\Mono.Cecil.dll'
+        Add-Type -Path $cecilPath
+        $resolver = New-Object Mono.Cecil.DefaultAssemblyResolver
+        $resolver.AddSearchDirectory($managed)
+        $readerParams = New-Object Mono.Cecil.ReaderParameters
+        $readerParams.AssemblyResolver = $resolver
+        $asmDef = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($rawAsmPath, $readerParams)
+        try {
+            $queue = New-Object 'System.Collections.Generic.Queue[Mono.Cecil.TypeDefinition]'
+            foreach ($t in $asmDef.MainModule.Types) { $queue.Enqueue($t) }
+            while ($queue.Count -gt 0) {
+                $td = $queue.Dequeue()
+                if ($td.IsNested) {
+                    if ($td.IsNestedPrivate -or $td.IsNestedFamily -or $td.IsNestedAssembly -or $td.IsNestedFamilyOrAssembly -or $td.IsNestedFamilyAndAssembly) {
+                        $td.IsNestedPublic = $true
+                    }
+                } elseif (-not $td.IsPublic) {
+                    $td.IsPublic = $true
+                }
+                foreach ($nt in $td.NestedTypes) { $queue.Enqueue($nt) }
+                $eventNames = New-Object 'System.Collections.Generic.HashSet[string]'
+                foreach ($ev in $td.Events) { [void]$eventNames.Add($ev.Name) }
+                foreach ($fd in $td.Fields) {
+                    if (-not $fd.IsPublic -and -not $eventNames.Contains($fd.Name)) { $fd.IsPublic = $true }
+                }
+                foreach ($md in $td.Methods) {
+                    if (-not $md.IsPublic) { $md.IsPublic = $true }
+                }
+            }
+            $asmDef.Write($pubAsmPath)
+        } finally {
+            $asmDef.Dispose()
+        }
+        [IO.File]::WriteAllText($pubStampPath, $wantStamp)
+    }
+    $pubAsmPath
+}
+if (-not (Test-Path -LiteralPath $assemblyCSharpRef -PathType Leaf)) {
+    throw "Publicized Assembly-CSharp.dll not found: $assemblyCSharpRef"
+}
+
 # 注意: UnityEngine.JsonUtility 位于引擎的独立模块程序集（不是 CoreModule），
 # 掉落物信息卡文案的 JSON 装载/默认模板写出需要它（src/EtgMultiplayerDropInfoText.cs）。
 $references = @(
@@ -38,7 +99,7 @@ $references = @(
     "$managed\System.Core.dll",
     "$root\BepInEx\core\BepInEx.dll",
     "$root\BepInEx\core\0Harmony.dll",
-    "$managed\Assembly-CSharp.dll",
+    $assemblyCSharpRef,
     "$managed\Assembly-CSharp-firstpass.dll",
     "$managed\PlayMaker.dll",
     "$managed\UnityEngine.dll",
@@ -68,7 +129,7 @@ $response = Join-Path $PSScriptRoot 'build\product-compile.rsp'
 # build\ is gitignored, so a fresh checkout has no folder for the response file or the output DLL.
 [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $response))
 $compileArgs = @('-nologo', '-utf8output', '-codepage:65001', '-nostdlib+', '-target:library',
-    '-langversion:5', '-optimize+', "-out:$out") + $src + $references + $spriteResources
+    '-langversion:5', '-optimize+', '-unsafe+', "-out:$out") + $src + $references + $spriteResources
 [IO.File]::WriteAllLines($response, @($compileArgs | ForEach-Object { '"' + $_ + '"' }),
     [Text.UTF8Encoding]::new($true))
 & $csc -noconfig "@$response"

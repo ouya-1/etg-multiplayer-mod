@@ -320,7 +320,7 @@ namespace EtgMultiplayer
                     item.PublishAt = 0f;
                     if (item.Hammer == null) continue;
                     item.Hammer.Deactivate();
-                    NativeForgeHammerForceStop.Invoke(item.Hammer, null);
+                    item.Hammer.ForceStop();
                     item.Record.Flags |= ChallengePlaceableWire.Gone;
                     UnityEngine.Object.Destroy(item.Hammer.gameObject);
                 }

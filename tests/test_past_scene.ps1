@@ -158,7 +158,7 @@ $failureCase = switch ($NegativeControl) {
         'native result keeps its pause; custom page reasserts pause FalseFalseFalse'
     }
     PortalRestore {
-        $product = Replace-Once $product 'ArkNebulaPartialTargetField.SetValue(arkSceneNebula, target);' 'GC.KeepAlive(target);'
+        $product = Replace-Once $product 'arkSceneNebula.m_partiallyActiveRenderTarget = target;' 'GC.KeepAlive(target);'
         'portal restore registers live target with native owner'
     }
 }

@@ -97,9 +97,11 @@ namespace UnityEngine
 
     public class Transform
     {
+        public GameObject gameObject;
         public Transform parent;
         public Quaternion localRotation;
         public Vector3 localPosition, position;
+        public Transform() { }
         public Vector3 TransformPoint(Vector3 local) { return new Vector3(position.x + local.x, position.y + local.y, position.z + local.z); }
     }
 
@@ -167,8 +169,8 @@ namespace UnityEngine
         public MeshFilter meshFilter;
         public MeshRenderer meshRenderer;
 
-        public GameObject() { }
-        public GameObject(string n) { name = n; }
+        public GameObject() { transform.gameObject = this; }
+        public GameObject(string n) { name = n; transform.gameObject = this; }
         public void SetActive(bool active) { activeSelf = active; }
         public T[] GetComponentsInChildren<T>(bool inactive) where T : class
         {
@@ -390,6 +392,7 @@ public class PlayerController : GameActor
     public GunInventory inventory = new GunInventory();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
+    public RoomHandler m_currentRoom;
     public Transform gunAttachPoint, secondaryPivot;
     public Transform SecondaryGunPivot { get { return secondaryPivot ?? (secondaryPivot = new Transform { parent = gunAttachPoint != null ? gunAttachPoint.parent : null }); } }
 }

@@ -37,13 +37,13 @@ public class GenericIntroDoer : Component
     public PortraitSlideSettings portraitSlideSettings = new PortraitSlideSettings();
     public enum TriggerType { PlayerEnteredRoom, BossTriggerZone }
     public TriggerType triggerType;
-    private RoomHandler m_room;
+    public RoomHandler m_room;
     public GenericIntroDoer(RoomHandler room) { m_room = room; }
 }
 public class GatlingGullIntroDoer : Component { public PortraitSlideSettings portraitSlideSettings = new PortraitSlideSettings(); }
 public class BulletBrosIntroDoer : Component
 {
-    private bool m_initialized;
+    public bool m_initialized;
     public void CompleteNativeInitialization() { m_initialized = true; }
 }
 public class ObjectVisibilityManager : Component
@@ -81,10 +81,6 @@ public partial class EtgMultiplayerPlugin
     private sealed class BossAssembly { public byte phase; public bool introPending; public RoomHandler room; public Component selectedIntro; }
     private BossAssembly testGate;
     private BossAssembly GetBossAssembly(RoomHandler room) { return testGate != null && testGate.room == room ? testGate : null; }
-    private static readonly FieldInfo BossAssemblyIntroRoom = typeof(GenericIntroDoer)
-        .GetField("m_room", BindingFlags.Instance | BindingFlags.NonPublic);
-    private static readonly FieldInfo BossTwinIntroInitialized = typeof(BulletBrosIntroDoer)
-        .GetField("m_initialized", BindingFlags.Instance | BindingFlags.NonPublic);
     private static int checks, failures;
     private static void Check(bool value, string name)
     {
@@ -159,7 +155,7 @@ public partial class EtgMultiplayerPlugin
             "visibility preparation cannot commit uninitialized twins");
         Check(hiddenRoom.enemies.TrueForAll(a => a.enabled && a.ShadowObject != null),
             "unready twins still prepare both native visibility dependencies");
-        Check(!((bool)BossTwinIntroInitialized.GetValue(hiddenTwins)),
+        Check(!hiddenTwins.m_initialized,
             "visibility preparation does not forge native initialization");
         hiddenTwins.CompleteNativeInitialization();
         Check(FindAssembledBossIntro(hiddenRoom) == first,

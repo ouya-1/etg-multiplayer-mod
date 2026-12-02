@@ -34,7 +34,7 @@ public class AdvancedDraGunIntroDoer : SpecificIntro { }
 public class MegalichIntroDoer : SpecificIntro { }
 public class InfinilichIntroDoer : SpecificIntro { }
 public class HelicopterIntroDoer : SpecificIntro { }
-public class GenericIntroDoer { public bool isRunning, walkIn; }
+public class GenericIntroDoer { public bool isRunning, m_isRunning, walkIn; }
 public class BehaviorSpeculator {
     private readonly AIActor m_aiActor;
     public static int lookups;
