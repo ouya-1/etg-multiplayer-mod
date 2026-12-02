@@ -2,6 +2,10 @@
 
 [English README](README.en.md) | [大白话机制对比 (vs 原版合作)](docs/COOP_VS_MOD.md) | [更新日志 (CHANGELOG)](CHANGELOG.md) | [开发与编译指南](DEVELOPMENT.md) | [参与贡献](CONTRIBUTING.md) | [爱发电赞助 (Sponsor)](https://ifdian.net/a/ouya_1)
 
+> [!WARNING]
+> **重要提示（版本回退建议）**：当前最新版本 **0.388.3** 存在恶性 Bug（正在紧急修复中）。如果你需要稳定体验联机，请**暂时不要使用 0.388.3**，改用倒数第二个版本 **[0.388.2](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.2)**。
+>
+> **Important Notice (Recommended Version)**: The latest release **0.388.3** currently has a critical bug (a fix is in progress). Please **use the previous release [0.388.2](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.2)** instead until the hotfix is out.
 让《挺进地牢》（*Enter the Gungeon*）从原版的单人 / 本地同屏双人，扩展为支持**最多 4 名玩家协同联机**的开源 Mod（MIT 协议）。支持**局域网 / IP 直连（首选推荐）**与 **Steam 在线联机**，每位玩家拥有独立视角与走位空间，一起探索地牢、分工迎战 Boss 与分配战利品。
 
 ![四人联机战斗实机画面](docs/feature-analysis-20260929/images/01-four-player-combat.png)
@@ -29,7 +33,7 @@
 
 ## 当前版本与功能边界（坦诚说明）
 
-当前主线版本：**`v0.388.3`**（兼容代 `compat=388` / 协议 `wire=255`）。
+当前建议体验版本：**`v0.388.2`**（最新版 `v0.388.3` 因恶性 Bug 正在修复，暂不建议使用）（兼容代 `compat=388` / 协议 `wire=255`）。
 
 | 功能 / 状态 | 当前支持情况 | 说明 |
 | :--- | :---: | :--- |
@@ -46,19 +50,19 @@
 
 ## 快速安装
 
-> **联机铁律**：房主与所有队友必须安装**完全一致的 Mod 版本**（当前最新为 **`v0.388.3`**，兼容代 `388`），不同版本无法互相连接。
+> **联机铁律**：房主与所有队友必须安装**完全一致的 Mod 版本**（当前推荐使用 **`v0.388.2`**，兼容代 `388`；`v0.388.3` 存在恶性 Bug 正在修复），不同版本无法互相连接。
 
 ### 方式 A：首次安装（推荐，使用整包）
 
 1. 完全退出《挺进地牢》游戏。
-2. 前往 [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest) 下载最新 **整包**（文件名包含 `-full-`，如 `EtG-Multiplayer-v0.388.3-full-20261202.zip`）。
+2. 前往 [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.2) 下载最新 **整包**（文件名包含 `-full-`，如 `EtG-Multiplayer-v0.388.2-full-20261202.zip`）。
 3. 将压缩包直接解压到《挺进地牢》**游戏根目录**（即包含 `EtG.exe` 的目录），覆盖合并即可。
    - *提示*：整包内含 BepInEx 引导框架，会覆盖 `doorstop_config.ini`；如有自定义配置请提前备份。
 
 ### 方式 B：已有 BepInEx 环境（仅更新 Mod 插件）
 
 1. 完全退出游戏。
-2. 前往 [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest) 下载最新 **插件升级包**（如 `EtG-Multiplayer-v0.388.3.zip`）。
+2. 前往 [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.2) 下载最新 **插件升级包**（如 `EtG-Multiplayer-v0.388.2.zip`）。
 3. 将压缩包内的 **`EtgMultiplayerMod.dll`** 以及整个 **`etgm_native/`** 文件夹**一并**复制到 `BepInEx/plugins/` 目录下覆盖旧文件。
    - *重要*：**切勿只替换 DLL！** `etgm_native/` 内含原生网络桥 `etgm_steamnet_bridge.dll` 与版本校验文件 `etgm_steamnet_bridge.dll.build.txt`，必须保持版本严格匹配。
 

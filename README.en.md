@@ -2,6 +2,10 @@
 
 [中文说明 (Chinese README)](README.md) | [Mod vs Vanilla Co-op](docs/COOP_VS_MOD.en.md) | [Changelog](CHANGELOG.md) | [Development Guide](DEVELOPMENT.md) | [Contributing](CONTRIBUTING.md) | [Sponsor (Afdian)](https://ifdian.net/a/ouya_1)
 
+> [!WARNING]
+> **Important Notice (Use Previous Version)**: The latest release **0.388.3** currently has a **critical bug** (a fix is in progress). For a playable co-op experience, please **do not use 0.388.3** and download the previous release **[0.388.2](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.2)** instead.
+>
+> **重要提示**：当前最新版本 **0.388.3** 存在恶性 Bug（正在修复中），如需正常游玩请下载倒数第二个版本 **[0.388.2](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.2)**。
 An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting **up to 4 players co-op** with independent player cameras and movement. Supports **LAN / Direct IP-UDP (Recommended)** and **Steam Networking Sockets**.
 
 ![4-Player Combat Screenshot](docs/feature-analysis-20260929/images/01-four-player-combat.png)
@@ -26,7 +30,7 @@ An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting 
 
 ## Current Status & Known Limitations
 
-Current version: **`v0.388.3`** (`compat=388` / `wire=255`).
+Recommended version: **`v0.388.2`** (`v0.388.3` has a critical bug and is currently being fixed) (`compat=388` / `wire=255`).
 
 | Feature | Status | Notes |
 | :--- | :---: | :--- |
@@ -43,17 +47,17 @@ Current version: **`v0.388.3`** (`compat=388` / `wire=255`).
 
 ## Quick Installation
 
-> **Important**: Host and all clients must run the **exact same mod version** (latest: **`v0.388.3`**, `compat=388`).
+> **Important**: Host and all clients must run the **exact same mod version** (recommended: **`v0.388.2`**, `compat=388`; avoid `v0.388.3` due to a critical bug under repair).
 
 ### First-Time Install (Full Package — Recommended)
 1. Close *Enter the Gungeon* completely.
-2. Download the latest **Full Package** (`EtG-Multiplayer-vX.Y.Z-full-*.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest).
+2. Download the latest **Full Package** (`EtG-Multiplayer-vX.Y.Z-full-*.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.2).
 3. Extract it directly into your game root directory (where `EtG.exe` is located).
    - *Note*: Includes BepInEx and overwrites `doorstop_config.ini`. Back up your existing file if customized.
 
 ### Updating an Existing BepInEx Install (Plugin Package)
 1. Close the game completely.
-2. Download the latest **Plugin Package** (`EtG-Multiplayer-vX.Y.Z.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest).
+2. Download the latest **Plugin Package** (`EtG-Multiplayer-vX.Y.Z.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.2).
 3. Copy **both** `EtgMultiplayerMod.dll` and the entire `etgm_native/` folder into `BepInEx/plugins/`.
    - *Do not replace only the DLL*—`etgm_steamnet_bridge.dll` and `etgm_steamnet_bridge.dll.build.txt` must match the plugin version.
 
