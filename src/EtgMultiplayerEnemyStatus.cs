@@ -289,6 +289,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PendingEnemyStatus> enemyStatusPending =
             new Dictionary<int, PendingEnemyStatus>();
         private readonly List<int> enemyStatusPendingScratch = new List<int>();
+        private static readonly int EnemyStatusSendLimit = Math.Min(60, Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / EnemyStatusRecordSize));
+        private readonly byte[][] enemyStatusPacketScratch = new byte[EnemyStatusSendLimit + 1][];
+        private readonly byte[] enemyStatusRecordScratch = new byte[8 + EnemyStatusSendLimit * EnemyStatusRecordSize];
         private float enemyStatusPendingTimer;
         private float enemyStatusRefreshTimer;
         private float enemyStatusTimer;
@@ -445,8 +448,7 @@ namespace EtgMultiplayer
             if (enemyStates.Count == 0 && enemyStatusLastSent.Count == 0) return;
 
             // 既有 MsgEnemyStatus 接收入口最多60条；预算更大也不能发接收端拒绝的批次。
-            int maxRecords = Math.Min(60, Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / EnemyStatusRecordSize));
-            byte[] packet = null;
+            byte[] packet = enemyStatusRecordScratch;
             int count = 0;
             bool sawStatus = false;
             try
@@ -485,17 +487,6 @@ namespace EtgMultiplayer
                     sample.flashSeq = flashSeq;
                     sample.flashCollider = flashCollider;
                     enemyStatusLastSent[kv.Key] = sample;
-                    if (packet == null)
-                    {
-                        packet = new byte[8 + maxRecords * EnemyStatusRecordSize];
-                        // 头四个字节必须是产品自己的 magic：接收端的 `IsCompleteWorldEnvelope` 会对
-                        // 内层载荷再跑一次 `IsCompletePacket`，那里第一件事就是校验 magic。少了这四个
-                        // 字节，数据报在**信封闸门**就被静默丢掉——客户端 `enemyStatus[got=0]`，
-                        // 而代理抓包显示 52/60 字节的 0x8B 数据报确实上了线（实测 `r1-20260917-222118-484`）。
-                        ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
-                        packet[4] = MsgEnemyStatus;
-                        packet[7] = ProtocolRevision;
-                    }
                     int off = 8 + count * EnemyStatusRecordSize;
                     ProjectileWire.WriteUInt16(packet, off, (ushort)kv.Key);
                     packet[off + 2] = flags;
@@ -511,14 +502,13 @@ namespace EtgMultiplayer
                     ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusSequence);
                     ProjectileWire.WriteUInt32(packet, off + 12, unchecked((uint)flashCollider));
                     count++;
-                    if (count >= maxRecords)
+                    if (count >= EnemyStatusSendLimit)
                     {
                         SendEnemyStatusPacket(packet, count);
-                        packet = null;
                         count = 0;
                     }
                 }
-                if (packet != null && count > 0) SendEnemyStatusPacket(packet, count);
+                if (count > 0) SendEnemyStatusPacket(packet, count);
             }
             catch (Exception) { }
             // 下一拍用哪个间隔：这一拍只要还有敌人带着状态（或正在闪），就继续快采。
@@ -527,12 +517,20 @@ namespace EtgMultiplayer
 
         private void SendEnemyStatusPacket(byte[] packet, int count)
         {
+            // 头四个字节必须是产品自己的 magic：接收端的 `IsCompleteWorldEnvelope` 会对
+            // 内层载荷再跑一次 `IsCompletePacket`，那里第一件事就是校验 magic。
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = MsgEnemyStatus;
             packet[6] = (byte)count;
             packet[7] = ProtocolRevision;
-            byte[] exact = new byte[8 + count * EnemyStatusRecordSize];
-            Array.Copy(packet, 0, exact, 0, exact.Length);
-            BroadcastWorldPacket(exact);
+            if (count != EnemyStatusSendLimit)
+            {
+                byte[] exact = enemyStatusPacketScratch[count];
+                if (exact == null) exact = enemyStatusPacketScratch[count] = new byte[8 + count * EnemyStatusRecordSize];
+                Buffer.BlockCopy(packet, 0, exact, 0, exact.Length);
+                packet = exact;
+            }
+            BroadcastWorldPacket(packet);
             enemyStatusSent += count;
         }
 

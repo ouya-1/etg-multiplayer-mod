@@ -45,6 +45,9 @@ $parts.Add('private void EmitReportTick() {' + "`n" + $send.Value + "`n}")
 if ($Control -eq 'Current') {
     $parts.Add((Field $vitals 'VitalsPagesPerTick'))
     $parts.Add((Field $vitals 'vitalsSendEquipment'))
+    if ((Product $vitals).Contains('private readonly Dictionary<int, PlayerVitals> vitalsSnapshotIncoming')) {
+        $parts.Add((Field $vitals 'vitalsSnapshotIncoming'))
+    }
     $parts.Add((Field $combat 'StatsMaxHistoryRecords'))
     $parts.Add((Method 'src/EtgMultiplayerSession.cs' 'ReleaseDepartedSeat'))
     $parts.Add((Method 'src/EtgMultiplayerSession.cs' 'RemoveRemotePlayer'))

@@ -681,10 +681,11 @@ namespace EtgMultiplayer
         }
 
         // #246：sourceMillis 是这一批记录的源采样时刻（同一采样 tick 的条目才可同批；见 Production 分组）。
-        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sourceMillis, bool acceptsShell = true)
+        private byte[] BuildPlayerShotPacket(List<PlayerShot> shots, int start, int count, uint sourceMillis,
+            bool acceptsShell = true, byte[] packet = null)
         {
             if (shots == null || start < 0 || count <= 0 || start > shots.Count - count) return null;
-            byte[] packet = BuildPlayerShotHeader(MsgPlayerShots, count, PlayerShotRecordSize, sourceMillis);
+            packet = BuildPlayerShotHeader(MsgPlayerShots, count, PlayerShotRecordSize, sourceMillis, packet);
             if (packet == null) return null;
             bool legacy = AllocA1Pilot.Legacy(AllocA1Pilot.PlayerShotWireBit);
             for (int i = 0; i < count; i++)

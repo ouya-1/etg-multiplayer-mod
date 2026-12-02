@@ -104,9 +104,7 @@ namespace EtgMultiplayer
             new List<KeyValuePair<ulong, PlayerMeshFrame>>();
         private readonly List<KeyValuePair<ulong, RemotePlayerMesh>> scratchTeammateMeshSnapshot =
             new List<KeyValuePair<ulong, RemotePlayerMesh>>();
-        // #308 候选 A（arm 门控）：复用 List 的扫描版本专用 scratch（实例字段，不跨扫描保留内容）。
-        // 默认 PerfArms.Count==1 时该分支永不进入。
-        private readonly List<tk2dBaseSprite> perfArmsSpriteScratch = new List<tk2dBaseSprite>();
+        private readonly List<tk2dBaseSprite> playerMeshSpriteScratch = new List<tk2dBaseSprite>();
         private readonly CompatBeamVertex[] genericBeamEncodeScratch =
             new CompatBeamVertex[CompatBeamMeshWire.ChunkVertices];
         private CompatBeamMeshReceiver genericBeamReceiver;
@@ -308,11 +306,6 @@ namespace EtgMultiplayer
 
         private void DiscoverLocalPlayerMeshes()
         {
-            if (PerfArms.Candidate("A"))
-            {
-                DiscoverLocalPlayerMeshesArmListReuse();
-                return;
-            }
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
             {
@@ -325,7 +318,9 @@ namespace EtgMultiplayer
                 tk2dBaseSprite body = PlayerShotSprite(projectile);
                 bool customBody = isBeam || body is tk2dTiledSprite;
                 NetworkProjectile description = null;
-                foreach (tk2dBaseSprite sprite in projectile.GetComponentsInChildren<tk2dBaseSprite>(true))
+                playerMeshSpriteScratch.Clear();
+                projectile.GetComponentsInChildren<tk2dBaseSprite>(true, playerMeshSpriteScratch);
+                foreach (tk2dBaseSprite sprite in playerMeshSpriteScratch)
                 {
                     if ((!customBody && sprite == body) || (!customBody && (body == null || body.Collection == null))) continue;
                     CaptureLocalPlayerMesh(projectile, sprite, ref description);
@@ -338,40 +333,7 @@ namespace EtgMultiplayer
                 if (pair.Key == null) { localPlayerTrails.Remove(pair.Key); continue; }
                 CaptureLocalPlayerMesh(pair.Value.projectile, pair.Key.GetComponent<tk2dBaseSprite>(), ref pair.Value.description);
             }
-        }
-
-        // #308 候选 A（arm 1 门控）：与 DiscoverLocalPlayerMeshes 完全相同的过滤/顺序/trail 路径，
-        // 只把每发弹丸的 GetComponentsInChildren<tk2dBaseSprite>(true)（每次分配一个数组）换成
-        // (true, List<T>) 重载写入本实例的复用 List。不引入 P2 的 trail sprite memo：trail 每次
-        // 仍重新 GetComponent，得到的 sprite 与默认路径相同。
-        private void DiscoverLocalPlayerMeshesArmListReuse()
-        {
-            PlayerController player = GameManager.Instance.PrimaryPlayer;
-            foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
-            {
-                if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player
-                    || ShadowDrawsPlayerShot(player, projectile)) continue;
-                bool isBeam = projectile.GetComponent<BeamController>() != null;
-                if (isBeam && localPlayerMeshes.Count >= 4) continue;
-                tk2dBaseSprite body = PlayerShotSprite(projectile);
-                bool customBody = isBeam || body is tk2dTiledSprite;
-                NetworkProjectile description = null;
-                perfArmsSpriteScratch.Clear();
-                projectile.GetComponentsInChildren<tk2dBaseSprite>(true, perfArmsSpriteScratch);
-                for (int i = 0; i < perfArmsSpriteScratch.Count; i++)
-                {
-                    tk2dBaseSprite sprite = perfArmsSpriteScratch[i];
-                    if ((!customBody && sprite == body) || (!customBody && (body == null || body.Collection == null))) continue;
-                    CaptureLocalPlayerMesh(projectile, sprite, ref description);
-                }
-            }
-            scratchTrailSnapshot.Clear();
-            foreach (KeyValuePair<TrailController, PlayerTrailSource> entry in localPlayerTrails) scratchTrailSnapshot.Add(entry);
-            foreach (KeyValuePair<TrailController, PlayerTrailSource> pair in scratchTrailSnapshot)
-            {
-                if (pair.Key == null) { localPlayerTrails.Remove(pair.Key); continue; }
-                CaptureLocalPlayerMesh(pair.Value.projectile, pair.Key.GetComponent<tk2dBaseSprite>(), ref pair.Value.description);
-            }
+            playerMeshSpriteScratch.Clear();
         }
 
         private void CaptureLocalPlayerMesh(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description, byte part = 0)

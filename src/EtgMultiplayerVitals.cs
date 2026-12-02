@@ -35,6 +35,7 @@ namespace EtgMultiplayer
         private const int RecoveryHandshakeVitalsOffset = 40;
         private const int RecoveryHandshakeTailOffset = 96;
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+        private readonly Dictionary<int, PlayerVitals> vitalsSnapshotIncoming = new Dictionary<int, PlayerVitals>(MaxPeers + 1);
         private readonly Dictionary<int, VitalsEquipmentWire.Assembly> vitalsEquipment =
             new Dictionary<int, VitalsEquipmentWire.Assembly>();
         private readonly Dictionary<uint, PendingProjectileContact> pendingProjectileContacts =
@@ -46,6 +47,9 @@ namespace EtgMultiplayer
         private long pendingContactsDroppedNoSession;
         private readonly HashSet<uint> localProjectileContacts = new HashSet<uint>();
         private PlayerVitals localVitals = new PlayerVitals();
+        private readonly List<int> selfEquipScratch = new List<int>();
+        private readonly List<int> selfEquipIds = new List<int>();
+        private string selfEquipCachedText = "";
         private float vitalsSendTimer;
         private float vitalsBroadcastTimer;
         private uint vitalsRevision;
@@ -547,14 +551,15 @@ namespace EtgMultiplayer
 
         // 这一端自己那件装备的 id 串。主机上报 slot 0（它自己），客户端上报 `mySlot`。
         // 直接读本机的 `PlayerController`——这是**本端唯一权威的一份**。
-        private static string SelfEquipText()
+        private string SelfEquipText()
         {
             try
             {
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm == null ? null : gm.PrimaryPlayer;
                 if (player == null || player.inventory == null) return null;
-                List<int> items = new List<int>();
+                List<int> items = selfEquipScratch;
+                items.Clear();
                 if (player.healthHaver != null && player.healthHaver.HasCrest)
                     items.Add(GlobalItemIds.CathedralCrest);
                 for (int i = 0; i < player.inventory.AllGuns.Count; i++)
@@ -571,13 +576,22 @@ namespace EtgMultiplayer
                     if (player.passiveItems[i] != null && player.passiveItems[i].PickupObjectId > 0
                         && !items.Contains(player.passiveItems[i].PickupObjectId))
                         items.Add(player.passiveItems[i].PickupObjectId);
+                if (items.Count == selfEquipIds.Count)
+                {
+                    int index = 0;
+                    while (index < items.Count && items[index] == selfEquipIds[index]) index++;
+                    if (index == items.Count) return selfEquipCachedText;
+                }
                 StringBuilder text = new StringBuilder();
                 for (int i = 0; i < items.Count; i++)
                 {
                     if (text.Length > 0) text.Append(',');
                     text.Append(items[i].ToString(CultureInfo.InvariantCulture));
                 }
-                return text.ToString();
+                selfEquipCachedText = text.ToString();
+                selfEquipIds.Clear();
+                selfEquipIds.AddRange(items);
+                return selfEquipCachedText;
             }
             catch (Exception) { return null; }
         }
@@ -833,13 +847,18 @@ namespace EtgMultiplayer
         {
             uint revision = BitConverter.ToUInt32(packet, 8);
             if (hasReceivedVitals && unchecked((int)(revision - receivedVitalsRevision)) < 0) return;
-            Dictionary<int, PlayerVitals> incoming = new Dictionary<int, PlayerVitals>();
+            Dictionary<int, PlayerVitals> incoming = vitalsSnapshotIncoming;
+            incoming.Clear();
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = 12 + i * VitalsRecordSize;
                 int slot = packet[offset];
                 PlayerVitals vitals = ReadVitalsNetworkRecord(packet, offset);
-                if (slot > MaxPeers || vitals == null || incoming.ContainsKey(slot)) return;
+                if (slot > MaxPeers || vitals == null || incoming.ContainsKey(slot))
+                {
+                    incoming.Clear();
+                    return;
+                }
                 incoming[slot] = vitals;
             }
             hasReceivedVitals = true;
@@ -853,13 +872,18 @@ namespace EtgMultiplayer
                 // 每槽位镜像也在这儿更新一次——他人视图的表现 tick 读的就是这张表。
                 NotePlayerMeters(entry.Key, entry.Value.statusBits);
             }
+            incoming.Clear();
         }
 
         private void ResetVitalsSession()
         {
             playerVitals.Clear();
+            vitalsSnapshotIncoming.Clear();
             vitalsEquipment.Clear();
             localVitals = new PlayerVitals();
+            selfEquipScratch.Clear();
+            selfEquipIds.Clear();
+            selfEquipCachedText = "";
             vitalsRevision = 0;
             vitalsReportPage = vitalsSnapshotPage = 0;
             hasReceivedVitals = false;

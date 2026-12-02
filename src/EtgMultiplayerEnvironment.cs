@@ -2712,7 +2712,7 @@ namespace EtgMultiplayer
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;
             pending.demonFaceWater = water;
-            pending.packet = packet;
+            pending.packet = (byte[])packet.Clone();
             pending.slot = connection.assignedSlot;
             pending.txn = txn;
             pending.floor = hostFloorCounter;

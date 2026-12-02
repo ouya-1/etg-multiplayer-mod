@@ -37,6 +37,8 @@ $extracted = @(
     '    public partial class EtgMultiplayerPlugin',
     '    {',
     (Extract-Block 'private sealed class BirthBatchMember'),
+    (Extract-Block 'private byte[] ProjectileChunkScratch(int count)'),
+    (Extract-Block 'private bool BroadcastProjectilePacket(byte[] packet)'),
     (Extract-Block 'private static double BirthGroupNowMs()'),
     (Extract-Block 'private bool FlushBirthGroupBatch(bool fallback)'),
     '    }',
@@ -50,7 +52,7 @@ if (-not (Test-Path -LiteralPath $csc)) { throw 'csc.exe not found' }
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $exe = Join-Path $Out 'BirthGroupFlushSealTests.exe'
 $compileArgs = @(
-    '-nologo', '-noconfig', '-utf8output', '-langversion:5', "-out:$exe",
+    '-nologo', '-noconfig', '-utf8output', '-langversion:5', '-define:PROJECTILE_REUSE', "-out:$exe",
     ('-r:' + (Join-Path $framework 'System.dll')),
     ('-r:' + (Join-Path $framework 'System.Core.dll')),
     $generatedPath,

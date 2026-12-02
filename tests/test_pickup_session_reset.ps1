@@ -9,6 +9,7 @@ $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
 $null = New-Item -ItemType Directory -Path $out
 $text = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerPickups.cs'))
 $source = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
+$source += [regex]::Match($text, '(?m)^        private readonly List<NetPickup> scratchPickupSnapshot = [^;]+;').Value
 foreach ($name in @('QueuePickupOutcome', 'ClearFloorPickupAcquisitions', 'ClearDeferredPickupOutcomes', 'ClearPickupState', 'ResetPickupSession')) {
     $matches = [regex]::Matches($text, '(?ms)^        private void ' + $name + '\([^)]*\)\r?\n        \{.*?^        \}')
     if ($matches.Count -ne 1) { throw "Method extraction mismatch: $name" }

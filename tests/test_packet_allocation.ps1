@@ -76,10 +76,13 @@ try {
     if ($innerDeclaration.Count -ne 1) { throw 'Expected one pose builder declaration.' }
     $plugin += 'private byte[] SamplePoseSendPrefix(Vector3 pos, byte flags, byte clipIdx, byte frameIdx, byte sprX) {' +
         (($statements[0..$innerDeclaration[0]] | ForEach-Object ToFullString) -join "`n") + 'return inner; }'
-    $plugin += @($modRoot.DescendantNodes() | Where-Object {
+    $optionalFields = @($modRoot.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-            $_.Declaration.Variables.Identifier.ValueText -ccontains 'lastPosePayloadHash'
-    } | ForEach-Object ToFullString)
+            ($_.Declaration.Variables.Identifier.ValueText -ccontains 'lastPosePayloadHash' -or
+                $_.Declaration.Variables.Identifier.ValueText -ccontains 'localPoseScratch')
+    })
+    $plugin += $optionalFields | ForEach-Object ToFullString
+    $reusesPose = $optionalFields.Declaration.Variables.Identifier.ValueText -ccontains 'localPoseScratch'
     $protocol = @(
         Read-Members 'EtgMultiplayerProtocol.cs' 'WireProtocol' @()
         Read-Members 'EtgMultiplayerProtocol.cs' 'WireEnvelope' @()
@@ -93,6 +96,7 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $arguments = @('-nologo', '-noconfig', '-langversion:5', '-optimize+', '-codepage:65001', "-out:$executable",
         $generated, (Join-Path $source 'EtgMultiplayerProjectileWire.cs'), (Join-Path $PSScriptRoot 'PacketAllocationTests.cs'))
+    if ($reusesPose) { $arguments = @('-define:REUSED_POSE') + $arguments }
     $compile = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8

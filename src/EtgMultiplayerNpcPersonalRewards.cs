@@ -467,7 +467,7 @@ namespace EtgMultiplayer
             ledger.Admit(variant.request, EnvironmentAckBusy);
             connection.environmentInFlight++;
             HostEnvironmentQueueFor(connection).requests.Enqueue(new PendingEnvironmentRequest {
-                personalVariant = variant, packet = packet, slot = connection.assignedSlot, txn = variant.request,
+                personalVariant = variant, packet = (byte[])packet.Clone(), slot = connection.assignedSlot, txn = variant.request,
                 floor = hostFloorCounter, epoch = sessionEpoch, connectionGeneration = connection.connectionGeneration,
                 receivedAt = Time.unscaledTime, source = connection.handle });
             pendingHostEnvironmentCount++;

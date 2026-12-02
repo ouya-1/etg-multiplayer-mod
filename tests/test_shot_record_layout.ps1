@@ -1,11 +1,11 @@
 #Requires -Version 7.0
-param([string]$Baseline = '7f92d8eb')
+param([string]$Baseline = '7f92d8eb', [string]$GameRoot = '')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $project = Split-Path $PSScriptRoot -Parent
 $run = New-OfflineFixture '' 'etgm-shot-layout-'
 try {
-    $game = [IO.DirectoryInfo]$project
+    $game = [IO.DirectoryInfo]$(if ($GameRoot) { $GameRoot } else { $project })
     while ($game -and !(Test-Path -LiteralPath (Join-Path $game.FullName 'BepInEx/core/0Harmony.dll'))) { $game = $game.Parent }
     if (!$game) { throw 'Missing game installation (Harmony reference only).' }
     foreach ($dll in '0Harmony.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll','Mono.Cecil.dll') {
@@ -35,7 +35,9 @@ try {
         $observerMethods = foreach ($pair in @('RealPlayProjectileMotion:ProjectileMotionWorldPacket','RealPlayProjectileMotion:ProjectileObservationIds','RealPlayProjectileCaseDiagnostics:RecordCasePacket')) {
             $f,$n = $pair.Split(':'); SliceMethod ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "$f.cs"))) $n
         }
-        $writerMethods = foreach ($n in 'BroadcastProjectileChunk','PerfArmsProjectileChunkScratch','WriteProjectileRecord') { SliceMethod $projectileSource $n }
+        $reuse = $projectileSource.Contains('private byte[] ProjectileChunkScratch(')
+        $writerNames = if ($reuse) { 'ProjectileChunkScratch','BroadcastProjectilePacket' } else { 'PerfArmsProjectileChunkScratch' }
+        $writerMethods = foreach ($n in @('BroadcastProjectileChunk','WriteProjectileRecord') + $writerNames) { SliceMethod $projectileSource $n }
         $writer = Join-Path $run.Scratch "$mode-writer.cs"
         [IO.File]::WriteAllText($writer,"using System; using System.Collections; using System.Collections.Generic; namespace EtgMultiplayer { partial class WriterFixture {`n"+($writerMethods -join "`n")+"`n} partial class RealPlayProbe {`n"+($observerMethods -join "`n")+"`n} }")
         $fixturePaths = @($fixtures | ForEach-Object { Join-Path $PSScriptRoot "$_.cs" })
@@ -50,6 +52,7 @@ try {
         $exe = Join-Path $run.Scratch "$mode.exe"
         $args = @('-nologo','-utf8output','-codepage:65001','-optimize+','-langversion:5','-main:EtgMultiplayer.ShotLayoutRunner',"-out:$exe","-r:$($run.Scratch)/0Harmony.dll",$part,$writer) + $files + $fixturePaths + $layoutDefine
         if ($mode -eq 'candidate') { $args += '-define:SHORT_RECORDS' }
+        if ($reuse) { $args += '-define:PROJECTILE_REUSE' }
         $compiled = Invoke-OfflineFixtureProcess $run $compiler $args "compile-$mode"
         if ($compiled.ExitCode) { throw $compiled.Text }
         $r = Invoke-OfflineFixtureProcess $run $exe @() $mode
@@ -61,11 +64,11 @@ try {
         [IO.File]::WriteAllText($shim,'namespace EtgMultiplayer { class ReplaySpriteMesh { public void Apply(UnityEngine.tk2dBaseSprite s,bool flip) {} } public partial class EtgMultiplayerPlugin { private float replicaPresentationTime=-1f; private System.Collections.Generic.Dictionary<int,RemoteGunVisual> remoteSecondaryGunVisuals = new System.Collections.Generic.Dictionary<int,RemoteGunVisual>(); } }')
         foreach ($suite in 'Production','Model') {
             $oldExe = Join-Path $run.Scratch "$mode-$suite.exe"
-            $oldFixtures = @($fixturePaths | Where-Object { $_ -notlike '*ShotRecordLayoutTests.cs' })
+            $oldFixtures = @($shim) + @($fixturePaths | Where-Object { $_ -notlike '*ShotRecordLayoutTests.cs' })
             if ($suite -eq 'Model') {
                 $oldFixtures = @(Join-Path $PSScriptRoot 'PlayerShotModelTests.cs')
             }
-            $compiled = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo','-utf8output','-codepage:65001','-optimize+','-langversion:5',"-out:$oldExe","-r:$($run.Scratch)/0Harmony.dll",$shim)+$files+$oldFixtures+$layoutDefine) "legacy-compile-$mode-$suite"
+            $compiled = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo','-utf8output','-codepage:65001','-optimize+','-langversion:5',"-out:$oldExe","-r:$($run.Scratch)/0Harmony.dll")+$files+$oldFixtures+$layoutDefine) "legacy-compile-$mode-$suite"
             if ($compiled.ExitCode) { throw $compiled.Text }
             $old = Invoke-OfflineFixtureProcess $run $oldExe @() "legacy-$mode-$suite"
             ($old.Text -split "`n" | Where-Object {$_ -match '^(FAIL|ERROR|PLAYER-SHOT[- ])'}) | Write-Output
@@ -77,12 +80,14 @@ try {
             $m = [regex]::Match($p,"(?ms)^        $signature.*?^        \}")
             if (!$m.Success) { throw "Missing $signature" }; $m.Value
         }
+        if ($reuse) { $birthMethods += SliceMethod $p 'ProjectileChunkScratch'; $birthMethods += SliceMethod $p 'BroadcastProjectilePacket' }
         $birth = Join-Path $run.Scratch "$mode-birth.cs"
         [IO.File]::WriteAllText($birth, 'using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($birthMethods -join "`n") + '} }')
         $policy = Join-Path $run.Scratch "$mode-birth-policy.cs"
         [IO.File]::WriteAllText($policy,(Product 'BirthGroupPolicy'))
         $birthExe = Join-Path $run.Scratch "$mode-birth.exe"
-        $b = Invoke-OfflineFixtureProcess $run $compiler @('-nologo','-codepage:65001','-langversion:5','-define:BIRTH_ONLY','-main:EtgMultiplayer.BirthLayoutRunner',"-out:$birthExe",$birth,$policy,(Join-Path $run.Scratch "$mode-ProjectileWire.cs"),(Join-Path $PSScriptRoot 'BirthGroupFlushSealTests.cs'),(Join-Path $PSScriptRoot 'ShotRecordLayoutTests.cs')) "birth-compile-$mode"
+        $birthDefines = if ($reuse) { '-define:BIRTH_ONLY,PROJECTILE_REUSE' } else { '-define:BIRTH_ONLY' }
+        $b = Invoke-OfflineFixtureProcess $run $compiler @('-nologo','-codepage:65001','-langversion:5',$birthDefines,'-main:EtgMultiplayer.BirthLayoutRunner',"-out:$birthExe",$birth,$policy,(Join-Path $run.Scratch "$mode-ProjectileWire.cs"),(Join-Path $PSScriptRoot 'BirthGroupFlushSealTests.cs'),(Join-Path $PSScriptRoot 'ShotRecordLayoutTests.cs')) "birth-compile-$mode"
         if ($b.ExitCode) { throw $b.Text }
         $b = Invoke-OfflineFixtureProcess $run $birthExe @() "birth-$mode"; Write-Output $b.Text
         if ($b.ExitCode) { throw 'birth regression failed' }
