@@ -36,7 +36,18 @@ $members = @(
     Get-PluginMembers SteamTransport @('steamSocketsTransport','steamTransport')
     Get-PluginMembers SteamDirectory @('ValidateSteamRoomAuthority','ChangeSteamVisibility','SteamVisibilityChangeAvailable','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery',
         'IsActualSteamMember','IsExpectedSteamMember','IsSteamControlPeer','steamRoomVisibility','steamRoomName','DiscoveryMod','steamRoomPublicationPending','steamRoomPublicationAt',
-        'steamParticipantBindings','steamMembershipFrame','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation','steamMembershipOwnId')
+        'steamParticipantBindings','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation')
+    if ((Get-ProductText 'src/EtgMultiplayerSteamDirectory.cs').Contains('private bool RefreshSteamMembership(')) {
+        Get-PluginMembers SteamDirectory @('RefreshSteamMembership','ExpectedSteamLobbyMember','SteamMembershipRefreshSeconds',
+            'steamMembershipOrder','steamMembershipNames','steamMembershipRefreshAt','steamMembershipPublishedVersion')
+    } else { Get-PluginMembers SteamDirectory @('steamMembershipFrame','steamMembershipOwnId') }
+    if ((Get-ProductText 'src/EtgMultiplayerSteamBridge.cs').Contains('private sealed class SteamLobbyCalls<T>')) {
+        Get-PluginMembers SteamBridge 'SteamLobbyCalls'
+    }
+    if ((Get-ProductText 'src/EtgMultiplayerSteamBridge.cs').Contains('private static ulong OwnSteamIdValue(')) {
+        Get-PluginMembers SteamBridge @('OwnSteamIdValue','cachedOwnSteamId','cachedOwnSteamIdText')
+        'private static void ResetFixtureSteamIdentity() { cachedOwnSteamId = 0; cachedOwnSteamIdText = ""; }'
+    } else { 'private static void ResetFixtureSteamIdentity() { }' }
     Get-PluginMembers FoyerLobby 'lobbyRemovedSteamIds'
     Get-PluginMembers RecoveryState 'RecoveryFormat'
 )

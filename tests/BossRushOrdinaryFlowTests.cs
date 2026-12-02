@@ -51,6 +51,13 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class RecoveryPickupRefs
+        {
+            public bool Stamped { get { return false; } }
+            public static RecoveryPickupRefs WriteHeader(BinaryWriter writer) { return new RecoveryPickupRefs(); }
+            public static RecoveryPickupRefs ReadHeader(BinaryReader reader) { return new RecoveryPickupRefs(); }
+            public string ReadText(string text) { return text; }
+        }
         private sealed class CrestRecoverySnapshot { public List<CrestOfferingFrame> transactions = new List<CrestOfferingFrame>(); }
         private sealed class CrestOfferingFrame { public uint epoch; public int floor; }
         private sealed class CheckpointPlayer
@@ -61,9 +68,11 @@ namespace EtgMultiplayer
             public TestInventory inventory = new TestInventory();
             public CrestRecoverySnapshot crest;
             public object shop;
+            public readonly FixtureVitals vitals = new FixtureVitals();
         }
+        private sealed class FixtureVitals { public string equipText; }
         private sealed class TestInventory { public byte character; }
-        private sealed class PlayerRunStats { public byte character; }
+        private sealed class PlayerRunStats { public byte character; public string cardItemsText; }
         private sealed class CoopLife
         {
             public Guid identity;
@@ -128,14 +137,29 @@ namespace EtgMultiplayer
         { if (!condition) throw new InvalidDataException(message); }
         private static void ValidateNpcTradeCheckpoint(HostCheckpoint checkpoint) { }
         private static void ValidateNpcCheckpoint(CheckpointPlayer player, uint epoch, int generation) { }
-        private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player)
+        private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player, RecoveryPickupRefs refs = null)
         {
             byte[] bytes = new byte[18]; Array.Copy(player.identity.ToByteArray(), bytes, 16);
             bytes[16] = player.slot; bytes[17] = (byte)player.nativeSaveSlot; return bytes;
         }
-        private static CheckpointPlayer DecodeCheckpointPlayer(byte[] bytes)
+        private static CheckpointPlayer DecodeCheckpointPlayer(byte[] bytes, RecoveryPickupRefs refs = null)
         { return new CheckpointPlayer { identity = ReadParticipantId(bytes, 0), slot = bytes[16], nativeSaveSlot = (SaveManager.SaveSlot)bytes[17] }; }
         private void WriteRunStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats) { bytes[offset] = (byte)slot; }
+        private string WriteRecoveryStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats, RecoveryPickupRefs refs)
+        { WriteRunStatsRecord(bytes, offset, slot, stats); return stats.cardItemsText; }
+        private static PlayerRunStats ReadRecoveryStatsRecord(byte[] bytes, int offset, RecoveryPickupRefs refs)
+        { return ReadRunStatsRecord(bytes, offset); }
+        private static void ApplyCardItemsText(PlayerRunStats stats, string text) { stats.cardItemsText = text; }
+        private static void WriteNpcTradeJournal(BinaryWriter writer, byte[] bytes, RecoveryPickupRefs refs)
+        {
+            if (bytes != null && bytes.Length != 0) throw new InvalidDataException("Fixture expects an empty NPC journal.");
+            writer.Write(0);
+        }
+        private static byte[] ReadNpcTradeJournal(BinaryReader reader, RecoveryPickupRefs refs)
+        {
+            RequireRecovery(reader.ReadInt32() == 0, "Fixture expects an empty NPC journal.");
+            return new byte[0];
+        }
         private static PlayerRunStats ReadRunStatsRecord(byte[] bytes, int offset)
         { return bytes[offset] <= MaxPeers ? new PlayerRunStats() : null; }
         private static class NpcTradeCodec
@@ -178,7 +202,8 @@ namespace EtgMultiplayer
                 Check(manager.CurrentGameMode == nativeMode && manager.calledScene == "tt5" && manager.calledFlow == null
                     && manager.nextIndex == 3 && NativeFloorReady(next), "host ordinary Next preserves Rush readiness");
                 byte[] packet = BuildFloorDescriptor(next);
-                Instance.AcceptFloorDescriptor(packet);
+                Instance.IsClient = true;
+                Instance.DispatchFixtureFloorDescriptor(packet);
                 Check(Instance.currentFloorDescriptor != null && Instance.currentFloorDescriptor.bossRushMode == mode
                     && packet[27] == mode, "ordinary Rush descriptor codec");
                 manager.CurrentGameMode = GameManager.GameMode.NORMAL; manager.SetNextLevelIndex(0);
@@ -223,6 +248,7 @@ namespace EtgMultiplayer
                 }
                 GameManager.IsGunslingerPast = false; Instance.pendingArkReset = 0;
                 manager.CurrentGameMode = nativeMode; manager.SetNextLevelIndex(1);
+                Instance.IsClient = false;
                 Instance.teamCloneSlot = 1; Instance.checkpointIntercept = true;
                 CloneDelayedNextLevel(manager, 0.5f);
                 Check(Instance.captured != null && Instance.captured.bossRushMode == (mode == 4 ? (byte)4 : (byte)3)

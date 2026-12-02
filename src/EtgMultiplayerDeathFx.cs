@@ -104,17 +104,22 @@ namespace EtgMultiplayer
                 && (descriptor.Value.flags & EnemyDeathProfiles.FlagDisplacerImage) != 0);
             if (st.guid == DeathFxDisplacerGuid)
             {
-                actor.renderer.material.SetFloat("_DisplacerFade", 0f);
+                Material displacerMaterial = OwnedPresentationMaterial.Get(actor.renderer);
+                if (displacerMaterial != null) displacerMaterial.SetFloat("_DisplacerFade", 0f);
                 actor.sprite.usesOverrideMaterial = false;
                 if (!displacerImage)
                 {
                     actor.SetOutlines(value: true);
-                    Material outline = SpriteOutlineManager.GetOutlineMaterial(actor.sprite);
-                    if (outline != null)
+                    tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(actor.sprite);
+                    if (outlines.Length != 0 && outlines[0] != null)
                     {
-                        outline.SetColor("_OverrideColor", new UnityEngine.Color(0f, 11f, 33f, 1f));
-                        outline.EnableKeyword("EXCLUDE_INTERIOR");
-                        outline.DisableKeyword("INCLUDE_INTERIOR");
+                        Material outline = OwnedPresentationMaterial.Get(outlines[0].renderer);
+                        if (outline != null)
+                        {
+                            outline.SetColor("_OverrideColor", new UnityEngine.Color(0f, 11f, 33f, 1f));
+                            outline.EnableKeyword("EXCLUDE_INTERIOR");
+                            outline.DisableKeyword("INCLUDE_INTERIOR");
+                        }
                     }
                 }
                 if (actor.ShadowObject != null)
@@ -405,7 +410,7 @@ namespace EtgMultiplayer
                     clone.FlipX = body.FlipX;
                     if (body.renderer != null)
                     {
-                        clone.renderer.material = body.renderer.material;
+                        OwnedPresentationMaterial.Copy(clone.renderer, body.renderer.sharedMaterial);
                         clone.HeightOffGround = body.HeightOffGround;
                         clone.IsPerpendicular = false;
                         clone.UpdateZDepth();
@@ -489,6 +494,8 @@ namespace EtgMultiplayer
             }
             catch (Exception) { }
             tk2dSprite sprite = corpse.GetComponent<tk2dSprite>();
+            if (controller != null && sprite != null && body != null)
+                OwnedPresentationMaterial.PreserveBorrowedMaterial(body.renderer, sprite.renderer);
             bool fade = true;
             if (controller == null && sprite != null && body != null)
             {
@@ -511,9 +518,8 @@ namespace EtgMultiplayer
                         {
                             if (tint)
                             {
-                                sprite.renderer.material = source;
-                                Material material = sprite.renderer.material;
-                                if (material.HasProperty("_OverrideColor"))
+                                Material material = OwnedPresentationMaterial.Copy(sprite.renderer, source, true);
+                                if (material != null && material.HasProperty("_OverrideColor"))
                                 {
                                     material.SetColor("_OverrideColor", descriptor.Value.deathTint);
                                     if ((descriptor.Value.flags & DeathFlagEffectTint) != 0)
@@ -534,7 +540,7 @@ namespace EtgMultiplayer
                             }
                             else
                             {
-                                Material material = sprite.renderer.material;
+                                Material material = OwnedPresentationMaterial.Get(sprite.renderer, true);
                                 material.shader = ShaderCache.Acquire(palette
                                     ? "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadowPalette"
                                     : "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadow");
@@ -545,7 +551,7 @@ namespace EtgMultiplayer
                                 }
                             }
                         }
-                        else if (palette) sprite.renderer.material = source;
+                        else if (palette) OwnedPresentationMaterial.Copy(sprite.renderer, source, true);
                     }
                     sprite.IsPerpendicular = false;
                     sprite.HeightOffGround = -1f;
@@ -630,7 +636,7 @@ namespace EtgMultiplayer
             tk2dBaseSprite sprite = null;
             try { sprite = actor.sprite; } catch (Exception) { }
             Material material = null;
-            try { material = sprite != null && sprite.renderer != null ? sprite.renderer.material : null; }
+            try { material = sprite != null ? OwnedPresentationMaterial.Get(sprite.renderer) : null; }
             catch (Exception) { }
             if (material == null)
             {
@@ -654,6 +660,10 @@ namespace EtgMultiplayer
                 float t = Mathf.Clamp01(elapsed / over);
                 try
                 {
+                    Renderer renderer = sprite != null ? sprite.renderer : null;
+                    if (renderer != null && material != renderer.sharedMaterial)
+                        material = OwnedPresentationMaterial.Get(renderer);
+                    if (renderer == null || material == null) { failed = true; break; }
                     if (color)
                     {
                         Color now = Color.Lerp(fromColor, toColor, t);

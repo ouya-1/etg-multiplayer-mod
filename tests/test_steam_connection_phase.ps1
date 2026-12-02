@@ -36,7 +36,7 @@ $result = [ordered]@{
 $failure = $null
 
 function Get-ProductMethod([string]$Body, [string]$Name, [int]$Count = 1) {
-    $pattern = '(?ms)^        (?:private|public) [^\r\n]*\b' + [regex]::Escape($Name) + '\([^\r\n]*\).*?^        \}'
+    $pattern = '(?ms)^        (?:private|public|internal) [^\r\n]*\b' + [regex]::Escape($Name) + '\([^\r\n]*\).*?^        \}'
     $found = [regex]::Matches($Body, $pattern)
     if ($found.Count -ne $Count) { throw "Method extraction mismatch: $Name ($($found.Count))" }
     return ($found.Value -join "`r`n")
@@ -54,8 +54,11 @@ try {
     }
     $pieces.Add((Get-ProductMethod $directory 'IsActualSteamMember' 2))
     $pieces.Add((Get-ProductMethod $directory 'IsExpectedSteamMember'))
-    foreach ($field in @('steamMembershipSnapshot', 'steamMembershipFrame', 'steamMembershipLobby',
-        'steamMembershipSession', 'steamMembershipOperation', 'steamMembershipOwnId')) {
+    $pieces.Add((Get-ProductMethod $directory 'ExpectedSteamLobbyMember'))
+    $pieces.Add((Get-ProductMethod $directory 'RefreshSteamMembership'))
+    foreach ($field in @('SteamMembershipRefreshSeconds', 'steamMembershipSnapshot', 'steamMembershipOrder',
+        'steamMembershipNames', 'steamMembershipRefreshAt', 'steamMembershipLobby',
+        'steamMembershipSession', 'steamMembershipOperation', 'steamMembershipPublishedVersion')) {
         $declaration = [regex]::Matches($directory, '(?m)^        private [^\r\n]*\b' + $field + '\b[^;]*;')
         if ($declaration.Count -ne 1) { throw "Field extraction mismatch: $field" }
         $pieces.Add($declaration[0].Value)
@@ -66,7 +69,7 @@ try {
     [IO.File]::WriteAllText($methodsPath, ($pieces -join "`r`n"))
 
     # 负控只回退内存副本的连接相位许可，不动源文件或 AdmitPeer。
-    $expectedPeer = Get-ProductMethod $lobby 'ExpectedPeer'
+    $expectedPeer = Get-ProductMethod $lobby 'ExpectedLobbyMember'
     $oldExpectedPeer = $expectedPeer
     foreach ($phase in @('OpeningTransport', 'Reconnecting')) {
         $pattern = '\s*&& Phase != SteamLobbyPhase\.' + $phase + '\b'

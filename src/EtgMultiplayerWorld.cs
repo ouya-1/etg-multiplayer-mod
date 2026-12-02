@@ -872,6 +872,8 @@ namespace EtgMultiplayer
                     ViewportGateRejected("host peer lookup", "hosting=" + hosting + " known=" + peers.ContainsKey(source));
                 return false;
             }
+            if (opcode == MsgActiveItemUse && (connection.originBinding == 0u
+                || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
         }

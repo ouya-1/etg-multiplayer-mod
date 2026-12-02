@@ -668,7 +668,7 @@ namespace EtgMultiplayer
             packet[4] = ending ? MsgPlayerShotEnds : MsgPlayerShots;
             packet[6] = (byte)entries.Count;
             for (int i = 0; i < entries.Count; i++)
-                if (ending) Array.Copy(BitConverter.GetBytes(entries[i].id), 0, packet, PlayerShotHeaderSize + i * 4, 4);
+                if (ending) ProjectileWire.WriteUInt32(packet, PlayerShotHeaderSize + i * 4, entries[i].id);
                 else
                 {
                     int at = PlayerShotHeaderSize + i * PlayerShotRecordSize;

@@ -10,8 +10,8 @@ using UnityEngine;
 // application are explicit seams; this file does not duplicate the floor decision algorithm.
 namespace HarmonyLib
 {
-    public class Harmony { public void Patch(MethodInfo m, HarmonyMethod prefix = null, HarmonyMethod postfix = null) { } }
-    public class HarmonyMethod { public HarmonyMethod(MethodInfo method) { } }
+    public class Harmony { public void Patch(MethodInfo m, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod finalizer = null) { } }
+    public class HarmonyMethod { public HarmonyMethod(MethodInfo method) { } public HarmonyMethod(Type type, string name) { } }
     public static class AccessTools { public static MethodInfo Method(Type t, string n) { return t.GetMethod(n); } }
 }
 namespace UnityEngine
@@ -36,7 +36,7 @@ namespace UnityEngine.SceneManagement
 namespace Dungeonator
 {
     public class RoomHandler { public string GetRoomName() { return "boundary-room"; } }
-    public class DungeonData { public List<RoomHandler> rooms = new List<RoomHandler>(); }
+    public class DungeonData { public enum Direction { North = 0, East = 2, South = 4, West = 6 } public List<RoomHandler> rooms = new List<RoomHandler>(); }
     public class Dungeon { public static bool IsGenerating; public DungeonData data = new DungeonData(); }
 }
 public enum PlayerInputState { AllInput, FoyerInputOnly, NoInput }
@@ -59,6 +59,7 @@ public class GameLevelDefinition
 }
 public partial class GameManager
 {
+    public static Dungeonator.DungeonData.Direction[] GetResourcefulRatSolution() { return null; }
     public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
@@ -286,7 +287,7 @@ namespace EtgMultiplayer
                 gm.last.flowEntries.Add(new DungeonFlowLevelEntry { flowPath = flow, forceUseIfAvailable = true });
             }
         }
-        private void Accept(FloorDescriptor floor) { AcceptFloorDescriptor(BuildFloorDescriptor(floor)); }
+        private void Accept(FloorDescriptor floor) { DispatchFixtureFloorDescriptor(BuildFloorDescriptor(floor)); }
         private Peer AddPeer(int slot)
         {
             // #12-D3：席位绑定要求连接句柄与参与者身份都可区分（产品里由 attach 流程写入）。
@@ -531,7 +532,7 @@ namespace EtgMultiplayer
                 hostWorld.LoadCustomLevel(scene); byte[] packet = BuildFloorDescriptor(descriptor);
                 EtgMultiplayerPlugin client = New(); GameManager clientWorld = GameManager.Instance;
                 clientWorld.InjectedLevelName = "tt_cathedral"; clientWorld.SetNextLevelIndex(1);
-                client.AcceptFloorDescriptor(packet); client.Snapshot(descriptor.generation); client.TickExplicitFloor(2f);
+                client.DispatchFixtureFloorDescriptor(packet); client.Snapshot(descriptor.generation); client.TickExplicitFloor(2f);
                 Check(clientWorld.queued != null && clientWorld.queued.dungeonSceneName == scene, "actual host descriptor to client native destination " + scene);
                 if (IsPastScene(scene)) Check(clientWorld.ReadNext() == 1, "past does not invent next-floor authority " + scene);
                 else Check(clientWorld.ReadNext() == descriptor.nextIndex, "client/native next index matches descriptor " + scene);
@@ -889,9 +890,17 @@ namespace EtgMultiplayer
             p = New(); Check(!ClientDelayedFloorGuard(), "client cannot initiate delayed route locally"); p.followingHostLoad = true;
             Check(ClientDelayedFloorGuard(), "authorized following-host native route is permitted");
             p = New(true); p.fixtureCheckpoint = true; bool state = false;
-            Check(!LoadCustomLevelHook("tt_sewer",ref state) && p.currentFloorDescriptor == null && p.checkpointBegins == 1, "host checkpoint transaction precedes custom floor mutation");
-            p.fixtureCheckpoint = false; Check(LoadCustomLevelHook("tt_sewer",ref state) && state && p.currentFloorDescriptor.scene == "tt_sewer", "host authorized custom load captures destination before native call");
-            LoadCustomLevelPostfix(state); Check(p.nativeFloorLoadDepth == 0 && p.afterLoad == 1, "host custom load depth unwinds at postfix");
+            FloorFixturePrefix prefix = delegate(ref bool entered) { return LoadCustomLevelHook("tt_sewer", ref entered); };
+            Check(!SimulateNativeFloorLoad(prefix, delegate { throw new InvalidOperationException("checkpoint must skip native"); }, out state)
+                && p.currentFloorDescriptor == null && p.checkpointBegins == 1, "host checkpoint transaction precedes custom floor mutation");
+            p.fixtureCheckpoint = false;
+            bool capturedBeforeNative = false;
+            bool ran = SimulateNativeFloorLoad(prefix, delegate(bool entered) {
+                capturedBeforeNative = entered && p.currentFloorDescriptor.scene == "tt_sewer" && p.nativeFloorLoadDepth == 1;
+                GameManager.Instance.LoadCustomLevel("tt_sewer");
+            }, out state);
+            Check(ran && state && capturedBeforeNative, "host authorized custom load captures destination before native call");
+            Check(p.nativeFloorLoadDepth == 0 && p.afterLoad == 1, "host custom load unwinds after postfix and finalizer dispatch");
         }
 #if RECOVERY_FLOOR_INTEGRATION
         private static void RecoveryProjection()

@@ -24,7 +24,8 @@ namespace HarmonyLib
     public sealed class HarmonyMethod { public HarmonyMethod(MethodInfo method) { } }
     public sealed class Harmony
     {
-        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null) { }
+        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null,
+            HarmonyMethod finalizer = null) { }
     }
     public static class AccessTools
     {
@@ -72,6 +73,7 @@ namespace EtgMultiplayer
         private sealed class PendingDrop { public int state; public PendingDrop escrow; public PickupObject pickup; }
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
         private readonly Dictionary<ulong, int> heartStoragePaidDrops = new Dictionary<ulong, int>();
+        private readonly HashSet<object> pendingHeartStorageDropSpawns = new HashSet<object>();
         private readonly Dictionary<int, int> heartStorageDropSources = new Dictionary<int, int>();
         private void InstallHeartStorageDropHooks(HarmonyLib.Harmony harmony) { throw new InvalidOperationException("Native hook boundary"); }
         private Guid ParticipantForSlot(int slot) { throw new InvalidOperationException("Fixture does not admit owned ground pickups"); }
@@ -185,6 +187,16 @@ namespace EtgMultiplayer
             HeartDispenser.CurrentHalfHeartsStored = 1;
             b.heartMirrorWritten = 0;
             b.HeartStorageReconcileNative();
+#if HEART_STORAGE_DEPOSIT_AUTHORITY
+            b.HeartStorageMirrorToNative();
+            Check("shared-heart.native-delta-uses-local-credit", b.sent.Count == 0
+                && b.pendingHeartRequests.Count == 0 && HeartDispenser.CurrentHalfHeartsStored == 1,
+                "unregistered native heart remains spendable on its own client");
+            host.HandleHeartDepositPacket(EtgMultiplayerHeartStorageWire.BuildDeposit(255, 1, 1, 1, 0),
+                new Peer { assignedSlot = 1 });
+            Check("shared-heart.zero-id-cannot-credit-host", host.heartHalfHearts[1] == 0 && host.heartStorageRevision == 0
+                && host.heartDepositsRejected == 1 && host.removals == 0, State(host));
+#else
             Check("shared-heart.native-delta-uses-zero-id", b.sent.Count == 1
                 && BitConverter.ToUInt32(b.sent[0], EtgMultiplayerHeartStorageWire.DepositNetIdOffset) == 0,
                 "native reconcile sends the unregistered-heart delta");
@@ -192,6 +204,7 @@ namespace EtgMultiplayer
             Check("shared-heart.native-delta-zero-id-preserved", host.heartHalfHearts[1] == 1
                 && host.heartStorageRevision == 1 && host.heartDepositsApplied == 1
                 && host.removals == 0 && !host.netPickupsById.ContainsKey(0), State(host));
+#endif
         }
         private static uint ReplyTxn(byte[] packet)
         {

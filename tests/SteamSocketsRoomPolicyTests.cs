@@ -28,13 +28,22 @@ namespace Steamworks
     internal enum ELobbyType { k_ELobbyTypeFriendsOnly, k_ELobbyTypePublic }
     internal enum EResult { k_EResultOK = 1 }
     internal struct LobbyCreated_t { internal ulong m_ulSteamIDLobby; internal EResult m_eResult; }
-    internal struct SteamAPICall_t { }
+    internal struct SteamAPICall_t
+    {
+        internal static readonly SteamAPICall_t Invalid;
+        internal ulong Id;
+        public static bool operator ==(SteamAPICall_t left, SteamAPICall_t right) { return left.Id == right.Id; }
+        public static bool operator !=(SteamAPICall_t left, SteamAPICall_t right) { return !(left == right); }
+        public override bool Equals(object value) { return value is SteamAPICall_t && this == (SteamAPICall_t)value; }
+        public override int GetHashCode() { return Id.GetHashCode(); }
+    }
     internal sealed class CallResult<T>
     {
         internal static Action<T, bool> Pending;
         private Action<T, bool> callback;
         internal static CallResult<T> Create(Action<T, bool> action) { return new CallResult<T> { callback = action }; }
         internal void Set(SteamAPICall_t call) { Pending = callback; }
+        internal void Cancel() { if (Pending == callback) Pending = null; }
     }
     internal static class SteamUser
     {
@@ -54,7 +63,7 @@ namespace Steamworks
         internal static SteamAPICall_t CreateLobby(ELobbyType type, int capacity)
         {
             ActiveRoom++; Type = type; Data.Clear(); Members.Clear(); Members.Add(Owner = SteamUser.Local);
-            return new SteamAPICall_t();
+            return new SteamAPICall_t { Id = ActiveRoom };
         }
         internal static readonly List<ulong> Members = new List<ulong>();
         internal static readonly Dictionary<string, string> Data = new Dictionary<string, string>();
@@ -64,6 +73,7 @@ namespace Steamworks
         { string value; return lobby.m_SteamID == ActiveRoom && Data.TryGetValue(key, out value) ? value : ""; }
         internal static CSteamID GetLobbyOwner(CSteamID lobby) { return new CSteamID(lobby.m_SteamID == ActiveRoom ? Owner : 0UL); }
         internal static int GetNumLobbyMembers(CSteamID lobby) { return lobby.m_SteamID == ActiveRoom ? Members.Count : 0; }
+        internal static int GetLobbyMemberLimit(CSteamID lobby) { return lobby.m_SteamID == ActiveRoom ? 4 : 0; }
         internal static CSteamID GetLobbyMemberByIndex(CSteamID lobby, int i) { return new CSteamID(Members[i]); }
         internal static bool SetLobbyData(CSteamID lobby, string key, string value)
         { if (key == "etgm_visibility" && value == "public") PublicLabelWrites++; Data[key] = value; return true; }
@@ -75,6 +85,7 @@ namespace EtgMultiplayer
 {
     internal static class Time { internal const double realtimeSinceStartup = 5; internal const float unscaledTime = 5; internal static int frameCount; }
     internal static class Foyer { internal const bool DoMainMenu = true; }
+    internal static class DrawSmoothing { internal static void Tick() { } }
     // Stand-ins unrelated to network policy: UI labels, text sanitization, local content, Unity ticks.
     public enum SteamRoomVisibility { Unselected, Public, Friends }
     internal static class SteamRoomText { internal static string Clean(string text, int size) { return text; } }
@@ -93,7 +104,13 @@ namespace EtgMultiplayer
         private readonly List<string> sends = new List<string>();
         private LinkState link;
         private string linkError;
+        private string steamLastEnterDetail;
+        private readonly bool profileEnabled;
+        private readonly System.Diagnostics.Stopwatch profileClock = new System.Diagnostics.Stopwatch();
         private bool sessionStarted, lobbyReturning, teamEntryCommitted, hosting, HasManualPeer;
+        private bool allowMidRunJoin;
+        private static bool MidRunJoinAllowedInCurrentScene() { return false; }
+        private int OccupiedRunSeats() { return SteamMatchmaking.GetNumLobbyMembers(steamLobbyId); }
         private readonly Guid participantId = Guid.NewGuid();
         private static string SteamAvailabilityDetail() { return "offline"; }
         private static void InstallSteamBridge() { }
@@ -118,6 +135,8 @@ namespace EtgMultiplayer
         private void TickNpcWinchesterGames() { } private void TickDoctorPresentation() { }
         private void PrepareRemoteBabyDragun() { } private void TickPastScene() { }
         private void TickClientPilotPastPlay() { } private void AllocLateProbe() { }
+        private void FlushStateCoalescer() { }
+        private void ProfileLateUpdate(long started) { }
         private bool FlushBirthGroupBatch(bool fallback)
         {
             if (!birthPeer.IsValid) return false;
@@ -135,6 +154,7 @@ namespace EtgMultiplayer
         private EtgMultiplayerPlugin(bool host = false)
         {
             requestedSteamBackend = SteamBackendKind.Sockets;
+            ResetFixtureSteamIdentity();
             SteamUser.Local = host ? Host : Guest; SteamMatchmaking.Owner = Host; SteamMatchmaking.ActiveRoom = SteamMatchmaking.Room;
             SteamFriends.Relations.Clear(); SteamFriends.Relations[Inviter] = Friend;
             SteamMatchmaking.Members.Clear(); SteamMatchmaking.Members.AddRange(new[] { Host, Guest });

@@ -5,6 +5,7 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    internal static class Random { public const float value = 0.5f; }
     internal struct Scene
     {
         public void GetRootGameObjects(List<GameObject> output) { output.Clear(); }
@@ -88,7 +89,39 @@ namespace EtgMultiplayer
     {
         public static List<InteractableLock> AllLocks = new List<InteractableLock>();
     }
-    internal class Consumables { public int KeyBullets = 5, ResourcefulRatKeys = 2; public bool InfiniteKeys; }
+    internal class PlayerConsumables { public int KeyBullets = 5, ResourcefulRatKeys = 2; public bool InfiniteKeys; }
+#if DOOR_KEY_NATIVE_CHEST
+    internal sealed class Chest
+    {
+        public enum SpecialChestIdentifier { NORMAL, RAT }
+        public enum GeneralChestType { WEAPON, ITEM }
+        public SpecialChestIdentifier ChestIdentifier;
+        public GeneralChestType ChestType;
+        public bool IsSealed, IsLockBroken, pickedUp, IsLocked = true;
+        public List<int> forceContentIds;
+        public readonly ChestLootTable lootTable = new ChestLootTable();
+        public readonly ChestAnimator LockAnimator = new ChestAnimator();
+        public string LockNoKeyAnim;
+        public int opened;
+        private void Unlock() { IsLocked = false; }
+        private void Open(PlayerController player) { opened++; }
+        // NATIVE_CHEST_INTERACT
+    }
+    internal sealed class ChestLootTable { public object lootTable; }
+    internal sealed class ChestAnimator
+    {
+        public readonly ChestRenderer renderer = new ChestRenderer();
+        public void Play(string animation) { }
+    }
+    internal sealed class ChestRenderer { public bool enabled = true; }
+    internal sealed class ChestRewards { public object GunsLootTable, ItemsLootTable; }
+    internal enum TrackedStats { CHESTS_UNLOCKED_WITH_KEY_BULLETS }
+    internal sealed class GameStatsManager
+    {
+        public static readonly GameStatsManager Instance = new GameStatsManager();
+        public void RegisterStatChange(TrackedStats stat, float amount) { }
+    }
+#endif
     internal class PickupObject
     {
         public int PickupObjectId;
@@ -135,12 +168,16 @@ namespace EtgMultiplayer
     }
     internal class PlayerController
     {
-        public Consumables carriedConsumables = new Consumables();
+        public PlayerConsumables carriedConsumables = new PlayerConsumables();
         public List<PassiveItem> passiveItems = new List<PassiveItem>();
         public int acquirePassiveCalls;
         public bool lastAcquiredPickedUp;
         public object specRigidbody = new object(), CurrentRoom = "room";
         public bool inputReady = true;
+#if DOOR_KEY_NATIVE_CHEST
+        public bool HasPickupID(int id) { return false; }
+        public static implicit operator bool(PlayerController player) { return player != null; }
+#endif
         public void AcquirePassiveItem(PassiveItem item)
         {
             acquirePassiveCalls++;
@@ -159,6 +196,10 @@ namespace EtgMultiplayer
     internal class DungeonData { public List<object> rooms = new List<object> { "room" }; }
     internal class GameManager
     {
+#if DOOR_KEY_NATIVE_CHEST
+        public PlayerController[] AllPlayers = new PlayerController[0];
+        public ChestRewards RewardManager = new ChestRewards();
+#endif
         public static bool HasInstance = true;
         public static GameManager Instance = new GameManager();
         public PlayerController PrimaryPlayer = new PlayerController();
@@ -171,7 +212,7 @@ namespace EtgMultiplayer
     {
         public static GameUIRoot Instance;
         public int updateConsumablesCalls;
-        public void UpdatePlayerConsumables(Consumables value) { updateConsumablesCalls++; }
+        public void UpdatePlayerConsumables(PlayerConsumables value) { updateConsumablesCalls++; }
     }
 
     internal class EtgMultiplayerPlugin
@@ -264,10 +305,16 @@ namespace EtgMultiplayer
         private void DoorLog(string channel, string message) { }
         private void TickDoorLockApplies() { hostTicks++; }
         private void TickDoorSnapshots(float now) { hostTicks++; }
+#if DOOR_KEY_RESERVATION
+        private bool HasManualPeer = true;
+        private uint environmentRequestCounter;
+#else
         private void ApplyLocalDoorFallback(PendingDoorLockRequest pending) { fallbacks++; }
         private byte[] BuildDoorRequest(uint txn, int id, byte kind, byte mode, byte want, Vector2 pos)
         { return new byte[0]; }
-        private void SendWorldPacket(byte[] packet, PeerHandle peer) { sends++; }
+#endif
+        private byte[] lastRequest;
+        private void SendWorldPacket(byte[] packet, PeerHandle peer) { sends++; lastRequest = packet; }
         private static int checks;
         private static void Check(bool value, string message)
         {
@@ -305,12 +352,20 @@ namespace EtgMultiplayer
         private void Request(int id, byte want, uint txn) { Request(id, want, txn, 0, 0); }
         private void Request(int id, byte want, uint txn, byte doorClass, byte lockMode)
         {
+#if DOOR_KEY_RESERVATION
+            environmentRequestCounter = txn - 1;
+            int previousSends = sends;
+            SendDoorLockRequest(doorClass, lockMode, want, id, new Vector2(12f, 14f),
+                GameManager.Instance.PrimaryPlayer.carriedConsumables);
+            sends = previousSends;
+#else
             PendingDoorLockRequest request = new PendingDoorLockRequest();
             request.id = id; request.txn = txn; request.want = want;
             request.doorClass = doorClass; request.lockMode = lockMode;
             request.position = new Vector2(12f, 14f);
             request.firstSentAt = Time.unscaledTime;
             pendingDoorRequests.Add(request); pendingDoorRequestsByTxn[request.txn] = request;
+#endif
         }
         private void Tick() { Time.unscaledTime += 1f; TickDoorLock(1f); }
         private void Clear()
@@ -408,8 +463,13 @@ namespace EtgMultiplayer
 
             p = Fresh(); p.Request(1, DoorLockWire.WantKey); p.Receive(1, 1, 1, 1);
             Time.unscaledTime += 8f; p.Tick();
+#if DOOR_KEY_RESERVATION
+            Check(p.sends == 0 && p.pendingDoorRequests.Count == 0 && p.doorLockKeysCharged == 1,
+                "accepted own grant settles before native replay");
+#else
             Check(p.fallbacks == 0 && p.sends == 0 && p.pendingDoorRequests.Count == 1,
                 "accepted state suppresses request timeout fallback");
+#endif
             p.targets[1] = new InteractableLock(); p.Tick();
             Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 4,
                 "delayed requester pays exactly one key");
@@ -419,8 +479,8 @@ namespace EtgMultiplayer
             for (int payment = 0; payment < 3; payment++)
             {
                 p = Fresh(); p.targets[1] = new DoorModel();
-                p.Request(1, payment == 1 ? DoorLockWire.WantUnlocked : DoorLockWire.WantKey);
                 if (payment == 2) GameManager.Instance.PrimaryPlayer.carriedConsumables.InfiniteKeys = true;
+                p.Request(1, payment == 1 ? DoorLockWire.WantUnlocked : DoorLockWire.WantKey);
                 p.Receive(1, 1, 1, payment == 0 ? (byte)0 : (byte)1);
                 Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5,
                     "nonpaying state " + payment);
@@ -638,9 +698,14 @@ namespace EtgMultiplayer
                     Check(client.targets[81].locked && client.pendingDoorRequests.Count == 1
                         && client.pendingDoorRequestsByTxn.ContainsKey(401u),
                         "locked snapshot retains pending key request class=" + doorClass + " deferred=" + deferred);
-                    Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5
+#if DOOR_KEY_RESERVATION
+                    const int expectedAvailable = 4;
+#else
+                    const int expectedAvailable = 5;
+#endif
+                    Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == expectedAvailable
                         && client.doorLockKeysCharged == 0,
-                        "locked snapshot does not charge before authorization class=" + doorClass + " deferred=" + deferred);
+                        "locked snapshot does not commit a key before authorization class=" + doorClass + " deferred=" + deferred);
                     client.Tick();
                     Check(client.sends > 0 && client.pendingDoorRequests.Count == 1,
                         "locked snapshot preserves key request retry class=" + doorClass + " deferred=" + deferred);
@@ -1607,9 +1672,68 @@ namespace EtgMultiplayer
                     "rat_reject_delayed_locked_duplicate_ignored mode=" + ratMode);
             }
         }
+#if DOOR_KEY_RESERVATION
+        private static void DoorKeyReservations()
+        {
+            EtgMultiplayerPlugin client = Fresh();
+            client.targets[101] = new DoorModel();
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            PlayerConsumables purse = player.carriedConsumables;
+            purse.KeyBullets = 1;
+            client.SendDoorLockRequest(0, 0, DoorLockWire.WantKey, 101, new Vector2(12, 14), purse);
+            byte[] request = client.lastRequest;
+            client.SendDoorLockRequest(1, 0, DoorLockWire.WantKey, 102, new Vector2(12, 14), purse);
+#if DOOR_KEY_NATIVE_CHEST
+            Chest chest = new Chest();
+            chest.Interact(player);
+            bool chestLocked = chest.IsLocked;
+#else
+            bool chestLocked = true;
+#endif
+            Check(purse.KeyBullets == 0 && client.pendingDoorRequests.Count == 1 && client.sends == 1 && chestLocked,
+                "one key reserved before a second door or chest can spend it");
+            Time.unscaledTime += 5f;
+            client.TickDoorLockRequests();
+            Check(purse.KeyBullets == 1 && client.targets[101].locked && client.pendingDoorRequests.Count == 0,
+                "timeout returns the key without opening locally");
+#if DOOR_KEY_NATIVE_CHEST
+            chest.Interact(player);
+            Check(!chest.IsLocked && chest.opened == 1 && purse.KeyBullets == 0, "native chest can spend the refunded key once");
+#endif
+            EtgMultiplayerPlugin host = Fresh(); host.IsClient = false; host.hosting = true;
+            host.targets[101] = new DoorModel();
+            Peer peer = new Peer { assignedSlot = 1, environmentLedger = new EnvironmentTransactionLedger() };
+            host.HandleDoorLockRequest(request, peer);
+            host.HandleDoorLockRequest(request, peer);
+            Check(host.pendingDoorApplies.Count == 1 && host.lastDirectState == null,
+                "queued duplicate cannot send an early locked refusal");
+            host.ApplyDoorLockRequest(host.pendingDoorApplies[0]);
+            Check(!host.targets[101].locked && host.lastPublishedState != null, "queued door request opens on authoritative apply");
+
+            client = Fresh(); purse = GameManager.Instance.PrimaryPlayer.carriedConsumables;
+            client.Request(101, DoorLockWire.WantKey);
+            client.Request(102, DoorLockWire.WantKey);
+            GameManager.Instance.PrimaryPlayer = new PlayerController();
+            client.Clear();
+            Check(purse.KeyBullets == 5 && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5
+                && client.pendingDoorRequests.Count == 0, "floor clear refunds the original consumables owner");
+
+            client = Fresh(); client.sceneReady = false;
+            client.Request(101, DoorLockWire.WantUnlocked);
+            client.Receive(101, 1, DoorLockWire.StateUnlocked, 1);
+            Time.unscaledTime += 8f; client.TickDoorLockRequests();
+            Check(client.pendingDoorRequests.Count == 1 && client.sends == 0, "accepted state suppresses request timeout fallback");
+        }
+#endif
         public static int Main()
         {
-            try { MainTests(); Console.WriteLine("PASS checks=" + checks); return 0; }
+            try
+            {
+#if DOOR_KEY_RESERVATION
+                DoorKeyReservations();
+#endif
+                MainTests(); Console.WriteLine("PASS checks=" + checks); return 0;
+            }
             catch (Exception error) { Console.WriteLine("FAIL: " + error.Message); return 1; }
         }
     }

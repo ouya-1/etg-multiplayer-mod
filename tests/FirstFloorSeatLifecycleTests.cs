@@ -10,8 +10,8 @@ using UnityEngine;
 // application are explicit seams; this file does not duplicate the floor decision algorithm.
 namespace HarmonyLib
 {
-    public class Harmony { public void Patch(MethodInfo m, HarmonyMethod prefix = null, HarmonyMethod postfix = null) { } }
-    public class HarmonyMethod { public HarmonyMethod(MethodInfo method) { } }
+    public class Harmony { public void Patch(MethodInfo m, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod finalizer = null) { } }
+    public class HarmonyMethod { public HarmonyMethod(MethodInfo method) { } public HarmonyMethod(Type type, string name) { } }
     public static class AccessTools { public static MethodInfo Method(Type t, string n) { return t.GetMethod(n); } }
 }
 namespace UnityEngine
@@ -32,7 +32,7 @@ namespace UnityEngine.SceneManagement
 namespace Dungeonator
 {
     public class RoomHandler { public string GetRoomName() { return "boundary-room"; } }
-    public class DungeonData { public List<RoomHandler> rooms = new List<RoomHandler>(); }
+    public class DungeonData { public enum Direction { North = 0, East = 2, South = 4, West = 6 } public List<RoomHandler> rooms = new List<RoomHandler>(); }
     public class Dungeon { public static bool IsGenerating; public DungeonData data = new DungeonData(); }
 }
 public enum PlayerInputState { AllInput, FoyerInputOnly, NoInput }
@@ -55,6 +55,7 @@ public class GameLevelDefinition
 }
 public partial class GameManager
 {
+    public static Dungeonator.DungeonData.Direction[] GetResourcefulRatSolution() { return null; }
     public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
@@ -163,12 +164,16 @@ namespace EtgMultiplayer
             public bool hostResumeRequired;
             public object hostResumeSender;
             public int lastDropOperation;
+            public uint lastSentStamp, lastPeerStamp;
+            public float rttMs, lastRttSampleAt, nextPingAt, drillRoomRetryAt;
+            public int rttEchoMisses, drillRoomReplayCursor, drillRoomAcknowledgedCursor, drillRoomReplayCut;
+            public bool drillRoomReplayStarted;
             public readonly Dictionary<ulong, ulong> blankLedger = new Dictionary<ulong, ulong>();
             public readonly Dictionary<ulong, ulong> environmentLedger = new Dictionary<ulong, ulong>();
             public int environmentInFlight;
         }
         // #12-D11：真实 Session 清理路径经过的类型（替身只提供真实代码读到的成员）。
-        private class PickupOutcome { public readonly HashSet<Guid> acknowledged = new HashSet<Guid>(); }
+        private class PickupOutcome { public readonly HashSet<Guid> acknowledged = new HashSet<Guid>(), beneficiaries = new HashSet<Guid>(); }
         private enum LinkState { Connecting, Connected }
         private class OriginBindingTable { public void AbandonPeer(PeerHandle handle) { abandonedOrigins.Add(handle); } }
         private class BlankStreamSet { public void DropWhere(Guid wire, uint origin, int from, int domain) { droppedStreams++; } }
@@ -178,7 +183,6 @@ namespace EtgMultiplayer
         private static readonly List<PeerHandle> abandonedOrigins = new List<PeerHandle>();
         private static int droppedStreams;
         private int droppedHitQueues, droppedEnvQueues, droppedBlankQueues, deathAckForgets;
-        private object continuingHostCheckpoint;
         private bool hostContinuationPending, hostContinuationPrepared;
         private PeerHandle manualPeer = new PeerHandle { id = 0 };
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
@@ -278,7 +282,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid, int> statsLastSentRevision = new Dictionary<Guid, int>();
         private readonly Dictionary<int, object> playerVitals = new Dictionary<int, object>();
         private readonly Dictionary<int, int> curseBySlot = new Dictionary<int, int>();
-        private readonly Dictionary<int, int> coopLives = new Dictionary<int, int>();
+        private sealed class CoopLife { public uint lifeRevision; }
+        private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
+        private CoopLife GetCoopLife(int slot) { CoopLife life; return coopLives.TryGetValue(slot, out life) ? life : new CoopLife(); }
         private readonly Dictionary<int, int> rescueSequences = new Dictionary<int, int>();
         private readonly Dictionary<int, bool> finalReadyVitals = new Dictionary<int, bool>();
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
@@ -301,6 +307,27 @@ namespace EtgMultiplayer
         private readonly List<string> lobbyEvents = new List<string>();
         private void ResetLobbyReadiness() { lobbyReadinessResets++; }
         private void ClearPlayerShotState() { shotStateClears++; }
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void RetireActiveItemAnswersForRebind(int slot, Guid identity) { }
+        private object gunSoulReset;
+        private sealed class FixtureTransport { public void ForgetPeer(PeerHandle peer) { } }
+        private FixtureTransport activeTransport, hybridHostTransport;
+        private bool pickupOutcomeCapacityBlocked;
+        private readonly HashSet<int> pendingDrillRoomEvents = new HashSet<int>(), coopSignals = new HashSet<int>();
+        private readonly Dictionary<int, object> vitalsEquipment = new Dictionary<int, object>(), statsTable = new Dictionary<int, object>();
+        private void BeginGunSoulWorldRecovery() { }
+        private void ClearPingSnapshot() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearRemotePlayers() { remotePlayers.Clear(); }
+        private void ResetMidRunJoinState() { }
+        private void ResetHeartStorageSlot(byte slot) { }
+        private void InvalidatePingSlot(int slot) { }
+        private void DropDeferredPacketsFrom(PeerHandle peer) { }
+        private void CaptureDrillParticipantPosition(Peer peer) { }
+        private void ClearCompatPersistentVisualSlot(int slot) { }
+        private void ClearCompatProjectileImpactVfxSlot(int slot) { }
         private void ClearGhosts() { ghostClears++; }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); removedRemoteSlots.Add(slot); }
         private void DumpLinkLedger(Peer peer, string reason) { dumpedLedgers++; }
@@ -379,7 +406,7 @@ namespace EtgMultiplayer
                 gm.last.flowEntries.Add(new DungeonFlowLevelEntry { flowPath = flow, forceUseIfAvailable = true });
             }
         }
-        private void Accept(FloorDescriptor floor) { AcceptFloorDescriptor(BuildFloorDescriptor(floor)); }
+        private void Accept(FloorDescriptor floor) { DispatchFixtureFloorDescriptor(BuildFloorDescriptor(floor)); }
         private Peer AddPeer(int slot)
         {
             // #12-D3：席位绑定要求连接句柄与参与者身份都可区分（产品里由 attach 流程写入）。
@@ -622,7 +649,7 @@ namespace EtgMultiplayer
                 hostWorld.LoadCustomLevel(scene); byte[] packet = BuildFloorDescriptor(descriptor);
                 EtgMultiplayerPlugin client = New(); GameManager clientWorld = GameManager.Instance;
                 clientWorld.InjectedLevelName = "tt_cathedral"; clientWorld.SetNextLevelIndex(1);
-                client.AcceptFloorDescriptor(packet); client.Snapshot(descriptor.generation); client.TickExplicitFloor(2f);
+                client.DispatchFixtureFloorDescriptor(packet); client.Snapshot(descriptor.generation); client.TickExplicitFloor(2f);
                 Check(clientWorld.queued != null && clientWorld.queued.dungeonSceneName == scene, "actual host descriptor to client native destination " + scene);
                 if (IsPastScene(scene)) Check(clientWorld.ReadNext() == 1, "past does not invent next-floor authority " + scene);
                 else Check(clientWorld.ReadNext() == descriptor.nextIndex, "client/native next index matches descriptor " + scene);
@@ -995,9 +1022,17 @@ namespace EtgMultiplayer
             p = New(); Check(!ClientDelayedFloorGuard(), "client cannot initiate delayed route locally"); p.followingHostLoad = true;
             Check(ClientDelayedFloorGuard(), "authorized following-host native route is permitted");
             p = New(true); p.fixtureCheckpoint = true; bool state = false;
-            Check(!LoadCustomLevelHook("tt_sewer",ref state) && p.currentFloorDescriptor == null && p.checkpointBegins == 1, "host checkpoint transaction precedes custom floor mutation");
-            p.fixtureCheckpoint = false; Check(LoadCustomLevelHook("tt_sewer",ref state) && state && p.currentFloorDescriptor.scene == "tt_sewer", "host authorized custom load captures destination before native call");
-            LoadCustomLevelPostfix(state); Check(p.nativeFloorLoadDepth == 0 && p.afterLoad == 1, "host custom load depth unwinds at postfix");
+            FloorFixturePrefix prefix = delegate(ref bool entered) { return LoadCustomLevelHook("tt_sewer", ref entered); };
+            Check(!SimulateNativeFloorLoad(prefix, delegate { throw new InvalidOperationException("checkpoint must skip native"); }, out state)
+                && p.currentFloorDescriptor == null && p.checkpointBegins == 1, "host checkpoint transaction precedes custom floor mutation");
+            p.fixtureCheckpoint = false;
+            bool capturedBeforeNative = false;
+            bool ran = SimulateNativeFloorLoad(prefix, delegate(bool entered) {
+                capturedBeforeNative = entered && p.currentFloorDescriptor.scene == "tt_sewer" && p.nativeFloorLoadDepth == 1;
+                GameManager.Instance.LoadCustomLevel("tt_sewer");
+            }, out state);
+            Check(ran && state && capturedBeforeNative, "host authorized custom load captures destination before native call");
+            Check(p.nativeFloorLoadDepth == 0 && p.afterLoad == 1, "host custom load unwinds after postfix and finalizer dispatch");
         }
 #if RECOVERY_FLOOR_INTEGRATION
         private static void RecoveryProjection()

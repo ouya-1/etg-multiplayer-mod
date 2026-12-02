@@ -22,7 +22,7 @@ namespace EtgMultiplayer
             public byte slot;
             public SaveManager.SaveSlot nativeSaveSlot;
             public bool ended;
-            public uint epoch, hitSequence;
+            public uint epoch, hitSequence, activeItemUseOrdinal;
             public uint? gunSoulWorldSequence;
             public int floor, nextDrop;
             public string address;
@@ -48,6 +48,20 @@ namespace EtgMultiplayer
             public List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
             public NpcShopRecovery shop;
             public List<NpcWinchesterGame> npcWinchesterGames = new List<NpcWinchesterGame>();
+        }
+
+        private uint DurableActiveItemOrdinal()
+        {
+            ClientRecoveryJournal journal = availableClientJournal;
+            return journal != null && journal.identity == participantId && journal.epoch == sessionEpoch
+                && journal.slot == mySlot && journal.host == ParticipantForSlot(0) ? journal.activeItemUseOrdinal : 0u;
+        }
+
+        private uint CaptureActiveItemOrdinalReservation()
+        {
+            uint durable = DurableActiveItemOrdinal();
+            if (durable > activeItemUseOrdinal && durable - activeItemUseOrdinal > 32u) return durable;
+            return (uint)Math.Min(uint.MaxValue, (ulong)activeItemUseOrdinal + 128u);
         }
 
         private static void ValidateClientJournal(ClientRecoveryJournal journal)
@@ -151,6 +165,11 @@ namespace EtgMultiplayer
                 writer.Write(journal.gunSoulWorldSequence ?? 0u);
                 WriteCrestRecovery(writer, journal.crest);
                 writer.Write(equipment);
+                if (journal.activeItemUseOrdinal != 0)
+                {
+                    writer.Write(0x314F4941u);
+                    writer.Write(journal.activeItemUseOrdinal);
+                }
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -222,6 +241,11 @@ namespace EtgMultiplayer
                     if (stream.Position < stream.Length) journal.gunSoulWorldSequence = reader.ReadUInt32();
                     journal.crest = ReadCrestRecovery(reader);
                     journal.vitals.equipText = ReadRecoveryEquipmentText(reader, journal.inventory, refs);
+                    if (stream.Position < stream.Length)
+                    {
+                        RequireRecovery(reader.ReadUInt32() == 0x314F4941u, "Invalid active item journal suffix.");
+                        journal.activeItemUseOrdinal = reader.ReadUInt32();
+                    }
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
@@ -264,6 +288,7 @@ namespace EtgMultiplayer
             journal.npcWinchesterGames = CaptureNpcWinchesterGames(player);
             journal.ended = settlementFinalized;
             journal.hitSequence = nextHitSequence; journal.nextDrop = nextDropId;
+            journal.activeItemUseOrdinal = CaptureActiveItemOrdinalReservation();
             // The balance already contains in-memory credits, including credits
             // whose separate income-file write is still pending or has failed.
             journal.incomeBranch = branch;

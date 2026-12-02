@@ -336,6 +336,7 @@ namespace EtgMultiplayer
         private PunchoutGunController punchoutDamageController;
         private bool IsClient, hosting, sessionStarted = true, settlementPending, settlementFinalized, CheckpointLocalBlocked;
         private bool statsRetiredDirty;
+        private readonly Guid wireSessionId = new Guid("12345678-1234-1234-1234-123456789abc");
         private uint sessionEpoch = 1;
         private int myFloor = 2, hostFloorCounter = 2;
         private byte mySlot = 1;

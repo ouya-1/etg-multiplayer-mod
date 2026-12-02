@@ -117,8 +117,9 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerArmorDropTranspiler"));
             harmony.Patch(typeof(Projectile).GetMethod("OnRigidbodyCollision",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerProjectileContactPrefix")),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerProjectileContactPostfix")));
+                prefix: new HarmonyMethod(typeof(VitalsCollisionHooks), "PlayerProjectileContactPrefix"),
+                postfix: new HarmonyMethod(typeof(VitalsCollisionHooks), "PlayerProjectileContactPostfix"),
+                finalizer: new HarmonyMethod(typeof(VitalsCollisionHooks), "Finalizer"));
             // P5-4（`D19` 依赖链：神龛 / Curse / Coolness / LotJ）：原版属性**不重算不生效**，
             // 重算才是"某个玩家的属性刚刚变了"的**离散事件**（受伤 / 拾取丢弃 / 换手持枪 / 边缘触发）。
             // 只**观测**，绝不主动调用重算——进新层若不受伤/不拾取/不换枪，原版可以避开重算
@@ -158,32 +159,41 @@ namespace EtgMultiplayer
             if (localVitals.sequence != 0) { vitalsSendTimer = 0f; statRecalcPushes++; }
         }
 
-        public static void PlayerProjectileContactPrefix(Projectile __instance, CollisionData rigidbodyCollision,
-            ref object __state)
+        private static class VitalsCollisionHooks
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            GameManager gm = GameManager.Instance;
-            if (plugin == null || !plugin.sessionStarted || gm == null || gm.PrimaryPlayer == null
-                || rigidbodyCollision.OtherRigidbody != gm.PrimaryPlayer.specRigidbody) return;
-            uint id;
-            if (!(plugin.IsClient ? plugin.remoteProjectileIds : plugin.hostProjectileIds).TryGetValue(__instance, out id))
-                return;
-            ProjectileContactObservation state = new ProjectileContactObservation();
-            state.id = id;
-            state.previous = plugin.contactProjectileId;
-            plugin.contactProjectileId = id;
-            if (plugin.IsClient) plugin.localProjectileContacts.Add(id);
-            __state = state;
-        }
+            public static void PlayerProjectileContactPrefix(Projectile __instance, CollisionData rigidbodyCollision,
+                ref object __state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                GameManager gm = GameManager.Instance;
+                if (plugin == null || !plugin.sessionStarted || gm == null || gm.PrimaryPlayer == null
+                    || rigidbodyCollision.OtherRigidbody != gm.PrimaryPlayer.specRigidbody) return;
+                uint id;
+                if (!(plugin.IsClient ? plugin.remoteProjectileIds : plugin.hostProjectileIds).TryGetValue(__instance, out id))
+                    return;
+                ProjectileContactObservation state = new ProjectileContactObservation();
+                state.id = id;
+                state.previous = plugin.contactProjectileId;
+                __state = state;
+                plugin.contactProjectileId = id;
+                if (plugin.IsClient) plugin.localProjectileContacts.Add(id);
+            }
 
-        public static void PlayerProjectileContactPostfix(Projectile __instance, object __state)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            ProjectileContactObservation state = __state as ProjectileContactObservation;
-            if (plugin == null || state == null) return;
-            plugin.contactProjectileId = state.previous;
-            if (plugin.IsClient && !plugin.remoteProjectileIds.ContainsKey(__instance))
-                plugin.QueueProjectileContact(state.id);
+            public static void PlayerProjectileContactPostfix(Projectile __instance, object __state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                ProjectileContactObservation state = __state as ProjectileContactObservation;
+                if (plugin == null || state == null) return;
+                if (plugin.IsClient && !plugin.remoteProjectileIds.ContainsKey(__instance))
+                    plugin.QueueProjectileContact(state.id);
+            }
+
+            public static Exception Finalizer(object __state, Exception __exception)
+            {
+                ProjectileContactObservation state = __state as ProjectileContactObservation;
+                if (state != null && Instance != null) Instance.contactProjectileId = state.previous;
+                return __exception;
+            }
         }
 
         private bool BeforePlayerDamage(HealthHaver health, ref object observation)

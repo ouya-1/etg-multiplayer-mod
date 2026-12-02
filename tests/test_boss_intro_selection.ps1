@@ -130,8 +130,8 @@ $mutations = @(
     },
     @{
         Name = 'independent-intro-bypass'
-        Before = 'return !plugin.BossAssemblyHolding(BossIntroRoom(__instance));'
-        After = 'return __instance.GetComponent<AIActor>() == null || !plugin.BossAssemblyHolding(BossIntroRoom(__instance));'
+        Before = 'return gate == null || (gate.phase == 2 && !gate.introPending);'
+        After = 'return __instance.GetComponent<AIActor>() == null || gate == null || (gate.phase == 2 && !gate.introPending);'
         Expected = 'FAIL uncommitted independent intro blocked'
     },
     @{
@@ -218,10 +218,8 @@ foreach ($mutation in $mutations) {
     Write-Output "MUTATION-REJECTED $($mutation.Name)"
 }
 $bossBody = [IO.File]::ReadAllText((Join-Path $inputDirectory 'EtgMultiplayerBosses.cs'))
-foreach ($line in @('string name = BossHealthBarName(health, room);',
-    'if (ui != null) ui.RegisterBossHealthHaver(health, name);')) {
-    if (-not $bossBody.Contains($line)) { throw "Missing bar wiring: $line" }
-}
+$barWiring = '(?m)^\s*string name = BossHealthBarName\(health, room\);\s*if \(ui != null\)\s*(?:\{\s*)?ui\.RegisterBossHealthHaver\(health, name\);'
+if (-not [regex]::IsMatch($bossBody, $barWiring)) { throw 'Missing bar wiring: computed name is not passed to the guarded native registration.' }
 @{ passed = $true; mutationCount = $mutations.Count; wiringChecks = 2; nativeUnityExecution = $false } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Write-Output "BOSS-INTRO-EVIDENCE $run"

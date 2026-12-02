@@ -24,14 +24,13 @@
  *      reports AppID 480 -- SpaceWar lobbies are the test environment, and a run that
  *      cannot say which app it was against proves nothing.
  *
- * Deliberately absent: any version string for ISteamUser.  The local SteamID is taken
- * from the Sockets interface's own GetIdentity() and, optionally, compared against a
- * SteamID64 passed on the command line.  Nothing in this file guesses an interface
- * version, and nothing here uses the legacy ISteamNetworking data API.
+ * The full probe reads identity from Sockets. The directory-only control instead uses
+ * the pinned SteamUser interface without loading the bridge or calling Sockets.
  *
  * Usage:
  *   etgm_bridge_probe.exe <bridge.dll> <steam_api64.dll> [expectedSteamId64]
  *                         [--expect-app-id N] [--keep-loaded]
+ *   etgm_bridge_probe.exe --directory-only <steam_api64.dll>
  *
  * Exit code 0 only when the ABI layout matched and the probe reported EGMT_OK.
  */
@@ -62,6 +61,7 @@
  * (`STEAMUTILS_INTERFACE_VERSION`), because the flat `SteamAPI_ISteamUtils_*` wrappers took
  * their vtable slot indices from this same header set (V05 第 4 条）。 */
 #include "steam/isteamutils.h"
+#include "steam/isteamuser.h"
 
 /* --------------------------------------------------------------- exports of the bridge */
 
@@ -219,6 +219,7 @@ static const char* ResultName(int32_t code)
     case EGMT_ERR_CONTEXT_ALREADY_OPEN:          return "CONTEXT_ALREADY_OPEN";
     case EGMT_ERR_CONTEXT_NOT_OPEN:              return "CONTEXT_NOT_OPEN";
     case EGMT_ERR_IDENTITY_MISMATCH:             return "IDENTITY_MISMATCH";
+    case EGMT_ERR_CONNECTION_MISMATCH:           return "CONNECTION_MISMATCH";
     default:                                     return "UNKNOWN";
     }
 }
@@ -2147,7 +2148,7 @@ static void StepN05(const BridgeApi& api, uint64_t token)
 
 static void StepN06(const BridgeApi& api, uint64_t token)
 {
-    printf("\n== N06  mixed valid / closed / over-limit targets, ownership per entry\n");
+    printf("\n== N06  bridge ownership gate and Steam SDK per-entry send results\n");
 
     uint32_t staleA = 0;
     uint32_t staleB = 0;
@@ -2173,8 +2174,10 @@ static void StepN06(const BridgeApi& api, uint64_t token)
 
         staleA = pair.connection1;
         staleB = pair.connection2;
-        api.CloseConnection(token, staleA, (int32_t)k_ESteamNetConnectionEnd_App_Generic, 0);
-        api.CloseConnection(token, staleB, (int32_t)k_ESteamNetConnectionEnd_App_Generic, 0);
+        Check("N06 former target A really closed",
+              api.CloseConnection(token, staleA, (int32_t)k_ESteamNetConnectionEnd_App_Generic, 0) == EGMT_OK, NULL);
+        Check("N06 former target B really closed",
+              api.CloseConnection(token, staleB, (int32_t)k_ESteamNetConnectionEnd_App_Generic, 0) == EGMT_OK, NULL);
     }
 
     EgmNetSocketPairRequest request;
@@ -2195,14 +2198,36 @@ static void StepN06(const BridgeApi& api, uint64_t token)
 
     const uint32_t live = pair.connection1;
 
-    uint8_t small[64];
-    FillPattern(small, sizeof(small), 0x31);
-
-    /* Note: an over-limit message is not a usable failure lever here.  The in-memory pipe
-     * connection sets its own send/recv limits to k_cbPipeHugeSize (0x10000000 in the
-     * reference implementation), so 512 KB+ payloads are accepted rather than rejected.
-     * The deterministic per-connection failure the SDK documents is an out-of-range lane,
-     * which is what the batch below uses. */
+    const uint8_t payloads[] = { 0x31, 0x32, 0x33, 0x34, 0x35, 0x36 };
+    for (int deleteFailed = 0; deleteFailed <= 1; ++deleteFailed)
+    {
+        EgmNetSendEntry entries[2] = {};
+        EgmNetSendResultEntry sendSlots[2] = {};
+        EgmNetSendResult sendResult;
+        entries[0].connection = live;
+        entries[1].connection = deleteFailed ? staleB : staleA;
+        for (int entry = 0; entry < 2; ++entry)
+        {
+            entries[entry].data = &payloads[5];
+            entries[entry].size = 1;
+            entries[entry].flags = k_nSteamNetworkingSend_Reliable;
+            entries[entry].tag = 0x4e303640ULL + entry;
+        }
+        rc = PROBE_SEND_BATCH(api.SendMessages, token, entries, 2, 0, deleteFailed, sendSlots, &sendResult);
+        Check("N06 closed target causes bridge-level rejection, before Steam sees the batch",
+              rc == EGMT_ERR_CONNECTION_MISMATCH && sendResult.entriesAllocated == 2 &&
+              sendResult.entriesNotAttempted == 2 && sendResult.entriesQueued == 0 &&
+              sendResult.entriesFailed == 0 && sendResult.ownedByRuntime == 0 &&
+              sendResult.keptBack == 2 && sendResult.releasedByBridge == 2, sendResult.detail);
+        for (int entry = 0; entry < 2; ++entry)
+        {
+            const EgmNetSendResultEntry& slot = sendSlots[entry];
+            Check("N06 rejected entry is tagged, not attempted and released by the bridge",
+                  slot.tag == entries[entry].tag && slot.allocated == 1 && slot.attempted == 0 &&
+                  slot.queued == 0 && slot.messageNumberOrResult == 0 && slot.keptBack == 1 &&
+                  slot.releasedByBridge == 1, ResultName(rc));
+        }
+    }
 
     /* ---- batch A: keep-failures semantics ---------------------------------- */
     {
@@ -2214,8 +2239,8 @@ static void StepN06(const BridgeApi& api, uint64_t token)
 
         entries[0].connection = live;                 /* valid, default single lane */
         entries[0].lane = 0;
-        entries[0].data = small;
-        entries[0].size = (int32_t)sizeof(small);
+        entries[0].data = &payloads[0];
+        entries[0].size = 1;
         entries[0].flags = k_nSteamNetworkingSend_Reliable;
         entries[0].tag = 0x4e303630ULL;
 
@@ -2224,22 +2249,22 @@ static void StepN06(const BridgeApi& api, uint64_t token)
          * what the "stops after a failure" rule is actually about. */
         entries[1].connection = live;
         entries[1].lane = 1;
-        entries[1].data = small;
-        entries[1].size = (int32_t)sizeof(small);
+        entries[1].data = &payloads[1];
+        entries[1].size = 1;
         entries[1].flags = k_nSteamNetworkingSend_Reliable;
         entries[1].tag = 0x4e303631ULL;
 
         entries[2].connection = live;                 /* same connection as the failure */
         entries[2].lane = 0;
-        entries[2].data = small;
-        entries[2].size = (int32_t)sizeof(small);
+        entries[2].data = &payloads[2];
+        entries[2].size = 1;
         entries[2].flags = k_nSteamNetworkingSend_Reliable;
         entries[2].tag = 0x4e303632ULL;
 
-        entries[3].connection = staleA;               /* closed handle, other connection */
+        entries[3].connection = pair.connection2;
         entries[3].lane = 0;
-        entries[3].data = small;
-        entries[3].size = (int32_t)sizeof(small);
+        entries[3].data = &payloads[3];
+        entries[3].size = 1;
         entries[3].flags = k_nSteamNetworkingSend_Reliable;
         entries[3].tag = 0x4e303633ULL;
 
@@ -2260,19 +2285,20 @@ static void StepN06(const BridgeApi& api, uint64_t token)
         Check("N06 the valid entry was queued and got a message number",
               sendSlots[0].queued == 1 && sendSlots[0].messageNumberOrResult > 0, NULL);
         Check("N06 a message on a lane that does not exist is rejected, not silently dropped",
-              sendSlots[1].messageNumberOrResult < 0 && sendSlots[1].keptBack == 1,
+              sendSlots[1].messageNumberOrResult < 0 && sendSlots[1].attempted == 1 &&
+              sendSlots[1].queued == 0 && sendSlots[1].keptBack == 1 && sendSlots[1].releasedByBridge == 1,
               "messageNumberOrResult carries the negated EResult on failure");
         Check("N06 the next message for the same connection was not attempted",
               sendSlots[2].messageNumberOrResult == 0 && sendSlots[2].attempted == 0 &&
-              sendSlots[2].keptBack == 1,
+              sendSlots[2].keptBack == 1 && sendSlots[2].releasedByBridge == 1,
               "the SDK stops trying once a connection has failed in the batch");
         Check("N06 a different connection in the same batch is still attempted",
-              sendSlots[3].messageNumberOrResult < 0 && sendSlots[3].attempted == 1,
+              sendSlots[3].messageNumberOrResult > 0 && sendSlots[3].attempted == 1 && sendSlots[3].queued == 1,
               "the failure bookkeeping is per connection, not per batch");
         Check("N06 every message that was not queued came back to the bridge exactly once",
-              sendResult.releasedByBridge == sendResult.keptBack &&
-              sendResult.keptBack == sendResult.entriesFailed + sendResult.entriesNotAttempted &&
-              sendResult.entriesQueued + sendResult.keptBack == 4,
+              sendResult.entriesAllocated == 4 && sendResult.ownedByRuntime == 2 &&
+              sendResult.entriesQueued == 2 && sendResult.entriesFailed == 1 &&
+              sendResult.entriesNotAttempted == 1 && sendResult.keptBack == 2 && sendResult.releasedByBridge == 2,
               sendResult.detail);
     }
 
@@ -2285,49 +2311,47 @@ static void StepN06(const BridgeApi& api, uint64_t token)
         memset(sendSlots, 0, sizeof(sendSlots));
 
         entries[0].connection = live;
-        entries[0].data = small;
-        entries[0].size = (int32_t)sizeof(small);
+        entries[0].data = &payloads[4];
+        entries[0].size = 1;
         entries[0].flags = k_nSteamNetworkingSend_Reliable;
         entries[0].tag = 0x4e303635ULL;
 
-        entries[1].connection = staleB;
-        entries[1].data = small;
-        entries[1].size = (int32_t)sizeof(small);
+        entries[1].connection = live;
+        entries[1].lane = 1;
+        entries[1].data = &payloads[5];
+        entries[1].size = 1;
         entries[1].flags = k_nSteamNetworkingSend_Reliable;
         entries[1].tag = 0x4e303636ULL;
 
         rc = PROBE_SEND_BATCH(api.SendMessages, token, entries, 2, 0, 1, sendSlots, &sendResult);
         Check("N06 batch with deleteFailedMessages=1 succeeded", rc == EGMT_OK, sendResult.detail);
         Check("N06 with delete-on-failure the runtime owns every message",
-              sendResult.ownedByRuntime == 2 && sendResult.releasedByBridge == 0,
+              sendResult.entriesAllocated == 2 && sendResult.ownedByRuntime == 2 &&
+              sendResult.releasedByBridge == 0 && sendResult.keptBack == 0,
               "no pointer may be released by the caller in this mode");
         Check("N06 the failure is still reported per entry in this mode",
-              sendSlots[1].messageNumberOrResult < 0, NULL);
+              sendSlots[0].messageNumberOrResult > 0 && sendSlots[0].queued == 1 &&
+              sendSlots[1].messageNumberOrResult < 0 && sendSlots[1].attempted == 1 && sendSlots[1].queued == 0 &&
+              sendResult.entriesQueued == 1 && sendResult.entriesFailed == 1 && sendResult.entriesNotAttempted == 0, NULL);
     }
 
-    /* ---- drain the live pair so nothing is left half done ------------------ */
-    {
-        EgmNetReceivedMessage slots[8];
-        uint8_t               buffers[8][PROBE_SLOT_BUFFER];
-        EgmNetReceiveResult   received;
-        int32_t               total = 0;
-        int32_t               attempt = 0;
+    EgmNetReceivedMessage slots[8];
+    uint8_t buffers[8][PROBE_SLOT_BUFFER];
+    EgmNetReceiveResult received = {};
+    INIT_SLOTS(slots, buffers, 8, (int32_t)sizeof(buffers[0]));
+    received.structSize = (uint32_t)sizeof(received);
+    rc = ProbeReceiveBatch(api.ReceiveMessages, token, pair.connection2, 0, slots, 8, &received);
+    Check("N06 forward receiver sees only the accepted payloads, in order",
+          rc == EGMT_OK && received.messagesReceived == 2 && received.bytesCopied == 2 &&
+          buffers[0][0] == payloads[0] && buffers[1][0] == payloads[4], received.detail);
 
-        INIT_SLOTS(slots, buffers, 8, (int32_t)sizeof(buffers[0]));
-        for (attempt = 0; attempt < 32; ++attempt)
-        {
-            memset(&received, 0, sizeof(received));
-            received.structSize = (uint32_t)sizeof(received);
-            rc = ProbeReceiveBatch(api.ReceiveMessages, token, pair.connection2, 0, slots, 8,
-                                   &received);
-            if (rc != EGMT_OK || received.messagesReceived == 0)
-                break;
-            total += (int32_t)received.messagesReceived;
-        }
-        printf("    drained %d message(s) from the live pair\n", (int)total);
-        Check("N06 the entries the SDK accepted really arrived", total == 2,
-              "one from batch A and one from batch B");
-    }
+    INIT_SLOTS(slots, buffers, 8, (int32_t)sizeof(buffers[0]));
+    memset(&received, 0, sizeof(received));
+    received.structSize = (uint32_t)sizeof(received);
+    rc = ProbeReceiveBatch(api.ReceiveMessages, token, pair.connection1, 0, slots, 8, &received);
+    Check("N06 reverse receiver sees the independent accepted payload despite the other lane failure",
+          rc == EGMT_OK && received.messagesReceived == 1 && received.bytesCopied == 1 &&
+          buffers[0][0] == payloads[3], received.detail);
 
     api.CloseConnection(token, pair.connection1, (int32_t)k_ESteamNetConnectionEnd_App_Generic, 0);
     api.CloseConnection(token, pair.connection2, (int32_t)k_ESteamNetConnectionEnd_App_Generic, 0);
@@ -4227,6 +4251,31 @@ struct LobbyApi
     Pfn_MmGetLobbyOwner                    GetLobbyOwner;
 };
 
+static bool FindLobbyInDirectory(const LobbyApi& mm, uint64_t lobby, const char* tag,
+                                 const char* sample, uint64_t publishedAt,
+                                 Pfn_RegisterCallResult registerCallResult,
+                                 Pfn_UnregisterCallResult unregisterCallResult,
+                                 Pfn_RunCallbacks runCallbacks, int32_t* count)
+{
+    *count = -1;
+    const uint64_t issued = GetTickCount64();
+    mm.AddRequestLobbyListStringFilter(mm.self, "etgm_probe", tag, (int32_t)k_ELobbyComparisonEqual);
+    const uint64_t call = mm.RequestLobbyList(mm.self);
+    CallResultSink<LobbyMatchList_t> listed;
+    const bool delivered = WaitForCallResult(registerCallResult, unregisterCallResult, runCallbacks, call, &listed, 6000);
+    bool found = false;
+    if (delivered && !listed.ioFailure())
+    {
+        *count = (int32_t)listed.value().m_nLobbiesMatching;
+        for (int32_t index = 0; index < *count && index < 32 && !found; ++index)
+            found = mm.GetLobbyByIndex(mm.self, index) == lobby;
+    }
+    printf("  DIRECTORY-ASYNC sample=%s ageMs=%llu waitMs=%llu handle=%d delivered=%d ioFailure=%d count=%d exactLobby=%d\n",
+           sample, (unsigned long long)(issued - publishedAt), (unsigned long long)(GetTickCount64() - issued),
+           call != 0, delivered, listed.ioFailure(), (int)*count, found);
+    return found;
+}
+
 static void DoLobbyChecks(HMODULE steam, Pfn_RunCallbacks runCallbacks, uint64_t localSteamId,
                           bool fullLifecycle)
 {
@@ -4380,35 +4429,35 @@ static void DoLobbyChecks(HMODULE steam, Pfn_RunCallbacks runCallbacks, uint64_t
          * is repeated a bounded number of times and the count is reported either way --
          * the number of attempts is part of the evidence, not a hidden retry. */
         char tag[48];
-        _snprintf_s(tag, sizeof(tag), _TRUNCATE, "etgm-probe-%llu",
-                    (unsigned long long)GetTickCount64());
-        mm.SetLobbyData(mm.self, lobby, "etgm_probe", tag);
+        const uint64_t publishedAt = GetTickCount64();
+        _snprintf_s(tag, sizeof(tag), _TRUNCATE, "etgm-probe-%lu-%llu",
+                    (unsigned long)GetCurrentProcessId(), (unsigned long long)publishedAt);
+        const bool tagged = mm.SetLobbyData(mm.self, lobby, "etgm_probe", tag);
+        const char* cached = mm.GetLobbyData(mm.self, lobby, "etgm_probe");
+        const bool cachedMatch = cached != NULL && strcmp(cached, tag) == 0;
+        Check("directory tag was written and is visible to the local owner",
+              tagged && cachedMatch, "DIRECTORY-LOCAL owner readback, not directory discovery");
 
         int32_t attempts = 0;
         int32_t lastCount = -1;
         bool found = false;
-        for (; attempts < 3 && !found; ++attempts)
+        while (attempts < 3 && !found)
         {
-            CallResultSink<LobbyMatchList_t> listed;
-            mm.AddRequestLobbyListStringFilter(mm.self, "etgm_probe", tag,
-                                               (int32_t)k_ELobbyComparisonEqual);
-            const uint64_t listCall = mm.RequestLobbyList(mm.self);
-            if (!listCall)
-                break;
-            if (!WaitForCallResult(registerCallResult, unregisterCallResult, runCallbacks,
-                                   listCall, &listed, 6000))
-                break;
-
-            lastCount = (int32_t)listed.value().m_nLobbiesMatching;
-            for (int32_t i = 0; i < lastCount && i < 32 && !found; ++i)
-            {
-                if (mm.GetLobbyByIndex(mm.self, i) == lobby)
-                    found = true;
-            }
+            ++attempts;
+            found = FindLobbyInDirectory(mm, lobby, tag, "expected-tag", publishedAt,
+                                         registerCallResult, unregisterCallResult, runCallbacks, &lastCount);
+            if (lastCount < 0) break;
         }
         _snprintf_s(note, sizeof(note), _TRUNCATE, "attempts=%d lastCount=%d lobby=%llu",
                     (int)attempts, (int)lastCount, (unsigned long long)lobby);
         Check("the lobby is found through the filtered directory", found, note);
+
+        char absentTag[56];
+        _snprintf_s(absentTag, sizeof(absentTag), _TRUNCATE, "%s-absent", tag);
+        int32_t absentCount = -1;
+        const bool falseHit = FindLobbyInDirectory(mm, lobby, absentTag, "wrong-tag", publishedAt,
+                                                   registerCallResult, unregisterCallResult, runCallbacks, &absentCount);
+        Check("directory negative control is empty for an unpublished tag", !falseHit && absentCount == 0, NULL);
 
         mm.LeaveLobby(mm.self, lobby);
 
@@ -4646,10 +4695,12 @@ int main(int argc, char** argv)
 
     printf("etgm bridge probe  (bridge ABI %u)\n", (unsigned)EGMT_ABI_VERSION);
 
-    if (argc < 2)
+    const bool directoryOnly = argc >= 2 && strcmp(argv[1], "--directory-only") == 0;
+    if (argc < 2 || (directoryOnly && argc < 3))
     {
         printf("\nusage: %s <bridge.dll> [steam_api64.dll] [expectedSteamId64]"
                " [--expect-app-id N]\n", argv[0]);
+        printf("       %s --directory-only <steam_api64.dll>\n", argv[0]);
         return 2;
     }
 
@@ -4657,7 +4708,8 @@ int main(int argc, char** argv)
     wchar_t steamPath[MAX_PATH];
     bridgePath[0] = 0;
     steamPath[0] = 0;
-    MultiByteToWideChar(CP_ACP, 0, argv[1], -1, bridgePath, MAX_PATH);
+    if (!directoryOnly)
+        MultiByteToWideChar(CP_ACP, 0, argv[1], -1, bridgePath, MAX_PATH);
     if (argc >= 3)
         MultiByteToWideChar(CP_ACP, 0, argv[2], -1, steamPath, MAX_PATH);
 
@@ -4665,6 +4717,7 @@ int main(int argc, char** argv)
      * the caller started us in.  The runtime steps below move the working directory beside
      * steam_api64.dll so SteamAPI_Init can find steam_appid.txt, and N12 reloads the module
      * by this path afterwards -- a relative path would silently stop resolving. */
+    if (!directoryOnly)
     {
         wchar_t resolved[MAX_PATH];
         const DWORD resolvedLength = GetFullPathNameW(bridgePath, MAX_PATH, resolved, NULL);
@@ -4682,7 +4735,7 @@ int main(int argc, char** argv)
      * (the retail 311690 install and the 480 SpaceWar test host), and an evidence file
      * that cannot tell them apart is worthless, so the caller may pin which one this run
      * is supposed to be. */
-    uint32_t expectedAppId = 0;
+    uint32_t expectedAppId = directoryOnly ? 480u : 0u;
     for (int i = 4; i < argc - 1; ++i)
     {
         if (strcmp(argv[i], "--expect-app-id") == 0)
@@ -4690,46 +4743,44 @@ int main(int argc, char** argv)
     }
 
     /* ---------------------------------------------------------- 1. load the bridge */
-    printf("\n== bridge module\n");
-    printf("  path = %ls\n", bridgePath);
-
-    HMODULE bridge = LoadLibraryExW(bridgePath, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-    if (!bridge)
-    {
-        printf("  [FAIL] LoadLibraryExW failed, GetLastError=%lu\n", (unsigned long)GetLastError());
-        return 3;
-    }
-    Check("bridge DLL loaded", true, NULL);
-
+    HMODULE bridge = NULL;
     Pfn_GetAbiLayout getAbiLayout = NULL;
     Pfn_ProbeCapabilities probeCapabilities = NULL;
-    BridgeApi api;
-    bool allResolved = false;
-
-    ResolveBridgeApi(bridge, &api, &getAbiLayout, &probeCapabilities, &allResolved);
-
-    Check("EgmNet_GetAbiLayout resolved", getAbiLayout != NULL, NULL);
-    Check("EgmNet_ProbeCapabilities resolved", probeCapabilities != NULL, NULL);
-    Check("all ABI version 4 exports resolved", allResolved, NULL);
-
-    if (!getAbiLayout || !probeCapabilities || !api.GetDtoLayout)
+    BridgeApi api = {};
+    if (!directoryOnly)
     {
-        FreeLibrary(bridge);
-        return 3;
-    }
+        printf("\n== bridge module\n  path = %ls\n", bridgePath);
+        bridge = LoadLibraryExW(bridgePath, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!bridge)
+        {
+            printf("  [FAIL] LoadLibraryExW failed, GetLastError=%lu\n", (unsigned long)GetLastError());
+            return 3;
+        }
+        Check("bridge DLL loaded", true, NULL);
 
-    if (DoAbiCheck(getAbiLayout) != 0)
-    {
-        printf("\nABI check failed; not calling the probe.\n");
-        FreeLibrary(bridge);
-        return 4;
-    }
+        bool allResolved = false;
+        ResolveBridgeApi(bridge, &api, &getAbiLayout, &probeCapabilities, &allResolved);
+        Check("EgmNet_GetAbiLayout resolved", getAbiLayout != NULL, NULL);
+        Check("EgmNet_ProbeCapabilities resolved", probeCapabilities != NULL, NULL);
+        Check("all required bridge exports resolved", allResolved, NULL);
 
-    if (DoDtoLayoutCheck(api.GetDtoLayout) != 0)
-    {
-        printf("\nDTO layout check failed; not running the runtime steps.\n");
-        FreeLibrary(bridge);
-        return 5;
+        if (!getAbiLayout || !probeCapabilities || !api.GetDtoLayout)
+        {
+            FreeLibrary(bridge);
+            return 3;
+        }
+        if (DoAbiCheck(getAbiLayout) != 0)
+        {
+            printf("\nABI check failed; not calling the probe.\n");
+            FreeLibrary(bridge);
+            return 4;
+        }
+        if (DoDtoLayoutCheck(api.GetDtoLayout) != 0)
+        {
+            printf("\nDTO layout check failed; not running the runtime steps.\n");
+            FreeLibrary(bridge);
+            return 5;
+        }
     }
 
     /* ------------------------------------------------- 2. get the Steam runtime up */
@@ -4907,6 +4958,30 @@ int main(int argc, char** argv)
             }
         }
 
+        if (directoryOnly)
+        {
+            typedef ISteamUser* (EGMT_CALL *GetUser)(void* client, int32_t user, int32_t pipe, const char* version);
+            typedef uint64_t (EGMT_CALL *GetSteamId)(ISteamUser* user);
+            Pfn_SteamClient getClient = (Pfn_SteamClient)(void*)GetProcAddress(steam, "SteamClient");
+            GetUser getUser = (GetUser)(void*)GetProcAddress(steam, "SteamAPI_ISteamClient_GetISteamUser");
+            GetSteamId getSteamId = (GetSteamId)(void*)GetProcAddress(steam, "SteamAPI_ISteamUser_GetSteamID");
+            void* client = getClient ? getClient() : NULL;
+            ISteamUser* user = client && getUser && getHSteamUser && getHSteamPipe
+                ? getUser(client, getHSteamUser(), getHSteamPipe(), STEAMUSER_INTERFACE_VERSION) : NULL;
+            const uint64_t steamId = user && getSteamId ? getSteamId(user) : 0;
+            const bool isolated = GetModuleHandleW(L"etgm_steamnet_bridge.dll") == NULL;
+            Check("directory-only control requires AppID 480 and no bridge module", isTestHost && isolated, NULL);
+            Check("directory-only control has a Steam user and callback pump", steamId != 0 && runCallbacks, NULL);
+            if (isTestHost && isolated && steamId && runCallbacks)
+                DoLobbyChecks(steam, runCallbacks, steamId, true);
+            Check("no bridge module loaded during directory control", GetModuleHandleW(L"etgm_steamnet_bridge.dll") == NULL, NULL);
+            if (weLoadedSteam && apiShutdown)
+                apiShutdown();
+            if (weLoadedSteam)
+                FreeLibrary(steam);
+            printf("\n== summary: %d checks, %d failed\n", g_checks, g_failures);
+            return g_failures == 0 ? 0 : 1;
+        }
         /* The fake-network knobs in N09 live on ISteamNetworkingUtils, which this host
          * has to reach by name: it never links the import library either. */
         ISteamNetworkingUtils* utilsInterface = NULL;
@@ -5017,6 +5092,11 @@ int main(int argc, char** argv)
     }
     else
     {
+        if (directoryOnly)
+        {
+            printf("  [FAIL] Steam runtime is required for directory-only control\n");
+            return 1;
+        }
         printf("  [note] no Steam runtime in this process; probing the module-only path\n");
 
         EgmNetProbeInput input;
@@ -5034,7 +5114,7 @@ int main(int argc, char** argv)
 
     /* The bridge is deliberately never unloaded in-game (Steam callbacks may still
      * reference it), but a diagnostic process is free to release it. */
-    FreeLibrary(bridge);
+    if (bridge) FreeLibrary(bridge);
 
     printf("\n== summary: %d checks, %d failed\n", g_checks, g_failures);
     return (g_failures == 0) ? 0 : 1;

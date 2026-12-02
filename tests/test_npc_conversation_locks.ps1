@@ -128,7 +128,9 @@ $mutations = @(
     @{name='no-end-state-callback'; before='ReferenceEquals(npcConversationCall.endAction.Fsm.ActiveState, npcConversationCall.endAction.State)'; after='true'},
     @{name='no-end-text-callback'; before='(type == typeof(TextBoxManager) && method.Name == "ClearTextBox")'; after='false'},
     @{name='no-single-write-token'; before='npcConversationLockWrite = null;'; after='GC.KeepAlive(write);'},
-    @{name='no-handoff-revalidation'; before='return ReferenceEquals(__instance.TalkingPlayer, previous);'; after='return true;'}
+    @{name='no-handoff-revalidation'; before='return ReferenceEquals(__instance.TalkingPlayer, previous);'; after='return true;'},
+    @{name='no-rejection-finish'; before='action.Finish();'; after='GC.KeepAlive(action);'},
+    @{name='accept-contradictory-auto-association'; before='player.TalkPartner != null || player.IsTalking || npc.HasPlayerLocked'; after='false'}
 )
 Write-Output "NPC_LOCKS_OUTPUT=$out"
 $null = New-Item -ItemType Directory -Path $out

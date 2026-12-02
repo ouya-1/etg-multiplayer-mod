@@ -73,6 +73,8 @@ public sealed class InteractableLock : BraveBehaviour
 public sealed class DungeonDoorController : BraveBehaviour
 {
     public bool IsSealed, lockIsBusted, isLocked = true;
+    public void Start() { }
+    public void OnDestroy() { }
     public void Interact(PlayerController player) { }
     public void Unlock() { }
     public void BreakLock() { }
@@ -101,6 +103,8 @@ namespace HarmonyLib
     }
     public static class AccessTools
     {
+        public static MethodInfo Method(Type type, string name)
+        { return type.GetMethod(name); }
         public static MethodInfo Method(Type type, string name, Type[] args)
         { return type.GetMethod(name, args); }
     }
@@ -129,9 +133,12 @@ public partial class EtgMultiplayerPlugin
     public readonly List<int> publishedIds = new List<int>();
     private void InstallPressureDoorBindingHooks(Harmony harmony) { }
     private void InstallPressureDoorStateHooks(Harmony harmony) { }
+    public static void DoorControllerStartPostfix(DungeonDoorController door) { }
+    public static void DoorControllerDestroyPostfix(DungeonDoorController door) { }
     private void LogBoth(string text) { }
     private int DoorIdFor(byte doorClass, byte lockMode, Vector2 position) { return position.id; }
-    private void SendDoorLockRequest(byte doorClass, byte lockMode, byte want, int id, Vector2 position)
+    private void SendDoorLockRequest(byte doorClass, byte lockMode, byte want, int id, Vector2 position,
+        Consumables payer = null)
     { requests++; lastDoorClass = doorClass; lastLockMode = lockMode; lastWant = want; }
     private void PublishDoorState(byte doorClass, byte lockMode, byte state, int id, Vector2 position,
         byte unlockedBy, uint txn, int target)

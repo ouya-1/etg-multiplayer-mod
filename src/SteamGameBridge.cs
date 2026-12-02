@@ -4,7 +4,7 @@ namespace EtgMultiplayer
     // and Legacy's optional relay warm-up keep using the ABI-compatible loader without this pin.
     internal static class SteamGameBridge
     {
-        internal const uint RequiredBuild = 2026112704u;
+        internal const uint RequiredBuild = 2026120301u;
         internal const string InstallFailure = "sockets-bridge-installation";
 
         internal static string RepairText(bool english)

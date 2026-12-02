@@ -20,7 +20,7 @@ if (-not (Test-Path -LiteralPath $bridge)) { throw "Bridge source not found: $br
 # SteamID、允许名单、日志都由夹具提供），因此整条准入控制流可以在离线夹具里跑。
 $names = @('AdmitSteamIncoming', 'RefuseSteamIncoming', 'SteamIdText')
 $pieces = New-Object System.Collections.Generic.List[string]
-$pieces.Add("using System;`nusing System.Collections.Generic;`nusing System.Globalization;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {")
+$pieces.Add("using System;`nusing System.Collections.Generic;`nusing System.Globalization;`nusing Steamworks;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {")
 $body = [IO.File]::ReadAllText($bridge)
 foreach ($name in $names) {
     $pattern = '(?ms)^        private [^\r\n]*\b' + [regex]::Escape($name) + '\([^\r\n]*\).*?^        \}'
@@ -39,6 +39,8 @@ $sources = @(
     (Join-Path $project 'src/EtgMultiplayerProtocol.cs'),
     (Join-Path $project 'src/EtgMultiplayerReliableStream.cs'),
     (Join-Path $PSScriptRoot 'steam-sockets/FakeBridgeExports.cs'),
+    (Join-Path $PSScriptRoot 'steam-sockets/SteamAdmissionSdkDouble.cs'),
+    (Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'),
     (Join-Path $PSScriptRoot 'SteamAdmissionTests.cs'),
     $extracted
 )

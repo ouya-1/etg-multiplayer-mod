@@ -236,6 +236,7 @@ try {
         (Join-Path $FloorSource 'EtgMultiplayerIdentity.cs'),
         (Join-Path $FloorSource 'EtgMultiplayerBossRushFloors.cs'),
         (Join-Path $FloorSource 'BossRushRoutes.cs'),
+        (Join-Path $common 'EtgMultiplayerCompatCustomFloor.cs'),
         (Join-Path $FloorSource 'EtgMultiplayerFloorTransitionTrace.cs'),
         (Join-Path $common 'EtgMultiplayerLayoutBarrier.cs'),
         (Join-Path $common 'EtgMultiplayerGenerationAuthority.cs'),
@@ -245,9 +246,10 @@ try {
         (Join-Path $common 'EtgMultiplayerLobbyRules.cs'),
         (Join-Path $common 'EtgMultiplayerMod.cs'),
         $nativeInput,
-        (Join-Path $project 'tools/sync_audit/bin/Debug/net8.0/Microsoft.CodeAnalysis.dll'),
-        (Join-Path $project 'tools/sync_audit/bin/Debug/net8.0/Microsoft.CodeAnalysis.CSharp.dll'),
+        (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll'),
+        (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll'),
         (Join-Path $PSScriptRoot 'FirstFloorSeatLifecycleTests.cs'),
+        (Join-Path $PSScriptRoot 'FloorLoadFixtureHooks.cs'),
         $cscPath, $pwshPath, $PSCommandPath)
     foreach ($p in $inputs) { if (-not (Test-Path -LiteralPath $p)) { Fail 6 "missing real input: $p" } }
     foreach ($inputPath in $inputs) { $script:fenceBefore[$inputPath] = (Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash }
@@ -316,6 +318,15 @@ try {
         $memberParts += Extract $layout $anchor
     }
     $memberParts += Extract $reconnect 'private static bool NativePlayerInputReady('
+    $floorFinalizer = $floors.Contains('public static Exception NativeFloorLoadFinalizer(')
+    if ($floorFinalizer) { $memberParts += Extract $floors 'public static Exception NativeFloorLoadFinalizer(' }
+    $deferredAdmission = $floors.Contains('private void TickRecoveryFloor(')
+    if ($deferredAdmission) {
+        foreach ($anchor in @('private void QueueRecoveryFloor(', 'private void TickRecoveryFloor(', 'private void ApplyRecoveryFloor(')) {
+            $memberParts += Extract $floors $anchor
+        }
+    }
+    if ($floors.Contains('private bool ClientFloorEstablished(')) { $memberParts += Extract $floors 'private bool ClientFloorEstablished(' }
     # #327/#111 之后被抽取方法调用的产品成员：换层窗口纯函数（位于声明块起点之前）与 Past 场景输入锁判定。
     $memberParts += Extract $floors 'internal static class FloorWindowState'
     foreach ($anchor in @('private bool IsPastSceneCutsceneScene(', 'private static bool PlayerHasOnlyInputOverride(')) {
@@ -324,6 +335,9 @@ try {
     foreach ($anchor in @('private static bool IsCompleteGenAuthorityPacket(', 'private void HandleGenAuthorityChunk(',
             'private static byte[] ComputeGenAuthSha256(', 'private bool ClientGenAuthorityReadyForFloor(',
             'private bool ClientGenAuthorityPendingForFloor(')) { $memberParts += Extract $gen $anchor }
+    if ($gen.Contains('private static bool IsCompleteGenAuthorityPacketRange(')) {
+        $memberParts += Extract $gen 'private static bool IsCompleteGenAuthorityPacketRange('
+    }
     # #12-D11/D12：真实会话方法 —— 席位生命周期与回执绑定必须由产品代码决定，不由夹具改表。
     $sessionMembers = @('private void DropConnection(', 'private void HandlePeerLeaveRequest(',
         'private void ReleaseDepartedSeat(', 'private void DiscardConnectionWork(')
@@ -365,6 +379,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
+using Dungeonator;
 using UnityEngine;
 using HarmonyLib;
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
@@ -395,10 +410,15 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
     $compileSources = @(
         (Join-Path $Out 'SeatLifecycleProductPaths.cs'), (Join-Path $Out 'NativeRouteBoundary.cs'),
         (Join-Path $Out 'EtgMultiplayerBossRushFloors.cs'), (Join-Path $Out 'BossRushRoutes.cs'),
+        (Join-Path $Out 'EtgMultiplayerCompatCustomFloor.cs'),
         (Join-Path $Out 'EtgMultiplayerFloorTransitionTrace.cs'), (Join-Path $Out 'EtgMultiplayerLobbyRules.cs'),
         (Join-Path $Out 'EtgMultiplayerReadinessPolicy.cs'),
-        (Join-Path $Out 'FirstFloorSeatLifecycleTests.cs'))
+        (Join-Path $Out 'FirstFloorSeatLifecycleTests.cs'), (Join-Path $Out 'FloorLoadFixtureHooks.cs'))
     $compileArgs = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $compileSources
+    $fixtureDefines = @('FLOOR_READINESS_FIXTURE_BOUNDARIES')
+    if ($floorFinalizer) { $fixtureDefines += 'NATIVE_FLOOR_FINALIZER' }
+    if ($deferredAdmission) { $fixtureDefines += 'DEFERRED_FIXTURE_FLOOR_ADMISSION' }
+    $compileArgs += '/define:' + ($fixtureDefines -join ';')
     $compiler = [ordered]@{ path = $csc; sha256 = (Get-FileHash -LiteralPath $csc).Hash }
     $compiledInputs = @($compileSources | ForEach-Object {
             [ordered]@{ path = $_; sha256 = (Get-FileHash -LiteralPath $_).Hash }

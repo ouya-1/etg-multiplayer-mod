@@ -85,6 +85,7 @@ namespace EtgMultiplayer
         private byte parallelPunchoutSettledSessionId;
         private bool parallelPunchoutHasLastTerminal;
         private ParallelPunchoutTerminal parallelPunchoutLastTerminal;
+        private readonly float[] parallelPunchoutTerminalRetryAt = new float[MinigameAuthorityWire.MaxSlots];
         private ParallelPunchoutStatus parallelPunchoutLastStatus;
         private dfLabel parallelWaitingLabel;
         private static readonly MethodInfo PunchoutTeardownMethod =
@@ -551,8 +552,25 @@ namespace EtgMultiplayer
             if (!hosting || !MinigameAuthorityWire.Valid(data, ProtocolRevision)) return;
             if (data[13] == (byte)MinigameFrame.ParallelReport)
             {
-                if (!parallelPunchoutState.IsActive || data[17] != assignedSlot) return;
+                if (data[17] != assignedSlot) return;
                 ParallelPunchoutReport report = MinigameAuthorityWire.ReadParallelReport(data);
+                if (!parallelPunchoutState.IsActive)
+                {
+                    if (!sessionStarted || assignedSlot <= 0 || !parallelPunchoutHasLastTerminal
+                        || report.SessionId != parallelPunchoutLastTerminal.SessionId
+                        || (parallelPunchoutLastTerminal.ParticipantsMask & (1 << assignedSlot)) == 0
+                        || Time.unscaledTime < parallelPunchoutTerminalRetryAt[assignedSlot]
+                        || !TryLocalizePunchoutRewards(report.Rewards)) return;
+                    foreach (Peer peer in peers.Values)
+                        if (peer.assignedSlot == assignedSlot && !peer.transportRecoveryPending)
+                        {
+                            parallelPunchoutTerminalRetryAt[assignedSlot] = Time.unscaledTime + 0.5f;
+                            SendWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameSequence,
+                                ProtocolRevision, parallelPunchoutLastTerminal), peer.handle);
+                            break;
+                        }
+                    return;
+                }
                 if (!TryLocalizePunchoutRewards(report.Rewards)) return;
                 bool finished = (report.Flags & MinigameAuthorityWire.ReportFlagFinished) != 0;
                 bool skipped = (report.Flags & MinigameAuthorityWire.ReportFlagSkipped) != 0;
@@ -1468,6 +1486,7 @@ namespace EtgMultiplayer
             parallelPunchoutLastTerminal = terminal;
             parallelPunchoutLastTerminal.Rewards = CopyPunchoutRewards(terminal.Rewards,
                 MinigameAuthorityWire.MaxParallelRewards, true);
+            Array.Clear(parallelPunchoutTerminalRetryAt, 0, parallelPunchoutTerminalRetryAt.Length);
             parallelPunchoutHasLastTerminal = true;
             ClearParallelPunchoutLocalInstance();
             SetParallelPunchoutPitfallHeld(false);

@@ -123,6 +123,9 @@ try {
             ('/reference:' + (Join-Path $framework 'System.dll')),
             ('/reference:' + (Join-Path $framework 'System.Core.dll')), ('/out:' + $exe))
         if ($label -eq 'original') { $compileArguments += '/define:ORIGINAL_HEART_STORAGE' }
+        if ([IO.File]::ReadAllText($sources[0]).Contains('heartLocalHalfHearts')) {
+            $compileArguments += '/define:HEART_STORAGE_DEPOSIT_AUTHORITY'
+        }
         if ([IO.File]::ReadAllText($sources[0]).Contains('private void ResetHeartStorageFloor()')) {
             $compileArguments += '/define:SCOPED_HEART_STORAGE'
         }
@@ -179,7 +182,9 @@ try {
             'floor.client-clear-keeps-state-and-global', 'floor.host-clear-full20', 'floor.tracking-first-not-transition',
             'floor.tracking-clears-original-pending-and-txn', 'policy.stale-full-preserves-newer-slot',
             'policy.default-enabled', 'policy.native-floor-clear-is-not-namespace-change',
-            'policy.floor-reset-clears-debt-watermarks-and-mirror', 'policy.host-floor-full-restores-new-namespace')
+            'policy.floor-reset-clears-debt-watermarks-and-mirror', 'policy.host-floor-full-restores-new-namespace',
+            'shared-heart.native-delta-uses-zero-id', 'shared-heart.native-delta-zero-id-preserved',
+            'shared-heart.native-delta-uses-local-credit', 'shared-heart.zero-id-cannot-credit-host')
         $currentCore = @($current.result.checks | Where-Object { $_.name -notlike 'watermarks.*' -and $_.name -cnotin $lifecyclePolicyChecks } |
             ForEach-Object { $_.name } | Sort-Object)
         $originalCore = @($original.result.checks | Where-Object { $_.name -cnotin $lifecyclePolicyChecks } |

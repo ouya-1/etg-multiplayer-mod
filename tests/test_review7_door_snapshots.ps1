@@ -46,11 +46,14 @@ try {
     $fields = @($declaration.Members | Where-Object {
         $_.SpanStart -ge $first[0].SpanStart -and $_.SpanStart -lt $last[0].SpanStart
     } | ForEach-Object { $_.ToFullString() })
-    $names = @('HandleDoorLockState', 'TakePendingDoorRequest', 'ChargeDoorKey', 'TickDoorLock',
+    $reservation = $declaration.Members.Identifier.ValueText -ccontains 'SettleDoorKey'
+    $names = @('HandleDoorLockState', 'TakePendingDoorRequest', 'TickDoorLock',
         'TickDoorLockRequests', 'DoorLockSceneReady', 'TryApplyDoorState', 'DrainDoorStates',
         'ClearDoorLockState', 'HandleDoorLockRequest', 'ApplyDoorLockRequest', 'CollectDoorSnapshotTargets',
         'CollectDoorSnapshotTargetsInto', 'ReplayDoorLockSnapshotsTo', 'PublishSnapshotFor',
         'TryRefundRatKey', 'RatRejectRefundFlags', 'TryRelockRatDoor')
+    if ($reservation) { $names += 'SettleDoorKey', 'SendDoorLockRequest', 'BuildDoorRequest' }
+    else { $names += 'ChargeDoorKey' }
     if ($declaration.Members.Identifier.ValueText -ccontains 'RebuildDoorIndex') {
         $names += 'RebuildDoorIndex', 'DoorIndexIsCurrent', 'IndexDoorLock', 'DoorInIndexScene'
     }
@@ -78,6 +81,7 @@ try {
     $arguments = @('-noconfig', '-nologo', '-utf8output', '-langversion:5',
         "-r:$(Join-Path $framework 'System.dll')", "-r:$(Join-Path $framework 'System.Core.dll')", "-out:$executable")
     $arguments += $sources.ToArray()
+    if ($reservation) { $arguments += '-define:DOOR_KEY_RESERVATION' }
     $compile = Invoke-OfflineFixtureProcess $run $compiler $arguments 'compile'
     if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Door fixture compile failed.' }
     $test = Invoke-OfflineFixtureProcess $run $executable @() 'test'

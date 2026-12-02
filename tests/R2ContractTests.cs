@@ -338,7 +338,7 @@ public static class R2ContractTests
         // Before the fix its retransmit timer (based on the unchanged FirstSentAt) kept
         // firing; the receiver answered the re-send with Duplicate, which maps back to a
         // non-terminal state, so the entry could never reach a terminal ACK.
-        float[] due = new float[8];
+        ulong[] due = new ulong[8];
         int dueAfterAccept = sender.RetransmitsDue(1000f, 1f, due, due.Length);
         bool acceptedStopsRetransmit = dueAfterAccept == 0;
         sender.Acknowledge(seq, TxnState.Executed);

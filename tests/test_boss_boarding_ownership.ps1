@@ -13,12 +13,25 @@ $manifest=@(foreach($path in $paths){
 })
 function Extract([string]$text) {
     $parts=@('using System; public partial class EtgMultiplayerPlugin {')
-    foreach($name in 'ApplyBossBoarding','BossArrivalMatches'){
+    $names=@('ApplyBossBoarding','BossArrivalMatches')
+    if($text.Contains('private void TickBossBoardingCommit(')) {
+        $names+=@('ReleaseBossBoarding','BossBoardingSlotEligible','TickBossBoardingCommit','CommitBossBoarding',
+            'TickBossAssemblies','EvaluateBossAssembly','StartAssembledBossIntro','BuildBossAssemblyPacket',
+            'HandleBossAssembly','HandleBossAssemblyAck','ClearBossAssemblies','BossGateDoorSealed')
+        foreach($constant in 'BossBoardingTimeout','BossAssemblyPacketSize') {
+            $value=[regex]::Match($text,"(?m)^        private const [^=]+\b$constant = [^;]+;")
+            if(-not $value.Success){throw "Missing constant: $constant"}
+            $parts+=$value.Value
+        }
+    }
+    foreach($name in $names){
         $matches=[regex]::Matches($text,'(?ms)^        private [^\r\n]*\b'+$name+'\([^\r\n]*\).*?^        \}')
         if($matches.Count -ne 1){throw "Extraction mismatch: $name"}
         $parts+=$matches[0].Value
     }
-    $parts+='private sealed class BossAssembly { public int key; public RoomHandler room; public byte phase, mask, acknowledgements; public uint token, localToken; public float nextAck; public readonly Vector2[] landing=new Vector2[4]; public readonly Guid[] identities=new Guid[4]; } }'
+    $gate=[regex]::Match($text,'(?ms)^        private sealed class BossAssembly\s*\{.*?^        \}')
+    if(-not $gate.Success){throw 'Missing product BossAssembly'}
+    $parts+=$gate.Value,'}'
     return $parts -join "`r`n"
 }
 $compiler="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -26,7 +39,11 @@ function Run([string]$name,[string]$text,[string]$failure='') {
     $source=Join-Path $out "$name.cs"
     [IO.File]::WriteAllText($source,$text)
     $exe=Join-Path $out "$name.exe"
-    $compile=@(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $source (Join-Path $inputs 'BossBoardingOwnershipTests.cs') 2>&1)
+    $extra=@()
+    if($text.Contains('private void TickBossBoardingCommit(')) {
+        $extra=@('-define:BOARDING_DEADLINE',(Join-Path $PSScriptRoot 'BossAssemblySoftlockTests.cs'))
+    }
+    $compile=@(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $source (Join-Path $inputs 'BossBoardingOwnershipTests.cs') @extra 2>&1)
     $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.log")
     if($LASTEXITCODE -ne 0){throw "Compile $name failed: $compile"}
     $log=@(& $exe 2>&1)
@@ -54,7 +71,12 @@ if($Mutations){
         @('Token','gate.token == 0 || ',''),
         @('Identity','gate.identities[slot] != participantId','false'),
         @('Membership','(gate.mask & (1 << slot)) == 0','false'),
-        @('LocalToken','if (gate.localToken != gate.token)','if (true)')
+        @('LocalToken','if (gate.localToken != gate.token)','if (true)'),
+        @('NoDeadline','Time.unscaledTime >= gate.boardingDeadline','false'),
+        @('Recovery','!peer.recoveryRequired && !peer.hostResumeRequired','true'),
+        @('LateRelease','if (gate.phase == 2) ReleaseBossBoarding(gate);','if (gate.phase == 2 && !localDowned) ReleaseBossBoarding(gate);'),
+        @('PhaseZero','!IsCoopDown(slot) && TryCoopPosition(slot, out point)','TryCoopPosition(slot, out point)'),
+        @('StaleSequence','unchecked((int)(sequence - gate.sequence)) <= 0','false')
     )
     foreach($case in $cases){
         if(-not $methods.Contains($case[1])){throw "Mutation target absent: $($case[0])"}

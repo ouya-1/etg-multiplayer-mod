@@ -1409,13 +1409,20 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private bool TryInstallStartupHook(string name, Action install)
+        {
+            try { install(); return true; }
+            catch (Exception error) { LogCritical("Harmony hook " + name + " failed: " + error); return false; }
+        }
+
         private void Awake()
         {
             Log = Logger;
             Instance = this;
             OpenFileLog();
-            new Harmony(PluginGuid).Patch(AccessTools.PropertyGetter(typeof(PickupObjectDatabase), "Instance"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveStockPickupLoad"));
+            TryInstallStartupHook("PickupObjectDatabase.Instance", () => new Harmony(PluginGuid).Patch(
+                AccessTools.PropertyGetter(typeof(PickupObjectDatabase), "Instance"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveStockPickupLoad")));
             // #82: the native two-process run never emitted BeholsterChildBootstrap's log.
             // Install the additive boss-child hooks from the actual plugin lifecycle instead of
             // relying on that standalone Unity runtime attribute; both methods are idempotent.
@@ -1507,18 +1514,19 @@ namespace EtgMultiplayer
             try
             {
                 Harmony h = new Harmony(PluginGuid);
-                h.Patch(AccessTools.Method(typeof(Gun), "HandleSpriteFlip"),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunFlipPrefix")));
-                h.Patch(AccessTools.Method(typeof(Gun), "OnDestroy"),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunDestroyed")));
+                TryInstallStartupHook("EnemyGunFlipPrefix", () => h.Patch(AccessTools.Method(typeof(Gun), "HandleSpriteFlip"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunFlipPrefix"))));
+                TryInstallStartupHook("EnemyGunDestroyed", () => h.Patch(AccessTools.Method(typeof(Gun), "OnDestroy"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunDestroyed"))));
                 // patch one by one: a single broken target must not abort the rest
-                h.Patch(typeof(GameManager).GetMethod("OnApplicationFocus", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FocusSkip")));
+                TryInstallStartupHook("FocusSkip", () => h.Patch(typeof(GameManager).GetMethod("OnApplicationFocus", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FocusSkip"))));
                 try
                 {
-                    h.Patch(typeof(GameManager).GetMethod("LoadNextLevel", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+                    TryInstallStartupHook("NativeFloorLoadFinalizer", () => h.Patch(typeof(GameManager).GetMethod("LoadNextLevel", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
                         prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelHook")),
-                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelPostfix")));
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelPostfix")),
+                        finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NativeFloorLoadFinalizer")));
                 }
                 catch (Exception e) { LogCritical("LoadNextLevel patch failed: " + e); }
                 try
@@ -1526,16 +1534,16 @@ namespace EtgMultiplayer
                     // client-side: frozen dummies must not count as live enemies,
                     // otherwise rooms stay locked forever. HasActiveEnemies=false
                     // keeps doors/seals open on the client (host drives pacing).
-                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("HasActiveEnemies"),
-                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientHasNoActiveEnemies")));
+                    TryInstallStartupHook("ClientHasNoActiveEnemies", () => h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("HasActiveEnemies"),
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientHasNoActiveEnemies"))));
                 }
                 catch (Exception e) { LogCritical("HasActiveEnemies patch failed: " + e); }
                 try
                 {
-                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("SealRoom"),
-                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SealRoomPostfix")));
-                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("UnsealRoom"),
-                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("UnsealRoomPostfix")));
+                    TryInstallStartupHook("SealRoomPostfix", () => h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("SealRoom"),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SealRoomPostfix"))));
+                    TryInstallStartupHook("UnsealRoomPostfix", () => h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("UnsealRoom"),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("UnsealRoomPostfix"))));
                 }
                 catch (Exception e) { LogCritical("Seal patches failed: " + e); }
                 try
@@ -1543,8 +1551,8 @@ namespace EtgMultiplayer
                     MethodInfo onEnable = typeof(AIActor).GetMethod("OnEnable", BindingFlags.NonPublic | BindingFlags.Instance);
                     if (onEnable != null)
                     {
-                        h.Patch(onEnable, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyEnableHook")));
-                        Log.LogInfo("AIActor.OnEnable patched.");
+                        if (TryInstallStartupHook("EnemyEnableHook", () => h.Patch(onEnable, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyEnableHook")))))
+                            Log.LogInfo("AIActor.OnEnable patched.");
                         EnsureOldKingPresentationHooks(h);
                     }
                     else LogCritical("AIActor.OnEnable not found!");
@@ -1560,9 +1568,9 @@ namespace EtgMultiplayer
                         new Type[] { typeof(Vector2) });
                     if (dieHook != null)
                     {
-                        h.Patch(dieHook, prefix: new HarmonyMethod(
-                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDieHook")));
-                        Log.LogInfo("HealthHaver.Die patched.");
+                        if (TryInstallStartupHook("HealthHaverDieHook", () => h.Patch(dieHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDieHook")))))
+                            Log.LogInfo("HealthHaver.Die patched.");
                     }
                     else LogCritical("HealthHaver.Die not found!");
                     // #205/#212：`Die` 在**没有死亡剪辑**时同步调私有 `FinalizeDeath`（decompiled
@@ -1571,9 +1579,9 @@ namespace EtgMultiplayer
                     MethodInfo finalizeHook = AccessTools.Method(typeof(HealthHaver), "FinalizeDeath");
                     if (finalizeHook != null)
                     {
-                        h.Patch(finalizeHook, postfix: new HarmonyMethod(
-                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverFinalizeDeathPostfix")));
-                        Log.LogInfo("HealthHaver.FinalizeDeath patched for the finalized-death descriptor.");
+                        if (TryInstallStartupHook("HealthHaverFinalizeDeathPostfix", () => h.Patch(finalizeHook, postfix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverFinalizeDeathPostfix")))))
+                            Log.LogInfo("HealthHaver.FinalizeDeath patched for the finalized-death descriptor.");
                     }
                     else LogCritical("HealthHaver.FinalizeDeath not found!");
                     MethodInfo damageHook = AccessTools.Method(typeof(HealthHaver), "ApplyDamage",
@@ -1582,9 +1590,9 @@ namespace EtgMultiplayer
                             typeof(PixelCollider), typeof(bool) });
                     if (damageHook != null)
                     {
-                        h.Patch(damageHook, prefix: new HarmonyMethod(
-                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDamageHook")));
-                        Log.LogInfo("HealthHaver.ApplyDamage patched for the death cause.");
+                        if (TryInstallStartupHook("HealthHaverDamageHook", () => h.Patch(damageHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDamageHook")))))
+                            Log.LogInfo("HealthHaver.ApplyDamage patched for the death cause.");
                     }
                     else LogCritical("HealthHaver.ApplyDamage not found!");
                     // R10.3 (plan 13.4.6): the one native call that means "this body is deliberately
@@ -1594,9 +1602,9 @@ namespace EtgMultiplayer
                         new Type[] { typeof(bool) });
                     if (eraseHook != null)
                     {
-                        h.Patch(eraseHook, prefix: new HarmonyMethod(
-                            typeof(EtgMultiplayerPlugin).GetMethod("EnemyErasePrefix")));
-                        Log.LogInfo("AIActor.EraseFromExistence patched for the corpse policy.");
+                        if (TryInstallStartupHook("EnemyErasePrefix", () => h.Patch(eraseHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("EnemyErasePrefix")))))
+                            Log.LogInfo("AIActor.EraseFromExistence patched for the corpse policy.");
                     }
                     else LogCritical("AIActor.EraseFromExistence not found!");
                     // #205：SpawnShardsOnDeath 的碎片簇事实（主机 → 全体，Event/ReliableNoNagle 加法型 0x1B）。
@@ -1604,10 +1612,10 @@ namespace EtgMultiplayer
                     MethodInfo shardHook = AccessTools.Method(typeof(SpawnShardsOnDeath), "HandleShardSpawns");
                     if (shardHook != null)
                     {
-                        h.Patch(shardHook,
+                        if (TryInstallStartupHook("ShardSpawnPostfix", () => h.Patch(shardHook,
                             prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPrefix")),
-                            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPostfix")));
-                        Log.LogInfo("SpawnShardsOnDeath.HandleShardSpawns patched for the shard-fx facts.");
+                            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPostfix")))))
+                            Log.LogInfo("SpawnShardsOnDeath.HandleShardSpawns patched for the shard-fx facts.");
                     }
                     else LogCritical("SpawnShardsOnDeath.HandleShardSpawns not found!");
                 }
@@ -1628,17 +1636,17 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Player cheese hooks failed: " + e); }
                 try { InstallPlayerCardboardHooks(h); }
                 catch (Exception e) { LogBoth("Player cardboard hooks failed: " + e); }
-                InstallPlayerCigaretteHooks(h);
-                InstallPlayerDownwellAfterImageHooks(h);
-                InstallCompanionPetHooks(h);
-                InstallPlayerBattleStandardHooks(h);
-                InstallPlayerRageFaceHooks(h);
-                InstallPlayerJetpackHooks(h);
-                InstallGunLightHooks(h);
-                InstallTalkingGunHooks(h);
-                InstallBlackHolePresentationHooks(h);
-                InstallInstantSingleHooks(h);
-                InstallInstantSingleVisualHooks(h);
+                TryInstallStartupHook("InstallPlayerCigaretteHooks", () => InstallPlayerCigaretteHooks(h));
+                TryInstallStartupHook("InstallPlayerDownwellAfterImageHooks", () => InstallPlayerDownwellAfterImageHooks(h));
+                TryInstallStartupHook("InstallCompanionPetHooks", () => InstallCompanionPetHooks(h));
+                TryInstallStartupHook("InstallPlayerBattleStandardHooks", () => InstallPlayerBattleStandardHooks(h));
+                TryInstallStartupHook("InstallPlayerRageFaceHooks", () => InstallPlayerRageFaceHooks(h));
+                TryInstallStartupHook("InstallPlayerJetpackHooks", () => InstallPlayerJetpackHooks(h));
+                TryInstallStartupHook("InstallGunLightHooks", () => InstallGunLightHooks(h));
+                TryInstallStartupHook("InstallTalkingGunHooks", () => InstallTalkingGunHooks(h));
+                TryInstallStartupHook("InstallBlackHolePresentationHooks", () => InstallBlackHolePresentationHooks(h));
+                TryInstallStartupHook("InstallInstantSingleHooks", () => InstallInstantSingleHooks(h));
+                TryInstallStartupHook("InstallInstantSingleVisualHooks", () => InstallInstantSingleVisualHooks(h));
                 try { InstallCompatProjectileImpactVfxHooks(h); }
                 catch (Exception ex) { LogBoth("CompatProjectileImpactVfx hooks failed: " + ex.Message); }
                 try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
@@ -1655,13 +1663,13 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Blue Guon orbital hooks failed: " + e); }
                 try
                 {
-                    InstallPlayerExplosionDamageHooks(h);
-                    InstallPlayerChainLightningDamageHooks(h);
-                    InstallPlayerLifeOrbBurstHooks(h);
-                    InstallPlayerInstantEffectDamageHooks(h);
-                    InstallKnifeDamageHooks(h);
-                    InstallSwordDamageHooks(h);
-                    InstallBigShotgunHooks(h);
+                    TryInstallStartupHook("InstallPlayerExplosionDamageHooks", () => InstallPlayerExplosionDamageHooks(h));
+                    TryInstallStartupHook("InstallPlayerChainLightningDamageHooks", () => InstallPlayerChainLightningDamageHooks(h));
+                    TryInstallStartupHook("InstallPlayerLifeOrbBurstHooks", () => InstallPlayerLifeOrbBurstHooks(h));
+                    TryInstallStartupHook("InstallPlayerInstantEffectDamageHooks", () => InstallPlayerInstantEffectDamageHooks(h));
+                    TryInstallStartupHook("InstallKnifeDamageHooks", () => InstallKnifeDamageHooks(h));
+                    TryInstallStartupHook("InstallSwordDamageHooks", () => InstallSwordDamageHooks(h));
+                    TryInstallStartupHook("InstallBigShotgunHooks", () => InstallBigShotgunHooks(h));
                 }
                 catch (Exception e) { LogBoth("Player native damage hooks failed: " + e); }
                 try { InstallRocketHooks(h); }
@@ -1698,7 +1706,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Foyer gate hooks failed: " + e); }
                 try { InstallEnvironmentHooks(h); }
                 catch (Exception e) { LogBoth("Environment hooks failed: " + e); }
-                InstallRatTrapdoorHooks(h);
+                TryInstallStartupHook("InstallRatTrapdoorHooks", () => InstallRatTrapdoorHooks(h));
                 try { InstallRatBossRoomHooks(h); }
                 catch (Exception e) { LogBoth("Rat boss room hooks failed: " + e); }
                 try { InstallNativeEnemyObstacleHooks(h); }
@@ -1739,7 +1747,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Native explosion hooks failed: " + e); }
                 try { InstallCompatExploderVfxHooks(h); }
                 catch (Exception e) { LogBoth("Compat exploder VFX hooks failed: " + e); }
-                InstallFuselierTrapHooks(h);
+                TryInstallStartupHook("InstallFuselierTrapHooks", () => InstallFuselierTrapHooks(h));
                 try { InstallBashelliskDeathCapture(h); }
                 catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
                 try { InstallHelicopterDeathCapture(h); }
@@ -1748,8 +1756,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Boss dialogue hook failed: " + e); }
                 try
                 {
-                    InstallNativeCorpseHooks(h);
-                    InstallCorpsePresentationHooks(h);
+                    TryInstallStartupHook("InstallNativeCorpseHooks", () => InstallNativeCorpseHooks(h));
+                    TryInstallStartupHook("InstallCorpsePresentationHooks", () => InstallCorpsePresentationHooks(h));
                 }
                 catch (Exception e) { LogBoth("Native corpse hooks failed: " + e); }
                 try { InstallTreadnaughtPresentationHooks(h); }
@@ -1781,7 +1789,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
                 try { InstallReinforcementVfx(h); }
                 catch (Exception e) { LogBoth("Reinforcement VFX observation hook failed: " + e); }
-                InstallStatusCrystalHooks(h);
+                TryInstallStartupHook("InstallStatusCrystalHooks", () => InstallStatusCrystalHooks(h));
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
                 // #370：通用死亡附属物（头盔脱落 + 死亡 debris launcher）的主机捕获事实通道。
@@ -1790,7 +1798,7 @@ namespace EtgMultiplayer
                 // #220：本机玩家枪/duck 的原生 PostEvent/SetSwitch 观察（只读参数，不替换调用）。
                 try { InstallAuthoredAudioGunCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio gun capture hooks failed: " + e); }
-                PlayerImpactAudioInstall(LogBoth);
+                TryInstallStartupHook("PlayerImpactAudioInstall", () => PlayerImpactAudioInstall(LogBoth));
                 // #639：玩家火烧满时原生那一次 12 粒红径向爆点（本机 PlayerController.LateUpdate 作用域）。
                 try { InstallPlayerBurnBurstHooks(h); }
                 catch (Exception e) { LogBoth("Player burn burst hooks failed: " + e); }
@@ -1800,8 +1808,8 @@ namespace EtgMultiplayer
                 // PR17：固定世界坐标的一次性物品特效（LootEngine.DoDefaultItemPoof，临时号 0x3E）。
                 try { InstallCompatWorldPointVfxHooks(h); }
                 catch (Exception e) { LogBoth("Compat world-point VFX hooks failed: " + e); }
-                InstallPlayerDustHooks(h);
-                InstallConsumablePickupVfxHooks(h);
+                TryInstallStartupHook("InstallPlayerDustHooks", () => InstallPlayerDustHooks(h));
+                TryInstallStartupHook("InstallConsumablePickupVfxHooks", () => InstallConsumablePickupVfxHooks(h));
                 try { InstallCompatAttachedVfxHooks(h); }
                 catch (Exception e) { LogBoth("Compat attached VFX hooks failed: " + e); }
                 // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
@@ -1837,61 +1845,61 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Minigame authority hooks failed: " + e); }
                 try { InstallPickupHooks(h); }
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
-                h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix"));
-                h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessStatuesKill"),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StatueHuntProgressPostfix"));
-                h.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyKillStatTranspiler"));
-                h.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(BulletBroDeathController), "OnDeath"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(BossStatuesController), "OnStatueDeath"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                TryInstallStartupHook("HuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix")));
+                TryInstallStartupHook("StatueHuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessStatuesKill"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StatueHuntProgressPostfix")));
+                TryInstallStartupHook("EnemyKillStatTranspiler", () => h.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyKillStatTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(BulletBroDeathController), "OnDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(BossStatuesController), "OnStatueDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
                 foreach (Type controller in new[] { typeof(DraGunDeathController), typeof(AdvancedDraGunDeathController) })
-                    h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(controller, "OnDeathExplosionsCR")),
-                        transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(Dungeonator.Dungeon), "FloorCleared"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(AIActor), "PreDeath"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "JammedBossAchievementTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SuperRushMetaProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "LichParadoxProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess"),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneStartPrefix"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RobotPastController), "OnBossKilled_CR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerBulletmanEnding"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(CoopPastController), "HandleIntro")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(LichDeathController), "HandleDoubleLichPostDeathCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                    TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(controller, "OnDeathExplosionsCR")),
+                        transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(Dungeonator.Dungeon), "FloorCleared"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("JammedBossAchievementTranspiler", () => h.Patch(AccessTools.Method(typeof(AIActor), "PreDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "JammedBossAchievementTranspiler")));
+                TryInstallStartupHook("PersonalCharacterProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("SuperRushMetaProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SuperRushMetaProgressTranspiler")));
+                TryInstallStartupHook("LichParadoxProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "LichParadoxProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("PastSceneStartPrefix", () => h.Patch(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneStartPrefix")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RobotPastController), "OnBossKilled_CR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("PersonalCharacterProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerBulletmanEnding"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(CoopPastController), "HandleIntro")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(LichDeathController), "HandleDoubleLichPostDeathCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallTeleportOverlapGhostPatches(h); }
@@ -1902,7 +1910,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Guide replay hooks failed: " + e); }
                 try { InstallConvictReplayHooks(h); }
                 catch (Exception e) { LogBoth("Convict replay hooks failed: " + e); }
-                InstallPastSceneHooks(h);
+                TryInstallStartupHook("InstallPastSceneHooks", () => InstallPastSceneHooks(h));
                 try { InstallGunonReplayHooks(h); }
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
@@ -1915,7 +1923,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Mastery and hidden floor hooks failed: " + e); }
                 try { InstallShadowPlayerHooks(h); }
                 catch (Exception e) { LogBoth("Shadow player hooks failed: " + e); }
-                InstallSuperhotHooks(h);
+                TryInstallStartupHook("InstallSuperhotHooks", () => InstallSuperhotHooks(h));
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
             }
             catch (Exception e)
@@ -2775,7 +2783,6 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin inst = Instance;
             if (inst != null)
             {
-                if (__state) inst.nativeFloorLoadDepth = Math.Max(0, inst.nativeFloorLoadDepth - 1);
                 if (__state || inst.followingHostLoad) inst.OnAfterLoadNextLevel();
             }
         }
@@ -3505,6 +3512,7 @@ namespace EtgMultiplayer
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
             enemyStates[id] = st;
+            NoteClientRoomClearBirth(id, st.actor, haveSpawnPosition ? spawnPosition : go.transform.position);
             if (pendingTransmogrifiedIds.Remove(id) && st.actor != null)
                 st.actor.IsTransmogrified = true;
             missingEnemyIds.Remove(id);
@@ -5270,6 +5278,7 @@ namespace EtgMultiplayer
             {
                 int id = BitConverter.ToUInt16(data, off);
                 byte flags = data[off + 2];
+                NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 EnemyState st;
                 bool hadState = enemyStates.TryGetValue(id, out st);
                 if (hadState && st != null && (flags & CompanionAdmission.DeathFlagsDisplacerImage) != 0)
@@ -6423,6 +6432,20 @@ namespace EtgMultiplayer
             ClearGoopState();
             // P3-1: queued death-descriptor retransmissions name the floor's enemies.
             ClearDeathDescriptorResends();
+            playerProjectileTargets.Clear();
+            playerMeleeTargets.Clear();
+            companionTargets.Clear();
+            clientItemReplicaTargets.Clear();
+            occDiagRoomBlack.Clear();
+            occDiagRoomMapped.Clear();
+            occDiagRooms.Clear();
+            roomEventsLogged.Clear();
+            enemyBodyDiagReported.Clear();
+            viewportRejectLogAt.Clear();
+            viewportGateLogAt.Clear();
+            environmentLogLast.Clear();
+            chestCarryLogLast.Clear();
+            environmentLogSuppressed = chestCarryLogSuppressed = 0;
         }
 
         // 两端层号不一致持续了多久（迟滞用；层号一致时清零）。键 = `Peer.assignedSlot`。
@@ -10455,6 +10478,7 @@ namespace EtgMultiplayer
                     else
                     {
                         GUILayout.Label(MenuText("Current Floor: ", "当前楼层: ") + (HasManualPeer ? myFloor : hostFloorCounter));
+                        if (HostResumeRosterPending) DrawDepartedSeatReleaseControls();
                     }
                 }
             }

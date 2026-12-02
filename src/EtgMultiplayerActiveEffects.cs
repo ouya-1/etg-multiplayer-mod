@@ -323,7 +323,31 @@ namespace EtgMultiplayer
         // aborted the case body before this stage could even write its own credit record).
         private long activeItemDamageCreditEvents;
         private float activeItemDamageCreditAmount;
-        private string activeItemDamageCreditLast = "none";
+        private struct DamageCreditDiagnostic
+        {
+            public byte stage, generation, slot;
+            public uint sequence;
+            public long events;
+            public float total, delta;
+            public bool fatal;
+        }
+
+        private DamageCreditDiagnostic damageCreditDiagnostic;
+
+        private string ActiveItemDamageCreditLast
+        {
+            get
+            {
+                DamageCreditDiagnostic value = damageCreditDiagnostic;
+                if (value.stage == 0) return "none";
+                if (value.stage == 1)
+                    return "events=" + value.events + " amount=" + value.delta
+                        + " ledgerTotal=" + value.total + " fatal=" + value.fatal;
+                string origin = value.stage == 3 ? "mySlot=" + value.slot + " " : "";
+                return origin + "generation=" + value.generation + " sequence=" + value.sequence
+                    + " events=" + value.events + " cumulative=" + value.total + " delta=" + value.delta;
+            }
+        }
         private long activeItemDamageCreditReceived;
         private float activeItemDamageCreditAppliedAmount;
         private long activeItemDamageCreditIgnored;
@@ -348,6 +372,8 @@ namespace EtgMultiplayer
         // announced without re-deriving it.
         private string activeItemUseLastAccepted = "none";
         private uint activeItemUseOrdinal;
+        private uint activeItemRestoredOrdinal;
+        private int activeItemLocalBoundSlot;
         private byte[] lastActiveItemRequestPacket;
         // The newest request per profile: one activation can produce more than one (a strike and the
         // goop of the same item), so "the last request" is not one packet - measured as a dedupe
@@ -425,12 +451,47 @@ namespace EtgMultiplayer
             return ((long)slot << 40) | ((long)(uint)itemId << 8) | profile;
         }
 
-        // The answer table of one connection incarnation, rebound whenever a slot changes hands.
-        private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(int slot, Guid incarnation)
+        private void ClearActiveItemSlotReceipts(int slot)
+        {
+            activeItemAckPackets.Remove(slot);
+            activeItemAckOrder.Remove(slot);
+            for (int index = activeItemHealAppliedKeys.Count - 1; index >= 0; index--)
+                if ((int)(activeItemHealAppliedKeys[index] >> 32) == slot) activeItemHealAppliedKeys.RemoveAt(index);
+        }
+
+        private void RestoreActiveItemOrdinal(uint reservedThrough)
+        {
+            activeItemPending.Clear();
+            activeItemUseOrdinal = Math.Max(activeItemUseOrdinal, reservedThrough);
+            activeItemRestoredOrdinal = activeItemUseOrdinal;
+        }
+
+        private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged)
+        {
+            activeItemPending.Clear();
+            activeItemAckPackets.Clear();
+            activeItemAckOrder.Clear();
+            lastActiveItemRequestPacket = null;
+            Array.Clear(lastActiveItemRequestByProfile, 0, lastActiveItemRequestByProfile.Length);
+            if (wireChanged) activeItemHealAppliedKeys.Clear();
+            else
+            {
+                int previousSlot = oldSlot != 0 ? oldSlot : activeItemLocalBoundSlot;
+                if (previousSlot != newSlot)
+                {
+                    if (previousSlot != 0) ClearActiveItemSlotReceipts(previousSlot);
+                    ClearActiveItemSlotReceipts(newSlot);
+                }
+            }
+            activeItemLocalBoundSlot = newSlot;
+        }
+
+        private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation)
         {
             Guid bound;
             if (activeItemAnswerIncarnation.TryGetValue(slot, out bound) && bound != incarnation)
             {
+                activeItemAnswerIncarnation.Remove(slot);
                 activeItemAnswers.Remove(bound);
                 activeItemAnswerOrder.Remove(bound);
                 // The watermark belongs to the connection that produced it.  Leaving it behind would
@@ -440,10 +501,17 @@ namespace EtgMultiplayer
                 activeItemWatermarks.Remove(slot);
                 activeItemRetiredBits.Remove(slot);
                 activeItemShieldUntil.Remove(slot);
+                ClearActiveItemSlotReceipts(slot);
                 activeItemAnswerSlotRebinds++;
                 LogBoth("Active-item answer cache rebound: slot " + slot
                     + " changed connection, the previous incarnation's answers and watermark are dropped");
             }
+        }
+
+        // The answer table of one connection incarnation, rebound whenever a slot changes hands.
+        private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(int slot, Guid incarnation)
+        {
+            RetireActiveItemAnswersForRebind(slot, incarnation);
             activeItemAnswerIncarnation[slot] = incarnation;
             Dictionary<uint, ActiveItemAnswer> table;
             if (!activeItemAnswers.TryGetValue(incarnation, out table))
@@ -714,6 +782,7 @@ namespace EtgMultiplayer
             public float nextAttemptAt;
             public float retryInterval = ActiveItemRetryInterval;
             public float deadline;
+            public bool waitingForOrdinal;
             // Set when the authority answered that it had not admitted the activation yet.  A deferral is
             // backpressure, not an outcome: the item was already consumed natively on this machine, so the
             // request keeps retrying until a real outcome (or the session ends) instead of expiring with
@@ -1376,6 +1445,7 @@ namespace EtgMultiplayer
                     + " had a non-finite point; not replicated");
                 return 0;
             }
+            if (activeItemUseOrdinal == uint.MaxValue) return 0u;
             activeItemUseOrdinal++;
             PendingActiveItemRequest pending = new PendingActiveItemRequest();
             pending.itemId = itemId;
@@ -1456,6 +1526,34 @@ namespace EtgMultiplayer
         // executing it twice.
         private void SendActiveItemRequest(PendingActiveItemRequest pending)
         {
+            bool firstSend = pending.attempts == 0 && !pending.deferred;
+            bool blocked = recoveryRuntimeEnabled
+                && ((firstSend && ClientRecoveryBlocked) || pending.ordinal > DurableActiveItemOrdinal());
+            if (!blocked && firstSend && !pending.waitingForOrdinal)
+            {
+                foreach (PendingActiveItemRequest earlier in activeItemPending)
+                {
+                    if (ReferenceEquals(earlier, pending)) break;
+                    if (!earlier.waitingForOrdinal || earlier.ordinal > pending.ordinal) continue;
+                    blocked = true;
+                    break;
+                }
+            }
+            if (blocked)
+            {
+                if (firstSend && !pending.waitingForOrdinal)
+                {
+                    pending.waitingForOrdinal = true;
+                    LogBoth("Active-item request waiting for recovery or a durable ordinal reservation: ordinal " + pending.ordinal);
+                }
+                pending.nextAttemptAt = Time.unscaledTime + ActiveItemAnswerResendInterval;
+                return;
+            }
+            if (pending.waitingForOrdinal)
+            {
+                pending.waitingForOrdinal = false;
+                pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
+            }
             pending.attempts++;
             pending.nextAttemptAt = Time.unscaledTime + pending.retryInterval;
             activeItemUseSent++;
@@ -1650,9 +1748,15 @@ namespace EtgMultiplayer
             }
             if (activeItemPending.Count == 0) return;
             float now = Time.unscaledTime;
+            bool hasOrdinalWaiters = false;
             for (int i = activeItemPending.Count - 1; i >= 0; i--)
             {
                 PendingActiveItemRequest pending = activeItemPending[i];
+                if (pending.waitingForOrdinal)
+                {
+                    hasOrdinalWaiters = true;
+                    continue;
+                }
                 if (!pending.deferred
                     && (now >= pending.deadline || pending.attempts >= ActiveItemMaxAttempts))
                 {
@@ -1673,6 +1777,18 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (now >= pending.nextAttemptAt) SendActiveItemRequest(pending);
+            }
+            if (!hasOrdinalWaiters) return;
+            for (int index = 0; index < activeItemPending.Count;)
+            {
+                PendingActiveItemRequest pending = activeItemPending[index];
+                if (pending.waitingForOrdinal)
+                {
+                    if (now < pending.nextAttemptAt) break;
+                    SendActiveItemRequest(pending);
+                    if (pending.waitingForOrdinal) break;
+                }
+                if (index < activeItemPending.Count && ReferenceEquals(activeItemPending[index], pending)) index++;
             }
         }
 
@@ -3162,19 +3278,17 @@ namespace EtgMultiplayer
         {
             damageCreditLedgerTotal += amount;
             damageCreditLedgerEvents++;
+            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 1, events = damageCreditLedgerEvents,
+                total = damageCreditLedgerTotal, delta = amount, fatal = fatal };
             // The first events of a session are logged one by one (that is the evidence a fixture
             // reads), and after that only every two-hundredth: a firefight can credit thousands of
             // events and the ledger does not need a log line per bullet.
             if (damageCreditLedgerEvents <= 40 || damageCreditLedgerEvents % 200 == 0)
             {
                 damageCreditLogged++;
-                if (verboseLogs)
-                    LogBoth("Damage credit recorded: events=" + damageCreditLedgerEvents + " amount=" + amount
-                        + " ledgerTotal=" + damageCreditLedgerTotal + " fatal=" + fatal);
+                if (verboseLogs) LogBoth("Damage credit recorded: " + ActiveItemDamageCreditLast);
             }
             activeItemDamageCreditEvents = damageCreditLedgerEvents;
-            activeItemDamageCreditLast = "events=" + damageCreditLedgerEvents + " amount=" + amount
-                + " ledgerTotal=" + damageCreditLedgerTotal + " fatal=" + fatal;
         }
 
         // Host side: one message per flush, carrying the ledger's cumulative total.  It is broadcast
@@ -3203,11 +3317,10 @@ namespace EtgMultiplayer
             activeItemDamageCreditSent++;
             activeItemDamageCreditEvents = damageCreditLedgerEvents;
             activeItemDamageCreditAmount = delta;
-            activeItemDamageCreditLast = "generation=" + damageCreditGeneration + " sequence="
-                + damageCreditSequence + " events=" + damageCreditLedgerEvents + " cumulative="
-                + damageCreditLedgerTotal + " delta=" + delta;
+            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 2, generation = damageCreditGeneration,
+                sequence = damageCreditSequence, events = damageCreditLedgerEvents, total = damageCreditLedgerTotal, delta = delta };
             BroadcastWorldPacket(packet);
-            if (verboseLogs) LogBoth("Damage credit sent: " + activeItemDamageCreditLast);
+            if (verboseLogs) LogBoth("Damage credit sent: " + ActiveItemDamageCreditLast);
         }
 
         // ---- receiver side ----
@@ -3294,10 +3407,10 @@ namespace EtgMultiplayer
             activeItemDamageCreditAppliedTotal = total;
             activeItemDamageCreditAppliedAmount += delta;
             activeItemDamageCreditReceived++;
-            activeItemDamageCreditLast = "mySlot=" + mySlot + " generation=" + generation + " sequence="
-                + sequence + " events=" + events + " cumulative=" + total + " delta=" + delta;
+            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 3, slot = mySlot, generation = generation,
+                sequence = sequence, events = events, total = total, delta = delta };
             if (verboseLogs)
-                LogBoth("Damage credit applied on this process: " + activeItemDamageCreditLast
+                LogBoth("Damage credit applied on this process: " + ActiveItemDamageCreditLast
                     + " (the native chain a frozen dummy never fires for its owner)");
         }
 
@@ -3313,12 +3426,13 @@ namespace EtgMultiplayer
             int itemId = item.PickupObjectId;
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             byte profile = packet[ActiveItemProfileOffset];
+            bool oldOwnResult = IsClient && mySlot != 0 && packet[25] == mySlot && ordinal <= activeItemRestoredOrdinal;
             if (HandleActiveItemShieldEndResult(packet, itemId, ordinal, profile)) return;
             TeleporterPrototypeItem teleporter = item as TeleporterPrototypeItem;
             if (profile == ActiveProfileEscape && teleporter == null && packet[5] == ActiveItemResultExecuted) return;
             if (profile == ActiveProfileEscape && packet[27] == TeleporterFlash)
             {
-                if (!IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return;
+                if (oldOwnResult || !IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return;
                 ulong key = ActiveItemHealKey(mySlot, ordinal);
                 if (teleporterFlashApplied.Contains(key)) return;
                 Pixelator.Instance.FadeToColor(0.25f, Color.white, true);
@@ -3334,7 +3448,7 @@ namespace EtgMultiplayer
                 bool entered = false;
                 foreach (DrillTransitionContext context in drillClientRooms.Values)
                     if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y)) entered = true;
-                if (!entered) return;
+                if (!entered && !oldOwnResult) return;
             }
             // The owner stops retransmitting the moment its own use is answered, whichever way it
             // was answered.
@@ -3388,6 +3502,7 @@ namespace EtgMultiplayer
                             + " for a different activation; the recorded receipt is not repeated for it");
                     }
                 }
+                if (oldOwnResult) return;
                 for (int i = activeItemPending.Count - 1; i >= 0; i--)
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];
@@ -3665,7 +3780,6 @@ namespace EtgMultiplayer
             activeItemUseLastReplay = "none";
             activeItemUseLastUnknown = "none";
             activeItemNextAllowed.Clear();
-            activeItemUseOrdinal = 0;
             activeItemUseLast = "none";
             activeItemUseLastReject = "none";
             activeItemUseLastAccepted = "none";

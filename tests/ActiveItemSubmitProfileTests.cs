@@ -215,6 +215,9 @@ namespace EtgMultiplayer
         private bool hasManualPeer = true;
         private PeerHandle manualPeer = new PeerHandle(7);
         private bool HasManualPeer { get { return hasManualPeer; } }
+        private bool recoveryRuntimeEnabled = true;
+        private bool ClientRecoveryBlocked { get { return false; } }
+        private uint DurableActiveItemOrdinal() { return uint.MaxValue; }
         internal readonly List<byte[]> sentPackets = new List<byte[]>();
         private void SendWorldPacket(byte[] packet, PeerHandle target) { sentPackets.Add(packet); }
         internal readonly List<string> logs = new List<string>();

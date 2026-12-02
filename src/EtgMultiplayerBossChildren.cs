@@ -430,7 +430,7 @@ namespace EtgMultiplayer
         private static Color SampleBossChildOverrideColor(BossChildView part)
         {
             if (!part.roarDummy || part.source == null || part.source.renderer == null) return default(Color);
-            Material material = part.source.renderer.material;
+            Material material = part.source.renderer.sharedMaterial;
             return material != null && material.HasProperty("_OverrideColor")
                 ? material.GetColor("_OverrideColor") : default(Color);
         }

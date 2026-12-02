@@ -18,6 +18,7 @@ $sources = @(
     'src\EtgMultiplayerProtocol.cs',
     'src\EtgMultiplayerReliableStream.cs',
     'src\EtgMultiplayerBossChildrenWire.cs',
+    'src\EtgMultiplayerPacketSlice.cs',
     'src\EtgMultiplayerMinigameAuthorityWire.cs',
     'src\EtgMultiplayerMinigameAuthorityState.cs',
     'src\EtgMultiplayerParallelPunchoutState.cs'

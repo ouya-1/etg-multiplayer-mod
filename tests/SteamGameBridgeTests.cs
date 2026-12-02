@@ -13,7 +13,9 @@ namespace EtgMultiplayer
         private static string root;
         private static string SteamSocketsBridgeRoot() { return root; }
         private static string SteamSocketsBridgePath() { return Path.Combine(root, SteamSocketsNative.ModuleFileName); }
-        private static string OwnSteamId() { return ""; }
+        private static ulong OwnSteamIdValue() { return 0UL; }
+        private static bool UiLanguageIsChinese() { return GameManager.Options.CurrentLanguage == StringTableManager.GungeonSupportedLanguages.CHINESE; }
+        private bool verboseLogs;
         private static void LogBoth(string text) { }
         private string steamAvailabilityReason = "", steamSocketsFailure, steamSocketsDetail, steamSocketsProbeSummary;
         private SteamSocketsNative steamSocketsNative;
@@ -52,8 +54,17 @@ namespace EtgMultiplayer
                             && remedy.Contains("-etgm-steam-backend p2p") && remedy.Contains(lang == StringTableManager.GungeonSupportedLanguages.ENGLISH ? "same package" : "同一安装包"), "remedy: " + remedy);
                     }
                 }
-                Require(SteamSocketsPlatform.GetModuleHandleW("steam_api64.dll") == IntPtr.Zero && SteamSocketsPlatform.GetModuleHandleW(SteamSocketsNative.ModuleFileName) == IntPtr.Zero,
-                    "game SDK loaded or bridge retained");
+                IntPtr resident = SteamSocketsPlatform.GetModuleHandleW(SteamSocketsNative.ModuleFileName);
+                Require(SteamSocketsPlatform.GetModuleHandleW("steam_api64.dll") == IntPtr.Zero, "game SDK loaded");
+                Require((resident != IntPtr.Zero) == (which == "current"), "only a validated game load may stay resident");
+                if (which == "current") {
+                    SteamSocketsNative native; SteamSocketsNativeFailure reason; string error;
+                    Require(SteamSocketsNative.TryLoad(SteamSocketsBridgePath(), root, out native, out reason, out error,
+                        SteamGameBridge.RequiredBuild), "cannot rebind the resident module: " + error);
+                    native.Dispose();
+                    Require(!native.IsLoaded && SteamSocketsPlatform.GetModuleHandleW(SteamSocketsNative.ModuleFileName) == resident,
+                        "game wrapper disposal must retain the original mapped module");
+                }
             }
             Console.WriteLine("PASS " + string.Join(" ", args));
         }

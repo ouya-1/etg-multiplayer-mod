@@ -6,12 +6,19 @@ using System.Text;
 
 namespace HarmonyLib
 {
-    public sealed class HarmonyMethod { public HarmonyMethod(MethodInfo method) { if (method == null) throw new Exception("Missing hook"); } }
+    public sealed class HarmonyMethod
+    {
+        public readonly MethodInfo Method;
+        public HarmonyMethod(MethodInfo method) { if (method == null) throw new Exception("Missing hook"); Method = method; }
+        public HarmonyMethod(Type type, string name) : this(type.GetMethod(name)) { }
+    }
     public static class AccessTools { public static MethodInfo Method(Type type, string name) { return type.GetMethod(name); } }
     public sealed class Harmony
     {
         public readonly List<string> targets = new List<string>();
-        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null) { targets.Add(method.Name); }
+        public readonly Dictionary<string, MethodInfo> finalizers = new Dictionary<string, MethodInfo>();
+        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod finalizer = null)
+        { targets.Add(method.Name); if (finalizer != null) finalizers.Add(method.Name, finalizer.Method); }
     }
 }
 public class DungeonFlowLevelEntry { public bool forceUseIfAvailable; public string flowPath; }
@@ -94,10 +101,13 @@ namespace EtgMultiplayer
             BindingFlags.Instance | BindingFlags.NonPublic);
         private bool checkpointIntercept, clientHostResumeRequired, clientRecoveryRequired, networkRestartInputHeld;
         private bool lobbyGameplayBegun, lobbyGameplayBeginSeen, pendingStartSeen, hasPendingRoomSeal;
+        private bool clientHotJoinWarpPending;
+        private int clientHotJoinWarpFloor;
+        private string linkError;
         private object pendingClientJournal;
         private byte lobbyLoadMembers;
         private float lobbyLoadDeadline, lobbyLoadStartedAt, followLoadTimer, floorReadySendTimer;
-        private int mutations, checkpointCalls, beginCalls;
+        private int mutations, checkpointCalls, beginCalls, afterLoad;
         // Route-only fixture identities; the extracted admission initializer still executes.
         private struct PeerHandle { }
         private PeerHandle manualPeer, clientFloorWaitHost;
@@ -116,7 +126,7 @@ namespace EtgMultiplayer
         { checkpointCalls++; captured = floor; return checkpointIntercept; }
         private void BeginHostFloor(FloorDescriptor floor) { beginCalls++; captured = floor; }
         private static bool NativePlayerInputReady(PlayerController player) { return player.inputReady; }
-        public static void LoadCustomLevelPostfix(bool __state) { }
+        private void OnAfterLoadNextLevel() { afterLoad++; }
         public static bool ClientDelayedFloorGuard() { return true; }
         private void TraceFloorTransition(string stage, bool terminal) { }
         private void BeginBlankFloorNamespace(int oldFloor, int newFloor) { }
@@ -134,6 +144,11 @@ namespace EtgMultiplayer
         private void BeginClientFloorTiming(FloorDescriptor floor) { }
         private void ReleaseLobbyLoadInput() { }
         private void ResetIncomeState() { }
+        private bool FlushRecoveryWrites(bool captureClient = true) { return true; }
+        private void ResetHeartStorageFloor() { }
+        private void ResetHeartStorageSession() { }
+        private void ResetSequentialPastQueue() { }
+        private static string MenuText(string english, string chinese) { return english; }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
         private void SetCoopChestMode(bool value) { }
@@ -191,7 +206,12 @@ namespace EtgMultiplayer
                 HarmonyLib.Harmony harmony = new HarmonyLib.Harmony();
                 Instance.InstallBossRushFloorHooks(harmony);
                 Check(harmony.targets.Contains("LoadCustomFlowForDebug")
-                    && harmony.targets.Contains("DelayedLoadBossrushFloor"), "native Boss Rush hooks installed");
+                    && harmony.targets.Contains("DelayedLoadBossrushFloor")
+#if NATIVE_FLOOR_FINALIZER
+                    && harmony.finalizers.ContainsKey("LoadCustomFlowForDebug")
+                    && harmony.finalizers["LoadCustomFlowForDebug"].Name == "NativeFloorLoadFinalizer"
+#endif
+                    , "native Boss Rush hooks installed");
                 foreach (byte mode in new byte[] { 2, 3 })
                 {
                     int count = mode == 2 ? 5 : 8;
@@ -212,7 +232,8 @@ namespace EtgMultiplayer
                         Check(!BossRushRoutes.TryDescribe(mode, "untrusted/" + flow, prefab, scene, out next), "arbitrary flow rejected");
                         byte[] packet = BuildFloorDescriptor(floor);
                         Check(packet[27] == mode, "wire preserves mode");
-                        Instance.AcceptFloorDescriptor(packet);
+                        Instance.IsClient = true;
+                        Instance.DispatchFixtureFloorDescriptor(packet);
                         Check(Instance.currentFloorDescriptor != null
                             && Instance.currentFloorDescriptor.bossRushMode == mode
                             && Instance.currentFloorDescriptor.nextIndex == target + 1
@@ -246,7 +267,8 @@ namespace EtgMultiplayer
                 Reject(Floor(3, 10, "tt_bullethell"), "super out of range rejected before state change");
                 Fresh();
                 GameManager.Instance = null;
-                Instance.AcceptFloorDescriptor(BuildFloorDescriptor(Floor(2, 9, "tt_castle")));
+                Instance.IsClient = true;
+                Instance.DispatchFixtureFloorDescriptor(BuildFloorDescriptor(Floor(2, 9, "tt_castle")));
                 Check(Instance.mutations == 0, "invalid route rejected without GameManager");
                 Fresh();
                 FloorDescriptor ordinary = Floor(0, 1, "tt5");
@@ -271,8 +293,15 @@ namespace EtgMultiplayer
         private static void Reject(FloorDescriptor floor, string name)
         {
             Fresh();
-            Instance.AcceptFloorDescriptor(BuildFloorDescriptor(floor));
+            Instance.IsClient = true;
+            Instance.DispatchFixtureFloorDescriptor(BuildFloorDescriptor(floor));
             Check(Instance.currentFloorDescriptor == null && Instance.mutations == 0, name);
+        }
+        private static bool SimulateBossRushFlow(GameManager manager, string flow, string prefab, string scene, out bool state)
+        {
+            return SimulateNativeFloorLoad(delegate(ref bool entered) {
+                return BossRushFlowPrefix(manager, flow, prefab, scene, ref entered);
+            }, delegate { manager.LoadCustomFlowForDebug(flow, prefab, scene); }, out state);
         }
         private static void CheckHook()
         {
@@ -280,28 +309,33 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             gm.CurrentGameMode = GameManager.GameMode.BOSSRUSH;
             bool state = false;
-            Check(BossRushFlowPrefix(gm, "Bossrush_01_Castle", "Base_Castle", "tt_castle", ref state)
+            bool capturedBeforeNative = false;
+            gm.onLoad = delegate { capturedBeforeNative = Instance.nativeFloorLoadDepth == 1 && Instance.captured != null; };
+            Check(SimulateBossRushFlow(gm, "Bossrush_01_Castle", "Base_Castle", "tt_castle", out state)
                 && state && Instance.beginCalls == 1 && Instance.captured.bossRushMode == 2
                 && Instance.captured.nextIndex == 2 && Instance.captured.epoch == 42
-                && Instance.captured.generation == 1 && Instance.captured.seed == 51, "host authorizes native Boss Rush before generation");
-            Fresh(); gm.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
+                && Instance.captured.generation == 1 && Instance.captured.seed == 51 && capturedBeforeNative
+                && Instance.nativeFloorLoadDepth == 0 && Instance.afterLoad == 1, "host authorizes native Boss Rush before generation");
+            Fresh(); gm = GameManager.Instance; gm.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
             Instance.checkpointIntercept = true; state = false;
-            Check(!BossRushFlowPrefix(gm, "Bossrush_06_BulletHell", "Base_BulletHell", "tt_bullethell", ref state)
+            Check(!SimulateBossRushFlow(gm, "Bossrush_06_BulletHell", "Base_BulletHell", "tt_bullethell", out state)
                 && !state && Instance.beginCalls == 0 && Instance.captured.bossRushMode == 3
-                && Instance.captured.nextIndex == 9, "checkpoint retains super destination before defer");
-            Fresh(); Instance.IsClient = true; state = false;
-            Check(!BossRushFlowPrefix(gm, "", "", "", ref state) && Instance.checkpointCalls == 0,
+                && Instance.captured.nextIndex == 9 && gm.calls == 0 && Instance.afterLoad == 0, "checkpoint retains super destination before defer");
+            Fresh(); gm = GameManager.Instance; Instance.IsClient = true;
+            Check(!SimulateBossRushFlow(gm, "", "", "", out state) && Instance.checkpointCalls == 0 && gm.calls == 0,
                 "client cannot start independent native flow");
             Instance.followingHostLoad = true;
-            Check(BossRushFlowPrefix(gm, "", "", "", ref state) && !state, "authorized client follows");
-            Fresh(); Instance.hostFloorLoading = true;
-            Check(!BossRushFlowPrefix(gm, "Bossrush_06_BulletHell", "Base_BulletHell", "tt_bullethell", ref state),
+            Check(SimulateBossRushFlow(gm, "", "", "", out state) && !state && Instance.afterLoad == 1
+                && gm.calls == 1 && Instance.nativeFloorLoadDepth == 0, "authorized client follows");
+            Fresh(); gm = GameManager.Instance; gm.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
+            Instance.hostFloorLoading = true;
+            Check(!SimulateBossRushFlow(gm, "Bossrush_06_BulletHell", "Base_BulletHell", "tt_bullethell", out state),
                 "duplicate host load refused");
-            Fresh();
-            Check(BossRushFlowPrefix(gm, "other", "", "", ref state) && Instance.beginCalls == 0,
+            Fresh(); gm = GameManager.Instance;
+            Check(SimulateBossRushFlow(gm, "other", "", "", out state) && Instance.beginCalls == 0,
                 "unrelated native flow is not misclassified");
             Instance.sessionStarted = false;
-            Check(BossRushFlowPrefix(gm, "", "", "", ref state), "offline game unchanged");
+            Check(SimulateBossRushFlow(gm, "", "", "", out state), "offline game unchanged");
         }
         private static void CheckBarrier()
         {

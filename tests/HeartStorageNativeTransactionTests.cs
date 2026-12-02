@@ -116,10 +116,11 @@ namespace HarmonyLib
     }
     public sealed class Harmony
     {
-        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod transpiler = null)
+        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null,
+            HarmonyMethod transpiler = null, HarmonyMethod finalizer = null)
         {
             NativeHooks.methods[original.Name] = new[] { prefix == null ? null : prefix.method,
-                postfix == null ? null : postfix.method };
+                postfix == null ? null : postfix.method, finalizer == null ? null : finalizer.method };
             if (transpiler != null)
             {
                 List<CodeInstruction> input = new List<CodeInstruction> { new CodeInstruction {
@@ -148,6 +149,7 @@ public static class NativeHooks
 {
     public static readonly Dictionary<string, MethodInfo[]> methods = new Dictionary<string, MethodInfo[]>();
     public static MethodInfo spawnReplacement;
+    public static Exception nextWriteFailure;
     public static void MoveNext() { }
     public static bool AllowDispenserInteract(PlayerController player)
     {
@@ -185,11 +187,29 @@ public static class NativeHooks
         if (methods.TryGetValue("set_CurrentHalfHeartsStored", out hooks) && hooks[1] != null)
             hooks[1].Invoke(null, new object[] { state });
     }
-    public static void Clear(bool before)
+    public static void CheckWrite()
+    {
+        Exception failure = nextWriteFailure;
+        nextWriteFailure = null;
+        if (failure != null) throw failure;
+    }
+    public static void Clear(Action original)
     {
         MethodInfo[] hooks;
-        if (methods.TryGetValue("ClearPerLevelData", out hooks) && hooks[before ? 0 : 1] != null)
-            hooks[before ? 0 : 1].Invoke(null, new object[0]);
+        if (!methods.TryGetValue("ClearPerLevelData", out hooks)) { original(); return; }
+        object[] state = new object[hooks[0] == null ? 0 : hooks[0].GetParameters().Length];
+        Exception failure = null;
+        try
+        {
+            if (hooks[0] != null) hooks[0].Invoke(null, state);
+            original();
+            if (hooks[1] != null) hooks[1].Invoke(null, new object[0]);
+        }
+        catch (Exception error) { failure = error; throw; }
+        finally
+        {
+            if (hooks[2] != null) hooks[2].Invoke(null, new object[] { state[0], failure });
+        }
     }
 }
 public static class NativeClock
@@ -709,6 +729,25 @@ namespace EtgMultiplayer
                 && host.heartDepositsApplied == 1 && client.sent.Count == 1 && host.removals == 1, State(client));
             HealthPickup local = new HealthPickup { healAmount = 0.5f };
             local.Interact(player);
+#if HEART_STORAGE_DEPOSIT_AUTHORITY
+            Check("TARGET.native-local-deposit-immediate", client.sent.Count == 1 && HeartDispenser.CurrentHalfHeartsStored == 3,
+                State(client));
+            HeartDispenser dispenser = new HeartDispenser(); player.healthHaver.percentage = 0.5f;
+            dispenser.Interact(player);
+            bool withdrawalWasLocal = client.sent.Count == 1 && HeartDispenser.CurrentHalfHeartsStored == 2;
+            local = new HealthPickup { healAmount = 0.5f }; player.healthHaver.percentage = 1;
+            local.Interact(player);
+            Check("TARGET.same-frame-deposit-withdraw-not-netted", withdrawalWasLocal && client.sent.Count == 1
+                && HeartDispenser.CurrentHalfHeartsStored == 3, State(client));
+            NativeClock.Advance(1.125f);
+            foreach (DebrisObject drop in LootEngine.products) drop.Ground();
+            foreach (byte[] packet in host.broadcasts) client.HandleHeartStoragePacket(packet);
+            client.TickHeartStorage(0.1f);
+            Check("normal.local-and-network-conserve", host.heartHalfHearts[1] == 2 && client.heartHalfHearts[1] == 2
+                && client.pendingHeartRequests.Count == 0 && HeartDispenser.CurrentHalfHeartsStored == 3
+                && LootEngine.spawned == 1 && LootEngine.products[0].gameObject.activeInHierarchy
+                && client.pendingDrops.Count == 0 && client.runPackets.Count == 0, State(client));
+#else
             Check("TARGET.native-local-deposit-immediate", client.sent.Count == 2 && client.sent[1][4] == 0x99
                 && BitConverter.ToUInt32(client.sent[1], 13) == 0 && HeartDispenser.CurrentHalfHeartsStored == 2, State(client));
             HeartDispenser dispenser = new HeartDispenser(); player.healthHaver.percentage = 0.5f;
@@ -722,7 +761,45 @@ namespace EtgMultiplayer
             client.TickHeartStorage(0.1f);
             Check("normal.local-and-network-conserve", host.heartHalfHearts[1] == 3 && client.heartHalfHearts[1] == 3
                 && client.pendingHeartRequests.Count == 0 && HeartDispenser.CurrentHalfHeartsStored == 3, State(client));
+#endif
         }
+
+#if HEART_STORAGE_DEPOSIT_AUTHORITY
+        private static void AuthoritativeDepositEconomy()
+        {
+            EtgMultiplayerPlugin host = Host(), client = Client(1);
+            Seed(host, client, 0);
+            Peer peer = new Peer { assignedSlot = 1 };
+            byte whole = EtgMultiplayerHeartStorageWire.DepositWholeHeart;
+            host.HandleHeartDepositPacket(EtgMultiplayerHeartStorageWire.BuildDeposit(ProtocolRevision, 1, whole, 1, 0), peer);
+            Check("economy.deposit-requires-authoritative-source", host.heartHalfHearts[1] == 0 && host.removals == 0
+                && BitConverter.ToUInt32(host.broadcasts[1], EtgMultiplayerHeartStorageWire.StorageTxnOffset) == 1, State(host));
+            NetPickup armor = new NetPickup { pickup = new HealthPickup { armorAmount = 1, healAmount = 1 }, netId = 9 };
+            host.netPickupsById[armor.netId] = armor;
+            host.HandleHeartDepositPacket(EtgMultiplayerHeartStorageWire.BuildDeposit(ProtocolRevision, 1, whole, 2, 9), peer);
+            Check("economy.deposit-preserves-armor-pickup", host.heartHalfHearts[1] == 0 && !armor.claimed && host.removals == 0,
+                State(host));
+            NetPickup half = new NetPickup { pickup = new HealthPickup { healAmount = 0.5f }, netId = 10 };
+            host.netPickupsById[half.netId] = half;
+            host.HandleHeartDepositPacket(EtgMultiplayerHeartStorageWire.BuildDeposit(ProtocolRevision, 1, whole, 3, 10), peer);
+            Check("economy.deposit-value-comes-from-host-pickup", host.heartHalfHearts[1] == 1 && half.claimed && host.removals == 1,
+                State(host));
+
+            client.HandleHeartStoragePacket(host.broadcasts[host.broadcasts.Count - 1]);
+            client.TickHeartStorage(0.1f);
+            client.heartRequestCounter = 3;
+            HeartDispenser dispenser = new HeartDispenser();
+            PlayerController player = new PlayerController { interactable = dispenser, healthHaver = { percentage = 1f } };
+            new HealthPickup { healAmount = 0.5f }.Interact(player);
+            EmptyBottleItem bottle = new EmptyBottleItem(); bottle.Use(player);
+            Check("economy.native-bottle-keeps-local-and-authority-credits", bottle.Contents == EmptyBottleItem.EmptyBottleContents.FULL_HEART
+                && HeartDispenser.CurrentHalfHeartsStored == 0 && client.sent.Count == 1 && client.sent[0][4] == 0x9A,
+                State(client));
+            if (client.sent.Count == 1) Dispatch(host, client, 0);
+            Check("economy.mixed-bottle-debits-one-authority-unit", host.heartHalfHearts[1] == 0
+                && host.heartWithdrawsApplied == 1 && LootEngine.spawned == 0, State(host));
+        }
+#endif
 
         private static void FullAndDeltaOrder()
         {
@@ -871,8 +948,14 @@ namespace EtgMultiplayer
             HeartDispenser.DispenserOnFloor = true;
             host.HeartTxnRecord(1, 1);
             host.ResetHeartStorageSlot(1);
+#if HEART_STORAGE_DEPOSIT_AUTHORITY
+            host.netPickupsById[14] = new NetPickup { pickup = new HealthPickup { healAmount = 0.5f }, netId = 14 };
+            host.HandleHeartDepositPacket(EtgMultiplayerHeartStorageWire.BuildDeposit(255, 1, 1, 1, 14),
+                new Peer { assignedSlot = 1 });
+#else
             host.HandleHeartDepositPacket(EtgMultiplayerHeartStorageWire.BuildDeposit(255, 1, 1, 1, 0),
                 new Peer { assignedSlot = 1 });
+#endif
             Check("normal.new-seat-may-start-txn-one", host.heartHalfHearts[1] == 1, State(host));
             HeartStorageAuthorityEnabled = false;
             int native = HeartDispenser.CurrentHalfHeartsStored;
@@ -1015,6 +1098,31 @@ namespace EtgMultiplayer
         }
 
 #if HEART_STORAGE_R11
+        private static void NativeWriteFailures()
+        {
+            EtgMultiplayerPlugin host = Host();
+            Activate(host);
+            host.heartHalfHearts[0] = 1;
+            Exception clearFailure = new InvalidOperationException("injected native clear write failure");
+            NativeHooks.nextWriteFailure = clearFailure;
+            Exception seen = null;
+            try { HeartDispenser.ClearPerLevelData(); }
+            catch (Exception error) { seen = error; }
+            Check("finalizer.clear-failure-restores-flag-and-propagates", ReferenceEquals(seen, clearFailure)
+                && !host.heartWritingNative && host.heartFloorClears == 0, State(host));
+            Exception mirrorFailure = new InvalidOperationException("injected native mirror write failure");
+            NativeHooks.nextWriteFailure = mirrorFailure;
+            seen = null;
+            try { host.HeartStorageMirrorToNative(); }
+            catch (Exception error) { seen = error; }
+            Check("finalizer.mirror-failure-restores-flag-and-propagates", ReferenceEquals(seen, mirrorFailure)
+                && !host.heartWritingNative && host.heartMirrorWrites == 0, State(host));
+            host.HeartStorageMirrorToNative();
+            new HeartDispenser().Interact(new PlayerController());
+            Check("finalizer.normal-withdraw-works-after-failure", host.heartHalfHearts[0] == 0
+                && host.heartWithdrawsApplied == 1 && !host.heartWritingNative, State(host));
+        }
+
         private static void OrdinaryEscrowSaturation()
         {
             EtgMultiplayerPlugin host = Host(), client = Client(1);
@@ -1124,8 +1232,12 @@ namespace EtgMultiplayer
             Run("slot-assignment", UnassignedSlotRecovery);
             Run("ordinary-and-concurrent", OrdinaryDropsAndMultipleSpawns);
 #if HEART_STORAGE_R11
+            Run("native-write-failure", NativeWriteFailures);
             Run("ordinary-capacity", OrdinaryEscrowSaturation);
             Run("host-capacity", HostCapacityRejectsPaidHeart);
+#endif
+#if HEART_STORAGE_DEPOSIT_AUTHORITY
+            Run("deposit-authority", AuthoritativeDepositEconomy);
 #endif
             string result = "{\"checks\":[" + string.Join(",", results.ToArray()) + "],\"failures\":["
                 + string.Join(",", failures.ConvertAll(Quote).ToArray()) + "],\"limitations\":["

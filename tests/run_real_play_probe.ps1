@@ -104,6 +104,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [string[]]$RequireCompiledSource = @(),
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath,
+    [string]$NativeBridgeDirectory,
     [string]$PrecompiledProbeDirectory,
     [switch]$PassiveClient,
     [ValidateRange(5,1770)][int]$PassiveSeconds = 300,
@@ -155,7 +156,7 @@ if ($PSBoundParameters.ContainsKey('FullRunFrameRate') -and -not $FullRun) { thr
 if ($PSBoundParameters.ContainsKey('FullRunHeapFrames') -and (-not $FullRun -or $env:ETGM_NATIVE_HEAP_SNAPSHOT -ne '1')) { throw 'FULLRUN_HEAP_FRAMES_REQUIRES_FULLRUN_SNAPSHOT' }
 if ($FrameTimingPair) {
     $pairParameters = @('FrameTimingPair','PairScenario','PairFrames','PairFrameRate','PairFloor','Seed','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
-        'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds','NetworkProfile','NetworkSeed','ScreenshotCapture','PerfCounters')
+        'PrecompiledProbeDirectory','ProductPath','NativeBridgeDirectory','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds','NetworkProfile','NetworkSeed','ScreenshotCapture','PerfCounters')
     foreach ($name in $PSBoundParameters.Keys) {
         if ($name -notin $pairParameters) { throw ('FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED: ' + $name) }
     }
@@ -1504,6 +1505,12 @@ try {
         $null = New-Item -ItemType Directory -Path "$bep\plugins","$bep\patchers","$bep\config","$runtime\save"
         Copy-Item -LiteralPath "$game\BepInEx\core" -Destination "$bep\core" -Recurse
         Copy-Item -LiteralPath $product,$fixture -Destination "$bep\plugins"
+        if ($NativeBridgeDirectory) {
+            $bridgeTarget = New-Item -ItemType Directory -Path "$bep\plugins\etgm_native"
+            foreach ($file in 'etgm_steamnet_bridge.dll','etgm_steamnet_bridge.dll.build.txt') {
+                Copy-Item -LiteralPath (Join-Path $NativeBridgeDirectory $file) -Destination $bridgeTarget.FullName
+            }
+        }
         Copy-Item -LiteralPath $isolationPatcher -Destination "$bep\patchers"
         $bounded = ($GenerationScheduler -eq 'bounded').ToString().ToLowerInvariant()
         $arrival = ($RemotePoseClock -eq 'arrival').ToString().ToLowerInvariant()

@@ -86,23 +86,33 @@ namespace EtgMultiplayer
             if (lateUpdate == null || radial == null)
                 throw new MissingMemberException("PlayerController.LateUpdate / GlobalSparksDoer.DoRadialParticleBurst");
             harmony.Patch(lateUpdate,
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerBurnBurstScopePrefix"),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerBurnBurstScopePostfix"));
+                prefix: new HarmonyMethod(typeof(PlayerBurnBurstScope), "Prefix"),
+                finalizer: new HarmonyMethod(typeof(PlayerBurnBurstScope), "Finalizer"));
             harmony.Patch(radial,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerBurnBurstRadialPrefix"));
             playerBurnBurstHooksReady = true;
             LogBoth("[burn-burst] hooks ready radial=" + radial.Name + " scope=" + lateUpdate.Name);
         }
 
-        // 绝不抛异常穿透到原生这一帧。
-        public static void PlayerBurnBurstScopePrefix(PlayerController __instance)
+        private static class PlayerBurnBurstScope
         {
-            playerBurnBurstScope = __instance;
-        }
+            public struct State
+            {
+                internal bool entered;
+                internal PlayerController previous;
+            }
 
-        public static void PlayerBurnBurstScopePostfix()
-        {
-            playerBurnBurstScope = null;
+            public static void Prefix(PlayerController __instance, out State __state)
+            {
+                __state = new State { entered = true, previous = playerBurnBurstScope };
+                playerBurnBurstScope = __instance;
+            }
+
+            public static Exception Finalizer(State __state, Exception __exception)
+            {
+                if (__state.entered) playerBurnBurstScope = __state.previous;
+                return __exception;
+            }
         }
 
         public static void PlayerBurnBurstRadialPrefix(int num, Vector3 minPosition, Vector3 maxPosition,

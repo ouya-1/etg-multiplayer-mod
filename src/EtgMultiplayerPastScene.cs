@@ -279,6 +279,7 @@ namespace EtgMultiplayer
         private TerminatorPanelController hostPastTerminator;
         private dfPanel clientPastTerminator;
         private PastSceneWire.Frame pastSceneViewFrame;
+        private float pastSceneLastViewAt;
         private PastSceneWire.ViewFlags pastSceneViewFlags;
         private bool pastSceneActive;
         // #619：当前 Past 是 Pilot 的（场景里有 `PilotPastController`）。
@@ -1056,6 +1057,11 @@ namespace EtgMultiplayer
 
         private void TickPastScene()
         {
+            if (pastSceneViewFrame != null && (!sessionStarted || !IsClient))
+            {
+                ClearPastScene();
+                return;
+            }
             if (!sessionStarted || !GameManager.HasInstance) return;
             GameManager manager = GameManager.Instance;
             if (settlementPending || settlementFinalized)
@@ -1069,6 +1075,12 @@ namespace EtgMultiplayer
                         manager.PauseRaw(true);
                     }
                 }
+                return;
+            }
+            if (pastSceneViewFrame != null && (sinceLastRx >= PeerTimeout
+                || (!manager.IsLoadingLevel && Time.unscaledTime - pastSceneLastViewAt > 5f)))
+            {
+                ClearPastScene();
                 return;
             }
             if (manager.IsLoadingLevel) return;
@@ -1593,6 +1605,7 @@ namespace EtgMultiplayer
             if (frame.Kind == PastSceneWire.View)
             {
                 pastSceneViewFrame = frame;
+                pastSceneLastViewAt = Time.unscaledTime;
                 if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) == 0
                     && ((PastSceneWire.ViewFlags)(int)frame.Values[25] & PastSceneWire.ViewFlags.Ark) != 0)
                 {
@@ -1762,7 +1775,14 @@ namespace EtgMultiplayer
                     }
                 return;
             }
+            bool previousControl = pastSceneApplyingControl;
             pastSceneApplyingControl = true;
+            try { ApplyPastSceneControl(frame, target); }
+            finally { pastSceneApplyingControl = previousControl; }
+        }
+
+        private void ApplyPastSceneControl(PastSceneWire.Frame frame, Component target)
+        {
             if (frame.Kind == PastSceneWire.Warp && GameManager.Instance.PrimaryPlayer != null)
             {
                 // #622：换层加载期间不能传送。`SpeculativeRigidbody.Reinitialize()`
@@ -1779,13 +1799,7 @@ namespace EtgMultiplayer
                 // 丢弃而不是排队：Warp 帧记录的是**主机玩家**当时的位置，而客机此时正在加载
                 // 自己的 Past 场景、玩家由场景自己的 `Start` 放置；事后再补一个旧坐标反而把人
                 // 拽回错误的地方。`TickPastScene`（`:543`）对整条 tick 已经是同样的处理。
-                if (GameManager.Instance.IsLoadingLevel)
-                {
-                    // The flag gates the client's native ending/restart
-                    // prefixes; a discarded Warp frame must not leave it set.
-                    pastSceneApplyingControl = false;
-                    return;
-                }
+                if (GameManager.Instance.IsLoadingLevel) return;
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 player.WarpToPoint(new Vector2(frame.Values[0], frame.Values[1]), false, false);
                 if (frame.Values[2] >= 0f) player.DoSpinfallSpawn(frame.Values[2]);
@@ -1812,7 +1826,6 @@ namespace EtgMultiplayer
                 foreach (int id in new List<int>(pastSceneBodies.Keys)) ReleasePastSceneBody(id, RetiringVisualReason.ClipDone);
                 LogBoth("PAST-SCENE host restart result; existing coordinated floor restart owns the load");
             }
-            pastSceneApplyingControl = false;
         }
 
         // #619：`FindObjectsOfTypeAll` 只看已加载对象。客机不跑本地导演，boss / 结局
@@ -2397,7 +2410,7 @@ namespace EtgMultiplayer
             pastSceneCameras.Clear(); pastScenePasses.Clear(); pastSceneAssembler.Clear();
             pastSceneTunnels.Clear(); pastSceneTunnelTemplate = null; pastSceneTunnelContainer = null;
             pastSceneActive = false; pastSceneIsPilot = false; pastSceneApplyingControl = false; pastSceneLocked = false; pastSceneViewAcquired = false;
-            pastSceneViewFrame = null; pastScenePlayer = null; pastSceneCamera = null; hostPastClockhair = null;
+            pastSceneViewFrame = null; pastSceneLastViewAt = 0f; pastScenePlayer = null; pastSceneCamera = null; hostPastClockhair = null;
             pastScenePlayerFrame = null;
             hostPastTerminator = null; clientPastTerminator = null; pastClockDistortion = null; pastClockDesaturation = null;
             pastSceneRemovedScratch.Clear();

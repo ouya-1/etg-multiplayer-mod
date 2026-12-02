@@ -442,7 +442,6 @@ namespace EtgMultiplayer
                 directoryPending.Clear();
                 directoryBusy = false;
                 if (directoryQuery != null) directoryQuery.Cancel();
-                directoryQuery = null;
             }
             if (steamLobby == null || !steamLobby.SteamEntryAvailable)
             { directoryError = SteamAvailabilityDetail(); return; }
@@ -482,8 +481,8 @@ namespace EtgMultiplayer
                 SteamMatchmaking.AddRequestLobbyListDistanceFilter(directoryNearby ? ELobbyDistanceFilter.k_ELobbyDistanceFilterClose
                     : ELobbyDistanceFilter.k_ELobbyDistanceFilterWorldwide);
                 SteamMatchmaking.AddRequestLobbyListResultCountFilter(50);
-                if (directoryQuery != null) directoryQuery.Cancel();
-                directoryQuery = CallResult<LobbyMatchList_t>.Create(delegate(LobbyMatchList_t data, bool io)
+                if (directoryQuery == null) directoryQuery = CallResult<LobbyMatchList_t>.Create();
+                directoryQuery.Set(SteamMatchmaking.RequestLobbyList(), delegate(LobbyMatchList_t data, bool io)
                 {
                     if (generation != directoryGeneration || !directoryBusy) return;
                     try
@@ -498,7 +497,6 @@ namespace EtgMultiplayer
                     }
                     catch (Exception e) { FailDirectory(MenuText("Failed to read rooms: ", "读取房间失败：") + e.GetType().Name); }
                 });
-                directoryQuery.Set(SteamMatchmaking.RequestLobbyList());
             }
             catch (Exception e) { FailDirectory(MenuText("Steam query failed: ", "Steam 查询失败：") + e.GetType().Name); }
         }
@@ -518,6 +516,7 @@ namespace EtgMultiplayer
 
         private void FailDirectory(string reason)
         {
+            if (directoryQuery != null) directoryQuery.Cancel();
             directoryBusy = false; directoryError = reason;
             directoryStale = directoryRooms.Count > 0;
             directoryFailureCount++;

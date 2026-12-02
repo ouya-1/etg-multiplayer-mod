@@ -10,24 +10,69 @@ public struct Vector2
     public static Vector2 zero { get { return new Vector2(); } }
     public float sqrMagnitude { get { return x * x + y * y; } }
     public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+    public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
     public IntVector2 ToIntVector2(VectorConversions ignored) { return new IntVector2(); }
+}
+public struct Vector3
+{
+    public float x, y, z;
+    public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+    public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
 }
 public struct IntVector2 { }
 public enum VectorConversions { Floor }
 public enum CellType { FLOOR, PIT }
 public sealed class Cell { public CellType type = CellType.FLOOR; }
-public sealed class RoomHandler { }
+public sealed class RoomHandler
+{
+    public BossTriggerZone[] bossTriggerZones;
+    public bool IsSealed;
+    public string GetRoomName() { return "fixture-room"; }
+}
+public class Component
+{
+    public string name = "fixture-intro";
+    public int starts;
+    public T GetComponent<T>() where T : class { return null; }
+}
+public class AIActor { }
+public class GenericIntroDoer : Component
+{
+    public enum TriggerType { BossTriggerZone }
+    public TriggerType triggerType;
+    public void TriggerSequence(PlayerController player) { starts++; }
+}
+public class GatlingGullIntroDoer : Component { public void TriggerSequence(PlayerController player) { starts++; } }
+public class BossTriggerZone { public RoomHandler ParentRoom; public bool HasTriggered; }
+public class DungeonDoorController
+{
+    public sealed class DoorObject { public bool activeInHierarchy = true; }
+    public sealed class Blocker { public bool isSealed; }
+    public bool IsSealed;
+    public readonly DoorObject gameObject = new DoorObject();
+    public DungeonDoorController subsidiaryDoor;
+    public Blocker subsidiaryBlocker;
+    public void DoSeal(RoomHandler room) { IsSealed = true; }
+    public void DoUnseal(RoomHandler room) { IsSealed = false; }
+}
 public sealed class DungeonData
 {
     public bool valid = true;
     public RoomHandler room;
     public readonly Cell cell = new Cell();
+    public readonly List<RoomHandler> rooms = new List<RoomHandler>();
     public bool CheckInBoundsAndValid(IntVector2 ignored) { return valid; }
     public Cell this[IntVector2 ignored] { get { return cell; } }
     public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 ignored) { return room; }
 }
-public sealed class Dungeon { public readonly DungeonData data = new DungeonData(); }
-public sealed class Transform { public Vector2 position; }
+public sealed class Dungeon { public static bool IsGenerating; public readonly DungeonData data = new DungeonData(); }
+public sealed class Transform { public Vector3 position; }
+public class CameraController
+{
+    public CameraController Camera;
+    public Vector3 OverridePosition;
+    public readonly Transform transform = new Transform();
+}
 public sealed class Body { public Vector2 Velocity; }
 public sealed class PlayerController
 {
@@ -43,21 +88,32 @@ public sealed class PlayerController
 public sealed class GameManager
 {
     public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
     public readonly Dungeon Dungeon = new Dungeon();
     public readonly PlayerController PrimaryPlayer = new PlayerController();
+    public CameraController MainCameraController;
+    public bool IsPaused, IsLoadingLevel, PreventPausing;
 }
 public static class Time { public static float unscaledTime; }
 
 public partial class EtgMultiplayerPlugin
 {
     private bool IsClient, localDowned, applyingBossBoarding;
+    private bool ClientRecoveryBlocked;
     private bool ready = true;
     private int mySlot, localBossBoardingKey, hostFloorCounter = 1;
     private long bossBoardingsApplied;
     private Guid participantId = Guid.NewGuid();
     private object manualPeer;
     private const byte MsgBossAssemblyAck = 0x76;
-    private sealed class Peer { public bool hasPos; public int floor; public float lastPacketTime; public Vector2 netPos; }
+    private sealed class Peer
+    {
+        public bool hasPos, recoveryRequired, hostResumeRequired, transportRecoveryPending;
+        public int floor, assignedSlot;
+        public float lastPacketTime, lastRx;
+        public Vector2 netPos;
+        public Guid participantId;
+    }
     private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
     private readonly List<byte[]> sent = new List<byte[]>();
     private bool LocalVitalsReady() { return ready; }
@@ -164,6 +220,9 @@ public partial class EtgMultiplayerPlugin
         {
             for (int slot = 0; slot < 4; slot++) foreach (bool oldLast in new[] { false, true }) Sequential(slot, oldLast);
             Guards();
+#if BOARDING_DEADLINE
+            BossSoftlockCases();
+#endif
             Console.WriteLine("PASS " + checks + " boarding ownership checks; nativeUnityExecution=false");
             return 0;
         }
