@@ -2,47 +2,104 @@
 
 [中文说明 (Chinese README)](README.md) | [Changelog](CHANGELOG.md) | [Development Guide](DEVELOPMENT.md) | [Contributing](CONTRIBUTING.md)
 
-An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting **up to 4 players online** via **Steam Networking Sockets** or **Direct IP / UDP**.
+An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting **up to 4 players co-op** with independent player cameras and movement. Supports **LAN / Direct IP-UDP (Recommended)** and **Steam Networking Sockets**.
 
 ![4-Player Combat Screenshot](docs/feature-analysis-20260929/images/01-four-player-combat.png)
 
-## Features
+---
 
-- **Up to 4 Players Online**: Integrated lobby browser, friend rooms, public rooms, and direct IP/UDP connection.
-- **Zero-Config Steam Networking**: Uses Steam Networking Sockets (`sns2`) by default through a native C++ bridge—no port forwarding or virtual LAN required.
-- **Independent Exploration & Co-op Combat**: Players are not locked to a shared local screen; explore rooms, fight enemies/bosses together, and coordinate pickups and loot.
-- **Revive & Disconnect Protection**: Downed-player ghost/revive flow, plus disconnect slot reservation and optional pause.
-- **Full English & Simplified Chinese UI**: Localized menus, teammate HUD, map markers, and quick-signal wheel.
+## Key Features
 
-> **Project Status**: Currently at **`v0.388.2`**. Core 4-player gameplay, 257 enemies, major bosses/items, and bullet-hell performance optimizations have been live-verified. Because *Enter the Gungeon* has hundreds of unique synergies and edge cases, some niche interactions, frame-perfect weapon animations, and mid-floor hot-join remain works in progress.
+- **Up to 4 Players with Independent Cameras**: Breaks the vanilla local co-op shared-screen lock—each player can move, explore rooms, fight bosses, and coordinate loot independently.
+- **Dual Network Transports (LAN Recommended)**:
+  - **LAN / Direct IP-UDP (Primary / Recommended)**: Lowest latency and zero dependency on external matchmaking servers (default UDP port `7777`).
+  - **Steam Online (Steam Sockets)**: Uses a native C++ bridge (`etgm_steamnet_bridge.dll`, `sns2`) for zero-port-forwarding public or friends-only lobbies.
+- **Comprehensive Gameplay Sync**:
+  - Live-verified sync for 257 enemies, multi-phase bosses, bullet-hell projectile pooling/GC optimizations, chests, shrines, NPCs, shops, goop, and personal/shared loot.
+- **Co-op Resilience & Communication**:
+  - Downed-player ghost & revive flow, disconnect slot reservation with optional host pause and original-slot reconnect, quick-signal wheel (`T`), map ping (`H`), item sharing (`F`), and full English / Simplified Chinese UI.
+
+---
+
+## Current Status & Known Limitations
+
+Current version: **`v0.388.2`** (`compat=388` / `wire=255`).
+
+| Feature | Status | Notes |
+| :--- | :---: | :--- |
+| 4-Player Breach Lobby & Run Start | **Supported** | Assemble in the Breach before entering the Gungeon |
+| LAN / Direct IP-UDP | **Supported (Recommended)** | Lowest latency, default UDP `7777` |
+| Steam Sockets / Legacy P2P | **Supported** | Convenient for remote friends without port forwarding |
+| Disconnect Slot Reservation & Reconnect | **Supported** | Host can optionally pause while a disconnected player reconnects to their slot |
+| **New-Player Mid-Run Hot-Join (Late Join)** | **Not Yet Implemented** | Architecture evaluated; joining an in-progress floor as a brand-new player is not yet supported |
+| **Mixed LAN + Steam Transport** | **Not Yet Implemented** | All players in a room must use the same transport mode |
+| 257 Enemies Sync | **Supported** | Isolated dual-instance live-verified |
+| 379 Weapons Sync | **Core Supported** | Basic equip/fire sync verified; rare niche animations still being polished |
+
+---
 
 ## Quick Installation
 
-> **Important**: All players (host and clients) must run the **exact same mod version** (latest: **`v0.388.2`**).
+> **Important**: Host and all clients must run the **exact same mod version** (latest: **`v0.388.2`**, `compat=388`).
 
-### First-Time Install (Full Package)
+### First-Time Install (Full Package — Recommended)
 1. Close *Enter the Gungeon* completely.
 2. Download the latest **Full Package** (`EtG-Multiplayer-vX.Y.Z-full-*.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest).
-3. Extract it directly into your game directory (the folder containing `EtG.exe`).
-   - *Note*: The full package includes BepInEx and overwrites `doorstop_config.ini`. Back up your existing file if you customized it.
+3. Extract it directly into your game root directory (where `EtG.exe` is located).
+   - *Note*: Includes BepInEx and overwrites `doorstop_config.ini`. Back up your existing file if customized.
 
 ### Updating an Existing BepInEx Install (Plugin Package)
 1. Close the game completely.
 2. Download the latest **Plugin Package** (`EtG-Multiplayer-vX.Y.Z.zip`) from [GitHub Releases](https://github.com/ouya-1/etg-multiplayer-mod/releases/latest).
 3. Copy **both** `EtgMultiplayerMod.dll` and the entire `etgm_native/` folder into `BepInEx/plugins/`.
-   - *Do not replace only the DLL*—the native Steam bridge (`etgm_steamnet_bridge.dll` and `etgm_steamnet_bridge.dll.build.txt`) must match the plugin version.
+   - *Do not replace only the DLL*—`etgm_steamnet_bridge.dll` and `etgm_steamnet_bridge.dll.build.txt` must match the plugin version.
 
-## Network Modes
+---
 
-- **Steam Sockets (Default)**: Leave Steam launch options empty.
-- **Legacy Steam P2P Fallback (Friends-only troubleshooting)**: All players must close the game, add `-etgm-steam-backend p2p` to Steam Launch Options, and host a non-public room. Remove the flag to return to Sockets.
-- **IP / UDP Direct Connect**: Available directly from the in-game multiplayer menu.
+## How to Play Together
 
-## Building from Source
+### 1. LAN / Direct IP-UDP (Recommended)
+1. **Host**: Press `F9` (or open the multiplayer menu), select **IP / UDP Direct Connect**, and start hosting (default **UDP `7777`**, configurable via `Network.ListenPort`). Ensure your firewall allows `EtG.exe` / UDP `7777`.
+2. **Clients**: Select **IP / UDP Direct Connect** and enter the host's LAN IP (e.g. `192.168.1.100`) and port (`7777`). For internet direct connect, forward UDP `7777` on the host router.
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for prerequisites, PowerShell 7 build commands, and native bridge compilation steps.
+### 2. Steam Online
+- **Steam Sockets (Default)**: Leave Steam launch options empty; host a Friends or Public room.
+- **Legacy Steam P2P Fallback**: All players close the game, add `-etgm-steam-backend p2p` to Steam Launch Options, and host a non-public Friends room. Sockets and P2P rooms cannot cross-connect.
 
-## License
+---
+
+## Default Keybindings
+
+| Key | Action |
+| :---: | :--- |
+| `F9` | Toggle Multiplayer Panel |
+| `F10` | Invite Steam Friends |
+| `F7` / `F8` | Breach Lobby Quick Actions / Ready |
+| `F` | Share Pickup / Item Info |
+| `V` | Cycle Overlapping Pickups |
+| `T` | Open Quick-Signal Wheel |
+| `H` | Ping Location / Minimap |
+
+---
+
+## Contributors
+
+Thanks to the maintainer and AI collaborators who contributed to development, testing, and documentation:
+
+- **ouya** (Creator & Maintainer)
+- **ChatGPT**
+- **Grok**
+- **Gemini**
+- **DeepSeek**
+- **GLM**
+- **Kimi**
+- **HY**
+
+---
+
+## Building & License
+
+See [DEVELOPMENT.md](DEVELOPMENT.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for build instructions and contribution guidelines.
 
 Released under the [MIT License](LICENSE). Copyright (c) 2026 ouya.
 
