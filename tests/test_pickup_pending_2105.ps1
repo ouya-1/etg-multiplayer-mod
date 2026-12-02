@@ -39,6 +39,9 @@ $members = @{
     'EtgMultiplayerHeartStorageDrops.cs' = @('HeartStorageDropOrigin', 'HeartStorageDropSource', 'pendingHeartStorageDropSpawns',
         'heartStorageDropSources', 'HeartStorageWithdrawCapacityPrefix', 'IsHeartStorageDrop', 'heartStoragePaidDrops')
 }
+if ([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerHeartStorageDrops.cs')).Contains('plugin.heartLocalHalfHearts')) {
+    $members['EtgMultiplayerHeartStorage.cs'] = @('heartLocalHalfHearts')
+}
 $usings = @('System.IO', 'Dungeonator')
 $inputs = @()
 $references = @()

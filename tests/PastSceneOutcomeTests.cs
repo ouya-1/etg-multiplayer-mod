@@ -87,7 +87,16 @@ namespace EtgMultiplayer
         public void PauseRaw(bool preventUnpausing) { Pauses++; }
         public bool IsLoadingLevel;
         public PlayerController PrimaryPlayer;
+        public PlayerController[] AllPlayers;
+        public readonly CameraController MainCameraController = new CameraController();
         public Dungeon Dungeon = new Dungeon();
+    }
+    public class CameraController
+    {
+        public bool ManualControl;
+        public int TrackingStarts;
+        public void SetManualControl(bool manual, bool interpolate) { ManualControl = manual; }
+        public void StartTrackingPlayer() { TrackingStarts++; }
     }
     public class AmmonomiconController
     {
@@ -275,6 +284,40 @@ namespace EtgMultiplayer
                 "settlement retains its own handoff even with stale View");
         }
 #endif
+#if PAST_ENDING_START_DEADLINE
+        private static void MissingEndingReplay()
+        {
+            GameManager.Instance = new GameManager();
+            var host = Fresh(false);
+            CoopVictoryPagePrefix(true, true);
+            var client = Fresh(true);
+            client.currentFloorDescriptor = new FloorDescriptor { scene = "fs_guide" };
+            GameManager manager = GameManager.Instance;
+            var player = new PlayerController();
+            var secondary = new PlayerController();
+            manager.PrimaryPlayer = player;
+            manager.AllPlayers = new[] { player, null, secondary };
+            player.input.UnionWith(new[] { "past", "time tube", "unrelated" });
+            secondary.input.Add("time tube");
+            manager.MainCameraController.SetManualControl(true, false);
+            Time.unscaledTime = 20f;
+            client.TickTerminalCoordination();
+            Check(client.victoryRequests == 0, "missing local ending cannot authorize a victory");
+            client.Receive(host.published.ToArray());
+            Time.unscaledTime = 24.9f;
+            client.TickTerminalCoordination();
+            Check(client.victoryRequests == 0 && manager.MainCameraController.ManualControl && player.input.Contains("past"),
+                "wire Outcome waits before clearing local ending controls");
+            Time.unscaledTime = 25f;
+            client.TickTerminalCoordination();
+            Check(client.victoryRequests == 1 && AmmonomiconController.opens == 1 && !manager.MainCameraController.ManualControl
+                && manager.MainCameraController.TrackingStarts == 1 && player.input.SetEquals(new[] { "unrelated" })
+                && secondary.input.Count == 0, "wire Outcome deadline releases cameras and both players before fallback");
+            client.Receive(host.published.ToArray());
+            client.TickTerminalCoordination();
+            Check(client.victoryRequests == 1 && AmmonomiconController.opens == 1, "wire Outcome fallback stays single-shot");
+        }
+#endif
         public static int Main()
         {
 #if PAST_SCENE_SCOPED_CONTROL
@@ -424,6 +467,9 @@ namespace EtgMultiplayer
                 Id = 9, Sequence = 8, Floor = 6, Values = new[] { 2f, 2f, 3f, 3f, 0f } }, WireProtocol.Revision));
             Check(!grid[3, 3].IsPlayerInaccessible, "valid PitTiles frame clears IsPlayerInaccessible");
             GameManager.Instance.Dungeon.data.grid = null;
+#if PAST_ENDING_START_DEADLINE
+            MissingEndingReplay();
+#endif
             Console.WriteLine("PAST_OUTCOME checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }

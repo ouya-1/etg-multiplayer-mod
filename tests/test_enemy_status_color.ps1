@@ -10,7 +10,10 @@ if (-not $SourcePath) { $SourcePath = Join-Path $root 'src/EtgMultiplayerEnemySt
 $text = [IO.File]::ReadAllText($SourcePath)
 $members = @()
 $owned = [regex]::Match($text, '(?ms)^    internal sealed class OwnedPresentationMaterial\b.*?^    \}').Value
-foreach ($name in @('ReadEnemyStatus', 'ReceiveEnemyFlashSequence', 'TickEnemyFlash', 'RestoreEnemyFlash', 'AddEnemyFlashSprite')) {
+$scoped = [regex]::Match($text, '(?ms)^    internal sealed class ScopedPresentationTint\b.*?^    \}').Value
+$methods = @('ReadEnemyStatus', 'ReceiveEnemyFlashSequence', 'TickEnemyFlash', 'RestoreEnemyFlash', 'AddEnemyFlashSprite', 'ResetEnemyStatusState')
+if ($scoped) { $methods += 'AddEnemyFlashSurface' }
+foreach ($name in $methods) {
     $match = [regex]::Matches($text, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
     if ($match.Count -eq 0 -and $name -in @('RestoreEnemyFlash', 'AddEnemyFlashSprite')) { continue }
     if ($match.Count -ne 1) { throw "STATUS_METHOD_NOT_UNIQUE: $name" }
@@ -19,6 +22,11 @@ foreach ($name in @('ReadEnemyStatus', 'ReceiveEnemyFlashSequence', 'TickEnemyFl
 $state = [regex]::Matches($text, '(?ms)^        private sealed class EnemyFlashState\b.*?^        \}')
 if ($state.Count -ne 1) { throw 'FLASH_STATE_NOT_UNIQUE' }
 $members += $state[0].Value
+if ($scoped) {
+    $surface = [regex]::Matches($text, '(?ms)^        private struct EnemyFlashSurface\b.*?^        \}')
+    if ($surface.Count -ne 1) { throw 'FLASH_SURFACE_NOT_UNIQUE' }
+    $members += $surface[0].Value
+}
 foreach ($field in 'localPredictedFlashAt','LocalPredictedFlashSkipSeconds') {
     $members += [regex]::Match($text,"(?m)^        private [^;\r\n]+\b$field\b[^;]*;").Value
 }
@@ -29,13 +37,13 @@ foreach ($name in @('EnemyFlashSeconds', 'StatusCharmBit', 'StatusOtherTintBit',
     $members += $match[0].Value
 }
 $source = Join-Path $out 'StatusColorMethods.cs'
-[IO.File]::WriteAllText($source, 'using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { ' + $owned + ' public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }', [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($source, 'using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { ' + $owned + $scoped + ' public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }', [Text.UTF8Encoding]::new($false))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'EnemyStatusColorTests.exe'
 Write-Output 'BOUNDARY: Active effect lists remain empty; Wolf resource access throws. No Wolf status coverage.'
 $define = @()
 if ($owned) { $define += '-define:OWNED_PRESENTATION_MATERIAL' }
-& $csc -nologo -noconfig -codepage:65001 -langversion:5 @define ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) "-out:$exe" $source (Join-Path $PSScriptRoot 'EnemyStatusColorTests.cs')
+& $csc -nologo -noconfig -codepage:65001 -langversion:5 @define ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) "-out:$exe" $source (Join-Path $PSScriptRoot 'EnemyStatusColorTests.cs') (Join-Path $PSScriptRoot 'fixtures/PresentationPropertyBlockStub.cs')
 if ($LASTEXITCODE -ne 0) { throw 'STATUS_COLOR_COMPILE_FAILED' }
 & $exe
 if ($LASTEXITCODE -ne 0) { throw 'STATUS_COLOR_TEST_FAILED' }

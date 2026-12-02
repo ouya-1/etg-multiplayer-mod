@@ -180,11 +180,11 @@ namespace EtgMultiplayer
         }
         private bool HasManualPeer = true;
         private const float PeerTimeout = 8;
-        private readonly Guid wireSessionId = new Guid("11111111-2222-3333-4444-555555555555");
+        private readonly Guid blankBranchId = new Guid("11111111-2222-3333-4444-555555555555");
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
         private readonly List<string> blankLogs = new List<string>();
-        private Guid CurrentBranchId() { return wireSessionId; }
+        private Guid CurrentBranchId() { return blankBranchId; }
         private uint BindPeerOrigin(Peer peer) { return peer.originBinding; }
         private sealed class BlankEffectCall
         {

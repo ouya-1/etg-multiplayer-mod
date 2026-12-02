@@ -217,11 +217,10 @@ namespace EtgMultiplayer
             sprite.FlipX = (value.Flags & PlayerDustWire.FlipX) != 0;
             sprite.FlipY = (value.Flags & PlayerDustWire.FlipY) != 0;
             sprite.HeightOffGround = value.Height;
-            if ((value.Flags & PlayerDustWire.WaterColor) != 0 && sprite.renderer != null && sprite.renderer.sharedMaterial != null)
+            if ((value.Flags & PlayerDustWire.WaterColor) != 0 && sprite.renderer != null)
             {
-                sprite.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE;
-                Material material = OwnedPresentationMaterial.Get(sprite.renderer, true);
-                if (material != null) material.SetColor("_OverrideColor", new Color(value.Red, value.Green, value.Blue, value.Alpha));
+                ScopedPresentationTint tint = ScopedPresentationTint.Begin(sprite.renderer, spawned, null);
+                if (tint != null) tint.Paint(spawned, new Color(value.Red, value.Green, value.Blue, value.Alpha));
             }
         }
     }

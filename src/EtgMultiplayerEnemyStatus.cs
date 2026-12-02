@@ -61,6 +61,114 @@ namespace EtgMultiplayer
         private void OnDestroy() { Release(); }
     }
 
+    internal sealed class ScopedPresentationTint : MonoBehaviour
+    {
+        private static readonly MaterialPropertyBlock colors = new MaterialPropertyBlock();
+        private readonly MaterialPropertyBlock previousColors = new MaterialPropertyBlock();
+        private Renderer owner;
+        private object scope;
+        private Material baseline, unclamped, originalFrameMaterial;
+        private tk2dBaseSprite sprite;
+        private bool restoreMode, replaced;
+
+        private static class SpriteMaterialRefresh
+        {
+            internal static readonly Action<tk2dBaseSprite> Update = (Action<tk2dBaseSprite>)Delegate.CreateDelegate(
+                typeof(Action<tk2dBaseSprite>), typeof(tk2dBaseSprite).GetMethod("UpdateMaterial",
+                    BindingFlags.Instance | BindingFlags.NonPublic));
+        }
+
+        internal static ScopedPresentationTint Begin(Renderer renderer, object scope, tk2dBaseSprite flashSprite)
+        {
+            Material material = renderer.sharedMaterial;
+            if (material == null || !material.HasProperty("_OverrideColor")) return null;
+            ScopedPresentationTint tint = renderer.GetComponent<ScopedPresentationTint>();
+            if (tint == null) tint = renderer.gameObject.AddComponent<ScopedPresentationTint>();
+            tint.Release();
+            tint.owner = renderer;
+            tint.scope = scope;
+            tint.baseline = renderer.sharedMaterial;
+            renderer.GetPropertyBlock(tint.previousColors);
+            if (flashSprite != null && tint.baseline.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"))
+            {
+                tint.sprite = flashSprite;
+                tint.restoreMode = !flashSprite.usesOverrideMaterial;
+                tk2dSpriteDefinition definition = flashSprite.CurrentSprite;
+                tint.originalFrameMaterial = definition != null ? definition.materialInst : null;
+                if (tint.restoreMode) flashSprite.usesOverrideMaterial = true;
+                tint.unclamped = new Material(tint.baseline);
+                tint.unclamped.DisableKeyword("BRIGHTNESS_CLAMP_ON");
+                tint.unclamped.EnableKeyword("BRIGHTNESS_CLAMP_OFF");
+                renderer.sharedMaterial = tint.unclamped;
+            }
+            return tint;
+        }
+
+        internal void Paint(object key, Color color)
+        {
+            if (!ReferenceEquals(scope, key) || owner == null) return;
+            if (!OwnsMaterial())
+            {
+                if (unclamped != null) UnityEngine.Object.Destroy(unclamped);
+                unclamped = null;
+                baseline = owner.sharedMaterial;
+                replaced = true;
+                if (baseline == null || !baseline.HasProperty("_OverrideColor")) { Release(); return; }
+            }
+            owner.GetPropertyBlock(colors);
+            colors.SetColor("_OverrideColor", color);
+            owner.SetPropertyBlock(colors);
+            colors.Clear();
+        }
+
+        internal Material End(object key) { return ReferenceEquals(scope, key) ? Release() : null; }
+
+        private bool OwnsMaterial() { return owner.sharedMaterial == (unclamped != null ? unclamped : baseline); }
+
+        private Material Release()
+        {
+            Material result = null;
+            tk2dBaseSprite refreshSprite = null;
+            if (owner != null)
+            {
+                owner.SetPropertyBlock(previousColors.isEmpty ? null : previousColors);
+                if (OwnsMaterial())
+                {
+                    result = baseline;
+                    if (unclamped != null)
+                    {
+                        if (sprite != null && sprite.OverrideMaterialMode == tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE)
+                        {
+                            tk2dSpriteDefinition definition = sprite.CurrentSprite;
+                            Material frameMaterial = definition != null ? definition.materialInst : null;
+                            if (restoreMode)
+                            {
+                                sprite.usesOverrideMaterial = false;
+                                if (originalFrameMaterial == baseline && frameMaterial != null) result = frameMaterial;
+                            }
+                            else if (frameMaterial != null && frameMaterial != originalFrameMaterial) refreshSprite = sprite;
+                        }
+                        owner.sharedMaterial = result;
+                    }
+                }
+            }
+            if (unclamped != null) UnityEngine.Object.Destroy(unclamped);
+            owner = null;
+            scope = null;
+            baseline = unclamped = originalFrameMaterial = null;
+            sprite = null;
+            restoreMode = false;
+            previousColors.Clear();
+            if (replaced) result = null;
+            replaced = false;
+            if (refreshSprite != null) SpriteMaterialRefresh.Update(refreshSprite);
+            return result;
+        }
+
+        private void OnDisable() { Release(); }
+        private void OnDestroy() { Release(); }
+    }
+
     // R10（计划 13.5 / 用户报告）：**非主机侧的敌人没有中毒表现**。
     //
     // 反例（`r1-20260917-220642-199`，T06-01 四端，同一具被毒水 DOT 打着的敌人）：
@@ -155,10 +263,17 @@ namespace EtgMultiplayer
             public int hitCollider = -1;
             public bool independent;
             public tk2dBaseSprite targetSprite;
-            public readonly List<Material> materials = new List<Material>();
-            public readonly List<Material> outlines = new List<Material>();
-            public readonly List<Color> outlineColors = new List<Color>();
-            public readonly List<Material> clampedMaterials = new List<Material>();
+            public Color statusBefore;
+            public readonly List<EnemyFlashSurface> surfaces = new List<EnemyFlashSurface>();
+        }
+
+        private struct EnemyFlashSurface
+        {
+            internal tk2dBaseSprite sprite;
+            internal Renderer renderer;
+            internal ScopedPresentationTint tint;
+            internal bool outline;
+            internal Color outlineColor;
         }
 
         private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity =
@@ -583,14 +698,16 @@ namespace EtgMultiplayer
                 if (enemyStates.TryGetValue(kv.Key, out state)) actor = state.actor;
                 if (actor == null)
                 {
+                    RestoreEnemyFlash(null, kv.Value);
                     enemyStatusFlashScratch.Add(kv.Key);
                     continue;
                 }
                 if (kv.Value.elapsed < 0f) continue; // 权威端那份只有计数，没有时间线
                 if (kv.Value.firstFrame)
                 {
-                    if (kv.Value.materials.Count != 0) RestoreEnemyFlash(actor, kv.Value);
+                    if (kv.Value.surfaces.Count != 0) RestoreEnemyFlash(actor, kv.Value);
                     kv.Value.firstFrame = false;
+                    kv.Value.statusBefore = actor.CurrentOverrideColor;
                     kv.Value.independent = kv.Value.hitCollider >= 0;
                     kv.Value.targetSprite = null;
                     if (kv.Value.independent)
@@ -615,12 +732,10 @@ namespace EtgMultiplayer
                                 AddEnemyFlashSprite(actor, kv.Value, sprite, false);
                         }
                         float t = 1f - kv.Value.elapsed / EnemyFlashSeconds;
-                        foreach (Material material in kv.Value.materials)
-                            if (material != null)
-                                material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, t));
-                        for (int index = 0; index < kv.Value.outlines.Count; index++)
-                            if (kv.Value.outlines[index] != null)
-                                kv.Value.outlines[index].SetColor("_OverrideColor", Color.Lerp(kv.Value.outlineColors[index], Color.white, t));
+                        foreach (EnemyFlashSurface surface in kv.Value.surfaces)
+                            if (surface.tint != null)
+                                surface.tint.Paint(kv.Value, Color.Lerp(surface.outline
+                                    ? surface.outlineColor : actor.CurrentOverrideColor, Color.white, t));
                     }
                     catch (Exception) { }
                     continue;
@@ -643,33 +758,24 @@ namespace EtgMultiplayer
         private static void AddEnemyFlashSprite(AIActor actor, EnemyFlashState flash, tk2dBaseSprite sprite, bool registered)
         {
             if (sprite == null || sprite.renderer == null) return;
-            Material material = sprite.renderer.sharedMaterial;
-            if (material == null || flash.materials.Contains(material)) return;
-            if (sprite == actor.sprite || (registered && material.HasProperty("_OverrideColor")))
-                sprite.usesOverrideMaterial = true;
-            material = OwnedPresentationMaterial.Get(sprite.renderer);
-            if (material == null || flash.materials.Contains(material)) return;
-            flash.materials.Add(material);
-            if (material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"))
-            {
-                material.DisableKeyword("BRIGHTNESS_CLAMP_ON");
-                material.EnableKeyword("BRIGHTNESS_CLAMP_OFF");
-                flash.clampedMaterials.Add(material);
-            }
-            float progress = 1f - flash.elapsed / EnemyFlashSeconds;
-            if (registered) material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, progress));
+            if (!AddEnemyFlashSurface(actor, flash, sprite, false, registered)) return;
             tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(sprite);
             for (int index = 0; index < outlines.Length; index++)
-            {
-                tk2dSprite outline = outlines[index];
-                if (outline == null || outline.renderer == null) continue;
-                Material outlineMaterial = OwnedPresentationMaterial.Get(outline.renderer);
-                if (outlineMaterial == null || flash.outlines.Contains(outlineMaterial)) continue;
-                Color source = outlineMaterial.GetColor("_OverrideColor");
-                flash.outlines.Add(outlineMaterial);
-                flash.outlineColors.Add(source);
-                if (registered) outlineMaterial.SetColor("_OverrideColor", Color.Lerp(source, Color.white, progress));
-            }
+                AddEnemyFlashSurface(actor, flash, outlines[index], true, registered);
+        }
+
+        private static bool AddEnemyFlashSurface(AIActor actor, EnemyFlashState flash, tk2dBaseSprite sprite, bool outline, bool registered)
+        {
+            if (sprite == null || sprite.renderer == null) return false;
+            Renderer renderer = sprite.renderer;
+            foreach (EnemyFlashSurface existing in flash.surfaces)
+                if (existing.renderer == renderer) return false;
+            ScopedPresentationTint tint = ScopedPresentationTint.Begin(renderer, flash, outline ? null : sprite);
+            if (tint == null) return false;
+            Color source = outline ? renderer.sharedMaterial.GetColor("_OverrideColor") : actor.CurrentOverrideColor;
+            flash.surfaces.Add(new EnemyFlashSurface { sprite = sprite, renderer = renderer, tint = tint, outline = outline, outlineColor = source });
+            if (registered) tint.Paint(flash, Color.Lerp(source, Color.white, 1f - flash.elapsed / EnemyFlashSeconds));
+            return true;
         }
 
         private void SyncRegisteredEnemyStatusBodies(AIActor actor)
@@ -701,27 +807,12 @@ namespace EtgMultiplayer
             }
             else if (part.statusMaterial == null && !actor.healthHaver.bodySprites.Contains(source)) return;
             AddEnemyFlashSprite(actor, flash, sprite, true);
-            if (flash.clampedMaterials.Contains(source.renderer.sharedMaterial)
-                && !flash.clampedMaterials.Contains(sprite.renderer.sharedMaterial))
-                flash.clampedMaterials.Add(sprite.renderer.sharedMaterial);
-            float progress = 1f - flash.elapsed / EnemyFlashSeconds;
-            Material bodyMaterial = OwnedPresentationMaterial.Get(sprite.renderer);
-            if (bodyMaterial != null)
-                bodyMaterial.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, progress));
-            foreach (tk2dSprite outline in SpriteOutlineManager.GetOutlineSprites(sprite))
-            {
-                if (outline == null || outline.renderer == null) continue;
-                Material material = outline.renderer.sharedMaterial;
-                int index = flash.outlines.IndexOf(material);
-                if (index >= 0)
-                    material.SetColor("_OverrideColor", Color.Lerp(flash.outlineColors[index], Color.white, progress));
-            }
         }
 
         private void DropEnemyFlash(int id, AIActor actor)
         {
             EnemyFlashState flash;
-            if (enemyFlashByEntity.TryGetValue(id, out flash) && flash.elapsed >= 0f && actor != null)
+            if (enemyFlashByEntity.TryGetValue(id, out flash) && flash.elapsed >= 0f)
                 RestoreEnemyFlash(actor, flash);
             enemyFlashByEntity.Remove(id);
             enemyFlashSeqSeen.Remove(id);
@@ -730,32 +821,21 @@ namespace EtgMultiplayer
 
         private static void RestoreEnemyFlash(AIActor actor, EnemyFlashState flash)
         {
-            foreach (Material material in flash.materials)
-                if (material != null) material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
-            List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
-            for (int index = -1; index < bodies.Count; index++)
+            Color color = actor != null ? actor.CurrentOverrideColor : default(Color);
+            bool statusChanged = actor != null && !color.Equals(flash.statusBefore);
+            foreach (EnemyFlashSurface surface in flash.surfaces)
             {
-                tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
-                if (flash.independent && sprite != flash.targetSprite) continue;
-                if (index >= 0 && sprite == actor.sprite) continue;
-                if (sprite == null || sprite.renderer == null) continue;
-                Material material = sprite.renderer.sharedMaterial;
-                if (material != null && material.HasProperty("_OverrideColor") && !flash.materials.Contains(material))
-                    OwnedPresentationMaterial.Get(sprite.renderer).SetColor("_OverrideColor", actor.CurrentOverrideColor);
-            }
-            for (int index = 0; index < flash.outlines.Count; index++)
-                if (flash.outlines[index] != null) flash.outlines[index].SetColor("_OverrideColor", flash.outlineColors[index]);
-            foreach (Material material in flash.clampedMaterials)
-                if (material != null)
+                if (surface.tint == null) continue;
+                Material material = surface.tint.End(flash);
+                if (!surface.outline && statusChanged && material != null && material.HasProperty("_OverrideColor")
+                    && !material.GetColor("_OverrideColor").Equals(color))
                 {
-                    material.DisableKeyword("BRIGHTNESS_CLAMP_OFF");
-                    material.EnableKeyword("BRIGHTNESS_CLAMP_ON");
+                    if (surface.sprite != null) surface.sprite.usesOverrideMaterial = true;
+                    OwnedPresentationMaterial.Get(surface.renderer).SetColor("_OverrideColor", color);
                 }
-            flash.materials.Clear();
-            flash.outlines.Clear();
-            flash.outlineColors.Clear();
-            flash.clampedMaterials.Clear();
-            actor.OverrideColorOverridden = false;
+            }
+            flash.surfaces.Clear();
+            if (actor != null) actor.OverrideColorOverridden = false;
         }
 
         // 把一条状态记录落到某一端的镜像上：只动原生覆盖色栈，不跑 effect。
@@ -1252,8 +1332,8 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, EnemyFlashState> pair in enemyFlashByEntity)
             {
                 EnemyState state;
-                if (pair.Value.elapsed >= 0f && enemyStates.TryGetValue(pair.Key, out state) && state.actor != null)
-                    RestoreEnemyFlash(state.actor, pair.Value);
+                if (pair.Value.elapsed >= 0f)
+                    RestoreEnemyFlash(enemyStates.TryGetValue(pair.Key, out state) ? state.actor : null, pair.Value);
             }
             enemyFlashByEntity.Clear();
             enemyFlashSeqSeen.Clear();

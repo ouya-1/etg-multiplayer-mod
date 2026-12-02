@@ -8,7 +8,7 @@ param(
     [ValidateSet('none', 'visual-gates-authority', 'duplicate-outcome', 'legacy-client-admission',
         'skip-local-ready', 'ignore-native-endpoint', 'ignore-driver-completed', 'finish-restores-waiter',
         'final-displays-early', 'final-loses-authority', 'duplicate-loses-ack', 'correction-loses-ack',
-        'death-view-after-pause', 'skip-outcome-resend', 'reset-retains-final')][string]$NegativeControl = 'none',
+        'death-view-after-pause', 'skip-outcome-resend', 'reset-retains-final', 'extend-start-deadline')][string]$NegativeControl = 'none',
     [switch]$PrepareOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -42,6 +42,7 @@ $controls = @{
     'death-view-after-pause' = @('delivery', 'FAIL BossRush returns death view before Pause')
     'skip-outcome-resend' = @('delivery', 'FAIL dropped first Outcome is retransmitted by real settlement tick')
     'reset-retains-final' = @('review', 'FAIL Guide reset clears cached final and terminal authorization')
+    'extend-start-deadline' = @('final', 'FAIL Guide missing replay opens the real final at the first deadline and releases Past controls')
 }
 if ($NegativeControl -ne 'none' -and $Suite -ne $controls[$NegativeControl][0]) {
     throw 'Select the exact suite associated with the negative control.'
@@ -89,7 +90,8 @@ $null = New-Item -ItemType Directory -Path $output
 $result = [ordered]@{
     issue = 1361; status = 'INFRA_SOURCE_BINDING_FAILED'; suite = $Suite; negativeControl = $NegativeControl
     sourceDirectory = $SourceDirectory; sourceMode = 'CURRENT_WORKTREE_FILES'; prepareOnly = [bool]$PrepareOnly
-    compileExit = $null; testExit = $null; expectedFailure = $(if ($NegativeControl -ne 'none') { $controls[$NegativeControl][1] } else { $null })
+    compileExit = $null; testExit = $null; checks = $null; failures = $null
+    expectedFailure = $(if ($NegativeControl -ne 'none') { $controls[$NegativeControl][1] } else { $null })
     nativeUnityExecution = $false; window = 'NOT_USED'
     boundary = 'Actual terminal partial, victory entry/helper, replay advance/finish/monitor/restore/clear, settlement receive/apply/ACK/Begin/Freeze/correction/tick, stats/card codecs (inline or paged according to the selected sources), and view cache/build methods. Real Driver/Scheduler, PastScene codec/assembler and Harmony. Actual DeathView Begin/Handle/Tick/Clear/lock methods use observable actor/room/dungeon/camera/UI stubs, not Unity scene geometry or full visuals. Cleanup projects only Reset/Past/DeathView/Guide/Convict calls in original ClearBossState order, excluding unrelated boss cleanup. Native ending projections retain terminal conditions and credits-yield/open statements, not full dialogue, boarding, credits or pixels. NPC recovery/checkpoint predicates and vitals snapshots remain fixed fixture inputs; driver clock and child resume/completion are explicit test inputs, not Unity evidence. PastScene Apply projects ONLY the two Outcome branches. No fake FreezeSettlement or void stats/view consumer.'
     cleanup = 'Dedicated fresh TEMP output retained for execution/review; no local/, deployment or automatic deletion.'
@@ -137,9 +139,19 @@ try {
     $equipment = Join-Path $SourceDirectory 'EtgMultiplayerStatsEquipment.cs'
     $result.pagedEquipment = Test-Path -LiteralPath $equipment -PathType Leaf
     if ($result.pagedEquipment) { $defines += '/define:SETTLEMENT_EQUIPMENT_PAGES' }
+    $scoreboardType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerScoreboard.cs') 'EtgMultiplayerPlugin'
+    if ($scoreboardType.Members.Identifier.ValueText -ccontains 'SettlementTabName') {
+        $groups['EtgMultiplayerScoreboard.cs'] += 'SettlementTabName'
+    }
+    $pastType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerPastScene.cs') 'EtgMultiplayerPlugin'
+    if ($pastType.Members.Identifier.ValueText -ccontains 'PastSceneSend') {
+        $groups['EtgMultiplayerPastScene.cs'] += @('PastSceneSend', 'pastSceneSends')
+    }
     $terminal = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerTerminalCoordination.cs')).Replace("`r`n", "`n")
     $result.replayAbortReleasesWait = $terminal.Contains('private bool clientEndingReplayAborted;')
     if ($result.replayAbortReleasesWait) { $defines += '/define:REPLAY_ABORT_RELEASES_WAIT' }
+    $result.pastEndingStartDeadline = $terminal.Contains('private float clientEndingStartDeadline;')
+    if ($result.pastEndingStartDeadline) { $defines += '/define:PAST_ENDING_START_DEADLINE' }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections; using System.Collections.Generic; using System.Globalization; using System.Reflection; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($file in $groups.Keys) {
@@ -182,7 +194,6 @@ try {
             }
         }
     }
-    $pastType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerPastScene.cs') 'EtgMultiplayerPlugin'
     $apply = Read-Member $pastType 'ApplyPastSceneFrame'
     $pieces.Add('private void ApplyPastSceneFrame(PastSceneWire.Frame frame) {' +
         (($apply.Body.Statements | Select-Object -First 2 | ForEach-Object { $_.ToString() }) -join "`n") + '}')
@@ -211,13 +222,19 @@ try {
     } elseif ($NegativeControl -eq 'duplicate-outcome') {
         $terminal = Replace-Once $terminal 'if (hostVictoryOutcomePackets != null) return;' ';'
     } elseif ($NegativeControl -eq 'skip-local-ready') {
-        $terminal = Replace-Once $terminal 'if (ClientEndingReplayRequired && !ClientEndingReplayReady) return;' ';'
+        $terminal = if ($result.pastEndingStartDeadline) {
+            Replace-Once $terminal "if (ClientEndingReplayRequired && !ClientEndingReplayReady)`n" "if (false)`n"
+        } else {
+            Replace-Once $terminal 'if (ClientEndingReplayRequired && !ClientEndingReplayReady) return;' ';'
+        }
     } elseif ($NegativeControl -eq 'ignore-native-endpoint') {
         $terminal = Replace-Once $terminal 'guideEndingReplay.Finished && guideEndingReplay.NativeVictoryReached' 'guideEndingReplay.Finished'
     } elseif ($NegativeControl -eq 'ignore-driver-completed') {
         $terminal = Replace-Once $terminal '&& guideEndingReplay.Driver.Result == BossNativePresentationDriver.Exit.Completed' ''
     } elseif ($NegativeControl -eq 'reset-retains-final') {
         $terminal = Replace-Once $terminal 'finalSettlementPacket = null;' ';'
+    } elseif ($NegativeControl -eq 'extend-start-deadline') {
+        $terminal = Replace-Once $terminal 'if (!hostVictoryReceived) clientEndingStartDeadline' 'clientEndingStartDeadline'
     }
     $pieces.Add($terminal)
     if ($result.pagedEquipment) {
@@ -336,8 +353,12 @@ try {
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
     $failures = @($testOutput | ForEach-Object { $_.ToString() } | Where-Object { $_ -match '^FAIL ' })
+    $result.failures = $failures.Count
     if ($NegativeControl -eq 'none') {
         if ($result.testExit -ne 0 -or $failures.Count -ne 0) { $result.status = 'FAILED'; throw 'Business regression; see test.log.' }
+        $summary = @($testOutput | ForEach-Object { $_.ToString() } | Where-Object { $_ -match '^TERMINAL_SETTLEMENT checks=\d+ failures=0 ' })
+        if ($summary.Count -ne 1) { $result.status = 'INFRA_MISSING_SUMMARY'; throw 'Expected exactly one terminal check count.' }
+        $result.checks = [int]([regex]::Match($summary[0], 'checks=(\d+)').Groups[1].Value)
         $result.status = 'PASS_OFFLINE_ONLY'
     } else {
         if ($result.testExit -ne 1 -or $failures.Count -ne 1 -or $failures[0] -cne $result.expectedFailure) {

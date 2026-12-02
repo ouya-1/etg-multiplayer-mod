@@ -123,6 +123,7 @@ try {
         'blue-ack' { $expected = 'FAIL Blue deferred applies empty source and native damage' }
     }
     $names = @('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
+        'NativeCombatOwner','nativeCombatOwner','NativeCombatOwnerSlot','nativeCombatDeathOwners',
         'hostHitRequestsReceived','hostHitUnexplainedLast','preHitHealth','hostHitEnemyDead','hitHistories',
         'nextHitSequence','applyingHitSlot','applyingEffectAttributionSlot','landingRemoteHit','applyingEffectSlot',
         'effectCauseSlot','effectCauseUntil','enemyHitsReported','enemyHitsApplied','appliedHitOrdinal',

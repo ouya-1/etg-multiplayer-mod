@@ -360,6 +360,7 @@ try {
         }
     }
     $names = @('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
+        'NativeCombatOwner','nativeCombatOwner','NativeCombatOwnerSlot','nativeCombatDeathOwners',
         'hostHitRequestsReceived','hostHitUnexplainedLast','preHitHealth','hostHitEnemyDead','hitHistories',
         'nextHitSequence','applyingHitSlot','applyingEffectAttributionSlot','landingRemoteHit','applyingEffectSlot',
         'effectCauseSlot','effectCauseUntil','enemyHitsReported','enemyHitsApplied','appliedHitOrdinal',
@@ -777,6 +778,16 @@ if (decision.State == TxnState.Executed)
         } | ForEach-Object ToFullString)
         $blankPieces += Members (Product 'EtgMultiplayerEnemyStatus.cs') 'EtgMultiplayerPlugin' @('EnemyStunPrefix')
         $blankPieces += Members (Product 'EtgMultiplayerIdentity.cs') 'EtgMultiplayerPlugin' @('ProtocolRevision')
+        $blankPieces += Members (Product 'EtgMultiplayerLifecycle.cs') 'EtgMultiplayerPlugin' @('localDowned','IsCoopDown','CoopLife','coopLives','LifePhaseAlive','LifeReasonNone','LifeProfileNone')
+        $blankPieces += Members (Product 'EtgMultiplayerVitals.cs') 'EtgMultiplayerPlugin' @('PlayerVitals','playerVitals')
+        $blankPieces += Members (Product 'EtgMultiplayerFriendshipCookie.cs') 'EtgMultiplayerPlugin' @('cookieRevivingPlayer')
+        $hero = Product 'EtgMultiplayerHeroSacrifice.cs'
+        $blankPieces += Members $hero 'EtgMultiplayerPlugin' @('heroSacrificePlayer')
+        $heroRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($hero).GetRoot()
+        $revivalKind = @($heroRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.EnumDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'CoopRevivalKind' })[0]
+        $sources += Generated 'BlankCoopRevivalKind.cs' ('namespace EtgMultiplayer {' + $revivalKind.ToFullString() + '}')
+        $equipmentPage = Members (Product 'EtgMultiplayerVitalsEquipmentWire.cs') 'VitalsEquipmentWire' @('Page')
+        $sources += Generated 'BlankVitalsEquipmentPage.cs' ('namespace EtgMultiplayer { internal static class VitalsEquipmentWire {' + $equipmentPage + '}}')
         $blankPieces += Members $mod 'EtgMultiplayerPlugin' @('EnemyIdForActor')
         $sources += Generated 'BlankProduct.cs' ('using System; using System.Collections.Generic; using System.Net; using System.Reflection; using System.Reflection.Emit; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($blankPieces -join "`n") + '}}')
         foreach ($file in @('EtgMultiplayerEffectProfiles.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs')) { $sources += Join-Path $sourceRoot $file }
@@ -786,7 +797,7 @@ if (decision.State == TxnState.Executed)
         $sources += Generated 'BlankNativeVectorConversion.cs' ('using UnityEngine; public static class Vector2Extensions {' + $vectorConversion + '}')
         foreach ($selection in @(
             @('SilencerInstance','TriggerSilencer','ProcessBlankModificationItemAdditionalEffects','s_MaxRadiusLimiter','m_camera','m_distortionMaterial','dIntensity','dRadius','ForceNoDamage','UsesCustomProjectileCallback','OnCustomBlankedProjectile','GetCenterPointInScreenUV'),
-            @('PlayerController','ForceBlank'), @('Exploder','DoRadialDamage','DoRadialKnockback'),
+            @('PlayerController','ForceBlank','IsGhost'), @('Exploder','DoRadialDamage','DoRadialKnockback'),
             @('BraveMathCollege','ClosestPointOnLineSegment','ClosestPointOnRectangle','DistToRectangle'))) {
             $class = $selection[0]
             $nativePieces = Members (Native $class) $class $selection[1..($selection.Length - 1)]

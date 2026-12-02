@@ -599,6 +599,34 @@ namespace EtgMultiplayer
                 client.TickTerminalCoordination();
                 Check(client.sentRun.Count == 5 && AmmonomiconController.ForceInstance.opens == 1,
                     name + " displayed duplicate ACKs without reopening");
+#if PAST_ENDING_START_DEADLINE
+                EtgMultiplayerPlugin missing = Fixture(true, guide ? "fs_guide" : "fs_convict");
+                GameManager manager = GameManager.Instance;
+                PlayerController player = manager.PrimaryPlayer;
+                player.SetInputOverride("past");
+                player.SetInputOverride("time tube");
+                player.SetInputOverride("unrelated");
+                manager.MainCameraController.SetManualControl(true, false);
+                Time.unscaledTime = 20f;
+                missing.TickSettlement(0.2f);
+                Check(!missing.victorySettlementRequested, name + " missing replay does not authorize itself");
+                host.DeliverSettlement(missing);
+                Time.unscaledTime = 24.9f;
+                host.RepublishSettlement();
+                host.DeliverSettlement(missing);
+                missing.TickSettlement(0.2f);
+                Check(!missing.victorySettlementRequested && !missing.settlementFinalized && manager.MainCameraController.ManualControl,
+                    name + " accepted final and correction still wait before the first deadline");
+                Time.unscaledTime = 25f;
+                missing.TickSettlement(0.2f);
+                Check(missing.settlementFinalized && AmmonomiconController.ForceInstance.opens == 1
+                    && !manager.MainCameraController.ManualControl && player.inputs.Contains("unrelated")
+                    && !player.inputs.Contains("past") && !player.inputs.Contains("time tube"),
+                    name + " missing replay opens the real final at the first deadline and releases Past controls");
+                host.DeliverSettlement(missing);
+                missing.TickSettlement(0.2f);
+                Check(AmmonomiconController.ForceInstance.opens == 1, name + " duplicate final cannot reopen fallback");
+#endif
             }
             EtgMultiplayerPlugin ackHost = FinalHost(2);
             byte[] packet = ackHost.finalSettlementPacket;

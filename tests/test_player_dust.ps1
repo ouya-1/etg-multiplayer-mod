@@ -25,10 +25,14 @@ foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.
     Copy-Item -LiteralPath (Join-Path $game ('BepInEx/core/' + $name)) -Destination $scratch
 }
 $product = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerPlayerDust.cs'))
-$owned = [regex]::Match([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyStatus.cs')),
-    '(?ms)^    internal sealed class OwnedPresentationMaterial\b.*?^    \}').Value
+$status = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyStatus.cs'))
+$owned = [regex]::Match($status, '(?ms)^    internal sealed class OwnedPresentationMaterial\b.*?^    \}').Value
+$scoped = [regex]::Match($status, '(?ms)^    internal sealed class ScopedPresentationTint\b.*?^    \}').Value
 if ($product.Contains('OwnedPresentationMaterial.') -and !$owned) { throw 'Missing real material ownership' }
-if ($owned) { $product += "`nnamespace EtgMultiplayer { $owned }" }
+if ($product.Contains('ScopedPresentationTint.') -and !$scoped) { throw 'Missing real property-block ownership' }
+$define = @()
+if ($scoped -and $product.Contains('ScopedPresentationTint.')) { $define += '-define:SCOPED_PRESENTATION_TINT' }
+if ($owned -or $scoped) { $product += "`nnamespace EtgMultiplayer { using System.Reflection; $owned $scoped }" }
 $waterAnchor = if ($owned) { 'color = material.GetColor("_OverrideColor");' } else { 'color = sprite.renderer.material.GetColor("_OverrideColor");' }
 $variants = @(
     @{ name = 'none'; anchor = ''; replacement = ''; expected = '' },
@@ -51,10 +55,11 @@ try {
         $input = Join-Path $scratch 'product.cs'
         [IO.File]::WriteAllText($input, $text, [Text.UTF8Encoding]::new($false))
         $exe = Join-Path $scratch ($variant.name + '.exe')
-        $compile = @(& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -optimize- `
+        $compile = @(& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -optimize- @define `
             "-out:$exe" "-r:$scratch\0Harmony.dll" "-r:$scratch\Mono.Cecil.dll" `
             "-r:$framework\System.dll" "-r:$framework\System.Core.dll" $input $protocolInput `
             (Join-Path $SourceDirectory 'EtgMultiplayerPlayerDustWire.cs') (Join-Path $PSScriptRoot 'PlayerDustTests.cs') `
+            (Join-Path $PSScriptRoot 'fixtures/PresentationPropertyBlockStub.cs') `
             2>&1 | ForEach-Object { "$_" })
         $compileExit = $LASTEXITCODE
         [IO.File]::WriteAllLines((Join-Path $root ($variant.name + '.compile.log')), [string[]]$compile)
