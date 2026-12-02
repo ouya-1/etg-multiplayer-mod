@@ -31,8 +31,8 @@ Current version: **`v0.388.2`** (`compat=388` / `wire=255`).
 | LAN / Direct IP-UDP | **Supported (Recommended)** | Lowest latency, default UDP `7777` |
 | Steam Sockets / Legacy P2P | **Supported** | Convenient for remote friends without port forwarding |
 | Disconnect Slot Reservation & Reconnect | **Supported** | Host can optionally pause while a disconnected player reconnects to their slot |
-| **New-Player Mid-Run Hot-Join (Late Join)** | **Not Yet Implemented** | Architecture evaluated; joining an in-progress floor as a brand-new player is not yet supported |
-| **Mixed LAN + Steam Transport** | **Not Yet Implemented** | All players in a room must use the same transport mode |
+| **New-Player Mid-Run Hot-Join** | **Implemented (v0.388.0+)** | Same-floor hot-join over LAN or Steam; joins as a zero-death ghost spectator during combat/boss rooms and revives after clear, or warps safely near host (blocked in Past/Endtimes/loading; pending live playtest verification) |
+| **Hybrid LAN + Steam Transport** | **Implemented (v0.388.0+)** | Hybrid dual-stack host accepts both LAN UDP and Steam clients simultaneously, with cross-transport reconnect and graceful fallback to LAN (pending live playtest verification) |
 | 257 Enemies Sync | **Supported** | Isolated dual-instance live-verified |
 | 379 Weapons Sync | **Core Supported** | Basic equip/fire sync verified; rare niche animations still being polished |
 
