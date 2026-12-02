@@ -173,7 +173,7 @@ function New-BossLaunchArguments {
         '--doorstop-target',(Quote-Arg (Join-Path $bep 'core/BepInEx.Preloader.dll')),
         '-windowed','-screen-width','1280','-screen-height','720','-screen-fullscreen','0',
         '-etgm-boss-root',(Quote-Arg $Root),
-        '-etgm-tag',$Role,
+        '-etgm-tag',$Role,'-etgm-verbose-logs',
         '-etgm-boss-cases',(Quote-Arg $catalogPath),
         '-etgm-boss-case',(Quote-Arg $CaseId),
         '-etgm-boss-repeats',([string]$RepeatCount),

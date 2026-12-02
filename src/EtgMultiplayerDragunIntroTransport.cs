@@ -90,7 +90,7 @@ namespace EtgMultiplayer
 
         private void LogDragunIntroApply()
         {
-            if (dragunIntroApplyLogAt > Time.unscaledTime) return;
+            if (!verboseLogs || dragunIntroApplyLogAt > Time.unscaledTime) return;
             dragunIntroApplyLogAt = Time.unscaledTime + 10f;
             LogBoth("dragun-intro apply ok=" + dragunIntroApplyOk
                 + " sameSeq=" + dragunIntroApplySameSeq

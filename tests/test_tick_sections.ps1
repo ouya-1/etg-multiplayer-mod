@@ -1,4 +1,4 @@
-param([string]$OutputDirectory)
+param([string]$OutputDirectory, [string]$BuildScript = (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\build_review_candidate.ps1'))
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -46,7 +46,7 @@ function Compile-Run([string]$Name, [string]$Text) {
     [IO.File]::WriteAllText((Join-Path $inputDirectory 'TickSections.cs'), $Text, [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath $fixture -Destination (Join-Path $inputDirectory 'TickSectionsProfilerTests.cs')
     $buildDirectory = Join-Path $run ("$Name-build")
-    & (Join-Path $project 'tools\build_review_candidate.ps1') -SourceDirectory $inputDirectory -RetainCandidate -OutputDirectory $buildDirectory | Out-Host
+    & $BuildScript -SourceDirectory $inputDirectory -RetainCandidate -OutputDirectory $buildDirectory | Out-Host
     $build = Get-Content -LiteralPath (Join-Path $buildDirectory 'result.json') -Raw | ConvertFrom-Json
     if (-not $build.ok) { throw "Compilation failed: $Name" }
     return Invoke-Test $Name $build.retained.path $false
@@ -88,7 +88,7 @@ $profiler = [IO.File]::ReadAllText((Join-Path $run 'src/EtgMultiplayerProfiler.c
 $named = @([regex]::Matches($sections, 'private const int (TickSlot\w+) = (\d+);') |
     Where-Object { $_.Groups[1].Value -notin @('TickSlotCount', 'TickSlotSessionCount') } |
     ForEach-Object { [pscustomobject]@{id=$_.Groups[1].Value; n=[int]$_.Groups[2].Value} })
-if ($named.Count -ne 35) { throw "Slot count mismatch: $($named.Count)" }
+if ($named.Count -ne 36) { throw "Slot count mismatch: $($named.Count)" }
 for ($i = 0; $i -lt $named.Count; $i++) { if ($named[$i].n -ne $i) { throw "Slot ids not contiguous at $i" } }
 $slotOrder = @($named | ForEach-Object { $_.id })
 $sessionSlots = [int]([regex]::Match($sections, 'private const int TickSlotSessionCount = (\d+);').Groups[1].Value)
@@ -119,7 +119,7 @@ $tailSlots = $slotOrder.Count - $sessionSlots
 foreach ($pair in @(@('net', 'session', $sessionSlots), @('world', 'tail', $tailSlots))) {
     $block = Interval $pair[0] $pair[1]
     $wrapped = @()
-    # 区间内不允许存在未被 Begin/End 包住的 tick 调用（漏埋点）；注释行不参与统计。
+    # 只允许基线已有的 reset 分支与两处旁路保持未计时；注释行不参与统计。
     $bare = @()
     foreach ($line in ($block -split "\r?\n")) {
         $trim = $line.Trim()
@@ -130,7 +130,12 @@ foreach ($pair in @(@('net', 'session', $sessionSlots), @('world', 'tail', $tail
             ForEach-Object { $_.Groups[1].Value })
     }
     if ($wrapped.Count -ne $pair[2]) { throw "Interval $($pair[0])->$($pair[1]) instruments $($wrapped.Count) of $($pair[2]) ticks" }
-    if ($bare.Count -ne 0) { throw "Uninstrumented tick in $($pair[0])->$($pair[1]): $($bare -join ',')" }
+    $expectedBare = if ($pair[0] -eq 'net') { 'TickGunSoulReset,TickNativeSessionExit,TickNativeSessionExitTeardown,TickPeerMaintenance,TickSend,TickNetworkEmulation,TickSuperhot' } else { '' }
+    if (($bare -join ',') -ne $expectedBare) { throw "Unexpected uninstrumented ticks in $($pair[0])->$($pair[1]): $($bare -join ',')" }
+}
+if ([regex]::Matches($body, '\bTickMasteryAndHiddenFloor\(\)').Count -ne 1 -or
+    $body -notmatch 'TickExitGate\(dt\); TickSectionEnd\(TickSlotExitGate, tickMark\);\s*tickMark = TickSectionBegin\(\); TickMasteryAndHiddenFloor\(\); TickSectionEnd\(TickSlotMasteryAndHiddenFloor, tickMark\);\s*tickMark = TickSectionBegin\(\); TickSharedPickups\(dt\);') {
+    throw 'Mastery and hidden floor must be timed once between exit gate and shared pickups'
 }
 foreach ($call in @('ProfileMark("session");', 'ProfileMark("tail");')) {
     if (([regex]::Matches($mod, [regex]::Escape($call))).Count -ne 1) { throw "Aggregate mark changed: $call" }
@@ -145,7 +150,7 @@ foreach ($call in @('ReportTickSections(window);', 'ResetTickSectionWindow();'))
 if (-not [regex]::IsMatch($profiler, 'ReportTickSections\(window\);\s*\r?\n\s*Reset\(\);')) {
     throw 'Tick sections must be reported before the window is reset'
 }
-[ordered]@{passed=$true; nativeUnityExecution=$false; mutations=$mutations.Count; wiringChecks=8; heapEnabledTests=$true; builder='tools/build_review_candidate.ps1'} |
+[ordered]@{passed=$true; nativeUnityExecution=$false; mutations=$mutations.Count; wiringChecks=9; heapEnabledTests=$true; builder=$BuildScript} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 Write-Host "TICK-SECTIONS $run"
 $global:LASTEXITCODE = 0

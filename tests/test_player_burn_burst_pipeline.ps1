@@ -134,7 +134,8 @@ $($fireBranch[0].ToFullString())
             $fixturePath, $nativePath, $case.source, $codecPath, $case.policy) + $common) ($label + '-compile')
         if ($compile.ExitCode -ne 0) { throw $compile.Text }
         if ($CompileOnly) { continue }
-        $check = Invoke-OfflineFixtureProcess $run $exe @() $label
+        $fixtureArguments = if ($label -eq 'candidate') { @('--allocation') } else { @() }
+        $check = Invoke-OfflineFixtureProcess $run $exe $fixtureArguments $label
         $actualFailures = @([regex]::Matches($check.Text, '(?m)^FAIL ([a-z-]+):') | ForEach-Object { $_.Groups[1].Value })
         if ($case.failures.Count -eq 0) {
             if ($check.ExitCode -ne 0) { throw $check.Text }

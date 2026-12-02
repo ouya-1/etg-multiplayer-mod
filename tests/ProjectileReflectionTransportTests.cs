@@ -46,7 +46,10 @@ namespace EtgMultiplayer
         private ITransport activeTransport;
         private long nativeLeaveSendsBlocked, sendAttempts, sendNotConnected, sendInvalidPackets;
         private long sendErrors, packetsOutDroppedNoTransport, sendUnknownOpcodes, sendBulkPaused;
-        private long packetsOut, sendWouldBlock, sendDropped;
+        private long packetsOut, sendWouldBlock, sendDropped, sendNotAttempted;
+        private float lastStateBackpressureAt;
+        private static bool CanBorrowEnvelopeInner(byte type) { return false; }
+        private byte[] BorrowEnvelopeInnerBuffer(int length) { throw new NotSupportedException(); }
         private int dispatches, invalidPackets;
         private int snapshotApplyAttempts, snapshotsApplied;
         private bool snapshotMetadataReady = true;
@@ -481,10 +484,11 @@ namespace EtgMultiplayer
                     handled++;
                     Require(peer.delivery.InboxCount == 16 - handled,
                         "A granted callback could see its own unconsumed inbound message.");
-                    if (handled == 1)
+                    if (handled <= 2)
                     {
+                        bool outermost = handled == 1;
                         p.C.Tick(0.3f); p.C.Tick(0.3f); p.C.Tick(0.3f);
-                        completedInside = handled == 8;
+                        if (outermost) completedInside = handled == 8;
                     }
                     return true;
                 };
@@ -514,6 +518,21 @@ namespace EtgMultiplayer
                 p.C.Tick(0.2f);
                 Require(handled == 1 && p.Peek(false) == null && !p.C.reflectionTransportBusy,
                     "The non-grant message did not finish once.");
+            });
+            Check("transport-ready-idle-allocation", delegate {
+                Pair pair = new Pair(); pair.Start();
+                for (int tick = 0; tick < 200; tick++) pair.C.Tick(0.05f);
+                Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                    typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+                int sentCount = pair.sent.Count;
+                UnityEngine.Time.unscaledTime = 0.05f;
+                Instance = pair.C;
+                long before = allocated();
+                for (int tick = 0; tick < 10000; tick++) pair.C.TickProjectileReflectionTransport();
+                long bytes = allocated() - before;
+                Console.WriteLine("REFLECTION_IDLE ticks=10000 bytes=" + bytes);
+                Require(pair.sent.Count == sentCount, "Idle ticks unexpectedly sent packets.");
+                Require(bytes == 0, "Ready idle reflection tick allocates.");
             });
             Check("transport-grant-exception-restores-root-tick", delegate {
                 Pair p = new Pair(); p.Start();

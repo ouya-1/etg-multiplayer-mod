@@ -413,6 +413,7 @@ namespace EtgMultiplayer
             public float lastDescriptorRequestAt = -1000;
         }
         private void ReleasePlayerCosmicBody(int slot) { }
+        private bool verboseLogs = true;
         private void LogBoth(string text) { logs.Add(text); }
         private bool BroadcastWorldPacket(byte[] data) { sends++; outbound.Add((byte[])data.Clone()); return true; }
         private static tk2dSpriteCollectionData Atlas(string name)

@@ -1307,7 +1307,7 @@ namespace EtgMultiplayer
             // does not count as a stall, yet it is what the plugin p99 talks
             // about.  Name it while the phase breakdown is still available, at a
             // rate that cannot itself become the load.
-            else if (perfFramePluginMs > 8.0 && Time.unscaledTime - perfBurstLogAt > 1.0f)
+            else if (perfFramePluginMs > 8.0 && Time.unscaledTime - perfBurstLogAt > (verboseLogs || perfReportAlways ? 1f : 10f))
             {
                 perfBurstLogAt = Time.unscaledTime;
                 LogBoth("BURST-PLUGIN frame=" + realFrameMs.ToString("0.0") + "ms plugin="

@@ -585,6 +585,11 @@ namespace EtgMultiplayer
 
         private ManualLogSource Log;
         private StreamWriter fileLog;
+        private const int FileLogBufferSize = 16 * 1024;
+        private const float FileLogFlushSeconds = 1f;
+        private bool fileLogDirty;
+        private float fileLogFlushIn = FileLogFlushSeconds;
+        private bool verboseLogs = Environment.GetEnvironmentVariable("ETGM_VERBOSE_LOGS") == "1";
         private string tag = "";
         private static uint connectionGenerationCounter;
 
@@ -1381,15 +1386,16 @@ namespace EtgMultiplayer
         {
             Log = Logger;
             Instance = this;
+            OpenFileLog();
             new Harmony(PluginGuid).Patch(AccessTools.PropertyGetter(typeof(PickupObjectDatabase), "Instance"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveStockPickupLoad"));
             // #82: the native two-process run never emitted BeholsterChildBootstrap's log.
             // Install the additive boss-child hooks from the actual plugin lifecycle instead of
             // relying on that standalone Unity runtime attribute; both methods are idempotent.
             try { InstallBeholsterChildHooks(); }
-            catch (Exception e) { LogBoth("Beholster child hooks failed: " + e); }
+            catch (Exception e) { LogCritical("Beholster child hooks failed: " + e); }
             try { InstallBlobulordPresentationHooks(); }
-            catch (Exception e) { LogBoth("Blobulord presentation hooks failed: " + e); }
+            catch (Exception e) { LogCritical("Blobulord presentation hooks failed: " + e); }
             // 诊断开关通道自检（#23）：run13/run14 用 `$env:ETGM_REPLICA_STRICT_OFF=1` 起跑，
             // 但副本侧日志一次都没出现 ⇒ 要么环境变量没到进程，要么开关没生效。这一行无条件打印，
             // 下一次跑测即可判定是"通道不通"还是"开关逻辑没走到"。
@@ -1415,7 +1421,7 @@ namespace EtgMultiplayer
                 "远端玩家按发送端时间轴插值播放（自适应缓冲 60-300ms，随实测抖动收放），身体与动画同一时刻；"
                 + "关掉则回到旧的「最新样本外推」。");
             cfgLogInterval = Config.Bind("Debug", "LogInterval", 5f,
-                "Seconds between diagnostic log lines.");
+                "Seconds between full diagnostic snapshots (-etgm-verbose-logs or ETGM_VERBOSE_LOGS=1).");
             cfgToggleKey = Config.Bind("UI", "PanelKey", KeyCode.F9,
                 "Key to toggle the multiplayer panel in game.");
             cfgShareKey = Config.Bind("UI", "ShareKey", KeyCode.F,
@@ -1456,7 +1462,6 @@ namespace EtgMultiplayer
                 "P5-19：宝箱传送器由主机裁决落点与外观、跨层重放与权威移除（默认开）。");
             chestCarryAuthorityEnabled = cfgChestCarryAuthority.Value;
 
-            OpenFileLog();
             InitRoomVisibilityDiagnostics();
             ParseArgs();
             InitializeParticipantIdentity();
@@ -1488,7 +1493,7 @@ namespace EtgMultiplayer
                         prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelHook")),
                         postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelPostfix")));
                 }
-                catch (Exception e) { Log.LogError("LoadNextLevel patch failed: " + e.Message); }
+                catch (Exception e) { LogCritical("LoadNextLevel patch failed: " + e); }
                 try
                 {
                     // client-side: frozen dummies must not count as live enemies,
@@ -1497,7 +1502,7 @@ namespace EtgMultiplayer
                     h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("HasActiveEnemies"),
                         prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientHasNoActiveEnemies")));
                 }
-                catch (Exception e) { Log.LogError("HasActiveEnemies patch failed: " + e.Message); }
+                catch (Exception e) { LogCritical("HasActiveEnemies patch failed: " + e); }
                 try
                 {
                     h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("SealRoom"),
@@ -1505,7 +1510,7 @@ namespace EtgMultiplayer
                     h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("UnsealRoom"),
                         postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("UnsealRoomPostfix")));
                 }
-                catch (Exception e) { Log.LogError("Seal patches failed: " + e.Message); }
+                catch (Exception e) { LogCritical("Seal patches failed: " + e); }
                 try
                 {
                     MethodInfo onEnable = typeof(AIActor).GetMethod("OnEnable", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -1515,9 +1520,9 @@ namespace EtgMultiplayer
                         Log.LogInfo("AIActor.OnEnable patched.");
                         EnsureOldKingPresentationHooks(h);
                     }
-                    else Log.LogError("AIActor.OnEnable not found!");
+                    else LogCritical("AIActor.OnEnable not found!");
                 }
-                catch (Exception e) { Log.LogError("OnEnable patch failed: " + e.Message); }
+                catch (Exception e) { LogCritical("OnEnable patch failed: " + e); }
                 try
                 {
                     // R10.3: the two inputs of the authority's own death decision, read where the game
@@ -1532,7 +1537,7 @@ namespace EtgMultiplayer
                             typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDieHook")));
                         Log.LogInfo("HealthHaver.Die patched.");
                     }
-                    else Log.LogError("HealthHaver.Die not found!");
+                    else LogCritical("HealthHaver.Die not found!");
                     // #205/#212：`Die` 在**没有死亡剪辑**时同步调私有 `FinalizeDeath`（decompiled
                     // 1310-1329）：`OnDeath` 先登记原生尸体，随后 `Destroy(gameObject)`。那个终局从不
                     // 经过扫描的 `dead` 分支，所以在这里捕获它自己的事件，描述符由扫描取走。
@@ -1543,7 +1548,7 @@ namespace EtgMultiplayer
                             typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverFinalizeDeathPostfix")));
                         Log.LogInfo("HealthHaver.FinalizeDeath patched for the finalized-death descriptor.");
                     }
-                    else Log.LogError("HealthHaver.FinalizeDeath not found!");
+                    else LogCritical("HealthHaver.FinalizeDeath not found!");
                     MethodInfo damageHook = AccessTools.Method(typeof(HealthHaver), "ApplyDamage",
                         new Type[] { typeof(float), typeof(Vector2), typeof(string),
                             typeof(CoreDamageTypes), typeof(DamageCategory), typeof(bool),
@@ -1554,7 +1559,7 @@ namespace EtgMultiplayer
                             typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDamageHook")));
                         Log.LogInfo("HealthHaver.ApplyDamage patched for the death cause.");
                     }
-                    else Log.LogError("HealthHaver.ApplyDamage not found!");
+                    else LogCritical("HealthHaver.ApplyDamage not found!");
                     // R10.3 (plan 13.4.6): the one native call that means "this body is deliberately
                     // erased".  It is what the game itself uses for the dissolve/evaporate path, so the
                     // corpse policy of the terminal descriptor follows the game's own decision.
@@ -1566,7 +1571,7 @@ namespace EtgMultiplayer
                             typeof(EtgMultiplayerPlugin).GetMethod("EnemyErasePrefix")));
                         Log.LogInfo("AIActor.EraseFromExistence patched for the corpse policy.");
                     }
-                    else Log.LogError("AIActor.EraseFromExistence not found!");
+                    else LogCritical("AIActor.EraseFromExistence not found!");
                     // #205：SpawnShardsOnDeath 的碎片簇事实（主机 → 全体，Event/ReliableNoNagle 加法型 0x1B）。
                     // 只观测原生死亡链自己产生的 debris（AllDebris 差集），不改写伤害/物理/死亡权威。
                     MethodInfo shardHook = AccessTools.Method(typeof(SpawnShardsOnDeath), "HandleShardSpawns");
@@ -1577,11 +1582,11 @@ namespace EtgMultiplayer
                             postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPostfix")));
                         Log.LogInfo("SpawnShardsOnDeath.HandleShardSpawns patched for the shard-fx facts.");
                     }
-                    else Log.LogError("SpawnShardsOnDeath.HandleShardSpawns not found!");
+                    else LogCritical("SpawnShardsOnDeath.HandleShardSpawns not found!");
                 }
-                catch (Exception e) { LogBoth("Death-descriptor hooks failed: " + e); }
+                catch (Exception e) { LogCritical("Death-descriptor hooks failed: " + e); }
                 try { InstallCombatHooks(h); }
-                catch (Exception e) { LogBoth("Combat hooks failed: " + e); }
+                catch (Exception e) { LogCritical("Combat hooks failed: " + e); }
                 try { InstallProjectileHooks(h); }
                 catch (Exception e) { LogBoth("Projectile hooks failed: " + e); }
                 try { InstallMovingHazardPhysics(h); }
@@ -1888,7 +1893,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                Log.LogError("Harmony patch failed: " + e);
+                LogCritical("Harmony patch failed: " + e);
             }
 
             BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);
@@ -1904,8 +1909,7 @@ namespace EtgMultiplayer
                 string dir = Path.Combine(Paths.PluginPath, "etgm_logs");
                 Directory.CreateDirectory(dir);
                 string name = "etgm_pid" + Process.GetCurrentProcess().Id + ".log";
-                fileLog = new StreamWriter(Path.Combine(dir, name), false, Encoding.UTF8);
-                fileLog.AutoFlush = true;
+                fileLog = new StreamWriter(Path.Combine(dir, name), false, Encoding.UTF8, FileLogBufferSize);
                 Application.logMessageReceived += CaptureNativeFloorError;
             }
             catch (Exception e)
@@ -1917,8 +1921,83 @@ namespace EtgMultiplayer
         private void LogBoth(string msg)
         {
             ProfileLog();
+            WriteFileLog(msg, false);
             Log.LogInfo(msg);
-            if (fileLog != null) fileLog.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg);
+        }
+
+        private struct StatusLogSample
+        {
+            public string Text;
+            public float RepeatAt;
+        }
+
+        private void LogStatusSample(ref StatusLogSample sample, string message, float now, bool canRepeat)
+        {
+            if (verboseLogs || !canRepeat) sample = default(StatusLogSample);
+            else
+            {
+                if (sample.Text == message && now < sample.RepeatAt) return;
+                sample.Text = message;
+                sample.RepeatAt = now + 120f;
+            }
+            LogBoth(message);
+        }
+
+        private void LogCritical(string msg)
+        {
+            ProfileLog();
+            WriteFileLog(msg, true);
+            Log.LogError(msg);
+        }
+
+        private void WriteFileLog(string msg, bool immediate)
+        {
+            if (fileLog == null) return;
+            try
+            {
+                fileLog.Write(DateTime.Now.ToString("HH:mm:ss.fff"));
+                fileLog.Write(' ');
+                fileLog.WriteLine(msg);
+                fileLogDirty = true;
+            }
+            catch (IOException error) { DisableFileLog(error); }
+            if (immediate) FlushFileLog();
+        }
+
+        private void TickFileLog(float dt)
+        {
+            if (!fileLogDirty) return;
+            fileLogFlushIn -= dt;
+            if (fileLogFlushIn <= 0f) FlushFileLog();
+        }
+
+        private void FlushFileLog()
+        {
+            if (!fileLogDirty) return;
+            fileLogDirty = false;
+            fileLogFlushIn = FileLogFlushSeconds;
+            try { fileLog.Flush(); }
+            catch (IOException error) { DisableFileLog(error); }
+        }
+
+        private void DisableFileLog(IOException error)
+        {
+            StreamWriter writer = fileLog;
+            fileLog = null;
+            fileLogDirty = false;
+            try { writer.Dispose(); } catch (IOException) { }
+            Log.LogWarning("File log disabled: " + error.Message);
+        }
+
+        private void CloseFileLog(string message)
+        {
+            WriteFileLog(message, false);
+            if (fileLog == null) return;
+            StreamWriter writer = fileLog;
+            fileLog = null;
+            fileLogDirty = false;
+            try { writer.Close(); }
+            catch (IOException error) { Log.LogWarning("File log close failed: " + error.Message); }
         }
 
         private void ParseArgs()
@@ -1959,6 +2038,10 @@ namespace EtgMultiplayer
                     else if (string.Compare(a, "-etgm-perf", true) == 0)
                     {
                         perfReportAlways = true;
+                    }
+                    else if (string.Compare(a, "-etgm-verbose-logs", true) == 0)
+                    {
+                        verboseLogs = true;
                     }
                     else if (string.Compare(a, "-etgm-frame-series", true) == 0)
                     {
@@ -2071,7 +2154,7 @@ namespace EtgMultiplayer
             listenFailed = true;
             link = LinkState.Idle;
             linkError = "UDP bind failed at " + basePort + " (" + lastError + ")";
-            Log.LogError("UDP listen failed: " + linkError);
+            LogCritical("UDP listen failed: " + linkError);
         }
 
         private void Update()
@@ -2084,6 +2167,7 @@ namespace EtgMultiplayer
             ProfileBeginFrame(dt);
             double profileFrameStart = Time.realtimeSinceStartup;
             ProfileBegin();
+            TickFileLog(dt);
             // #308：帧首 tick 一次 arm 轮换；本帧所有消费者（候选门控/探针）读同一个 Current。
             // 默认 ETGM_PERF_ARMS 未设（Count=1）时 Current 恒 0、Candidate 恒 false，不分配。
             PerfArms.Tick(Time.realtimeSinceStartup);
@@ -2407,7 +2491,7 @@ namespace EtgMultiplayer
             // TICKS 汇总行的 residual 里，不会被任何 slot 吸收。
             ProfileMark("ui");
             tickMark = TickSectionBegin(); TickExitGate(dt); TickSectionEnd(TickSlotExitGate, tickMark);
-            TickMasteryAndHiddenFloor();
+            tickMark = TickSectionBegin(); TickMasteryAndHiddenFloor(); TickSectionEnd(TickSlotMasteryAndHiddenFloor, tickMark);
             tickMark = TickSectionBegin(); TickSharedPickups(dt); TickSectionEnd(TickSlotSharedPickups, tickMark);
             tickMark = TickSectionBegin(); TickCurrency(dt); TickSectionEnd(TickSlotCurrency, tickMark);
             tickMark = TickSectionBegin(); TickGoop(); TickSectionEnd(TickSlotGoop, tickMark);
@@ -4106,6 +4190,9 @@ namespace EtgMultiplayer
         private int floorFingerprintLogged = -1;
         private uint floorFingerprintLastHash;
         private int floorFingerprintLines;
+        private int floorFingerprintRoomCount;
+        private int floorFingerprintDungeonId;
+        private float nextFloorFingerprintCheck;
 
         private void LogFloorFingerprint()
         {
@@ -4116,17 +4203,25 @@ namespace EtgMultiplayer
                 || gm.Dungeon.data.rooms.Count == 0) return;
             int floor = IsClient ? myFloor : hostFloorCounter;
             if (floor <= 0) return;
+            DungeonData data = gm.Dungeon.data;
+            int dungeonId = gm.Dungeon.GetInstanceID();
+            bool newFloor = floor != floorFingerprintLogged || dungeonId != floorFingerprintDungeonId;
+            float now = Time.realtimeSinceStartup;
+            if (!newFloor && (floorFingerprintLines >= 8 ||
+                (data.rooms.Count == floorFingerprintRoomCount && now < nextFloorFingerprintCheck))) return;
+            floorFingerprintRoomCount = data.rooms.Count;
+            nextFloorFingerprintCheck = now + 2f;
             long hashHeapStart = 0L;
             long hashStart = tickSectionAllocEnabled ? TickSectionBegin(out hashHeapStart) : 0L;
             uint hash = CheckpointLayoutHash();
             if (tickSectionAllocEnabled) TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
-            if (floor != floorFingerprintLogged)
+            if (newFloor)
             {
+                floorFingerprintDungeonId = dungeonId;
                 floorFingerprintLogged = floor;
-                floorFingerprintLastHash = hash;
                 floorFingerprintLines = 0;
             }
-            else if (hash == floorFingerprintLastHash || floorFingerprintLines >= 8) return;
+            else if (hash == floorFingerprintLastHash) return;
             floorFingerprintLastHash = hash;
             floorFingerprintLines++;
             int index = 0;
@@ -4175,7 +4270,7 @@ namespace EtgMultiplayer
                 {
                     startLoadTimer = -1f;
                     try { gm.LoadNextLevel(); }
-                    catch (Exception e) { LogBoth("Start load failed: " + e.Message); }
+                    catch (Exception e) { LogCritical("Start load failed: " + e); }
                 }
             }
             if (followLoadTimer >= 0f)
@@ -4187,7 +4282,7 @@ namespace EtgMultiplayer
                     followLoadTimer = -1f;
                     followingHostLoad = true;
                     try { gm.LoadNextLevel(); }
-                    catch (Exception e) { LogBoth("Follow load failed: " + e.Message); }
+                    catch (Exception e) { LogCritical("Follow load failed: " + e); }
                     finally { followingHostLoad = false; }
                 }
             }
@@ -4269,7 +4364,7 @@ namespace EtgMultiplayer
                 if (lastLocalFlip == null || lastLocalFlip.Value != ps.FlipX)
                 {
                     lastLocalFlip = ps.FlipX;
-                    LogBoth("LOCAL flip-> " + ps.FlipX +
+                    if (verboseLogs) LogBoth("LOCAL flip-> " + ps.FlipX +
                             " sprLocalPos=" + ps.transform.localPosition.ToString("F3") +
                             " rootPos=" + gm.PrimaryPlayer.transform.position.ToString("F3"));
                 }
@@ -4971,7 +5066,7 @@ namespace EtgMultiplayer
             int invalid = 0;
             int stale = 0;
             snapRxCount++;
-            if (snapRxCount % 50 == 1)
+            if (verboseLogs && snapRxCount % 50 == 1)
                 LogBoth("snap rx #" + snapRxCount + ": n=" + n + ", tracked=" + enemyStates.Count +
                         ", hostAck=" + !listenFailed);
             int decoded = 0;
@@ -5348,7 +5443,7 @@ namespace EtgMultiplayer
             if (IsClient && corpseGraces.Count > 0) ExpireCorpseGraces();
             if (enemyStates.Count == 0) { TickReplicaBodyParts(); return; }
             enemyTickLog++;
-            if (enemyTickLog % 300 == 1)
+            if (verboseLogs && enemyTickLog % 300 == 1)
                 LogBoth("enemy tick: driving " + enemyStates.Count + " frozen enemies");
             float interval = EnemySnapInterval;
             scratchGoneIds.Clear();
@@ -9244,7 +9339,7 @@ namespace EtgMultiplayer
         {
             for (int index = 0; index < 4; index++) StorePingSnapshotSlot(index, table[index], now);
             // #362 取证：每个 5s 窗口一行（有界），客户端收到后记 PING-RECV，两端按四槽值对账。
-            LogBoth("PING-PUBLISH table=" + PingTableText(table));
+            if (verboseLogs) LogBoth("PING-PUBLISH table=" + PingTableText(table));
         }
 
         private static string PingTableText(ushort[] table)
@@ -9290,7 +9385,7 @@ namespace EtgMultiplayer
                 pingRecvScratch[index] = value;
                 StorePingSnapshotSlot(index, value, now);
             }
-            LogBoth("PING-RECV table=" + PingTableText(pingRecvScratch));
+            if (verboseLogs) LogBoth("PING-RECV table=" + PingTableText(pingRecvScratch));
         }
         private readonly ushort[] pingRecvScratch = new ushort[4];
 
@@ -10393,8 +10488,14 @@ namespace EtgMultiplayer
         {
             logAccumulator -= dt;
             if (logAccumulator > 0f) return;
-            logAccumulator = cfgLogInterval.Value;
+            logAccumulator = verboseLogs || perfReportAlways ? cfgLogInterval.Value : 30f;
+            if (verboseLogs || perfReportAlways) LogDiagnosticSnapshot();
+            LogBoth("LINK tag=" + (tag.Length > 0 ? tag : "-") + " link=" + link
+                + " peers=" + peers.Count + " " + DescribePeerLinks());
+        }
 
+        private void LogDiagnosticSnapshot()
+        {
             GameManager gm = null;
             try { gm = GameManager.Instance; } catch { }
 
@@ -10695,10 +10796,6 @@ namespace EtgMultiplayer
             // `lost=0` 且有 `hbNoCount>0` 说明对端根本没在报数（旧端/旧格式），不是"零丢包"。
             sb.Append(", hbNoCount=").Append(heartbeatCountAbsent);
             LogBoth(sb.ToString());
-            // 第 16 轮（会话丢失定性）：逐连接的存活读数单独一行。上一行的 `[diag]` 已经太长、
-            // 在消费端会被截断，而"哪条连接最后什么时候收到/发出"必须在一行里完整可见。
-            LogBoth("LINK tag=" + (tag.Length > 0 ? tag : "-") + " link=" + link
-                + " peers=" + peers.Count + " " + DescribePeerLinks());
         }
 
         // 第 16 轮（会话丢失定性，纯读数，不改行为）：一条连接的收发台账。环形缓冲，稳态零分配。
@@ -10846,13 +10943,16 @@ namespace EtgMultiplayer
 
         private void OnApplicationQuit()
         {
+            FlushFileLog();
             applicationQuitting = true;
             ShutdownRecoveryWriter();
             try { AllocRecorderFlush("quit"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }
+            FlushFileLog();
         }
 
         private void OnDestroy()
         {
+            FlushFileLog();
             if (!applicationQuitting) ShutdownRecoveryWriter();
             OwnedAudioEmitter.DestroyPools(playerImpactEmitters, kickableKickAudioEmitters);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= RecoveryChallengeSceneLoaded;
@@ -10876,16 +10976,7 @@ namespace EtgMultiplayer
             udpTransport = null;
             // V-1 遗留①：卸载前把全帧序列落盘（开关关闭时是空操作）。
             DumpFrameSeries();
-            if (fileLog != null)
-            {
-                try
-                {
-                    fileLog.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " transport closed. rx=" +
-                                      packetsIn + ", tx=" + packetsOut);
-                    fileLog.Close();
-                }
-                catch { }
-            }
+            CloseFileLog("transport closed. rx=" + packetsIn + ", tx=" + packetsOut);
             Log.LogInfo("UDP transport closed. rx=" + packetsIn + ", tx=" + packetsOut);
         }
     }

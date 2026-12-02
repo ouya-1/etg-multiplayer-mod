@@ -768,6 +768,7 @@ namespace EtgMultiplayer
         // 预算仍是**每端每 60s 窗口 60 条**（含抑制计数 `shotMakeLogSuppressed`）。
         private void ShotMakeLog(bool sending, NetworkProjectile frame)
         {
+            if (!verboseLogs && !PlayerShotModel.Diag && !PlayerShotModel.Trace) return;
             if (Time.unscaledTime - shotMakeLogWindowAt > ShotMakeLogWindow)
             {
                 shotMakeLogWindowAt = Time.unscaledTime;
@@ -1234,7 +1235,7 @@ namespace EtgMultiplayer
                 // 有没有建出 visual + 累计收到过几帧"——这三点足以在下一跑区分"结束包早到（乱序）"与
                 // "本端压根没拿到重放帧"。有界：每端最多 30 条。
                 PlayerShot ending;
-                if (teammateShots.TryGetValue(key, out ending) && shotEndArrivalLogs < 30)
+                if ((verboseLogs || PlayerShotModel.Trace) && teammateShots.TryGetValue(key, out ending) && shotEndArrivalLogs < 30)
                 {
                     shotEndArrivalLogs++;
                     float lived = ending.firstSeen > 0f ? (Time.unscaledTime - ending.firstSeen) * 1000f : -1f;

@@ -455,6 +455,7 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private struct StatusLogSample { }
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient, hosting;
         private bool settlementPending, settlementFinalized, nativeDeathPageOwnsSettlement;

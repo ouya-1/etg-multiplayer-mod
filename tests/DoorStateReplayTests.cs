@@ -5,10 +5,20 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    internal struct Scene
+    {
+        public void GetRootGameObjects(List<GameObject> output) { output.Clear(); }
+        public static bool operator ==(Scene left, Scene right) { return true; }
+        public static bool operator !=(Scene left, Scene right) { return false; }
+        public override bool Equals(object other) { return other is Scene; }
+        public override int GetHashCode() { return 0; }
+    }
     internal class GameObject
     {
         public object component;
+        public Scene scene;
         public T GetComponent<T>() where T : class { return component as T; }
+        public void GetComponentsInChildren<T>(bool includeInactive, List<T> output) { output.Clear(); }
     }
     internal static class Object
     {
@@ -60,7 +70,14 @@ namespace EtgMultiplayer
         public PeerHandle handle = new PeerHandle();
         public EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
     }
-    internal class DoorModel { public int id = 1; public bool locked = true, busted; }
+    internal class BraveBehaviour { public GameObject gameObject = new GameObject(); }
+    internal struct Transform { public Vector2 position; }
+    internal class DoorModel : BraveBehaviour
+    {
+        public int id = 1;
+        public bool locked = true, busted;
+        public Transform transform { get { return new Transform { position = new Vector2(id, 14f) }; } }
+    }
     internal class DungeonDoorController : DoorModel { public bool isLocked = true, lockIsBusted; }
     internal class InteractableLock : DoorModel
     {
@@ -137,6 +154,7 @@ namespace EtgMultiplayer
     {
         public static bool IsGenerating;
         public DungeonData data = new DungeonData();
+        public GameObject gameObject = new GameObject();
     }
     internal class DungeonData { public List<object> rooms = new List<object> { "room" }; }
     internal class GameManager
@@ -241,6 +259,7 @@ namespace EtgMultiplayer
         {
             BeforeWrite(); ((DoorModel)target).locked = true; ((DoorModel)target).busted = false;
         }
+        private bool verboseLogs = true;
         private void LogBoth(string message) { }
         private void DoorLog(string channel, string message) { }
         private void TickDoorLockApplies() { hostTicks++; }
@@ -419,7 +438,7 @@ namespace EtgMultiplayer
                 Check(p.writes == 0 && p.PendingCount() == 0, "stale replay identity " + identity);
             }
             p = Fresh(); p.Receive(1, 99, 1, 0); p.Request(1, 0);
-            p.doorObjectById[1] = new DoorModel(); p.doorObjectOrder.Add(1);
+            p.doorObjectById[1] = new DoorModel();
             p.pendingDoorApplies.Add(new PendingDoorLockApply());
             p.doorSnapshotTargets.Add(new DoorModel()); p.doorSnapshotFloor = 3;
             p.Clear();
@@ -427,8 +446,8 @@ namespace EtgMultiplayer
                 "world clear drops state revisions");
             Check(p.pendingDoorRequests.Count == 0 && p.pendingDoorRequestsByTxn.Count == 0
                 && p.pendingDoorApplies.Count == 0 && p.PendingCount() == 0, "world clear drops pending work");
-            Check(p.doorObjectById.Count == 0 && p.doorObjectOrder.Count == 0
-                && p.doorSnapshotTargets.Count == 0 && p.doorSnapshotFloor == -1, "world clear drops native references");
+            Check(p.doorObjectById.Count == 0 && p.doorSnapshotTargets.Count == 0 && p.doorSnapshotFloor == -1,
+                "world clear drops native references");
             p.targets[1] = new DoorModel(); p.Receive(1, 1, 1, 0);
             Check(!p.targets[1].locked, "same id next floor accepts reset revision");
 
@@ -812,9 +831,9 @@ namespace EtgMultiplayer
             snapHost.IsClient = false;
             StaticReferenceManager.AllLocks.Clear();
             InteractableLock normalLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.NORMAL };
-            InteractableLock ratLairLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT };
-            InteractableLock jailLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.NPC_JAIL };
-            InteractableLock ratRewardLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RAT_REWARD };
+            InteractableLock ratLairLock = new InteractableLock { id = 2, lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT };
+            InteractableLock jailLock = new InteractableLock { id = 3, lockMode = InteractableLock.InteractableLockMode.NPC_JAIL };
+            InteractableLock ratRewardLock = new InteractableLock { id = 4, lockMode = InteractableLock.InteractableLockMode.RAT_REWARD };
             StaticReferenceManager.AllLocks.Add(normalLock);
             StaticReferenceManager.AllLocks.Add(ratLairLock);
             StaticReferenceManager.AllLocks.Add(jailLock);

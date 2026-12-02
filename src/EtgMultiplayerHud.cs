@@ -143,7 +143,7 @@ namespace EtgMultiplayer
 
         private void LogPingRows()
         {
-            if (Time.unscaledTime < nextPingProbeAt) return;
+            if (!verboseLogs || Time.unscaledTime < nextPingProbeAt) return;
             nextPingProbeAt = Time.unscaledTime + 5f;
             LogBoth("HUD-PING role=" + (IsClient ? "client" : "host")
                 + " s0=" + ((pingVisibleMask & 1) != 0 ? pingRowText[0] : "--")

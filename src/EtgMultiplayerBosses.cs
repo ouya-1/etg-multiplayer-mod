@@ -421,8 +421,8 @@ namespace EtgMultiplayer
             // 只读：这一拍实际枚举到的 id 集合。与上一拍不同才打一条——上面那些分项计数只能
             // 说明「挡掉了多少」，读不出「表里到底有谁」。R2 的子弹王既不通过也不被挡，唯一
             // 能把这件事讲清的就是这份名单本身。稳态只做一次列表比对，不分配。
-            bool changed = bossSendSeenIds.Count != enemyStates.Count;
-            if (!changed)
+            bool changed = verboseLogs && bossSendSeenIds.Count != enemyStates.Count;
+            if (verboseLogs && !changed)
             {
                 int at = 0;
                 foreach (int key in enemyStates.Keys)
@@ -460,7 +460,7 @@ namespace EtgMultiplayer
                     // 每个 id 首次被血条判据挡下时打一条，带原生枚举值与身份。绝大多数非 Boss
                     // （小怪/侍从/雕像）会在这里各打一次，数量有界；没有它就只能看到 `sendNoBar`
                     // 总量，读不出「Boss 那一具为什么也没过」。
-                    if (bossSendNoBarLogged.Add(entry.Key))
+                    if (verboseLogs && bossSendNoBarLogged.Add(entry.Key))
                         LogBoth("BOSS-SEND-NOBAR id=" + entry.Key + " bar=" + actor.healthHaver.bossHealthBar
                             + " guid=" + (String.IsNullOrEmpty(entry.Value.guid) ? "-" : entry.Value.guid)
                             + " boss=" + actor.GetActorName());
@@ -499,7 +499,7 @@ namespace EtgMultiplayer
                     | (actor.sprite.renderer.enabled ? 4 : 0) | (gull != null ? 8 : 0));
                 // #621：bit1 是三个条件的合取，客机血条只看得到结果。分开记，
                 // 才能回答「主机自己那一条血条到底亮没亮、为什么没亮」。
-                if (Time.unscaledTime - bossBarHostDiagAt >= 5f)
+                if (verboseLogs && Time.unscaledTime - bossBarHostDiagAt >= 5f)
                 {
                     bossBarHostDiagAt = Time.unscaledTime;
                     LogBoth("BOSS-BAR-HOST id=" + entry.Key
@@ -1209,6 +1209,7 @@ namespace EtgMultiplayer
         // 精确总量在 [diag] 的 roomOK/roomBad 里（不抽样），日志只用于定位是哪一边对不上。
         private void ReportBossRoomMatch(BossFrame frame, PlayerController player, bool match, AIActor actor)
         {
+            if (!verboseLogs) return;
             if (bossRoomMatchLogs >= 200) return;
             float now = Time.unscaledTime;
             bool flipped = bossRoomMatchKnown && match != bossRoomMatchLast;
@@ -1266,6 +1267,7 @@ namespace EtgMultiplayer
 
         private void ReportBossHostRoom(AIActor actor, BossFrame frame)
         {
+            if (!verboseLogs) return;
             float now = Time.unscaledTime;
             if (now - bossHostRoomLoggedAt < 1f || bossHostRoomLogs >= 400) return;
             bossHostRoomLoggedAt = now;
@@ -1319,6 +1321,7 @@ namespace EtgMultiplayer
 
         private void ReportBossLoop(PlayerController player, BossFrame running, int extantCount)
         {
+            if (!verboseLogs) return;
             float now = Time.unscaledTime;
             if (now - bossLoopLoggedAt < 1f) return;
             bossLoopLoggedAt = now;
@@ -1348,6 +1351,7 @@ namespace EtgMultiplayer
         // 判据不是帧耗时，而是本地 animator 的 sprite/clip/frame 是否在逐秒变化。
         private void BossAnimSample(BossFrame frame, AIActor actor, EnemyState st)
         {
+            if (!verboseLogs) return;
             float now = Time.unscaledTime;
             float last;
             if (bossAnimSampleAt.TryGetValue(frame.id, out last) && now - last < 1f) return;

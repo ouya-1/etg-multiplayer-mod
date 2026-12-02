@@ -34,6 +34,10 @@ function Member([string]$kind, [string]$name) {
 $landing = Member 'MethodDeclarationSyntax' 'ApplyRocketLanding'
 $handler = Member 'MethodDeclarationSyntax' 'HandleRocketEnd'
 $tick = Member 'MethodDeclarationSyntax' 'TickRocketSync'
+$extra = @($tree.GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickActiveRocketSync'
+})
+if ($extra.Count -eq 1) { $tick = $extra[0] }
 $spawns = @($landing.Body.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq 'UnityEngine.Object.Instantiate' })
 $hasSpawn = $spawns.Count -eq 1 -and $spawns[0].ArgumentList.Arguments.Count -eq 3
 $rows = [Collections.Generic.List[object]]::new()
@@ -59,6 +63,14 @@ $methods = @('BuildRocketPacket', 'IsCompleteRocketPacket', 'ReadRocketPacket', 
 $classes = @('RocketFrame', 'HostRocket', 'RocketVisual', 'RocketEnd')
 $members = foreach ($name in $classes) { (Member 'ClassDeclarationSyntax' $name).ToString() }
 $members += foreach ($name in $methods) { (Member 'MethodDeclarationSyntax' $name).ToString() }
+if ($extra.Count -eq 1) {
+    $members += $tick.ToString()
+    $fields = @('hostRocketTick', 'rocketVisualTick', 'rocketEndTick')
+    $members += foreach ($field in $tree.GetRoot().DescendantNodes()) {
+        if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+            $field.Declaration.Variables[0].Identifier.ValueText -cin $fields) { $field.ToString() }
+    }
+}
 $counter = @($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq 'rocketLandingsApplied' }).Count -eq 1 })
 if ($counter.Count -ne 1) { throw 'COUNTER_NOT_UNIQUE' }
 $prepared = $fixture + "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n" + $counter[0].ToString() + "`n} }`n"
@@ -71,7 +83,7 @@ $null = New-Item -ItemType Directory -Path $output
 if ($PrepareOnly) { [IO.File]::WriteAllText((Join-Path $output 'PreparedSource.cs'), $prepared) }
 [ordered]@{
     issue = 596; variant = $Variant; baseline = $Baseline; checks = $rows.ToArray(); accepted = $accepted
-    expectRegression = [bool]$ExpectRegression; preparedOnly = [bool]$PrepareOnly; extractedMembers = 12
+    expectRegression = [bool]$ExpectRegression; preparedOnly = [bool]$PrepareOnly; extractedMembers = ($members.Count + 1)
     compilerInvoked = $false; clrProductExecuted = $false; nativeExecuted = $false; windowUsed = $false
     limits = @('AST and prepared source syntax only; no type binding, Emit or CLR execution.', 'Prepared source includes real terminal codec, receive handler, whole TickRocketSync, landing and visual disposal.', 'Unity Instantiate, Exploder, VFX, template resolution, scene gate, ACK transport and unused host branch dependencies are explicit boundary models.', 'No native controller, trigger, coroutine, stone timer, 10-second lifetime, pixels or dual-peer timing is executed.')
 } | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8

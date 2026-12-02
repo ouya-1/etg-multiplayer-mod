@@ -1,5 +1,5 @@
 // CLR proxy only: discoveries take a snapshot of a synthetic loaded object set, including
-// inactive components and prefab assets. The adapter records calls, not CPU time or allocations.
+// inactive components and prefab assets. Discovery counts are not Unity CPU or GC measurements.
 namespace UnityEngine
 {
     using System;
@@ -24,7 +24,12 @@ namespace EtgMultiplayer
     using System.Linq;
     using UnityEngine;
     internal class Scene { public bool valid; public bool IsValid() { return valid; } }
-    internal class GameObject { public Scene scene = new Scene(); public bool active; }
+    internal class GameObject
+    {
+        public Scene scene = new Scene();
+        public bool active;
+        public T GetComponent<T>() where T : class { return null; }
+    }
     internal class Transform { public Component owner; }
     internal class Component
     {
@@ -45,7 +50,56 @@ namespace EtgMultiplayer
     internal class DemonFaceController : Component { }
     internal class PrototypeDungeonRoom { public enum RoomCategory { SPECIAL } }
     internal class Area { public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory { get; set; } public string PrototypeRoomName { get; set; } }
-    internal class RoomHandler { public Area area = new Area(); public Transform hierarchyParent { get; set; } }
+    internal class RoomHandler
+    {
+        public Area area = new Area();
+        public Transform hierarchyParent { get; set; }
+#if HOT_PATHS
+        public enum ActiveEnemyType { RoomClear }
+        public bool IsSealed, PlayerHasTakenDamageInThisRoom;
+        public readonly List<AIActor> Enemies = new List<AIActor>();
+        public List<AIActor> LastScratch;
+        public int AllocatingQueries, ReusedQueries;
+        public int GetActiveEnemiesCount(ActiveEnemyType type)
+        {
+            int count = 0;
+            foreach (var actor in Enemies) if (!actor.IgnoreForRoomClear) count++;
+            return count;
+        }
+        public bool HasActiveEnemies(ActiveEnemyType type) { return GetActiveEnemiesCount(type) != 0; }
+        public List<AIActor> GetActiveEnemies(ActiveEnemyType type)
+        {
+            AllocatingQueries++;
+            return new List<AIActor>(Enemies.Where(actor => !actor.IgnoreForRoomClear));
+        }
+        public void GetActiveEnemies(ActiveEnemyType type, ref List<AIActor> buffer)
+        {
+            ReusedQueries++;
+            LastScratch = buffer;
+            buffer.Clear();
+            foreach (var actor in Enemies) if (!actor.IgnoreForRoomClear) buffer.Add(actor);
+        }
+#endif
+    }
+#if HOT_PATHS
+    internal class HealthHaver { public bool IsBoss, IsAlive = true; }
+    internal class BehaviorSpeculator { public float StunnedFor; public void Stun(float time) { StunnedFor = time; } }
+    internal class KnockbackDoer { public bool Immobile; public void SetImmobile(bool value, string reason) { Immobile = value; } }
+    internal struct Vector3 { public Vector3(float x, float y, float z) { } }
+    internal class tk2dSpriteAnimator { }
+    internal class YellowChamberItem { public GameObject EraseVFX { get; set; } }
+    internal class AIActor
+    {
+        public HealthHaver healthHaver = new HealthHaver();
+        public RoomHandler ParentRoom;
+        public bool IgnoreForRoomClear, Erased;
+        public BehaviorSpeculator behaviorSpeculator = new BehaviorSpeculator();
+        public KnockbackDoer knockbackDoer = new KnockbackDoer();
+        public GameObject PlayEffectOnActor(GameObject vfx, Vector3 offset, bool attached) { return vfx; }
+        public void StartCoroutine(System.Collections.IEnumerator routine) { throw new NotSupportedException(); }
+        public void EraseFromExistence() { Erased = true; }
+    }
+#endif
     internal class Data { public List<RoomHandler> rooms = new List<RoomHandler>(); }
     internal class Dungeon { public Data data = new Data(); }
     internal class GameManager
@@ -61,13 +115,25 @@ namespace EtgMultiplayer
             typeof(FireplaceController), typeof(SellCellController), typeof(HellDragZoneController),
             typeof(ResourcefulRatMinesHiddenTrapdoor), typeof(SimpleSecretRoomTrigger), typeof(BabyDragunJailController), typeof(DemonFaceController) };
         private const int MaxPeers = 3;
-        private class Peer { public bool hasPos, down; public int floor, assignedSlot; public RoomHandler room; }
+        private class Peer
+        {
+            public bool hasPos, down;
+            public int floor, assignedSlot;
+            public RoomHandler room;
+#if HOT_PATHS
+            public double damage, armor;
+            public int deaths;
+#endif
+        }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private int hostFloorCounter = 1;
         private bool hosting = true, sessionStarted = true, IsClient;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1], secretStairsRemoteDwell = new float[MaxPeers + 1];
-        private int bossTicks, entryTicks, yellowTicks, passiveTicks;
+        private int entryTicks, passiveTicks;
+#if !HOT_PATHS
+        private int bossTicks, yellowTicks;
+#endif
         private readonly List<int> localMasteryCreditedFloors = new List<int>(), localForgeClearCreditedFloors = new List<int>(), fireplaceExtinguishRequestAt = new List<int>(), clientChestFuseTimedOut = new List<int>(), gungeonEggRequestAt = new List<int>();
         private void ClearMasteryTemplates() { }
 #if BASELINE || FIRST_STAGGERED
@@ -77,14 +143,39 @@ namespace EtgMultiplayer
 #else
         private HellDragZoneController[] HellInputs { get { return hiddenFloorCache.HellDragZones; } }
         private SecretFloorInteractableController[] SecretInputs { get { return hiddenFloorCache.SecretInteractables; } }
+#if !FLOOR_SNAPSHOT
         private void ForceScan() { hiddenFloorCache.RefreshIfNeeded(hostFloorCounter, true); }
 #endif
-        private bool IsSlotDownOrDeadForMastery(int slot) { return remotePlayers[slot].down; }
+#endif
+        private bool IsSlotDownOrDeadForMastery(int slot)
+        {
+            Peer peer;
+            return !remotePlayers.TryGetValue(slot, out peer) || peer.down;
+        }
         private static RoomHandler RemoteRoomAt(Peer peer, Dungeon dungeon) { return peer.hasPos ? peer.room : null; }
         private static RoomHandler ResolveHiddenFloorRoom(Component obj, Dungeon dungeon) { return obj.room; }
+#if HOT_PATHS
+        private bool IsSlotConnectedInRoom(int slot, RoomHandler room, Dungeon dungeon)
+        {
+            Peer peer;
+            return remotePlayers.TryGetValue(slot, out peer) && peer.hasPos && peer.room == room;
+        }
+        private bool TryReadSlotCumulativeVitals(int slot, out double damage, out double armor, out int deaths)
+        {
+            Peer peer;
+            bool found = remotePlayers.TryGetValue(slot, out peer);
+            damage = found ? peer.damage : 0;
+            armor = found ? peer.armor : 0;
+            deaths = found ? peer.deaths : 0;
+            return found;
+        }
+        private static System.Reflection.MethodInfo YellowChamberDelayedDestroyMethod { get { return null; } }
+        private static YellowChamberItem ResolveYellowChamberPrefab() { return null; }
+#else
         private void TickBossFlawlessTracking(Dungeon d) { bossTicks++; }
-        private void TickRemoteHiddenFloorEntries(GameManager gm, Dungeon d) { entryTicks++; }
         private void TickRemoteYellowChamberCharmed() { yellowTicks++; }
+#endif
+        private void TickRemoteHiddenFloorEntries(GameManager gm, Dungeon d) { entryTicks++; }
         private void ReconcileRemoteGlobalStatPassivesOnHost() { passiveTicks++; }
         private void WakeHiddenFloorRoom(RoomHandler room, Transform target) { target.owner.gameObject.active = true; }
         private void RegisterCrestDoor(CrestDoorController door, Dungeon d) { }
@@ -115,6 +206,10 @@ namespace EtgMultiplayer
         {
             var p = new EtgMultiplayerPlugin(); var gm = GameManager.Instance; var room = new RoomHandler();
             gm.Dungeon.data.rooms.Add(room);
+#if FLOOR_SNAPSHOT
+            var otherRoom = new RoomHandler();
+            gm.Dungeon.data.rooms.Add(otherRoom);
+#endif
             var peer = new Peer { assignedSlot = 2, hasPos = true, room = room, floor = 1 };
             var handle = new PeerHandle(); p.remotePlayers.Add(2, peer); p.peers.Add(handle, peer);
             p.IsClient = true; Check(p.TickAt(0) == 0 && p.Drop(handle) == 0, "client"); p.IsClient = false;
@@ -125,7 +220,10 @@ namespace EtgMultiplayer
             peer.floor = 2; int idle = p.TickAt(0); peer.floor = 1; peer.down = true; idle += p.TickAt(.5f);
             peer.down = false; peer.hasPos = false; idle += p.TickAt(1f);
             p.remotePlayers.Remove(2); idle += p.TickAt(1.5f); p.remotePlayers.Add(2, peer);
-            Check(idle == (baseline ? 36 : 0) && p.bossTicks == 4 && p.yellowTicks == 4 && p.passiveTicks == 4, "idle");
+            Check(idle == (baseline ? 36 : 0) && p.entryTicks == (baseline ? 4 : 0) && p.passiveTicks == 4, "idle");
+#if !HOT_PATHS
+            Check(p.bossTicks == 4 && p.yellowTicks == 4, "boss and yellow ticks run without a living remote");
+#endif
             var real = Place(room, true); var prefabs = Place(room, false);
             peer.hasPos = true;
             int coldDrop = p.Drop(handle); Check(coldDrop == 1 && real[3].gameObject.active && !prefabs[3].gameObject.active, "cold sell request");
@@ -136,6 +234,44 @@ namespace EtgMultiplayer
             Check(p.HellInputs.Contains((HellDragZoneController)real[4]), "hell entry input");
             int warmDrop = p.Drop(handle); Check(warmDrop == 0, "warm sell request");
 
+#if FLOOR_SNAPSHOT
+            int steadyCalls = 0;
+            for (int frame = 1; frame <= 300; frame++) steadyCalls += p.TickAt(start + frame / 60f);
+            Check(steadyCalls == 0 && p.TickAt(100f) == 0 && p.entryTicks == 302, "no periodic scan or catch-up; entries still tick");
+
+            var lateSell = new SellCellController { room = otherRoom };
+            lateSell.gameObject.scene.valid = true;
+            Resources.Loaded.Add(lateSell);
+            peer.room = otherRoom;
+            Check(p.TickAt(101f) == 0 && !lateSell.gameObject.active, "existing room change only uses cached inputs");
+            Check(p.Drop(handle) == 1 && lateSell.gameObject.active && p.Drop(handle) == 0, "same-floor sell miss refreshes only SellCell synchronously");
+
+            p.abbeyRemoteDwell[2] = p.secretStairsRemoteDwell[2] = .4f;
+            peer.down = true;
+            Check(p.TickAt(102f) == 0 && p.abbeyRemoteDwell[2] == 0 && p.secretStairsRemoteDwell[2] == 0, "idle clears dwell without invalidating discovery");
+            peer.down = false;
+            Check(p.TickAt(103f) == 0, "rejoin on unchanged floor reuses snapshot");
+
+            var cluster = new RoomHandler();
+            gm.Dungeon.data.rooms.Add(cluster);
+            var late = Place(cluster, true);
+            Resources.Loaded.RemoveRange(0, real.Count);
+            peer.room = cluster;
+            peer.down = true;
+            Check(p.TickAt(104f) == 0, "runtime room change waits for a consumer");
+            peer.down = false;
+            Check(p.TickAt(105f) == 9 && Resources.Calls.Distinct().Count() == 9
+                && late.All(obj => obj.gameObject.active == !(obj is HellDragZoneController)), "runtime room change refreshes once and wakes late objects");
+            Check(p.HellInputs.Contains((HellDragZoneController)late[4]) && !p.HellInputs.Contains((HellDragZoneController)real[4])
+                && p.SecretInputs.Contains((SecretFloorInteractableController)late[1]) && p.TickAt(106f) == 0, "new room snapshot replaces prior objects");
+
+            p.hostFloorCounter++; peer.floor++;
+            Check(p.TickAt(107f) == 9 && p.TickAt(108f) == 0, "floor change refreshes once even with unchanged room count");
+            p.ClearMasteryAndHiddenFloorState();
+            Check(p.HellInputs.Length == 0 && p.SecretInputs.Length == 0 && p.Drop(handle) == 1, "clear releases snapshots; cold sell queries only its kind");
+            Check(p.TickAt(109f) == 9 && p.TickAt(110f) == 0, "explicit reset refreshes once even on same floor");
+            Console.WriteLine("PASS floor discovery: 9 cold, 0 steady/long gap/rejoin, 9 per room-count/floor/reset change; sell cold/hit/miss = 1/0/1");
+#else
             // Steady window from t=start for 5s (300 frames at 60 Hz), full snapshot at start excluded.
 #if BASELINE || FIRST_STAGGERED
             double cycle = 0.5;
@@ -204,7 +340,92 @@ namespace EtgMultiplayer
             Check(missQueries == (baseline || firstStaggered ? 0 : 1) && target.gameObject.active == !firstStaggered && !prefab.gameObject.active, "warm cache (room A + invalid B), first drop in late B");
             Console.WriteLine("first drop before cycle revisit: synchronous Sell queries={0}, late B awake={1}", missQueries, target.gameObject.active);
             Check(q.Drop(handle) == 0 && target.gameObject.active == !firstStaggered, "next drop uses the refreshed snapshot");
-            Console.WriteLine("PASS " + (baseline ? "baseline" : firstStaggered ? "first staggered (known B miss)" : "candidate") + " CLR proxy: no Unity CPU, GC or frame-time measurement");
+            Console.WriteLine("PASS " + (baseline ? "baseline" : firstStaggered ? "first staggered (known B miss)" : "previous snapshot") + " CLR discovery proxy");
+#endif
         }
+
+#if HOT_PATHS
+        public static void RunHotPathsFixture(bool previous)
+        {
+            var plugin = new EtgMultiplayerPlugin();
+            var dungeon = new Dungeon();
+            var bossRoom = new RoomHandler { IsSealed = true };
+            var otherRoom = new RoomHandler { IsSealed = true };
+            var unsealedRoom = new RoomHandler();
+            var boss = new AIActor { healthHaver = new HealthHaver { IsBoss = true } };
+            var ignoredBoss = new AIActor { healthHaver = new HealthHaver { IsBoss = true }, IgnoreForRoomClear = true };
+            bossRoom.Enemies.Add(boss);
+            otherRoom.Enemies.Add(new AIActor());
+            otherRoom.Enemies.Add(ignoredBoss);
+            otherRoom.Enemies.Add(new AIActor { healthHaver = new HealthHaver { IsBoss = true, IsAlive = false } });
+            unsealedRoom.Enemies.Add(boss);
+            dungeon.data.rooms.AddRange(new[] { bossRoom, otherRoom, unsealedRoom });
+            var host = new Peer { hasPos = true, room = bossRoom, damage = 3 };
+            var remote = new Peer { hasPos = true, room = otherRoom, armor = 2, deaths = 1 };
+            var down = new Peer { hasPos = true, room = bossRoom, down = true };
+            plugin.remotePlayers.Add(0, host);
+            plugin.remotePlayers.Add(1, remote);
+            plugin.remotePlayers.Add(2, down);
+            plugin.TickBossFlawlessTracking(dungeon);
+            Check(plugin.bossFlawlessRooms.Count == 1 && plugin.bossFlawlessRooms.ContainsKey(bossRoom), "only sealed living RoomClear boss tracks");
+            var state = plugin.bossFlawlessRooms[bossRoom];
+            Check(state.participated[0] && state.baseDamage[0] == 3 && !state.damaged[0]
+                && !state.participated[1] && !state.participated[2], "first tick records only living participants");
+            remote.room = bossRoom;
+            plugin.TickBossFlawlessTracking(dungeon);
+            Check(state.participated[1] && state.baseArmor[1] == 2 && state.baseDeaths[1] == 1 && !state.damaged[1], "later entry records its own baseline");
+            host.room = remote.room = otherRoom;
+            remote.armor++;
+            bossRoom.PlayerHasTakenDamageInThisRoom = true;
+            plugin.TickBossFlawlessTracking(dungeon);
+            Check(state.damaged[0] && state.damaged[1] && !state.participated[2], "host native damage and remote armor loss after participation persist outside boss room");
+            Check(previous ? bossRoom.AllocatingQueries == 3 && otherRoom.AllocatingQueries == 3
+                : bossRoom.AllocatingQueries == 0 && bossRoom.ReusedQueries == 3 && otherRoom.ReusedQueries == 3
+                && bossRoom.LastScratch == otherRoom.LastScratch && otherRoom.LastScratch.Count == 0,
+                "sealed rooms share one two-argument query buffer, released after inspection");
+            state.cleared = true;
+            down.down = false;
+            plugin.TickBossFlawlessTracking(dungeon);
+            Check(!state.participated[2], "cleared boss tracking no longer enrolls participants");
+            state.cleared = false;
+
+            var yellow = new AIActor { ParentRoom = bossRoom };
+            var ready = new AIActor();
+            var dead = new AIActor { healthHaver = new HealthHaver { IsAlive = false } };
+            plugin.remoteYellowChamberFloor = plugin.hostFloorCounter;
+            plugin.remoteYellowChamberCharmed.Add(1, dead);
+            plugin.remoteYellowChamberCharmed.Add(2, yellow);
+            plugin.remoteYellowChamberCharmed.Add(3, ready);
+            plugin.TickRemoteYellowChamberCharmed();
+            Check(plugin.remoteYellowChamberCharmed.Count == 1 && plugin.remoteYellowChamberCharmed[2] == yellow
+                && !dead.Erased && !yellow.Erased && ready.Erased && ready.behaviorSpeculator.StunnedFor == 1f && ready.knockbackDoer.Immobile,
+                "yellow tick removes dead and consumes ready slots without skipping the waiting slot");
+            bossRoom.Enemies.Clear();
+            plugin.TickRemoteYellowChamberCharmed();
+            Check(plugin.remoteYellowChamberCharmed.Count == 0 && yellow.Erased, "yellow waits until ordinary enemies clear");
+            var oldFloor = new AIActor();
+            plugin.remoteYellowChamberCharmed.Add(2, oldFloor);
+            plugin.hostFloorCounter++;
+            plugin.TickRemoteYellowChamberCharmed();
+            Check(plugin.remoteYellowChamberCharmed.Count == 0 && !oldFloor.Erased, "floor change drops yellow tracking without consume");
+
+            bossRoom.Enemies.Add(boss);
+            plugin.remoteYellowChamberCharmed.Add(1, new AIActor { ParentRoom = bossRoom });
+            const int ticks = 4096;
+            for (int tick = 0; tick < ticks; tick++)
+            {
+                plugin.TickBossFlawlessTracking(dungeon);
+                plugin.TickRemoteYellowChamberCharmed();
+            }
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            for (int tick = 0; tick < ticks; tick++) plugin.TickBossFlawlessTracking(dungeon);
+            long bossBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            start = GC.GetAllocatedBytesForCurrentThread();
+            for (int tick = 0; tick < ticks; tick++) plugin.TickRemoteYellowChamberCharmed();
+            long yellowBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            Check(previous ? bossBytes > 0 && yellowBytes > 0 : bossBytes == 0 && yellowBytes == 0, "steady Boss and Yellow Chamber allocations match reference or reuse expectations");
+            Console.WriteLine("PASS {0} warmed CLR proxy ({1} ticks each): Boss={2} B; Yellow Chamber={3} B", previous ? "previous" : "candidate", ticks, bossBytes, yellowBytes);
+        }
+#endif
     }
 }

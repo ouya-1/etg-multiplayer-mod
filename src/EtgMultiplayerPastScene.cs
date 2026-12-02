@@ -291,6 +291,7 @@ namespace EtgMultiplayer
         private Component[] pastSceneCachedTunnels = EmptyPastComponents;
         private Component[] pastSceneCachedFog = EmptyPastComponents;
         private float pastSceneDiagAt;
+        private StatusLogSample pastSceneQuadLog;
         private long pastSceneSent;
         private long pastSceneReceived;
         private long pastBeamCalls;
@@ -1031,15 +1032,16 @@ namespace EtgMultiplayer
                         quadLocal++;
                         if (entry.Value != null && !entry.Value.enabled) quadOff++;
                     }
-                    LogBoth("PAST-QUAD-DIAG local=" + quadLocal + " disabled=" + quadOff
-                        + " tracked=" + localPastSceneSources.Count + " names=" + names);
+                    LogStatusSample(ref pastSceneQuadLog, "PAST-QUAD-DIAG local=" + quadLocal + " disabled=" + quadOff
+                        + " tracked=" + localPastSceneSources.Count + " names=" + names, Time.unscaledTime, quadLocal == quadOff);
                 }
                 else
                 {
                     int quadHost = 0;
                     foreach (KeyValuePair<Renderer, PastSceneSource> entry in hostPastSceneSources)
                         if (entry.Value.Identity.IndexOf("/Quad", StringComparison.Ordinal) >= 0) quadHost++;
-                    LogBoth("PAST-QUAD-DIAG host=" + quadHost + " tracked=" + hostPastSceneSources.Count);
+                    LogStatusSample(ref pastSceneQuadLog, "PAST-QUAD-DIAG host=" + quadHost
+                        + " tracked=" + hostPastSceneSources.Count, Time.unscaledTime, true);
                 }
                 // #619：主机那两道巨型激光（`BossFinalRogueLaserGun`，`FireBeam` 里
                 // `Instantiate(projectile.gameObject)` 出的 `BasicBeamController`）。
@@ -2269,6 +2271,7 @@ namespace EtgMultiplayer
             pastSceneRemovedScratch.Clear();
             pastSceneNextId = 32; pastSceneSequence = 0; pastSceneSampleAt = 0f; pastSceneControlAt = 0f; pastSceneDiscoverAt = 0f;
             pastSceneHostScanAt = 0f; pastSceneDiagAt = 0f;
+            pastSceneQuadLog = default(StatusLogSample);
             pastSceneHostScanStage = 0; pastSceneDiscoverStage = 0;
             pastSceneCachedFog = EmptyPastComponents;
             clientEndingAnthemPlayed = false; hostEndingWatchdogActive = false;

@@ -366,6 +366,7 @@ namespace EtgMultiplayer
         private readonly List<int> scratchReplicaStackIds = new List<int>();
         private float replicaStackPruneTimer;
         private float replicaDiagTimer = ReplicaDiagSeconds;
+        private StatusLogSample replicaIdleLog;
         private bool replicaFirstWindowPending = true;
         private long replicaStackApplied, replicaStackHidden, replicaStackShown;
         private long replicaTouchCalls, replicaTouchDetached, replicaTouchSkipHost, replicaTouchSkipNoBody;
@@ -514,7 +515,7 @@ namespace EtgMultiplayer
                 if (visible) replicaStackShown++; else replicaStackHidden++;
                 // 变更的**原因**比数字有用：body/clip/intro/posed 哪一路把它关掉的，一行看全。双子永远打，
                 // 别的副本每窗有上限（否则一屋子杂兵会把双子那两行冲掉 —— 上一跑就是这样丢的）。
-                if (view.bulletBro || replicaStackLogged < ReplicaStackChangeLogCap)
+                if (verboseLogs && (view.bulletBro || replicaStackLogged < ReplicaStackChangeLogCap))
                 {
                     replicaStackLogged++;
                     LogBoth("replica weapon stack id=" + kv.Key + " guid=" + st.guid
@@ -533,11 +534,11 @@ namespace EtgMultiplayer
             replicaDummyOn = dummyOnCount;
             PruneReplicaStackViews(dt);
         }
-        // 每 30 秒一行**无条件**窗口日志。它要能回答四件事：代码到底进没进（client=）、看见了什么
+        // 每 30 秒取样窗口日志。它要能回答四件事：代码到底进没进（client=）、看见了什么
         // （tracked/views）、做了什么（applied/hid/showed）、以及没生效时是哪条分支拦下的（last=）。
         private void LogReplicaVisualWindow()
         {
-            LogBoth("replica visuals: win=" + Mathf.RoundToInt(ReplicaDiagSeconds - replicaDiagTimer) + "s"
+            string message = "replica visuals: win=" + Mathf.RoundToInt(ReplicaDiagSeconds - replicaDiagTimer) + "s"
                 + " client=" + (IsClient ? 1 : 0)
                 + " tracked=" + enemyStates.Count + " views=" + replicaStackViews.Count
                 + " resolved=" + replicaViewsResolved
@@ -558,7 +559,11 @@ namespace EtgMultiplayer
                 + " touch=calls:" + replicaTouchCalls + "/detached:" + replicaTouchDetached
                 + "/skipHost:" + replicaTouchSkipHost + "/skipNoBody:" + replicaTouchSkipNoBody
                 + " brosRemoved=" + replicaBrosUnregistered
-                + " last=" + ReplicaLastSummary());
+                + " last=" + ReplicaLastSummary();
+            LogStatusSample(ref replicaIdleLog, message, Time.unscaledTime, !IsClient && enemyStates.Count == 0
+                && replicaStackViews.Count == 0 && replicaStackApplied == 0 && replicaSkipUnresolved == 0
+                && replicaShadowSidFailed == 0 && replicaShadowFallbackFailed == 0
+                && replicaOutlineFailures == 0 && replicaOutlineExceptions == 0);
             // 打完清零：每个数描述的是刚过去的那一窗（与 `DescribeReplicaPresentation` 同风格）。
             replicaStackApplied = 0; replicaStackHidden = 0; replicaStackShown = 0;
             replicaViewsResolved = 0; replicaSkipSpectre = 0;
@@ -954,7 +959,7 @@ namespace EtgMultiplayer
                 if (view.shadow != null) view.shadow.enabled = shadowOn;
                 if (view.introShadowDummy != null) view.introShadowDummy.enabled = dummyOn;
                 replicaSilhouetteApplied++;
-                if (view.bulletBro || replicaStackLogged < ReplicaStackChangeLogCap)
+                if (verboseLogs && (view.bulletBro || replicaStackLogged < ReplicaStackChangeLogCap))
                 {
                     replicaStackLogged++;
                     LogBoth("replica silhouette id=" + view.id + " guid=" + view.actorGuid

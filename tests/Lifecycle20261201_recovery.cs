@@ -70,7 +70,8 @@ namespace EtgMultiplayer
         private Transport udpTransport = new Transport();
         private sealed class Coalescer { public void Clear() { } }
         private readonly Coalescer stateCoalescer = new Coalescer();
-        private TextWriter fileLog;
+        private void FlushFileLog() { }
+        private void CloseFileLog(string message) { }
         private long packetsIn, packetsOut;
         private static class Log { public static void LogInfo(string message) { } }
         private static class Application { public static event Action logMessageReceived; }

@@ -204,6 +204,7 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private const byte ProtocolRevision = 255;
         public bool IsClient, hosting, sessionStarted = true;
+        private bool verboseLogs = false;
         private int myFloor = 1, hostFloorCounter = 1;
         private sealed class EnemyState { public AIActor actor; }
         private static readonly FieldInfo GunSoulActiveEnemies = typeof(Dungeonator.RoomHandler)

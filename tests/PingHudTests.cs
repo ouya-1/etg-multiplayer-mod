@@ -99,6 +99,7 @@ namespace EtgMultiplayer
         private readonly List<int> pendingDrillRoomEvents = new List<int>();
         private readonly List<int> pendingEnemyHits = new List<int>();
         private readonly List<string> logs = new List<string>();
+        private bool verboseLogs = true;
         private bool sessionStarted = true, settlementVisible = false, gameOverRequested = false, hosting, fixtureClient;
         private bool IsClient { get { return fixtureClient; } }
         private byte mySlot, lobbyFoyerMask = 15;
@@ -196,6 +197,12 @@ namespace EtgMultiplayer
             Check(first[0] == "--" && first[2] == "90ms" && first[3] == "120ms", "gui/host-unknown-and-other-peer-labels");
             Check(host.pingVisibleMask == 15, "visible/all-four-rows");
             host.CheckLog(first, 15, "log/initial-rows-match-gui");
+            EtgMultiplayerPlugin quiet = Ready(0, 100f);
+            quiet.verboseLogs = false;
+            quiet.logs.Clear();
+            Dictionary<int, string> quietRows = quiet.Draw();
+            Check(quietRows.Count == 4 && quietRows[1] == "60ms" && quiet.logs.Count == 0,
+                "log/quiet-hud-renders-the-table-without-detail");
             int logCount = host.logs.Count;
             bool reused = true;
             for (int draw = 0; draw < 20; draw++)

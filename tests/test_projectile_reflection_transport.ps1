@@ -36,6 +36,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $expectedFailures = @(
     'FAIL transport-grant-exception-restores-root-tick: A completed root tick did not retain an empty budget container.',
     'FAIL transport-tick-budget-container-reused: Root ticks did not reuse and clear the same budget container.',
+    'FAIL transport-ready-idle-allocation: Ready idle reflection tick allocates.',
     'FAIL transport-tick-budget-container-reused-after-exception: Root ticks did not reuse and clear the same budget container.')
 $result = [ordered]@{
     issue=1042;status='INCOMPLETE';source=$Source;sourceHead=$null;out=$Out;baseline=$BaselineRevision;runs=@()
@@ -131,6 +132,10 @@ try {
         foreach ($name in @('TrySendTo', 'InnerTypeOf', 'ChannelIdOf')) {
             Append-Member 'EtgMultiplayerMod.cs' $name
         }
+        if ((Find-Member 'EtgMultiplayerMod.cs' 'TrySendTo').ToString().Contains('RejectSendTo')) {
+            Append-Member 'EtgMultiplayerMod.cs' 'RejectSendTo'
+            Append-Member 'EtgMultiplayerMod.cs' 'CompleteSendTo'
+        }
         foreach ($name in @('MaxPeers', 'MsgPlayerState', 'MsgEnemyRemove')) {
             Append-Member 'EtgMultiplayerMod.cs' $name 'field'
         }
@@ -184,7 +189,7 @@ try {
             if ($entry.failures.Count -ne $expectedFailures.Count -or
                 @(Compare-Object $expectedFailures $entry.failures).Count -ne 0 -or
                 $entry.checks -ne $result.runs[0].checks) {
-                throw 'Baseline must fail only the three budget container checks; original behavior cases must pass.'
+                throw 'Baseline must fail only the budget container and idle allocation checks.'
             }
             $entry.status = 'CONFIRMED_BASELINE_COUNTEREXAMPLES'
         }

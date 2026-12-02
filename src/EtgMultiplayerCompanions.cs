@@ -2466,6 +2466,7 @@ namespace EtgMultiplayer
 
         private void ReportCompanionDiagnostics(float dt, bool localReady)
         {
+            if (!verboseLogs) return;
             companionDiagnosticTimer -= dt;
             if (dt > 0f && companionDiagnosticTimer > 0f) return;
             companionDiagnosticTimer = CompanionDiagnosticInterval;

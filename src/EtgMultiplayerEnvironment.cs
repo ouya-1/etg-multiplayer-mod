@@ -808,7 +808,7 @@ namespace EtgMultiplayer
         // 朝向/动画由 `specRigidbody.Velocity` 决定；`PathMover` 的公开面见 `decompiled/PathMover.cs:8,46,69,137,209,217`。
         private void LogPathingTrapVis()
         {
-            if (!sessionStarted) return;
+            if (!verboseLogs || !sessionStarted) return;
             if (Time.unscaledTime - pathingTrapVisAt < 2f) return;
             pathingTrapVisAt = Time.unscaledTime;
             Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
@@ -2970,7 +2970,7 @@ namespace EtgMultiplayer
             state.position = pipe.transform.position;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
-            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " flamePipeBurst revision=" + state.revision);
+            if (verboseLogs) LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " flamePipeBurst revision=" + state.revision);
             PublishEnvironmentState(state, EnvironmentTriggered);
         }
 
@@ -2993,8 +2993,9 @@ namespace EtgMultiplayer
             state.terminalTrigger = state.terminalTrigger || terminal;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
-            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " brazierAction=" + action
-                + " revision=" + state.revision);
+            if (verboseLogs)
+                LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " brazierAction=" + action
+                    + " revision=" + state.revision);
             PublishEnvironmentState(state, EnvironmentTriggered, action);
         }
 
@@ -3014,8 +3015,9 @@ namespace EtgMultiplayer
             state.switchDirection = EncodeMineCartSwitchDirection(useAlternate);
             state.revision++;
             if (state.revision == 0) state.revision = 1;
-            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " mineSwitch alt="
-                + (useAlternate ? 1 : 0) + " revision=" + state.revision);
+            if (verboseLogs)
+                LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " mineSwitch alt="
+                    + (useAlternate ? 1 : 0) + " revision=" + state.revision);
             PublishEnvironmentState(state, EnvironmentTriggered, state.switchDirection);
         }
 
@@ -3034,8 +3036,9 @@ namespace EtgMultiplayer
             state.position = trap.transform.position;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
-            EnvironmentLogThrottled("trap-pub", "Environment publish id=" + id + " kind=" + EnvironmentTrap
-                + " triggered revision=" + state.revision + " pos=" + state.position);
+            if (verboseLogs)
+                EnvironmentLogThrottled("trap-pub", "Environment publish id=" + id + " kind=" + EnvironmentTrap
+                    + " triggered revision=" + state.revision + " pos=" + state.position);
             PublishEnvironmentState(state, EnvironmentTriggered);
         }
 
@@ -3077,8 +3080,9 @@ namespace EtgMultiplayer
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             hangingTriggerPublishes++;
-            EnvironmentLogThrottled("hanging-trigger", "Environment publish id=" + id + " kind=" + EnvironmentTrap
-                + " triggered(hanging) revision=" + state.revision + " index=" + index);
+            if (verboseLogs)
+                EnvironmentLogThrottled("hanging-trigger", "Environment publish id=" + id + " kind=" + EnvironmentTrap
+                    + " triggered(hanging) revision=" + state.revision + " index=" + index);
             PublishEnvironmentState(state, EnvironmentTriggered, index);
         }
 
@@ -3832,8 +3836,9 @@ namespace EtgMultiplayer
             if (state.revision == 0) state.revision = 1;
             if (status == EnvironmentChestFuseExploded) state.destroyed = true;
             else if (status == EnvironmentChestFuseKilled) state.fuseKillRepublishUntil = Time.unscaledTime + 3f;
-            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentChest + " fuseStatus=" + status
-                + " revision=" + state.revision);
+            if (verboseLogs)
+                LogBoth("Environment publish id=" + id + " kind=" + EnvironmentChest + " fuseStatus=" + status
+                    + " revision=" + state.revision);
             PublishEnvironmentState(state, status);
         }
 
@@ -5007,8 +5012,9 @@ namespace EtgMultiplayer
             // One line per authoritative publication: the audit needs the
             // host's own view of what it published, not only what the clients
             // logged receiving.
-            LogBoth("Environment publish id=" + id + " kind=" + kind + " destroyed=" + destroyed
-                + " revision=" + state.revision + " pos=" + state.position);
+            if (verboseLogs)
+                LogBoth("Environment publish id=" + id + " kind=" + kind + " destroyed=" + destroyed
+                    + " revision=" + state.revision + " pos=" + state.position);
             PublishEnvironmentState(state, state.destroyed ? EnvironmentBroken : EnvironmentAlive);
         }
 
@@ -5225,12 +5231,15 @@ namespace EtgMultiplayer
                     return;
                 }
             }
-            if (kind == EnvironmentTrap)
-                EnvironmentLogThrottled("trap-state", "Environment state id=" + id + " kind=" + kind
-                    + " status=" + status + " revision=" + revision + " pos=" + position);
-            else
-                LogBoth("Environment state id=" + id + " kind=" + kind + " status=" + status
-                    + " revision=" + revision + " pos=" + position);
+            if (verboseLogs)
+            {
+                if (kind == EnvironmentTrap)
+                    EnvironmentLogThrottled("trap-state", "Environment state id=" + id + " kind=" + kind
+                        + " status=" + status + " revision=" + revision + " pos=" + position);
+                else
+                    LogBoth("Environment state id=" + id + " kind=" + kind + " status=" + status
+                        + " revision=" + revision + " pos=" + position);
+            }
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
                 position = position, hitPoints = hitPoints,
                 destroyed = status == EnvironmentBroken || (kind == EnvironmentChest && status == EnvironmentChestFuseExploded),
@@ -5411,7 +5420,8 @@ namespace EtgMultiplayer
                 return ReplayColumnState(column, columnStatus);
             }
             Component target = FindEnvironmentObject(id, kind, position, EnvironmentSourceState);
-            EnvironmentLogThrottled("env-target", "Environment target id=" + id + " kind=" + kind + " found=" + (target != null));
+            if (verboseLogs || target == null)
+                EnvironmentLogThrottled("env-target", "Environment target id=" + id + " kind=" + kind + " found=" + (target != null));
             if (target == null) return false;
             try
             {

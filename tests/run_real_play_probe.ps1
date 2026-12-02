@@ -39,7 +39,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateSet('Mainline','Abbey','BossRush')][string]$FullRunRoute = 'Mainline',
     [switch]$BossRushSkipPayment,
     [switch]$FreshHost, [string]$HostSaveDirectory, [string]$ClientSaveDirectory, [switch]$PrimaryDisplay,
-    [switch]$DifferentCharacters, [switch]$GenerationTrace, [switch]$PerfCounters, [string]$RelayRoot,
+    [switch]$DifferentCharacters, [switch]$GenerationTrace, [switch]$PerfCounters, [switch]$VerboseProductLogs, [string]$RelayRoot,
     [ValidateSet('Direct','Proxy0','Delay80','Loss80','Weak80')][string]$NetworkProfile = 'Direct',
     [ValidateRange(1,2147483647)][int]$NetworkSeed = 892748981,
     [ValidateSet('bounded','legacy')][string]$GenerationScheduler = 'bounded',
@@ -220,10 +220,11 @@ function Assert-CaptureProfileCombination {
     }
 }
 function Get-CaptureProfileLaunchPlan {
-    param([string]$ProbeProfile, [string]$TeammateCapture, [bool]$FrameTiming)
+    param([string]$ProbeProfile, [string]$TeammateCapture, [bool]$FrameTiming, [bool]$VerboseProductLogs)
     $teammateCaptureEffective = if ($ProbeProfile -eq 'Performance') { 'off' } elseif ($TeammateCapture -eq 'default') { 'on' } else { $TeammateCapture }
     $requestedFrameTiming = [bool]$FrameTiming -or ($ProbeProfile -eq 'Performance')
     $extra = @()
+    if ($ProbeProfile -ne 'Performance' -or $VerboseProductLogs) { $extra += '-etgm-verbose-logs' }
     if ($ProbeProfile -ne 'Full') { $extra += @('-etgm-capture-profile', $ProbeProfile) }
     if ($teammateCaptureEffective -eq 'off' -and $TeammateCapture -ne 'off') {
         $extra += @('-etgm-teammate-capture', 'off')
@@ -263,7 +264,7 @@ function Get-ProjectileAimOptionsPlan {
     return $extra
 }
 Assert-CaptureProfileCombination -ProbeProfile $ProbeProfile -ProjectileMotionTrace ([bool]$ProjectileMotionTrace) -ProjectileAllocationTrace ([bool]$ProjectileAllocationTrace) -TeammateCapture $TeammateCapture
-$captureLaunchPlan = Get-CaptureProfileLaunchPlan -ProbeProfile $ProbeProfile -TeammateCapture $TeammateCapture -FrameTiming ([bool]$FrameTiming)
+$captureLaunchPlan = Get-CaptureProfileLaunchPlan -ProbeProfile $ProbeProfile -TeammateCapture $TeammateCapture -FrameTiming ([bool]$FrameTiming) -VerboseProductLogs ([bool]$VerboseProductLogs)
 $teammateCaptureEffective = $captureLaunchPlan.teammateCaptureEffective
 Assert-ProjectileAimBAdmission -ProjectileInstance $ProjectileInstance -ProjectileAimRole $ProjectileAimRole -ProjectileDistanceTrace ([bool]$ProjectileDistanceTrace) -ProjectileApproachWindow $ProjectileApproachWindow
 $projectileAimOptions = @(Get-ProjectileAimOptionsPlan -ProjectileAimRole $ProjectileAimRole -ProjectileDistanceTrace ([bool]$ProjectileDistanceTrace) -ProjectileApproachWindow $ProjectileApproachWindow)

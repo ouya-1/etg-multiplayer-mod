@@ -894,6 +894,7 @@ namespace EtgMultiplayer
         // 出现的（宁可多一发），但它与 `misses>0` 一起说明"主机那份在客户端看不见"，要单独记账。
         private void LogTrapAuthority()
         {
+            if (!verboseLogs) return;
             if (!sessionStarted) return;
             if (Time.unscaledTime - trapAuthorityLogAt < 2f) return;
             if (hostTrapShots == 0 && clientTrapSuppressed == 0 && clientTrapReplicas == 0

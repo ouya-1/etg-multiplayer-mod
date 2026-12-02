@@ -117,13 +117,14 @@ namespace EtgMultiplayer
         private void ResetHostHitBudget() { }
         private void AllocMarkTail() { }
         private void TickLog(float dt) { profileClock.Seconds += logTailMs / 1000.0; Process.CpuMs += logTailMs; }
+        private void TickFileLog(float dt) { }
         private void AllocFrameEnd() { allocEnds++; profileClock.Seconds += allocTailMs / 1000.0; Process.CpuMs += allocTailMs; }
         private void TickNativeSessionExit() { profileClock.Seconds += resetTailMs / 1000.0; Process.CpuMs += resetTailMs; }
         private void TickNativeSessionExitTeardown() { }
         private void TickPeerMaintenance(float dt) { }
         private void TickSend(float dt) { }
         private double beginSeconds = 5.0;
-        private bool profileEnabled = true, perfReportAlways, perfCpuBaselineValid, perfLastFrameCpuValid;
+        private bool profileEnabled = true, perfReportAlways, perfCpuBaselineValid, perfLastFrameCpuValid, verboseLogs = true;
         private Process perfProcess;
         private TimeSpan perfLastCpu;
         private int perfLastGc0, perfLastFrameGc0;

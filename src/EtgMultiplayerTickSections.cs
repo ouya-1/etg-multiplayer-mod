@@ -25,16 +25,16 @@ namespace EtgMultiplayer
     // 埋点自身开销（硬约束，逐条）：
     //   * 读时钟：每个 slot 两次 `profileClock.ElapsedTicks`，读法与既有 `ProfileMark` 相同
     //     （Stopwatch.GetTimestamp -> QueryPerformanceCounter，Windows 上约 20–50ns/次）。
-    //     区间内共 35 个 slot ⇒ 每帧约 70 次读 ≈ 1.4–3.5µs/帧，约等于 33ms 帧预算的 0.01%。
+    //     区间内共 36 个 slot ⇒ 每帧约 72 次读 ≈ 1.4–3.6µs/帧，约等于 33ms 帧预算的 0.01%。
     //   * 记录：只写预分配数组，**零分配**；ETGM_TICK_ALLOC=1 另读净used与探针耗时、
     //     不构造字符串、不进字典；字符串只在每 10s 出窗口时构造。
-    //   * 结构体总量：43 slot × 96 桶及逐槽计数器，7个pre槽与1个nested槽不参与旧35槽时间份额，
+    //   * 结构体总量：44 slot × 96 桶及逐槽计数器，7个pre槽与1个nested槽不参与36槽时间份额，
     //     构造期一次性分配，之后只读写。
     //   * `profileEnabled == false` 时 `TickSectionBegin` 连时钟都不读（一次 bool 判断后返回
     //     0），`TickSectionEnd` 首行即返回 —— 与既有 `ProfileMark` 的关闭语义一致。
-    //   * 输出成本：每窗口最多 `SlotCount + 1` = 36 行；累计**明细行**硬上限
-    //     `DetailLineBudget`（400 行 ≈ 11 个窗口），之后自动降级为每窗口 1 行汇总，
-    //     因此日志增长有界（每 10s 至多 36 行、长跑至多 1 行）。
+    //   * 输出成本：每窗口最多 `SlotCount + 1` = 37 行；累计**明细行**硬上限
+    //     `DetailLineBudget`（400 行可容纳 10 个窗口），之后自动降级为每窗口 1 行汇总，
+    //     因此日志增长有界（每 10s 至多 37 行、长跑至多 1 行）。
     public partial class EtgMultiplayerPlugin
     {
         // ---- slot 定义 -------------------------------------------------------
@@ -64,34 +64,35 @@ namespace EtgMultiplayer
         private const int TickSlotFoyerRestart = 17;
         private const int TickSlotNativeKeyRebind = 18;
         private const int TickSlotExitGate = 19;
-        private const int TickSlotSharedPickups = 20;
-        private const int TickSlotCurrency = 21;
-        private const int TickSlotGoop = 22;
-        private const int TickSlotGoopResend = 23;
-        private const int TickSlotGoopRequest = 24;
-        private const int TickSlotGoopRepair = 25;
-        private const int TickSlotGoopBaselineOutbox = 26;
-        private const int TickSlotServiceCatalogBroadcast = 27;
-        private const int TickSlotGoopBaselineInstall = 28;
-        private const int TickSlotPickupSharingInput = 29;
-        private const int TickSlotDropInfoText = 30;
-        private const int TickSlotPickupHighlight = 31;
-        private const int TickSlotSettlement = 32;
-        private const int TickSlotFlipMonitor = 33;
-        private const int TickSlotProcessTransportRecovery = 34;
+        private const int TickSlotMasteryAndHiddenFloor = 20;
+        private const int TickSlotSharedPickups = 21;
+        private const int TickSlotCurrency = 22;
+        private const int TickSlotGoop = 23;
+        private const int TickSlotGoopResend = 24;
+        private const int TickSlotGoopRequest = 25;
+        private const int TickSlotGoopRepair = 26;
+        private const int TickSlotGoopBaselineOutbox = 27;
+        private const int TickSlotServiceCatalogBroadcast = 28;
+        private const int TickSlotGoopBaselineInstall = 29;
+        private const int TickSlotPickupSharingInput = 30;
+        private const int TickSlotDropInfoText = 31;
+        private const int TickSlotPickupHighlight = 32;
+        private const int TickSlotSettlement = 33;
+        private const int TickSlotFlipMonitor = 34;
+        private const int TickSlotProcessTransportRecovery = 35;
         // session 段是 [0, SessionCount)，tail 段是 [SessionCount, Count)。
         private const int TickSlotSessionCount = 14;
-        private const int TickSlotCount = 35;
-        private const int TickAllocSlotWindow = 35;
-        private const int TickAllocSlotKeyConflictNotice = 36;
-        private const int TickAllocSlotGodMode = 37;
-        private const int TickAllocSlotSteamSocketsFlow = 38;
-        private const int TickAllocSlotRecoveryBeforeReceive = 39;
-        private const int TickAllocSlotPumpReceive = 40;
-        private const int TickAllocSlotRecoveryAfterReceive = 41;
-        private const int TickSectionNonNestedSlotCount = 42;
-        private const int TickAllocSlotCheckpointLayoutHash = 42;
-        private const int TickSectionSlotCount = 43;
+        private const int TickSlotCount = 36;
+        private const int TickAllocSlotWindow = 36;
+        private const int TickAllocSlotKeyConflictNotice = 37;
+        private const int TickAllocSlotGodMode = 38;
+        private const int TickAllocSlotSteamSocketsFlow = 39;
+        private const int TickAllocSlotRecoveryBeforeReceive = 40;
+        private const int TickAllocSlotPumpReceive = 41;
+        private const int TickAllocSlotRecoveryAfterReceive = 42;
+        private const int TickSectionNonNestedSlotCount = 43;
+        private const int TickAllocSlotCheckpointLayoutHash = 43;
+        private const int TickSectionSlotCount = 44;
         private static readonly bool tickSectionAllocEnabled =
             Environment.GetEnvironmentVariable("ETGM_TICK_ALLOC") == "1";
         private static readonly string[] preTickSectionNames = new string[]
@@ -123,6 +124,7 @@ namespace EtgMultiplayer
             "tail:TickFoyerRestart",
             "tail:TickNativeKeyRebind",
             "tail:TickExitGate",
+            "tail:TickMasteryAndHiddenFloor",
             "tail:TickSharedPickups",
             "tail:TickCurrency",
             "tail:TickGoop",
@@ -158,8 +160,7 @@ namespace EtgMultiplayer
         private int tickSectionHeapFirstFrame = -1;
         private int tickSectionHeapLastFrame = -1;
         private long tickSectionHeapFrames;
-        // 明细行的累计行数上限：400 行 ≈ 11 个窗口 × 36 行。用完即只留汇总行。
-        // 常量名与值保留：离线用例直接引用它并断言 `budget / (TickSlotCount + 1) == 11`；
+        // 明细行的累计行数上限：400 行可容纳 10 个窗口 × 37 行。用完即只留汇总行。
         // `ETGM_TICK_DETAIL_LINES` 只决定运行时用哪个上限，不设时逐位等于本常量（#272m / C1）。
         private const int TickSectionDetailLineBudget = 400;
         private static readonly int tickSectionDetailLineBudget = ResolveTickDetailLineBudget();
@@ -176,7 +177,7 @@ namespace EtgMultiplayer
         private readonly StringBuilder tickSectionLine = new StringBuilder(256);
 
         // ---- world 段（#272m / C2-c；默认关：ETGM_TICK_WORLD=1 才启用） --------------------
-        // 既有 session|tail 的 35 个 slot、名字表、明细预算与 `worst=` 语义**全部不动**：这里是
+        // session|tail 的 slot、名字表、明细预算与 `worst=` 语义独立：这里是
         // 一套平行结构，输出独立的 `TICKSW …` 行。env 未设 ⇒ 不读时钟、不记账、不出行。
         // 只覆盖 `ProfileMark("rooms")` -> `ProfileMark("world")` 之间的 tick。`TickNetworkRooms` /
         // `TickRoomVisibilityDiagnostic` 落在上一段 `rooms` 相位，**不在此段**（否则 residualW 偏小）。

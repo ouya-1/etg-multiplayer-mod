@@ -318,7 +318,7 @@ namespace EtgMultiplayer
                     if (now - pair.Value.usedAt > 2f) enemyLaserExpired.Add(pair.Key);
                 foreach (int id in enemyLaserExpired) DestroyEnemyLaserView(id);
             }
-            if (now - enemyLaserDiagAt > 10f && (enemyLaserSent != 0 || enemyLaserReceived != 0))
+            if (verboseLogs && now - enemyLaserDiagAt > 10f && (enemyLaserSent != 0 || enemyLaserReceived != 0))
             {
                 enemyLaserDiagAt = now;
                 LogBoth("Enemy laser sync tx=" + enemyLaserSent + " rx=" + enemyLaserReceived

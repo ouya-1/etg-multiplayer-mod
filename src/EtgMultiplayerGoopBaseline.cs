@@ -1152,10 +1152,11 @@ namespace EtgMultiplayer
             float cutMs = goopCutCollectMs + goopCutEncodeMs + (Time.realtimeSinceStartup - started) * 1000f;
             goopBaselineCutFresh++;
             if (cutMs > goopBaselineCutPeakMs) goopBaselineCutPeakMs = cutMs;
-            LogBoth("Goop baseline " + goopCutId + " open for " + openedPeers + " peer(s): " + goopCutTotalCells
-                + " cells in " + goopCutOrder.Count + " chunks, " + goopCutEncodedBytes + " encoded bytes, aggregate="
-                + aggregate.ToString("X8") + ", " + cutMs
-                + "ms to snapshot");
+            if (verboseLogs || goopCutTotalCells != 0)
+                LogBoth("Goop baseline " + goopCutId + " open for " + openedPeers + " peer(s): " + goopCutTotalCells
+                    + " cells in " + goopCutOrder.Count + " chunks, " + goopCutEncodedBytes + " encoded bytes, aggregate="
+                    + aggregate.ToString("X8") + ", " + cutMs
+                    + "ms to snapshot");
             LogBoth("Goop cut staged: id=" + goopCutId + " peers=" + openedPeers + " cells=" + goopCutTotalCells
                 + " chunks=" + goopCutOrder.Count + " frames=" + goopCutFrames + " opCut=" + opCut
                 + (goopCutFresh ? " fresh" : " cached"));

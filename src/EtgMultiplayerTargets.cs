@@ -14,6 +14,7 @@ namespace EtgMultiplayer
             new Dictionary<int, SpeculativeRigidbody>();
         private readonly HashSet<int> remoteTargetScratchLive = new HashSet<int>();
         private readonly List<int> remoteTargetScratchRetired = new List<int>();
+        private readonly HashSet<RoomHandler> targetSelectionRooms = new HashSet<RoomHandler>();
         private readonly Dictionary<AIActor, SpeculativeRigidbody> networkEnemyTargets =
             new Dictionary<AIActor, SpeculativeRigidbody>();
         private float targetSelectionTimer;
@@ -152,7 +153,8 @@ namespace EtgMultiplayer
                 if (!IsRemoteTargetEligible(entry.Key, entry.Value)) continue;
                 PlayerVitals vitals = playerVitals[entry.Key];
                 SpeculativeRigidbody body;
-                if (!remoteTargetBodies.TryGetValue(entry.Key, out body) || body == null)
+                bool created = !remoteTargetBodies.TryGetValue(entry.Key, out body) || body == null;
+                if (created)
                 {
                     GameObject go = new GameObject("EtgmTarget_slot" + entry.Key);
                     go.transform.position = entry.Value.netPos;
@@ -181,20 +183,25 @@ namespace EtgMultiplayer
                 int y = Mathf.RoundToInt(vitals.hitboxOffset.y * 16f - height * 0.5f);
                 bool resized = collider.ManualWidth != width || collider.ManualHeight != height
                     || collider.ManualOffsetX != x || collider.ManualOffsetY != y;
-                collider.ManualOffsetX = x;
-                collider.ManualOffsetY = y;
-                collider.ManualWidth = width;
-                collider.ManualHeight = height;
                 PixelCollider ground = body.PixelColliders[1];
-                ground.ManualOffsetX = x;
-                ground.ManualOffsetY = y;
-                ground.ManualWidth = width;
-                ground.ManualHeight = height;
+                if (created || resized)
+                {
+                    collider.ManualOffsetX = ground.ManualOffsetX = x;
+                    collider.ManualOffsetY = ground.ManualOffsetY = y;
+                    collider.ManualWidth = ground.ManualWidth = width;
+                    collider.ManualHeight = ground.ManualHeight = height;
+                }
                 ground.Enabled = (vitals.flags & 2) == 0;
-                body.transform.position = entry.Value.netPos;
-                body.Initialize();
-                if (resized) body.ForceRegenerate();
-                body.Reinitialize();
+                if (created) body.Initialize();
+                else
+                {
+                    Vector2 position = entry.Value.netPos;
+                    Vector2 physical = body.Position.UnitPosition;
+                    Vector2 visual = body.transform.position;
+                    if (visual.x != position.x || visual.y != position.y) body.transform.position = position;
+                    if (resized) body.ForceRegenerate();
+                    if (physical.x != position.x || physical.y != position.y) body.Position = new Position(position);
+                }
                 body.Velocity = entry.Value.velocity;
                 remoteTargetScratchLive.Add(entry.Key);
             }
@@ -206,12 +213,32 @@ namespace EtgMultiplayer
             targetSelectionTimer -= dt;
             if (targetSelectionTimer > 0f) return;
             targetSelectionTimer = 0.2f;
+            targetSelectionRooms.Clear();
+            PlayerController local = GameManager.Instance.PrimaryPlayer;
+            if (IsLivingLocalRoomOccupant(local)) AddTargetSelectionRoom(local.CurrentRoom);
+            foreach (int slot in remoteTargetBodies.Keys) AddTargetSelectionRoom(ResolveRemoteRoom(remotePlayers[slot]));
             foreach (EnemyState state in enemyStates.Values)
             {
                 AIActor actor = state.actor;
                 if (actor == null || state.floor != hostFloorCounter) continue;
-                UpdateNetworkEnemyTarget(actor);
+                if (targetSelectionRooms.Contains(actor.GetAbsoluteParentRoom())) UpdateNetworkEnemyTarget(actor);
+                else
+                {
+                    SpeculativeRigidbody previous;
+                    if (networkEnemyTargets.TryGetValue(actor, out previous))
+                    {
+                        if (actor.OverrideTarget == previous) actor.OverrideTarget = null;
+                        networkEnemyTargets.Remove(actor);
+                    }
+                }
             }
+        }
+
+        private void AddTargetSelectionRoom(RoomHandler room)
+        {
+            if (room == null) return;
+            targetSelectionRooms.Add(room);
+            foreach (RoomHandler adjacent in room.connectedRooms) targetSelectionRooms.Add(adjacent);
         }
 
         private void UpdateNetworkEnemyTarget(AIActor actor)
@@ -223,7 +250,7 @@ namespace EtgMultiplayer
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                LogTargetDrop(actor, previous, "ineligible canPlayers=" + actor.CanTargetPlayers
+                if (previous != null) LogTargetDrop(actor, previous, "ineligible canPlayers=" + actor.CanTargetPlayers
                     + " canEnemies=" + actor.CanTargetEnemies + " companion=" + (actor.CompanionOwner != null)
                     + " health=" + (actor.healthHaver != null ? actor.healthHaver.GetCurrentHealth().ToString("0.0") : "null")
                     + " dead=" + (actor.healthHaver != null && actor.healthHaver.IsDead));
@@ -247,9 +274,12 @@ namespace EtgMultiplayer
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                RoomHandler room = actor.GetAbsoluteParentRoom();
-                LogTargetDrop(actor, previous, "no candidate room=" + (room != null ? room.GetRoomName() : "null")
-                    + " proxies=" + remoteTargetBodies.Count);
+                if (previous != null)
+                {
+                    RoomHandler room = actor.GetAbsoluteParentRoom();
+                    LogTargetDrop(actor, previous, "no candidate room=" + (room != null ? room.GetRoomName() : "null")
+                        + " proxies=" + remoteTargetBodies.Count);
+                }
             }
             else
             {
@@ -349,6 +379,7 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(body.gameObject);
                 }
             remoteTargetBodies.Clear();
+            targetSelectionRooms.Clear();
             targetSelectionTimer = 0f;
         }
     }

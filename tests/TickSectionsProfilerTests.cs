@@ -59,11 +59,11 @@ namespace EtgMultiplayer
 
         private const string HeaderA =
             "TICKS window=10.0s role=client frames=300 detail=on sessTick=48.0ms tailTick=80.0ms"
-            + " sessPhase=60.0ms tailPhase=100.0ms residual=32.0ms active=2/35"
+            + " sessPhase=60.0ms tailPhase=100.0ms residual=32.0ms active=2/36"
             + " worst=tail:TickCurrency avg=8.000ms share=62.5%";
         private const string EmptyHeader =
             "TICKS window=10.0s role=host frames=0 detail=on sessTick=0.0ms tailTick=0.0ms"
-            + " sessPhase=0.0ms tailPhase=0.0ms residual=0.0ms active=0/35";
+            + " sessPhase=0.0ms tailPhase=0.0ms residual=0.0ms active=0/36";
 
         public static int Main()
         {
@@ -76,7 +76,7 @@ namespace EtgMultiplayer
                 && p.tickSectionMaxTicks.Length == TickSectionSlotCount
                 && p.tickSectionHistogram.Length == TickSectionSlotCount * TickSectionBuckets,
                 "structures preallocated for every slot and bucket");
-            Check(TickSlotCount == 35 && TickSlotSessionCount == 14, "35 slots, first 14 are session");
+            Check(TickSlotCount == 36 && TickSlotSessionCount == 14, "36 slots, first 14 are session");
 
             // ---- 1. 关闭时：不读时钟、不记账、不出行 ----
             long disabledStart = p.TickSectionBegin();
@@ -149,6 +149,14 @@ namespace EtgMultiplayer
             }
             finally { System.Threading.Thread.CurrentThread.CurrentCulture = prior; }
 
+            p.Mark(TickSlotMasteryAndHiddenFloor, 6);
+            p.lines.Clear();
+            p.ReportTickSections(10.0);
+            Check(p.lines[0].Contains("sessTick=48.0ms tailTick=86.0ms") && p.lines[0].Contains("residual=26.0ms active=3/36"),
+                "Mastery and hidden floor is charged to tail rather than residual");
+            Check(p.lines[1 + TickSlotMasteryAndHiddenFloor] == "TICKS   tail:TickMasteryAndHiddenFloor n=1 p50=6.00ms p95=6.00ms"
+                + " max=6.00ms avg=6.000ms share=4.5%", "Mastery and hidden floor has its own named timing row");
+
             // ---- 7. 空窗口（主机侧那种"全部都早退"的形态） ----
             p.ResetTickSectionWindow();
             p.profileTotals.Clear();
@@ -191,7 +199,7 @@ namespace EtgMultiplayer
             // ---- 11. 输出行数硬上限：明细预算用尽后只剩每窗口 1 行 ----
             p.tickSectionDetailLines = 0L;
             int detailWindows = TickSectionDetailLineBudget / (TickSlotCount + 1);
-            Check(detailWindows == 11, "400 line budget fits 11 detailed windows of 36 lines");
+            Check(detailWindows == 10, "400 line budget fits 10 detailed windows of 37 lines");
             bool allDetailed = true;
             for (int i = 0; i < detailWindows; i++)
             {

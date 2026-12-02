@@ -253,6 +253,7 @@ namespace EtgMultiplayer
 
         private static int DerivedSeed(int seed, int gen) { return seed + gen * 31; }
         private void LogBoth(string msg) { Logs.Add(msg); }
+        private void LogCritical(string msg) { LogBoth(msg); }
         private void LogHostFloorTiming() { }
         private void InitializeSeed(int seed) { InitializedSeeds.Add(seed); }
         private void BroadcastSessionState() { }

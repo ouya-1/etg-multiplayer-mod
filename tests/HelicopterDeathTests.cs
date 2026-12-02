@@ -326,6 +326,15 @@ namespace EtgMultiplayer
             Check(replayEffect != null && !replayEffect.destroyed,
                 "client replay keeps the host effect instance alive");
             Check(SpawnManager.IsPooled(replayEffect), "ring light and dust use the native pooled-parent spawn path");
+            for (int tick = 0; tick < 200; tick++) plugin.StepHelicopterDeaths();
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (int tick = 0; tick < 10000; tick++) plugin.StepHelicopterDeaths();
+            long bytes = allocated() - before;
+            Console.WriteLine("HELICOPTER_LIVE ticks=10000 bytes=" + bytes);
+            Check(bytes == 0 && plugin.helicopterDeaths.ContainsKey(9) && !replayEffect.destroyed,
+                "live lease scan allocates nothing and retains the effect");
             AIActor timeoutActor = new AIActor { gameObject = new GameObject("timeout-body") };
             int timeoutToken = timeoutActor.gameObject.GetInstanceID();
             plugin.retiringVisuals.Begin(timeoutToken, Time.unscaledTime);

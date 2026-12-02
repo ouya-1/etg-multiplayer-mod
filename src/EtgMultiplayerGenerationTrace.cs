@@ -210,6 +210,7 @@ namespace EtgMultiplayer
                         string detail = error.ToString();
                         owner.fileLog.WriteLine(detail.Length <= 4096 ? detail : detail.Substring(0, 4096));
                     }
+                    owner.fileLog.Flush();
                 }
                 catch (Exception) { }
             }

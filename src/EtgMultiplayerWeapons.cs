@@ -208,6 +208,7 @@ namespace EtgMultiplayer
 
         private void LogRemoteGun(int slot, Peer peer, string reason)
         {
+            if (!verboseLogs) return;
             float last;
             if (remoteGunLogAt.TryGetValue(slot, out last) && Time.unscaledTime - last < RemoteGunLogSeconds) return;
             remoteGunLogAt[slot] = Time.unscaledTime;

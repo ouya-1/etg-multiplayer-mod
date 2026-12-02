@@ -33,7 +33,7 @@ namespace EtgMultiplayer
         private long consumablesHudActedFrames;
         private long consumablesHudIdleFrames;
         private float consumablesHudFoyerSince = -1f;
-        private string consumablesHudLastState = "";
+        private GameManager.LevelOverrideState? consumablesHudLastState;
 
         private void InstallConsumablesHudHooks(Harmony harmony)
         {
@@ -107,13 +107,11 @@ namespace EtgMultiplayer
             {
                 // 诊断：作用域一旦判错，第一件要看清的就是"判的时候游戏在哪"——`IsFoyer` 与覆盖态
                 // 分别是什么。只在状态**变化**时打一行，不是每帧。
-                string state = (GameManager.Instance == null ? "no-gm"
-                    : GameManager.Instance.IsFoyer ? "foyer"
-                    : GameManager.Instance.CurrentLevelOverrideState.ToString());
+                GameManager.LevelOverrideState state = GameManager.Instance.CurrentLevelOverrideState;
                 if (state != consumablesHudLastState)
                 {
                     consumablesHudLastState = state;
-                    LogBoth("Consumables HUD scope -> " + state + " (sessionStarted=" + sessionStarted
+                    LogBoth("Consumables HUD scope -> " + state.ToString() + " (sessionStarted=" + sessionStarted
                         + " epoch=" + sessionEpoch + " floor=" + myFloor + ")");
                 }
                 consumablesHudActedFrames++;

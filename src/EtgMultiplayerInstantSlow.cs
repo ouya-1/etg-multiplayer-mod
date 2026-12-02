@@ -130,8 +130,11 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (Time.unscaledTime < delivery.nextSend) continue;
-                if (instantSlowDeliveries.FindIndex(queued => queued.target == delivery.target
-                    && queued.binding == delivery.binding) != index) continue;
+                int earlier = 0;
+                for (; earlier < index; earlier++)
+                    if (instantSlowDeliveries[earlier].target == delivery.target
+                        && instantSlowDeliveries[earlier].binding == delivery.binding) break;
+                if (earlier != index) continue;
                 SendResult result = gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3
                     ? SendResult.WouldBlock : SendTo(delivery.packet, target.handle);
                 if (result == SendResult.Sent || result == SendResult.BufferConsumed)
@@ -159,7 +162,7 @@ namespace EtgMultiplayer
                 ApplyInstantSlow(deferred.frame, myFloor, deferred.binding);
             }
             if (pendingInstantSlow.Count == 0) return;
-            List<uint> done = new List<uint>();
+            List<uint> done = null;
             foreach (KeyValuePair<uint, InstantSlowPending> pair in pendingInstantSlow)
             {
                 InstantSlowPending pending = pair.Value;
@@ -167,6 +170,7 @@ namespace EtgMultiplayer
                     || pending.binding != LocalOriginBinding()
                     || Time.unscaledTime >= pending.expires)
                 {
+                    if (done == null) done = new List<uint>();
                     done.Add(pair.Key);
                     if (Time.unscaledTime >= pending.expires) instantSlowRejectedClient++;
                     continue;
@@ -177,7 +181,8 @@ namespace EtgMultiplayer
                     pending.nextSend = Time.unscaledTime + 0.15f;
                 }
             }
-            for (int i = 0; i < done.Count; i++) pendingInstantSlow.Remove(done[i]);
+            if (done != null)
+                foreach (uint sequence in done) pendingInstantSlow.Remove(sequence);
         }
 
         private uint NextInstantSlowSequence()

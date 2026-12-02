@@ -1663,6 +1663,7 @@ namespace EtgMultiplayer
         // `rect=x,y,WxH` 与 `screen=`/`scale=` 是多分辨率与"不压原生 HUD"判据的读数来源。
         private void EmitDropInfoLine()
         {
+            if (!verboseLogs) return;
             float now = Time.unscaledTime;
             if (dropInfoLogAt > 0f && now < dropInfoLogAt) return;
             dropInfoLogAt = now + DropInfoLogInterval;

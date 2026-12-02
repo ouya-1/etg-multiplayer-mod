@@ -137,6 +137,7 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = WireProtocol.Revision;
         private const float PeerTimeout = 10;
         public bool IsClient, hosting, sessionStarted = true, TransportReady = true;
+        private bool TryCoalesceWorldBroadcast(byte[] packet) { return false; }
         public int mySlot;
         public ushort myFloor = 1, hostFloorCounter = 1;
         public uint sessionEpoch = 1, Binding, currentEnvelopeBinding;
@@ -426,6 +427,23 @@ public static class PlayerBurnBurstPipelineTests
             Check(accepted.Count == 2 && BitConverter.ToUInt32(accepted[0].Packet, WireProtocol.EnvelopeSize + 8) == 1
                 && BitConverter.ToUInt32(accepted[1].Packet, WireProtocol.EnvelopeSize + 8) == 2,
                 "wire preserves per-target event order");
+        });
+        if (Array.IndexOf(Environment.GetCommandLineArgs(), "--allocation") >= 0) Case("blocked-target-hot-tick", delegate {
+            for (int target = 101; target <= 103; target++)
+                Host.peers[new PeerHandle { id = target }].sendable = false;
+            Host.Source(Host.Player);
+            for (int tick = 0; tick < 200; tick++) Host.Tick();
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (int tick = 0; tick < 10000; tick++) Host.Tick();
+            long bytes = allocated() - before;
+            Console.WriteLine("BURN_BLOCKED ticks=10000 bytes=" + bytes);
+            Check(Host.Attempts.Count == 0 && bytes == 0, "blocked target ticks allocated or attempted a send");
+            Host.peers[new PeerHandle { id = 102 }].sendable = true;
+            Host.Tick(); BurnNetwork.Drain();
+            Check(Host.Attempts.Count == 1 && BurnNetwork.Players[2].Emissions.Count == 1,
+                "next tick releases previously blocked healthy target");
         });
         Case("policy", delegate {
             Original(Guest);
