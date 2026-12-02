@@ -7,7 +7,8 @@
 #  `SteamSocketsNativeFailure` 因后随词字符不受影响，仍是真类型）。
 param(
     [string]$OutputDirectory = '',
-    [switch]$Smoke
+    [switch]$Smoke,
+    [switch]$BridgeOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,7 +62,7 @@ foreach ($name in @('InstallSteamSocketsBackend', 'UninstallSteamSocketsBackend'
 # ---- 抽取发送路径方法（tests/SendBoundaryTests.cs 的 D01-D06 依赖它们） ----
 $modPath = Join-Path $root 'src/EtgMultiplayerMod.cs'
 $modText = Get-Content -LiteralPath $modPath -Raw -Encoding UTF8
-foreach ($name in @('SendTo', 'TrySendTo', 'ChannelIdOf')) {
+foreach ($name in @('SendTo', 'TrySendTo', 'RejectSendTo', 'CompleteSendTo', 'ChannelIdOf')) {
     $body = Get-One 'src/EtgMultiplayerMod.cs' $modText $name
     $body = [regex]::Replace($body, '(?m)^        private ', '        internal ')
     $pieces.Add($body)
@@ -71,7 +72,8 @@ foreach ($node in (Get-FixtureInnerTypeOverloads $modText)) { $pieces.Add($node.
 # ---- 抽取 tracker 的生产清理漏斗（退房 / ClearPeerState / OnDestroy 都经它） ----
 $goopPath = Join-Path $root 'src/EtgMultiplayerGoopBaseline.cs'
 $goopText = Get-Content -LiteralPath $goopPath -Raw -Encoding UTF8
-foreach ($name in @('ClearGoopBaselineSender')) {
+if (!$BridgeOnly) {
+    $name = 'ClearGoopBaselineSender'
     $body = Get-One 'src/EtgMultiplayerGoopBaseline.cs' $goopText $name
     $body = [regex]::Replace($body, '(?m)^        private ', '        internal ')
     $pieces.Add($body)
@@ -113,6 +115,7 @@ $exe = Join-Path $out 'V02TeardownTests.exe'
 $compileLog = Join-Path $out 'compile.log'
 $compileArgs = @('-nologo', '-codepage:65001', '-langversion:5', '-target:exe',
     ('-main:EtgMultiplayer.V02TeardownMain'), ('-out:' + $exe)) + $sources
+if ($BridgeOnly) { $compileArgs += '-define:STEAM_BRIDGE_ONLY' }
 & $csc @compileArgs 2>&1 | Tee-Object -FilePath $compileLog | Out-Null
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
     throw "V02 fixture compilation failed (exit=$LASTEXITCODE); see $compileLog"
@@ -144,7 +147,8 @@ $rows = foreach ($file in ($inputs | Select-Object -Unique)) {
 }
 $rows | Export-Csv -LiteralPath (Join-Path $out 'inputs.csv') -NoTypeInformation -Encoding UTF8
 
-Write-Host ("V02 mode={0}" -f ($(if ($Smoke) { 'smoke' } else { 'full' })))
+Write-Host ("V02 mode={0}" -f ($(if ($BridgeOnly) { 'bridge-only' } elseif ($Smoke) { 'smoke' } else { 'full' })))
+Write-Host $summary.Value
 Write-Host ("V02_OUTPUT {0}" -f $out)
 
 if ($exit -ne 0 -or $failed -ne 0) {

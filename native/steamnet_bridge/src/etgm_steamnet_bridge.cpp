@@ -42,7 +42,7 @@
 
 /* Bump whenever the bridge's own behaviour or reported data changes.  Reported through
  * EgmNetProbeResult::buildId so a stale deployed DLL cannot masquerade as a new one. */
-#define EGMT_BUILD_ID 2026112704u
+#define EGMT_BUILD_ID 2026120301u
 
 #define EGMT_SDK_HEADERS_ID "SteamworksSDK165:013/004"
 
@@ -833,9 +833,8 @@ static void EgmCountBump(uint64_t* counter, uint64_t delta)
  *                                           part that is not ownership-checked is visible.
  *   - ownership verified                 -> CloseConnection(): success drops the entry and
  *                                           counts `connectionsClosedByContext`; failure
- *                                           keeps the entry (`connectionsCloseFailedByContext`)
- *                                           so a later close can retry rather than leak a
- *                                           connection that really is ours.
+ *                                           records `connectionsCloseFailedByContext` and
+ *                                           the caller retires the failed entry.
  *
  * Always called after the context lock is released, matching the other teardown paths.
  */
@@ -2008,6 +2007,7 @@ EGMT_API int32_t EGMT_CALL EgmNet_OpenContext(const EgmNetContextConfig* config,
     int32_t                   stage = EGMT_STAGE_NONE;
     char                      detail[EGMT_MAX_TEXT];
     int32_t                   busy = 0;
+    bool                      reservedOpening = false;
     uint64_t                  token = 0;
     int32_t                   registrationIssued = 0;
 
@@ -2070,7 +2070,10 @@ EGMT_API int32_t EGMT_CALL EgmNet_OpenContext(const EgmNetContextConfig* config,
             AcquireSRWLockExclusive(&g_contextLock);
             busy = (g_context.open || g_context.opening) ? 1 : 0;
             if (!busy)
+            {
                 g_context.opening = 1;
+                reservedOpening = true;
+            }
             ReleaseSRWLockExclusive(&g_contextLock);
 
             if (busy)
@@ -2214,7 +2217,8 @@ EGMT_API int32_t EGMT_CALL EgmNet_OpenContext(const EgmNetContextConfig* config,
         {
             /* Release the reservation so a later attempt can try again. */
             AcquireSRWLockExclusive(&g_contextLock);
-            g_context.opening = 0;
+            if (reservedOpening)
+                g_context.opening = 0;
             ++g_context.failedOpens;
             ReleaseSRWLockExclusive(&g_contextLock);
         }
@@ -2253,8 +2257,7 @@ EGMT_API int32_t EGMT_CALL EgmNet_CloseContext(uint64_t contextToken)
 
             memset(&api, 0, sizeof(api));
 
-            /* Detach the sink before resource cleanup, retaining the context token until
-             * all resources close. Any final queued callbacks are abandoned on success. */
+            /* Detach before resource cleanup and keep OpenContext excluded until teardown ends. */
             AcquireSRWLockExclusive(&g_contextLock);
             if (!g_context.open || g_context.token != contextToken)
             {
@@ -2266,20 +2269,19 @@ EGMT_API int32_t EGMT_CALL EgmNet_CloseContext(uint64_t contextToken)
             registered = g_context.sinkRegistered;
             sockets = g_context.sockets;
 
-            /* Retain the token and interfaces until cleanup succeeds. A failed close
-             * must be retryable through this export, without manufacturing a new context. */
+            g_context.open = 0;
+            g_context.opening = 1;
+            g_context.sink.Detach();
             g_context.sinkRegistered = 0;
             ReleaseSRWLockExclusive(&g_contextLock);
 
-            if (registered && api.UnregisterCallback)
-                api.UnregisterCallback(&g_context.sink);
+            try
+            {
+                if (registered && api.UnregisterCallback)
+                    api.UnregisterCallback(&g_context.sink);
+            }
+            catch (...) { result = EGMT_ERR_INTERNAL; }
 
-            /* A context must not leak native resources even if the caller forgot to close
-             * them, so whatever is still tracked is torn down here.  This happens *after*
-             * the lock is released and after the sink is unregistered: closing a handle
-             * queues a status callback, and the sink needs that lock to see that the
-             * cleanup has detached the sink. The retained token permits a failed cleanup
-             * to be retried by the same serialized owner. */
             if (sockets)
             {
                 connectionCount = EgmSnapshotConnections(connections, EGMT_MAX_TRACKED_CONNECTIONS);
@@ -2289,19 +2291,20 @@ EGMT_API int32_t EGMT_CALL EgmNet_CloseContext(uint64_t contextToken)
                 {
                     /* Ownership is checked inside: a handle that has been recycled for a
                      * different connection is dropped from the registry, not closed. */
-                    if (EgmCloseTrackedConnection(sockets, &connections[i]) != EGMT_OK)
-                        result = EGMT_ERR_INTERNAL;
+                    int32_t closed = EgmCloseTrackedConnection(sockets, &connections[i]);
+                    if (closed != EGMT_OK)
+                    {
+                        EgmUntrackConnection(connections[i].handle);
+                        if (result == EGMT_OK) result = closed;
+                    }
                 }
-                if (result != EGMT_OK) return result;
 
                 for (i = 0; i < pollGroupCount; ++i)
                 {
+                    EgmUntrackPollGroup(pollGroups[i]);
                     if (sockets->DestroyPollGroup((HSteamNetPollGroup)pollGroups[i]))
-                    {
-                        EgmUntrackPollGroup(pollGroups[i]);
                         EgmCountBump(&g_messages.pollGroupsClosedByContext, 1);
-                    }
-                    else result = EGMT_ERR_INTERNAL;
+                    else if (result == EGMT_OK) result = EGMT_ERR_INTERNAL;
                 }
 
                 /* Listeners go last: closing one ungracefully closes the connections
@@ -2310,15 +2313,12 @@ EGMT_API int32_t EGMT_CALL EgmNet_CloseContext(uint64_t contextToken)
                                                              EGMT_MAX_TRACKED_LISTEN_SOCKETS);
                 for (i = 0; i < listenSocketCount; ++i)
                 {
+                    EgmUntrackListenSocket(listenSockets[i]);
                     if (sockets->CloseListenSocket((HSteamListenSocket)listenSockets[i]))
-                    {
-                        EgmUntrackListenSocket(listenSockets[i]);
                         EgmCountBump(&g_messages.listenSocketsClosedByContext, 1);
-                    }
-                    else result = EGMT_ERR_INTERNAL;
+                    else if (result == EGMT_OK) result = EGMT_ERR_INTERNAL;
                 }
             }
-            if (result != EGMT_OK) return result;
             AcquireSRWLockExclusive(&g_contextLock);
             g_context.open = 0;
             g_context.opening = 0;
@@ -2956,6 +2956,12 @@ EGMT_API int32_t EGMT_CALL EgmNet_SendMessages(const EgmNetSendRequest* request,
                         uint32_t slotSize = entries[i].structSize;
                         if (slotSize != 0 && slotSize != (uint32_t)sizeof(EgmNetSendResultEntry))
                             return EGMT_ERR_ABI_MISMATCH;
+                        if (request->entries[i].size > 0 && !request->entries[i].data)
+                        {
+                            _snprintf_s(outResult->detail, sizeof(outResult->detail), _TRUNCATE,
+                                        "entry %d has a positive size but no data", (int)i);
+                            return EGMT_ERR_INVALID_ARGUMENT;
+                        }
                     }
                 }
             }
@@ -3009,7 +3015,7 @@ EGMT_API int32_t EGMT_CALL EgmNet_SendMessages(const EgmNetSendRequest* request,
                     if (request->allocateMode == 0)
                     {
                         message = utils->AllocateMessage((int)entry->size);
-                        if (message)
+                        if (message && entry->size > 0)
                             memcpy(message->m_pData, entry->data, (size_t)entry->size);
                     }
                     else

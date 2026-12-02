@@ -83,6 +83,14 @@ try {
             $sources = @('EtgMultiplayerTransport.cs', 'EtgMultiplayerSteamLobby.cs',
                 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs') | ForEach-Object { Join-Path $source $_ }
             if ($currentSuite -eq 'Availability') {
+                $pool = [regex]::Match($texts.SteamBridge, '(?ms)^        private sealed class SteamLobbyCalls<T>\s*\{.*?^        \}')
+                if ($pool.Success) {
+                    $pieces.Add($pool.Value)
+                    $fields = [regex]::Matches($texts.SteamBridge, '(?m)^        private readonly SteamLobbyCalls<.*?steamPending(?:Creates|Joins).*?;')
+                    if ($fields.Count -ne 2) { throw 'Steam lobby call pool fields missing.' }
+                    foreach ($field in $fields) { $pieces.Add($field.Value) }
+                    $sources += '-define:STEAM_LOBBY_CALL_POOL'
+                }
                 foreach ($name in @('SteamRuntimeReady', 'InstallSteamBridge', 'UninstallSteamBridge',
                     'RetrySteamAvailability', 'RefreshSteamEntryButton', 'RefreshSteamMenuStatus',
                     'SteamAvailabilityDetail', 'SteamStatusText', 'BeginSteamJoinLobby',

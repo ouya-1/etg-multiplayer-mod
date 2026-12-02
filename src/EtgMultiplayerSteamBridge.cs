@@ -48,8 +48,6 @@ namespace EtgMultiplayer
         private string steamNoticeShownFor = "";
 
         // 回调句柄：装一次、卸一次（计划 16.3 "Leave 释放回调/owned 状态"）。
-        private CallResult<LobbyCreated_t> steamCreateResult;
-        private CallResult<LobbyEnter_t> steamJoinResult;
         private Callback<GameLobbyJoinRequested_t> steamJoinRequested;
         private readonly SteamRoomPresence steamRoomPresence = new SteamRoomPresence();
         private Callback<LobbyChatUpdate_t> steamChatUpdate;
@@ -72,8 +70,75 @@ namespace EtgMultiplayer
         private float steamAvailabilityRetryAt;
         private readonly SteamRelayWarmup steamRelayWarmup = new SteamRelayWarmup();
         private bool steamStartupChecked;
-        private readonly List<CallResult<LobbyCreated_t>> steamPendingCreates = new List<CallResult<LobbyCreated_t>>();
-        private readonly List<CallResult<LobbyEnter_t>> steamPendingJoins = new List<CallResult<LobbyEnter_t>>();
+        private readonly SteamLobbyCalls<LobbyCreated_t> steamPendingCreates = new SteamLobbyCalls<LobbyCreated_t>();
+        private readonly SteamLobbyCalls<LobbyEnter_t> steamPendingJoins = new SteamLobbyCalls<LobbyEnter_t>();
+
+        private sealed class SteamLobbyCalls<T>
+        {
+            public sealed class Slot
+            {
+                private readonly CallResult<T> result;
+                private Action<T, bool> completion;
+                private bool dispatching;
+
+                public Slot() { result = CallResult<T>.Create(Complete); }
+                public bool Pending { get { return completion != null; } }
+                public bool Idle { get { return !Pending && !dispatching; } }
+
+                public Slot Reserve(Action<T, bool> handler)
+                {
+                    completion = handler;
+                    return this;
+                }
+
+                public void Set(SteamAPICall_t call)
+                {
+                    if (call == SteamAPICall_t.Invalid) throw new InvalidOperationException("Steam did not start the lobby request.");
+                    result.Set(call);
+                }
+
+                public void Cancel()
+                {
+                    completion = null;
+                    result.Cancel();
+                }
+
+                private void Complete(T value, bool io)
+                {
+                    Action<T, bool> handler = completion;
+                    completion = null;
+                    if (handler == null) return;
+                    dispatching = true;
+                    try { handler(value, io); }
+                    finally { dispatching = false; }
+                }
+            }
+
+            private readonly List<Slot> slots = new List<Slot>(4);
+
+            public int Count
+            {
+                get
+                {
+                    int pending = 0;
+                    foreach (Slot slot in slots) if (slot.Pending) pending++;
+                    return pending;
+                }
+            }
+
+            public Slot Reserve(Action<T, bool> handler)
+            {
+                foreach (Slot slot in slots) if (slot.Idle) return slot.Reserve(handler);
+                Slot created = new Slot();
+                slots.Add(created);
+                return created.Reserve(handler);
+            }
+
+            public void CancelAll()
+            {
+                foreach (Slot slot in slots) if (slot.Pending) slot.Cancel();
+            }
+        }
         private float steamOperationDeadline;
         private string steamProbeStage = "idle";
         private float steamProbeTimer;
@@ -323,7 +388,7 @@ namespace EtgMultiplayer
         }
 
         // 计划 6.1 第 5 步的对称清理：先让传输对象释放自己的 listener/poll group/连接，再关 context
-        // （bridge 关闭时注销回调并清掉剩余资源），最后 FreeLibrary。重复调用安全。
+        // （bridge 关闭时注销回调并清掉剩余资源），最后归还包装器的加载引用。
         private void UninstallSteamSocketsBackend()
         {
             // 被拆掉的实例不能留在 `activeTransport` 里悬空（上层会用 TransportReady 看状态）。
@@ -359,16 +424,9 @@ namespace EtgMultiplayer
                     try
                     {
                         int result = steamSocketsNative.CloseContext(steamSocketsContextToken);
-                        for (int retry = 0; result != (int)EgmNetResult.EGMT_OK && retry < 2; retry++)
-                            result = steamSocketsNative.CloseContext(steamSocketsContextToken);
                         if (result != (int)EgmNetResult.EGMT_OK)
-                        {
-                            steamSocketsFaulted = true;
-                            steamError = "Steam sockets cleanup incomplete; native module retained.";
                             LogBoth("Steam sockets context close returned "
                                 + SteamSocketsNative.DescribeResult(result) + ".");
-                            return;
-                        }
                     }
                     catch (Exception error)
                     {
@@ -889,8 +947,6 @@ namespace EtgMultiplayer
             }
             try
             {
-                steamCreateResult = CallResult<LobbyCreated_t>.Create(OnSteamLobbyCreated);
-                steamJoinResult = CallResult<LobbyEnter_t>.Create(OnSteamLobbyEnter);
                 steamJoinRequested = Callback<GameLobbyJoinRequested_t>.Create(OnSteamGameLobbyJoinRequested);
                 steamRoomPresence.Install(ReceiveSteamLobbyInvite);
                 steamChatUpdate = Callback<LobbyChatUpdate_t>.Create(OnSteamLobbyChatUpdate);
@@ -944,26 +1000,20 @@ namespace EtgMultiplayer
             CancelSteamMembershipRecovery();
             CancelSteamDirectory();
             directoryLocations.Dispose();
-            foreach (CallResult<LobbyCreated_t> call in steamPendingCreates) call.Cancel();
-            foreach (CallResult<LobbyEnter_t> call in steamPendingJoins) call.Cancel();
-            steamPendingCreates.Clear();
-            steamPendingJoins.Clear();
+            steamPendingCreates.CancelAll();
+            steamPendingJoins.CancelAll();
             steamBridgeInstalled = false;
             try
             {
-                if (steamCreateResult != null) steamCreateResult.Cancel();
-                if (steamJoinResult != null) steamJoinResult.Cancel();
                 if (steamJoinRequested != null) steamJoinRequested.Unregister();
                 if (steamChatUpdate != null) steamChatUpdate.Unregister();
                 if (steamSessionRequest != null) steamSessionRequest.Unregister();
                 if (steamSessionFail != null) steamSessionFail.Unregister();
             }
             catch (Exception error) { steamError = error.Message; }
-            steamCreateResult = null; steamJoinResult = null;
             steamJoinRequested = null; steamChatUpdate = null;
             steamSessionRequest = null; steamSessionFail = null;
-            // 计划 6.1 第 5 步：对称清理。Sockets 后端先关 context 再 FreeLibrary（bridge 关闭时
-            // 注销回调、清掉 listener/poll group/连接），Legacy 后端只释放自己的对象。
+            // Sockets 后端关闭 context，但已验证的 DLL 保持进程常驻。
             // 计划 7.4 第 7 步：逐步隔离——某一步抛异常不许跳过后面的清理。
             try { UninstallSteamSocketsBackend(); }
             catch (Exception error) { steamError = error.Message; }
@@ -1021,37 +1071,31 @@ namespace EtgMultiplayer
             if (string.IsNullOrEmpty(own)) { SetSteamEvent("no-steam-id"); return false; }
             steamOperation = steamLobby.BeginCreateLobby(own);
             steamHostId = new CSteamID(OwnSteamIdValue());
+            SteamLobbyCalls<LobbyCreated_t>.Slot result = null;
             try
             {
                 int generation = steamOperation;
-                CallResult<LobbyCreated_t> result = null;
-                result = CallResult<LobbyCreated_t>.Create(delegate(LobbyCreated_t value, bool io)
+                result = steamPendingCreates.Reserve(delegate(LobbyCreated_t value, bool io)
                 {
-                    steamPendingCreates.Remove(result);
                     HandleSteamLobbyCreated(generation, value, io);
                 });
-                steamPendingCreates.Add(result);
                 SteamAPICall_t call = SteamMatchmaking.CreateLobby(
                     visibility == SteamRoomVisibility.Public ? ELobbyType.k_ELobbyTypePublic
                         : ELobbyType.k_ELobbyTypeFriendsOnly, SteamLobbySession.Capacity);
                 result.Set(call);
                 steamOperationDeadline = Time.unscaledTime + 20f;
-                LogBoth("Steam lobby create requested: " + visibility + " capacity=" + SteamLobbySession.Capacity
-                    + " gen=" + steamOperation);
-                return true;
             }
             catch (Exception error)
             {
+                if (result != null) result.Cancel();
                 steamError = error.Message;
                 steamLobby.HandleLobbyCreated(steamOperation, false, "");
                 SetSteamEvent("create-call-failed:" + error.Message);
                 return false;
             }
-        }
-
-        private void OnSteamLobbyCreated(LobbyCreated_t result, bool ioFailure)
-        {
-            HandleSteamLobbyCreated(-1, result, ioFailure);
+            LogBoth("Steam lobby create requested: " + visibility + " capacity=" + SteamLobbySession.Capacity
+                + " gen=" + steamOperation);
+            return true;
         }
 
         private void HandleSteamLobbyCreated(int generation, LobbyCreated_t result, bool ioFailure)
@@ -1218,36 +1262,30 @@ namespace EtgMultiplayer
             if (content == 0) { steamError = MenuText("Game content is still loading.", "游戏内容仍在加载，请稍后重试。"); return false; }
             steamContentHash = content.ToString("X8", CultureInfo.InvariantCulture);
             steamOperation = steamLobby.BeginJoinLobby(value);
+            SteamLobbyCalls<LobbyEnter_t>.Slot result = null;
             try
             {
                 int generation = steamOperation;
                 string expected = value;
-                CallResult<LobbyEnter_t> result = null;
-                result = CallResult<LobbyEnter_t>.Create(delegate(LobbyEnter_t entered, bool io)
+                result = steamPendingJoins.Reserve(delegate(LobbyEnter_t entered, bool io)
                 {
-                    steamPendingJoins.Remove(result);
                     HandleSteamLobbyEnter(generation, expected, entered, io);
                 });
-                steamPendingJoins.Add(result);
                 SteamAPICall_t call = SteamMatchmaking.JoinLobby(new CSteamID(parsed));
                 result.Set(call);
                 steamOperationDeadline = Time.unscaledTime + 20f;
-                LogBoth("Steam lobby join requested: lobby=" + value + " gen=" + steamOperation);
-                return true;
             }
             catch (Exception error)
             {
+                if (result != null) result.Cancel();
                 steamError = error.Message;
                 steamLobby.HandleLobbyEnter(steamOperation, false, "", "", 0,
                     WireProtocol.CompatibilityRevision, RecoveryFormat, steamContentHash, ActiveSteamTransportCapability);
                 SetSteamEvent("join-call-failed:" + error.Message);
                 return false;
             }
-        }
-
-        private void OnSteamLobbyEnter(LobbyEnter_t result, bool ioFailure)
-        {
-            HandleSteamLobbyEnter(-1, "", result, ioFailure);
+            LogBoth("Steam lobby join requested: lobby=" + value + " gen=" + steamOperation);
+            return true;
         }
 
         private void HandleSteamLobbyEnter(int generation, string expected, LobbyEnter_t result, bool ioFailure)

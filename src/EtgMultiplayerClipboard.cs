@@ -33,7 +33,8 @@ namespace EtgMultiplayer
         public static bool SetText(string text)
         {
             if (string.IsNullOrEmpty(text)) return false;
-            if (SetClipboardWin32(text)) return true;
+            try { if (SetClipboardWin32(text)) return true; }
+            catch (Exception) { }
             try
             {
                 GUIUtility.systemCopyBuffer = text;
@@ -47,6 +48,7 @@ namespace EtgMultiplayer
         private const uint GMEM_MOVEABLE = 0x0002u;
 
         [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+        [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
         [DllImport("user32.dll")] private static extern bool CloseClipboard();
         [DllImport("user32.dll")] private static extern bool EmptyClipboard();
         [DllImport("user32.dll")] private static extern IntPtr GetClipboardData(uint uFormat);
@@ -55,6 +57,7 @@ namespace EtgMultiplayer
         [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
         [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr hMem);
         [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr hMem);
+        [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr hMem);
 
         private static string GetClipboardWin32()
         {
@@ -82,26 +85,31 @@ namespace EtgMultiplayer
 
         private static bool SetClipboardWin32(string text)
         {
+            IntPtr owner = GetActiveWindow();
+            if (owner == IntPtr.Zero) return false;
             for (int attempt = 0; attempt < LockRetryCount; attempt++)
             {
-                if (OpenClipboard(IntPtr.Zero))
+                if (OpenClipboard(owner))
                 {
                     try
                     {
-                        EmptyClipboard();
                         IntPtr handle = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)((text.Length + 1) * 2));
-                        if (handle == IntPtr.Zero) throw new InvalidOperationException("GlobalAlloc failed");
-                        IntPtr pointer = GlobalLock(handle);
-                        if (pointer == IntPtr.Zero) throw new InvalidOperationException("GlobalLock failed");
+                        if (handle == IntPtr.Zero) return false;
+                        bool ownedBySystem = false;
                         try
                         {
-                            Marshal.Copy(text.ToCharArray(), 0, pointer, text.Length);
-                            Marshal.WriteInt16(pointer, text.Length * 2, 0);
+                            IntPtr pointer = GlobalLock(handle);
+                            if (pointer == IntPtr.Zero) return false;
+                            try
+                            {
+                                Marshal.Copy(text.ToCharArray(), 0, pointer, text.Length);
+                                Marshal.WriteInt16(pointer, text.Length * 2, 0);
+                            }
+                            finally { GlobalUnlock(handle); }
+                            ownedBySystem = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, handle) != IntPtr.Zero;
+                            return ownedBySystem;
                         }
-                        finally { GlobalUnlock(handle); }
-                        if (SetClipboardData(CF_UNICODETEXT, handle) == IntPtr.Zero)
-                            throw new InvalidOperationException("SetClipboardData failed");
-                        return true;
+                        finally { if (!ownedBySystem) GlobalFree(handle); }
                     }
                     finally { CloseClipboard(); }
                 }

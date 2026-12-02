@@ -219,7 +219,10 @@ namespace EtgMultiplayer
         private readonly List<byte[]> goopBaselineLastDatagrams = new List<byte[]>();
         private float goopBaselineLastAt = -1000f;
         private float goopBaselineServedAt = -1000f;
-        internal enum TransportKind { None = 0, Udp = 1, Steam = 2 }
+        internal enum TransportKind { None = 0, Udp = 1, Steam = 2, Hybrid = 3 }
+        private ITransport udpTransport, hybridHostTransport;
+        private bool listenFailed;
+        private float lastStateBackpressureAt;
 
         // 抽取方法用到的字段（产品里在 src/EtgMultiplayerSteamBridge.cs 声明）
         private FakeSteamSocketsNative steamSocketsNative;
@@ -240,9 +243,9 @@ namespace EtgMultiplayer
         private int bridgeRootCalls;
         private int bridgePathCalls;
 
-        private string OwnSteamId()
+        private ulong OwnSteamIdValue()
         {
-            return stubOwnSteamId;
+            return ulong.Parse(stubOwnSteamId, System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private string SteamSocketsBridgeRoot()
@@ -576,19 +579,18 @@ namespace EtgMultiplayer
                 FakeSteamSocketsNative fake = FakeSteamSocketsNative.Successful();
                 FakeSteamSocketsNative.NextInstance = fake;
                 scene.Plugin.InstallSteamSocketsBackend();
-                fake.CloseResult = (int)EgmNetResult.EGMT_ERR_CONTEXT_NOT_OPEN;
+                fake.CloseResult = (int)EgmNetResult.EGMT_ERR_INTERNAL;
                 scene.Plugin.UninstallSteamSocketsBackend();
-                V02Guard.Contains(scene.Plugin.lastLog, "Steam sockets context close returned EGMT_ERR_CONTEXT_NOT_OPEN(-12)", "the failed context close is logged, not swallowed");
-                V02Guard.Same((long)FakeBridge.Token, (long)scene.Plugin.V02ContextToken(), "failed cleanup retains its token");
-                V02Guard.Same(3, fake.CloseCalls, "cleanup retry is bounded without another tick");
-                V02Guard.Same(0, fake.DisposeCalls, "failed cleanup retains the module");
-                V02Guard.False(scene.Plugin.V02NativeIsNull(), "failed cleanup remains retryable");
+                V02Guard.Contains(scene.Plugin.lastLog, "Steam sockets context close returned EGMT_ERR_INTERNAL(-7)", "the failed context close is logged, not swallowed");
+                V02Guard.Same(0, (long)scene.Plugin.V02ContextToken(), "native close retires its token even after reporting a resource failure");
+                V02Guard.Same(1, fake.CloseCalls, "never retry the retired token");
+                V02Guard.Same(1, fake.DisposeCalls, "wrapper has released its load reference");
+                V02Guard.True(scene.Plugin.V02NativeIsNull(), "managed backend is ready for a fresh installation");
                 V02Guard.True(scene.Plugin.V02TransportIsNull(), "the transport is still disposed and dropped");
                 V02Guard.True(transport.State == TransportState.Closed, "the transport really is closed");
-                fake.CloseResult = 0;
                 scene.Plugin.UninstallSteamSocketsBackend();
-                V02Guard.Same(1, fake.DisposeCalls, "successful retry releases module");
-                V02Guard.True(scene.Plugin.V02NativeIsNull(), "retry completes teardown");
+                V02Guard.Same(1, fake.CloseCalls, "repeated cleanup does not call native again");
+                V02Guard.Same(1, fake.DisposeCalls, "wrapper still disposed exactly once");
             });
         }
 
@@ -836,6 +838,7 @@ namespace EtgMultiplayer
 
         // ---- C 组：三类 transfer（Send/Suspended/Complete）的清理出口 ----
 
+#if !STEAM_BRIDGE_ONLY
         private static void CaseC05()
         {
             Check("clear-sender-funnel-releases-the-tracker-and-resets-sender-state", delegate
@@ -861,6 +864,7 @@ namespace EtgMultiplayer
                 V02Guard.Same(1, tracker.Abandoned, "a repeated funnel pass does not double count");
             });
         }
+#endif
 
         // ---- D 组：迟到回调不得删掉同槽新连接 ----
 
@@ -930,11 +934,13 @@ namespace EtgMultiplayer
             CaseB02();
             CaseB03();
             CaseB04();
+#if !STEAM_BRIDGE_ONLY
             CaseC01();
             CaseC02();
             CaseC03();
             CaseC04();
             CaseC05();
+#endif
             CaseD01();
             CaseD02();
             CaseD03();

@@ -28,14 +28,26 @@ namespace Steamworks
     internal class CallResult<T>
     {
         private Action<T, bool> callback;
-        internal static CallResult<T> Create(Action<T, bool> f) { return new CallResult<T> { callback = f }; }
-        internal void Set(T data) { callback(data, false); }
-        internal void Cancel() { }
+        internal static int Created, Cancelled;
+        internal static bool Defer;
+        private T pending;
+        private bool active;
+        internal static CallResult<T> Create(Action<T, bool> f = null) { Created++; return new CallResult<T> { callback = f }; }
+        internal void Set(T data, Action<T, bool> f = null)
+        {
+            if (f != null) callback = f;
+            pending = data;
+            active = true;
+            if (!Defer) Deliver();
+        }
+        internal void Deliver() { if (active) { active = false; callback(pending, false); } }
+        internal void Cancel() { if (active) { active = false; Cancelled++; } }
     }
     internal class Callback<T>
     {
         internal static Action<T> CallbackAction;
         internal static Callback<T> Create(Action<T> f) { CallbackAction = f; return new Callback<T>(); }
+        internal void Unregister() { CallbackAction = null; }
     }
     internal static class SteamMatchmaking
     {
@@ -133,10 +145,10 @@ namespace EtgMultiplayer
         private static void RefreshSteamRoster() { }
         private void ClearSteamParticipantBindings() { SteamMatchmaking.ExitEvents.Add("clear-bindings"); }
         private void CloseSteamTransportSessions() { SteamMatchmaking.ExitEvents.Add("close-transports"); }
-        private enum TransportKind { Udp }
+        private enum TransportKind { Udp, Hybrid }
         private TransportKind activeTransportKind;
-        private bool hosting, HasManualPeer;
-        private object udpTransport, activeTransport;
+        private bool hosting, HasManualPeer, allowMidRunJoin;
+        private object udpTransport, activeTransport, hybridHostTransport;
         private int steamLeaves, steamOperation;
         private float steamOperationDeadline;
         private static void SetSteamEvent(string message) { }
@@ -144,12 +156,15 @@ namespace EtgMultiplayer
         private static string SteamDiagnosticsLine() { return ""; }
         private CSteamID steamLobbyId = new CSteamID(1);
         private bool SteamHasLobby, host, sessionStarted, lobbyReturning, steamJoining, connectionFromBrowser;
-        private string steamError, steamJoinLobbyTarget; private int lobbyStage, joins;
+        private string steamError, steamJoinLobbyTarget, steamLastEnterDetail; private int lobbyStage, joins;
         private float networkConnectStarted, networkConnectedAt;
         private enum NetworkMenuView { Connecting }
         private void SetNetworkMenuView(NetworkMenuView view) { }
         private bool BeginSteamJoinLobby(string id) { joins++; return true; }
         private static void InstallSteamBridge() { }
+        private static bool UiLanguageIsChinese() { return GameManager.Options.CurrentLanguage == StringTableManager.GungeonSupportedLanguages.CHINESE; }
+        private bool MidRunJoinAllowedInCurrentScene() { return false; }
+        private int OccupiedRunSeats() { return SteamMatchmaking.GetNumLobbyMembers(steamLobbyId); }
         private string steamAvailabilityReason = "";
 #if !GAME_BRIDGE_PIN
         private static string SteamAvailabilityDetail() { return "offline"; }
@@ -157,7 +172,7 @@ namespace EtgMultiplayer
         private bool SteamIsHostSide() { return host; }
         private bool SteamVisibilityChangeAvailable() { return host; }
         private static SteamBackendKind SelectedSteamBackendKind() { return SteamBackendKind.Sockets; }
-        private static string MenuText(string en, string zh) { return zh; }
+        private static string MenuText(string en, string zh) { return UiLanguageIsChinese() ? zh : en; }
         private static void SetSteamNotice(string text, float seconds) { }
         private const Color LobbyMuted = Color.Muted, LobbyInk = Color.Ink, LobbyMint = Color.Mint, LobbyCoral = Color.Coral;
         private Control networkMenu = new Control(), networkSteamPublicButton = new Control(), networkSteamFriendsButton = new Control(), networkSteamStatus = new Control(), networkSteamBrowseButton = new Control(), networkSteamCreateButton = new Control(), menuRoomIdButton = new Control();
@@ -173,7 +188,7 @@ namespace EtgMultiplayer
         {
             browserSearch = new NetworkAddressTextbox(); browserJoin = new dfButton(); browserPrevious = new dfButton(); browserNext = new dfButton();
             browserJoinable = new dfButton(); browserCompatible = new dfButton(); browserDistance = new dfButton(); browserDetails = new dfLabel();
-            browserPageLabel = new dfLabel(); browserEmptyLabel = new dfLabel(); browserStateIcon = new dfTextureSprite(); browserSelection = new dfTextureSprite();
+            browserDetailTitle = new dfLabel(); browserPageLabel = new dfLabel(); browserEmptyLabel = new dfLabel(); browserStateIcon = new dfTextureSprite(); browserSelection = new dfTextureSprite();
             browserColumnTitles = new dfLabel[5]; browserIcons = new dfTextureSprite[5]; browserRowLines = new dfTextureSprite[5]; browserCells = new dfLabel[5,6];
             for (int i = 0; i < 5; i++) {
                 networkSteamRoomRows[i] = new dfButton(); browserColumnTitles[i] = new dfLabel(); browserIcons[i] = new dfTextureSprite(); browserRowLines[i] = new dfTextureSprite();
@@ -277,20 +292,54 @@ namespace EtgMultiplayer
             Callback<LobbyDataUpdate_t>.CallbackAction(new LobbyDataUpdate_t { m_ulSteamIDLobby = 1, m_bSuccess = 1 }); UpdateBrowser();
             Check(Ids() == "1" && FixtureLocationSdk.Samples == 1 && FixtureLocationSdk.Estimates == 0 && SteamMatchmaking.MarkerReads == 0 && browserCells[0,3].Text == "未知", "friends list must ignore leftover public marker");
         }
+#if REUSED_DIRECTORY_QUERY
+        private void QueryLifetime()
+        {
+            Room(1, null);
+            int created = CallResult<LobbyMatchList_t>.Created, cancelled = CallResult<LobbyMatchList_t>.Cancelled;
+            CallResult<LobbyMatchList_t>.Defer = true;
+            try
+            {
+                RequestSteamDirectory(true);
+                CallResult<LobbyMatchList_t> query = directoryQuery;
+                RequestSteamDirectory(true);
+                Check(directoryBusy && directoryQuery == query && CallResult<LobbyMatchList_t>.Created == created + 1,
+                    "forced refresh reuses one registered result wrapper");
+                Check(CallResult<LobbyMatchList_t>.Cancelled == cancelled + 1, "superseded request unregisters immediately");
+                FailDirectory("fixture timeout");
+                uint revision = directoryRevision;
+                query.Deliver();
+                Check(!directoryBusy && directoryRevision == revision && CallResult<LobbyMatchList_t>.Cancelled == cancelled + 2,
+                    "timed-out callback is unregistered and cannot publish");
+                RequestSteamDirectory(true);
+                Check(directoryBusy && directoryQuery == query, "retry continues using the same wrapper");
+                CancelSteamDirectory();
+                query.Deliver();
+                Check(!directoryBusy && directoryQuery == null && directoryRevision == revision &&
+                    CallResult<LobbyMatchList_t>.Cancelled == cancelled + 3 && Callback<LobbyDataUpdate_t>.CallbackAction == null,
+                    "shutdown retires the query and its metadata callback");
+            }
+            finally { CallResult<LobbyMatchList_t>.Defer = false; }
+        }
+#endif
         public static int RunPredictionTests()
         {
             int failed = 0;
-            foreach (var test in new Action[] { new EtgMultiplayerPlugin().HostPublication, new EtgMultiplayerPlugin().DirectoryQuery,
-                new EtgMultiplayerPlugin().Compatibility, new EtgMultiplayerPlugin().DisplayAndMissingBridge, new EtgMultiplayerPlugin().FriendsTab, new EtgMultiplayerPlugin().OwnerExit }) {
+            var tests = new List<Action> { new EtgMultiplayerPlugin().HostPublication, new EtgMultiplayerPlugin().DirectoryQuery,
+                new EtgMultiplayerPlugin().Compatibility, new EtgMultiplayerPlugin().DisplayAndMissingBridge, new EtgMultiplayerPlugin().FriendsTab, new EtgMultiplayerPlugin().OwnerExit };
+#if REUSED_DIRECTORY_QUERY
+            tests.Add(new EtgMultiplayerPlugin().QueryLifetime);
+#endif
+            foreach (var test in tests) {
                 SteamMatchmaking.Rooms.Clear(); SteamMatchmaking.Filters.Clear(); SteamMatchmaking.FailMarker = SteamMatchmaking.Reverse = false;
                 SteamMatchmaking.MarkerReads = SteamMatchmaking.MarkerWrites = SteamMatchmaking.JoinableWrites = SteamMatchmaking.DataRequests = FixtureLocationSdk.Samples = FixtureLocationSdk.Estimates = 0;
                 SteamMatchmaking.ReturnFalseOnDelete = false; SteamMatchmaking.ExitEvents.Clear();
                 SteamMatchmaking.RoomWithTwoMembers = 0;
                 FixtureLocationSdk.Local = "local-loc"; Time.unscaledTime = 0; GameManager.Options.CurrentLanguage = StringTableManager.GungeonSupportedLanguages.CHINESE;
                 try { test(); Console.WriteLine("PASS " + test.Method.Name); }
-                catch (Exception e) { failed++; Console.WriteLine("FAIL " + test.Method.Name + " : " + e.Message); }
+                catch (Exception e) { failed++; Console.WriteLine("FAIL " + test.Method.Name + " : " + e); }
             }
-            Console.WriteLine("DIRECTORY_PREDICTION cases=6 failures=" + failed + " C#5; SDK/Unity controls only, no real network or pixel test.");
+            Console.WriteLine("DIRECTORY_PREDICTION cases=" + tests.Count + " failures=" + failed + " C#5; SDK/Unity controls only, no real network or pixel test.");
             return failed;
         }
     }

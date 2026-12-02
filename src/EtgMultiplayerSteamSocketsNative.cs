@@ -984,6 +984,8 @@ namespace EtgMultiplayer
     {
         internal const int LoadLibrarySearchDllLoadDir = 0x00000100;
         internal const int LoadLibrarySearchSystem32 = 0x00000800;
+        internal const uint GetModuleHandlePin = 0x00000001;
+        internal const uint GetModuleHandleFromAddress = 0x00000004;
 
         private const ushort MachineI386 = 0x014c;
         internal const ushort MachineAmd64 = 0x8664;
@@ -998,6 +1000,9 @@ namespace EtgMultiplayer
         // 只按名字查已加载模块：用来证明 Dispose 之后 bridge 真的从进程里卸掉了。
         [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
         internal static extern IntPtr GetModuleHandleW(string fileName);
+
+        [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleExW", ExactSpelling = true, SetLastError = true)]
+        internal static extern bool GetModuleHandleEx(uint flags, IntPtr address, out IntPtr module);
 
         [DllImport("kernel32.dll", EntryPoint = "GetProcAddress", SetLastError = true)]
         internal static extern IntPtr GetProcAddress(IntPtr module, string name);
@@ -1083,8 +1088,7 @@ namespace EtgMultiplayer
         }
     }
 
-    // 加载并持有 bridge 模块。Dispose 只做一次 FreeLibrary：模块里的回调在 bridge 自己
-    // 关闭 context 时已经注销（计划 4.4：卸载前先注销、停入队、清资源）。
+    // 游戏 Sockets 绑定将已验证的模块钉驻进程；Dispose 只归还本包装器的加载引用。
     internal sealed class SteamSocketsNative : IDisposable
     {
         internal const string ModuleFileName = "etgm_steamnet_bridge.dll";
@@ -1274,6 +1278,16 @@ namespace EtgMultiplayer
                 if (!bound.VerifyDtoLayouts(out error))
                 {
                     failure = SteamSocketsNativeFailure.DtoMismatch;
+                    return false;
+                }
+
+                IntPtr pinned;
+                if (gameBuild != 0 && !SteamSocketsPlatform.GetModuleHandleEx(
+                    SteamSocketsPlatform.GetModuleHandlePin | SteamSocketsPlatform.GetModuleHandleFromAddress,
+                    handle, out pinned))
+                {
+                    failure = SteamSocketsNativeFailure.ModuleLoadFailed;
+                    error = "GetModuleHandleExW(PIN) failed with win32 error " + Marshal.GetLastWin32Error();
                     return false;
                 }
 

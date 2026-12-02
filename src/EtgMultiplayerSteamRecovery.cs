@@ -6,7 +6,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private CallResult<LobbyEnter_t> steamMembershipRecovery;
+        private SteamLobbyCalls<LobbyEnter_t>.Slot steamMembershipRecovery;
         private float steamMembershipRecoveryDeadline;
 
         private void CancelSteamMembershipRecovery()
@@ -51,7 +51,7 @@ namespace EtgMultiplayer
             CSteamID target = steamLobbyId;
             SteamLobbySession session = steamLobby;
             int generation = session.OperationGeneration;
-            CallResult<LobbyEnter_t> call = null;
+            SteamLobbyCalls<LobbyEnter_t>.Slot call = null;
             try
             {
                 SteamMatchmaking.RequestLobbyData(target);
@@ -67,9 +67,8 @@ namespace EtgMultiplayer
                 }
                 steamError = MenuText("Restoring membership in the original Steam room.",
                     "正在恢复原 Steam 房间成员关系。");
-                call = CallResult<LobbyEnter_t>.Create(delegate(LobbyEnter_t result, bool io)
+                call = steamPendingJoins.Reserve(delegate(LobbyEnter_t result, bool io)
                 {
-                    steamPendingJoins.Remove(call);
                     bool stale = steamMembershipRecovery != call || steamLobby != session
                         || session.OperationGeneration != generation || steamLobbyId != target || !IsClient;
                     NoteSteamCallback("membership-recovery", stale);
@@ -99,17 +98,12 @@ namespace EtgMultiplayer
                     LogBoth("Steam room membership restored; resuming the existing participant.");
                 });
                 steamMembershipRecovery = call;
-                steamPendingJoins.Add(call);
                 steamMembershipRecoveryDeadline = Time.unscaledTime + 10f;
                 call.Set(SteamMatchmaking.JoinLobby(target));
             }
             catch (Exception error)
             {
-                if (call != null)
-                {
-                    call.Cancel();
-                    steamPendingJoins.Remove(call);
-                }
+                if (call != null) call.Cancel();
                 RetrySteamMembershipRecovery(error.Message);
             }
         }

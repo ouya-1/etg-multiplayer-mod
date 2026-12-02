@@ -31,7 +31,11 @@ namespace EtgMultiplayer
         private void LeaveSteamLobby(string reason) { steamLobby.Leave(reason); }
         private void CompleteFixtureJoin()
         {
+#if STEAM_LOBBY_CALL_POOL
+            CallResult<LobbyEnter_t>.Registered.Fire(new LobbyEnter_t {
+#else
             steamPendingJoins[0].Fire(new LobbyEnter_t {
+#endif
                 m_ulSteamIDLobby = 109775240000000001UL, m_EChatRoomEnterResponse = 1
             });
         }
@@ -48,8 +52,12 @@ namespace EtgMultiplayer
                 && steamPendingJoins.Count == 0 && steamLobby.OperationGeneration == operationBefore
                 && steamError == "Game content is still loading.", "entry-zero-content-defers-before-sdk-join");
             steamLobby.Leave("fixture-reset");
+#if STEAM_LOBBY_CALL_POOL
+            steamPendingJoins.CancelAll();
+#else
             foreach (CallResult<LobbyEnter_t> call in steamPendingJoins) call.Cancel();
             steamPendingJoins.Clear();
+#endif
             fixtureContent = 0x12345678u;
             SteamLobbyMetadata metadata = new SteamLobbyMetadata {
                 TransportCapability = ActiveSteamTransportCapability, Protocol = WireProtocol.CompatibilityRevision,

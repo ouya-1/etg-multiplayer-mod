@@ -29,10 +29,13 @@ $directory = (Get-Tree (Get-Source EtgMultiplayerSteamDirectory)).GetRoot()
 $browser = (Get-Tree (Get-Source EtgMultiplayerBrowserUi)).GetRoot()
 $bridge = (Get-Tree (Get-Source EtgMultiplayerSteamBridge)).GetRoot()
 $pinned = $bridge.ToString().Contains('SteamGameBridge.InstallFailure')
-if ($pinned) { $options = $options.WithPreprocessorSymbols([string[]]@('GAME_BRIDGE_PIN')) }
+$reusedQuery = $directory.ToString().Contains('directoryQuery = CallResult<LobbyMatchList_t>.Create()')
+$symbols = @(if ($pinned) { 'GAME_BRIDGE_PIN' }; if ($reusedQuery) { 'REUSED_DIRECTORY_QUERY' })
+if ($symbols.Count) { $options = $options.WithPreprocessorSymbols([string[]]$symbols) }
 $members = @(
     if ($pinned) { Get-Slice $bridge 'SteamAvailabilityDetail' -MethodsOnly }
     Get-Slice $directory @('RequestSteamDirectory','ReadDirectoryRoom','ValidateSteamRoomAuthority','CompleteDirectory','OnDirectoryData','JoinDirectoryRoom','EnsureDirectoryCallback','FailDirectory','IsActualSteamMember','ChangeSteamVisibility','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery','TickSteamRoomPublication')
+    if ($reusedQuery) { Get-Slice $directory 'CancelSteamDirectory' -MethodsOnly }
     Get-Slice ((Get-Tree (Get-Source EtgMultiplayerSteamBridge)).GetRoot()) @('LeaveSteamLobby') -MethodsOnly
     Get-Slice $browser @('BrowserFilterDue','RefreshBrowserFilter','UpdateBrowser','SelectedBrowserRoom','BrowserRefreshNote','BrowserModeText','SelectBrowserRow')
 )
