@@ -860,7 +860,9 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController) });
             if (bombAppEffect != null)
             {
-                harmony.Patch(bombAppEffect, postfix: new HarmonyMethod(hooks, "ClientBombCompanionAppDoEffectPostfix"));
+                harmony.Patch(bombAppEffect,
+                    transpiler: new HarmonyMethod(hooks, "BombCompanionAppProjectileTranspiler"),
+                    postfix: new HarmonyMethod(hooks, "ClientBombCompanionAppDoEffectPostfix"));
             }
             MethodInfo ironCoinEffect = AccessTools.Method(typeof(IronCoinItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
@@ -5399,6 +5401,39 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static IEnumerable<CodeInstruction> BombCompanionAppProjectileTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo retire = AccessTools.Method(typeof(Projectile), "DieInAir");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BombCompanionAppRetireProjectile");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(retire))
+                {
+                    instruction.opcode = System.Reflection.Emit.OpCodes.Call;
+                    instruction.operand = replacement;
+                }
+                yield return instruction;
+            }
+        }
+
+        private static void BombCompanionAppRetireProjectile(Projectile projectile, bool suppressInAirEffects,
+            bool allowActorSpawns, bool allowProjectileSpawns, bool killedEarly)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && plugin.sessionStarted
+                && (plugin.remoteProjectileIds.ContainsKey(projectile) || plugin.preparedProjectileIds.ContainsKey(projectile))) return;
+            projectile.DieInAir(suppressInAirEffects, allowActorSpawns, allowProjectileSpawns, killedEarly);
+        }
+
+        private static void RetireBombCompanionAppProjectiles()
+        {
+            List<Projectile> targets = new List<Projectile>();
+            foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
+                if (projectile != null && projectile.GetComponent<ExplosiveModifier>() != null) targets.Add(projectile);
+            foreach (Projectile projectile in targets)
+                if (projectile != null) projectile.DieInAir();
+        }
+
         private static void ClientBombCompanionAppDoEffectPostfix(BombCompanionAppItem __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -5447,6 +5482,7 @@ namespace EtgMultiplayer
                         }
                     }
                 }
+                RetireBombCompanionAppProjectiles();
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;

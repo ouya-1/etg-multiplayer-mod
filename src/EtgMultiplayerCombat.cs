@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
@@ -84,6 +85,148 @@ namespace EtgMultiplayer
         // Attribution-only channel for native effects that must not lift the
         // settlement damage gate (Big Shotgun erasure).
         private int applyingEffectAttributionSlot = -1;
+        [ThreadStatic] private static NativeCombatOwner nativeCombatOwner;
+        private readonly Dictionary<HealthHaver, Guid> nativeCombatDeathOwners = new Dictionary<HealthHaver, Guid>();
+
+        private sealed class NativeCombatOwner
+        {
+            public EtgMultiplayerPlugin plugin;
+            public int slot, floor;
+            public uint epoch;
+            public Guid session, participant;
+            public bool relayOnClient;
+        }
+
+        private int LocalCombatOwnerSlot(GameActor owner)
+        {
+            return owner is PlayerController && GameManager.HasInstance && owner == GameManager.Instance.PrimaryPlayer ? 0 : -1;
+        }
+
+        private NativeCombatOwner CaptureNativeCombatOwner(int slot, bool relayOnClient)
+        {
+            return new NativeCombatOwner { plugin = this, slot = slot, floor = IsClient ? myFloor : hostFloorCounter,
+                session = wireSessionId, epoch = sessionEpoch,
+                participant = slot > 0 ? ParticipantForSlot(slot) : Guid.Empty, relayOnClient = relayOnClient };
+        }
+
+        private int? NativeCombatOwnerSlot()
+        {
+            NativeCombatOwner owner = nativeCombatOwner;
+            if (owner == null || owner.plugin != this) return null;
+            if (owner.session != wireSessionId || owner.epoch != sessionEpoch || owner.floor != (IsClient ? myFloor : hostFloorCounter)
+                || (owner.slot > 0 && (owner.participant == Guid.Empty || ParticipantForSlot(owner.slot) != owner.participant))) return -1;
+            return owner.slot;
+        }
+
+        private int PinballOwnerSlot(SpeculativeRigidbody body, GameActor fallback)
+        {
+            Guid participant;
+            if (!IsClient && body != null && body.healthHaver != null
+                && nativeCombatDeathOwners.TryGetValue(body.healthHaver, out participant))
+            {
+                for (int slot = 0; slot <= MaxPeers; slot++)
+                    if (ParticipantForSlot(slot) == participant) return slot;
+                return -1;
+            }
+            return LocalCombatOwnerSlot(fallback);
+        }
+
+        private static NativeCombatOwner EnterNativeCombatOwner(GameActor owner, bool relayOnClient)
+        {
+            NativeCombatOwner previous = nativeCombatOwner;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted)
+                nativeCombatOwner = plugin.CaptureNativeCombatOwner(plugin.LocalCombatOwnerSlot(owner), relayOnClient);
+            return previous;
+        }
+
+        private static void InstallNativeCombatOwnerHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(Gun), "DealSwordDamageToEnemy"),
+                prefix: new HarmonyMethod(typeof(SwordCombatOwnerPatch), "Prefix"),
+                finalizer: new HarmonyMethod(typeof(SwordCombatOwnerPatch), "Finalizer"));
+            HarmonyMethod pinballFinalizer = new HarmonyMethod(typeof(PinballCombatOwnerPatch), "Finalizer");
+            harmony.Patch(AccessTools.Method(typeof(BilliardsStickItem), "HandleHitEnemyHitEnemy"),
+                prefix: new HarmonyMethod(typeof(PinballCombatOwnerPatch), "BilliardsPrefix"), finalizer: pinballFinalizer);
+            harmony.Patch(AccessTools.Method(typeof(KilledEnemiesBecomeProjectileModifier), "HandleHitEnemyHitEnemy"),
+                prefix: new HarmonyMethod(typeof(PinballCombatOwnerPatch), "ProjectilePrefix"), finalizer: pinballFinalizer);
+            HarmonyMethod orbitalFinalizer = new HarmonyMethod(typeof(OrbitalCombatOwnerPatch), "Finalizer");
+            harmony.Patch(AccessTools.Method(typeof(PlayerOrbital), "HandleRigidbodyCollision"),
+                prefix: new HarmonyMethod(typeof(OrbitalCombatOwnerPatch), "Prefix"), finalizer: orbitalFinalizer);
+            harmony.Patch(AccessTools.Method(typeof(PlayerOrbital), "HandleTriggerCollisionExplosion"),
+                prefix: new HarmonyMethod(typeof(OrbitalCombatOwnerPatch), "Prefix"), finalizer: orbitalFinalizer);
+            harmony.Patch(AccessTools.Method(typeof(DelayedExplosiveBuff), "Initialize"),
+                prefix: new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "Prefix"),
+                finalizer: new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "Finalizer"));
+            HarmonyMethod wrap = new HarmonyMethod(typeof(DelayedCombatOwnerPatch), "Wrap");
+            harmony.Patch(AccessTools.Method(typeof(DelayedExplosiveBuff), "ApplyModification"), postfix: wrap);
+            harmony.Patch(AccessTools.Method(typeof(Exploder), "HandleExplosion"), postfix: wrap);
+        }
+
+        private static class SwordCombatOwnerPatch
+        {
+            private static void Prefix(Gun __instance, out NativeCombatOwner __state)
+            { __state = EnterNativeCombatOwner(__instance.CurrentOwner, false); }
+
+            private static void Finalizer(NativeCombatOwner __state) { nativeCombatOwner = __state; }
+        }
+
+        private static class PinballCombatOwnerPatch
+        {
+            private static void BilliardsPrefix(BilliardsStickItem __instance, SpeculativeRigidbody __0, out NativeCombatOwner __state)
+            { __state = Enter(__0, __instance != null ? __instance.Owner : null); }
+
+            private static void ProjectilePrefix(KilledEnemiesBecomeProjectileModifier __instance, SpeculativeRigidbody __0,
+                out NativeCombatOwner __state)
+            {
+                Projectile projectile = __instance != null ? __instance.projectile : null;
+                __state = Enter(__0, projectile != null ? projectile.Owner : null);
+            }
+
+            private static NativeCombatOwner Enter(SpeculativeRigidbody body, GameActor fallback)
+            {
+                NativeCombatOwner previous = nativeCombatOwner;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && plugin.sessionStarted)
+                    nativeCombatOwner = plugin.CaptureNativeCombatOwner(plugin.PinballOwnerSlot(body, fallback), true);
+                return previous;
+            }
+
+            private static void Finalizer(NativeCombatOwner __state) { nativeCombatOwner = __state; }
+        }
+
+        private static class OrbitalCombatOwnerPatch
+        {
+            private static void Prefix(PlayerOrbital __instance, out NativeCombatOwner __state)
+            { __state = EnterNativeCombatOwner(__instance.Owner, false); }
+
+            private static void Finalizer(NativeCombatOwner __state) { nativeCombatOwner = __state; }
+        }
+
+        private static class DelayedCombatOwnerPatch
+        {
+            private static void Prefix(AppliedEffectBase __0, out NativeCombatOwner __state)
+            {
+                __state = nativeCombatOwner;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.sessionStarted) return;
+                Projectile source = __0 != null ? __0.GetComponent<Projectile>() : null;
+                GameActor owner = source != null ? source.Owner : null;
+                int slot = owner != null ? plugin.LocalCombatOwnerSlot(owner)
+                    : plugin.NativeCombatOwnerSlot() ?? (plugin.applyingHitSlot >= 0 ? plugin.applyingHitSlot
+                        : plugin.applyingEffectAttributionSlot >= 0 ? plugin.applyingEffectAttributionSlot : plugin.applyingEffectSlot);
+                nativeCombatOwner = plugin.CaptureNativeCombatOwner(slot, true);
+            }
+
+            private static void Finalizer(NativeCombatOwner __state) { nativeCombatOwner = __state; }
+
+            private static void Wrap(ref IEnumerator __result)
+            {
+                if (nativeCombatOwner != null && __result != null)
+                    __result = new ScopedNativeIterator<NativeCombatOwner>(__result, nativeCombatOwner,
+                        delegate { return nativeCombatOwner; }, delegate(NativeCombatOwner value) { nativeCombatOwner = value; }, null);
+            }
+        }
         // 正在替客户端落地一发命中。这个窗口里的嵌套 `ApplyDamage`（就是落地本身）
         // 不能再被观察一次，否则记账归属会被内层覆盖。见 `NetworkDamagePrefix`。
         private bool landingRemoteHit;
@@ -339,9 +482,10 @@ namespace EtgMultiplayer
             if (ShadowPlayerSuppressesDamage(__instance, sourceName)) return false;
             if (Instance.ShouldSuppressTrapDamageForRescue(__instance, sourceName, damageCategory)) return false;
             if (Instance.BeforePlayerDamage(__instance, ref __state)) return true;
+            int? nativeOwner = Instance.NativeCombatOwnerSlot();
             return Instance.BeforeEnemyDamage(__instance, damage, direction, sourceName, damageTypes,
                 damageCategory, ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
-                0, ref __state);
+                0, ref __state, nativeOwner: nativeOwner, relayNativeOwner: nativeOwner == 0 && nativeCombatOwner.relayOnClient);
         }
 
         public static void NetworkDamagePostfix(HealthHaver __instance, object __state)
@@ -399,7 +543,8 @@ namespace EtgMultiplayer
 
         private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string source,
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider,
-            bool ignoreCaps, byte nativePlayerDamageFlags, ref object observation, float swordForce = 0f)
+            bool ignoreCaps, byte nativePlayerDamageFlags, ref object observation, float swordForce = 0f,
+            int? nativeOwner = null, bool relayNativeOwner = false)
         {
             if (IsGhostDamage(health, source)) return true;
             int id;
@@ -417,7 +562,8 @@ namespace EtgMultiplayer
             // `IsClient || SessionPlayerCount() > 1`：**单人会话一字不改**（1P 下碾压仍进 world/unknown，
             // 与加这条之前完全一致）；多人会话里才把碾压归给驾驶者那一端（客户端 → 排队给主机落地，
             // 主机本端 → slot 0），这正是 D27 要补的那条缺口。
-            bool localPlayerDamage = nativePlayerDamageFlags != 0 || source == "primaryplayer" || source == "Player ID 0"
+            bool localPlayerDamage = nativePlayerDamageFlags != 0 || relayNativeOwner
+                || source == "primaryplayer" || source == "Player ID 0"
                 || source == "DODGEROLL" || source == "DODGEROLL OF AWESOME"
                 || (source == MineCartCrushSource && (IsClient || SessionPlayerCount() > 1)
                     && LocalCartCrushDamage(health));
@@ -428,8 +574,8 @@ namespace EtgMultiplayer
                 if (sessionStarted && mySlot > 0 && enemy.floor == myFloor && localPlayerDamage
                     && IsFinite(damage) && (damage > 0f || (damage == 0f && nativePlayerDamageFlags == 0x3C)))
                 {
-                    if ((nativePlayerDamageFlags == 0 || (nativePlayerDamageFlags == EnemyHitNativePlayerSword
-                            && source == "primaryplayer"))
+                    if ((nativePlayerDamageFlags == 0 || ((nativePlayerDamageFlags == EnemyHitNativePlayerSword
+                            || nativePlayerDamageFlags == EnemyHitInstantSingle) && source == "primaryplayer"))
                         && health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
                         damage *= GameManager.Instance.PrimaryPlayer.stats.GetStatValue(PlayerStats.StatType.DamageToBosses);
                     QueueEnemyHit(id, enemy, damage, direction, damageTypes, category, ignoreFrames, collider, ignoreCaps,
@@ -438,7 +584,7 @@ namespace EtgMultiplayer
                 return false;
             }
             if (settlementFinalized || (settlementPending && applyingHitSlot < 0)) return false;
-            int slot = healthEffectDamageSlot.HasValue ? healthEffectDamageSlot.Value
+            int slot = healthEffectDamageSlot.HasValue ? healthEffectDamageSlot.Value : nativeOwner.HasValue ? nativeOwner.Value
                 : applyingHitSlot >= 0 ? applyingHitSlot
                 : applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot
                 : localPlayerDamage ? 0 : -1;
@@ -446,14 +592,14 @@ namespace EtgMultiplayer
             // profile 的同步伤害）在 `applyingEffectSlot` 里带着自己的 slot 与 cause，
             // 这类伤害归到那个参与者——而不是下面那条"最近 4 秒谁按过 Blank / 谁提过环境请求"
             // 的窗口启发式（计划 14.2.4：归属不到就进 world/unknown，不能塞给最近按 Blank 的人）。
-            bool explicitCause = false;
-            if (slot < 0 && !healthEffectDamageSlot.HasValue && applyingEffectSlot >= 0)
+            bool explicitCause = nativeOwner.HasValue && slot >= 0 && !healthEffectDamageSlot.HasValue;
+            if (slot < 0 && !nativeOwner.HasValue && !healthEffectDamageSlot.HasValue && applyingEffectSlot >= 0)
             {
                 slot = applyingEffectSlot;
                 explicitCause = true;
             }
             // 有界因果窗口：这次激活自己那条**延后**的原生伤害链（爆炸协程等）。
-            if (slot < 0 && !healthEffectDamageSlot.HasValue && effectCauseSlot >= 0 && Time.unscaledTime <= effectCauseUntil)
+            if (slot < 0 && !nativeOwner.HasValue && !healthEffectDamageSlot.HasValue && effectCauseSlot >= 0 && Time.unscaledTime <= effectCauseUntil)
             {
                 slot = effectCauseSlot;
                 explicitCause = true;
@@ -461,7 +607,7 @@ namespace EtgMultiplayer
             // Unattributed native damage inside a fresh environment window
             // (explosions chained from a player's break or blank request)
             // belongs to that player.
-            if (slot < 0 && !healthEffectDamageSlot.HasValue) slot = EnvironmentAttributionSlot();
+            if (slot < 0 && !nativeOwner.HasValue && !healthEffectDamageSlot.HasValue) slot = EnvironmentAttributionSlot();
             // 归属不到（含 `slot == -1`）的伤害也要观察：它进 world/unknown 桶，不进任何人的账。
             // 这正是计划 14.2 那条恒等式的第二项，少了它 sum(participants) 会被当成全部伤害。
             if (hosting && sessionStarted && enemy.floor == hostFloorCounter)
@@ -695,7 +841,6 @@ namespace EtgMultiplayer
                     if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage)) ApplyRemoteEnemyDamage(health, damage, nativeInstantSingle ? Vector2.zero : direction, nativeBlueGuonOrbital ? string.Empty
                         : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                             : nativePlayerChainLightning ? "Chain Lightning"
-                                : nativeInstantSingle ? "primaryplayer"
                                 : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
                                 : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
                         (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
@@ -824,7 +969,6 @@ namespace EtgMultiplayer
                             nativeBlueGuonOrbital ? string.Empty
                                 : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                                     : nativePlayerChainLightning ? "Chain Lightning"
-                                        : nativeInstantSingle ? "primaryplayer"
                                         : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
                                         : nativePlayerKnife ? "Knife Shield"
                                         : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
@@ -1192,6 +1336,7 @@ namespace EtgMultiplayer
             // Empty identity is a confirmed but unattributed death, not a fallback.
             enemy.deathObserved = true;
             enemy.deathParticipant = observation.participantId;
+            if (enemy.deathParticipant != Guid.Empty) nativeCombatDeathOwners[health] = enemy.deathParticipant;
             PlayerRunStats killer = FindRecordedParticipant(enemy.deathParticipant);
             if (killer == null && enemy.deathParticipant != Guid.Empty
                 && observation.slot >= 0 && observation.slot <= MaxPeers

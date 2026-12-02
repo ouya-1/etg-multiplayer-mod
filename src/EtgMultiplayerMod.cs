@@ -3512,6 +3512,7 @@ namespace EtgMultiplayer
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
             enemyStates[id] = st;
+            NoteClientRoomClearBirth(id, st.actor, haveSpawnPosition ? spawnPosition : go.transform.position);
             if (pendingTransmogrifiedIds.Remove(id) && st.actor != null)
                 st.actor.IsTransmogrified = true;
             missingEnemyIds.Remove(id);
@@ -5277,6 +5278,7 @@ namespace EtgMultiplayer
             {
                 int id = BitConverter.ToUInt16(data, off);
                 byte flags = data[off + 2];
+                NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 EnemyState st;
                 bool hadState = enemyStates.TryGetValue(id, out st);
                 if (hadState && st != null && (flags & CompanionAdmission.DeathFlagsDisplacerImage) != 0)

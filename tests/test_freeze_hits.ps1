@@ -203,7 +203,8 @@ try {
             $expected = 'FAIL same cheese reference stays native outside the direct field call OnHitEnemy'
         }
         'missing-projectile-transmog' {
-            $devolver = Mutate $devolver 'transpiler: new HarmonyMethod(typeof(DevolverCollisionHooks), "DevolverTranspiler"),' ''
+            $collisionScope = if ($devolver.Contains('class DevolverCollisionHooks')) { 'DevolverCollisionHooks' } else { 'EtgMultiplayerPlugin' }
+            $devolver = Mutate $devolver ('transpiler: new HarmonyMethod(typeof(' + $collisionScope + '), "DevolverTranspiler"),') ''
             $expected = 'FAIL plain projectile sends damage and selected GUID together'
         }
         'missing-hook' {
@@ -443,10 +444,8 @@ try {
     $consumables = Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
     if (Test-Path -LiteralPath $consumables) { $sources += $consumables }
     $sources += Generated 'FreezeBlueBoundary.cs' 'using System; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private const byte EnemyHitNativeBlueGuon = 0x34; private void InstallBlueGuonOrbitalHooks(Harmony harmony) {} } }'
-    if ($Suite -eq 'ExplosionFreeze') {
-        $pieces += Members $combat 'EtgMultiplayerPlugin' @('MarkStatsBroadcastDirty')
-        $pieces += 'private bool ShouldSuppressTrapDamageForRescue(HealthHaver health, string sourceName, DamageCategory category) { return false; }'
-    }
+    $pieces += Members $combat 'EtgMultiplayerPlugin' @('MarkStatsBroadcastDirty')
+    $pieces += 'private bool ShouldSuppressTrapDamageForRescue(HealthHaver health, string sourceName, DamageCategory category) { return false; }'
     $sources += Generated 'FreezeCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
     $sources += Generated 'FreezeProduct.cs' $freeze
     $sources += Generated 'FreezeDevolver.cs' $devolver
@@ -482,7 +481,12 @@ try {
         $result.boundary = 'Native Projectile.HandleDamage/HandleDelayedDamage and GameActor.ApplyEffect/RemoveEffect/lifecycle update block, complete Health/Fire/Freeze effects and runtime data. Production Combat, ordered action codec/Mod admission, immediate/deferred/retry/ACK, HealthEffect Apply/Remove call-edge transpilers, Health tick scope and derived AIActor destruction hooks execute through real Harmony installation. Health/Fire address description and resolution are configured boundaries returning original references; real resource discovery is tested independently. Beam traversal/charge rendering are bounded drivers retaining native damage/OnHitEnemy and full gameActor status block inside patched FrameUpdate, followed by native player/passive beam callbacks. Health arithmetic, Unity lifecycle/VFX/particles/goop and transport are observed boundaries; no Unity/Steam/game execution, no pixels or full scheduler claim.'
     }
     if ($Suite -eq 'ExplosionFreeze') {
-        $installCall = @($modRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -ceq 'InstallPlayerExplosionDamageHooks(h);' })
+        $installCall = @($modRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+                $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -and
+                $_.Expression.Identifier.ValueText -ceq 'InstallPlayerExplosionDamageHooks' -and
+                $_.ArgumentList.Arguments.Count -eq 1 -and $_.ArgumentList.Arguments[0].Expression.ToString() -ceq 'h'
+        })
         if ($installCall.Count -ne 1) { throw 'Missing unique actual Mod explosion installer call.' }
         $sources += Generated 'ExplosionProduct.cs' $explosion
         $sources += Join-Path $sourceRoot 'EtgMultiplayerScopedNativeIterator.cs'
@@ -664,13 +668,13 @@ try {
     $boundary = $boundary.Replace('public object healthEffect, speedEffect, charmEffect, freezeEffect, cheeseEffect, bleedEffect, fireEffect;', 'public GameActorEffect healthEffect, speedEffect, charmEffect, freezeEffect, cheeseEffect, bleedEffect, fireEffect;')
     $boundary = $boundary.Replace('List<object> statusEffectsToApply = new List<object>()','List<GameActorEffect> statusEffectsToApply = new List<GameActorEffect>()')
     $boundary = $boundary.Replace('AnimatorBoundary spriteAnimator', 'tk2dSpriteAnimator spriteAnimator').Replace('new AnimatorBoundary()', 'new tk2dSpriteAnimator()')
-    $boundary = $boundary.Replace('None = 0, Fire = 4', 'None = 0, Ice = 2, Fire = 4').Replace('Normal, DoT, Collision, BlackBullet, Unstoppable', 'Normal, DoT, Collision, BlackBullet, Unstoppable, DamageOverTime')
+    $boundary = $boundary.Replace('None = 0, Fire = 4', 'None = 0, Ice = 2, Fire = 4')
+    $boundary = $boundary -replace '(Normal, DoT, Collision, (?:Environment, )?BlackBullet, Unstoppable)(?=\s*\})', '$1, DamageOverTime = DoT'
     $boundary = $boundary.Replace('currentHealth = Math.Max(0f, currentHealth - damage);','currentHealth = Math.Max(0f, currentHealth - damage); if (IsDead && OnPreDeath != null) OnPreDeath(direction);')
     if ($Suite -eq 'HealthFire') {
         $boundary = Mutate $boundary 'public static float value { get { draws++; return sample; } }' 'public static float value { get { draws++; return samples.Count > 0 ? samples.Dequeue() : sample; } }'
     }
     if ($Suite -eq 'ExplosionFreeze') {
-        $boundary = Mutate $boundary 'Normal, DoT, Collision, Environment, BlackBullet, Unstoppable' 'Normal, DoT, Collision, Environment, BlackBullet, Unstoppable, DamageOverTime = DoT'
         $boundary = $boundary.Replace('public sealed class CollisionData ', 'public sealed partial class CollisionData ').Replace('public sealed class Dungeon ', 'public sealed partial class Dungeon ')
         $boundary = $boundary.Replace('public class MonoBehaviour', 'public partial class MonoBehaviour')
         $boundary = Mutate $boundary 'return !ReferenceEquals(value, null);' 'return !ReferenceEquals(value, null) && !value.destroyRequested && (!(value is Component) || !((Component)value).gameObject.destroyRequested);'

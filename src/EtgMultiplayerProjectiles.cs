@@ -401,6 +401,7 @@ namespace EtgMultiplayer
             InstallProjectileDestroyAudioHooks(harmony);
             InstallProjectileReflectionHooks(harmony);
             InstallMeleeBlankHooks(harmony);
+            InstallNativeCombatOwnerHooks(harmony);
             harmony.Patch(typeof(AIBulletBank).GetMethod("CreateProjectileFromBank", new Type[] {
                 typeof(Vector2), typeof(float), typeof(string), typeof(string), typeof(bool), typeof(bool), typeof(bool) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBankProjectileCreated")));
@@ -429,7 +430,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(Gun), "ShootSingleProjectile"), transpiler: observeShot);
             harmony.Patch(AccessTools.Method(typeof(Gun), "BeginFiringBeam"), transpiler: observeShot);
             harmony.Patch(AccessTools.Method(typeof(Projectile), "OnDestroy"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ForgetFiredShot"));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "OnWatchedProjectileDestroying"));
             harmony.Patch(typeof(Projectile).GetMethod("OnSpawned"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileReused")));
             harmony.Patch(typeof(Projectile).GetMethod("OnDespawned"),
@@ -1204,8 +1205,17 @@ namespace EtgMultiplayer
             if (watchedProjectiles.Add(projectile)) projectile.OnDestruction += OnNetworkProjectileDestroyed;
         }
 
+        private static void OnWatchedProjectileDestroying(Projectile __instance)
+        {
+            ForgetFiredShot(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.OnNetworkProjectileDestroyed(__instance);
+        }
+
         private void OnNetworkProjectileDestroyed(Projectile projectile)
         {
+            if (!watchedProjectiles.Remove(projectile)) return;
+            projectile.OnDestruction -= OnNetworkProjectileDestroyed;
             ForgetShadowProjectile(projectile);
             RetireHostProjectileReflection(projectile);
             ForgetLocalPlayerShot(projectile);
