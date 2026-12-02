@@ -65,7 +65,27 @@ namespace EtgMultiplayer
         private int manualPeer;
         private void SendWorldPacket(byte[] packet, int unused) { }
         private readonly Queue<byte[]> broadcast = new Queue<byte[]>();
-        private void BroadcastWorldPacket(byte[] packet) { broadcast.Enqueue(packet); }
+        private void BroadcastWorldPacket(byte[] packet)
+        {
+#if ROOM_STATE_SCRATCH
+            if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)
+            {
+                gunSoulReset.packets.Add(packet);
+                return;
+            }
+#endif
+            broadcast.Enqueue((byte[])packet.Clone());
+        }
+#if ROOM_STATE_SCRATCH
+        private sealed class ResetFrame { public byte phase; }
+        private sealed class GunSoulResetPlan
+        {
+            public bool worldStarted;
+            public readonly ResetFrame frame = new ResetFrame();
+            public readonly List<byte[]> packets = new List<byte[]>();
+        }
+        private GunSoulResetPlan gunSoulReset;
+#endif
         private void ObserveNetworkRooms() { } // The explicit synthetic entry below supplies the observed room.
         private void ObserveRemoteRoomEntriesOnClient() { }
         private void TickDrillRooms() { }
@@ -125,6 +145,62 @@ namespace EtgMultiplayer
                 Check(client.IsSealed == host.WillSealOnEntry(), "entry with known state " + shape + " live=" + live);
             }
         }
+
+#if ROOM_STATE_SCRATCH
+        private static void RoomStateScratchCases()
+        {
+            var world = new DoorWorld(true, false, true);
+            var plugin = world.plugin;
+            List<RoomHandler> rooms = world.gm.Dungeon.data.rooms;
+            world.room.area.basePosition = new IntVector2(123, 321);
+            plugin.remoteEntryDoorRevisions[world.room] = 47;
+            world.room.actors.Add(new AIActor());
+            byte[] owned = plugin.BuildRoomStatePacket(rooms, 0, 1, 7);
+            byte[] borrowed = plugin.BuildRoomStatePacket(rooms, 0, 1, 8, true);
+            byte[] borrowedAgain = plugin.BuildRoomStatePacket(rooms, 0, 1, 9, true);
+            Check(Object.ReferenceEquals(borrowed, borrowedAgain) && !Object.ReferenceEquals(owned, borrowed)
+                && BitConverter.ToUInt32(owned, 8) == 7 && BitConverter.ToUInt32(borrowedAgain, 8) == 9,
+                "only synchronous room publications reuse the exact-sized buffer");
+            Check(borrowedAgain.Length == 20 && borrowedAgain[4] == MsgRoomState && borrowedAgain[5] == 0
+                && borrowedAgain[6] == 1 && BitConverter.ToInt16(borrowedAgain, 12) == 123
+                && BitConverter.ToInt16(borrowedAgain, 14) == 321 && borrowedAgain[17] == 47
+                && BitConverter.ToUInt16(borrowedAgain, 18) == 1, "room buffer preserves the record layout");
+
+            plugin.gunSoulReset = new GunSoulResetPlan { worldStarted = true };
+            world.Use(); plugin.TickNetworkRooms(0.36f); plugin.TickNetworkRooms(0.36f);
+            List<byte[]> held = plugin.gunSoulReset.packets;
+            Check(held.Count == 2 && !Object.ReferenceEquals(held[0], held[1])
+                && BitConverter.ToUInt32(held[0], 8) == 1 && BitConverter.ToUInt32(held[1], 8) == 2,
+                "Gun Soul queue retains independent periodic room packets");
+            plugin.gunSoulReset.frame.phase = 3;
+            plugin.TickNetworkRooms(0.36f);
+            Check(BitConverter.ToUInt32(held[0], 8) == 1 && BitConverter.ToUInt32(held[1], 8) == 2,
+                "post-release reuse preserves both deferred packets");
+
+            var client = new DoorWorld(false, true, true).plugin;
+            int key = NetworkRoomKey(world.room.area.basePosition);
+            client.HandleRoomState(owned);
+            NetworkRoom prior = client.networkRooms[key];
+            borrowedAgain = plugin.BuildRoomStatePacket(rooms, 0, 1, 9, true);
+            client.HandleRoomState(borrowedAgain);
+            Check(prior.sequence == 7 && client.networkRooms[key].sequence == 9
+                && !Object.ReferenceEquals(prior, client.networkRooms[key]), "published room snapshots own their records");
+            rooms.Add(world.room);
+            client.HandleRoomState(plugin.BuildRoomStatePacket(rooms, 0, 2, 10));
+            Check(client.networkRooms[key].sequence == 9, "duplicate room rejects the complete packet");
+            client.HandleRoomState(plugin.BuildRoomStatePacket(rooms, 0, 1, 11));
+            Check(client.networkRooms[key].sequence == 11 && client.roomStateIncoming.Count == 0,
+                "a rejected room packet leaves no scratch records in the next receive");
+        }
+
+        public static int RunRoomStateScratchCases()
+        {
+            checks = failures = 0;
+            RoomStateScratchCases();
+            Console.WriteLine("ROOM-STATE-SCRATCH checks=" + checks + " failures=" + failures);
+            return failures;
+        }
+#endif
 
         // Alternate two isolated room worlds; relay only packets actually broadcast by the producer.
         private sealed class DoorWorld
@@ -285,6 +361,9 @@ namespace EtgMultiplayer
         public static int RunSealCases()
         {
             PredictionCases(); ProducedDoorCases(); EntryAndSnapshotCases(); DelayedClientSealCases();
+#if ROOM_STATE_SCRATCH
+            RoomStateScratchCases();
+#endif
             Console.WriteLine("ROOM-ENTRY-SEAL checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures;
         }

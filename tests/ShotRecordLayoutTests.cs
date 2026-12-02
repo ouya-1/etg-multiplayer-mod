@@ -58,40 +58,72 @@ namespace EtgMultiplayer
         private const int ProjectileHeaderSize=16,ProjectileRecordSize=52,ProjectileSourceOffset=12,MaxProjectileSnapshotRecords=22;
         private const byte MsgProjectileSnapshot=0x30,ProtocolRevision=255;
         private const uint Magic=0x4D475445; private uint projectileSequence;
+#if PROJECTILE_REUSE
+        private readonly byte[][] projectileChunks = new byte[23][];
+        private readonly byte[][] packedProjectileChunks = new byte[291][];
+        private readonly bool IsClient = false;
+        private sealed class ResetFrame { public int phase; }
+        private sealed class ResetPlan { public bool worldStarted = true; public readonly ResetFrame frame = new ResetFrame(); }
+        private ResetPlan gunSoulReset;
+        private byte[] published;
+        private bool BroadcastWorldPacket(byte[] packet) { published = packet; return true; }
+#else
         private readonly byte[][] perfArmsProjectileChunks = new byte[23][];
         private byte[] published;
         private void BroadcastWorldPacket(byte[] p) { published=p; }
-        internal static byte[] Exercise(int mask)
+#endif
+        internal static byte[] Exercise(int mask, int count = 22)
         {
             var f=new WriterFixture(); var states=new List<NetworkProjectile>();
-            for (int i=1;i<=22;i++) {
+            for (int i=1;i<=count;i++) {
                 float[] v=Enumerable.Range(0,13).Select(col=>(float)(((mask>>col)&1)*i)).ToArray();
                 states.Add(new NetworkProjectile {id=(uint)(v[0]+1),owner=(int)v[1],template=(ushort)v[2],position=new Pair(v[3],v[4]),
                     velocity=new Pair(v[5],v[6]),damage=v[7],damageTypes=(int)v[8],spriteId=(ushort)v[9],scale=new Pair(v[10],v[11]),stoppingTrailLifetime=v[12]});
             }
-            f.BroadcastProjectileChunk(states,0,22,330); byte[] first=f.published; byte[] saved=(byte[])first.Clone();
+            f.BroadcastProjectileChunk(states,0,count,330); byte[] first=f.published; byte[] saved=(byte[])first.Clone();
             var alloc=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread"));
-            for(int i=0;i<40;i++) f.BroadcastProjectileChunk(states,0,22,330);
-            long from=alloc(); for(int i=0;i<4000;i++) f.BroadcastProjectileChunk(states,0,22,330); long bytes=(alloc()-from)/4000;
-            if (bytes > f.published.Length + 64 || !first.SequenceEqual(saved) || ReferenceEquals(first,f.published)) throw new Exception("writer packet-only allocation/ownership: "+bytes);
-            Console.WriteLine("WRITER n=22 mask={0:X} bytes={1} allocated={2}",mask, f.published.Length,bytes);
-#if SHORT_RECORDS
-            if ((f.published[6] >= 128) != (mask != 0x1fff)) throw new Exception("wrong writer mode");
+            for(int i=0;i<40;i++) f.BroadcastProjectileChunk(states,0,count,330);
+            long from=alloc(); for(int i=0;i<4000;i++) f.BroadcastProjectileChunk(states,0,count,330); long allocated=alloc()-from;
+#if PROJECTILE_REUSE
+            if (allocated != 0 || !ReferenceEquals(first, f.published)) throw new Exception("warm writer scratch reuse: " + allocated);
+            f.gunSoulReset = new ResetPlan();
+            f.BroadcastProjectileChunk(states, 0, count, 900);
+            byte[] deferred = f.published, deferredCopy = (byte[])deferred.Clone();
+            f.BroadcastProjectileChunk(states, 0, count, 901);
+            if (!deferred.SequenceEqual(deferredCopy) || ReferenceEquals(deferred, f.published)) throw new Exception("deferred writer ownership");
+#else
+            if (allocated / 4000 > f.published.Length + 64 || !first.SequenceEqual(saved) || ReferenceEquals(first,f.published)) throw new Exception("writer packet-only allocation/ownership: "+allocated);
 #endif
-            RealPlayProbe.Replay(first,states.Select(s=>s.id).ToArray());
-            return first;
+            Console.WriteLine("WRITER n={0} mask={1:X} bytes={2} allocated={3}",count,mask, f.published.Length,allocated/4000);
+#if SHORT_RECORDS
+            if ((f.published[6] >= 128) != (count >= 4 && mask != 0x1fff)) throw new Exception("wrong writer mode");
+#endif
+            RealPlayProbe.Replay(saved,states.Select(s=>s.id).ToArray());
+            return saved;
         }
     }
+#if !CURRENT_SHOT_FIXTURE
     // Render sink only; this fixture measures records, not Unity sprite meshes.
     internal sealed class ReplaySpriteMesh { public void Apply(UnityEngine.tk2dBaseSprite sprite, bool flip) { } }
+#endif
     internal class ShotLayoutRunner { public static int Main() { return EtgMultiplayerPlugin.CheckShotLayout(); } }
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgPlayerState = 1, MsgProjectileSnapshot = 0x30, MsgGoopOps = 0x48,
             MsgGoopBaselineBegin = 0x4D, MsgGoopChunk = 0x4E, MsgGoopBaselineEnd = 0x4F, MsgPlayerViewport = 0x7B, MsgEnemyDeath = 0x1A;
         private const byte MsgWorldEnvelope = WireProtocol.MsgWorldEnvelope, MsgEnemyRemove = 0x11;
+#if CURRENT_SHOT_FIXTURE
+        private readonly byte[][] envelopeBorrowBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
+        private readonly StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch =
+            new StateFrameCoalesceWire.CoalescedSubPacket[StateFrameCoalesceWire.MaxSubPackets];
+        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection)
+        { throw new Exception("unexpected coalesced sender lookup"); }
+        private void DispatchStateCoalescedBatch(byte[] packet, PeerHandle source, bool isClient, int count)
+        { throw new Exception("unexpected coalesced dispatch"); }
+#else
         private float replicaPresentationTime = -1f;
         private readonly Dictionary<int,RemoteGunVisual> remoteSecondaryGunVisuals = new Dictionary<int,RemoteGunVisual>();
+#endif
         private const int ProjectileRecordSize = 52;
         private long envelopeRejects, envelopeSessionRejects, wireSessionRejects, envelopeFloorRejects, envSrcMismatch,
             envChunkEpochRejectsEver, envBeginEpochRejectsEver, envEndEpochRejectsEver, envDeathEpochRejectsEver,
@@ -252,6 +284,11 @@ namespace EtgMultiplayer
                 RealPlayProbe.Replay(endpoint.receivedInner,Enumerable.Range(2,22).Select(id=>(uint)id).ToArray());
             }
             WriterFixture.Exercise(0xfff); WriterFixture.Exercise(0x1fff); WriterFixture.Exercise(0);
+#if PROJECTILE_REUSE
+            WriterFixture.Exercise(0x79, 1);
+            WriterFixture.Exercise(0x79, 3);
+            WriterFixture.Exercise(0x79, 4);
+#endif
             Console.WriteLine("FOUR_PLAYER 0x77_uplink={0} relay_two={1} host_local_three={2} synthetic_0x30_three={3} sum={4}",
                 up.Length,relayBytes,localBytes,3*enemy.Length,up.Length+relayBytes+localBytes+3*enemy.Length);
 #if SHORT_RECORDS

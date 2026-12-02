@@ -17,7 +17,7 @@ $diagnostics = @('occDiagRoomBlack','occDiagRoomMapped','occDiagRooms','roomEven
     'viewportRejectLogAt','viewportGateLogAt','environmentLogLast','chestCarryLogLast')
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $projection -Usings @('Dungeonator') -Members @{
     'EtgMultiplayerMod.cs' = @('enemyBodyDiagReported','Magic','MsgEnemySnap','enemySnapBatchSeq','snapChunksSent',
-        'NextEnemySnapSeq','BroadcastEnemySnapshotChunk')
+        'NextEnemySnapSeq','BroadcastEnemySnapshotChunk','?enemySnapshotBuffers')
     'EtgMultiplayerIdentity.cs' = @('ProtocolRevision')
     'EtgMultiplayerPlayerProjectileTargets.cs' = @('playerProjectileTargets','playerMeleeTargets')
     'EtgMultiplayerCompanionTargets.cs' = @('companionTargets')

@@ -277,7 +277,7 @@ namespace EtgMultiplayer
         }
         private void SpawnRemoteFireCasing(PlayerShot shot) { casings++; if (onCasing != null) onCasing(); }
         private void SendTo(byte[] data, PeerHandle target)
-        { sent.Add(new Sent { data = data, target = target }); if (onSend != null) onSend(); }
+        { sent.Add(new Sent { data = (byte[])data.Clone(), target = target }); if (onSend != null) onSend(); }
         private SendResult TrySendTo(byte[] data, PeerHandle target)
         { SendTo(data, target); return SendResult.Sent; }
         private void BroadcastPacket(byte[] data)

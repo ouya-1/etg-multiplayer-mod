@@ -78,6 +78,9 @@ foreach ($file in @($members.Keys)) {
         $sourceText = $sourceText -join "`n"
     } else { $sourceText = [IO.File]::ReadAllText((Join-Path $source $file)) }
     if ($file -eq 'EtgMultiplayerPickups.cs') {
+        if ($sourceText.Contains('private readonly List<NetPickup> scratchPickupSnapshot')) {
+            $members[$file] += 'scratchPickupSnapshot'
+        }
         if ($sourceText.Contains('class DropReceiptWindow')) {
             $members[$file] += @('DropReceiptWindow', 'DropReceiptWindowSize', 'dropReceiptWindows', 'PickupOutstandingCapacity',
                 'PickupGrantJournalCapacity', 'pickupOutcomeCapacityBlocked')

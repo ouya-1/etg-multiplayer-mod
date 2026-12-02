@@ -177,11 +177,11 @@ namespace EtgMultiplayer
             return SourceClock.ToMillis(Time.unscaledTime);
         }
 
-        private byte[] BuildPlayerShotHeader(byte type, int count, int recordSize, uint sourceMillis)
+        private byte[] BuildPlayerShotHeader(byte type, int count, int recordSize, uint sourceMillis, byte[] packet = null)
         {
             if (!PrepareLocalPlayerShotOwner() || count <= 0
                 || count > (type == MsgPlayerShotEnds ? 240 : 20)) return null;
-            byte[] packet = new byte[PlayerShotHeaderSize + count * recordSize];
+            if (packet == null) packet = new byte[PlayerShotHeaderSize + count * recordSize];
             // #300 P0-W1：24B 包头布局不变（magic+0/type+4/slot+5/count+6/rev+7/sequence+8/
             // floor+12/binding+16/sourceMillis+20）；5 个 32 位字段默认手写小端直写，
             // bit16 下逐字保留旧 BitConverter 路径。单字节字段两条路径共用。
@@ -202,14 +202,14 @@ namespace EtgMultiplayer
             return packet;
         }
 
-        private byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease expected)
+        private byte[] BuildPlayerShotEndsPacket(List<uint> ends, PlayerShotOwnerLease expected, byte[] packet = null)
         {
             if (expected == null || !ReferenceEquals(expected, localPlayerShotOwner)) return null;
             // 0x78 同 24B 头：该字段是结束批构建时的源时刻（诊断/保序），收端不用于插值。
-            byte[] packet = BuildPlayerShotHeader(MsgPlayerShotEnds, ends.Count, 4, SourceMillisNow());
+            packet = BuildPlayerShotHeader(MsgPlayerShotEnds, ends.Count, 4, SourceMillisNow(), packet);
             if (packet == null || !ReferenceEquals(expected, localPlayerShotOwner)) return null;
             for (int i = 0; i < ends.Count; i++)
-                Array.Copy(BitConverter.GetBytes(ends[i]), 0, packet, PlayerShotHeaderSize + i * 4, 4);
+                ProjectileWire.WriteUInt32(packet, PlayerShotHeaderSize + i * 4, ends[i]);
             return packet;
         }
 

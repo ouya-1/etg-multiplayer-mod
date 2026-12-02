@@ -55,6 +55,8 @@ foreach ($file in $members.Keys) {
     }
 }
 $mod = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))
+$clearReadiness = [regex]::Match($mod, '(?ms)^        private void ClearEnemyDummiesRoomCache\(\)\r?\n        \{.*?^        \}')
+if ($clearReadiness.Success) { $pieces.Add($clearReadiness.Value) }
 $readinessFields = [regex]::Matches($mod, '(?m)^        private (?:int enemyDummiesFrame|RoomHandler enemyDummiesRoom|List<RoomHandler> enemyDummiesRooms|bool canCreateEnemyDummiesThisFrame)\b[^;]*;')
 if ($readinessFields.Count -ne 4) { throw 'Enemy readiness cache fields missing.' }
 foreach ($field in $readinessFields) { $pieces.Add($field.Value) }

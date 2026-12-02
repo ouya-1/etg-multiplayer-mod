@@ -32,6 +32,11 @@ namespace EtgMultiplayer
         private readonly List<BirthBatchMember> birthBatchMembers = new List<BirthBatchMember>();
         private readonly List<BirthBatchMember> scratchBirthBatchMembers = new List<BirthBatchMember>();
         private readonly byte[] birthGroupSealScratch = new byte[BirthGroupPolicy.SealPacketSize];
+        private readonly byte[][] projectileChunks = new byte[MaxProjectileSnapshotRecords + 1][];
+        private bool IsClient { get { return false; } }
+        private sealed class ResetFrame { public int phase; }
+        private sealed class ResetPlan { public bool worldStarted = true; public readonly ResetFrame frame = new ResetFrame(); }
+        private ResetPlan gunSoulReset;
         private uint projectileSequence;
         private long birthGroupBatchesSent, birthGroupMembersSent, birthGroupPacketsSent;
         private long birthGroupSealsSent, birthGroupBytesSent, birthGroupMaxBatch;
@@ -44,13 +49,14 @@ namespace EtgMultiplayer
 
         private bool BroadcastWorldPacket(byte[] packet)
         {
-            sentPackets.Add((byte[])packet.Clone());
+            sentPackets.Add(gunSoulReset == null ? (byte[])packet.Clone() : packet);
             return true;
         }
 
         private void ResetHarness()
         {
             birthGroupOff = false;
+            gunSoulReset = null;
             hostProjectiles.Clear();
             birthBatchPlan.Reset();
             birthBatchMembers.Clear();
@@ -229,6 +235,37 @@ namespace EtgMultiplayer
                 ledger.NoteGroupFinished(5000u);
                 return ledger.MissingMembers == 1;
             });
+
+#if PROJECTILE_REUSE
+            Case("F6-deferred-chunks-and-seals-own-their-bytes-in-assembly-order", delegate
+            {
+                host.ResetHarness();
+                host.gunSoulReset = new ResetPlan();
+                for (uint id = 1; id <= 45; id++) host.AddBatchMember(id, 7000u);
+                if (!host.FlushBirthGroupBatch(false)) return false;
+                for (uint id = 101; id <= 145; id++) host.AddBatchMember(id, 7100u);
+                if (!host.FlushBirthGroupBatch(false) || host.sentPackets.Count != 8) return false;
+                for (int group = 0; group < 2; group++)
+                {
+                    uint id = (uint)(1 + group * 100), key = (uint)(7000 + group * 100);
+                    for (int chunk = 0; chunk < 3; chunk++)
+                    {
+                        byte[] packet = host.sentPackets[group * 4 + chunk];
+                        int count = chunk == 2 ? 1 : 22;
+                        if (packet.Length != 16 + count * 52 || packet[6] != count
+                            || BitConverter.ToUInt32(packet, 8) != 1 + group * 3 + chunk
+                            || BitConverter.ToUInt32(packet, 12) != key) return false;
+                        for (int row = 0; row < count; row++)
+                            if (BitConverter.ToUInt32(packet, 16 + row * 52) != id++) return false;
+                    }
+                    uint sealKey;
+                    int sealTotal;
+                    if (!BirthGroupPolicy.TryDecodeSeal(host.sentPackets[group * 4 + 3], ProtocolRevision,
+                        out sealKey, out sealTotal) || sealKey != key || sealTotal != 45) return false;
+                }
+                return true;
+            });
+#endif
 
             Console.WriteLine("BIRTH-GROUP-FLUSH-SEAL checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;

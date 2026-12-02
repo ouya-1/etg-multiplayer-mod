@@ -42,6 +42,8 @@ namespace EtgMultiplayer
         private readonly HashSet<RoomHandler> scratchEnteredRooms = new HashSet<RoomHandler>();
         private readonly List<RoomHandler> scratchRoomList = new List<RoomHandler>();
         private readonly List<int> scratchRoomSlots = new List<int>();
+        private readonly Dictionary<int, byte[]> roomStateSendBuffers = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, NetworkRoom> roomStateIncoming = new Dictionary<int, NetworkRoom>();
         private uint roomStateSequence;
         private float roomStateTimer;
         private float roomObservationTimer;
@@ -732,20 +734,27 @@ namespace EtgMultiplayer
             return live;
         }
 
-        private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence)
+        private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence,
+            bool reuseBuffer = false)
         {
-            byte[] packet = new byte[12 + count * RoomRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            int length = 12 + count * RoomRecordSize;
+            byte[] packet;
+            if (!reuseBuffer || (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3))
+                packet = new byte[length];
+            else if (!roomStateSendBuffers.TryGetValue(length, out packet))
+                roomStateSendBuffers[length] = packet = new byte[length];
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgRoomState;
+            packet[5] = 0;
             packet[6] = (byte)count;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            ProjectileWire.WriteUInt32(packet, 8, sequence);
             for (int i = 0; i < count; i++)
             {
                 RoomHandler room = rooms[start + i];
                 int offset = 12 + i * RoomRecordSize;
-                Array.Copy(BitConverter.GetBytes((short)room.area.basePosition.x), 0, packet, offset, 2);
-                Array.Copy(BitConverter.GetBytes((short)room.area.basePosition.y), 0, packet, offset + 2, 2);
+                ProjectileWire.WriteUInt16(packet, offset, unchecked((ushort)room.area.basePosition.x));
+                ProjectileWire.WriteUInt16(packet, offset + 2, unchecked((ushort)room.area.basePosition.y));
                 packet[offset + 4] = (byte)((room.IsSealed ? 1 : 0)
                     | (room.visibility != RoomHandler.VisibilityStatus.OBSCURED ? 2 : 0)
                     | (room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All) ? 4 : 0)
@@ -759,7 +768,7 @@ namespace EtgMultiplayer
                 // raw count the occupant of a cleared room could never reopen it.
                 int enemies = Math.Min(65535, room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear));
                 if (enemies > 0) enemies = Math.Min(65535, LiveRoomClearEnemies(room));
-                Array.Copy(BitConverter.GetBytes((ushort)enemies), 0, packet, offset + 6, 2);
+                ProjectileWire.WriteUInt16(packet, offset + 6, (ushort)enemies);
             }
             return packet;
         }
@@ -767,7 +776,7 @@ namespace EtgMultiplayer
         private void PublishNetworkRoom(RoomHandler room)
         {
             if (IsClient || !hosting || !sessionStarted || room == null || !CanCreateEnemyDummies()) return;
-            byte[] packet = BuildRoomStatePacket(new List<RoomHandler> { room }, 0, 1, roomStateSequence + 1);
+            byte[] packet = BuildRoomStatePacket(new List<RoomHandler> { room }, 0, 1, roomStateSequence + 1, true);
             int key = NetworkRoomKey(room.area.basePosition);
             int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
             int previous;
@@ -782,7 +791,8 @@ namespace EtgMultiplayer
         {
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (sequence == 0) return;
-            Dictionary<int, NetworkRoom> incoming = new Dictionary<int, NetworkRoom>();
+            Dictionary<int, NetworkRoom> incoming = roomStateIncoming;
+            incoming.Clear();
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = 12 + i * RoomRecordSize;
@@ -793,7 +803,11 @@ namespace EtgMultiplayer
                 room.enemies = BitConverter.ToUInt16(packet, offset + 6);
                 room.sequence = sequence;
                 int key = NetworkRoomKey(room.origin);
-                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~63) != 0 || incoming.ContainsKey(key)) return;
+                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~63) != 0 || incoming.ContainsKey(key))
+                {
+                    incoming.Clear();
+                    return;
+                }
                 incoming[key] = room;
             }
             if (!IsClient)
@@ -811,6 +825,7 @@ namespace EtgMultiplayer
                         }
                     }
                 }
+                incoming.Clear();
                 return;
             }
             foreach (KeyValuePair<int, NetworkRoom> pair in incoming)
@@ -823,6 +838,7 @@ namespace EtgMultiplayer
                     if (pair.Value.enemies > 0) GetClientRoomClearWitness(pair.Key).seenEnemyCount = true;
                 }
             }
+            incoming.Clear();
         }
 
         private ClientRoomClearWitness GetClientRoomClearWitness(int key)
@@ -938,7 +954,7 @@ namespace EtgMultiplayer
                     List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
                     uint sequence = ++roomStateSequence;
                     for (int i = 0; i < rooms.Count; i += 128)
-                        BroadcastWorldPacket(BuildRoomStatePacket(rooms, i, Math.Min(128, rooms.Count - i), sequence));
+                        BroadcastWorldPacket(BuildRoomStatePacket(rooms, i, Math.Min(128, rooms.Count - i), sequence, true));
                 }
                 return;
             }
@@ -950,7 +966,7 @@ namespace EtgMultiplayer
                 List<RoomHandler> rooms = gm.Dungeon.data.rooms;
                 uint sequence = ++roomStateSequence;
                 for (int index = 0; index < rooms.Count; index += 128)
-                    SendWorldPacket(BuildRoomStatePacket(rooms, index, Math.Min(128, rooms.Count - index), sequence), manualPeer);
+                    SendWorldPacket(BuildRoomStatePacket(rooms, index, Math.Min(128, rooms.Count - index), sequence, true), manualPeer);
             }
             roomObservationTimer -= dt;
             if (roomObservationTimer <= 0f)
@@ -1073,6 +1089,8 @@ namespace EtgMultiplayer
             pendingClientRoomEntry = null;
             lastClientDoorState = null;
             networkRooms.Clear();
+            roomStateIncoming.Clear();
+            roomStateSendBuffers.Clear();
             remoteEntryDoorRevisions.Clear();
             publishedRoomSignatures.Clear();
             observedPlayerRooms.Clear();

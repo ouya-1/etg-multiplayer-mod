@@ -16,7 +16,7 @@ $product = Join-Path $out 'Combat.cs'
     'EtgMultiplayerMasteryHiddenFloor.cs' = @('BombCompanionAppProjectileTranspiler','BombCompanionAppRetireProjectile','RetireBombCompanionAppProjectiles')
     'EtgMultiplayerProjectiles.cs' = @('watchedProjectiles','WatchProjectile','OnNetworkProjectileDestroyed','OnWatchedProjectileDestroying')
     'EtgMultiplayerCompatShadowGuns.cs' = @('firedShotSources','ForgetFiredShot')
-    'EtgMultiplayerRooms.cs' = @('RoomRecordSize','NetworkRoom','networkRooms','NetworkRoomKey','ClientRoomClearWitness',
+    'EtgMultiplayerRooms.cs' = @('RoomRecordSize','NetworkRoom','networkRooms','?roomStateIncoming','NetworkRoomKey','ClientRoomClearWitness',
         'clientRoomClearWitnesses','clientRoomClearEnemyRooms','HandleRoomState','GetClientRoomClearWitness',
         'NoteClientRoomClearBirth','NoteClientRoomClearTerminal','ConsumeClientRoomClear')
     'EtgMultiplayerCombat.cs' = @('NativeCombatOwner','nativeCombatOwner','nativeCombatDeathOwners','LocalCombatOwnerSlot','CaptureNativeCombatOwner',

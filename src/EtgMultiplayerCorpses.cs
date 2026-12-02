@@ -50,6 +50,8 @@ namespace EtgMultiplayer
         private const int CorpseRecordSize = 6;
         private const int CorpseMaxRecordsPerPacket = 60;
         private const int CorpseRemovalMaxPerPacket = 120;
+        private static readonly int CorpseStateSendLimit = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize), CorpseMaxRecordsPerPacket);
+        private static readonly int CorpseRemovalSendLimit = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / 2), CorpseRemovalMaxPerPacket);
         private const float CorpseSendInterval = 0.1f;
         private const float CorpsePositionScale = 10f;   // 0.1 单位分辨率
         private const float CorpseMotionEpsilon = 0.02f; // 位移 > 2cm 才算"在动"
@@ -82,6 +84,10 @@ namespace EtgMultiplayer
         private readonly List<int> corpseRemoveScratch = new List<int>();
         private readonly List<CorpseRemoval> corpseRemovalJournal = new List<CorpseRemoval>();
         private readonly List<ushort> corpseRemoveIdScratch = new List<ushort>();
+        private readonly byte[] corpseStateScratch = NewCorpseStatePacket();
+        private readonly byte[][] corpseStatePacketScratch = new byte[CorpseStateSendLimit + 1][];
+        private readonly byte[][] corpseRemovalPacketScratch = new byte[CorpseRemovalSendLimit + 1][];
+        private readonly byte[] corpseKickPacketScratch = new byte[8 + CorpseKickRecordSize];
         private readonly Dictionary<int, Vector2> corpseLastSample = new Dictionary<int, Vector2>();
         private readonly List<GameObject> corpseScan = new List<GameObject>();
         private readonly HashSet<int> corpseScanInstances = new HashSet<int>();
@@ -276,8 +282,7 @@ namespace EtgMultiplayer
             }
 
             // 受接收端上限（CorpseMaxRecordsPerPacket = 60）与负载预算共同约束，(byte)count 恒 <= 60。
-            int maxRecords = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize), CorpseMaxRecordsPerPacket);
-            byte[] packet = null;
+            byte[] packet = corpseStateScratch;
             int count = 0;
             try
             {
@@ -294,31 +299,23 @@ namespace EtgMultiplayer
                     bool moved = !corpseLastSample.TryGetValue(instance, out last)
                         || (at - last).sqrMagnitude > CorpseMotionEpsilon * CorpseMotionEpsilon;
                     if (!moved) { corpseSamplesSkipped++; continue; }
-                    if (packet == null) packet = NewCorpseStatePacket();
-                    if (count >= maxRecords)
+                    if (count >= CorpseStateSendLimit)
                     {
-                        packet[6] = (byte)count;
-                        if (BroadcastWorldPacket(ResizeCorpsePacket(packet, count))) corpseRecordsSent += count;
-                        maxRecords = -1; // 标记：本 tick 已满一包，剩下的下个 tick 继续
-                        packet = null;
+                        SendCorpseStatePacket(count);
                         count = 0;
                         break;
                     }
                     int off = 8 + count * CorpseRecordSize;
-                    Array.Copy(BitConverter.GetBytes(entityId), 0, packet, off, 2);
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.x)), 0, packet, off + 2, 2);
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.y)), 0, packet, off + 4, 2);
+                    ProjectileWire.WriteUInt16(packet, off, entityId);
+                    ProjectileWire.WriteUInt16(packet, off + 2, unchecked((ushort)QuantiseCorpsePosition(at.x)));
+                    ProjectileWire.WriteUInt16(packet, off + 4, unchecked((ushort)QuantiseCorpsePosition(at.y)));
                     corpseLastSample[instance] = at;
                     count++;
                     corpseSamplesSent++;
                 }
             }
             catch (Exception) { }
-            if (packet != null && count > 0)
-            {
-                packet[6] = (byte)count;
-                if (BroadcastWorldPacket(ResizeCorpsePacket(packet, count))) corpseRecordsSent += count;
-            }
+            if (count > 0) SendCorpseStatePacket(count);
         }
 
         // #412：`CorpseObject == null` 的敌人（bundle 里 261 具中有 113 具）原生根本不建尸体，
@@ -337,10 +334,9 @@ namespace EtgMultiplayer
         // 单独每帧调用：这一路的速度远高于尸体（单帧约 1 单位），10 Hz 不够。
         private void SendDyingBodyPositions()
         {
-            byte[] packet = null;
+            byte[] packet = corpseStateScratch;
             int count = 0;
             // 受接收端上限（CorpseMaxRecordsPerPacket = 60）与负载预算共同约束，(byte)count 恒 <= 60。
-            int maxRecords = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize), CorpseMaxRecordsPerPacket);
             foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
             {
                 AIActor dying = pair.Value != null ? pair.Value.actor : null;
@@ -352,29 +348,20 @@ namespace EtgMultiplayer
                 bool moved = !corpseDyingLastSample.TryGetValue(dyingId, out last)
                     || (at - last).sqrMagnitude > CorpseMotionEpsilon * CorpseMotionEpsilon;
                 if (!moved) continue;
-                if (packet == null || count >= maxRecords)
+                if (count >= CorpseStateSendLimit)
                 {
-                    if (packet != null && count > 0)
-                    {
-                        packet[6] = (byte)count;
-                        if (BroadcastWorldPacket(ResizeCorpsePacket(packet, count))) corpseRecordsSent += count;
-                    }
-                    packet = NewCorpseStatePacket();
+                    SendCorpseStatePacket(count);
                     count = 0;
                 }
                 int off = 8 + count * CorpseRecordSize;
-                Array.Copy(BitConverter.GetBytes(dyingId), 0, packet, off, 2);
-                Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.x)), 0, packet, off + 2, 2);
-                Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.y)), 0, packet, off + 4, 2);
+                ProjectileWire.WriteUInt16(packet, off, dyingId);
+                ProjectileWire.WriteUInt16(packet, off + 2, unchecked((ushort)QuantiseCorpsePosition(at.x)));
+                ProjectileWire.WriteUInt16(packet, off + 4, unchecked((ushort)QuantiseCorpsePosition(at.y)));
                 corpseDyingLastSample[dyingId] = at;
                 count++;
                 corpseDyingSamplesSent++;
             }
-            if (packet != null && count > 0)
-            {
-                packet[6] = (byte)count;
-                if (BroadcastWorldPacket(ResizeCorpsePacket(packet, count))) corpseRecordsSent += count;
-            }
+            if (count > 0) SendCorpseStatePacket(count);
         }
 
         private void FillCorpseScan()
@@ -424,19 +411,22 @@ namespace EtgMultiplayer
         private int SendCorpseRemovalIds(List<ushort> ids)
         {
             // 受接收端上限（CorpseRemovalMaxPerPacket = 120）与负载预算共同约束，(byte)count 恒 <= 120（不会发生 byte 截断）。
-            int maxRecords = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / 2), CorpseRemovalMaxPerPacket);
             int start = 0;
             int total = 0;
             while (start < ids.Count)
             {
-                int count = Math.Min(maxRecords, ids.Count - start);
-                byte[] packet = new byte[8 + 2 * count];
-                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
-                packet[4] = MsgCorpseRemove;
-                packet[6] = (byte)count;
-                packet[7] = ProtocolRevision;
+                int count = Math.Min(CorpseRemovalSendLimit, ids.Count - start);
+                byte[] packet = corpseRemovalPacketScratch[count];
+                if (packet == null)
+                {
+                    packet = corpseRemovalPacketScratch[count] = new byte[8 + 2 * count];
+                    ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
+                    packet[4] = MsgCorpseRemove;
+                    packet[6] = (byte)count;
+                    packet[7] = ProtocolRevision;
+                }
                 for (int i = 0; i < count; i++)
-                    Array.Copy(BitConverter.GetBytes(ids[start + i]), 0, packet, 8 + 2 * i, 2);
+                    ProjectileWire.WriteUInt16(packet, 8 + 2 * i, ids[start + i]);
                 BroadcastWorldPacket(packet);
                 total += count;
                 start += count;
@@ -468,20 +458,25 @@ namespace EtgMultiplayer
 
         private static byte[] NewCorpseStatePacket()
         {
-            int capacity = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize), CorpseMaxRecordsPerPacket);
-            byte[] packet = new byte[8 + capacity * CorpseRecordSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            byte[] packet = new byte[8 + CorpseStateSendLimit * CorpseRecordSize];
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = MsgCorpseState;
             packet[7] = ProtocolRevision;
             return packet;
         }
 
-        private static byte[] ResizeCorpsePacket(byte[] packet, int count)
+        private void SendCorpseStatePacket(int count)
         {
-            if (packet.Length == 8 + count * CorpseRecordSize) return packet;
-            byte[] exact = new byte[8 + count * CorpseRecordSize];
-            Array.Copy(packet, 0, exact, 0, exact.Length);
-            return exact;
+            byte[] packet = corpseStateScratch;
+            packet[6] = (byte)count;
+            if (count != CorpseStateSendLimit)
+            {
+                byte[] exact = corpseStatePacketScratch[count];
+                if (exact == null) exact = corpseStatePacketScratch[count] = new byte[8 + count * CorpseRecordSize];
+                Buffer.BlockCopy(packet, 0, exact, 0, exact.Length);
+                packet = exact;
+            }
+            if (BroadcastWorldPacket(packet)) corpseRecordsSent += count;
         }
 
         // 补射方向：0.01 单位一档（方向向量本身是单位级，±320 足够覆盖一屏内的敌人）。
@@ -629,17 +624,17 @@ namespace EtgMultiplayer
             float speed = velocity.magnitude;
             if (speed < 0.05f) return false;
             if (speed > CorpseKickMaxSpeed) velocity = velocity * (CorpseKickMaxSpeed / speed);
-            byte[] packet = new byte[8 + CorpseKickRecordSize];
+            byte[] packet = corpseKickPacketScratch;
             try
             {
-                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+                ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
                 packet[4] = MsgCorpseKick;
                 packet[5] = mySlot;
                 packet[6] = 1;
                 packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes((ushort)entityId), 0, packet, 8, 2);
-                Array.Copy(BitConverter.GetBytes(QuantiseCorpseVelocity(velocity.x)), 0, packet, 10, 2);
-                Array.Copy(BitConverter.GetBytes(QuantiseCorpseVelocity(velocity.y)), 0, packet, 12, 2);
+                ProjectileWire.WriteUInt16(packet, 8, (ushort)entityId);
+                ProjectileWire.WriteUInt16(packet, 10, unchecked((ushort)QuantiseCorpseVelocity(velocity.x)));
+                ProjectileWire.WriteUInt16(packet, 12, unchecked((ushort)QuantiseCorpseVelocity(velocity.y)));
                 byte[] wrapped = WrapWorldPacket(packet);
                 if (wrapped == null) return false;
                 SendTo(wrapped, manualPeer);

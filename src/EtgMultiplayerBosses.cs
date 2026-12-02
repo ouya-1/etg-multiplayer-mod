@@ -997,7 +997,7 @@ namespace EtgMultiplayer
                     // 按原生同一条退出条件（decompiled/AIActor.cs:1217-1226：State==Normal ⇒
                     // CollideWithOthers=true、IsGone=false）在本端一旦收到"主机那边已经在入场或已交战"
                     // 的帧就推进状态；不碰刚体（刚体碰撞归副本身体通道管）。
-                    if ((frame.flags & 3) != 0)
+                    if (!state.clientTerminal && (frame.flags & 3) != 0)
                     {
                         if (actor.State != AIActor.ActorState.Normal)
                         {

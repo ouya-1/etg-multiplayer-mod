@@ -43,17 +43,20 @@ $meshMembers = @(
     'pendingPlayerMeshes','teammateMeshes','endedPlayerMeshes','pendingPlayerMeshEnds',
     'unresolvedPlayerMeshes','scratchTrailSnapshot','scratchMeshSnapshot','scratchMeshEndSnapshot',
     'scratchMeshEndIds','scratchPendingMeshSnapshot','scratchSupersededMeshSnapshot',
-    'scratchTeammateMeshSnapshot','perfArmsSpriteScratch','meshQueuedSendBytes','meshServiceCursor','nextPlayerMeshId','playerMeshSequence',
+    'scratchTeammateMeshSnapshot','meshQueuedSendBytes','meshServiceCursor','nextPlayerMeshId','playerMeshSequence',
     'playerMeshTimer','playerMeshFramesReceived','playerMeshBytesSent',
     'PlayerMeshFrame','LocalPlayerMesh','RemotePlayerMesh','PlayerTrailSource',
     'WriteMeshShort','IsCompletePlayerMesh','ResolvePlayerMeshSprite','ValidQuadPattern','ReadQuadPattern',
-    'DiscoverLocalPlayerMeshes','DiscoverLocalPlayerMeshesArmListReuse','CaptureLocalPlayerMesh',
+    'DiscoverLocalPlayerMeshes','CaptureLocalPlayerMesh',
     'BuildPlayerMeshPacket','SamePlayerMeshAsset','SameMeshPayload','SameMeshFragment',
     'ReleaseMeshSlot','HandlePlayerMesh','ApplyPlayerMeshVisual','ForgetLocalPlayerMesh',
     'HandlePlayerMeshEnds','RetirePlayerMeshes','DestroyPlayerMesh','DestroyPlayerMeshVisual',
     'ClearPlayerMeshState'
 )
-$usePacketSlice = (Get-SourceText 'EtgMultiplayerPlayerMeshes.cs').Contains('IsCompletePlayerMeshSlice(')
+$playerMeshes = Get-SourceText 'EtgMultiplayerPlayerMeshes.cs'
+$usePacketSlice = $playerMeshes.Contains('IsCompletePlayerMeshSlice(')
+if ($playerMeshes.Contains('playerMeshSpriteScratch')) { $meshMembers += 'playerMeshSpriteScratch' }
+else { $meshMembers += @('perfArmsSpriteScratch','DiscoverLocalPlayerMeshesArmListReuse') }
 if ($usePacketSlice) { $meshMembers += 'IsCompletePlayerMeshSlice' }
 if (-not $isBaseline) {
     $meshMembers += @(

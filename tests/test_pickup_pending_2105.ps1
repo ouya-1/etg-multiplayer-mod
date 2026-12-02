@@ -31,7 +31,7 @@ $members = @{
         'EnqueueDeferredPickupOutcome', 'QueuePickupOutcome', 'DrainDeferredPickupOutcomes', 'FinishClientPickupOutcome',
         'TryAcquireSharedPickup', 'AcknowledgeDurablePickupGrants', 'HandlePickupDrop', 'HandlePickupDropAck',
         'HandlePickupRetract', 'SendPickupRetract', 'TickPendingDropRetracts', 'TickPendingDrops', 'DrainPendingPickupSpawns',
-        'ClearFloorPickupAcquisitions', 'ClearDeferredPickupOutcomes', 'ClearPickupState', 'ResetPickupSession')
+        'ClearFloorPickupAcquisitions', 'ClearDeferredPickupOutcomes', 'ClearPickupState', 'ResetPickupSession', '?scratchPickupSnapshot')
     'EtgMultiplayerPickupState.cs' = @('PickupState', 'MaxPickupStateBytes', 'PickupStateMinimum', 'PickupStateEncodedSize',
         'TryMetronomeLayout', 'TryMetronomeGun', 'EncodePickupStateCore', 'DecodePickupStateCore')
     'EtgMultiplayerPickupAcquisition.cs' = @('PickupAcquisition', 'pickupAcquisitions', 'pickupAcquisitionGeneration',

@@ -499,9 +499,15 @@ namespace EtgMultiplayer
             });
             Case("control-reliable-policy-retained", delegate {
                 TransportOpcodePolicy frames, ends;
+#if SHOT_STATE_DELIVERY
+                Require(EtgMultiplayerTransportPolicy.TryGet(0x77, out frames) && EtgMultiplayerTransportPolicy.TryGet(0x78, out ends)
+                    && frames.Delivery == DeliveryKind.UnreliableNoDelay && frames.Channel == ChannelId.State
+                    && ends.Delivery == DeliveryKind.ReliableNoNagle && ends.Channel == ChannelId.Event, "Shot delivery policy changed.");
+#else
                 Require(EtgMultiplayerTransportPolicy.TryGet(0x77, out frames) && EtgMultiplayerTransportPolicy.TryGet(0x78, out ends)
                     && frames.Delivery == DeliveryKind.ReliableNoNagle && ends.Delivery == DeliveryKind.ReliableNoNagle
                     && frames.Channel == ChannelId.Event && ends.Channel == ChannelId.Event, "Reliability policy changed.");
+#endif
             });
             Case("capture-burst-coalesces-before-send", delegate {
                 EtgMultiplayerPlugin p = Client(1); for (int i = 0; i < 300; i++) p.Capture(i);

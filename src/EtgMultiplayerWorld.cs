@@ -48,7 +48,13 @@ namespace EtgMultiplayer
                 || innerType == MsgRunStats || innerType == EnemyHealthWire.Message
                 || innerType == MsgCorpseState || innerType == MsgCorpseRemove
                 || innerType == MsgCorpseKick || innerType == MsgCorpseBlastFx
-                || innerType == MsgSuperhotReport || innerType == MsgSuperhotState;
+                || innerType == MsgSuperhotReport || innerType == MsgSuperhotState
+                || innerType == MsgEnemyHitAck || innerType == MsgPlayerShotEnds
+                || innerType == MsgPlayerViewport || innerType == MsgEnvironmentState
+                || innerType == MsgEnemyStatus || innerType == EnemyFormWire.Message
+                || innerType == EnemyVfxWire.Message || innerType == EnemySubPartsWire.Message
+                || innerType == EnemyChildAnimWire.Message || innerType == EnemyChildAnimatorWire.Message
+                || innerType == EnemyChildAnimationWire.Message || innerType == EnemyChildPoseWire.Message;
         }
 
         private byte[] BorrowEnvelopeInnerBuffer(int length)
@@ -675,7 +681,7 @@ namespace EtgMultiplayer
             if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3
                 && packet[4] != GunSoulResetWire.Message && packet[4] != GunSoulResetWire.AckMessage)
             {
-                gunSoulReset.worldPackets.Add(packet);
+                gunSoulReset.worldPackets.Add((byte[])packet.Clone());
                 return true;
             }
             // 会话没开时 `WrapWorldPacket` 返回 null（裸发一定会被对端的会话闸门拒掉），
@@ -710,9 +716,10 @@ namespace EtgMultiplayer
         // 行为一字不改）；这里是同一个 wrap+send，只是把结果返回。
         private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle target)
         {
-            byte[] wrapped = WrapWorldPacket(packet);
+            byte[] wrapped = WrapWorldPacket(packet, true);
             if (wrapped == null) { worldPacketsDroppedNoSession++; return SendResult.NotConnected; }
-            return TrySendTo(wrapped, target);
+            try { return TrySendTo(wrapped, target); }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }
         // 因为"会话还没开"而没发出去的世界包。此前它们是**裸发**的：对端一律按会话未开丢弃，
         // 发送端却以为自己发了（实测 `20260918-140117-819` 的 `shots=tx0/0` 与三发子弹全灭）。

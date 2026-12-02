@@ -177,6 +177,7 @@ namespace EtgMultiplayer
             new List<KeyValuePair<int, LocalDrop>>();
         private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot =
             new List<KeyValuePair<int, PendingDrop>>();
+        private readonly List<NetPickup> scratchPickupSnapshot = new List<NetPickup>();
         // 撤回路径（收包 `RemovePendingRetract` 与每帧 `TickPendingDropRetracts`）各自复用这一份，
         // 不与上面 `TickSharedPickups` 迭代中的 `scratchPendingDropSnapshot` 共用，避免互相清空。
         private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingRetracts =
@@ -1611,8 +1612,11 @@ namespace EtgMultiplayer
             if (pickupSnapshotTimer <= 0f && CanCreateEnemyDummies())
             {
                 pickupSnapshotTimer = 0.75f;
-                foreach (NetPickup entry in new List<NetPickup>(netPickupsById.Values))
+                scratchPickupSnapshot.Clear();
+                scratchPickupSnapshot.AddRange(netPickupsById.Values);
+                for (int index = 0; index < scratchPickupSnapshot.Count; index++)
                 {
+                    NetPickup entry = scratchPickupSnapshot[index];
                     if (entry.pedestalVariant == 0)
                     {
                         if (entry.pickup == null) { CommitHostPickup(entry, 255); continue; }
@@ -1620,6 +1624,7 @@ namespace EtgMultiplayer
                     }
                     PublishPickupDefinition(entry);
                 }
+                scratchPickupSnapshot.Clear();
             }
             if (pickupOutcomes.Count > 0)
             {
@@ -1777,6 +1782,7 @@ namespace EtgMultiplayer
                     DestroyGroundPickup(entry.pickup, "session-teardown");
             netPickupsById.Clear();
             netPickupsByObject.Clear();
+            scratchPickupSnapshot.Clear();
             pendingLocalDrops.Clear();
             pendingPickupSpawns.Clear();
             pickupSpawnRetryAt.Clear();

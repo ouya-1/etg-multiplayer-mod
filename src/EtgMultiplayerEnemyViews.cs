@@ -18,13 +18,18 @@ namespace EtgMultiplayer
         private long playerViewportAccepted, remoteEnemyViewportScopes;
         private static readonly FieldInfo NativeBehaviorActor = AccessTools.Field(typeof(BasicAttackBehavior), "m_aiActor");
 
-        private sealed class PlayerViewport
+        private struct PlayerViewport
         {
             public Rect bounds;
             public Guid process;
             public uint epoch, sequence;
             public int floor;
             public float receivedAt;
+
+            public bool Matches(Guid identity, uint currentEpoch, int currentFloor)
+            {
+                return process != Guid.Empty && process == identity && epoch == currentEpoch && floor == currentFloor;
+            }
         }
 
         private sealed class EnemyViewportScope
@@ -119,8 +124,8 @@ namespace EtgMultiplayer
             }
             uint sequence = BitConverter.ToUInt32(packet, 24);
             PlayerViewport previous = peer.viewport;
-            if (previous != null && previous.process == peer.processIdentity && previous.epoch == sessionEpoch
-                && previous.floor == hostFloorCounter && unchecked((int)(sequence - previous.sequence)) <= 0) return;
+            if (previous.Matches(peer.processIdentity, sessionEpoch, hostFloorCounter)
+                && unchecked((int)(sequence - previous.sequence)) <= 0) return;
             peer.viewport = new PlayerViewport {
                 bounds = Rect.MinMaxRect(BitConverter.ToSingle(packet, 28), BitConverter.ToSingle(packet, 32),
                     BitConverter.ToSingle(packet, 36), BitConverter.ToSingle(packet, 40)),
@@ -172,8 +177,8 @@ namespace EtgMultiplayer
                     if (peer.assignedSlot != pair.Key || peer.lastRx >= PeerTimeout
                         || peer.recoveryRequired || peer.hostResumeRequired) continue;
                     PlayerViewport view = peer.viewport;
-                    if (view == null || view.process != peer.processIdentity || view.epoch != sessionEpoch
-                        || view.floor != hostFloorCounter || Time.unscaledTime - view.receivedAt > 1.5f) continue;
+                    if (!view.Matches(peer.processIdentity, sessionEpoch, hostFloorCounter)
+                        || Time.unscaledTime - view.receivedAt > 1.5f) continue;
                     Rect nearView = view.bounds;
                     nearView.xMin -= 2f; nearView.yMin -= 2f; nearView.xMax += 2f; nearView.yMax += 2f;
                     if (!nearView.Contains(target.UnitCenter)) continue;
@@ -281,8 +286,8 @@ namespace EtgMultiplayer
                 if (peer == null || peer.lastRx >= PeerTimeout || peer.recoveryRequired
                     || peer.hostResumeRequired) continue;
                 PlayerViewport view = peer.viewport;
-                if (view == null || view.process != peer.processIdentity || view.epoch != sessionEpoch
-                    || view.floor != hostFloorCounter || Time.unscaledTime - view.receivedAt > 1.5f) continue;
+                if (!view.Matches(peer.processIdentity, sessionEpoch, hostFloorCounter)
+                    || Time.unscaledTime - view.receivedAt > 1.5f) continue;
                 if (count >= enemyScopeViewports.Length) break;
                 Rect bounds = view.bounds;
                 enemyScopeViewports[count++] = new ScopeRect(bounds.xMin, bounds.yMin, bounds.xMax, bounds.yMax);

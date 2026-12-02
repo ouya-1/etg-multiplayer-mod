@@ -335,7 +335,7 @@ namespace EtgMultiplayer
         private readonly List<byte[]> sent = new List<byte[]>();
         private bool sessionStarted = true, hosting;
         private const byte ProtocolRevision = WireProtocol.Revision;
-        private void BroadcastWorldPacket(byte[] packet) { sent.Add(packet); }
+        private void BroadcastWorldPacket(byte[] packet) { sent.Add((byte[])packet.Clone()); }
         private void LogBoth(string message) { }
         private static int checks, failures;
         private sealed class BossChildView { public tk2dBaseSprite source, sprite; public tk2dSprite[] outlines; public string path; public Material statusMaterial, phantomMaterial, material; }

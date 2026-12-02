@@ -3269,6 +3269,9 @@ namespace EtgMultiplayer
             catch (Exception e) { LogBoth("OnEnemyEnabled failed: " + e.Message); }
         }
 
+        private readonly List<MonoBehaviour> enemySpawnBehaviours = new List<MonoBehaviour>();
+        private readonly List<Collider> enemySpawnColliders = new List<Collider>();
+
         private void HandleEnemySpawn(byte[] data)
         {
             int id = BitConverter.ToUInt16(data, 6);
@@ -3448,8 +3451,9 @@ namespace EtgMultiplayer
             if (haveSpawnPosition) go.transform.position = spawnPosition;
 
             // Keep sprite geometry, but never replay native AI or animation events.
-            MonoBehaviour[] comps = go.GetComponentsInChildren<MonoBehaviour>(true);
-            for (int i = 0; i < comps.Length; i++)
+            List<MonoBehaviour> comps = enemySpawnBehaviours;
+            go.GetComponentsInChildren(true, comps);
+            for (int i = 0; i < comps.Count; i++)
             {
                 MonoBehaviour mb = comps[i];
                 // 诊断开关（#23 分配归因）：ALLOC-ATTR 实测插件 Update 只占客机总分配的 0.1%~5%，
@@ -3491,8 +3495,10 @@ namespace EtgMultiplayer
             // 放在组件循环**之后**：计数在循环里累加，放在前面永远是 0（本轮踩过一次）。
             if (replicaStrictOff && replicaStrictOffCount > 0 && replicaStrictOffCount <= 3)
                 LogBoth("replica strict-off applied count=" + replicaStrictOffCount + " name=" + go.name);
-            Collider[] cols = go.GetComponentsInChildren<Collider>(true);
-            for (int i = 0; i < cols.Length; i++) cols[i].enabled = false;
+            comps.Clear();
+            go.GetComponentsInChildren(true, enemySpawnColliders);
+            for (int i = 0; i < enemySpawnColliders.Count; i++) enemySpawnColliders[i].enabled = false;
+            enemySpawnColliders.Clear();
 
             EnemyState st = new EnemyState();
             st.replica = go.GetComponent<NetworkEnemyReplica>();
@@ -4109,6 +4115,7 @@ namespace EtgMultiplayer
         {
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsLoadingLevel || Dungeonator.Dungeon.IsGenerating) return false;
+            if (gm.IsFoyer && enemyDummiesRooms != null) ClearEnemyDummiesRoomCache();
             if (!sessionStarted) return true;
             if (pendingStartSeen || followLoadTimer >= 0f || gm.IsFoyer || gm.Dungeon == null
                 || gm.Dungeon.data == null || gm.PrimaryPlayer == null) return false;
@@ -4999,6 +5006,8 @@ namespace EtgMultiplayer
             return death;
         }
 
+        private readonly byte[][] enemySnapshotBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
+
         private void BroadcastEnemySnapshotChunk(List<KeyValuePair<int, EnemyState>> alive, int start, int n)
         {
             int totalBytes = EnemySnapWire.HeaderSize;
@@ -5008,7 +5017,8 @@ namespace EtgMultiplayer
                 totalBytes += EnemySnapWire.RecordSizeFor(state.hostSnapShadow, state.hostSnapHeight,
                     state.hostSnapGunPose, state.hostSnapBeamHold, state.hostSnapClipFps, state.hostSnapTimeScale);
             }
-            byte[] pkt = new byte[totalBytes];
+            byte[] pkt = enemySnapshotBuffers[totalBytes];
+            if (pkt == null) enemySnapshotBuffers[totalBytes] = pkt = new byte[totalBytes];
             uint batchSeq = NextEnemySnapSeq();
             ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgEnemySnap;
@@ -6390,8 +6400,20 @@ namespace EtgMultiplayer
                 + ":pend" + enemyChildAnimPending.Count
                 + ":log" + enemyChildAnimLogLines + "]";
         }
+        private void ClearEnemyDummiesRoomCache()
+        {
+            enemyDummiesFrame = -1;
+            enemyDummiesRoom = null;
+            enemyDummiesRooms = null;
+        }
+
         private void ClearEnemies()
         {
+            ClearEnemyDummiesRoomCache();
+            localPoseSprite = null;
+            localPoseAnimator = null;
+            localPoseClip = null;
+            localPoseClips = null;
             DrawSmoothing.ClearAll();
             reconnectWait.Clear(this);
             shooterContactCue.Clear();
@@ -9234,6 +9256,14 @@ namespace EtgMultiplayer
             return 0; // session full
         }
 
+        private readonly byte[] localPoseScratch = new byte[PlayerStatePacketSize];
+        private tk2dBaseSprite localPoseSprite;
+        private tk2dSpriteAnimator localPoseAnimator;
+        private tk2dSpriteAnimationClip localPoseClip;
+        private tk2dSpriteAnimationClip[] localPoseClips;
+        private bool localPosePilot;
+        private int localPoseClipIndex;
+
         private void TickSend(float dt)
         {
             // 规格 B：本端按原生"保存并退出"离开会话之后**不再发任何东西**（姿态、心跳、身份、包裹）。
@@ -9316,16 +9346,25 @@ namespace EtgMultiplayer
                         // #646：身体此刻是否处在金属皮 shader 下。
                         if (LocalMetalSkinActive(pc)) flags |= FlagMetalSkin;
                         if (pc.IsPetting) flags |= FlagPetting;
-                        tk2dSpriteAnimator pa = (ps != null) ? ps.GetComponent<tk2dSpriteAnimator>() : null;
+                        if (ps != null && (localPoseSprite != ps || localPoseAnimator == null))
+                        {
+                            localPoseSprite = ps;
+                            localPoseAnimator = ps.GetComponent<tk2dSpriteAnimator>();
+                        }
+                        tk2dSpriteAnimator pa = ps != null ? localPoseAnimator : null;
                         if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                         {
-                            int idx;
-                            if (pilotPose)
+                            tk2dSpriteAnimation library = pilotPose ? PilotPoseLibrary : pa.Library;
+                            tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
+                            if (localPoseClip != pa.CurrentClip || localPosePilot != pilotPose || localPoseClips != clips)
                             {
-                                tk2dSpriteAnimation common = PilotPoseLibrary;
-                                idx = common != null ? common.GetClipIdByName(pa.CurrentClip.name) : -1;
+                                localPoseClip = pa.CurrentClip;
+                                localPoseClips = clips;
+                                localPosePilot = pilotPose;
+                                localPoseClipIndex = clips == null ? -1 : pilotPose
+                                    ? library.GetClipIdByName(localPoseClip.name) : Array.IndexOf(clips, localPoseClip);
                             }
-                            else idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
+                            int idx = localPoseClipIndex;
                             if ((uint)idx <= (pilotPose ? 254u : 255u)) clipIdx = (byte)idx;
                         }
                         if (!pilotPose || (pa != null && pa.CurrentClip != null))
@@ -9356,7 +9395,7 @@ namespace EtgMultiplayer
                     ushort poseFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
                     poseTx++;
                     byte[] inner = BuildPlayerStatePacket(mySlot, pos, flags, clipIdx, frameIdx, sprX,
-                        poseFloor, playerStateSendSeq, playerStateSourceTick);
+                        poseFloor, playerStateSendSeq, playerStateSourceTick, localPoseScratch);
                     // R8.2: the weapon footer is written from the live local gun state at this
                     // same sample, so the receiver never infers a gun from the body pose.
                     WriteWeaponFooter(inner);
@@ -10367,12 +10406,13 @@ namespace EtgMultiplayer
         // the render timeline follows the real sampling interval instead of the
         // local arrival frame or a fixed 50ms assumption.
         private static byte[] BuildPlayerStatePacket(byte slot, Vector3 pos, byte flags, byte clipIdx,
-            byte frameIdx, byte sprX, ushort floor, uint seq, uint sourceTick)
+            byte frameIdx, byte sprX, ushort floor, uint seq, uint sourceTick, byte[] buffer = null)
         {
             // The buffer is the wire size itself: a hand-typed length here is how the pose packet
             // and its validator drift apart, and the failure lands in the send path as an
             // IndexOutOfRange from the footer writer instead of as a packet.
-            byte[] pkt = new byte[PlayerStatePacketSize];
+            byte[] pkt = buffer ?? new byte[PlayerStatePacketSize];
+            if (buffer != null) Array.Clear(pkt, 32, PlayerStatePacketSize - 32);
             ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgPlayerState;
             pkt[5] = slot;

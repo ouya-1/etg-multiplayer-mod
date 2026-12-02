@@ -137,6 +137,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, object> rescueSequences = new Dictionary<int, object>();
         private readonly Dictionary<int, object> finalReadyVitals = new Dictionary<int, object>();
         private readonly Dictionary<Peer, object> hitHistories = new Dictionary<Peer, object>();
+        private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation) { }
         private long peerSeatsReleased, pickupRetractConfirmed;
         private long pickupUnregisterIndexed, pickupUnregisterEntriesAvoided, pickupUnregisterFallbacks, pickupUnregisterEntriesScanned;
         private sealed class Peer
@@ -220,14 +221,16 @@ namespace EtgMultiplayer
         }
         private void TickNpcRewardDelivery() { }
         private void TickPedestalViews() { }
-        private bool CanCreateEnemyDummies() { return false; }
+        private bool sampleHostPickups;
+        private readonly List<int> sampledPickupIds = new List<int>();
+        private bool CanCreateEnemyDummies() { return sampleHostPickups; }
         private void TickPendingDropRetracts() { }
         private void TickPendingDrops()
         { if (pendingDrops.Count != 0) throw new InvalidOperationException("Unexpected pending drop"); }
         private void DrainPendingPickupSpawns() { }
         private void SendPickupClaim(NetPickup entry) { throw new InvalidOperationException("Unexpected client claim retry"); }
         private void SendPickupShare(NetPickup entry) { throw new InvalidOperationException("Unexpected client share retry"); }
-        private void PublishPickupDefinition(NetPickup entry) { throw new InvalidOperationException("Unexpected definition sweep"); }
+        private void PublishPickupDefinition(NetPickup entry) { sampledPickupIds.Add(entry.netId); }
         private void ClearPedestalViews() { }
         private void ClearPickupAcquisitions() { pickupAcquisitions.Clear(); }
         private void ClearWorldLootState() { }
@@ -991,6 +994,28 @@ namespace EtgMultiplayer
                 "budget reset permits a fresh session to reuse an earlier outcome id");
         }
 
+        private static void SharedPickupSnapshot()
+        {
+            EtgMultiplayerPlugin host = Host();
+            host.Reward(903, false).pickup = null;
+            host.Reward(904, false);
+            var pedestal = host.Reward(905, false);
+            pedestal.pickup = null;
+            pedestal.pedestalVariant = 1;
+            host.sampleHostPickups = true;
+            host.Tick();
+            Check(!host.netPickupsById.ContainsKey(903) && host.pickupOutcomes.ContainsKey(903),
+                "definition scan retires a missing ground pickup during snapshot traversal");
+            Check(host.sampledPickupIds.Count == 2 && host.sampledPickupIds.Contains(904)
+                && host.sampledPickupIds.Contains(905), "definition scan still publishes survivors and pedestal definitions");
+            host.sampledPickupIds.Clear();
+            host.ClearPickupState();
+            host.Reward(906, false);
+            host.Tick();
+            Check(host.sampledPickupIds.Count == 1 && host.sampledPickupIds[0] == 906,
+                "the first definition scan after floor clear sees only current pickups");
+        }
+
         public static int RunOutcomeEligibilityTests()
         {
             ExplicitLeaveAndRejoin();
@@ -1007,6 +1032,7 @@ namespace EtgMultiplayer
             PersistenceFailureRetriesOnlyAcknowledgement();
             MixedWinnersShareTheBudget();
             ClearPreservesQueueAndResetRetiresIt();
+            SharedPickupSnapshot();
             Console.WriteLine("OUTCOME_ELIGIBILITY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

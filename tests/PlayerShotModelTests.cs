@@ -349,6 +349,7 @@ namespace EtgMultiplayer
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = WireProtocol.Revision;
         private const float ProjectileSnapshotInterval = 0.05f;
+        private bool verboseLogs;
         private static EtgMultiplayerPlugin Instance;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
@@ -601,6 +602,73 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
+            Case("C3-packed-fanout-isolates-recipient-records", delegate {
+                EtgMultiplayerPlugin host = Host();
+                PeerHandle modern = new PeerHandle(101), legacy = new PeerHandle(102);
+                host.peers.Remove(new PeerHandle(103));
+                host.peers[modern].playerShotShell = true;
+                host.peers[legacy].playerShotShell = false;
+                var ids = new uint[6];
+                for (int index = 0; index < ids.Length; index++)
+                {
+                    PlayerShot shot = host.localPlayerShots[ModelShot(host, index + 1)];
+                    shot.shell = true;
+                    ids[index] = shot.frame.id;
+                    PlayerShotProductionEntry entry = host.playerShotProduction[PlayerShotKey(0, shot.frame.id)];
+                    if (index == 4) entry.targets.RemoveAll(delegate(PlayerShotProductionTarget target) { return target.handle.Equals(legacy); });
+                    if (index == 5) entry.targets.RemoveAll(delegate(PlayerShotProductionTarget target) { return target.handle.Equals(modern); });
+                }
+                var leased = new List<byte[]>();
+                host.sendPacket = delegate(byte[] data, PeerHandle peer) { leased.Add(data); return SendResult.Sent; };
+                host.Step();
+                Require(host.sent.Count == 2 && ReferenceEquals(leased[0], leased[1]), "equal-length fan-out did not reuse its envelope lease");
+                uint firstSequence = 0;
+                foreach (Transmission transmission in host.sent)
+                {
+                    bool acceptsShell = transmission.target.Equals(modern);
+                    byte[] wire = transmission.data;
+                    WireEnvelope envelope;
+                    string error;
+                    Require(EnvelopeCodec.TryRead(wire, wire.Length, out envelope, out error)
+                        && envelope.InnerLength == wire.Length - WorldEnvelopeSize
+                        && wire[WorldEnvelopeSize + 6] == (0x80 | 5), "fan-out envelope has stale size or lost packing");
+                    byte[] inner = Inner(wire);
+                    for (int index = 0; index < 5; index++)
+                    {
+                        int expected = index == 4 && !acceptsShell ? 5 : index;
+                        int offset = PlayerShotHeaderSize + index * PlayerShotRecordSize;
+                        Require(BitConverter.ToUInt32(inner, offset) == ids[expected]
+                            && BitConverter.ToSingle(inner, offset + 12) == expected + 1
+                            && inner[offset + 8] == (acceptsShell ? CompatShotShell.Kind : 1), "one peer received the other peer's records or art");
+                    }
+                    uint sequence = BitConverter.ToUInt32(inner, 8);
+                    Require(sequence != 0 && sequence != firstSequence, "recipient sequence was reused");
+                    firstSequence = sequence;
+                }
+            });
+            Case("C3-end-retry-returns-envelope-on-throw-and-backpressure", delegate {
+                EtgMultiplayerPlugin sender = Client(1);
+                Projectile projectile = ModelShot(sender, 2f);
+                sender.Step();
+                uint id = sender.localPlayerShots[projectile].frame.id;
+                sender.ForgetLocalPlayerShot(projectile);
+                sender.sent.Clear();
+                byte[] firstLease = null;
+                int attempts = 0;
+                sender.sendPacket = delegate(byte[] data, PeerHandle peer) {
+                    if (data[WorldEnvelopeSize + 4] != MsgPlayerShotEnds) return SendResult.Sent;
+                    if (++attempts == 1) { firstLease = data; throw new Exception("fixture send exception"); }
+                    if (!ReferenceEquals(firstLease, data)) return SendResult.InvalidPacket;
+                    return attempts == 2 ? SendResult.WouldBlock : SendResult.Sent;
+                };
+                sender.Step(PlayerShotReplayWindow + 0.01f);
+                sender.Step();
+                Require(Ids(sender.sent, MsgPlayerShotEnds).Count == 0, "failed End was accounted as sent");
+                sender.Step();
+                Require(attempts == 3 && Ids(sender.sent, MsgPlayerShotEnds).Contains(id)
+                    && sender.playerShotProductionSendFailures == 1 && sender.playerShotProductionWouldBlock == 1,
+                    "reliable End failed to retry with its exact-size lease after throw and backpressure");
+            });
             // ---------- C1 创建描述/头/记录字节合同 ----------
             Case("C1-create-record-roundtrip", delegate {
                 EtgMultiplayerPlugin p = Client(1);

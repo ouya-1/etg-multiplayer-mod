@@ -11,6 +11,7 @@ namespace EtgMultiplayer
         private const int PlayerShotCaptureBudget = 128;
         private const int PlayerShotProductionScanBudget = 256;
         private const int PlayerShotSendBudget = 12;
+        private const int PlayerShotProductionBatchCapacity = PlayerShotHeaderSize + 20 * PlayerShotRecordSize;
         private const float PlayerShotQueuedPoseLifetime = 0.75f;
         private const float PlayerShotEndRepeatWindow = 1f;
 
@@ -88,6 +89,15 @@ namespace EtgMultiplayer
         private readonly Queue<PlayerShotCaptureCandidate> playerShotCaptureCandidates =
             new Queue<PlayerShotCaptureCandidate>();
         private readonly HashSet<Projectile> queuedPlayerShotCaptures = new HashSet<Projectile>();
+        private readonly List<PlayerShotProductionEntry> playerShotWindowScratch = new List<PlayerShotProductionEntry>();
+        private readonly List<PlayerShotProductionEntry> playerShotBatchScratch = new List<PlayerShotProductionEntry>();
+        private readonly List<PlayerShotProductionTarget> playerShotTargetScratch = new List<PlayerShotProductionTarget>();
+        private readonly List<uint> playerShotEndScratch = new List<uint>();
+        private readonly List<PlayerShot> playerShotLocalScratch = new List<PlayerShot>();
+        private readonly uint[] playerShotVersionScratch = new uint[240];
+        private readonly byte[] playerShotBatchBuffer = new byte[PlayerShotProductionBatchCapacity];
+        private readonly byte[] playerShotPreviousBatchBuffer = new byte[PlayerShotProductionBatchCapacity];
+        private readonly byte[] playerShotPackedBuffer = new byte[PlayerShotProductionBatchCapacity];
         private readonly PlayerShotProductionTarget[] playerShotAcceptedRecipients = new PlayerShotProductionTarget[MaxPeers];
         private PlayerShotProductionContext playerShotProductionContext, playerShotIdNamespace;
         private LinkedListNode<PlayerShotProductionEntry> playerShotProductionCursor;
@@ -647,23 +657,25 @@ namespace EtgMultiplayer
                 && a.binding == b.binding && a.generation == b.generation && a.participant == b.participant;
         }
 
-        private byte[] BuildPlayerShotProductionBatch(List<PlayerShotProductionEntry> entries, bool ending, bool acceptsShell)
+        private byte[] BuildPlayerShotProductionBatch(List<PlayerShotProductionEntry> entries, bool ending,
+            bool acceptsShell, byte[] packet)
         {
             PlayerShotProductionEntry first = entries[0];
             if (first.local != null)
             {
                 if (ending)
                 {
-                    List<uint> ids = new List<uint>(entries.Count);
+                    List<uint> ids = playerShotEndScratch;
+                    ids.Clear();
                     foreach (PlayerShotProductionEntry entry in entries) ids.Add(entry.id);
-                    return BuildPlayerShotEndsPacket(ids, first.owner);
+                    return BuildPlayerShotEndsPacket(ids, first.owner, packet);
                 }
-                List<PlayerShot> shots = new List<PlayerShot>(entries.Count);
+                List<PlayerShot> shots = playerShotLocalScratch;
+                shots.Clear();
                 foreach (PlayerShotProductionEntry entry in entries) shots.Add(entry.local);
                 // #246：整批共用 first 的源采样时刻；同批已由 Flush 分组保证 sampleMillis 相同。
-                return BuildPlayerShotPacket(shots, 0, shots.Count, first.sampleMillis, acceptsShell);
+                return BuildPlayerShotPacket(shots, 0, shots.Count, first.sampleMillis, acceptsShell, packet);
             }
-            byte[] packet = new byte[PlayerShotHeaderSize + entries.Count * (ending ? 4 : PlayerShotRecordSize)];
             Array.Copy(ending ? first.endHeader : first.header, packet, PlayerShotHeaderSize);
             packet[4] = ending ? MsgPlayerShotEnds : MsgPlayerShots;
             packet[6] = (byte)entries.Count;
@@ -687,7 +699,11 @@ namespace EtgMultiplayer
             int budget = PlayerShotSendBudget;
             // Each recipient still gets its own header/sequence, admission and send outcome.
             // Reuse only the encoded body of an identical fan-out batch in this flush.
-            byte[] previousFull = null, previousBody = null;
+            byte[] batchBuffer = playerShotBatchBuffer, previousFull = playerShotPreviousBatchBuffer;
+            int previousFullLength = 0, previousPackedLength = 0;
+            List<PlayerShotProductionEntry> batch = playerShotBatchScratch;
+            List<PlayerShotProductionTarget> targets = playerShotTargetScratch;
+            uint[] versions = playerShotVersionScratch;
             for (int pass = 0; pass < PlayerShotSendBudget && budget > 0; pass++)
             {
                 PlayerShotProductionEntry first = null;
@@ -708,9 +724,8 @@ namespace EtgMultiplayer
                     }
                 }
                 if (first == null) break;
-                List<PlayerShotProductionEntry> batch = new List<PlayerShotProductionEntry>();
-                List<PlayerShotProductionTarget> targets = new List<PlayerShotProductionTarget>();
-                List<uint> versions = new List<uint>();
+                batch.Clear();
+                targets.Clear();
                 int firstIndex = window.IndexOf(first);
                 for (int candidate = 0; candidate < window.Count; candidate++)
                 {
@@ -723,45 +738,61 @@ namespace EtgMultiplayer
                         || (!ending && entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
                     foreach (PlayerShotProductionTarget target in entry.targets)
                         if (SamePlayerShotTarget(target, recipient) && PlayerShotTargetDue(entry, target, ending))
-                        { batch.Add(entry); targets.Add(target); versions.Add(entry.version); break; }
+                        { versions[batch.Count] = entry.version; batch.Add(entry); targets.Add(target); break; }
                     if (batch.Count >= (ending ? 240 : 20)) break;
                 }
                 long encodeStart = PlayerShotModel.Diag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
-                byte[] inner = BuildPlayerShotProductionBatch(batch, ending, recipient.peer.playerShotShell);
+                byte[] inner = BuildPlayerShotProductionBatch(batch, ending, recipient.peer.playerShotShell, batchBuffer);
                 if (inner == null || !PlayerShotProductionEntryCurrent(first)) return;
+                int innerLength = PlayerShotHeaderSize + batch.Count * (ending ? 4 : PlayerShotRecordSize);
                 if (!ending && batch.Count >= ProjectileWire.MinPackRecords)
                 {
-                    bool same = previousFull != null && previousFull.Length == inner.Length;
-                    for (int at = PlayerShotHeaderSize; same && at < inner.Length; at += 4)
+                    bool same = previousFullLength == innerLength;
+                    for (int at = PlayerShotHeaderSize; same && at < innerLength; at += 4)
                         same = BitConverter.ToInt32(previousFull, at) == BitConverter.ToInt32(inner, at);
                     if (!same)
                     {
+                        batchBuffer = previousFull;
                         previousFull = inner;
-                        previousBody = ProjectileWire.PackRecords(inner, PlayerShotHeaderSize);
+                        previousFullLength = innerLength;
+                        int mask;
+                        previousPackedLength = ProjectileWire.GetPackedRecordsLength(inner, PlayerShotHeaderSize, out mask);
+                        if (previousPackedLength != 0)
+                            ProjectileWire.PackRecordsInto(inner, PlayerShotHeaderSize, mask, playerShotPackedBuffer, previousPackedLength);
                     }
-                    else if (!ReferenceEquals(previousBody, previousFull))
+                    else if (previousPackedLength != 0)
                     {
                         // The header belongs to this send; even matching records retain the local sequence.
-                        Buffer.BlockCopy(inner, 0, previousBody, 0, PlayerShotHeaderSize);
-                        previousBody[6] |= 0x80;
+                        Buffer.BlockCopy(inner, 0, playerShotPackedBuffer, 0, PlayerShotHeaderSize);
+                        playerShotPackedBuffer[6] |= 0x80;
                     }
-                    if (!ReferenceEquals(previousBody, previousFull)) inner = previousBody;
-                }
-                byte[] packet = EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, (ushort)first.owner.floor,
-                    first.owner.epoch, first.owner.session, first.owner.binding);
-                if (encodeStart != 0L) playerShotModelEncodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - encodeStart;
-                budget--;
-                float now = Time.unscaledTime;
-                for (int i = 0; i < targets.Count; i++)
-                    if (ending) targets[i].nextEndAt = now + ProjectileSnapshotInterval;
-                    else
+                    if (previousPackedLength != 0)
                     {
-                        targets[i].attemptedFrameVersion = versions[i];
-                        targets[i].nextFrameAt = now + PlayerShotModelNextInterval(batch[i], localPlayerShots.Count);
+                        inner = playerShotPackedBuffer;
+                        innerLength = previousPackedLength;
                     }
+                }
+                byte[] packet = EnvelopeCodec.RentForSend(inner, innerLength, WireProtocol.ScopeFloor, (ushort)first.owner.floor,
+                    first.owner.epoch, first.owner.session, first.owner.binding);
+                int packetLength = packet.Length;
+                float now;
                 SendResult result;
-                try { result = TrySendTo(packet, recipient.handle); }
-                catch (Exception error) { playerShotProductionSendFailures++; ShotDropLog("production-send", error.Message); continue; }
+                try
+                {
+                    if (encodeStart != 0L) playerShotModelEncodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - encodeStart;
+                    budget--;
+                    now = Time.unscaledTime;
+                    for (int i = 0; i < targets.Count; i++)
+                        if (ending) targets[i].nextEndAt = now + ProjectileSnapshotInterval;
+                        else
+                        {
+                            targets[i].attemptedFrameVersion = versions[i];
+                            targets[i].nextFrameAt = now + PlayerShotModelNextInterval(batch[i], localPlayerShots.Count);
+                        }
+                    try { result = TrySendTo(packet, recipient.handle); }
+                    catch (Exception error) { playerShotProductionSendFailures++; ShotDropLog("production-send", error.Message); continue; }
+                }
+                finally { EnvelopeCodec.ReturnAfterSend(packet); }
                 if (result != SendResult.Sent)
                 {
                     if (result == SendResult.WouldBlock || result == SendResult.NotConnected) playerShotProductionWouldBlock++;
@@ -769,7 +800,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (ending) playerShotEndsSent += batch.Count; else playerShotFramesSent += batch.Count;
-                if (!ending) PlayerShotModelNoteBatchSent(batch, now, packet.Length);
+                if (!ending) PlayerShotModelNoteBatchSent(batch, now, packetLength);
                 if (!PlayerShotProductionEntryCurrent(first) || !PlayerShotTargetIdentityCurrent(recipient)) return;
                 for (int i = 0; i < batch.Count; i++)
                 {
@@ -961,7 +992,7 @@ namespace EtgMultiplayer
                 if (!PlayerShotProductionContextCurrent(context)) return;
                 RescanPlayerShotCandidates();
                 if (!PlayerShotProductionContextCurrent(context)) return;
-                List<PlayerShotProductionEntry> window = new List<PlayerShotProductionEntry>();
+                List<PlayerShotProductionEntry> window = playerShotWindowScratch;
                 int scans = Math.Min(PlayerShotProductionScanBudget, playerShotProductionOrder.Count);
                 for (int i = 0; i < scans; i++)
                 {
@@ -977,7 +1008,14 @@ namespace EtgMultiplayer
                 if (scanStart != 0L) playerShotModelScanTicks += System.Diagnostics.Stopwatch.GetTimestamp() - scanStart;
                 FlushPlayerShotProduction(window);
             }
-            finally { playerShotProductionActive = false; }
+            finally
+            {
+                playerShotWindowScratch.Clear();
+                playerShotBatchScratch.Clear();
+                playerShotTargetScratch.Clear();
+                playerShotLocalScratch.Clear();
+                playerShotProductionActive = false;
+            }
         }
     }
 }

@@ -159,8 +159,8 @@ namespace EtgMultiplayer
         private void RegisterGullOutroSource(int entity, GameObject corpse) { }
         private void ClearGullOutro() { }
         private void LogBoth(string message) { }
-        private bool BroadcastWorldPacket(byte[] data) { packets.Add(data); return true; }
-        private byte[] WrapWorldPacket(byte[] data) { return data; }
+        private bool BroadcastWorldPacket(byte[] data) { packets.Add((byte[])data.Clone()); return true; }
+        private byte[] WrapWorldPacket(byte[] data) { return (byte[])data.Clone(); }
         private void SendTo(byte[] data, object peer) { packets.Add(data); }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private AIActor EnemyVfxDyingBodyFor(ushort entity)
@@ -184,12 +184,12 @@ namespace EtgMultiplayer
         }
         private void Deliver(ushort entity, float horizontal, float vertical)
         {
-            byte[] packet = NewCorpseStatePacket();
+            byte[] packet = new byte[8 + CorpseRecordSize];
             packet[6] = 1;
             Array.Copy(BitConverter.GetBytes(entity), 0, packet, 8, 2);
             Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(horizontal)), 0, packet, 10, 2);
             Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(vertical)), 0, packet, 12, 2);
-            HandleCorpseState(ResizeCorpsePacket(packet, 1));
+            HandleCorpseState(packet);
         }
         private static void ReceiveAndContinue(bool stationary, bool bodyMotion, bool collider)
         {
@@ -468,6 +468,18 @@ namespace EtgMultiplayer
                 && ValidReceiverCorpsePacket(removeHost.packets[1])
                 && ValidReceiverCorpsePacket(removeHost.packets[2]),
                 "300 corpse removals split into 120+120+60 valid packets without byte truncation");
+            ushort expected = 1;
+            foreach (byte[] packet in removeHost.packets)
+                for (int index = 0; index < packet[6]; index++)
+                    Check(BitConverter.ToUInt16(packet, 8 + 2 * index) == expected++, "removal id retained until consumption");
+            Check(removeHost.SendCorpseKick(72, new Vector2(-4.3f, 6.7f))
+                && removeHost.SendCorpseKick(73, new Vector2(2.2f, -7.9f)), "both kicks are sent");
+            byte[] firstKick = removeHost.packets[3], secondKick = removeHost.packets[4];
+            Check(firstKick.Length == 14 && secondKick.Length == 14 && firstKick[4] == MsgCorpseKick
+                && BitConverter.ToUInt16(firstKick, 8) == 72 && BitConverter.ToInt16(firstKick, 10) == -43
+                && BitConverter.ToInt16(firstKick, 12) == 67 && BitConverter.ToUInt16(secondKick, 8) == 73
+                && BitConverter.ToInt16(secondKick, 10) == 22 && BitConverter.ToInt16(secondKick, 12) == -79,
+                "kick writer preserves signed velocity and previously sent bytes");
             Console.WriteLine("CORPSE_CAPS stateMax=" + CorpseMaxRecordsPerPacket + " removeMax=" + CorpseRemovalMaxPerPacket);
         }
         private static void Run(string name, Action action)
