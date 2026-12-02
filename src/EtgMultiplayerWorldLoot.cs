@@ -305,8 +305,18 @@ namespace EtgMultiplayer
                 if (method.Name != "SpawnCurrency" && method.Name != "SpawnCurrencyManual") continue;
                 ParameterInfo[] parameters = method.GetParameters();
                 if (parameters.Length == 0 || parameters[0].ParameterType != typeof(Vector2)) continue;
-                InstallPatch(harmony, "SpawnCurrency/" + parameters.Length + "/" + currencyHooks,
-                    method, "CurrencySpawnPrefix", "CurrencySpawnPostfix");
+                if (method.Name == "SpawnCurrencyManual")
+                {
+                    harmony.Patch(method,
+                        prefix: new HarmonyMethod(hooks.GetMethod("PersonalCurrencySpawnPrefix")),
+                        finalizer: new HarmonyMethod(hooks.GetMethod("PersonalCurrencySpawnFinalizer")));
+                    InstallTrace("OK SpawnCurrencyManual/personal/" + parameters.Length + "/" + currencyHooks);
+                }
+                else
+                {
+                    InstallPatch(harmony, "SpawnCurrency/" + parameters.Length + "/" + currencyHooks,
+                        method, "CurrencySpawnPrefix", "CurrencySpawnPostfix");
+                }
                 currencyHooks++;
             }
             MethodInfo spawnDebris = AccessTools.Method(typeof(SpawnManager), "SpawnDebris",
@@ -548,6 +558,30 @@ namespace EtgMultiplayer
         // rather than flagged because the 3-argument SpawnCurrency overload
         // nests the 7-argument one.
         private static int currencySpawnDepth;
+        private static int personalWalletCoinDepth;
+
+        public static void CurrencySpawnPrefix()
+        {
+            currencySpawnDepth++;
+        }
+
+        public static void CurrencySpawnPostfix()
+        {
+            if (currencySpawnDepth > 0) currencySpawnDepth--;
+        }
+
+        public static void PersonalCurrencySpawnPrefix()
+        {
+            currencySpawnDepth++;
+            personalWalletCoinDepth++;
+        }
+
+        public static Exception PersonalCurrencySpawnFinalizer(Exception __exception)
+        {
+            if (personalWalletCoinDepth > 0) personalWalletCoinDepth--;
+            if (currencySpawnDepth > 0) currencySpawnDepth--;
+            return __exception;
+        }
         // 金币来源归因（R10.3 带掉落行）：带深度的（死亡奖励 / SpawnCurrency 系列）与**深度之外**
         // 被观察到的各多少。后者正是"控制器自己造币"那类路径，出问题时靠这两个数定位。
         private long coinsObservedInDepth, coinsObservedOutsideDepth;
@@ -684,16 +718,6 @@ namespace EtgMultiplayer
         {
             if (spawnDepth > 0 || rewardDepth > 0) coinsObservedInDepth++;
             else coinsObservedOutsideDepth++;
-        }
-
-        public static void CurrencySpawnPrefix()
-        {
-            currencySpawnDepth++;
-        }
-
-        public static void CurrencySpawnPostfix()
-        {
-            if (currencySpawnDepth > 0) currencySpawnDepth--;
         }
 
         // Every coin from SpawnCurrency/SpawnCurrencyManual and every ordinary

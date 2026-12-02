@@ -423,6 +423,7 @@ namespace EtgMultiplayer
             Row(0xB6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgStatueEye"),   // StatueEyeWire.Message: observed intro eyes, not combat attack VFX
             Row(0xB7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgGullOutro"),   // GullOutroWire.Message: atomic observed corpse/crow frames
             Row(0xB8, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRoomLighting"),   // RoomLightingWire.Message
+            Row(0x1C, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoinPersonalCredit"),
             Row(0xB9, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBashelliskDeath"),   // BashelliskDeathWire.Message
             Row(0xBA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMimicBeam"),   // MimicBeamWire.Message
             Row(0xBB, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDragunIntro"),   // DragunIntroWire.Message

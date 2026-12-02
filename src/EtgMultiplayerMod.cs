@@ -1359,21 +1359,29 @@ namespace EtgMultiplayer
         private static extern bool IsWindowVisible(IntPtr hWnd);
         [DllImport("user32.dll")]
         private static extern int GetWindowTextLength(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder text, int maxCount);
 
         // Mono's Process.MainWindowHandle stays IntPtr.Zero in this player
-        // build (measured: -etgm-pos never moved a window), so the visible
-        // top-level window owned by this process is located directly.  The
-        // delegate is cached in a field so it cannot be collected while
-        // EnumWindows is running.
+        // build (measured: -etgm-pos never moved a window), so the top-level
+        // game window owned by this process is located directly.  Prefer
+        // UnityWndClass (even while still hidden under -WindowStyle Hidden) so
+        // auxiliary titled/overlay windows cannot hijack placement or show.
+        // The delegate and buffer are cached in fields so EnumWindows is zero-alloc.
         private EnumWindowsProc windowLookupProc;
+        private IntPtr windowLookupUnity;
         private IntPtr windowLookupResult;
         private IntPtr windowLookupHiddenFallback;
+        private System.Text.StringBuilder windowLookupClassBuf;
         private IntPtr FindOwnWindowHandle()
         {
+            windowLookupUnity = IntPtr.Zero;
             windowLookupResult = IntPtr.Zero;
             windowLookupHiddenFallback = IntPtr.Zero;
             if (windowLookupProc == null) windowLookupProc = WindowLookup;
+            if (windowLookupClassBuf == null) windowLookupClassBuf = new System.Text.StringBuilder(128);
             EnumWindows(windowLookupProc, (IntPtr)(long)Process.GetCurrentProcess().Id);
+            if (windowLookupUnity != IntPtr.Zero) return windowLookupUnity;
             if (windowLookupResult != IntPtr.Zero) return windowLookupResult;
             if (windowLookupHiddenFallback != IntPtr.Zero) return windowLookupHiddenFallback;
             return Process.GetCurrentProcess().MainWindowHandle;
@@ -1384,14 +1392,21 @@ namespace EtgMultiplayer
             uint owner;
             GetWindowThreadProcessId(hWnd, out owner);
             if (owner != (uint)lParam.ToInt64()) return true;
+            windowLookupClassBuf.Length = 0;
+            int classLen = GetClassName(hWnd, windowLookupClassBuf, windowLookupClassBuf.Capacity);
+            if (classLen > 0 && string.Equals(windowLookupClassBuf.ToString(), "UnityWndClass", StringComparison.OrdinalIgnoreCase))
+            {
+                windowLookupUnity = hWnd;
+                return false;
+            }
             if (GetWindowTextLength(hWnd) == 0) return true;
             if (!IsWindowVisible(hWnd))
             {
                 if (windowLookupHiddenFallback == IntPtr.Zero) windowLookupHiddenFallback = hWnd;
                 return true;
             }
-            windowLookupResult = hWnd;
-            return false;
+            if (windowLookupResult == IntPtr.Zero) windowLookupResult = hWnd;
+            return true;
         }
 
         private void Awake()
@@ -8230,6 +8245,7 @@ namespace EtgMultiplayer
             else if (type == MsgCoinLedger) { if (IsClient) HandleCoinLedger(data); }
             else if (type == MsgCoinResult) { if (IsClient) HandleCoinResult(data); }
             else if (type == MsgCoinBaseline) { if (IsClient) HandleCoinBaselineChunk(data); }
+            else if (type == PersonalCoinRules.MsgCoinPersonalCredit) { if (IsClient) HandleCoinPersonalCredit(data, null); }
             else if (type == MsgPickupRemove) { if (IsClient) HandlePickupRemove(data); }
             else if (type == MsgPickupDropAck) { if (IsClient) HandlePickupDropAck(data); }
             else if (type == MsgNpcTradeReply) { if (IsClient) HandleNpcTradeReply(data); }
@@ -8755,6 +8771,8 @@ namespace EtgMultiplayer
                     return IsCompleteCoinPacket(data, CoinResultPacketSize);
                 case MsgCoinBaseline:
                     return CoinBaselineWire.Validate(data);
+                case PersonalCoinRules.MsgCoinPersonalCredit:
+                    return PersonalCoinRules.IsValidSlice(data, 0, data.Length, ProtocolRevision);
                 case MsgGoopOps:
                 case MsgGoopRequest:
                 case MsgGoopDefinitions:
