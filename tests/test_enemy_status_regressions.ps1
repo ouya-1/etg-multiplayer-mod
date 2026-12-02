@@ -23,7 +23,7 @@ if (!$BaselineRevision -and $status.Contains('private void DropEnemyFlash(')) {
     $mod = Read-Product 'EtgMultiplayerMod.cs'
     $removal = [regex]::Match($mod, '(?ms)^        private void HandleEnemyRemove\([^)]*\).*?^        \}').Value
     $restoreAt = $removal.IndexOf('DropEnemyFlash(id, hadState ? st.actor : null);')
-    $replayAt = $removal.IndexOf('ReplayEnemyDeathVisuals(')
+    $replayAt = $removal.IndexOf('QueueEnemyDeathVisuals(')
     $removeAt = $removal.IndexOf('enemyStates.Remove(id);')
     if ($restoreAt -lt 0 -or $replayAt -le $restoreAt -or $removeAt -le $restoreAt) { throw 'FLASH_HANDOFF_WIRING_MISSING' }
     Write-Output 'FLASH_HANDOFF actual removal restores before death replay and entity removal; static wiring verified'

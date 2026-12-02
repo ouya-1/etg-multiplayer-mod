@@ -187,6 +187,13 @@ namespace EtgMultiplayer
         private int enemyHealthReceived, enemyHealthMissing, enemyHealthDeferredExpired, enemyHealthDeferred;
         private double healthChecksum;
         private byte[] assembledChildren;
+        private sealed class FixtureClock { internal long ElapsedTicks; }
+        private readonly FixtureClock profileClock = new FixtureClock();
+        private bool profileEnabled;
+        private string profileReport;
+
+        private double ProfileSeconds(long ticks) { return ticks / 1000.0; }
+        private void LogBoth(string line) { profileReport = line; }
 
         private bool PeerSendable(PeerHandle peer) { return peer.IsValid; }
         private uint LocalOriginBinding() { return 1; }
@@ -205,6 +212,7 @@ namespace EtgMultiplayer
         private void HandleWorldPacket(byte[] packet, PeerHandle peer)
         {
             clientDispatches++;
+            profileClock.ElapsedTicks += packet[4] == 0x30 ? packet[8] : 2;
             if (Object.ReferenceEquals(packet, coalescedRealtimeBuffers[packet.Length])) borrowedDispatches++;
             if (packet[4] == EnemyHealthWire.Message) HandleEnemyHealth(packet);
             else if (packet[4] == BossChildrenWire.MsgBossChildren)
@@ -212,7 +220,7 @@ namespace EtgMultiplayer
             else if (packet[4] == 0x30) projectileValues = projectileValues * 100 + packet[8];
         }
         private void HandleClientWorldPacket(byte[] packet, PeerHandle peer)
-        { hostDispatches++; }
+        { hostDispatches++; profileClock.ElapsedTicks += 3; }
         private void ApplyEnemyHealth(int id, AIActor actor, byte mode, float current, float max, uint seq)
         {
             appliedHealth++;
@@ -278,6 +286,33 @@ namespace EtgMultiplayer
                 "hot validated health records reach the consumer with exact values");
             check(bytes == 0, "hot health dispatch has no allocation after warmup");
             Console.WriteLine("HEALTH_0x2C batches={0} records={1} allocated={2}B", iterations, iterations * 2, bytes);
+        }
+
+        private static void VerifyCoalescedChildProfiling(Action<bool, string> check)
+        {
+            var receiver = new EtgMultiplayerPlugin { IsClient = true };
+            byte[] first = Receive20261201.Packet(0x30, 68); first[8] = 11;
+            byte[] second = Receive20261201.Packet(0x30, 68); second[8] = 22;
+            byte[] health = Health(33, 5f, 11f, 7);
+            byte[] invalid = (byte[])health.Clone(); invalid[6] = 2;
+            byte[] batch = Batch(first, invalid, health, second);
+            receiver.HandleStateCoalescedBatch(batch, receiver.manualPeer, true);
+            check(receiver.profileCoalescedChildren[0x30].count == 0, "disabled profiler skips child timings");
+            receiver.profileEnabled = true;
+            receiver.HandleStateCoalescedBatch(batch, receiver.manualPeer, true);
+            CoalescedChildProfile shots = receiver.profileCoalescedChildren[0x30];
+            CoalescedChildProfile healthProfile = receiver.profileCoalescedChildren[EnemyHealthWire.Message];
+            check(shots.count == 2 && shots.totalTicks == 33 && shots.maxTicks == 22,
+                "profile records both children by opcode and keeps individual maximum");
+            check(healthProfile.count == 1 && healthProfile.totalTicks == 2,
+                "invalid child never contributes timing");
+            check(receiver.profileCoalescedChildren[StateFrameCoalesceWire.Message].count == 0,
+                "outer batch has no child timing sample");
+            receiver.ReportCoalescedChildren();
+            check(receiver.profileReport.Contains("slowest=0x30"), "report names the slowest inner opcode");
+            receiver.HandleStateCoalescedBatch(Batch(health, first), receiver.manualPeer, false);
+            check(receiver.hostDispatches == 2 && receiver.profileCoalescedChildren[EnemyHealthWire.Message].totalTicks == 5,
+                "client-origin batch children are profiled too");
         }
 
         private static void VerifyRetainedBossChildren(Action<bool, string> check)
@@ -390,6 +425,7 @@ namespace EtgMultiplayer
             check(StateFrameCoalesceWire.IsAllowedSubOpcode(MsgCorpseState) && !StateFrameCoalesceWire.IsAllowedSubOpcode(MsgRunStats),
                 "corpse state is batch eligible while run-scoped stats stay in world envelopes");
             VerifyHealthBorrowing(check);
+            VerifyCoalescedChildProfiling(check);
             VerifyRetainedBossChildren(check);
             batch[7] = 1;
             receiver.HandleStateCoalescedBatch(batch, receiver.manualPeer, true);

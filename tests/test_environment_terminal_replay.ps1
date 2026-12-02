@@ -24,7 +24,7 @@ $end = $source.IndexOf('        private bool EnvironmentScanAllowed()', $start)
 if ($start -lt 0 -or $end -le $start) { throw 'Replay source boundaries missing' }
 $methods = $source.Substring($start, $end - $start)
 $handlerStart = $source.IndexOf('        private void HandleEnvironmentState(byte[] packet)')
-$handlerEnd = $source.IndexOf('        private bool TryReplayEnvironmentState(byte[] packet)', $handlerStart)
+$handlerEnd = $source.IndexOf('        private bool TryReplayEnvironmentState(byte[] packet,', $handlerStart)
 if ($handlerStart -lt 0 -or $handlerEnd -le $handlerStart) { throw 'Handler source boundaries missing' }
 $methods += $source.Substring($handlerStart, $handlerEnd - $handlerStart)
 $dependencies = Join-Path $inputs 'ColumnReplayDependencies.cs'

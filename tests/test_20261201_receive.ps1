@@ -7,6 +7,7 @@ $generated = Join-Path $out ('ReceiveMembers-' + [Guid]::NewGuid().ToString('N')
 $members = @{
     'EtgMultiplayerMod.cs' = @('InnerTypeOf', 'IsBudgetExemptDatagram', 'HandleStateCoalescedBatch', 'DispatchStateCoalescedBatch',
         'TryCoalesceWorldBroadcast', 'stateCoalescer', 'coalescedUnpackScratch', 'coalescedRealtimeBuffers', 'IsEnemySampleNewer')
+    'EtgMultiplayerProfiler.cs' = @('CoalescedChildProfile', 'profileCoalescedChildren', 'ProfileCoalescedChild', 'ReportCoalescedChildren')
     'EtgMultiplayerWorld.cs' = @('MsgWorldEnvelope', 'WorldEnvelopeSize', 'BroadcastWorldPacket', 'WrapWorldPacket', 'WrapWithScope',
         'CanBorrowEnvelopeInner')
     'EtgMultiplayerIdentity.cs' = @('EnsureWireSession')

@@ -23,6 +23,9 @@ namespace EtgMultiplayer
         // the hand-off - with an absolute ceiling so a bogus clip length can never hang the coroutine.
         private const float DeathTimelineSlack = 0.5f;
         private const float DeathTimelineCeiling = 6f;
+        private const string CorpseShadowShader = "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadow";
+        private const string CorpseShadowPaletteShader = "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadowPalette";
+        private bool corpseShadersPrewarmed;
         private readonly List<GameObject> deathFxCorpses = new List<GameObject>();
         // Why a corpse was not presented, counted by cause: a claim that says "this end presented the
         // corpse the authority left" must be able to tell a wrong policy from a missing sprite.
@@ -80,7 +83,12 @@ namespace EtgMultiplayer
         // The token of the presentation this coroutine owns: the *instance id* of the
         // native body, never just the wire id, so an entity that is handed the same
         // id after a floor change can never be destroyed by an old presentation (E02).
-        private int retiringVisualToken;
+        private struct PendingEnemyDeathVisual
+        {
+            public EnemyState state;
+            public EnemyDeathDescriptor? descriptor;
+        }
+        private readonly Queue<PendingEnemyDeathVisual> pendingEnemyDeathVisuals = new Queue<PendingEnemyDeathVisual>();
         private sealed class EnemyDeathPlayback
         {
             public GameObject body;
@@ -89,9 +97,23 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, EnemyDeathPlayback> activeEnemyDeaths =
             new Dictionary<int, EnemyDeathPlayback>();
 
+        private void QueueEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor)
+        {
+            pendingEnemyDeathVisuals.Enqueue(new PendingEnemyDeathVisual { state = state, descriptor = descriptor });
+        }
+
+        private void TickEnemyDeathPresentations()
+        {
+            while (pendingEnemyDeathVisuals.Count != 0)
+            {
+                PendingEnemyDeathVisual pending = pendingEnemyDeathVisuals.Dequeue();
+                ReplayEnemyDeathVisuals(pending.state, pending.descriptor);
+            }
+        }
+
         private void ReplayEnemyDeathVisuals(EnemyState st, EnemyDeathDescriptor? descriptor)
         {
-            if (st == null || st.actor == null)
+            if (st == null || st.actor == null || st.actor.gameObject == null)
             {
                 // Nothing to retire: recorded as an explicit disposal reason instead
                 // of a silently skipped visual.
@@ -99,46 +121,44 @@ namespace EtgMultiplayer
                 return;
             }
             AIActor actor = st.actor;
-            if (st.replica != null && st.replica.rootPlayback != null) st.replica.rootPlayback.Restore();
-            bool displacerImage = IsDisplacerImage(st, actor) || (descriptor.HasValue
-                && (descriptor.Value.flags & EnemyDeathProfiles.FlagDisplacerImage) != 0);
-            if (st.guid == DeathFxDisplacerGuid)
+            int token = actor.gameObject.GetInstanceID();
+            if (!retiringVisuals.Begin(token, Time.unscaledTime)) return;
+            try
             {
-                Material displacerMaterial = OwnedPresentationMaterial.Get(actor.renderer);
-                if (displacerMaterial != null) displacerMaterial.SetFloat("_DisplacerFade", 0f);
-                actor.sprite.usesOverrideMaterial = false;
-                if (!displacerImage)
+                if (st.replica != null && st.replica.rootPlayback != null) st.replica.rootPlayback.Restore();
+                bool displacerImage = IsDisplacerImage(st, actor) || (descriptor.HasValue
+                    && (descriptor.Value.flags & EnemyDeathProfiles.FlagDisplacerImage) != 0);
+                if (st.guid == DeathFxDisplacerGuid)
                 {
-                    actor.SetOutlines(value: true);
-                    tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(actor.sprite);
-                    if (outlines.Length != 0 && outlines[0] != null)
+                    Material displacerMaterial = OwnedPresentationMaterial.Get(actor.renderer);
+                    if (displacerMaterial != null) displacerMaterial.SetFloat("_DisplacerFade", 0f);
+                    actor.sprite.usesOverrideMaterial = false;
+                    if (!displacerImage)
                     {
-                        Material outline = OwnedPresentationMaterial.Get(outlines[0].renderer);
-                        if (outline != null)
+                        actor.SetOutlines(value: true);
+                        tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(actor.sprite);
+                        if (outlines.Length != 0 && outlines[0] != null)
                         {
-                            outline.SetColor("_OverrideColor", new UnityEngine.Color(0f, 11f, 33f, 1f));
-                            outline.EnableKeyword("EXCLUDE_INTERIOR");
-                            outline.DisableKeyword("INCLUDE_INTERIOR");
+                            Material outline = OwnedPresentationMaterial.Get(outlines[0].renderer);
+                            if (outline != null)
+                            {
+                                outline.SetColor("_OverrideColor", new UnityEngine.Color(0f, 11f, 33f, 1f));
+                                outline.EnableKeyword("EXCLUDE_INTERIOR");
+                                outline.DisableKeyword("INCLUDE_INTERIOR");
+                            }
+                        }
+                    }
+                    if (actor.ShadowObject != null)
+                    {
+                        tk2dSprite shadow = actor.ShadowObject.GetComponent<tk2dSprite>();
+                        if (shadow != null)
+                        {
+                            UnityEngine.Color shadowColor = shadow.color;
+                            shadowColor.a = 1f;
+                            shadow.color = shadowColor;
                         }
                     }
                 }
-                if (actor.ShadowObject != null)
-                {
-                    tk2dSprite shadow = actor.ShadowObject.GetComponent<tk2dSprite>();
-                    if (shadow != null)
-                    {
-                        UnityEngine.Color shadowColor = shadow.color;
-                        shadowColor.a = 1f;
-                        shadow.color = shadowColor;
-                    }
-                }
-            }
-            // 这一具身上还挂着状态 VFX 的话，跟着身体一起收掉（镜像身体马上要销毁，
-            // 但登记表不能留下已销毁的条目）。
-            if (actor.gameObject != null)
-                DropEnemyStatusVfx(EnemyIdOfInstance(actor.gameObject.GetInstanceID()));
-            try
-            {
                 deathFxReplays++;
                 // R10/R11（用户报告「怪物死亡的一些粒子特效，在非主机客户端似乎还不会渲染」）：
                 // 原生死亡还有两条粒子通道没带过来，这里各补一次**纯表现**的原生调用：
@@ -151,26 +171,19 @@ namespace EtgMultiplayer
                 // Explosions have a separate actual-native-trigger visual stream.
                 // Do not replay the old inferred death flag (it missed PreDeath and
                 // default resources, guessed canceled events and duplicated chains).
-                retiringVisualToken = actor.gameObject != null ? actor.gameObject.GetInstanceID() : 0;
-                if (!retiringVisuals.Begin(retiringVisualToken, Time.unscaledTime))
-                {
-                    // A duplicate terminal must not leak a second body for the same
-                    // entity: the first presentation keeps owning the token.
-                    UnityEngine.Object.Destroy(actor.gameObject);
-                    return;
-                }
                 if (descriptor.HasValue) deathDescriptorsApplied++;
                 EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject };
-                playback.routine = PlayDeathAnimationThenCorpse(actor, st.guid, retiringVisualToken, descriptor,
+                playback.routine = PlayDeathAnimationThenCorpse(actor, st.guid, token, descriptor,
                     st.wireId, displacerImage);
-                activeEnemyDeaths.Add(retiringVisualToken, playback);
+                activeEnemyDeaths.Add(token, playback);
                 StartCoroutine(playback.routine);
             }
             catch (Exception e)
             {
                 LogBoth("death fx replay failed: " + e.Message);
-                retiringVisuals.Dispose(retiringVisualToken, RetiringVisualReason.MissingEntry,
-                    Time.unscaledTime);
+                activeEnemyDeaths.Remove(token);
+                if (actor != null && actor.gameObject != null) UnityEngine.Object.Destroy(actor.gameObject);
+                retiringVisuals.Dispose(token, RetiringVisualReason.MissingEntry, Time.unscaledTime);
             }
         }
 
@@ -238,6 +251,7 @@ namespace EtgMultiplayer
             // The timeline's own outcome, read below by the single disposal: the clip's animation finished
             // (the native chain's own end condition) or the bound was reached instead.
             bool timelineFinished = false;
+            bool waited = false;
             GameObject bodyKeeper = actor.gameObject;
             float elapsed = 0f;
             tk2dSprite displacerShadow = displacerImage && actor.ShadowObject != null
@@ -256,7 +270,11 @@ namespace EtgMultiplayer
                     ran = ok;
                     reached = value;
                 });
-                while (dissolveTimeline.MoveNext()) yield return dissolveTimeline.Current;
+                while (dissolveTimeline.MoveNext())
+                {
+                    waited = true;
+                    yield return dissolveTimeline.Current;
+                }
                 deathDissolveLastValue = reached;
                 if (ran) deathDissolvePlays++; else deathDissolveMissing++;
                 timelineFinished = ran;
@@ -290,11 +308,13 @@ namespace EtgMultiplayer
                         else deathVariantQuickShatterPlays++;
                     }
                 }
+                if (clip != null && (clip.frames == null || clip.frames.Length == 0)) clip = null;
                 deathLastClipName = clip != null ? clip.name : "none";
                 // The variant is read from the clip that really plays: a descriptor that asked for the
                 // freeze timeline but whose clip this body cannot resolve must not be reported as if the
                 // timeline had been presented.  What was *asked* for is a separate fact.
-                deathLastVariant = DeathVariantOf(actor, clip);
+                deathLastVariant = descriptor.Value.variant == EnemyDeathProfiles.VariantNormal
+                    ? "normal" : DeathVariantOf(actor, clip);
                 deathVariantWanted = EnemyDeathProfiles.VariantName(descriptor.Value.variant);
                 if (directional) deathDirectionalPlays++;
                 else if (path == "by-angle") deathAnglePlays++;
@@ -331,6 +351,7 @@ namespace EtgMultiplayer
                 clip = EnemyDeathProfiles.Resolve(actor, fallbackHealth, animator, fallbackAngle,
                     out fallbackPlayed, out fallbackDirectional, out fallbackPath);
                 if (clip == null) clip = FindDeathClip(actor, animator);
+                if (clip != null && (clip.frames == null || clip.frames.Length == 0)) clip = null;
                 deathLastClipName = clip != null ? clip.name : "none";
                 deathLastVariant = DeathVariantOf(actor, clip);
                 if (fallbackPath == "directional" || fallbackPath == "by-angle" || fallbackPath == "override")
@@ -369,6 +390,7 @@ namespace EtgMultiplayer
                         { finished = true; break; }
                     }
                     catch { }
+                    waited = true;
                     yield return null;
                 }
                 timelineFinished = finished;
@@ -376,6 +398,14 @@ namespace EtgMultiplayer
                 else deathTimelineTimeouts++;
                 // Freeze on the final frame.
                 try { if (animator != null) animator.enabled = false; } catch { }
+            }
+
+            if (!waited) yield return null;
+            if (bodyKeeper == null)
+            {
+                activeEnemyDeaths.Remove(token);
+                retiringVisuals.Dispose(token, RetiringVisualReason.MissingEntry, Time.unscaledTime);
+                yield break;
             }
 
             // R10.3 (plan 13.4.6): the authority's own chain registered a real corpse in
@@ -541,9 +571,7 @@ namespace EtgMultiplayer
                             else
                             {
                                 Material material = OwnedPresentationMaterial.Get(sprite.renderer, true);
-                                material.shader = ShaderCache.Acquire(palette
-                                    ? "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadowPalette"
-                                    : "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadow");
+                                material.shader = ShaderCache.Acquire(palette ? CorpseShadowPaletteShader : CorpseShadowShader);
                                 if (palette)
                                 {
                                     material.SetTexture("_MainTex", source.GetTexture("_MainTex"));
@@ -841,8 +869,22 @@ namespace EtgMultiplayer
             }
         }
 
+        private void PrewarmCorpseShaders()
+        {
+            ShaderCache.Acquire(CorpseShadowShader);
+            ShaderCache.Acquire(CorpseShadowPaletteShader);
+            corpseShadersPrewarmed = true;
+        }
+
         private void ClearDeathFx()
         {
+            corpseShadersPrewarmed = false;
+            pendingDeathDescriptors.Clear();
+            while (pendingEnemyDeathVisuals.Count != 0)
+            {
+                EnemyState state = pendingEnemyDeathVisuals.Dequeue().state;
+                if (state != null && state.actor != null) UnityEngine.Object.Destroy(state.actor.gameObject);
+            }
             foreach (EnemyDeathPlayback playback in activeEnemyDeaths.Values)
             {
                 StopCoroutine(playback.routine);

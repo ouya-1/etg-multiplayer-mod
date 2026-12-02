@@ -291,7 +291,8 @@ namespace EtgMultiplayer
             st.guid = newGuid;
             st.floor = myFloor;
             st.wireId = (ushort)newEntityId;
-            st.hittable = !sessionStarted;
+            st.clientTerminal = pendingDeathDescriptors.ContainsKey(newEntityId);
+            st.hittable = !st.clientTerminal && !sessionStarted;
             st.prev = st.net = position;
             st.createdAt = Time.unscaledTime;
             st.visible = true;

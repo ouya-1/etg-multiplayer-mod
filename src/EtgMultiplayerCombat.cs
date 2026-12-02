@@ -643,6 +643,11 @@ namespace EtgMultiplayer
         private void ConfigureEnemyHitCollider(EnemyState state)
         {
             state.replica.wireId = state.wireId;
+            if (state.clientTerminal || pendingDeathDescriptors.ContainsKey(state.wireId))
+            {
+                ApplyEnemyTerminal(state, 0L);
+                return;
+            }
             if (state.actor == null || state.actor.specRigidbody == null) return;
             SpeculativeRigidbody body = state.actor.specRigidbody;
             body.enabled = true;
