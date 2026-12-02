@@ -1,6 +1,6 @@
 # 当前项目状态
 
-Release 31 [`v0.388.5`](RELEASE-v0.388.5.md)（`85fbafa7`）；C388/wire255/ABI5 `2026120301`（升级原生桥）。已依次合入 **PR #2107**（Closes `#2105`：1.5 层下水道卡顿与全仓空 Goop/扫描/广播风暴清理）与 **PR #2108**（Closes `#2106`：[五批红队集中修复](redteam-audit-20261203.md)），并完成全量编译、`Build` 468 / `Verify` 460 / 下载回读 `Verify` 460、Steam 480（`208/208`）及双开 3,120 帧战斗实测（零异常，未永久部署）。[性能台账](steam-stutter-audit-20261120.md) · [v0.388.4](RELEASE-v0.388.4.md) · [发行台账](RELEASES-LEDGER.md)。
+Release 32 [`v0.388.6`](RELEASE-v0.388.6.md)（`8f69aa7c`）；C388/wire255/ABI5 `2026120301`（沿用 `v0.388.5` 原生桥）。已合入 **PR #2110**（Fixes `#2109`：接入社区 Publicized `Assembly-CSharp.dll` + 可移植 Cecil 兜底，完成影子玩家、美杜莎弹幕弧线、锻造锤、Boss 集结/直升机/枪龙、过去关卡与全图机关/宝箱/炮台 6 大核心热点文件去反射与去装箱），并完成全量编译（`BUILD-OK NOT-DEPLOYED`，0 错误）、Cecil IL 复核（已改热方法 `reflect_ops=0`）、18 套核心离线回归全绿、`Build` 468 / 本地 `Verify` 460 / 下载回读 `Verify` 460 及双开 3,120 帧战斗实测（`RECORDED`、0 异常、无残留进程，未永久部署）。[上一版 v0.388.5](RELEASE-v0.388.5.md) · [性能台账](steam-stutter-audit-20261120.md) · [发行台账](RELEASES-LEDGER.md)。
 
 
 ## 检查点与发行
