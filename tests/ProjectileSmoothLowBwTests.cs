@@ -22,6 +22,7 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+        public static Vector3 zero { get { return new Vector3(); } }
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
         public static implicit operator Vector3(Vector2 a) { return new Vector3(a.x, a.y, 0); }
@@ -43,7 +44,11 @@ namespace UnityEngine
     }
     public sealed class GameObject { public bool activeInHierarchy = true; }
     public static class Object { public static void Destroy(GameObject value) { value.activeInHierarchy = false; } }
-    public static class Time { public static float unscaledTime; public static float timeScale = 1f; }
+    public static class Time
+    {
+        public static float unscaledTime, unscaledDeltaTime = 1f / 60f, timeScale = 1f;
+        public static int frameCount;
+    }
     public static class Mathf
     {
         public static float Abs(float a) { return Math.Abs(a); }
@@ -75,7 +80,7 @@ public sealed class CustomTrailRenderer { public float lifeTime; public bool emi
 public sealed class ProjectileTrailRendererController
 {
     public CustomTrailRenderer customTrailRenderer;
-    private bool isStopping;
+    internal bool isStopping;
     public bool IsStopping { get { return isStopping; } set { isStopping = value; } }
 }
 public sealed class ProjectileData { public float damage; }
@@ -121,11 +126,11 @@ namespace EtgMultiplayer
     internal sealed class ReflectionTransportRoute { public int Remote; public bool Contains(int lease) { return false; } }
     internal sealed class ReflectionTransportDelivery { public bool Closed; public ReflectionTransportRoute Route; }
     internal sealed class ReflectionTransportPeer { public bool ready; public ReflectionTransportDelivery delivery; }
-    internal struct ProjectileReflectionReplicaState { }
+    internal sealed class ProjectileReflectionReplicaState { }
     internal struct ProjectileReflectionObservation { }
-    internal struct ProjectileReflectionAgunimState { }
-    internal struct ProjectileReflectionLeaseLookup { }
-    internal struct ProjectileReflectionMessageDelivery { }
+    internal sealed class ProjectileReflectionAgunimState { }
+    internal sealed class ProjectileReflectionLeaseLookup { }
+    internal sealed class ProjectileReflectionMessageDelivery { }
     internal sealed class EnemyState { public AIActor actor; }
     internal struct BirthGroupTraceRow { public const byte StageReceive = 0; }
     internal static class BirthGroupPolicy
@@ -273,6 +278,8 @@ namespace EtgMultiplayer
         {
             Time.unscaledTime = now;
             BraveTime.DeltaTime = dt;
+            Time.unscaledDeltaTime = dt;
+            Time.frameCount++;
             TickProjectileSync(dt);
             foreach (NetworkProjectile state in remoteProjectiles.Values)
             {

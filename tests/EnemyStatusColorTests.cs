@@ -87,8 +87,8 @@ public sealed class tk2dSpriteAnimator { }
 public class GameActor {
     public List<string> m_overrideColorSources=new List<string>();
     public UnityEngine.Color CurrentOverrideColor=new UnityEngine.Color(1,1,1,0);
-    private readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
-    private readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
+    internal readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
+    internal readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
 }
 public class GameActorEffect { public object OverheadVFX; }
 public sealed class GameActorFireEffect : GameActorEffect { }

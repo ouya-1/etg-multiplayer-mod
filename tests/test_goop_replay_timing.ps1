@@ -13,6 +13,7 @@ $result = [ordered]@{ status = 'FAIL'; label = $Label; nativeUnityExecution = $f
 $goop = 'EtgMultiplayerGoop.cs'
 $adapter = 'EtgMultiplayerGoopNativeAdapter.cs'
 $text = [IO.File]::ReadAllText((Join-Path $source $goop))
+$typed = [IO.File]::ReadAllText((Join-Path $source $adapter)).Contains('goopNativeAdapterReady')
 $fixture = Join-Path $PSScriptRoot 'GoopReplayTimingTests.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $members = @('GoopPublishAllowed', 'GoopRecord', 'GoopCirclePostfix', 'GoopRingPostfix', 'GoopLinePostfix',
@@ -37,6 +38,10 @@ if ($text.Contains('struct GoopAddObservation')) {
     $selection[$goop] += 'GoopAddObservation','goopAddObservation','GoopAddObservationHook','GoopObserveAddCreation',
         'GoopObserveAddRefresh','GoopAddChanged'
     $selection[$adapter] = @('GoopNativeAddRefresh')
+    if ($typed) {
+        $defines += '/define:GOOP_TYPED_ADAPTER'
+        $selection[$adapter] += 'GoopReadAddRefresh'
+    }
 }
 
 function Invoke-TimingCase([string]$Name,[string]$Product,[string]$ExpectedFailure) {
@@ -47,6 +52,10 @@ function Invoke-TimingCase([string]$Name,[string]$Product,[string]$ExpectedFailu
     $projection = Join-Path $inputPath 'Members.cs'
     & (Join-Path $project 'tools/extract_product_members.ps1') -Source $inputPath -Out $projection `
         -Members $selection -Usings 'System.Reflection'
+    if ($typed) {
+        $renamed = [IO.File]::ReadAllText($projection).Replace('private static bool GoopReadAddRefresh(', 'private static bool ReadFixtureGoopRefresh(')
+        [IO.File]::WriteAllText($projection, $renamed)
+    }
     $exe = Join-Path $run.Scratch ($Name + '.exe')
     $arguments = @('/nologo','/noconfig','/utf8output','/langversion:5','/optimize+',"/out:$exe",
         '/r:System.dll','/r:System.Core.dll',

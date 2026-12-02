@@ -113,6 +113,8 @@ function Get-One([string]$label, [string]$text, [string]$pattern, [switch]$Optio
 $baseline = Get-Content -Raw -LiteralPath $frozenFiles['EtgMultiplayerGoopBaseline.cs']
 $goop = Get-Content -Raw -LiteralPath $frozenFiles['EtgMultiplayerGoop.cs']
 $adapter = Get-Content -Raw -LiteralPath $frozenFiles['EtgMultiplayerGoopNativeAdapter.cs']
+$typedGoopAdapter = $adapter.Contains('private static bool goopNativeAdapterReady;')
+$goopRegistryCut = $baseline.Contains('nativeAll = StaticReferenceManager.AllGoops')
 if ($GuardMutation) {
     if ($Prefix) { throw 'Guard mutations require postfix witnesses' }
     $restore = 'finally { applyingNetworkGoop = previousApplying; }'
@@ -477,6 +479,8 @@ $exe = Join-Path $out 'S3BaselineWitnesses.exe'
 $compileArgs = @('-nologo', '-utf8output', '-codepage:65001', '-langversion:5', '-target:exe', "-out:$exe")
 if (-not $Prefix) { $compileArgs += '-define:POST_FIX' }
 if ($definitionIdentity) { $compileArgs += '-define:GOOP_DEFINITION_IDENTITY' }
+if ($typedGoopAdapter) { $compileArgs += '-define:TYPED_GOOP_ADAPTER' }
+if ($goopRegistryCut) { $compileArgs += '-define:GOOP_REGISTRY_CUT' }
 $compileSources = @(
     $frozenFiles['EtgMultiplayerGoopWire.cs'],
     $frozenFiles['EtgMultiplayerBaselineTransfer.cs'],

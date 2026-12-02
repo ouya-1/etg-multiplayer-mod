@@ -111,7 +111,7 @@ public sealed class CustomTrailRenderer
 }
 public sealed class ProjectileTrailRendererController
 {
-    private bool isStopping;
+    internal bool isStopping;
     public CustomTrailRenderer customTrailRenderer;
 }
 public sealed partial class Projectile

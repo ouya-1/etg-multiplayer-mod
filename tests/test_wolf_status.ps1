@@ -121,6 +121,7 @@ try {
     $nativePieces.Add('} } }')
     $compileSources.Add((Write-Generated 'NativeActorEffectMethods.cs' ($nativePieces -join "`n")))
     $compileSources.Add((Join-Path $PSScriptRoot 'WolfStatusTests.cs'))
+    $compileSources.Add((Join-Path $PSScriptRoot 'fixtures/PresentationPropertyBlockStub.cs'))
     $executable = Join-Path $output 'WolfStatusTests.exe'
     $generated.Add($executable)
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

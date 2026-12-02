@@ -38,7 +38,7 @@ try {
     $names = @('NetworkProjectile', 'RemoteProjectileCollision', 'MsgProjectileSnapshot', 'ProjectileHeaderSize', 'ProjectileSourceOffset', 'ProjectileRecordSize', 'MaxProjectileSnapshotRecords', 'ProjectileSnapshotInterval', 'HostProjectileDriftUnits', 'PendingProjectileExpirySeconds', 'RemoteProjectileExpirySeconds', 'RemoteProjectileExtrapolationLimit', 'TrapOwnerFamily',
         'hostProjectiles', 'remoteProjectiles', 'hostProjectileIds', 'remoteProjectileIds', 'pendingProjectiles',
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
-        'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'projectileTrailStoppingField', 'HostProjectileNeedsSend', 'MarkHostProjectileSent', 'ReadHostProjectile', 'TickProjectileSync',
+        'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'HostProjectileNeedsSend', 'MarkHostProjectileSent', 'ReadHostProjectile', 'TickProjectileSync',
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
         'DestroyRemoteProjectile', 'RememberLateCreateProjectile', 'PruneLateCreateProjectiles',
         'lateCreateProjectileIds', 'lateCreateProjectileOrder', 'LateCreateProjectileCapacity', 'LateCreateProjectileSeconds', 'projectileUnknownRemovals',
@@ -50,9 +50,13 @@ try {
         'ReplicaStarveObserve', 'visualOnlyReplicas', 'projectileLateCreateRecovered')
     # TickProjectileSync 调用完整 TickRemoteProjectiles：pending 创建、TTL、源/表现钟与可靠 remove 均保留产品分支。
     # 下列 scratch 容器依当前源码存在与否提取；原生资源/终点效果仅由 fixture 记录边界调用。
-    $optional = @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
+    $optional = @('HostProjectileKeepaliveSeconds', 'HostProjectileMinCorrectionInterval',
+        'HostProjectileDensityHighThreshold', 'HostProjectileHighDensityInterval', 'HostProjectileDensityMidThreshold',
+        'HostProjectileMidDensityInterval', 'HostProjectileBaseMinInterval',
+        'MaxPooledNetworkProjectiles', 'clientProjectileStatePool', 'RentClientNetworkProjectile', 'ReturnClientNetworkProjectile',
+        'scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
         'scratchRemoteProjectileStates', 'remoteProjectileTickActive',
-        'pendingProjectileOrder', 'ComparePendingProjectiles')
+        'pendingProjectileOrder', 'ComparePendingProjectiles', 'projectileTrailStoppingField')
     $spans = [Collections.Generic.List[object]]::new()
     $generated = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
     foreach ($name in $names + $optional) {

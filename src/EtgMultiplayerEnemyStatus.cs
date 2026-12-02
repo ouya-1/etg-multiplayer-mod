@@ -208,8 +208,6 @@ namespace EtgMultiplayer
         private const byte StatusStunVfxBit = 0x20;
         private const byte StatusGreenFireBit = 0x40;
         private const byte StatusWolfDebuffBit = 0x80;
-        private static readonly FieldInfo WolfStatusEffectsField = AccessTools.Field(typeof(GameActor), "m_activeEffects");
-        private static readonly FieldInfo WolfStatusDataField = AccessTools.Field(typeof(GameActor), "m_activeEffectData");
         private static AIActorDebuffEffect wolfDebuffVisualEffect;
 
         // 原生注册覆盖色用的来源名：就是 effectIdentifier（`GameActor.ApplyEffect`
@@ -221,14 +219,6 @@ namespace EtgMultiplayer
             { EnemyDeathProfiles.StatusPoisoned, EnemyDeathProfiles.StatusBurning,
                 EnemyDeathProfiles.StatusFrozen, StatusCharmBit, StatusOtherTintBit };
 
-        // `GameActor.m_overrideColorSources`（`decompiled/GameActor.cs:1020` 的 `IndexOf(source)` 用的
-        // 就是它）：采集端只在"四个标识符位都不在"时才反射枚举它，判定有没有"其它源"——这样受击
-        // 闪光（FlashOnHit 只改材质色、不注册源）不会被误判成染色。字段缓存一次，成本只发生在
-        // 真正带异种染色的敌人身上。
-        private static readonly FieldInfo OverrideColorSourcesField =
-            AccessTools.Field(typeof(GameActor), "m_overrideColorSources");
-        private static readonly FieldInfo ExtantStunVfxField =
-            AccessTools.Field(typeof(BehaviorSpeculator), "m_extantStunVFX");
         private static readonly FieldInfo IndependentDamageFlashersField =
             AccessTools.Field(typeof(HealthHaver), "m_independentDamageFlashers");
 
@@ -329,15 +319,14 @@ namespace EtgMultiplayer
                 // （cheese / BroEnrage / shader 属性名……开放集合）。判"其它源真的在注册表里"
                 // 而不是只看 alpha：受击闪光（`HealthHaver.FlashOnHit`）会把材质临时拉到白
                 // （alpha=1）但**不注册源**，只看 alpha 会把每次受击闪光明误报成染色。
-                if (flags == 0 && tint.a > 0f && OverrideColorSourcesField != null)
+                if (flags == 0 && tint.a > 0f)
                 {
-                    System.Collections.IList sources =
-                        OverrideColorSourcesField.GetValue(actor) as System.Collections.IList;
+                    List<string> sources = actor.m_overrideColorSources;
                     if (sources != null)
                     {
                         for (int i = 0; i < sources.Count; i++)
                         {
-                            string source = sources[i] as string;
+                            string source = sources[i];
                             if (string.IsNullOrEmpty(source) || source == "base") continue;
                             // 走到这里还没有任何标识符位 ⇒ 这个源必然不是 poison/fire/freeze/charm
                             // （那四个若在，上面已置位且 flags != 0 短路）。
@@ -349,11 +338,11 @@ namespace EtgMultiplayer
             }
             catch (Exception) { }
             if (actor.behaviorSpeculator != null
-                && (tk2dSpriteAnimator)ExtantStunVfxField.GetValue(actor.behaviorSpeculator) != null)
+                && actor.behaviorSpeculator.m_extantStunVFX != null)
                 flags |= StatusStunVfxBit;
             if (actor.GetEffect("green_fire") is GameActorFireEffect) flags |= StatusGreenFireBit;
-            List<GameActorEffect> effects = (List<GameActorEffect>)WolfStatusEffectsField.GetValue(actor);
-            List<RuntimeGameActorEffectData> effectData = (List<RuntimeGameActorEffectData>)WolfStatusDataField.GetValue(actor);
+            List<GameActorEffect> effects = actor.m_activeEffects;
+            List<RuntimeGameActorEffectData> effectData = actor.m_activeEffectData;
             if (effects != null && effectData != null)
             {
                 for (int index = 0; index < effects.Count; index++)

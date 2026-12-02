@@ -14,7 +14,7 @@ $run = New-OfflineFixture $OutputDirectory 'etgm-goop-native-dirty-'
 $result = [ordered]@{
     status = 'blocked'; sourceDirectory = $sourceRoot; sourceRevision = $SourceRevision
     nativeDirectory = $nativeRoot; runs = $run.Runs; nativeUnityExecution = $false; windowUsed = $false
-    boundary = 'Actual adapter probe, restore/write and replay aging execute against native storage endpoints. Shipping SetDirty, CHUNK_SIZE and GOOP_GRID_SIZE are extracted verbatim from the supplied decompiled tree. AddGoopedPosition models only existing/new occupancy and the native fade dirty condition; no Unity mesh, physical damage, Steam, baseline transport or issue860 interleaving acceptance.'
+    boundary = 'Actual adapter restore/write and replay aging execute against native storage endpoints. Shipping SetDirty body, CHUNK_SIZE and GOOP_GRID_SIZE are extracted from the supplied decompiled tree. AddGoopedPosition models only existing/new occupancy and the native fade dirty condition; no Unity mesh, physical damage, Steam, baseline transport or issue860 interleaving acceptance.'
 }
 $failure = $null
 try {
@@ -50,11 +50,18 @@ try {
         return $members[0].ToFullString()
     }
     $adapter = Read-Declaration (Read-Product 'EtgMultiplayerGoopNativeAdapter.cs') 'EtgMultiplayerPlugin'
+    $typed = $adapter.ToString().Contains('bool goopNativeAdapterReady;')
+    $storage = if ($typed) { @('goopNativeAdapterReady', 'GoopCellComparer') } else {
+        @('GoopNativeLens', 'goopLens', 'GoopField', 'GoopMethod', 'ProbeGoopNativeAdapter')
+    }
+    if ($adapter.ToString().Contains('ReadGoopAddRefreshFast')) {
+        $storage += @('GoopNativeLightCell', 'ReadGoopLightFast', 'BuildGoopLightFastReader',
+            'GoopNativeAddRefresh', 'ReadGoopAddRefreshFast', 'BuildGoopAddRefreshReader')
+    }
     $generated = [Text.StringBuilder]::new()
-    $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Reflection; using UnityEngine;')
+    $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Reflection; using System.Reflection.Emit; using UnityEngine;')
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
-    foreach ($name in @('GoopNativeCell', 'GoopNativeLens', 'goopLens', 'GoopField', 'GoopMethod',
-        'ProbeGoopNativeAdapter', 'GoopNativeCells', 'GoopNativeWrite', 'GoopNativeChunkKey',
+    foreach ($name in $storage + @('GoopNativeCell', 'GoopNativeCells', 'GoopNativeWrite', 'GoopNativeChunkKey',
         'GoopNativeRestoreBatch', 'MarkGoopCellDirty', 'GoopOpBox',
         'GoopOpCoversCell', 'GoopNativeAgeBoxCap')) {
         $null = $generated.AppendLine((Read-Member $adapter $name))
@@ -79,18 +86,24 @@ try {
     $native = Read-Declaration ([IO.File]::ReadAllText((Join-Path $nativeRoot 'DeadlyDeadlyGoopManager.cs'))) 'DeadlyDeadlyGoopManager'
     $null = $generated.AppendLine('public partial class DeadlyDeadlyGoopManager {')
     foreach ($name in @('GOOP_GRID_SIZE', 'CHUNK_SIZE', 'SetDirty')) {
-        $null = $generated.AppendLine((Read-Member $native $name))
+        $null = $generated.AppendLine((Read-Member $native $name).Replace('private void SetDirty(', 'public void SetDirty('))
     }
     $null = $generated.AppendLine('}')
+    if ($typed) {
+        $comparer = [IO.File]::ReadAllText((Join-Path $nativeRoot 'IntVector2EqualityComparer.cs'))
+        $null = $generated.AppendLine((Read-Declaration $comparer 'IntVector2EqualityComparer').ToFullString())
+    }
     $slice = Join-Path $run.Scratch 'GoopNativeDirtyProduct.cs'
     [IO.File]::WriteAllText($slice, $generated.ToString())
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $framework = Split-Path -Parent $compiler
     $exe = Join-Path $run.Scratch 'GoopNativeDirtyTests.exe'
-    $compile = Invoke-OfflineFixtureProcess $run $compiler @('-nologo', '-noconfig', '-utf8output', '-codepage:65001',
+    $options = @()
+    if ($typed) { $options += '-define:GOOP_TYPED_NATIVE' }
+    $compile = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo', '-noconfig', '-utf8output', '-codepage:65001',
         '-langversion:5', '-target:exe', ('-out:' + $exe), ('-r:' + (Join-Path $framework 'System.dll')),
         ('-r:' + (Join-Path $framework 'System.Core.dll')), $slice,
-        (Join-Path $PSScriptRoot 'GoopNativeDirtyTests.cs')) 'compile'
+        (Join-Path $PSScriptRoot 'GoopNativeDirtyTests.cs')) + $options) 'compile'
     if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Goop native dirty fixture compilation failed.' }
     $result.status = 'failed'
     $test = Invoke-OfflineFixtureProcess $run $exe @() 'test'

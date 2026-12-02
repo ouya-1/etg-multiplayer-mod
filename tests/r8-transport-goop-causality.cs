@@ -31,6 +31,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin client = Client();
             Instance = client;
             Time.frameCount = 100;
+#if !GOOP_TYPED_ADAPTER
             goopLens.frameGooped = typeof(DeadlyDeadlyGoopManager.GoopPositionData).GetField("frameGooped");
             goopLens.remainingLifespan = typeof(DeadlyDeadlyGoopManager.GoopPositionData).GetField("remainingLifespan");
             goopLens.setDirty = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "SetDirty");
@@ -45,6 +46,7 @@ namespace EtgMultiplayer
             goopLens.lastSourceId = AccessTools.Field(dataType, "lastSourceID");
             goopLens.readAddRefreshFast = BuildGoopAddRefreshReader(goopLens, dataType);
             if (goopLens.readAddRefreshFast == null) throw new InvalidOperationException("Native Add refresh reader did not bind.");
+#endif
 #endif
             return client;
         }
@@ -171,6 +173,14 @@ namespace EtgMultiplayer
             float before = manager.Cells[cell].remainingLifespan;
             client.GoopNativeAgeCells(manager, older, 1f, 2f);
             Check(manager.Cells[cell].remainingLifespan == before, "R8 replay age cannot shorten newer same-frame refresh");
+#if GOOP_TYPED_ADAPTER
+            var retained = manager.Cells[cell];
+            Check(client.GoopHasNewerCellCreation(cell, 1) && ReferenceEquals(manager.Cells[cell], retained),
+                "R8 retained native cell keeps its causal identity");
+            manager.Cells[cell] = new DeadlyDeadlyGoopManager.GoopPositionData(cell, manager.Cells, 0f);
+            Check(!client.GoopHasNewerCellCreation(cell, 1) && client.goopCellCreations.Count == 0,
+                "R8 same-key replacement drops stale native identity");
+#endif
             manager.Cells.Clear();
             manager.m_goopedPositions.Clear();
             DeadlyDeadlyGoopManager.allGoopPositionMap.Clear();
@@ -393,7 +403,9 @@ namespace EtgMultiplayer
             reset.goopAddPositionDepth = reset.goopForceClearDepth = 2;
             reset.goopPrimitiveChanged = reset.goopTransformChanged = reset.goopAddPointsAuthority = true;
             reset.goopForceClearPublishable = reset.goopRemoveCellPublishable = true;
-            reset.goopAddObservation = new GoopAddObservation { active = true, refreshed = new object() };
+            var resetCell = new IntVector2(0, 0);
+            reset.goopAddObservation = new GoopAddObservation { active = true,
+                refreshed = new DeadlyDeadlyGoopManager.GoopPositionData(resetCell, DeadlyDeadlyGoopManager.Current.Cells, 0f) };
             goopTimedRectScope = DeadlyDeadlyGoopManager.Current;
             reset.ClearGoopCaptureScopes();
             Check(reset.goopPrimitiveDepth == 0 && reset.goopTransformDepth == 0 && reset.goopAddPointsDepth == 0

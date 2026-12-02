@@ -52,6 +52,7 @@ $declarations = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
 $hasAddObserver = $false
 $hasScopeFinalizers = $false
+$typed = $false
 foreach ($file in $members.Keys) {
     $text = if ($BaselineRef) {
         $content = & git -C (Split-Path $SourceRoot -Parent) show "${BaselineRef}:src/$file"
@@ -93,12 +94,20 @@ foreach ($file in $members.Keys) {
         } elseif ($identifiers -ccontains 'GoopMGoopedCellsField') { $names += 'GoopMGoopedCellsField' }
     }
     if ($file -eq 'EtgMultiplayerGoopNativeAdapter.cs') {
+        $typed = $identifiers -ccontains 'goopNativeAdapterReady'
+        if ($typed) {
+            $names = @($names | Where-Object { $_ -notin 'GoopNativeLens','goopLens' })
+            $names += 'goopNativeAdapterReady','GoopCellComparer','GoopNativeLightCell'
+        }
         if ($identifiers -ccontains 'ReadGoopLightFast') { $names += @('ReadGoopLightFast', 'GoopNativeLightCell') }
         if ($identifiers -ccontains 'GoopNativeCellExists') { $names += 'GoopNativeCellExists' }
         if ($identifiers -ccontains 'ReadGoopAddRefreshFast') {
             $names += @('ReadGoopAddRefreshFast', 'GoopNativeAddRefresh')
         }
-        if ($hasAddObserver) { $names += @('GoopReadAddRefresh', 'BuildGoopAddRefreshReader') }
+        if ($hasAddObserver) {
+            $names += 'GoopReadAddRefresh'
+            $names += if ($typed) { 'GoopNativeAddRefresh' } else { 'BuildGoopAddRefreshReader' }
+        }
         if ($hasScopeFinalizers) { $names += 'GoopNativeTryReadLight' }
     }
     $seen = [Collections.Generic.HashSet[int]]::new()
@@ -109,7 +118,7 @@ foreach ($file in $members.Keys) {
                     $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
         })
         if ($name -eq 'GoopNativeTryReadLight') {
-            $matches = @($matches | Where-Object { $_.ParameterList.Parameters[0].Type.ToString() -ceq 'System.Collections.IDictionary' })
+            $matches = @($matches | Where-Object { $_.ParameterList.Parameters[0].Type.ToString() -ne 'DeadlyDeadlyGoopManager' })
         }
         if ($matches.Count -ne 1) { throw "Ambiguous/missing member $file $name" }
         $node = $matches[0]
@@ -149,8 +158,14 @@ if ($NativeGeometry) {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
         $_.Identifier.ValueText -ceq 'GoopNativeAgeCells'
     })[0].ToString()
-    [IO.File]::WriteAllText($boundaryPlugin, "using System; using System.Collections.Generic; using UnityEngine;`n" +
-        $namespace.ToFullString().Replace($ageStub, '').Replace('GetField("Cells")', 'GetField("m_goopedCells", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)').Replace('typeof(DeadlyDeadlyGoopManager.CellData)', 'typeof(DeadlyDeadlyGoopManager.GoopPositionData)').Replace('GetField("onFire")', 'GetField("IsOnFire")').Replace('void LogBoth(string text) { }', 'void LogBoth(string text) { Console.WriteLine(text); }'))
+    $boundary = $namespace.ToFullString().Replace($ageStub, '').Replace('void LogBoth(string text) { }', 'void LogBoth(string text) { Console.WriteLine(text); }')
+    if ($typed) {
+        $boundary = [regex]::Replace($boundary, '(?ms)goopLens = new GoopNativeLens\s*\{.*?^\s*\};', 'goopNativeAdapterReady = true;')
+        $boundary = $boundary.Replace('goopLens.supported', 'goopNativeAdapterReady')
+    } else {
+        $boundary = $boundary.Replace('GetField("Cells")', 'GetField("m_goopedCells", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)').Replace('typeof(DeadlyDeadlyGoopManager.CellData)', 'typeof(DeadlyDeadlyGoopManager.GoopPositionData)').Replace('GetField("onFire")', 'GetField("IsOnFire")')
+    }
+    [IO.File]::WriteAllText($boundaryPlugin, "using System; using System.Collections.Generic; using UnityEngine;`n" + $boundary)
     $nativePath = Join-Path $GameRoot 'multiplayer_mod/decompiled/DeadlyDeadlyGoopManager.cs'
     $nativeType = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($nativePath)).GetRoot().Members |
         Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] })[0]
@@ -175,6 +190,7 @@ if ($NativeGeometry) {
             $position = $nativeText.IndexOf('{')
             $nativeText = $nativeText.Insert($position + 1, 'GoopPositionData value;')
         }
+        if ($typed) { $nativeText = $nativeText.Replace('private void ', 'internal void ') }
         $nativeMembers.Add($nativeText)
         $spans.Add([ordered]@{ file = $nativePath; member = $name; languageAdaptation = 'out-var declarations hoisted for C#5 only' })
     }
@@ -215,6 +231,7 @@ $arguments = @('/nologo', '/noconfig', '/langversion:5', '/define:GOOP_REMOVE_OR
         ForEach-Object { Join-Path $SourceRoot $_ }) +
     $fixturePaths + $extraReferences
 if ($hasAddObserver) { $arguments += '/define:GOOP_OBSERVED_ADD' }
+if ($typed) { $arguments += '/define:GOOP_TYPED_ADAPTER' }
 if ($hasScopeFinalizers) { $arguments += '/define:GOOP_DEPTH_FINALIZERS' }
 if ($ScopeNegativeControl -ne 'none' -and !$hasScopeFinalizers) { throw 'Scope controls require the current causal projection.' }
 & $compiler @arguments > (Join-Path $OutputRoot 'compile.log') 2>&1

@@ -177,7 +177,7 @@ public class ProjectileSpawnedTrailModifier : MonoBehaviour
 }
 public class ProjectileTrailRendererController : MonoBehaviour
 {
-    private bool isStopping;
+    internal bool isStopping;
     public CustomTrailRenderer customTrailRenderer;
 }
 // The homing missile's tail is a Trail child driven by TrailController. Only the identity

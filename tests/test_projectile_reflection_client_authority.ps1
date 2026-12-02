@@ -380,6 +380,7 @@ try {
                 'class' { $candidate -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $candidate.Identifier.ValueText -eq $name }
             }
         })
+        if ($nodes.Count -eq 0 -and $name -eq 'projectileTrailStoppingField') { return }
         if ($nodes.Count -ne 1) { throw "Expected one projectile member: $name ($($nodes.Count))" }
         $node = $nodes[0]
         $spans.Add([ordered]@{source=$world;sha256=(Get-FileHash -LiteralPath $world).Hash

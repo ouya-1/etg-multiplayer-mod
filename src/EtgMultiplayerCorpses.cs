@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -91,10 +90,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Vector2> corpseLastSample = new Dictionary<int, Vector2>();
         private readonly List<GameObject> corpseScan = new List<GameObject>();
         private readonly HashSet<int> corpseScanInstances = new HashSet<int>();
-        private static readonly FieldInfo CorpseDebrisPosition = typeof(DebrisObject).GetField(
-            "m_currentPosition", BindingFlags.Instance | BindingFlags.NonPublic);
+        private struct CorpseFollower
+        {
+            public GameObject body;
+            public DebrisObject debris;
+        }
         // 客户端：实体 id -> 本端那具副本
-        private readonly Dictionary<int, GameObject> corpseFollowers = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, CorpseFollower> corpseFollowers = new Dictionary<int, CorpseFollower>();
         // 权威端：实体 id -> 已绑定的那一具（踢动输入要按实体 id 找回对象）
         private readonly Dictionary<int, GameObject> corpseObjectByEntity = new Dictionary<int, GameObject>();
         // 客户端上行：跟随体最后一次被权威端对齐到的位置/时刻，以及最近一次上报的时刻
@@ -138,7 +140,7 @@ namespace EtgMultiplayer
         private void RegisterCorpseFollower(int entityId, GameObject corpse)
         {
             if (corpse == null || entityId < 0 || entityId > ushort.MaxValue) return;
-            corpseFollowers[entityId] = corpse;
+            corpseFollowers[entityId] = new CorpseFollower { body = corpse, debris = corpse.GetComponent<DebrisObject>() };
             // 上报的基准是"权威端对齐到的位置"：注册时先拿建出来的位置当基准（它本来就照权威端的
             // 死亡位置建）。否则**从未收到过采样的那具**（权威端一直静止、一条运动采样都没发过）
             // 会因为没有基准而永远不上报——实测 `r1-20260917-211040-786` 正是这么红的：
@@ -442,8 +444,9 @@ namespace EtgMultiplayer
                 if (off + 2 > data.Length) break;
                 int entityId = BitConverter.ToUInt16(data, off);
                 corpseRemovalsReceived++;
-                GameObject corpse;
-                if (!corpseFollowers.TryGetValue(entityId, out corpse)) continue;
+                CorpseFollower follower;
+                if (!corpseFollowers.TryGetValue(entityId, out follower)) continue;
+                GameObject corpse = follower.body;
                 corpseFollowers.Remove(entityId);
                 if (corpse == null) continue;
                 try
@@ -504,8 +507,8 @@ namespace EtgMultiplayer
                 float x = BitConverter.ToInt16(data, off + 2) / CorpsePositionScale;
                 float y = BitConverter.ToInt16(data, off + 4) / CorpsePositionScale;
                 corpseRecordsReceived++;
-                GameObject corpse;
-                if (!corpseFollowers.TryGetValue(entityId, out corpse) || corpse == null)
+                CorpseFollower follower;
+                if (!corpseFollowers.TryGetValue(entityId, out follower) || follower.body == null)
                 {
                     // #412：没有尸体对象的敌人在死亡演出期也发这条记录，落点是那具还在演 `die`
                     // 的副本本体（客机 `NoteEnemyVfxDying` 已把它登记在 `enemyVfxDying`）。
@@ -524,17 +527,18 @@ namespace EtgMultiplayer
                 }
                 try
                 {
+                    GameObject corpse = follower.body;
                     Vector3 target = new Vector3(x, y, corpse.transform.position.z);
                     if ((corpse.transform.position - target).sqrMagnitude > 1e-6f)
                     {
                         corpse.transform.position = target;
                         corpseFollowersMoved++;
                     }
-                    DebrisObject debris = corpse.GetComponent<DebrisObject>();
+                    DebrisObject debris = follower.debris;
                     if (debris != null)
                     {
                         Vector3 current = debris.UnadjustedDebrisPosition;
-                        CorpseDebrisPosition.SetValue(debris, new Vector3(x, y - current.z, current.z));
+                        debris.m_currentPosition = new Vector3(x, y - current.z, current.z);
                         debris.ClearVelocity();
                         if (debris.specRigidbody != null) debris.specRigidbody.Reinitialize();
                     }
@@ -556,10 +560,10 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             float step = Mathf.Max(dt, 1e-4f);
             corpseKickScratch.Clear();
-            foreach (KeyValuePair<int, GameObject> kv in corpseFollowers)
+            foreach (KeyValuePair<int, CorpseFollower> kv in corpseFollowers)
             {
-                if (kv.Value == null) { corpseKickScratch.Add(kv.Key); continue; }
-                Vector2 at = kv.Value.transform.position;
+                if (kv.Value.body == null) { corpseKickScratch.Add(kv.Key); continue; }
+                Vector2 at = kv.Value.body.transform.position;
                 Vector2 lastPos;
                 bool had = corpseFollowerLastPos.TryGetValue(kv.Key, out lastPos);
                 corpseFollowerLastPos[kv.Key] = at;

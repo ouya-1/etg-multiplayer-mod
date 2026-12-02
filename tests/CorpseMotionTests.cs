@@ -101,7 +101,8 @@ public class BraveBehaviour : UnityEngine.Object
 }
 public partial class DebrisObject : BraveBehaviour
 {
-    protected Vector3 m_currentPosition, m_startPosition, m_velocity, m_frameVelocity;
+    internal Vector3 m_currentPosition;
+    protected Vector3 m_startPosition, m_velocity, m_frameVelocity;
     protected float m_startingHeightOffGround;
     protected Transform m_transform;
     protected bool m_hasBeenTriggered = true, isStatic, isPitFalling, onGround, isFalling, doesDecay;

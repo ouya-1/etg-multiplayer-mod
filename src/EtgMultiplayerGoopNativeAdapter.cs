@@ -1,19 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
-using System.Reflection.Emit;
 using System.Text;
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    // R4-C native adapter (plan 7.2).  This is the only place the product touches
-    // native goop internals.  Every member is resolved once against the running
-    // Assembly-CSharp and checked against the signature the probe recorded
-    // (build/_r4_goop_probe.ps1 -> native-members.txt); a member that is missing
-    // makes the adapter report unsupported instead of guessing, and no per-frame
-    // reflection scan ever happens.
-    //
     // The rule for a rebuild: occupancy/neighbors/dirty bins come back through the
     // *native* entry (AddGoopedPosition, with splashes suppressed), and the status
     // is then written onto the record that entry produced.  An ignite is never
@@ -64,71 +55,9 @@ namespace EtgMultiplayer
             public bool lifespanOverridden;
         }
 
-        private sealed class GoopNativeLens
-        {
-            public bool supported;
-            public string missing = "";
-            public int resolved, required;
-
-            // DeadlyDeadlyGoopManager
-            public FieldInfo cells;          // Dictionary<IntVector2, GoopPositionData>
-            public FieldInfo positions;      // HashSet<IntVector2>
-            public FieldInfo containedActors; // Dictionary<GameActor, ...>
-            public MethodInfo setDirty;
-            public MethodInfo addPosition;   // AddGoopedPosition(IntVector2, float, bool, int, int)
-            public MethodInfo removePosition; // RemoveGoopedPosition(IntVector2)
-            public MethodInfo clearCell;     // ForceClearGoopsInCell(IntVector2) - static
-            // #254: the two entries the per-cell op kinds replay.  Both are required: a capture/replay
-            // path that cannot reach IgniteCell or the static force-clear must report unsupported
-            // instead of guessing (the planner's "no reflection fallback" rule).
-            public MethodInfo igniteCell;    // IgniteCell(IntVector2) - private instance
-            public MethodInfo forceClear;    // ForceClearGoopsInCell(IntVector2) - public static
-
-            // The probe runs before the per-cell Harmony patches. Bind open/native entries on
-            // first use after installation; the same lens serves every manager and replay batch.
-            private CellCalls calls;
-            public CellCalls Calls { get { return calls ?? (calls = new CellCalls(this)); } }
-
-            public sealed class CellCalls
-            {
-                public delegate void AddCell(DeadlyDeadlyGoopManager manager, IntVector2 cell,
-                    float fraction, bool suppressSplashes, int sourceId, int sourceFrameCount);
-                public readonly AddCell Add;
-                public readonly Action<DeadlyDeadlyGoopManager, IntVector2> Remove, Dirty, Ignite;
-                public readonly Action<IntVector2> ForceClear;
-
-                public CellCalls(GoopNativeLens lens)
-                {
-                    Add = Bind<AddCell>(lens.addPosition);
-                    Remove = Bind<Action<DeadlyDeadlyGoopManager, IntVector2>>(lens.removePosition);
-                    Dirty = Bind<Action<DeadlyDeadlyGoopManager, IntVector2>>(lens.setDirty);
-                    Ignite = Bind<Action<DeadlyDeadlyGoopManager, IntVector2>>(lens.igniteCell);
-                    ForceClear = Bind<Action<IntVector2>>(lens.forceClear);
-                }
-
-                private static T Bind<T>(MethodInfo method) where T : class
-                {
-                    return method == null ? null : (T)(object)Delegate.CreateDelegate(typeof(T), method);
-                }
-            }
-
-            // GoopPositionData
-            public FieldInfo baseIndex, updateBin, isOnFire, isElectrified, isFrozen, eternal, selfIgnites,
-                lifespanOverridden, fireIntro, fireOutro, unfroze, hasBeenFrozen,
-                remainingLifespan, remainingFireTimer, remainingFreezeTimer, remainingElecTimer,
-                remainingElectrifiedTime, selfIgnition, totalOnFireTime, totalFrozenTime,
-                elecSemaphore, lastSourceId, frameGooped, neighborsInt, neighborsNoDiag;
-
-            // #2005: compiled IL fast reader for GoopNativeTryReadLight (0 reflection / 0 boxing per cell).
-            public ReadGoopLightFast readLightFast;
-            public ReadGoopAddRefreshFast readAddRefreshFast;
-        }
-
-        private delegate bool ReadGoopLightFast(object cellsDict, IntVector2 key, ref GoopNativeLightCell record);
-        private delegate void ReadGoopAddRefreshFast(object data, ref GoopNativeAddRefresh record);
-
-        private static GoopNativeLens goopLens;
-        private long goopNativeInstalls, goopNativeInstallCells, goopNativeUnsupported;
+        private static readonly IntVector2EqualityComparer GoopCellComparer = new IntVector2EqualityComparer();
+        private static bool goopNativeAdapterReady;
+        private long goopNativeInstalls, goopNativeInstallCells;
         // #254: host-side native entry counts for the four per-cell classes, plus the AddGoopPoints
         // invocation count (the ④ class publishes per cell, so its call count is exclusion evidence,
         // not a target count).  They are incremented by the capture hooks in EtgMultiplayerGoop.cs.
@@ -150,108 +79,6 @@ namespace EtgMultiplayer
         private long goopNativeEffectsDuringInstall;
         private long goopNativeIgnitions, goopNativeIgnitionsDuringInstall;
 
-        private static FieldInfo GoopField(Type type, string name, List<string> missing)
-        {
-            FieldInfo field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic
-                | BindingFlags.Instance | BindingFlags.Static);
-            if (field == null) missing.Add(type.Name + "." + name);
-            return field;
-        }
-
-        private static MethodInfo GoopMethod(Type type, string name, List<string> missing, params Type[] args)
-        {
-            MethodInfo method = type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic
-                | BindingFlags.Instance | BindingFlags.Static, null, args, null);
-            if (method == null) missing.Add(type.Name + "." + name + "(" + args.Length + " args)");
-            return method;
-        }
-
-        // Called once from the goop install path.  A missing member is reported with
-        // its name, and the adapter stays off rather than failing later per cell.
-        private void ProbeGoopNativeAdapter()
-        {
-            GoopNativeLens lens = new GoopNativeLens();
-            List<string> missing = new List<string>();
-            Type manager = typeof(DeadlyDeadlyGoopManager);
-            Type data = manager.GetNestedType("GoopPositionData", BindingFlags.Public | BindingFlags.NonPublic);
-            if (data == null)
-            {
-                lens.missing = "DeadlyDeadlyGoopManager+GoopPositionData";
-                goopLens = lens;
-                goopNativeUnsupported++;
-                LogBoth("Goop native adapter unsupported: " + lens.missing);
-                return;
-            }
-            lens.cells = GoopField(manager, "m_goopedCells", missing);
-            lens.positions = GoopField(manager, "m_goopedPositions", missing);
-            lens.containedActors = GoopField(manager, "m_containedActors", missing);
-            lens.setDirty = GoopMethod(manager, "SetDirty", missing, typeof(IntVector2));
-            lens.addPosition = GoopMethod(manager, "AddGoopedPosition", missing,
-                typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int));
-            lens.removePosition = GoopMethod(manager, "RemoveGoopedPosition", missing, typeof(IntVector2));
-            lens.clearCell = GoopMethod(manager, "ForceClearGoopsInCell", missing, typeof(IntVector2));
-            lens.forceClear = lens.clearCell;
-            lens.igniteCell = GoopMethod(manager, "IgniteCell", missing, typeof(IntVector2));
-
-            lens.baseIndex = GoopField(data, "baseIndex", missing);
-            lens.updateBin = GoopField(data, "GoopUpdateBin", missing);
-            lens.isOnFire = GoopField(data, "IsOnFire", missing);
-            lens.isElectrified = GoopField(data, "IsElectrified", missing);
-            lens.isFrozen = GoopField(data, "IsFrozen", missing);
-            lens.eternal = GoopField(data, "eternal", missing);
-            lens.selfIgnites = GoopField(data, "selfIgnites", missing);
-            lens.lifespanOverridden = GoopField(data, "lifespanOverridden", missing);
-            lens.fireIntro = GoopField(data, "HasPlayedFireIntro", missing);
-            lens.fireOutro = GoopField(data, "HasPlayedFireOutro", missing);
-            lens.unfroze = GoopField(data, "unfrozeLastFrame", missing);
-            lens.hasBeenFrozen = GoopField(data, "hasBeenFrozen", missing);
-            lens.remainingLifespan = GoopField(data, "remainingLifespan", missing);
-            lens.remainingFireTimer = GoopField(data, "remainingFireTimer", missing);
-            lens.remainingFreezeTimer = GoopField(data, "remainingFreezeTimer", missing);
-            lens.remainingElecTimer = GoopField(data, "remainingElecTimer", missing);
-            lens.remainingElectrifiedTime = GoopField(data, "remainingElectrifiedTime", missing);
-            lens.selfIgnition = GoopField(data, "remainingTimeTilSelfIgnition", missing);
-            lens.totalOnFireTime = GoopField(data, "totalOnFireTime", missing);
-            lens.totalFrozenTime = GoopField(data, "totalFrozenTime", missing);
-            lens.elecSemaphore = GoopField(data, "elecTriggerSemaphore", missing);
-            lens.lastSourceId = GoopField(data, "lastSourceID", missing);
-            lens.frameGooped = GoopField(data, "frameGooped", missing);
-            lens.neighborsInt = GoopField(data, "NeighborsAsInt", missing);
-            lens.neighborsNoDiag = GoopField(data, "NeighborsAsIntFuckDiagonals", missing);
-
-            List<FieldInfo> all = new List<FieldInfo>();
-            all.AddRange(new FieldInfo[] { lens.cells, lens.positions, lens.containedActors,
-                lens.baseIndex, lens.updateBin, lens.isOnFire, lens.isElectrified, lens.isFrozen, lens.eternal,
-                lens.selfIgnites, lens.lifespanOverridden, lens.fireIntro, lens.fireOutro, lens.unfroze,
-                lens.hasBeenFrozen, lens.remainingLifespan, lens.remainingFireTimer, lens.remainingFreezeTimer,
-                lens.remainingElecTimer, lens.remainingElectrifiedTime, lens.selfIgnition, lens.totalOnFireTime,
-                lens.totalFrozenTime, lens.elecSemaphore, lens.lastSourceId, lens.frameGooped, lens.neighborsInt,
-                lens.neighborsNoDiag });
-            List<MethodInfo> methods = new List<MethodInfo>();
-            methods.AddRange(new MethodInfo[] { lens.addPosition, lens.removePosition, lens.clearCell,
-                lens.igniteCell, lens.setDirty });
-            lens.required = all.Count + methods.Count;
-            for (int i = 0; i < all.Count; i++) if (all[i] != null) lens.resolved++;
-            for (int i = 0; i < methods.Count; i++) if (methods[i] != null) lens.resolved++;
-            if (missing.Count > 0)
-            {
-                lens.missing = string.Join(", ", missing.ToArray());
-                lens.supported = false;
-                goopNativeUnsupported++;
-                LogBoth("Goop native adapter unsupported: missing " + missing.Count + "/" + lens.required
-                    + " members: " + lens.missing);
-            }
-            else
-            {
-                lens.supported = true;
-                lens.readLightFast = BuildGoopLightFastReader(lens, data);
-                lens.readAddRefreshFast = BuildGoopAddRefreshReader(lens, data);
-                LogBoth("Goop native adapter supported: " + lens.resolved + "/" + lens.required + " members"
-                    + (lens.readLightFast != null ? " (fast-il)" : " (reflection)"));
-            }
-            goopLens = lens;
-        }
-
         internal struct GoopNativeAddRefresh
         {
             public float remainingLifespan;
@@ -266,181 +93,60 @@ namespace EtgMultiplayer
             }
         }
 
-        private static ReadGoopAddRefreshFast BuildGoopAddRefreshReader(GoopNativeLens lens, Type dataType)
-        {
-            FieldInfo[] source = { lens.remainingLifespan, lens.lifespanOverridden, lens.fireOutro, lens.hasBeenFrozen, lens.lastSourceId };
-            string[] names = { "remainingLifespan", "lifespanOverridden", "hasPlayedFireOutro", "hasBeenFrozen", "sourceId" };
-            Type snapshot = typeof(GoopNativeAddRefresh);
-            try
-            {
-                DynamicMethod method = new DynamicMethod("EtgmReadGoopAddRefresh", typeof(void),
-                    new Type[] { typeof(object), snapshot.MakeByRefType() }, typeof(EtgMultiplayerPlugin), true);
-                ILGenerator il = method.GetILGenerator();
-                for (int index = 0; index < source.Length; index++)
-                {
-                    FieldInfo target = snapshot.GetField(names[index]);
-                    if (target.FieldType != source[index].FieldType) return null;
-                    il.Emit(OpCodes.Ldarg_1);
-                    il.Emit(OpCodes.Ldarg_0);
-                    il.Emit(OpCodes.Castclass, dataType);
-                    il.Emit(OpCodes.Ldfld, source[index]);
-                    il.Emit(OpCodes.Stfld, target);
-                }
-                il.Emit(OpCodes.Ret);
-                return (ReadGoopAddRefreshFast)method.CreateDelegate(typeof(ReadGoopAddRefreshFast));
-            }
-            catch (Exception) { return null; }
-        }
-
-        private static bool GoopReadAddRefresh(object data, out GoopNativeAddRefresh record)
+        private static bool GoopReadAddRefresh(DeadlyDeadlyGoopManager.GoopPositionData data,
+            out GoopNativeAddRefresh record)
         {
             record = default(GoopNativeAddRefresh);
-            GoopNativeLens lens = goopLens;
-            if (data == null || lens == null || !lens.supported) return false;
-            if (lens.readAddRefreshFast != null) lens.readAddRefreshFast(data, ref record);
-            else
-            {
-                record.remainingLifespan = (float)lens.remainingLifespan.GetValue(data);
-                record.lifespanOverridden = (bool)lens.lifespanOverridden.GetValue(data);
-                record.hasPlayedFireOutro = (bool)lens.fireOutro.GetValue(data);
-                record.hasBeenFrozen = (int)lens.hasBeenFrozen.GetValue(data);
-                record.sourceId = (int)lens.lastSourceId.GetValue(data);
-            }
+            if (data == null || !goopNativeAdapterReady) return false;
+            record.remainingLifespan = data.remainingLifespan;
+            record.lifespanOverridden = data.lifespanOverridden;
+            record.hasPlayedFireOutro = data.HasPlayedFireOutro;
+            record.hasBeenFrozen = data.hasBeenFrozen;
+            record.sourceId = data.lastSourceID;
             return true;
         }
 
-        private static ReadGoopLightFast BuildGoopLightFastReader(GoopNativeLens lens, Type dataType)
+        private static Dictionary<IntVector2, DeadlyDeadlyGoopManager.GoopPositionData> GoopNativeCells(
+            DeadlyDeadlyGoopManager manager)
         {
-            if (lens == null || lens.cells == null || dataType == null || dataType.IsValueType) return null;
-            try
-            {
-                Type dictType = lens.cells.FieldType;
-                MethodInfo tryGetValue = dictType.GetMethod("TryGetValue",
-                    new Type[] { typeof(IntVector2), dataType.MakeByRefType() });
-                if (tryGetValue == null) return null;
-                Type lightType = typeof(GoopNativeLightCell);
-                FieldInfo occupiedField = lightType.GetField("occupied");
-                if (occupiedField == null) return null;
-
-                FieldInfo[] srcFields = new FieldInfo[] {
-                    lens.isOnFire, lens.isElectrified, lens.isFrozen, lens.eternal, lens.selfIgnites,
-                    lens.fireIntro, lens.lifespanOverridden, lens.fireOutro, lens.remainingLifespan,
-                    lens.remainingFireTimer, lens.remainingElectrifiedTime, lens.remainingFreezeTimer,
-                    lens.lastSourceId, lens.selfIgnition, lens.frameGooped, lens.totalOnFireTime,
-                    lens.hasBeenFrozen, lens.unfroze
-                };
-                string[] dstNames = new string[] {
-                    "isOnFire", "isElectrified", "isFrozen", "eternal", "selfIgnites",
-                    "hasFireIntro", "lifespanOverridden", "hasPlayedFireOutro", "remainingLifespan",
-                    "remainingFireTimer", "remainingElectrifiedTime", "remainingFreezeTimer",
-                    "sourceId", "remainingTimeTilSelfIgnition", "frameGooped", "totalOnFireTime",
-                    "hasBeenFrozen", "unfrozeLastFrame"
-                };
-                FieldInfo[] dstFields = new FieldInfo[dstNames.Length];
-                for (int i = 0; i < dstNames.Length; i++)
-                {
-                    FieldInfo src = srcFields[i];
-                    FieldInfo dst = lightType.GetField(dstNames[i]);
-                    if (src == null || dst == null) return null;
-                    if (src.FieldType != dst.FieldType
-                        && !(src.FieldType == typeof(int) && dst.FieldType == typeof(uint)))
-                        return null;
-                    dstFields[i] = dst;
-                }
-
-                DynamicMethod dm = new DynamicMethod(
-                    "EtgmReadGoopLightFast",
-                    typeof(bool),
-                    new Type[] { typeof(object), typeof(IntVector2), lightType.MakeByRefType() },
-                    typeof(EtgMultiplayerPlugin),
-                    true);
-                ILGenerator il = dm.GetILGenerator();
-                LocalBuilder dataLocal = il.DeclareLocal(dataType);
-                Label missLabel = il.DefineLabel();
-
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Castclass, dictType);
-                il.Emit(OpCodes.Ldarg_1);
-                il.Emit(OpCodes.Ldloca_S, dataLocal);
-                il.Emit(OpCodes.Callvirt, tryGetValue);
-                il.Emit(OpCodes.Brfalse, missLabel);
-                il.Emit(OpCodes.Ldloc, dataLocal);
-                il.Emit(OpCodes.Brfalse, missLabel);
-
-                il.Emit(OpCodes.Ldarg_2);
-                il.Emit(OpCodes.Ldc_I4_1);
-                il.Emit(OpCodes.Stfld, occupiedField);
-
-                for (int i = 0; i < srcFields.Length; i++)
-                {
-                    il.Emit(OpCodes.Ldarg_2);
-                    il.Emit(OpCodes.Ldloc, dataLocal);
-                    il.Emit(OpCodes.Ldfld, srcFields[i]);
-                    il.Emit(OpCodes.Stfld, dstFields[i]);
-                }
-
-                il.Emit(OpCodes.Ldc_I4_1);
-                il.Emit(OpCodes.Ret);
-
-                il.MarkLabel(missLabel);
-                il.Emit(OpCodes.Ldc_I4_0);
-                il.Emit(OpCodes.Ret);
-
-                return (ReadGoopLightFast)dm.CreateDelegate(typeof(ReadGoopLightFast));
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static System.Collections.IDictionary GoopNativeCells(DeadlyDeadlyGoopManager manager)
-        {
-            if (goopLens == null || !goopLens.supported || manager == null) return null;
-            // The declared field type is Dictionary<IntVector2, GoopPositionData>, but
-            // GoopPositionData is a nested type the product cannot name at compile
-            // time, so the dictionary is reached through IDictionary and every value
-            // through the cached FieldInfo.
-            return goopLens.cells.GetValue(manager) as System.Collections.IDictionary;
+            return goopNativeAdapterReady && manager != null ? manager.m_goopedCells : null;
         }
 
         private bool GoopNativeTryRead(DeadlyDeadlyGoopManager manager, IntVector2 cell, out GoopNativeCell record)
         {
             record = new GoopNativeCell();
-            if (goopLens == null || !goopLens.supported || manager == null) return false;
-            System.Collections.IDictionary cells = GoopNativeCells(manager);
-            if (cells == null) return false;
-            object data = cells[cell];
-            if (data == null) return false;
+            var cells = GoopNativeCells(manager);
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (cells == null || !cells.TryGetValue(cell, out data) || data == null) return false;
             record.occupied = true;
             // R2 (plan §4.4): definitionName/definitionFingerprint had no reader on any path
             // (the wire projection uses definitionIndex; the adapter write uses the flags and
             // timers below), so the per-cell name copy and fingerprint are gone.
-            record.baseIndex = (int)goopLens.baseIndex.GetValue(data);
-            record.updateBin = (int)goopLens.updateBin.GetValue(data);
-            record.isOnFire = (bool)goopLens.isOnFire.GetValue(data);
-            record.isElectrified = (bool)goopLens.isElectrified.GetValue(data);
-            record.isFrozen = (bool)goopLens.isFrozen.GetValue(data);
-            record.eternal = (bool)goopLens.eternal.GetValue(data);
-            record.selfIgnites = (bool)goopLens.selfIgnites.GetValue(data);
-            record.lifespanOverridden = (bool)goopLens.lifespanOverridden.GetValue(data);
-            record.unfrozeLastFrame = (bool)goopLens.unfroze.GetValue(data);
-            record.hasPlayedFireOutro = (bool)goopLens.fireOutro.GetValue(data);
-            record.hasBeenFrozen = (int)goopLens.hasBeenFrozen.GetValue(data);
-            record.remainingLifespan = (float)goopLens.remainingLifespan.GetValue(data);
-            record.remainingFireTimer = (float)goopLens.remainingFireTimer.GetValue(data);
-            record.remainingFreezeTimer = (float)goopLens.remainingFreezeTimer.GetValue(data);
-            record.remainingElecTimer = (float)goopLens.remainingElecTimer.GetValue(data);
-            record.remainingElectrifiedTime = (float)goopLens.remainingElectrifiedTime.GetValue(data);
-            record.remainingTimeTilSelfIgnition = (float)goopLens.selfIgnition.GetValue(data);
-            record.totalOnFireTime = (float)goopLens.totalOnFireTime.GetValue(data);
-            record.totalFrozenTime = (float)goopLens.totalFrozenTime.GetValue(data);
-            record.elecTriggerSemaphore = (uint)goopLens.elecSemaphore.GetValue(data);
-            record.sourceId = (int)goopLens.lastSourceId.GetValue(data);
-            record.frameGooped = (uint)(int)goopLens.frameGooped.GetValue(data);
-            record.neighborsInt = (int)goopLens.neighborsInt.GetValue(data);
-            record.neighborsNoDiagonals = (int)goopLens.neighborsNoDiag.GetValue(data);
-            record.hasFireIntro = (bool)goopLens.fireIntro.GetValue(data);
+            record.baseIndex = data.baseIndex;
+            record.updateBin = data.GoopUpdateBin;
+            record.isOnFire = data.IsOnFire;
+            record.isElectrified = data.IsElectrified;
+            record.isFrozen = data.IsFrozen;
+            record.eternal = data.eternal;
+            record.selfIgnites = data.selfIgnites;
+            record.lifespanOverridden = data.lifespanOverridden;
+            record.unfrozeLastFrame = data.unfrozeLastFrame;
+            record.hasPlayedFireOutro = data.HasPlayedFireOutro;
+            record.hasBeenFrozen = data.hasBeenFrozen;
+            record.remainingLifespan = data.remainingLifespan;
+            record.remainingFireTimer = data.remainingFireTimer;
+            record.remainingFreezeTimer = data.remainingFreezeTimer;
+            record.remainingElecTimer = data.remainingElecTimer;
+            record.remainingElectrifiedTime = data.remainingElectrifiedTime;
+            record.remainingTimeTilSelfIgnition = data.remainingTimeTilSelfIgnition;
+            record.totalOnFireTime = data.totalOnFireTime;
+            record.totalFrozenTime = data.totalFrozenTime;
+            record.elecTriggerSemaphore = data.elecTriggerSemaphore;
+            record.sourceId = data.lastSourceID;
+            record.frameGooped = unchecked((uint)data.frameGooped);
+            record.neighborsInt = data.NeighborsAsInt;
+            record.neighborsNoDiagonals = data.NeighborsAsIntFuckDiagonals;
+            record.hasFireIntro = data.HasPlayedFireIntro;
             goopNativeReads++;
             return true;
         }
@@ -471,45 +177,36 @@ namespace EtgMultiplayer
         private bool GoopNativeTryReadLight(DeadlyDeadlyGoopManager manager, IntVector2 cell,
             out GoopNativeLightCell record)
         {
-            record = new GoopNativeLightCell();
-            if (goopLens == null || !goopLens.supported || manager == null) return false;
             return GoopNativeTryReadLight(GoopNativeCells(manager), cell, out record);
         }
 
         // R3 (plan §4.4 ③): the cut already holds the manager's map for the whole batch, so the
         // per-cell light read takes it instead of fetching the field again on every cell.
-        private bool GoopNativeTryReadLight(System.Collections.IDictionary cells, IntVector2 cell,
-            out GoopNativeLightCell record)
+        private bool GoopNativeTryReadLight(Dictionary<IntVector2, DeadlyDeadlyGoopManager.GoopPositionData> cells,
+            IntVector2 cell, out GoopNativeLightCell record)
         {
             record = new GoopNativeLightCell();
-            if (goopLens == null || !goopLens.supported || cells == null) return false;
-            if (goopLens.readLightFast != null)
-            {
-                if (!goopLens.readLightFast(cells, cell, ref record)) return false;
-                goopNativeReads++;
-                return true;
-            }
-            object data = cells[cell];
-            if (data == null) return false;
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (cells == null || !cells.TryGetValue(cell, out data) || data == null) return false;
             record.occupied = true;
-            record.isOnFire = (bool)goopLens.isOnFire.GetValue(data);
-            record.isElectrified = (bool)goopLens.isElectrified.GetValue(data);
-            record.isFrozen = (bool)goopLens.isFrozen.GetValue(data);
-            record.eternal = (bool)goopLens.eternal.GetValue(data);
-            record.selfIgnites = (bool)goopLens.selfIgnites.GetValue(data);
-            record.hasFireIntro = (bool)goopLens.fireIntro.GetValue(data);
-            record.lifespanOverridden = (bool)goopLens.lifespanOverridden.GetValue(data);
-            record.hasPlayedFireOutro = (bool)goopLens.fireOutro.GetValue(data);
-            record.remainingLifespan = (float)goopLens.remainingLifespan.GetValue(data);
-            record.remainingFireTimer = (float)goopLens.remainingFireTimer.GetValue(data);
-            record.remainingElectrifiedTime = (float)goopLens.remainingElectrifiedTime.GetValue(data);
-            record.remainingFreezeTimer = (float)goopLens.remainingFreezeTimer.GetValue(data);
-            record.sourceId = (int)goopLens.lastSourceId.GetValue(data);
-            record.remainingTimeTilSelfIgnition = (float)goopLens.selfIgnition.GetValue(data);
-            record.frameGooped = (uint)(int)goopLens.frameGooped.GetValue(data);
-            record.totalOnFireTime = (float)goopLens.totalOnFireTime.GetValue(data);
-            record.hasBeenFrozen = (int)goopLens.hasBeenFrozen.GetValue(data);
-            record.unfrozeLastFrame = (bool)goopLens.unfroze.GetValue(data);
+            record.isOnFire = data.IsOnFire;
+            record.isElectrified = data.IsElectrified;
+            record.isFrozen = data.IsFrozen;
+            record.eternal = data.eternal;
+            record.selfIgnites = data.selfIgnites;
+            record.hasFireIntro = data.HasPlayedFireIntro;
+            record.lifespanOverridden = data.lifespanOverridden;
+            record.hasPlayedFireOutro = data.HasPlayedFireOutro;
+            record.remainingLifespan = data.remainingLifespan;
+            record.remainingFireTimer = data.remainingFireTimer;
+            record.remainingElectrifiedTime = data.remainingElectrifiedTime;
+            record.remainingFreezeTimer = data.remainingFreezeTimer;
+            record.sourceId = data.lastSourceID;
+            record.remainingTimeTilSelfIgnition = data.remainingTimeTilSelfIgnition;
+            record.frameGooped = unchecked((uint)data.frameGooped);
+            record.totalOnFireTime = data.totalOnFireTime;
+            record.hasBeenFrozen = data.hasBeenFrozen;
+            record.unfrozeLastFrame = data.unfrozeLastFrame;
             goopNativeReads++;
             return true;
         }
@@ -585,7 +282,7 @@ namespace EtgMultiplayer
         private bool GoopNativeRestore(DeadlyDeadlyGoopManager manager, IntVector2 cell,
             GoopNativeCell record, float radiusFraction, int sourceId, int sourceFrameCount)
         {
-            if (goopLens == null || !goopLens.supported || manager == null || !record.occupied)
+            if (!goopNativeAdapterReady || manager == null || !record.occupied)
             {
                 goopNativeRestoreFails++;
                 return false;
@@ -610,31 +307,31 @@ namespace EtgMultiplayer
         // definition's full duration.  Restoring a running status therefore keeps the
         // intro marked as played; a cell that was *not* burning keeps it false so the
         // real intro still plays once.
-        private void GoopNativeWrite(DeadlyDeadlyGoopManager manager, object data, GoopNativeCell record)
+        private void GoopNativeWrite(DeadlyDeadlyGoopManager.GoopPositionData data, GoopNativeCell record)
         {
-            bool wasElectrified = (bool)goopLens.isElectrified.GetValue(data);
-            goopLens.isOnFire.SetValue(data, record.isOnFire);
-            goopLens.isElectrified.SetValue(data, record.isElectrified);
+            bool wasElectrified = data.IsElectrified;
+            data.IsOnFire = record.isOnFire;
+            data.IsElectrified = record.isElectrified;
             if (!record.isElectrified || !wasElectrified)
-                goopLens.remainingElecTimer.SetValue(data, 0f);
-            goopLens.isFrozen.SetValue(data, record.isFrozen);
-            goopLens.eternal.SetValue(data, record.eternal);
-            goopLens.selfIgnites.SetValue(data, record.selfIgnites);
-            goopLens.lifespanOverridden.SetValue(data, record.lifespanOverridden);
-            goopLens.fireIntro.SetValue(data, record.isOnFire ? true : record.hasFireIntro);
-            goopLens.fireOutro.SetValue(data, record.hasPlayedFireOutro);
-            goopLens.unfroze.SetValue(data, false);
-            goopLens.hasBeenFrozen.SetValue(data, record.hasBeenFrozen);
-            goopLens.remainingLifespan.SetValue(data, record.remainingLifespan);
-            goopLens.remainingFireTimer.SetValue(data, record.remainingFireTimer);
-            goopLens.remainingFreezeTimer.SetValue(data, record.remainingFreezeTimer);
-            goopLens.remainingElectrifiedTime.SetValue(data, record.remainingElectrifiedTime);
-            goopLens.selfIgnition.SetValue(data, record.remainingTimeTilSelfIgnition);
-            goopLens.totalOnFireTime.SetValue(data, record.totalOnFireTime);
-            goopLens.totalFrozenTime.SetValue(data, record.totalFrozenTime);
-            goopLens.elecSemaphore.SetValue(data, record.elecTriggerSemaphore);
-            goopLens.lastSourceId.SetValue(data, record.sourceId);
-            goopLens.frameGooped.SetValue(data, (int)record.frameGooped);
+                data.remainingElecTimer = 0f;
+            data.IsFrozen = record.isFrozen;
+            data.eternal = record.eternal;
+            data.selfIgnites = record.selfIgnites;
+            data.lifespanOverridden = record.lifespanOverridden;
+            data.HasPlayedFireIntro = record.isOnFire || record.hasFireIntro;
+            data.HasPlayedFireOutro = record.hasPlayedFireOutro;
+            data.unfrozeLastFrame = false;
+            data.hasBeenFrozen = record.hasBeenFrozen;
+            data.remainingLifespan = record.remainingLifespan;
+            data.remainingFireTimer = record.remainingFireTimer;
+            data.remainingFreezeTimer = record.remainingFreezeTimer;
+            data.remainingElectrifiedTime = record.remainingElectrifiedTime;
+            data.remainingTimeTilSelfIgnition = record.remainingTimeTilSelfIgnition;
+            data.totalOnFireTime = record.totalOnFireTime;
+            data.totalFrozenTime = record.totalFrozenTime;
+            data.elecTriggerSemaphore = record.elecTriggerSemaphore;
+            data.lastSourceID = record.sourceId;
+            data.frameGooped = unchecked((int)record.frameGooped);
         }
 
         // Measured in the T06 spike: one AddGoopedPosition call occupies a whole
@@ -688,9 +385,10 @@ namespace EtgMultiplayer
             List<GoopNativeCell> records, bool authoritative, int sourceId, int sourceFrameCount,
             HashSet<IntVector2> keep, bool sweepExtras)
         {
-            if (goopLens == null || !goopLens.supported || manager == null) return 0;
+            if (!goopNativeAdapterReady || manager == null) return 0;
             if (cells == null || records == null || cells.Count != records.Count) return 0;
-            Dictionary<IntVector2, GoopNativeCell> wanted = new Dictionary<IntVector2, GoopNativeCell>();
+            Dictionary<IntVector2, GoopNativeCell> wanted =
+                new Dictionary<IntVector2, GoopNativeCell>(GoopCellComparer);
             HashSet<long> scopeChunks = new HashSet<long>();
             for (int i = 0; i < cells.Count; i++)
             {
@@ -704,40 +402,38 @@ namespace EtgMultiplayer
             {
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
-                    goopLens.Calls.Add(manager, pair.Key, 1f, true, sourceId, sourceFrameCount);
+                    manager.AddGoopedPosition(pair.Key, 1f, true, sourceId, sourceFrameCount);
                     goopNativeBlockCells++;
                 }
                 // R2 (plan §4.2): one native map handle per batch, taken after the positions are
                 // added so both the (optional) legacy extras scan and the write loop read it
                 // through the same object.  sweepExtras=false is the new install write path: it
                 // only adds and writes; the extras are removed by the caller's budgeted Sweep.
-                System.Collections.IDictionary map = GoopNativeCells(manager);
-                if (map != null && sweepExtras && goopLens.removePosition != null)
+                var map = manager.m_goopedCells;
+                if (map != null && sweepExtras)
                 {
                     List<IntVector2> extras = new List<IntVector2>();
-                    foreach (object key in map.Keys)
+                    foreach (IntVector2 cell in map.Keys)
                     {
-                        IntVector2 cell = (IntVector2)key;
                         if (wanted.ContainsKey(cell)) continue;
                         // A cell another slice of this same install will write is not
                         // an extra: the keep-set is the whole snapshot's cell set.
                         if (keep != null && keep.Contains(cell)) continue;
-                        if (!authoritative && scopeChunks != null
-                            && !scopeChunks.Contains(GoopNativeChunkKey(cell.x >> 4, cell.y >> 4)))
+                        if (!authoritative && !scopeChunks.Contains(GoopNativeChunkKey(cell.x >> 4, cell.y >> 4)))
                             continue;
                         extras.Add(cell);
                     }
                     for (int i = 0; i < extras.Count; i++)
                     {
-                        goopLens.Calls.Remove(manager, extras[i]);
+                        manager.RemoveGoopedPosition(extras[i]);
                         goopNativeBlockExtras++;
                     }
                 }
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
-                    object data = map != null ? map[pair.Key] : null;
-                    if (data == null) continue;
-                    GoopNativeWrite(manager, data, pair.Value);
+                    DeadlyDeadlyGoopManager.GoopPositionData data;
+                    if (map == null || !map.TryGetValue(pair.Key, out data) || data == null) continue;
+                    GoopNativeWrite(data, pair.Value);
                     MarkGoopCellDirty(manager, pair.Key);
                     restored++;
                 }
@@ -765,25 +461,22 @@ namespace EtgMultiplayer
         // at its own pace.  The terminal map equals the legacy union-of-batches sweep.
         private int GoopNativeCollectCells(DeadlyDeadlyGoopManager manager, List<IntVector2> target)
         {
-            if (goopLens == null || !goopLens.supported || manager == null) return 0;
-            System.Collections.IDictionary map = GoopNativeCells(manager);
+            var map = GoopNativeCells(manager);
             if (map == null) return 0;
             if (target == null) return map.Count;
-            foreach (object key in map.Keys) target.Add((IntVector2)key);
+            target.AddRange(map.Keys);
             return target.Count;
         }
 
         // One-cell removal for the budgeted Sweep stage; true when the native call ran.
         private bool GoopNativeRemoveCell(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
-            if (goopLens == null || !goopLens.supported || manager == null) return false;
-            if (goopLens.removePosition == null) return false;
-            System.Collections.IDictionary map = GoopNativeCells(manager);
-            if (map == null || !map.Contains(cell)) return false;
+            var map = GoopNativeCells(manager);
+            if (map == null || !map.ContainsKey(cell)) return false;
             // A sweep removal is a replay of a decision this end already made: the capture gate must
             // not read it as client-authored goop.
             goopCellReplayGuard++;
-            try { goopLens.Calls.Remove(manager, cell); }
+            try { manager.RemoveGoopedPosition(cell); }
             finally { if (goopCellReplayGuard > 0) goopCellReplayGuard--; }
             goopNativeSweepRemoves++;
             return true;
@@ -800,20 +493,11 @@ namespace EtgMultiplayer
         {
             exists = false;
             onFire = false;
-            if (goopLens == null || !goopLens.supported || manager == null) return false;
-            System.Collections.IDictionary map = GoopNativeCells(manager);
+            var map = GoopNativeCells(manager);
             if (map == null) return false;
-            if (goopLens.readLightFast != null)
-            {
-                GoopNativeLightCell record = new GoopNativeLightCell();
-                exists = goopLens.readLightFast(map, cell, ref record);
-                onFire = exists && record.isOnFire;
-                return true;
-            }
-            object data = map[cell];
-            if (data == null) return true;
-            exists = true;
-            if (goopLens.isOnFire != null) onFire = (bool)goopLens.isOnFire.GetValue(data);
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            exists = map.TryGetValue(cell, out data) && data != null;
+            onFire = exists && data.IsOnFire;
             return true;
         }
 
@@ -827,9 +511,8 @@ namespace EtgMultiplayer
         // receiver's state is produced by the original code rather than a second implementation.
         internal bool GoopReplayCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell, float fraction)
         {
-            if (goopLens == null || !goopLens.supported || manager == null || goopLens.addPosition == null)
-                return false;
-            goopLens.Calls.Add(manager, cell, fraction, false, -1, -1);
+            if (!goopNativeAdapterReady || manager == null) return false;
+            manager.AddGoopedPosition(cell, fraction, false, -1, -1);
             // Native SetDirty owns chunk plus neighbor invalidation. Do not scan or
             // rebuild the room's mesh here; loading is rejected before this replay.
             return true;
@@ -837,23 +520,21 @@ namespace EtgMultiplayer
 
         internal bool GoopReplayCellRemove(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
-            if (goopLens == null || !goopLens.supported || manager == null || goopLens.removePosition == null)
-                return false;
-            goopLens.Calls.Remove(manager, cell);
+            if (!goopNativeAdapterReady || manager == null) return false;
+            manager.RemoveGoopedPosition(cell);
             return true;
         }
 
         internal bool GoopReplayCellIgnite(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
-            if (goopLens == null || !goopLens.supported || manager == null || goopLens.igniteCell == null)
-                return false;
+            if (!goopNativeAdapterReady || manager == null) return false;
             // #1995: Native IgniteCell indexes m_goopedCells[cell] without ContainsKey.
             // If the cell is absent on the receiver (e.g., already decayed/cleared), treat it
             // as a benign no-op matching native IgniteGoopCircle rather than throwing
             // KeyNotFoundException and stalling the goop repair cut indefinitely.
             if (!GoopNativeCellExists(manager, cell))
                 return true;
-            goopLens.Calls.Ignite(manager, cell);
+            manager.IgniteCell(cell);
             return true;
         }
 
@@ -861,39 +542,26 @@ namespace EtgMultiplayer
         // a manager-local cell happens inside it), so the replay passes the same IntVector2.
         internal bool GoopReplayCellForceClear(int x, int y)
         {
-            if (goopLens == null || !goopLens.supported || goopLens.forceClear == null) return false;
-            goopLens.Calls.ForceClear(new IntVector2(x, y));
+            if (!goopNativeAdapterReady) return false;
+            DeadlyDeadlyGoopManager.ForceClearGoopsInCell(new IntVector2(x, y));
             return true;
         }
 
         private void MarkGoopCellDirty(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
-            if (goopLens == null || goopLens.setDirty == null) return;
-            goopLens.Calls.Dirty(manager, cell);
+            manager.SetDirty(cell);
         }
 
         private void ClearGoopNativeCells(DeadlyDeadlyGoopManager manager)
         {
-            if (goopLens == null || !goopLens.supported || manager == null) return;
-            System.Collections.IDictionary cells = GoopNativeCells(manager);
+            var cells = GoopNativeCells(manager);
             if (cells == null || cells.Count == 0) return;
-            List<IntVector2> keys = new List<IntVector2>();
-            foreach (object key in cells.Keys) keys.Add((IntVector2)key);
-            // #254 (shipping IL, superseding this comment's earlier reading): the static
-            // ForceClearGoopsInCell walks every manager and calls RemoveGoopedPosition, i.e. it
-            // clears *occupancy*, not just the effect.  The native removal entry is still the direct
-            // way to empty this manager, so it stays the primary path here.  Both calls are replays,
-            // so the capture gate is told not to read them as client-authored goop.
+            List<IntVector2> keys = new List<IntVector2>(cells.Keys);
             goopCellReplayGuard++;
             try
             {
                 for (int i = 0; i < keys.Count; i++)
-                {
-                    if (goopLens.removePosition != null)
-                        goopLens.removePosition.Invoke(manager, new object[] { keys[i] });
-                    else
-                        goopLens.clearCell.Invoke(manager, new object[] { keys[i] });
-                }
+                    manager.RemoveGoopedPosition(keys[i]);
             }
             finally { if (goopCellReplayGuard > 0) goopCellReplayGuard--; }
         }
@@ -913,8 +581,8 @@ namespace EtgMultiplayer
         internal int GoopNativeAgeCells(DeadlyDeadlyGoopManager manager, GoopOpWire op, float ageSeconds,
             float fullLifespan)
         {
-            if (goopLens == null || !goopLens.supported || manager == null || ageSeconds <= 0f) return 0;
-            System.Collections.IDictionary map = GoopNativeCells(manager);
+            if (ageSeconds <= 0f) return 0;
+            var map = GoopNativeCells(manager);
             if (map == null || map.Count == 0) return 0;
             float grid = DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             if (grid <= 0f) return 0;
@@ -929,12 +597,12 @@ namespace EtgMultiplayer
                 for (int y = minY; y <= maxY; y++)
                 {
                     IntVector2 cell = new IntVector2(x, y);
-                    object data = map[cell];
-                    if (data == null) continue;
+                    DeadlyDeadlyGoopManager.GoopPositionData data;
+                    if (!map.TryGetValue(cell, out data) || data == null) continue;
                     if (GoopHasNewerCellCreation(cell, op.opId)) continue;
-                    if ((uint)(int)goopLens.frameGooped.GetValue(data) != (uint)frame) continue;
+                    if (data.frameGooped != frame) continue;
                     if (!GoopOpCoversCell(op, cell, grid)) continue;
-                    float remaining = (float)goopLens.remainingLifespan.GetValue(data);
+                    float remaining = data.remainingLifespan;
                     if (remaining == float.MaxValue) continue;      // eternal: nothing to age
                     // Never shorten a cell that is already at least as old as the authority's own
                     // remainder: the correction exists to remove the *excess* life a late replay hands
@@ -943,7 +611,7 @@ namespace EtgMultiplayer
                     if (remaining <= fullLifespan - ageSeconds) continue;
                     float next = remaining - ageSeconds;
                     if (next < 0f) next = 0f;
-                    goopLens.remainingLifespan.SetValue(data, next);
+                    data.remainingLifespan = next;
                     MarkGoopCellDirty(manager, cell);
                     aged++;
                 }
@@ -1048,7 +716,7 @@ namespace EtgMultiplayer
 
         private string DescribeGoopCellDigest()
         {
-            if (goopLens == null || !goopLens.supported) return "-";
+            if (!goopNativeAdapterReady) return "-";
             goopDigestCells = 0; goopDigestManagers = 0; goopDigestSum = 0u; goopDigestSampleCount = 0;
             goopDigestRawCells = 0; goopDigestRawSum = 0u;
             goopDigestStateCells = 0; goopDigestStateSum = 0u;
@@ -1061,17 +729,17 @@ namespace EtgMultiplayer
                 {
                     DeadlyDeadlyGoopManager manager = all[i];
                     if (manager == null || manager.goopDefinition == null) continue;
-                    System.Collections.IDictionary map = GoopNativeCells(manager);
+                    var map = GoopNativeCells(manager);
                     if (map == null || map.Count == 0) continue;
                     float fade = manager.goopDefinition.fadePeriod;
                     uint nameHash = GoopDigestNameHash(manager.goopDefinition.name);
                     long cells = 0, rawCells = 0, stateCells = 0;
                     uint sum = 0u, rawSum = 0u, stateSum = 0u;
-                    foreach (System.Collections.DictionaryEntry entry in map)
+                    foreach (var entry in map)
                     {
-                        object data = entry.Value;
+                        DeadlyDeadlyGoopManager.GoopPositionData data = entry.Value;
                         if (data == null) continue;
-                        IntVector2 cell = (IntVector2)entry.Key;
+                        IntVector2 cell = entry.Key;
                         uint h = (uint)cell.x * 73856093u ^ (uint)cell.y * 19349663u ^ nameHash;
                         h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
                         // Round 3: the raw pair counts every occupied cell, so "does this end hold the
@@ -1083,14 +751,13 @@ namespace EtgMultiplayer
                         // 4077 vs 3885 plateau needed.
                         rawSum += h;
                         rawCells++;
-                        byte stateBits = (byte)(((bool)goopLens.isOnFire.GetValue(data) ? 1 : 0)
-                            | ((bool)goopLens.isElectrified.GetValue(data) ? 2 : 0)
-                            | ((bool)goopLens.isFrozen.GetValue(data) ? 4 : 0));
+                        byte stateBits = (byte)((data.IsOnFire ? 1 : 0)
+                            | (data.IsElectrified ? 2 : 0) | (data.IsFrozen ? 4 : 0));
                         uint stateHash = h ^ ((uint)(stateBits * 2654435761u));
                         stateHash *= 2246822519u; stateHash ^= stateHash >> 13;
                         stateSum += stateHash;
                         stateCells++;
-                        if ((float)goopLens.remainingLifespan.GetValue(data) <= fade) continue;
+                        if (data.remainingLifespan <= fade) continue;
                         sum += h;
                         cells++;
                     }
@@ -1157,7 +824,7 @@ namespace EtgMultiplayer
         private bool RunGoopCellCaptureSelfTest()
         {
             const string tag = " :injected";
-            if (goopLens == null || !goopLens.supported)
+            if (!goopNativeAdapterReady)
             {
                 if (SelfTestAttemptShouldLog())
                     LogBoth("Goop capture selftest" + tag + "=0 (native adapter unsupported)");
@@ -1179,13 +846,12 @@ namespace EtgMultiplayer
             {
                 DeadlyDeadlyGoopManager candidate = all[i];
                 if (candidate == null || candidate.goopDefinition == null) continue;
-                System.Collections.IDictionary map = GoopNativeCells(candidate);
+                var map = GoopNativeCells(candidate);
                 if (map == null || map.Count == 0) continue;
                 bool first = true;
                 IntVector2 min = default(IntVector2);
-                foreach (object key in map.Keys)
+                foreach (IntVector2 cell in map.Keys)
                 {
-                    IntVector2 cell = (IntVector2)key;
                     if (first || cell.x < min.x || (cell.x == min.x && cell.y < min.y))
                     { min = cell; first = false; }
                 }
@@ -1196,7 +862,7 @@ namespace EtgMultiplayer
                     new IntVector2(min.x, min.y + 1), new IntVector2(min.x, min.y - 1) };
                 for (int n = 0; n < neighbours.Length; n++)
                 {
-                    if (map.Contains(neighbours[n])) continue;
+                    if (map.ContainsKey(neighbours[n])) continue;
                     free = neighbours[n];
                     haveFree = true;
                     break;
@@ -1247,19 +913,18 @@ namespace EtgMultiplayer
                     DeadlyDeadlyGoopManager candidate = all[i];
                     if (candidate == null || candidate.goopDefinition == null
                         || !candidate.goopDefinition.CanBeIgnited) continue;
-                    System.Collections.IDictionary map = GoopNativeCells(candidate);
+                    var map = GoopNativeCells(candidate);
                     if (map == null || map.Count == 0) continue;
                     ignitable = true;
                     int scanned = 0;
-                    foreach (object key in map.Keys)
+                    foreach (var entry in map)
                     {
                         if (scanned >= 16) break;
                         scanned++;
-                        IntVector2 cell = (IntVector2)key;
-                        object data = map[cell];
-                        if (data == null) continue;
-                        if (goopLens.isOnFire != null && (bool)goopLens.isOnFire.GetValue(data)) continue;
-                        goopLens.igniteCell.Invoke(candidate, new object[] { cell });
+                        IntVector2 cell = entry.Key;
+                        DeadlyDeadlyGoopManager.GoopPositionData data = entry.Value;
+                        if (data == null || data.IsOnFire) continue;
+                        candidate.IgniteCell(cell);
                         bool exists, onFire;
                         GoopNativeCellState(candidate, cell, out exists, out onFire);
                         if (onFire)
@@ -1282,7 +947,7 @@ namespace EtgMultiplayer
             {
                 if (goopCellSelfTestCellValid && GoopNativeCellExists(manager, free))
                 {
-                    goopLens.removePosition.Invoke(manager, new object[] { free });
+                    manager.RemoveGoopedPosition(free);
                     if (!GoopNativeCellExists(manager, free))
                     {
                         goopCellInjectedRemove++;
@@ -1300,7 +965,7 @@ namespace EtgMultiplayer
             if (goopCellInjectedForceClear == 0)
             {
                 IntVector2 target = goopCellSelfTestCellValid ? free : corner;
-                goopLens.forceClear.Invoke(null, new object[] { new IntVector2(target.x, target.y) });
+                DeadlyDeadlyGoopManager.ForceClearGoopsInCell(target);
                 goopCellInjectedForceClear++;
                 goopCellInjected++;
                 LogBoth("Goop capture selftest ③ ForceClear" + tag + " cell=" + target.x + "," + target.y);
@@ -1316,9 +981,7 @@ namespace EtgMultiplayer
 
         private string DescribeGoopNative()
         {
-            string state = goopLens == null ? "n/a" : (goopLens.supported ? "ok" : "unsupported");
-            return "na=" + state + ":" + (goopLens != null ? goopLens.resolved : 0)
-                + "/" + (goopLens != null ? goopLens.required : 0)
+            return (goopNativeAdapterReady ? "na=ok:typed" : "na=n/a")
                 + ":rd" + goopNativeReads + ":wr" + goopNativeRestores + ":wf" + goopNativeRestoreFails
                 + ":ms" + goopNativeInstallMsPeak.ToString("F1") + ":eff" + goopNativeEffectsDuringInstall
                 + ":blk" + goopNativeBlockCells + ":ex" + goopNativeBlockExtras

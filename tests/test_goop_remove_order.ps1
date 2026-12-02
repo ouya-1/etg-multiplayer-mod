@@ -125,6 +125,23 @@ try {
     }
     Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.dll')
     Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.CSharp.dll')
+    $typed = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerGoopNativeAdapter.cs')).Contains('goopNativeAdapterReady')
+    if ($typed) {
+        $adapter = 'EtgMultiplayerGoopNativeAdapter.cs'
+        $members[$adapter] = @($members[$adapter] | Where-Object { $_ -notin 'GoopNativeLens','goopLens' }) +
+            @('goopNativeAdapterReady','GoopNativeCellExists')
+        $typedFixture = Join-Path $OutputRoot 'TypedOperationBoundary.cs'
+        $boundary = [IO.File]::ReadAllText($fixture)
+        $boundary = [regex]::Replace($boundary, '(?ms)goopLens = new GoopNativeLens\s*\{.*?^\s*\};', 'goopNativeAdapterReady = true;')
+        $boundary = $boundary.Replace('goopLens.supported', 'goopNativeAdapterReady')
+        if (!$boundary.Contains('m_goopedCells')) {
+            $boundary = $boundary.Replace('CellData', 'GoopPositionData').Replace('bool onFire;', 'bool IsOnFire;').Replace('.onFire', '.IsOnFire')
+            $boundary = $boundary.Replace('public bool Exists, ThrowNext;', 'internal Dictionary<IntVector2, GoopPositionData> m_goopedCells { get { return Cells; } } public bool Exists, ThrowNext;')
+        }
+        [IO.File]::WriteAllText($typedFixture, $boundary)
+        $fixtureList = @($typedFixture, $interleavedFixture)
+        $generatedFiles += $typedFixture
+    }
     $declarations = [Collections.Generic.List[string]]::new()
     foreach ($file in $members.Keys) {
         $path = Join-Path $SourceRoot $file

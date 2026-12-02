@@ -120,7 +120,7 @@ public partial class DeadlyDeadlyGoopManager
         public float remainingElectrifiedTime, remainingTimeTilSelfIgnition, totalOnFireTime, totalFrozenTime;
     }
 
-    private readonly Dictionary<IntVector2, GoopPositionData> m_goopedCells =
+    public readonly Dictionary<IntVector2, GoopPositionData> m_goopedCells =
         new Dictionary<IntVector2, GoopPositionData>();
     private readonly HashSet<IntVector2> m_goopedPositions = new HashSet<IntVector2>();
     private readonly List<IntVector2> m_removalPositions = new List<IntVector2>();
@@ -132,7 +132,7 @@ public partial class DeadlyDeadlyGoopManager
     private readonly ParticleSystem m_fireOutroSystem = new ParticleSystem();
     private readonly ParticleSystem m_elecSystem = new ParticleSystem();
     public GoopDefinition goopDefinition;
-    public int ExistingAdds;
+    public int ExistingAdds, ColorDirtyCalls;
     public int Emitted { get { return m_elecSystem.Emitted; } }
     public int FireEmitted { get { return m_fireSystem.Emitted; } }
     public int FireOutroEmitted { get { return m_fireOutroSystem.Emitted; } }
@@ -151,7 +151,7 @@ public partial class DeadlyDeadlyGoopManager
     public void Electrify(IntVector2 cell) { ElectrifyCell(cell); }
     public void Freeze(IntVector2 cell) { FreezeCell(cell); }
     public void Ignite(IntVector2 cell) { IgniteCell(cell); }
-    private void AddGoopedPosition(IntVector2 cell, float fraction, bool suppressSplashes,
+    public void AddGoopedPosition(IntVector2 cell, float fraction, bool suppressSplashes,
         int sourceId, int sourceFrameCount)
     {
         if (!suppressSplashes) throw new InvalidOperationException("Fixture covers splash-suppressed adds only.");
@@ -167,8 +167,8 @@ public partial class DeadlyDeadlyGoopManager
         m_goopedPositions.Add(cell);
         SetDirty(cell);
     }
-    private void RemoveGoopedPosition(IntVector2 cell) { }
-    private void SetColorDirty(IntVector2 cell) { }
+    public void RemoveGoopedPosition(IntVector2 cell) { }
+    private void SetColorDirty(IntVector2 cell) { ColorDirtyCalls++; }
     public static void ForceClearGoopsInCell(IntVector2 cell) { }
 }
 
@@ -642,10 +642,13 @@ namespace EtgMultiplayer
             restored.neighborGoopData = new DeadlyDeadlyGoopManager.GoopPositionData[0];
             Check(restored.HasPlayedFireOutro && restored.remainingLifespan > source.goopDefinition.fadePeriod,
                 "restore-keeps-outro-history-in-live-fire-window");
+            float fireTimeBeforeTick = restored.totalOnFireTime;
             destination.TickFireFrame(cell, 0.76f);
             Check(restored.remainingLifespan > source.goopDefinition.fadePeriod && restored.IsOnFire
                 && destination.FireOutroEmitted == 0 && restored.HasPlayedFireOutro,
                 "consumed-outro-does-not-reemit-after-live-timer-advance");
+            Check(destination.ColorDirtyCalls == 1 && Math.Abs(restored.totalOnFireTime - fireTimeBeforeTick - 0.76f) < 0.00001f,
+                "restored-fire-tick-invalidates-color-and-advances-the-fire-clock");
 
             DeadlyDeadlyGoopManager newRound = ReactionManager(true);
             newRound.goopDefinition = source.goopDefinition;
@@ -855,8 +858,27 @@ namespace EtgMultiplayer
         {
             ConfigureResourceInputs(args);
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+#if GOOP_TYPED_NATIVE
+            var manager = Manager(false);
+            Check(GoopNativeCells(manager) == null, "cold-adapter-hides-map");
+            goopNativeAdapterReady = true;
+            Check(Object.ReferenceEquals(GoopNativeCells(manager), manager.m_goopedCells), "native-adapter-uses-typed-storage");
+            IntVector2 first = new IntVector2(4, 6), second = new IntVector2(6, 4), added = new IntVector2(8, 8);
+            manager.Seed(first);
+            manager.Seed(second);
+            List<IntVector2> keys = new List<IntVector2>();
+            Check(plugin.GoopNativeCollectCells(manager, keys) == 2, "typed-cursor-collect-count");
+            manager.m_goopedCells.Remove(first);
+            manager.Seed(added);
+            Check(keys.Count == 2 && keys.Contains(first) && keys.Contains(second) && !keys.Contains(added), "typed-cursor-owns-snapshot");
+            GoopNativeLightCell read;
+            Check(!plugin.GoopNativeTryReadLight(GoopNativeCells(manager), first, out read), "typed-cursor-skips-removed-key");
+            Check(plugin.GoopNativeTryReadLight(GoopNativeCells(manager), second, out read) && read.occupied, "typed-cursor-reads-surviving-key");
+            Check(plugin.GoopNativeCollectCells(manager, null) == 2, "typed-cursor-count-without-copy");
+#else
             plugin.ProbeGoopNativeAdapter();
             Check(goopLens.supported, "native-adapter-contract-probed");
+#endif
             plugin.ElectricCase(0f, false, new IntVector2(8, 10), "water-newly-electrified");
             plugin.ElectricCase(0.5f, false, new IntVector2(8, 10), "water-partly-spent");
             plugin.ElectricCase(0f, true, new IntVector2(8, 10), "water-electrified-then-frozen");

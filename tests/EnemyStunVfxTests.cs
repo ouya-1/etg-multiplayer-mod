@@ -34,7 +34,9 @@ namespace UnityEngine
         public GameObject gameObject;
         public Transform transform { get { return gameObject.transform; } }
         public bool enabled = true;
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
     }
+    public class MonoBehaviour : Component { }
     public sealed class GameObject : Object
     {
         public readonly string name;
@@ -42,6 +44,12 @@ namespace UnityEngine
         private readonly Dictionary<Type, object> components = new Dictionary<Type, object>();
         public bool activeSelf = true;
         public GameObject(string name) { this.name = name; transform = new Transform(); }
+        public T AddComponent<T>() where T : Component, new()
+        {
+            T value = new T { gameObject = this };
+            components.Add(typeof(T), value);
+            return value;
+        }
         public T GetComponent<T>() where T : class
         {
             object value;
@@ -101,10 +109,12 @@ namespace UnityEngine
         public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
         public static float Min(params float[] values) { float minimum = values[0]; foreach (float value in values) minimum = Math.Min(minimum, value); return minimum; }
     }
-    public sealed class Material
+    public sealed class Material : Object
     {
         private Color tint = new Color(1, 1, 1, 0);
         private readonly HashSet<string> keywords = new HashSet<string>();
+        public Material() { }
+        public Material(Material source) { tint = source.tint; keywords.UnionWith(source.keywords); }
         public bool IsKeywordEnabled(string name) { return keywords.Contains(name); }
         public void EnableKeyword(string name) { keywords.Add(name); }
         public void DisableKeyword(string name) { keywords.Remove(name); }
@@ -112,11 +122,13 @@ namespace UnityEngine
         public Color GetColor(string name) { return tint; }
         public void SetColor(string name, Color value) { tint = value; }
     }
-    public sealed class Renderer
+    public sealed class Renderer : Component
     {
-        public readonly Material material = new Material();
-        public Material sharedMaterial { get { return material; } }
-        public bool enabled = true;
+        private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+        public Material sharedMaterial = new Material();
+        public Material material { get { return sharedMaterial; } }
+        public void GetPropertyBlock(MaterialPropertyBlock into) { into.CopyFrom(block); }
+        public void SetPropertyBlock(MaterialPropertyBlock source) { block.CopyFrom(source); }
     }
 }
 
@@ -167,18 +179,23 @@ public static class BraveExtensions
 }
 public class tk2dBaseSprite : Component
 {
-    public readonly Renderer renderer = new Renderer();
+    public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE }
+    public readonly Renderer renderer;
+    public tk2dSpriteDefinition CurrentSprite;
+    public SpriteMaterialOverrideMode OverrideMaterialMode;
     public bool usesOverrideMaterial;
     public float HeightOffGround;
     public int attachedRenderers;
     public Vector2 centerOffset = new Vector2(0, 0.5f), topOffset = new Vector2(0, 1);
-    public tk2dBaseSprite(GameObject owner) { gameObject = owner; }
+    public tk2dBaseSprite(GameObject owner) { gameObject = owner; renderer = new Renderer { gameObject = owner }; }
+    protected void UpdateMaterial() { }
     public Vector2 WorldCenter { get { return new Vector2(transform.position.x, transform.position.y) + centerOffset; } }
     public Vector2 WorldTopCenter { get { return new Vector2(transform.position.x, transform.position.y) + topOffset; } }
     public Bounds GetBounds() { return new Bounds { min = new Vector3(0, 0, 0), max = new Vector3(1, 1, 0) }; }
     public void AttachRenderer(tk2dBaseSprite sprite) { attachedRenderers++; }
     public void UpdateZDepth() { }
 }
+public sealed class tk2dSpriteDefinition { public Material materialInst; }
 public sealed class tk2dSprite : tk2dBaseSprite { public tk2dSprite(GameObject owner) : base(owner) { } }
 public static class SpriteOutlineManager
 {
@@ -188,9 +205,9 @@ public static class BraveTime { public static float DeltaTime = 1f / 60f; }
 public sealed class tk2dSpriteAnimator : Component { public tk2dSpriteAnimator(GameObject owner) { gameObject = owner; } }
 public class GameActor : Component
 {
-    protected readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
-    protected readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
-    private readonly List<string> m_overrideColorSources = new List<string>();
+    internal readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
+    internal List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
+    internal readonly List<string> m_overrideColorSources = new List<string>();
     private readonly Dictionary<string, Color> colors = new Dictionary<string, Color>();
     public tk2dBaseSprite sprite;
     public HealthHaver healthHaver;
@@ -229,12 +246,25 @@ public class GameActor : Component
 }
 public sealed class AIActor : GameActor
 {
+    public string EnemyGuid;
+    public bool IsMimicEnemy;
     public AIActor() { behaviorSpeculator = new BehaviorSpeculator(this); }
     public float BaseLevelHealthModifier { get { return 1; } }
 }
+public sealed class BashelliskHeadController { }
+public sealed class TankTreaderController { }
+public sealed class HelicopterIntroDoer { }
+public sealed class MetalGearRatController { }
+public sealed class BeholsterController { }
+public sealed class BossStatueController { }
+public static class AkSoundEngine
+{
+    public static void PostEvent(string eventName, GameObject owner) { }
+    public static void StopAll(GameObject owner) { }
+}
 public sealed class BehaviorSpeculator
 {
-    private tk2dSpriteAnimator m_extantStunVFX;
+    internal tk2dSpriteAnimator m_extantStunVFX;
     public readonly AIActor aiActor;
     public bool IsStunned, ImmuneToStun;
     public int nativeStunCalls, interrupts, clearPaths;
@@ -300,6 +330,8 @@ public sealed class GameOptions
 public sealed class GameLevelDefinition { public float bossDpsCap; }
 public sealed class GameManager
 {
+    public static bool HasInstance { get { return Instance != null; } }
+    public GameObject gameObject;
     public static readonly GameOptions Options = new GameOptions();
     public static readonly GameManager Instance = new GameManager();
     public GameLevelDefinition GetLastLoadedLevelDefinition() { return new GameLevelDefinition(); }
@@ -314,6 +346,7 @@ public static class SpawnManager { public static bool Despawn(GameObject effect)
 
 namespace EtgMultiplayer
 {
+    internal static class DrawSmoothing { internal static void Clear(AIActor actor) { } }
     public static class EnemyDeathProfiles { public const byte StatusPoisoned = 4, StatusBurning = 2, StatusFrozen = 1; }
     public struct EnemyDeathDescriptor { }
     public static class CompanionAdmission { public const byte DeathFlagsSilentRetire = 0x10, DeathFlagsDisplacerImage = 0x08; }
@@ -326,6 +359,9 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, hosting, HasManualPeer;
         private sealed class EnemyState { public AIActor actor; public string guid = "gun-nut"; public Vector3 net; public float lastPacket = -99; public ushort wireId; public bool displacerImage; }
+        private sealed class BossChildView { public tk2dBaseSprite source, sprite; public Material statusMaterial; }
+        private sealed class BossChildren { public readonly List<BossChildView> statusViews = new List<BossChildView>(); }
+        private readonly Dictionary<int, BossChildren> bossChildren = new Dictionary<int, BossChildren>();
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<int, object> remotePlayers = new Dictionary<int, object>();
         private readonly List<GoopDefinition> goopDefinitions = new List<GoopDefinition>();
@@ -345,7 +381,7 @@ namespace EtgMultiplayer
         private float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
         private const byte DeathFlagsBoss = 1;
         private int CountAssigned() { return 0; }
-        private void BroadcastWorldPacket(byte[] data) { sent.Add(data); }
+        private void BroadcastWorldPacket(byte[] data) { sent.Add((byte[])data.Clone()); }
         private void LogBoth(string line) { }
         private void ProfileEntityRecords(int count) { }
         private void RememberDeadEnemyGuid(int id, string guid) { }
@@ -367,6 +403,12 @@ namespace EtgMultiplayer
         private bool TryBeginBashelliskDeathView(int id, AIActor actor) { return modeledStreamedDeath; }
         private bool TryRetainStreamedBossTerminal(int id, AIActor actor, byte flags) { return false; }
         private void NoteEnemyVfxDying(int id, AIActor actor) { }
+        private void ApplyEnemyTerminal(EnemyState state, long terminalStarted) { }
+        private void NoteClientRoomClearTerminal(int id, bool silentRetire) { }
+        private void QueueEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor) { modeledDeathReplays++; }
+        private void StopClientAuthoredAudioForEnemy(ushort id, string first, string second) { }
+        private void HandleClientMimicDeathCleanup(EnemyState state) { }
+        private void DropClientSpecialEnemyReplica(int id) { }
         private void ReplayBossDeathShow(EnemyState state) { modeledDeathReplays++; }
         private void ReplayEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor)
         {
@@ -439,7 +481,9 @@ namespace EtgMultiplayer
             Check(packet.Length == 24 && packet[6] == 1, "current sixteen-byte status record size");
             Check(packet[4] == 0x8B && BitConverter.ToUInt16(packet, 8) == 0 && (packet[10] & 0x20) != 0,
                 "actual sender carries ring for legitimate enemy zero");
-            Check(packet[7] == WireProtocol.Revision && PluginVersion == "0." + WireProtocol.CompatibilityRevision + ".0",
+            Version release;
+            Check(packet[7] == WireProtocol.Revision && Version.TryParse(PluginVersion, out release)
+                && release.Major == 0 && release.Minor == WireProtocol.CompatibilityRevision,
                 "new semantics use the integrated protocol and matching version");
             Check(AdmitStatusPacket(packet) && WireProtocol.ScopeOf(0x8B) == WireProtocol.ScopeFloor, "actual status admission branch and protocol scope accept current packet");
             byte[] legacy = (byte[])packet.Clone(); legacy[7] = 151;

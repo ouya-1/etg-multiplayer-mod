@@ -128,6 +128,7 @@ public static class BossKillCam
     public static GatlingGullOutroDoer hackGatlingGullOutroDoer;
     public static void ClearPerLevelData() { hackGatlingGullOutroDoer = null; }
 }
+public sealed class DebrisObject : Component { }
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
@@ -152,7 +153,6 @@ namespace EtgMultiplayer
             id = -1; return false;
         }
         private readonly Dictionary<int, GameObject> corpseObjectByEntity = new Dictionary<int, GameObject>();
-        private readonly Dictionary<int, GameObject> corpseFollowers = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, Vector2> corpseFollowerAligned = new Dictionary<int, Vector2>();
         private readonly Dictionary<int, float> corpseFollowerAlignedAt = new Dictionary<int, float>();
         private readonly List<byte[]> sent = new List<byte[]>();

@@ -798,7 +798,7 @@ namespace EtgMultiplayer
                 goopCutManagerIndex++;
                 return true;
             }
-            System.Collections.IDictionary map = GoopNativeCellMap(manager);
+            var map = GoopNativeCells(manager);
             if (map == null)
             {
                 goopCutManagerReadDone[goopCutManagerIndex] = true;
@@ -810,17 +810,7 @@ namespace EtgMultiplayer
                 // Snapshot the position set and the op watermark in the same instant: every op this
                 // manager takes from now on has an id above the watermark (Goop.cs records it), and
                 // that is exactly what S2 re-checks before the staging may be merged.
-                ICollection<IntVector2> typedKeys = map.Keys as ICollection<IntVector2>;
-                if (typedKeys != null)
-                {
-                    goopCutManagerKeys = new List<IntVector2>(typedKeys.Count);
-                    goopCutManagerKeys.AddRange(typedKeys);
-                }
-                else
-                {
-                    goopCutManagerKeys = new List<IntVector2>(map.Count);
-                    foreach (object key in map.Keys) goopCutManagerKeys.Add((IntVector2)key);
-                }
+                goopCutManagerKeys = new List<IntVector2>(map.Keys);
                 goopCutManagerKeyIndex = 0;
                 goopCutManagerCurrentWm = nextGoopOpId - 1UL;
                 goopCutManagerWmStart[goopCutManagerIndex] = goopCutManagerCurrentWm;
@@ -1211,12 +1201,6 @@ namespace EtgMultiplayer
             }
             else goopCutManagerLastOp[manager] = opId;
         }
-        private static System.Collections.IDictionary GoopNativeCellMap(DeadlyDeadlyGoopManager manager)
-        {
-            if (goopLens == null || !goopLens.supported) return null;
-            return goopLens.cells.GetValue(manager) as System.Collections.IDictionary;
-        }
-
         // R3 (plan §4.4 ①): a cache hit does zero scene enumeration; a floor change or a change
         // in the native goop population count rebuilds exactly one list.
         private List<DeadlyDeadlyGoopManager> GoopBaselineCutManagerList()
@@ -2290,7 +2274,6 @@ namespace EtgMultiplayer
             }
             DeadlyDeadlyGoopManager manager = GoopBaselineWarmupManager();
             if (manager == null) return;
-            GoopNativeCells(manager);
             // sweepExtras must stay false: with authoritative=false/keep=null a true flag would
             // make the adapter treat every resident cell as an extra and remove it (N2 review P1).
             GoopNativeRestoreBatch(manager, new List<IntVector2>(), new List<GoopNativeCell>(),
@@ -2300,7 +2283,7 @@ namespace EtgMultiplayer
         }
 
         // Any usable native manager is enough to warm the read/restore paths; the earliest
-        // loading window may have none (then only the reflection/conversion part is warmed).
+        // loading window may have none (then only the record conversions are warmed).
         private DeadlyDeadlyGoopManager GoopBaselineWarmupManager()
         {
             if (goopBaselineClaimManagers != null)
@@ -2552,7 +2535,7 @@ namespace EtgMultiplayer
                 Dictionary<IntVector2, float> cells;
                 if (!goopBaselineClaim.TryGetValue(manager, out cells))
                 {
-                    cells = new Dictionary<IntVector2, float>();
+                    cells = new Dictionary<IntVector2, float>(GoopCellComparer);
                     goopBaselineClaim[manager] = cells;
                 }
                 if (cells.ContainsKey(position)) continue;
@@ -2561,7 +2544,7 @@ namespace EtgMultiplayer
                 HashSet<IntVector2> keep;
                 if (!goopBaselineKeep.TryGetValue(manager, out keep))
                 {
-                    keep = new HashSet<IntVector2>();
+                    keep = new HashSet<IntVector2>(GoopCellComparer);
                     goopBaselineKeep[manager] = keep;
                 }
                 keep.Add(position);
@@ -2670,7 +2653,7 @@ namespace EtgMultiplayer
             }
             // N6: when the cap coincides with the last key, finish the manager first (terminal
             // verify + state clear) and only then hand the frame back.
-            System.Collections.IDictionary map = GoopNativeCells(manager);
+            var map = GoopNativeCells(manager);
             if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;
             goopBaselineManifestSweepManager = null;
             goopBaselineManifestSweepKeys = null;
@@ -2773,7 +2756,7 @@ namespace EtgMultiplayer
                         if (value != float.MaxValue) claimed[batch.Value[i]] = writeAt + value;
                     }
                 }
-                System.Collections.IDictionary verifyMap = GoopNativeCells(batch.Key);
+                var verifyMap = GoopNativeCells(batch.Key);
                 int verifyCount = verifyMap == null ? 0 : verifyMap.Count;
                 goopBaselineVerifyCells += verifyCount;
                 if (verifyCount == 0) goopBaselineVerifyEmptyBatches++;
@@ -2869,7 +2852,7 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<DeadlyDeadlyGoopManager, HashSet<IntVector2>> kept in goopBaselineKeep)
                 {
                     if (kept.Key == null) continue;
-                    System.Collections.IDictionary map = GoopNativeCells(kept.Key);
+                    var map = GoopNativeCells(kept.Key);
                     int count = map == null ? 0 : map.Count;
                     goopBaselineFinalCells += count;
                     if (count == 0) goopBaselineFinalEmpty++;
@@ -2915,7 +2898,7 @@ namespace EtgMultiplayer
                 }
                 DeadlyDeadlyGoopManager coverManager =
                     goopBaselineCoverManagers[goopBaselineCoverManagerIndex - 1];
-                System.Collections.IDictionary map = GoopNativeCells(coverManager);
+                var map = GoopNativeCells(coverManager);
                 if (map == null)
                 {
                     // A destroyed manager is a real hole, never a natural expiry (plan 4.5).
@@ -2931,7 +2914,7 @@ namespace EtgMultiplayer
                     IntVector2 cell = goopBaselineCoverCells[goopBaselineCoverCellIndex];
                     goopBaselineCoverCellIndex++;
                     reads++;
-                    if (map.Contains(cell))
+                    if (map.ContainsKey(cell))
                     {
                         goopBaselineClaimCovered++;
                         continue;
