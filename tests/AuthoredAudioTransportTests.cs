@@ -8,6 +8,7 @@ namespace UnityEngine
     public static class Time
     {
         public static float realtimeSinceStartup;
+        public static int frameCount;
         public static float unscaledTime { get { return realtimeSinceStartup; } }
     }
 }
@@ -57,8 +58,10 @@ namespace EtgMultiplayer
         public SendResult fixtureSendResult = SendResult.Sent;
         public Action fixtureDuringSend;
         public Func<byte[], PeerHandle, byte[]> fixtureDatagram;
+        public Func<byte[], PeerHandle, SendResult> fixtureAudioSend;
         private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer)
         {
+            if (fixtureAudioSend != null) return fixtureAudioSend(packet, peer);
             fixtureSent.Add(fixtureDatagram == null ? (byte[])packet.Clone() : fixtureDatagram(packet, peer));
             if (fixtureDuringSend != null) fixtureDuringSend();
             return fixtureSendResult;
@@ -85,6 +88,7 @@ public static partial class AudioCaptureTests
     private static void Pump(EtgMultiplayer.EtgMultiplayerPlugin p, float now)
     {
         EtgMultiplayer.EtgMultiplayerPlugin.Instance = p;
+        if (UnityEngine.Time.realtimeSinceStartup != now) UnityEngine.Time.frameCount++;
         UnityEngine.Time.realtimeSinceStartup = now;
         Invoke(p, "TickAuthoredAudioTransport");
     }
@@ -272,6 +276,7 @@ public static partial class AudioCaptureTests
             EtgMultiplayer.EtgMultiplayerPlugin h, c; byte[] packet = EventPacket(out h, out c);
             for (ulong i = 1; i <= 1024; i++) Feed(c, Changed(packet, 24, BitConverter.GetBytes(i)));
             Require(Inbox(c) == 1024 && c.fixtureSent.Count == 1024);
+            UnityEngine.Time.frameCount++;
             Feed(c, packet); Require(Inbox(c) == 1024 && c.fixtureSent.Count == 1025);
             Feed(c, Changed(packet, 24, BitConverter.GetBytes(1025UL)));
             Require(Inbox(c) == 1024 && c.fixtureSent.Count == 1025);

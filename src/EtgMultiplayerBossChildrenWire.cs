@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
@@ -110,12 +109,17 @@ namespace EtgMultiplayer
 
         public static byte[][] Split(byte[] frame)
         {
+            return Split(frame, frame.Length);
+        }
+
+        internal static byte[][] Split(byte[] frame, int length)
+        {
             int count = frame[6];
             if (count > MaxParts) throw new ArgumentException("too many children");
-            if (count == 0 && frame.Length != HeaderSize) throw new ArgumentException("empty child frame");
+            if (count == 0 && length != HeaderSize) throw new ArgumentException("empty child frame");
             int chunks = Math.Max(1, (count + PartsPerPacket - 1) / PartsPerPacket);
             bool overrideColor = count > 0
-                && frame.Length == HeaderSize + count * RecordSize + OverrideColorSize;
+                && length == HeaderSize + count * RecordSize + OverrideColorSize;
             byte[][] result = new byte[chunks][];
             for (int i = 0; i < chunks; i++)
             {
@@ -138,24 +142,40 @@ namespace EtgMultiplayer
         {
             private sealed class PendingFrame
             {
-                public readonly uint Sequence;
-                public readonly int Total;
-                public readonly byte[][] Chunks;
+                public uint Sequence;
+                public int Total, ChunkCount, Remaining;
+                public readonly byte[][] Chunks = new byte[(MaxParts + PartsPerPacket - 1) / PartsPerPacket][];
 
-                public PendingFrame(uint sequence, byte[] packet)
+                public void Begin(uint sequence, byte[] packet)
                 {
+                    Release();
                     Sequence = sequence;
                     Total = packet[5];
-                    Chunks = new byte[packet[15]][];
+                    ChunkCount = Remaining = packet[15];
                 }
+
+                public void Release() { Array.Clear(Chunks, 0, Chunks.Length); }
             }
 
             private uint applied;
-            private PendingFrame newest, older;
+            private PendingFrame newest, older, firstSlot, secondSlot;
+            private uint[] keyScratch;
+
+            private PendingFrame AvailableSlot()
+            {
+                if (firstSlot == null) firstSlot = new PendingFrame();
+                if (firstSlot != newest && firstSlot != older) return firstSlot;
+                if (secondSlot == null) secondSlot = new PendingFrame();
+                return secondSlot;
+            }
 
             public byte[] Accept(byte[] packet, byte revision)
             {
-                if (!Valid(packet, revision)) return null;
+                return Valid(packet, revision) ? AcceptValidated(packet) : null;
+            }
+
+            internal byte[] AcceptValidated(byte[] packet)
+            {
                 uint incoming = BitConverter.ToUInt32(packet, 8);
                 if (!IsNewer(incoming, applied)) return null;
                 PendingFrame pending;
@@ -163,39 +183,56 @@ namespace EtgMultiplayer
                 else if (older != null && incoming == older.Sequence) pending = older;
                 else if (newest == null || IsNewer(incoming, newest.Sequence))
                 {
+                    pending = older ?? AvailableSlot();
                     older = newest;
-                    newest = pending = new PendingFrame(incoming, packet);
+                    newest = pending;
+                    pending.Begin(incoming, packet);
                 }
                 else if (older == null || IsNewer(incoming, older.Sequence))
-                    older = pending = new PendingFrame(incoming, packet);
+                {
+                    older = pending = older ?? AvailableSlot();
+                    pending.Begin(incoming, packet);
+                }
                 else return null;
                 int total = pending.Total;
+                int chunkCount = pending.ChunkCount;
                 byte[][] chunks = pending.Chunks;
-                if (total != packet[5] || chunks.Length != packet[15]) return null;
+                if (total != packet[5] || chunkCount != packet[15]) return null;
                 int index = packet[14];
                 if (chunks[index] != null) return null;
                 chunks[index] = packet;
-                foreach (byte[] chunk in chunks) if (chunk == null) return null;
-                bool overrideColor = total > 0 && (chunks[chunks.Length - 1].Length
-                    - (HeaderSize + chunks[chunks.Length - 1][6] * RecordSize)) == OverrideColorSize;
+                if (--pending.Remaining != 0) return null;
+                if (chunkCount > 1)
+                {
+                    if (keyScratch == null) keyScratch = new uint[MaxParts];
+                    int keys = 0;
+                    for (int part = 0; part < chunkCount; part++)
+                    {
+                        byte[] chunk = chunks[part];
+                        for (int record = 0; record < chunk[6]; record++)
+                            keyScratch[keys++] = BitConverter.ToUInt32(chunk, HeaderSize + record * RecordSize);
+                    }
+                    Array.Sort(keyScratch, 0, keys);
+                    for (int keyIndex = 1; keyIndex < keys; keyIndex++)
+                        if (keyScratch[keyIndex - 1] == keyScratch[keyIndex]) return null;
+                }
+                byte[] last = chunks[chunkCount - 1];
+                int tailAt = HeaderSize + last[6] * RecordSize;
+                bool overrideColor = total > 0 && last.Length == tailAt + OverrideColorSize;
                 byte[] frame = new byte[HeaderSize + total * RecordSize + (overrideColor ? OverrideColorSize : 0)];
                 Array.Copy(packet, frame, HeaderSize);
                 frame[6] = (byte)total;
-                HashSet<uint> keys = new HashSet<uint>();
-                foreach (byte[] chunk in chunks)
+                for (int part = 0; part < chunkCount; part++)
                 {
-                    for (int i = 0; i < chunk[6]; i++)
-                        if (!keys.Add(BitConverter.ToUInt32(chunk, HeaderSize + i * RecordSize))) return null;
+                    byte[] chunk = chunks[part];
                     Array.Copy(chunk, HeaderSize, frame,
-                        HeaderSize + chunk[14] * PartsPerPacket * RecordSize, chunk[6] * RecordSize);
+                        HeaderSize + part * PartsPerPacket * RecordSize, chunk[6] * RecordSize);
                 }
                 if (overrideColor)
-                    Array.Copy(chunks[chunks.Length - 1], HeaderSize + chunks[chunks.Length - 1][6] * RecordSize,
-                        frame, HeaderSize + total * RecordSize, OverrideColorSize);
-                if (!ValidPayload(frame, revision)) return null;
+                    Array.Copy(last, tailAt, frame, HeaderSize + total * RecordSize, OverrideColorSize);
                 applied = incoming;
-                if (older != null && !IsNewer(older.Sequence, applied)) older = null;
-                if (newest != null && !IsNewer(newest.Sequence, applied)) newest = null;
+                if (older != null && !IsNewer(older.Sequence, applied)) { older.Release(); older = null; }
+                if (newest != null && !IsNewer(newest.Sequence, applied)) { newest.Release(); newest = null; }
                 return frame;
             }
         }

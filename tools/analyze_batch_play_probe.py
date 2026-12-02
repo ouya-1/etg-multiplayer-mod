@@ -348,7 +348,9 @@ def analyze_run(directory, frames=3120, mode="fixed"):
             record["window"], timeline = read_window(source, role, frames)
         except (OSError, ValueError, KeyError) as error:
             record["windowMissing"] = str(error)
+            record["diagnostics"] = combat_diagnostics(source, {})
             continue
+        record["diagnostics"] = combat_diagnostics(source, record["window"])
         try:
             record["combatLoad"] = check_load(source, record["window"], role)
         except (OSError, ValueError, KeyError) as error:

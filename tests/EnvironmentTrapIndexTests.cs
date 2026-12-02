@@ -1,0 +1,378 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using Dungeonator;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+#if !ENV_TRAP_BASELINE
+    public static class MasteryHiddenFloorRules
+    {
+        public static bool ShouldWakeSleepingTargetOnHost(bool host, bool active, bool resolved)
+        { return host && active && !resolved; }
+    }
+
+    public struct PeerHandle : IEquatable<PeerHandle>
+    {
+        public int Value;
+        public bool IsValid { get { return Value != 0; } }
+        public bool Equals(PeerHandle other) { return Value == other.Value; }
+    }
+    public class PathMover { public bool IsUsingAlternateTargets; }
+    public class SimpleSecretRoomTrigger : Component { public SecretRoom referencedSecretRoom; }
+    public class SecretRoom { public bool IsOpen; }
+    public class InteractableDoorController : Component { }
+    public class InvisibleBridgeMaker : Component { }
+
+#endif
+
+    public partial class EtgMultiplayerPlugin
+    {
+#if !ENV_TRAP_BASELINE
+        private sealed class PendingEnvironmentRequest
+        {
+            public byte[] packet;
+            public int slot;
+            public uint txn;
+            public PeerHandle source;
+            public float receivedAt;
+            public float trapRetryAt;
+            public byte trapAck;
+        }
+
+        private sealed class EnvironmentState { public bool destroyed; }
+        private sealed class Peer { public bool hasPos; public Vector3 netPos; }
+        private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private const int EnvironmentFlipDirectionOffset = 26;
+        private const float EnvironmentRequestTotalTimeout = 5f;
+        private const int EnvironmentPacketSize = 40;
+        private const uint Magic = WireProtocol.Magic;
+        private const byte ProtocolRevision = WireProtocol.Revision, MsgEnvironmentAck = 0x85;
+        private const byte EnvironmentAckApplied = 1, EnvironmentAckTerminal = 2, EnvironmentAckUnknown = 3,
+            EnvironmentAckBusy = 4, BrazierActionBreak = 1;
+        private bool IsClient, hosting = true, sessionStarted = true;
+        private int replies, lastAck, environmentActorSlot, environmentAcksSent;
+        private float environmentActorExpiresAt;
+        private static readonly System.Reflection.FieldInfo FlamePipeHasBurstField, BrazierFlippedField;
+        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return null; }
+        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return null; }
+        private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return null; }
+        private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
+        {
+            byte answer = environmentStates.ContainsKey(id) ? EnvironmentAckTerminal : EnvironmentAckBusy;
+            SendEnvironmentAck(source, answer, txn, id, 0f);
+            return answer;
+        }
+        private void SendWorldPacket(byte[] packet, PeerHandle source) { replies++; lastAck = packet[6]; }
+        private void LogBoth(string text) { }
+        private static bool TryStartCrushDoor(ForgeCrushDoorController target) { throw new NotSupportedException(); }
+        private void PublishTrapTriggered(BraveBehaviour target) { throw new NotSupportedException(); }
+        private MineCartSwitch publishedMineSwitch;
+        private void PublishMineCartSwitchState(MineCartSwitch target, bool alternate) { publishedMineSwitch = target; }
+        private static bool TryBurstFlamePipe(ForgeFlamePipeController target) { throw new NotSupportedException(); }
+        private void PublishFlamePipeBurst(ForgeFlamePipeController target) { throw new NotSupportedException(); }
+        private static bool TryDecodeBrazierAction(byte action, out bool broken, out float dx, out float dy) { throw new NotSupportedException(); }
+        private static bool ApplyBrazierBreak(BrazierController target) { throw new NotSupportedException(); }
+        private static bool ApplyBrazierFlip(BrazierController target, Vector2 direction, bool native) { throw new NotSupportedException(); }
+        private static byte EncodeBrazierFlipVector(float dx, float dy) { throw new NotSupportedException(); }
+        private void PublishBrazierState(BrazierController target, byte action, bool terminal) { throw new NotSupportedException(); }
+        private static void TryStartHostAlarmMushroom(AlarmMushroom target) { throw new NotSupportedException(); }
+        private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target) { throw new NotSupportedException(); }
+        private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { throw new NotSupportedException(); }
+        private static bool InteractableDoorIsOpen(InteractableDoorController target) { throw new NotSupportedException(); }
+        private static bool InteractableDoorCanOpen(InteractableDoorController target) { throw new NotSupportedException(); }
+        private static bool ApplyInteractableDoor(InteractableDoorController target) { throw new NotSupportedException(); }
+        private void PublishInteractableDoor(InteractableDoorController target) { throw new NotSupportedException(); }
+        private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker target) { throw new NotSupportedException(); }
+
+        private static PendingEnvironmentRequest TrapRequest(int id, float x)
+        {
+            var request = new PendingEnvironmentRequest { packet = new byte[40], slot = 2, txn = (uint)id,
+                receivedAt = Time.unscaledTime, source = new PeerHandle { Value = 2 } };
+            BitConverter.GetBytes(id).CopyTo(request.packet, 8);
+            BitConverter.GetBytes(x).CopyTo(request.packet, 16);
+            return request;
+        }
+
+        private readonly EnvironmentTransactionLedger testLedger = new EnvironmentTransactionLedger();
+        private bool ApplyAdmittedTrapRequest(PendingEnvironmentRequest request)
+        {
+            if (!testLedger.Contains(request.txn)) testLedger.Admit(request.txn, EnvironmentAckBusy);
+            return TryApplyQueuedEnvironmentTrapRequest(request, testLedger);
+        }
+
+        private static void TestHostTrapRefresh()
+        {
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            Time.unscaledTime = 10f;
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(80f, 0f, 0f) };
+            Check(!host.ApplyAdmittedTrapRequest(TrapRequest(301, 80f)) && host.replies == 1
+                && host.lastAck == EnvironmentAckBusy && scene.Scans == 1,
+                "fresh cold miss reports busy and retains the queued request");
+            BasicTrapController spawned = SpawnTrap<BasicTrapController>(root, 302, 80f);
+            var pending = TrapRequest(302, 80f);
+            Check(!host.ApplyAdmittedTrapRequest(pending) && host.replies == 1 && scene.Scans == 1
+                && pending.trapRetryAt == trapIndexRefreshAt,
+                "warm host miss defers instead of acknowledging an unseen trap");
+            Time.unscaledTime = pending.trapRetryAt;
+            Check(host.ApplyAdmittedTrapRequest(pending) && host.lastAck == EnvironmentAckApplied && spawned.Triggers == 1
+                && host.environmentActorSlot == 2 && host.environmentActorExpiresAt == Time.unscaledTime + 4f && scene.Scans == 2,
+                "one retry after expiry discovers and applies the original host request");
+            var missing = TrapRequest(303, 100f);
+            Check(!host.ApplyAdmittedTrapRequest(missing), "unknown warm host target defers once");
+            Time.unscaledTime = missing.trapRetryAt;
+            Check(!host.ApplyAdmittedTrapRequest(missing) && host.replies == 3 && scene.Scans == 3
+                && host.lastAck == EnvironmentAckBusy, "unresolved retry stays live after the first refresh");
+            BasicTrapController late = SpawnTrap<BasicTrapController>(root, 303, 100f);
+            host.remotePlayers[2].netPos = new Vector3(100f, 0f, 0f);
+            Time.unscaledTime = missing.trapRetryAt;
+            Check(host.ApplyAdmittedTrapRequest(missing) && late.Triggers == 1
+                && host.testLedger.StatusOf(missing.txn) == EnvironmentAckApplied, "same transaction resolves after the second refresh");
+            var terminal = TrapRequest(304, 100f);
+            host.environmentStates[304] = new EnvironmentState { destroyed = true };
+            Check(host.ApplyAdmittedTrapRequest(terminal) && host.replies == 5 && scene.Scans == 4,
+                "known destroyed object is answered without waiting for refresh");
+            BasicTrapController tooFar = SpawnTrap<BasicTrapController>(root, 306, 120f);
+            FloorTrapStartedPostfix(tooFar);
+            var denied = TrapRequest(306, 120f);
+            Check(host.ApplyAdmittedTrapRequest(denied) && tooFar.Triggers == 0 && host.lastAck == EnvironmentAckUnknown
+                && host.testLedger.StatusOf(denied.txn) == EnvironmentAckUnknown, "denied ACK is retained for duplicate requests");
+            var expired = TrapRequest(305, 100f);
+            Time.unscaledTime += EnvironmentRequestTotalTimeout;
+            Check(host.ApplyAdmittedTrapRequest(expired) && host.lastAck == EnvironmentAckUnknown
+                && host.testLedger.StatusOf(expired.txn) == EnvironmentAckUnknown, "expired miss leaves no permanent busy ledger row");
+        }
+
+        private static void TestNewMineCartSwitchNearCachedSwitch()
+        {
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            Time.unscaledTime = 20f;
+            MineCartSwitch existing = SpawnTrap<MineCartSwitch>(root, 401, 40f);
+            var existingMover = new PathMover();
+            existing.room = new RoomHandler { components = new List<PathMover> { existingMover } };
+            Check(FindMineCartSwitch(401, new Vector2(40f, 0f)) == existing, "cache contains only switch A");
+            MineCartSwitch spawned = SpawnTrap<MineCartSwitch>(root, 402, 41f);
+            var spawnedMover = new PathMover();
+            spawned.room = new RoomHandler { components = new List<PathMover> { spawnedMover } };
+            Time.unscaledTime = 20.25f;
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(41f, 0f, 0f) };
+            var request = TrapRequest(402, 41f);
+            Check(FindMineCartSwitch(402, new Vector2(41f, 0f)) == null, "client warm miss does not borrow switch A");
+            Check(!host.ApplyAdmittedTrapRequest(request) && host.replies == 0 && host.publishedMineSwitch == null
+                && host.testLedger.StatusOf(request.txn) == EnvironmentAckBusy
+                && !existingMover.IsUsingAlternateTargets && !spawnedMover.IsUsingAlternateTargets && scene.Scans == 1,
+                "warm miss for new B must not toggle nearby A or acknowledge Applied");
+            Time.unscaledTime = request.trapRetryAt;
+            Check(host.ApplyAdmittedTrapRequest(request) && host.lastAck == EnvironmentAckApplied
+                && host.testLedger.StatusOf(request.txn) == EnvironmentAckApplied
+                && host.publishedMineSwitch == spawned && spawnedMover.IsUsingAlternateTargets
+                && !existingMover.IsUsingAlternateTargets && scene.Scans == 2, "refresh applies original B identity only");
+            MineCartSwitch started = SpawnTrap<MineCartSwitch>(root, 403, 42f);
+            var startedMover = new PathMover();
+            started.room = new RoomHandler { components = new List<PathMover> { startedMover } };
+            FloorTrapStartedPostfix(started);
+            FloorTrapStartedPostfix(started);
+            Check(FindMineCartSwitch(403, new Vector2(42f, 0f)) == started && host.ApplyAdmittedTrapRequest(TrapRequest(403, 42f))
+                && host.publishedMineSwitch == started && startedMover.IsUsingAlternateTargets
+                && spawnedMover.IsUsingAlternateTargets && !existingMover.IsUsingAlternateTargets && scene.Scans == 2,
+                "native Start indexes an exact neighbor immediately with no scene refresh");
+        }
+#endif
+
+        private static Scene NewTrapFloor()
+        {
+            var scene = new Scene();
+            GameManager.Instance.Dungeon = new Dungeon();
+            GameManager.Instance.Dungeon.gameObject.scene = scene;
+            return scene;
+        }
+
+        private static T SpawnTrap<T>(GameObject root, int id, float x) where T : BraveBehaviour, new()
+        {
+            var target = new T { EnvId = id, transform = new Transform { position = new Vector3(x, 0f, 0f) } };
+            target.gameObject.scene = root.scene;
+            root.Children.Add(target);
+            return target;
+        }
+
+        private static int ProbeSeven(int id, Vector2 position)
+        {
+            return (FindTrap(id, position) != null ? 1 : 0)
+                + (FindHanging(id, position) != null ? 1 : 0)
+                + (FindCrushDoor(id, position) != null ? 1 : 0)
+                + (FindMineCartSwitch(id, position) != null ? 1 : 0)
+                + (FindFlamePipe(id, position) != null ? 1 : 0)
+                + (FindBrazier(id, position) != null ? 1 : 0)
+                + (FindAlarmMushroom(id, position) != null ? 1 : 0);
+        }
+
+        public static int RunTrapIndexTests()
+        {
+            TestEnvironmentTrapIndex();
+            Console.WriteLine("ENVIRONMENT-TRAP-INDEX checks=" + checks + " failures=" + failures);
+            return failures;
+        }
+
+        private static void TestEnvironmentTrapIndex()
+        {
+#if !ENV_TRAP_BASELINE
+            ClearTrapLookupCaches();
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            BasicTrapController basic = SpawnTrap<BasicTrapController>(root, 101, 10f);
+            HangingObjectController hanging = SpawnTrap<HangingObjectController>(root, 102, 20f);
+            ForgeCrushDoorController door = SpawnTrap<ForgeCrushDoorController>(root, 103, 30f);
+            MineCartSwitch mine = SpawnTrap<MineCartSwitch>(root, 104, 40f);
+            ForgeFlamePipeController pipe = SpawnTrap<ForgeFlamePipeController>(root, 105, 50f);
+            BrazierController brazier = SpawnTrap<BrazierController>(root, 106, 60f);
+            AlarmMushroom alarm = SpawnTrap<AlarmMushroom>(root, 107, 70f);
+            Time.unscaledTime = 0f;
+            UnityEngine.Object.GlobalScans = 0;
+            Check(ProbeSeven(999, new Vector2()) == 0 && scene.Scans == 1 && scene.RootVisits == 1
+                && UnityEngine.Object.GlobalScans == 0, "one cold scene walk, no seven typed scans");
+            for (int index = 0; index < 64; index++)
+                Check(ProbeSeven(999 + index, new Vector2()) == 0, "rotating miss at time zero " + index);
+            Check(scene.Scans == 1, "cooldown shared across different IDs and types at time zero");
+            Check(FindTrap(101, new Vector2(18f, 0f)) == basic
+                && FindTrap(101, new Vector2(18.01f, 0f)) == null && FindTrap(998, new Vector2(10f, 0f)) == null,
+                "basic exact-only with inclusive eight-unit gate");
+            Check(FindHanging(102, new Vector2(12f, 0f)) == hanging && FindHanging(102, new Vector2(11.99f, 0f)) == null,
+                "hanging exact-only with inclusive eight-unit gate");
+            Check(FindCrushDoor(103, new Vector2()) == door && FindMineCartSwitch(104, new Vector2()) == mine
+                && FindFlamePipe(105, new Vector2()) == pipe && FindBrazier(106, new Vector2()) == brazier
+                && FindAlarmMushroom(107, new Vector2()) == alarm && scene.Scans == 1, "all five nearest-enabled types accept exact IDs without a distance gate");
+            float previousRefreshAt = trapIndexRefreshAt;
+            Time.unscaledTime = 0.5f;
+            Check(FindCrushDoor(0x999, new Vector2(28f, 0f), previousRefreshAt) == door
+                && FindCrushDoor(0x999, new Vector2(27.99f, 0f), previousRefreshAt) == null
+                && FindMineCartSwitch(0x999, new Vector2(38f, 0f), previousRefreshAt) == mine
+                && FindFlamePipe(0x999, new Vector2(48f, 0f), previousRefreshAt) == pipe
+                && FindBrazier(0x999, new Vector2(58f, 0f), previousRefreshAt) == brazier
+                && FindAlarmMushroom(0x999, new Vector2(68f, 0f), previousRefreshAt) == alarm && scene.Scans == 2,
+                "fresh discovery permits the existing two-unit position fallback only when no indexed identity exists");
+            Check(FindCrushDoor(104, new Vector2(29f, 0f), previousRefreshAt) == null,
+                "fresh lookup cannot substitute a nearby door for an indexed switch ID");
+
+            mine.gameObject.activeInHierarchy = false;
+            Check(FindMineCartSwitch(104, new Vector2(40f, 0f)) == null && !mine.gameObject.activeInHierarchy,
+                "client ignores sleeping traps");
+            Check(FindFloorTrap(cachedMineCartSwitches, 104, new Vector2(40f, 0f), true) == mine
+                && mine.gameObject.activeInHierarchy && scene.Scans == 2, "host wakes indexed sleeping trap without a Resources sweep");
+            door.destroyed = true;
+            basic.EnvId = 108;
+            basic.transform.position = new Vector3(11f, 0f, 0f);
+            AlarmMushroom spawned = SpawnTrap<AlarmMushroom>(root, 109, 90f);
+            Time.unscaledTime = 0.99f;
+            Check(FindCrushDoor(103, new Vector2(30f, 0f)) == null && FindTrap(101, new Vector2(10f, 0f)) == null,
+                "dead and identity-changed cache entries are not returned");
+            Check(FindAlarmMushroom(109, new Vector2(90f, 0f)) == null && scene.Scans == 2,
+                "new object does not bypass the shared cooldown");
+            Time.unscaledTime = 1f;
+            Check(FindAlarmMushroom(109, new Vector2(90f, 0f)) == spawned && FindTrap(108, new Vector2(11f, 0f)) == basic
+                && scene.Scans == 3, "refresh discovers new and moved targets with one scan");
+
+            Scene nextScene = NewTrapFloor();
+            var nextRoot = new GameObject { scene = nextScene };
+            nextScene.Roots.Add(nextRoot);
+            Check(ProbeSeven(109, new Vector2(90f, 0f)) == 0 && nextScene.Scans == 1, "floor change drops old objects and bypasses cooldown");
+            BrazierController replacement = SpawnTrap<BrazierController>(nextRoot, 106, 60f);
+            ClearTrapLookupCaches();
+            Check(FindBrazier(106, new Vector2(60f, 0f)) == replacement && nextScene.Scans == 2, "floor reset also clears same-dungeon cooldown");
+            MineCartSwitch firstMine = SpawnTrap<MineCartSwitch>(nextRoot, 104, 40f);
+            MineCartSwitch lastMine = SpawnTrap<MineCartSwitch>(nextRoot, 104, 41f);
+            ForgeCrushDoorController firstDoor = SpawnTrap<ForgeCrushDoorController>(nextRoot, 103, 30f);
+            ForgeCrushDoorController lastDoor = SpawnTrap<ForgeCrushDoorController>(nextRoot, 103, 31f);
+            nextRoot.Children.Reverse();
+            ClearTrapLookupCaches();
+            Check(FindMineCartSwitch(104, new Vector2()) == firstMine && FindCrushDoor(103, new Vector2()) == lastDoor,
+                "duplicate exact IDs retain native first/last instance order independent of hierarchy order");
+            firstMine.destroyed = true;
+            lastDoor.gameObject.activeInHierarchy = false;
+            Check(FindMineCartSwitch(104, new Vector2()) == lastMine && FindCrushDoor(103, new Vector2()) == firstDoor,
+                "same ID still resolves to a surviving active candidate");
+            TestHostTrapRefresh();
+            TestNewMineCartSwitchNearCachedSwitch();
+#endif
+        }
+
+        public static int RunTrapIndexBenchmark(bool baseline)
+        {
+            var bytes = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread"));
+            Scene scene = NewTrapFloor();
+            for (int room = 0; room < 24; room++)
+            {
+                var root = new GameObject { scene = scene };
+                scene.Roots.Add(root);
+                for (int prop = 0; prop < 32; prop++) SpawnTrap<BraveBehaviour>(root, 0, 0f);
+                if (room >= 8) continue;
+                SpawnTrap<BasicTrapController>(root, 100 + room, 10f);
+                SpawnTrap<HangingObjectController>(root, 200 + room, 20f);
+                SpawnTrap<ForgeCrushDoorController>(root, 300 + room, 30f);
+                SpawnTrap<MineCartSwitch>(root, 400 + room, 40f);
+                SpawnTrap<ForgeFlamePipeController>(root, 500 + room, 50f);
+                SpawnTrap<BrazierController>(root, 600 + room, 60f);
+                SpawnTrap<AlarmMushroom>(root, 700 + room, 70f);
+            }
+            Time.unscaledTime = 10f;
+            Vector2 missingPosition = new Vector2();
+            var timer = new Stopwatch();
+            ProbeSeven(900, missingPosition);
+            ClearTrapLookupCaches();
+            scene.Scans = scene.RootVisits = UnityEngine.Object.GlobalScans = 0;
+            if (ProbeSeven(900, missingPosition) != 0) return 1;
+            int cold = scene.Scans + UnityEngine.Object.GlobalScans;
+            timer.Start();
+            timer.Stop();
+            long before = bytes();
+            timer.Restart();
+            int matches = 0;
+            for (int sample = 0; sample < 30000; sample++)
+            {
+                Time.unscaledTime = 10f + sample / 6000f;
+                matches += ProbeSeven(900 + (sample % 64), missingPosition);
+            }
+            timer.Stop();
+            long allocated = bytes() - before;
+            Console.WriteLine("TRAP-MISS cold={0} typed={1} floor={2} roots={3} bytes={4} ms={5:F3}", cold,
+                UnityEngine.Object.GlobalScans, scene.Scans, scene.RootVisits, allocated, timer.Elapsed.TotalMilliseconds);
+            if (matches != 0 || cold != (baseline ? 7 : 1) || (baseline ? allocated <= 0
+                : allocated != 0 || scene.Scans != 10 || UnityEngine.Object.GlobalScans != 0)) return 2;
+
+            Vector2 hitPosition = new Vector2(10f, 0f);
+            FindTrap(100, hitPosition);
+            before = bytes();
+            timer.Restart();
+            for (int sample = 0; sample < 100000; sample++)
+                if (FindTrap(100, hitPosition) != null) matches++;
+            timer.Stop();
+            allocated = bytes() - before;
+            Console.WriteLine("TRAP-HIT hits={0} bytes={1} ms={2:F3}", matches, allocated, timer.Elapsed.TotalMilliseconds);
+            if (matches != 100000 || allocated != 0) return 3;
+
+            int scansBefore = UnityEngine.Object.GlobalScans + scene.Scans;
+            Vector2 nearSwitch = new Vector2(41f, 0f);
+            FindMineCartSwitch(1999, nearSwitch);
+            before = bytes();
+            timer.Restart();
+            int wrong = 0;
+            for (int sample = 0; sample < 30000; sample++)
+                if (FindMineCartSwitch(1999, nearSwitch) != null) wrong++;
+            timer.Stop();
+            allocated = bytes() - before;
+            int scans = UnityEngine.Object.GlobalScans + scene.Scans - scansBefore - (baseline ? 1 : 0);
+            Console.WriteLine("TRAP-NEAR-MISS wrong={0} scans={1} bytes={2} ms={3:F3}", wrong, scans, allocated, timer.Elapsed.TotalMilliseconds);
+            return baseline ? (wrong == 30000 && scans == 30000 && allocated > 0 ? 0 : 4)
+                : (wrong == 0 && scans == 0 && allocated == 0 ? 0 : 4);
+        }
+    }
+}

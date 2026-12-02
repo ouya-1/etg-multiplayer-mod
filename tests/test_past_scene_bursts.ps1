@@ -23,17 +23,33 @@ $members = foreach ($name in $names) {
     if ($method.Count -ne 1) { throw "Method not unique: $name" }
     $method[0].ToFullString()
 }
+$members += @($methods | Where-Object { $_.Identifier.ValueText -in 'PastSceneField','ReadPastSceneRenderer','PublishPastSceneRenderer' } |
+    ForEach-Object ToFullString)
+$declarations = 'pastSceneRemovedScratch','pastSceneRootScans','pastSceneSendIds','PastSceneDeathFields','PastSceneFields',
+    'EmptyPastComponents','pastSceneCachedFog','pastSceneClientFogAt'
+$members += @($root.DescendantNodes() | Where-Object {
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -eq 'PastSceneSource') -or
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -cin $declarations }).Count -ne 0)
+} | ForEach-Object ToFullString)
+$pilotText = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPilotPast.cs'))
+$pilot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($pilotText).GetRoot()
+$members += @($pilot.DescendantNodes() | Where-Object {
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq 'StampRogueBeamDamageFlag') -or
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Declaration.Variables.Identifier.ValueText -ccontains 'RogueBeamFiringTag')
+} | ForEach-Object ToFullString)
 $install = $methods | Where-Object { $_.Identifier.ValueText -eq 'InstallPastSceneHooks' }
 $hooks = @($install.Body.Statements | Where-Object { $_.ToString().Contains('typeof(SpawnManager), "SpawnVFX"') })
 if ($hooks.Count -eq 0) { throw 'Spawn hooks absent' }
 $members += 'private void InstallSpawnHooks(Harmony harmony) {' + (($hooks | ForEach-Object { $_.ToFullString() }) -join "`n") + '}'
 $sample = @($root.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForEachStatementSyntax] -and
-    $_.Expression.ToString() -eq 'hostPastSceneSources' -and $_.Statement.ToString().Contains('PastSceneCapture.ReadRenderer')
+    $_.Expression.ToString() -eq 'hostPastSceneSources' -and $_.Statement.ToString().Contains('StampRogueBeamDamageFlag')
 })
 if ($sample.Count -ne 1) { throw 'Renderer sampling loop not unique' }
-$members += 'private void SampleRendererSources() { List<Renderer> removed = new List<Renderer>();' + $sample[0].ToFullString() +
-    'foreach (Renderer renderer in removed) hostPastSceneSources.Remove(renderer); }'
+$members += 'private void SampleRendererSources() { pastSceneRemovedScratch.Clear(); float now = Time.unscaledTime;' +
+    $sample[0].ToFullString() + 'foreach (Renderer renderer in pastSceneRemovedScratch) hostPastSceneSources.Remove(renderer); }'
 $product = Join-Path $output 'PastSceneBurstProduct.cs'
 [IO.File]::WriteAllText($product, 'using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }', [Text.UTF8Encoding]::new($false))
 $references = @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll') | ForEach-Object {
@@ -48,5 +64,7 @@ $exe = Join-Path $output 'PastSceneBurstTests.exe'
     (Join-Path $project 'src/EtgMultiplayerProtocol.cs') (Join-Path $project 'src/EtgMultiplayerReliableStream.cs') `
     (Join-Path $PSScriptRoot 'PastSceneVisualTests.cs') (Join-Path $PSScriptRoot 'PastSceneBurstTests.cs')
 if ($LASTEXITCODE) { throw 'Burst slice compilation failed' }
-& $exe | Tee-Object -FilePath (Join-Path $output 'checks.txt')
+$testArguments = @()
+if (-not $text.Contains('pastSceneClientFogAt')) { $testArguments += '--uncached-fog' }
+& $exe @testArguments | Tee-Object -FilePath (Join-Path $output 'checks.txt')
 exit $LASTEXITCODE

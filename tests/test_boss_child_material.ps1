@@ -28,7 +28,11 @@ $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using EtgMultiplayer;')
 $pieces.Add('namespace UnityEngine { public static class Object { public static void Destroy(object value) { } } }')
 $pieces.Add('public partial class EtgMultiplayerPlugin {')
-foreach ($name in @('AddBossCrackTexture', 'WriteBossChildMaterial', 'WriteBossChildOverrideColor',
+$sample = [regex]::Match($body, '(?ms)^        private struct BossChildSample\s*\{.*?^        \}')
+if (-not $sample.Success) { throw 'Missing product child sample' }
+$pieces.Add($sample.Value)
+foreach ($name in @('AddBossCrackTexture', 'SampleBossChildMaterial', 'SampleBossChildOverrideColor',
+    'SameBossChildColor', 'WriteBossChildColor', 'WriteBossChildMaterial',
     'ResolveBossChildMaterial', 'ApplyBossChildMaterial', 'ApplyBossChildOverrideColor')) {
     $matches = [regex]::Matches($body, '(?ms)^        private static [^{;]+\b' + $name + '\([^;{]*\)\s*\{.*?^        \}')
     if ($matches.Count -ne 1) { throw "Method extraction mismatch: $name" }
@@ -42,7 +46,7 @@ $pieces.Add('}')
 $extracted = Join-Path $run 'BossChildMaterialMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
 $fixture = Join-Path $PSScriptRoot 'BossChildMaterialTests.cs'
-$dependencies = @('src\EtgMultiplayerReplaySpriteMesh.cs','src\EtgMultiplayerBossChildrenWire.cs', 'src\EtgMultiplayerProtocol.cs',
+$dependencies = @('src\EtgMultiplayerReplaySpriteMesh.cs','src\EtgMultiplayerBossChildrenWire.cs', 'src\EtgMultiplayerProjectileWire.cs', 'src\EtgMultiplayerProtocol.cs',
     'src\EtgMultiplayerReliableStream.cs') | ForEach-Object { Join-Path $project $_ }
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'BossChildMaterialTests.exe'

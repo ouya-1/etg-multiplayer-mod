@@ -32,9 +32,15 @@ foreach ($mode in 'before','after') {
         if (!$match.Success) { throw "Missing $name" }
         $parts += $match.Value
     }
-    $send = Member $boss 'BroadcastBossState'
-    $start = $send.IndexOf('byte[] packet = new byte[12 + frames.Count * BossRecordSize];')
-    $parts += 'private void SendBoss(List<BossFrame> frames) {' + $send.Substring($start)
+    $parts += [regex]::Matches($boss, '(?m)^        private const byte BossPacketFlagHost(?!ManualCamera)\w+ = [^;]+;').Value
+    if ($boss.Contains('private bool SendHostBossState(')) {
+        $parts += Member $boss 'SendHostBossState'
+        $parts += 'private void SendBoss(List<BossFrame> frames) { SendHostBossState(frames, false); }'
+    } else {
+        $send = Member $boss 'BroadcastBossState'
+        $start = $send.IndexOf('byte[] packet = new byte[12 + frames.Count * BossRecordSize];')
+        $parts += 'private void SendBoss(List<BossFrame> frames) { bool anyHostSpotlight = false;' + $send.Substring($start)
+    }
     $slice = Join-Path $out "$mode.cs"
     [IO.File]::WriteAllText($slice, 'using System; using System.Collections.Generic; namespace EtgMultiplayer { internal partial class EtgMultiplayerPlugin {' + ($parts -join "`n") + '}}')
     $sources = @($slice, (Join-Path $PSScriptRoot 'EnemyBatchAllocationTests.cs'))

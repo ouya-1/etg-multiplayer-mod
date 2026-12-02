@@ -164,8 +164,9 @@ namespace EtgMultiplayer
             try
             {
                 // Native calls may reenter Clear and append other owned emitters.
-                foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackCleanup.ToArray())
+                for (int index = 0, remaining = authoredAudioPlaybackCleanup.Count; remaining > 0; remaining--)
                 {
+                    AuthoredAudioPlaybackEmitter emitter = authoredAudioPlaybackCleanup[index++];
                     try
                     {
                         if (emitter.gameObject != null)
@@ -183,7 +184,7 @@ namespace EtgMultiplayer
                             }
                             UnityEngine.Object.Destroy(emitter.gameObject);
                         }
-                        authoredAudioPlaybackCleanup.Remove(emitter);
+                        authoredAudioPlaybackCleanup.RemoveAt(--index);
                     }
                     catch
                     {
@@ -578,8 +579,9 @@ namespace EtgMultiplayer
             lane.cleaning = true;
             try
             {
-                foreach (AuthoredAudioUplinkEmitter emitter in lane.cleanup.ToArray())
+                for (int index = 0, remaining = lane.cleanup.Count; remaining > 0; remaining--)
                 {
+                    AuthoredAudioUplinkEmitter emitter = lane.cleanup[index++];
                     try
                     {
                         if (emitter.gameObject != null)
@@ -597,7 +599,7 @@ namespace EtgMultiplayer
                             }
                             UnityEngine.Object.Destroy(emitter.gameObject);
                         }
-                        lane.cleanup.Remove(emitter);
+                        lane.cleanup.RemoveAt(--index);
                     }
                     catch
                     {

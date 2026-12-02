@@ -5,10 +5,13 @@ using UnityEngine;
 
 namespace Dungeonator
 {
-    public class Dungeon { }
+    public class Dungeon { public GameObject gameObject = new GameObject(); }
     public class RoomHandler
     {
         public List<RoomHandler> connectedRooms = new List<RoomHandler>();
+        public GameObject anchor;
+        public object components;
+        public List<T> GetComponentsInRoom<T>() { return (List<T>)components; }
     }
 }
 
@@ -40,7 +43,11 @@ namespace UnityEngine
     public class Component
     {
         public Transform transform;
+        public GameObject gameObject = new GameObject();
         public bool destroyed;
+        private static int nextInstanceId;
+        private readonly int instanceId = ++nextInstanceId;
+        public int GetInstanceID() { return instanceId; }
         public static bool operator ==(Component a, Component b)
         {
             bool aNull = object.ReferenceEquals(a, null) || a.destroyed;
@@ -56,6 +63,33 @@ namespace UnityEngine
 
     public class Renderer : Component { }
 
+    public class Scene
+    {
+        public readonly List<GameObject> Roots = new List<GameObject>();
+        public int Scans, RootVisits;
+        public void GetRootGameObjects(List<GameObject> roots)
+        {
+            Scans++;
+            roots.Clear();
+            roots.AddRange(Roots);
+        }
+    }
+
+    public class GameObject
+    {
+        public Scene scene;
+        public bool activeInHierarchy = true;
+        public readonly List<BraveBehaviour> Children = new List<BraveBehaviour>();
+        public void GetComponentsInChildren<T>(bool includeInactive, List<T> results) where T : Component
+        {
+            scene.RootVisits++;
+            results.Clear();
+            foreach (BraveBehaviour child in Children)
+                if (child != null && (includeInactive || child.gameObject.activeInHierarchy) && child is T)
+                    results.Add((T)(Component)child);
+        }
+    }
+
     public static class Time
     {
         public static float unscaledTime;
@@ -63,25 +97,21 @@ namespace UnityEngine
 
     public static class Object
     {
-        public static ForgeCrushDoorController[] CrushDoors = new ForgeCrushDoorController[0];
-        public static ForgeFlamePipeController[] FlamePipes = new ForgeFlamePipeController[0];
-        public static BrazierController[] Braziers = new BrazierController[0];
-        public static BasicTrapController[] BasicTraps = new BasicTrapController[0];
-        public static HangingObjectController[] HangingTraps = new HangingObjectController[0];
-        public static int CrushDoorScans;
-        public static int FlamePipeScans;
-        public static int BrazierScans;
-        public static int BasicTrapScans;
-        public static int HangingScans;
+        public static int GlobalScans;
+        private static class ScanScratch<T> { public static readonly List<T> Matches = new List<T>(); }
 
-        public static T[] FindObjectsOfType<T>()
+        public static T[] FindObjectsOfType<T>() where T : Component
         {
-            if (typeof(T) == typeof(ForgeCrushDoorController)) { CrushDoorScans++; return (T[])(object)CrushDoors; }
-            if (typeof(T) == typeof(ForgeFlamePipeController)) { FlamePipeScans++; return (T[])(object)FlamePipes; }
-            if (typeof(T) == typeof(BrazierController)) { BrazierScans++; return (T[])(object)Braziers; }
-            if (typeof(T) == typeof(BasicTrapController)) { BasicTrapScans++; return (T[])(object)BasicTraps; }
-            if (typeof(T) == typeof(HangingObjectController)) { HangingScans++; return (T[])(object)HangingTraps; }
-            return new T[0];
+            GlobalScans++;
+            List<T> matches = ScanScratch<T>.Matches;
+            foreach (GameObject root in GameManager.Instance.Dungeon.gameObject.scene.Roots)
+                foreach (BraveBehaviour child in root.Children)
+                    if (child != null && child.gameObject.activeInHierarchy && child is T)
+                        matches.Add((T)(Component)child);
+            T[] result = new T[matches.Count];
+            matches.CopyTo(result);
+            matches.Clear();
+            return result;
         }
     }
 }
@@ -93,11 +123,19 @@ public class GameManager
     public Dungeon Dungeon = new Dungeon();
 }
 
-public class ForgeCrushDoorController : Component { public int EnvId; }
-public class ForgeFlamePipeController : Component { public int EnvId; }
-public class BrazierController : Component { public int EnvId; }
-public class BasicTrapController : Component { public int EnvId; }
-public class HangingObjectController : Component { public int EnvId; }
+public class BraveBehaviour : Component { public int EnvId; }
+public class ForgeCrushDoorController : BraveBehaviour { }
+public class ForgeFlamePipeController : BraveBehaviour { }
+public class BrazierController : BraveBehaviour { public GameObjectBody specRigidbody; }
+public class GameObjectBody { public bool enabled; }
+public class BasicTrapController : BraveBehaviour { public int Triggers; public void Trigger() { Triggers++; } }
+public class HangingObjectController : BraveBehaviour { }
+public class MineCartSwitch : BraveBehaviour
+{
+    public RoomHandler room;
+    public RoomHandler GetAbsoluteParentRoom() { return room; }
+}
+public class AlarmMushroom : BraveBehaviour { }
 
 namespace EtgMultiplayer
 {
@@ -107,18 +145,14 @@ namespace EtgMultiplayer
 
         private static int EnvironmentId(byte kind, Component c)
         {
-            ForgeCrushDoorController d = c as ForgeCrushDoorController;
-            if (d != null) return d.EnvId;
-            ForgeFlamePipeController p = c as ForgeFlamePipeController;
-            if (p != null) return p.EnvId;
-            BrazierController b = c as BrazierController;
-            if (b != null) return b.EnvId;
-            BasicTrapController t = c as BasicTrapController;
-            if (t != null) return t.EnvId;
-            HangingObjectController h = c as HangingObjectController;
-            if (h != null) return h.EnvId;
-            return 0;
+            return ((BraveBehaviour)c).EnvId;
         }
+
+        private static EtgMultiplayerPlugin Instance = new EtgMultiplayerPlugin();
+        private static RoomHandler ResolveHiddenFloorRoom(Component component, Dungeon dungeon)
+        { return new RoomHandler { anchor = component.gameObject }; }
+        private void WakeHiddenFloorRoom(RoomHandler room, Transform target)
+        { room.anchor.activeInHierarchy = true; }
 
         private static int failures;
         private static int checks;
@@ -131,26 +165,6 @@ namespace EtgMultiplayer
                 failures++;
                 Console.WriteLine("FAIL " + name);
             }
-        }
-
-        private static ForgeCrushDoorController MakeDoor(int id, float x, float y)
-        {
-            return new ForgeCrushDoorController { EnvId = id, transform = new Transform { position = new Vector3(x, y, 0f) } };
-        }
-
-        private static ForgeFlamePipeController MakePipe(int id, float x, float y)
-        {
-            return new ForgeFlamePipeController { EnvId = id, transform = new Transform { position = new Vector3(x, y, 0f) } };
-        }
-
-        private static BrazierController MakeBrazier(int id, float x, float y)
-        {
-            return new BrazierController { EnvId = id, transform = new Transform { position = new Vector3(x, y, 0f) } };
-        }
-
-        private static BasicTrapController MakeTrap(int id, float x, float y)
-        {
-            return new BasicTrapController { EnvId = id, transform = new Transform { position = new Vector3(x, y, 0f) } };
         }
 
         private static PastSceneWire.Frame MakeBeamFrame(bool visible, string text, float v0)
@@ -169,84 +183,7 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
-            // 1. Multi-object full cache rebuild (no early return) & no wrong adjacent target selection
-            ClearTrapLookupCaches();
-            GameManager.Instance.Dungeon = new Dungeon();
-            Time.unscaledTime = 10f;
-            ForgeCrushDoorController d1 = MakeDoor(101, 10f, 10f);
-            ForgeCrushDoorController d2 = MakeDoor(102, 11.5f, 10f); // adjacent within sqrMagnitude <= 4f
-            ForgeCrushDoorController d3 = MakeDoor(103, 20f, 10f);
-            UnityEngine.Object.CrushDoors = new ForgeCrushDoorController[] { d1, d2, d3 };
-            UnityEngine.Object.CrushDoorScans = 0;
-
-            // Query first object (exact match at index 0) -> must still cache d2 and d3!
-            ForgeCrushDoorController r1 = FindCrushDoor(101, new Vector2(10f, 10f));
-            Check(r1 == d1 && UnityEngine.Object.CrushDoorScans == 1, "crush door first lookup scans once");
-            Check(cachedCrushDoors.Count == 3, "crush door rebuild caches ALL objects without early return");
-
-            // Query adjacent d2 within cooldown -> must hit cache (0 rescans) and NOT return d1!
-            Time.unscaledTime = 10.5f;
-            ForgeCrushDoorController r2 = FindCrushDoor(102, new Vector2(11.5f, 10f));
-            Check(r2 == d2 && UnityEngine.Object.CrushDoorScans == 1, "crush door adjacent lookup hits exact d2 without rescan");
-
-            ForgeCrushDoorController r3 = FindCrushDoor(103, new Vector2(20f, 10f));
-            Check(r3 == d3 && UnityEngine.Object.CrushDoorScans == 1, "crush door third lookup hits exact d3 without rescan");
-
-            // Same full-cache verification for FlamePipe and Brazier
-            ForgeFlamePipeController p1 = MakePipe(201, 5f, 5f);
-            ForgeFlamePipeController p2 = MakePipe(202, 6f, 5f);
-            UnityEngine.Object.FlamePipes = new ForgeFlamePipeController[] { p1, p2 };
-            UnityEngine.Object.FlamePipeScans = 0;
-            Check(FindFlamePipe(201, new Vector2(5f, 5f)) == p1 && cachedFlamePipes.Count == 2, "flame pipe caches all without early return");
-            Check(FindFlamePipe(202, new Vector2(6f, 5f)) == p2 && UnityEngine.Object.FlamePipeScans == 1, "flame pipe adjacent exact hit");
-
-            BrazierController b1 = MakeBrazier(301, 5f, 5f);
-            BrazierController b2 = MakeBrazier(302, 6f, 5f);
-            UnityEngine.Object.Braziers = new BrazierController[] { b1, b2 };
-            UnityEngine.Object.BrazierScans = 0;
-            Check(FindBrazier(301, new Vector2(5f, 5f)) == b1 && cachedBraziers.Count == 2, "brazier caches all without early return");
-            Check(FindBrazier(302, new Vector2(6f, 5f)) == b2 && UnityEngine.Object.BrazierScans == 1, "brazier adjacent exact hit");
-
-            // 2. Dynamic destroy + spawn refresh + dungeon invalidation
-            d3.destroyed = true;
-            ForgeCrushDoorController d4 = MakeDoor(104, 30f, 10f);
-            UnityEngine.Object.CrushDoors = new ForgeCrushDoorController[] { d1, d2, d4 };
-            // Still inside cooldown (10.5 < 12.0): destroyed d3 removed, d4 not yet scanned
-            Check(FindCrushDoor(103, new Vector2(20f, 10f)) == null && UnityEngine.Object.CrushDoorScans == 1, "destroyed crush door returns null without rescan in cooldown");
-            Check(cachedCrushDoors.Count == 2, "destroyed crush door evicted from cache");
-
-            // After cooldown (12.1 >= 12.0): dynamic d4 discovered
-            Time.unscaledTime = 12.1f;
-            Check(FindCrushDoor(104, new Vector2(30f, 10f)) == d4 && UnityEngine.Object.CrushDoorScans == 2, "dynamically spawned crush door discovered after cooldown");
-
-            // Dungeon change immediately invalidates cache even before cooldown
-            GameManager.Instance.Dungeon = new Dungeon();
-            Time.unscaledTime = 12.2f;
-            Check(FindCrushDoor(101, new Vector2(10f, 10f)) == d1 && UnityEngine.Object.CrushDoorScans == 3, "dungeon change invalidates crush door cache immediately");
-
-            // ClearTrapLookupCaches clears all 5 caches
-            ClearTrapLookupCaches();
-            Check(cachedHangingTraps.Count == 0 && cachedBasicTraps.Count == 0 && cachedCrushDoors.Count == 0
-                && cachedFlamePipes.Count == 0 && cachedBraziers.Count == 0, "ClearTrapLookupCaches clears all 5 caches");
-
-            // 3. Zero extra GC allocation on warm cache hit
-            BasicTrapController t1 = MakeTrap(401, 1f, 2f);
-            UnityEngine.Object.BasicTraps = new BasicTrapController[] { t1 };
-            Time.unscaledTime = 20f;
-            Check(FindTrap(401, new Vector2(1f, 2f)) == t1, "basic trap warm up");
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            int gen0Before = GC.CollectionCount(0);
-            long memBefore = GC.GetTotalMemory(false);
-            for (int i = 0; i < 10000; i++)
-            {
-                if (FindTrap(401, new Vector2(1f, 2f)) != t1) failures++;
-            }
-            long memAfter = GC.GetTotalMemory(false);
-            int gen0After = GC.CollectionCount(0);
-            Check(gen0After == gen0Before && (memAfter - memBefore) == 0,
-                "zero GC on 10k warm trap cache hits (delta=" + (memAfter - memBefore) + ")");
+            TestEnvironmentTrapIndex();
 
             // 4. Adjacent-room timer trap boundary (IsRoomOrAdjacent)
             RoomHandler roomA = new RoomHandler();

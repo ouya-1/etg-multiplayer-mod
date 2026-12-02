@@ -143,8 +143,45 @@ namespace EtgMultiplayer
         private long bossSendAcceptedTogether;
         // 血条判据挡下的 id（每 id 只打一条，见 `BOSS-SEND-NOBAR`）。
         private readonly HashSet<int> bossSendNoBarLogged = new HashSet<int>();
-        // 上一拍枚举到的 id 序列（只读；顺序与 `enemyStates` 的枚举顺序一致）。
+        // 上一拍枚举到的 Boss 候选 id 序列（只读）。
         private readonly List<int> bossSendSeenIds = new List<int>();
+        private readonly Dictionary<int, EnemyState> hostBossCandidates = new Dictionary<int, EnemyState>();
+        private readonly List<BossFrame> hostBossFrames = new List<BossFrame>(12);
+        private const int BossStateClearRepeats = 3;
+        private int hostBossStateClearRemaining;
+
+        private bool HasLiveBosses { get { return hostBossCandidates.Count != 0; } }
+
+        private void TrackHostBossCandidate(int id, EnemyState state)
+        {
+            AIActor actor = state.actor;
+            HealthHaver health = actor.healthHaver;
+            if ((health != null && health.IsBoss) || HasMirroredBossChildren(actor)
+                || actor.GetComponent<BashelliskHeadController>() != null || actor.GetComponent<BroController>() != null)
+                TrackHostBossState(id, state);
+        }
+
+        private void TrackHostBossState(int id, EnemyState state)
+        {
+            if (!HasLiveBosses) bossPartsSendTimer = bossSendTimer = 0f;
+            hostBossCandidates[id] = state;
+        }
+
+        private void RemoveHostBossCandidate(int id)
+        {
+            if (!hostBossCandidates.Remove(id)) return;
+            DropBossActorVisual(id);
+            if (!bossChildrenRetirements.ContainsKey(id)) DropBossChildren(id, true);
+            if (!HasLiveBosses) bossSendTimer = 0f;
+        }
+
+        private void ClearHostBossState()
+        {
+            hostBossCandidates.Clear();
+            hostBossFrames.Clear();
+            hostBossStateClearRemaining = 0;
+            bossPartsSendTimer = bossSendTimer = 0f;
+        }
 
         private string DescribeBossRx()
         {
@@ -417,22 +454,34 @@ namespace EtgMultiplayer
 
         private void BroadcastBossState()
         {
-            List<BossFrame> frames = new List<BossFrame>();
+            bool live = HasLiveBosses;
+            if (!live && hostBossStateClearRemaining == 0) return;
+            List<BossFrame> frames = hostBossFrames;
+            frames.Clear();
+            bool anyHostSpotlight = false;
+            if (live) CollectHostBossFrames(frames, out anyHostSpotlight);
+            if (SendHostBossState(frames, anyHostSpotlight))
+                hostBossStateClearRemaining = live ? BossStateClearRepeats : hostBossStateClearRemaining - 1;
+            frames.Clear();
+        }
+
+        private void CollectHostBossFrames(List<BossFrame> frames, out bool anyHostSpotlight)
+        {
             // 只读：这一拍实际枚举到的 id 集合。与上一拍不同才打一条——上面那些分项计数只能
             // 说明「挡掉了多少」，读不出「表里到底有谁」。R2 的子弹王既不通过也不被挡，唯一
             // 能把这件事讲清的就是这份名单本身。稳态只做一次列表比对，不分配。
-            bool changed = verboseLogs && bossSendSeenIds.Count != enemyStates.Count;
+            bool changed = verboseLogs && bossSendSeenIds.Count != hostBossCandidates.Count;
             if (verboseLogs && !changed)
             {
                 int at = 0;
-                foreach (int key in enemyStates.Keys)
+                foreach (int key in hostBossCandidates.Keys)
                     if (bossSendSeenIds[at++] != key) { changed = true; break; }
             }
             if (changed)
             {
                 bossSendSeenIds.Clear();
                 StringBuilder detail = new StringBuilder();
-                foreach (KeyValuePair<int, EnemyState> e in enemyStates)
+                foreach (KeyValuePair<int, EnemyState> e in hostBossCandidates)
                 {
                     bossSendSeenIds.Add(e.Key);
                     AIActor a = e.Value != null ? e.Value.actor : null;
@@ -443,10 +492,10 @@ namespace EtgMultiplayer
                         .Append("/guid=").Append(String.IsNullOrEmpty(e.Value.guid) ? "-" : e.Value.guid)
                         .Append("/boss=").Append(a.GetActorName());
                 }
-                LogBoth("BOSS-SEND-SET n=" + enemyStates.Count + detail);
+                LogBoth("BOSS-SEND-SET n=" + hostBossCandidates.Count + detail);
             }
-            bool anyHostSpotlight = false;
-            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
+            anyHostSpotlight = false;
+            foreach (KeyValuePair<int, EnemyState> entry in hostBossCandidates)
             {
                 AIActor actor = entry.Value.actor;
                 // 只读计数：主机侧「这一具为什么没被播出去」的分项。没有它，主机只发空帧表时
@@ -457,9 +506,7 @@ namespace EtgMultiplayer
                 if (!actor.healthHaver.HasHealthBar)
                 {
                     bossSendSkipNoBar++;
-                    // 每个 id 首次被血条判据挡下时打一条，带原生枚举值与身份。绝大多数非 Boss
-                    // （小怪/侍从/雕像）会在这里各打一次，数量有界；没有它就只能看到 `sendNoBar`
-                    // 总量，读不出「Boss 那一具为什么也没过」。
+                    // 每个 Boss 候选首次被血条判据挡下时打一条，带原生枚举值与身份。
                     if (verboseLogs && bossSendNoBarLogged.Add(entry.Key))
                         LogBoth("BOSS-SEND-NOBAR id=" + entry.Key + " bar=" + actor.healthHaver.bossHealthBar
                             + " guid=" + (String.IsNullOrEmpty(entry.Value.guid) ? "-" : entry.Value.guid)
@@ -654,6 +701,10 @@ namespace EtgMultiplayer
                 frames.Add(frame);
                 if (frames.Count == 12) break;
             }
+        }
+
+        private bool SendHostBossState(List<BossFrame> frames, bool anyHostSpotlight)
+        {
             byte[] packet = new byte[12 + frames.Count * BossRecordSize];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgBossState;
@@ -718,7 +769,7 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteSingle(packet, offset + 96, frame.color.b);
                 ProjectileWire.WriteSingle(packet, offset + 100, frame.color.a);
             }
-            BroadcastWorldPacket(packet);
+            return BroadcastWorldPacket(packet);
         }
 
         private void HandleBossState(byte[] packet)
@@ -824,6 +875,27 @@ namespace EtgMultiplayer
             bossHostBlankLimited = hostBlankLimited;
         }
 
+        private void TickHostBossSync(float dt)
+        {
+            if (HasLiveBosses || bossChildrenRetirements.Count != 0)
+            {
+                bossPartsSendTimer -= dt;
+                if (bossPartsSendTimer <= 0f)
+                {
+                    bossPartsSendTimer = 0.05f;
+                    if (HasLiveBosses) BroadcastBossParts();
+                    BroadcastBossChildren();
+                }
+            }
+            if (!HasLiveBosses && hostBossStateClearRemaining == 0) return;
+            bossSendTimer -= dt;
+            if (bossSendTimer <= 0f)
+            {
+                bossSendTimer = 0.1f;
+                BroadcastBossState();
+            }
+        }
+
         private void TickBossSync(float dt)
         {
             bool gateOpen = sessionStarted && CanCreateEnemyDummies();
@@ -887,10 +959,7 @@ namespace EtgMultiplayer
             else bossGateClosedSeconds = 0f;
             if (!IsClient)
             {
-                bossPartsSendTimer -= dt;
-                if (bossPartsSendTimer <= 0f) { bossPartsSendTimer = 0.05f; BroadcastBossParts(); BroadcastBossChildren(); }
-                bossSendTimer -= dt;
-                if (bossSendTimer <= 0f) { bossSendTimer = 0.1f; BroadcastBossState(); }
+                TickHostBossSync(dt);
                 return;
             }
             GameManager gm = GameManager.Instance;
@@ -2181,6 +2250,7 @@ namespace EtgMultiplayer
 
         private void ClearBossState()
         {
+            ClearHostBossState();
             ResetTerminalCoordination();
             ClearPastScene();
             ClearClientPilotPastPlay();
@@ -2212,7 +2282,6 @@ namespace EtgMultiplayer
             bossFrames.Clear();
             shownBossPortraits.Clear();
             bossSequence = 0;
-            bossSendTimer = 0f;
             bossReceivedAt = -100f;
             // #91：会话结束时先还镜头锁，再丢帧——否则 `bossReceivedAt` 清掉后
             // `TickBossCameraLease` 已经不会再被这次状态变化驱动到。

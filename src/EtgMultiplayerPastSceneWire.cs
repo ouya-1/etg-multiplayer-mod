@@ -48,7 +48,7 @@ namespace EtgMultiplayer
         {
             public string Name;
             public byte Type;
-            public float[] Values = new float[0];
+            public float[] Values = Empty<float>.Items;
             public string Texture = "";
         }
 
@@ -56,8 +56,8 @@ namespace EtgMultiplayer
         {
             public string Shader = "";
             public string Texture = "";
-            public string[] Keywords = new string[0];
-            public Property[] Properties = new Property[0];
+            public string[] Keywords = Empty<string>.Items;
+            public Property[] Properties = Empty<Property>.Items;
         }
 
         public sealed class Frame
@@ -72,21 +72,41 @@ namespace EtgMultiplayer
             public int SortingOrder;
             public string Source = "";
             public string Text = "";
-            public float[] Values = new float[0];
-            public float[] Vertices = new float[0];
-            public float[] Uv = new float[0];
-            public float[] Uv2 = new float[0];
-            public float[] Normals = new float[0];
-            public byte[] Colors = new byte[0];
-            public int[][] Triangles = new int[0][];
-            public MaterialState[] Materials = new MaterialState[0];
+            public float[] Values = Empty<float>.Items;
+            public float[] Vertices = Empty<float>.Items;
+            public float[] Uv = Empty<float>.Items;
+            public float[] Uv2 = Empty<float>.Items;
+            public float[] Normals = Empty<float>.Items;
+            public byte[] Colors = Empty<byte>.Items;
+            public int[][] Triangles = Empty<int[]>.Items;
+            public MaterialState[] Materials = Empty<MaterialState>.Items;
         }
+
+        private static class Empty<T>
+        {
+            internal static readonly T[] Items = new T[0];
+        }
+
+        private sealed class EncodeWorkspace
+        {
+            internal readonly MemoryStream Stream = new MemoryStream();
+            internal readonly BinaryWriter Writer;
+
+            internal EncodeWorkspace()
+            {
+                Writer = new BinaryWriter(Stream, Encoding.UTF8);
+            }
+        }
+
+        [ThreadStatic] private static EncodeWorkspace encodeWorkspace;
 
         public static byte[][] Encode(Frame frame, byte revision)
         {
-            byte[] body;
-            using (MemoryStream stream = new MemoryStream())
-            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            EncodeWorkspace workspace = encodeWorkspace ?? (encodeWorkspace = new EncodeWorkspace());
+            MemoryStream stream = workspace.Stream;
+            stream.SetLength(0);
+            BinaryWriter writer = workspace.Writer;
+            try
             {
                 writer.Write(frame.Visible);
                 writer.Write(frame.Layer);
@@ -123,31 +143,60 @@ namespace EtgMultiplayer
                         writer.Write(property.Texture);
                     }
                 }
-                body = stream.ToArray();
             }
-            if (body.Length > MaxFrameBytes) throw new ArgumentException("Past scene frame exceeds budget");
+            finally
+            {
+                if (stream.Capacity > MaxFrameBytes) encodeWorkspace = null;
+            }
+            int bodyLength = (int)stream.Length;
+            if (bodyLength > MaxFrameBytes) throw new ArgumentException("Past scene frame exceeds budget");
+            byte[] body = stream.GetBuffer();
             int capacity = WireProtocol.MaxInnerPayload - HeaderSize;
-            int count = (body.Length + capacity - 1) / capacity;
+            int count = (bodyLength + capacity - 1) / capacity;
             byte[][] packets = new byte[count][];
             for (int fragment = 0; fragment < count; fragment++)
             {
                 int offset = fragment * capacity;
-                int length = Math.Min(capacity, body.Length - offset);
+                int length = Math.Min(capacity, bodyLength - offset);
                 byte[] packet = new byte[HeaderSize + length];
-                Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+                WriteUInt32(packet, 0, WireProtocol.Magic);
                 packet[4] = IsControl(frame.Kind) ? MsgPastSceneControl : Message;
                 packet[5] = frame.Kind;
                 packet[7] = revision;
-                Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes(frame.Id), 0, packet, 12, 4);
-                Array.Copy(BitConverter.GetBytes(frame.Floor), 0, packet, 16, 2);
-                Array.Copy(BitConverter.GetBytes((ushort)fragment), 0, packet, 18, 2);
-                Array.Copy(BitConverter.GetBytes((ushort)count), 0, packet, 20, 2);
-                Array.Copy(BitConverter.GetBytes(body.Length), 0, packet, 24, 4);
-                Array.Copy(body, offset, packet, HeaderSize, length);
+                WriteUInt32(packet, 8, frame.Sequence);
+                WriteUInt32(packet, 12, frame.Id);
+                WriteUInt16(packet, 16, frame.Floor);
+                WriteUInt16(packet, 18, (ushort)fragment);
+                WriteUInt16(packet, 20, (ushort)count);
+                WriteUInt32(packet, 24, (uint)bodyLength);
+                Buffer.BlockCopy(body, offset, packet, HeaderSize, length);
                 packets[fragment] = packet;
             }
             return packets;
+        }
+
+        private static void WriteUInt16(byte[] data, int offset, ushort value)
+        {
+            data[offset] = (byte)value;
+            data[offset + 1] = (byte)(value >> 8);
+        }
+
+        private static void WriteUInt32(byte[] data, int offset, uint value)
+        {
+            WriteUInt16(data, offset, (ushort)value);
+            WriteUInt16(data, offset + 2, (ushort)(value >> 16));
+        }
+
+        internal static byte[][] WithSequence(byte[][] packets, uint sequence)
+        {
+            byte[][] stamped = new byte[packets.Length][];
+            for (int index = 0; index < packets.Length; index++)
+            {
+                byte[] packet = (byte[])packets[index].Clone();
+                WriteUInt32(packet, 8, sequence);
+                stamped[index] = packet;
+            }
+            return stamped;
         }
 
         public static bool ValidPacket(byte[] packet, byte revision)
@@ -187,6 +236,7 @@ namespace EtgMultiplayer
         private static float[] ReadFloats(BinaryReader reader)
         {
             int count = ReadCount(reader, 131072, 4);
+            if (count == 0) return Empty<float>.Items;
             float[] values = new float[count];
             for (int index = 0; index < count; index++)
             {
@@ -205,9 +255,14 @@ namespace EtgMultiplayer
             return count;
         }
 
-        private static Frame Decode(byte[] body, byte kind, ushort floor, uint id, uint sequence)
+        private static T[] ReadArray<T>(int count)
         {
-            using (MemoryStream stream = new MemoryStream(body, false))
+            return count == 0 ? Empty<T>.Items : new T[count];
+        }
+
+        private static Frame Decode(byte[] body, int bodyLength, byte kind, ushort floor, uint id, uint sequence)
+        {
+            using (MemoryStream stream = new MemoryStream(body, 0, bodyLength, false))
             using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
             {
                 Frame frame = new Frame { Kind = kind, Floor = floor, Id = id, Sequence = sequence,
@@ -215,21 +270,22 @@ namespace EtgMultiplayer
                     SortingOrder = reader.ReadInt32(), Source = reader.ReadString(), Text = reader.ReadString(),
                     Values = ReadFloats(reader), Vertices = ReadFloats(reader), Uv = ReadFloats(reader), Uv2 = ReadFloats(reader),
                     Normals = ReadFloats(reader) };
-                frame.Colors = reader.ReadBytes(ReadCount(reader, MaxFrameBytes, 1));
-                frame.Triangles = new int[ReadCount(reader, 32, 4)][];
+                int colorCount = ReadCount(reader, MaxFrameBytes, 1);
+                frame.Colors = colorCount == 0 ? Empty<byte>.Items : reader.ReadBytes(colorCount);
+                frame.Triangles = ReadArray<int[]>(ReadCount(reader, 32, 4));
                 for (int submesh = 0; submesh < frame.Triangles.Length; submesh++)
                 {
-                    int[] triangles = new int[ReadCount(reader, 131072, 4)];
+                    int[] triangles = ReadArray<int>(ReadCount(reader, 131072, 4));
                     for (int index = 0; index < triangles.Length; index++) triangles[index] = reader.ReadInt32();
                     frame.Triangles[submesh] = triangles;
                 }
-                frame.Materials = new MaterialState[ReadCount(reader, 32, 4)];
+                frame.Materials = ReadArray<MaterialState>(ReadCount(reader, 32, 4));
                 for (int index = 0; index < frame.Materials.Length; index++)
                 {
                     MaterialState material = new MaterialState { Shader = reader.ReadString(), Texture = reader.ReadString() };
-                    material.Keywords = new string[ReadCount(reader, 128, 1)];
+                    material.Keywords = ReadArray<string>(ReadCount(reader, 128, 1));
                     for (int keyword = 0; keyword < material.Keywords.Length; keyword++) material.Keywords[keyword] = reader.ReadString();
-                    material.Properties = new Property[ReadCount(reader, 64, 1)];
+                    material.Properties = ReadArray<Property>(ReadCount(reader, 64, 1));
                     for (int property = 0; property < material.Properties.Length; property++)
                     {
                         Property value = new Property { Name = reader.ReadString(), Type = reader.ReadByte(),
@@ -281,6 +337,8 @@ namespace EtgMultiplayer
                 public byte Kind;
                 public byte[] Body;
                 public bool[] Received;
+                public int BodyLength;
+                public int Fragments;
                 public int Count;
             }
 
@@ -298,6 +356,8 @@ namespace EtgMultiplayer
                 entry.Floor = floor;
                 entry.Kind = kind;
                 entry.Count = 0;
+                entry.BodyLength = bodyLength;
+                entry.Fragments = fragmentCount;
                 entry.Body = RentBody(bodyLength);
                 entry.Received = RentReceived(fragmentCount);
                 return entry;
@@ -305,31 +365,38 @@ namespace EtgMultiplayer
 
             private byte[] RentBody(int bodyLength)
             {
+                int capacity = PooledCapacity(bodyLength);
                 for (int i = bodyPool.Count - 1; i >= 0; i--)
-                {
-                    if (bodyPool[i].Length == bodyLength)
+                    if (bodyPool[i].Length == capacity)
                     {
                         byte[] reused = bodyPool[i];
                         bodyPool.RemoveAt(i);
                         return reused;
                     }
-                }
-                return new byte[bodyLength];
+                return new byte[capacity];
             }
 
             private bool[] RentReceived(int fragmentCount)
             {
+                int capacity = PooledCapacity(fragmentCount);
                 for (int i = receivedPool.Count - 1; i >= 0; i--)
                 {
-                    if (receivedPool[i].Length == fragmentCount)
+                    if (receivedPool[i].Length == capacity)
                     {
                         bool[] reused = receivedPool[i];
                         receivedPool.RemoveAt(i);
-                        Array.Clear(reused, 0, reused.Length);
+                        Array.Clear(reused, 0, fragmentCount);
                         return reused;
                     }
                 }
-                return new bool[fragmentCount];
+                return new bool[capacity];
+            }
+
+            private static int PooledCapacity(int length)
+            {
+                int capacity = 1;
+                while (capacity < length) capacity <<= 1;
+                return capacity;
             }
 
             private void ReturnPending(Pending entry)
@@ -348,10 +415,19 @@ namespace EtgMultiplayer
 
             public Frame Accept(byte[] packet)
             {
+                return Accept(packet, false);
+            }
+
+            internal Frame Accept(byte[] packet, bool reapply)
+            {
                 uint id = BitConverter.ToUInt32(packet, 12);
                 uint sequence = BitConverter.ToUInt32(packet, 8);
                 uint previous;
-                if (applied.TryGetValue(id, out previous) && unchecked((int)(sequence - previous)) <= 0) return null;
+                if (applied.TryGetValue(id, out previous))
+                {
+                    int difference = unchecked((int)(sequence - previous));
+                    if (difference < 0 || (difference == 0 && !reapply)) return null;
+                }
                 Pending value;
                 if (!pending.TryGetValue(id, out value) || value.Sequence != sequence)
                 {
@@ -362,16 +438,16 @@ namespace EtgMultiplayer
                     pending[id] = value;
                 }
                 if (value.Kind != packet[5] || value.Floor != BitConverter.ToUInt16(packet, 16)
-                    || value.Body.Length != BitConverter.ToInt32(packet, 24)) return null;
+                    || value.BodyLength != BitConverter.ToInt32(packet, 24)) return null;
                 int fragment = BitConverter.ToUInt16(packet, 18);
                 if (value.Received[fragment]) return null;
                 Array.Copy(packet, HeaderSize, value.Body, fragment * (WireProtocol.MaxInnerPayload - HeaderSize), packet.Length - HeaderSize);
                 value.Received[fragment] = true;
                 value.Count++;
-                if (value.Count != value.Received.Length) return null;
+                if (value.Count != value.Fragments) return null;
                 pending.Remove(id);
                 Frame frame = null;
-                try { frame = Decode(value.Body, value.Kind, value.Floor, id, sequence); }
+                try { frame = Decode(value.Body, value.BodyLength, value.Kind, value.Floor, id, sequence); }
                 catch (InvalidDataException) { frame = null; }
                 catch (IOException) { frame = null; }
                 catch (ArgumentException) { frame = null; }
@@ -386,6 +462,7 @@ namespace EtgMultiplayer
                 pending.Clear();
                 applied.Clear();
             }
+
         }
     }
 }

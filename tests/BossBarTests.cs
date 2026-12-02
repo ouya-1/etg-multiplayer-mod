@@ -144,6 +144,8 @@ public partial class EtgMultiplayerPlugin
     private void BroadcastBossParts() { }
     private void BroadcastBossChildren() { }
     private void BroadcastBossState() { }
+    private void TickHostBossSync(float dt) { throw new NotSupportedException("Host publisher is outside the client boss bar fixture."); }
+    private void ClearHostBossState() { }
     private void DrawBossIntroActors(BossFrame frame, AIActor actor) { }
     private void TrackGullFeatherPhase(BossFrame frame, AIActor actor) { }
     private void DestroyBossIntroActors(int id) { }

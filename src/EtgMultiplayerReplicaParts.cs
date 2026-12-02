@@ -100,8 +100,8 @@ namespace EtgMultiplayer
 
         private void BroadcastBossParts()
         {
-            if (IsClient || !hosting || !sessionStarted) return;
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            if (IsClient || !hosting || !sessionStarted || !HasLiveBosses) return;
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value.actor;
                 if (actor == null) continue;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -41,20 +42,29 @@ namespace EtgMultiplayer
         private bool TryReplayDragunBridge(EnvironmentState state)
         {
             if (!IsClient || state == null || state.kind != EnvironmentDragunBridge
-                || state.lastStatus != EnvironmentTriggered || !EnvironmentReplayAllowed()) return false;
+                || state.lastStatus != EnvironmentTriggered) return false;
             if (state.terminalTrigger) return true;
-            DraGunRoomPlaceable target = null;
-            foreach (DraGunRoomPlaceable candidate in UnityEngine.Object.FindObjectsOfType<DraGunRoomPlaceable>())
+            float now = Time.unscaledTime;
+            if (now < state.dragunBridgeDiscoveryAt || !EnvironmentReplayAllowed()) return false;
+            DraGunRoomPlaceable target = state.waitingDragunBridge;
+            if (MatchesDragunBridge(target, state))
             {
-                if (candidate == null || !candidate.gameObject.activeInHierarchy
-                    || ((Vector2)candidate.transform.position - state.position).sqrMagnitude > 64f
-                    || EnvironmentId(EnvironmentDragunBridge, candidate) != state.id) continue;
-                if (target != null) return false;
-                target = candidate;
+                MovingPlatform waiting = DragunDeathBridge.GetValue(target) as MovingPlatform;
+                if (waiting == null || waiting.specRigidbody == null) return false;
             }
-            if (target == null) return false;
+            state.waitingDragunBridge = null;
+            target = FindDragunBridge(state);
+            if (target == null)
+            {
+                state.dragunBridgeDiscoveryAt = now + 0.5f;
+                return false;
+            }
             MovingPlatform bridge = DragunDeathBridge.GetValue(target) as MovingPlatform;
-            if (bridge == null || bridge.specRigidbody == null) return false;
+            if (bridge == null || bridge.specRigidbody == null)
+            {
+                state.waitingDragunBridge = target;
+                return false;
+            }
             try
             {
                 target.ExtendDeathBridge();
@@ -70,12 +80,34 @@ namespace EtgMultiplayer
             }
         }
 
+        private static bool MatchesDragunBridge(DraGunRoomPlaceable candidate, EnvironmentState state)
+        {
+            return candidate != null && candidate.gameObject.activeInHierarchy
+                && ((Vector2)candidate.transform.position - state.position).sqrMagnitude <= 64f
+                && EnvironmentId(EnvironmentDragunBridge, candidate) == state.id;
+        }
+
+        private static DraGunRoomPlaceable FindDragunBridge(EnvironmentState state)
+        {
+            DraGunRoomPlaceable target = null;
+            foreach (DraGunRoomPlaceable candidate in UnityEngine.Object.FindObjectsOfType<DraGunRoomPlaceable>())
+            {
+                if (!MatchesDragunBridge(candidate, state)) continue;
+                if (target != null) return null;
+                target = candidate;
+            }
+            return target;
+        }
+
         private void TickClientDragunBridge()
         {
             // Keep terminal state until the native placeable finishes Start; floor reset clears this ledger.
-            foreach (EnvironmentState state in environmentStates.Values)
+            foreach (KeyValuePair<int, EnvironmentState> entry in environmentStates)
+            {
+                EnvironmentState state = entry.Value;
                 if (state.kind == EnvironmentDragunBridge && !state.terminalTrigger)
                     TryReplayDragunBridge(state);
+            }
         }
     }
 }
