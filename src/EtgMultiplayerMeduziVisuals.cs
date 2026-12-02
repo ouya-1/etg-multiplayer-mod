@@ -401,19 +401,21 @@ namespace EtgMultiplayer
         private static void MeduziStoneEyeEventPostfix(MeduziStoneEyesBehavior __instance,
             tk2dSpriteAnimationClip clip, int frame)
         {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting) return;
             if (clip == null || frame < 0 || frame >= clip.frames.Length || clip.GetFrame(frame).eventInfo != "fire") return;
             FieldInfo timer = AccessTools.Field(typeof(MeduziStoneEyesBehavior), "m_timer");
             if (__instance.shootPoint == null || timer == null || (float)timer.GetValue(__instance) <= 0f) return;
-            foreach (EtgMultiplayerPlugin plugin in UnityEngine.Object.FindObjectsOfType<EtgMultiplayerPlugin>())
-                plugin.CaptureMeduziDistortion(__instance, __instance.shootPoint.transform.position.XY(),
-                    __instance.distortionIntensity, __instance.distortionThickness,
-                    __instance.distortionMaxRadius, __instance.distortionDuration);
+            plugin.CaptureMeduziDistortion(__instance, __instance.shootPoint.transform.position.XY(),
+                __instance.distortionIntensity, __instance.distortionThickness,
+                __instance.distortionMaxRadius, __instance.distortionDuration);
         }
 
         private static void MeduziDistortionExecutionPostfix()
         {
-            foreach (EtgMultiplayerPlugin plugin in UnityEngine.Object.FindObjectsOfType<EtgMultiplayerPlugin>())
-                if (!plugin.hosting) plugin.LogBoth("meduzi distortion execution: native visual coroutine entered");
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && !plugin.hosting && plugin.verboseLogs)
+                plugin.LogBoth("meduzi distortion execution: native visual coroutine entered");
         }
 
         private void CaptureMeduziDistortion(MeduziStoneEyesBehavior behavior, Vector2 center,

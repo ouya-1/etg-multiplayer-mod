@@ -68,7 +68,7 @@ namespace EtgMultiplayer
         private const float MineCartBoardGrace = 1f;
         private const byte MineCartKeyKind = 0xC7;    // 只用来把矿车键与其它 id 家族分开
         private const int MineCartKeyLimit = 64;      // 有界字典：上限 64 个 key，FIFO 淘汰最旧的
-        private const float MineCartIndexSeconds = 1f; // 认不出来的 key 的重扫冷却（一次场景扫描 ~ 4.6ms）
+        private const float MineCartIndexSeconds = HiddenFloorSceneCache.RefreshSeconds;
 
         // host 权威注册表（客户端是最近一次广播的镜像，两端共用同一份字段）：
         //   cartRiders : cartKey -> 乘员槽位表，**顺序 = 上车顺序**（`riders[0]` = 车上最早者）
@@ -290,9 +290,6 @@ namespace EtgMultiplayer
         }
 
         // 按 key 找本端这辆车：先查索引；索引里没有（或只有上一轮的"位置兜底绑定"）才重建。
-        // 重建要一次全场景扫描（~4.6ms），所以走与环境索引**同一份**每帧扫描预算 —— 超预算的这一帧
-        // 先不做，下一帧自然再试（没有消耗任何冷却）；认不出来的 key 记一秒的失败冷却，
-        // 免得一个永远认不出的 key 变成每秒一次的扫描。
         private MineCartHandle FindMineCartHandle(int key, Vector2 position)
         {
             if (key <= 0) return null;
@@ -319,9 +316,18 @@ namespace EtgMultiplayer
             for (int i = 0; i < mineCartUnverifiedScratch.Count; i++) mineCartHandles.Remove(mineCartUnverifiedScratch[i]);
             if (mineCartHandles.Count >= MineCartKeyLimit) mineCartHandles.Clear();
             if (mineCartMissAt.Count >= MineCartKeyLimit) mineCartMissAt.Clear();
-            foreach (MineCartController cart in UnityEngine.Object.FindObjectsOfType<MineCartController>())
+            bool finitePosition = IsFinite(position.x) && IsFinite(position.y);
+            float best = 1f;
+            MineCartController nearest = null;
+            foreach (MineCartController cart in HiddenFloorCandidates<MineCartController>())
             {
-                if (cart == null || !IsMineCartKeyed(cart)) continue;
+                if (cart == null || !cart.gameObject.activeInHierarchy) continue;
+                if (finitePosition)
+                {
+                    float distance = ((Vector2)cart.transform.position - position).sqrMagnitude;
+                    if (distance <= best) { best = distance; nearest = cart; }
+                }
+                if (!IsMineCartKeyed(cart)) continue;
                 int cartKey = MineCartKey(cart);
                 if (cartKey <= 0 || mineCartHandles.ContainsKey(cartKey)) continue;
                 MineCartHandle found = new MineCartHandle();
@@ -340,15 +346,7 @@ namespace EtgMultiplayer
             // 键哈希认不出来（本端这辆车的 path 缺失/被换过）时按上报位置兜底，规则与
             // `FindEnvironmentObject` 的"id 优先、位置兜底"一致。
             mineCartMissAt[key] = Time.unscaledTime;
-            if (!IsFinite(position.x) || !IsFinite(position.y)) return null;
-            float best = 1f;  // sqrMagnitude：1 个世界单位以内
-            MineCartController nearest = null;
-            foreach (MineCartController cart in UnityEngine.Object.FindObjectsOfType<MineCartController>())
-            {
-                if (cart == null) continue;
-                float distance = ((Vector2)cart.transform.position - position).sqrMagnitude;
-                if (distance <= best) { best = distance; nearest = cart; }
-            }
+            if (!finitePosition) return null;
             if (nearest == null)
             {
                 cartUnresolved++;

@@ -153,13 +153,11 @@ namespace EtgMultiplayer
             PublishEnvironmentState(entry, status);
         }
 
-        // Column resolution mirrors FindTrap: per-call scan + position bound +
-        // identity match. Columns are not part of the generic warm/index bitmap.
         private static BreakableColumn FindColumn(int id, Vector2 position)
         {
-            foreach (BreakableColumn column in UnityEngine.Object.FindObjectsOfType<BreakableColumn>())
+            foreach (BreakableColumn column in HiddenFloorCandidates<BreakableColumn>())
             {
-                if (column == null) continue;
+                if (column == null || !column.gameObject.activeInHierarchy) continue;
                 if (((Vector2)column.transform.position - position).sqrMagnitude > 64f) continue;
                 if (EnvironmentId(EnvironmentColumn, column) == id) return column;
             }

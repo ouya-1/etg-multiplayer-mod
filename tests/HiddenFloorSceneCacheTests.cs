@@ -17,26 +17,67 @@ namespace UnityEngine
         }
     }
 }
+#if SCENE_REQUEST_CACHE
+namespace Dungeonator { }
+namespace UnityEngine.SceneManagement
+{
+    using System.Collections.Generic;
+    using EtgMultiplayer;
+    internal class Scene
+    {
+        public bool valid;
+        public static int Walks;
+        public bool IsValid() { return valid; }
+        public void GetRootGameObjects(List<GameObject> roots)
+        {
+            Walks++;
+            roots.Clear();
+            roots.Add(new GameObject { scene = this });
+        }
+    }
+}
+#endif
 namespace EtgMultiplayer
 {
     using System;
     using System.Collections.Generic;
     using System.Linq;
     using UnityEngine;
+#if SCENE_REQUEST_CACHE
+    using UnityEngine.SceneManagement;
+#else
     internal class Scene { public bool valid; public bool IsValid() { return valid; } }
+#endif
     internal class GameObject
     {
         public Scene scene = new Scene();
         public bool active;
         public T GetComponent<T>() where T : class { return null; }
+#if SCENE_REQUEST_CACHE
+        public void GetComponentsInChildren(bool includeInactive, List<MonoBehaviour> components)
+        {
+            components.Clear();
+            foreach (var item in Resources.Loaded)
+                if (item.gameObject.scene == scene && (includeInactive || item.gameObject.active)) components.Add(item);
+        }
+#endif
     }
     internal class Transform { public Component owner; }
+#if SCENE_REQUEST_CACHE
+    internal class Component : MonoBehaviour { }
+    internal class MonoBehaviour
+#else
     internal class Component
+#endif
     {
         public GameObject gameObject = new GameObject();
         public Transform transform = new Transform();
         public RoomHandler room;
+#if SCENE_REQUEST_CACHE
+        public MonoBehaviour() { transform.owner = (Component)this; }
+#else
         public Component() { transform.owner = this; }
+#endif
         public RoomHandler GetAbsoluteParentRoom() { return room; }
     }
     internal class CrestDoorController : Component { }
@@ -48,6 +89,7 @@ namespace EtgMultiplayer
     internal class SimpleSecretRoomTrigger : Component { }
     internal class BabyDragunJailController : Component { }
     internal class DemonFaceController : Component { }
+    internal class AppliesGoopDoerModifier : Component { }
     internal class PrototypeDungeonRoom { public enum RoomCategory { SPECIAL } }
     internal class Area { public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory { get; set; } public string PrototypeRoomName { get; set; } }
     internal class RoomHandler
@@ -101,7 +143,11 @@ namespace EtgMultiplayer
     }
 #endif
     internal class Data { public List<RoomHandler> rooms = new List<RoomHandler>(); }
-    internal class Dungeon { public Data data = new Data(); }
+    internal class Dungeon
+    {
+        public Data data = new Data();
+        public GameObject gameObject = new GameObject { scene = new Scene { valid = true } };
+    }
     internal class GameManager
     {
         public static bool HasInstance = true;
@@ -128,6 +174,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private int hostFloorCounter = 1;
+#if SCENE_REQUEST_CACHE
+        private static EtgMultiplayerPlugin Instance;
+        private int myFloor = 1;
+#endif
         private bool hosting = true, sessionStarted = true, IsClient;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1], secretStairsRemoteDwell = new float[MaxPeers + 1];
         private int entryTicks, passiveTicks;
@@ -184,27 +234,49 @@ namespace EtgMultiplayer
         private void EnsureDemonFaceWaterBinding(DemonFaceController face, Dungeon d) { }
 
         private static void Check(bool ok, string name) { if (!ok) throw new Exception(name); }
+        private static void ClearDiscovery()
+        {
+            Resources.Calls.Clear();
+#if SCENE_REQUEST_CACHE
+            Scene.Walks = 0;
+#endif
+        }
+        private static int DiscoveryCount()
+        {
+#if SCENE_REQUEST_CACHE
+            Check(Resources.Calls.Count == 0, "scene cache cannot query globally");
+            return Scene.Walks;
+#else
+            return Resources.Calls.Count;
+#endif
+        }
         private int TickAt(float t)
         {
-            Time.unscaledTime = t; Resources.Calls.Clear(); TickMasteryAndHiddenFloor();
-            return Resources.Calls.Count;
+            Time.unscaledTime = t; ClearDiscovery(); TickMasteryAndHiddenFloor();
+            return DiscoveryCount();
         }
         private static List<Component> Place(RoomHandler room, bool valid)
         {
             var objects = Kinds.Select(t => (Component)Activator.CreateInstance(t)).ToList();
             foreach (var obj in objects) { obj.room = room; obj.gameObject.scene.valid = valid; }
+#if SCENE_REQUEST_CACHE
+            if (valid) foreach (var obj in objects) obj.gameObject.scene = GameManager.Instance.Dungeon.gameObject.scene;
+#endif
             Resources.Loaded.AddRange(objects);
             return objects;
         }
         private int Drop(PeerHandle handle)
         {
-            Resources.Calls.Clear(); WakeSellCellBeforePickupDropPrefix(this, handle);
+            ClearDiscovery(); WakeSellCellBeforePickupDropPrefix(this, handle);
             Check(Resources.Calls.All(t => t == typeof(SellCellController)), "drop searched unrelated kinds");
-            return Resources.Calls.Count;
+            return DiscoveryCount();
         }
         public static void RunCacheFixture(bool baseline, bool firstStaggered)
         {
             var p = new EtgMultiplayerPlugin(); var gm = GameManager.Instance; var room = new RoomHandler();
+#if SCENE_REQUEST_CACHE
+            Instance = p;
+#endif
             gm.Dungeon.data.rooms.Add(room);
 #if FLOOR_SNAPSHOT
             var otherRoom = new RoomHandler();
@@ -229,7 +301,11 @@ namespace EtgMultiplayer
             int coldDrop = p.Drop(handle); Check(coldDrop == 1 && real[3].gameObject.active && !prefabs[3].gameObject.active, "cold sell request");
             real[3].gameObject.active = false;
             float start = 2f;
+#if SCENE_REQUEST_CACHE
+            Check(p.TickAt(start) == 0, "first peer reuses the snapshot built by the cold drop");
+#else
             Check(p.TickAt(start) == 9 && Kinds.All(t => Resources.Calls.Contains(t)), "first peer snapshot");
+#endif
             Check(real.All(o => o.gameObject.active == !(o is HellDragZoneController)) && !prefabs.Any(o => o.gameObject.active), "eight asleep wake targets, not prefab or hell zone");
             Check(p.HellInputs.Contains((HellDragZoneController)real[4]), "hell entry input");
             int warmDrop = p.Drop(handle); Check(warmDrop == 0, "warm sell request");
@@ -241,6 +317,9 @@ namespace EtgMultiplayer
 
             var lateSell = new SellCellController { room = otherRoom };
             lateSell.gameObject.scene.valid = true;
+#if SCENE_REQUEST_CACHE
+            lateSell.gameObject.scene = gm.Dungeon.gameObject.scene;
+#endif
             Resources.Loaded.Add(lateSell);
             peer.room = otherRoom;
             Check(p.TickAt(101f) == 0 && !lateSell.gameObject.active, "existing room change only uses cached inputs");
@@ -260,17 +339,29 @@ namespace EtgMultiplayer
             peer.down = true;
             Check(p.TickAt(104f) == 0, "runtime room change waits for a consumer");
             peer.down = false;
+#if SCENE_REQUEST_CACHE
+            Check(p.TickAt(105f) == 1
+#else
             Check(p.TickAt(105f) == 9 && Resources.Calls.Distinct().Count() == 9
+#endif
                 && late.All(obj => obj.gameObject.active == !(obj is HellDragZoneController)), "runtime room change refreshes once and wakes late objects");
             Check(p.HellInputs.Contains((HellDragZoneController)late[4]) && !p.HellInputs.Contains((HellDragZoneController)real[4])
                 && p.SecretInputs.Contains((SecretFloorInteractableController)late[1]) && p.TickAt(106f) == 0, "new room snapshot replaces prior objects");
 
             p.hostFloorCounter++; peer.floor++;
+#if SCENE_REQUEST_CACHE
+            Check(p.TickAt(107f) == 1 && p.TickAt(108f) == 0, "floor change refreshes once even with unchanged room count");
+            p.ClearMasteryAndHiddenFloorState();
+            Check(p.HellInputs.Length == 0 && p.SecretInputs.Length == 0 && p.Drop(handle) == 1, "clear releases snapshots, cold drop rebuilds floor");
+            Check(p.TickAt(109f) == 0 && p.TickAt(110f) == 0, "explicit reset has already been rebuilt by the drop");
+            Console.WriteLine("PASS scene discovery: 1 cold, 0 steady/long gap/rejoin, 1 per room-count/floor/reset change; sell cold/hit/miss = 1/0/1");
+#else
             Check(p.TickAt(107f) == 9 && p.TickAt(108f) == 0, "floor change refreshes once even with unchanged room count");
             p.ClearMasteryAndHiddenFloorState();
             Check(p.HellInputs.Length == 0 && p.SecretInputs.Length == 0 && p.Drop(handle) == 1, "clear releases snapshots; cold sell queries only its kind");
             Check(p.TickAt(109f) == 9 && p.TickAt(110f) == 0, "explicit reset refreshes once even on same floor");
             Console.WriteLine("PASS floor discovery: 9 cold, 0 steady/long gap/rejoin, 9 per room-count/floor/reset change; sell cold/hit/miss = 1/0/1");
+#endif
 #else
             // Steady window from t=start for 5s (300 frames at 60 Hz), full snapshot at start excluded.
 #if BASELINE || FIRST_STAGGERED
