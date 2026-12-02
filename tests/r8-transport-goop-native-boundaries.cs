@@ -91,12 +91,18 @@ public static class SpawnManager { public static GameObject SpawnVFX(GameObject 
 public static class BraveMathCollege { public static float SmoothStepToLinearStepInterpolate(float first, float second, float value) { return value; } }
 public static class StaticReferenceManager { public static List<DeadlyDeadlyGoopManager> AllGoops = new List<DeadlyDeadlyGoopManager>(); }
 public class GoopException { public Vector2 First; public float Second; }
+public sealed class IntVector2EqualityComparer : IEqualityComparer<IntVector2>
+{
+    public bool Equals(IntVector2 left, IntVector2 right) { return left.x == right.x && left.y == right.y; }
+    public int GetHashCode(IntVector2 cell) { return unchecked(cell.x * 397 ^ cell.y); }
+}
 public partial class DeadlyDeadlyGoopManager
 {
     public static DeadlyDeadlyGoopManager Current;
     public static readonly Dictionary<IntVector2, DeadlyDeadlyGoopManager> allGoopPositionMap = new Dictionary<IntVector2, DeadlyDeadlyGoopManager>();
     private static readonly List<GoopException> m_goopExceptions = new List<GoopException>();
-    private readonly Dictionary<IntVector2, GoopPositionData> m_goopedCells = new Dictionary<IntVector2, GoopPositionData>();
+    internal readonly Dictionary<IntVector2, GoopPositionData> m_goopedCells =
+        new Dictionary<IntVector2, GoopPositionData>(new IntVector2EqualityComparer());
     public Dictionary<IntVector2, GoopPositionData> Cells { get { return m_goopedCells; } }
     private static int nextInstanceId;
     private readonly int instanceId = ++nextInstanceId;
@@ -120,7 +126,7 @@ public partial class DeadlyDeadlyGoopManager
             if (ReferenceEquals(manager.goopDefinition, definition)) return manager;
         return null;
     }
-    private void IgniteCell(IntVector2 position) { GoopPositionData data; if (Cells.TryGetValue(position, out data)) data.IsOnFire = true; }
+    internal void IgniteCell(IntVector2 position) { GoopPositionData data; if (Cells.TryGetValue(position, out data)) data.IsOnFire = true; }
     private void FreezeCell(IntVector2 position) { GoopPositionData data; if (Cells.TryGetValue(position, out data)) data.IsFrozen = true; }
     public void AddGoopLine(Vector2 first, Vector2 second, float radius) { AddGoopCircle(first, radius); }
     public void AddGoopRect(Vector2 first, Vector2 second) { AddGoopedPosition(first.ToIntVector2(), 0f, false, -1, -1); }

@@ -137,7 +137,7 @@ namespace EtgMultiplayer
             Check((Sample(actor) & 128) == 0, "shorter-effect-data-skips-without-throwing");
             actor = new AIActor();
             actor.ApplyEffect(wolfEffect);
-            WolfStatusDataField.SetValue(actor, null);
+            actor.m_activeEffectData = null;
             Check((Sample(actor) & 128) == 0, "null-effect-data-skips-without-throwing");
         }
         private static void MissingWolfAssetCases()

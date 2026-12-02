@@ -177,6 +177,14 @@ try {
         $adapterText = $adapterText.Replace($needle, '')
     }
     $adapter = Read-Declaration $adapterText 'EtgMultiplayerPlugin'
+    $typed = $adapterText.Contains('bool goopNativeAdapterReady;')
+    $storage = if ($typed) { @('goopNativeAdapterReady', 'GoopCellComparer', 'GoopNativeCollectCells') } else {
+        @('GoopNativeLens', 'goopLens', 'GoopField', 'GoopMethod', 'ProbeGoopNativeAdapter')
+    }
+    if ($adapterText.Contains('ReadGoopAddRefreshFast')) {
+        $storage += @('ReadGoopLightFast', 'BuildGoopLightFastReader',
+            'GoopNativeAddRefresh', 'ReadGoopAddRefreshFast', 'BuildGoopAddRefreshReader')
+    }
     $baselineText = Read-Product 'EtgMultiplayerGoopBaseline.cs'
     if ($KeepOldPartPayload) {
         $mutatedBaselineText = $baselineText.Replace(
@@ -196,10 +204,9 @@ try {
     $baseline = Read-Declaration $baselineText 'EtgMultiplayerPlugin'
     $protocol = Read-Declaration (Read-Product 'EtgMultiplayerProtocol.cs') 'WireProtocol'
     $generated = [Text.StringBuilder]::new()
-    $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Reflection; using UnityEngine;')
+    $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Reflection; using System.Reflection.Emit; using UnityEngine;')
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
-    foreach ($name in @('GoopNativeCell', 'GoopNativeLens', 'goopLens', 'GoopField', 'GoopMethod',
-        'ProbeGoopNativeAdapter', 'GoopNativeCells', 'GoopNativeTryRead', 'GoopNativeToWire',
+    foreach ($name in $storage + @('GoopNativeCell', 'GoopNativeCells', 'GoopNativeTryRead', 'GoopNativeToWire',
         'GoopNativeLightCell', 'GoopNativeTryReadLight', 'GoopNativeLightToWire',
         'QuantizeSeconds', 'GoopNativeChunkKey',
         'MarkGoopCellDirty')) {
@@ -231,7 +238,7 @@ try {
     $native = Read-Declaration ([IO.File]::ReadAllText((Join-Path $nativeRoot 'DeadlyDeadlyGoopManager.cs'))) 'DeadlyDeadlyGoopManager'
     $null = $generated.AppendLine('public partial class DeadlyDeadlyGoopManager {')
     foreach ($name in @('GOOP_GRID_SIZE', 'CHUNK_SIZE', 'SetDirty', 'ElectrifyCell', 'FreezeCell', 'IgniteCell')) {
-        $null = $generated.AppendLine((Read-Members $native $name))
+        $null = $generated.AppendLine((Read-Members $native $name).Replace('private void SetDirty(', 'public void SetDirty('))
     }
     $addSource = $native.Members | Where-Object { $_.Identifier.ValueText -ceq 'AddGoopedPosition' }
     $addStatements = @($addSource.Body.Statements)
@@ -311,6 +318,10 @@ try {
     $null = $generated.AppendLine('public sealed partial class GoopDefinition {')
     $null = $generated.AppendLine((Read-Members $definition 'GetLifespan'))
     $null = $generated.AppendLine('}')
+    if ($typed) {
+        $comparer = [IO.File]::ReadAllText((Join-Path $nativeRoot 'IntVector2EqualityComparer.cs'))
+        $null = $generated.AppendLine((Read-Declaration $comparer 'IntVector2EqualityComparer').ToFullString())
+    }
     $slice = Join-Path $run.Scratch 'GoopElectrifiedRestoreProduct.cs'
     $wire = Join-Path $run.Scratch 'GoopWire.cs'
     [IO.File]::WriteAllText($slice, $generated.ToString())
@@ -318,10 +329,12 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $framework = Split-Path -Parent $compiler
     $exe = Join-Path $run.Scratch 'GoopElectrifiedRestoreTests.exe'
-    $compile = Invoke-OfflineFixtureProcess $run $compiler @('-nologo', '-noconfig', '-utf8output', '-codepage:65001',
+    $options = @()
+    if ($typed) { $options += '-define:GOOP_TYPED_NATIVE' }
+    $compile = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo', '-noconfig', '-utf8output', '-codepage:65001',
         '-langversion:5', '-target:exe', ('-out:' + $exe), ('-r:' + (Join-Path $framework 'System.dll')),
         ('-r:' + (Join-Path $framework 'System.Core.dll')), $slice, $wire,
-        (Join-Path $PSScriptRoot 'GoopElectrifiedRestoreTests.cs')) 'compile'
+        (Join-Path $PSScriptRoot 'GoopElectrifiedRestoreTests.cs')) + $options) 'compile'
     if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Goop electrified restore fixture compilation failed.' }
     if ($CompileOnly) {
         $result.status = 'compiled-not-run'

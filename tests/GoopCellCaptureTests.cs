@@ -71,14 +71,15 @@ public class GoopDefinition
     }
 }
 
-public class GoopCell : GoopObservedAddFixtureCell
-{
-    public bool IsOnFire;
-    public int frameGooped;
-}
+public class GoopCell : DeadlyDeadlyGoopManager.GoopPositionData { }
 
 public class DeadlyDeadlyGoopManager
 {
+    public class GoopPositionData : GoopObservedAddFixtureCell
+    {
+        public bool IsOnFire;
+        public int frameGooped;
+    }
     public static readonly List<DeadlyDeadlyGoopManager> Managers = new List<DeadlyDeadlyGoopManager>();
     public DeadlyDeadlyGoopManager() { Managers.Add(this); }
     public static DeadlyDeadlyGoopManager Current;

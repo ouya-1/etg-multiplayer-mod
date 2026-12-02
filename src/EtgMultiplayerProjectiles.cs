@@ -10,9 +10,6 @@ namespace EtgMultiplayer
     {
         private const byte MsgProjectileSnapshot = 0x30;
         private const byte MsgProjectileRemove = 0x31;
-        private static readonly System.Reflection.FieldInfo projectileTrailStoppingField =
-            typeof(ProjectileTrailRendererController).GetField("isStopping",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         // #246（Revision 135）：0x30 头 12→16B，尾部追加 sourceMillis；[5]=ProtocolRevision、
         // [7] 保留 0。记录 52B。精确长度/版本门在 HandleProjectileSnapshot 自防卫（不改
         // Mod.cs/World.cs）。
@@ -1527,7 +1524,7 @@ namespace EtgMultiplayer
             state.stoppingTrailLifetime = 0f;
             ProjectileTrailRendererController trailController = projectile.TrailRendererController;
             if (trailController != null && trailController.customTrailRenderer != null
-                && (bool)projectileTrailStoppingField.GetValue(trailController))
+                && trailController.isStopping)
             {
                 state.flags |= 0x10;
                 state.stoppingTrailLifetime = trailController.customTrailRenderer.lifeTime;
@@ -2770,7 +2767,7 @@ namespace EtgMultiplayer
                 {
                     if (!state.appliedStoppingTrail)
                     {
-                        projectileTrailStoppingField.SetValue(trailController, true);
+                        trailController.isStopping = true;
                         state.appliedStoppingTrail = true;
                     }
                     if (!primed || state.appliedStoppingTrailLifetime != state.stoppingTrailLifetime)

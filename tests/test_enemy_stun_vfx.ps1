@@ -58,7 +58,7 @@ try {
         $target = if ($Mutation -eq 'omit-removal-ring-drop') { 'EtgMultiplayerMod.cs' } else { 'EtgMultiplayerEnemyStatus.cs' }
         $pattern = switch ($Mutation) {
             'omit-removal-ring-drop' { '(?m)^                DropEnemyStatusVfx\(id\);\r?\n' }
-            'timer-instead-of-object' { '\(tk2dSpriteAnimator\)ExtantStunVfxField.GetValue\(actor.behaviorSpeculator\) != null' }
+            'timer-instead-of-object' { '(?:\(tk2dSpriteAnimator\)ExtantStunVfxField\.GetValue\(actor\.behaviorSpeculator\)|actor\.behaviorSpeculator\.m_extantStunVFX) != null' }
             'omit-client-stun-prefix' { '\|\| plugin.EnemyIdForActor\(__instance.aiActor\) < 0' }
         }
         $replacement = switch ($Mutation) {
@@ -110,7 +110,8 @@ try {
         $sliceSource += Join-Path $output $dependency
         [IO.File]::WriteAllText($sliceSource[0], $body, [Text.UTF8Encoding]::new($false))
     }
-    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$executable" $status $protocol $reliable $wire $extracted $fixture @sliceSource 2>&1)
+    $propertyBlock = Join-Path $PSScriptRoot 'fixtures/PresentationPropertyBlockStub.cs'
+    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$executable" $status $protocol $reliable $wire $extracted $fixture $propertyBlock @sliceSource 2>&1)
     $compileExit = $LASTEXITCODE
     $compilerOutput | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8NoBOM
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }

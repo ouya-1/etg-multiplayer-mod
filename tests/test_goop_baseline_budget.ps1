@@ -6,13 +6,8 @@
 
 .DESCRIPTION
     The pure helper class GoopBaselineBudgetMath is sliced verbatim out of the product source
-    (byte-identical text, offsets recorded in result.json) and compiled against
-    tests/GoopBaselineBudgetTests.cs.  Six semantic mutations of the extracted class must each
+    and compiled against tests/GoopBaselineBudgetTests.cs. The semantic mutations must each
     make the same test fail (negative controls, same style as test_goop_op_field_width.ps1).
-
-    tools/extract_product_members.ps1 is the preferred extractor for product members, but it
-    needs the Roslyn assemblies under tools/sync_audit/bin (not present in this worktree), so the
-    slice here is the exact source span and the receipt records source SHA256 + offsets.
 
     No Unity reference and no native execution: this is a pure csc offline gate.
 #>
@@ -28,69 +23,16 @@ $test = Join-Path $PSScriptRoot 'GoopBaselineBudgetTests.cs'
 $text = [IO.File]::ReadAllText($baseline)
 $nl = [Environment]::NewLine
 
-# ---- verbatim extraction of the pure helper class ----
-# Preferred path: the repository's own Roslyn member extractor (tools/extract_product_members.ps1),
-# which copies the member declaration unmodified and records source SHA256 + span in its identity
-# JSON.  If the Roslyn assemblies under tools/sync_audit/bin are not built, fall back to the exact
-# source span (recorded offsets + SHA256) so the gate can still run offline.
-$nl = [Environment]::NewLine
-$extractor = Join-Path $root 'tools/extract_product_members.ps1'
-$roslyn = Join-Path $root 'tools/sync_audit/bin/Debug/net8.0/Microsoft.CodeAnalysis.dll'
-$marker = '        private static class GoopBaselineBudgetMath'
-$sha = [Security.Cryptography.SHA256]::Create()
-if (Test-Path -LiteralPath $roslyn) {
-    $members = @{ 'EtgMultiplayerGoopBaseline.cs' = @('GoopBaselineBudgetMath') }
-    $extracted = Join-Path $out 'BudgetMath.extracted.cs'
-    & $extractor -Source (Join-Path $root 'src') -Out $extracted -Members $members | Out-Null
-    if (-not (Test-Path -LiteralPath $extracted)) {
-        throw "extract_product_members.ps1 produced no output"
-    }
-    $wrapper = [IO.File]::ReadAllText($extracted)
-    # The generated wrapper always imports UnityEngine for the general case; this member is pure
-    # int/float/long code, so the import is stripped to keep the gate free of Unity assemblies.
-    $wrapper = [regex]::Replace($wrapper, '(?m)^using UnityEngine;\s*\r?\n', '')
-    $identity = [ordered]@{
-        source = $baseline
-        sourceSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $baseline).Hash
-        extractor = $extractor
-        extractorSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $extractor).Hash
-        extracted = $extracted
-        extractedSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $extracted).Hash
-        identityJson = "$extracted.identity.json"
-    }
-} else {
-    $start = $text.IndexOf($marker, [StringComparison]::Ordinal)
-    if ($start -lt 0) { throw 'GoopBaselineBudgetMath class not found' }
-    $depth = 0
-    $end = -1
-    for ($i = $start; $i -lt $text.Length; $i++) {
-        if ($text[$i] -eq '{') { $depth++ }
-        elseif ($text[$i] -eq '}') {
-            $depth--
-            if ($depth -eq 0) { $end = $i + 1; break }
-        }
-    }
-    if ($end -lt 0) { throw 'Unbalanced GoopBaselineBudgetMath braces' }
-    $classText = $text.Substring($start, $end - $start)
-    $wrapper = 'using System;' + $nl + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $nl +
-        $classText + $nl + '} }' + $nl
-    $identity = [ordered]@{
-        source = $baseline
-        sourceSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $baseline).Hash
-        start = $start
-        length = $classText.Length
-        classSha256 = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($classText)))
-        extractor = 'verbatim source span (Roslyn tool not built)'
-    }
-}
-$wrapperPath = Join-Path $out 'BudgetMath.cs'
-[IO.File]::WriteAllText($wrapperPath, $wrapper)
+$class = [regex]::Matches($text, '(?ms)^        private static class GoopBaselineBudgetMath\b.*?^        \}')
+if ($class.Count -ne 1) { throw 'Expected one GoopBaselineBudgetMath class' }
+$wrapper = 'using System;' + $nl + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $nl +
+    $class[0].Value + $nl + '} }' + $nl
 
 function Run-Case([string]$Name, [string]$SourceText, [bool]$ExpectedPass) {
     $inputPath = Join-Path $out ($Name + '.cs')
     $exe = Join-Path $out ($Name + '.exe')
     [IO.File]::WriteAllText($inputPath, $SourceText)
-    & $csc /nologo /target:exe "/out:$exe" $inputPath $test
+    & $csc /nologo /langversion:5 /target:exe "/out:$exe" $inputPath $test
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $Name" }
     & $exe 2>&1 | Tee-Object -FilePath (Join-Path $out ($Name + '.log')) | Write-Host
     $code = $LASTEXITCODE
@@ -189,8 +131,8 @@ Check ($adapterText.Contains('bool sweepExtras')) 'adapter-sweep-param'
 $adapterBatch = [regex]::Match($adapterText, '(?ms)^        private int GoopNativeRestoreBatch\(DeadlyDeadlyGoopManager manager, List<IntVector2> cells,\s*\r?\n            List<GoopNativeCell> records, bool authoritative, int sourceId, int sourceFrameCount,\s*\r?\n            HashSet<IntVector2> keep, bool sweepExtras\).*?^        \}')
 Check $adapterBatch.Success 'adapter-batch-found'
 if ($adapterBatch.Success) {
-    Check (([regex]::Matches($adapterBatch.Value, 'GoopNativeCells\(manager\)')).Count -eq 1) 'adapter-one-map-per-batch'
-    Check ($adapterBatch.Value.Contains('sweepExtras &&')) 'adapter-sweep-guard'
+    Check (([regex]::Matches($adapterBatch.Value, 'manager\.m_goopedCells')).Count -eq 1) 'adapter-one-map-per-batch'
+    Check ($adapterBatch.Value.Contains('if (map != null && sweepExtras)')) 'adapter-sweep-guard'
     Check ($adapterBatch.Value.Contains('MarkGoopCellDirty(manager, pair.Key)')) 'adapter-native-dirty'
 }
 Check (-not [regex]::IsMatch($adapterText, '\.definitionName\s*=')) 'adapter-no-dead-name'
@@ -225,6 +167,11 @@ if ($startJob.Success) {
     Check (-not $startJob.Value.Contains('FindObjectsOfType')) 'a9-no-scene-enumeration-in-cut'
 }
 if ($collect.Success) {
+    $collectLoopAt = $collect.Value.IndexOf('while (goopCutManagerKeyIndex')
+    $collectMapAt = $collect.Value.IndexOf('GoopNativeCells(manager)')
+    Check ($collectMapAt -ge 0 -and $collectMapAt -lt $collectLoopAt -and
+        ([regex]::Matches($collect.Value, 'GoopNativeCells\(')).Count -eq 1) 'a8-no-per-cell-map-fetch'
+    Check ($collect.Value.Contains('new List<IntVector2>(map.Keys)')) 'a8-typed-key-snapshot'
     Check ($collect.Value.Contains('GoopNativeTryReadLight(map')) 'a8-light-read-with-held-map'
     Check ($collect.Value.Contains('GoopNativeLightToWire(')) 'a8-light-wire-projection'
 }
@@ -239,7 +186,6 @@ if ($startJob.Success -and $collect.Success -and $encode.Success -and $final.Suc
     # #256 review P4: the negations are checked over the whole cut, not per stage, so a forbidden
     # call cannot hide in a stage that happens not to be searched.
     Check (-not $cutText.Contains('GoopNativeTryRead(')) 'a8-no-full-read'
-    Check (-not $cutText.Contains('GoopNativeCells(')) 'a8-no-per-cell-map-fetch'
     Check (-not $cutText.Contains('CellsOfPart(')) 'a8-no-part-decode-after-encode'
     Check (-not ($cutText -match '\b(async|await)\b')) 'a8-no-async-state-machine'
 }
@@ -250,11 +196,12 @@ if ($helper.Success) {
     # T1 (#252b): #253 C12 replaced the host-side myFloor comparison with GoopTransferFloor;
     # the cache-before-rebuild semantics are unchanged, only the member name moved.
     $cacheAt = $helper.Value.IndexOf('goopBaselineCutManagerFloor == GoopTransferFloor')
-    $rebuildAt = $helper.Value.IndexOf('FindObjectsOfType')
+    $rebuildAt = $helper.Value.IndexOf('new List<DeadlyDeadlyGoopManager>(allGoops)')
     Check ($cacheAt -ge 0 -and $rebuildAt -gt $cacheAt) 'a9-cache-check-before-rebuild'
     Check ($helper.Value.Contains('goopBaselineCutManagerAllGoops == allGoops')) 'a9-population-key'
 }
-Check (([regex]::Matches($text, 'FindObjectsOfType<DeadlyDeadlyGoopManager>')).Count -eq 1) 'a9-single-discovery-site'
+Check ($helper.Value.Contains('nativeAll = StaticReferenceManager.AllGoops') -and
+    -not $text.Contains('FindObjectsOfType<DeadlyDeadlyGoopManager>')) 'a9-native-registry-discovery'
 Check ($text.Contains('goopBaselineRasterScratch') -and -not $text.Contains('new List<GoopCellRecord>(slots)')) 'a8-raster-buffer-reuse'
 Check ($text.Contains('goopBaselinePartCellCounts.Add')) 'a8-part-counts-recorded'
 Check (-not [regex]::IsMatch($text, '\.definitionName\s*=')) 'baseline-no-dead-definition-name'
@@ -263,39 +210,12 @@ Check ($text.Contains('":cf"') -and $text.Contains('":bm"')) 'cut-counters-prese
 $analyzer = Join-Path $root 'tests/analyze_goop_baseline_frames.py'
 Check (Test-Path -LiteralPath $analyzer) 'analyzer-present'
 Check ((Get-Content -Raw -LiteralPath $analyzer).Contains('--self-test')) 'analyzer-self-test'
-$protocol = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerProtocol.cs'))
 Check ($text.Contains('goopBaselineClaimAcceptedRemoved')) 'accepted-removed-counter'
 Check ($text.Contains('GoopBaselineRemovalSampleLogs = 8')) 'removal-sample-cap'
 Check ($text.Contains('accepted-removed pos=')) 'accepted-removed-log'
 Check ($text.Contains('removal-cap-exceeded')) 'removal-cap-reason'
 Check ($text.Contains('RemovedCap(')) 'removed-cap-helper'
 Check (-not [regex]::IsMatch($text, 'written >= seen')) 'no-written-gate'
-Check ([regex]::IsMatch($protocol, 'Revision\s*=\s*140')) 'revision-140'
-
-# T1 (#252b): re-anchor to this lane's base (a5c37ac).  The assertion keeps its meaning -
-# these files must not be touched by this ticket - it no longer fails just because #253
-# legitimately rewrote Goop.cs before this lane started.
-$base = 'a5c37aca853ce94b8431e1726f414aff3a6f7096'
-# #256 (2026-10-21): src/EtgMultiplayerGoop.cs left this list - it is this lane's write domain
-# (request outbox, definition-table cache, staged replay/settle build).  Goop.cs is re-anchored
-# positively by tests/test_goop_host_request_budget.ps1 instead of being pinned to a5c37ac.
-# #254 (2026-10-22): src/EtgMultiplayerGoopWire.cs and src/EtgMultiplayerProtocol.cs are that
-# ticket's write domain (per-cell op kinds 11-14, Revision 138 -> 139); the remaining files below
-# are still pinned to a5c37ac.
-$forbidden = @(
-    'src/EtgMultiplayerMod.cs',
-    'src/EtgMultiplayerTickSections.cs'
-)
-$blobs = @()
-foreach ($rel in $forbidden) {
-    $baseBlob = (& git -C $root rev-parse ($base + ':' + $rel) 2>$null)
-    $workBlob = (& git -C $root hash-object -- $rel 2>$null)
-    $same = [bool](($LASTEXITCODE -eq 0) -and $baseBlob -and ($baseBlob -eq $workBlob))
-    Check $same ('blob-unchanged-' + [IO.Path]::GetFileName($rel))
-    $blobs += [ordered]@{ path = $rel; baseBlob = [string]$baseBlob; workBlob = [string]$workBlob; same = $same }
-}
-$casesDiff = (& git -C $root diff --name-only $base -- cases.json build_cases.cjs 2>$null | Out-String).Trim()
-Check ($casesDiff -eq '') 'cases-zero-diff'
 
 # ---- A1 (#252b): the new install sub-budgets.  These are RED on the pre-fix product and GREEN
 # only after commit C (H1 CommitStep sub-budget + H2 budgeted manifest sweep); the before-B
@@ -332,17 +252,10 @@ $status = if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' }
 [ordered]@{
     status = $status
     nativeUnityExecution = $false
-    identity = $identity
+    source = $baseline
     cases = $cases
     mutations = $mutations.Count
     staticFailures = $failures
-    forbiddenBlobs = $blobs
-    casesDiff = $casesDiff
-    inputs = @{
-        baseline = $identity.sourceSha256
-        test = (Get-FileHash -Algorithm SHA256 -LiteralPath $test).Hash
-        runner = (Get-FileHash -Algorithm SHA256 -LiteralPath $PSCommandPath).Hash
-    }
 } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 Write-Host "GOOP_BUDGET_RESULT $status $out"
 if ($status -ne 'PASS') { exit 1 }

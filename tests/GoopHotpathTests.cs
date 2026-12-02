@@ -194,21 +194,16 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin client = Client();
             DeadlyDeadlyGoopManager cells = DeadlyDeadlyGoopManager.Current;
             Time.frameCount = 70;
-            cells.Cells[new IntVector2(4, 0)] = new DeadlyDeadlyGoopManager.CellData { frameGooped = 70, remainingLifespan = 5 };
-            cells.Cells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.CellData { frameGooped = 70, remainingLifespan = 5 };
-            cells.Cells[new IntVector2(0, 0)] = new DeadlyDeadlyGoopManager.CellData { frameGooped = 69, remainingLifespan = 5 };
-            goopLens = new GoopNativeLens { supported = true,
-                cells = typeof(DeadlyDeadlyGoopManager).GetField("Cells"),
-                frameGooped = typeof(DeadlyDeadlyGoopManager.CellData).GetField("frameGooped"),
-                remainingLifespan = typeof(DeadlyDeadlyGoopManager.CellData).GetField("remainingLifespan"),
-                setDirty = typeof(DeadlyDeadlyGoopManager).GetMethod("SetDirty",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) };
+            cells.m_goopedCells[new IntVector2(4, 0)] = new DeadlyDeadlyGoopManager.GoopPositionData { frameGooped = 70, remainingLifespan = 5 };
+            cells.m_goopedCells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.GoopPositionData { frameGooped = 70, remainingLifespan = 5 };
+            cells.m_goopedCells[new IntVector2(0, 0)] = new DeadlyDeadlyGoopManager.GoopPositionData { frameGooped = 69, remainingLifespan = 5 };
+            goopNativeAdapterReady = true;
             int aged = client.GoopNativeAgeCells(cells, line, 2, 5);
-            Check(aged == 1 && cells.DirtyCalls == 1 && cells.Cells[new IntVector2(2, 2)].remainingLifespan == 3,
+            Check(aged == 1 && cells.DirtyCalls == 1 && cells.m_goopedCells[new IntVector2(2, 2)].remainingLifespan == 3,
                 "hotpath-age-only-current-frame-covered-cell");
-            Check(cells.Cells[new IntVector2(4, 0)].remainingLifespan == 5,
+            Check(cells.m_goopedCells[new IntVector2(4, 0)].remainingLifespan == 5,
                 "hotpath-old-line-preserves-same-frame-new-cell-outside-line");
-            Check(cells.Cells[new IntVector2(0, 0)].remainingLifespan == 5,
+            Check(cells.m_goopedCells[new IntVector2(0, 0)].remainingLifespan == 5,
                 "hotpath-age-preserves-older-frame-cell");
 
             // #1484: Goop remaining lifespan uses BraveTime.ScaledTimeSinceStartup so slow motion
@@ -250,7 +245,7 @@ namespace EtgMultiplayer
                 Time.frameCount = 90;
                 clientMap.OnEntry = delegate
                 {
-                    clientMap.Cells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.CellData
+                    clientMap.m_goopedCells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.GoopPositionData
                     {
                         frameGooped = 90,
                         remainingLifespan = 6f
@@ -258,7 +253,7 @@ namespace EtgMultiplayer
                 };
                 byte[] replayPacket = scaledHost.BuildGoopOps(scaledHost.goopJournal, 0, 1, 1, true);
                 scaledClient.HandleGoopOps(replayPacket);
-                float clientRemaining = clientMap.Cells[new IntVector2(2, 2)].remainingLifespan;
+                float clientRemaining = clientMap.m_goopedCells[new IntVector2(2, 2)].remainingLifespan;
                 Check(scaledClient.goopExpiredReplayRejects == 0 && Math.Abs(clientRemaining - 4.02f) < 0.03f,
                     "lifespan-slowmo-replay-ages-by-scaled-delta");
 
@@ -280,5 +275,11 @@ namespace EtgMultiplayer
 public partial class DeadlyDeadlyGoopManager
 {
     public int DirtyCalls;
-    private void SetDirty(IntVector2 cell) { DirtyCalls++; }
+    public void SetDirty(IntVector2 cell) { DirtyCalls++; }
+}
+
+public sealed class IntVector2EqualityComparer : IEqualityComparer<IntVector2>
+{
+    public bool Equals(IntVector2 first, IntVector2 second) { return first.x == second.x && first.y == second.y; }
+    public int GetHashCode(IntVector2 value) { return unchecked(value.x * 397 ^ value.y); }
 }

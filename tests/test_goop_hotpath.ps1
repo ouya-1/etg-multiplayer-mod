@@ -17,6 +17,7 @@ if ([regex]::Matches($goopFixtureText, [regex]::Escape($managerDeclaration)).Cou
 }
 $goopFixtureText = $goopFixtureText.Replace($managerDeclaration,
     'public partial class DeadlyDeadlyGoopManager')
+$goopFixtureText = $goopFixtureText -creplace '\bCellData\b', 'GoopPositionData' -creplace '\bCells\b', 'm_goopedCells'
 [IO.File]::WriteAllText($goopFixture, $goopFixtureText, [Text.UTF8Encoding]::new($false))
 $members = Join-Path $out 'ProductMembers.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $SourceRoot -Out $members `
@@ -29,7 +30,7 @@ $members = Join-Path $out 'ProductMembers.cs'
         'GoopLiveDatagramsPerFrame', 'GoopJournalPruneSlack', 'GoopUnresolvedCapacity',
         'GoopReplayAgeFloorSeconds', 'GoopBaselineProactiveSeconds')
     'EtgMultiplayerGoopBaseline.cs' = @('clientGoopBaselinePhase', 'GoopBaselinePhaseIdle')
-    'EtgMultiplayerGoopNativeAdapter.cs' = @('GoopNativeLens', 'goopLens', 'GoopNativeCells',
+    'EtgMultiplayerGoopNativeAdapter.cs' = @('goopNativeAdapterReady', 'GoopCellComparer', 'GoopNativeCells',
         'MarkGoopCellDirty', 'GoopNativeAgeCells', 'GoopOpBox', 'GoopOpCoversCell',
         'GoopNativeAgeBoxCap', 'goopNativeAgeBoxSkips')
     'EtgMultiplayerGoopCausality.cs' = @('goopApplyingOpId', 'goopApplyingCreation',

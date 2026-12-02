@@ -149,6 +149,7 @@ try {
         'EtgMultiplayerBaselineTransfer.cs', 'EtgMultiplayerWorkScheduler.cs',
         'EtgMultiplayerTransport.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')
     $compileInputs = @{}
+    $compileDefines = @{}
     $sourceModes = if ($BaselineS3Only) { @('original') } else { @('current', 'original') }
     foreach ($mode in $sourceModes) {
         $frozenFiles = @{}
@@ -171,10 +172,9 @@ try {
         # Required dependency maintenance only. All method/constant text comes from
         # the same actual Goop source; no product decision is rewritten or modeled.
         $extra = [Collections.Generic.List[string]]::new()
-        if ($mode -eq 'current' -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))) {
+        if ($LiveTailOnly -and $mode -eq 'current' -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))) {
             $causality = [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))
-            $extra.Add((Get-Member $causality 'private struct GoopCellCreation'))
-            foreach ($name in @('goopCellCreations', 'goopApplyingOpId', 'goopApplyingCreation')) {
+            foreach ($name in @('goopApplyingOpId', 'goopApplyingCreation')) {
                 $extra.Add((Get-One $name $causality ('(?m)^        private (?:(?:const|readonly|static)\s+)*[\w.]+(?:<[^;\r\n=]+>)?(?:\[\])?\s+' +
                     [regex]::Escape($name) + '(?=\s*(?:=|;))[^;]*;')))
             }
@@ -263,15 +263,20 @@ try {
             $sources += $frozenFiles[$name]
         }
         $compileInputs[$mode] = $sources
+        $symbols = @('POST_FIX')
+        if ($definitionIdentity) { $symbols += 'GOOP_DEFINITION_IDENTITY' }
+        if ($typedGoopAdapter) { $symbols += 'TYPED_GOOP_ADAPTER' }
+        if ($goopRegistryCut) { $symbols += 'GOOP_REGISTRY_CUT' }
+        if ($LiveTailOrdinaryOnly) { $symbols += 'LIVE_TAIL_ORDINARY_ONLY' }
+        $compileDefines[$mode] = '/define:' + ($symbols -join ',')
         $exeName = if ($BaselineS3Only) { 'original.S3Regression.exe' } elseif ($LiveTailOnly) { $mode + '.LiveTail.exe' } else { $mode + '.Admission.exe' }
         $entryPoint = if ($BaselineS3Only) { '/main:EtgMultiplayer.S3BaselineMain' } elseif ($LiveTailOnly) { '/main:EtgMultiplayer.GoopBaselineLiveTailMain' } else { '/main:EtgMultiplayer.GoopBaselineAdmissionMain' }
         if ($ReplayQueueOnly) { $entryPoint = '/main:EtgMultiplayer.GoopReplayQueueMain' }
         $commandName = if ($BaselineS3Only) { 'original.S3' } else { $mode }
         $exe = Join-Path $output $exeName
         $generated.Add($exe)
-        $defines = if ($LiveTailOrdinaryOnly) { '/define:POST_FIX,GOOP_DEFINITION_IDENTITY,LIVE_TAIL_ORDINARY_ONLY' } else { '/define:POST_FIX,GOOP_DEFINITION_IDENTITY' }
         $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
-            '/target:exe', $defines,
+            '/target:exe', $compileDefines[$mode],
             $entryPoint, ('/out:' + $exe),
             ('/r:' + (Join-Path $framework 'System.dll')),
             ('/r:' + (Join-Path $framework 'System.Core.dll'))) + $sources
@@ -316,7 +321,7 @@ try {
         $exe = Join-Path $output 'current.S3Regression.exe'
         $generated.Add($exe)
         $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
-            '/target:exe', '/define:POST_FIX,GOOP_DEFINITION_IDENTITY',
+            '/target:exe', $compileDefines['current'],
             '/main:EtgMultiplayer.S3BaselineMain', ('/out:' + $exe),
             ('/r:' + (Join-Path $framework 'System.dll')),
             ('/r:' + (Join-Path $framework 'System.Core.dll'))) + $compileInputs['current']

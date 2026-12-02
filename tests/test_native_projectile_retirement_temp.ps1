@@ -128,7 +128,7 @@ try {
         $product = $product.Remove($node.Span.Start, $node.Span.Length).Insert($node.Span.Start, $death)
     }
     $names = @('NetworkProjectile', 'RemoteProjectileCollision', 'PreparedHideState', 'TrapOwnerFamily',
-        'TrapBulletKindModule', 'projectileTrailStoppingField', 'remoteProjectiles', 'remoteProjectileIds',
+        'TrapBulletKindModule', 'remoteProjectiles', 'remoteProjectileIds',
         'pendingProjectiles', 'removedProjectileIds', 'watchedProjectiles', 'projectileUnknownRemovals',
         'preparedProjectiles', 'preparedProjectileIds', 'preparedHideStates', 'birthGroupLedger',
         'birthGroupLastCreateDeferred', 'CreateRemoteProjectile', 'CreateRemoteProjectileCore',
@@ -137,6 +137,7 @@ try {
         'DestroyRemoteProjectile', 'WatchProjectile', 'OnNetworkProjectileDestroyed', 'NetworkProjectileReused',
         'RemoveHostProjectile', 'AbandonPreparedProjectile', 'AbandonPreparedHideState',
         'RestorePreparedHideColliders', 'RestorePreparedHideRenderers')
+    if ($product.Contains('FieldInfo projectileTrailStoppingField')) { $names += 'projectileTrailStoppingField' }
     if ($product.Contains('private sealed class RemoteProjectileExplosion')) {
         $names += 'RemoteProjectileExplosion'
     }

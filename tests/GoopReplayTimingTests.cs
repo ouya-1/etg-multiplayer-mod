@@ -129,7 +129,7 @@ public struct GoopCellKey
 
 // One native cell.  Field set and semantics come from the shipping GoopPositionData and from the
 // entries that write it (IgniteCell / FreezeCell / ElectrifyCell / LateUpdate / AddGoopedPosition).
-public class GoopCell : GoopObservedAddFixtureCell
+public class GoopCell : DeadlyDeadlyGoopManager.GoopPositionData
 {
     public int x, y;
     public int frameGooped;
@@ -149,6 +149,8 @@ public class GoopCell : GoopObservedAddFixtureCell
 // and print the offsets, so a model that drifted from the assembly is visible in the same result.
 public class DeadlyDeadlyGoopManager
 {
+    public class GoopPositionData : GoopObservedAddFixtureCell { }
+
     public const float GOOP_GRID_SIZE = 1f;
     public int GetInstanceID() { return 1; }
     public static DeadlyDeadlyGoopManager Current;

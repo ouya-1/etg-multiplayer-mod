@@ -11,12 +11,12 @@ namespace EtgMultiplayer
         private ulong goopApplyingOpId;
         private bool goopApplyingCreation;
         private readonly Dictionary<IntVector2, GoopCellCreation> goopCellCreations =
-            new Dictionary<IntVector2, GoopCellCreation>();
+            new Dictionary<IntVector2, GoopCellCreation>(GoopCellComparer);
 
         private struct GoopCellCreation
         {
             public DeadlyDeadlyGoopManager manager;
-            public object data;
+            public DeadlyDeadlyGoopManager.GoopPositionData data;
             public ulong opId;
         }
 
@@ -24,8 +24,9 @@ namespace EtgMultiplayer
         {
             GoopCellCreation creation;
             if (!goopCellCreations.TryGetValue(cell, out creation)) return false;
-            System.Collections.IDictionary map = GoopNativeCells(creation.manager);
-            if (map == null || !ReferenceEquals(map[cell], creation.data))
+            var map = GoopNativeCells(creation.manager);
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (map == null || !map.TryGetValue(cell, out data) || !ReferenceEquals(data, creation.data))
             {
                 goopCellCreations.Remove(cell);
                 return false;
@@ -44,9 +45,9 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.goopApplyingCreation || plugin.goopNativeInstalling) return;
-            System.Collections.IDictionary map = GoopNativeCells(manager);
-            object data = map == null ? null : map[cell];
-            if (data == null) return;
+            var map = GoopNativeCells(manager);
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            if (map == null || !map.TryGetValue(cell, out data) || data == null) return;
             plugin.goopCellCreations[cell] = new GoopCellCreation {
                 manager = manager, data = data, opId = plugin.goopApplyingOpId };
         }

@@ -74,9 +74,13 @@ namespace EtgMultiplayer
         }
         private bool GoopNativeTryReadLight(IDictionary map, IntVector2 cell, out GoopNativeLightCell record)
         {
+            return GoopNativeTryReadLight((Dictionary<IntVector2, object>)map, cell, out record);
+        }
+        private bool GoopNativeTryReadLight(Dictionary<IntVector2, object> map, IntVector2 cell, out GoopNativeLightCell record)
+        {
             record = new GoopNativeLightCell();
-            object data = map != null ? map[cell] : null;
-            if (data == null) return false;
+            object data;
+            if (map == null || !map.TryGetValue(cell, out data) || data == null) return false;
             GoopNativeCell full = (GoopNativeCell)data;
             goopCutLightReadCalls++;
             record.occupied = true;

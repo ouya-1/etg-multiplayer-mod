@@ -702,9 +702,7 @@ namespace EtgMultiplayer
             }
             LogBoth("Goop sync hooks applied: " + installed + "/5 primitives, " + transforms
                 + "/6 transformations.");
-            // R4-C: resolve the native adapter once. The postfix counts attempted
-            // entries, including calls suppressed by the authority prefix.
-            ProbeGoopNativeAdapter();
+            goopNativeAdapterReady = true;
             MethodInfo effect = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "DoGoopEffect");
             if (effect != null)
             {
@@ -1252,7 +1250,7 @@ namespace EtgMultiplayer
             if (definition == null || (kind == GoopWire.OpIgniteCircle && !definition.CanBeIgnited)
                 || (kind == GoopWire.OpFreezeCircle && !definition.CanBeFrozen)
                 || (kind == GoopWire.OpElectrifyCircle && !definition.CanBeElectrified)) return;
-            System.Collections.IDictionary cells = GoopNativeCells(__instance);
+            var cells = GoopNativeCells(__instance);
             if (cells == null) { plugin.goopTransformChanged = true; return; }
             if (cells.Count == 0) return;
             float grid = DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
@@ -1338,7 +1336,7 @@ namespace EtgMultiplayer
         public struct GoopAddObservation
         {
             internal bool entered, active, created, hasBefore;
-            internal object refreshed;
+            internal DeadlyDeadlyGoopManager.GoopPositionData refreshed;
             internal GoopNativeAddRefresh before;
         }
 
@@ -1376,7 +1374,7 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.goopAddObservation.active) plugin.goopAddObservation.created = true;
         }
 
-        public static void GoopObserveAddRefresh(object cell)
+        public static void GoopObserveAddRefresh(DeadlyDeadlyGoopManager.GoopPositionData cell)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.goopAddObservation.active) return;
@@ -2319,7 +2317,7 @@ namespace EtgMultiplayer
                         inFlightCounted = true;
                     }
                 }
-                else if (goopLens != null && goopLens.supported)
+                else if (goopNativeAdapterReady)
                 {
                     connection.goopFreshBaselineAt = Time.unscaledTime;
                     hasBaseline = true;
@@ -2335,7 +2333,7 @@ namespace EtgMultiplayer
                 if (!journalCoversCut)
                 {
                     goopUncoverableCuts++;
-                    if (goopLens == null || !goopLens.supported)
+                    if (!goopNativeAdapterReady)
                     {
                         goopBaselineRequestsUnserved++;
                         return;
