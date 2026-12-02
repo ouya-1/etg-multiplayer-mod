@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-03 v0.388.5 正式发行
+
+- 覆盖自 `v0.388.4` 起合入的 **PR #2107**（Closes `#2105`：1.5 层下水道 `0x2C`/Goop 空清理风暴治理、全仓 Goop `Ignite/Freeze/Electrify/RemoveCircle` 空操作与嵌套拦截、`FindSleepingSimpleSecretSwitchPostfix`/柱子/宝箱/矿车/暗墙/商人/神龛/Boss 等按层缓存与退避、火把/木桶/环境 0.75s 广播分片限流）与 **PR #2108**（Closes `#2106`：[Batch A–E 红队集中修复](redteam-audit-20261203.md)：`Projectile.OnRigidbodyCollision` 三组 `__state` 拆类隔离、Boss 集结/鼠王拳击/NPC/过去关/续局软锁、核心 `Finalizer`、`WantKey` 预扣防双锁、`HeartDispenser` 校验、`activeItemUseOrdinal` 持久化预留、`iBomb`/伤害倍率/快速清房、材质与跨层引用清理、音频去反射与原生桥加固）。产品 `0.388.5` / `compat=388` / `wire=255`；tag `v0.388.5` 固定 `85fbafa765e7b4c84508021b872778f703491bfb`，[大白话发布说明](RELEASE-v0.388.5.md)。
+- 依据 `build/release-v0.388.4/EtG-Multiplayer-v0.388.4-full-20261202.zip` 并**随包升级原生桥接**至 `build/bridge-2106-014704/etgm_steamnet_bridge.dll`（ABI 5 / `buildId=2026120301`，MSVC `/MT` x64，263,680 B）；插件编译 `BUILD-OK NOT-DEPLOYED`（0 错误）；`#2105` 10 套核心回归与满容量原生回归、`#2106` 全套离线/Harmony/恢复/AppID 480（208/208）回归、打 tag 前复验（`test_version_badge` 42/0、`test_sewer_perf_latency_fix` 27/0、`test_projectile_collision_state`、`test_boss_assembly_behavior`）、同机双开 3,120 帧战斗（`real-play-2105-final-001818` 与 `real-play-redteam-2106-final-021848`，均 `RECORDED`、0 异常）与 `tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项、Gitea 下载回读 `Verify` 460 项均通过。
+- Release `id=31`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.5/EtG-Multiplayer-v0.388.5.zip)（asset 72，3,007,478B）与[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.5/EtG-Multiplayer-v0.388.5-full-20261203.zip)（asset 73，3,603,252B）；未永久部署到正式插件目录。
+
 ## 2026-12-02 v0.388.4 正式发行
 
 - 覆盖自 `v0.388.3` 起合入的 **PR #2104**（Fixes `#2103`：Loot Bag / `LootEngine.SpawnCurrencyManual` 受击个人掉落金币采用“双端可见 + 禁用远端吸附 + 6s 寿命闪烁 + `0x1C` 个人返还仅退原主”，严格守恒 `ΔTeam <= 0` 杜绝全队刷钱；同步修正 `FindOwnWindowHandle` 与 `tests/ProbeWindowLayout.ps1` 的 `UnityWndClass` 窗口识别）。产品 `0.388.4` / `compat=388` / `wire=255`；tag `v0.388.4` 固定 `eb4dd333cfdedd7e16bb2ca76a16353add905b5c`，[大白话发布说明](RELEASE-v0.388.4.md)。

@@ -4,6 +4,12 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
+## 2026-12-03 v0.388.5正式发行
+
+- 覆盖自 `v0.388.4` 起合入的 **PR #2107**（Closes `#2105`）与 **PR #2108**（Closes `#2106`），兼容代 **388 / wire255**，tag `v0.388.5` 固定 `85fbafa765e7b4c84508021b872778f703491bfb`。[发布说明（大白话版）](RELEASE-v0.388.5.md)。
+- 原生桥升级为 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.388.4/EtG-Multiplayer-v0.388.4-full-20261202.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误；打 tag 前复验与 `Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=31` 先以 `draft=true`、`prerelease=false` 创建并上传 asset 72（`EtG-Multiplayer-v0.388.5.zip`，3,007,478B）与 asset 73（`EtG-Multiplayer-v0.388.5-full-20261203.zip`，3,603,252B），下载复验通过后再公开并核对 `README.md` 首页三条链接完全一致；已明示旧安装必须同时替换 `etgm_native/`。
+
 ## 2026-12-02 v0.388.4正式发行
 
 - 覆盖自 `v0.388.3` 起合入的 **PR #2104**（Fixes `#2103`），兼容代 **388 / wire255**，tag `v0.388.4` 固定 `eb4dd333cfdedd7e16bb2ca76a16353add905b5c`。[发布说明（大白话版）](RELEASE-v0.388.4.md)。
