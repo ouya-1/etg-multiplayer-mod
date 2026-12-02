@@ -6,6 +6,61 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed class OwnedPresentationMaterial : MonoBehaviour
+    {
+        private Renderer owner;
+        private Material baseline;
+        private Material owned;
+        private bool pooled;
+
+        internal static Material Get(Renderer renderer, bool pooled = false)
+        {
+            return renderer == null ? null : Copy(renderer, renderer.sharedMaterial, pooled);
+        }
+
+        internal static Material Copy(Renderer renderer, Material source, bool pooled = false)
+        {
+            if (renderer == null || source == null) return null;
+            OwnedPresentationMaterial lease = renderer.GetComponent<OwnedPresentationMaterial>();
+            if (lease == null) lease = renderer.gameObject.AddComponent<OwnedPresentationMaterial>();
+            if (lease.owned == source && renderer.sharedMaterial == source) return source;
+            Material copy = new Material(source);
+            lease.Release();
+            lease.owner = renderer;
+            lease.baseline = renderer.sharedMaterial;
+            lease.owned = copy;
+            lease.pooled = pooled;
+            renderer.sharedMaterial = copy;
+            return copy;
+        }
+
+        internal static void PreserveBorrowedMaterial(Renderer source, Renderer destination)
+        {
+            if (source == null || destination == null) return;
+            OwnedPresentationMaterial lease = source.GetComponent<OwnedPresentationMaterial>();
+            if (lease != null && lease.owned != null && destination.sharedMaterial == lease.owned)
+            {
+                Copy(destination, lease.owned, true);
+                destination.GetComponent<OwnedPresentationMaterial>().baseline = lease.baseline;
+            }
+        }
+
+        private void Release()
+        {
+            if (owned != null)
+            {
+                if (owner != null && owner.sharedMaterial == owned) owner.sharedMaterial = baseline;
+                UnityEngine.Object.Destroy(owned);
+            }
+            owner = null;
+            baseline = null;
+            owned = null;
+        }
+
+        private void OnDisable() { if (pooled) Release(); }
+        private void OnDestroy() { Release(); }
+    }
+
     // R10（计划 13.5 / 用户报告）：**非主机侧的敌人没有中毒表现**。
     //
     // 反例（`r1-20260917-220642-199`，T06-01 四端，同一具被毒水 DOT 打着的敌人）：
@@ -546,19 +601,19 @@ namespace EtgMultiplayer
                             independent.TryGetValue(actor.specRigidbody.PixelColliders[kv.Value.hitCollider], out kv.Value.targetSprite);
                     }
                     actor.OverrideColorOverridden = true;
-                    List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
-                    for (int index = -1; index < bodies.Count; index++)
-                    {
-                        tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
-                        if (!kv.Value.independent || sprite == kv.Value.targetSprite)
-                            AddEnemyFlashSprite(actor, kv.Value, sprite, false);
-                    }
                 }
                 else kv.Value.elapsed += BraveTime.DeltaTime;
                 if (kv.Value.elapsed < EnemyFlashSeconds)
                 {
                     try
                     {
+                        List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
+                        for (int index = -1; index < bodies.Count; index++)
+                        {
+                            tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
+                            if (!kv.Value.independent || sprite == kv.Value.targetSprite)
+                                AddEnemyFlashSprite(actor, kv.Value, sprite, false);
+                        }
                         float t = 1f - kv.Value.elapsed / EnemyFlashSeconds;
                         foreach (Material material in kv.Value.materials)
                             if (material != null)
@@ -588,10 +643,12 @@ namespace EtgMultiplayer
         private static void AddEnemyFlashSprite(AIActor actor, EnemyFlashState flash, tk2dBaseSprite sprite, bool registered)
         {
             if (sprite == null || sprite.renderer == null) return;
-            Material material = sprite.renderer.material;
+            Material material = sprite.renderer.sharedMaterial;
             if (material == null || flash.materials.Contains(material)) return;
             if (sprite == actor.sprite || (registered && material.HasProperty("_OverrideColor")))
                 sprite.usesOverrideMaterial = true;
+            material = OwnedPresentationMaterial.Get(sprite.renderer);
+            if (material == null || flash.materials.Contains(material)) return;
             flash.materials.Add(material);
             if (material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"))
             {
@@ -606,7 +663,7 @@ namespace EtgMultiplayer
             {
                 tk2dSprite outline = outlines[index];
                 if (outline == null || outline.renderer == null) continue;
-                Material outlineMaterial = outline.renderer.material;
+                Material outlineMaterial = OwnedPresentationMaterial.Get(outline.renderer);
                 if (outlineMaterial == null || flash.outlines.Contains(outlineMaterial)) continue;
                 Color source = outlineMaterial.GetColor("_OverrideColor");
                 flash.outlines.Add(outlineMaterial);
@@ -648,11 +705,13 @@ namespace EtgMultiplayer
                 && !flash.clampedMaterials.Contains(sprite.renderer.sharedMaterial))
                 flash.clampedMaterials.Add(sprite.renderer.sharedMaterial);
             float progress = 1f - flash.elapsed / EnemyFlashSeconds;
-            sprite.renderer.material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, progress));
+            Material bodyMaterial = OwnedPresentationMaterial.Get(sprite.renderer);
+            if (bodyMaterial != null)
+                bodyMaterial.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, progress));
             foreach (tk2dSprite outline in SpriteOutlineManager.GetOutlineSprites(sprite))
             {
                 if (outline == null || outline.renderer == null) continue;
-                Material material = outline.renderer.material;
+                Material material = outline.renderer.sharedMaterial;
                 int index = flash.outlines.IndexOf(material);
                 if (index >= 0)
                     material.SetColor("_OverrideColor", Color.Lerp(flash.outlineColors[index], Color.white, progress));
@@ -680,9 +739,9 @@ namespace EtgMultiplayer
                 if (flash.independent && sprite != flash.targetSprite) continue;
                 if (index >= 0 && sprite == actor.sprite) continue;
                 if (sprite == null || sprite.renderer == null) continue;
-                Material material = sprite.renderer.material;
+                Material material = sprite.renderer.sharedMaterial;
                 if (material != null && material.HasProperty("_OverrideColor") && !flash.materials.Contains(material))
-                    material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                    OwnedPresentationMaterial.Get(sprite.renderer).SetColor("_OverrideColor", actor.CurrentOverrideColor);
             }
             for (int index = 0; index < flash.outlines.Count; index++)
                 if (flash.outlines[index] != null) flash.outlines[index].SetColor("_OverrideColor", flash.outlineColors[index]);
@@ -743,7 +802,10 @@ namespace EtgMultiplayer
             BossChildren children;
             if (!actor.OverrideColorOverridden && bossChildren.TryGetValue(id, out children))
                 foreach (BossChildView part in children.statusViews)
-                    part.sprite.renderer.material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                {
+                    Material material = OwnedPresentationMaterial.Get(part.sprite.renderer);
+                    if (material != null) material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                }
             // R10/R11（用户报告「怪物死亡的粒子特效在非主机端不渲染」）：状态效果**自己挂在身上**的
             // VFX（`GameActorEffect.OverheadVFX`）也是同一条道理——接收端不跑 effect，所以它从来没被
             // 建出来过（实测 `r1-20260918-021211-888`：毒死时主机有 `VFX_Poison_Status`，
@@ -1219,10 +1281,11 @@ namespace EtgMultiplayer
                     tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
                     if (index >= 0 && sprite == actor.sprite) continue;
                     if (sprite == null || sprite.renderer == null) continue;
-                    Material material = sprite.renderer.material;
+                    Material material = sprite.renderer.sharedMaterial;
                     if (material == null || !material.HasProperty("_OverrideColor")) continue;
                     sprite.usesOverrideMaterial = true;
-                    material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                    material = OwnedPresentationMaterial.Get(sprite.renderer);
+                    if (material != null) material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
                 }
                 enemyStatusSyncs++;
             }

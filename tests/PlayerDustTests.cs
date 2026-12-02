@@ -9,7 +9,8 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public class Object { }
+    public class Object { public static void Destroy(Object value) { } }
+    public class MonoBehaviour : Object { }
     public class Transform { public Vector3 position; }
     public class GameObject : Object
     {
@@ -17,8 +18,15 @@ namespace UnityEngine
         public readonly tk2dSprite sprite;
         public PlayerController player;
         public string Name;
+        private readonly Dictionary<Type, object> components = new Dictionary<Type, object>();
         public GameObject() { sprite = new tk2dSprite(this); }
-        public T GetComponent<T>() where T : class { return typeof(T) == typeof(PlayerController) ? player as T : sprite as T; }
+        public T GetComponent<T>() where T : class
+        {
+            object value;
+            if (components.TryGetValue(typeof(T), out value)) return value as T;
+            return typeof(T) == typeof(PlayerController) ? player as T : sprite as T;
+        }
+        public T AddComponent<T>() where T : class, new() { T value = new T(); components.Add(typeof(T),value); return value; }
     }
     public struct Vector2
     {
@@ -38,13 +46,21 @@ namespace UnityEngine
         public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; }
         public static readonly Color clear = new Color();
     }
-    public class Material
+    public class Material : Object
     {
         public Color Color;
+        public Material() { }
+        public Material(Material source) { Color = source.Color; }
         public void SetColor(string name, Color color) { Color = color; }
         public Color GetColor(string name) { return Color; }
     }
-    public class Renderer { public readonly Material material = new Material(); }
+    public class Renderer
+    {
+        public GameObject gameObject;
+        public Material sharedMaterial = new Material();
+        public Material material { get { return sharedMaterial; } }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+    }
 }
 public class tk2dBaseSprite
 {
@@ -55,15 +71,18 @@ public class tk2dBaseSprite
     public readonly Renderer renderer = new Renderer();
     public bool FlipX, FlipY;
     public float HeightOffGround = 0.75f;
-    public tk2dBaseSprite(GameObject owner) { gameObject = owner; }
+    public tk2dBaseSprite(GameObject owner) { gameObject = owner; renderer.gameObject = owner; }
     public void UpdateZDepth() { Vector3 position = transform.position; position.z = position.y - HeightOffGround; transform.position = position; }
 }
 public class tk2dSprite : tk2dBaseSprite { public tk2dSprite(GameObject owner) : base(owner) { } }
 public enum PlayableCharacters { Pilot, Convict, Robot, Ninja, Cosmonaut, Soldier, Guide, CoopCultist, Bullet, Eevee, Gunslinger }
+namespace Dungeonator
+{
 public class Dungeon
 {
     public readonly DustUpVFX dungeonDustups = new DustUpVFX();
     public readonly SharedDungeonSettings sharedSettingsPrefab = new SharedDungeonSettings();
+}
 }
 public class SharedDungeonSettings
 {
@@ -71,7 +90,7 @@ public class SharedDungeonSettings
     public GameObject additionalWebDustup = new GameObject { Name = "web" };
     public GameObject additionalTableDustup = new GameObject { Name = "table" };
 }
-public class GameManager { public static GameManager Instance; public PlayerController PrimaryPlayer; public Dungeon Dungeon = new Dungeon(); }
+public class GameManager { public static GameManager Instance; public static bool HasInstance { get { return Instance != null; } } public PlayerController PrimaryPlayer; public Dungeonator.Dungeon Dungeon = new Dungeonator.Dungeon(); }
 public static class ResourceCache
 {
     public static readonly GameObject Ghost = new GameObject { Name = "ghost" }, Rat = new GameObject { Name = "rat" };
@@ -233,7 +252,8 @@ namespace EtgMultiplayer
                 && read.Slot == 2 && read.X == 2 && read.Height == 0.75f && read.Alpha == 0.6f, "wire-roundtrip");
             foreach (int offset in new[] { 0, 4, 5, 6, 7, 8, 12, 13, 14, 15 })
             {
-                byte[] invalid = (byte[])packet.Clone(); invalid[offset] = offset == 8 ? (byte)0 : (byte)255;
+                byte[] invalid = (byte[])packet.Clone();
+                invalid[offset] = offset == 7 ? (byte)(packet[offset] ^ 1) : offset == 8 ? (byte)0 : (byte)255;
                 Check(!PlayerDustWire.Valid(invalid, ProtocolRevision), "wire-invalid-" + offset);
             }
             foreach (int offset in Enumerable.Range(0, 8).Select(index => 16 + index * 4))

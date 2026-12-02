@@ -25,6 +25,7 @@ $inputs = @(
     (Join-Path $FloorSource 'EtgMultiplayerFloors.cs'),
     (Join-Path $FloorSource 'EtgMultiplayerBossRushFloors.cs'),
     (Join-Path $FloorSource 'BossRushRoutes.cs'),
+    (Join-Path $common 'EtgMultiplayerCompatCustomFloor.cs'),
     (Join-Path $FloorSource 'EtgMultiplayerFloorTransitionTrace.cs'),
     (Join-Path $common 'EtgMultiplayerLayoutBarrier.cs'),
     (Join-Path $common 'EtgMultiplayerGenerationAuthority.cs'),
@@ -34,7 +35,8 @@ $inputs = @(
     (Join-Path $common 'EtgMultiplayerLobbyRules.cs'),
     (Join-Path $common 'EtgMultiplayerMod.cs'),
     $nativeInput,
-    (Join-Path $PSScriptRoot 'FloorReadinessProductRegression.cs'), $PSCommandPath)
+    (Join-Path $PSScriptRoot 'FloorReadinessProductRegression.cs'),
+    (Join-Path $PSScriptRoot 'FloorLoadFixtureHooks.cs'), $PSCommandPath)
 if ($DeadlineProbe) { $inputs += Join-Path $PSScriptRoot 'FloorDeadlineTests.cs' }
 $manifest = foreach ($inputPath in $inputs) {
     $target = Join-Path $Out (Split-Path -Leaf $inputPath)
@@ -65,6 +67,15 @@ if (-not $revision) { throw 'Current protocol revision not found.' }
 $declarations = $floors.Substring($floors.IndexOf('private const byte MsgFloorDescriptor'),
     $floors.IndexOf('private void InstallFloorHooks') - $floors.IndexOf('private const byte MsgFloorDescriptor'))
 $parts = @($declarations)
+$floorFinalizer = $floors.Contains('public static Exception NativeFloorLoadFinalizer(')
+if ($floorFinalizer) { $parts += Extract $floors 'public static Exception NativeFloorLoadFinalizer(' }
+$deferredAdmission = $floors.Contains('private void TickRecoveryFloor(')
+if ($deferredAdmission) {
+    foreach ($anchor in @('private void QueueRecoveryFloor(', 'private void TickRecoveryFloor(', 'private void ApplyRecoveryFloor(')) {
+        $parts += Extract $floors $anchor
+    }
+}
+if ($floors.Contains('internal static class FloorWindowState')) { $parts += Extract $floors 'internal static class FloorWindowState' }
 foreach ($anchor in @(
     'public static bool ClientDelayedFloorGuard(', 'public static bool LoadCustomLevelHook(',
     'public static void LoadCustomLevelPostfix(', 'private FloorDescriptor DescribeNativeDestination(',
@@ -90,6 +101,7 @@ foreach ($anchor in @('private bool HostEarlyFloorDescriptorAllowed(', 'private 
 # New private gates live in the same owned product file, not an algorithm copied to the fixture.
 foreach ($anchor in @('private static bool NativeFloorDestinationMatches(',
     'private bool ExplicitFloorRecoveryReady(',
+    'private bool ClientFloorEstablished(',
     'private void ReleaseNetworkRestartInput(', 'private void BeginClientFloorWait(',
     'private bool ClientFloorWaitMatches(', 'private bool ClientFloorWaitExpired(',
     'private bool ClientFloorWaitAllowsReady(', 'private void FailClientFloorWait(')) {
@@ -102,6 +114,9 @@ foreach ($anchor in @('private uint LocalLayoutHash(', 'private void WriteLayout
     $parts += Extract $layout $anchor
 }
 $parts += Extract $reconnect 'private static bool NativePlayerInputReady('
+foreach ($anchor in @('private bool IsPastSceneCutsceneScene(', 'private static bool PlayerHasOnlyInputOverride(')) {
+    if ($reconnect.Contains($anchor)) { $parts += Extract $reconnect $anchor }
+}
 if ($RecoveryProbe) {
     $mod = [IO.File]::ReadAllText((Join-Path $Out 'EtgMultiplayerMod.cs'))
     $parts += Extract $mod 'private bool RecoveryBaselineReady('
@@ -109,11 +124,15 @@ if ($RecoveryProbe) {
 foreach ($anchor in @('private static bool IsCompleteGenAuthorityPacket(', 'private void HandleGenAuthorityChunk(',
     'private static byte[] ComputeGenAuthSha256(', 'private bool ClientGenAuthorityReadyForFloor(',
     'private bool ClientGenAuthorityPendingForFloor(')) { $parts += Extract $gen $anchor }
+if ($gen.Contains('private static bool IsCompleteGenAuthorityPacketRange(')) {
+    $parts += Extract $gen 'private static bool IsCompleteGenAuthorityPacketRange('
+}
 $generated = @'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
+using Dungeonator;
 using UnityEngine;
 using HarmonyLib;
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
@@ -129,10 +148,13 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $compileSources = @(
     (Join-Path $Out 'FloorProductPaths.cs'), (Join-Path $Out 'NativeRouteBoundary.cs'),
     (Join-Path $Out 'EtgMultiplayerBossRushFloors.cs'), (Join-Path $Out 'BossRushRoutes.cs'),
+    (Join-Path $Out 'EtgMultiplayerCompatCustomFloor.cs'),
     (Join-Path $Out 'EtgMultiplayerFloorTransitionTrace.cs'), (Join-Path $Out 'EtgMultiplayerLobbyRules.cs'),
     (Join-Path $Out 'EtgMultiplayerReadinessPolicy.cs'),
-    (Join-Path $Out 'FloorReadinessProductRegression.cs'))
-$defines = @()
+    (Join-Path $Out 'FloorReadinessProductRegression.cs'), (Join-Path $Out 'FloorLoadFixtureHooks.cs'))
+$defines = @('FLOOR_READINESS_FIXTURE_BOUNDARIES')
+if ($deferredAdmission) { $defines += 'DEFERRED_FIXTURE_FLOOR_ADMISSION' }
+if ($floorFinalizer) { $defines += 'NATIVE_FLOOR_FINALIZER' }
 if ($RecoveryProbe) { $defines += 'RECOVERY_FLOOR_INTEGRATION' }
 if ($DeadlineProbe) {
     $defines += 'FLOOR_DEADLINE_PROBE'

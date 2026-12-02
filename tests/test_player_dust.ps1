@@ -1,8 +1,8 @@
-param([string]$OutputDirectory = '', [string]$SourceDirectory = '')
+param([string]$OutputDirectory = '', [string]$SourceDirectory = '', [string]$GameDirectory = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$game = Split-Path -Parent $project
+$game = if ($GameDirectory) { (Resolve-Path -LiteralPath $GameDirectory).Path } else { Split-Path -Parent $project }
 if (!$SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $SourceDirectory = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $protocolSource = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'))
@@ -25,10 +25,15 @@ foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.
     Copy-Item -LiteralPath (Join-Path $game ('BepInEx/core/' + $name)) -Destination $scratch
 }
 $product = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerPlayerDust.cs'))
+$owned = [regex]::Match([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyStatus.cs')),
+    '(?ms)^    internal sealed class OwnedPresentationMaterial\b.*?^    \}').Value
+if ($product.Contains('OwnedPresentationMaterial.') -and !$owned) { throw 'Missing real material ownership' }
+if ($owned) { $product += "`nnamespace EtgMultiplayer { $owned }" }
+$waterAnchor = if ($owned) { 'color = material.GetColor("_OverrideColor");' } else { 'color = sprite.renderer.material.GetColor("_OverrideColor");' }
 $variants = @(
     @{ name = 'none'; anchor = ''; replacement = ''; expected = '' },
     @{ name = 'drop-capture'; anchor = '!plugin.LocalVitalsReady()'; replacement = 'plugin.LocalVitalsReady()'; expected = '^FAIL capture-' },
-    @{ name = 'drop-water-color'; anchor = 'color = sprite.renderer.material.GetColor("_OverrideColor");'; replacement = ''; expected = '^FAIL capture-water-' },
+    @{ name = 'drop-water-color'; anchor = $waterAnchor; replacement = ''; expected = '^FAIL capture-water-' },
     @{ name = 'drop-flip'; anchor = 'sprite.FlipX = (value.Flags & PlayerDustWire.FlipX) != 0;'; replacement = ''; expected = '^FAIL replay-roll-' },
     @{ name = 'drop-pool'; anchor = '(value.Flags & PlayerDustWire.IgnorePools) != 0);'; replacement = 'false);'; expected = '^FAIL replay-original-resource-pool-' },
     @{ name = 'echo-owner'; anchor = 'if (value.Slot != mySlot) ReplayPlayerDust(value);'; replacement = 'ReplayPlayerDust(value);'; expected = '^FAIL downlink-owner-' }

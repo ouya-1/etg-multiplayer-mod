@@ -29,7 +29,6 @@ namespace EtgMultiplayer
         public readonly List<string> fixtureLogs = new List<string>();
         private void LogBoth(string message) { fixtureLogs.Add(message); }
         private const float PeerTimeout = 30;
-        private int myFloor = 2;
         private PeerHandle manualPeer = new PeerHandle { id = 1 };
         private sealed class Peer
         {

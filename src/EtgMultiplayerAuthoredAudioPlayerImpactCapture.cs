@@ -52,11 +52,6 @@ namespace EtgMultiplayer
         private long playerImpactSendQueueFull, playerImpactSendStale, playerImpactSendOriginChange;
         private long playerImpactCaptureTicks;
         private static bool playerImpactHooksReady, playerImpactCaptureReady;
-        private static Type playerImpactProjectileType, playerImpactGameManagerType;
-        private static PropertyInfo playerImpactProjectileOwnerProperty;
-        private static PropertyInfo playerImpactManagerInstanceProperty, playerImpactManagerPrimaryProperty;
-        private static FieldInfo playerImpactManagerInstanceField, playerImpactManagerPrimaryField;
-        private static MethodInfo playerImpactGameObjectGetComponentType;
         // 自有等价 playback-depth 守卫（O-v3-1：不引用 Capture.cs 私有符号）。
         [ThreadStatic] private static int playerImpactNativePlaybackDepth;
 
@@ -71,30 +66,6 @@ namespace EtgMultiplayer
                     new Type[] { typeof(string), typeof(GameObject) });
                 if (post == null || !post.IsStatic || post.ReturnType != typeof(uint))
                     throw new MissingMemberException("AkSoundEngine.PostEvent(string,GameObject)");
-                playerImpactProjectileType = AccessTools.TypeByName("Projectile");
-                playerImpactGameManagerType = AccessTools.TypeByName("GameManager");
-                if (playerImpactProjectileType == null || playerImpactGameManagerType == null)
-                    throw new MissingMemberException("Projectile/GameManager type");
-                playerImpactProjectileOwnerProperty = playerImpactProjectileType.GetProperty("Owner",
-                    BindingFlags.Public | BindingFlags.Instance);
-                playerImpactGameObjectGetComponentType = typeof(GameObject).GetMethod("GetComponent",
-                    new Type[] { typeof(Type) });
-                if (playerImpactProjectileOwnerProperty == null || playerImpactGameObjectGetComponentType == null)
-                    throw new MissingMemberException("Projectile.Owner/GameObject.GetComponent(Type)");
-                playerImpactManagerInstanceProperty = playerImpactGameManagerType.GetProperty("Instance",
-                    BindingFlags.Public | BindingFlags.Static);
-                playerImpactManagerInstanceField = playerImpactGameManagerType.GetField("Instance",
-                    BindingFlags.Public | BindingFlags.Static);
-                playerImpactManagerPrimaryProperty = playerImpactGameManagerType.GetProperty("PrimaryPlayer",
-                    BindingFlags.Public | BindingFlags.Instance);
-                playerImpactManagerPrimaryField = playerImpactGameManagerType.GetField("PrimaryPlayer",
-                    BindingFlags.Public | BindingFlags.Instance);
-                if ((playerImpactManagerInstanceProperty == null && playerImpactManagerInstanceField == null)
-                    || (playerImpactManagerPrimaryProperty == null && playerImpactManagerPrimaryField == null))
-                    throw new MissingMemberException("GameManager.Instance/PrimaryPlayer");
-                if (typeof(EtgMultiplayerPlugin).GetMethod("PlayerImpactAudioPostPrefix",
-                    BindingFlags.Static | BindingFlags.NonPublic) == null)
-                    throw new MissingMemberException("PlayerImpactAudioPostPrefix");
                 Harmony harmony = new Harmony("etgm.player-impact-audio");
                 harmony.Patch(post,
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerImpactAudioPostPrefix"));
@@ -115,7 +86,7 @@ namespace EtgMultiplayer
         }
 
         // Harmony prefix：绝不允许抛异常穿透到原生 PostEvent 调用。
-        private static void PlayerImpactAudioPostPrefix(object[] __args)
+        private static void PlayerImpactAudioPostPrefix(string __0, GameObject __1)
         {
             if (playerImpactNativePlaybackDepth != 0) return;
             EtgMultiplayerPlugin plugin = Instance;
@@ -123,9 +94,8 @@ namespace EtgMultiplayer
             try
             {
                 if (!playerImpactHooksReady || !playerImpactCaptureReady) return;
-                if (__args == null || __args.Length < 2) return;
-                string eventName = __args[0] as string;
-                GameObject emitter = __args[1] as GameObject;
+                string eventName = __0;
+                GameObject emitter = __1;
                 if (emitter == null) return;
                 string token;
                 if (!PlayerImpactAudioWire.TryExtractToken(eventName, out token))
@@ -134,12 +104,11 @@ namespace EtgMultiplayer
                     return;
                 }
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
-                object projectile = playerImpactGameObjectGetComponentType.Invoke(emitter,
-                    new object[] { playerImpactProjectileType });
+                Projectile projectile = emitter.GetComponent<Projectile>();
                 if (projectile == null) return;
-                object owner = playerImpactProjectileOwnerProperty.GetValue(projectile, null);
-                object primary = plugin.PlayerImpactPrimaryPlayer();
-                if (owner == null || primary == null || !object.ReferenceEquals(owner, primary))
+                GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+                PlayerController primary = manager == null ? null : manager.PrimaryPlayer;
+                if (primary == null || !object.ReferenceEquals(projectile.Owner, primary))
                 {
                     plugin.playerImpactOwnerRejected++;
                     return;
@@ -152,29 +121,6 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin failed = Instance;
                 if (failed != null) failed.playerImpactCaptureFailures++;
             }
-        }
-
-        private object PlayerImpactPrimaryPlayer()
-        {
-            object manager = null;
-            try
-            {
-                if (playerImpactManagerInstanceProperty != null)
-                    manager = playerImpactManagerInstanceProperty.GetValue(null, null);
-                else if (playerImpactManagerInstanceField != null)
-                    manager = playerImpactManagerInstanceField.GetValue(null);
-            }
-            catch (Exception) { return null; }
-            if (manager == null) return null;
-            try
-            {
-                if (playerImpactManagerPrimaryProperty != null)
-                    return playerImpactManagerPrimaryProperty.GetValue(manager, null);
-                if (playerImpactManagerPrimaryField != null)
-                    return playerImpactManagerPrimaryField.GetValue(manager);
-            }
-            catch (Exception) { }
-            return null;
         }
 
         // 发送侧 origin 世代：session/wire/epoch/floor/slot 变更 → generation+1 并清空发送队列+流表。
@@ -211,7 +157,7 @@ namespace EtgMultiplayer
             if (dropped > 0) playerImpactSendOriginChange += dropped;
         }
 
-        private void PlayerImpactCaptureImpact(string token, GameObject emitter, object projectile)
+        private void PlayerImpactCaptureImpact(string token, GameObject emitter, Projectile projectile)
         {
             if (!PlayerImpactRefreshOrigin())
             {
@@ -250,12 +196,10 @@ namespace EtgMultiplayer
             playerImpactCaptured++;
         }
 
-        private PlayerImpactStream PlayerImpactStreamFor(object projectile)
+        private PlayerImpactStream PlayerImpactStreamFor(Projectile projectile)
         {
-            UnityEngine.Object key = projectile as UnityEngine.Object;
-            if (key == null) return null;
             PlayerImpactStream stream;
-            if (playerImpactStreams.TryGetValue(key, out stream))
+            if (playerImpactStreams.TryGetValue(projectile, out stream))
             {
                 stream.lastSeen = Time.unscaledTime;
                 return stream;
@@ -268,9 +212,9 @@ namespace EtgMultiplayer
             }
             stream = new PlayerImpactStream();
             stream.shotId = ++playerImpactNextShotId;
-            stream.projectile = key;
+            stream.projectile = projectile;
             stream.lastSeen = Time.unscaledTime;
-            playerImpactStreams[key] = stream;
+            playerImpactStreams[projectile] = stream;
             return stream;
         }
 

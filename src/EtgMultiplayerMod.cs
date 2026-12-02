@@ -6432,6 +6432,20 @@ namespace EtgMultiplayer
             ClearGoopState();
             // P3-1: queued death-descriptor retransmissions name the floor's enemies.
             ClearDeathDescriptorResends();
+            playerProjectileTargets.Clear();
+            playerMeleeTargets.Clear();
+            companionTargets.Clear();
+            clientItemReplicaTargets.Clear();
+            occDiagRoomBlack.Clear();
+            occDiagRoomMapped.Clear();
+            occDiagRooms.Clear();
+            roomEventsLogged.Clear();
+            enemyBodyDiagReported.Clear();
+            viewportRejectLogAt.Clear();
+            viewportGateLogAt.Clear();
+            environmentLogLast.Clear();
+            chestCarryLogLast.Clear();
+            environmentLogSuppressed = chestCarryLogSuppressed = 0;
         }
 
         // 两端层号不一致持续了多久（迟滞用；层号一致时清零）。键 = `Peer.assignedSlot`。

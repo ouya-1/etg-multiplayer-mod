@@ -4,15 +4,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
-namespace EtgMultiplayer
-{
-    public partial class EtgMultiplayerPlugin
-    {
-        // The client capture fixture needs the real assigned-slot input; mirror the product byte.
-        private byte mySlot;
-    }
-}
-
 // #257 lane 257-a1: offline residual-variant contracts for the #220 authored-audio gun/duck
 // channel. These tests drive the product capture/transport/playback partials that are compiled
 // into this fixture; they never start Unity, Wwise or the game. A missing capture capability is

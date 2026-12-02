@@ -131,8 +131,12 @@ namespace EtgMultiplayer
                 Color color = Color.clear;
                 if (capture.Kind == PlayerDustKind.Water)
                 {
-                    flags |= PlayerDustWire.WaterColor;
-                    color = sprite.renderer.material.GetColor("_OverrideColor");
+                    Material material = sprite.renderer != null ? sprite.renderer.sharedMaterial : null;
+                    if (material != null)
+                    {
+                        flags |= PlayerDustWire.WaterColor;
+                        color = material.GetColor("_OverrideColor");
+                    }
                 }
                 if (++plugin.playerDustSequence == 0) ++plugin.playerDustSequence;
                 PlayerDustEvent value = new PlayerDustEvent { Kind = capture.Kind, Slot = plugin.IsClient ? plugin.mySlot : (byte)0,
@@ -213,10 +217,11 @@ namespace EtgMultiplayer
             sprite.FlipX = (value.Flags & PlayerDustWire.FlipX) != 0;
             sprite.FlipY = (value.Flags & PlayerDustWire.FlipY) != 0;
             sprite.HeightOffGround = value.Height;
-            if ((value.Flags & PlayerDustWire.WaterColor) != 0 && sprite.renderer != null && sprite.renderer.material != null)
+            if ((value.Flags & PlayerDustWire.WaterColor) != 0 && sprite.renderer != null && sprite.renderer.sharedMaterial != null)
             {
                 sprite.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE;
-                sprite.renderer.material.SetColor("_OverrideColor", new Color(value.Red, value.Green, value.Blue, value.Alpha));
+                Material material = OwnedPresentationMaterial.Get(sprite.renderer, true);
+                if (material != null) material.SetColor("_OverrideColor", new Color(value.Red, value.Green, value.Blue, value.Alpha));
             }
         }
     }

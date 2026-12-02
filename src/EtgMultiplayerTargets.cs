@@ -371,6 +371,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<AIActor, SpeculativeRigidbody> entry in networkEnemyTargets)
                 if (entry.Key != null && entry.Key.OverrideTarget == entry.Value) entry.Key.OverrideTarget = null;
             networkEnemyTargets.Clear();
+            targetDropLogged.Clear();
             foreach (SpeculativeRigidbody body in remoteTargetBodies.Values)
                 if (body != null)
                 {

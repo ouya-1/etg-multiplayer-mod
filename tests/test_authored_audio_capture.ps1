@@ -50,6 +50,8 @@ $sources += Join-Path $inputs.FullName 'AuthoredAudioQuarantineTests.cs'
 $sources += Join-Path $inputs.FullName 'AuthoredAudioListenerTests.cs'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioOrderTests.cs') -Destination $inputs.FullName
 $sources += Join-Path $inputs.FullName 'AuthoredAudioOrderTests.cs'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioPlaybackNativeFixture.cs') -Destination $inputs.FullName
+$sources += Join-Path $inputs.FullName 'AuthoredAudioPlaybackNativeFixture.cs'
 if ($Journal) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioJournalTests.cs') -Destination $inputs.FullName
     $sources += Join-Path $inputs.FullName 'AuthoredAudioJournalTests.cs'
@@ -79,8 +81,6 @@ if ($Transport) {
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioTransportTests.cs') -Destination $inputs.FullName
     $sources += Join-Path $inputs.FullName 'AuthoredAudioTransportTests.cs'
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioPlaybackNativeFixture.cs') -Destination $inputs.FullName
-    $sources += Join-Path $inputs.FullName 'AuthoredAudioPlaybackNativeFixture.cs'
 }
 if ($Playback) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioPlaybackTests.cs') -Destination $inputs.FullName

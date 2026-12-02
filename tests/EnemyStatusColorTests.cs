@@ -15,9 +15,19 @@ namespace UnityEngine
         { t=Math.Max(0,Math.Min(1,t));return new Color(x.r+(y.r-x.r)*t,x.g+(y.g-x.g)*t,x.b+(y.b-x.b)*t,x.a+(y.a-x.a)*t); }
     }
     public static class Time { public static float unscaledTime; }
-    public sealed class Material
+    public class Object { public bool Destroyed; public static void Destroy(Object value) { value.Destroyed = true; } }
+    public class MonoBehaviour : Object { }
+    public class GameObject
+    {
+        private readonly Dictionary<Type,object> components = new Dictionary<Type,object>();
+        public T GetComponent<T>() where T : class { object value; return components.TryGetValue(typeof(T),out value) ? value as T : null; }
+        public T AddComponent<T>() where T : class,new() { T value = new T(); components.Add(typeof(T),value); return value; }
+    }
+    public sealed class Material : Object
     {
         public Color color; public int writes;
+        public Material() { }
+        public Material(Material source) { color = source.color; }
         public Color GetColor(string name) { return color; }
         public bool HasProperty(string name) { return name=="_OverrideColor"; }
         public void SetColor(string name,Color value) { color=value; writes++; }
@@ -25,7 +35,13 @@ namespace UnityEngine
         public void EnableKeyword(string name) { }
         public void DisableKeyword(string name) { }
     }
-    public sealed class Renderer { public Material material=new Material(); }
+    public sealed class Renderer
+    {
+        public Material sharedMaterial = new Material();
+        public Material material { get { return sharedMaterial; } }
+        public GameObject gameObject = new GameObject();
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+    }
 }
 namespace HarmonyLib { public static class AccessTools { public static FieldInfo Field(Type t,string n) { return t.GetField(n,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic); } } }
 public static class BraveTime { public static float DeltaTime; }
@@ -152,6 +168,27 @@ namespace EtgMultiplayer
                 "new flash ends on the resumed 40ms frame");
         }
         public static int Main()
-        { ReadStable();FlashTimeline();FlashVariableDelta();Console.WriteLine("STATUS_COLOR checks="+checks+" failures="+failures+" native=not-run");return failures==0?0:1; }
+        {
+            ReadStable(); FlashTimeline(); FlashVariableDelta();
+#if OWNED_PRESENTATION_MATERIAL
+            var actor = new AIActor { CurrentOverrideColor = new UnityEngine.Color(0,1,0,1) };
+            var plugin = new EtgMultiplayerPlugin();
+            plugin.enemyStates[1] = new EnemyState { actor=actor };
+            plugin.ReceiveEnemyFlashSequence(1,0); plugin.ReceiveEnemyFlashSequence(1,1);
+            plugin.TickEnemyFlash(.01f);
+            UnityEngine.Material retired = actor.sprite.renderer.sharedMaterial;
+            var next = new UnityEngine.Material { color=new UnityEngine.Color(1,0,0,1) };
+            actor.sprite.renderer.sharedMaterial = next;
+            BraveTime.DeltaTime = .02f; plugin.TickEnemyFlash(.02f);
+            Check(retired.Destroyed && !next.Destroyed && actor.sprite.renderer.sharedMaterial != next
+                && Same(actor.sprite.renderer.sharedMaterial.color,new UnityEngine.Color(.5f,1,.5f,1)),
+                "active flash follows a new animation material and retires only the old owned clone");
+            plugin.TickEnemyFlash(.02f);
+            Check(Same(actor.sprite.renderer.sharedMaterial.color,actor.CurrentOverrideColor)
+                && Same(next.color,new UnityEngine.Color(1,0,0,1)),"restoration does not tint the replacement asset");
+#endif
+            Console.WriteLine("STATUS_COLOR checks="+checks+" failures="+failures+" native=not-run");
+            return failures==0?0:1;
+        }
     }
 }
