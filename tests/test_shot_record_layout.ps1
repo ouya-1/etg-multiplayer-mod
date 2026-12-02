@@ -14,13 +14,17 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $names = 'PlayerShots','PlayerShotLease','PlayerShotProduction','ProjectileWire','AllocA1Pilot','Protocol','ReliableStream','TransportPolicy','ProjectileMotion','NpcOxSourceWire','NpcTutorialWire','BigShotgunWire'
     $fixtures = 'PlayerShotProductionTests','PlayerShotOwnerTransitionTests','PlayerShotWorldChannelTests','PlayerShotMotionTests','PlayerShotProductionAuditTests','ShotRecordLayoutTests'
+    function ReadBaseline([string]$path) {
+        $lines = git -C $project show "${Baseline}:$path"
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read $path at $Baseline" }
+        $lines -join "`n"
+    }
+    $currentModel = Join-Path $PSScriptRoot 'PlayerShotModelTests.cs'
     foreach ($mode in 'baseline','candidate') {
         function Product([string]$name) {
             $path = "src/EtgMultiplayer$name.cs"
             if ($mode -eq 'candidate') { return [IO.File]::ReadAllText((Join-Path $project $path)) }
-            $lines = git -C $project show "${Baseline}:$path"
-            if ($LASTEXITCODE -ne 0) { throw "Cannot read $path at $Baseline" }
-            $lines -join "`n"
+            ReadBaseline $path
         }
         $files = foreach ($name in $names) {
             $path = Join-Path $run.Scratch "$mode-$name.cs"
@@ -43,15 +47,36 @@ try {
         $fixturePaths = @($fixtures | ForEach-Object { Join-Path $PSScriptRoot "$_.cs" })
         $layoutDefine = @()
         if ([IO.File]::ReadAllText((Join-Path $run.Scratch "$mode-Protocol.cs")) -match '\bclass\s+ShotRecordLayout\b') { $layoutDefine += '-define:SHOT_LAYOUT_380' }
-        $methods = foreach ($name in 'IsCompleteWorldEnvelope','HandleWorldEnvelope') {
-            $m = [regex]::Match($world,"(?ms)^        private (?:static )?\w+ $name\(.*?^        \}")
-            if (!$m.Success) { throw "No method $name" }; $m.Value
+        $methods = @(SliceMethod $world 'IsCompleteWorldEnvelope'; SliceMethod $world 'HandleWorldEnvelope')
+        $layoutFixtures = $fixturePaths
+        $worldFiles = @()
+        if ($mode -eq 'candidate') {
+            $layoutFixtures = @($currentModel, (Join-Path $PSScriptRoot 'ShotRecordLayoutTests.cs'))
+            foreach ($name in 'IsCompleteWorldEnvelopeRange','TryReadWorldPayload','TryPrepareWorldEnvelope','DispatchWorldEnvelope','BorrowEnvelopeInnerBuffer') {
+                $methods += SliceMethod $world $name
+            }
+            $validation = Product 'PacketValidation'
+            $methods += SliceMethod $validation 'CopyPacket'
+            $methods += SliceMethod $validation 'TryValidatePacketRange'
+            $shape = SliceMethod $validation 'TryValidatePacketShape'
+            $shotCases = [regex]::Match($shape, '(?s)case MsgProjectileSnapshot:.*?case MsgPlayerShotEnds:.*?return true;')
+            if (!$shotCases.Success) { throw 'Missing shot cases in TryValidatePacketShape' }
+            $methods += $shape.Substring(0, $shape.IndexOf('switch (opcode)')) +
+                "switch (opcode) { $($shotCases.Value) default: return false; } }"
+            $borrow = SliceMethod $world 'CanBorrowEnvelopeInner'
+            $terms = [regex]::Matches($borrow, 'innerType == (?:0x30|0x77|MsgPlayerShotEnds)\b').Value
+            $methods += 'private static bool CanBorrowEnvelopeInner(byte innerType) { return ' + ($terms -join ' || ') + '; }'
+            $coalesce = Join-Path $run.Scratch 'candidate-StateCoalesce.cs'
+            $wire = [regex]::Match((Product 'StateCoalesce'), '(?ms)^    internal static class StateFrameCoalesceWire\r?\n    \{.*?^    \}')
+            if (!$wire.Success) { throw 'Missing StateFrameCoalesceWire' }
+            [IO.File]::WriteAllText($coalesce, "using System; namespace EtgMultiplayer { $($wire.Value) }")
+            $worldFiles += $coalesce
         }
         $part = Join-Path $run.Scratch "$mode-world.cs"
         [IO.File]::WriteAllText($part, "using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($methods -join "`n") + "`n} }")
         $exe = Join-Path $run.Scratch "$mode.exe"
-        $args = @('-nologo','-utf8output','-codepage:65001','-optimize+','-langversion:5','-main:EtgMultiplayer.ShotLayoutRunner',"-out:$exe","-r:$($run.Scratch)/0Harmony.dll",$part,$writer) + $files + $fixturePaths + $layoutDefine
-        if ($mode -eq 'candidate') { $args += '-define:SHORT_RECORDS' }
+        $args = @('-nologo','-utf8output','-codepage:65001','-optimize+','-langversion:5','-main:EtgMultiplayer.ShotLayoutRunner',"-out:$exe","-r:$($run.Scratch)/0Harmony.dll",$part,$writer) + $files + $layoutFixtures + $worldFiles + $layoutDefine
+        if ($mode -eq 'candidate') { $args += '-define:SHORT_RECORDS,CURRENT_SHOT_FIXTURE' }
         if ($reuse) { $args += '-define:PROJECTILE_REUSE' }
         $compiled = Invoke-OfflineFixtureProcess $run $compiler $args "compile-$mode"
         if ($compiled.ExitCode) { throw $compiled.Text }
@@ -65,10 +90,37 @@ try {
         foreach ($suite in 'Production','Model') {
             $oldExe = Join-Path $run.Scratch "$mode-$suite.exe"
             $oldFixtures = @($shim) + @($fixturePaths | Where-Object { $_ -notlike '*ShotRecordLayoutTests.cs' })
+            $entryPoint = @()
             if ($suite -eq 'Model') {
-                $oldFixtures = @(Join-Path $PSScriptRoot 'PlayerShotModelTests.cs')
+                if ($mode -eq 'baseline') {
+                    $modelFixture = Join-Path $run.Scratch 'baseline-PlayerShotModelTests.cs'
+                    [IO.File]::WriteAllText($modelFixture, (ReadBaseline 'tests/PlayerShotModelTests.cs'))
+                    $oldFixtures = @($modelFixture, $shim)
+                } else {
+                    $oldFixtures = @($currentModel)
+                }
+            } elseif ($mode -eq 'candidate') {
+                $productionFixture = Join-Path $PSScriptRoot 'PlayerShotProductionTests.cs'
+                $production = [IO.File]::ReadAllText($productionFixture)
+                $entry = (SliceMethod $production 'Main').Replace('int Main()', 'int RunProductionSuite()')
+                $projected = Join-Path $run.Scratch 'candidate-ProductionTests.cs'
+                [IO.File]::WriteAllText($projected, @"
+using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using UnityEngine;
+namespace EtgMultiplayer {
+    public partial class EtgMultiplayerPlugin {
+        private Func<PeerHandle, SendResult> sendResultForTarget {
+            set { sendPacket = value == null ? (Func<byte[], PeerHandle, SendResult>)null : (data, target) => value(target); }
+        }
+        static partial void RunPlayerShotAdmissionTests();
+$entry
+    }
+    internal static class ShotProductionRunner { public static int Main() { return EtgMultiplayerPlugin.RunProductionSuite(); } }
+}
+"@)
+                $oldFixtures = @($currentModel, $projected) + @($fixturePaths | Where-Object { $_ -notin @($productionFixture, (Join-Path $PSScriptRoot 'ShotRecordLayoutTests.cs')) })
+                $entryPoint = @('-main:EtgMultiplayer.ShotProductionRunner', '-define:SHOT_STATE_DELIVERY')
             }
-            $compiled = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo','-utf8output','-codepage:65001','-optimize+','-langversion:5',"-out:$oldExe","-r:$($run.Scratch)/0Harmony.dll")+$files+$oldFixtures+$layoutDefine) "legacy-compile-$mode-$suite"
+            $compiled = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo','-utf8output','-codepage:65001','-optimize+','-langversion:5',"-out:$oldExe","-r:$($run.Scratch)/0Harmony.dll")+$files+$oldFixtures+$layoutDefine+$entryPoint) "legacy-compile-$mode-$suite"
             if ($compiled.ExitCode) { throw $compiled.Text }
             $old = Invoke-OfflineFixtureProcess $run $oldExe @() "legacy-$mode-$suite"
             ($old.Text -split "`n" | Where-Object {$_ -match '^(FAIL|ERROR|PLAYER-SHOT[- ])'}) | Write-Output

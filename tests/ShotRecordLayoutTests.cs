@@ -102,16 +102,28 @@ namespace EtgMultiplayer
             return saved;
         }
     }
+#if !CURRENT_SHOT_FIXTURE
     // Render sink only; this fixture measures records, not Unity sprite meshes.
     internal sealed class ReplaySpriteMesh { public void Apply(UnityEngine.tk2dBaseSprite sprite, bool flip) { } }
+#endif
     internal class ShotLayoutRunner { public static int Main() { return EtgMultiplayerPlugin.CheckShotLayout(); } }
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgPlayerState = 1, MsgProjectileSnapshot = 0x30, MsgGoopOps = 0x48,
             MsgGoopBaselineBegin = 0x4D, MsgGoopChunk = 0x4E, MsgGoopBaselineEnd = 0x4F, MsgPlayerViewport = 0x7B, MsgEnemyDeath = 0x1A;
         private const byte MsgWorldEnvelope = WireProtocol.MsgWorldEnvelope, MsgEnemyRemove = 0x11;
+#if CURRENT_SHOT_FIXTURE
+        private readonly byte[][] envelopeBorrowBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
+        private readonly StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch =
+            new StateFrameCoalesceWire.CoalescedSubPacket[StateFrameCoalesceWire.MaxSubPackets];
+        private bool TryGetClientWorldSender(PeerHandle source, byte opcode, out Peer connection)
+        { throw new Exception("unexpected coalesced sender lookup"); }
+        private void DispatchStateCoalescedBatch(byte[] packet, PeerHandle source, bool isClient, int count)
+        { throw new Exception("unexpected coalesced dispatch"); }
+#else
         private float replicaPresentationTime = -1f;
         private readonly Dictionary<int,RemoteGunVisual> remoteSecondaryGunVisuals = new Dictionary<int,RemoteGunVisual>();
+#endif
         private const int ProjectileRecordSize = 52;
         private long envelopeRejects, envelopeSessionRejects, wireSessionRejects, envelopeFloorRejects, envSrcMismatch,
             envChunkEpochRejectsEver, envBeginEpochRejectsEver, envEndEpochRejectsEver, envDeathEpochRejectsEver,
