@@ -248,10 +248,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PastSceneBody> pastSceneBodies = new Dictionary<int, PastSceneBody>();
         private readonly HashSet<int> pastSceneEndedBodies = new HashSet<int>();
         private readonly HashSet<GameObject> pastSceneVfxPrefabs = new HashSet<GameObject>();
-        private readonly Dictionary<string, Texture> pastSceneTextures = new Dictionary<string, Texture>();
-        // #619：按 collection 名缓存**成功**的补加载结果；失败不写这张表（#620）。
-        private static readonly Dictionary<string, tk2dSpriteCollectionData> pastSceneCollections =
-            new Dictionary<string, tk2dSpriteCollectionData>();
+        private readonly SceneAssetCache<string, Texture> pastSceneTextures = new SceneAssetCache<string, Texture>();
+        private static readonly SceneAssetCache<string, tk2dSpriteCollectionData> pastSceneCollections =
+            new SceneAssetCache<string, tk2dSpriteCollectionData>();
         private readonly Dictionary<uint, Transform> pastSceneTextAnchors = new Dictionary<uint, Transform>();
         private readonly Dictionary<Transform, uint> hostPastSceneTextIds = new Dictionary<Transform, uint>();
         private readonly Dictionary<Transform, PastSceneWire.Frame> hostPastSceneTexts = new Dictionary<Transform, PastSceneWire.Frame>();
@@ -1820,14 +1819,21 @@ namespace EtgMultiplayer
         // 那些 collection 要到演出时才进内存——实测 w40 它们根本没进来。这里按
         // tk2d 的容器约定 `<...>/<collectionName> data/<collectionName>.prefab`
         // 在所有已加载 bundle 里精确找 prefab，取它身上的 `tk2dSpriteCollectionData`。
-        // #620：失败**不落表**。过去这里先写 `pastSceneCollections[collectionName] = null`
-        // 再去查找，于是「包还没加载」被记成「永远没有」，同一个名字此后整个进程都取不到。
-        // 现在只有成功才写表；失败下次调用会重新走查找，包就绪后自然成功。
         private static tk2dSpriteCollectionData LoadPastSceneCollection(string collectionName)
         {
-            if (collectionName == "") return null;
+            if (string.IsNullOrEmpty(collectionName)) return null;
+            float now = Time.unscaledTime;
             tk2dSpriteCollectionData cached;
-            if (pastSceneCollections.TryGetValue(collectionName, out cached)) return cached;
+            if (pastSceneCollections.TryGet(collectionName, now, out cached)) return cached;
+            cached = FindPastSceneCollection(collectionName);
+            pastSceneCollections.Record(collectionName, cached, now);
+            return cached;
+        }
+
+        private static tk2dSpriteCollectionData FindPastSceneCollection(string collectionName)
+        {
+            foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
+                if (candidate != null && candidate.spriteCollectionName == collectionName) return candidate;
             string suffix = "/" + collectionName.ToLowerInvariant() + ".prefab";
             Dictionary<string, AssetBundle> bundles = (Dictionary<string, AssetBundle>)PastSceneField(typeof(ResourceManager), "LoadedBundles").GetValue(null);
             if (bundles == null) return null;
@@ -1841,7 +1847,6 @@ namespace EtgMultiplayer
                     if (prefab == null) continue;
                     tk2dSpriteCollectionData collection = prefab.GetComponent<tk2dSpriteCollectionData>();
                     if (collection == null) { UnityEngine.Object.Destroy(prefab); continue; }
-                    pastSceneCollections[collectionName] = collection;
                     return collection;
                 }
             }
@@ -1859,11 +1864,7 @@ namespace EtgMultiplayer
                 BraveResources.Load("GungeonPastDiorama");
                 BraveResources.Load("GungeonTruePastDiorama");
                 foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
-                    if (candidate != null && candidate.spriteCollectionName == collectionName)
-                    {
-                        pastSceneCollections[collectionName] = candidate;
-                        return candidate;
-                    }
+                    if (candidate != null && candidate.spriteCollectionName == collectionName) return candidate;
             }
             string host = collectionName == "Timefall_Collection"
                 ? "assets/resourcesbundle/global prefabs/timefallcorpse.prefab"
@@ -1875,19 +1876,17 @@ namespace EtgMultiplayer
                 if (bundle == null || bundle.isStreamedSceneAssetBundle) continue;
                 if (bundle.LoadAsset<GameObject>(host) == null) continue;
                 foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
-                    if (candidate != null && candidate.spriteCollectionName == collectionName)
-                    {
-                        pastSceneCollections[collectionName] = candidate;
-                        return candidate;
-                    }
+                    if (candidate != null && candidate.spriteCollectionName == collectionName) return candidate;
             }
             return null;
         }
 
         private Texture ResolvePastSceneTexture(string name)
         {
+            if (string.IsNullOrEmpty(name)) return null;
+            float now = Time.unscaledTime;
             Texture value;
-            if (pastSceneTextures.TryGetValue(name, out value) && value != null) return value;
+            if (pastSceneTextures.TryGet(name, now, out value)) return value;
             // #619：tk2d 图集纹理**名字不能当身份**。2026-11-08 直读全部 asset bundle：
             //   - 有 303 张 Texture2D 叫 `atlas0`，其中 126 张的容器路径都以
             //     `.../atlas0.png` 结尾，只是目录不同（例如光束那张是
@@ -1903,13 +1902,7 @@ namespace EtgMultiplayer
             // 它们只在 boss / 结局演出真正实例化时才被带进内存，而客机不跑本地导演。
             // `FindObjectsOfTypeAll` 只看已加载对象，所以必须在找不到时按容器路径补加载
             // ——否则结局演出与巨型激光永远拿不到正确图集。
-            // #620：补加载失败不再被缓存（见 `LoadPastSceneCollection`），所以包晚就绪时
-            // 后续每次解析都会重试，直到成功为止。代价是「确实不存在的名字」每次解析都要
-            // 重扫一遍 bundle 资产名；这是刻意接受的，未加放弃阈值。
-            tk2dSpriteCollectionData found = null;
-            foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
-                if (candidate != null && candidate.spriteCollectionName == name) { found = candidate; break; }
-            if (found == null) found = LoadPastSceneCollection(name);
+            tk2dSpriteCollectionData found = LoadPastSceneCollection(name);
             // `materialInsts` 是 `[NonSerialized]`，只有 `Init()` 填得出来
             // （`decompiled/tk2dSpriteCollectionData.cs:392-450`）。客机这边没有精灵
             // 引用过该 collection 时它还是 null——`inst` 是唯一会触发 `Init()` 的
@@ -1924,13 +1917,14 @@ namespace EtgMultiplayer
                 Texture atlas = template != null && template.mainTexture != null
                     ? template.mainTexture
                     : collection.textures != null && collection.textures.Length > 0 ? collection.textures[0] : null;
-                if (atlas != null) { pastSceneTextures[name] = atlas; LogBoth("PAST-SCENE texture resolved: " + name); return atlas; }
+                if (atlas != null) { pastSceneTextures.Record(name, atlas, now); LogBoth("PAST-SCENE texture resolved: " + name); return atlas; }
             }
             BraveResources.Load("Clockhair");
             BraveResources.Load("Global VFX/shatter_mask");
             BraveResources.Load("Global Prefabs/ModTunnel_02");
             foreach (Texture texture in Resources.FindObjectsOfTypeAll<Texture>())
-                if (texture.name == name) { pastSceneTextures[name] = texture; return texture; }
+                if (texture != null && texture.name == name) { pastSceneTextures.Record(name, texture, now); return texture; }
+            pastSceneTextures.Record(name, null, now);
             LogBoth("PAST-SCENE texture unavailable: " + name);
             return null;
         }
@@ -2069,9 +2063,11 @@ namespace EtgMultiplayer
             if (frame.Materials.Length > 1)
             {
                 Material material;
-                if (!pastScenePasses.TryGetValue(1, out material))
+                if (!pastScenePasses.TryGetValue(1, out material) || material == null)
                 {
-                    material = new Material(ShaderCache.Acquire(frame.Materials[1].Shader));
+                    Shader shader = PastSceneVisual.FindLoadedShader(frame.Materials[1].Shader);
+                    if (shader == null) return;
+                    material = new Material(shader);
                     pastScenePasses[1] = material;
                 }
                 PastSceneCapture.ApplyMaterial(material, frame.Materials[1], ResolvePastSceneTexture);
@@ -2096,8 +2092,11 @@ namespace EtgMultiplayer
             Vector3 center = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
             if (pastClockDistortion == null)
             {
-                pastClockDistortion = new Material(ShaderCache.Acquire("Brave/Internal/DistortionWave"));
-                pastClockDesaturation = new Material(ShaderCache.Acquire("Brave/Internal/RadialDesaturateAndDarken"));
+                Shader distortion = PastSceneVisual.FindLoadedShader("Brave/Internal/DistortionWave");
+                Shader desaturation = PastSceneVisual.FindLoadedShader("Brave/Internal/RadialDesaturateAndDarken");
+                if (distortion == null || desaturation == null) return;
+                pastClockDistortion = new Material(distortion);
+                pastClockDesaturation = new Material(desaturation);
                 Pixelator.Instance.RegisterAdditionalRenderPass(pastClockDistortion);
                 Pixelator.Instance.RegisterAdditionalRenderPass(pastClockDesaturation);
             }
@@ -2393,6 +2392,7 @@ namespace EtgMultiplayer
             pastSceneSends.Clear(); pastSceneLatestStates.Clear(); pastSceneEndedViews.Clear();
             pastSceneSampleStates.Clear();
             pastSceneVfxPrefabs.Clear(); pastSceneTextures.Clear(); pastSceneTextAnchors.Clear(); hostPastSceneTextIds.Clear();
+            pastSceneCollections.Clear(); PastSceneVisual.ClearShaderCache();
             hostPastSceneTexts.Clear(); pastSceneShownTexts.Clear(); pastSceneDeferredTargets.Clear();
             pastSceneCameras.Clear(); pastScenePasses.Clear(); pastSceneAssembler.Clear();
             pastSceneTunnels.Clear(); pastSceneTunnelTemplate = null; pastSceneTunnelContainer = null;

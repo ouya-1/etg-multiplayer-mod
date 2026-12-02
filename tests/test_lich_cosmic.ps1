@@ -18,7 +18,7 @@ $pieces.Add($declaration.Value)
 $fields = [regex]::Match($body, '(?ms)^        private readonly Dictionary<int, LichCosmicState> lichCosmics\s*=\s*.*?^        private long lichCosmicSent[^;]*;')
 if (-not $fields.Success) { throw 'Missing LichCosmic fields' }
 $pieces.Add($fields.Value)
-foreach ($name in @('TickLichCosmic','HandleLichCosmic','ApplyPendingLichCosmics','ApplyLichCosmic',
+foreach ($name in @('TickLichCosmic','HandleLichCosmic','ApplyPendingLichCosmics','TryApplyPendingLichCosmic','ApplyLichCosmic',
     'RestoreActiveLichCosmic','RestoreLichCosmicState','RestoreLichCosmic','ClearLichCosmic')) {
     $method = [regex]::Match($body, '(?ms)^        private (?:void|bool) ' + $name + '\([^)]*\)\s*\{.*?^        \}')
     if (-not $method.Success) { throw ('Missing method ' + $name) }
@@ -34,6 +34,7 @@ $stub = Join-Path $run 'WireProtocolStub.cs'
     Set-Content -LiteralPath $stub -Encoding utf8NoBOM
 $exe = Join-Path $run 'LichCosmicTests.exe'
 & $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $wire $generated $fixture $stub `
+    (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs') `
     -r:System.dll -r:System.Core.dll
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_FAILED(LichCosmic)' }
 & $exe

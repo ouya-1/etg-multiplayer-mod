@@ -754,7 +754,7 @@ namespace EtgMultiplayer
             foreach (string name in new string[] { "IgniteGoopCircle", "FreezeGoopCircle", "ElectrifyGoopCircle" })
             {
                 expected++;
-                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name, circleArgs), "GoopTransformPrefix", null))
+                if (PatchGoopCellHook(harmony, AccessTools.Method(manager, name, circleArgs), "GoopTransformCirclePrefix", null))
                     installed++;
             }
             Type[] lineArgs = new Type[] { typeof(Vector2), typeof(Vector2), typeof(float) };
@@ -775,6 +775,7 @@ namespace EtgMultiplayer
             harmony.Patch(addPosition,
                 prefix: new HarmonyMethod(GetType().GetMethod("GoopCausalAddPrefix")),
                 transpiler: new HarmonyMethod(GetType().GetMethod("GoopCausalAddTranspiler")));
+            harmony.Patch(addPosition, transpiler: new HarmonyMethod(GetType().GetMethod("GoopObserveAddTranspiler")));
             MethodInfo removePosition = AccessTools.Method(manager, "RemoveGoopedPosition",
                 new Type[] { typeof(IntVector2) });
             expected++;
@@ -1039,6 +1040,7 @@ namespace EtgMultiplayer
             GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopPrimitiveDepth > 0 || !plugin.goopPrimitiveChanged) return;
             GoopRecord(plugin, __instance, GoopWire.OpCircle, center.x, center.y, radius, 0f, 0f, sourceID,
                 suppressSplashes);
         }
@@ -1049,6 +1051,7 @@ namespace EtgMultiplayer
             GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopPrimitiveDepth > 0 || !plugin.goopPrimitiveChanged) return;
             GoopRecord(plugin, __instance, GoopWire.OpRing, center.x, center.y, minRadius, maxRadius, 0f,
                 sourceID, suppressSplashes);
         }
@@ -1063,6 +1066,7 @@ namespace EtgMultiplayer
             GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopPrimitiveDepth > 0 || !plugin.goopPrimitiveChanged) return;
             GoopRecord(plugin, __instance, GoopWire.OpLine, p1.x, p1.y, p2.x, p2.y, radius, GoopWire.SourceCauseNone, false);
         }
 
@@ -1071,6 +1075,7 @@ namespace EtgMultiplayer
             GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopPrimitiveDepth > 0 || !plugin.goopPrimitiveChanged) return;
             GoopRecord(plugin, __instance, GoopWire.OpRect, min.x, min.y, max.x, max.y, 0f, GoopWire.SourceCauseNone, false);
         }
 
@@ -1080,6 +1085,7 @@ namespace EtgMultiplayer
             GoopPrimitiveExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopPrimitiveDepth > 0 || !plugin.goopPrimitiveChanged) return;
             GoopRecord(plugin, __instance, GoopWire.OpRemoveCircle, center.x, center.y, radius, 0f, 0f, GoopWire.SourceCauseNone, false);
         }
 
@@ -1092,6 +1098,7 @@ namespace EtgMultiplayer
             GoopTransformExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopTransformDepth > 0 || !plugin.goopTransformChanged) return;
             byte kind;
             if (!GoopTransformKind(__originalMethod.Name, out kind))
             {
@@ -1109,6 +1116,7 @@ namespace EtgMultiplayer
             GoopTransformExit();
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
+            if (plugin.goopTransformDepth > 0 || !plugin.goopTransformChanged) return;
             byte kind;
             if (!GoopTransformKind(__originalMethod.Name, out kind))
             {
@@ -1170,7 +1178,11 @@ namespace EtgMultiplayer
         public static void GoopPrimitivePrefix()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.goopPrimitiveDepth++;
+            if (plugin != null)
+            {
+                if (plugin.goopPrimitiveDepth == 0) plugin.goopPrimitiveChanged = false;
+                plugin.goopPrimitiveDepth++;
+            }
         }
 
         public static void GoopPrimitiveExit()
@@ -1191,7 +1203,51 @@ namespace EtgMultiplayer
         public static void GoopTransformPrefix()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.goopTransformDepth++;
+            if (plugin != null)
+            {
+                if (plugin.goopTransformDepth == 0) plugin.goopTransformChanged = false;
+                plugin.goopTransformDepth++;
+            }
+        }
+
+        private bool goopPrimitiveChanged, goopTransformChanged;
+
+        public static void GoopTransformCirclePrefix(DeadlyDeadlyGoopManager __instance,
+            Vector2 __0, float __1, MethodBase __originalMethod)
+        {
+            GoopTransformPrefix();
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!GoopCellAuthorityHost(plugin) || plugin.goopTransformChanged) return;
+            byte kind;
+            if (!GoopTransformKind(__originalMethod.Name, out kind)) return;
+            GoopDefinition definition = __instance == null ? null : __instance.goopDefinition;
+            if (definition == null || (kind == GoopWire.OpIgniteCircle && !definition.CanBeIgnited)
+                || (kind == GoopWire.OpFreezeCircle && !definition.CanBeFrozen)
+                || (kind == GoopWire.OpElectrifyCircle && !definition.CanBeElectrified)) return;
+            System.Collections.IDictionary cells = GoopNativeCells(__instance);
+            if (cells == null) { plugin.goopTransformChanged = true; return; }
+            if (cells.Count == 0) return;
+            float grid = DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
+            int minX = Mathf.CeilToInt((__0.x - __1) / grid), maxX = Mathf.FloorToInt((__0.x + __1) / grid);
+            int minY = Mathf.CeilToInt((__0.y - __1) / grid), maxY = Mathf.FloorToInt((__0.y + __1) / grid);
+            Vector2 center = __0 / grid;
+            float radiusSquared = (__1 / grid) * (__1 / grid);
+            for (int cellX = minX; cellX < maxX; cellX++)
+                for (int cellY = minY; cellY < maxY; cellY++)
+                {
+                    if (kind != GoopWire.OpIgniteCircle
+                        && (new Vector2(cellX, cellY) - center).sqrMagnitude > radiusSquared) continue;
+                    GoopNativeLightCell before;
+                    if (!plugin.GoopNativeTryReadLight(cells, new IntVector2(cellX, cellY), out before)) continue;
+                    bool changes = kind == GoopWire.OpIgniteCircle
+                        ? !before.isOnFire || (definition.ignitionChangesLifetime
+                            && (!before.lifespanOverridden || before.remainingLifespan > definition.ignitedLifetime))
+                        : kind == GoopWire.OpFreezeCircle
+                            ? !before.isFrozen || before.remainingFreezeTimer != definition.freezeLifespan
+                            : !before.isFrozen && before.remainingLifespan >= definition.fadePeriod;
+                    if (changes) plugin.goopTransformChanged = true;
+                    if (changes || kind == GoopWire.OpElectrifyCircle) return;
+                }
         }
 
         public static void GoopTransformExit()
@@ -1220,24 +1276,67 @@ namespace EtgMultiplayer
             plugin.goopAddPointsAuthority = false;
         }
 
-        public static void GoopAddPositionPrefix(DeadlyDeadlyGoopManager __instance, IntVector2 __0, out bool __state)
+        public struct GoopAddObservation
         {
-            __state = false;
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null)
-            {
-                if ((plugin.goopAddPointsDepth > 0 || ReferenceEquals(goopTimedRectScope, __instance))
-                    && __instance != null && GoopMGoopedCellsField != null)
-                {
-                    System.Collections.IDictionary cells = GoopMGoopedCellsField.GetValue(__instance) as System.Collections.IDictionary;
-                    if (cells != null && cells.Contains(__0)) __state = true;
-                }
-                plugin.goopAddPositionDepth++;
-            }
+            internal bool entered, active, created, hasBefore;
+            internal object refreshed;
+            internal GoopNativeAddRefresh before;
         }
 
-        private static readonly FieldInfo GoopMGoopedCellsField =
-            AccessTools.Field(typeof(DeadlyDeadlyGoopManager), "m_goopedCells");
+        private GoopAddObservation goopAddObservation;
+        private static class GoopAddObservationHook { internal static bool installed; }
+
+        public static IEnumerable<CodeInstruction> GoopObserveAddTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            List<CodeInstruction> body = new List<CodeInstruction>(original);
+            FieldInfo cells = AccessTools.Field(typeof(DeadlyDeadlyGoopManager), "m_goopedCells");
+            MethodInfo add = cells == null ? null : cells.FieldType.GetMethod("Add");
+            MethodInfo read = cells == null ? null : cells.FieldType.GetMethod("get_Item");
+            int creation = -1, refresh = -1;
+            for (int index = 0; add != null && read != null && index < body.Count; index++)
+            {
+                if (body[index].Calls(add))
+                {
+                    if (creation >= 0) { creation = -1; break; }
+                    creation = index;
+                }
+                else if (creation >= 0 && refresh < 0 && body[index].Calls(read)) refresh = index;
+            }
+            GoopAddObservationHook.installed = creation >= 0 && refresh > creation;
+            if (!GoopAddObservationHook.installed) return body;
+            Type plugin = typeof(EtgMultiplayerPlugin);
+            body.Insert(refresh + 1, new CodeInstruction(OpCodes.Dup));
+            body.Insert(refresh + 2, new CodeInstruction(OpCodes.Call, AccessTools.Method(plugin, "GoopObserveAddRefresh")));
+            body.Insert(creation + 1, new CodeInstruction(OpCodes.Call, AccessTools.Method(plugin, "GoopObserveAddCreation")));
+            return body;
+        }
+
+        public static void GoopObserveAddCreation()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.goopAddObservation.active) plugin.goopAddObservation.created = true;
+        }
+
+        public static void GoopObserveAddRefresh(object cell)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.goopAddObservation.active) return;
+            plugin.goopAddObservation.refreshed = cell;
+            plugin.goopAddObservation.hasBefore = GoopReadAddRefresh(cell, out plugin.goopAddObservation.before);
+        }
+
+        public static void GoopAddPositionPrefix(DeadlyDeadlyGoopManager __instance, out GoopAddObservation __state)
+        {
+            __state = default(GoopAddObservation);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            __state = plugin.goopAddObservation;
+            __state.entered = true;
+            plugin.goopAddObservation = new GoopAddObservation { active = GoopCellAuthorityHost(plugin)
+                && (plugin.goopPrimitiveDepth > 0 || plugin.goopAddPointsDepth > 0
+                    || ReferenceEquals(goopTimedRectScope, __instance)) };
+            plugin.goopAddPositionDepth++;
+        }
 
         private struct GoopCellRefreshKey : IEquatable<GoopCellRefreshKey>
         {
@@ -1258,6 +1357,8 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<GoopCellRefreshKey, float> goopCellRefreshSentAt =
             new Dictionary<GoopCellRefreshKey, float>();
+        private readonly Queue<KeyValuePair<GoopCellRefreshKey, float>> goopCellRefreshExpiry =
+            new Queue<KeyValuePair<GoopCellRefreshKey, float>>();
         private const float GoopCellRefreshCooldownSeconds = 0.15f;
 
         private bool ShouldThrottleGoopCellRefresh(DeadlyDeadlyGoopManager manager, IntVector2 cell)
@@ -1276,20 +1377,31 @@ namespace EtgMultiplayer
             {
                 return true;
             }
-            if (goopCellRefreshSentAt.Count > 4096) goopCellRefreshSentAt.Clear();
+            while (goopCellRefreshExpiry.Count > 0 && now - goopCellRefreshExpiry.Peek().Value >= GoopCellRefreshCooldownSeconds)
+            {
+                KeyValuePair<GoopCellRefreshKey, float> expired = goopCellRefreshExpiry.Dequeue();
+                float current;
+                if (goopCellRefreshSentAt.TryGetValue(expired.Key, out current) && current == expired.Value)
+                    goopCellRefreshSentAt.Remove(expired.Key);
+            }
             goopCellRefreshSentAt[key] = now;
+            goopCellRefreshExpiry.Enqueue(new KeyValuePair<GoopCellRefreshKey, float>(key, now));
             return false;
         }
 
         public static void GoopAddPositionPostfix(DeadlyDeadlyGoopManager __instance,
-            IntVector2 __0, float __1, bool __2, int __3, int __4, bool __state)
+            IntVector2 __0, float __1, bool __2, int __3, int __4, GoopAddObservation __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null) return;
+            if (plugin == null || !__state.entered) return;
+            GoopAddObservation observation = plugin.goopAddObservation;
+            plugin.goopAddObservation = __state;
             try
             {
                 bool fromAddPoints = plugin.goopAddPointsDepth > 0;
                 bool fromTimedRect = !fromAddPoints && ReferenceEquals(goopTimedRectScope, __instance);
+                if (observation.active && plugin.goopPrimitiveDepth > 0 && !plugin.goopPrimitiveChanged)
+                    plugin.goopPrimitiveChanged = GoopAddChanged(ref observation);
                 if (!fromAddPoints && !fromTimedRect)
                 {
                     // An add reached from one of the five primitives: the area op that made the call
@@ -1303,6 +1415,7 @@ namespace EtgMultiplayer
                     if (!plugin.goopAddPointsAuthority) return;
                 }
                 else if (!GoopCellCaptureGate(plugin)) return;
+                if (!observation.active || !GoopAddChanged(ref observation)) return;
                 plugin.goopNativeCellAdds++;
                 // The module's only AddGoopPoints caller (BasicBeamController::HandleGoopFrame) hands
                 // the native entry the literal (fraction, false, -1, -1).  Anything else is not the
@@ -1322,13 +1435,22 @@ namespace EtgMultiplayer
                     plugin.goopCellAddArgs++;
                     return;
                 }
-                if (__state && plugin.ShouldThrottleGoopCellRefresh(__instance, __0)) return;
+                if (observation.refreshed != null && plugin.ShouldThrottleGoopCellRefresh(__instance, __0)) return;
                 GoopRecordCell(plugin, __instance, GoopWire.OpAddCell, __0.x, __0.y, __1);
             }
             finally
             {
                 if (plugin.goopAddPositionDepth > 0) plugin.goopAddPositionDepth--;
             }
+        }
+
+        private static bool GoopAddChanged(ref GoopAddObservation observation)
+        {
+            if (observation.created || !GoopAddObservationHook.installed) return true;
+            if (observation.refreshed == null) return false;
+            GoopNativeAddRefresh after;
+            return !observation.hasBefore || !GoopReadAddRefresh(observation.refreshed, out after)
+                || !observation.before.SameAs(ref after);
         }
 
         // ② RemoveGoopedPosition: decay/expiry (LateUpdate removes through the List overload, which
@@ -1342,8 +1464,25 @@ namespace EtgMultiplayer
             if (!GoopCellCaptureGate(plugin)) return;
             plugin.goopNativeCellRemoves++;
             if (plugin.goopAddPositionDepth > 0) { plugin.goopCellRmReadd++; return; }
-            if (plugin.goopPrimitiveDepth > 0) { plugin.goopCellRmOp4++; return; }
-            if (plugin.goopForceClearDepth > 0) { plugin.goopCellRmForceClear++; return; }
+            if (plugin.goopPrimitiveDepth > 0)
+            {
+                plugin.goopCellRmOp4++;
+                bool primitiveExists, primitiveOnFire;
+                if (!plugin.goopPrimitiveChanged && (!plugin.GoopNativeCellState(__instance, __0,
+                    out primitiveExists, out primitiveOnFire) || primitiveExists)) plugin.goopPrimitiveChanged = true;
+                return;
+            }
+            if (plugin.goopForceClearDepth > 0)
+            {
+                plugin.goopCellRmForceClear++;
+                if (!plugin.goopForceClearPublishable)
+                {
+                    bool fcExists, fcOnFire;
+                    if (!plugin.GoopNativeCellState(__instance, __0, out fcExists, out fcOnFire) || fcExists)
+                        plugin.goopForceClearPublishable = true;
+                }
+                return;
+            }
             bool exists, onFire;
             if (!plugin.GoopNativeCellState(__instance, __0, out exists, out onFire))
             {
@@ -1378,8 +1517,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
             plugin.goopForceClearDepth++;
-            plugin.goopForceClearPublishable = GoopCellCaptureGate(plugin);
-            if (plugin.goopForceClearPublishable) plugin.goopNativeCellForceClears++;
+            bool allowed = GoopCellCaptureGate(plugin);
+            plugin.goopForceClearPublishable = false;
+            if (allowed) plugin.goopNativeCellForceClears++;
         }
 
         public static void GoopForceClearPostfix(IntVector2 __0)
@@ -2477,6 +2617,7 @@ namespace EtgMultiplayer
         {
             goopCellCreations.Clear();
             goopCellRefreshSentAt.Clear();
+            goopCellRefreshExpiry.Clear();
             // S8 (#253): a floor that ends with holes is *pending*, not failed - the switch happens
             // before the next floor's first tick, and a teardown (session end / lobby) is counted
             // separately so a disconnect is never reported as an unconverged floor.

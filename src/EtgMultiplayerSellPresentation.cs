@@ -215,7 +215,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    if (!pickupOutcomes.ContainsKey(sale.id))
+                    if (!sale.entry.claimed)
                     {
                         foreach (Peer peer in peers.Values)
                             if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) sale.recipients.Add(peer.originBinding);

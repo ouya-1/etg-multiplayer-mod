@@ -19,8 +19,8 @@ foreach($relative in $files) {
     $dest=Join-Path $inputs ([IO.Path]::GetFileName($relative))
     Copy-Item -LiteralPath (Join-Path $project $relative) -Destination $dest
 }
-$envSource=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironment.cs'))
-$colSource=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironmentColumns.cs'))
+$envSource=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironment.cs')).Replace("`r`n","`n")
+$colSource=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironmentColumns.cs')).Replace("`r`n","`n")
 $protocol=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerProtocol.cs'))
 $revision=[regex]::Match($protocol,'public const byte Revision = (\d+);').Groups[1].Value
 if(-not $revision) { throw 'Missing protocol revision' }
@@ -41,16 +41,31 @@ if ($constants.Count -ne 2) { throw 'Missing real column constants' }
 $constantText = ($constants | ForEach-Object Value) -join "`r`n"
 if ($Mutation -eq 'ColumnKindCollision') { $constantText=$constantText.Replace('EnvironmentColumn = 12','EnvironmentColumn = 8') }
 $fixture=$fixture.Replace('// COLUMN_CONSTANTS_SOURCE',$constantText)
-$specialized=foreach($name in @('Crest','Kickable','Fireplace','PressureDoor')) {
-    $source=[IO.File]::ReadAllText((Join-Path $inputs "EtgMultiplayer${name}Wire.cs"))
-    $class=if($name -eq 'Crest') {'CrestDoorWire'} else {"${name}Wire"}
-    $declaration=[regex]::Match($source,'public const byte EnvironmentKind = [^;]+;')
-    if(-not $declaration.Success) { throw "Missing real $class environment kind" }
-    "private static class $class { $($declaration.Value) }"
+$wireInputs = [ordered]@{
+    CrestDoorWire='CrestWire'; KickableWire='KickableWire'; FireplaceWire='FireplaceWire'; PressureDoorWire='PressureDoorWire'
+    RatMazeWire='RatMazeWire'; RatBossRoomWire='RatBossRoomsWire'; RatTrapdoorWire='RatTrapdoorWire'
+    CompatCustomChestWire='CompatCustomChest'; CompatChestReconnectWire='CompatChestReconnect'
+    DemonFaceWaterWire='DemonFaceWaterWire'; TorchWire='TorchWire'
+}
+$specialized=foreach($class in $wireInputs.Keys) {
+    $source=[IO.File]::ReadAllText((Join-Path $project "src/EtgMultiplayer$($wireInputs[$class]).cs"))
+    $fields = @('EnvironmentKind')
+    if ($class -in 'RatTrapdoorWire','CompatCustomChestWire','CompatChestReconnectWire') { $fields += 'Header' }
+    if ($class -eq 'RatTrapdoorWire') { $fields += 'State' }
+    $members=foreach ($field in $fields) {
+        $declaration=[regex]::Match($source,"const (?:byte|int) $field = [^,;]+")
+        if (!$declaration.Success) { throw "Missing real $class.$field" }
+        "internal $($declaration.Value);"
+    }
+    if ($class -in 'RatTrapdoorWire','DemonFaceWaterWire','TorchWire') {
+        $members += "internal static object Read(byte[] packet) { throw new NotSupportedException(`"$class is outside the column fixture.`"); }"
+    }
+    "private static class $class { $members }"
 }
 $fixture=$fixture.Replace('// SPECIALIZED_CONSTANTS_SOURCE',($specialized -join "`r`n"))
 # --- extract the real sub-guard statement (single if) ---
-$guard=[regex]::Match($envSource,'(?ms)^            if \(id <= 0 \|\| revision == 0\r?\n.*?kind == EnvironmentDragunBridge && status != EnvironmentTriggered\)\) return;')
+$receiver=[regex]::Match($envSource,'(?ms)^        private void HandleEnvironmentState\(byte\[\] packet\)\s*\{.*?^        \}')
+$guard=[regex]::Match($receiver.Value,'(?ms)^            if \(id <= 0 \|\| revision == 0\b.*?\) return;')
 if(-not $guard.Success) { throw 'Missing HandleEnvironmentState guard' }
 # --- extract the real column replay branch inside TryReplayEnvironmentState ---
 $branch=[regex]::Match($envSource,'(?ms)^            if \(kind == EnvironmentColumn\)\r?\n            \{.*?^                return ReplayColumnState\(column, columnStatus\);\r?\n            \}')
@@ -85,16 +100,25 @@ foreach($pattern in @(
 }
 $columnSource=$parts -join "`r`n"
 $guardText=$guard.Value
-$guardText=$guardText -replace '\)\) return;$', ')) return false;'
+$guardText=$guardText -replace 'return;$', 'return false;'
 $branchText=$branch.Value
 # --- extract the real deferred/drain region (DeferEnvironmentReplay..DrainEnvironmentReplays) ---
 $deferMatch=[regex]::Match($envSource,'(?ms)^        private void DeferEnvironmentReplay\(int id, byte\[\] packet\)\r?\n        \{.*?^        private void DrainEnvironmentReplays\(int budget\)\r?\n        \{.*?^        \}')
 if(-not $deferMatch.Success) { throw 'Missing deferred/drain region' }
 $deferText=$deferMatch.Value
+foreach ($name in @('ClientRecoveryEnvironmentHeld','EnvironmentReplayAllowed')) {
+    $method=[regex]::Match($envSource,"(?ms)^        private bool $name\(\)\s*\{.*?^        \}")
+    if (!$method.Success) { throw "Missing real $name" }
+    $deferText += "`n" + $method.Value
+}
 # --- extract the real publisher + receiver region (PublishEnvironmentState..HandleEnvironmentState) ---
 $receiverMatch=[regex]::Match($envSource,'(?ms)^        private void PublishEnvironmentState\(EnvironmentState state, byte status, byte direction = 0\)\r?\n        \{.*?^        private void HandleEnvironmentState\(byte\[\] packet\)\r?\n        \{.*?^        \}')
 if(-not $receiverMatch.Success) { throw 'Missing publisher/receiver region' }
 $receiverText=$receiverMatch.Value
+$fixtureMembers = [regex]::Match($envSource, '(?ms)^        private sealed class EnvironmentState\b.*?^        \}').Value
+if (!$fixtureMembers) { throw 'Missing real EnvironmentState' }
+$fixture=$fixture.Replace('// ENVIRONMENT_STATE_SOURCE', $fixtureMembers)
+$trapRules=Join-Path $project 'src/EtgMultiplayerTrapAndFuseRules.cs'
 # --- extract the real world-reset region (ClearEnvironmentState) ---
 $clearMatch=[regex]::Match($envSource,'(?ms)^        private void ClearEnvironmentState\(\)\r?\n        \{.*?^        \}')
 if(-not $clearMatch.Success) { throw 'Missing ClearEnvironmentState region' }
@@ -113,7 +137,7 @@ switch($Mutation) {
     ReplaySprite { $from='column.sprite.SetSprite(column.destroyedSprite);';$to='';$expected='FAIL: destroyed replay swaps sprite' }
     CrackedSprite { $from='column.sprite.SetSprite(column.damagedSprite);';$to='';$expected='FAIL: cracked replay swaps sprite' }
     CrackedCollision { $from='if (status == EnvironmentColumnCracked)';$to='if (false)';$expected='FAIL: cracked replay swaps sprite' }
-    GuardStatus { $from='(status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked))';$to='(status > EnvironmentTriggered)';$expected='FAIL: cracked column accepted' }
+    GuardStatus { $from='status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked)';$to='status > EnvironmentTriggered';$expected='FAIL: cracked column accepted' }
     GuardKind { $from='kind < EnvironmentMinor || kind > EnvironmentColumn';$to='kind < EnvironmentMinor || kind > EnvironmentDragunBridge';$expected='FAIL: cracked column accepted' }
     FindRange { $from='if (((Vector2)column.transform.position - position).sqrMagnitude > 64f) continue;';$to='';$expected='FAIL: far column outside bound not matched' }
     FindIdentity { $from='if (EnvironmentId(EnvironmentColumn, column) == id) return column;';$to='return column;';$expected='FAIL: far column outside bound not matched' }
@@ -133,11 +157,11 @@ switch($Mutation) {
     ColumnRegressionCounter { $from='environmentColumnRegressions++;';$to=';';$expected='FAIL: rejected regression packet is counted' }
     ColumnRegressionClear { $from='environmentColumnRegressions = 0;';$to=';';$expected='FAIL: world reset clears rejection counter' }
     DeferBounded { $from='if (!pendingEnvironmentReplays.ContainsKey(id) && pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity) return;';$to='if (false) return;';$expected='FAIL: deferred admission stays bounded' }
-    ReceiverRole { $from='if (!IsClient || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;';$to='if (packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;';$expected='FAIL: receiver ignores host-role packets' }
-    ReceiverProtocol { $from='if (!IsClient || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;';$to='if (!IsClient || packet.Length != EnvironmentPacketSize) return;';$expected='FAIL: receiver rejects foreign protocol revision' }
-    ReceiverKind { $from='kind < EnvironmentMinor || kind > EnvironmentColumn';$to='kind < EnvironmentMinor || kind > EnvironmentColumn + 1';$expected='FAIL: kind above column rejected' }
-    ReceiverStatus { $from='|| (kind == EnvironmentColumn && status != EnvironmentColumnCracked && status != EnvironmentBroken)';$to='';$expected='FAIL: invalid column status rejected at ingress' }
-    ReceiverId { $from='if (id <= 0 || revision == 0';$to='if (revision == 0';$expected='FAIL: guard rejects nonpositive id' }
+    ReceiverRole { $from='if (!IsClient || (packet.Length != EnvironmentPacketSize';$to='if ((packet.Length != EnvironmentPacketSize';$expected='FAIL: receiver ignores host-role packets' }
+    ReceiverProtocol { $from='|| packet[7] != ProtocolRevision) return;';$to=') return;';$expected='FAIL: receiver rejects foreign protocol revision' }
+    ReceiverKind { $from=' || kind > EnvironmentColumn';$to='';$expected='FAIL: receiver rejects out-of-range kind' }
+    ReceiverStatus { $from='|| (kind == EnvironmentColumn && status != EnvironmentColumnCracked && status != EnvironmentBroken)';$to='';$expected='FAIL: receiver rejects wrong column status' }
+    ReceiverId { $from='if (id <= 0 || revision == 0';$to='if (revision == 0';$expected='FAIL: receiver rejects nonpositive id' }
     ReceiverFinite { $from='if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;';$to='if (false) return;';$expected='FAIL: receiver rejects non-finite fields' }
     ReceiverStaleTerminal { $from='if (unchecked((int)(revision - old.revision)) <= 0)';$to='if (false)';$expected='FAIL: stale non-terminal revision does not override newer state' }
     ReceiverNewerTerminal { $from='ClearPendingEnvironmentReplay(id);'+"`n"+'            environmentStates[id] = state;';$to='environmentStates[id] = state;';$expected='FAIL: newer revision clears the stale deferred replay' }
@@ -152,7 +176,8 @@ if($Mutation -eq 'ColumnKindCollision') {
     $expected='FAIL: column does not collide with specialized routes'
 } elseif($Mutation -ne 'None') {
     if(-not $from) { throw "Mutation anchor missing: $Mutation" }
-    if($columnSource.Contains($from)) { $columnSource=$columnSource.Replace($from,$to) }
+    if($Mutation -like 'Receiver*' -and $receiverText.Contains($from)) { $receiverText=$receiverText.Replace($from,$to) }
+    elseif($columnSource.Contains($from)) { $columnSource=$columnSource.Replace($from,$to) }
     elseif($guardText.Contains($from)) { $guardText=$guardText.Replace($from,$to) }
     elseif($branchText.Contains($from)) { $branchText=$branchText.Replace($from,$to) }
     elseif($deferText.Contains($from)) { $deferText=$deferText.Replace($from,$to) }
@@ -169,7 +194,7 @@ $fixture=$fixture.Replace('// CLEAR_SOURCE',$clearText)
 [IO.File]::WriteAllText((Join-Path $out 'ColumnTests.cs'),$fixture)
 $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe=Join-Path $out 'column.exe'
-$compile=& $csc /nologo /utf8output /langversion:5 "/out:$exe" (Join-Path $out 'ColumnTests.cs') 2>&1
+$compile=& $csc /nologo /utf8output /langversion:5 "/out:$exe" (Join-Path $out 'ColumnTests.cs') $trapRules 2>&1
 $compile|Set-Content -LiteralPath (Join-Path $out 'compile.txt') -Encoding utf8
 if($LASTEXITCODE -ne 0) { $compile|Write-Output;throw "Column fixture compile failed: $out" }
 $result=& $exe 2>&1

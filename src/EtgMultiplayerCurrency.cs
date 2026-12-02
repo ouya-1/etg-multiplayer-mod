@@ -400,6 +400,8 @@ namespace EtgMultiplayer
         private float coinSnapshotAt;
         private float coinExpiryScanAt;
         private float coinSpawnResendAt;
+        private uint coinSpawnResendAfter;
+        private readonly List<uint> coinSpawnResendIds = new List<uint>();
         private long coinSpawnsObserved;
 
         private long coinObserveEntryLog;
@@ -3189,23 +3191,7 @@ namespace EtgMultiplayer
             // entirely, while everyone else collected the same reward.  The
             // receive path is idempotent (a known coin id is ignored, a terminal
             // one is a stale reject), so repeating the spawn is safe.
-            if (hosting && now - coinSpawnResendAt > CoinSpawnResendSeconds)
-            {
-                coinSpawnResendAt = now;
-                int budget = CoinSpawnResendBudget;
-                foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
-                {
-                    if (budget <= 0) break;
-                    WorldCoin coin = pair.Value;
-                    if (coin.phase != CoinPhaseGrounded || coinTerminals.IsTerminal(coin.coinId)) continue;
-                    if (now - coin.spawnedAt > CoinSpawnResendWindowSeconds) continue;
-                    if (!MetaCoinRules.ShouldAllowHostSpawnResend(
-                        coin.isMeta, !ReferenceEquals(coin.pickup, null) && coin.pickup != null)) continue;
-                    BroadcastWorldPacket(BuildCoinSpawn(coin));
-                    coinSpawnResends++;
-                    budget--;
-                }
-            }
+            ResendGroundedCoinSpawns(now);
 
             // Steady-state watermark convergence: a pure snapshot the receivers
             // run through the same applicator.  It repairs a lost grant without
@@ -3367,8 +3353,37 @@ namespace EtgMultiplayer
             WorldCoinReset();
         }
 
+        private void ResendGroundedCoinSpawns(float now)
+        {
+            if (!hosting || now - coinSpawnResendAt <= CoinSpawnResendSeconds) return;
+            coinSpawnResendAt = now;
+            coinSpawnResendIds.Clear();
+            foreach (WorldCoin coin in worldCoins.Values)
+            {
+                if (coin.phase != CoinPhaseGrounded || coinTerminals.IsTerminal(coin.coinId)) continue;
+                if (now - coin.spawnedAt > CoinSpawnResendWindowSeconds) continue;
+                if (!MetaCoinRules.ShouldAllowHostSpawnResend(
+                    coin.isMeta, !ReferenceEquals(coin.pickup, null) && coin.pickup != null)) continue;
+                coinSpawnResendIds.Add(coin.coinId);
+            }
+            int count = coinSpawnResendIds.Count;
+            if (count == 0) return;
+            coinSpawnResendIds.Sort();
+            int cursor = coinSpawnResendIds.BinarySearch(coinSpawnResendAfter);
+            cursor = cursor >= 0 ? cursor + 1 : ~cursor;
+            int budget = Math.Min(count, CoinSpawnResendBudget);
+            for (int index = 0; index < budget; index++)
+            {
+                uint id = coinSpawnResendIds[(cursor + index) % count];
+                BroadcastWorldPacket(BuildCoinSpawn(worldCoins[id]));
+                coinSpawnResends++;
+                coinSpawnResendAfter = id;
+            }
+        }
+
         private void WorldCoinReset()
         {
+            coinSpawnResendAfter = 0;
             foreach (WorldCoin coin in worldCoins.Values)
                 RetireCoinView(coin);
             foreach (CoinFlight flight in coinFlights) RetireCoinView(flight.coin);
@@ -3383,6 +3398,7 @@ namespace EtgMultiplayer
 
         private void ClearWorldCoins()
         {
+            coinSpawnResendAfter = 0;
             // Floor-scoped world state: leaving the floor expires the live coins
             // but neither the income commits nor their terminal records.  The
             // floor-scoped coin channels are dropped with it, so no announce for

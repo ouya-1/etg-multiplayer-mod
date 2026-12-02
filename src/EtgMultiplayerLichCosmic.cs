@@ -11,6 +11,8 @@ namespace EtgMultiplayer
             public uint sequence;
             public bool active;
             public float nextSendAt;
+            public float pendingUntil;
+            public uint appliedSequence;
             public string shader;
             public string texture;
             public byte keywords;
@@ -31,6 +33,10 @@ namespace EtgMultiplayer
             new Dictionary<int, LichCosmicState>();
         private readonly Dictionary<int, LichCosmicState> pendingLichCosmics =
             new Dictionary<int, LichCosmicState>();
+        private readonly List<int> lichCosmicRetryKeys = new List<int>();
+        private int lichCosmicRetryCursor;
+        private const int LichCosmicPendingCapacity = 32, LichCosmicPendingPerTick = 4;
+        private const float LichCosmicPendingLifetime = 15f;
         private long lichCosmicSent, lichCosmicReceived, lichCosmicApplied, lichCosmicRestored;
 
         private void TickLichCosmic(float deltaTime)
@@ -115,39 +121,57 @@ namespace EtgMultiplayer
             int id = LichCosmicWire.ReadId(data);
             uint sequence = LichCosmicWire.ReadSequence(data);
             LichCosmicState current;
-            if (lichCosmics.TryGetValue(id, out current)
-                && current.sequence != 0 && (int)(sequence - current.sequence) <= 0) return;
+            if (lichCosmics.TryGetValue(id, out current) && current.sequence != 0
+                && (int)(sequence - current.sequence) <= 0)
+            {
+                if (sequence != current.sequence || current.appliedSequence == sequence
+                    || pendingLichCosmics.ContainsKey(id) || pendingLichCosmics.Count >= LichCosmicPendingCapacity) return;
+                current.pendingUntil = Time.unscaledTime + LichCosmicPendingLifetime;
+                pendingLichCosmics[id] = current;
+                TryApplyPendingLichCosmic(id, current);
+                return;
+            }
+            if (pendingLichCosmics.Count >= LichCosmicPendingCapacity && !pendingLichCosmics.ContainsKey(id)) return;
             LichCosmicState state = current ?? new LichCosmicState();
             state.sequence = sequence;
             state.active = LichCosmicWire.IsActive(data);
             state.shader = LichCosmicWire.ReadShader(data);
             state.texture = LichCosmicWire.ReadTexture(data);
             state.keywords = LichCosmicWire.ReadKeywords(data);
+            state.pendingUntil = Time.unscaledTime + LichCosmicPendingLifetime;
             lichCosmics[id] = state;
             pendingLichCosmics[id] = state;
             lichCosmicReceived++;
-            ApplyPendingLichCosmics();
+            TryApplyPendingLichCosmic(id, state);
         }
 
         private void ApplyPendingLichCosmics()
         {
             if (pendingLichCosmics.Count == 0) return;
-            List<int> ready = null;
-            foreach (KeyValuePair<int, LichCosmicState> pending in pendingLichCosmics)
+            lichCosmicRetryKeys.Clear();
+            lichCosmicRetryKeys.AddRange(pendingLichCosmics.Keys);
+            int count = lichCosmicRetryKeys.Count;
+            lichCosmicRetryCursor %= count;
+            for (int index = 0; index < Math.Min(count, LichCosmicPendingPerTick); index++)
             {
-                EnemyState enemy;
-                if (!enemyStates.TryGetValue(pending.Key, out enemy)
-                    || enemy == null || enemy.actor == null) continue;
-                if (ready == null) ready = new List<int>();
-                ready.Add(pending.Key);
-            }
-            if (ready == null) return;
-            for (int i = 0; i < ready.Count; i++)
-            {
-                int id = ready[i];
+                int id = lichCosmicRetryKeys[lichCosmicRetryCursor];
+                if (++lichCosmicRetryCursor == count) lichCosmicRetryCursor = 0;
                 LichCosmicState state;
-                if (!pendingLichCosmics.TryGetValue(id, out state)) continue;
-                if (ApplyLichCosmic(id, state)) pendingLichCosmics.Remove(id);
+                if (pendingLichCosmics.TryGetValue(id, out state)) TryApplyPendingLichCosmic(id, state);
+            }
+        }
+
+        private void TryApplyPendingLichCosmic(int id, LichCosmicState state)
+        {
+            if (Time.unscaledTime >= state.pendingUntil)
+            {
+                pendingLichCosmics.Remove(id);
+                if (state.appliedSequence == 0) lichCosmics.Remove(id);
+            }
+            else if (ApplyLichCosmic(id, state))
+            {
+                state.appliedSequence = state.sequence;
+                pendingLichCosmics.Remove(id);
             }
         }
 
@@ -268,6 +292,8 @@ namespace EtgMultiplayer
             for (int i = 0; i < ids.Count; i++) RestoreLichCosmic(ids[i]);
             lichCosmics.Clear();
             pendingLichCosmics.Clear();
+            lichCosmicRetryKeys.Clear();
+            lichCosmicRetryCursor = 0;
         }
     }
 }

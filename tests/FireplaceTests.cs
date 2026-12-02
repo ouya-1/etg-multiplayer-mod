@@ -92,13 +92,7 @@ public sealed class FireplaceController : Component
 
 namespace EtgMultiplayer
 {
-    public struct KickableEvent { public int Slot; }
-    public static class KickableWire
-    {
-        public const byte EnvironmentKind = 10;
-        public static bool TryRead(byte[] packet, uint magic, byte revision, bool request, out KickableEvent value)
-        { value = new KickableEvent(); return false; }
-    }
+    internal static class WireProtocol { internal const uint Magic = 0x4D475445; }
     public partial class EtgMultiplayerPlugin
     {
         private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
@@ -113,12 +107,7 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = /*REVISION*/98;
-        private const byte EnvironmentAckUnknown = 3, EnvironmentAckApplied = 1;
-        private const byte EnvironmentAckBusy = 4;
-        private const byte EnvironmentTruthChestUnsealed = 8;
-        private const byte EnvironmentMinor = 1, EnvironmentTableSpawn = 4, EnvironmentTrap = 6;
-        private const byte EnvironmentDamaged = 4, EnvironmentFlipRequest = 7, EnvironmentTrapRequest = 6;
-        private const int EnvironmentPacketSize = 40, EnvironmentFlipDirectionOffset = 26;
+        // QUEUE_CONSTANTS_SOURCE
         private bool IsClient, sessionStarted = true, hosting = true, localDowned;
         private bool ready = true, TransportReady = true, HasManualPeer = true, remoteFresh = true, remoteDown;
         private byte mySlot = 1;
@@ -144,6 +133,20 @@ namespace EtgMultiplayer
             public EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
         }
         // QUEUE_SOURCE
+        private sealed class CrestOfferingTransaction { }
+        private readonly Dictionary<Guid,CrestOfferingTransaction> crestOfferings = new Dictionary<Guid,CrestOfferingTransaction>();
+        private static Exception OutsideFireplace(string lane) { return new NotSupportedException(lane + " is outside the fireplace fixture."); }
+        private void RejectCrestOffering(CrestOfferingTransaction txn) { throw OutsideFireplace("crest rejection"); }
+        private void BeginCrestOffering(CrestOfferingTransaction txn, int slot) { throw OutsideFireplace("crest execution"); }
+        private void HandleRatMazeInput(byte[] packet, Peer connection) { throw OutsideFireplace("rat maze"); }
+        private void HandleCursePotRequest(byte[] packet, Peer connection) { throw OutsideFireplace("curse pot"); }
+        private byte ApplyBigShotgunRequest(byte[] packet, int slot) { throw OutsideFireplace("big shotgun"); }
+        private byte ApplyRatTrapdoorRequest(RatTrapdoorMessage request) { throw OutsideFireplace("rat trapdoor"); }
+        private byte ApplyTorchRequest(TorchEvent request) { throw OutsideFireplace("torch"); }
+        private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent request) { throw OutsideFireplace("demon face water"); }
+        private byte ApplyHangingInteractionRequest(byte[] packet, int slot) { throw OutsideFireplace("hanging"); }
+        private bool TryApplyQueuedEnvironmentTrapRequest(PendingEnvironmentRequest request, EnvironmentTransactionLedger ledger)
+        { throw OutsideFireplace("generic trap"); }
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw new Exception("fireplace entered generic terminal lookup"); }
         private void ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { throw new Exception("wrong terminal dispatcher"); }
         private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied) { acknowledgements.Add(status); }
@@ -248,10 +251,11 @@ namespace EtgMultiplayer
                 Check(p.pendingEnvironmentRequests.Count == 1, "eligible switch queues existing environment request");
                 fire.Interact(GameManager.Instance.PrimaryPlayer);
                 Check(p.pendingEnvironmentRequests.Count == 1, "pending switch not submitted twice");
-                p.HandleFireplaceState(State(3, 1)); door.Throw = true;
+                door.Throw = true; p.HandleFireplaceState(State(3, 1));
                 p.TickFireplaces(1f);
                 Check(!p.replayingFireplace, "native failure releases authority scope");
-                Check((FireplaceNativeFlags(FindFireplaceBinding(fire)) & FireplaceWire.Flipped) == 0,
+                Check(fire.Flips == 1 && door.Calls == 1 && !door.IsOpen
+                    && (FireplaceNativeFlags(FindFireplaceBinding(fire)) & FireplaceWire.Flipped) == 0,
                     "consumed switch without successful door callback not completion");
                 p = Setup(true, out fire, out door);
                 fire.FailStart = true;
@@ -299,7 +303,7 @@ namespace EtgMultiplayer
                 Check(FireplaceWire.TryRead(p.broadcasts[3], Magic, ProtocolRevision, false, out published)
                     && published.Flags == 2, "host snapshot reports observed state not invented extinguish");
                 p = Setup(true, out fire, out door); CompleteStart(fire);
-                p.HandleFireplaceState(State(3, 1)); p.ready = false; p.TickFireplaces(1f);
+                p.ready = false; p.HandleFireplaceState(State(3, 1)); p.TickFireplaces(1f);
                 Check(fire.Flips == 0, "loading cannot replay native transition");
                 p.ready = true; GameManager.Instance.Dungeon = new Dungeon(); p.TickFireplaces(1f);
                 Check(fire.Flips == 0, "old binding cannot execute in a new dungeon");
@@ -315,7 +319,7 @@ namespace EtgMultiplayer
                 Console.WriteLine("PASS fireplace checks=" + checks + " nativeUnityExecution=false");
                 return 0;
             }
-            catch (Exception e) { Console.WriteLine(e); return 1; }
+            catch (Exception e) { Console.WriteLine(e); Console.WriteLine("Fireplace checks=" + checks + " failures=1"); return 1; }
         }
         private static void DiagnosticTests()
         {

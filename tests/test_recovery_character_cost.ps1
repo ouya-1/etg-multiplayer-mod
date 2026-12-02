@@ -41,7 +41,8 @@ try {
         Add-Type -Path (Join-Path $RoslynDirectory ($assemblyName + '.dll'))
     }
     $members = @{
-        'EtgMultiplayerReconnect.cs' = @('RecoveredCharacterFlag', 'SelectRecoveredCharacter', 'StartRecoveryCharacterSelection')
+        'EtgMultiplayerReconnect.cs' = @('recoveryFlagSearchFoyer', 'recoveryFlagSearchJournal', 'recoveryFlagSearchAt',
+            'RecoveredCharacterFlag', 'SelectRecoveredCharacter', 'StartRecoveryCharacterSelection')
         'EtgMultiplayerHostContinuation.cs' = @('SelectCheckpointCharacter')
     }
     $declarations = [Collections.Generic.List[string]]::new()
@@ -52,8 +53,8 @@ try {
         $root = $tree.GetRoot()
         foreach ($memberName in $members[$fileName]) {
             $nodes = @($root.DescendantNodes() | Where-Object {
-                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
-                $_.Identifier.ValueText -ceq $memberName -and
+                (($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $memberName) -or
+                    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains $memberName)) -and
                 $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
             })

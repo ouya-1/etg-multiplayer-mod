@@ -1352,11 +1352,14 @@ namespace EtgMultiplayer
             }
             hitHistories.Remove(seat);
             if (identity != Guid.Empty)
+            {
+                pickupOutcomeCapacityBlocked = false;
                 foreach (PickupOutcome outcome in pickupOutcomes.Values)
                 {
                     outcome.beneficiaries.Remove(identity);
                     outcome.acknowledged.Remove(identity);
                 }
+            }
             peerSeatsReleased++;
             LogBoth("Departed seat released (" + reason + "): identity=" + identity.ToString("N")
                 + " slot=" + slot + " participants=" + participants.Count

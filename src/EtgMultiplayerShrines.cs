@@ -105,6 +105,8 @@ namespace EtgMultiplayer
         private float beholsterRecipeSendAt;
         private bool beholsterVisualsDirty;
         private readonly Dictionary<int, Component> shrineIndex = new Dictionary<int, Component>();
+        private const float ShrineScanMissSeconds = 2f;
+        private float shrineScanAgainAt;
         private readonly Dictionary<uint, PendingShrineInteraction> pendingShrineUses =
             new Dictionary<uint, PendingShrineInteraction>();
         private readonly Dictionary<ShrineTransactionKey, ShrineReplayEntry> replayedShrineOutcomes =
@@ -119,6 +121,7 @@ namespace EtgMultiplayer
         private readonly List<ShrineReplayEntry> pendingShrineReplays = new List<ShrineReplayEntry>();
         private const int ShrineReplayCapacity = 128;
         private const int ShrineReplaysPerTick = 1;
+        private const float ShrineReplayLifetime = 15f;
         private readonly List<int> spentShrineScratch = new List<int>();
         private uint shrineRequestCounter;
         private bool replayingShrine;
@@ -189,7 +192,7 @@ namespace EtgMultiplayer
             public ShrineChestResult chestResult;
             public readonly List<ShrineDeliveryTarget> chestTargets = new List<ShrineDeliveryTarget>();
             public bool spawn;          // true = 世界物件结果；false = "这座神龛被用掉了"
-            public float queuedAt;
+            public float queuedAt, nextAttemptAt, retryDelay;
             public ShrineLease lease;
             public ShrineTransactionKey key;
             public ShrineAcceptedState accepted;
@@ -517,45 +520,46 @@ namespace EtgMultiplayer
             }
         }
 
-        private void NoteShrineSeen(Component component)
-        {
-            int id = ShrineIdOf(component);
-            if (id <= 0) return;
-            if (shrineIndex.Count >= ShrineIndexCapacity) shrineIndex.Clear();
-            shrineIndex[id] = component;
-        }
-
         private Component FindShrine(int id)
         {
             if (id <= 0) return null;
             Component cached;
             if (shrineIndex.TryGetValue(id, out cached))
             {
-                if (cached != null && ShrineIdOf(cached) == id) return cached;
+                if (cached != null && cached.gameObject.scene.isLoaded && ShrineIdOf(cached) == id) return cached;
                 shrineIndex.Remove(id);
             }
-            Component found = ScanShrinesForId(id);
-            if (found != null) NoteShrineSeen(found);
-            return found;
+            float now = Time.unscaledTime;
+            if (now < shrineScanAgainAt) return null;
+            shrineScanAgainAt = now + ShrineScanMissSeconds;
+            return ScanShrinesForId(id);
         }
 
-        // 神龛一层只有个位数，且只在请求/重放时调用（不是每帧），所以直接扫也用得起；
-        // 结果进 `shrineIndex` 缓存。
-        private static Component ScanShrinesForId(int id)
+        private Component ScanShrinesForId(int id)
         {
-            AdvancedShrineController[] advanced = UnityEngine.Object.FindObjectsOfType<AdvancedShrineController>();
-            for (int i = 0; i < advanced.Length; i++)
-                if (advanced[i] != null && ShrineIdOf(advanced[i]) == id) return advanced[i];
-            ShrineController[] simple = UnityEngine.Object.FindObjectsOfType<ShrineController>();
-            for (int i = 0; i < simple.Length; i++)
-                if (simple[i] != null && ShrineIdOf(simple[i]) == id) return simple[i];
-            BeholsterShrineController[] beholster = UnityEngine.Object.FindObjectsOfType<BeholsterShrineController>();
-            for (int i = 0; i < beholster.Length; i++)
-                if (beholster[i] != null && ShrineIdOf(beholster[i]) == id) return beholster[i];
-            ChallengeShrineController[] challenge = UnityEngine.Object.FindObjectsOfType<ChallengeShrineController>();
-            for (int i = 0; i < challenge.Length; i++)
-                if (challenge[i] != null && ShrineIdOf(challenge[i]) == id) return challenge[i];
-            return null;
+            shrineIndex.Clear();
+            IndexSceneShrines(Resources.FindObjectsOfTypeAll<AdvancedShrineController>());
+            IndexSceneShrines(Resources.FindObjectsOfTypeAll<ShrineController>());
+            IndexSceneShrines(Resources.FindObjectsOfTypeAll<BeholsterShrineController>());
+            IndexSceneShrines(Resources.FindObjectsOfTypeAll<ChallengeShrineController>());
+            Component found;
+            return shrineIndex.TryGetValue(id, out found) ? found : null;
+        }
+
+        private void IndexSceneShrines(Component[] components)
+        {
+            foreach (Component component in components)
+            {
+                if (component == null || !component.gameObject.scene.IsValid() || !component.gameObject.scene.isLoaded) continue;
+                int id = ShrineIdOf(component);
+                if (id <= 0) continue;
+                Component current;
+                if (shrineIndex.TryGetValue(id, out current))
+                {
+                    if (!current.gameObject.activeInHierarchy && component.gameObject.activeInHierarchy) shrineIndex[id] = component;
+                }
+                else if (shrineIndex.Count < ShrineIndexCapacity) shrineIndex.Add(id, component);
+            }
         }
 
         // ------------------------------------------------------------------ 客户端：上行
@@ -936,7 +940,7 @@ namespace EtgMultiplayer
             if (state.outcomeReplay != null)
             {
                 if (state.outcomeReplay.done) NoteShrineReplayDone(state.outcomeReplay);
-                else QueueShrineReplay(RenewShrineReplay(state.outcomeReplay));
+                else QueueShrineReplay(RenewShrineReplay(ReopenShrineReplay(state.outcomeReplay)));
                 return;
             }
             ShrineReplayEntry entry = new ShrineReplayEntry { key = key, shrineId = key.shrineId,
@@ -961,7 +965,7 @@ namespace EtgMultiplayer
             {
                 if (entry.outcome != outcome || entry.cell.x != cell.x || entry.cell.y != cell.y) return false;
                 if (entry.done) { NoteShrineReplayDone(entry); return true; }
-                QueueShrineReplay(RenewShrineReplay(entry));
+                QueueShrineReplay(RenewShrineReplay(ReopenShrineReplay(entry)));
                 return !entry.failed;
             }
             entry = new ShrineReplayEntry();
@@ -995,8 +999,8 @@ namespace EtgMultiplayer
                     ShrineReplayEntry entry = pendingShrineReplays[0];
                     pendingShrineReplays.RemoveAt(0);
                     entry.queued = false;
+                    if (!ShrineReplayDue(entry) || !ShrineLeaseCurrent(entry.lease)) continue;
                     budget--;
-                    if (!ShrineLeaseCurrent(entry.lease)) continue;
                     try
                     {
                         bool done = entry.spawn ? ReplayShrineOutcome(entry) : ApplyShrineStateReplay(entry);
@@ -1009,6 +1013,11 @@ namespace EtgMultiplayer
                     {
                         entry.failed = entry.attempted;
                         LogBoth("Shrine replay failed: " + e.Message);
+                    }
+                    if (!entry.done && !entry.failed && !entry.attempted)
+                    {
+                        entry.retryDelay = entry.retryDelay == 0f ? 0.25f : Math.Min(2f, entry.retryDelay * 2f);
+                        entry.nextAttemptAt = Time.unscaledTime + entry.retryDelay;
                     }
                 }
                 RefillShrineReplays();

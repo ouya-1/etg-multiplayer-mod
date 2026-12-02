@@ -16,46 +16,52 @@ $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { throw "COMPILER_BINDING: not found: $csc" }
 
-function Get-MemberText([string]$text, [string]$signature)
-{
-    $start = $text.IndexOf($signature, [StringComparison]::Ordinal)
-    if ($start -lt 0) { throw "MEMBER_MISSING: $signature" }
-    $open = $text.IndexOf('{', $start)
-    if ($open -lt 0) { throw "MEMBER_BODY_MISSING: $signature" }
-    $depth = 0
-    for ($index = $open; $index -lt $text.Length; $index++)
-    {
-        if ($text[$index] -eq '{') { $depth++ }
-        elseif ($text[$index] -eq '}')
-        {
-            $depth--
-            if ($depth -eq 0) { return $text.Substring($start, $index - $start + 1) }
-        }
-    }
-    throw "MEMBER_BODY_UNCLOSED: $signature"
-}
-
 $text = [IO.File]::ReadAllText($goopSource)
-$membersText = @(
-    'private static bool GoopCellAuthorityHost(EtgMultiplayerPlugin plugin)',
-    'private static bool GoopCellCaptureGate(EtgMultiplayerPlugin plugin)',
-    'public static void GoopPrimitivePrefix()',
-    'public static void GoopPrimitiveExit()',
-    'public static void GoopTimedRectIteratorPostfix(DeadlyDeadlyGoopManager __instance,',
-    'public static void GoopAddPointsPrefix(DeadlyDeadlyGoopManager __instance)',
-    'public static void GoopAddPointsPostfix()',
-    'public static void GoopAddPositionPrefix()',
-    'public static void GoopAddPositionPostfix(DeadlyDeadlyGoopManager __instance,'
-) | ForEach-Object { Get-MemberText $text $_ }
-$fieldStart = $text.IndexOf('private int goopPrimitiveDepth,', [StringComparison]::Ordinal)
-$scopeStart = $text.IndexOf('private static DeadlyDeadlyGoopManager goopTimedRectScope;', [StringComparison]::Ordinal)
-if ($fieldStart -lt 0 -or $scopeStart -lt $fieldStart) { throw 'MEMBER_MISSING: timed-rect scope fields' }
-$fieldsText = ($text.Substring($fieldStart, $scopeStart - $fieldStart) -replace '//[^\r\n]*', '').Trim() +
-    "`n" + 'private static DeadlyDeadlyGoopManager goopTimedRectScope;'
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+$rootNode = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+$plugin = $rootNode.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+}
+$names = @('goopPrimitiveDepth', 'goopTimedRectScope', 'GoopCellAuthorityHost', 'GoopCellCaptureGate',
+    'GoopRectPostfix', 'GoopPrimitivePrefix', 'GoopPrimitiveExit', 'GoopTimedRectIteratorPostfix',
+    'GoopAddPointsPrefix', 'GoopAddPointsPostfix', 'GoopAddPositionPrefix', 'GoopAddPositionPostfix')
+$addState = $text -match '\bGoopAddPositionPrefix\([^)]*\bout bool __state\)'
+$observedAdd = $text.Contains('struct GoopAddObservation')
+if ($addState) {
+    $names += 'GoopMGoopedCellsField'
+}
+if ($addState -or $observedAdd) {
+    $names += 'GoopCellRefreshKey', 'goopCellRefreshSentAt', 'GoopCellRefreshCooldownSeconds', 'ShouldThrottleGoopCellRefresh'
+}
+if ($observedAdd) {
+    $names += 'GoopAddObservation', 'goopAddObservation', 'GoopAddObservationHook', 'GoopObserveAddCreation',
+        'GoopObserveAddRefresh', 'GoopAddChanged'
+}
+if ($text.Contains('goopCellRefreshExpiry')) { $names += 'goopCellRefreshExpiry' }
+$mutationAware = $text.Contains('goopPrimitiveChanged')
+if ($mutationAware) { $names += 'goopPrimitiveChanged' }
+$membersText = foreach ($name in $names) {
+    $nodes = @($plugin.Members | Where-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+        } else { $_.Identifier.ValueText -ceq $name }
+    })
+    if ($nodes.Count -ne 1) { throw "MEMBER_MISSING_OR_AMBIGUOUS: $name" }
+    $nodes[0].ToFullString()
+}
+if ($observedAdd) {
+    $adapter = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerGoopNativeAdapter.cs'))
+    $nativeSnapshot = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($adapter).GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'GoopNativeAddRefresh'
+    })
+    if ($nativeSnapshot.Count -ne 1) { throw 'MEMBER_MISSING_OR_AMBIGUOUS: GoopNativeAddRefresh' }
+    $membersText += $nativeSnapshot[0].ToFullString()
+}
 [IO.File]::WriteAllText($members,
-    "using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing System.Reflection;`nusing UnityEngine;`n" +
+    "using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing System.Reflection;`nusing UnityEngine;`nusing HarmonyLib;`n" +
     "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
-    $fieldsText + "`n" + ($membersText -join "`n") + "`n} }`n",
+    ($membersText -join "`n") + "`n} }`n",
     [Text.UTF8Encoding]::new($false))
 
 $arguments = @(
@@ -63,9 +69,13 @@ $arguments = @(
     "/out:$exe", "-r:$framework\System.dll", "-r:$framework\System.Core.dll",
     $wire, (Join-Path $source 'EtgMultiplayerScopedNativeIterator.cs'), $members, $fixture
 )
+$arguments += Join-Path $PSScriptRoot 'fixtures/GoopObservedAddFixture.cs'
 if ($text.Contains('goopCellAddFrame')) {
     $arguments += Join-Path $PSScriptRoot 'fixtures/GoopLegacyCellCaptureFields.cs'
 }
+if ($addState) { $arguments += '/define:GOOP_ADD_STATE' }
+if ($observedAdd) { $arguments += '/define:GOOP_OBSERVED_ADD' }
+if ($mutationAware) { $arguments += '/define:GOOP_PRIMITIVE_MUTATION' }
 $compile = @(& $csc @arguments 2>&1 | ForEach-Object { "$_" })
 $compileExit = $LASTEXITCODE
 $compile | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf8
@@ -87,7 +97,7 @@ $status = if (($runExit -eq 0) -ne [bool]$ExpectCurrentFailure) { 'PASS' } else 
     status = $status
     nativeUnityExecution = $false
     productMembersExtracted = $true
-    extractor = 'test-local brace scan (no identity artifact)'
+    extractor = 'Roslyn member selection (no identity artifact)'
     expectCurrentFailure = [bool]$ExpectCurrentFailure
     compileExit = 0
     runExit = $runExit

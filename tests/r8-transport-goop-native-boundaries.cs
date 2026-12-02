@@ -96,8 +96,11 @@ public partial class DeadlyDeadlyGoopManager
     public static DeadlyDeadlyGoopManager Current;
     public static readonly Dictionary<IntVector2, DeadlyDeadlyGoopManager> allGoopPositionMap = new Dictionary<IntVector2, DeadlyDeadlyGoopManager>();
     private static readonly List<GoopException> m_goopExceptions = new List<GoopException>();
-    public readonly Dictionary<IntVector2, GoopPositionData> Cells = new Dictionary<IntVector2, GoopPositionData>();
-    private Dictionary<IntVector2, GoopPositionData> m_goopedCells { get { return Cells; } }
+    private readonly Dictionary<IntVector2, GoopPositionData> m_goopedCells = new Dictionary<IntVector2, GoopPositionData>();
+    public Dictionary<IntVector2, GoopPositionData> Cells { get { return m_goopedCells; } }
+    private static int nextInstanceId;
+    private readonly int instanceId = ++nextInstanceId;
+    public int GetInstanceID() { return instanceId; }
     public readonly HashSet<IntVector2> m_goopedPositions = new HashSet<IntVector2>();
     public readonly HashSet<IntVector2> Dirty = new HashSet<IntVector2>();
     public readonly bool[,] m_dirtyFlags = new bool[8, 8];

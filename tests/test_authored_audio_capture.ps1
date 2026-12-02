@@ -1,7 +1,8 @@
-param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback, [switch]$Child, [switch]$EnemyR3, [string]$GameDirectory = '', [string]$ExtractorPath = '', [string]$OutputDirectory = '')
+param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback, [switch]$Child, [switch]$EnemyR3, [string]$GameDirectory = '', [string]$ExtractorPath = '', [string]$OutputDirectory = '', [switch]$ReplayQueues2105)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($Playback -and !$Transport) { throw 'Playback requires Transport' }
+if ($ReplayQueues2105 -and !$Playback) { throw 'ReplayQueues2105 requires Playback' }
 if ($Child -and !$Playback) { throw 'Child requires Playback' }
 if ($EnemyR3 -and !$Playback) { throw 'EnemyR3 requires Playback' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -120,6 +121,9 @@ $args = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5'
     "-out:$exe","-r:$harmony", ('-r:' + (Join-Path (Split-Path -Parent $compiler) 'System.dll'))) + $sources
 if ($Journal) { $args += '-define:AUTHORED_AUDIO_JOURNAL' }
 if ($Playback) { $args += '-define:AUTHORED_AUDIO_PLAYBACK' }
+if ($ReplayQueues2105) {
+    $args += '-define:REPLAY_AUDIO_2105','-main:ReplayQueues2105Entry',(Join-Path $PSScriptRoot 'ReplayQueues2105Tests.cs')
+}
 if ($Child) { $args += '-define:AUTHORED_AUDIO_CHILD' }
 if ($EnemyR3) { $args += '-define:ENEMY_AUDIO_R3' }
 if ($Transport) {

@@ -26,6 +26,9 @@ namespace EtgMultiplayer
         private ClientRecoveryJournal availableClientJournal, pendingClientJournal;
         private byte[] lastClientJournalBytes, bufferedClientJournal;
         private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;
+        private Foyer recoveryFlagSearchFoyer;
+        private ClientRecoveryJournal recoveryFlagSearchJournal;
+        private float recoveryFlagSearchAt;
         private bool clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
         private sealed class ClientInventoryPreparation
         {
@@ -747,7 +750,7 @@ namespace EtgMultiplayer
         // ——`Foyer.SetUpCharacterCallbacks()` 会**销毁**本机没解锁的旗标，
         // 不补这一条就会在"旗标还没被清掉"的更早一帧把没解锁的角色当成可用。
         private static FoyerCharacterSelectFlag RecoveredCharacterFlag(
-            List<FoyerCharacterSelectFlag> flags, RecoveryInventory inventory)
+            IList<FoyerCharacterSelectFlag> flags, RecoveryInventory inventory)
         {
             string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)inventory.character);
             foreach (FoyerCharacterSelectFlag flag in flags)
@@ -760,11 +763,16 @@ namespace EtgMultiplayer
         {
             if (pendingClientJournal == null || recoverySelectingCharacter || Foyer.DoMainMenu
                 || Foyer.Instance == null || GameManager.Instance.PrimaryPlayer != null) return;
-            List<FoyerCharacterSelectFlag> flags = new List<FoyerCharacterSelectFlag>(
-                UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>());
+            float now = Time.unscaledTime;
+            if (recoveryFlagSearchFoyer == Foyer.Instance && ReferenceEquals(recoveryFlagSearchJournal, pendingClientJournal)
+                && now < recoveryFlagSearchAt) return;
+            recoveryFlagSearchFoyer = Foyer.Instance;
+            recoveryFlagSearchJournal = pendingClientJournal;
+            recoveryFlagSearchAt = now + 0.25f;
+            FoyerCharacterSelectFlag[] flags = UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>();
             // 一面旗标都找不到 = 大厅还没把选人界面摆出来。这一帧既不该选人，也不该报
             // "角色不可用"（那是把"还没准备好"误判成"本机没有这个角色"），等下一帧再看。
-            if (flags.Count == 0) return;
+            if (flags.Length == 0) return;
             FoyerCharacterSelectFlag saved = RecoveredCharacterFlag(flags, pendingClientJournal.inventory);
             if (saved == null)
             {
@@ -796,6 +804,9 @@ namespace EtgMultiplayer
 
         private void ClearClientInventoryPreparation()
         {
+            recoveryFlagSearchFoyer = null;
+            recoveryFlagSearchJournal = null;
+            recoveryFlagSearchAt = 0f;
             clientGunSoulRecoverySequence = 0;
             clientRecoveryInventoryPrepared = false;
             clientRecoveryArkFactoryReset = false;

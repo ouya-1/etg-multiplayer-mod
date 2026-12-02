@@ -6,6 +6,7 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    public static class Time { public static float unscaledTime; }
     public struct Vector2
     {
         public float x, y;
@@ -243,6 +244,7 @@ public static class BurnNetwork
     public static EtgMultiplayerPlugin[] Players;
     public static void Start()
     {
+        Time.unscaledTime = 0f;
         Deliveries.Clear();
         HarmonyLib.Harmony.Prefixes.Clear();
         HarmonyLib.Harmony.Postfixes.Clear();
@@ -354,14 +356,16 @@ public static class PlayerBurnBurstPipelineTests
             Host.Results[102] = new Queue<SendResult>(new[] { SendResult.WouldBlock, SendResult.NotConnected, SendResult.Sent });
             Host.Source(Host.Player); Host.Tick(); BurnNetwork.Drain();
             Check(Guest.Emissions.Count == 1 && BurnNetwork.Players[2].Emissions.Count == 0, "partial first send");
-            Host.Tick(); Host.Tick(); BurnNetwork.Drain();
+            Time.unscaledTime = .06f; Host.Tick();
+            Time.unscaledTime = .17f; Host.Tick(); BurnNetwork.Drain();
             Check(AttemptsTo(Host, 101) == 1 && AttemptsTo(Host, 103) == 1 && AttemptsTo(Host, 102) == 3,
                 "only refused target retried");
             Check(BurnNetwork.Players[2].Emissions.Count == 1, "refused event retained");
         });
         Case("client-retry", delegate {
             Guest.Results[100] = new Queue<SendResult>(new[] { SendResult.WouldBlock, SendResult.BufferConsumed });
-            Guest.Source(Guest.Player); Guest.Tick(); Guest.Tick(); BurnNetwork.Drain(); Host.Tick(); BurnNetwork.Drain();
+            Guest.Source(Guest.Player); Guest.Tick(); Time.unscaledTime = .06f;
+            Guest.Tick(); BurnNetwork.Drain(); Host.Tick(); BurnNetwork.Drain();
             Check(Guest.Attempts.Count == 2 && Host.Emissions.Count == 1
                 && BurnNetwork.Players[2].Emissions.Count == 1 && Guest.Emissions.Count == 1, "uplink retained and relayed once");
             Check(Host.Attempts[0].Packet[WireProtocol.OffsetOriginBinding] == Guest.Binding, "relay retains original binding");
@@ -370,6 +374,7 @@ public static class PlayerBurnBurstPipelineTests
             Host.peers[new PeerHandle { id = 102 }].sendable = false;
             Host.Source(Host.Player); Host.Tick(); BurnNetwork.Drain();
             Host.peers[new PeerHandle { id = 102 }].sendable = true;
+            Time.unscaledTime = .06f;
             Host.Tick(); BurnNetwork.Drain();
             Check(Guest.Emissions.Count == 1 && BurnNetwork.Players[2].Emissions.Count == 1
                 && AttemptsTo(Host, 101) == 1, "temporary peer gate retains target");
@@ -379,6 +384,7 @@ public static class PlayerBurnBurstPipelineTests
             Host.Source(Host.Player); Host.Tick(); BurnNetwork.Drain();
             Host.peers[new PeerHandle { id = 102 }] = new EtgMultiplayerPlugin.Peer {
                 assignedSlot = 2, originBinding = 92 };
+            Time.unscaledTime = .06f;
             Host.Tick(); BurnNetwork.Drain();
             Check(AttemptsTo(Host, 102) == 1 && BurnNetwork.Players[2].Emissions.Count == 0,
                 "same handle new peer does not receive pending old target event");
@@ -388,6 +394,7 @@ public static class PlayerBurnBurstPipelineTests
             Guest.Results[100] = new Queue<SendResult>(new[] { SendResult.WouldBlock });
             Guest.Source(Guest.Player); Guest.Tick();
             Guest.peers[Guest.manualPeer] = new EtgMultiplayerPlugin.Peer { assignedSlot = 0, originBinding = 90 };
+            Time.unscaledTime += .06f;
             Guest.Tick();
             Check(Guest.Attempts.Count == 1, "same host handle replacement retires refused uplink target");
         });
@@ -397,6 +404,7 @@ public static class PlayerBurnBurstPipelineTests
             EtgMultiplayerPlugin.Peer returning = Host.peers[new PeerHandle { id = 102 }];
             returning.originBinding = 92;
             Host.Reset("ClearPlayerBurnBurstSlot", 2);
+            Time.unscaledTime = .06f;
             Host.Tick(); BurnNetwork.Drain();
             Check(AttemptsTo(Host, 102) == 1 && BurnNetwork.Players[2].Emissions.Count == 0,
                 "same Peer object rebinding does not inherit the retired target event");
@@ -414,12 +422,13 @@ public static class PlayerBurnBurstPipelineTests
             Host.Results[102] = new Queue<SendResult>(new[] { SendResult.WouldBlock, SendResult.WouldBlock, SendResult.Sent });
             Host.Source(Host.Player); Host.Tick();
             Host.Player.CurrentFireMeterValue = 0.99f; Host.Source(Host.Player);
+            Time.unscaledTime = .06f;
             Host.Tick(); BurnNetwork.Drain();
             Check(Guest.Emissions.Count == 2 && BurnNetwork.Players[2].Emissions.Count == 0,
                 "healthy target gets second event while another target is refused");
             Check(AttemptsTo(Host, 101) == 2 && AttemptsTo(Host, 102) == 2,
                 "blocked target does not attempt second event before first accepted");
-            Host.Tick(); BurnNetwork.Drain();
+            Time.unscaledTime = .17f; Host.Tick(); BurnNetwork.Drain();
             Check(BurnNetwork.Players[2].Emissions.Count == 2 && Guest.Emissions.Count == 2,
                 "refused target drains both in order without resending healthy target");
             List<EtgMultiplayerPlugin.Attempt> accepted = Host.Attempts.FindAll(
@@ -441,6 +450,7 @@ public static class PlayerBurnBurstPipelineTests
             Console.WriteLine("BURN_BLOCKED ticks=10000 bytes=" + bytes);
             Check(Host.Attempts.Count == 0 && bytes == 0, "blocked target ticks allocated or attempted a send");
             Host.peers[new PeerHandle { id = 102 }].sendable = true;
+            Time.unscaledTime = .06f;
             Host.Tick(); BurnNetwork.Drain();
             Check(Host.Attempts.Count == 1 && BurnNetwork.Players[2].Emissions.Count == 1,
                 "next tick releases previously blocked healthy target");

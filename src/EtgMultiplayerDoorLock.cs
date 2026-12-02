@@ -45,6 +45,8 @@ namespace EtgMultiplayer
         // 与 `ClientEnvironmentRequest` 同一套重发节奏：0.35s 起步、退避到 1.6s、5s 放弃。
         private const float DoorLockRetryInterval = 0.35f;
         private const float DoorLockTotalTimeout = 5f;
+        private const float DoorStateLifetime = 15f;
+        private const float DoorIndexRefreshSeconds = 0.5f;
         // 主机每帧应用的门锁请求数（原生 `Unlock()` 会带动画与 `unregister`，与 `HostEnvironmentRequestsPerFrame`
         // 同一个"不做无界工作"的取舍；门锁的真正并发量远小于环境物件）。
         private const int DoorLockAppliesPerFrame = 2;
@@ -86,12 +88,15 @@ namespace EtgMultiplayer
             public uint txn, epoch;
             public byte doorClass, lockMode, state, unlockedBy, revision;
             public Vector2 position;
-            public float nextAttemptAt;
+            public float nextAttemptAt, expiresAt, backoff;
         }
 
         private readonly Dictionary<int, PendingDoorLockState> pendingDoorStates =
             new Dictionary<int, PendingDoorLockState>();
         private readonly List<int> doorStateOrder = new List<int>();
+        private readonly HashSet<int> expiredDoorStates = new HashSet<int>();
+        private float doorStateDrainAt;
+        private bool doorStateDrainReady;
         private readonly HashSet<DungeonDoorController> doorControllers = new HashSet<DungeonDoorController>();
         private readonly List<GameObject> doorIndexRoots = new List<GameObject>();
         private readonly List<DungeonDoorController> doorIndexControllerScratch = new List<DungeonDoorController>();
@@ -101,6 +106,7 @@ namespace EtgMultiplayer
         private Dungeon doorIndexDungeon;
         private uint doorIndexEpoch;
         private int doorIndexFloor, doorIndexRoomCount;
+        private float doorIndexRefreshAt;
         // 主机：已应用的请求（事务去重用的 `connection.environmentLedger` 之外，这里只排队）。
         private sealed class PendingDoorLockApply
         {
@@ -149,6 +155,9 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks.GetMethod("DoorControllerStartPostfix")));
             harmony.Patch(AccessTools.Method(typeof(DungeonDoorController), "OnDestroy"),
                 postfix: new HarmonyMethod(hooks.GetMethod("DoorControllerDestroyPostfix")));
+            MethodInfo lockAwake = AccessTools.Method(typeof(InteractableLock), "Awake", Type.EmptyTypes);
+            if (lockAwake != null)
+                harmony.Patch(lockAwake, postfix: new HarmonyMethod(hooks.GetMethod("DoorLockAwakePostfix")));
             int applied = 0;
             MethodInfo doorInteract = AccessTools.Method(typeof(DungeonDoorController), "Interact",
                 new Type[] { typeof(PlayerController) });
@@ -196,12 +205,22 @@ namespace EtgMultiplayer
 
         public static void DoorControllerStartPostfix(DungeonDoorController __instance)
         {
-            if (Instance != null) Instance.doorControllers.Add(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            plugin.doorControllers.Add(__instance);
+            if (plugin.doorIndexDungeon != null && plugin.DoorInIndexScene(__instance))
+                plugin.doorObjectById[plugin.DoorIdFor(DoorLockWire.ClassDoorController, 0, __instance.transform.position)] = __instance;
         }
 
         public static void DoorControllerDestroyPostfix(DungeonDoorController __instance)
         {
             if (Instance != null) Instance.doorControllers.Remove(__instance);
+        }
+
+        public static void DoorLockAwakePostfix(InteractableLock __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.doorIndexDungeon != null) plugin.IndexDoorLock(__instance);
         }
 
         // ------------------------------------------------------------------
@@ -794,7 +813,9 @@ namespace EtgMultiplayer
             }
             byte known;
             bool seen = doorRevisionById.TryGetValue(id, out known);
-            if (seen && !DoorLockWire.IsNewerRevision(revision, known)) return;   // 陈旧/重复的状态包
+            if (seen && !DoorLockWire.IsNewerRevision(revision, known)
+                && (revision != known || !expiredDoorStates.Contains(id)
+                    || doorStateById[id] != state || doorUnlockerById[id] != unlockedBy)) return;
             bool queued = pendingDoorStates.ContainsKey(id);
             if (!queued && pendingDoorStates.Count >= DoorLockQueueLimit)
             {
@@ -804,6 +825,7 @@ namespace EtgMultiplayer
             doorRevisionById[id] = revision;
             doorStateById[id] = state;
             doorUnlockerById[id] = unlockedBy;
+            expiredDoorStates.Remove(id);
             doorLockStatesReceived++;
             PendingDoorLockState pending = new PendingDoorLockState();
             pending.id = id;
@@ -816,6 +838,8 @@ namespace EtgMultiplayer
             pending.position = new Vector2(x, y);
             pending.epoch = sessionEpoch;
             pending.floor = myFloor;
+            pending.expiresAt = Time.unscaledTime + DoorStateLifetime;
+            pending.backoff = DoorLockRetryInterval;
             pendingDoorStates[id] = pending;
             if (!queued) doorStateOrder.Add(id);
             if (TryApplyDoorState(pending))
@@ -823,6 +847,7 @@ namespace EtgMultiplayer
                 pendingDoorStates.Remove(id);
                 doorStateOrder.Remove(id);
             }
+            else doorStateDrainAt = Math.Min(doorStateDrainAt, pending.nextAttemptAt);
         }
 
         private bool DoorLockSceneReady()
@@ -854,7 +879,8 @@ namespace EtgMultiplayer
             Vector2 position = pending.position;
             int ends = 1;
             object target;
-            pending.nextAttemptAt = Time.unscaledTime + DoorLockRetryInterval;
+            pending.nextAttemptAt = Time.unscaledTime + pending.backoff;
+            pending.backoff = Math.Min(1.6f, pending.backoff * 2f);
             if (!TryResolveDoorObject(doorClass, lockMode, id, position, out target))
             {
                 doorLockLookupMisses++;
@@ -920,18 +946,41 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void DrainDoorStates()
+        private void DrainDoorStates(bool sceneReady = true)
         {
+            float now = Time.unscaledTime;
+            bool becameReady = sceneReady && !doorStateDrainReady;
+            doorStateDrainReady = sceneReady;
+            if (doorStateOrder.Count == 0 || (!becameReady && now < doorStateDrainAt)) return;
             int budget = Math.Min(DoorLockAppliesPerFrame, doorStateOrder.Count);
-            while (budget-- > 0 && doorStateOrder.Count > 0)
+            doorStateDrainAt = float.PositiveInfinity;
+            int index = 0;
+            while (index < doorStateOrder.Count)
             {
-                int id = doorStateOrder[0];
-                doorStateOrder.RemoveAt(0);
+                int id = doorStateOrder[index];
                 PendingDoorLockState pending;
-                if (!pendingDoorStates.TryGetValue(id, out pending)) continue;
-                if (Time.unscaledTime >= pending.nextAttemptAt && TryApplyDoorState(pending))
+                if (!pendingDoorStates.TryGetValue(id, out pending))
+                {
+                    doorStateOrder.RemoveAt(index);
+                    continue;
+                }
+                bool current = pending.epoch == sessionEpoch && pending.floor == myFloor;
+                bool remove = !current || now >= pending.expiresAt;
+                if (remove && current) expiredDoorStates.Add(id);
+                if (!remove && sceneReady && budget > 0 && now >= pending.nextAttemptAt)
+                {
+                    budget--;
+                    remove = TryApplyDoorState(pending);
+                }
+                if (remove)
+                {
                     pendingDoorStates.Remove(id);
-                else doorStateOrder.Add(id);
+                    doorStateOrder.RemoveAt(index);
+                    continue;
+                }
+                float due = sceneReady ? Math.Min(pending.nextAttemptAt, pending.expiresAt) : pending.expiresAt;
+                doorStateDrainAt = Math.Min(doorStateDrainAt, due);
+                index++;
             }
         }
 
@@ -943,6 +992,9 @@ namespace EtgMultiplayer
             pendingDoorApplies.Clear();
             pendingDoorStates.Clear();
             doorStateOrder.Clear();
+            expiredDoorStates.Clear();
+            doorStateDrainAt = 0f;
+            doorStateDrainReady = false;
             doorStateById.Clear();
             doorUnlockerById.Clear();
             doorRevisionById.Clear();
@@ -950,6 +1002,7 @@ namespace EtgMultiplayer
             placedDoorLocks.Clear();
             doorObjectById.Clear();
             doorIndexDungeon = null;
+            doorIndexRefreshAt = 0f;
             doorSnapshotTargets.Clear();
             doorReplayTargets.Clear();
             doorApplyCursor = doorSnapshotIndex = 0;
@@ -1254,26 +1307,26 @@ namespace EtgMultiplayer
 
         private void RebuildDoorIndex(Dungeon dungeon)
         {
-            if (!DoorIndexIsCurrent(dungeon))
+            float now = Time.unscaledTime;
+            if (DoorIndexIsCurrent(dungeon) && now < doorIndexRefreshAt) return;
+            doorIndexRefreshAt = now + DoorIndexRefreshSeconds;
+            doorIndexDungeon = dungeon;
+            doorIndexEpoch = sessionEpoch;
+            doorIndexFloor = IsClient ? myFloor : hostFloorCounter;
+            doorIndexRoomCount = dungeon.data.rooms.Count;
+            doorControllers.Clear();
+            placedDoorLocks.Clear();
+            dungeon.gameObject.scene.GetRootGameObjects(doorIndexRoots);
+            foreach (GameObject root in doorIndexRoots)
             {
-                doorIndexDungeon = dungeon;
-                doorIndexEpoch = sessionEpoch;
-                doorIndexFloor = IsClient ? myFloor : hostFloorCounter;
-                doorIndexRoomCount = dungeon.data.rooms.Count;
-                doorControllers.Clear();
-                placedDoorLocks.Clear();
-                dungeon.gameObject.scene.GetRootGameObjects(doorIndexRoots);
-                foreach (GameObject root in doorIndexRoots)
-                {
-                    root.GetComponentsInChildren(true, doorIndexControllerScratch);
-                    foreach (DungeonDoorController door in doorIndexControllerScratch) doorControllers.Add(door);
-                    root.GetComponentsInChildren(true, doorIndexLockScratch);
-                    placedDoorLocks.AddRange(doorIndexLockScratch);
-                }
-                doorIndexRoots.Clear();
-                doorIndexControllerScratch.Clear();
-                doorIndexLockScratch.Clear();
+                root.GetComponentsInChildren(true, doorIndexControllerScratch);
+                foreach (DungeonDoorController door in doorIndexControllerScratch) doorControllers.Add(door);
+                root.GetComponentsInChildren(true, doorIndexLockScratch);
+                placedDoorLocks.AddRange(doorIndexLockScratch);
             }
+            doorIndexRoots.Clear();
+            doorIndexControllerScratch.Clear();
+            doorIndexLockScratch.Clear();
             doorObjectById.Clear();
             foreach (DungeonDoorController door in doorControllers)
                 if (DoorInIndexScene(door))
@@ -1396,13 +1449,14 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         private void TickDoorLock(float dt)
         {
-            if (!sessionStarted || !doorLockSyncEnabled || !DoorLockSceneReady()) return;
+            if (!sessionStarted || !doorLockSyncEnabled) return;
+            bool sceneReady = DoorLockSceneReady();
             if (IsClient)
             {
-                DrainDoorStates();
-                TickDoorLockRequests();
+                DrainDoorStates(sceneReady);
+                if (sceneReady) TickDoorLockRequests();
             }
-            else
+            else if (sceneReady)
             {
                 TickDoorLockApplies();
                 TickDoorSnapshots(Time.unscaledTime);

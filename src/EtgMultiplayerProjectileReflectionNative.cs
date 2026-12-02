@@ -152,6 +152,7 @@ namespace EtgMultiplayer
             clientReflectionGrantLeaseVersion;
         private readonly List<ClientReflectionPending> clientReflectionPending =
             new List<ClientReflectionPending>();
+        private float clientReflectionReportSweepAt;
         private ulong clientReflectionNextTransaction;
         // Independent memory of objects the world layer once registered as host
         // projections. It survives the world tables being cleared, so a pooled
@@ -184,6 +185,8 @@ namespace EtgMultiplayer
         // replayed once inside the granted window.
         private sealed class ClientReflectionPending
         {
+            internal const int ReportCapacity = 128;
+            internal const float ReportLifetime = 5f;
             internal Projectile projectile;
             internal uint id;
             internal ProjectileReflectionRequest request;
@@ -218,7 +221,8 @@ namespace EtgMultiplayer
             // re-sent instead of leaving the authority waiting forever on a
             // lease nobody owns.
             internal ProjectileReflectionMessage applied;
-            internal float reportAt;
+            internal ProjectileReflectionDeliveryRoute reportRoute;
+            internal float reportStartedAt, reportAt, reportBackoff;
             internal bool confirmed;
             internal bool reportTracker;
 
@@ -1387,9 +1391,14 @@ namespace EtgMultiplayer
                 // The report is kept, not just sent: the authority only becomes
                 // usable again once it has the result, so a delivery lost on the
                 // wire has to be re-sent rather than silently dropping the lease.
+                float now = Time.unscaledTime;
+                PruneClientReflectionReports(now, true);
                 pending.applied = message;
                 pending.confirmed = false;
-                pending.reportAt = Time.unscaledTime;
+                pending.reportRoute = peer.delivery.Route;
+                pending.reportStartedAt = now;
+                pending.reportBackoff = ProjectileReflectionDeliveryChannel.RetrySeconds;
+                pending.reportAt = now + pending.reportBackoff;
                 if (QueueProjectileReflectionMessage(peer.handle, message)) clientReflectionReported++;
             }
             int pendingIndex = clientReflectionPending.IndexOf(pending);
@@ -1684,7 +1693,8 @@ namespace EtgMultiplayer
             }
             foreach (ClientReflectionPending pending in clientReflectionPending)
             {
-                if (pending.applied == null || pending.confirmed) continue;
+                if (pending.applied == null || pending.confirmed
+                    || Time.unscaledTime - pending.reportStartedAt >= ClientReflectionPending.ReportLifetime) continue;
                 // The confirmation is bound to the exact report this client is
                 // still waiting on. A result for an older delivery must never be
                 // accepted as the answer to the report that is outstanding, and
@@ -1725,14 +1735,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 pending.confirmed = true;
-                pending.applied = null;
-                int pendingIndex = clientReflectionPending.IndexOf(pending);
-                for (int i = 0; i < pendingIndex; i++)
-                {
-                    if (!ReferenceEquals(clientReflectionPending[i].projectile, pending.projectile)) continue;
-                    clientReflectionPending.RemoveAt(pendingIndex);
-                    break;
-                }
+                ForgetClientReflectionReport(clientReflectionPending.IndexOf(pending));
                 clientReflectionConfirmed++;
                 resultOutcome = "ok";
                 RememberClientReflectionResultTrace(message.ResultHash, resultOutcome);
@@ -1743,6 +1746,47 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private void ForgetClientReflectionReport(int index)
+        {
+            ClientReflectionPending pending = clientReflectionPending[index];
+            pending.applied = null;
+            pending.reportRoute = null;
+            pending.invocation = null;
+            if (!ReferenceEquals(pending.projectile, null))
+            {
+                for (int newer = 0; newer < index; newer++)
+                    if (ReferenceEquals(clientReflectionPending[newer].projectile, pending.projectile))
+                    {
+                        clientReflectionPending.RemoveAt(index);
+                        return;
+                    }
+                return;
+            }
+            clientReflectionPending.RemoveAt(index);
+        }
+
+        private void PruneClientReflectionReports(float now, bool makeRoom)
+        {
+            if (!makeRoom && (clientReflectionPending.Count == 0 || now < clientReflectionReportSweepAt)) return;
+            clientReflectionReportSweepAt = now + ProjectileReflectionDeliveryChannel.RetrySeconds;
+            int outstanding = 0;
+            ClientReflectionPending oldest = null;
+            for (int index = clientReflectionPending.Count - 1; index >= 0; index--)
+            {
+                ClientReflectionPending pending = clientReflectionPending[index];
+                if (pending.applied == null) continue;
+                if (now - pending.reportStartedAt >= ClientReflectionPending.ReportLifetime)
+                    ForgetClientReflectionReport(index);
+                else if (makeRoom)
+                {
+                    outstanding++;
+                    if (oldest == null || pending.reportStartedAt < oldest.reportStartedAt) oldest = pending;
+                }
+            }
+            if (outstanding >= ClientReflectionPending.ReportCapacity)
+                ForgetClientReflectionReport(clientReflectionPending.IndexOf(oldest));
+        }
+
         // A report the host has not confirmed yet is re-sent, so a delivery lost
         // between the two ends cannot strand the lease: the authority would
         // otherwise stay in AwaitingApplication and the projection would never be
@@ -1751,11 +1795,17 @@ namespace EtgMultiplayer
         {
             if (!IsClient || peer == null || peer.delivery == null
                 || !ReflectionTransportPeerCurrent(peer)) return;
+            PruneClientReflectionReports(now, false);
+            ProjectileReflectionDeliveryRoute route = peer.delivery.Route;
             foreach (ClientReflectionPending pending in clientReflectionPending)
             {
-                if (pending.applied == null || pending.confirmed) continue;
-                if (now < pending.reportAt + ProjectileReflectionDeliveryChannel.RetrySeconds) continue;
-                pending.reportAt = now;
+                ProjectileReflectionDeliveryRoute original = pending.reportRoute;
+                if (pending.applied == null || pending.confirmed || now < pending.reportAt
+                    || now - pending.reportStartedAt >= ClientReflectionPending.ReportLifetime
+                    || !route.Contains(pending.applied.Request.ExpectedLease)
+                    || !route.Local.Equals(original.Local) || !route.Remote.Equals(original.Remote)) continue;
+                pending.reportBackoff = Math.Min(1f, pending.reportBackoff * 2f);
+                pending.reportAt = now + pending.reportBackoff;
                 if (QueueProjectileReflectionMessage(peer.handle, pending.applied)) clientReflectionReported++;
             }
         }

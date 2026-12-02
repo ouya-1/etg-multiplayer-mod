@@ -1,9 +1,9 @@
 #requires -Version 7.0
-param([switch]$Baseline, [switch]$FirstStaggered, [switch]$Previous)
+param([switch]$Baseline, [switch]$FirstStaggered, [switch]$Previous, [switch]$FloorSnapshot)
 $ErrorActionPreference = 'Stop'
-if (@($Baseline, $FirstStaggered, $Previous).Where({ $_ }).Count -gt 1) { throw 'Choose only one reference version.' }
+if (@($Baseline, $FirstStaggered, $Previous, $FloorSnapshot).Where({ $_ }).Count -gt 1) { throw 'Choose only one reference version.' }
 $root = Split-Path -Parent $PSScriptRoot
-$revision = if ($Baseline) { 'abb850f009a863ea70c8adb1cf8d04c124e6ffe3' } elseif ($FirstStaggered) { '2aed280925f6fb9fc8d015f404ebc16d3d4fb6e1' } elseif ($Previous) { '31e4cd65' }
+$revision = if ($Baseline) { 'abb850f009a863ea70c8adb1cf8d04c124e6ffe3' } elseif ($FirstStaggered) { '2aed280925f6fb9fc8d015f404ebc16d3d4fb6e1' } elseif ($Previous) { '31e4cd65' } elseif ($FloorSnapshot) { '2957d096' }
 function Get-Product([string]$path) {
     if (!$revision) { return [IO.File]::ReadAllText((Join-Path $root $path)) }
     $text = (git -C $root show "${revision}:$path") -join "`n"
@@ -39,6 +39,7 @@ if ($Baseline) {
         $cache = "#define FLOOR_SNAPSHOT`n$cache"
         $members += "`n" + [regex]::Match($src, '(?m)^        private bool hiddenFloorHadLivingRemote;').Value
     }
+    if (!$revision) { $cache = "#define SCENE_REQUEST_CACHE`n$cache" }
     $cache = "#define HOT_PATHS`n$cache"
     $members += "`n" + ((@('TickBossFlawlessTracking', 'TickRemoteYellowChamberCharmed') | ForEach-Object { Get-Method $_ }) -join "`n")
     $members += "`n" + [regex]::Match($src, '(?ms)^        private sealed class BossFlawlessRoomState\b.*?^        \}').Value

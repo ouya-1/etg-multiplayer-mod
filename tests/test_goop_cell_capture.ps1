@@ -36,6 +36,8 @@ $memberSelection = @{
         'GoopPublishAllowed', 'GoopRecord', 'GoopAppend', 'GoopRecordCell',
         'GoopCellAuthorityHost', 'GoopCellCaptureGate',
         'GoopPrimitivePrefix', 'GoopPrimitiveExit', 'GoopTransformPrefix', 'GoopTransformExit',
+        'GoopTransformCirclePrefix', 'goopPrimitiveChanged', 'GoopCellRefreshKey', 'goopCellRefreshSentAt',
+        'goopCellRefreshExpiry', 'GoopCellRefreshCooldownSeconds', 'ShouldThrottleGoopCellRefresh',
         'GoopCirclePostfix', 'GoopRingPostfix', 'GoopLinePostfix', 'GoopRectPostfix',
         'GoopRemoveCirclePostfix', 'GoopTransformPostfix', 'GoopTransformLinePostfix', 'GoopTransformKind',
         'GoopAddPointsPrefix', 'GoopAddPointsPostfix', 'GoopAddPositionPrefix', 'GoopAddPositionPostfix',
@@ -47,11 +49,18 @@ $memberSelection = @{
 if (Test-Path -LiteralPath (Join-Path $source 'EtgMultiplayerGoopCausality.cs')) {
     $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation')
 }
+$observedAdd = [IO.File]::ReadAllText($productSource).Contains('struct GoopAddObservation')
+if ($observedAdd) {
+    $memberSelection['EtgMultiplayerGoop.cs'] += 'GoopAddObservation', 'goopAddObservation', 'GoopAddObservationHook',
+        'GoopObserveAddCreation', 'GoopObserveAddRefresh', 'GoopAddChanged'
+    $memberSelection['EtgMultiplayerGoopNativeAdapter.cs'] = @('GoopNativeAddRefresh')
+}
 & $extractor -Source $source -Out $members -Usings @('System.Reflection') -Members $memberSelection
 $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimize+', '/target:exe',
     "/out:$exe",
     "-r:$framework/System.dll", "-r:$framework/System.Core.dll",
-    $wire, $members, $fixture)
+    $wire, $members, $fixture, (Join-Path $PSScriptRoot 'fixtures/GoopObservedAddFixture.cs'))
+if ($observedAdd) { $arguments += '/define:GOOP_OBSERVED_ADD' }
 if ([IO.File]::ReadAllText($productSource).Contains('goopCellAddFrame')) {
     $arguments += Join-Path $PSScriptRoot 'fixtures/GoopLegacyCellCaptureFields.cs'
 }

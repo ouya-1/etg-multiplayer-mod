@@ -5,11 +5,6 @@ using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 
-namespace UnityEngine
-{
-    public static class Time { public static float unscaledTime; }
-}
-
 public static class SpawnManager
 {
     public static GameObject Spawned;

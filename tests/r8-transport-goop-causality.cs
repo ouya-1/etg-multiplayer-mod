@@ -34,6 +34,15 @@ namespace EtgMultiplayer
             goopLens.addPosition = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "AddGoopedPosition");
             goopLens.removePosition = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "RemoveGoopedPosition", new Type[] { typeof(IntVector2) });
             goopLens.igniteCell = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "IgniteCell");
+#if GOOP_OBSERVED_ADD
+            Type dataType = typeof(DeadlyDeadlyGoopManager.GoopPositionData);
+            goopLens.lifespanOverridden = AccessTools.Field(dataType, "lifespanOverridden");
+            goopLens.fireOutro = AccessTools.Field(dataType, "HasPlayedFireOutro");
+            goopLens.hasBeenFrozen = AccessTools.Field(dataType, "hasBeenFrozen");
+            goopLens.lastSourceId = AccessTools.Field(dataType, "lastSourceID");
+            goopLens.readAddRefreshFast = BuildGoopAddRefreshReader(goopLens, dataType);
+            if (goopLens.readAddRefreshFast == null) throw new InvalidOperationException("Native Add refresh reader did not bind.");
+#endif
             return client;
         }
 
@@ -274,6 +283,11 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(manager, "AddGoopedPosition"),
                 prefix: new HarmonyMethod(plugin.GetMethod("GoopCausalAddPrefix")),
                 transpiler: new HarmonyMethod(plugin.GetMethod("GoopCausalAddTranspiler")));
+#if GOOP_OBSERVED_ADD
+            harmony.Patch(AccessTools.Method(manager, "AddGoopedPosition"),
+                transpiler: new HarmonyMethod(plugin.GetMethod("GoopObserveAddTranspiler")));
+            if (!GoopAddObservationHook.installed) throw new InvalidOperationException("Native Add observation did not bind.");
+#endif
             harmony.Patch(AccessTools.Method(manager, "AddGoopedPosition"),
                 prefix: new HarmonyMethod(plugin.GetMethod("ObserveCombinedAddDepth")) { priority = Priority.Last });
             harmony.Patch(AccessTools.Method(manager, "RemoveGoopedPosition", new Type[] { typeof(IntVector2) }),

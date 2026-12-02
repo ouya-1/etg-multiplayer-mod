@@ -688,6 +688,7 @@ public class HealthHaver
 
 public class PlayerController
 {
+    public GoopDefinition CurrentGoop;
     public RoomHandler CurrentRoom;
     public HealthHaver healthHaver = new HealthHaver { IsPlayer = true };
     public tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();

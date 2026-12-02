@@ -31,7 +31,9 @@ namespace EtgMultiplayer
     public class Transform { public Vector2 position; }
     // #239 A: the reject line reports whether this process's coin carries the native magnet; the
     // fixture does not need a real component graph, only the same call shape.
-    public class PickupMover { }
+    public class PickupMover { public bool enabled = true; }
+    public class CoinRenderer { public bool enabled = true; }
+    public static class BankBagItem { public const float cachedCoinLifespan = 6f; }
     public class GameObject { public bool destroyed; }
     public class Sprite { public string name = "coin"; }
     public class SpeculativeRigidbody { public Vector2 Velocity; }
@@ -45,6 +47,7 @@ namespace EtgMultiplayer
         public bool PreventPickup;
         public GameObject gameObject = new GameObject();
         public Sprite sprite;
+        public CoinRenderer renderer;
         public string overrideBloopSpriteName;
         public DebrisObject debris;
         public Transform transform = new Transform();
@@ -157,6 +160,10 @@ namespace EtgMultiplayer
         private void TickIncomePersist(float now) { }
         private void TickCoinBaselineTransfers(float now) { }
         private bool PersistClientRecovery() { return true; }
+        private bool clientRecoveryDirty;
+        private void MarkClientRecoveryDirty() { clientRecoveryDirty = true; }
+        private void GrantPersonalCoinReturn(WorldCoin coin, byte slot, uint claimId, PeerHandle claimant)
+        { throw new InvalidOperationException("Shared coin fixture does not award a personal return"); }
         private void RequestIncomeBaseline(string reason)
         {
             if (Time.unscaledTime < coinBaselineRequestAt) return;
@@ -414,6 +421,58 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void ClaimDistanceBoundaries()
+        {
+            EtgMultiplayerPlugin host = New(false);
+            WorldCoin coin = host.Coin(15);
+            Vector2 registered = coin.position;
+            Vector2 live = new Vector2(registered.x + 40f, registered.y);
+            coin.pickup.transform.position = live;
+            Peer peer = new Peer { assignedSlot = 1, floor = 1, hasPos = true,
+                lastPos = new Vector2(live.x + 4.125f, live.y), poseUpdatedAt = Time.unscaledTime,
+                handle = new PeerHandle { IsValid = true } };
+            host.remotePlayers.Add(1, peer);
+            uint claim = CoinClaimIdNamespace.Compose(1, 5);
+            host.HandleCoinClaim(host.BuildCoinClaim(15, claim, live), peer);
+            CoinClaimResult result;
+            Check(host.coinClaims.TryGet(claim, out result) && result.Outcome == CoinClaimOutcome.Rejected
+                && host.worldCoins.ContainsKey(15) && !host.coinTerminals.IsTerminal(15)
+                && host.finishes == 0 && host.applies == 0 && host.incomeLedger.TotalCommitted == 0,
+                "R1 fresh pose outside both radii rejects even when request says near live coin");
+
+            peer.lastPos = new Vector2(live.x + 4f, live.y);
+            claim = CoinClaimIdNamespace.Compose(1, 6);
+            byte[] request = host.BuildCoinClaim(15, claim, new Vector2(live.x + 40f, live.y));
+            host.HandleCoinClaim(request, peer);
+            Check(host.coinClaims.TryGet(claim, out result) && result.Outcome == CoinClaimOutcome.Accepted
+                && host.finishes == 1 && host.applies == 1 && host.incomeLedger.TotalCommitted == 5,
+                "R1 inclusive live radius accepts while registration and request are far");
+            host.HandleCoinClaim(request, peer);
+            Check(host.finishes == 1 && host.applies == 1 && host.incomeLedger.TotalCommitted == 5,
+                "R1 accepted boundary receipt replays without second income");
+
+            host = New(false);
+            coin = host.Coin(15);
+            coin.pickup.transform.position = live;
+            peer.lastPos = new Vector2(registered.x - 4f, registered.y);
+            host.remotePlayers.Add(1, peer);
+            host.HandleCoinClaim(host.BuildCoinClaim(15, claim, new Vector2(live.x + 40f, live.y)), peer);
+            Check(host.coinClaims.TryGet(claim, out result) && result.Outcome == CoinClaimOutcome.Accepted
+                && host.finishes == 1 && host.applies == 1 && host.incomeLedger.TotalCommitted == 5,
+                "R1 registered radius independently admits a displaced coin");
+
+            host = New(false);
+            coin = host.Coin(15);
+            coin.pickup.transform.position = live;
+            peer.lastPos = new Vector2(live.x + 40f, live.y);
+            peer.poseUpdatedAt = Time.unscaledTime - 1f;
+            host.remotePlayers.Add(1, peer);
+            host.HandleCoinClaim(host.BuildCoinClaim(15, claim, live), peer);
+            Check(host.coinClaims.TryGet(claim, out result) && result.Outcome == CoinClaimOutcome.Accepted
+                && host.coinClaimStalePoseAccepts == 1 && host.finishes == 1 && host.incomeLedger.TotalCommitted == 5,
+                "R1 stale pose admits a request near the live coin");
+        }
+
         public static int Main()
         {
             ClaimTerminalBaselineRegression();
@@ -522,18 +581,7 @@ namespace EtgMultiplayer
             p.remotePlayers.Add(1, peer);
             p.HandleCoinClaim(p.BuildCoinClaim(14, claim, coin.position), peer);
             Check(p.applies == 0, "different-floor claimant not paid");
-            // #239 R1: the distance check must use the live transform, not the registration
-            // pose.  A coin thrown out of a chest is metres away from where it was minted.
-            p = New(false); coin = p.Coin(15);
-            Peer livePeer = new Peer { assignedSlot = 1, floor = 1, hasPos = true, lastPos = coin.position,
-                poseUpdatedAt = Time.unscaledTime, handle = new PeerHandle { IsValid = true } };
-            coin.pickup.transform.position = new Vector2(coin.position.x + 40f, coin.position.y);
-            p.HandleCoinClaim(p.BuildCoinClaim(15, CoinClaimIdNamespace.Compose(1, 5), coin.position), livePeer);
-            Check(p.applies == 0, "registered pose no longer decides the claim distance (#239 R1)");
-            coin.pickup.transform.position = coin.position;
-            p.HandleCoinClaim(p.BuildCoinClaim(15, CoinClaimIdNamespace.Compose(1, 6), coin.position), livePeer);
-            Check(p.applies == 1 && p.incomeLedger.TotalCommitted == 5,
-                "live transform decides the claim distance (#239 R1)");
+            ClaimDistanceBoundaries();
 
             // #239 R2: a final "gone" answer ends the claim and retires the local copy
             // instead of re-claiming a coin the host no longer has.

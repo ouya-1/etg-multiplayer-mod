@@ -32,9 +32,11 @@ $resetSource = Join-Path $sourceRoot $selectedPaths[1]
 $roomSource = Join-Path $sourceRoot $selectedPaths[2]
 $wireSource = Join-Path $sourceRoot $selectedPaths[3]
 $modSource = Join-Path $sourceRoot $selectedPaths[4]
+$sliceSource = Join-Path $sourceRoot 'src/EtgMultiplayerPacketSlice.cs'
+$selectedPaths += 'src/EtgMultiplayerPacketSlice.cs'
 $fixtureSource = Join-Path $PSScriptRoot 'GunSoulWorldRecoveryTests.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-foreach ($path in @($worldSource, $resetSource, $roomSource, $wireSource, $modSource, $fixtureSource, $compiler)) {
+foreach ($path in @($worldSource, $resetSource, $roomSource, $wireSource, $modSource, $sliceSource, $fixtureSource, $compiler)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing input: $path" }
 }
 Assert-NoReparse $output
@@ -188,7 +190,7 @@ try {
     $framework = Split-Path -Parent $compiler
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
-        "/out:$executable", $productPath, $wirePath, $fixturePath)
+        "/out:$executable", $productPath, $wirePath, $sliceSource, $fixturePath)
     $compiled = Invoke-Child $compiler $arguments 'compile'
     $result.compileExit = $compiled.exitCode
     if ($compiled.exitCode -ne 0) { $result.status = 'COMPILE_FAILED'; throw 'Compile failure is not behavior evidence.' }

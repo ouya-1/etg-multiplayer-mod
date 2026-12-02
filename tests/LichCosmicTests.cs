@@ -241,6 +241,21 @@ namespace EtgMultiplayer
                 "clear drops client visual state");
             Check(client.sprite.renderer.sharedMaterial.shader.name == "Sprites/Default",
                 "clear restores ordinary shader");
+
+            for (ushort id = 100; id < 133; id++)
+                HandleLichCosmic(LichCosmicWire.Build(id, 1, true, "Brave/PlayerShaderEevee", "cosmic", 1, ProtocolRevision));
+            Check(pendingLichCosmics.Count == 32, "missing Lich definitions are bounded");
+            UnityEngine.Time.unscaledTime += 16f;
+            ApplyPendingLichCosmics();
+            Check(pendingLichCosmics.Count == 28, "pending Lich expiry uses the per-tick budget");
+            for (int tick = 0; tick < 7; tick++) ApplyPendingLichCosmics();
+            Check(pendingLichCosmics.Count == 0 && lichCosmics.Count == 0, "expired unapplied Lich state removed");
+            AIActor late = OrdinaryActor("Sprites/Default");
+            late.doer = new LichIntroDoer { CosmicTex = new Texture("cosmic") };
+            enemyStates[100] = new EnemyState { actor = late };
+            HandleLichCosmic(LichCosmicWire.Build(100, 1, true, "Brave/PlayerShaderEevee", "cosmic", 1, ProtocolRevision));
+            Check(late.sprite.renderer.sharedMaterial.shader.name == "Brave/PlayerShaderEevee"
+                && pendingLichCosmics.Count == 0, "fresh same-sequence repeat can recover a late Lich definition");
         }
 
         public void Run()

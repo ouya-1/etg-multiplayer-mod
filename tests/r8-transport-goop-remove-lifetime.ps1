@@ -49,6 +49,7 @@ Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.CSharp.dll')
 $declarations = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
+$hasAddObserver = $false
 foreach ($file in $members.Keys) {
     $text = if ($BaselineRef) {
         $content = & git -C (Split-Path $SourceRoot -Parent) show "${BaselineRef}:src/$file"
@@ -57,16 +58,44 @@ foreach ($file in $members.Keys) {
     } else { [IO.File]::ReadAllText((Join-Path $SourceRoot $file)) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw "Syntax error: $file" }
-    $nodes = $tree.GetRoot().DescendantNodes()
+    $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
+        $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+        $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+    })
+    $identifiers = @($nodes | ForEach-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            $_.Declaration.Variables.Identifier.ValueText
+        } else { $_.Identifier.ValueText }
+    })
+    $names = $members[$file]
+    if ($NativeGeometry -and $file -eq 'EtgMultiplayerGoop.cs') {
+        if ($identifiers -ccontains 'goopPrimitiveChanged') { $names += 'goopPrimitiveChanged' }
+        if ($identifiers -ccontains 'ShouldThrottleGoopCellRefresh') {
+            $names += @('ShouldThrottleGoopCellRefresh', 'GoopCellRefreshKey', 'goopCellRefreshSentAt',
+                'GoopCellRefreshCooldownSeconds')
+            if ($identifiers -ccontains 'goopCellRefreshExpiry') { $names += 'goopCellRefreshExpiry' }
+        }
+        $hasAddObserver = $identifiers -ccontains 'GoopObserveAddTranspiler'
+        if ($hasAddObserver) {
+            $names += @('GoopObserveAddTranspiler', 'GoopObserveAddCreation', 'GoopObserveAddRefresh',
+                'GoopAddChanged', 'GoopAddObservation', 'goopAddObservation', 'GoopAddObservationHook')
+        } elseif ($identifiers -ccontains 'GoopMGoopedCellsField') { $names += 'GoopMGoopedCellsField' }
+    }
+    if ($file -eq 'EtgMultiplayerGoopNativeAdapter.cs') {
+        if ($identifiers -ccontains 'ReadGoopLightFast') { $names += @('ReadGoopLightFast', 'GoopNativeLightCell') }
+        if ($identifiers -ccontains 'GoopNativeCellExists') { $names += 'GoopNativeCellExists' }
+        if ($identifiers -ccontains 'ReadGoopAddRefreshFast') {
+            $names += @('ReadGoopAddRefreshFast', 'GoopNativeAddRefresh')
+        }
+        if ($hasAddObserver) { $names += @('GoopReadAddRefresh', 'BuildGoopAddRefreshReader') }
+    }
     $seen = [Collections.Generic.HashSet[int]]::new()
-    foreach ($name in $members[$file]) {
+    foreach ($name in $names) {
         $matches = @($nodes | Where-Object {
-            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
-            (($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
+            ($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
                 ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-                    $_.Declaration.Variables.Identifier.ValueText -ccontains $name)) -and
-            $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
-            $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+                    $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
         })
         if ($matches.Count -ne 1) { throw "Ambiguous/missing member $file $name" }
         $node = $matches[0]
@@ -84,9 +113,10 @@ foreach ($file in $members.Keys) {
             line = $tree.GetLineSpan($node.Span).StartLinePosition.Line + 1 })
     }
 }
+$nativeImports = if ($NativeGeometry) { "using System.Reflection.Emit; using HarmonyLib;`n" } else { '' }
 [IO.File]::WriteAllText($generated,
     "using System; using System.Collections.Generic; using System.Reflection; using System.Text; using UnityEngine;`n" +
-    "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+    $nativeImports + "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
     ($declarations -join "`n") + "`n} }`n")
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
@@ -106,7 +136,7 @@ if ($NativeGeometry) {
         $_.Identifier.ValueText -ceq 'GoopNativeAgeCells'
     })[0].ToString()
     [IO.File]::WriteAllText($boundaryPlugin, "using System; using System.Collections.Generic; using UnityEngine;`n" +
-        $namespace.ToFullString().Replace($ageStub, '').Replace('typeof(DeadlyDeadlyGoopManager.CellData)', 'typeof(DeadlyDeadlyGoopManager.GoopPositionData)').Replace('GetField("onFire")', 'GetField("IsOnFire")').Replace('void LogBoth(string text) { }', 'void LogBoth(string text) { Console.WriteLine(text); }'))
+        $namespace.ToFullString().Replace($ageStub, '').Replace('GetField("Cells")', 'GetField("m_goopedCells", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)').Replace('typeof(DeadlyDeadlyGoopManager.CellData)', 'typeof(DeadlyDeadlyGoopManager.GoopPositionData)').Replace('GetField("onFire")', 'GetField("IsOnFire")').Replace('void LogBoth(string text) { }', 'void LogBoth(string text) { Console.WriteLine(text); }'))
     $nativePath = Join-Path $GameRoot 'multiplayer_mod/decompiled/DeadlyDeadlyGoopManager.cs'
     $nativeType = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($nativePath)).GetRoot().Members |
         Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] })[0]
@@ -170,6 +200,7 @@ $arguments = @('/nologo', '/noconfig', '/langversion:5', '/define:GOOP_REMOVE_OR
         'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerGoopWire.cs' |
         ForEach-Object { Join-Path $SourceRoot $_ }) +
     $fixturePaths + $extraReferences
+if ($hasAddObserver) { $arguments += '/define:GOOP_OBSERVED_ADD' }
 & $compiler @arguments > (Join-Path $OutputRoot 'compile.log') 2>&1
 if ($LASTEXITCODE) { Get-Content (Join-Path $OutputRoot 'compile.log'); exit 2 }
 $start = [Diagnostics.ProcessStartInfo]::new($exe)

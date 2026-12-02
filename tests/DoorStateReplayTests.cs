@@ -327,10 +327,6 @@ namespace EtgMultiplayer
         }
         private static void MainTests()
         {
-            LockedRefusalRevisionTests();
-            LockedRefusalPreservesNewerWorldTests();
-            LockedRefusalPreservesOtherRequestsTests();
-            LockedSnapshotPendingRequestTests();
             EtgMultiplayerPlugin p = Fresh();
             p.targets[1] = new DoorModel(); p.sceneReady = false;
             p.Receive(1, 1, DoorLockWire.StateUnlocked, 0);
@@ -339,6 +335,11 @@ namespace EtgMultiplayer
             Check(p.lookups == 0 && p.hostTicks == 0, "preload tick stays inert");
             p.sceneReady = true; p.Tick();
             Check(!p.targets[1].locked && p.writes == 1, "preload state applies when ready");
+
+            LockedRefusalRevisionTests();
+            LockedRefusalPreservesNewerWorldTests();
+            LockedRefusalPreservesOtherRequestsTests();
+            LockedSnapshotPendingRequestTests();
 
             p = Fresh(); p.Receive(1, 1, 1, 0);
             p.targets[1] = new DoorModel(); p.Tick();

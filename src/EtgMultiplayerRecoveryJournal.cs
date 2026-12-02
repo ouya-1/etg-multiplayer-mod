@@ -66,7 +66,8 @@ namespace EtgMultiplayer
                 && (ParseConnectTarget(journal.address, 7777, out endpoint)
                     || SteamJoinTargets.IsSteamPeerAddress(journal.address)),
                 "Invalid recovery host address.");
-            RequireRecovery(journal.grants.Count <= 100000 && journal.drops.Count <= 256 && journal.vitals != null,
+            RequireRecovery(journal.grants.Count <= PickupGrantJournalCapacity && journal.drops.Count <= PickupDropJournalCapacity
+                && journal.vitals != null,
                 "Invalid recovery operation ledger.");
             RequireRecovery(journal.incomeBranch != Guid.Empty && journal.incomeCumulative >= 0L,
                 "Invalid recovery income watermark.");

@@ -22,6 +22,10 @@ namespace EtgMultiplayer
             GungeonFlags.LEDGEGOBLIN_COMPLETED_SECOND_DUNGEON, GungeonFlags.LEDGEGOBLIN_COMPLETED_THIRD_DUNGEON,
             GungeonFlags.VAMPIRE_RELEASED, GungeonFlags.SYNERGRACE_UNLOCKED
         };
+        private Dungeon npcJailFsmDungeon;
+        private readonly List<PlayMakerFSM> npcJailFsms = new List<PlayMakerFSM>();
+        private readonly List<GameObject> npcJailRoots = new List<GameObject>();
+        private readonly List<PlayMakerFSM> npcJailFsmScratch = new List<PlayMakerFSM>();
 
         private sealed class NpcJailRecovery
         {
@@ -54,15 +58,11 @@ namespace EtgMultiplayer
             foreach (GungeonFlags flag in NpcJailFlags)
                 if (GameStatsManager.Instance.m_flags.Contains(flag)) saved.flags.Add(flag);
             if (rooms.Count == 0) return saved;
-            var scene = GameManager.Instance.Dungeon.gameObject.scene;
-            foreach (PlayMakerFSM fsm in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
+            CollectNpcJailFsms(GameManager.Instance.Dungeon, false);
+            for (int index = 0; index < npcJailFsms.Count; index++)
             {
-                if (!fsm.gameObject.scene.IsValid() || fsm.gameObject.scene != scene
-                    || !rooms.Contains(fsm.transform.position.GetAbsoluteRoom())
-                    || !fsm.enabled || (!Array.Exists(fsm.Fsm.GlobalTransitions,
-                    transition => transition.EventName == "npcCellUnlocked")
-                    && !(fsm.FsmName == "Jail FSM"
-                        && fsm.gameObject.name.StartsWith("NPC_Synergrace", StringComparison.Ordinal)))) continue;
+                PlayMakerFSM fsm = npcJailFsms[index];
+                if (fsm == null || !fsm.enabled || !rooms.Contains(fsm.transform.position.GetAbsoluteRoom())) continue;
                 FsmString mode = fsm.FsmVariables.FindFsmString("currentMode");
                 FsmBool talked = fsm.FsmVariables.FindFsmBool("talked");
                 FsmBool hasTalked = fsm.FsmVariables.FindFsmBool("hasTalked");
@@ -74,6 +74,41 @@ namespace EtgMultiplayer
                     hasTalked = deferred ? pending.hasTalked : hasTalked != null && hasTalked.Value });
             }
             return saved;
+        }
+
+        private void CollectNpcJailFsms(Dungeon dungeon, bool refresh)
+        {
+            if (!refresh && npcJailFsmDungeon == dungeon) return;
+            npcJailFsmDungeon = dungeon;
+            npcJailFsms.Clear();
+            dungeon.gameObject.scene.GetRootGameObjects(npcJailRoots);
+            foreach (GameObject root in npcJailRoots)
+            {
+                root.GetComponentsInChildren(true, npcJailFsmScratch);
+                foreach (PlayMakerFSM fsm in npcJailFsmScratch)
+                    if (fsm != null && IsNpcJailFsm(fsm)) npcJailFsms.Add(fsm);
+            }
+            npcJailRoots.Clear();
+            npcJailFsmScratch.Clear();
+        }
+
+        private void ClearNpcJailFsmIndex()
+        {
+            npcJailFsmDungeon = null;
+            npcJailFsms.Clear();
+        }
+
+        private static bool IsNpcJailFsm(PlayMakerFSM fsm)
+        {
+            return (fsm.Fsm != null && fsm.Fsm.GlobalTransitions != null
+                    && Array.Exists(fsm.Fsm.GlobalTransitions, transition => transition.EventName == "npcCellUnlocked"))
+                || (fsm.FsmName == "Jail FSM" && fsm.gameObject.name.StartsWith("NPC_Synergrace", StringComparison.Ordinal));
+        }
+
+        private void TrackNpcJailFsm(PlayMakerFSM fsm)
+        {
+            if (npcJailFsmDungeon != null && fsm.gameObject.scene == npcJailFsmDungeon.gameObject.scene
+                && IsNpcJailFsm(fsm) && !npcJailFsms.Contains(fsm)) npcJailFsms.Add(fsm);
         }
 
         private static void WriteNpcJailRecovery(BinaryWriter writer, NpcJailRecovery saved)
@@ -170,15 +205,16 @@ namespace EtgMultiplayer
                 restoredRooms.Add(jail.transform.position.GetAbsoluteRoom());
                 restoredLocks.Add(jail);
             }
-            PlayMakerFSM[] sceneFsms = Resources.FindObjectsOfTypeAll<PlayMakerFSM>();
-            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            if (saved.npcs.Count != 0 && restoredRooms.Count != 0)
+                CollectNpcJailFsms(GameManager.Instance.Dungeon, true);
             foreach (NpcJailFsmRecovery npc in saved.npcs)
             {
                 if (!restoredRooms.Contains(npc.position.GetAbsoluteRoom())) continue;
-                foreach (PlayMakerFSM fsm in sceneFsms)
+                for (int index = 0; index < npcJailFsms.Count; index++)
                 {
-                    if (!fsm.gameObject.scene.IsValid() || fsm.gameObject.scene != scene
-                        || fsm.FsmName != npc.fsm || ((Vector2)fsm.transform.position - npc.position).sqrMagnitude > 0.01f) continue;
+                    PlayMakerFSM fsm = npcJailFsms[index];
+                    if (fsm == null || fsm.FsmName != npc.fsm
+                        || ((Vector2)fsm.transform.position - npc.position).sqrMagnitude > 0.01f) continue;
                     NpcJailRestoredFsm binding = fsm.GetComponent<NpcJailRestoredFsm>();
                     if (binding == null) binding = fsm.gameObject.AddComponent<NpcJailRestoredFsm>();
                     binding.target = fsm;
@@ -200,6 +236,8 @@ namespace EtgMultiplayer
 
         public static void NpcJailFsmEnabled(PlayMakerFSM __instance)
         {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.TrackNpcJailFsm(__instance);
             NpcJailRestoredFsm binding = __instance.GetComponent<NpcJailRestoredFsm>();
             if (binding == null || binding.target != __instance || binding.applied || !__instance.Fsm.Started) return;
             binding.applied = true;

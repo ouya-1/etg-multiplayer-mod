@@ -65,6 +65,17 @@ namespace EtgMultiplayer
             public readonly HashSet<Guid> acknowledged = new HashSet<Guid>();
         }
 
+        private struct RocketTemplateKey : IEquatable<RocketTemplateKey>
+        {
+            public string Owner, Template;
+            public bool Equals(RocketTemplateKey other) { return Owner == other.Owner && Template == other.Template; }
+            public override bool Equals(object value) { return value is RocketTemplateKey && Equals((RocketTemplateKey)value); }
+            public override int GetHashCode()
+            {
+                return unchecked((Owner == null ? 0 : Owner.GetHashCode()) * 397 ^ (Template == null ? 0 : Template.GetHashCode()));
+            }
+        }
+
         private readonly Dictionary<int, HostRocket> hostRockets = new Dictionary<int, HostRocket>();
         private readonly Dictionary<int, RocketVisual> rocketVisuals = new Dictionary<int, RocketVisual>();
         private readonly Dictionary<int, RocketEnd> rocketEnds = new Dictionary<int, RocketEnd>();
@@ -72,7 +83,7 @@ namespace EtgMultiplayer
         private readonly List<KeyValuePair<int, RocketVisual>> rocketVisualTick = new List<KeyValuePair<int, RocketVisual>>();
         private readonly List<KeyValuePair<int, RocketEnd>> rocketEndTick = new List<KeyValuePair<int, RocketEnd>>();
         private readonly HashSet<int> completedRocketIds = new HashSet<int>();
-        private readonly Dictionary<string, SkyRocket> rocketTemplates = new Dictionary<string, SkyRocket>();
+        private readonly SceneAssetCache<RocketTemplateKey, SkyRocket> rocketTemplates = new SceneAssetCache<RocketTemplateKey, SkyRocket>();
         private int nextRocketId = 1;
         private float rocketSendTimer;
         private long rocketLandingsApplied;
@@ -266,16 +277,18 @@ namespace EtgMultiplayer
 
         private SkyRocket ResolveRocketTemplate(RocketFrame frame)
         {
-            string key = frame.ownerGuid + ":" + frame.template;
+            RocketTemplateKey key = new RocketTemplateKey { Owner = frame.ownerGuid, Template = frame.template };
+            float now = Time.unscaledTime;
             SkyRocket cached;
-            if (rocketTemplates.TryGetValue(key, out cached) && cached != null) return cached;
+            if (rocketTemplates.TryGet(key, now, out cached)) return cached;
             if (!string.IsNullOrEmpty(frame.ownerGuid)) ResolveEnemyResourcePrefab(frame.ownerGuid);
             foreach (SkyRocket candidate in Resources.FindObjectsOfTypeAll<SkyRocket>())
                 if (candidate != null && !candidate.gameObject.scene.IsValid() && candidate.name == frame.template)
                 {
-                    rocketTemplates[key] = candidate;
+                    rocketTemplates.Record(key, candidate, now);
                     return candidate;
                 }
+            rocketTemplates.Record(key, null, now);
             return null;
         }
 
@@ -564,6 +577,7 @@ namespace EtgMultiplayer
             hostRockets.Clear();
             rocketEnds.Clear();
             completedRocketIds.Clear();
+            rocketTemplates.Clear();
             rocketSendTimer = 0f;
             nextRocketId = 1;
         }

@@ -44,6 +44,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, ProjectileReflectionHandoff> authorities = new Dictionary<uint, ProjectileReflectionHandoff>();
         private readonly List<string> messages = new List<string>();
         private readonly Dictionary<Projectile, List<MonoBehaviour>> pooledDisabledComponents = new Dictionary<Projectile, List<MonoBehaviour>>();
+        private readonly List<Rigidbody2D> scratchProjectileRigidbodies = new List<Rigidbody2D>();
         private ReflectionTransportPeer peer;
         private int projectileUnknownRemovals;
         private readonly BirthLedger birthGroupLedger = new BirthLedger();
@@ -76,6 +77,8 @@ namespace EtgMultiplayer
         private void QuarantineNativeReflection(HostProjectileReflection entry) { throw new InvalidOperationException("Host boundary."); }
         private void ReadHostProjectile(NetworkProjectile state) { throw new InvalidOperationException("Host boundary."); }
         private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects) { }
+        private void ReturnClientNetworkProjectile(NetworkProjectile state) { }
+        private void NoteProjectileReflectionLeaseDemand(uint id, Projectile projectile) { throw new InvalidOperationException("Unexpected lease discovery boundary."); }
         private void RetireMineFlayerTrail(uint id) { }
         private void ForgetMeduziProjectileVisual(uint id) { }
         private sealed class Assertion : Exception { public Assertion(string message) : base(message) { } }
@@ -266,6 +269,8 @@ namespace EtgMultiplayer
             return errors > 0 ? 2 : failures > 0 ? 1 : 0;
         }
     }
+
+    internal static class DrawSmoothing { internal static void Clear(Projectile projectile) { } }
 }
 
 public class MonoBehaviour { public bool enabled; }

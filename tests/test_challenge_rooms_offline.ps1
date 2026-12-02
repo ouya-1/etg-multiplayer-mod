@@ -1,6 +1,7 @@
 #requires -Version 7.0
 param([Parameter(Mandatory)][string]$OutputDirectory, [string]$GameDirectory,
-    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'), [switch]$ExpectIdleFailure)
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
+    [switch]$ExpectIdleFailure, [switch]$ExpectPeriodicIdle)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
@@ -46,10 +47,18 @@ $extracted = Join-Path $output 'ActualChallengeRoomDriver.cs'
 [IO.File]::WriteAllText($extracted, "using System; using System.Collections.Generic; using Dungeonator; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $method + "`n}}")
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $output 'ChallengeRoomDriverTests.exe'
+$wire = Join-Path $sourceRoot 'EtgMultiplayerChallengeRoomWire.cs'
+$wireInputs = @($wire)
+if ([IO.File]::ReadAllText($wire).Contains('PacketSlice')) {
+    $wireInputs += Join-Path $sourceRoot 'EtgMultiplayerPacketSlice.cs'
+}
 & $compiler -nologo -codepage:65001 -utf8output -langversion:5 "-out:$executable" $extracted `
-    (Join-Path $PSScriptRoot 'ChallengeRoomDriverTests.cs') (Join-Path $sourceRoot 'EtgMultiplayerChallengeRoomWire.cs')
+    (Join-Path $PSScriptRoot 'ChallengeRoomDriverTests.cs') @wireInputs
 if ($LASTEXITCODE -ne 0) { throw 'Challenge room driver fixture compile failed' }
-$result = if ($ExpectIdleFailure) { @(& $executable) } else { @(& $executable --allocation) }
+$driverArgs = @()
+if (!$ExpectIdleFailure) { $driverArgs += '--allocation' }
+if ($ExpectIdleFailure -or $ExpectPeriodicIdle) { $driverArgs += '--periodic-idle' }
+$result = @(& $executable @driverArgs)
 $testExit = $LASTEXITCODE
 $result | Write-Output
 $result | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8

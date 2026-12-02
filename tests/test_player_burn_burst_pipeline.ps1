@@ -77,7 +77,7 @@ $($fireBranch[0].ToFullString())
     $fixturePath = Join-Path $run.Scratch 'PlayerBurnBurstPipelineTests.cs'
     [IO.File]::WriteAllText($fixturePath, [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerBurnBurstPipelineTests.cs')).Replace(
         '__WORLD_MEMBERS__', ($worldMembers -join "`n")))
-    $common = @('EtgMultiplayerTransport.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
+    $common = @('EtgMultiplayerTransport.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerPacketSlice.cs',
         'EtgMultiplayerGunSoulResetWire.cs') |
         ForEach-Object { Join-Path $project ('src/' + $_) }
     $productPath = Join-Path $project 'src/EtgMultiplayerPlayerBurnBurst.cs'

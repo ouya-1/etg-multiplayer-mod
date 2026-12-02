@@ -41,6 +41,8 @@ $body = @(
     $fixture
     'namespace EtgMultiplayer { static class BulletKingToadieWire { public class Record { } } public partial class EtgMultiplayerPlugin {'
     'private readonly Dictionary<int, List<BulletKingToadieWire.Record>> pendingToadieEvents = new Dictionary<int, List<BulletKingToadieWire.Record>>();'
+    'private uint enemySnapBatchSeq;'
+    (Get-ProductMethod $mod 'NextEnemySnapSeq')
     (Get-ProductMethod $mod 'EnemyGuidFromSpawnPacket')
     (Get-ProductMethod $world 'BuildEnemyDefinition')
     (Get-ProductMethod $world 'TryReadEnemyDefinitionSampleSequence')

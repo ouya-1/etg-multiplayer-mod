@@ -16,6 +16,49 @@ namespace UnityEngine
     public class Renderer { public bool enabled = true; public Material material = new Material(); }
     public struct Color { public float a; }
     public static class Time { public static float unscaledTime; }
+    public struct Vector2
+    {
+        public float x, y;
+        public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2 { x = left.x - right.x, y = left.y - right.y }; }
+        public static float Distance(Vector2 left, Vector2 right)
+        {
+            Vector2 delta = left - right;
+            return (float)Math.Sqrt(delta.x * delta.x + delta.y * delta.y);
+        }
+    }
+    public static class Mathf
+    {
+        public const float Rad2Deg = (float)(180 / Math.PI);
+        public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
+        public static float Abs(float value) { return Math.Abs(value); }
+        public static float Clamp01(float value) { return Math.Max(0f, Math.Min(1f, value)); }
+    }
+}
+public sealed class MeduziDeathController { }
+public sealed class GameManager
+{
+    public static readonly GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return true; } }
+    public bool IsLoadingLevel, IsPaused;
+    public PlayerController PrimaryPlayer;
+}
+public sealed class PlayerController
+{
+    public HealthHaver healthHaver;
+    public tk2dSpriteAnimator spriteAnimator;
+    public SpeculativeRigidbody specRigidbody;
+    public float FacingDirection, CurrentStoneGunTimer;
+}
+public sealed class HealthHaver { public bool IsDead, IsVulnerable; }
+public sealed class tk2dSpriteAnimator { public bool QueryInvulnerabilityFrame() { return false; } }
+public enum ColliderType { HitBox }
+public sealed class SpeculativeRigidbody { public Vector2 GetUnitCenter(ColliderType type) { return Vector2.zero; } }
+public static class BraveTime { public const float DeltaTime = 0.125f; }
+public static class BraveMathCollege
+{
+    public static float LinearToSmoothStepInterpolate(float from, float to, float fraction)
+    { return from + (to - from) * fraction * fraction * (3f - 2f * fraction); }
 }
 public class tk2dBaseSprite
 {
@@ -34,6 +77,7 @@ public class AIShooter
 }
 public class AIActor
 {
+    public object aiAnimator = new object(), spriteAnimator = new object();
     public string EnemyGuid = "c367f00240a64d5d9f3c26484dc35833";
     public tk2dSprite sprite = new tk2dSprite();
     public GameObject ShadowObject = new GameObject { component = new tk2dSprite() };
@@ -55,6 +99,10 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte ProtocolRevision = 255;
+        private bool IsClient = true, sessionStarted = true;
+        private sealed class ReconnectWaitState { public int Slot; }
+        private readonly ReconnectWaitState reconnectWait = new ReconnectWaitState();
+        private static bool IsNetworkGhost(PlayerController player) { return false; }
         private sealed class BossChildView { public string path; public tk2dSprite sprite; }
         private sealed class BossChildren
         {
@@ -204,8 +252,15 @@ namespace EtgMultiplayer
             plugin.TickMeduziVisuals();
             Check(plugin.meduziPendingVisuals.Count == 0, "existing ttl expiry");
             plugin.HandleMeduziVisual(Packet(7, 11, false));
+            plugin.clientMeduziStoneWaves.Add(new ClientMeduziStoneWave { duration = 1f, remaining = 1f });
+            plugin.meduziCorpseOwners.Add(new MeduziDeathController(), 7);
+            plugin.meduziCorpseOutbound.Enqueue(7);
+            plugin.meduziCorpseTerminals.Add(7);
             plugin.ClearMeduziVisuals();
             Check(plugin.meduziPendingVisuals.Count == 0 && plugin.meduziVisualSequences.Count == 0, "clear resets pending and ordering");
+            Check(plugin.clientMeduziStoneWaves.Count == 0 && plugin.meduziCorpseOwners.Count == 0
+                && plugin.meduziCorpseOutbound.Count == 0 && plugin.meduziCorpseTerminals.Count == 0,
+                "clear resets real stone waves and corpse state");
             plugin.Bind(7);
             plugin.HandleMeduziVisual(Packet(7, 1, true));
             plugin.TickMeduziVisuals();

@@ -27,6 +27,8 @@ public static partial class AkSoundEngine
     }
     public static AKRESULT RegisterGameObj(GameObject value)
     { registered.Add(value); if (onRegister != null) onRegister(); return registerResult; }
+    public static AKRESULT GetPlayingIDsFromGameObject(GameObject value, ref uint count, uint[] ids)
+    { count = 1; return AKRESULT.AK_Success; }
     public static AKRESULT SetObjectPosition(GameObject value, float x, float y, float z,
         float fx, float fy, float fz, float ux, float uy, float uz)
     {

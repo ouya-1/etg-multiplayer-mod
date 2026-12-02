@@ -32,6 +32,7 @@ namespace EtgMultiplayer
             public bool blockerUnsealed;
             public bool introRunning;
             public float nextSampleAt;
+            public float nextDoorLookupAt;
             public int roomX;
             public int roomY;
             public int blockerVariant = -1;
@@ -305,7 +306,7 @@ namespace EtgMultiplayer
                 scene.roomX = frame.roomX;
                 scene.roomY = frame.roomY;
             }
-            if (scene.door == null) scene.door = FindDoorLordDoor(frame);
+            if (scene.door == null) scene.door = FindDoorLordDoor(scene, frame);
             if (scene.door != null && scene.appliedSequence != frame.sequence)
             {
                 scene.appliedSequence = frame.sequence;
@@ -319,8 +320,10 @@ namespace EtgMultiplayer
                 scene.blocker.Unseal();
         }
 
-        private static DungeonDoorController FindDoorLordDoor(DoorLordSceneWire.Frame frame)
+        private static DungeonDoorController FindDoorLordDoor(DoorLordScene scene, DoorLordSceneWire.Frame frame)
         {
+            float now = Time.unscaledTime;
+            if (now < scene.nextDoorLookupAt) return null;
             DungeonDoorController[] doors = UnityEngine.Object.FindObjectsOfType<DungeonDoorController>();
             DungeonDoorController selected = null;
             float best = float.MaxValue;
@@ -335,6 +338,7 @@ namespace EtgMultiplayer
                 best = distance;
                 selected = door;
             }
+            scene.nextDoorLookupAt = selected == null ? now + 0.5f : 0f;
             return selected;
         }
 
@@ -431,7 +435,7 @@ namespace EtgMultiplayer
                 foreach (DoorLordScene scene in doorLordScenes.Values)
                 {
                     if (!scene.hasFrame) continue;
-                    if (scene.door == null) scene.door = FindDoorLordDoor(scene.frame);
+                    if (scene.door == null) scene.door = FindDoorLordDoor(scene, scene.frame);
                     if (scene.door != null && scene.appliedSequence != scene.lastSequence)
                     {
                         scene.appliedSequence = scene.lastSequence;

@@ -20,6 +20,8 @@ $arguments = @(
     '-langversion:5'
     "-out:$executable"
     $product
+    (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs')
+    (Join-Path $project 'src/EtgMultiplayerCompatShotShellWire.cs')
     $fixture
 )
 & $compiler @arguments 2>&1 | Tee-Object -FilePath (Join-Path $output 'compile.log')
@@ -50,6 +52,8 @@ $resultPath = Join-Path $output 'result.json'
     runExit = $runExit
     sourceFiles = @(
         'src/EtgMultiplayerChallengeFriendlyFire.cs'
+        'src/EtgMultiplayerPacketSlice.cs'
+        'src/EtgMultiplayerCompatShotShellWire.cs'
     )
     unityLoaded = $false
     gameAssemblyLoaded = $false

@@ -230,11 +230,11 @@ partial class MajorHitPointsCompletionTests
         test.HandleEnvironmentState(test.Packet(EnvironmentMajor, EnvironmentAlive));
         for (int attempt = 1; attempt <= 8; attempt++)
         {
-            Time.unscaledTime = attempt * .25f;
+            Time.unscaledTime = test.pendingEnvironmentReplayAt[1];
             test.DrainEnvironmentReplays(1);
         }
         Check(test.environmentReplaysGaveUp == 1 && test.pendingEnvironmentReplays.Count == 0,
-            "original eight attempts within two seconds remain bounded");
+            "eight actual attempts remain bounded");
         Time.unscaledTime = 0;
         test = new MajorHitPointsCompletionTests();
         test.target.TemporarilyInvulnerable = true;
@@ -242,8 +242,8 @@ partial class MajorHitPointsCompletionTests
         test.pendingEnvironmentReplayAttempts[1] = 8;
         Time.unscaledTime = 3;
         test.DrainEnvironmentReplays(1);
-        Check(test.environmentReplaysGaveUp == 0 && test.pendingEnvironmentReplays.ContainsKey(1),
-            "original slow attempt beyond two seconds is not a timeout");
+        Check(test.environmentReplaysGaveUp == 1 && !test.pendingEnvironmentReplays.ContainsKey(1),
+            "exhausted ordinary episode stops after the minimum time");
     }
     public static void Main()
     {

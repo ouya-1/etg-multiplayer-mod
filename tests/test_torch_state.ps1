@@ -23,13 +23,22 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $environment = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnvironment.cs'))
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($environment)
-$cursePots = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
-    [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerCursePots.cs')))
 $protocol = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
     [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs')))
+$separateMembers = @{
+    EnvironmentCursePot = 'EtgMultiplayerCursePots.cs'
+    EnvironmentHangingRequest = 'EtgMultiplayerHangingInteraction.cs'
+    BigShotgunEnvironmentKind = 'EtgMultiplayerBigShotgun.cs'
+}
+$memberTrees = @{}
+foreach ($file in ($separateMembers.Values | Select-Object -Unique)) {
+    $memberTrees[$file] = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+        [IO.File]::ReadAllText((Join-Path $SourceDirectory $file)))
+}
 $members = @(
     'EnvironmentState', 'ClientEnvironmentRequest', 'PendingEnvironmentRequest', 'HostEnvironmentQueue',
-    'EnvironmentCursePot', 'EnvironmentChest',
+    'EnvironmentCursePot', 'EnvironmentChest', 'EnvironmentHangingRequest', 'BigShotgunEnvironmentKind',
+    'resolvingEnvironmentTrap', 'TrapIndexRefreshSeconds', 'TryApplyQueuedEnvironmentTrapRequest',
     'MsgEnvironmentAck', 'EnvironmentPacketSize', 'EnvironmentMinor', 'EnvironmentMajor', 'EnvironmentObject',
     'EnvironmentTableSpawn', 'EnvironmentTrap', 'EnvironmentDamaged', 'EnvironmentFlipRequest', 'EnvironmentTrapRequest',
     'EnvironmentFlipDirectionOffset', 'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy',
@@ -45,7 +54,7 @@ $members = @(
     'RefillEnvironmentSendTokens', 'RegisterEnvironmentRequest', 'TickEnvironmentSends', 'HandleEnvironmentAck'
 )
 $parts = foreach ($name in $members) {
-    $memberTree = if ($name -eq 'EnvironmentCursePot') { $cursePots } else { $tree }
+    $memberTree = if ($separateMembers.ContainsKey($name)) { $memberTrees[$separateMembers[$name]] } else { $tree }
     $matches = @($memberTree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
         $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
@@ -100,6 +109,8 @@ try {
             "-r:$framework\System.dll" "-r:$framework\System.Core.dll" `
             (Join-Path $scratch 'product.cs') (Join-Path $scratch 'queue.cs') `
             (Join-Path $SourceDirectory 'EtgMultiplayerTorchWire.cs') (Join-Path $SourceDirectory 'EtgMultiplayerDemonFaceWaterWire.cs') `
+            (Join-Path $SourceDirectory 'EtgMultiplayerRatTrapdoorWire.cs') (Join-Path $SourceDirectory 'EtgMultiplayerRatMazeWire.cs') `
+            (Join-Path $SourceDirectory 'EtgMultiplayerCrestWire.cs') (Join-Path $SourceDirectory 'EtgMultiplayerCrestOfferingWire.cs') `
             (Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs') `
             (Join-Path $SourceDirectory 'EtgMultiplayerTransactionLedger.cs') `
             (Join-Path $PSScriptRoot 'TorchStateTests.cs') 2>&1 | ForEach-Object { "$_" })

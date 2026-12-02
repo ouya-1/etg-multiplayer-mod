@@ -26,12 +26,13 @@ function Member($root, [string]$name) {
     if ($nodes.Count -ne 1) { throw "MEMBER_NOT_UNIQUE: $name" }
     $nodes[0].ToFullString()
 }
-$names = @('NetPickup', 'LocalDrop', 'PendingDrop', 'TrackPickup', 'AlignSharedPickup',
+$names = @('NetPickup', 'LocalDrop', 'PendingDrop', 'TrackPickup', 'AlignSharedPickup', 'dropReceiptWindows',
+    'DropReceiptWindow', 'DropReceiptWindowSize', 'DropReceiptPeerCapacity', 'SendPickupDropReceipt',
     'HandlePickupDrop', 'FilterEquipmentPickup', 'ClaimIsInReach', 'SellCellAttemptSellPrefix')
 $members = @($names | ForEach-Object { Member $tree $_ }) -join "`n"
 if ($Mutation -ne 'None' -and $Mutation -ne 'ShareGate') {
     $before = switch ($Mutation) {
-        ProtectedPit { '(data[x, y].type == CellType.PIT && data[x, y].fallingPrevented)' }
+        ProtectedPit { '(data[cellX, cellY].type == CellType.PIT && data[cellX, cellY].fallingPrevented)' }
         HostSale { 'if (sellCell != null) sellCell.AttemptSellItem(created.pickup);' }
         ClientAuthority { 'return plugin == null || !plugin.sessionStarted || !plugin.IsClient;' }
         PickupGate { 'pickup == null || pickup.IsBeingSold || ClientRecoveryBlocked' }
@@ -49,7 +50,7 @@ if ($Mutation -ne 'None' -and $Mutation -ne 'ShareGate') {
 }
 $sharing = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
     [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerSharing.cs'))).GetRoot()
-$shareNames = @('PickupShareRadius', 'MsgPickupShareResult', 'PickupShareInReach', 'RequestPickupSharing', 'HandlePickupShare')
+$shareNames = @('PickupShareRadius', 'MsgPickupShareResult', 'IsOpenedSecretRoom', 'PickupShareRoomMatch', 'PickupShareInReach', 'RequestPickupSharing', 'HandlePickupShare')
 $shareMembers = @($shareNames | ForEach-Object { Member $sharing $_ }) -join "`n"
 if ($Mutation -eq 'ShareGate') {
     $before = '(entry.pickup == null || entry.pickup.IsBeingSold)'
@@ -57,6 +58,10 @@ if ($Mutation -eq 'ShareGate') {
     $shareMembers = $shareMembers.Replace($before, 'entry.pickup == null')
 }
 $members += "`n" + $shareMembers
+$heart = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerHeartStorageDrops.cs'))).GetRoot()
+$members += "`n" + (@('HeartStorageDropSource', 'heartStoragePaidDrops', 'IsHeartStorageDrop') |
+    ForEach-Object { Member $heart $_ }) -join "`n"
 $members += @'
 private sealed class NpcPersonalRewardSource { public Guid owner; public PlayerController player; }
 private static NpcPersonalRewardSource NpcPersonalSource(PickupObject pickup) { return null; }
