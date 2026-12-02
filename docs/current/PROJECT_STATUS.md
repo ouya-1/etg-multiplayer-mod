@@ -1,6 +1,7 @@
 # 当前项目状态
 
-2026-12-02。**`v0.388.3` 已发布（Release 29 / tag `v0.388.3` → `fc6b6903`）**（C388/wire255，ABI5 原生桥 `2026112704`）：合入 PR #2093（#2091）、PR #2094（#2092）、PR #2098（#2095）、PR #2100（#2096）、PR #2102（#2097），覆盖敌弹海自适应降频/池化与热路径零分配、残影与 `0x67`/`0x3D` 合并限流、主线程 `LogFloorFingerprint` / `HiddenFloorSceneCache` / 代理刚体 / `0x0C` / 缓冲日志减噪、收包池分级与闲置广播抑制、过去场景 / 陷阱缓存 / 无 Boss 早退 / `0xAD` 与音频 ACK 减负。同机双开 3,120 帧零异常、主客 `modKB/f` 19.17/18.86 → 11.28/8.27、五场历史日志估算少写 85.43%。[v0.388.3 说明](RELEASE-v0.388.3.md) · [v0.388.2 说明](RELEASE-v0.388.2.md) · [台账](RELEASES-LEDGER.md) · [性能专题](steam-stutter-audit-20261120.md)。全量编译（`BUILD-OK NOT-DEPLOYED`）、6 项回归/压测与双包 `Build` 468 / 下载复验 `Verify` 460 均通过；未永久部署到正式插件目录。
+2026-12-02。**`v0.388.4` 已发布（Release 30 / tag `v0.388.4` → `eb4dd333`）**（C388/wire255，ABI5 原生桥 `2026112704`）：合入 **PR #2104**（Fixes `#2103`），修复战利品袋（Loot Bag）/`LootEngine.SpawnCurrencyManual` 受击掉钱被全队重复拾取刷钱漏洞（改为双端可见、禁用远端磁吸、严格 6s 寿命+最后 25% 闪烁、经 `0x1C` 个人返还协议仅退回原主且守恒 `ΔTeam <= 0`），并修复隐藏启动测试场景下的 `UnityWndClass` 主窗口查找。新增单测 `test_personal_spilled_coin.ps1`（42/0）、版本角标 `test_version_badge.ps1`（42/0）、全量编译 `BUILD-OK NOT-DEPLOYED`、同机双开 3,120 帧战斗基准 `FrameTimingPair Combat`（`RECORDED`、零异常）与双端普通金币 `PickupSweep Currency`（`PICKUP-SWEEP PASS`），以及双包 `Build` 468 / 下载复验 `Verify` 460 均通过（未永久部署到正式插件目录）。[v0.388.4 说明](RELEASE-v0.388.4.md) · [v0.388.3 说明](RELEASE-v0.388.3.md) · [台账](RELEASES-LEDGER.md)。
+
 
 ## 检查点与发行
 

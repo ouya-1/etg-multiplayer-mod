@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-02 v0.388.4 正式发行
+
+- 覆盖自 `v0.388.3` 起合入的 **PR #2104**（Fixes `#2103`：Loot Bag / `LootEngine.SpawnCurrencyManual` 受击个人掉落金币采用“双端可见 + 禁用远端吸附 + 6s 寿命闪烁 + `0x1C` 个人返还仅退原主”，严格守恒 `ΔTeam <= 0` 杜绝全队刷钱；同步修正 `FindOwnWindowHandle` 与 `tests/ProbeWindowLayout.ps1` 的 `UnityWndClass` 窗口识别）。产品 `0.388.4` / `compat=388` / `wire=255`；tag `v0.388.4` 固定 `eb4dd333cfdedd7e16bb2ca76a16353add905b5c`，[大白话发布说明](RELEASE-v0.388.4.md)。
+- 依据 `build/release-v0.388.3/EtG-Multiplayer-v0.388.3-full-20261202.zip`（原生桥 ABI 5 / `buildId=2026112704` 未重建）；插件编译 `BUILD-OK NOT-DEPLOYED`（0 错误）；`test_personal_spilled_coin.ps1`（42/0）、`test_version_badge.ps1`（42/0）、同机双开 3,120 帧 `FrameTimingPair Combat`（`RECORDED`、0 异常）、双端普通金币 `PickupSweep Currency`（`PICKUP-SWEEP PASS`）与 `tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项、Gitea 下载回读 `Verify` 460 项均通过。
+- Release `id=30`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.4/EtG-Multiplayer-v0.388.4.zip)（asset 70，2,981,777B）与[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.4/EtG-Multiplayer-v0.388.4-full-20261202.zip)（asset 71，3,577,551B）；未永久部署到正式插件目录。
+
 ## 2026-12-02 v0.388.3 正式发行
 
 - 覆盖自 `v0.388.2` 起合入的 **PR #2093**（#2091 弹幕海残影上限、`0x67`/`0x3D` 合并限流、爆炸音效与表现池化及激光网格复用）、**PR #2094**（#2092 敌弹海密度自适应降频、池化与热路径零分配及我方分段拐点泛化）、**PR #2098**（#2095 主线程布局哈希/隐藏层扫描/代理刚体/`0x0C` 门扫描/缓冲日志与 85.43% 降噪）、**PR #2100**（#2096 收包池分级、世界信封原位校验、Steam 鉴权缓存与增援/超热/围巾/反射空转抑制）与 **PR #2102**（#2097 过去场景瘦身 97%、陷阱未命中缓存、无 Boss 零空包、`0xAD` 去重与音频 ACK 减负）。产品 `0.388.3` / `compat=388` / `wire=255`；tag `v0.388.3` 固定 `fc6b69032de7d63ebbd2174c2dab1437c66841bd`，[大白话发布说明](RELEASE-v0.388.3.md)。
