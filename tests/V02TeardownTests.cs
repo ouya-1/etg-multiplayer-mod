@@ -219,6 +219,46 @@ namespace EtgMultiplayer
         private readonly List<byte[]> goopBaselineLastDatagrams = new List<byte[]>();
         private float goopBaselineLastAt = -1000f;
         private float goopBaselineServedAt = -1000f;
+#if !STEAM_BRIDGE_ONLY
+        private const byte GoopCutStageIdle = 0;
+        private byte goopCutStage;
+        private bool goopCutCollecting, goopDefinitionResendPending, goopProactiveCutPending, goopReplayJobActive, goopSettleJobActive;
+        private uint goopCutId, goopReplayJobCut;
+        private long goopCutAbandons;
+        private int goopCutFrames, goopCutTotalCells, goopCutRequesterSlot, goopReplayJobSlot, goopReplayJobIndex;
+        private int goopSettleJobSlot, goopSettleJobCount, goopSettleJobSent;
+        private ushort goopReplayJobFloor;
+        private ulong goopSettleJobFirst, goopSettleJobSpan, goopSettleJobJournalFirst;
+        private float goopCutWaitingSince;
+        private Peer goopCutRequesterPeer, goopReplayJobPeer, goopSettleJobPeer;
+        private Guid goopReplayJobIncarnation, goopSettleJobIncarnation;
+        private object goopCutManagers, goopCutManagerKeys, goopCutManagerReadDone, goopCutManagerWmStart, goopCutManagerRetries;
+        private object goopCutManagerCells, goopCutManagerPositions, goopCutManagerChunkKeys, goopCutChunks, goopCutChunkCells;
+        private object goopCutChunkPositions, goopCutOrder, goopCutHashes, goopCutDatagrams, goopReplayJobValid;
+        private readonly Dictionary<object, ulong> goopCutManagerLastOp = new Dictionary<object, ulong>();
+        private readonly Queue<byte[]> goopResendQueue = new Queue<byte[]>();
+        private readonly Queue<string> goopPendingLogLines = new Queue<string>();
+        private struct GoopHostRequestWork { public Peer peer; }
+        private readonly GoopHostRequestWork[] goopHostRequests = new GoopHostRequestWork[4];
+
+        internal void V02OccupyGoopCleanupState()
+        {
+            goopCutStage = 1;
+            goopCutCollecting = goopDefinitionResendPending = goopProactiveCutPending = goopReplayJobActive = goopSettleJobActive = true;
+            goopHostRequests[1].peer = new Peer();
+            goopCutManagerLastOp.Add(new object(), 1UL);
+            goopResendQueue.Enqueue(new byte[1]);
+            goopPendingLogLines.Enqueue("fixture");
+        }
+
+        internal bool V02GoopCleanupCompleted()
+        {
+            return goopCutStage == GoopCutStageIdle && !goopCutCollecting && goopCutAbandons == 1
+                && !goopReplayJobActive && !goopSettleJobActive && !goopProactiveCutPending && !goopDefinitionResendPending
+                && goopHostRequests[1].peer == null && goopCutManagerLastOp.Count == 0
+                && goopResendQueue.Count == 0 && goopPendingLogLines.Count == 0;
+        }
+#endif
         internal enum TransportKind { None = 0, Udp = 1, Steam = 2, Hybrid = 3 }
         private ITransport udpTransport, hybridHostTransport;
         private bool listenFailed;
@@ -850,6 +890,7 @@ namespace EtgMultiplayer
                 V02Guard.True(tracker.TryOpen(handle, 4, 12u, 1, V02Datagrams(2), 0.0), "the transfer opens");
                 V02Guard.Same(1, tracker.ActiveCount, "one transfer is active");
                 V02Guard.True(tracker.SnapshotBytes > 0, "the snapshot is held while the transfer lives");
+                scene.Plugin.V02OccupyGoopCleanupState();
                 // 退房 / ClearPeerState / OnDestroy（src/EtgMultiplayerGoopBaseline.cs:629 的三个调用点）
                 // 走的是同一个漏斗：ClearGoopBaselineSender → AbandonAll。
                 scene.Plugin.ClearGoopBaselineSender();
@@ -860,8 +901,10 @@ namespace EtgMultiplayer
                 V02Guard.Same(0L, scene.Plugin.V02Governor().BulkPendingBytes, "the governor's bulk credit is released by the funnel");
                 V02Guard.Same(-1000L, (long)scene.Plugin.V02SenderLastAt(), "the sender cadence is reset (-1000f)");
                 V02Guard.Same(0L, scene.Plugin.V02SenderOutboxBytes(), "the sender outbox is reset");
+                V02Guard.True(scene.Plugin.V02GoopCleanupCompleted(), "active cut, host requests, resend work and pending log lines are cleared");
                 scene.Plugin.ClearGoopBaselineSender();
                 V02Guard.Same(1, tracker.Abandoned, "a repeated funnel pass does not double count");
+                V02Guard.True(scene.Plugin.V02GoopCleanupCompleted(), "a repeated funnel pass does not abandon the cut twice");
             });
         }
 #endif

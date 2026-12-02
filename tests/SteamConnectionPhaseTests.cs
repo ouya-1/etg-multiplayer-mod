@@ -39,7 +39,12 @@ namespace Steamworks
 
 namespace EtgMultiplayer
 {
-    internal static class Time { internal static double realtimeSinceStartup = 100d; internal static int frameCount; }
+    internal static class Time
+    {
+        internal static double realtimeSinceStartup = 100d;
+        internal static int frameCount;
+        internal static float unscaledTime { get { return (float)realtimeSinceStartup; } }
+    }
     internal enum SteamRoomVisibility { Unselected, Public, Friends }
 
     public partial class EtgMultiplayerPlugin
@@ -73,6 +78,8 @@ namespace EtgMultiplayer
         private bool UseSteamTransport() { return true; }
         private bool SteamIsHostSide() { return hosting; }
         private static string OwnSteamId() { return "76561198000000002"; }
+        private bool MidRunJoinAllowedInCurrentScene() { return false; }
+        private int OccupiedRunSeats() { return SteamMatchmaking.Members.Count; }
         private bool IsClient { get { return !hosting; } }
         private static void LogBoth(string message) { }
         private void SetSteamEvent(string value) { if (value == "transport-open") OpenEvents++; }

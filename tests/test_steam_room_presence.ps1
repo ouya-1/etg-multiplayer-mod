@@ -32,7 +32,11 @@ $members = @(
     Members $bridge @('SteamSessionTeardown','steamBridgeInstalled','steamNotice','steamNoticeUntil')
     Members (Tree (Source EtgMultiplayerTeamEntry)) 'LeaveNetworkSession'
     Members (Tree (Source EtgMultiplayerMod)) @('ResetLocalSessionState','ClearManualPeer','IsClient','manualPeer','HasManualPeer')
-    Members $directory @('ClearSteamParticipantBindings','ValidateSteamRoomAuthority','steamRoomPublicationPending','steamRoomPublicationAt','directoryMarkerAt','steamMembershipFrame','steamParticipantBindings','DiscoveryMod')
+    Members $directory @('ClearSteamParticipantBindings','ValidateSteamRoomAuthority','steamRoomPublicationPending','steamRoomPublicationAt','directoryMarkerAt','steamParticipantBindings','DiscoveryMod')
+    if ($directory.ToString().Contains('private bool RefreshSteamMembership(')) {
+        Members $directory @('RefreshSteamMembership','SteamMembershipRefreshSeconds','steamMembershipSnapshot','steamMembershipOrder',
+            'steamMembershipNames','steamMembershipRefreshAt','steamMembershipLobby','steamMembershipSession','steamMembershipOperation','steamMembershipPublishedVersion')
+    } else { Members $directory 'steamMembershipFrame' }
     if ($registration) { Members $bridge @('ReceiveSteamLobbyInvite','steamRoomPresence') }
 ) | ForEach-Object ToString
 # Replay only the presence handler registration from the real installer. Availability exercises the entire installer/rollback.
@@ -42,6 +46,11 @@ if ($tick.ToString() -notmatch '\bTickSteamRoster\(\);') { throw 'Roster no long
 $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 $trees.Add((Tree ('using System; using System.Collections.Generic; using System.Globalization; using System.Text; using Steamworks; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $wiring + "`n" + ($members -join "`n") + '}}')))
 foreach ($name in 'EtgMultiplayerProtocol','EtgMultiplayerTransport','EtgMultiplayerReliableStream','EtgMultiplayerSteamLobby','EtgMultiplayerSteamRejoinRules','EtgMultiplayerSteamParticipantBindings') { $trees.Add((Tree (Source $name))) }
+if (($members -join "`n").Contains('stateCoalescer.Clear()')) {
+    $trees.Add((Tree (Source EtgMultiplayerTransportPolicy)))
+    $trees.Add((Tree (Source EtgMultiplayerStateCoalesce)))
+    $trees.Add((Tree 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private readonly StateFrameCoalescer stateCoalescer = new StateFrameCoalescer(); } }'))
+}
 if ($registration) { $trees.Add((Tree (Source SteamRoomPresence))) }
 $trees.Add((Tree ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamRoomPresenceTests.cs')))))
 $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator) | ForEach-Object { [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($_) })

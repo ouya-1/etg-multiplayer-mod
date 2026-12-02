@@ -70,13 +70,19 @@ foreach ($name in @('SendTo', 'TrySendTo', 'RejectSendTo', 'CompleteSendTo', 'Ch
 foreach ($node in (Get-FixtureInnerTypeOverloads $modText)) { $pieces.Add($node.ToString()) }
 
 # ---- 抽取 tracker 的生产清理漏斗（退房 / ClearPeerState / OnDestroy 都经它） ----
-$goopPath = Join-Path $root 'src/EtgMultiplayerGoopBaseline.cs'
-$goopText = Get-Content -LiteralPath $goopPath -Raw -Encoding UTF8
 if (!$BridgeOnly) {
-    $name = 'ClearGoopBaselineSender'
-    $body = Get-One 'src/EtgMultiplayerGoopBaseline.cs' $goopText $name
-    $body = [regex]::Replace($body, '(?m)^        private ', '        internal ')
-    $pieces.Add($body)
+    $goopMembers = @{
+        'EtgMultiplayerGoopBaseline.cs' = @('ClearGoopBaselineSender', 'AbandonGoopBaselineCut', 'ClearGoopCutJobState')
+        'EtgMultiplayerGoop.cs' = @('ClearGoopHostRequestSlots', 'ClearGoopResendJobs')
+    }
+    foreach ($file in $goopMembers.Keys) {
+        $goopText = Get-Content -LiteralPath (Join-Path $root "src/$file") -Raw -Encoding UTF8
+        foreach ($name in $goopMembers[$file]) {
+            $body = Get-One $file $goopText $name
+            if ($name -eq 'ClearGoopBaselineSender') { $body = $body.Replace('private void', 'internal void') }
+            $pieces.Add($body)
+        }
+    }
 }
 
 $pieces.Add('}')

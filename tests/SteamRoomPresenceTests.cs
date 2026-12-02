@@ -110,8 +110,9 @@ namespace EtgMultiplayer
         private int lobbyStage, probes; private string joinTarget;
         private const int RecoveryFormat = 10;
         private string ActiveSteamTransportCapability { get { return SteamTransportCapabilities.For(backend); } }
-        private enum TransportKind { Udp, Steam }
-        private TransportKind activeTransportKind; private object udpTransport, activeTransport;
+        private enum TransportKind { Udp, Steam, Hybrid }
+        private TransportKind activeTransportKind; private object udpTransport, activeTransport, hybridHostTransport;
+        private string steamLastEnterDetail;
         private static int checks, failures;
         private string OwnSteamId() { return own.ToString(); }
         private bool IsActualSteamMember(string id) { return IsActualSteamMember(steamLobbyId,id); }
@@ -159,6 +160,11 @@ namespace EtgMultiplayer
                 SteamMatchmaking.Roster.Length,WireProtocol.CompatibilityRevision,RecoveryFormat,"00001234",ActiveSteamTransportCapability);
             RefreshSteamRoster();
         }
+        private static void PublishSdkRoster(params ulong[] members)
+        {
+            SteamMatchmaking.Roster = members;
+            Time.unscaledTime += 1.01f;
+        }
         private void RosterCases()
         {
             TickSteamRoster(); Check("idle-never-publishes", SteamFriends.Writes == 0 && SteamFriends.Clears == 0);
@@ -166,9 +172,9 @@ namespace EtgMultiplayer
             Check(IsClient ? "member-connect" : "owner-connect", Key("connect") == "+connect_lobby " + Room);
             int writes = SteamFriends.Writes; for (int i=0; i<180; i++) { Time.unscaledTime += 1f/60f; TickSteamRoster(); }
             Check("stable-180-frames-no-rewrite", writes == SteamFriends.Writes);
-            SteamMatchmaking.Roster = new[] {Host,Guest,Third,Fourth}; RefreshSteamRoster();
+            PublishSdkRoster(Host, Guest, Third, Fourth); RefreshSteamRoster();
             Check("physical-full-retains-group-without-connect", Key("steam_player_group_size") == "4" && Key("connect") == null);
-            SteamMatchmaking.Roster = new[] {Host,Guest,Third}; SteamMatchmaking.Reserved = Guest + "," + Fourth; RefreshSteamRoster();
+            PublishSdkRoster(Host, Guest, Third); SteamMatchmaking.Reserved = Guest + "," + Fourth; RefreshSteamRoster();
             Check("three-online-one-offline-seat-full", Key("steam_player_group_size") == "3" && Key("connect") == null);
             SteamMatchmaking.Reserved = Guest.ToString(); RefreshSteamRoster();
             Check("present-bound-member-counted-once", Key("connect") == "+connect_lobby " + Room);
@@ -190,7 +196,7 @@ namespace EtgMultiplayer
                 SteamMatchmaking.Phase = "lobby"; SteamFriends.Friend = false; Check("nonfriend-not-authorized", !ValidateSteamRoomAuthority(steamLobbyId,Metadata(true),out rec));
                 SteamFriends.Friend = true; Check("incompatible-not-authorized", !ValidateSteamRoomAuthority(steamLobbyId,Metadata(true,"DEADBEEF"),out rec));
             }
-            SteamMatchmaking.Roster = new[]{ Fourth }; RefreshSteamRoster();
+            PublishSdkRoster(Fourth); RefreshSteamRoster();
             Check("missing-self-clears-room", SteamFriends.Keys.Count == 0 && SteamFriends.Clears == 1);
             LeaveSteamLobby("test"); Check("leave-after-membership-loss-idempotent", SteamFriends.Clears == 1);
         }

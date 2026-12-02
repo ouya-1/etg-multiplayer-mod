@@ -11,12 +11,30 @@ try {
     }
     $fixture = @'
 using System;
+using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 
-public class HealthHaver { public bool IsBoss; }
+public class HealthHaver {
+    public bool IsBoss;
+    public float GetCurrentHealth() { return GetMaxHealth(); }
+    public float GetMaxHealth() { return 100f; }
+}
 public class RoomHandler { }
-public class AIActor { public RoomHandler ParentRoom; public HealthHaver healthHaver; }
+public class AIActor {
+    public RoomHandler ParentRoom;
+    public HealthHaver healthHaver;
+    public T GetComponent<T>() where T : class { return null; }
+    public int GetInstanceID() { return 1; }
+}
+public class SpecificIntro { public bool IsIntroFinished; }
+public class MetalGearRatIntroDoer : SpecificIntro { }
+public class AdvancedDraGunIntroDoer : SpecificIntro { }
+public class MegalichIntroDoer : SpecificIntro { }
+public class InfinilichIntroDoer : SpecificIntro { }
+public class HelicopterIntroDoer : SpecificIntro { }
+public class GenericIntroDoer { public bool isRunning, walkIn; }
 public class BehaviorSpeculator {
     private readonly AIActor m_aiActor;
     public static int lookups;
@@ -27,6 +45,9 @@ public class BehaviorSpeculator {
 }
 public class EtgMultiplayerPlugin {
     static EtgMultiplayerPlugin Instance;
+    static readonly FieldInfo GenericIntroIsRunningField = typeof(GenericIntroDoer).GetField("isRunning");
+    static readonly FieldInfo GenericIntroWalkInField = typeof(GenericIntroDoer).GetField("walkIn");
+    readonly HashSet<int> hostTriggeredBossIntros = new HashSet<int>();
     bool sessionStarted = true, IsClient;
     class BossAssembly { public int phase; public RoomHandler room = new RoomHandler(); }
     readonly BossAssembly gate = new BossAssembly();

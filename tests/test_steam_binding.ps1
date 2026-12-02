@@ -20,7 +20,7 @@ if (-not (Test-Path -LiteralPath $bridge)) { throw "Bridge source not found: $br
 # 大厅、名单、日志、恢复入口都由夹具提供），因此"开始 ≠ 打开"和"完成只认一次"可以在离线夹具里跑。
 $names = @('StartSteamClientConnect', 'FailSteamConnectAttempt', 'TickSteamSocketsFlow', 'TickSteamConnectTimeout', 'HandleSteamSocketsEvent', 'AdmitSteamIncoming', 'RefuseSteamIncoming', 'NoteSteamInboundConnected', 'CompleteSteamClientBinding', 'NoteSteamBoundPeerDisconnected', 'SteamIdText')
 $pieces = New-Object System.Collections.Generic.List[string]
-$pieces.Add("using System;`nusing System.Collections.Generic;`nusing System.Globalization;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {")
+$pieces.Add("using System;`nusing System.Collections.Generic;`nusing System.Globalization;`nusing Steamworks;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {")
 $body = [IO.File]::ReadAllText($bridge)
 foreach ($name in $names) {
     $pattern = '(?ms)^        private [^\r\n]*\b' + [regex]::Escape($name) + '\([^\r\n]*\).*?^        \}'
@@ -40,6 +40,8 @@ $sources = @(
     (Join-Path $project 'src/EtgMultiplayerReliableStream.cs'),
     (Join-Path $project 'src/EtgMultiplayerSteamConnectFlow.cs'),
     (Join-Path $PSScriptRoot 'steam-sockets/FakeBridgeExports.cs'),
+    (Join-Path $PSScriptRoot 'steam-sockets/SteamAdmissionSdkDouble.cs'),
+    (Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'),
     (Join-Path $PSScriptRoot 'SteamBindingTests.cs'),
     $extracted
 )
