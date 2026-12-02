@@ -44,6 +44,24 @@ class DemonFaceWaterWire
 }
 class EnvironmentTerminalReplayTests
 {
+    static class RatTrapdoorWire { public const int Header = 40; public const byte EnvironmentKind = 19, State = 1; public static object Read(byte[] packet) { throw new NotSupportedException(); } }
+    static class RatMazeWire { public const byte EnvironmentKind = 20; }
+    static class RatBossRoomWire { public const byte EnvironmentKind = 21; }
+    static class CompatCustomChestWire { public const int Header = 40; public const byte EnvironmentKind = 22; }
+    static class CompatChestReconnectWire { public const int Header = 48; public const byte EnvironmentKind = 23; }
+    const int BossRewardChestPacketSize = 50;
+    const byte EnvironmentSellPit = 16, EnvironmentChestFuseExploded = 11;
+    bool clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering, gunSoulWorldRecoveryReady, verboseLogs;
+    sealed class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float x, y, z; }
+    bool TryReplayBossRewardChestBirth(int id) { return !environmentStates.ContainsKey(id) || environmentStates[id].bossRewardChest == null; }
+    bool IsChestFuseStatus(byte status) { return status >= 9 && status <= EnvironmentChestFuseExploded; }
+    bool TryReplayChestFuse(int id, Vector2 position, byte status) { throw new NotSupportedException(); }
+    void HandleSellPitState(byte[] packet) { throw new NotSupportedException(); }
+    void HandleRatTrapdoorState(object state) { throw new NotSupportedException(); }
+    void HandleRatMazeState(byte[] packet) { throw new NotSupportedException(); }
+    void HandleRatBossRoomPacket(byte[] packet) { throw new NotSupportedException(); }
+    void HandleCustomChestVisualState(byte[] packet) { throw new NotSupportedException(); }
+    void HandleCompatChestReconnectSnapshot(byte[] packet) { throw new NotSupportedException(); }
     private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
     private void HandleNpcBlocknerState(byte[] packet)
     { throw new NotSupportedException("Blockner state is outside the terminal replay fixture."); }
@@ -75,6 +93,10 @@ class EnvironmentTerminalReplayTests
         public byte chestCarrySlot;
         public uint chestCarryToken;
         public bool chestCarryApplied;
+        public ShrineChestResult bossRewardChest;
+        public bool bossRewardChestSpawned;
+        public object bossRewardChestInstance, waitingDragunBridge;
+        public float dragunBridgeDiscoveryAt, replayOnSnapshotAt;
     }
     Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
     Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
@@ -234,7 +256,26 @@ class EnvironmentTerminalReplayTests
         var exhausted = Exhaust(EnvironmentMajor, EnvironmentAlive);
         Check(exhausted.pendingEnvironmentReplays.Count == 0 && exhausted.environmentReplaysGaveUp == 1,
             "alive major keeps the original exhausted episode policy");
+        Time.unscaledTime = 0f;
+        var late = new EnvironmentTerminalReplayTests();
+        byte[] current = late.Packet(EnvironmentTrap, EnvironmentTriggered);
+        late.HandleEnvironmentState(current);
+        while (late.HasPendingForTest(1))
+        {
+            Time.unscaledTime = late.pendingEnvironmentReplayAt[1];
+            late.DrainEnvironmentReplays(1);
+        }
+        late.HandleEnvironmentState(current);
+        Check(!late.HasPendingForTest(1), "duplicate during abandoned-episode cooldown is not requeued");
+        Time.unscaledTime += EnvironmentTerminalReplayRetrySeconds;
+        late.HandleEnvironmentState(current);
+        Check(late.HasPendingForTest(1), "late equal authoritative snapshot starts a new episode");
+        late.targetReady = true;
+        Time.unscaledTime = late.pendingEnvironmentReplayAt[1];
+        late.DrainEnvironmentReplays(1);
+        Check(!late.HasPendingForTest(1) && late.appliedStatus == EnvironmentTriggered, "late target recovers from equal snapshot");
     }
+    bool HasPendingForTest(int id) { return pendingEnvironmentReplays.ContainsKey(id); }
     static void TestCapacity()
     {
         Time.unscaledTime = 0;
@@ -258,7 +299,7 @@ class EnvironmentTerminalReplayTests
         t.DeferEnvironmentReplay(1, t.Packet(kind, status));
         for (int i = 1; i <= 8; i++)
         {
-            Time.unscaledTime = i * .25f;
+            Time.unscaledTime = t.pendingEnvironmentReplayAt[1];
             t.DrainEnvironmentReplays(1);
         }
         return t;
@@ -273,17 +314,18 @@ class EnvironmentTerminalReplayTests
             var t = Exhaust(kind, EnvironmentBroken);
             Check(t.pendingEnvironmentReplays.ContainsKey(1), "retain unresolved terminal kind " + kind);
             Check(t.environmentReplaysGaveUp == 0, "terminal is not discarded");
-            Check(t.pendingEnvironmentReplayAt[1] == 7f, "five second backoff");
+            float next = Time.unscaledTime + 5f;
+            Check(t.pendingEnvironmentReplayAt[1] == next, "five second backoff");
             int before = t.calls;
-            Time.unscaledTime = 6.99f;
+            Time.unscaledTime = next - .01f;
             t.DrainEnvironmentReplays(1);
             Check(t.calls == before, "no hot loop");
-            Time.unscaledTime = 7f;
+            Time.unscaledTime = next;
             t.DrainEnvironmentReplays(1);
-            Check(t.calls == before + 1 && t.pendingEnvironmentReplayAt[1] == 12f,
+            Check(t.calls == before + 1 && t.pendingEnvironmentReplayAt[1] == next + 5f,
                 "subsequent misses stay slow beyond episode window");
             t.targetReady = true;
-            Time.unscaledTime = 12f;
+            Time.unscaledTime = next + 5f;
             t.DrainEnvironmentReplays(1);
             Check(!t.pendingEnvironmentReplays.ContainsKey(1), "late native target recovers");
             Check(!t.pendingEnvironmentReplayAttempts.ContainsKey(1), "success clears attempts");
@@ -295,14 +337,14 @@ class EnvironmentTerminalReplayTests
         var floor = Exhaust(EnvironmentMajor, EnvironmentBroken);
         floor.myFloor++;
         floor.targetReady = true;
-        Time.unscaledTime = 7f;
+        Time.unscaledTime = floor.pendingEnvironmentReplayAt[1];
         int prior = floor.calls;
         floor.DrainEnvironmentReplays(1);
         Check(floor.calls == prior && floor.environmentReplaysStale == 1, "floor isolation");
         var epoch = Exhaust(EnvironmentMajor, EnvironmentBroken);
         epoch.sessionEpoch++;
         epoch.targetReady = true;
-        Time.unscaledTime = 7f;
+        Time.unscaledTime = epoch.pendingEnvironmentReplayAt[1];
         prior = epoch.calls;
         epoch.DrainEnvironmentReplays(1);
         Check(epoch.calls == prior && epoch.environmentReplaysStale == 1, "session isolation");
@@ -311,7 +353,7 @@ class EnvironmentTerminalReplayTests
             "non-break replay policy unchanged");
         var budget = Exhaust(EnvironmentMajor, EnvironmentBroken);
         budget.DeferEnvironmentReplay(2, budget.Packet(EnvironmentMajor, EnvironmentBroken));
-        Time.unscaledTime = 7f;
+        Time.unscaledTime = budget.pendingEnvironmentReplayAt[1];
         prior = budget.calls;
         budget.DrainEnvironmentReplays(1);
         Check(budget.calls == prior + 1, "per-frame drain budget retained");

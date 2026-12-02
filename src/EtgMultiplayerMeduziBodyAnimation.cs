@@ -39,6 +39,7 @@ namespace EtgMultiplayer
         {
             public int kind, flags;
             public float value;
+            public float expires;
             public uint key;
         }
         private sealed class MeduziBodyFacing
@@ -55,6 +56,10 @@ namespace EtgMultiplayer
         // `EnemyChildAnimationPendingMax` 同一类无界增长。满时优先丢最旧的非 BodyEnd，
         // 避免动作终止命令被挤掉导致旧动作残留；全为 BodyEnd 时才丢最旧。
         private const int MeduziPendingBodyMax = 32;
+        private const int MeduziPendingBodyOwners = 32, MeduziPendingBodyOwnersPerTick = 4, MeduziPendingBodyPerTick = 8;
+        private const float MeduziPendingBodyLifetime = 15f;
+        private readonly List<int> meduziPendingBodyKeys = new List<int>();
+        private int meduziPendingBodyCursor;
         private readonly HashSet<int> meduziBodyErrors = new HashSet<int>();
 
         private void InstallMeduziBodyAnimationHooks(Harmony harmony)
@@ -296,9 +301,14 @@ namespace EtgMultiplayer
             AIActor actor;
             List<MeduziBodyCommand> pending;
             if (meduziPendingBody.TryGetValue(id, out pending)
-                || !TryGetBossChildrenActor(id, out actor) || actor == null || actor.EnemyGuid != MeduziMuzzleGuid)
+                || !TryGetBossChildrenActor(id, out actor) || actor == null || actor.EnemyGuid != MeduziMuzzleGuid
+                || actor.aiAnimator == null || actor.spriteAnimator == null)
             {
-                if (pending == null) meduziPendingBody[id] = pending = new List<MeduziBodyCommand>();
+                if (pending == null)
+                {
+                    if (meduziPendingBody.Count >= MeduziPendingBodyOwners) return;
+                    meduziPendingBody[id] = pending = new List<MeduziBodyCommand>();
+                }
                 if (pending.Count >= MeduziPendingBodyMax)
                 {
                     int drop = 0;
@@ -308,7 +318,8 @@ namespace EtgMultiplayer
                     }
                     pending.RemoveAt(drop);
                 }
-                pending.Add(new MeduziBodyCommand { kind = kind, flags = flags, value = value, key = key });
+                pending.Add(new MeduziBodyCommand { kind = kind, flags = flags, value = value, key = key,
+                    expires = Time.unscaledTime + MeduziPendingBodyLifetime });
                 return;
             }
             ApplyMeduziBodyCommand(id, actor, kind, flags, value, key);
@@ -413,19 +424,33 @@ namespace EtgMultiplayer
         {
             if (meduziPendingBody.Count != 0)
             {
-                foreach (KeyValuePair<int, List<MeduziBodyCommand>> pending in meduziPendingBody)
+                meduziPendingBodyKeys.Clear();
+                meduziPendingBodyKeys.AddRange(meduziPendingBody.Keys);
+                int count = meduziPendingBodyKeys.Count;
+                meduziPendingBodyCursor %= count;
+                for (int owner = 0; owner < Math.Min(count, MeduziPendingBodyOwnersPerTick); owner++)
                 {
+                    int id = meduziPendingBodyKeys[meduziPendingBodyCursor];
+                    if (++meduziPendingBodyCursor == count) meduziPendingBodyCursor = 0;
+                    List<MeduziBodyCommand> pending;
+                    if (!meduziPendingBody.TryGetValue(id, out pending)) continue;
+                    int expired = 0;
+                    while (expired < pending.Count && Time.unscaledTime >= pending[expired].expires) expired++;
+                    if (expired != 0) pending.RemoveRange(0, expired);
                     AIActor actor;
-                    if (!TryGetBossChildrenActor(pending.Key, out actor) || actor == null) continue;
-                    for (int i = 0; i < pending.Value.Count; i++)
+                    if (pending.Count != 0 && TryGetBossChildrenActor(id, out actor) && actor != null
+                        && actor.EnemyGuid == MeduziMuzzleGuid && actor.aiAnimator != null && actor.spriteAnimator != null)
                     {
-                        MeduziBodyCommand command = pending.Value[i];
-                        ApplyMeduziBodyCommand(pending.Key, actor, command.kind, command.flags, command.value, command.key);
+                        int budget = Math.Min(pending.Count, MeduziPendingBodyPerTick);
+                        for (int index = 0; index < budget; index++)
+                        {
+                            MeduziBodyCommand command = pending[index];
+                            ApplyMeduziBodyCommand(id, actor, command.kind, command.flags, command.value, command.key);
+                        }
+                        pending.RemoveRange(0, budget);
                     }
-                    meduziAnimationExpired.Add(pending.Key);
+                    if (pending.Count == 0) meduziPendingBody.Remove(id);
                 }
-                for (int i = 0; i < meduziAnimationExpired.Count; i++) meduziPendingBody.Remove(meduziAnimationExpired[i]);
-                meduziAnimationExpired.Clear();
             }
             if (hosting || !MeduziAnimationTraceEnabled) return;
             foreach (KeyValuePair<int, MeduziBodyReplay> entry in meduziBodyReplays)
@@ -445,6 +470,7 @@ namespace EtgMultiplayer
         {
             foreach (MeduziBodyReplay replay in meduziBodyReplays.Values) replay.RestoreRootAudio();
             meduziBodyReplays.Clear(); meduziBodyFacings.Clear(); meduziPendingBody.Clear(); meduziBodyErrors.Clear();
+            meduziPendingBodyKeys.Clear(); meduziPendingBodyCursor = 0;
             meduziBodyBehaviorScope = null;
         }
     }

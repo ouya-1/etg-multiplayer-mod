@@ -15,6 +15,7 @@ $null = New-Item -ItemType Directory -Path $output
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $compiler)) { throw "csc.exe not found: $compiler" }
 $wire = Join-Path $project 'src\EtgMultiplayerFuselierTrapsWire.cs'
+$packetSlice = Join-Path $project 'src\EtgMultiplayerPacketSlice.cs'
 $wireTests = Join-Path $PSScriptRoot 'FuselierTrapWireTests.cs'
 
 $protocolFixture = Join-Path $output 'FuselierWireProtocolFixture.cs'
@@ -41,7 +42,7 @@ namespace EtgMultiplayer
 
 $wireExe = Join-Path $output 'FuselierTrapWireTests.exe'
 $wireCompileLog = Join-Path $output 'wire-compile.log'
-& $compiler -nologo -langversion:5 -codepage:65001 "-out:$wireExe" $wireTests $wire $protocolFixture 2>&1 |
+& $compiler -nologo -langversion:5 -codepage:65001 "-out:$wireExe" $wireTests $wire $packetSlice $protocolFixture 2>&1 |
     Tee-Object -FilePath $wireCompileLog
 if ($LASTEXITCODE -ne 0) { throw "wire test compile failed: $wireCompileLog" }
 & $wireExe | Tee-Object -FilePath (Join-Path $output 'wire-run.log')
@@ -58,6 +59,7 @@ using HarmonyLib;
 
 namespace UnityEngine
 {
+    public static class Time { public static float unscaledTime; }
     public class Object
     {
         private static int nextId = 100;
@@ -1003,6 +1005,18 @@ public static class FuselierTrapCaptureTests
             RunCapture();
             RunPresentation();
             RunHostClear();
+            var client = Client();
+            UnityEngine.Time.unscaledTime = 0f;
+            for (ushort ordinal = 1; ordinal <= 129; ordinal++)
+                client.HandleTrapForTest(FuselierTrapWire.Build(WireProtocol.Revision,
+                    new FuselierTrapWire.Record { enemy = 15, ordinal = ordinal, sequence = ordinal,
+                        kind = FuselierTrapWire.KindSpawn, positionX = 1f }));
+            Check(client.PendingCountForTest(15) == 128, "unresolved trap ordinals are bounded");
+            UnityEngine.Time.unscaledTime = 16f;
+            client.TickTrapsForTest();
+            Check(client.PendingCountForTest(15) == 124, "expired trap queues respect the per-frame budget");
+            for (int tick = 0; tick < 31; tick++) client.TickTrapsForTest();
+            Check(client.PendingCountForTest(15) == 0, "expired trap queues release their capacity");
             Console.WriteLine("FUSELIER-TRAP-CAPTURE PASS checks=" + checks
                 + " nativeNetworkExecution=False");
         }
@@ -1019,7 +1033,7 @@ public static class FuselierTrapCaptureTests
 $captureExe = Join-Path $output 'FuselierTrapCaptureTests.exe'
 $captureCompileLog = Join-Path $output 'capture-compile.log'
 & $compiler -nologo -langversion:5 -codepage:65001 "-out:$captureExe" $fixture $runtime `
-    $wire $protocolFixture $cases 2>&1 | Tee-Object -FilePath $captureCompileLog
+    $wire $packetSlice $protocolFixture $cases 2>&1 | Tee-Object -FilePath $captureCompileLog
 if ($LASTEXITCODE -ne 0) { throw "capture test compile failed: $captureCompileLog" }
 & $captureExe | Tee-Object -FilePath (Join-Path $output 'capture-run.log')
 if ($LASTEXITCODE -ne 0) { throw 'capture test failed' }

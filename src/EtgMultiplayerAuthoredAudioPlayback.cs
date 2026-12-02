@@ -13,11 +13,12 @@ namespace EtgMultiplayer
         // native failure keeps the head" contract, and then it moves into the bounded hold below.
         private const int AuthoredAudioPlaybackRetryLimit = 16;
         // Held frames are the receiver's recovery budget: bounded like the delivery window,
-        // order preserving per emitter lease, retried every tick, and released only when that
-        // lease ends (its terminal state) or when the hold itself has no room for them. The hold
+        // order preserving per emitter lease, with backoff for refused native playback. The hold
         // budget is served round robin across leases, so a lease that the stream keeps refilling
         // cannot monopolise the front of the order and starve the leases behind it.
         private const int AuthoredAudioPlaybackHoldLimit = 64, AuthoredAudioPlaybackHoldBudget = 8;
+        private const int AuthoredAudioOneShotRetryLimit = 6;
+        private const float AuthoredAudioOneShotLifetime = 5f;
         private const string AuthoredAudioPlaybackLower = "play_state_volume_lower_01";
         private const string AuthoredAudioPlaybackStop = "stop_state_volume_lower_01";
         private sealed class AuthoredAudioPlaybackEmitter
@@ -39,6 +40,16 @@ namespace EtgMultiplayer
         private readonly Dictionary<ulong, List<byte[]>> authoredAudioPlaybackHold
             = new Dictionary<ulong, List<byte[]>>();
         private readonly List<ulong> authoredAudioPlaybackHoldOrder = new List<ulong>();
+        private struct AuthoredAudioHeldRetry
+        {
+            public int frame, attempts;
+            public float due, delay;
+        }
+        private readonly Dictionary<ulong, AuthoredAudioHeldRetry> authoredAudioPlaybackHoldRetries
+            = new Dictionary<ulong, AuthoredAudioHeldRetry>();
+        private readonly Dictionary<byte[], float> authoredAudioPlaybackOneShotExpiry = new Dictionary<byte[], float>();
+        private float authoredAudioPlaybackPruneAt = float.PositiveInfinity;
+        private List<byte[]> authoredAudioPlaybackEmptyHold;
         private object authoredAudioPlaybackLease = new object();
         private byte[] authoredAudioPlaybackHeldPacket;
         private bool authoredAudioPlaybackBusy, authoredAudioPlaybackCleaning;
@@ -146,6 +157,9 @@ namespace EtgMultiplayer
             // the old sequence space, and not its retry budget.
             authoredAudioPlaybackHold.Clear();
             authoredAudioPlaybackHoldOrder.Clear();
+            authoredAudioPlaybackHoldRetries.Clear();
+            authoredAudioPlaybackOneShotExpiry.Clear();
+            authoredAudioPlaybackPruneAt = float.PositiveInfinity;
             authoredAudioPlaybackHeld = 0;
             authoredAudioPlaybackHeldPacket = null;
             foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackEmitters.Values)
@@ -221,6 +235,8 @@ namespace EtgMultiplayer
             if (!held) return authoredAudioInbox.Retire(stream, frame.Sequence);
             // Once a held frame is consumed, an indeterminate native call that follows must never
             // put it back: the marker is what keeps PostEvent from being replayed.
+            if (authoredAudioPlaybackHeldPacket != null) authoredAudioPlaybackOneShotExpiry.Remove(authoredAudioPlaybackHeldPacket);
+            authoredAudioPlaybackHoldRetries.Remove(frame.EmitterLease);
             authoredAudioPlaybackHeldPacket = null;
             return true;
         }
@@ -239,11 +255,18 @@ namespace EtgMultiplayer
             List<byte[]> frames;
             if (!authoredAudioPlaybackHold.TryGetValue(frame.EmitterLease, out frames))
             {
-                frames = new List<byte[]>();
+                frames = authoredAudioPlaybackEmptyHold ?? new List<byte[]>();
+                authoredAudioPlaybackEmptyHold = null;
                 authoredAudioPlaybackHold.Add(frame.EmitterLease, frames);
                 authoredAudioPlaybackHoldOrder.Add(frame.EmitterLease);
             }
             frames.Add(packet);
+            if (IsExpirableAuthoredAudioOneShot(frame))
+            {
+                float expiry = Time.unscaledTime + AuthoredAudioOneShotLifetime;
+                authoredAudioPlaybackOneShotExpiry.Add(packet, expiry);
+                authoredAudioPlaybackPruneAt = Math.Min(authoredAudioPlaybackPruneAt, expiry);
+            }
             authoredAudioPlaybackHeld++;
             return true;
         }
@@ -252,10 +275,12 @@ namespace EtgMultiplayer
         // other held emitters, so one poisoned emitter cannot hold up the rest.
         private void ReholdAuthoredAudioPlayback(ulong emitterLease, byte[] packet)
         {
+            DelayAuthoredAudioHold(emitterLease);
             List<byte[]> frames;
             if (!authoredAudioPlaybackHold.TryGetValue(emitterLease, out frames))
             {
-                frames = new List<byte[]>();
+                frames = authoredAudioPlaybackEmptyHold ?? new List<byte[]>();
+                authoredAudioPlaybackEmptyHold = null;
                 authoredAudioPlaybackHold.Add(emitterLease, frames);
             }
             frames.Insert(0, packet);
@@ -269,13 +294,23 @@ namespace EtgMultiplayer
         private bool TryTakeAuthoredAudioPlayback(out byte[] packet)
         {
             packet = null;
-            while (authoredAudioPlaybackHoldOrder.Count > 0)
+            int scans = authoredAudioPlaybackHoldOrder.Count;
+            while (scans-- > 0 && authoredAudioPlaybackHoldOrder.Count > 0)
             {
                 ulong id = authoredAudioPlaybackHoldOrder[0];
                 List<byte[]> frames;
                 if (!authoredAudioPlaybackHold.TryGetValue(id, out frames) || frames.Count == 0)
                 {
                     authoredAudioPlaybackHold.Remove(id);
+                    authoredAudioPlaybackHoldRetries.Remove(id);
+                    authoredAudioPlaybackHoldOrder.RemoveAt(0);
+                    continue;
+                }
+                AuthoredAudioHeldRetry retry;
+                if (authoredAudioPlaybackHoldRetries.TryGetValue(id, out retry)
+                    && (retry.frame == Time.frameCount || Time.unscaledTime < retry.due))
+                {
+                    authoredAudioPlaybackHoldOrder.Add(id);
                     authoredAudioPlaybackHoldOrder.RemoveAt(0);
                     continue;
                 }
@@ -286,6 +321,7 @@ namespace EtgMultiplayer
                 {
                     authoredAudioPlaybackHold.Remove(id);
                     authoredAudioPlaybackHoldOrder.RemoveAt(0);
+                    authoredAudioPlaybackEmptyHold = frames;
                 }
                 else
                 {
@@ -301,6 +337,58 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private void DelayAuthoredAudioHold(ulong emitterLease)
+        {
+            AuthoredAudioHeldRetry retry;
+            authoredAudioPlaybackHoldRetries.TryGetValue(emitterLease, out retry);
+            retry.frame = Time.frameCount;
+            retry.attempts = Math.Min(AuthoredAudioOneShotRetryLimit, retry.attempts + 1);
+            retry.delay = retry.delay == 0f ? 0.125f : Math.Min(2f, retry.delay * 2f);
+            retry.due = Time.unscaledTime + retry.delay;
+            authoredAudioPlaybackHoldRetries[emitterLease] = retry;
+        }
+
+        private static bool IsExpirableAuthoredAudioOneShot(AuthoredAudioDeliveryWire.Frame frame)
+        {
+            return frame.Kind == AuthoredAudioDeliveryWire.Event && frame.Site <= 4
+                && (string.Equals(frame.Name, "Play_ENM_hurt", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(frame.Name, "Play_ENM_death", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(frame.Name, "Play_OBJ_crystal_shatter_01", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private void PruneExpiredAuthoredAudioOneShots()
+        {
+            float now = Time.unscaledTime;
+            if (now < authoredAudioPlaybackPruneAt) return;
+            authoredAudioPlaybackPruneAt = float.PositiveInfinity;
+            for (int leaseIndex = authoredAudioPlaybackHoldOrder.Count - 1; leaseIndex >= 0; leaseIndex--)
+            {
+                ulong emitterLease = authoredAudioPlaybackHoldOrder[leaseIndex];
+                List<byte[]> frames = authoredAudioPlaybackHold[emitterLease];
+                for (int index = frames.Count - 1; index >= 0; index--)
+                {
+                    float expiry;
+                    byte[] packet = frames[index];
+                    if (!authoredAudioPlaybackOneShotExpiry.TryGetValue(packet, out expiry)) continue;
+                    if (now < expiry)
+                        authoredAudioPlaybackPruneAt = Math.Min(authoredAudioPlaybackPruneAt, expiry);
+                    else
+                    {
+                        authoredAudioPlaybackOneShotExpiry.Remove(packet);
+                        frames.RemoveAt(index);
+                        authoredAudioPlaybackHeld--;
+                        if (index == 0) authoredAudioPlaybackHoldRetries.Remove(emitterLease);
+                    }
+                }
+                if (frames.Count == 0)
+                {
+                    authoredAudioPlaybackHold.Remove(emitterLease);
+                    authoredAudioPlaybackHoldOrder.RemoveAt(leaseIndex);
+                    authoredAudioPlaybackEmptyHold = frames;
+                }
+            }
+        }
+
         // A native failure refused this frame. While the in-place budget lasts the head stays
         // where it is; after that the frame is held (never dropped), and a held frame simply
         // keeps its place because the hold itself is its retry budget.
@@ -314,6 +402,7 @@ namespace EtgMultiplayer
             }
             if (AuthoredAudioPlaybackRetry(frame.Sequence)) return false;
             if (!HoldAuthoredAudioPlayback(stream, frame, packet)) return false;
+            DelayAuthoredAudioHold(frame.EmitterLease);
             authoredAudioPlaybackFailures++;
             return true;
         }
@@ -335,11 +424,22 @@ namespace EtgMultiplayer
         private bool ApplyAuthoredAudioPlaybackFrame(object lease, ulong stream,
             AuthoredAudioDeliveryWire.Frame frame, byte[] packet, bool held)
         {
+            float expires;
+            AuthoredAudioHeldRetry retry;
+            if (held && authoredAudioPlaybackOneShotExpiry.TryGetValue(packet, out expires)
+                && (Time.unscaledTime >= expires || (authoredAudioPlaybackHoldRetries.TryGetValue(frame.EmitterLease, out retry)
+                    && retry.attempts >= AuthoredAudioOneShotRetryLimit)))
+                return ConsumeAuthoredAudioPlayback(stream, frame, true);
             int reinforcement = ReinforcementAudioDisposition(frame);
             if (reinforcement == 2) return ConsumeAuthoredAudioPlayback(stream, frame, held);
             if (reinforcement < 0)
             {
-                if (!held) return HoldAuthoredAudioPlayback(stream, frame, packet);
+                if (!held)
+                {
+                    if (!HoldAuthoredAudioPlayback(stream, frame, packet)) return false;
+                    DelayAuthoredAudioHold(frame.EmitterLease);
+                    return true;
+                }
                 ReholdAuthoredAudioPlayback(frame.EmitterLease, packet);
                 return false;
             }
@@ -485,6 +585,7 @@ namespace EtgMultiplayer
             ulong attempted = 0;
             try
             {
+                PruneExpiredAuthoredAudioOneShots();
                 for (int i = 0; i < AuthoredAudioPlaybackBudget; i++)
                 {
                     byte[] packet;
@@ -542,8 +643,8 @@ namespace EtgMultiplayer
                     if (authoredAudioInbox.TryBorrowHead(out stuck)
                         && AuthoredAudioDeliveryWire.TryRead(stuck, ProtocolRevision, out head)
                         && head.Sequence == attempted
-                        && !AuthoredAudioPlaybackRetry(attempted))
-                        HoldAuthoredAudioPlayback(stream, head, stuck);
+                        && !AuthoredAudioPlaybackRetry(attempted)
+                        && HoldAuthoredAudioPlayback(stream, head, stuck)) DelayAuthoredAudioHold(head.EmitterLease);
                 }
                 authoredAudioDeliveryNeedsBaseline = true;
                 EnsureAuthoredAudioDeliveryScope();

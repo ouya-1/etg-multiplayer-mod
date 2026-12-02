@@ -125,6 +125,7 @@ public static class StringTableManager { public static string GetEnemiesString(s
 public class GameManager
 {
     public static GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return Instance != null; } }
     public bool IsLoadingLevel;
     public Dungeon Dungeon = new Dungeon();
     public PlayerController PrimaryPlayer = new PlayerController();
@@ -297,8 +298,19 @@ namespace EtgMultiplayer
         private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
         private readonly List<byte[]> Sent = new List<byte[]>();
         private readonly List<NetworkProjectile> Shots = new List<NetworkProjectile>();
-        private bool IsLivingLocalRoomOccupant(PlayerController player) { return player.CurrentRoom != null; }
+        private bool IsLivingLocalRoomOccupant(PlayerController player) { return player != null && player.CurrentRoom != null; }
         private RoomHandler ResolveRemoteRoom(Peer peer) { return peer.Room; }
+        private bool IsPointNearDownedTeammate(Vector2 point) { return false; }
+        private bool TryCoopPosition(int slot, out Vector2 position)
+        {
+            Peer peer;
+            position = new Vector2();
+            if (!remotePlayers.TryGetValue(slot, out peer)) return false;
+            position = peer.netPos;
+            PlayerVitals vitals;
+            if (playerVitals.TryGetValue(slot, out vitals)) position += vitals.hitboxOffset;
+            return true;
+        }
         private uint SourceMillisNow() { return 12345; }
         private void BroadcastWorldPacket(byte[] packet) { Sent.Add(packet); }
         private void RegisterHostProjectile(Projectile projectile, int owner, byte kind, ushort template, byte module, byte variant)

@@ -26,13 +26,16 @@ $fireplaceSource=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerFirepl
 $waitConstant=[regex]::Match($fireplaceSource,'(?m)^        private const float FireplacePositionWaitSeconds = [^\r\n]+;')
 if(-not $waitConstant.Success) { throw 'Missing fireplace position wait constant' }
 $parts.Add($waitConstant.Value)
+$trapRefresh=[regex]::Match($envSource,'(?m)^        private const float TrapIndexRefreshSeconds = [^\r\n]+;')
+if(-not $trapRefresh.Success) { throw 'Missing trap index refresh constant' }
+$parts.Add($trapRefresh.Value)
 foreach($name in @('PendingEnvironmentRequest','HostEnvironmentQueue')) {
     $match=[regex]::Match($envSource,"(?ms)^        private sealed class $name\r?\n        \{.*?^        \}")
     if(-not $match.Success) { throw "Missing queue class $name" };$parts.Add($match.Value)
 }
 $match=[regex]::Match($envSource,'(?ms)^        private readonly List<HostEnvironmentQueue>.*?(?=^        private const byte MsgEnvironmentAck)')
 if(-not $match.Success) { throw 'Missing queue fields' };$parts.Add($match.Value)
-foreach($name in @('HandleEnvironmentRequest','TickHostEnvironmentRequests','HostEnvironmentQueueFor')) {
+foreach($name in @('HandleEnvironmentRequest','TickHostEnvironmentRequests','HostEnvironmentQueueFor','TryApplyQueuedEnvironmentTrapRequest')) {
     $match=[regex]::Match($envSource,"(?ms)^        private [^\r\n]*\b$name\([^\r\n]*\)\r?\n        \{.*?^        \}")
     if(-not $match.Success) { throw "Missing method $name" };$parts.Add($match.Value)
 }
@@ -59,7 +62,7 @@ switch($Mutation) {
     BreakGoop { $from='binding.minor.goopsOnBreak = false;';$to='';$expected='FAIL: delayed break cannot produce duplicate gameplay goop' }
     GenericBreakPosition { $from='PositionKickable(binding, new Vector3(position.x, position.y, snapshot.value.Z));';$to='';$expected='FAIL: generic break arriving first uses authoritative final position' }
     ReplayBudget { $from='budget = 16;';$to='budget = 17;';$expected='FAIL: client replay obeys sixteen-operation frame budget' }
-    PendingAck { $from='fireplace || kickable ? EnvironmentAckBusy : EnvironmentAckApplied';$to='EnvironmentAckApplied';$expected='FAIL: pending duplicate not acknowledged as executed' }
+    PendingAck { $from='ledger.Admit(txn, fireplace || kickable || torch';$to='ledger.Admit(txn, kickable ? EnvironmentAckApplied : fireplace || kickable || torch';$expected='FAIL: pending duplicate not acknowledged as executed' }
     QueueDispatch { $from='byte answer = ApplyKickableRequest(request.packet, request.slot);';$to='byte answer = EnvironmentAckApplied;';$expected='FAIL: queue uses native kick dispatcher' }
     QueueEpoch { $from='request.epoch != sessionEpoch';$to='false';$expected='FAIL: queued identity rejected epoch' }
     QueueFloor { $from='request.floor != hostFloorCounter';$to='false';$expected='FAIL: queued identity rejected floor' }

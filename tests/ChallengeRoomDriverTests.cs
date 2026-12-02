@@ -402,7 +402,7 @@ namespace EtgMultiplayer
             if (!condition) { idleFailures++; Console.WriteLine("FAIL idle " + name); }
         }
 
-        private static void TestIdleAndTransitions()
+        private static void TestIdleAndTransitions(bool periodicIdle)
         {
             RoomHandler room = Room(90), target = Room(100);
             PlayerController player = new PlayerController { CurrentRoom = room, RealtimeEnteredCurrentRoom = 2f };
@@ -430,10 +430,12 @@ namespace EtgMultiplayer
                 scans, players, participants, allocation);
             host.challengeSnapshotTimer = 0f;
             for (int tick = 0; tick < 100; tick++) host.TickNetworkChallengeRooms(0.01f);
-            Check(host.snapshotCalls == 4, "None host retains four snapshot sends in one second");
+            Check(host.snapshotCalls == (periodicIdle ? 4 : 0), periodicIdle
+                ? "historical None host retained four snapshot sends in one second" : "never-active None host sends no idle snapshot");
             ChallengeManager.ChallengeModeType = ChallengeModeType.ChallengeMode;
             host.TickNetworkChallengeRooms(0.01f);
             Check(host.challengeRoomGroups.Count == 1, "setter invalidation starts challenge after idle");
+            if (!periodicIdle) Check(host.snapshotCalls == 1, "active host sends first snapshot after idle");
             ChallengeManager.ChallengeModeType = ChallengeModeType.None;
             host.TickNetworkChallengeRooms(0.01f);
             Check(host.challengeRoomGroups.Count == 0, "None mode ends existing groups");
@@ -467,6 +469,11 @@ namespace EtgMultiplayer
             client.TickNetworkChallengeRooms(0.1f);
             Check(client.localNpcGunslingTarget == null && BitConverter.ToInt32(client.lastProfile, 28) == 0,
                 "cleared temporary target retires from owner profile");
+            if (!periodicIdle)
+            {
+                for (int tick = 0; tick < 10; tick++) client.TickNetworkChallengeRooms(0.1f);
+                Check(client.profileCalls == 11, "client with no pending target or active group stops owner sends");
+            }
         }
 
         private static void TestActiveAllocation()
@@ -506,8 +513,8 @@ namespace EtgMultiplayer
             TestDriver();
             TestRoomSuppressionAndPeerReuse();
             TestWire();
-            TestIdleAndTransitions();
-            if (args.Length != 0 && args[0] == "--allocation") TestActiveAllocation();
+            TestIdleAndTransitions(Array.IndexOf(args, "--periodic-idle") >= 0);
+            if (Array.IndexOf(args, "--allocation") >= 0) TestActiveAllocation();
             Console.WriteLine("CHALLENGE_ROOM_DRIVER_WIRE checks=" + checks + " failures=" + idleFailures + " native=false");
             return idleFailures == 0 ? 0 : 1;
         }

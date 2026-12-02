@@ -13,10 +13,12 @@ namespace UnityEngine
     public class Object
     {
         internal static readonly List<Object> objects = new List<Object>();
+        internal static int discoveryCalls;
         public bool destroyed;
         public Object() { objects.Add(this); }
         public static T[] FindObjectsOfType<T>() where T : Object
         {
+            discoveryCalls++;
             List<T> result = new List<T>();
             foreach (Object value in objects) if (value is T && !value.destroyed) result.Add((T)value);
             return result.ToArray();
@@ -43,6 +45,15 @@ namespace UnityEngine
         }
     }
     public class Renderer { public bool enabled = true; }
+    public static class Resources
+    {
+        public static T[] FindObjectsOfTypeAll<T>() where T : Object { return Object.FindObjectsOfType<T>(); }
+    }
+    public sealed class Scene
+    {
+        public bool isLoaded = true;
+        public bool IsValid() { return true; }
+    }
     public class Component : Object
     {
         public GameObject gameObject = new GameObject();
@@ -67,6 +78,8 @@ namespace UnityEngine
     public class ParticleSystem { public int plays; public void Play() { plays++; } }
     public class GameObject : Object
     {
+        public readonly Scene scene = new Scene();
+        public bool activeInHierarchy { get { return activeSelf; } }
         public Transform transform = new Transform();
         public tk2dBaseSprite sprite;
         public bool activeSelf;
@@ -1037,7 +1050,7 @@ namespace EtgMultiplayer
                 ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(4f, 5f) };
                 p.ghosts[0] = ghost;
 #endif
-                p.DrainShrineReplays(); p.HandleShrineStatePacket(live); p.DrainShrineReplays();
+                Time.unscaledTime += 1f; p.DrainShrineReplays(); p.HandleShrineStatePacket(live); p.DrainShrineReplays();
                 Check(accepted.stateReplay.done && !accepted.stateReplay.failed && AkSoundEngine.emitters.Count == 1
                     && SpawnManager.effects.Count == 1 && ShrineUseCountOf(shrine) == 100 && shrine.minimapRemovals == 1
                     && NativeFixture.attempts == 0, "retry repeated side effects or replacement did not finish");
@@ -1155,7 +1168,7 @@ namespace EtgMultiplayer
                 p.ghosts[0] = ghost;
 #endif
                 ghost.transform.position = new Vector3(3f, 4f, 0f);
-                p.DrainShrineReplays(); p.HandleShrineStatePacket(first); p.DrainShrineReplays();
+                Time.unscaledTime += 1f; p.DrainShrineReplays(); p.HandleShrineStatePacket(first); p.DrainShrineReplays();
                 byte[] second = State(id, 10, 0, ShrineVerdict.Granted, 0, 10);
                 p.HandleShrineStatePacket(second); p.DrainShrineReplays();
                 p.HandleShrineStatePacket(second); p.DrainShrineReplays();
@@ -1294,6 +1307,7 @@ namespace EtgMultiplayer
 #endif
                 ghost.transform.position = new Vector3(3, 4, 0);
                 p.DrainShrineReplays(); p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Time.unscaledTime += 1f; p.DrainShrineReplays();
                 Check(accepted.stateReplay.done && !accepted.stateReplay.failed && AkSoundEngine.events.Count == 1
                     && SpawnManager.effects.Count == 1 && shrine.minimapRemovals == 1 && ShrineUseCountOf(shrine) == 100
                     && String.Join(",", NativeFixture.feedbackEvents.ToArray()) == "Play_OBJ_shrine_accept_01,prayer",
@@ -1493,7 +1507,7 @@ namespace EtgMultiplayer
                 replacement.sprite = new tk2dBaseSprite { transform = replacement.transform, WorldCenter = new Vector2(10, 10) };
                 p.ghosts[0] = replacement;
 #endif
-                p.DrainShrineReplays(); p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Time.unscaledTime += 1f; p.DrainShrineReplays(); p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
                 Check(accepted.stateReplay.done && SpawnManager.effects.Count == 1 && AkSoundEngine.events.Count == 3
                     && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1 && NativeFixture.attempts == 0,
                     "late replacement body did not finish prayer once without replaying earlier side effects");
@@ -1536,7 +1550,7 @@ namespace EtgMultiplayer
                     "repeat-first swallowed first granted feedback or terminated deferred prayer");
                 GameObject ghost = new GameObject();
                 ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10, 10) };
-                p.ghosts.Add(0, ghost); p.DrainShrineReplays();
+                p.ghosts.Add(0, ghost); Time.unscaledTime += 1f; p.DrainShrineReplays();
                 Check(accepted.stateReplay.done && SpawnManager.effects.Count == 1 && AkSoundEngine.events.Count == 3
                     && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1,
                     "repeat-first late prayer replayed state/audio or was swallowed");
@@ -2144,7 +2158,7 @@ namespace EtgMultiplayer
                 p.HandleShrineUseRelayPacket(Use(shrine, 0, 9, 12, 1, 10)); p.DrainShrineReplays();
                 RewardManager rewards = GameManager.Instance.RewardManager; GameManager.Instance.RewardManager = null;
                 p.DrainShrineReplays(); Check(NativeFixture.spawns == 0, "missing dependency spawned");
-                GameManager.Instance.RewardManager = rewards; p.DrainShrineReplays();
+                GameManager.Instance.RewardManager = rewards; Time.unscaledTime += 1f; p.DrainShrineReplays();
                 Check(NativeFixture.spawns == 1 && p.shrineRelaysApplied == 1, "missing dependency consumed dedupe receipt");
             });
             Case("relay-conflicting-cell-rejected", delegate {
@@ -2463,6 +2477,7 @@ namespace EtgMultiplayer
                 p.ClientRecoveryBlocked = true; p.TickShrines(0);
                 p.ClientRecoveryBlocked = false; p.TickShrines(0);
                 GameManager.Instance.RewardManager = rewards;
+                Time.unscaledTime += 1f;
                 p.HandleShrineStatePacket(state); p.HandleShrineUseRelayPacket(relay);
                 p.DrainShrineReplays(); p.DrainShrineReplays();
                 Check(NativeFixture.spawns == 1 && p.shrineRelaysApplied == 1,

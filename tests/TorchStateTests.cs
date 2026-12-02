@@ -61,6 +61,8 @@ public static class Conversions
 }
 public class GameManager { public static GameManager Instance; public Dungeon Dungeon = new Dungeon(); }
 public class FlippableCover : Component { }
+public class DraGunRoomPlaceable : Component { }
+public class Chest : Component { }
 public enum CoreDamageTypes { None = 0, Fire = 4, Water = 32 }
 public class Projectile { public CoreDamageTypes damageTypes; public Vector2 LastVelocity = new Vector2(3, 4); }
 public class Sprite { }
@@ -140,6 +142,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private sealed class ShrineChestResult { }
+        private sealed class CrestOfferingTransaction { }
+        private readonly Dictionary<Guid, CrestOfferingTransaction> crestOfferings = new Dictionary<Guid, CrestOfferingTransaction>();
+        private int environmentActorSlot;
+        private float environmentActorExpiresAt, trapIndexRefreshAt;
+        private void RejectCrestOffering(CrestOfferingTransaction transaction) { throw new NotSupportedException("Wrong crest route"); }
+        private void BeginCrestOffering(CrestOfferingTransaction transaction, int slot) { throw new NotSupportedException("Wrong crest route"); }
+        private byte ApplyBigShotgunRequest(byte[] packet, int slot) { throw new NotSupportedException("Wrong shotgun route"); }
+        private void CompleteBigShotgun(uint transaction, byte status) { throw new NotSupportedException("Wrong shotgun route"); }
+        private byte ApplyRatTrapdoorRequest(RatTrapdoorMessage value) { throw new NotSupportedException("Wrong trapdoor route"); }
+        private void HandleRatMazeInput(byte[] packet, Peer peer) { throw new NotSupportedException("Wrong maze route"); }
+        private byte ApplyHangingInteractionRequest(byte[] packet, int slot) { throw new NotSupportedException("Wrong hanging route"); }
+        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position,
+            byte direction, byte[] packet, bool retryOnIndexMiss) { throw new NotSupportedException("Wrong trap route"); }
         private byte ApplyNpcBlocknerRequest(byte[] packet, int slot)
         { throw new NotSupportedException("Blockner requests are outside the torch fixture."); }
         private sealed class NpcPersonalVariant { public int source; }
@@ -324,11 +340,13 @@ namespace EtgMultiplayer
                         && ((MethodReference)instruction.Operand).Name == name), "cecil-original-visual-branch-" + name);
             }
             string environment = File.ReadAllText(Path.Combine(source, "EtgMultiplayerEnvironment.cs"));
-            string mod = File.ReadAllText(Path.Combine(source, "EtgMultiplayerMod.cs"));
             Check(environment.Contains("InstallTorchHooks(harmony);") && environment.Contains("HandleTorchState(TorchWire.Read(packet));")
                 && environment.Contains("TickTorches();") && environment.Contains("torchStates.Clear();")
                 && !environment.Contains("torchBindings.Clear();"), "static-install-downlink-tick-network-clear");
-            Check(mod.Contains("data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision)"), "static-wire-boundary");
+            string range = File.ReadAllText(Path.Combine(source, "EtgMultiplayerMidWorldRange.cs"));
+            string validation = File.ReadAllText(Path.Combine(source, "EtgMultiplayerPacketValidation.cs"));
+            Check(validation.Contains("TryValidateMidWorldRange(") && range.Contains("case MsgEnvironmentState:")
+                && range.Contains("data[25] != TorchWire.EnvironmentKind || TorchWire.ValidSlice(data, ProtocolRevision)"), "static-wire-boundary");
         }
         public static int Main(string[] args)
         {

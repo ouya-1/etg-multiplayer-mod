@@ -255,7 +255,8 @@ namespace EtgMultiplayer
             if (__instance.TracksPlayer && (phase == ForgeHammerPhase.PreSwing
                 || (phase == ForgeHammerPhase.Swing && (float)NativeForgeHammerTrackTimer.GetValue(__instance) > 0f)))
                 plugin.TrackForgeHammer(binding);
-            if (phase != ForgeHammerPhase.Gone || (bool)NativeForgeHammerActive.GetValue(__instance))
+            if (plugin.hosting && Time.unscaledTime >= binding.PublishAt
+                && (phase != ForgeHammerPhase.Gone || (bool)NativeForgeHammerActive.GetValue(__instance)))
                 plugin.PublishForgeHammer(binding);
             return false;
         }
@@ -298,7 +299,20 @@ namespace EtgMultiplayer
                 };
             }
             BroadcastWorldPacket(ForgeHammerWire.Encode(frame, ProtocolRevision));
-            binding.PublishAt = Time.unscaledTime + 0.05f;
+            binding.PublishAt = Time.unscaledTime + (frame.Phase == ForgeHammerPhase.Gone
+                && (frame.Flags & ForgeHammerWire.Active) == 0 ? 12f : 0.05f);
+        }
+
+        private void TickForgeHammerPublication(ForgeHammerBinding binding)
+        {
+            if (Time.unscaledTime < binding.PublishAt) return;
+            if (binding.Id == 0 && !(bool)NativeForgeHammerActive.GetValue(binding.Hammer)
+                && Convert.ToInt32(NativeForgeHammerState.GetValue(binding.Hammer)) == (int)ForgeHammerPhase.Gone)
+            {
+                binding.PublishAt = Time.unscaledTime + 0.25f;
+                return;
+            }
+            PublishForgeHammer(binding);
         }
 
         private void TickForgeHammers()
@@ -328,7 +342,7 @@ namespace EtgMultiplayer
                     }
                     if (binding.Latest != null) ApplyForgeHammer(binding, binding.Latest);
                 }
-                else if (hosting && Time.unscaledTime >= binding.PublishAt) PublishForgeHammer(binding);
+                else if (hosting) TickForgeHammerPublication(binding);
             }
         }
 
