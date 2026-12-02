@@ -122,8 +122,9 @@ namespace EtgMultiplayer
                     {
                         record.sharedVfxDeferred = true;
                         record.sharedPoolSkips++;
-                        LogRemoteGunPresentation(slot, "vfx deferred to captured replay gun=" + peer.remoteGunId
-                            + " op=" + operation + " flags=" + flags);
+                        if (verboseLogs)
+                            LogRemoteGunPresentation(slot, "vfx deferred to captured replay gun=" + peer.remoteGunId
+                                + " op=" + operation + " flags=" + flags);
                     }
                     if (record.muzzlePool != null)
                     {

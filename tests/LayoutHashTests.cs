@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using RoomCategory = PrototypeDungeonRoom.RoomCategory;
+
+public class PrototypeDungeonRoom
+{
+    public enum RoomCategory { CONNECTOR, HUB, NORMAL, BOSS, REWARD, SPECIAL, SECRET, ENTRANCE, EXIT }
+}
 
 namespace Dungeonator
 {
@@ -12,12 +18,10 @@ namespace Dungeonator
         public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
     }
 
-    public enum RoomCategory { NORMAL, BOSS, ENTRANCE, EXIT, SECRET }
-
     public sealed class CellArea
     {
         public IntVector2 basePosition, dimensions;
-        public RoomCategory PrototypeRoomCategory;
+        public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory;
     }
 
     public sealed class RoomHandler
@@ -38,12 +42,15 @@ namespace EtgMultiplayer
     public sealed class LayoutHashDungeon
     {
         public Dungeonator.DungeonData data = new Dungeonator.DungeonData();
+        public int id = 1;
+        public int GetInstanceID() { return id; }
     }
 
     public sealed class GameManager
     {
         public static readonly GameManager Instance = new GameManager();
         public readonly LayoutHashDungeon Dungeon = new LayoutHashDungeon();
+        public bool IsLoadingLevel, IsFoyer;
     }
 
     public partial class EtgMultiplayerPlugin
@@ -58,7 +65,7 @@ namespace EtgMultiplayer
         }
 
         private static Dungeonator.RoomHandler Room(int horizontal, int vertical, int width, int height,
-            Dungeonator.RoomCategory category, string name)
+            RoomCategory category, string name)
         {
             Dungeonator.RoomHandler room = new Dungeonator.RoomHandler();
             room.area.basePosition = new Dungeonator.IntVector2(horizontal, vertical);
@@ -93,13 +100,13 @@ namespace EtgMultiplayer
             List<Dungeonator.RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
             Equivalent("empty layout preserves FNV seed");
             Check(CheckpointLayoutHash() == 2166136261u, "empty seed is unchanged");
-            rooms.Add(Room(9, -2, 12, 15, Dungeonator.RoomCategory.ENTRANCE, "Gungeon Entrance"));
+            rooms.Add(Room(9, -2, 12, 15, RoomCategory.ENTRANCE, "Gungeon Entrance"));
             Equivalent("single room has no leading or trailing separator");
-            rooms.Add(Room(10, -10, 8, 4, Dungeonator.RoomCategory.NORMAL, "房間|，\u00e9\u03a9\ud83d\ude80"));
-            rooms.Add(Room(-1, int.MinValue, int.MaxValue, 1, (Dungeonator.RoomCategory)99, null));
-            rooms.Add(Room(0, 0, 0, 0, Dungeonator.RoomCategory.SECRET, ""));
-            rooms.Add(Room(11, 1, 1, 1, Dungeonator.RoomCategory.BOSS, "lone\ud800 high\udfff low\0end"));
-            rooms.Add(Room(10, -10, 8, 4, Dungeonator.RoomCategory.NORMAL, "房間|，\u00e9\u03a9\ud83d\ude80"));
+            rooms.Add(Room(10, -10, 8, 4, RoomCategory.NORMAL, "房間|，\u00e9\u03a9\ud83d\ude80"));
+            rooms.Add(Room(-1, int.MinValue, int.MaxValue, 1, (RoomCategory)99, null));
+            rooms.Add(Room(0, 0, 0, 0, RoomCategory.SECRET, ""));
+            rooms.Add(Room(11, 1, 1, 1, RoomCategory.BOSS, "lone\ud800 high\udfff low\0end"));
+            rooms.Add(Room(10, -10, 8, 4, RoomCategory.NORMAL, "房間|，\u00e9\u03a9\ud83d\ude80"));
             Equivalent("UTF8 fallback null empty duplicate and embedded delimiters");
             uint ordered = CheckpointLayoutHash();
             rooms.Reverse();
@@ -122,7 +129,7 @@ namespace EtgMultiplayer
             Equivalent("longest room buffer covers multibyte and fallback bytes");
             rooms[0].area.basePosition = new Dungeonator.IntVector2(127, 2048);
             rooms[0].area.dimensions = new Dungeonator.IntVector2(43, 31);
-            rooms[0].area.PrototypeRoomCategory = Dungeonator.RoomCategory.EXIT;
+            rooms[0].area.PrototypeRoomCategory = RoomCategory.EXIT;
             Equivalent("same-count room mutation is observed without caching");
             rooms.RemoveAt(0);
             Equivalent("room removal recomputes layout");
@@ -133,13 +140,13 @@ namespace EtgMultiplayer
                 int count = random.Next(0, 40);
                 for (int roomIndex = 0; roomIndex < count; roomIndex++)
                     rooms.Add(Room(random.Next(-100, 1000), random.Next(-100, 1000), random.Next(1, 100),
-                        random.Next(1, 100), (Dungeonator.RoomCategory)random.Next(0, 7),
+                        random.Next(1, 100), (RoomCategory)random.Next(0, 9),
                         "Room_" + random.Next(0, 30) + (roomIndex % 3 == 0 ? "|\ud83d\ude80" : "")));
                 Equivalent("randomized canonical sample " + sample);
             }
             rooms.Clear();
             for (int roomIndex = 0; roomIndex < 23; roomIndex++)
-                rooms.Add(Room(20 * roomIndex, 50 + roomIndex, 20, 15, Dungeonator.RoomCategory.NORMAL,
+                rooms.Add(Room(20 * roomIndex, 50 + roomIndex, 20, 15, RoomCategory.NORMAL,
                     "Castle_Normal_Room_" + roomIndex));
             MethodInfo counter = typeof(System.GC).GetMethod("GetAllocatedBytesForCurrentThread", BindingFlags.Public | BindingFlags.Static);
             if (counter != null)
@@ -156,7 +163,7 @@ namespace EtgMultiplayer
                 before = read();
                 for (int iteration = 0; iteration < 1000; iteration++) benchmarkResult = CheckpointLayoutHash();
                 long candidateBytes = read() - before;
-                Check(candidateBytes < legacyBytes, "same call performs fewer allocations in offline runtime");
+                Check(candidateBytes == 0, "warm layout hash allocates zero bytes");
                 Console.WriteLine("LAYOUT-HASH offlineRuntime=" + Environment.Version
                     + " calls=1000 legacyBytes=" + legacyBytes + " candidateBytes=" + candidateBytes
                     + " hash=" + benchmarkResult.ToString("X8"));

@@ -11,6 +11,7 @@ from statistics import median
 
 
 STAMP = re.compile(r"^(\d{2}:\d{2}:\d{2}\.\d{3}) (.*)")
+COMBAT_HEADER = "PROFILE   combat-parts(name,n,totalMs,maxMs,peakFrame):"
 NUMBER = re.compile(r"(?:^|[ ,])([A-Za-z][\w/]*)=(-?\d+(?:\.\d+)?)")
 ALLOC_FIELDS = ("modKB/f", "otherKB/f", "preKB/f", "midKB/f", "tailKB/f",
                 "postUpdKB/f", "renderKB/f", "preRenderKB/f", "inRenderKB/f", "postRenderKB/f")
@@ -250,7 +251,13 @@ def parse_log(lines):
     previous_tick = None
     previous_alloc = None
     previous_profile = None
+    source_bytes = 0
     for line_number, line in enumerate(lines, 1):
+        if isinstance(line, bytes):
+            source_bytes += len(line)
+            line = line.decode("utf-8")
+        else:
+            source_bytes += len(line.encode("utf-8"))
         match = STAMP.match(line.lstrip("\ufeff"))
         if not match:
             continue
@@ -263,6 +270,7 @@ def parse_log(lines):
             if version:
                 result["versions"].append({"line": line_number, "version": version[1], "protocol": int(version[2])})
         elif text.startswith("FRAME-STATS "):
+            row["source_bytes"] = source_bytes
             result["frames"].append(row)
         elif text.startswith("PROFILE window="):
             profile = row
@@ -271,6 +279,18 @@ def parse_log(lines):
             previous_profile = line_number
         elif text.startswith("PROFILE   phases:") and profile is not None:
             profile["phase_ms"] = numbers(text)
+        elif text.startswith("PROFILE   combat-part=") and profile is not None:
+            part = text[len("PROFILE   combat-part="):].split(" ", 1)[0]
+            if part in ("telegraphs", "bossPresentation"):
+                sample = numbers(text)
+                if sample.get("n", 0) > 0 and "total" in sample:
+                    profile.setdefault("combat_parts", {})[part] = sample
+        elif text.startswith(COMBAT_HEADER) and profile is not None:
+            for part, count, total, maximum, peak in re.findall(
+                    r" (telegraphs|bossPresentation),(\d+),(\d+\.\d+),(\d+\.\d+),(\d+)(?=\s|$)", text):
+                if int(count) > 0:
+                    profile.setdefault("combat_parts", {})[part] = {
+                        "n": int(count), "total": float(total), "max": float(maximum), "peakFrame": int(peak)}
         elif text.startswith("TICKS window="):
             row["previous_line"] = previous_tick
             row["profile"] = profile
@@ -381,6 +401,8 @@ def summarize(data):
         retained_rings.extend(rings)
         floors.append({**floor, "count_begin": begin, "count_end": end,
                        "counted_frames": int(end["frames"] - begin["frames"]),
+                       "log_lines": end["line"] - begin["line"],
+                       "log_bytes": end["source_bytes"] - begin["source_bytes"],
                        "counted_over100": int(end["over100Total"] - begin["over100Total"]),
                        "elapsed_seconds": round(end["t"] - begin["t"], 3),
                        "retained_ring_reports": len(rings)})
@@ -397,6 +419,14 @@ def summarize(data):
     phase_totals = Counter()
     for profile in profiles:
         phase_totals.update(profile.get("phase_ms", {}))
+    combat_parts = {}
+    for part in ("telegraphs", "bossPresentation"):
+        samples = [row["combat_parts"][part] for row in profiles if part in row.get("combat_parts", {})]
+        calls = sum(int(sample["n"]) for sample in samples)
+        total_ms = sum(sample["total"] for sample in samples)
+        combat_parts[part] = {"reported_windows": len(samples), "calls": calls,
+                              "total_ms": round(total_ms, 3) if samples else None,
+                              "ms_per_call": round(total_ms / calls, 6) if calls else None}
     anchors = sorted(data["frames"] + data["alloc"], key=lambda row: (row["t"], row["line"]))
     anchor_times = [row["t"] for row in anchors]
     spikes = []
@@ -441,18 +471,24 @@ def summarize(data):
     for message in sorted({row["inner"] for row in data["slow_packets"]}):
         packets = [row for row in data["slow_packets"] if row["inner"] == message]
         slow_packet_types[message] = {"ms": spread([row["ms"] for row in packets]), "lines": [row["line"] for row in packets]}
+    log_bytes = sum(floor["log_bytes"] for floor in floors)
+    log_lines = sum(floor["log_lines"] for floor in floors)
+    elapsed = sum(floor["elapsed_seconds"] for floor in floors)
     return {"versions": data["versions"], "first_stamp": data.get("first_stamp"), "last_stamp": data.get("last_stamp"),
             "line_count": data["line_count"], "role_observations": data["role_observations"],
             "floor_interiors": floors,
             "interior_counts": {"frames": sum(row["counted_frames"] for row in floors),
                                 "over100": sum(row["counted_over100"] for row in floors),
-                                "elapsed_seconds": round(sum(row["elapsed_seconds"] for row in floors), 3),
+                                "elapsed_seconds": round(elapsed, 3), "log_bytes": log_bytes, "log_lines": log_lines,
+                                "log_bytes_per_second": round(log_bytes / elapsed, 3) if elapsed > 0 else None,
+                                "log_lines_per_second": round(log_lines / elapsed, 3) if elapsed > 0 else None,
                                 "mean_ms": None, "p50_ms": None, "p95_ms": None, "p99_ms": None, "over50": None},
             "rolling_report_values_not_global_frame_percentiles": {
                 key: spread([row[key] for row in retained_rings]) for key in ("avgMs", "p95Ms", "p99Ms", "maxMs")},
             "worst_p99_ring": max(retained_rings, key=lambda row: row["p99Ms"], default=None),
             "last_interior_ring": retained_rings[-1] if retained_rings else None,
             "profile_coverage": {"reported_windows": len(profiles), "tick_windows": len(ticks),
+                                 "nested_combat_parts": combat_parts,
                                  "reported_frames": int(frames_profile), "tick_frames": int(frames_tick),
                                  "phase_buckets": phase_buckets,
                                  "all_file_phase_buckets": all_file_phase_buckets,
@@ -508,17 +544,14 @@ def main():
         "SLOW PACKET是>20ms且约1秒限频的handler样本；Exception打印行数不是总异常数，Goop看gx累计计数。",
         "仅日志内段计数；缺逐帧表、逐帧gc1/2、分配栈、相机和帧率配置，不能据此证明修复成功。",
     ]}
+    profiles = {}
     for role in ("host", "client"):
         path = getattr(args, role)
-        with path.open(encoding="utf-8-sig") as stream:
-            result[role] = {"source": path.name, **summarize(parse_log(stream))}
-    host_profiles = []
-    client_profiles = []
-    with args.host.open(encoding="utf-8-sig") as stream:
-        host_profiles = parse_log(stream)["profiles"]
-    with args.client.open(encoding="utf-8-sig") as stream:
-        client_profiles = parse_log(stream)["profiles"]
-    result["cross_file_profile_pairs"] = cross_file_profile_pairs(host_profiles, client_profiles)
+        with path.open("rb") as stream:
+            data = parse_log(stream)
+        result[role] = {"source": path.name, **summarize(data)}
+        profiles[role] = data["profiles"]
+    result["cross_file_profile_pairs"] = cross_file_profile_pairs(profiles["host"], profiles["client"])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(args.output)

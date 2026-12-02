@@ -133,6 +133,7 @@ namespace EtgMultiplayer
         private void BeginRecoveryBarrier(string reason, ushort floor) { recoveryBarriers++; }
         private void RemoveRemotePlayer(int slot) { remoteRemovals++; }
         private void LogBoth(string text) { logs.Add(text); }
+        private void LogCritical(string text) { LogBoth(text); }
         private void ClearBossRevival() { revivalClears++; }
         private void ClearChestRevival() { revivalClears++; }
         private void SetCoopChestMode(bool enabled) { revivalClears++; }

@@ -205,6 +205,10 @@ try {
         'src/EtgMultiplayerNpcModeServices.cs' = @('InstallNpcModeServiceHooks', 'NpcDaisukePaymentPrefix')
     }
     $productPieces = [Collections.Generic.List[string]]::new()
+    if ((Read-Product 'src/EtgMultiplayerChallengeRooms.cs').Contains('TickActiveNetworkChallengeRooms')) {
+        $groups['src/EtgMultiplayerChallengeRooms.cs'] += @('challengeOccupied', 'challengeOccupantLists', 'challengeGroupTick',
+            'AddChallengeOccupant', 'TickActiveNetworkChallengeRooms')
+    }
     $productPieces.Add('using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using Dungeonator; using HarmonyLib; using UnityEngine; using HutongGames.PlayMaker.Actions; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($file in $groups.Keys) { $productPieces.Add((Members (Read-Product $file) 'EtgMultiplayerPlugin' $groups[$file] $file)) }
     $productPieces.Add('}}')

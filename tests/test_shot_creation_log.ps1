@@ -28,10 +28,12 @@ using System.Collections.Generic;
 using System.Globalization;
 public class ShotLogChecks {
     static class Time { internal static float unscaledTime; }
+    static class PlayerShotModel { internal static bool Diag = false, Trace = false; }
     struct Position { public float x,y; }
     sealed class NetworkProjectile { public int owner; public uint id; public ushort template; public byte kind,module,variant,flags; public Position position; }
     sealed class PlayerShot { public NetworkProjectile frame; }
     readonly List<string> lines = new List<string>();
+    bool verboseLogs;
     void LogBoth(string line) { lines.Add(line); }
     // PRODUCT_MEMBERS
     void Send(PlayerShot shot) { /*SEND*/ }
@@ -40,7 +42,16 @@ public class ShotLogChecks {
     public static void Run() {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         var shot = new PlayerShot {frame=new NetworkProjectile { owner=2,id=42,template=17,kind=1,module=3,variant=4,flags=5,position=new Position{x=1.5f,y=-2.5f} }};
-        var p=new ShotLogChecks();
+        var quiet = new ShotLogChecks();
+        Time.unscaledTime=1f;
+        quiet.Send(shot);
+        quiet.Receive(shot,2);
+        Check(quiet.lines.Count==0,"default avoids shot detail");
+        PlayerShotModel.Trace = true;
+        quiet.Send(shot);
+        Check(quiet.lines.Count==1,"existing trace switch restores shot detail");
+        PlayerShotModel.Trace = false;
+        var p=new ShotLogChecks { verboseLogs=true };
         string fields="id=42 tmpl=17 kind=1 mv=3:4 flags=5 pos=1.5,-2.5";
         Time.unscaledTime=.5f; p.Send(shot); p.Receive(shot,2);
         Time.unscaledTime=1f; p.Send(shot); p.Receive(shot,2);

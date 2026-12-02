@@ -1612,9 +1612,12 @@ namespace EtgMultiplayer
 
         private void CaptureNativeFloorError(string message, string stackTrace, LogType type)
         {
-            if (!sessionStarted || !IsClient || clientLoadingFloor == null || fileLog == null
-                || (type != LogType.Exception && type != LogType.Error && type != LogType.Assert)
-                || clientNativeLoadErrors >= 16) return;
+            if (fileLog == null || (type != LogType.Exception && type != LogType.Error && type != LogType.Assert)) return;
+            if (!sessionStarted || !IsClient || clientLoadingFloor == null || clientNativeLoadErrors >= 16)
+            {
+                FlushFileLog();
+                return;
+            }
             clientNativeLoadErrors++;
             // Do not feed Unity's log callback back through the Unity/BepInEx logger.
             try
@@ -1624,6 +1627,7 @@ namespace EtgMultiplayer
                     + " epoch=" + clientLoadingFloor.epoch + " type=" + type
                     + " count=" + clientNativeLoadErrors + " " + message);
                 fileLog.WriteLine(stackTrace);
+                fileLog.Flush();
             }
             catch (Exception) { }
         }
@@ -1876,7 +1880,7 @@ namespace EtgMultiplayer
                 clientLoadingFloor = null;
                 followLoadTimer = 1.5f;
                 TraceFloorTransition("native-invoke-failed");
-                LogBoth("Explicit floor load failed: " + error);
+                LogCritical("Explicit floor load failed: " + error);
             }
             finally
             {
@@ -1897,20 +1901,21 @@ namespace EtgMultiplayer
                 || packet[6] > 1 || BitConverter.ToUInt32(packet, 8) != sessionEpoch
                 || BitConverter.ToInt32(packet, 12) != hostFloorCounter) return;
             peer.lastRx = 0f;
+            if (hostFloorLoading) return;
             AcceptPeerLayoutHash(peer, packet);
             // Receipt is not admission: this flag is consumed outside the first-floor lobby.
             // Preserve mismatch diagnostics/debug opt-in, but a missing hash is never ready.
-            if (peer.layoutHash == 0u || hostFloorLoading || !NativeFloorReady(currentFloorDescriptor)
-                || !PeerLayoutAllowsBegin(peer))
+            if (peer.layoutHash == 0u || !PeerLayoutAllowsBegin(peer))
             {
                 peer.loadedFloor = 0;
                 return;
             }
-            bool doctorReplay = peer.loadedFloor != hostFloorCounter;
+            if (!NativeFloorReady(currentFloorDescriptor)) return;
+            bool firstReady = peer.loadedFloor != hostFloorCounter;
             peer.loadedFloor = hostFloorCounter;
             SendHeartStorageFull();
             BeginDrillRoomReplay(peer);
-            if (doctorReplay)
+            if (firstReady)
             {
                 ReplayMeduziCorpseTerminals(peer.handle);
                 ReplayDoctorPresentation(peer);

@@ -481,7 +481,7 @@ namespace EtgMultiplayer
             // w3 证伪了 KindBlockerSealed 缺口，但暴露新问题：主机从未发出 eyeClip>=0 的帧，
             // 而 bundle 里 Eye Fire 的 animator 是 playAutomatically=1 / defaultClipId=1。
             // 所以这一行同时报主机自己看到的 eye 状态，回答「是没找到动画器，还是找到但没在播」。
-            if (Time.unscaledTime >= doorLordTxLogAt)
+            if (verboseLogs && Time.unscaledTime >= doorLordTxLogAt)
             {
                 doorLordTxLogAt = Time.unscaledTime + 5f;
                 string eyeState = "no-door";

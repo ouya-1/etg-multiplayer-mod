@@ -224,10 +224,35 @@ namespace EtgMultiplayer
             client.TickRocketSync(.01f);
             Check(UnityEngine.Object.spawns.Count == 1, "ready tick consumes deferred landing");
         }
-        public static int Main()
+        private static void ActiveAllocationCase()
+        {
+            EtgMultiplayerPlugin client = Client(false);
+            client.templateAvailable = false;
+            client.rocketVisuals.Add(21, new RocketVisual { frame = Frame(21, 0), template = client.resolvedTemplate });
+            client.HandleRocketEnd(BuildRocketPacket(MsgRocketEnd, Frame(22, 2)));
+            EtgMultiplayerPlugin host = Client(false);
+            host.IsClient = false;
+            host.hostRockets.Add(20, new HostRocket { rocket = new SkyRocket(), frame = Frame(20, 0) });
+            host.rocketEnds.Add(23, new RocketEnd { frame = Frame(23, 2), nextSend = 1f });
+            for (int tick = 0; tick < 200; tick++) { host.TickRocketSync(.05f); client.TickRocketSync(.05f); }
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (int tick = 0; tick < 10000; tick++) { host.TickRocketSync(.05f); client.TickRocketSync(.05f); }
+            long bytes = allocated() - before;
+            Console.WriteLine("ROCKET_ACTIVE ticks_per_endpoint=10000 bytes=" + bytes);
+            Check(bytes == 0 && client.rocketVisuals.Count == 1 && client.rocketEnds.Count == 1
+                && host.hostRockets.Count == 1 && host.rocketEnds.Count == 1, "active lists and pending terminal retries allocate no scratch");
+            Time.unscaledTime = 2.01f;
+            client.TickRocketSync(0f);
+            Check(client.rocketVisuals.Count == 0 && client.rocketEnds.Count == 1, "expiry removes only the timed-out visual");
+        }
+
+        public static int Main(string[] args)
         {
             DirectLandingCases();
             TerminalConsumerCases();
+            if (args.Length != 0 && args[0] == "--allocation") ActiveAllocationCase();
             Console.WriteLine("ROCKET_LANDING_SPAWN_BOUNDARY_MODEL checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

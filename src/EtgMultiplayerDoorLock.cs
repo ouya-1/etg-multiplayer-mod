@@ -49,7 +49,6 @@ namespace EtgMultiplayer
         // 同一个"不做无界工作"的取舍；门锁的真正并发量远小于环境物件）。
         private const int DoorLockAppliesPerFrame = 2;
         private const int DoorLockQueueLimit = 64;
-        private const int DoorLockIndexLimit = 64;
         private const int RatLairKeyFallbackItemId = 727;
         private const byte DoorLockLedgerRefund = 3;
         private const byte DoorLockLedgerRejected = 4;
@@ -93,9 +92,15 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PendingDoorLockState> pendingDoorStates =
             new Dictionary<int, PendingDoorLockState>();
         private readonly List<int> doorStateOrder = new List<int>();
-        // id -> 本端对象（缓存；每次使用前重算 id 复核，池化/换层后自动失效）。
+        private readonly HashSet<DungeonDoorController> doorControllers = new HashSet<DungeonDoorController>();
+        private readonly List<GameObject> doorIndexRoots = new List<GameObject>();
+        private readonly List<DungeonDoorController> doorIndexControllerScratch = new List<DungeonDoorController>();
+        private readonly List<InteractableLock> doorIndexLockScratch = new List<InteractableLock>();
+        private readonly List<InteractableLock> placedDoorLocks = new List<InteractableLock>();
         private readonly Dictionary<int, object> doorObjectById = new Dictionary<int, object>();
-        private readonly List<int> doorObjectOrder = new List<int>();
+        private Dungeon doorIndexDungeon;
+        private uint doorIndexEpoch;
+        private int doorIndexFloor, doorIndexRoomCount;
         // 主机：已应用的请求（事务去重用的 `connection.environmentLedger` 之外，这里只排队）。
         private sealed class PendingDoorLockApply
         {
@@ -120,6 +125,7 @@ namespace EtgMultiplayer
         private int doorSnapshotFloor = -1;
         private int doorSnapshotIndex;
         private readonly List<object> doorSnapshotTargets = new List<object>();
+        private readonly List<object> doorReplayTargets = new List<object>();
 
         // 诊断计数 + 节流日志。
         private long doorLockRequests, doorLockRequestRetries, doorLockRequestExpired, doorLockRejects;
@@ -139,6 +145,10 @@ namespace EtgMultiplayer
             InstallPressureDoorBindingHooks(harmony);
             InstallPressureDoorStateHooks(harmony);
             Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(DungeonDoorController), "Start"),
+                postfix: new HarmonyMethod(hooks.GetMethod("DoorControllerStartPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(DungeonDoorController), "OnDestroy"),
+                postfix: new HarmonyMethod(hooks.GetMethod("DoorControllerDestroyPostfix")));
             int applied = 0;
             MethodInfo doorInteract = AccessTools.Method(typeof(DungeonDoorController), "Interact",
                 new Type[] { typeof(PlayerController) });
@@ -182,6 +192,16 @@ namespace EtgMultiplayer
             }
             LogBoth("Door lock hooks applied (" + applied + "/6): one key opens the door for the whole party,"
                 + " the opener pays it.");
+        }
+
+        public static void DoorControllerStartPostfix(DungeonDoorController __instance)
+        {
+            if (Instance != null) Instance.doorControllers.Add(__instance);
+        }
+
+        public static void DoorControllerDestroyPostfix(DungeonDoorController __instance)
+        {
+            if (Instance != null) Instance.doorControllers.Remove(__instance);
         }
 
         // ------------------------------------------------------------------
@@ -690,10 +710,10 @@ namespace EtgMultiplayer
             doorUnlockerById[id] = unlockedBy;
             byte[] packet = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y, unlockedBy,
                 lockMode, revision);
-            int ends = 1 + (peers != null ? peers.Count : 0);
             doorLockStatesSent++;
-            LogBoth(DoorLockWire.Describe(id, state, unlockedBy, ends, doorClass, lockMode,
-                "txn=" + txn + " by=" + actorSlot + " rev=" + revision + " pos=" + position));
+            if (verboseLogs || txn != 0 || state != DoorLockWire.StateLocked)
+                LogBoth(DoorLockWire.Describe(id, state, unlockedBy, 1 + (peers != null ? peers.Count : 0), doorClass, lockMode,
+                    "txn=" + txn + " by=" + actorSlot + " rev=" + revision + " pos=" + position));
             BroadcastWorldPacket(packet);
         }
 
@@ -708,8 +728,9 @@ namespace EtgMultiplayer
             byte[] packet = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y, unlockedBy,
                 lockMode, revision, flags);
             doorLockStatesSent++;
-            LogBoth(DoorLockWire.Describe(id, state, unlockedBy, 2, doorClass, lockMode,
-                "txn=" + txn + " direct=1 rev=" + revision + (flags != 0 ? " flags=" + flags : "")));
+            if (verboseLogs || txn != 0 || state != DoorLockWire.StateLocked)
+                LogBoth(DoorLockWire.Describe(id, state, unlockedBy, 2, doorClass, lockMode,
+                    "txn=" + txn + " direct=1 rev=" + revision + (flags != 0 ? " flags=" + flags : "")));
             SendWorldPacket(packet, target);
         }
 
@@ -892,9 +913,10 @@ namespace EtgMultiplayer
                 return false;
             }
             finally { applyingDoorState = false; }
-            LogBoth(DoorLockWire.Describe(id, state, unlockedBy, ends, doorClass, lockMode,
-                "txn=" + txn + " charged=" + (paid ? 1 : 0) + " rev=" + revision + " pos=" + position
-                + " epoch=" + pending.epoch + " floor=" + pending.floor));
+            if (verboseLogs || txn != 0 || state != DoorLockWire.StateLocked)
+                LogBoth(DoorLockWire.Describe(id, state, unlockedBy, ends, doorClass, lockMode,
+                    "txn=" + txn + " charged=" + (paid ? 1 : 0) + " rev=" + revision + " pos=" + position
+                    + " epoch=" + pending.epoch + " floor=" + pending.floor));
             return true;
         }
 
@@ -924,9 +946,12 @@ namespace EtgMultiplayer
             doorStateById.Clear();
             doorUnlockerById.Clear();
             doorRevisionById.Clear();
+            doorControllers.Clear();
+            placedDoorLocks.Clear();
             doorObjectById.Clear();
-            doorObjectOrder.Clear();
+            doorIndexDungeon = null;
             doorSnapshotTargets.Clear();
+            doorReplayTargets.Clear();
             doorApplyCursor = doorSnapshotIndex = 0;
             doorSnapshotAt = 0f;
             doorSnapshotFloor = -1;
@@ -1138,52 +1163,29 @@ namespace EtgMultiplayer
 
         private void CollectDoorSnapshotTargetsInto(List<object> outputTargets)
         {
-            try
+            RebuildDoorIndex(GameManager.Instance.Dungeon);
+            foreach (KeyValuePair<int, object> pair in doorObjectById)
             {
-                // 只收"有锁可言"的门：普通门（`isLocked == false` 且未 busted）没有需要收敛的状态，
-                // 快照若把它们也算上，客户端会收到一堆无意义的 `UNLOCKED`（并且每层都要为十几扇门记账）。
-                DungeonDoorController[] doors = UnityEngine.Object.FindObjectsOfType<DungeonDoorController>();
-                for (int i = 0; i < doors.Length; i++)
+                DungeonDoorController door = pair.Value as DungeonDoorController;
+                if (door != null && !door.isLocked && !door.lockIsBusted)
                 {
-                    DungeonDoorController door = doors[i];
-                    if (door == null) continue;
-                    if (!door.isLocked && !door.lockIsBusted)
-                    {
-                        byte doorClass, lockMode;
-                        Vector2 doorPos;
-                        if (!DescribeDoor(door, out doorClass, out lockMode, out doorPos)) continue;
-                        int doorId = DoorIdFor(doorClass, lockMode, doorPos);
-                        byte recordedState;
-                        if (doorId <= 0 || !doorStateById.TryGetValue(doorId, out recordedState)
-                            || recordedState == DoorLockWire.StateLocked)
-                            continue;
-                    }
-                    outputTargets.Add(door);
+                    byte recordedState;
+                    if (!doorStateById.TryGetValue(pair.Key, out recordedState)
+                        || recordedState == DoorLockWire.StateLocked) continue;
                 }
-                List<InteractableLock> locks = StaticReferenceManager.AllLocks;
-                if (locks != null)
-                {
-                    for (int i = 0; i < locks.Count; i++)
-                    {
-                        InteractableLock candidate = locks[i];
-                        if (candidate == null) continue;
-                        if (!DoorLockWire.IsSyncedLockMode((byte)candidate.lockMode)) continue;
-                        outputTargets.Add(candidate);
-                    }
-                }
+                outputTargets.Add(pair.Value);
             }
-            catch (Exception error) { LogBoth("Door snapshot collect failed: " + error.Message); }
         }
 
         private void ReplayDoorLockSnapshotsTo(PeerHandle target)
         {
             if (IsClient || !sessionStarted || !doorLockSyncEnabled) return;
             if (!DoorLockSceneReady()) return;
-            List<object> snapshotTargets = new List<object>();
-            CollectDoorSnapshotTargetsInto(snapshotTargets);
-            for (int i = 0; i < snapshotTargets.Count; i++)
+            doorReplayTargets.Clear();
+            CollectDoorSnapshotTargetsInto(doorReplayTargets);
+            for (int i = 0; i < doorReplayTargets.Count; i++)
             {
-                object item = snapshotTargets[i];
+                object item = doorReplayTargets[i];
                 if (!IsDoorObjectLive(item)) continue;
                 byte doorClass, lockMode;
                 Vector2 position;
@@ -1205,6 +1207,7 @@ namespace EtgMultiplayer
                 SendDoorStateTo(target, doorClass, lockMode, id, position, 0u);
                 doorLockSnapshots++;
             }
+            doorReplayTargets.Clear();
         }
 
         private void PublishSnapshotFor(object target)
@@ -1235,64 +1238,80 @@ namespace EtgMultiplayer
         {
             target = null;
             if (!DoorLockSceneReady()) return false;
+            Dungeon dungeon = GameManager.Instance.Dungeon;
             object cached;
-            if (doorObjectById.TryGetValue(id, out cached))
+            if (!DoorIndexIsCurrent(dungeon)
+                || !doorObjectById.TryGetValue(id, out cached)
+                || !IsIndexedDoorMatch(cached, doorClass, lockMode, id, position))
             {
-                if (IsCachedDoorValid(cached, doorClass, id)) { target = cached; return true; }
-                doorObjectById.Remove(id);
-                doorObjectOrder.Remove(id);
+                RebuildDoorIndex(dungeon);
+                if (!doorObjectById.TryGetValue(id, out cached)
+                    || !IsIndexedDoorMatch(cached, doorClass, lockMode, id, position)) return false;
             }
-            if (doorClass == DoorLockWire.ClassDoorController)
+            target = cached;
+            return true;
+        }
+
+        private void RebuildDoorIndex(Dungeon dungeon)
+        {
+            if (!DoorIndexIsCurrent(dungeon))
             {
-                DungeonDoorController[] doors = UnityEngine.Object.FindObjectsOfType<DungeonDoorController>();
-                for (int i = 0; i < doors.Length; i++)
+                doorIndexDungeon = dungeon;
+                doorIndexEpoch = sessionEpoch;
+                doorIndexFloor = IsClient ? myFloor : hostFloorCounter;
+                doorIndexRoomCount = dungeon.data.rooms.Count;
+                doorControllers.Clear();
+                placedDoorLocks.Clear();
+                dungeon.gameObject.scene.GetRootGameObjects(doorIndexRoots);
+                foreach (GameObject root in doorIndexRoots)
                 {
-                    DungeonDoorController door = doors[i];
-                    if (door == null) continue;
-                    if (((Vector2)door.transform.position - position).sqrMagnitude > 64f) continue;
-                    if (DoorIdFor(doorClass, lockMode, door.transform.position) != id) continue;
-                    CacheDoorObject(id, door);
-                    target = door;
-                    return true;
+                    root.GetComponentsInChildren(true, doorIndexControllerScratch);
+                    foreach (DungeonDoorController door in doorIndexControllerScratch) doorControllers.Add(door);
+                    root.GetComponentsInChildren(true, doorIndexLockScratch);
+                    placedDoorLocks.AddRange(doorIndexLockScratch);
                 }
-                return false;
+                doorIndexRoots.Clear();
+                doorIndexControllerScratch.Clear();
+                doorIndexLockScratch.Clear();
             }
+            doorObjectById.Clear();
+            foreach (DungeonDoorController door in doorControllers)
+                if (DoorInIndexScene(door))
+                    doorObjectById[DoorIdFor(DoorLockWire.ClassDoorController, 0, door.transform.position)] = door;
+            foreach (InteractableLock placed in placedDoorLocks) IndexDoorLock(placed);
             List<InteractableLock> locks = StaticReferenceManager.AllLocks;
-            if (locks == null) return false;
-            for (int i = 0; i < locks.Count; i++)
-            {
-                InteractableLock candidate = locks[i];
-                if (candidate == null) continue;
-                if (candidate.lockMode != (InteractableLock.InteractableLockMode)lockMode) continue;
-                if (((Vector2)candidate.transform.position - position).sqrMagnitude > 64f) continue;
-                if (DoorIdFor(doorClass, lockMode, candidate.transform.position) != id) continue;
-                CacheDoorObject(id, candidate);
-                target = candidate;
-                return true;
-            }
-            return false;
+            if (locks != null)
+                foreach (InteractableLock candidate in locks) IndexDoorLock(candidate);
         }
 
-        private void CacheDoorObject(int id, object target)
+        private bool DoorIndexIsCurrent(Dungeon dungeon)
         {
-            while (doorObjectOrder.Count >= DoorLockIndexLimit && doorObjectOrder.Count > 0)
-            {
-                int oldest = doorObjectOrder[0];
-                doorObjectOrder.RemoveAt(0);
-                doorObjectById.Remove(oldest);
-            }
-            doorObjectById[id] = target;
-            doorObjectOrder.Remove(id);
-            doorObjectOrder.Add(id);
+            return doorIndexDungeon == dungeon && doorIndexEpoch == sessionEpoch
+                && doorIndexFloor == (IsClient ? myFloor : hostFloorCounter)
+                && doorIndexRoomCount == dungeon.data.rooms.Count;
         }
 
-        private bool IsCachedDoorValid(object cached, byte doorClass, int id)
+        private void IndexDoorLock(InteractableLock target)
         {
-            byte cachedClass, lockMode;
+            if (DoorInIndexScene(target) && DoorLockWire.IsSyncedLockMode((byte)target.lockMode))
+                doorObjectById[DoorIdFor(DoorLockWire.ClassInteractableLock,
+                    (byte)target.lockMode, target.transform.position)] = target;
+        }
+
+        private bool DoorInIndexScene(BraveBehaviour door)
+        {
+            return door != null && door.gameObject.scene == doorIndexDungeon.gameObject.scene;
+        }
+
+        private bool IsIndexedDoorMatch(object cached, byte doorClass, byte lockMode, int id, Vector2 expected)
+        {
+            BraveBehaviour door = cached as BraveBehaviour;
+            if (!DoorInIndexScene(door)) return false;
+            byte cachedClass, cachedMode;
             Vector2 position;
-            if (!DescribeDoor(cached, out cachedClass, out lockMode, out position)) return false;
-            if (cachedClass != doorClass) return false;
-            return DoorIdFor(cachedClass, lockMode, position) == id;
+            return DescribeDoor(cached, out cachedClass, out cachedMode, out position)
+                && cachedClass == doorClass && cachedMode == lockMode && (position - expected).sqrMagnitude <= 64f
+                && DoorIdFor(cachedClass, cachedMode, position) == id;
         }
 
         private static bool IsDoorObjectLive(object target)

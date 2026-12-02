@@ -33,6 +33,20 @@ namespace EtgMultiplayer
             plugin.TickBashelliskDeathCaptures();
             ClockCheck(plugin.bashelliskDeathCaptures.Count == 1 && !capture.sampler.disposed,
                 "host keeps resources and samples after thirty wall seconds");
+            for (int tick = 0; tick < 200; tick++) plugin.TickBashelliskDeathCaptures();
+            int samples = capture.published;
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (int tick = 0; tick < 10000; tick++) plugin.TickBashelliskDeathCaptures();
+            long bytes = allocated() - before;
+            Console.WriteLine("BASHELLISK_CAPTURE_SCAN ticks=10000 bytes=" + bytes);
+            ClockCheck(bytes == 0 && capture.published == samples && !capture.sampler.disposed,
+                "live capture scan allocates nothing between scheduled samples");
+            var youngerController = new BashelliskDeathController();
+            youngerController.head.Body.Add(youngerController.head);
+            plugin.enemyStates.Add(1, new EnemyState { actor = youngerController.actor });
+            var younger = plugin.BeginBashelliskCapture(youngerController);
             Time.unscaledTime = 300f;
             plugin.TickBashelliskDeathCaptures();
             ClockCheck(plugin.BashelliskCaptureCurrent(capture), "host pause does not expire death capture");
@@ -40,8 +54,16 @@ namespace EtgMultiplayer
             ClockCheck(plugin.BashelliskCaptureCurrent(capture), "host retains existing game lifetime bound");
             BraveTime.ScaledTimeSinceStartup = 8f;
             plugin.TickBashelliskDeathCaptures();
-            ClockCheck(plugin.bashelliskDeathCaptures.Count == 0 && capture.sampler.disposed,
-                "host game deadline releases capture resources");
+            ClockCheck(plugin.bashelliskDeathCaptures.Count == 1 && capture.sampler.disposed
+                && plugin.BashelliskCaptureCurrent(younger) && !younger.sampler.disposed,
+                "host game deadline releases only the expired capture");
+            plugin.TickBashelliskDeathCaptures();
+            ClockCheck(plugin.bashelliskDeathCaptures.Count == 1 && !younger.sampler.disposed,
+                "next sweep does not revisit an expired capture id");
+            BraveTime.ScaledTimeSinceStartup = 8.31f;
+            plugin.TickBashelliskDeathCaptures();
+            ClockCheck(plugin.bashelliskDeathCaptures.Count == 0 && younger.resources.disposed,
+                "later deadline releases the younger capture");
             capture = plugin.BeginBashelliskCapture(controller);
             plugin.ClearBashelliskDeathCaptures();
             ClockCheck(!plugin.BashelliskCaptureCurrent(capture) && capture.resources.disposed,

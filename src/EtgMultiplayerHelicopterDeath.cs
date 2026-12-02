@@ -476,13 +476,18 @@ namespace EtgMultiplayer
         {
             if (helicopterDeaths.Count == 0) return;
             float now = Time.unscaledTime;
-            List<int> expired = new List<int>();
+            List<int> expired = null;
             foreach (KeyValuePair<int, HelicopterDeathLease> pair in helicopterDeaths)
             {
                 HelicopterDeathLease lease = pair.Value;
                 if (lease.Actor == null || lease.Actor.gameObject == null
-                    || now - lease.LastFrameAt > HelicopterDeathDeadlineSeconds) expired.Add(pair.Key);
+                    || now - lease.LastFrameAt > HelicopterDeathDeadlineSeconds)
+                {
+                    if (expired == null) expired = new List<int>();
+                    expired.Add(pair.Key);
+                }
             }
+            if (expired == null) return;
             for (int index = 0; index < expired.Count; index++)
             {
                 HelicopterDeathLease lease;

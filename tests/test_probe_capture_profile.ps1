@@ -94,19 +94,23 @@ function Test-Runner([string]$text) {
     else {
         $localFailures = [System.Collections.Generic.List[string]]::new()
         function Check-Local([bool]$ok, [string]$name) { if (-not $ok) { $localFailures.Add($name) } }
-        function Invoke-Plan([string]$profile, [string]$capture, [bool]$frameTiming) {
+        function Invoke-Plan([string]$profile, [string]$capture, [bool]$frameTiming, [bool]$verboseProductLogs = $false) {
             $line = [Environment]::NewLine
             $frameTimingLiteral = if ($frameTiming) { '$true' } else { '$false' }
-            $body = $plan + $line + '$planObject = Get-CaptureProfileLaunchPlan -ProbeProfile ' + $profile + ' -TeammateCapture ' + $capture + ' -FrameTiming ' + $frameTimingLiteral + $line + '$planObject | ConvertTo-Json -Compress'
+            $verboseLiteral = if ($verboseProductLogs) { '$true' } else { '$false' }
+            $body = $plan + $line + '$planObject = Get-CaptureProfileLaunchPlan -ProbeProfile ' + $profile + ' -TeammateCapture ' + $capture + ' -FrameTiming ' + $frameTimingLiteral + ' -VerboseProductLogs ' + $verboseLiteral + $line + '$planObject | ConvertTo-Json -Compress'
             $sb = [scriptblock]::Create($body)
             $json = @(& $sb)
             return (($json -join "") | ConvertFrom-Json)
         }
         $full = Invoke-Plan "Full" "default" $false
-        Check-Local (@($full.arguments).Count -eq 0) "A3-full-no-argv"
+        Check-Local (@($full.arguments).Count -eq 1 -and $full.arguments[0] -ceq '-etgm-verbose-logs') "A3-full-verbose-argv"
         Check-Local ($full.teammateCaptureEffective -eq "on" -and $full.requestedFrameTiming -eq $false) "A3-full-effective-defaults"
         $perf = Invoke-Plan "Performance" "default" $false
         $perfArgs = @($perf.arguments)
+        Check-Local ($perfArgs -cnotcontains '-etgm-verbose-logs') "A3-perf-no-verbose-default"
+        $perfVerbose = Invoke-Plan "Performance" "default" $false $true
+        Check-Local (@($perfVerbose.arguments | Where-Object { $_ -ceq '-etgm-verbose-logs' }).Count -eq 1) "A3-perf-explicit-verbose-argv"
         Check-Local (($perfArgs | Where-Object { $_ -ceq "-etgm-capture-profile" }).Count -eq 1) "A3-perf-profile-argv-count"
         Check-Local (($perfArgs | Where-Object { $_ -ceq "Performance" }).Count -eq 1) "A3-perf-profile-value"
         Check-Local ((($perfArgs | Where-Object { $_ -ceq "-etgm-teammate-capture" }).Count -eq 1) -and (($perfArgs | Where-Object { $_ -ceq "off" }).Count -eq 1)) "A3-perf-teammate-off-argv"
@@ -115,11 +119,12 @@ function Test-Runner([string]$text) {
         Check-Local ($perf.teammateCaptureEffective -eq "off") "A3-perf-effective-off"
         $motion = Invoke-Plan "Motion" "default" $false
         $motionArgs = @($motion.arguments)
+        Check-Local ($motionArgs -ccontains '-etgm-verbose-logs') "A3-motion-verbose-argv"
         Check-Local ((($motionArgs | Where-Object { $_ -ceq "-etgm-capture-profile" }).Count -eq 1) -and (($motionArgs | Where-Object { $_ -ceq "Motion" }).Count -eq 1)) "A3-motion-profile-argv"
         Check-Local (($motionArgs | Where-Object { $_ -ceq "-etgm-teammate-capture" }).Count -eq 0) "A3-motion-no-teammate-override"
         Check-Local (($motionArgs | Where-Object { $_ -ceq "-etgm-frame-times" }).Count -eq 0) "A3-motion-no-auto-frame-times"
         $explicit = Invoke-Plan "Full" "off" $true
-        Check-Local (@($explicit.arguments).Count -eq 0) "A3-full-off-no-argv"
+        Check-Local (@($explicit.arguments).Count -eq 1 -and $explicit.arguments[0] -ceq '-etgm-verbose-logs') "A3-full-off-verbose-argv"
         Check-Local ($explicit.requestedFrameTiming -eq $true) "A3-full-frame-timing-requested"
         foreach ($localFailure in $localFailures) { $problems.Add($localFailure) }
     }

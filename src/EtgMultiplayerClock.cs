@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -9,6 +8,10 @@ namespace EtgMultiplayer
         // The probe supplies its own frame-log-aligned clock in isolated runs.
         internal bool suppressSystemClock;
         private GUIStyle systemClockStyle;
+        private readonly char[] systemClockBuffer = "  00:00:00.000".ToCharArray();
+        private long systemClockMillis = -1;
+        private char systemClockRole;
+        private string systemClockText;
 
         private void DrawSystemClock()
         {
@@ -28,8 +31,22 @@ namespace EtgMultiplayer
                 systemClockStyle.wordWrap = false;
                 systemClockStyle.normal.textColor = Color.white;
             }
-            string label = (sessionStarted ? (hosting ? "H " : "C ") : "")
-                + now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            char role = sessionStarted ? (hosting ? 'H' : 'C') : '\0';
+            long millis = now.TimeOfDay.Ticks / TimeSpan.TicksPerMillisecond;
+            if (systemClockMillis != millis || systemClockRole != role)
+            {
+                systemClockBuffer[0] = role;
+                WriteClockPair(2, now.Hour);
+                WriteClockPair(5, now.Minute);
+                WriteClockPair(8, now.Second);
+                int fraction = now.Millisecond;
+                systemClockBuffer[11] = (char)('0' + fraction / 100);
+                WriteClockPair(12, fraction % 100);
+                int start = role == '\0' ? 2 : 0;
+                systemClockText = new string(systemClockBuffer, start, systemClockBuffer.Length - start);
+                systemClockMillis = millis;
+                systemClockRole = role;
+            }
             Matrix4x4 matrix = GUI.matrix;
             Color color = GUI.color, content = GUI.contentColor;
             int depth = GUI.depth;
@@ -44,7 +61,7 @@ namespace EtgMultiplayer
                 GUI.color = new Color(0f, 0f, 0f, 0.7f);
                 GUI.DrawTexture(bounds, Texture2D.whiteTexture);
                 GUI.color = GUI.contentColor = Color.white;
-                GUI.Label(bounds, label, systemClockStyle);
+                GUI.Label(bounds, systemClockText, systemClockStyle);
             }
             finally
             {
@@ -53,6 +70,12 @@ namespace EtgMultiplayer
                 GUI.contentColor = content;
                 GUI.depth = depth;
             }
+        }
+
+        private void WriteClockPair(int index, int value)
+        {
+            systemClockBuffer[index] = (char)('0' + value / 10);
+            systemClockBuffer[index + 1] = (char)('0' + value % 10);
         }
     }
 }

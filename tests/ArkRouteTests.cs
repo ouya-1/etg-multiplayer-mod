@@ -239,6 +239,7 @@ namespace EtgMultiplayer
         private void BroadcastSessionState() { events.Add("broadcast"); }
         private int CountAssigned() { return 1; }
         private void LogBoth(string value) { }
+        private void LogCritical(string value) { LogBoth(value); }
         private void BeginHostFloorTiming(FloorDescriptor floor) { }
         private void BeginClientFloorTiming(FloorDescriptor floor) { }
         private void BeginFloorTransitionTrace(FloorDescriptor floor) { }

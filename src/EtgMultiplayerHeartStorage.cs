@@ -307,8 +307,9 @@ namespace EtgMultiplayer
                 heartSlotRevisions[slot] = revision;
             }
             if (unchecked((int)(revision - heartStorageRevision)) > 0) heartStorageRevision = revision;
-            LogBoth("Heart storage state rev=" + revision + " full=" + (full ? 1 : 0)
-                + " | " + DescribeHeartStorage());
+            if (verboseLogs)
+                LogBoth("Heart storage state rev=" + revision + " full=" + (full ? 1 : 0)
+                    + " | " + DescribeHeartStorage());
         }
 
         private bool HeartTxnSeen(byte slot, uint txn)

@@ -376,7 +376,7 @@ try {
         $arguments = @(
             '-windowed', '-screen-width', $windowClientW.ToString(), '-screen-height', $windowClientH.ToString(),
             '-etgm-window', ($windowClientW.ToString() + 'x' + $windowClientH.ToString()),
-            '-etgm-listen', (18177 + $index).ToString(), '-etgm-tag', $role,
+            '-etgm-listen', (18177 + $index).ToString(), '-etgm-tag', $role, '-etgm-verbose-logs',
             '-etgm-pos', (Get-RoleWindowPosition $index),
             '-etgm-client-id', ('00000000-0000-0000-0000-00000000000' + ($index + 1)),
             '-etgm-godmode', 'false',

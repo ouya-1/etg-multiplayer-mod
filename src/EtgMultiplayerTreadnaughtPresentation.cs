@@ -583,7 +583,7 @@ namespace EtgMultiplayer
                     try { DrawTreadnaught(pair.Key, view, pair.Value.Frame); }
                     catch (Exception e) { HideTreadnaught(view); TreadnaughtRejected("draw-" + e.Message); }
                 }
-            if (Time.unscaledTime >= treadnaughtLogAt && (treadnaughtTx + treadnaughtRx + treadnaughtMissing > 0))
+            if (verboseLogs && Time.unscaledTime >= treadnaughtLogAt && (treadnaughtTx + treadnaughtRx + treadnaughtMissing > 0))
             {
                 treadnaughtLogAt = Time.unscaledTime + 1;
                 LogBoth("TREADNAUGHT-VISUAL tx=" + treadnaughtTx + " rx=" + treadnaughtRx + " apply=" + treadnaughtApply

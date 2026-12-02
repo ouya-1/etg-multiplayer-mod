@@ -48,7 +48,7 @@ namespace EtgMultiplayer
             public byte claimedSlot, clipIndex, clipFrame;
             public ushort floor;
             public PeerHandle handle;
-            public bool hasPos, hasPoseSeq, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume, remoteMetalSkin;
+            public bool hasPos, hasPoseSeq, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume, remoteMetalSkin, remotePetting;
             public float lastRx, lastPacketTime, poseUpdatedAt, rttMs, sprLocalX, nextPingAt, lastRttSampleAt;
             public Vector2 velocity;
             public Vector3 prevNetPos, netPos, lastPos;
@@ -72,6 +72,7 @@ namespace EtgMultiplayer
         private static void HandleIdentityAnnouncement(byte[] data, PeerHandle origin) { throw new NotSupportedException("Identity path"); }
         private static void LogPoseAvailability(Peer p, bool available, string reason, uint seq) { throw new NotSupportedException("Pose path"); }
         private static float SampleArrivalTime() { return Time.unscaledTime; }
+        private bool verboseLogs = false;
         private static void LogBoth(string message) { }
         private SendResult SendTo(byte[] packet, PeerHandle to)
         {

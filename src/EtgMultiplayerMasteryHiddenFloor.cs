@@ -313,6 +313,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<RoomHandler, BossFlawlessRoomState> bossFlawlessRooms =
             new Dictionary<RoomHandler, BossFlawlessRoomState>();
+        private List<AIActor> bossFlawlessEnemiesScratch = new List<AIActor>();
         private readonly Dictionary<RoomHandler, bool[]> bossFlawlessEligibilityByRoom =
             new Dictionary<RoomHandler, bool[]>();
         private readonly Dictionary<string, bool[]> masteryTemplateEligibility =
@@ -322,6 +323,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> localForgeClearCreditedFloors = new HashSet<int>();
 
         private readonly HiddenFloorSceneCache hiddenFloorCache = new HiddenFloorSceneCache();
+        private bool hiddenFloorHadLivingRemote;
         private bool masteryHiddenFloorTransitionTriggered;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1];
         private readonly float[] secretStairsRemoteDwell = new float[MaxPeers + 1];
@@ -407,6 +409,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> replayedMagazineRackIds = new HashSet<int>();
         private int remoteYellowChamberFloor = int.MinValue;
         private readonly Dictionary<int, AIActor> remoteYellowChamberCharmed = new Dictionary<int, AIActor>();
+        private readonly List<int> remoteYellowChamberSlotsScratch = new List<int>(MaxPeers);
         private int clientAuraFloor = int.MinValue;
         private readonly Dictionary<int, float> clientAuraPendingDamage = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientAuraLastFlushAt = new Dictionary<int, float>();
@@ -503,12 +506,6 @@ namespace EtgMultiplayer
             if (unlockDoor != null)
             {
                 harmony.Patch(unlockDoor, postfix: new HarmonyMethod(hooks, "SettleInactiveDoorUnlockPostfix"));
-            }
-            MethodInfo collectDoors = AccessTools.Method(hooks, "CollectDoorSnapshotTargetsInto",
-                new Type[] { typeof(List<object>) });
-            if (collectDoors != null)
-            {
-                harmony.Patch(collectDoors, postfix: new HarmonyMethod(hooks, "CollectSleepingDoorSnapshotTargetsPostfix"));
             }
             MethodInfo hostBlank = AccessTools.Method(hooks, "ExecuteHostBlank");
             if (hostBlank != null)
@@ -837,12 +834,6 @@ namespace EtgMultiplayer
             if (replayDeathVisuals != null)
             {
                 harmony.Patch(replayDeathVisuals, postfix: new HarmonyMethod(hooks, "ClientMimicDeathChestBrokenPostfix"));
-            }
-            MethodInfo collectDoorSnaps = AccessTools.Method(hooks, "CollectDoorSnapshotTargetsInto",
-                new Type[] { typeof(List<object>) });
-            if (collectDoorSnaps != null)
-            {
-                harmony.Patch(collectDoorSnaps, postfix: new HarmonyMethod(hooks, "CollectSleepingDoorSnapshotsPostfix"));
             }
             MethodInfo handleEnemyHitAck = AccessTools.Method(hooks, "HandleEnemyHitAck", new Type[] { typeof(byte[]) });
             if (handleEnemyHitAck != null)
@@ -2346,19 +2337,16 @@ namespace EtgMultiplayer
             for (int i = 0; i < dungeon.data.rooms.Count; i++)
             {
                 RoomHandler room = dungeon.data.rooms[i];
-                if (room == null || !room.IsSealed || !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) continue;
-                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
+                if (room == null || !room.IsSealed) continue;
+                room.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear, ref bossFlawlessEnemiesScratch);
                 bool hasBoss = false;
-                if (enemies != null)
+                for (int enemyIndex = 0; enemyIndex < bossFlawlessEnemiesScratch.Count; enemyIndex++)
                 {
-                    for (int e = 0; e < enemies.Count; e++)
+                    AIActor actor = bossFlawlessEnemiesScratch[enemyIndex];
+                    if (actor != null && actor.healthHaver != null && actor.healthHaver.IsBoss && actor.healthHaver.IsAlive)
                     {
-                        AIActor actor = enemies[e];
-                        if (actor != null && actor.healthHaver != null && actor.healthHaver.IsBoss && actor.healthHaver.IsAlive)
-                        {
-                            hasBoss = true;
-                            break;
-                        }
+                        hasBoss = true;
+                        break;
                     }
                 }
                 if (!hasBoss) continue;
@@ -2410,6 +2398,7 @@ namespace EtgMultiplayer
                     }
                 }
             }
+            bossFlawlessEnemiesScratch.Clear();
         }
 
         private void TickHiddenFloorForLivingRemotes(GameManager gm)
@@ -2418,14 +2407,17 @@ namespace EtgMultiplayer
             {
                 Peer remote;
                 if (!TryLivingRemotePos(slot, out remote)) continue;
-                hiddenFloorCache.RefreshIfNeeded(hostFloorCounter, false);
+                int roomCount = gm.Dungeon.data.rooms == null ? 0 : gm.Dungeon.data.rooms.Count;
+                hiddenFloorCache.RefreshIfNeeded(hostFloorCounter, roomCount);
+                hiddenFloorHadLivingRemote = true;
                 WakeOccupiedHiddenFloorRooms(gm.Dungeon);
                 TickRemoteHiddenFloorEntries(gm, gm.Dungeon);
                 return;
             }
             // No consumer until a living peer returns; don't carry partial stair dwell across the gap.
-            if (hiddenFloorCache.Invalidate())
+            if (hiddenFloorHadLivingRemote)
             {
+                hiddenFloorHadLivingRemote = false;
                 Array.Clear(abbeyRemoteDwell, 0, abbeyRemoteDwell.Length);
                 Array.Clear(secretStairsRemoteDwell, 0, secretStairsRemoteDwell.Length);
             }
@@ -3049,6 +3041,7 @@ namespace EtgMultiplayer
             localMasteryCreditedFloors.Clear();
             localForgeClearCreditedFloors.Clear();
             hiddenFloorCache.Clear();
+            hiddenFloorHadLivingRemote = false;
             fireplaceExtinguishRequestAt.Clear();
             clientChestFuseTimedOut.Clear();
             gungeonEggRequestAt.Clear();
@@ -3088,7 +3081,8 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
             RoomHandler remoteRoom = RemoteRoomAt(connection, gm.Dungeon);
             if (remoteRoom == null) return;
-            if (__instance.hiddenFloorCache.IsCurrent(__instance.hostFloorCounter)
+            int roomCount = gm.Dungeon.data.rooms == null ? 0 : gm.Dungeon.data.rooms.Count;
+            if (__instance.hiddenFloorCache.IsCurrent(__instance.hostFloorCounter, roomCount)
                 && __instance.WakeSellCellsInRoom(__instance.hiddenFloorCache.SellCells, remoteRoom, gm.Dungeon)) return;
             // A drop is not replayed next tick. A warm cache from other rooms cannot answer a room-local miss.
             __instance.WakeSellCellsInRoom(__instance.hiddenFloorCache.RefreshSellCells(), remoteRoom, gm.Dungeon);
@@ -3111,57 +3105,14 @@ namespace EtgMultiplayer
             return found;
         }
 
-        private static void TryResolveSleepingDoorObjectPostfix(EtgMultiplayerPlugin __instance, byte doorClass,
-            byte lockMode, int id, Vector2 position, ref object target, ref bool __result)
+        private static void TryResolveSleepingDoorObjectPostfix(EtgMultiplayerPlugin __instance,
+            object target, bool __result)
         {
-            if (__instance == null || !__instance.sessionStarted || __result) return;
-            bool hostWake = MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
-                !__instance.IsClient && __instance.hosting, __instance.sessionStarted, __result);
-            if (!hostWake && !__instance.IsClient) return;
-            if (!__instance.DoorLockSceneReady()) return;
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-
-            if (doorClass == DoorLockWire.ClassDoorController)
-            {
-                DungeonDoorController[] doors = Resources.FindObjectsOfTypeAll<DungeonDoorController>();
-                for (int i = 0; i < doors.Length; i++)
-                {
-                    DungeonDoorController door = doors[i];
-                    if (door == null || !door.gameObject.scene.IsValid()) continue;
-                    if (((Vector2)door.transform.position - position).sqrMagnitude > 64f) continue;
-                    if (__instance.DoorIdFor(doorClass, lockMode, door.transform.position) != id) continue;
-                    if (hostWake)
-                    {
-                        RoomHandler room = ResolveHiddenFloorRoom(door, gm.Dungeon);
-                        __instance.WakeHiddenFloorRoom(room, door.transform);
-                    }
-                    __instance.CacheDoorObject(id, door);
-                    target = door;
-                    __result = true;
-                    return;
-                }
-                return;
-            }
-
-            InteractableLock[] locks = Resources.FindObjectsOfTypeAll<InteractableLock>();
-            for (int i = 0; i < locks.Length; i++)
-            {
-                InteractableLock candidate = locks[i];
-                if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
-                if (candidate.lockMode != (InteractableLock.InteractableLockMode)lockMode) continue;
-                if (((Vector2)candidate.transform.position - position).sqrMagnitude > 64f) continue;
-                if (__instance.DoorIdFor(doorClass, lockMode, candidate.transform.position) != id) continue;
-                if (hostWake)
-                {
-                    RoomHandler room = ResolveHiddenFloorRoom(candidate, gm.Dungeon);
-                    __instance.WakeHiddenFloorRoom(room, candidate.transform);
-                }
-                __instance.CacheDoorObject(id, candidate);
-                target = candidate;
-                __result = true;
-                return;
-            }
+            if (!__result || __instance.IsClient || !__instance.hosting || !__instance.sessionStarted) return;
+            BraveBehaviour door = (BraveBehaviour)target;
+            if (door.gameObject.activeInHierarchy) return;
+            RoomHandler room = ResolveHiddenFloorRoom(door, GameManager.Instance.Dungeon);
+            __instance.WakeHiddenFloorRoom(room, door.transform);
         }
 
         private static void SettleInactiveDoorUnlockPostfix(object target)
@@ -3194,33 +3145,6 @@ namespace EtgMultiplayer
                     door.ChainsAnimator.Stop();
                     if (door.ChainsAnimator.gameObject != null) door.ChainsAnimator.gameObject.SetActive(false);
                 }
-            }
-        }
-
-        private static void CollectSleepingDoorSnapshotTargetsPostfix(EtgMultiplayerPlugin __instance,
-            List<object> outputTargets)
-        {
-            if (__instance == null || outputTargets == null || __instance.IsClient || !__instance.sessionStarted)
-                return;
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            DungeonDoorController[] doors = Resources.FindObjectsOfTypeAll<DungeonDoorController>();
-            for (int i = 0; i < doors.Length; i++)
-            {
-                DungeonDoorController door = doors[i];
-                if (door == null || door.gameObject == null || door.gameObject.activeInHierarchy
-                    || !door.gameObject.scene.IsValid())
-                    continue;
-                if (!door.isLocked && !door.lockIsBusted)
-                {
-                    int doorId = __instance.DoorIdFor(DoorLockWire.ClassDoorController, DoorLockWire.LockModeNormal,
-                        door.transform.position);
-                    byte recordedState;
-                    if (doorId <= 0 || !__instance.doorStateById.TryGetValue(doorId, out recordedState)
-                        || recordedState == DoorLockWire.StateLocked)
-                        continue;
-                }
-                if (!outputTargets.Contains(door)) outputTargets.Add(door);
             }
         }
 
@@ -5218,29 +5142,6 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        private static void CollectSleepingDoorSnapshotsPostfix(EtgMultiplayerPlugin __instance, List<object> outputTargets)
-        {
-            if (__instance == null || __instance.IsClient || !__instance.hosting || !__instance.sessionStarted
-                || outputTargets == null)
-            {
-                return;
-            }
-            DungeonDoorController[] doors = Resources.FindObjectsOfTypeAll<DungeonDoorController>();
-            for (int i = 0; i < doors.Length; i++)
-            {
-                DungeonDoorController door = doors[i];
-                bool isScene = door != null && door.gameObject.scene.IsValid();
-                if (MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(
-                    true, true, isScene,
-                    door != null && door.isLocked,
-                    door != null && door.lockIsBusted,
-                    door != null && outputTargets.Contains(door)))
-                {
-                    outputTargets.Add(door);
-                }
-            }
-        }
-
         private bool ClientHitCallbackAckSeen(uint sequence)
         {
             if (sequence == 1 && clientHitCallbackAckCursor > 0
@@ -5899,11 +5800,12 @@ namespace EtgMultiplayer
                 remoteYellowChamberCharmed.Clear();
                 return;
             }
-            List<int> slots = new List<int>(remoteYellowChamberCharmed.Keys);
+            remoteYellowChamberSlotsScratch.Clear();
+            remoteYellowChamberSlotsScratch.AddRange(remoteYellowChamberCharmed.Keys);
             YellowChamberItem prefab = ResolveYellowChamberPrefab();
-            for (int i = 0; i < slots.Count; i++)
+            for (int i = 0; i < remoteYellowChamberSlotsScratch.Count; i++)
             {
-                int slot = slots[i];
+                int slot = remoteYellowChamberSlotsScratch[i];
                 AIActor enemy;
                 if (!remoteYellowChamberCharmed.TryGetValue(slot, out enemy)) continue;
                 bool alive = enemy != null && enemy.healthHaver != null && enemy.healthHaver.IsAlive;

@@ -60,6 +60,28 @@ public static class BashelliskDeathVisualTests
         finally { tk2dSprite.failSet = false; }
         Check(GameObject.created.All(g => g.destroyed), "creation failure cleans owned objects");
         Check(!view.Apply(Frame(2, Part(1))), "failed view cannot reopen");
+        var steady = Frame(1, Part(7), Part(8));
+        using (var live = new BashelliskDeathVisual(0, resources))
+        {
+            for (uint seq = 1; seq <= 200; seq++)
+            {
+                steady.Sequence = seq;
+                live.Apply(steady, assembled: true);
+            }
+            int created = GameObject.created.Count;
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (uint seq = 201; seq <= 10200; seq++)
+            {
+                steady.Sequence = seq;
+                if (!live.Apply(steady, assembled: true)) throw new Exception("new assembled frame rejected");
+            }
+            long bytes = allocated() - before;
+            Console.WriteLine("BASHELLISK_REPLAY frames=10000 bytes=" + bytes);
+            Check(!live.Apply(steady, assembled: true) && bytes == 0 && GameObject.created.Count == created,
+                "steady assembled replay keeps both sprites without allocating");
+        }
         ParticleRun();
         CapturedParticleRun();
         CapturedClippedRun();

@@ -11,12 +11,14 @@ namespace UnityEngine
         public Vector2(float a, float b) { x = a; y = b; }
         public float sqrMagnitude { get { return x * x + y * y; } }
         public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 one { get { return new Vector2(1f, 1f); } }
     }
     public struct Vector3
     {
         public float x, y, z;
         public Vector3(float a, float b, float c) { x = a; y = b; z = c; }
         public float sqrMagnitude { get { return x * x + y * y + z * z; } }
+        public static Vector3 zero { get { return new Vector3(); } }
     }
     public struct Color32
     {
@@ -24,18 +26,39 @@ namespace UnityEngine
         public Color32(byte red, byte green, byte blue, byte alpha)
         { r = red; g = green; b = blue; a = alpha; }
     }
-    public class GameObject { public bool destroyed; }
+    public class GameObject
+    {
+        public bool destroyed, activeSelf = true;
+        public void SetActive(bool active) { activeSelf = active; }
+    }
     public static class Object { public static void Destroy(GameObject value) { value.destroyed = true; } }
-    public class tk2dBaseSprite { }
+    public struct Quaternion { public float x, y, z, w; }
+    public class Transform { public Quaternion rotation; public Vector3 lossyScale; }
+    public class Renderer { public bool enabled = true; }
+    public class tk2dBaseSprite
+    {
+        public bool IsPerpendicular;
+        public Transform transform = new Transform();
+        public Renderer renderer = new Renderer();
+    }
     public class tk2dSprite : tk2dBaseSprite { public GameObject gameObject = new GameObject(); }
     public static class Time { public static float unscaledTime; }
-    public static class Mathf { public static float Abs(float value) { return Math.Abs(value); } }
+    public static class Mathf
+    {
+        public static float Abs(float value) { return Math.Abs(value); }
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
+    }
 }
 
 namespace EtgMultiplayer
 {
     // #247 边界：收包路径模型续算引用 Projectile 类型（产品在 game 程序集）。
     public class Projectile { }
+    public enum CoreDamageTypes { None }
+    internal sealed class CompatPickupWireMap
+    {
+        internal int FromWirePickupId(int wireId, bool gun) { return gun && (wireId == 38 || wireId == 39) ? wireId : -1; }
+    }
     public partial class EtgMultiplayerPlugin
     {
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
@@ -43,13 +66,16 @@ namespace EtgMultiplayer
         private readonly HashSet<uint> loggedEndedLatchIds = new HashSet<uint>();
         private long shotHeaderRejected, shotFrameRejected, playerShotSnapshotsReceived;
         private long shotEndedLatchDrops, shotStaleSequenceDrops, shotDescriptionDrops, shotCapacityDrops;
-        private int casings;
-        // #246：每 slot 源 offset 估计器（产品定义在 PlayerShots.cs，本离线夹具只需数组本身）。
-        private readonly SourceOffsetEstimator[] playerShotSourceOffset = new SourceOffsetEstimator[MaxPeers + 1];
+        private int casings, authoritativeShots, shotEndArrivalLogs;
+        private ulong friendlyFireEndedKey;
+        private float replicaPresentationTime = -1f;
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
+        private static readonly Projectile linearPrefab = new Projectile();
         // 产品 SampleArrivalTime 含队列延迟；离线夹具无队列，直接取 unscaledTime 以保持原断言期望。
         private float SampleArrivalTime() { return Time.unscaledTime; }
         // Lease.cs 全文参与编译：SourceClockDiagLog 需要的边界声明（产品定义在 Projectiles/Mod.cs）。
         private long projectileSnapshotShapeRejected;
+        private bool verboseLogs;
         private void LogBoth(string message) { }
         private sealed class NetworkProjectile
         {
@@ -59,53 +85,22 @@ namespace EtgMultiplayer
             public uint sourceMillis;
             public ushort template, spriteId;
             public byte module, variant, kind, flags;
+            public Projectile projectile;
             public Vector3 position;
             public Vector2 velocity, scale;
-            public float angle, lastPacket;
-            public int owner;
+            public float angle, lastPacket, silence, damage, receivedAt, createdAt;
+            public int owner, silenceFrame, clockCalibration;
+            public CoreDamageTypes damageTypes;
             public NetworkProjectile() { constructions++; }
         }
-        private sealed class PlayerShot
-        {
-            public static int constructions;
-            public NetworkProjectile frame;
-            public PlayerShotOwnerLease ownerLease;
-            public tk2dSprite visual;
-            public PlayerShotAfterImage afterImage;
-            public float height, firstSeen, replayUntil;
-            // #246：源采样时钟与位置历史（HandlePlayerShots 使用）；类型由 ProjectileMotion.cs 提供。
-            public SourceSampleClock clock;
-            public ProjectileMotionHistory motion;
-            public Color32 color;
-            public bool countedMissing;
-            // #247：收端模型弹状态（UpdateTeammateShotModel 读取）。
-            public bool modelEligible, modelLinear;
-            public int modelSamples;
-            public LinearShotModel model;
-            public PlayerShot() { constructions++; }
-        }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
-        // #247 边界：抽取的收包路径引用模型弹续算类型；本分配基线不编 PlayerShots.cs 末段，
-        // 这里给最小声明（Legacy=true 即收包侧不进入模型续算，分配语义仍走真实 TTL/丢弃分支）。
-        private static class PlayerShotModel
-        {
-            internal static readonly bool Legacy = true;
-            internal static readonly bool Diag = false;
-        }
-        private struct LinearShotModel
-        {
-            internal float time, x, y, z, vx, vy;
-            internal void Seed(float anchorTime, float px, float py, float pz, float pvx, float pvy)
-            { time = anchorTime; x = px; y = py; z = pz; vx = pvx; vy = pvy; }
-        }
-        private const float PlayerShotModelKeepaliveSeconds = 0.25f;
         private long playerShotModelFramesRendered, playerShotModelCorrectionsApplied, playerShotModelDemotionsObserved;
-        private static bool PlayerShotVelocityChanged(float vx, float vy, float ax, float ay) { return false; }
-        private static bool PlayerShotModelEligible(NetworkProjectile identity, Projectile prefab, Projectile live) { return false; }
-        private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame) { return null; }
-        private static ulong PlayerShotKey(int slot, uint id) { return ((ulong)slot << 32) | id; }
+        private static bool PlayerShotModelEligible(NetworkProjectile identity, Projectile prefab, Projectile live) { return prefab == linearPrefab; }
+        private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame) { return frame.template == 38 && frame.kind == 1 ? linearPrefab : null; }
         private void ShotDropLog(string channel, string text) { }
         private void ShotMakeLog(bool sending, NetworkProjectile frame) { }
+        private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { authoritativeShots++; }
+        private void ChallengeFriendlyFireVisualEnded(ulong key) { friendlyFireEndedKey = key; }
         private void SpawnRemoteFireCasing(PlayerShot shot) { casings++; }
         private static int checks, failures;
         private static void Check(bool passed, string name)
@@ -128,6 +123,7 @@ namespace EtgMultiplayer
             Put(packet, 8, sequence);
             Put(packet, 12, 4);
             Put(packet, 16, 11);
+            Put(packet, PlayerShotSourceOffset, SourceClock.ToMillis(Time.unscaledTime));
             for (int i = 0; i < count; i++)
             {
                 int o = PlayerShotHeaderSize + i * PlayerShotRecordSize;
@@ -137,6 +133,14 @@ namespace EtgMultiplayer
                 for (int n = 0; n < 9; n++) Float(packet, o + 12 + n * 4, n + 1f);
                 packet[o + 48] = 12; packet[o + 49] = 34; packet[o + 50] = 56; packet[o + 51] = 78;
             }
+            return packet;
+        }
+        private static byte[] EndPacket(uint id)
+        {
+            byte[] packet = new byte[PlayerShotHeaderSize + 4];
+            Array.Copy(Packet(1, 1), packet, PlayerShotHeaderSize);
+            packet[4] = MsgPlayerShotEnds;
+            Put(packet, PlayerShotHeaderSize, id);
             return packet;
         }
         private static void AtomicChecks()
@@ -169,8 +173,8 @@ namespace EtgMultiplayer
                     case "zero-id": Put(packet, o, 0); break;
                     case "duplicate": Put(packet, o, 1); break;
                     case "kind-low": packet[o + 8] = 0; break;
-                    case "kind-high": packet[o + 8] = 3; break;
-                    case "flags": packet[o + 9] = 16; break;
+                    case "kind-high": packet[o + 8] = 4; break;
+                    case "flags": packet[o + 9] = 0x40; break;
                     case "position": Float(packet, o + 12, 100001); break;
                     case "velocity": Float(packet, o + 24, 100001); break;
                     case "scale-x": Float(packet, o + 36, -101); break;
@@ -182,11 +186,44 @@ namespace EtgMultiplayer
                     "invalid final record rejects all " + kind);
             }
         }
+        private static void ShellChecks()
+        {
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            const int record = PlayerShotHeaderSize;
+            byte[] packet = Packet(1, 1);
+            packet[record + 9] = 0x20;
+            Check(!plugin.HandlePlayerShots(packet) && plugin.teammateShots.Count == 0,
+                "charged art is not a valid flag for authoritative shots");
+            packet[record + 9] = 0x1f;
+            Check(plugin.HandlePlayerShots(packet) && plugin.teammateShots[PlayerShotKey(1, 1)].frame.flags == 0x1f,
+                "terminal replay flag is accepted and preserved");
+            Put(packet, record, 2);
+            packet[record + 8] = 3;
+            packet[record + 9] = 0x30;
+            bool hinted = plugin.HandlePlayerShots(packet);
+            PlayerShot shell;
+            Check(hinted && plugin.teammateShots.TryGetValue(PlayerShotKey(1, 2), out shell)
+                && shell.shell && shell.frame.kind == 2 && shell.frame.flags == 0x10
+                && plugin.casings == 1 && plugin.authoritativeShots == 1,
+                "hinted shell decodes charged art without authoritative effects");
+            Put(packet, record, 3);
+            packet[record + 4] = 0xff; packet[record + 5] = 0xff;
+            packet[record + 9] = 0;
+            Check(!plugin.HandlePlayerShots(packet) && plugin.teammateShots.Count == 2,
+                "neutral shell rejects nonzero module or variant");
+            packet[record + 6] = 0; packet[record + 7] = 0;
+            bool neutral = plugin.HandlePlayerShots(packet);
+            Check(neutral && plugin.teammateShots.TryGetValue(PlayerShotKey(1, 3), out shell)
+                && shell.shell && shell.frame.kind == 3 && shell.frame.template == ushort.MaxValue
+                && plugin.casings == 1 && plugin.authoritativeShots == 1,
+                "neutral shell accepts sentinel template without authoritative effects");
+        }
         private static void LifecycleChecks()
         {
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
             Time.unscaledTime = 3;
-            Check(p.HandlePlayerShots(Packet(20, uint.MaxValue)), "maximum packet accepted");
+            byte[] oldest = Packet(20, uint.MaxValue);
+            Check(p.HandlePlayerShots(oldest), "maximum packet accepted");
             PlayerShot first = p.teammateShots[PlayerShotKey(1, 1)];
             NetworkProjectile frame = first.frame;
             tk2dSprite visual = first.visual = new tk2dSprite();
@@ -197,10 +234,10 @@ namespace EtgMultiplayer
                 && frame.scale.x == 7 && frame.scale.y == 8 && first.height == 9
                 && first.color.r == 12 && first.color.g == 34 && first.color.b == 56 && first.color.a == 78
                 && frame.owner == 1 && p.casings == 20, "all wire fields decoded");
+            Time.unscaledTime = 4;
             byte[] newer = Packet(20, 1);
             Float(newer, PlayerShotHeaderSize + 12, 12);
             Float(newer, PlayerShotHeaderSize + 32, 90);
-            Time.unscaledTime = 4;
             p.HandlePlayerShots(newer);
             PlayerShot current = p.teammateShots[PlayerShotKey(1, 1)];
             Check(current.frame.sequence == 1 && current.frame.position.x == 12 && current.frame.angle == 90
@@ -211,7 +248,7 @@ namespace EtgMultiplayer
                 "warm updates reuse shot and frame");
             Time.unscaledTime = 5;
             p.HandlePlayerShots(newer);
-            p.HandlePlayerShots(Packet(20, uint.MaxValue));
+            p.HandlePlayerShots(oldest);
             Check(current.frame.lastPacket == 4 && p.shotStaleSequenceDrops == 40, "duplicate and stale cannot refresh lifetime");
             foreach (int offset in new[] { 4, 6, 7, 8 })
             {
@@ -221,9 +258,26 @@ namespace EtgMultiplayer
             }
             Check(current.frame.sequence == 1 && p.shotDescriptionDrops == 4, "descriptor changes cannot mutate live shot");
             ulong key = PlayerShotKey(1, 1);
-            p.teammateShots.Remove(key); p.endedTeammateShots.Add(key);
+            ReplaySpriteMesh mesh = first.mesh;
+            first.trailZonePrefab = visual.gameObject;
+            first.modelBounceReanchors = 3;
+            first.visualPrimed = true;
+            Check(p.HandlePlayerShotEnds(EndPacket(1)) && p.friendlyFireEndedKey == key && p.teammateShotsEnded == 1
+                && !visual.gameObject.activeSelf && !visual.renderer.enabled && !visual.gameObject.destroyed,
+                "retirement notifies gameplay and parks the normal visual");
             p.HandlePlayerShots(Packet(1, 3));
             Check(!p.teammateShots.ContainsKey(key) && p.shotEndedLatchDrops == 1, "ended shot cannot resurrect");
+            byte[] reusedPacket = Packet(1, 3);
+            Put(reusedPacket, PlayerShotHeaderSize, 21);
+            bool reused = p.HandlePlayerShots(reusedPacket);
+            PlayerShot borrowed;
+            Check(reused && p.teammateShots.TryGetValue(PlayerShotKey(1, 21), out borrowed)
+                && System.Object.ReferenceEquals(borrowed, first) && System.Object.ReferenceEquals(borrowed.frame, frame)
+                && System.Object.ReferenceEquals(borrowed.mesh, mesh) && borrowed.visual == null && !borrowed.countedMissing
+                && !borrowed.visualPrimed && borrowed.trailZonePrefab == null && borrowed.firstSeen == 5
+                && borrowed.motion.Count == 1 && borrowed.modelSamples == 1 && borrowed.modelBounceReanchors == 0
+                && p.teammateShotPoolHits == 1 && p.teammateShotPoolMisses == 20,
+                "retired state and frame reused with no prior lifetime");
             p.teammateShots.Clear(); p.endedTeammateShots.Clear();
             p.HandlePlayerShots(Packet(1, 1));
             Check(p.teammateShots.Count == 1 && p.teammateShots[key].firstSeen == 5,
@@ -255,22 +309,36 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
             byte[] packet = Packet(20, 1);
-            for (uint i = 1; i <= 200; i++) { Put(packet, 8, i); p.HandlePlayerShots(packet); }
             MethodInfo counter = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
-            Func<long> bytes = counter == null ? null : (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), counter);
+            if (counter == null) throw new PlatformNotSupportedException("The allocation gate requires a thread allocation counter.");
+            Func<long> bytes = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), counter);
+            for (uint i = 1; i <= 200; i++) ReceiveAllocationSample(p, packet, i);
             int shots = PlayerShot.constructions, frames = NetworkProjectile.constructions;
-            long before = bytes == null ? 0 : bytes();
-            for (uint i = 201; i <= 2200; i++) { Put(packet, 8, i); p.HandlePlayerShots(packet); }
-            long allocated = bytes == null ? -1 : bytes() - before;
+            long before = bytes();
+            for (uint i = 201; i <= 2200; i++) ReceiveAllocationSample(p, packet, i);
+            long allocated = bytes() - before;
             Console.WriteLine("ALLOCATION iterations=2000 records=40000 bytes=" + allocated
                 + " shots=" + (PlayerShot.constructions - shots) + " frames=" + (NetworkProjectile.constructions - frames));
             Check(PlayerShot.constructions == shots && NetworkProjectile.constructions == frames,
                 "warm receive creates no shot objects");
-            Check(bytes == null || allocated == 0, "warm receive allocates zero measured bytes");
+            Check(allocated == 0, "warm receive allocates zero measured bytes");
+            PlayerShot last = p.teammateShots[PlayerShotKey(1, 20)];
+            Check(p.playerShotSnapshotsReceived == 2200 && p.teammateShots.Count == 20
+                && last.frame.sequence == 2200 && last.modelLinear && last.modelSamples == 2200
+                && p.playerShotSourceOffset[1].Confident,
+                "allocation sample accepts all packets with current source clock and linear model");
+        }
+        private static void ReceiveAllocationSample(EtgMultiplayerPlugin plugin, byte[] packet, uint sequence)
+        {
+            uint sourceMillis = sequence * 50;
+            Time.unscaledTime = sourceMillis / 1000f;
+            Put(packet, 8, sequence);
+            Put(packet, PlayerShotSourceOffset, sourceMillis);
+            plugin.HandlePlayerShots(packet);
         }
         public static int Main()
         {
-            AtomicChecks(); LifecycleChecks(); AllocationChecks();
+            AtomicChecks(); ShellChecks(); LifecycleChecks(); AllocationChecks();
             Console.WriteLine("PLAYER-SHOT-ALLOCATION checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

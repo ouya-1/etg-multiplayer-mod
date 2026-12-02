@@ -74,7 +74,7 @@ namespace EtgMultiplayer
                         Kind = EnemyExplosionWire.Pulse, CreatedMs = tick, SentMs = tick }, ProtocolRevision));
                 }
             }
-            if (now >= explosionDiagAt && (explosionObserved != 0 || explosionReceived != 0))
+            if (verboseLogs && now >= explosionDiagAt && (explosionObserved != 0 || explosionReceived != 0))
             {
                 explosionDiagAt = now + 10f;
                 LogBoth("Native explosion sync observed=" + explosionObserved + " warnings=" + explosionWarningsObserved

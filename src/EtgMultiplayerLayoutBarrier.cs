@@ -339,6 +339,7 @@ namespace EtgMultiplayer
             genDiagOpen = false;
             uint layout = ready ? LocalLayoutHash() : 0u;
             string end = IsClient ? "client" : "host";
+            bool logDetails = verboseLogs || !ready || layout == 0u || genDiagOrder.Count >= GenDiagMaxDistinct;
             // 主机权威生成输入：本层 ready 关窗、genDiagSeen 清空之前，主机把这份键值快照存为
             // 待下发快照（CaptureHostGenAuthoritySnapshot，经可靠流广播给客户端后由客户端覆盖）。
             if (ready && !IsClient) CaptureHostGenAuthoritySnapshot(genDiagFloor, genDiagSeen, genDiagInputs);
@@ -348,20 +349,23 @@ namespace EtgMultiplayer
                 + " flow=" + (genDiagFlow ?? "?") + " reads=" + genDiagCalls + " distinct=" + genDiagOrder.Count
                 + (genDiagOrder.Count >= GenDiagMaxDistinct ? "(capped)" : "")
                 + " seq=" + genDiagSeqHash.ToString("X8") + " layout=" + layout.ToString("X8")
-                + " inputs=[" + genDiagInputs + "]");
-            StringBuilder line = new StringBuilder();
-            for (int i = 0; i < genDiagOrder.Count; i += GenDiagPerLine)
+                + " inputs=[" + genDiagInputs + "]" + (logDetails ? "" : " detail=omitted"));
+            if (logDetails)
             {
-                line.Length = 0;
-                line.Append("GEN-READS end=").Append(end).Append(" floor=").Append(genDiagFloor)
-                    .Append(" #").Append(i).Append(' ');
-                int stop = Math.Min(genDiagOrder.Count, i + GenDiagPerLine);
-                for (int j = i; j < stop; j++)
+                StringBuilder line = new StringBuilder();
+                for (int i = 0; i < genDiagOrder.Count; i += GenDiagPerLine)
                 {
-                    if (j > i) line.Append("; ");
-                    line.Append(genDiagOrder[j]);
+                    line.Length = 0;
+                    line.Append("GEN-READS end=").Append(end).Append(" floor=").Append(genDiagFloor)
+                        .Append(" #").Append(i).Append(' ');
+                    int stop = Math.Min(genDiagOrder.Count, i + GenDiagPerLine);
+                    for (int j = i; j < stop; j++)
+                    {
+                        if (j > i) line.Append("; ");
+                        line.Append(genDiagOrder[j]);
+                    }
+                    LogBoth(line.ToString());
                 }
-                LogBoth(line.ToString());
             }
             genDiagSeen.Clear();
             genDiagOrder.Clear();

@@ -21,5 +21,7 @@ namespace EtgMultiplayer
         private bool TryFindEnemyActor(AIActor actor, out int id) { id = 0; return false; }
         private bool BroadcastWorldPacket(byte[] packet) { return false; }
         private void LogBoth(string text) { }
+        private struct StatusLogSample { }
+        private void LogStatusSample(ref StatusLogSample sample, string message, float now, bool canRepeat) { LogBoth(message); }
     }
 }

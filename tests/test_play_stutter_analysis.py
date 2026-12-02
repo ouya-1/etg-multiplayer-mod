@@ -40,6 +40,43 @@ def fixture():
 
 
 class PlayStutterTests(unittest.TestCase):
+    def test_log_volume_counts_only_floor_interior_including_multiline_utf8_and_crlf(self):
+        lines = [line.encode("utf-8") + b"\r\n" for line in fixture()]
+        lines.insert(12, "续行\r\n".encode("utf-8"))
+        lines[0] = b"\xef\xbb\xbf" + lines[0]
+        section = lines[7:16]
+        counts = ANALYSIS.summarize(ANALYSIS.parse_log(lines))["interior_counts"]
+        self.assertEqual(counts["log_bytes"], sum(map(len, section)))
+        self.assertEqual(counts["log_lines"], len(section))
+        self.assertEqual(counts["log_lines_per_second"], len(section) / 6)
+        self.assertEqual(counts["log_bytes_per_second"], round(sum(map(len, section)) / 6, 3))
+        empty = ANALYSIS.summarize(ANALYSIS.parse_log([]))["interior_counts"]
+        self.assertIsNone(empty["log_bytes_per_second"])
+
+    def test_nested_combat_window_coverage_and_weighting(self):
+        lines = fixture()
+        before = next(index for index, line in enumerate(lines) if "12:00:07.000 PROFILE window=" in line)
+        lines[before:before] = ["12:00:06.500 PROFILE window=10s frames=100 plugin=30ms worst=60ms"]
+        extra = ["12:00:07.000 PROFILE   combat-part=telegraphs n=4 total=12.000ms max=4.000ms peakFrame=42",
+                 "12:00:07.500 PROFILE window=10s frames=20 plugin=20ms worst=31ms",
+                 "12:00:07.500 PROFILE   combat-part=telegraphs n=8 total=6.000ms max=2.000ms peakFrame=44"]
+        where = next(index for index, line in enumerate(lines) if "PROFILE   phases:" in line) + 1
+        lines[where:where] = extra
+        report = ANALYSIS.summarize(ANALYSIS.parse_log(lines))["profile_coverage"]
+        self.assertEqual(report["nested_combat_parts"]["telegraphs"],
+                         {"reported_windows": 2, "calls": 12, "total_ms": 18.0, "ms_per_call": 1.5})
+        self.assertIsNone(report["nested_combat_parts"]["bossPresentation"]["total_ms"])
+        self.assertNotIn("telegraphs", report["phase_ms_reported_top8_only"])
+
+    def test_compact_and_detailed_combat_profiles_keep_identical_samples(self):
+        heading = ["12:00:00.000 PROFILE window=10s frames=101 plugin=20ms worst=23ms"]
+        old = ["12:00:00.000 PROFILE   combat-part=telegraphs n=3 total=0.001ms max=0.001ms peakFrame=98",
+               "12:00:00.001 PROFILE   combat-part=bossPresentation n=101 total=2.390ms max=0.157ms peakFrame=23"]
+        packed = ["12:00:00.001 PROFILE   combat-parts(name,n,totalMs,maxMs,peakFrame):"
+                  " core,101,8.300,2.155,16 telegraphs,3,0.001,0.001,98 bossPresentation,101,2.390,0.157,23"]
+        legacy = ANALYSIS.parse_log(heading + old)["profiles"][0]["combat_parts"]
+        self.assertEqual(ANALYSIS.parse_log(heading + packed)["profiles"][0]["combat_parts"], legacy)
+
     def test_floor_elapsed_uses_source_time_across_midnight_and_wall_clock_changes(self):
         for begin_stamp, end_stamp, duration in (
             ("23:59:59.000", "00:00:05.000", 6.0),

@@ -1152,10 +1152,11 @@ namespace EtgMultiplayer
             float cutMs = goopCutCollectMs + goopCutEncodeMs + (Time.realtimeSinceStartup - started) * 1000f;
             goopBaselineCutFresh++;
             if (cutMs > goopBaselineCutPeakMs) goopBaselineCutPeakMs = cutMs;
-            LogBoth("Goop baseline " + goopCutId + " open for " + openedPeers + " peer(s): " + goopCutTotalCells
-                + " cells in " + goopCutOrder.Count + " chunks, " + goopCutEncodedBytes + " encoded bytes, aggregate="
-                + aggregate.ToString("X8") + ", " + cutMs
-                + "ms to snapshot");
+            if (verboseLogs || goopCutTotalCells != 0)
+                LogBoth("Goop baseline " + goopCutId + " open for " + openedPeers + " peer(s): " + goopCutTotalCells
+                    + " cells in " + goopCutOrder.Count + " chunks, " + goopCutEncodedBytes + " encoded bytes, aggregate="
+                    + aggregate.ToString("X8") + ", " + cutMs
+                    + "ms to snapshot");
             LogBoth("Goop cut staged: id=" + goopCutId + " peers=" + openedPeers + " cells=" + goopCutTotalCells
                 + " chunks=" + goopCutOrder.Count + " frames=" + goopCutFrames + " opCut=" + opCut
                 + (goopCutFresh ? " fresh" : " cached"));
@@ -3114,10 +3115,11 @@ namespace EtgMultiplayer
                 + " overshoots=" + goopInstallBudgetOvershoots);
             int logged = 0;
             for (int i = 0; i < count && logged < GoopBaselineInstallSampleLogs; i++, logged++)
-                LogBoth("Goop baseline " + clientGoopBaselineId + " install frame "
-                    + goopInstallSampleFrame[i] + ":" + goopInstallSampleMs[i].ToString("F2")
-                    + "ms batches=" + goopInstallSampleBatches[i] + " cells=" + goopInstallSampleCells[i]
-                    + " extras=" + goopInstallSampleExtras[i] + " gc=" + goopInstallSampleGc[i]);
+                if (verboseLogs || perfReportAlways || goopInstallSampleMs[i] >= 5f || goopInstallSampleGc[i] != 0)
+                    LogBoth("Goop baseline " + clientGoopBaselineId + " install frame "
+                        + goopInstallSampleFrame[i] + ":" + goopInstallSampleMs[i].ToString("F2")
+                        + "ms batches=" + goopInstallSampleBatches[i] + " cells=" + goopInstallSampleCells[i]
+                        + " extras=" + goopInstallSampleExtras[i] + " gc=" + goopInstallSampleGc[i]);
             for (int i = 0; i < GoopBaselineInstallBuckets; i++)
                 goopInstallRunBuckets[i] += goopInstallClaimBuckets[i];
         }

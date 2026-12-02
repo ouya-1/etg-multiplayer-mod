@@ -1,3 +1,4 @@
+param([switch]$CombatPartsOnly)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -72,7 +73,7 @@ LINK tag=A link=Disconnected peers=0 rtt=999 rxMs=999
 LINK tag=A link=Connected peers=1 rtt=40 rxMs=30 sent=9 dec=7
 PROFILE window=10 frames=500 kernelPendingBytesMax=20 pumpOverflow=0 pumpHardStop=5
 PROFILE   phases: combat=30ms session=2ms
-PROFILE   combat-part=core n=120 total=18.500ms max=3.250ms peakFrame=71
+[Info   : fixture] PROFILE   combat-parts(name,n,totalMs,maxMs,peakFrame): core,120,18.500,3.250,71 telegraphs,4294967297,1.223,0.123,69
 PROFILE   type=0x77 n=1 bytes=50 total=2ms max=2ms
 PERF frames=400 | processCpuMs p50=10.0 p95=40.0 max=90.0 descheduled=2 gc0=4 gcStalls=1 otherStalls=3
 PERF frames=800 | processCpuMs p50=11.0 p95=41.0 max=91.0 descheduled=3 gc0=5 gcStalls=2 otherStalls=4
@@ -131,11 +132,22 @@ Check ($r.roomCamera.cornersOutside -eq 1) 'camera outside corners not hidden'
 Check ($r.roomCamera.rooms.Count -eq 1 -and $r.roomCamera.rooms[0].samples -eq 2) 'camera geometry grouped without claiming frame parity'
 Check ($null -eq $s.roles[1].roomCamera.cornersOutside -and $s.roles[1].roomCamera.records -eq 0) 'missing camera not zero outside'
 Check (@($s.roles[1].gaps | Where-Object { $_ -like 'Room camera*' }).Count -eq 1) 'missing room evidence explicit'
-Check ($r.profiler.combatParts.Count -eq 1 -and $r.profiler.combatParts[0].totalReportedMs -eq 31) 'nested totals separate'
+Check ($r.profiler.combatParts.Count -eq 2 -and $r.profiler.combatParts[0].totalReportedMs -eq 31) 'legacy and packed nested totals combined separately from parent'
 Check ($r.profiler.combatParts[0].count -eq 220 -and $r.profiler.combatParts[0].peakMs -eq 4.75) 'nested count and peak'
 Check ($r.profiler.combatParts[0].peakFrame -eq 51) 'nested peak retains source frame'
+Check ($r.profiler.combatParts[1].part -ceq 'telegraphs' -and $r.profiler.combatParts[1].count -eq 4294967297 -and
+    $r.profiler.combatParts[1].totalReportedMs -eq 1.223 -and $r.profiler.combatParts[1].peakMs -eq 0.123 -and
+    $r.profiler.combatParts[1].peakFrame -eq 69) 'packed tuple preserves every field and long count'
+$combatRows = @(Import-Csv -LiteralPath (Join-Path $run 'baseline/A-combat-parts.csv'))
+Check ($combatRows.Count -eq 3 -and ($combatRows.part -join ',') -ceq 'core,core,telegraphs' -and
+    [int]$combatRows[0].line -lt [int]$combatRows[1].line -and $combatRows[1].line -eq $combatRows[2].line -and
+    $combatRows[2].line -eq $r.profiler.combatParts[1].peakLogLine) 'CSV retains tuple order and packed source line'
 Check (($r.profiler.phases | Measure-Object totalReportedMs -Sum).Sum -eq 55) 'nested not counted in parent phases'
 Check ($s.roles[1].profiler.combatParts.Count -eq 0 -and @($s.roles[1].gaps | Where-Object { $_ -like 'Combat subphase*' }).Count -eq 1) 'missing nested data unknown'
+if ($CombatPartsOnly) {
+    Write-Output "PROBE-EXPERIENCE COMBAT-PARTS PASS checks=$checks $evidence"
+    return
+}
 Check ($s.runStatus -eq 'FAIL' -and $s.productHash -eq 'frozen-fixture') 'failed product receipt preserved'
 Check ((Get-FileHash -LiteralPath (Join-Path $run 'result.json')).Hash -eq $before) 'analyzer does not alter outcome'
 Check ($s.transportScope -eq 'local UDP; not Steam/public-network acceptance') 'local transport boundary'
@@ -229,8 +241,8 @@ Check ($probeText.Contains('int gc0 = GC.CollectionCount(0);') -and
     $probeText.Contains('int gc2 = GC.CollectionCount(2);') -and
     $probeText.Contains('long heapBytes = GC.GetTotalMemory(false);') -and
     $probeText.Contains('seconds	deltaMs	frame	loading	wallClock	clockText	gc0	gc1	gc2	heapBytes	heapSizeBytes') -and
-    $probeText.Contains('+ "	" + gc2 + "	" + heapBytes') -and
-    $probeText.Contains('+ "	" + ProbeHeapSize());')) 'every counter sampled and emitted in actual frame writer'
+    $probeText.Contains('+ "\t" + gc2 + "\t" + heapBytes') -and
+    $probeText.Contains('+ "\t" + ProbeHeapSize());')) 'every counter sampled and emitted in actual frame writer'
 Check ($probeText.Contains('ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);')) 'per-frame counters feed the frame-spike observation'
 Check ($r.topSpikes[0].frame -eq 1 -and $r.floorTopSpikes[0].frame -eq 10) 'floor spikes not masked by startup'
 Check ($r.floorTopSpikes[0].precedingTrace[-1].text -eq 'COMBAT-RESPONSE fixture') 'spike context comes from earlier events'

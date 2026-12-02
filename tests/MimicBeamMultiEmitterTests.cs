@@ -25,6 +25,8 @@ namespace EtgMultiplayer
         private bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
         private bool BroadcastWorldPacket(byte[] packet) { sent.Add(packet); return true; }
         private void LogBoth(string text) { }
+        private struct StatusLogSample { }
+        private void LogStatusSample(ref StatusLogSample sample, string message, float now, bool canRepeat) { LogBoth(message); }
         private bool TryFindEnemyActor(AIActor actor, out int id)
         {
             foreach (var pair in enemyStates)

@@ -65,12 +65,12 @@ try {
         if ($matches.Count -ne 1) { throw "Product declaration not unique: $($spec[1])" }
         $declarations.Add($matches[0].Value)
     }
-    $revision = [regex]::Matches($protocol, '(?m)^        public const byte Revision = [^;]*;')
+    $wireConstants = [regex]::Matches($protocol, '(?m)^        public const (?:byte Revision|int DatagramBudget) = [^;]*;')
     $send = [regex]::Matches($world, '(?ms)^        private SendResult TrySendWorldPacketToPeer\([^\r\n]*\)\r?\n        \{.*?^        \}')
-    if ($revision.Count -ne 1 -or $send.Count -ne 1) { throw 'Actual protocol/send seam extraction changed.' }
+    if ($wireConstants.Count -ne 2 -or $send.Count -ne 1) { throw 'Actual protocol/send seam extraction changed.' }
     $slice = Join-Path $out 'StatsProductBoundary.cs'
     $generated.Add($slice)
-    [IO.File]::WriteAllText($slice, "namespace EtgMultiplayer { public static class WireProtocol {`r`n" + $revision[0].Value + "`r`n} public partial class EtgMultiplayerPlugin {`r`n" + ($declarations -join "`r`n") + "`r`n" + $send[0].Value + "`r`n} }")
+    [IO.File]::WriteAllText($slice, "namespace EtgMultiplayer { public static class WireProtocol {`r`n" + ($wireConstants.Value -join "`r`n") + "`r`n} public partial class EtgMultiplayerPlugin {`r`n" + ($declarations -join "`r`n") + "`r`n" + $send[0].Value + "`r`n} }")
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $framework = Split-Path -Parent $compiler
     $exe = Join-Path $out 'StatsConvergenceTests.exe'

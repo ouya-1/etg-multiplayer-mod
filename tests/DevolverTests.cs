@@ -240,7 +240,7 @@ public sealed class SpeculativeRigidbody : Component
     public void ResumeDelayed() { foreach (IEnumerator routine in delayed) while (routine.MoveNext()) { } delayed.Clear(); }
 }
 [Flags] public enum CoreDamageTypes { None = 0, Fire = 4 }
-public enum DamageCategory { Normal, DoT, Collision, BlackBullet, Unstoppable }
+public enum DamageCategory { Normal, DoT, Collision, Environment, BlackBullet, Unstoppable }
 public sealed class DamageCall
 {
     public float damage;
@@ -355,6 +355,7 @@ namespace EtgMultiplayer
         private readonly System.Diagnostics.Stopwatch profileClock = System.Diagnostics.Stopwatch.StartNew();
         private readonly List<byte[]> sent = new List<byte[]>(), acks = new List<byte[]>();
         private Action onSend;
+        private bool IsPointNearDownedTeammate(Vector2 position) { throw new NotSupportedException("Player trap rescue is outside Devolver coverage."); }
         private bool BeforePlayerDamage(HealthHaver health, ref object observation) { return health.gameActor is PlayerController; }
         private void AfterPlayerDamage(HealthHaver health, PlayerDamageObservation observation) { }
         private bool IsGhostDamage(HealthHaver health, string source) { return false; }
@@ -384,6 +385,7 @@ namespace EtgMultiplayer
         private void BroadcastRunStats() { }
         private void TickReplicaVisualStack(float delta) { }
         private void LogBoth(string text) { }
+        private bool verboseLogs = false;
         private void InstallPunchoutStarHooks(Harmony harmony) { }
         private void InstallRollDamageHooks(Harmony harmony) { }
 

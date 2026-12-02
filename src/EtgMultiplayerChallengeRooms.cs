@@ -53,6 +53,22 @@ namespace EtgMultiplayer
             public int GunCount { get { return Player != null ? Player.inventory.AllGuns.Count : ReportedGunCount; } }
         }
 
+        private readonly Dictionary<RoomHandler, List<ChallengeParticipant>> challengeOccupied =
+            new Dictionary<RoomHandler, List<ChallengeParticipant>>();
+        private readonly Stack<List<ChallengeParticipant>> challengeOccupantLists = new Stack<List<ChallengeParticipant>>();
+        private readonly List<ChallengeRoomGroup> challengeGroupTick = new List<ChallengeRoomGroup>();
+
+        private void AddChallengeOccupant(RoomHandler room, ChallengeParticipant occupant)
+        {
+            List<ChallengeParticipant> members;
+            if (!challengeOccupied.TryGetValue(room, out members))
+            {
+                members = challengeOccupantLists.Count == 0 ? new List<ChallengeParticipant>() : challengeOccupantLists.Pop();
+                challengeOccupied.Add(room, members);
+            }
+            members.Add(occupant);
+        }
+
         private sealed class ChallengeBinding
         {
             public ChallengeRoomGroup Group;
@@ -449,6 +465,21 @@ namespace EtgMultiplayer
         private void TickNetworkChallengeRooms(float dt)
         {
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
+            try { TickActiveNetworkChallengeRooms(dt); }
+            finally
+            {
+                challengeGroupTick.Clear();
+                foreach (List<ChallengeParticipant> members in challengeOccupied.Values)
+                {
+                    members.Clear();
+                    challengeOccupantLists.Push(members);
+                }
+                challengeOccupied.Clear();
+            }
+        }
+
+        private void TickActiveNetworkChallengeRooms(float dt)
+        {
             GameManager manager = GameManager.Instance;
             ChallengeManager root = CaptureRecoveryChallengeMode() == (int)ChallengeModeType.None
                 ? null : ChallengeManager.Instance;
@@ -470,15 +501,11 @@ namespace EtgMultiplayer
             }
             else if (root != null || challengeRoomGroups.Count != 0)
             {
-                Dictionary<RoomHandler, List<ChallengeParticipant>> occupied = new Dictionary<RoomHandler, List<ChallengeParticipant>>();
+                Dictionary<RoomHandler, List<ChallengeParticipant>> occupied = challengeOccupied;
                 foreach (PlayerController player in manager.AllPlayers)
                     if (IsLivingLocalRoomOccupant(player) && player.CurrentRoom != null)
-                    {
-                        List<ChallengeParticipant> members;
-                        if (!occupied.TryGetValue(player.CurrentRoom, out members))
-                            occupied.Add(player.CurrentRoom, members = new List<ChallengeParticipant>());
-                        members.Add(new ChallengeParticipant { Slot = mySlot, Player = player, Body = player.specRigidbody });
-                    }
+                        AddChallengeOccupant(player.CurrentRoom,
+                            new ChallengeParticipant { Slot = mySlot, Player = player, Body = player.specRigidbody });
                 foreach (KeyValuePair<int, Peer> pair in remotePlayers)
                 {
                     RoomHandler room = ResolveRemoteRoom(pair.Value);
@@ -486,16 +513,12 @@ namespace EtgMultiplayer
                     ChallengeParticipant profile;
                     if (room == null || !remoteTargetBodies.TryGetValue(pair.Key, out body)
                         || !challengeOwnerProfiles.TryGetValue(pair.Key, out profile)) continue;
-                    List<ChallengeParticipant> members;
-                    if (!occupied.TryGetValue(room, out members)) occupied.Add(room, members = new List<ChallengeParticipant>());
-                    members.Add(new ChallengeParticipant
-                    {
-                        Slot = pair.Key, Peer = pair.Value, Body = body, ReportedGunCount = profile.ReportedGunCount,
-                        ReportedEntryAge = profile.ReportedEntryAge, ReportedAt = profile.ReportedAt
-                    });
+                    AddChallengeOccupant(room, new ChallengeParticipant { Slot = pair.Key, Peer = pair.Value, Body = body,
+                        ReportedGunCount = profile.ReportedGunCount, ReportedEntryAge = profile.ReportedEntryAge,
+                        ReportedAt = profile.ReportedAt });
                 }
-                List<ChallengeRoomGroup> existing = new List<ChallengeRoomGroup>(challengeRoomGroups.Values);
-                foreach (ChallengeRoomGroup group in existing)
+                foreach (ChallengeRoomGroup group in challengeRoomGroups.Values) challengeGroupTick.Add(group);
+                foreach (ChallengeRoomGroup group in challengeGroupTick)
                 {
                     if (root == null)
                     {
@@ -516,7 +539,7 @@ namespace EtgMultiplayer
                         continue;
                     }
                     group.Participants.Clear();
-                    group.Participants.AddRange(occupied[group.Room]);
+                    foreach (ChallengeParticipant member in occupied[group.Room]) group.Participants.Add(member);
                     foreach (ChallengeBinding binding in group.Bindings) binding.BlobCooldown -= BraveTime.DeltaTime;
                 }
                 bool suppressed = root != null && root.SuppressChallengeStart;
@@ -531,12 +554,15 @@ namespace EtgMultiplayer
                             || (root.ChallengeMode == ChallengeModeType.GunslingKingTemporary
                                 && root.GunslingTargetRoom != null && root.GunslingTargetRoom != room.Key)) continue;
                         ChallengeRoomGroup group = CreateRoomChallengeGroup(room.Key, root, ++challengeGeneration);
-                        group.Participants.AddRange(room.Value);
+                        foreach (ChallengeParticipant member in room.Value) group.Participants.Add(member);
                         int count = 1;
-                        ChallengeFloorData floor = root.FloorData.Find(data => data.floorID == manager.Dungeon.tileIndices.tilesetId);
+                        GlobalDungeonData.ValidTilesets tileset = manager.Dungeon.tileIndices.tilesetId;
+                        ChallengeFloorData floor = null;
+                        foreach (ChallengeFloorData data in root.FloorData)
+                            if (data.floorID == tileset) { floor = data; break; }
                         if (floor != null) count = UnityEngine.Random.Range(floor.minChallenges, floor.maxChallenges + 1);
                         else
-                            switch (manager.Dungeon.tileIndices.tilesetId)
+                            switch (tileset)
                             {
                                 case GlobalDungeonData.ValidTilesets.GUNGEON: count = 2; break;
                                 case GlobalDungeonData.ValidTilesets.MINEGEON: count = 3; break;

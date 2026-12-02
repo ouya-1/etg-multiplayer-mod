@@ -90,11 +90,14 @@ namespace Dungeonator
 
 namespace EtgMultiplayer
 {
-    public struct PeerHandle
+    public struct PeerHandle : IEquatable<PeerHandle>
     {
         public int Value;
         public int id { get { return Value; } }
         public bool IsValid { get { return Value >= 0; } }
+        public bool Equals(PeerHandle other) { return Value == other.Value; }
+        public override bool Equals(object other) { return other is PeerHandle && Equals((PeerHandle)other); }
+        public override int GetHashCode() { return Value; }
     }
 
     internal abstract class SteamSocketsTransport : ITransport
@@ -112,6 +115,10 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private float lastStateBackpressureAt;
+        private static bool CanBorrowEnvelopeInner(byte type) { return false; }
+        private byte[] BorrowEnvelopeInnerBuffer(int length) { throw new NotSupportedException(); }
+        private bool TryCoalesceWorldBroadcast(byte[] packet) { return false; }
         private sealed class EnemyState { internal AIActor actor; internal int floor; }
 
         public static EtgMultiplayerPlugin Instance;
@@ -227,6 +234,7 @@ namespace EtgMultiplayer
 
         private sealed class Peer
         {
+            internal bool stablePoof;
             internal int assignedSlot;
             internal uint originBinding;
             internal PeerHandle handle;
@@ -976,7 +984,35 @@ namespace EtgMultiplayer
                 "pending consumption reordered consecutive slow events");
         }
 
-        public static int Main()
+        private static void RetryAllocation()
+        {
+            EtgMultiplayerPlugin sender, host, observer;
+            Team(out sender, out host, out observer);
+            host.sendResults[new PeerHandle { Value = 102 }] = SendResult.WouldBlock;
+            AIActor actor = sender.enemyStates[40].actor;
+            sender.SubmitInstantSlow(actor, 0f, 1f, 0f, .25f);
+            sender.SubmitInstantSlow(actor, 0f, 1f, 0f, .5f);
+            host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+            host.HandleWorldEnvelope(sender.sent[1], new PeerHandle { Value = 101 });
+            Require(sender.pendingInstantSlow.Count == 2 && host.PendingCount("instantSlowDeliveries") == 2,
+                "fixture must hold two retries at each endpoint");
+            Time.unscaledTime = .16f;
+            host.TickInstantSlow();
+            sender.TickInstantSlow();
+            for (int tick = 0; tick < 200; tick++) { host.TickInstantSlow(); sender.TickInstantSlow(); }
+            int sent = sender.sent.Count + host.sent.Count;
+            long refused = host.sendWouldBlock;
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (int tick = 0; tick < 10000; tick++) { host.TickInstantSlow(); sender.TickInstantSlow(); }
+            long bytes = allocated() - before;
+            Console.WriteLine("INSTANT_SLOW_RETRY ticks_per_endpoint=10000 bytes=" + bytes);
+            Require(bytes == 0 && sent == sender.sent.Count + host.sent.Count && refused == host.sendWouldBlock,
+                "retained retries allocated or overtook the first queued event");
+        }
+
+        public static int Main(string[] args)
         {
             try
             {
@@ -1027,6 +1063,7 @@ namespace EtgMultiplayer
             Check("deferred-envelope-gates", DelayedIdentityEnvelopeGates);
             Check("world-reset-delivery-gate", GunSoulWorldGate);
             Check("ordered-delivery-retry", () => OrderedPendingEvents(false));
+            if (args.Length > 0 && args[0] == "--allocation") Check("retry-allocation", RetryAllocation);
             Check("ordered-identity-deferred", () => OrderedPendingEvents(true));
             Check("new-event-after-backpressure", () => OrderedPendingEvents(false, true));
             Check("new-event-after-identity", () => OrderedPendingEvents(true, true));

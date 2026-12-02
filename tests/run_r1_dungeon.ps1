@@ -435,7 +435,7 @@ try {
             $roleArgs = @('--doorstop-enable','true','--doorstop-target',"`"$bep\core\BepInEx.Preloader.dll`"",
                 '-windowed','-screen-width','960','-screen-height','540','-etgm-window','960x540',
                 '-etgm-pos',("{0},{1}" -f (48+984*($index%2)),(120+596*[Math]::Floor($index/2))),
-                '-etgm-listen',(19177+$index).ToString(),'-etgm-tag',$role,
+                '-etgm-listen',(19177+$index).ToString(),'-etgm-tag',$role,'-etgm-verbose-logs',
                 '-etgm-client-id',('00000000-0000-0000-0000-00000000000'+($index+1)),
                 '-etgm-godmode','false','-etgm-recovery-dir',"`"$rolePath\recovery`"",
                 '-etgm-no-desktop-input','true','-etgm-isolated-runtime','true',
