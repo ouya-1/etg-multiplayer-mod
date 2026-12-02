@@ -20,7 +20,7 @@ namespace EtgMultiplayer
             internal long ElapsedTicks { get { return (long)(seconds * Stopwatch.Frequency); } }
             internal TimeSpan Elapsed { get { return TimeSpan.FromTicks((long)(seconds * TimeSpan.TicksPerSecond)); } }
         }
-        internal class FixtureTransport
+        internal class FixtureTransport : ITransport
         {
             internal readonly Queue<ReceivedPacket> incoming = new Queue<ReceivedPacket>();
             internal TransportState State = TransportState.Connected;
@@ -28,6 +28,13 @@ namespace EtgMultiplayer
             internal int calls, rejectRemaining;
             internal int MaxDatagramBytes = WireProtocol.DatagramBudget;
             internal Action onReceive;
+            TransportState ITransport.State { get { return State; } }
+            int ITransport.MaxDatagramBytes { get { return MaxDatagramBytes; } }
+            ReceiveResult ITransport.Receive(out ReceivedPacket packet) { return Receive(out packet); }
+            public SendResult TrySend(PeerHandle peer, TransportSendPolicy policy, byte[] buffer, int offset, int count)
+            { throw new NotSupportedException(); }
+            public void Close(PeerHandle peer, DisconnectReason reason) { }
+            public void Dispose() { }
             internal virtual ReceiveResult Receive(out ReceivedPacket packet)
             {
                 calls++;
@@ -44,6 +51,13 @@ namespace EtgMultiplayer
         {
             internal long ReceiveMessagesReceived;
             internal int StagedCount, StagingCapacity = 32, batchLimit, maxBatchLimit;
+            internal int queuedOwnershipChecks;
+            internal Func<ReceivedPacket, bool> queuedOwnership;
+            internal bool IsCurrentReceivedPacket(ReceivedPacket packet)
+            {
+                queuedOwnershipChecks++;
+                return queuedOwnership == null || queuedOwnership(packet);
+            }
             internal void SetReceiveBatchLimit(int limit) { batchLimit = limit; maxBatchLimit = Math.Max(maxBatchLimit, limit); }
             internal override ReceiveResult Receive(out ReceivedPacket packet)
             {
@@ -66,9 +80,6 @@ namespace EtgMultiplayer
         private UdpTransport udpTransport;
         private TransportKind activeTransportKind;
         private object steamLobby = new object();
-        private readonly Queue<byte[]> deferredDatagrams = new Queue<byte[]>();
-        private readonly Queue<PeerHandle> deferredSources = new Queue<PeerHandle>();
-        private readonly Queue<long> deferredReceivedTicks = new Queue<long>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private long deferredQueueBytes, deferredDrainedPackets, deferredDrainedBytes;
         private long pumpUnattributed, steamUnexpectedPeers, pumpHardStop, receiveFatal, receiveRejected;
@@ -85,24 +96,34 @@ namespace EtgMultiplayer
         private readonly List<double> delays = new List<double>();
         private Action<byte[]> duringHandle;
         private Action<double> duringProfile;
-        private bool authorized = true;
+        private Action<PeerHandle, byte[], int, int> duringAuthorization;
+        private bool authorized = true, profileEnabled = true;
+        private int authorizedBytes, profiledBytes, physicalBytes;
         private int dropped, profileItems;
         private double nativeCost, deferredCost;
         private static PeerHandle Address(int port) { return new PeerHandle { id = port, endpoint = new IPEndPoint(IPAddress.Loopback, port) }; }
         private string SteamIdOfPeer(PeerHandle peer) { return authorized ? "123" : ""; }
         private bool SteamPacketAuthorized(string sender, byte[] bytes) { return authorized; }
+        private bool SteamPeerPacketAuthorized(PeerHandle peer, byte[] bytes, int offset, int count)
+        {
+            if (duringAuthorization != null) duringAuthorization(peer, bytes, offset, count);
+            authorizedBytes += count;
+            return authorized;
+        }
         private static double ProfileSeconds(long ticks) { return (double)ticks / Stopwatch.Frequency; }
         private static byte InnerMessageType(byte[] bytes) { return InnerTypeOf(bytes); }
         private void LogBoth(string value) { }
         private void ProfileKernelPendingBytes(long bytes) { }
-        private void PerfReceiveBytes(int bytes) { }
+        private void PerfReceiveBytes(int bytes) { physicalBytes += bytes; }
         private void ProfileDeferred() { }
         private void PerfReceive(double ms) { }
         private void PerfFrameItem(double ms) { profileItems++; }
-        private void ProfileDatagram(byte[] bytes, long start, long received) { if (duringProfile != null) duringProfile(received); }
+        private void ProfileDatagram(byte[] bytes, int offset, int count, long start, long received) { profiledBytes += count; if (duringProfile != null) duringProfile(received); }
         private void NoteUntoleratedDrop(Peer peer, byte type, string reason) { dropped++; }
-        private void HandlePacket(byte[] bytes, PeerHandle from)
+        private void HandlePacket(byte[] data, int offset, int count, PeerHandle from)
         {
+            byte[] bytes = new byte[count];
+            Buffer.BlockCopy(data, offset, bytes, 0, count);
             handled.Add(bytes); handledFrom.Add(from); delays.Add(pendingDatagramQueueDelay);
             profileClock.seconds += bytes[7] == 1 ? deferredCost : nativeCost;
             if (duringHandle != null) duringHandle(bytes);
@@ -118,13 +139,17 @@ namespace EtgMultiplayer
         }
         private void Park(byte[] bytes, PeerHandle peer, long ticks)
         {
-            deferredDatagrams.Enqueue(bytes); deferredSources.Enqueue(peer); deferredReceivedTicks.Enqueue(ticks);
-            deferredQueueBytes += bytes.Length;
+            Park(new ReceivedPacket { buffer = bytes, peer = peer, count = bytes.Length }, ticks);
+        }
+        private void Park(ReceivedPacket packet, long ticks)
+        {
+            deferredDatagrams.Enqueue(new DeferredDatagram(packet, ticks));
+            deferredQueueBytes += packet.count;
         }
         private void Fresh(int count, byte type)
         {
             for (int i = 0; i < count; i++) activeTransport.incoming.Enqueue(new ReceivedPacket {
-                buffer = Packet(type, i, false), peer = Address(12346), receivedAt = 0 });
+                buffer = Packet(type, i, false), peer = Address(12346), receivedAt = 0, count = 16 });
         }
         private void Steam()
         {
@@ -187,7 +212,7 @@ namespace EtgMultiplayer
                     if (incoming[4] != AuthoredAudioDeliveryWire.Message) return;
                     byte[] ack;
                     Check(inbox.Receive(incoming, WireProtocol.Revision, out ack));
-                    ackReceiver.activeTransport.incoming.Enqueue(new ReceivedPacket { buffer = ack, peer = Address(12346) });
+                    ackReceiver.activeTransport.incoming.Enqueue(new ReceivedPacket { buffer = ack, peer = Address(12346), count = ack.Length });
                 };
                 ackReceiver.duringHandle = delegate(byte[] incoming) {
                     if (incoming[4] != AuthoredAudioDeliveryWire.AckMessage) return;
@@ -203,7 +228,7 @@ namespace EtgMultiplayer
                     {
                         sends++;
                         sender.Sent(sequence, now, true);
-                        receiver.activeTransport.incoming.Enqueue(new ReceivedPacket { buffer = packet, peer = Address(12346) });
+                        receiver.activeTransport.incoming.Enqueue(new ReceivedPacket { buffer = packet, peer = Address(12346), count = packet.Length });
                     }
                     receiver.PumpReceive(); ackReceiver.PumpReceive();
                 }
@@ -217,7 +242,7 @@ namespace EtgMultiplayer
             Case("retired-floor-sync-does-not-claim-control-priority", delegate {
                 TransportOpcodePolicy policy;
                 Check(!EtgMultiplayerTransportPolicy.TryGet(0x05, out policy));
-                Check(!IsBudgetExemptDatagram(Packet(0x05, 0, false)));
+                Check(!IsBudgetExemptDatagram(Packet(0x05, 0, false), 0, 16));
             });
             Case("native-expensive-cannot-starve-old-across-frames", delegate {
                 var p = new EtgMultiplayerPlugin(); p.Backlog(10, 0x22); p.Fresh(10, 0x10);
@@ -324,14 +349,158 @@ namespace EtgMultiplayer
                 var p = new EtgMultiplayerPlugin(); p.TransportReady = false; p.Backlog(3, 0x22); p.Fresh(3, 0x10);
                 p.PumpReceive(); Check(p.handled.Count == 0 && p.activeTransport.calls == 0);
             });
-            Case("unknown-opcode-not-promoted-to-control", delegate { Check(!IsBudgetExemptDatagram(Packet(0xFF, 0, false))); });
+            Case("unknown-opcode-not-promoted-to-control", delegate { Check(!IsBudgetExemptDatagram(Packet(0xFF, 0, false), 0, 16)); });
             Case("world-wrapped-control-uses-inner-policy", delegate {
                 byte[] packet = new byte[WorldEnvelopeSize + 16]; packet[4] = MsgWorldEnvelope; packet[WorldEnvelopeSize + 4] = 0x0D;
-                Check(IsBudgetExemptDatagram(packet));
+                Check(IsBudgetExemptDatagram(packet, 0, packet.Length));
             });
             AdmissionCases();
+            LeaseCases();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void LeaseCases()
+        {
+            Case("slice-tail-and-deferred-exact-byte-count", delegate {
+                var plugin = new EtgMultiplayerPlugin(); plugin.Steam();
+                var pool = new ReceivedPacketPool();
+                ReceivedPacket packet = pool.Rent(53);
+                packet.peer = new PeerHandle { id = 77 };
+                packet.offset = 5;
+                packet.count = 35;
+                packet.buffer[packet.offset + 4] = MsgWorldEnvelope;
+                packet.buffer[packet.offset + WorldEnvelopeSize + 4] = 0x0D;
+                packet.buffer[packet.offset + 34] = 99;
+                PeerHandle peer = packet.peer;
+                byte[] original = packet.buffer;
+                int sliceAuthorizations = 0;
+                plugin.duringAuthorization = delegate(PeerHandle from, byte[] buffer, int offset, int count) {
+                    if (!from.Equals(peer)) return;
+                    Check(ReferenceEquals(buffer, original) && offset == 5 && count == 35);
+                    sliceAuthorizations++;
+                };
+                plugin.activeTransport.incoming.Enqueue(packet);
+                plugin.activeTransport.onReceive = delegate {
+                    plugin.Park(Packet(0x22, 0, true), Address(12345), 0);
+                };
+                plugin.deferredCost = .004;
+                plugin.PumpReceive();
+                Check(plugin.deferredDatagrams.Count == 1 && plugin.deferredQueueBytes == 35
+                    && plugin.packetsIn == 1 && plugin.physicalBytes == 35 && packet.Owner == pool);
+                Check(sliceAuthorizations == 1 && plugin.profiledBytes == 16);
+                ReceivedPacket second = pool.Rent(33);
+                Check(second != packet && second.buffer != packet.buffer);
+                second.Release();
+                plugin.activeTransport.onReceive = null;
+                plugin.PumpReceive();
+                Check(plugin.handled.Count == 2 && plugin.handled[1].Length == 35 && plugin.handled[1][34] == 99
+                    && sliceAuthorizations == 2 && plugin.authorizedBytes == 86 && plugin.profiledBytes == 51
+                    && plugin.deferredDrainedBytes == 51 && plugin.deferredQueueBytes == 0 && packet.Owner == null);
+            });
+            Case("drop-and-teardown-return-only-owned-leases", delegate {
+                var plugin = new EtgMultiplayerPlugin();
+                var first = new ReceivedPacketPool(); var second = new ReceivedPacketPool();
+                ReceivedPacket old = first.Rent(70), live = second.Rent(72);
+                old.peer = Address(99); live.peer = Address(100);
+                plugin.Park(old, 1); plugin.Park(live, 2);
+                plugin.DropDeferredPacketsFrom(old.peer);
+                Check(old.Owner == null && live.Owner == second && plugin.deferredQueueBytes == 72
+                    && plugin.deferredDatagrams.Peek().Packet == live && plugin.deferredDatagrams.Peek().ReceivedTicks == 2);
+                ReceivedPacket again = first.Rent(80);
+                Check(ReferenceEquals(again, old));
+                again.Release();
+                plugin.TransportReady = false;
+                plugin.PumpReceive();
+                Check(live.Owner == null && plugin.deferredQueueBytes == 0 && plugin.deferredDatagrams.Count == 0);
+            });
+            Case("closed-origin-and-rejected-slice-return", delegate {
+                var plugin = new EtgMultiplayerPlugin();
+                var pool = new ReceivedPacketPool();
+                ReceivedPacket stale = pool.Rent(31);
+                stale.peer = Address(12345);
+                plugin.Park(stale, 0);
+                pool.Close();
+                var activePool = new ReceivedPacketPool();
+                ReceivedPacket bad = activePool.Rent(62);
+                bad.offset = 3;
+                bad.peer = Address(12346);
+                plugin.activeTransport.incoming.Enqueue(bad);
+                plugin.PumpReceive();
+                Check(stale.Owner == null && bad.Owner == null && plugin.handled.Count == 0
+                    && plugin.deferredQueueBytes == 0 && plugin.receiveRejected == 1);
+            });
+            Case("authorization-and-handler-exception-release", delegate {
+                var plugin = new EtgMultiplayerPlugin(); plugin.Steam(); plugin.authorized = false;
+                var pool = new ReceivedPacketPool();
+                var packet = pool.Rent(65);
+                packet.peer = new PeerHandle { id = 77 };
+                plugin.activeTransport.incoming.Enqueue(packet);
+                plugin.PumpReceive();
+                Check(packet.Owner == null && plugin.handled.Count == 0 && plugin.steamUnexpectedPeers == 1);
+                packet = pool.Rent(65);
+                packet.peer = new PeerHandle { id = 77 };
+                plugin.authorized = true;
+                plugin.activeTransport.incoming.Enqueue(packet);
+                plugin.duringHandle = delegate { throw new InvalidOperationException("handler fixture"); };
+                bool failed = false;
+                try { plugin.PumpReceive(); }
+                catch (InvalidOperationException error) { failed = error.Message == "handler fixture"; }
+                Check(failed && packet.Owner == null);
+            });
+            Case("deferred-sockets-ownership-loss-releases-lease-without-delivery", delegate {
+                var plugin = new EtgMultiplayerPlugin(); plugin.Steam();
+                var pool = new ReceivedPacketPool();
+                var stale = pool.Rent(96);
+                stale.peer = new PeerHandle { id = 77 };
+                stale.connectionToken = 5;
+                var fresh = pool.Rent(96);
+                fresh.peer = new PeerHandle { id = 78 };
+                fresh.connectionToken = 6;
+                fresh.buffer[4] = 0x0D;
+                plugin.Park(stale, 0);
+                plugin.activeTransport.incoming.Enqueue(fresh);
+                plugin.steamSocketsTransport.queuedOwnership = delegate { return false; };
+                plugin.PumpReceive();
+                Check(plugin.handled.Count == 1 && plugin.handledFrom[0].id == 78
+                    && plugin.steamSocketsTransport.queuedOwnershipChecks == 1 && plugin.deferredQueueBytes == 0
+                    && stale.Owner == null && fresh.Owner == null);
+            });
+#if QUEUE_AUDIT
+            Case("actual-adapter-deferred-rejects-vanished-owner-and-returns-leases", delegate {
+                var fake = new SteamSocketsTests.FakeBridge();
+                double now = 0;
+                using (var adapter = new global::EtgMultiplayer.SteamSocketsTransport(fake.Exports,
+                    SteamSocketsTests.FakeBridge.Token, delegate { return now; }))
+                {
+                    PeerHandle peer;
+                    string error;
+                    Check(adapter.BeginConnect(76561198000000001UL, 17, 1, 1, out peer, out error));
+                    var connection = fake.LastConnection();
+                    fake.MakeConnected(connection);
+                    adapter.PumpEvents();
+                    for (int index = 0; index < 3; index++)
+                        fake.PushMessage(fake.LastPollGroup(), connection.Handle, Packet(0x22, index, true), 0, 0);
+                    ReceivedPacket first, second;
+                    Check(adapter.Receive(out first) == ReceiveResult.Packet);
+                    Check(adapter.Receive(out second) == ReceiveResult.Packet);
+                    var plugin = new EtgMultiplayerPlugin(); plugin.Steam();
+                    plugin.steamSocketsTransport.queuedOwnership = adapter.IsCurrentReceivedPacket;
+                    plugin.Park(first, 0);
+                    plugin.Park(second, 0);
+                    Check(adapter.StagedCount == 1 && plugin.deferredQueueBytes == first.count + second.count);
+                    fake.VanishConnection(connection.Handle);
+                    now = 0.02;
+                    int queries = fake.GetConnectionInfoCalls;
+                    adapter.PumpEvents();
+                    Check(fake.GetConnectionInfoCalls == queries && adapter.IsPeerConnected(peer));
+                    plugin.PumpReceive();
+                    Check(fake.GetConnectionInfoCalls == queries + 1 && plugin.handled.Count == 0
+                        && plugin.steamSocketsTransport.queuedOwnershipChecks == 2 && adapter.StagedCount == 0
+                        && plugin.deferredQueueBytes == 0 && first.Owner == null && second.Owner == null);
+                }
+            });
+#endif
         }
 
         private static void AdmissionCases()

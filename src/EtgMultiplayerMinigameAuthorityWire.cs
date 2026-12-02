@@ -130,10 +130,15 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize || data.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+            return ValidSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length < HeaderSize || data.Length > WireProtocol.MaxInnerPayload
+                || data.ReadUInt32(0) != WireProtocol.Magic
                 || data[4] != Message || data[5] != 0
-                || data[7] != revision || BitConverter.ToUInt32(data, 8) == 0
+                || data[7] != revision || data.ReadUInt32(8) == 0
                 || data[6] == 0 || (data[6] & ~MaxSpectatorMask) != 0
                 || data[12] > (byte)MinigameKind.CoopPast
                 || data[13] < (byte)MinigameFrame.State || data[13] > (byte)MinigameFrame.ParallelTerminal
@@ -152,8 +157,7 @@ namespace EtgMultiplayer
                 for (int part = 0; part < 2; part++)
                 {
                     int at = snapshot + part * PartSize;
-                    if (BitConverter.ToUInt32(data, at) == 0
-                        || BitConverter.ToUInt16(data, at + 4) == ushort.MaxValue)
+                    if (data.ReadUInt32(at) == 0 || data.ReadUInt16(at + 4) == ushort.MaxValue)
                         return false;
                     if ((data[at + 6] & ~31) != 0) return false;
                     for (int partOffset = 8; partOffset <= PartSize - 4; partOffset += 4)
@@ -220,9 +224,9 @@ namespace EtgMultiplayer
                 || value == (byte)MinigameOutcome.Aborted;
         }
 
-        private static bool Finite(byte[] data, int at)
+        private static bool Finite(PacketSlice data, int at)
         {
-            float value = ReadFloat(data, at);
+            float value = data.ReadSingle(at);
             return !float.IsNaN(value) && !float.IsInfinity(value);
         }
 

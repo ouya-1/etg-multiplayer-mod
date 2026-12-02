@@ -13,7 +13,8 @@ $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($output) -ne $temp -or (Test-Path -LiteralPath $output)) { throw 'OUTPUT_MUST_BE_FRESH_TEMP_CHILD' }
 $fixture = Join-Path $PSScriptRoot 'GunSoulResetTests.cs'
-$products = @('EtgMultiplayerGunSoulReset.cs', 'EtgMultiplayerGunSoulWorld.cs', 'EtgMultiplayerGunSoulResetWire.cs')
+$products = @('EtgMultiplayerGunSoulReset.cs', 'EtgMultiplayerGunSoulWorld.cs', 'EtgMultiplayerGunSoulResetWire.cs',
+    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 foreach ($path in (@($fixture, $compiler, $GameAssembly) + @($products | ForEach-Object { Join-Path $source $_ }) + @($dependencies | ForEach-Object { Join-Path $HarmonyDirectory $_ }))) {
@@ -30,7 +31,7 @@ $result = [ordered]@{ sourceDirectory = $source; negativeControl = $NegativeCont
     compileExit = $null; testExit = $null; checks = 0; failures = 0; members = @()
     nativeUnityExecution = $false; failure = $null; cleanup = 'NOT_RUN'
     fakeBoundaries = @('native Continue/co-op HUD dispatch', 'Dungeon native coroutine and Room reset/placement dispatch',
-        'Unity/physics/health/input', 'transport with copied datagrams', 'coroutine scheduler', 'native restoration/status/pit') }
+        'Unity/physics/health/input', 'transport with real envelope decode and owned inner bytes', 'coroutine scheduler', 'native restoration/status/pit') }
 try {
     foreach ($name in 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') { Add-Type -Path (Join-Path $ParserDirectory $name) }
     $members = [Collections.Generic.List[string]]::new()
@@ -38,7 +39,7 @@ try {
         'EtgMultiplayerHeroSacrifice.cs' = @('CoopRevivalKind')
         'EtgMultiplayerLifecycle.cs' = @('CoopLife', 'GetCoopLife', 'CommitCoopRevival', 'RestoreCoopPlayer')
         'EtgMultiplayerFriendshipCookie.cs' = @('cookieRevivingPlayer', 'CookieRevivalOtherPlayer', 'CookieRevivalPlayerUI')
-        'EtgMultiplayerWorld.cs' = @('BroadcastWorldPacket', 'SendWorldPacket')
+        'EtgMultiplayerWorld.cs' = @('WrapWithScope', 'WrapWorldPacket', 'BroadcastWorldPacket', 'SendWorldPacket')
         'EtgMultiplayerRooms.cs' = @('ClientRoomMutationGuard')
     }
     foreach ($entry in $requests.GetEnumerator()) {

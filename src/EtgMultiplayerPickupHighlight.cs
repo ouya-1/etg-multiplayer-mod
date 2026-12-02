@@ -564,7 +564,7 @@ namespace EtgMultiplayer
         // `live=` 恒 ≤1（用户要求：只描边选中那一件）。
         private void EmitPickupHighlightLine(float now)
         {
-            if (pickupHighlightLogAt > 0f && now < pickupHighlightLogAt) return;
+            if (!verboseLogs || (pickupHighlightLogAt > 0f && now < pickupHighlightLogAt)) return;
             pickupHighlightLogAt = now + PickupHighlightLogInterval;
             if (!sessionStarted && pickupHighlightApplied == 0 && pickupHighlightRestored == 0
                 && pickupHighlightMissing == 0 && pickupHighlightDisabled == 0

@@ -37,12 +37,17 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || packet[7] != revision
-                || BitConverter.ToUInt32(packet, 8) == 0) return false;
-            ushort pickupId = BitConverter.ToUInt16(packet, 12);
-            ConsumablePickupVfxKind kind = (ConsumablePickupVfxKind)packet[6];
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength != Size
+                || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 4] != Message || packet[start + 5] > 3 || packet[start + 7] != revision
+                || BitConverter.ToUInt32(packet, start + 8) == 0) return false;
+            ushort pickupId = BitConverter.ToUInt16(packet, start + 12);
+            ConsumablePickupVfxKind kind = (ConsumablePickupVfxKind)packet[start + 6];
             return kind == ConsumablePickupVfxKind.Ammo ? pickupId == 78 || pickupId == 600
                 : (kind == ConsumablePickupVfxKind.Healing || kind == ConsumablePickupVfxKind.Armor)
                     && (pickupId == 73 || pickupId == 85 || pickupId == 120);

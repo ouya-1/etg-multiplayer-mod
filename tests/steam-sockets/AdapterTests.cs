@@ -78,6 +78,14 @@ namespace EtgMultiplayer.SteamSocketsTests
                 "transport lifetime and snapshot values cannot leak into a new instance", CaseA71));
             cases.Add(new TestCase("A72", "transport-bandwidth",
                 "reordered duplicate and namespace traffic is counted while invalid native slots are excluded", CaseA72));
+            cases.Add(new TestCase("A73", "batch-2-ownership",
+                "connected fallback is low-frequency while pending and event-driven transitions stay timely", CaseA73));
+            cases.Add(new TestCase("A74", "batch-2-receive",
+                "a 32-slot burst drains identically to 8 slots with one quarter of the bridge reads", CaseA74));
+            cases.Add(new TestCase("A75", "batch-2-queued-ownership",
+                "expired ownership retires staged and deferred receipts before the fallback deadline", CaseA75));
+            cases.Add(new TestCase("A76", "batch-2-queued-ownership",
+                "old receipts share one query while adjacent fresh traffic needs none", CaseA76));
             return cases;
         }
 
@@ -880,7 +888,7 @@ namespace EtgMultiplayer.SteamSocketsTests
             Assert.Equal(3L, transport.ReceiveMessagesReceived, "native slots consumed");
             Assert.Equal(0L, transport.ReceiveRefused, "refusals");
             Assert.Equal(2, fake.ReceiveCalls, "one batch call for the three messages, then one empty call");
-            Assert.Equal(8, fake.LastSlotCount, "the adapter must offer its full slot count");
+            Assert.Equal(32, fake.LastSlotCount, "the adapter must offer its full slot count");
             Assert.Equal(0L, transport.OwnershipMismatches, "the release ledger must balance");
         }
 
@@ -1380,8 +1388,8 @@ namespace EtgMultiplayer.SteamSocketsTests
             SteamSocketsTransport transport = admitted.Transport;
             ReceivedPacket packet;
 
-            Assert.Equal(8, transport.ReceiveBatchLimit, "the default batch limit is the whole batch");
-            Assert.Equal(8, transport.StagingCapacity, "the staging capacity is the batch size");
+            Assert.Equal(32, transport.ReceiveBatchLimit, "the default batch limit is the whole batch");
+            Assert.Equal(32, transport.StagingCapacity, "the staging capacity is the batch size");
 
             transport.SetReceiveBatchLimit(2);
             Assert.Equal(2, transport.ReceiveBatchLimit, "the caller's budget must be honoured");
@@ -1406,7 +1414,199 @@ namespace EtgMultiplayer.SteamSocketsTests
                 "a zero budget must report Empty instead of reading native");
             Assert.Equal(readsBefore, fake.ReceiveCalls, "a zero budget must not touch native");
             transport.SetReceiveBatchLimit(99);
-            Assert.Equal(8, transport.ReceiveBatchLimit, "the hard cap is the batch size");
+            Assert.Equal(32, transport.ReceiveBatchLimit, "the hard cap is the batch size");
+            Assert.True(transport.ReceiveBatchLimit <= EgmtConstants.EGMT_MAX_RECEIVE_SLOTS, "the managed cap must fit ABI 5");
+        }
+
+        private static void CaseA73()
+        {
+            FakeBridge fake = new FakeBridge();
+            ManualClock clock = new ManualClock();
+            using (SteamSocketsTransport transport = New(fake, clock))
+            {
+                Dial(fake, clock, transport, FixtureEnvironment.Host, 1, 1);
+                FakeBridge.Conn eventPeer = fake.LastConnection();
+                PeerHandle silentPeer = Dial(fake, clock, transport, FixtureEnvironment.ClientA, 2, 1);
+                FakeBridge.Conn silent = fake.LastConnection();
+                Dial(fake, clock, transport, 76561190000000003UL, 3, 1);
+                int before = fake.GetConnectionInfoCalls;
+                const int frames = 640;
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    clock.Advance(1d / 128d);
+                    transport.PumpEvents();
+                }
+                int stableQueries = fake.GetConnectionInfoCalls - before;
+                Assert.Equal(15, stableQueries, "three connected records queried five times in five seconds");
+
+                PeerHandle pending;
+                string error;
+                Assert.True(transport.BeginConnect(76561190000000004UL, 17, 4, 1, out pending, out error),
+                    "begin pending connection: " + error);
+                FakeBridge.Conn pendingConn = fake.LastConnection();
+                before = fake.GetConnectionInfoCalls;
+                fake.SetStateSilently(pendingConn.Handle, Net.FindingRoute, 0, "");
+                transport.PumpEvents();
+                fake.SetStateSilently(pendingConn.Handle, Net.Connected, 0, "");
+                transport.PumpEvents();
+                SteamPeerEvent transition;
+                Assert.True(transport.TryDequeueEvent(out transition) && transition.Peer.Equals(pending)
+                    && transition.Kind == SteamPeerEventKind.Connected, "connecting peer advances on the next pump without a callback");
+                int pendingQueries = fake.GetConnectionInfoCalls - before;
+                Assert.Equal(2, pendingQueries, "connecting and finding-route both query on every pump");
+
+                fake.SetStateSilently(eventPeer.Handle, Net.ClosedByPeer, 1000, "callback");
+                fake.QueueState(eventPeer.Handle, Net.Connected, Net.ClosedByPeer, 1000,
+                    eventPeer.SteamId, eventPeer.ListenSocket, eventPeer.UserData, "callback");
+                fake.SetStateSilently(silent.Handle, Net.ClosedByPeer, 1001, "missed callback");
+                transport.PumpEvents();
+                Assert.True(transport.TryDequeueEvent(out transition) && transition.Kind == SteamPeerEventKind.Disconnected
+                    && transition.EndDebug == "callback", "terminal callback bypasses the fallback deadline");
+                Assert.True(!transport.TryDequeueEvent(out transition) && transport.IsPeerConnected(silentPeer),
+                    "missing callback waits for the periodic fallback");
+                clock.Advance(1d);
+                transport.PumpEvents();
+                Assert.True(transport.TryDequeueEvent(out transition) && transition.Peer.Equals(silentPeer)
+                    && transition.Kind == SteamPeerEventKind.Disconnected && transition.EndDebug == "missed callback",
+                    "periodic reconciliation still reports a missing terminal callback");
+                Console.WriteLine("OWNERSHIP workload={0}frames/3peers steadyQueries={1} pendingQueries={2}", frames,
+                    stableQueries, pendingQueries);
+            }
+        }
+
+        private static void CaseA74()
+        {
+            const int packets = 4096;
+            for (int limit = 8; limit <= 32; limit *= 4)
+            {
+                FakeBridge fake = new FakeBridge();
+                Admitted admitted = Admit(fake, new ManualClock());
+                using (SteamSocketsTransport transport = admitted.Transport)
+                {
+                    transport.SetReceiveBatchLimit(limit);
+                    int payloadSize = 96;
+                    for (int index = 0; index < packets; index++)
+                    {
+                        byte[] payload = FakeBridge.Payload(payloadSize, (byte)index);
+                        payload[0] = (byte)index;
+                        payload[1] = (byte)(index >> 8);
+                        payload[2] = (byte)(index >> 16);
+                        payload[3] = (byte)(index >> 24);
+                        fake.PushMessage(admitted.PollGroup, admitted.Conn.Handle, payload, 0, 0);
+                    }
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    bool intact = true;
+                    for (int index = 0; index < packets; index++)
+                    {
+                        ReceivedPacket packet;
+                        if (transport.Receive(out packet) != ReceiveResult.Packet) throw new Exception("burst delivered fewer than " + packets + " packets");
+                        intact &= packet.count == payloadSize && packet.peer.Equals(admitted.Peer)
+                            && BitConverter.ToUInt32(packet.buffer, packet.offset) == (uint)index;
+                        transport.RecycleReceivedPacket(packet);
+                    }
+                    timer.Stop();
+                    Assert.True(intact, "payload order, size and origin must survive either batch size");
+                    Assert.Equal(packets / limit, fake.ReceiveCalls, "only one bridge read per full batch");
+                    Assert.Equal((long)packets, transport.ReceiveMessagesReceived, "physical receive accounting");
+                    Assert.Equal((long)packets, transport.MessagesDelivered, "delivery accounting");
+                    Assert.Equal(0, transport.StagedCount, "burst leaves no staged datagrams");
+                    Console.WriteLine("RECEIVE workload={0}x{1}B slots={2} nativeCalls={3} managedFakeBridgeMs={4:F2}",
+                        packets, payloadSize, limit, fake.ReceiveCalls, timer.Elapsed.TotalMilliseconds);
+                }
+            }
+        }
+
+        private static void CaseA75()
+        {
+            foreach (bool reusedHandle in new[] { false, true })
+            {
+                var fake = new FakeBridge();
+                var clock = new ManualClock();
+                Admitted admitted = Admit(fake, clock);
+                using (SteamSocketsTransport transport = admitted.Transport)
+                {
+                    for (int index = 0; index < 4; index++)
+                        fake.PushMessage(admitted.PollGroup, admitted.Conn.Handle, TrafficPacket(0x22, 96), 0, 0);
+                    ReceivedPacket deferred;
+                    Assert.Equal(ReceiveResult.Packet, transport.Receive(out deferred), "lease for the main deferred queue");
+                    var staging = (Queue<ReceivedPacket>)typeof(SteamSocketsTransport).GetField("pendingPackets",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(transport);
+                    ReceivedPacket[] waiting = staging.ToArray();
+                    Assert.Equal(3, waiting.Length, "old native batch still staged");
+                    if (reusedHandle) admitted.Conn.UserData += 777;
+                    else fake.VanishConnection(admitted.Conn.Handle);
+                    clock.Advance(0.02);
+                    int before = fake.GetConnectionInfoCalls;
+                    transport.PumpEvents();
+                    Assert.Equal(before, fake.GetConnectionInfoCalls, "periodic fallback is not yet due");
+                    ReceivedPacket rejected;
+                    Assert.Equal(ReceiveResult.Rejected, transport.Receive(out rejected), "reject first stale staged receipt");
+                    Assert.True(rejected == null && transport.StagedCount == 0, "staging must not deliver or retain the old record");
+                    foreach (ReceivedPacket packet in waiting)
+                        Assert.True(packet.Owner == null && packet.buffer == null, "all stale staged leases returned");
+                    Assert.True(!transport.IsCurrentReceivedPacket(deferred), "the same retired record cannot authorize its deferred receipt");
+                    Assert.Equal(1, fake.GetConnectionInfoCalls - before, "shared native lookup for the old connection");
+                    if (reusedHandle) Assert.Equal(0, admitted.Conn.CloseCalls, "never close the new owner of a reused handle");
+                    deferred.Release();
+                    Assert.True(deferred.Owner == null && deferred.buffer == null, "deferred caller can return its own lease");
+                }
+            }
+        }
+
+        private static void CaseA76()
+        {
+            var fake = new FakeBridge();
+            var clock = new ManualClock();
+            using (SteamSocketsTransport transport = New(fake, clock))
+            {
+                PeerHandle olderPeer = Dial(fake, clock, transport, FixtureEnvironment.ClientA, 1, 1);
+                FakeBridge.Conn older = fake.LastConnection();
+                PeerHandle neighbor = Dial(fake, clock, transport, FixtureEnvironment.Host, 2, 1);
+                FakeBridge.Conn adjacent = fake.LastConnection();
+                uint group = fake.LastPollGroup();
+                int before = fake.GetConnectionInfoCalls;
+                for (int index = 0; index < 16; index++)
+                    fake.PushMessage(group, older.Handle, TrafficPacket(0x22, 96), 0, 0);
+                ReceivedPacket deferred;
+                Assert.Equal(ReceiveResult.Packet, transport.Receive(out deferred), "borrow a receipt before the pump changes");
+                Assert.True(transport.IsCurrentReceivedPacket(deferred), "same-pump deferred can use the receive snapshot");
+                Assert.Equal(before, fake.GetConnectionInfoCalls, "same-pump receipt does not query ownership");
+
+                clock.Advance(1d / 128d);
+                transport.PumpEvents();
+                Assert.True(transport.IsCurrentReceivedPacket(deferred), "deferred uses the current native owner");
+                for (int index = 1; index < 16; index++)
+                {
+                    ReceivedPacket packet;
+                    Assert.Equal(ReceiveResult.Packet, transport.Receive(out packet), "surviving old batch still delivers");
+                    Assert.Equal(olderPeer, packet.peer, "old batch stays bound to its peer");
+                    packet.Release();
+                }
+                deferred.Release();
+                Assert.Equal(1, fake.GetConnectionInfoCalls - before, "deferred and staging share one query in this pump");
+
+                const int frames = 64, packetsPerPeer = 16;
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    clock.Advance(1d / 128d);
+                    transport.PumpEvents();
+                    for (int index = 0; index < packetsPerPeer; index++)
+                    {
+                        fake.PushMessage(group, older.Handle, TrafficPacket(0x22, 96), 0, 0);
+                        fake.PushMessage(group, adjacent.Handle, TrafficPacket(0x22, 96), 0, 0);
+                    }
+                    for (int index = 0; index < packetsPerPeer * 2; index++)
+                    {
+                        ReceivedPacket fresh;
+                        Assert.Equal(ReceiveResult.Packet, transport.Receive(out fresh), "fresh batch must still deliver");
+                        Assert.Equal(index % 2 == 0 ? olderPeer : neighbor, fresh.peer, "neighbor traffic keeps its owner and order");
+                        fresh.Release();
+                    }
+                }
+                Assert.Equal(1, fake.GetConnectionInfoCalls - before, "steady fresh packets add no ownership queries before expiry");
+                Console.WriteLine("QUEUED_OWNERSHIP oldReceipts=16 freshPackets={0} ownershipQueries={1}",
+                    frames * packetsPerPeer * 2, fake.GetConnectionInfoCalls - before);
+            }
         }
 
         // 计划 8.3：批量读一次把整批 **物理读** 出来（算在读出它们的那一刻），但交付是一条一条的；

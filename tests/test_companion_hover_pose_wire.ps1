@@ -88,7 +88,9 @@ try {
         $sideDirectory = Join-Path $generated $side
         $null = New-Item -ItemType Directory -Path $sideDirectory
         $sourcePaths = @()
-        foreach ($source in $sources) {
+        $sideSources = $sources
+        if ($side -ceq 'candidate') { $sideSources += 'EtgMultiplayerPacketSlice.cs' }
+        foreach ($source in $sideSources) {
             $destination = Join-Path $sideDirectory $source
             if ($side -ceq 'baseline') {
                 $gitResult = Invoke-Child "$side-source-$source" 'git' @('-C', $CandidateRoot, 'show', "${BaselineRevision}:src/$source")

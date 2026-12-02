@@ -99,21 +99,27 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
+            return TryReadSlice(new PacketSlice(data), revision, data, out frame);
+        }
+
+        private static bool TryReadSlice(PacketSlice data, byte revision, byte[] materialize, out Frame frame)
+        {
             frame = null;
-            if (data == null || data.Length < HeaderSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+            if (data.Length < HeaderSize || data.ReadUInt32(0) != WireProtocol.Magic
                 || data[4] != Message || data[5] != revision
                 || data[6] > MaxRecords || data[11] != data[7]
-                || BitConverter.ToUInt32(data, 12) == 0) return false;
+                || data.ReadUInt32(12) == 0) return false;
             int count = data[6];
-            Frame result = new Frame {
-                Enemy = BitConverter.ToUInt16(data, 8),
-                Sequence = BitConverter.ToUInt32(data, 12),
+            float x = data.ReadSingle(20), y = data.ReadSingle(24), z = data.ReadSingle(28);
+            float angle = data.ReadSingle(32), scaleX = data.ReadSingle(36), scaleY = data.ReadSingle(40);
+            float height = data.ReadSingle(44);
+            if (!ValidFrameShape(data[7], count, x, y, z, angle, scaleX, scaleY, height)) return false;
+            Frame result = materialize == null ? null : new Frame {
+                Enemy = data.ReadUInt16(8),
+                Sequence = data.ReadUInt32(12),
                 Flags = data[7],
-                StartedMs = BitConverter.ToUInt32(data, 16),
-                X = ReadFloat(data, 20), Y = ReadFloat(data, 24), Z = ReadFloat(data, 28),
-                Angle = ReadFloat(data, 32), ScaleX = ReadFloat(data, 36),
-                ScaleY = ReadFloat(data, 40), Height = ReadFloat(data, 44),
+                StartedMs = data.ReadUInt32(16),
+                X = x, Y = y, Z = z, Angle = angle, ScaleX = scaleX, ScaleY = scaleY, Height = height,
                 Visible = data[10] != 0,
                 Records = new Record[count]
             };
@@ -125,40 +131,52 @@ namespace EtgMultiplayer
                 if (at + RecordSize + clipLength > data.Length) return false;
                 Record record = new Record {
                     kind = data[at], channel = data[at + 1], visible = data[at + 2] != 0,
-                    source = BitConverter.ToUInt16(data, at + 4),
-                    sequence = BitConverter.ToUInt32(data, at + 8),
-                    x = ReadFloat(data, at + 12), y = ReadFloat(data, at + 16), z = ReadFloat(data, at + 20),
-                    angle = ReadFloat(data, at + 24), scaleX = ReadFloat(data, at + 28),
-                    scaleY = ReadFloat(data, at + 32), height = ReadFloat(data, at + 36),
-                    age = ReadFloat(data, at + 40), frame = BitConverter.ToInt32(data, at + 44),
-                    directionX = ReadFloat(data, at + 48), directionY = ReadFloat(data, at + 52),
-                    clip = clipLength == 0 ? "" : Encoding.UTF8.GetString(data, at + RecordSize, clipLength)
+                    source = data.ReadUInt16(at + 4), sequence = data.ReadUInt32(at + 8),
+                    x = data.ReadSingle(at + 12), y = data.ReadSingle(at + 16), z = data.ReadSingle(at + 20),
+                    angle = data.ReadSingle(at + 24), scaleX = data.ReadSingle(at + 28),
+                    scaleY = data.ReadSingle(at + 32), height = data.ReadSingle(at + 36),
+                    age = data.ReadSingle(at + 40), frame = data.ReadInt32(at + 44),
+                    directionX = data.ReadSingle(at + 48), directionY = data.ReadSingle(at + 52)
                 };
-                result.Records[index] = record;
+                if (!ValidRecord(record)) return false;
+                if (result != null)
+                {
+                    record.clip = clipLength == 0 ? "" : Encoding.UTF8.GetString(materialize, at + RecordSize, clipLength);
+                    result.Records[index] = record;
+                }
                 at += RecordSize + clipLength;
             }
-            if (at != data.Length || !ValidFrame(result)) return false;
+            if (at != data.Length) return false;
             frame = result;
             return true;
         }
 
         public static bool Valid(byte[] data, byte revision)
         {
+            return ValidSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice data, byte revision)
+        {
             Frame frame;
-            return TryRead(data, revision, out frame);
+            return TryReadSlice(data, revision, null, out frame);
         }
 
         private static bool ValidFrame(Frame frame)
         {
             if (frame == null || frame.Sequence == 0 || frame.Records == null
-                || frame.Records.Length > MaxRecords || (frame.Flags & ~EndFrame) != 0
-                || (frame.Flags & EndFrame) != 0 && frame.Records.Length != 0
-                || !Finite(frame.X) || !Finite(frame.Y) || !Finite(frame.Z)
-                || !Finite(frame.Angle) || !Finite(frame.ScaleX) || !Finite(frame.ScaleY)
-                || !Finite(frame.Height)) return false;
+                || !ValidFrameShape(frame.Flags, frame.Records.Length, frame.X, frame.Y, frame.Z,
+                    frame.Angle, frame.ScaleX, frame.ScaleY, frame.Height)) return false;
             for (int index = 0; index < frame.Records.Length; index++)
                 if (!ValidRecord(frame.Records[index])) return false;
             return true;
+        }
+
+        private static bool ValidFrameShape(byte flags, int count, float x, float y, float z,
+            float angle, float scaleX, float scaleY, float height)
+        {
+            return count <= MaxRecords && (flags & ~EndFrame) == 0 && ((flags & EndFrame) == 0 || count == 0)
+                && Finite(x) && Finite(y) && Finite(z) && Finite(angle) && Finite(scaleX) && Finite(scaleY) && Finite(height);
         }
 
         private static bool ValidRecord(Record record)
@@ -183,9 +201,5 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(value), 0, data, at, 4);
         }
 
-        private static float ReadFloat(byte[] data, int at)
-        {
-            return BitConverter.ToSingle(data, at);
-        }
     }
 }

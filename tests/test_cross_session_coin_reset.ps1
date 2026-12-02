@@ -49,6 +49,7 @@ $extracted = foreach ($file in $members.Keys) {
 $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerIncome','EtgMultiplayerRecoveryReadiness',
     'EtgMultiplayerProtocol','EtgMultiplayerReliableStream','EtgMultiplayerMetaCoinRules','EtgMultiplayerTransport') |
     ForEach-Object { Read-Product $_ }
+if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
 $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($extracted -join "`n") + '}}'
 $units += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrossSessionCoinResetTests.cs'))
 $units = $units.TrimStart([char]0xFEFF)

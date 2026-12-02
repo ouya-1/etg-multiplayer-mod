@@ -158,15 +158,20 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize + RecordSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != Message
-                || data[6] != revision || data[7] != 0) return false;
-            int count = data[5];
-            if (count < 1 || count > MaxRecords || data.Length != HeaderSize + RecordSize * count) return false;
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize + RecordSize
+                || BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic || data[packetOffset + 4] != Message
+                || data[packetOffset + 6] != revision || data[packetOffset + 7] != 0) return false;
+            int count = data[packetOffset + 5];
+            if (count < 1 || count > MaxRecords || packetLength != HeaderSize + RecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
                 Record record;
-                if (!TryRead(data, i, out record) || !ValidRecord(record)) return false;
+                if (!TryReadRange(data, packetOffset, packetLength, i, out record) || !ValidRecord(record)) return false;
             }
             return true;
         }
@@ -175,28 +180,33 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, int index, out Record record)
         {
+            return TryReadRange(data, 0, data == null ? 0 : data.Length, index, out record);
+        }
+
+        private static bool TryReadRange(byte[] data, int packetOffset, int packetLength, int index, out Record record)
+        {
             record = new Record();
             if (data == null || index < 0) return false;
             int at = HeaderSize + index * RecordSize;
-            if (at + RecordSize > data.Length) return false;
-            record.id = BitConverter.ToUInt16(data, at);
-            record.slot = data[at + 2];
-            record.flags = data[at + 3];
-            record.pathHash = BitConverter.ToUInt32(data, at + 4);
-            record.clipHash = BitConverter.ToUInt32(data, at + 8);
-            record.clipIndex = BitConverter.ToUInt16(data, at + 12);
-            record.frame = data[at + 14];
-            record.generation = data[at + 15];
-            record.x = BitConverter.ToInt16(data, at + 16);
-            record.y = BitConverter.ToInt16(data, at + 18);
-            record.z = BitConverter.ToInt16(data, at + 20);
-            record.rotation = BitConverter.ToInt16(data, at + 22);
-            record.scaleX = BitConverter.ToInt16(data, at + 24);
-            record.scaleY = BitConverter.ToInt16(data, at + 26);
-            record.seq = BitConverter.ToUInt32(data, at + 28);
-            record.clipFps = ProjectileWire.ReadSingle(data, at + 32);
-            record.height = ProjectileWire.ReadSingle(data, at + 36);
-            record.emissivePower = ProjectileWire.ReadSingle(data, at + 40);
+            if (at + RecordSize > packetLength) return false;
+            record.id = BitConverter.ToUInt16(data, packetOffset + at);
+            record.slot = data[packetOffset + at + 2];
+            record.flags = data[packetOffset + at + 3];
+            record.pathHash = BitConverter.ToUInt32(data, packetOffset + at + 4);
+            record.clipHash = BitConverter.ToUInt32(data, packetOffset + at + 8);
+            record.clipIndex = BitConverter.ToUInt16(data, packetOffset + at + 12);
+            record.frame = data[packetOffset + at + 14];
+            record.generation = data[packetOffset + at + 15];
+            record.x = BitConverter.ToInt16(data, packetOffset + at + 16);
+            record.y = BitConverter.ToInt16(data, packetOffset + at + 18);
+            record.z = BitConverter.ToInt16(data, packetOffset + at + 20);
+            record.rotation = BitConverter.ToInt16(data, packetOffset + at + 22);
+            record.scaleX = BitConverter.ToInt16(data, packetOffset + at + 24);
+            record.scaleY = BitConverter.ToInt16(data, packetOffset + at + 26);
+            record.seq = BitConverter.ToUInt32(data, packetOffset + at + 28);
+            record.clipFps = ProjectileWire.ReadSingle(data, packetOffset + at + 32);
+            record.height = ProjectileWire.ReadSingle(data, packetOffset + at + 36);
+            record.emissivePower = ProjectileWire.ReadSingle(data, packetOffset + at + 40);
             return true;
         }
 

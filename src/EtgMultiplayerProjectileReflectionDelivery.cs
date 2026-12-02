@@ -25,12 +25,14 @@ namespace EtgMultiplayer
 
         public bool IsValid
         {
-            get
-            {
-                return WireSession != Guid.Empty && AuthorityIncarnation != Guid.Empty
-                    && Floor != 0 && Stream != Guid.Empty && Local.IsValid && Remote.IsValid
-                    && Local.Slot != Remote.Slot;
-            }
+            get { return ValidFields(WireSession, AuthorityIncarnation, Floor, Stream, Local, Remote); }
+        }
+
+        internal static bool ValidFields(Guid session, Guid authority, ushort floor, Guid stream,
+            ProjectileReflectionParticipant local, ProjectileReflectionParticipant remote)
+        {
+            return session != Guid.Empty && authority != Guid.Empty && floor != 0 && stream != Guid.Empty
+                && local.IsValid && remote.IsValid && local.Slot != remote.Slot;
         }
 
         public bool Contains(ProjectileReflectionLease lease)
@@ -67,6 +69,43 @@ namespace EtgMultiplayer
             internal ulong Sequence;
             internal uint Hash;
             internal byte[] Payload;
+        }
+
+        internal struct RouteFields
+        {
+            internal Guid Session, Branch, Authority, Stream;
+            internal ushort Floor;
+            internal ProjectileReflectionParticipant Local, Remote;
+
+            internal bool IsValid
+            {
+                get { return ProjectileReflectionDeliveryRoute.ValidFields(Session, Authority, Floor, Stream, Local, Remote); }
+            }
+
+            internal ProjectileReflectionDeliveryRoute ToRoute()
+            {
+                return new ProjectileReflectionDeliveryRoute(Session, Branch, Authority, Floor, Stream, Local, Remote);
+            }
+
+            internal bool IsReverseOf(ProjectileReflectionDeliveryRoute route)
+            {
+                return Session == route.WireSession && Branch == route.Branch && Authority == route.AuthorityIncarnation
+                    && Floor == route.Floor && Stream == route.Stream && Local.Equals(route.Remote) && Remote.Equals(route.Local);
+            }
+        }
+
+        internal static RouteFields ReadRouteFields(byte[] packet, int offset)
+        {
+            return new RouteFields { Session = EnvelopeCodec.ReadGuid(packet, offset),
+                Branch = EnvelopeCodec.ReadGuid(packet, offset + 16), Authority = EnvelopeCodec.ReadGuid(packet, offset + 32),
+                Floor = BitConverter.ToUInt16(packet, offset + 48), Stream = EnvelopeCodec.ReadGuid(packet, offset + 50),
+                Local = ReadParticipant(packet, offset + 66), Remote = ReadParticipant(packet, offset + 87) };
+        }
+
+        internal static ProjectileReflectionParticipant ReadParticipant(byte[] packet, int offset)
+        {
+            return new ProjectileReflectionParticipant(packet[offset], EnvelopeCodec.ReadGuid(packet, offset + 1),
+                BitConverter.ToUInt32(packet, offset + 17));
         }
 
         internal static void WriteParticipant(BinaryWriter writer, ProjectileReflectionParticipant value)
@@ -116,40 +155,41 @@ namespace EtgMultiplayer
         internal static bool TryRead(byte[] packet, out Frame frame)
         {
             frame = null;
-            if (packet == null || packet.Length < HeaderSize
-                || packet.Length > WireProtocol.MaxInnerPayload - WorldHeaderSize || packet[0] != PacketKind
-                || packet[1] != WireProtocol.Revision || packet[2] != Format
-                || (packet[3] != Data && packet[3] != Ack)) return false;
-            using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))
-            {
-                reader.BaseStream.Position = 4;
-                Guid session = new Guid(reader.ReadBytes(16)), branch = new Guid(reader.ReadBytes(16));
-                Guid authority = new Guid(reader.ReadBytes(16));
-                ushort floor = reader.ReadUInt16();
-                Guid stream = new Guid(reader.ReadBytes(16));
-                ProjectileReflectionDeliveryRoute route = new ProjectileReflectionDeliveryRoute(
-                    session, branch, authority, floor, stream,
-                    ReadParticipant(reader), ReadParticipant(reader));
-                ulong sequence = reader.ReadUInt64();
-                uint hash = reader.ReadUInt32();
-                int length = reader.ReadUInt16();
-                if (!route.IsValid || sequence == 0 || sequence == ulong.MaxValue || hash == 0
-                    || length != packet.Length - HeaderSize
-                    || (packet[3] == Data && length == 0) || (packet[3] == Ack && length != 0))
-                    return false;
-                byte[] payload = reader.ReadBytes(length);
-                if (packet[3] == Data && ProjectileReflectionObservationCodec.Hash(payload) != hash)
-                    return false;
-                frame = new Frame { Route = route, Kind = packet[3], Sequence = sequence,
-                    Hash = hash, Payload = payload };
-                return true;
-            }
+            RouteFields route;
+            ulong sequence;
+            uint hash;
+            if (packet == null || !TryReadHeader(packet, 0, packet.Length, out route, out sequence, out hash)) return false;
+            byte[] payload = new byte[packet.Length - HeaderSize];
+            Buffer.BlockCopy(packet, HeaderSize, payload, 0, payload.Length);
+            frame = new Frame { Route = route.ToRoute(), Kind = packet[3], Sequence = sequence, Hash = hash, Payload = payload };
+            return true;
         }
 
-        internal static bool Equal(byte[] left, byte[] right)
+        internal static bool TryReadHeader(byte[] packet, int offset, int length, out RouteFields route,
+            out ulong sequence, out uint hash)
         {
-            if (left == null || right == null || left.Length != right.Length) return false;
-            for (int i = 0; i < left.Length; i++) if (left[i] != right[i]) return false;
+            route = default(RouteFields);
+            sequence = 0;
+            hash = 0;
+            if (length < HeaderSize || length > WireProtocol.MaxInnerPayload - WorldHeaderSize
+                || packet[offset] != PacketKind || packet[offset + 1] != WireProtocol.Revision
+                || packet[offset + 2] != Format) return false;
+            byte kind = packet[offset + 3];
+            int payloadLength = length - HeaderSize;
+            if ((kind != Data && kind != Ack) || (kind == Data ? payloadLength == 0 : payloadLength != 0)
+                || BitConverter.ToUInt16(packet, offset + 124) != payloadLength) return false;
+            sequence = BitConverter.ToUInt64(packet, offset + 112);
+            hash = BitConverter.ToUInt32(packet, offset + 120);
+            if (sequence == 0 || sequence == ulong.MaxValue || hash == 0) return false;
+            route = ReadRouteFields(packet, offset + 4);
+            return route.IsValid && (kind == Ack
+                || ProjectileReflectionObservationCodec.Hash(packet, offset + HeaderSize, payloadLength) == hash);
+        }
+
+        internal static bool Equal(byte[] left, byte[] right, int rightOffset = 0)
+        {
+            if (left == null || right == null || left.Length != right.Length - rightOffset) return false;
+            for (int index = 0; index < left.Length; index++) if (left[index] != right[rightOffset + index]) return false;
             return true;
         }
     }
@@ -266,35 +306,54 @@ namespace EtgMultiplayer
         public bool Receive(byte[] packet, ProjectileReflectionParticipant authenticatedSource, out byte[] ack)
         {
             ack = null;
-            ProjectileReflectionDeliveryWire.Frame frame;
-            if (closed || !authenticatedSource.Equals(route.Remote)
-                || !ProjectileReflectionDeliveryWire.TryRead(packet, out frame)
-                || !frame.Route.Same(route.Reverse())) return false;
-            if (frame.Kind == ProjectileReflectionDeliveryWire.Ack)
+            ProjectileReflectionDeliveryWire.RouteFields inbound;
+            ulong sequence;
+            uint hash;
+            return TryReadInbound(packet, authenticatedSource, out inbound, out sequence, out hash)
+                && ReceiveValidated(packet, sequence, hash, out ack);
+        }
+
+        internal bool TryReadInbound(byte[] packet, ProjectileReflectionParticipant authenticatedSource,
+            out ProjectileReflectionDeliveryWire.RouteFields inbound, out ulong sequence, out uint hash)
+        {
+            inbound = default(ProjectileReflectionDeliveryWire.RouteFields);
+            sequence = 0;
+            hash = 0;
+            return !closed && authenticatedSource.Equals(route.Remote) && packet != null
+                && ProjectileReflectionDeliveryWire.TryReadHeader(packet, 0, packet.Length, out inbound, out sequence, out hash)
+                && inbound.IsReverseOf(route);
+        }
+
+        internal bool ReceiveValidated(byte[] packet, ulong sequence, uint hash, out byte[] ack)
+        {
+            ack = null;
+            if (packet[3] == ProjectileReflectionDeliveryWire.Ack)
             {
                 Outgoing item;
-                if (!outgoing.TryGetValue(frame.Sequence, out item) || item.Hash != frame.Hash) return false;
-                if (item.Sent) outgoing.Remove(frame.Sequence);
+                if (!outgoing.TryGetValue(sequence, out item) || item.Hash != hash) return false;
+                if (item.Sent) outgoing.Remove(sequence);
                 else if (item.Sending) item.DeferredAck = true;
                 else return false;
                 return true;
             }
             Incoming known;
-            if (retained.TryGetValue(frame.Sequence, out known))
+            if (retained.TryGetValue(sequence, out known))
             {
-                if (known.Hash != frame.Hash
-                    || !ProjectileReflectionDeliveryWire.Equal(known.Payload, frame.Payload)) return false;
+                if (known.Hash != hash
+                    || !ProjectileReflectionDeliveryWire.Equal(known.Payload, packet, ProjectileReflectionDeliveryWire.HeaderSize)) return false;
             }
             else
             {
-                if (frame.Sequence != nextReceive || incoming.Count >= Window) return false;
-                known = new Incoming { Sequence = frame.Sequence, Hash = frame.Hash, Payload = frame.Payload };
+                if (sequence != nextReceive || incoming.Count >= Window) return false;
+                byte[] payload = new byte[packet.Length - ProjectileReflectionDeliveryWire.HeaderSize];
+                Buffer.BlockCopy(packet, ProjectileReflectionDeliveryWire.HeaderSize, payload, 0, payload.Length);
+                known = new Incoming { Sequence = sequence, Hash = hash, Payload = payload };
                 retained.Add(known.Sequence, known);
                 incoming.Enqueue(known);
                 nextReceive++;
             }
             ack = ProjectileReflectionDeliveryWire.Encode(route, ProjectileReflectionDeliveryWire.Ack,
-                frame.Sequence, frame.Hash, null);
+                sequence, hash, null);
             return true;
         }
 

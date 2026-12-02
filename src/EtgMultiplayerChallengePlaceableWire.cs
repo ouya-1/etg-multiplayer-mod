@@ -77,21 +77,26 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < 12 || packet[4] != ChallengeRoomWire.Message || packet[5] != Kind
+            return ValidSlice(new PacketSlice(packet), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice packet, byte revision)
+        {
+            if (packet.Length < 12 || packet[4] != ChallengeRoomWire.Message || packet[5] != Kind
                 || packet[6] == 0 || packet[6] > MaxRecords || packet[7] != revision
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || BitConverter.ToUInt32(packet, 8) == 0
+                || packet.ReadUInt32(0) != WireProtocol.Magic || packet.ReadUInt32(8) == 0
                 || packet.Length != 12 + packet[6] * RecordSize) return false;
             for (int index = 0; index < packet[6]; index++)
             {
                 int offset = 12 + index * RecordSize;
-                if (BitConverter.ToUInt32(packet, offset) == 0 || BitConverter.ToUInt32(packet, offset + 8) == 0
+                if (packet.ReadUInt32(offset) == 0 || packet.ReadUInt32(offset + 8) == 0
                     || packet[offset + 16] < Flame || packet[offset + 16] > Hammer
                     || packet[offset + 17] < 1 || packet[offset + 17] > 3
                     || (packet[offset + 18] & ~7) != 0 || packet[offset + 19] > 3
-                    || (packet[offset + 16] == Hammer && BitConverter.ToUInt16(packet, offset + 52) == 0)) return false;
+                    || (packet[offset + 16] == Hammer && packet.ReadUInt16(offset + 52) == 0)) return false;
                 for (int position = offset + 28; position <= offset + 48; position += 4)
                 {
-                    float value = BitConverter.ToSingle(packet, position);
+                    float value = packet.ReadSingle(position);
                     if (float.IsNaN(value) || float.IsInfinity(value)) return false;
                 }
                 for (int reserved = offset + 54; reserved < offset + RecordSize; reserved++)

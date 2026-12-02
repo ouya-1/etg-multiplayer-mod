@@ -37,15 +37,20 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] packet, uint magic, byte revision, out CrestDoorEvent value)
         {
+            return TryReadSlice(new PacketSlice(packet), magic, revision, out value);
+        }
+
+        private static bool TryReadSlice(PacketSlice packet, uint magic, byte revision, out CrestDoorEvent value)
+        {
             value = new CrestDoorEvent();
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != magic
+            if (packet.Length != Size || packet.ReadUInt32(0) != magic
                 || packet[4] != 0x7D || packet[5] != 0 || packet[6] != 0 || packet[7] != revision
                 || packet[24] != 5 || packet[25] != EnvironmentKind || packet[26] != 1) return false;
             for (int i = 27; i < Size; i++) if (packet[i] != 0) return false;
-            value.Id = BitConverter.ToInt32(packet, 8);
-            value.Sequence = BitConverter.ToUInt32(packet, 12);
-            value.X = BitConverter.ToSingle(packet, 16);
-            value.Y = BitConverter.ToSingle(packet, 20);
+            value.Id = packet.ReadInt32(8);
+            value.Sequence = packet.ReadUInt32(12);
+            value.X = packet.ReadSingle(16);
+            value.Y = packet.ReadSingle(20);
             return value.Id > 0 && value.Sequence != 0
                 && !float.IsNaN(value.X) && !float.IsInfinity(value.X)
                 && !float.IsNaN(value.Y) && !float.IsInfinity(value.Y);
@@ -72,16 +77,22 @@ namespace EtgMultiplayer
         public static bool TryReadRequest(byte[] packet, uint magic, byte revision, byte senderSlot,
             out CrestDoorEvent value)
         {
+            return TryReadRequestSlice(new PacketSlice(packet), magic, revision, senderSlot, out value);
+        }
+
+        private static bool TryReadRequestSlice(PacketSlice packet, uint magic, byte revision, byte senderSlot,
+            out CrestDoorEvent value)
+        {
             value = new CrestDoorEvent();
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != magic
+            if (packet.Length != Size || packet.ReadUInt32(0) != magic
                 || packet[4] != 0x7D || packet[5] != senderSlot || packet[6] != 0
                 || packet[7] != revision || packet[24] != RequestStatus
                 || packet[25] != EnvironmentKind || packet[26] != senderSlot || senderSlot > 3) return false;
             for (int i = 27; i < Size; i++) if (packet[i] != 0) return false;
-            value.Id = BitConverter.ToInt32(packet, 8);
-            value.Sequence = BitConverter.ToUInt32(packet, 12);
-            value.X = BitConverter.ToSingle(packet, 16);
-            value.Y = BitConverter.ToSingle(packet, 20);
+            value.Id = packet.ReadInt32(8);
+            value.Sequence = packet.ReadUInt32(12);
+            value.X = packet.ReadSingle(16);
+            value.Y = packet.ReadSingle(20);
             return value.Id > 0 && value.Sequence != 0
                 && !float.IsNaN(value.X) && !float.IsInfinity(value.X)
                 && !float.IsNaN(value.Y) && !float.IsInfinity(value.Y);
@@ -97,15 +108,20 @@ namespace EtgMultiplayer
         // completed-state event and the client's request.
         public static bool IsCompletePacket(byte[] packet, uint magic, byte revision)
         {
-            if (packet == null || packet.Length != Size || BitConverter.ToUInt32(packet, 0) != magic
+            return IsCompletePacketSlice(new PacketSlice(packet), magic, revision);
+        }
+
+        internal static bool IsCompletePacketSlice(PacketSlice packet, uint magic, byte revision)
+        {
+            if (packet.Length != Size || packet.ReadUInt32(0) != magic
                 || packet[4] != 0x7D || packet[7] != revision) return false;
             if (packet[StatusOffset] == RequestStatus)
             {
                 CrestDoorEvent request;
-                return TryReadRequest(packet, magic, revision, packet[5], out request);
+                return TryReadRequestSlice(packet, magic, revision, packet[5], out request);
             }
             CrestDoorEvent state;
-            return TryRead(packet, magic, revision, out state);
+            return TryReadSlice(packet, magic, revision, out state);
         }
     }
 }

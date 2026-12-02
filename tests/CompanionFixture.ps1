@@ -13,7 +13,8 @@ function Export-CompanionFixtureProduct($Run, [string]$SourceDirectory, [string]
     $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
     $sources = @{}
     foreach ($file in @('EtgMultiplayerCompanions.cs', 'EtgMultiplayerCompanionsWire.cs',
-        'EtgMultiplayerProtocol.cs', 'EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs')) {
+        'EtgMultiplayerProtocol.cs', 'EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerProjectileWire.cs',
+        'EtgMultiplayerPacketSlice.cs')) {
         $sources[$file] = if ($SourceRevision) {
             $lines = @(& git -C (Split-Path -Parent $sourceRoot) show ($SourceRevision + ':src/' + $file))
             if ($LASTEXITCODE -ne 0) { throw "Cannot read source revision: $file" }
@@ -48,7 +49,8 @@ function Export-CompanionFixtureProduct($Run, [string]$SourceDirectory, [string]
     $product = Join-Path $Run.Scratch 'Product.cs'
     [IO.File]::WriteAllText($product, ($pieces -join "`n"))
     $paths.Add($product)
-    foreach ($file in @('EtgMultiplayerCompanionsWire.cs', 'EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs')) {
+    foreach ($file in @('EtgMultiplayerCompanionsWire.cs', 'EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs',
+        'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerPacketSlice.cs')) {
         $path = Join-Path $Run.Scratch $file
         [IO.File]::WriteAllText($path, $sources[$file])
         $paths.Add($path)

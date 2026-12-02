@@ -97,32 +97,37 @@ namespace EtgMultiplayer
 
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize || data.Length > WireProtocol.MaxInnerPayload)
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize || packetLength > WireProtocol.MaxInnerPayload)
                 return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != Message
-                || data[6] != 0 || data[7] != revision) return false;
-            int count = data[5];
-            if (count < 1 || count > MaxRecords || data.Length != HeaderSize + RecordSize * count)
+            if (BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic || data[packetOffset + 4] != Message
+                || data[packetOffset + 6] != 0 || data[packetOffset + 7] != revision) return false;
+            int count = data[packetOffset + 5];
+            if (count < 1 || count > MaxRecords || packetLength != HeaderSize + RecordSize * count)
                 return false;
             for (int index = 0; index < count; index++)
             {
                 int offset = HeaderSize + RecordSize * index;
-                if (data[offset + 2] < (byte)StatusCrystalKind.Freeze
-                    || data[offset + 2] > (byte)StatusCrystalKind.Cheese || data[offset + 3] >= 3
-                    || BitConverter.ToUInt32(data, offset + 4) == 0u
-                    || BitConverter.ToUInt32(data, offset + 8) == 0u
-                    || data[offset + 12] < (byte)StatusCrystalPhase.Attached
-                    || data[offset + 12] > (byte)StatusCrystalPhase.Gone
-                    || (data[offset + 13] & ~FlagMask) != 0) return false;
+                if (data[packetOffset + offset + 2] < (byte)StatusCrystalKind.Freeze
+                    || data[packetOffset + offset + 2] > (byte)StatusCrystalKind.Cheese || data[packetOffset + offset + 3] >= 3
+                    || BitConverter.ToUInt32(data, packetOffset + offset + 4) == 0u
+                    || BitConverter.ToUInt32(data, packetOffset + offset + 8) == 0u
+                    || data[packetOffset + offset + 12] < (byte)StatusCrystalPhase.Attached
+                    || data[packetOffset + offset + 12] > (byte)StatusCrystalPhase.Gone
+                    || (data[packetOffset + offset + 13] & ~FlagMask) != 0) return false;
                 for (int field = 20; field <= 60; field += 4)
                 {
-                    float value = BitConverter.ToSingle(data, offset + field);
+                    float value = BitConverter.ToSingle(data, packetOffset + offset + field);
                     if (float.IsNaN(value) || float.IsInfinity(value)) return false;
                 }
-                float rotationX = BitConverter.ToSingle(data, offset + 32);
-                float rotationY = BitConverter.ToSingle(data, offset + 36);
-                float rotationZ = BitConverter.ToSingle(data, offset + 40);
-                float rotationW = BitConverter.ToSingle(data, offset + 44);
+                float rotationX = BitConverter.ToSingle(data, packetOffset + offset + 32);
+                float rotationY = BitConverter.ToSingle(data, packetOffset + offset + 36);
+                float rotationZ = BitConverter.ToSingle(data, packetOffset + offset + 40);
+                float rotationW = BitConverter.ToSingle(data, packetOffset + offset + 44);
                 float norm = rotationX * rotationX + rotationY * rotationY
                     + rotationZ * rotationZ + rotationW * rotationW;
                 if (norm < 0.99f || norm > 1.01f) return false;

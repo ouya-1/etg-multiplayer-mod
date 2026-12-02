@@ -142,7 +142,7 @@ try {
     $revision = [int]$protocolType.GetField('Revision').GetRawConstantValue()
     $isWorld = $plugin.GetMethod('IsWorldPayload', [Reflection.BindingFlags]'Static,NonPublic')
     $scopeOf = $protocolType.GetMethod('ScopeOf', [Reflection.BindingFlags]'Static,Public')
-    $complete = $plugin.GetMethod('IsCompletePacket', [Reflection.BindingFlags]'Static,NonPublic')
+    $complete = $plugin.GetMethod('IsCompletePacket', [Reflection.BindingFlags]'Static,NonPublic', $null, [type[]]@([byte[]]), $null)
 
     $announceType = [byte]0x46
     $adoptType = [byte]0x47

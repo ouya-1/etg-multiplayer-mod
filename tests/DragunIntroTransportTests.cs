@@ -109,7 +109,9 @@ namespace EtgMultiplayer
         bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
         void Bind(int id, AIActor actor) { stubActors[id] = actor; enemyStates[id] = new EnemyState { actor = actor }; }
         bool TryGetBossChildrenActor(int id, out AIActor actor) { return stubActors.TryGetValue(id, out actor); }
-        void LogBoth(string text) { }
+        bool verboseLogs;
+        readonly List<string> logs = new List<string>();
+        void LogBoth(string text) { logs.Add(text); }
         // #92 G1: the near-death lane yields the fade while the 0xAF death view owns Pixelator.
         object bossDeathView;
         static int checks;
@@ -122,8 +124,48 @@ namespace EtgMultiplayer
         }
         static byte[] Packet(uint seq, ushort id = 0, bool end = false, int count = 0)
         { return DragunIntroWire.Encode(Frame(seq, id, end, count), ProtocolRevision)[0]; }
+        static void RunLogDiagnostics()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            Time.unscaledTime = 0f;
+            client.HandleDragunIntro(Packet(1));
+            client.dragunIntroApplyOk++;
+            client.LogDragunIntroApply();
+            Check(client.logs.Count == 0, "quiet omits normal Dragun success detail");
+            Time.unscaledTime = 1f;
+            client.dragunIntroApplyActorMissing++;
+            client.LogDragunIntroApply();
+            Check(client.logs.Count == 1 && client.logs[0].Contains("actorMissing=1"), "quiet reports first missing actor promptly");
+            Time.unscaledTime = 2f;
+            client.dragunIntroApplyResourceMissing++;
+            client.LogDragunIntroApply();
+            Check(client.logs.Count == 2 && client.logs[1].Contains("resourceMissing=1"), "quiet reports a new unresolved resource despite existing cadence");
+            client.dragunIntroApplyActorMissing++;
+            Time.unscaledTime = 11f;
+            client.LogDragunIntroApply();
+            Check(client.logs.Count == 2, "recurring same-kind failures remain bounded");
+            Time.unscaledTime = 12f;
+            client.LogDragunIntroApply();
+            Check(client.logs.Count == 3 && client.logs[2].Contains("actorMissing=2"), "changed failure totals are reported at the next window");
+            Time.unscaledTime = 22f;
+            client.LogDragunIntroApply();
+            Check(client.logs.Count == 3, "unchanged faults and ordinary success do not repeat");
+            client.ClearDragunIntroStreams();
+            client.HandleDragunIntro(Packet(1));
+            client.dragunIntroApplyActorMissing++;
+            client.LogDragunIntroApply();
+            Check(client.logs.Count == 4 && client.logs[3].Contains("actorMissing=1"), "new world reports first fault again");
+            client.verboseLogs = true;
+            Time.unscaledTime = 32f;
+            client.LogDragunIntroApply();
+            Check(client.logs.Count == 5, "verbose preserves periodic Dragun detail");
+            Time.unscaledTime = 0f;
+            Console.WriteLine("DRAGUN-QUIET checks=8 failures=0");
+        }
+
         static void Run()
         {
+            RunLogDiagnostics();
             var host = new EtgMultiplayerPlugin();
             var packets = DragunIntroWire.Encode(Frame(1, 0, false, 22), ProtocolRevision);
             host.PublishDragunIntroFrame(packets);

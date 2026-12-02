@@ -9,7 +9,7 @@ if (Test-Path -LiteralPath $output) { throw 'Output already exists' }
 $inputDirectory = Join-Path $output 'input'
 $null = New-Item -ItemType Directory -Path $inputDirectory
 $source = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerHostCheckpointState.cs'))
-$method = [regex]::Match($source, '(?s)        private static uint CheckpointLayoutHash\(\)\s*\{.*?\r?\n        \}').Value
+$method = [regex]::Match($source, '(?s)        private sealed class LayoutRoomText\s.*?private static uint CheckpointLayoutHash\(\)\s*\{.*?\r?\n        \}').Value
 if (-not $method) { throw 'Product CheckpointLayoutHash body missing' }
 $wrapper = "using System;`nusing System.Collections.Generic;`nusing System.Globalization;`nusing System.Text;`nusing Dungeonator;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $method + "`n} }`n"
 [IO.File]::WriteAllText((Join-Path $inputDirectory 'LayoutHashProduct.cs'), $wrapper, [Text.UTF8Encoding]::new($false))

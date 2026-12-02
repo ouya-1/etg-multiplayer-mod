@@ -70,10 +70,11 @@ Assert-True ($policy.Contains('Row(0xDB, ChannelId.State, DeliveryKind.Unreliabl
 Assert-True (-not $wireCode.Contains('0xD8') -and -not $wireCode.Contains('0xD9') -and
     -not $wireCode.Contains('0xDA')) 'channel does not reuse 0xD8/0xD9/0xDA'
 $wireVersion = [regex]::Match($protocol, 'public const byte Revision = (\d+);')
+$compatibility = [regex]::Match($protocol, 'public const int CompatibilityRevision = (\d+);')
 $pluginVersion = [regex]::Match($mod, 'public const string PluginVersion = "0\.(\d+)\.\d+";')
-Assert-True $wireVersion.Success 'protocol revision readable'
-Assert-True ($pluginVersion.Success -and $wireVersion.Success -and
-    $pluginVersion.Groups[1].Value -eq $wireVersion.Groups[1].Value) 'version badge generation follows protocol'
+Assert-True ($wireVersion.Success -and $wireVersion.Groups[1].Value -eq '255') 'wire revision remains 255'
+Assert-True ($pluginVersion.Success -and $compatibility.Success -and
+    $pluginVersion.Groups[1].Value -eq $compatibility.Groups[1].Value) 'version badge generation follows compatibility revision'
 
 # ---- B. 生产端读原生实例，不重建原生行为 ----
 Assert-True ($scarfCode.Contains('typeof(BlinkPassiveItem).GetField("m_scarf"')) 'reads the native private m_scarf'

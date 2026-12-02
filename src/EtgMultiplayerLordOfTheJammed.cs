@@ -87,8 +87,13 @@ namespace EtgMultiplayer
         // 完整性：定长 16、magic/类型/版本一致、保留位为 0。`epoch` **允许**为 0（见布局注释）。
         public static bool IsPulseShape(byte[] data, byte protocolRevision)
         {
-            if (data == null || data.Length != PulseSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            return IsPulseShapeSlice(new PacketSlice(data), protocolRevision);
+        }
+
+        internal static bool IsPulseShapeSlice(PacketSlice data, byte protocolRevision)
+        {
+            if (data.Length != PulseSize) return false;
+            if (data.ReadUInt32(0) != WireProtocol.Magic) return false;
             if (data[4] != MsgPulse || data[7] != protocolRevision) return false;
             if (data[14] != 0 || data[15] != 0) return false;
             return true;
@@ -98,13 +103,18 @@ namespace EtgMultiplayer
         // 发布值）、flags 无未知位、保留位为 0、均值有限且非负（NaN/负数都只能来自损坏的包）。
         public static bool IsStateShape(byte[] data, byte protocolRevision)
         {
-            if (data == null || data.Length != StateSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            return IsStateShapeSlice(new PacketSlice(data), protocolRevision);
+        }
+
+        internal static bool IsStateShapeSlice(PacketSlice data, byte protocolRevision)
+        {
+            if (data.Length != StateSize) return false;
+            if (data.ReadUInt32(0) != WireProtocol.Magic) return false;
             if (data[4] != MsgState || data[7] != protocolRevision) return false;
             if (data[5] == 0) return false;
             if ((data[6] & ~FlagMask) != 0) return false;
             if (data[14] != 0 || data[15] != 0) return false;
-            float mean = BitConverter.ToSingle(data, 16);
+            float mean = data.ReadSingle(16);
             if (float.IsNaN(mean) || float.IsInfinity(mean) || mean < 0f) return false;
             return true;
         }

@@ -157,7 +157,7 @@ try {
     $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     $extractor = Join-Path $project 'tools\extract_product_members.ps1'
     $roslyn = Join-Path $project 'tools\sync_audit\bin\Debug\net8.0'
-    $sourceNames = @('EtgMultiplayerCompanions.cs','EtgMultiplayerCompanionsWire.cs','EtgMultiplayerPlayerPresentation.cs')
+    $sourceNames = @('EtgMultiplayerCompanions.cs','EtgMultiplayerCompanionsWire.cs','EtgMultiplayerPlayerPresentation.cs','EtgMultiplayerPacketSlice.cs')
     # R13 兼容补齐：这四份文件走**整文件编译**（不经成员抽取）。闭包已用内存
     # `CSharpCompilation::GetDiagnostics`（LanguageVersion.CSharp5 / OutputKind.Exe /
     # 仅 mscorlib+System+System.Core）验过 errors=0 —— 不需要任何 stub，也不许用假的。
@@ -220,7 +220,7 @@ try {
     $fixtureText = [regex]::Replace($fixtureText, $pinPattern, "private const byte ProtocolRevision = $protocolRevision;")
     [IO.File]::WriteAllText((Join-Path $work 'OwnedPresentationTests.cs'), $fixtureText)
     # 编译副本也必须拿到 **before** 身份：只有 after 就形不成前后围栏，等于没绑。
-    foreach ($name in @('EtgMultiplayerCompanions.cs','EtgMultiplayerCompanionsWire.cs',
+    foreach ($name in @('EtgMultiplayerCompanions.cs','EtgMultiplayerCompanionsWire.cs','EtgMultiplayerPacketSlice.cs',
             'EtgMultiplayerPlayerPresentation.cs','EtgMultiplayerProtocol.cs','OwnedPresentationTests.cs')) {
         $candidate = Join-Path $work $name
         if (Test-Path -LiteralPath $candidate) {
@@ -307,8 +307,8 @@ try {
     $exe = Join-Path $work 'OwnedPresentationTests.exe'
     # `EtgMultiplayerProtocol.cs` 只进身份围栏、**不进编译集**：它依赖 ReliableTransactionReceiver 等
     # 一整片产品文件。真正的绑定是上面那次 pin 改写 —— fixture 拿到的就是刚从真实源读出来的值。
-    $sources = @('Product.cs','EtgMultiplayerCompanionsWire.cs','OwnedPresentationTests.cs') |
-        ForEach-Object { Join-Path $work $_ }
+    $sources = @('Product.cs','EtgMultiplayerCompanionsWire.cs','EtgMultiplayerPacketSlice.cs','OwnedPresentationTests.cs' |
+        ForEach-Object { Join-Path $work $_ }) + (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs')
     $framework = Split-Path -Parent $compiler
     $cscArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',"-out:$exe",
         "-r:$framework\System.dll","-r:$framework\System.Core.dll") + $sources
@@ -652,7 +652,7 @@ try {
         $after = @($fenceInputs | ForEach-Object { Get-Identity $_ })
         # **完整编译副本**进最终围栏：三个产品副本（含 Wire）、抽取器产物、fixture 副本 —— 一个不漏。
         if ($work) {
-            foreach ($name in @('EtgMultiplayerCompanions.cs','EtgMultiplayerCompanionsWire.cs',
+            foreach ($name in @('EtgMultiplayerCompanions.cs','EtgMultiplayerCompanionsWire.cs','EtgMultiplayerPacketSlice.cs',
                     'EtgMultiplayerPlayerPresentation.cs','Product.cs','OwnedPresentationTests.cs',
                     'EtgMultiplayerProtocol.cs')) {
                 $candidate = Join-Path $work $name

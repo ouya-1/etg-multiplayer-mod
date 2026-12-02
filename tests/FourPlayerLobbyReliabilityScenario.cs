@@ -30,26 +30,27 @@ public sealed partial class FourPlayerScenario
         if (!LobbyReliabilityTest && !NativeFoyerMenuTest) return;
         Harmony harmony = new Harmony("com.local.etg.multiplayer.fourtest.lobby-reliability");
         if (LobbyReliabilityTest)
-            harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("HandlePacket", Hidden),
+            harmony.Patch(HandlePacketMethod(),
                 prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("FaultLobbyReliabilityPacket")));
         harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("SendTo", Hidden),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("ObserveLobbyReliabilitySend")));
     }
 
-    public static bool FaultLobbyReliabilityPacket(byte[] data, PeerHandle from)
+    public static bool FaultLobbyReliabilityPacket(byte[] data, int offset, int count, PeerHandle from)
     {
         FourPlayerScenario test = activeScenario;
-        if (test == null || test.mod == null || test.reliabilitySynthetic || data == null
-            || data.Length < 8 || !test.Field<PeerHandle>("manualPeer").Equals(from)) return true;
-        if (test.role == "C" && data[4] == 0xA6)
+        if (test == null || test.mod == null || test.reliabilitySynthetic || !HasPacketBytes(data, offset, count, 8)
+            || !test.Field<PeerHandle>("manualPeer").Equals(from)) return true;
+        byte type = data[offset + 4];
+        if (test.role == "C" && type == 0xA6)
         {
             test.reliabilitySnapshotsDropped++;
             return false;
         }
-        if (data[4] == 0xAB && data[6] == 0)
+        if (type == 0xAB && data[offset + 6] == 0)
         {
             test.reliabilityKicksSeen++;
-            test.reliabilityLastRemoval = (byte[])data.Clone();
+            test.reliabilityLastRemoval = Subarray(data, offset, count);
             if (test.role == "D")
             {
                 test.reliabilityKicksDropped++;
@@ -57,10 +58,10 @@ public sealed partial class FourPlayerScenario
                 return false;
             }
         }
-        if (data[4] == 0x08 && data[6] == 5)
+        if (type == 0x08 && data[offset + 6] == 5)
         {
             test.reliabilityRejectsSeen++;
-            test.reliabilityLastRemoval = (byte[])data.Clone();
+            test.reliabilityLastRemoval = Subarray(data, offset, count);
             if (test.role == "D" && test.reliabilityRejectsSeen == 1)
             {
                 test.Log("TEST DROP first explicit removed rejection for D");
@@ -111,7 +112,7 @@ public sealed partial class FourPlayerScenario
     private void InjectReliabilityPacket(byte[] packet, PeerHandle from)
     {
         reliabilitySynthetic = true;
-        try { InvokeWith("HandlePacket", packet, from); }
+        try { InvokeHandlePacket(packet, from); }
         finally { reliabilitySynthetic = false; }
     }
 
@@ -165,7 +166,7 @@ public sealed partial class FourPlayerScenario
         float before = Field<float>("lobbyBroadcastAt");
         reliabilityReplyTarget = from;
         reliabilityInjecting = true;
-        try { InvokeWith("HandlePacket", packet, from); }
+        try { InvokeHandlePacket(packet, from); }
         finally { reliabilityInjecting = false; }
         if (Field<float>("lobbyBroadcastAt") != before) reliabilityTimerChanged = true;
         reliabilityRequests++;
@@ -183,8 +184,8 @@ public sealed partial class FourPlayerScenario
         if (failed) yield break;
         PeerHandle bHandle = Value<PeerHandle>(b, "handle"), dHandle = Value<PeerHandle>(d, "handle");
         byte[] bPacket = ReliabilityReady(1, 42), dPacket = ReliabilityReady(3, 42);
-        InvokeWith("HandlePacket", bPacket, bHandle);
-        InvokeWith("HandlePacket", dPacket, dHandle);
+        InvokeHandlePacket(bPacket, bHandle);
+        InvokeHandlePacket(dPacket, dHandle);
         Check(Field<uint[]>("lobbyAcknowledgedRequests")[1] == 42
             && Field<uint[]>("lobbyAcknowledgedRequests")[3] == 42,
             "each requester establishes an acknowledged sequence");

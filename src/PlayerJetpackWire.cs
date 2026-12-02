@@ -45,23 +45,28 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || packet[6] != revision || (packet[7] & ~3) != 0) return false;
-            if ((packet[7] & Present) == 0)
-                return packet.Length == HeaderSize && packet[7] == 0 && BitConverter.ToUInt32(packet, 16) == 0;
-            if (packet.Length != StateSize || BitConverter.ToUInt32(packet, 16) == 0) return false;
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 4] != Message || packet[start + 5] > 3 || packet[start + 6] != revision || (packet[start + 7] & ~3) != 0) return false;
+            if ((packet[start + 7] & Present) == 0)
+                return packetLength == HeaderSize && packet[start + 7] == 0 && BitConverter.ToUInt32(packet, start + 16) == 0;
+            if (packetLength != StateSize || BitConverter.ToUInt32(packet, start + 16) == 0) return false;
             for (int index = 0; index < PartCount; index++)
             {
                 int offset = HeaderSize + index * PartSize;
-                if (packet[offset + 2] > 31 || (packet[offset + 3] & ~15) != 0) return false;
-                int sprite = BitConverter.ToUInt16(packet, offset);
+                if (packet[start + offset + 2] > 31 || (packet[start + offset + 3] & ~15) != 0) return false;
+                int sprite = BitConverter.ToUInt16(packet, start + offset);
                 if (index == 0 ? sprite != 438 && sprite != 439 : index == 1 ? sprite < 36 || sprite > 39 : sprite < 37 || sprite > 40) return false;
-                short clip = BitConverter.ToInt16(packet, offset + 72), frame = BitConverter.ToInt16(packet, offset + 74);
+                short clip = BitConverter.ToInt16(packet, start + offset + 72), frame = BitConverter.ToInt16(packet, start + offset + 74);
                 if (clip < -1 || frame < -1 || (clip == -1) != (frame == -1) || (clip >= 0 && frame >= (index == 0 ? 2 : 4))) return false;
                 for (int field = 12; field <= 68; field += 4)
                 {
                     if (field == 64) continue;
-                    float value = BitConverter.ToSingle(packet, offset + field);
+                    float value = BitConverter.ToSingle(packet, start + offset + field);
                     if (float.IsNaN(value) || float.IsInfinity(value)) return false;
                 }
             }

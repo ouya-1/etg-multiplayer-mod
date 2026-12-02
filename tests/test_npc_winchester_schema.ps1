@@ -307,7 +307,7 @@ try {
     $currency = Type-Text ([IO.File]::ReadAllText((Join-Path $native 'ShopItemController.cs'))) 'ShopCurrencyType'
     $supportFiles.Add((Write-Scratch 'ShopEnums.cs' ('namespace Dungeonator { public class DungeonData { ' + $direction +
         '}} public class ShopItemController { ' + $currency + '}')))
-    $wholeSources = @('src/NpcTradeLedger.cs', 'src/EtgMultiplayerMeterWire.cs')
+    $wholeSources = @('src/NpcTradeLedger.cs', 'src/EtgMultiplayerMeterWire.cs', 'src/EtgMultiplayerProjectileWire.cs')
     foreach ($legacy in $report.historicalWriters) {
         $unit = Product-Unit $legacy.version $legacy.commit
         $namespace = 'EtgMultiplayerLegacy' + $legacy.version

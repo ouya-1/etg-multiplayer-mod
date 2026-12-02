@@ -50,13 +50,13 @@ function Invoke-Suite([string]$label, [string]$replaceName = '', [string]$replac
 $result = Invoke-Suite 'baseline'
 $result.output | Write-Output
 if ($result.exit -ne 0 -or $result.failures -ne 0 -or $result.checks -lt 1) { throw "Charge regression failed: $run" }
-$managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
-if ($GameDirectory) { $managed = Join-Path $GameDirectory 'EtG_Data\Managed' }
+if (!$GameDirectory) { $GameDirectory = Split-Path -Parent $project }
+$managed = Join-Path $GameDirectory 'EtG_Data\Managed'
 $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll', 'UnityEngine.dll', 'UnityEngine.CoreModule.dll',
     'UnityEngine.PhysicsModule.dll', 'UnityEngine.Physics2DModule.dll') |
     ForEach-Object { '-r:' + (Join-Path $managed $_) }
-$references += '-r:' + (Join-Path (Split-Path -Parent $project) 'BepInEx\core\0Harmony.dll')
+$references += '-r:' + (Join-Path $GameDirectory 'BepInEx\core\0Harmony.dll')
 $apiManifest = @($references | ForEach-Object {
     $path = $_.Substring(3)
     [pscustomobject]@{ source=$path }
@@ -86,8 +86,8 @@ $mutations = @(
     @{Name='clone-animator'; File='EtgMultiplayerBeholsterCharge.cs'; Before='go.layer = template.source.gameObject.layer;'; After='go.AddComponent<tk2dSpriteAnimator>(); go.layer = template.source.gameObject.layer;'; Expected='FAIL visual has no native behavior or collision'},
     @{Name='frozen-parent'; File='EtgMultiplayerBeholsterCharge.cs'; Before='view.sprites[part.Id] = sprite;'; After='sprite.transform.parent = actor.transform; view.sprites[part.Id] = sprite;'; Expected='FAIL charge independent of frozen enemy tree'},
     @{Name='auto-collider'; File='EtgMultiplayerBeholsterCharge.cs'; Before='|| ChargeCreatesCollider(collection.spriteDefinitions[part.Frame])'; After=''; Expected='FAIL collision-bearing resource rejected before sprite creation'},
-    @{Name='cannon-flash-kind'; File='EtgMultiplayerBeholsterChargeWire.cs'; Before=' && sprite.Kind != CannonEyeFlash'; After=''; Expected='FAIL cannon both native eye pools captured'},
-    @{Name='cannon-loop-kind'; File='EtgMultiplayerBeholsterChargeWire.cs'; Before=' && sprite.Kind != CannonEyeLoop'; After=''; Expected='FAIL cannon both native eye pools captured'},
+    @{Name='cannon-flash-kind'; File='EtgMultiplayerBeholsterChargeWire.cs'; Before=' || kind == CannonEyeFlash'; After=''; Expected='FAIL cannon both native eye pools captured'},
+    @{Name='cannon-loop-kind'; File='EtgMultiplayerBeholsterChargeWire.cs'; Before='|| kind == CannonEyeLoop '; After=''; Expected='FAIL cannon both native eye pools captured'},
     @{Name='cannon-no-catchup'; File='EtgMultiplayerBeholsterCharge.cs'; Before='TrackCannonbalrogEyeOwners();'; After=''; Expected='FAIL cannon pre-enrollment native event catches up'},
     @{Name='cannon-skip-flash'; File='EtgMultiplayerBeholsterCharge.cs'; Before='DiscoverChargeSources(owner, owner.cannonEyeFlashPool, BeholsterChargeWire.CannonEyeFlash);'; After=''; Expected='FAIL cannon both native eye pools captured'},
     @{Name='cannon-skip-loop'; File='EtgMultiplayerBeholsterCharge.cs'; Before='DiscoverChargeSources(owner, owner.cannonEyeLoopPool, BeholsterChargeWire.CannonEyeLoop);'; After=''; Expected='FAIL cannon both native eye pools captured'},

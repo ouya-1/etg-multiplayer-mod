@@ -39,7 +39,7 @@ try {
     foreach ($node in $omit | Sort-Object {$_.Span.Start} -Descending) { $stubs = $stubs.Remove($node.Span.Start, $node.Span.Length) }
     $path = Join-Path $run.Scratch Boundaries.cs
     [IO.File]::WriteAllText($path, $stubs); $files += $path
-    foreach ($name in 'CompatCatalogHello','CompatPickups','CompatWireMap','Protocol','ReliableStream','Playout','SampleHistory','CompanionsWire','BabyDragunWire','BabyDragun','PlayerItemPoofWire') {
+    foreach ($name in 'CompatCatalogHello','CompatPickups','CompatWireMap','Protocol','ReliableStream','Playout','SampleHistory','CompanionsWire','BabyDragunWire','BabyDragun','PlayerItemPoofWire','ProjectileWire') {
         $file = "EtgMultiplayer$name.cs"; $path = Join-Path $run.Scratch $file
         [IO.File]::WriteAllText($path, (Read-Product $file)); $files += $path
     }

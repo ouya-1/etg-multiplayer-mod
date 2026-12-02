@@ -39,6 +39,10 @@ $methods = @('PublishPastScene', 'SendPastSceneStates') | ForEach-Object {
     if ($found.Count -ne 1) { throw "Expected one method: $name" }
     $found[0].ToFullString()
 }
+$methods += @($root.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    $_.Declaration.Variables.Identifier.ValueText -ccontains 'pastSceneSendIds'
+} | ForEach-Object ToFullString)
 
 $productSlice = Join-Path $output 'PastSceneSendSlice.cs'
 [IO.File]::WriteAllText($productSlice,

@@ -129,6 +129,7 @@ $compileLog = Join-Path $out 'compile.log'
 $cscArgs = @('-nologo', '-codepage:65001', '-langversion:5', '-target:exe',
     '-main:EtgMultiplayer.V04RetransmitMain', ('-out:' + $exe), $fixturePath, $productPath,
     (Join-Path $srcRoot 'EtgMultiplayerChestCarryWire.cs'), (Join-Path $srcRoot 'EtgMultiplayerProtocol.cs'),
+    (Join-Path $srcRoot 'EtgMultiplayerPacketSlice.cs'),
     (Join-Path $srcRoot 'EtgMultiplayerReliableStream.cs'))
 $compileOutput = & $csc @cscArgs 2>&1 | Out-String
 Set-Content -LiteralPath $compileLog -Value $compileOutput -Encoding utf8

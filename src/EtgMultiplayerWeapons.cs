@@ -208,6 +208,7 @@ namespace EtgMultiplayer
 
         private void LogRemoteGun(int slot, Peer peer, string reason)
         {
+            if (!verboseLogs) return;
             float last;
             if (remoteGunLogAt.TryGetValue(slot, out last) && Time.unscaledTime - last < RemoteGunLogSeconds) return;
             remoteGunLogAt[slot] = Time.unscaledTime;
@@ -586,8 +587,8 @@ namespace EtgMultiplayer
             }
             if (secondaryPresent) secondaryPresenceSamples++;
             ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 1, gunId);
-            Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(spriteId, 0, 65535)), 0, pkt, WeaponFooterOffset + 3, 2);
-            Array.Copy(BitConverter.GetBytes(angle), 0, pkt, WeaponFooterOffset + 5, 2);
+            ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 3, (ushort)Mathf.Clamp(spriteId, 0, 65535));
+            ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 5, angle);
             // bit6 = LifeOrb soul level (lifeOrbStateBits; see the GUN_STATE_FLAGS table above the
             // field's declaration in the lane #229 block).  An older receiver only masks 16|32 and
             // reads bit6 as "no soul"; an older sender leaves it clear.
@@ -603,7 +604,7 @@ namespace EtgMultiplayer
             WriteQuantised(pkt, WeaponFooterOffset + 8, handOffset.x);
             WriteQuantised(pkt, WeaponFooterOffset + 10, handOffset.y);
             pkt[WeaponPhaseOffset] = phase;
-            Array.Copy(BitConverter.GetBytes(localOperationId), 0, pkt, WeaponPhaseOffset + 1, 2);
+            ProjectileWire.WriteUInt16(pkt, WeaponPhaseOffset + 1, localOperationId);
             pkt[WeaponPhaseOffset + 3] = phaseFlags;
             // The secondary block is cleared even though the pose buffer is new: an unchanged
             // buffer must never resurrect a pair the shooter already broke.
@@ -611,13 +612,13 @@ namespace EtgMultiplayer
             if (secondaryPresent)
             {
                 pkt[WeaponSecondaryOffset] = 1;
-                Array.Copy(BitConverter.GetBytes(secondarySpriteId), 0, pkt, WeaponSecondaryOffset + 1, 2);
-                Array.Copy(BitConverter.GetBytes(secondaryAngle), 0, pkt, WeaponSecondaryOffset + 3, 2);
+                ProjectileWire.WriteUInt16(pkt, WeaponSecondaryOffset + 1, secondarySpriteId);
+                ProjectileWire.WriteUInt16(pkt, WeaponSecondaryOffset + 3, secondaryAngle);
                 pkt[WeaponSecondaryOffset + 5] = secondaryState;
                 WriteQuantised(pkt, WeaponSecondaryOffset + 6, secondaryHandOffset.x);
                 WriteQuantised(pkt, WeaponSecondaryOffset + 8, secondaryHandOffset.y);
                 pkt[WeaponSecondaryOffset + 10] = secondaryPhase;
-                Array.Copy(BitConverter.GetBytes(localSecondaryOperationId), 0, pkt, WeaponSecondaryOffset + 11, 2);
+                ProjectileWire.WriteUInt16(pkt, WeaponSecondaryOffset + 11, localSecondaryOperationId);
                 pkt[WeaponSecondaryOffset + 13] = secondaryPhaseFlags;
             }
             // A descriptor rides the same equipment change that starts a new gun: the receiver
@@ -814,7 +815,7 @@ namespace EtgMultiplayer
         private static void WriteQuantised(byte[] pkt, int offset, float value)
         {
             int quantised = Mathf.Clamp(Mathf.RoundToInt(value * HandOffsetScale), -32768, 32767);
-            Array.Copy(BitConverter.GetBytes((short)quantised), 0, pkt, offset, 2);
+            ProjectileWire.WriteUInt16(pkt, offset, unchecked((ushort)quantised));
         }
 
         private static float ReadQuantised(byte[] data, int offset)
@@ -931,7 +932,7 @@ namespace EtgMultiplayer
         private byte[] BuildWeaponDescriptor()
         {
             byte[] pkt = new byte[WeaponDescriptorSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgWeaponDescriptor;
             pkt[5] = mySlot;
             pkt[6] = ProtocolRevision;
@@ -1003,19 +1004,19 @@ namespace EtgMultiplayer
             }
             catch (Exception) { }
             pkt[7] = gunId == NoRemoteGun ? WeaponDescriptorKindEmpty : WeaponDescriptorKindGun;
-            Array.Copy(BitConverter.GetBytes(localEquipmentRevision), 0, pkt, 8, 2);
-            Array.Copy(BitConverter.GetBytes(gunId), 0, pkt, 10, 2);
-            Array.Copy(BitConverter.GetBytes(baseSprite), 0, pkt, 12, 2);
-            Array.Copy(BitConverter.GetBytes(collectionHash), 0, pkt, 14, 2);
-            Array.Copy(BitConverter.GetBytes(contentHash), 0, pkt, 16, 2);
+            ProjectileWire.WriteUInt16(pkt, 8, localEquipmentRevision);
+            ProjectileWire.WriteUInt16(pkt, 10, gunId);
+            ProjectileWire.WriteUInt16(pkt, 12, baseSprite);
+            ProjectileWire.WriteUInt16(pkt, 14, collectionHash);
+            ProjectileWire.WriteUInt16(pkt, 16, contentHash);
             WriteQuantised(pkt, 18, hand.x);
             WriteQuantised(pkt, 20, hand.y);
             WriteQuantised(pkt, 22, muzzle.x);
             WriteQuantised(pkt, 24, muzzle.y);
             pkt[26] = (byte)clipCount;
             pkt[27] = variant;
-            Array.Copy(BitConverter.GetBytes((uint)(Time.unscaledTime * 1000f)), 0, pkt, 28, 4);
-            BitConverter.GetBytes(IsClient ? myFloor : hostFloorCounter).CopyTo(pkt, 32);
+            ProjectileWire.WriteUInt32(pkt, 28, (uint)(Time.unscaledTime * 1000f));
+            ProjectileWire.WriteUInt32(pkt, 32, unchecked((uint)(IsClient ? myFloor : hostFloorCounter)));
             // protocol 18: the binding this process's datagrams actually carry.  The
             // `localOriginBinding` *field* is written only by the client's slot assignment
             // (src/EtgMultiplayerSession.cs:186), so on a host it is 0 for the whole run
@@ -1024,13 +1025,13 @@ namespace EtgMultiplayer
             // The envelope these descriptors ride already uses LocalOriginBinding()
             // (src/EtgMultiplayerWorld.cs:468, :478), and on a client that method returns the very same
             // field, so naming it here changes nothing on the client and fixes the host.
-            BitConverter.GetBytes(LocalOriginBinding()).CopyTo(pkt, 36);
+            ProjectileWire.WriteUInt32(pkt, 36, LocalOriginBinding());
             // #225: append-only secondary identity block.  An absent pair is the sentinel gun id plus
             // an all-zero tail, so a receiver that reused a record's bytes cannot see a stale pair.
-            Array.Copy(BitConverter.GetBytes(secondaryGunId), 0, pkt, 40, 2);
-            Array.Copy(BitConverter.GetBytes(secondaryBaseSprite), 0, pkt, 42, 2);
-            Array.Copy(BitConverter.GetBytes(secondaryCollectionHash), 0, pkt, 44, 2);
-            Array.Copy(BitConverter.GetBytes(secondaryContentHash), 0, pkt, 46, 2);
+            ProjectileWire.WriteUInt16(pkt, 40, secondaryGunId);
+            ProjectileWire.WriteUInt16(pkt, 42, secondaryBaseSprite);
+            ProjectileWire.WriteUInt16(pkt, 44, secondaryCollectionHash);
+            ProjectileWire.WriteUInt16(pkt, 46, secondaryContentHash);
             WriteQuantised(pkt, 48, secondaryHand.x);
             WriteQuantised(pkt, 50, secondaryHand.y);
             WriteQuantised(pkt, 52, secondaryMuzzle.x);
@@ -1042,7 +1043,7 @@ namespace EtgMultiplayer
                 && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 8) == localEquipmentRevision)
             {
                 if (++localEquipmentRevision == 0) localEquipmentRevision++;
-                BitConverter.GetBytes(localEquipmentRevision).CopyTo(pkt, 8);
+                ProjectileWire.WriteUInt16(pkt, 8, localEquipmentRevision);
             }
             lastBuiltWeaponDescriptor = (byte[])pkt.Clone();
             return pkt;
@@ -1244,12 +1245,12 @@ namespace EtgMultiplayer
             if (peer == null || Time.unscaledTime - peer.lastDescriptorRequestAt < 1f) return;
             peer.lastDescriptorRequestAt = Time.unscaledTime;
             byte[] pkt = new byte[12];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgWeaponDescriptorRequest;
             pkt[5] = (byte)peer.assignedSlot;
             pkt[6] = ProtocolRevision;
             pkt[7] = 1;                                     // reason: a gun is present without a descriptor
-            Array.Copy(BitConverter.GetBytes(localEquipmentRevision), 0, pkt, 8, 2);
+            ProjectileWire.WriteUInt16(pkt, 8, localEquipmentRevision);
             BroadcastWorldPacket(pkt);
             descriptorRequestsSent++;
         }

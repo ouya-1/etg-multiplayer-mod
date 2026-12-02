@@ -117,13 +117,15 @@ namespace EtgMultiplayer
         private void ResetHostHitBudget() { }
         private void AllocMarkTail() { }
         private void TickLog(float dt) { profileClock.Seconds += logTailMs / 1000.0; Process.CpuMs += logTailMs; }
+        private void TickFileLog(float dt) { }
+        private void SyncUiLanguageState() { }
         private void AllocFrameEnd() { allocEnds++; profileClock.Seconds += allocTailMs / 1000.0; Process.CpuMs += allocTailMs; }
         private void TickNativeSessionExit() { profileClock.Seconds += resetTailMs / 1000.0; Process.CpuMs += resetTailMs; }
         private void TickNativeSessionExitTeardown() { }
         private void TickPeerMaintenance(float dt) { }
         private void TickSend(float dt) { }
         private double beginSeconds = 5.0;
-        private bool profileEnabled = true, perfReportAlways, perfCpuBaselineValid, perfLastFrameCpuValid;
+        private bool profileEnabled = true, perfReportAlways, perfCpuBaselineValid, perfLastFrameCpuValid, verboseLogs = true;
         private Process perfProcess;
         private TimeSpan perfLastCpu;
         private int perfLastGc0, perfLastFrameGc0;
@@ -506,6 +508,17 @@ namespace EtgMultiplayer
             probe.GhostTicks(0.016f); probe.ReportGhostProfile();
             Check(probe.logs.FindLast(line => line.StartsWith("PROFILE   ghostParts:"))
                 .Contains("companions[n=1 total=1.000ms max=1.000ms"), "new ghost window excludes previous peaks");
+
+            probe = Fresh(false); probe.verboseLogs = false; probe.Begin(7.2, 0, 0);
+            int combatFrame = Time.frameCount;
+            probe.ProfileCombatBegin(); probe.profileClock.Seconds += 0.004;
+            probe.ProfileCombatMark(CombatProfilePart.Core);
+            probe.ProfileMark("combat"); probe.End(false); probe.Begin(25, 0, 0);
+            probe.End(false); probe.Begin(10010, 0, 0);
+            Check(probe.logs.FindAll(line => line.StartsWith("PROFILE   combat-part")).Count == 1
+                && probe.logs.Contains("PROFILE   combat-parts(name,n,totalMs,maxMs,peakFrame): core,1,4.000,4.000," + combatFrame),
+                "quiet profiler window emits the packed combat report");
+            Check(probe.combatProfileCount[(int)CombatProfilePart.Core] == 0, "quiet report resets the combat window");
             probe = Fresh(true); probe.UpdateEntry(7.2, 0, 0);
             probe.Work(1, "world"); probe.ProductionUpdateTail(0.0072f, probe.beginSeconds);
             probe.preludeMs = 180; probe.UpdateEntry(7.2, 3, 0);

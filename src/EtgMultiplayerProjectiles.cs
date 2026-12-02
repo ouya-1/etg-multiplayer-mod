@@ -262,6 +262,8 @@ namespace EtgMultiplayer
             public Projectile reflectionLeaseProjectile;
             public float reflectionLeaseAttemptAt;
             public bool reflectionLeaseRetired;
+            public bool? reflectionLeaseNativeSource;
+            public float reflectionLeaseDemandUntil;
             public float lastPacket;
             // Review P1-06/P2-10: dangerous-projectile creation and terminal
             // latency are measured per replica, not inferred from a queue.
@@ -356,6 +358,8 @@ namespace EtgMultiplayer
             state.reflectionLeaseProjectile = null;
             state.reflectionLeaseAttemptAt = 0f;
             state.reflectionLeaseRetired = false;
+            state.reflectionLeaseNativeSource = null;
+            state.reflectionLeaseDemandUntil = 0f;
             state.lastPacket = 0f;
             state.receivedAt = 0f;
             state.createdAt = 0f;
@@ -894,6 +898,7 @@ namespace EtgMultiplayer
         // 出现的（宁可多一发），但它与 `misses>0` 一起说明"主机那份在客户端看不见"，要单独记账。
         private void LogTrapAuthority()
         {
+            if (!verboseLogs) return;
             if (!sessionStarted) return;
             if (Time.unscaledTime - trapAuthorityLogAt < 2f) return;
             if (hostTrapShots == 0 && clientTrapSuppressed == 0 && clientTrapReplicas == 0

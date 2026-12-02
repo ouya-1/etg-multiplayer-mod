@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1')
 $PSNativeCommandUseErrorActionPreference = $false
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 if (-not $SourceDirectory) { $SourceDirectory = $project }
@@ -216,7 +217,7 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     $transportNames = @('TransportState','ChannelId','SendResult','ReceiveResult','DeliveryKind',
         'TransportSendPolicy','DisconnectReason','ReceivedPacket','ITransport')
     $hasReadyBatch = @($transportRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InterfaceDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IReadySendBatch' }).Count -gt 0
-    if ($hasReadyBatch) { $transportNames += 'SteamSocketSend','IReadySendBatch' }
+    if ($hasReadyBatch) { $transportNames += 'SteamSocketSend','IReadySendBatch','IPeerCongestionProbe' }
     $transportTypes = foreach ($name in $transportNames) {
         $nodes = @($transportRoot.DescendantNodes() | Where-Object {
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
@@ -229,7 +230,7 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
         (Member 'EtgMultiplayerWorld.cs' $name).ToString()
     }
     $members += (Member 'EtgMultiplayerPlayerShotLease.cs' 'PlayerShotPeer').ToString()
-    $sendMethods = @('SendTo','TrySendTo','InnerTypeOf','ChannelIdOf','BroadcastPacket')
+    $sendMethods = @('SendTo','TrySendTo','ChannelIdOf','BroadcastPacket')
     if ($hasReadyBatch) {
         $sendMethods += 'RejectSendTo','CompleteSendTo','SubmitReadySends'
         $members += 'private long sendNotAttempted; private readonly SteamSocketSend[] broadcastSends = new SteamSocketSend[MaxPeers];'
@@ -237,6 +238,7 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     foreach ($name in $sendMethods) {
         $members += (Member 'EtgMultiplayerMod.cs' $name).ToString()
     }
+    $members += @(Get-FixtureInnerTypeOverloads (Syntax (Product 'EtgMultiplayerMod.cs')) | ForEach-Object { $_.ToString() })
     $complete = Member 'EtgMultiplayerMod.cs' 'IsCompletePacket'
     $completeSections = foreach ($label in @('InstantSlowWire.Message','MsgIdentity','MsgWorldEnvelope')) {
         $sections = @($complete.DescendantNodes() | Where-Object {
@@ -287,7 +289,10 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
         Copy-Item -LiteralPath $source -Destination (Join-Path $scratch $name) -Force
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $arguments = @('-nologo', '-utf8output', '-langversion:5', "-out:$exe") +
+    $poofWire = if ((Member 'EtgMultiplayerMod.cs' 'BroadcastPacket').ToString().Contains('EnemyTransmogrifyWire')) {
+        @(Generated 'EnemyTransmogrifyWire.cs' (Product 'EtgMultiplayerEnemyTransmogrifyWire.cs'))
+    } else { @() }
+    $arguments = @('-nologo', '-utf8output', '-langversion:5', "-out:$exe") + $poofWire +
         @($references | ForEach-Object { "-reference:$_" }) + @("-reference:$harmony", $fixturePath, $wire, $slow,
             $identity,
             $protocol, $entry, $composition, $announcements, $policy, $transport, $gunSoulWire)
@@ -296,6 +301,7 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     if ($result.compileExit -ne 0) { throw 'Compilation failed.' }
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $exe; $start.WorkingDirectory = $scratch; $start.UseShellExecute = $false
+    if ($Control -eq 'Current' -and -not $SourceRevision -and $Mutation -eq 'None') { $start.ArgumentList.Add('--allocation') }
     $start.CreateNoWindow = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8; $start.StandardErrorEncoding = [Text.Encoding]::UTF8
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $start

@@ -175,14 +175,38 @@ namespace EtgMultiplayer
             catch (Exception error) { reason = "runtime-check:" + error.GetType().Name; return false; }
         }
 
-        private static string OwnSteamId()
+        private static ulong cachedOwnSteamId;
+        private static string cachedOwnSteamIdText = "";
+
+        private static ulong OwnSteamIdValue()
         {
+            if (cachedOwnSteamId != 0UL) return cachedOwnSteamId;
             try
             {
-                CSteamID id = SteamUser.GetSteamID();
-                return id.m_SteamID.ToString(CultureInfo.InvariantCulture);
+                cachedOwnSteamId = SteamUser.GetSteamID().m_SteamID;
+                if (cachedOwnSteamId != 0UL) cachedOwnSteamIdText = SteamIdText(cachedOwnSteamId);
             }
-            catch (Exception) { return ""; }
+            catch (Exception) { }
+            return cachedOwnSteamId;
+        }
+
+        private static string OwnSteamId()
+        {
+            OwnSteamIdValue();
+            return cachedOwnSteamIdText;
+        }
+
+        private bool SteamPeerPacketAuthorized(PeerHandle peer, byte[] packet, int offset, int count)
+        {
+            if (SelectedSteamBackendKind() == SteamBackendKind.Sockets)
+            {
+                ulong id;
+                return steamSocketsTransport != null && steamSocketsTransport.TryGetSteamId(peer, out id)
+                    && SteamPacketAuthorized(id, packet, offset, count);
+            }
+            CSteamID legacyId;
+            return steamTransport != null && steamTransport.TryPeerId(peer, out legacyId)
+                && SteamPacketAuthorized(legacyId.m_SteamID, packet, offset, count);
         }
 
         // ---- 安装/卸载 -----------------------------------------------------
@@ -227,8 +251,8 @@ namespace EtgMultiplayer
             steamSocketsNative = native;
             try
             {
-                ulong ownSteamId;
-                if (!ulong.TryParse(OwnSteamId(), out ownSteamId) || ownSteamId == 0UL)
+                ulong ownSteamId = OwnSteamIdValue();
+                if (ownSteamId == 0UL)
                     throw new InvalidOperationException("bridge-probe: no local SteamID to cross-check");
 
                 // ①只读探测：接口/身份/回调模式读数先拿到手。它只读游戏已经拥有的 runtime，
@@ -913,6 +937,8 @@ namespace EtgMultiplayer
 
         private void UninstallSteamBridge()
         {
+            cachedOwnSteamId = 0UL;
+            cachedOwnSteamIdText = "";
             try { steamRoomPresence.Uninstall(); }
             catch (Exception error) { steamError = error.Message; }
             CancelSteamMembershipRecovery();
@@ -994,7 +1020,7 @@ namespace EtgMultiplayer
             string own = OwnSteamId();
             if (string.IsNullOrEmpty(own)) { SetSteamEvent("no-steam-id"); return false; }
             steamOperation = steamLobby.BeginCreateLobby(own);
-            steamHostId = new CSteamID(ulong.Parse(own, CultureInfo.InvariantCulture));
+            steamHostId = new CSteamID(OwnSteamIdValue());
             try
             {
                 int generation = steamOperation;
@@ -1435,6 +1461,7 @@ namespace EtgMultiplayer
         private void OnSteamLobbyChatUpdate(LobbyChatUpdate_t update)
         {
             if (steamLobbyId.m_SteamID == 0UL || update.m_ulSteamIDLobby != steamLobbyId.m_SteamID) return;
+            steamMembershipRefreshAt = -1f;
             NoteSteamCallback("chat-update", false);
             // EChatMemberStateChange：Entered=0x1 / Left=0x2 / Disconnected=0x4 / Kicked=0x8 / Banned=0x10。
             const uint LeftMask = 0x2u | 0x4u | 0x8u | 0x10u;
@@ -1448,9 +1475,10 @@ namespace EtgMultiplayer
                 bool left = (update.m_rgfChatMemberStateChange & LeftMask) != 0u;
                 // 房间名单变了就立刻重读一次：成员列表每秒刷新的缓存会在这里被提前作废，
                 // 玩家在菜单里看到的"谁在房间里"不会滞后一整秒。
-                steamRosterAt = -1f;
+                steamRosterAt = Time.unscaledTime + SteamMembershipRefreshSeconds;
                 if (entered) LogBoth("Steam lobby member entered: " + changed);
                 if (left) LogBoth("Steam lobby member left: " + changed);
+                if (left) RefreshSteamMembership(update.m_ulSteamIDUserChanged);
                 RefreshSteamRoster();
                 if (left && steamLobby != null) steamLobby.ForgetPeer(changed);
                 // 计划 7.3（c）：被移除（Kicked/Banned）要撤销准入并整局退出，**绝不**自动重连把
@@ -1514,9 +1542,8 @@ namespace EtgMultiplayer
 
         private bool SteamIsHostSide()
         {
-            string own = OwnSteamId();
-            return steamLobby != null && steamLobby.HostSteamId.Length > 0
-                && steamLobby.HostSteamId == own;
+            return steamLobby != null && steamLobby.HostSteamIdValue != 0UL
+                && steamLobby.HostSteamIdValue == OwnSteamIdValue();
         }
 
         public bool SteamHasLobby
@@ -1569,7 +1596,7 @@ namespace EtgMultiplayer
         private void TickSteamRoster()
         {
             if (Time.unscaledTime < steamRosterAt) return;
-            steamRosterAt = Time.unscaledTime + 1f;
+            steamRosterAt = Time.unscaledTime + SteamMembershipRefreshSeconds;
             RefreshSteamRoster();
             if (IsClient && steamLobby != null
                 && (steamLobby.Phase == SteamLobbyPhase.Playing
@@ -1583,7 +1610,6 @@ namespace EtgMultiplayer
         // 已验证的 metadata 决定（计划 16.2 第 6 条），这里只为了"让玩家看见房间里的人"。
         private void RefreshSteamRoster()
         {
-            steamMembershipFrame = -1;
             steamRosterText = "";
             steamRosterCount = 0;
             steamRosterMembers.Clear();
@@ -1602,17 +1628,22 @@ namespace EtgMultiplayer
                     LeaveLegacyPublicRoom();
                     return;
                 }
-                int members = SteamMatchmaking.GetNumLobbyMembers(steamLobbyId);
-                if (members < 0) members = 0;
+                if (!RefreshSteamMembership())
+                {
+                    if (steamRoomPresence.Published) steamRoomPresence.Clear();
+                    return;
+                }
+                int members = steamMembershipOrder.Count;
                 steamRosterCount = members;
                 CSteamID owner = SteamMatchmaking.GetLobbyOwner(steamLobbyId);
                 string own = OwnSteamId();
                 List<SteamRosterMember> roster = new List<SteamRosterMember>();
                 for (int i = 0; i < members && i < SteamLobbySession.Capacity; i++)
                 {
-                    CSteamID member = SteamMatchmaking.GetLobbyMemberByIndex(steamLobbyId, i);
+                    ulong memberId = steamMembershipOrder[i];
+                    CSteamID member = new CSteamID(memberId);
                     SteamRosterMember entry = new SteamRosterMember();
-                    entry.SteamId = member.m_SteamID.ToString(CultureInfo.InvariantCulture);
+                    entry.SteamId = steamMembershipSnapshot[memberId];
                     entry.Name = SteamFriends.GetFriendPersonaName(member);
                     entry.IsOwner = member == owner;
                     entry.IsSelf = entry.SteamId == own;
@@ -1640,10 +1671,7 @@ namespace EtgMultiplayer
                     sb.Append('\n').Append(MenuText("and " + overflow + " more", "还有 " + overflow + " 人未显示"));
                 steamRosterText = sb.ToString();
                 steamRosterMembers = roster;
-                List<string> actual = new List<string>();
-                foreach (SteamRosterMember member in roster) actual.Add(member.SteamId);
-                steamLobby.SetLobbyMembers(actual);
-                steamRoomPresence.Refresh(steamLobbyId, actual, members, own, steamLobby.HostSteamId,
+                steamRoomPresence.Refresh(steamLobbyId, steamMembershipNames, members, own, steamLobby.HostSteamId,
                     owner.m_SteamID.ToString(CultureInfo.InvariantCulture), !sessionStarted && !lobbyReturning
                     && lobbyStage == 0 && !steamRoomPublicationPending && steamLobby.Phase != SteamLobbyPhase.Suspended
                     && steamLobby.Phase != SteamLobbyPhase.Reconnecting && steamLobby.Phase != SteamLobbyPhase.Leaving);

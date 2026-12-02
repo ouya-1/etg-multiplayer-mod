@@ -577,6 +577,7 @@ namespace EtgMultiplayer
         private string currentLobbyId = "";
         private string role = "";
         private string hostSteamId = "";
+        internal ulong HostSteamIdValue { get; private set; }
         private string lobbyOwnerSteamId = "";
         private string lastReason = "init";
         private double nextReconnectAt;
@@ -662,6 +663,9 @@ namespace EtgMultiplayer
                 return operationGeneration;
             }
             hostSteamId = hostId;
+            ulong hostValue;
+            ulong.TryParse(hostId, NumberStyles.None, CultureInfo.InvariantCulture, out hostValue);
+            HostSteamIdValue = hostValue;
             lobbyOwnerSteamId = hostId;
             role = "host";
             StartHostRequests++;
@@ -838,6 +842,9 @@ namespace EtgMultiplayer
 
             // 主机身份来自已验证的 metadata，不来自 payload。
             hostSteamId = meta.HostSteamId;
+            ulong hostValue;
+            ulong.TryParse(hostSteamId, NumberStyles.None, CultureInfo.InvariantCulture, out hostValue);
+            HostSteamIdValue = hostValue;
             Phase = SteamLobbyPhase.OpeningTransport;
             decision.OpenTransport = true;
             decision.Reason = "metadata-ok";
@@ -956,7 +963,11 @@ namespace EtgMultiplayer
         // 真正的准入（占 slot）仍然只走 `AdmitPeer`；这里回答的是"要不要跟它开 P2P 会话"。
         public bool ExpectedPeer(string senderSteamId, bool senderIsHost)
         {
-            if (!IsDecimalId(senderSteamId)) return false;
+            return IsDecimalId(senderSteamId) && ExpectedLobbyMember(senderSteamId, senderIsHost);
+        }
+
+        internal bool ExpectedLobbyMember(string senderSteamId, bool senderIsHost)
+        {
             if (Phase != SteamLobbyPhase.SessionHandshake && Phase != SteamLobbyPhase.BaselineSync
                 && Phase != SteamLobbyPhase.Playing && Phase != SteamLobbyPhase.Suspended
                 && Phase != SteamLobbyPhase.OpeningTransport && Phase != SteamLobbyPhase.Reconnecting) return false;
@@ -971,16 +982,21 @@ namespace EtgMultiplayer
         }
 
         private readonly HashSet<string> lobbyMembers = new HashSet<string>();
+        private readonly List<string> retiredLobbyMembers = new List<string>(MaxClients);
+        internal int LobbyMembersVersion { get; private set; }
 
         public void SetLobbyMembers(IEnumerable<string> members)
         {
             if (role == "host" && members != null && lobbyMembers.SetEquals(members)) return;
             lobbyMembers.Clear();
+            LobbyMembersVersion++;
             if (members != null)
                 foreach (string member in members)
                     if (IsDecimalId(member) && lobbyMembers.Count < Capacity) lobbyMembers.Add(member);
-            foreach (string id in new List<string>(admitted.Keys))
-                if (!lobbyMembers.Contains(id)) ForgetPeer(id);
+            foreach (string id in admitted.Keys)
+                if (!lobbyMembers.Contains(id)) retiredLobbyMembers.Add(id);
+            foreach (string id in retiredLobbyMembers) ForgetPeer(id);
+            retiredLobbyMembers.Clear();
         }
 
         public void ForgetPeer(string id)
@@ -988,7 +1004,7 @@ namespace EtgMultiplayer
             int slot;
             if (admitted.TryGetValue(id, out slot)) slotOwner.Remove(slot);
             admitted.Remove(id);
-            lobbyMembers.Remove(id);
+            if (lobbyMembers.Remove(id)) LobbyMembersVersion++;
         }
 
         public int AdmittedCount { get { return admitted.Count; } }
@@ -1112,6 +1128,7 @@ namespace EtgMultiplayer
             Phase = SteamLobbyPhase.Idle;
             currentLobbyId = "";
             hostSteamId = "";
+            HostSteamIdValue = 0UL;
             lobbyOwnerSteamId = "";
             lastReason = "leave:" + reason;
             operationGeneration++;   // 让所有在途回调作废

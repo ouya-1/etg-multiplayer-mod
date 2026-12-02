@@ -14,6 +14,9 @@ $null = New-Item -ItemType Directory -Path $Out
 function Identity([string]$Path) { [ordered]@{path=$Path;sha256=(Get-FileHash -LiteralPath $Path).Hash} }
 $complete = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs',
     'EtgMultiplayerShrineTransactions.cs', 'EtgMultiplayerIdentityAnnouncements.cs')
+if ([IO.File]::ReadAllText((Join-Path $Source 'EtgMultiplayerShrineRules.cs')).Contains('PacketSlice')) {
+    $complete += 'EtgMultiplayerPacketSlice.cs'
+}
 $projected = @('EtgMultiplayerIdentity.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs')
 $support = @('test_shrine_identity.ps1', 'ShrineTransactionTests.cs', 'ShrineIdentityTests.cs')
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')

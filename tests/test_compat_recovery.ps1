@@ -36,7 +36,7 @@ $members = [ordered]@{
     Scoreboard = 'ApplyCardItemsText CardItemsText RecoveryInventoryItems AddRecoveryItem'
     Mod = 'Magic MaxPeers'
 }
-$whole = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatEquipmentRefs.cs','EtgMultiplayerCrestOfferingWire.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerNpcOxSourceWire.cs','EtgMultiplayerVitalsEquipmentWire.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerShrineMeta.cs','NpcTradeLedger.cs')
+$whole = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatEquipmentRefs.cs','EtgMultiplayerCrestOfferingWire.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerNpcOxSourceWire.cs','EtgMultiplayerVitalsEquipmentWire.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerShrineMeta.cs','NpcTradeLedger.cs')
 $run = New-OfflineFixture $OutputDirectory 'etgm-pr09-recovery-'
 function Get-SourceText($file, $revision) {
     if (!$revision) { return [IO.File]::ReadAllText((Join-Path $src $file)) }

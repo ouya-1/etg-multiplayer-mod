@@ -78,13 +78,17 @@ class SuperhotStaticTests(unittest.TestCase):
         self.assertNotIn("CurrentRoom", tick)
         self.assertNotIn("RemoteOccupiedRoom", tick)
 
-    def test_inactive_sample_is_published_on_unscaled_send_rate_without_changing_pose_layout(self):
+    def test_idle_cadence_is_gated_before_encoding_without_changing_pose_layout(self):
         tick = method_body("TickSuperhot")
         self.assertIn("SuperhotSample local = new SuperhotSample();", tick)
         self.assertIn("superhotSendTimer -= dt;", tick)
         self.assertIn("1f / Mathf.Max(cfgSendRateHz.Value, 1f)", tick)
         self.assertIn("SendWorldPacket(packet, manualPeer);", tick)
-        self.assertIn("else BroadcastWorldPacket(packet);", tick)
+        self.assertIn("BroadcastWorldPacket(packet);", tick)
+        self.assertIn("watchesPresent |= peer.superhot.watchCount != 0;", tick)
+        self.assertLess(tick.index("superhotBroadcast.ShouldSend(Time.unscaledTime, active)"), tick.index("BuildPacket("))
+        self.assertIn("packet[16] = SuperhotCadenceMarker;", tick)
+        self.assertIn("packet[16] != SuperhotCadenceMarker || packet[6] != 0", method_body("HandleSuperhotState"))
         self.assertLess(tick.index("if (floorEstablished && !ClientRecoveryBlocked)"),
                         tick.index("superhotSendTimer -= dt;"))
         update = method_body("Update", MOD)
@@ -109,7 +113,9 @@ class SuperhotStaticTests(unittest.TestCase):
         self.assertIn("private const byte MsgSuperhotReport = 0xFE;", SOURCE)
         self.assertIn("private const byte MsgSuperhotState = 0xD9;", SOURCE)
         self.assertIn("public const byte Revision = 255;", PROTOCOL)
-        self.assertIn('public const string PluginVersion = "0.255.0";', MOD)
+        compatibility = re.search(r"public const int CompatibilityRevision = (\d+);", PROTOCOL)
+        self.assertIsNotNone(compatibility)
+        self.assertRegex(MOD, rf'public const string PluginVersion = "0\.{compatibility.group(1)}\.\d+";')
         for opcode, name in (("FE", "Report"), ("D9", "State")):
             self.assertIn(f'Row(0x{opcode}, ChannelId.State, DeliveryKind.UnreliableNoDelay, '
                           f'TransportPolicySource.Audited, "MsgSuperhot{name}")', POLICY)

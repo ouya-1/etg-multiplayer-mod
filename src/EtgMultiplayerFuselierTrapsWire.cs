@@ -56,18 +56,22 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, byte revision, out Record record)
         {
+            return TryReadSlice(new PacketSlice(data), revision, out record);
+        }
+
+        private static bool TryReadSlice(PacketSlice data, byte revision, out Record record)
+        {
             record = default(Record);
-            if (data == null || data.Length != PacketSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+            if (data.Length != PacketSize || data.ReadUInt32(0) != WireProtocol.Magic
                 || data[4] != Message || data[6] != revision || data[7] != 0) return false;
             Record candidate = new Record {
                 kind = data[5],
-                enemy = BitConverter.ToUInt16(data, 8),
-                ordinal = BitConverter.ToUInt16(data, 10),
-                sequence = BitConverter.ToUInt32(data, 12),
-                positionX = BitConverter.ToSingle(data, 16),
-                positionY = BitConverter.ToSingle(data, 20),
-                positionZ = BitConverter.ToSingle(data, 24)
+                enemy = data.ReadUInt16(8),
+                ordinal = data.ReadUInt16(10),
+                sequence = data.ReadUInt32(12),
+                positionX = data.ReadSingle(16),
+                positionY = data.ReadSingle(20),
+                positionZ = data.ReadSingle(24)
             };
             if (!ValidRecord(candidate)) return false;
             record = candidate;
@@ -76,8 +80,13 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
+            return ValidSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice data, byte revision)
+        {
             Record record;
-            return TryRead(data, revision, out record);
+            return TryReadSlice(data, revision, out record);
         }
 
         private static bool Finite(float value)

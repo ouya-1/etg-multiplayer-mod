@@ -5,6 +5,11 @@ using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 
+namespace UnityEngine
+{
+    public static class Time { public static float unscaledTime; }
+}
+
 public static class SpawnManager
 {
     public static GameObject Spawned;
@@ -17,6 +22,12 @@ public static class SpawnManager
     { fourCalls++; return Spawned; }
 }
 public class AIActor : Component { }
+public class BasicBeamController : Component
+{
+    public enum BeamState { Idle, Firing }
+    public BeamState State;
+    public bool HitsPlayers;
+}
 public class BossFinalRogueDeathController : Component
 {
     public List<GameObject> explosionVfx = new List<GameObject>();
@@ -44,7 +55,11 @@ public class GameManager
     public Dungeon Dungeon = new Dungeon();
 }
 public class Dungeon { public DungeonData data = new DungeonData(); }
-public class DungeonData { public CellData this[IntVector2 point] { get { return new CellData(); } } }
+public class DungeonData
+{
+    public CellData this[IntVector2 point] { get { return new CellData(); } }
+    public bool CheckInBoundsAndValid(int horizontal, int vertical) { return false; }
+}
 public struct IntVector2 { public IntVector2(int horizontal, int vertical) { } }
 public enum CellType { PIT }
 public class CellData { public CellType type; public bool IsPlayerInaccessible, fallingPrevented; }
@@ -68,7 +83,14 @@ public class SpeculativeRigidbody : Component
     public bool enabled, CollideWithOthers, CollideWithTileMap;
     public void Reinitialize() { }
 }
-public class DimensionFogController : Component { public bool enabled; public float radius, targetRadius; }
+public class DimensionFogController : Component
+{
+    private enum FogState { Idle, Active }
+    private FogState m_state;
+    public bool enabled;
+    public float radius, targetRadius;
+    public bool IsActive { get { return m_state == FogState.Active; } }
+}
 public class BulletPastRoomController : Component
 {
     public SpeculativeRigidbody AgunimFlightCollider;
@@ -79,7 +101,6 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         static partial void OnPastSceneObstacleReinitialized(object obstacle);
-        private sealed class PastSceneSource { public Renderer Renderer; public uint Id; public string Identity; }
         private sealed class PastSceneBody { public AIActor Actor; public GameObject Root; }
         private sealed class PastSceneSend { public byte[][] Packets; public int Next; }
         private static EtgMultiplayerPlugin Instance;
@@ -88,6 +109,7 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = 255;
         private uint pastSceneSequence, pastSceneNextId = 32;
         private float pastSceneDiscoverAt;
+        private int pastSceneDiscoverStage;
         private long pastSceneSent, pastSceneReceived, pastBodyPackets, pastBodyFramesClient, pastBodyBlocked,
             pastBodyEndsClient, pastBodyEndsSynthetic, pastBodyEndsRenderer, pastBodyNullFrames, pastBodyFrames;
         private string pastBodyEndFirst, pastBodyLast;
@@ -118,6 +140,7 @@ namespace EtgMultiplayer
         private void ApplyPastSceneCamera(PastSceneWire.Frame frame) { }
         private void ApplyPastSceneTunnel(PastSceneWire.Frame frame) { }
         private void OpenClientPastVictoryPage() { }
+        private void ReceiveHostVictoryOutcome() { throw new InvalidOperationException("Victory is outside burst coverage."); }
         private Texture ResolvePastSceneTexture(string name) { return new Texture { name = name }; }
         private bool TryFindEnemyActor(AIActor actor, out int id) { id = 7; return true; }
         private void LogBoth(string message) { }
@@ -139,6 +162,7 @@ namespace EtgMultiplayer
         }
         private static void Burst(bool pilot, bool fourParameters)
         {
+            Time.unscaledTime = 0f;
             var host = Instance = new EtgMultiplayerPlugin();
             var small = new GameObject("small");
             var big = new GameObject("big");
@@ -160,6 +184,12 @@ namespace EtgMultiplayer
                 Check(host.hostPastSceneSources.Count == expected, "registered explosion was not captured from " + (fourParameters ? "four" : "three") + " parameter SpawnVFX");
                 PastSceneActorEffectPostfix(prefab, effect);
                 Check(host.hostPastSceneSources.Count == expected, "same renderer is registered once");
+                Time.unscaledTime += 0.125f;
+                foreach (PastSceneSource source in host.hostPastSceneSources.Values)
+                {
+                    Vector3 position = source.Renderer.transform.position;
+                    source.Renderer.transform.position = new Vector3(position.x + 1, position.y, position.z);
+                }
                 host.SampleRendererSources(); host.SendPastSceneStates();
                 foreach (byte[] packet in host.sentPackets)
                 {
@@ -187,7 +217,93 @@ namespace EtgMultiplayer
         }
         private static void Run(string name, Action action)
         { try { action(); Console.WriteLine("PASS " + name); } catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + ": " + error.Message); } }
-        public static int Main()
+
+        private void DeliverSamples(EtgMultiplayerPlugin client, float now)
+        {
+            Time.unscaledTime = now;
+            SampleRendererSources();
+            SendPastSceneStates();
+            foreach (byte[] packet in sentPackets) client.HandlePastScene(packet);
+            sentPackets.Clear();
+        }
+
+        private static void InPlaceRendererEdits()
+        {
+            var host = new EtgMultiplayerPlugin();
+            var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            GameObject effect = Effect("in-place");
+            effect.AddComponent<tk2dBaseSprite>().spriteId = 14;
+            Renderer renderer = effect.GetComponent<MeshRenderer>();
+            Mesh mesh = effect.GetComponent<MeshFilter>().sharedMesh;
+            Material material = renderer.sharedMaterial;
+            material.SetFloat("_EmissivePower", 1f);
+            Time.unscaledTime = 0f;
+            host.RegisterPastSceneObject(effect, "in-place");
+            uint id = host.hostPastSceneSources[renderer].Id;
+            host.DeliverSamples(client, 0f);
+            PastSceneVisual view = client.pastSceneViews[id];
+            Renderer remoteRenderer = view.RootTransform.GetComponent<MeshRenderer>();
+            Check(view.CurrentMesh.vertices[2].y == 3f && remoteRenderer.sharedMaterial.GetFloat("_EmissivePower") == 1f,
+                "initial visible mesh and material reached the client");
+
+            Time.unscaledTime = 0.025f;
+            mesh.vertices[2] = new Vector3(0f, 7f, 0f);
+            material.SetFloat("_EmissivePower", 5f);
+            host.DeliverSamples(client, 0.125f);
+            Check(view.CurrentMesh.vertices[2].y == 7f && remoteRenderer.sharedMaterial.GetFloat("_EmissivePower") == 5f,
+                "the next eligible sample captured in-place geometry and material with unchanged identity");
+
+            Time.unscaledTime = 0.175f;
+            mesh.vertices[2] = new Vector3(0f, 3f, 0f);
+            material.SetFloat("_EmissivePower", 1f);
+            host.DeliverSamples(client, 0.24f);
+            Check(view.CurrentMesh.vertices[2].y == 3f && remoteRenderer.sharedMaterial.GetFloat("_EmissivePower") == 1f,
+                "the 150ms edit and restoration reached the client before the former 250ms capture");
+
+            renderer.enabled = false;
+            host.DeliverSamples(client, 0.25f);
+            Check(!view.RendererEnabled, "visibility drop bypasses the 100ms publication gate");
+            mesh.vertices[2] = new Vector3(0f, 9f, 0f);
+            renderer.enabled = true;
+            host.DeliverSamples(client, 0.27f);
+            Check(view.RendererEnabled && view.CurrentMesh.vertices[2].y == 9f,
+                "visibility restoration bypasses the gate with fresh geometry");
+        }
+
+        private static void DeliverFog(EtgMultiplayerPlugin client, uint sequence, float now, float radius)
+        {
+            Time.unscaledTime = now;
+            var frame = new PastSceneWire.Frame { Kind = PastSceneWire.Fog, Id = 41, Sequence = sequence,
+                Floor = (ushort)client.myFloor, Source = "marine-fog/", Values = new[] { radius, radius + 1f, 1f } };
+            foreach (byte[] packet in PastSceneWire.Encode(frame, ProtocolRevision)) client.HandlePastScene(packet);
+        }
+
+        private static void DestroyedCachedFog(bool cached)
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            var dead = new GameObject("expired-fog").AddComponent<DimensionFogController>();
+            var survivor = new GameObject("surviving-fog").AddComponent<DimensionFogController>();
+            var replacement = new GameObject("replacement-fog").AddComponent<DimensionFogController>();
+            UnityEngine.Object.SceneQuery<DimensionFogController>.Calls = 0;
+            UnityEngine.Object.SceneQuery<DimensionFogController>.Results = new[] { dead, survivor };
+            DeliverFog(client, 1, 0f, 4f);
+            Check(dead.enabled && dead.IsActive && dead.radius == 4f, "the live entry was included in the first scan");
+            UnityEngine.Object.Destroy(dead);
+            Check(dead == null && !ReferenceEquals(dead, null), "the cached entry is a destroyed Unity fake-null");
+            UnityEngine.Object.SceneQuery<DimensionFogController>.Results = new[] { survivor, replacement };
+            DeliverFog(client, 2, 0.1f, 9f);
+            Check(survivor.radius == 9f && survivor.targetRadius == 10f, "destroyed entry did not abort delivery to the next live fog");
+            if (cached)
+                Check(!replacement.enabled && UnityEngine.Object.SceneQuery<DimensionFogController>.Calls == 1,
+                    "no global replacement scan in the same half-second window");
+            DeliverFog(client, 3, 0.51f, 15f);
+            Check(replacement.enabled && replacement.IsActive && replacement.radius == 15f, "replacement discovered on the next scan");
+            if (cached)
+                Check(UnityEngine.Object.SceneQuery<DimensionFogController>.Calls == 2, "one recovery scan at the original cadence");
+            UnityEngine.Object.SceneQuery<DimensionFogController>.Results = new DimensionFogController[0];
+        }
+
+        public static int Main(string[] args)
         {
             var plugin = new EtgMultiplayerPlugin();
             plugin.InstallSpawnHooks(new Harmony("etgm.past.bursts.tests"));
@@ -195,6 +311,8 @@ namespace EtgMultiplayer
             Run("marine native three-param", delegate { Burst(false, false); });
             Run("pilot retained four-param", delegate { Burst(true, true); });
             Run("marine retained four-param", delegate { Burst(false, true); });
+            Run("150ms geometry and material edits with unchanged native identity", InPlaceRendererEdits);
+            Run("destroyed cached fog and replacement", delegate { DestroyedCachedFog(args.Length == 0); });
             Console.WriteLine("PAST_BURSTS checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
         }

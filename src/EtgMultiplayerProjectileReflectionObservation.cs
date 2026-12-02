@@ -240,9 +240,15 @@ namespace EtgMultiplayer
         // A transaction fingerprint, not authentication. Decode and bind the sender before use.
         public static uint Hash(byte[] encoded)
         {
-            if (encoded == null || encoded.Length == 0) return 0u;
+            return encoded == null ? 0u : Hash(encoded, 0, encoded.Length);
+        }
+
+        internal static uint Hash(byte[] encoded, int offset, int length)
+        {
+            if (length == 0) return 0u;
             uint hash = 2166136261u;
-            foreach (byte value in encoded) hash = unchecked((hash ^ value) * 16777619u);
+            for (int index = offset; index < offset + length; index++)
+                hash = unchecked((hash ^ encoded[index]) * 16777619u);
             return hash == 0u ? 1u : hash;
         }
     }

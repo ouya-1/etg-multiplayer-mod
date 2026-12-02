@@ -329,7 +329,7 @@ namespace EtgMultiplayer
                 record.seq = seq;
                 record.shadowAlpha = shadowAlpha;
                 enemyFormLastSent[id] = record;
-                if (EnemyFormTraceAll() || enemyFormTraceLines < 512)
+                if (EnemyFormTraceAll() || (verboseLogs && enemyFormTraceLines < 512))
                     EnemyFormTrace("tx id=" + id + " guid=" + EnemyFormGuid(state.actor)
                         + " adapter=" + EnemyFormWire.AdapterName(adapter) + "(" + adapter + ")"
                         + " state=" + formState + " flags=" + flags + " seq=" + seq + " tc=" + EnemyFormClock());
@@ -440,7 +440,7 @@ namespace EtgMultiplayer
                 }
                 enemyFormApplied++;
                 enemyFormSeqSeen[record.id] = record.seq;
-                if (EnemyFormTraceAll() || enemyFormTraceLines < 512)
+                if (EnemyFormTraceAll() || (verboseLogs && enemyFormTraceLines < 512))
                     EnemyFormTrace("rx id=" + record.id + " guid=" + EnemyFormGuid(actor)
                         + " adapter=" + EnemyFormWire.AdapterName(record.adapter) + "(" + record.adapter + ")"
                         + " state=" + record.state + " flags=" + record.flags + " seq=" + record.seq
@@ -512,7 +512,7 @@ namespace EtgMultiplayer
         // 时标与夹具同源（Environment.TickCount），分析器才能按主机 ROSTER-KILL 窗口归到每个 GUID。
         private void LogEnemyFormClient()
         {
-            if (!IsClient) return;
+            if (!IsClient || (!verboseLogs && !EnemyFormTraceAll())) return;
             if (enemyFormReceived == enemyFormLoggedRecv && enemyFormApplied == enemyFormLoggedApplied) return;
             if (Time.frameCount - enemyFormClientLogFrame < 15 && enemyFormLoggedRecv >= 0) return;
             enemyFormClientLogFrame = Time.frameCount;

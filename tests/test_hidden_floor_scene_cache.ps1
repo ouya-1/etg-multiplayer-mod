@@ -1,9 +1,9 @@
 #requires -Version 7.0
-param([switch]$Baseline, [switch]$FirstStaggered)
+param([switch]$Baseline, [switch]$FirstStaggered, [switch]$Previous)
 $ErrorActionPreference = 'Stop'
-if ($Baseline -and $FirstStaggered) { throw 'Choose only one reference version.' }
+if (@($Baseline, $FirstStaggered, $Previous).Where({ $_ }).Count -gt 1) { throw 'Choose only one reference version.' }
 $root = Split-Path -Parent $PSScriptRoot
-$revision = if ($Baseline) { 'abb850f009a863ea70c8adb1cf8d04c124e6ffe3' } elseif ($FirstStaggered) { '2aed280925f6fb9fc8d015f404ebc16d3d4fb6e1' }
+$revision = if ($Baseline) { 'abb850f009a863ea70c8adb1cf8d04c124e6ffe3' } elseif ($FirstStaggered) { '2aed280925f6fb9fc8d015f404ebc16d3d4fb6e1' } elseif ($Previous) { '31e4cd65' }
 function Get-Product([string]$path) {
     if (!$revision) { return [IO.File]::ReadAllText((Join-Path $root $path)) }
     $text = (git -C $root show "${revision}:$path") -join "`n"
@@ -35,8 +35,20 @@ if ($Baseline) {
     $cache = Get-Product 'src/EtgMultiplayerHiddenFloorSceneCache.cs'
     $members += "`n" + [regex]::Match($src, '(?m)^        private readonly HiddenFloorSceneCache hiddenFloorCache = [^;]+;').Value
     $members += "`n" + (Get-Method TickHiddenFloorForLivingRemotes) + "`n" + (Get-Method WakeSellCellsInRoom)
+    if (!$Previous) {
+        $cache = "#define FLOOR_SNAPSHOT`n$cache"
+        $members += "`n" + [regex]::Match($src, '(?m)^        private bool hiddenFloorHadLivingRemote;').Value
+    }
+    $cache = "#define HOT_PATHS`n$cache"
+    $members += "`n" + ((@('TickBossFlawlessTracking', 'TickRemoteYellowChamberCharmed') | ForEach-Object { Get-Method $_ }) -join "`n")
+    $members += "`n" + [regex]::Match($src, '(?ms)^        private sealed class BossFlawlessRoomState\b.*?^        \}').Value
+    $members += "`n" + (([regex]::Matches($src, '(?m)^        private (?:readonly )?[^\r\n]+\b(?:bossFlawlessRooms|bossFlawlessEnemiesScratch|remoteYellowChamberFloor|remoteYellowChamberCharmed|remoteYellowChamberSlotsScratch)\s*=[^;]+;') | ForEach-Object Value) -join "`n")
 }
-$binding = "namespace EtgMultiplayer { using System; using UnityEngine; public partial class EtgMultiplayerPlugin { $members } }"
+$binding = "namespace EtgMultiplayer { using System; using System.Collections.Generic; using UnityEngine; public partial class EtgMultiplayerPlugin { $members } }"
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'HiddenFloorSceneCacheTests.cs'))
-Add-Type -TypeDefinition "$cache`n$fixture`n$binding" -WarningAction SilentlyContinue
+$rules = Get-Product 'src/EtgMultiplayerMasteryHiddenFloorRules.cs'
+Add-Type -TypeDefinition "$cache`n$fixture`n$binding`n$rules" -WarningAction SilentlyContinue
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunCacheFixture([bool]$Baseline, [bool]$FirstStaggered)
+if (!$Baseline -and !$FirstStaggered) {
+    [EtgMultiplayer.EtgMultiplayerPlugin]::RunHotPathsFixture([bool]$Previous)
+}

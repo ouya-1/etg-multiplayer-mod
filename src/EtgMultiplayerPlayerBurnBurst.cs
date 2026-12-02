@@ -40,6 +40,7 @@ namespace EtgMultiplayer
             = new Queue<PlayerBurnBurstPending>();
         private readonly Dictionary<int, KeyValuePair<uint, uint>> playerBurnBurstSeen
             = new Dictionary<int, KeyValuePair<uint, uint>>();
+        private readonly HashSet<PeerHandle> playerBurnBurstBlockedTargets = new HashSet<PeerHandle>();
         private uint playerBurnBurstNextEventId;
         private long playerBurnBurstCaptured, playerBurnBurstMismatch, playerBurnBurstQueueFull;
         private long playerBurnBurstSent, playerBurnBurstSendFailed, playerBurnBurstSendNotConnected;
@@ -185,7 +186,8 @@ namespace EtgMultiplayer
             if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted
                 && gunSoulReset.frame.phase < 3) return;
             int count = playerBurnBurstQueue.Count;
-            HashSet<PeerHandle> blockedTargets = new HashSet<PeerHandle>();
+            HashSet<PeerHandle> blockedTargets = playerBurnBurstBlockedTargets;
+            blockedTargets.Clear();
             for (int queued = 0; queued < count; queued++)
             {
                 PlayerBurnBurstPending pending = playerBurnBurstQueue.Dequeue();
@@ -222,6 +224,7 @@ namespace EtgMultiplayer
                 }
                 if (pending.targets.Count > 0) playerBurnBurstQueue.Enqueue(pending);
             }
+            blockedTargets.Clear();
         }
 
         private void ClearPlayerBurnBurst()

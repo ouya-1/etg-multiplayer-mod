@@ -135,42 +135,47 @@ namespace EtgMultiplayer
 
         public static bool ValidateShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+            return ValidateShapeSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool ValidateShapeSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length < 8 || data.ReadUInt32(0) != WireProtocol.Magic
                 || data[5] != revision) return false;
             switch (data[4])
             {
                 case MsgGhostShotIntent:
                     return data.Length == IntentSize && data[6] == 0 && data[7] == 0
-                        && BitConverter.ToInt32(data, 8) > 0
-                        && BitConverter.ToUInt32(data, 12) > 0
-                        && Finite(BitConverter.ToSingle(data, 16));
+                        && data.ReadInt32(8) > 0
+                        && data.ReadUInt32(12) > 0
+                        && Finite(data.ReadSingle(16));
                 case MsgGhostShotState:
                     {
-                        int count = BitConverter.ToUInt16(data, 6);
+                        int count = data.ReadUInt16(6);
                         if (count < 1 || count > MaxStateRecords
                             || data.Length != StateHeaderSize + StateRecordSize * count) return false;
                         for (int recordAt = 0; recordAt < count; recordAt++)
                         {
                             int at = StateHeaderSize + StateRecordSize * recordAt;
-                            if (BitConverter.ToUInt32(data, at) == 0 || data[at + 4] > 3
+                            if (data.ReadUInt32(at) == 0 || data[at + 4] > 3
                                 || data[at + 5] != 0 || data[at + 6] != 0 || data[at + 7] != 0
-                                || BitConverter.ToInt32(data, at + 8) <= 0
-                                || BitConverter.ToUInt32(data, at + 12) == 0
-                                || !Finite(BitConverter.ToSingle(data, at + 16))
-                                || !Finite(BitConverter.ToSingle(data, at + 20))
-                                || !Finite(BitConverter.ToSingle(data, at + 24))) return false;
-                            float age = BitConverter.ToSingle(data, at + 28);
+                                || data.ReadInt32(at + 8) <= 0
+                                || data.ReadUInt32(at + 12) == 0
+                                || !Finite(data.ReadSingle(at + 16))
+                                || !Finite(data.ReadSingle(at + 20))
+                                || !Finite(data.ReadSingle(at + 24))) return false;
+                            float age = data.ReadSingle(at + 28);
                             if (!Finite(age) || age < 0f || age > MaxAge) return false;
                         }
                         return true;
                     }
                 case MsgGhostShotEnd:
                     return data.Length == EndSize && data[6] == 0 && data[7] == 0
-                        && BitConverter.ToUInt32(data, 12) > 0
+                        && data.ReadUInt32(12) > 0
                         && data[16] >= Hit && data[16] <= Cleared
                         && data[17] <= 3 && data[18] == 0 && data[19] == 0
-                        && Finite(BitConverter.ToSingle(data, 20))
-                        && Finite(BitConverter.ToSingle(data, 24));
+                        && Finite(data.ReadSingle(20))
+                        && Finite(data.ReadSingle(24));
                 default:
                     return false;
             }

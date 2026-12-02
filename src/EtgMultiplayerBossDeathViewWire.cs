@@ -12,15 +12,20 @@ namespace EtgMultiplayer
         // cameraXY/targetZoom/currentZoom/fade/byteRGBA. Floor-scoped, display only.
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length != Size || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != MsgBossDeathView || (data[5] != 0 && data[5] != Active && data[5] != (Active | Locked))
-                || data[6] != 0 || data[7] != revision || BitConverter.ToUInt32(data, 8) == 0
-                || data[14] != 0 || data[15] != 0) return false;
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength != Size || BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic
+                || data[packetOffset + 4] != MsgBossDeathView || (data[packetOffset + 5] != 0 && data[packetOffset + 5] != Active && data[packetOffset + 5] != (Active | Locked))
+                || data[packetOffset + 6] != 0 || data[packetOffset + 7] != revision || BitConverter.ToUInt32(data, packetOffset + 8) == 0
+                || data[packetOffset + 14] != 0 || data[packetOffset + 15] != 0) return false;
             for (int at = 16; at <= 20; at += 4)
-                if (BitConverter.ToInt32(data, at) < -10000 || BitConverter.ToInt32(data, at) > 10000) return false;
+                if (BitConverter.ToInt32(data, packetOffset + at) < -10000 || BitConverter.ToInt32(data, packetOffset + at) > 10000) return false;
             for (int at = 24; at <= 40; at += 4)
             {
-                float value = BitConverter.ToSingle(data, at);
+                float value = BitConverter.ToSingle(data, packetOffset + at);
                 float min = at < 32 ? -10000f : at < 40 ? 0.1f : 0f;
                 float max = at < 32 ? 10000f : at < 40 ? 10f : 1f;
                 if (float.IsNaN(value) || float.IsInfinity(value) || value < min || value > max) return false;

@@ -58,11 +58,12 @@ namespace EtgMultiplayer
         // 把它当应用关闭码回传，对端就分不清"SDK 判定超时"还是"应用要求关闭"。
         private const int EndAppTimeout = 1002;
 
-        // 每次 native 调用的批量上限。两条线都是有界工作：收包一次最多 8 条消息，
+        // 每次 native 调用的批量上限。两条线都是有界工作：收包一次最多 32 条消息，
         // 取事件一次最多 32 条、单次 `PumpEvents` 最多 256 条（= bridge 的队列容量）。
-        private const int ReceiveBatchSlots = 8;
+        private const int ReceiveBatchSlots = 32;
         private const int PumpBatchEvents = 32;
         private const int MaxEventsPerPump = 256;
+        private const double ConnectedReconcileIntervalSeconds = 1.0;
         // P3 §8.4：最后一次背压之后多久仍算"这条连接在拥堵"。用它做**滞后恢复**：一次次要的
         // WouldBlock 不会立刻解除暂停，避免在阈值边界上来回抖。上层据此暂停往该 peer 加新的
         // Bulk 流量，Control/State/Event 不受影响（§8.4：慢端不能拖住别的 peer，也不能吞掉不可丢语义）。
@@ -138,6 +139,8 @@ namespace EtgMultiplayer
             // R03（细则 §4.3）：本条记录最近一次"用当前查询刷新"的泵序号。同一个泵里已经被事件路径
             // 或认领路径查过的记录，末尾的对账不再重复查一次、也不再重复计数。
             public long PumpSerial;
+            public bool PumpOwnershipConfirmed;
+            public double NextOwnershipReconcileAt;
             // P3 §8.4/§10.2：这个 peer 的**发送背压**读数。判据只用 SDK 自己的反馈
             // （`TrySend` 收到 WouldBlock = 该连接队列满 / `-k_EResultLimitExceeded`），不用本地估算：
             // 我们这边还排着多少字节，并不能说明对端跟不上。
@@ -296,7 +299,7 @@ namespace EtgMultiplayer
         private readonly ushort[] laneWeights = new ushort[EgmtConstants.EGMT_MAX_LANES];
 
         // 常驻固定：这些缓冲在 adapter 的生命周期里被 native 写入/读取，逐次 pin/unpin 是白花钱，
-        // 而一次 pin 住的只是 8 × DatagramBudget 字节 + 几十字节的 DTO 数组。
+        // 常驻上限为 32 × DatagramBudget 字节与对应的 DTO 槽位数组。
         private readonly GCHandle slotsPin;
 
         private int laneCount;
@@ -315,6 +318,7 @@ namespace EtgMultiplayer
         // R03（细则 §4.3）：无记录/历史回调过滤后留下的"幽灵记录"要靠有界对账清理。
         // 每轮 PumpEvents 检查至多 MaxEventsPerPump 条，游标轮转，保证每条迟早被看一次。
         private int reconciliationCursor;
+        private uint[] reconciliationHandles = new uint[8];
         // R03（细则 §4.3）：每轮 PumpEvents 递增一次的泵序号，用来标记"本轮已经用当前查询刷新过"的记录。
         private long pumpSerial;
         // R01（计划 §14.3 第 1 关）：泵失败是**不可在同一实例上重试**的故障。事件读取失败说明
@@ -856,7 +860,7 @@ namespace EtgMultiplayer
                     else BridgeErrors++;
                 }
 
-                pendingPackets.Clear();
+                while (pendingPackets.Count != 0) pendingPackets.Dequeue().Release();
             }
             finally
             {
@@ -932,7 +936,7 @@ namespace EtgMultiplayer
             if (pendingPackets.Count > 0)
             {
                 ReceivedPacket staged = pendingPackets.Dequeue();
-                if (IsCurrentStagedPacket(staged))
+                if (IsCurrentReceivedPacket(staged))
                 {
                     packet = staged;
                     MessagesDelivered++;
@@ -942,8 +946,9 @@ namespace EtgMultiplayer
                 // 包是在读 native 那一刻验证过归属的，但要等到现在才交付，中间连接可能已经
                 // 关闭/换主；此时它不再代表任何活着的会话，必须就地作废，而不是原样交付给
                 // 上层按旧身份处理。它仍然消耗本帧的一次交付尝试 ⇒ 记 Rejected。
+                staged.Release();
                 ReceiveRefused++;
-                return ReceiveResult.Rejected;
+                return transportFatal ? ReceiveResult.Fatal : ReceiveResult.Rejected;
             }
             if (receiveBatchLimit <= 0)
             {
@@ -973,7 +978,7 @@ namespace EtgMultiplayer
             int batch = receiveBatchLimit;
             request.slotCount = batch;
 
-            for (int i = 0; i < ReceiveBatchSlots; ++i)
+            for (int i = 0; i < batch; ++i)
             {
                 receiveSlots[i].structSize = (uint)ReceivedMessageSize;
                 receiveSlots[i].capacity = receiveBuffers[i].Length;
@@ -1057,6 +1062,7 @@ namespace EtgMultiplayer
                 // 归属只用这条记录：`PeerOf(rawHandle)` 只看句柄，句柄复用时会指向另一条连接。
                 item.peer = record.Peer;
                 item.connectionToken = record.Token;
+                item.receivePumpSerial = pumpSerial;
                 item.lane = receiveSlots[i].lane;
                 item.synthetic = false;
                 item.receivedAt = ReceiveTimestamp(receiveSlots[i].timeReceivedUsec);
@@ -1081,16 +1087,23 @@ namespace EtgMultiplayer
 
         // R08（细则 §9.3）：staging 出队后的复检。包在读 native 那一刻验证过归属，但要等到真正
         // 交付时连接可能已经关闭/换主；此时它不再是"当前连接上的包"，只能作废。
-        private bool IsCurrentStagedPacket(ReceivedPacket packet)
+        internal bool IsCurrentReceivedPacket(ReceivedPacket packet)
         {
-            if (packet == null) return false;
+            if (packet == null || disposed || transportFatal) return false;
             PeerRecord record;
             if (!TryGetRecord(packet.peer, out record)) return false;
             if (record.CloseIssued) return false;
             if (record.State != StateConnected) return false;
             if (!record.Outbound && !record.Accepted) return false;
             // token 必须逐字相等：句柄会被 native 复用，只有 token 能证明"还是那一次连接尝试"。
-            return record.Token == packet.connectionToken;
+            if (record.Token != packet.connectionToken) return false;
+            if (packet.receivePumpSerial == pumpSerial) return true;
+            if (record.PumpSerial != pumpSerial)
+            {
+                ReconcileOwnedRecord(record, clock());
+                if (record.Released || record.State != StateConnected) RecomputeState();
+            }
+            return !transportFatal && record.PumpOwnershipConfirmed && !record.Released && record.State == StateConnected;
         }
 
         // R09（细则 §10.2）：把 SDK 的单调微秒时钟对到本地 `clock()` 上，只对一次。
@@ -1429,8 +1442,8 @@ namespace EtgMultiplayer
                 byNative.Clear();
                 byPeerId.Clear();
                 events.Clear();
-                pendingPackets.Clear();
-                packetPool.Clear();
+                packetPool.Close();
+                while (pendingPackets.Count != 0) pendingPackets.Dequeue().Release();
 
                 for (int i = 0; i < receiveBufferPins.Length; ++i)
                 {
@@ -1445,7 +1458,6 @@ namespace EtgMultiplayer
 
         public void RecycleReceivedPacket(ReceivedPacket packet)
         {
-            if (disposed) return;
             packetPool.RecycleReceivedPacket(packet);
         }
 
@@ -1491,10 +1503,7 @@ namespace EtgMultiplayer
             }
 
             EgmNetConnectionInfo current;
-            OwnershipVerdict verdict = TryGetOwnedInfo(record, out current);
-            // 不论查询结论是什么，这条记录本轮都已经被当前查询看过：打上泵序号，末尾的对账不再
-            // 重复查一次、也不再重复计一次诊断（同一个回调只能算一次）。
-            record.PumpSerial = pumpSerial;
+            OwnershipVerdict verdict = QueryPumpOwnership(record, out current);
             if (verdict == OwnershipVerdict.NativeError) return;
             if (verdict == OwnershipVerdict.Mismatch) { FinishMismatchedRecord(record, NativeRegistrationIsStale(record, current)); return; }
             if (verdict == OwnershipVerdict.Gone) { FinishGoneRecord(record); return; }
@@ -1506,6 +1515,8 @@ namespace EtgMultiplayer
             EventsReconciled++;
             record.State = current.state;
             if (current.remoteSteamId != 0) record.SteamId = current.remoteSteamId;
+            if (current.state == StateConnected)
+                record.NextOwnershipReconcileAt = clock() + ConnectedReconcileIntervalSeconds;
             CompleteTransition(record, current.state, current.endReason, current.endDebug);
         }
 
@@ -1627,30 +1638,25 @@ namespace EtgMultiplayer
         }
 
         // 有界对账（细则 §4.3 末尾）：认领之前产生的终态回调会被 user data 闸门挡掉，只靠回调的话
-        // 记录可能永远留着。每轮事件泵结束前对当前记录表做一次轮转查询，每帧最多 MaxEventsPerPump
-        // 条，容器有界；只按当前查询推进，绝不使用历史事件的 endReason。
+        // 记录可能永远留着。待连接记录每轮检查；已通知 Connected 的记录每秒兜底检查一次。
+        // 事件路径仍即时查询，轮转每轮至多 MaxEventsPerPump 条，不使用历史事件的 endReason。
         private void ReconcileOwnedRecords()
         {
             if (disposed || transportFatal) return;
             int count = byNative.Count;
             if (count == 0) return;
 
-            uint[] handles = new uint[count];
-            int filled = 0;
-            foreach (KeyValuePair<uint, PeerRecord> pair in byNative)
-            {
-                if (filled >= count) break;
-                handles[filled++] = pair.Key;
-            }
-            count = filled;
-            if (count == 0) return;
+            if (reconciliationHandles.Length < count)
+                Array.Resize(ref reconciliationHandles, Math.Max(count, reconciliationHandles.Length * 2));
+            byNative.Keys.CopyTo(reconciliationHandles, 0);
 
+            double now = clock();
             int budget = count < MaxEventsPerPump ? count : MaxEventsPerPump;
             if (reconciliationCursor < 0 || reconciliationCursor >= count) reconciliationCursor = 0;
             int index = reconciliationCursor;
             for (int i = 0; i < budget; i++)
             {
-                uint handle = handles[index];
+                uint handle = reconciliationHandles[index];
                 index = (index + 1) % count;
 
                 PeerRecord record;
@@ -1658,24 +1664,35 @@ namespace EtgMultiplayer
                 // 本轮已经被事件路径或认领路径用当前查询刷新过：不再重复查一次，也不重复计入对账
                 // （否则同一个回调会被算成两次"纠正"，A19/A21 钉住这一点）。
                 if (record.PumpSerial == pumpSerial) continue;
-
-                EgmNetConnectionInfo current;
-                OwnershipVerdict verdict = TryGetOwnedInfo(record, out current);
-                if (verdict == OwnershipVerdict.NativeError)
-                {
-                    if (transportFatal) return;
-                    continue;
-                }
-                if (verdict == OwnershipVerdict.Mismatch) { FinishMismatchedRecord(record, NativeRegistrationIsStale(record, current)); continue; }
-                if (verdict == OwnershipVerdict.Gone) { FinishGoneRecord(record); continue; }
-
-                EventsReconciled++;
-                record.State = current.state;
-                if (current.remoteSteamId != 0) record.SteamId = current.remoteSteamId;
-                CompleteTransition(record, current.state, current.endReason, current.endDebug);
+                if (record.State == StateConnected && record.ConnectedReported && now < record.NextOwnershipReconcileAt) continue;
+                ReconcileOwnedRecord(record, now);
+                if (transportFatal) return;
             }
 
             reconciliationCursor = index;
+        }
+
+        private void ReconcileOwnedRecord(PeerRecord record, double now)
+        {
+            record.NextOwnershipReconcileAt = now + ConnectedReconcileIntervalSeconds;
+            EgmNetConnectionInfo current;
+            OwnershipVerdict verdict = QueryPumpOwnership(record, out current);
+            if (verdict == OwnershipVerdict.NativeError) return;
+            if (verdict == OwnershipVerdict.Mismatch) { FinishMismatchedRecord(record, NativeRegistrationIsStale(record, current)); return; }
+            if (verdict == OwnershipVerdict.Gone) { FinishGoneRecord(record); return; }
+
+            EventsReconciled++;
+            record.State = current.state;
+            if (current.remoteSteamId != 0) record.SteamId = current.remoteSteamId;
+            CompleteTransition(record, current.state, current.endReason, current.endDebug);
+        }
+
+        private OwnershipVerdict QueryPumpOwnership(PeerRecord record, out EgmNetConnectionInfo info)
+        {
+            OwnershipVerdict verdict = TryGetOwnedInfo(record, out info);
+            record.PumpSerial = pumpSerial;
+            record.PumpOwnershipConfirmed = verdict == OwnershipVerdict.Owned;
+            return verdict;
         }
 
         // ---- 标记分配：两个空间，都不回绕（计划 §6.2）----
@@ -1853,6 +1870,7 @@ namespace EtgMultiplayer
             {
                 ReceivedPacket packet = pendingPackets.Dequeue();
                 if (!packet.peer.Equals(record.Peer)) pendingPackets.Enqueue(packet);
+                else packet.Release();
             }
         }
 

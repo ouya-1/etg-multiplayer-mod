@@ -250,6 +250,7 @@ $generatedFiles.Add($exe)
     (Join-Path $src 'EtgMultiplayerPastSceneWire.cs') `
     (Join-Path $src 'EtgMultiplayerMimicBeamWire.cs') `
     (Join-Path $src 'EtgMultiplayerMovingHazardWire.cs') `
+    (Join-Path $src 'EtgMultiplayerPacketSlice.cs') `
     (Join-Path $src 'EtgMultiplayerTrapAndFuseRules.cs') `
     $extractedPath `
     (Join-Path $PSScriptRoot 'BossCombatCameraAndPastTests.cs')

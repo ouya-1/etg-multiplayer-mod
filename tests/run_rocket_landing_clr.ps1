@@ -31,8 +31,13 @@ foreach ($case in $cases) {
     $testOutput = @()
     $summary = $null
     if ($compileExit -eq 0) {
-        $testOutput = @(& $executable 2>&1)
-        $testExit = $LASTEXITCODE
+        if ($case.Name -eq 'spawn-candidate') {
+            $testOutput = @(& $executable '--allocation' 2>&1)
+            $testExit = $LASTEXITCODE
+        } else {
+            $testOutput = @(& $executable 2>&1)
+            $testExit = $LASTEXITCODE
+        }
         $testOutput | Set-Content -LiteralPath (Join-Path $directory 'execution.log') -Encoding utf8
         $summary = [regex]::Match(($testOutput -join "`n"), $case.Check + ' checks=(\d+) failures=(\d+)')
     }

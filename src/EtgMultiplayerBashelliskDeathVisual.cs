@@ -12,6 +12,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<ushort, Effect> effects = new Dictionary<ushort, Effect>();
         private readonly Dictionary<ushort, SpriteMaterial> materials = new Dictionary<ushort, SpriteMaterial>();
         private readonly BashelliskDeathMaterials.State materialState = new BashelliskDeathMaterials.State();
+        private readonly List<BashelliskDeathResources.Resource> admitted = new List<BashelliskDeathResources.Resource>();
+        private readonly HashSet<ushort> used = new HashSet<ushort>(), usedEffects = new HashSet<ushort>();
+        private readonly List<ushort> unused = new List<ushort>();
         private uint sequence;
         private bool disposed;
 
@@ -67,10 +70,9 @@ namespace EtgMultiplayer
             try
             {
                 if (frame.Ended) { sequence = frame.Sequence; Dispose(); return true; }
-                var admitted = new BashelliskDeathResources.Resource[frame.Parts.Length];
                 for (int i = 0; i < frame.Parts.Length; i++)
                 {
-                    try { admitted[i] = resources.Resolve(frame.Parts[i]); }
+                    try { admitted.Add(resources.Resolve(frame.Parts[i])); }
                     catch (InvalidOperationException error)
                     {
                         throw new InvalidOperationException("Bashellisk frame resource rejected: enemy="
@@ -78,8 +80,6 @@ namespace EtgMultiplayer
                             + " parts=" + frame.Parts.Length + "; " + error.Message, error);
                     }
                 }
-                var used = new HashSet<ushort>();
-                var usedEffects = new HashSet<ushort>();
                 for (int i = 0; i < frame.Parts.Length; i++)
                 {
                     var part = frame.Parts[i];
@@ -184,10 +184,22 @@ namespace EtgMultiplayer
                         sprite.SortingOrder = part.SortingOrder;
                     }
                 }
-                foreach (ushort id in new List<ushort>(sprites.Keys))
-                    if (!used.Contains(id)) { Destroy(sprites[id]); DropMaterial(id); sprites.Remove(id); }
-                foreach (ushort id in new List<ushort>(effects.Keys))
-                    if (!usedEffects.Contains(id)) { DestroyEffect(effects[id].Staging); effects.Remove(id); }
+                foreach (ushort id in sprites.Keys)
+                    if (!used.Contains(id)) unused.Add(id);
+                foreach (ushort id in unused)
+                {
+                    Destroy(sprites[id]);
+                    DropMaterial(id);
+                    sprites.Remove(id);
+                }
+                unused.Clear();
+                foreach (ushort id in effects.Keys)
+                    if (!usedEffects.Contains(id)) unused.Add(id);
+                foreach (ushort id in unused)
+                {
+                    DestroyEffect(effects[id].Staging);
+                    effects.Remove(id);
+                }
                 foreach (var part in frame.Parts)
                     if (part.Kind != BashelliskDeathWire.KindParticle)
                         sprites[part.Id].renderer.enabled = (part.Flags & 1) != 0;
@@ -195,6 +207,13 @@ namespace EtgMultiplayer
                 return true;
             }
             catch { Dispose(); throw; }
+            finally
+            {
+                admitted.Clear();
+                used.Clear();
+                usedEffects.Clear();
+                unused.Clear();
+            }
         }
 
         private void PrepareMaterial(BashelliskDeathWire.Part part,

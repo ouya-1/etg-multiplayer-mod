@@ -195,6 +195,8 @@ namespace EtgMultiplayer
         private void ClearBlackHolePresentationSlot(int slot) { }
         private void ClearInstantSingleVisualSlot(int slot) { }
         private void ClearCompanionPetSlot(int slot) { }
+        private void ClearCompatPersistentVisualSlot(int slot) { }
+        private void ClearCompatProjectileImpactVfxSlot(int slot) { }
         private readonly Dictionary<int, object> playerVitals = new Dictionary<int, object>();
         private readonly Dictionary<int, object> vitalsEquipment = new Dictionary<int, object>();
         private void RemoveBelloParticipant(int slot) { }
@@ -467,12 +469,45 @@ namespace EtgMultiplayer
                 "cleared temporary target retires from owner profile");
         }
 
-        public static int Main()
+        private static void TestActiveAllocation()
+        {
+            RoomHandler first = Room(201), second = Room(202);
+            PlayerController local = new PlayerController { CurrentRoom = first };
+            GameManager.Instance = new GameManager { PrimaryPlayer = local, AllPlayers = new[] { local } };
+            ChallengeManager.ChallengeModeType = ChallengeModeType.ChallengeMode;
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.PeerIn(1, second);
+            for (int tick = 0; tick < 200; tick++) host.TickNetworkChallengeRooms(0f);
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            var sample = new ChallengeParticipant[20000];
+            long before = allocated();
+            for (int index = 0; index < sample.Length; index++) sample[index] = new ChallengeParticipant();
+            long participantsOnly = allocated() - before;
+            int participants = ChallengeParticipant.Created;
+            before = allocated();
+            for (int tick = 0; tick < 10000; tick++) host.TickNetworkChallengeRooms(0f);
+            long bytes = allocated() - before;
+            Console.WriteLine("CHALLENGE_ACTIVE ticks=10000 bytes={0} participants_only={1}", bytes, participantsOnly);
+            Check(bytes == participantsOnly && ChallengeParticipant.Created - participants == sample.Length,
+                "active rooms allocate only their existing participant snapshots");
+            Check(host.challengeRoomGroups[201].Participants[0].Player == local
+                && host.challengeRoomGroups[202].Participants[0].Peer == host.remotePlayers[1],
+                "scratch reuse preserves both live room participant snapshots");
+            host.remotePlayers[1].Room = first;
+            host.TickNetworkChallengeRooms(0f);
+            Check(!host.challengeRoomGroups.ContainsKey(202) && host.challengeRoomGroups[201].Participants.Count == 2,
+                "moving the remote player retires the old group and joins the new group");
+            GC.KeepAlive(sample);
+        }
+
+        public static int Main(string[] args)
         {
             TestDriver();
             TestRoomSuppressionAndPeerReuse();
             TestWire();
             TestIdleAndTransitions();
+            if (args.Length != 0 && args[0] == "--allocation") TestActiveAllocation();
             Console.WriteLine("CHALLENGE_ROOM_DRIVER_WIRE checks=" + checks + " failures=" + idleFailures + " native=false");
             return idleFailures == 0 ? 0 : 1;
         }

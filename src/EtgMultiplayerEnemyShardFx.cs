@@ -172,21 +172,22 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static bool ValidateEnemyShardBurst(byte[] data, byte revision)
+        private static bool ValidateEnemyShardBurst(byte[] data, byte revision, int start = 0, int packetLength = -1)
         {
-            if (data == null || data.Length < EnemyShardBurstHeaderSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
-            if (data[4] != MsgEnemyShardBurst) return false;
-            if (data[5] != 0) return false;
-            int count = data[6];
+            if (packetLength < 0) packetLength = data == null ? 0 : data.Length;
+            if (data == null || packetLength < EnemyShardBurstHeaderSize) return false;
+            if (BitConverter.ToUInt32(data, start) != WireProtocol.Magic) return false;
+            if (data[start + 4] != MsgEnemyShardBurst) return false;
+            if (data[start + 5] != 0) return false;
+            int count = data[start + 6];
             if (count <= 0 || count > EnemyShardBurstMaxRecords) return false;
-            if (data[7] != revision) return false;
-            if (data.Length != EnemyShardBurstHeaderSize + EnemyShardBurstRecordSize * count) return false;
+            if (data[start + 7] != revision) return false;
+            if (packetLength != EnemyShardBurstHeaderSize + EnemyShardBurstRecordSize * count) return false;
             for (int i = 0; i < count; i++)
             {
                 int off = EnemyShardBurstHeaderSize + i * EnemyShardBurstRecordSize;
                 // 新尾部是有效数据；仅最后两字节继续保留为零。
-                if (BitConverter.ToUInt16(data, off + 26) != 0u) return false;
+                if (BitConverter.ToUInt16(data, start + off + 26) != 0u) return false;
             }
             return true;
         }

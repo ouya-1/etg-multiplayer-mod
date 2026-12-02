@@ -32,43 +32,62 @@ namespace EtgMultiplayer
         // Site 5/6 frames are owned by a gun tenure. Their Guid is the identity string
         // "s<slot>:g<gunId>:t<tenureToken>" and the same slot/gunId must be repeated in the
         // header bytes; a legacy enemy frame with only Site rewritten therefore stays invalid.
-        private static bool ValidGunIdentity(Frame f)
+        private static char CodeUnit(string text, byte[] packet, int start, int index)
         {
-            string text = f.Guid;
-            if (string.IsNullOrEmpty(text) || text.Length < 8) return false;
-            int i = 0;
-            if (text[i] != 's') return false;
-            i++;
-            int slotStart = i;
-            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
-            if (i == slotStart || i - slotStart > 2) return false;
-            int slot = 0;
-            for (int p = slotStart; p < i; p++) slot = slot * 10 + (text[p] - '0');
-            if (slot < 0 || slot > 3 || slot != f.OwnerSlot) return false;
-            if (i + 2 > text.Length || text[i] != ':' || text[i + 1] != 'g') return false;
-            i += 2;
-            int gunStart = i;
-            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
-            if (i == gunStart || i - gunStart > 5) return false;
-            int gunId = 0;
-            for (int p = gunStart; p < i; p++) gunId = gunId * 10 + (text[p] - '0');
-            if (gunId != f.OwnerId) return false;
-            if (i + 2 > text.Length || text[i] != ':' || text[i + 1] != 't') return false;
-            i += 2;
-            int tenureStart = i;
-            while (i < text.Length && text[i] >= '0' && text[i] <= '9') i++;
-            if (i == tenureStart || i - tenureStart > 19) return false;
-            return i == text.Length;
+            if (text != null) return text[index];
+            int at = start + index * 2;
+            return (char)(packet[at] | (packet[at + 1] << 8));
+        }
+        private static bool ReadDigits(string text, byte[] packet, int start, int length, ref int index,
+            int limit, out ulong value)
+        {
+            value = 0;
+            int first = index;
+            for (; index < length; index++)
+            {
+                int digit = CodeUnit(text, packet, start, index) - '0';
+                if (digit < 0 || digit > 9) break;
+                if (index - first == limit) return false;
+                value = value * 10 + (uint)digit;
+            }
+            return index != first;
+        }
+        private static bool ValidGunIdentity(Frame f, string text, byte[] packet, int start, int length)
+        {
+            if (length < 8 || CodeUnit(text, packet, start, 0) != 's') return false;
+            int index = 1;
+            ulong number;
+            if (!ReadDigits(text, packet, start, length, ref index, 2, out number) || number != f.OwnerSlot
+                || index + 2 > length || CodeUnit(text, packet, start, index) != ':'
+                || CodeUnit(text, packet, start, index + 1) != 'g') return false;
+            index += 2;
+            if (!ReadDigits(text, packet, start, length, ref index, 5, out number) || number != f.OwnerId
+                || index + 2 > length || CodeUnit(text, packet, start, index) != ':'
+                || CodeUnit(text, packet, start, index + 1) != 't') return false;
+            index += 2;
+            return ReadDigits(text, packet, start, length, ref index, 19, out number) && index == length;
+        }
+        private static bool ValidWireText(byte[] packet, int start, int length)
+        {
+            for (int index = 0; index < length; index++)
+            {
+                char value = CodeUnit(null, packet, start, index);
+                if (value == '\0' || char.IsLowSurrogate(value)) return false;
+                if (char.IsHighSurrogate(value)
+                    && (++index == length || !char.IsLowSurrogate(CodeUnit(null, packet, start, index)))) return false;
+            }
+            return true;
+        }
+        private static bool ValidEventFields(Frame f)
+        {
+            return f.CaptureSequence != 0 && f.OwnerLease != 0 && f.EmitterLease != 0
+                && f.Site >= 1 && f.Site <= 6 && (f.Site <= 4 ? f.OwnerSlot == 0 : f.OwnerSlot <= 3)
+                && Finite(f.X) && Finite(f.Y) && Finite(f.Z);
         }
         internal static bool ValidEvent(Frame f)
         {
-            if (f.CaptureSequence == 0 || f.OwnerLease == 0 || f.EmitterLease == 0
-                || f.Site < 1 || f.Site > 6 || !ValidText(f.Guid) || !ValidText(f.Name)
-                || !Finite(f.X) || !Finite(f.Y) || !Finite(f.Z)) return false;
-            // Site 1..4 are the legacy enemy channel: byte 59 stays reserved zero for them.
-            if (f.Site <= 4) return f.OwnerSlot == 0;
-            if (f.OwnerSlot > 3) return false;
-            return ValidGunIdentity(f);
+            return ValidEventFields(f) && ValidText(f.Guid) && ValidText(f.Name)
+                && (f.Site <= 4 || ValidGunIdentity(f, f.Guid, null, 0, f.Guid.Length));
         }
         internal static byte[] Encode(Frame f, byte revision)
         {
@@ -76,71 +95,98 @@ namespace EtgMultiplayer
                 || (f.Kind == Open && f.Sequence != 0)
                 || (IsDelivery(f.Kind) && (f.Sequence == 0 || !ValidEvent(f)))) return null;
             byte[] packet = new byte[IsDelivery(f.Kind) ? EventHeaderSize + (f.Guid.Length + f.Name.Length) * 2 : HeaderSize];
-            Put(packet, 0, BitConverter.GetBytes(WireProtocol.Magic));
+            WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = f.Kind == Ack ? AckMessage : Message;
             packet[7] = revision;
             packet[8] = f.Kind;
-            Put(packet, 16, BitConverter.GetBytes(f.Stream));
-            Put(packet, 24, BitConverter.GetBytes(f.Sequence));
+            WriteUInt64(packet, 16, f.Stream);
+            WriteUInt64(packet, 24, f.Sequence);
             if (!IsDelivery(f.Kind)) return packet;
-            Put(packet, 32, BitConverter.GetBytes(f.CaptureSequence));
-            Put(packet, 40, BitConverter.GetBytes(f.OwnerLease));
-            Put(packet, 48, BitConverter.GetBytes(f.EmitterLease));
-            Put(packet, 56, BitConverter.GetBytes(f.OwnerId));
+            WriteUInt64(packet, 32, f.CaptureSequence);
+            WriteUInt64(packet, 40, f.OwnerLease);
+            WriteUInt64(packet, 48, f.EmitterLease);
+            packet[56] = (byte)f.OwnerId;
+            packet[57] = (byte)(f.OwnerId >> 8);
             packet[58] = f.Site;
             // Site 5/6 carry the source machine's local slot here; Site 1..4 must leave it zero.
             packet[59] = f.OwnerSlot;
-            Put(packet, 60, BitConverter.GetBytes(f.CreatedMs));
-            Put(packet, 64, BitConverter.GetBytes((ushort)f.Guid.Length));
-            Put(packet, 66, BitConverter.GetBytes((ushort)f.Name.Length));
+            WriteUInt32(packet, 60, f.CreatedMs);
+            WriteUInt32(packet, 64, (uint)(f.Guid.Length | (f.Name.Length << 16)));
             Put(packet, 68, BitConverter.GetBytes(f.X));
             Put(packet, 72, BitConverter.GetBytes(f.Y));
             Put(packet, 76, BitConverter.GetBytes(f.Z));
-            Put(packet, EventHeaderSize, Text.GetBytes(f.Guid));
-            Put(packet, EventHeaderSize + f.Guid.Length * 2, Text.GetBytes(f.Name));
+            Text.GetBytes(f.Guid, 0, f.Guid.Length, packet, EventHeaderSize);
+            Text.GetBytes(f.Name, 0, f.Name.Length, packet, EventHeaderSize + f.Guid.Length * 2);
             return packet;
+        }
+        private static void WriteUInt32(byte[] packet, int offset, uint value)
+        {
+            packet[offset] = (byte)value;
+            packet[offset + 1] = (byte)(value >> 8);
+            packet[offset + 2] = (byte)(value >> 16);
+            packet[offset + 3] = (byte)(value >> 24);
+        }
+        private static void WriteUInt64(byte[] packet, int offset, ulong value)
+        {
+            WriteUInt32(packet, offset, (uint)value);
+            WriteUInt32(packet, offset + 4, (uint)(value >> 32));
         }
         private static void Put(byte[] packet, int offset, byte[] value)
         { Buffer.BlockCopy(value, 0, packet, offset, value.Length); }
 
         internal static bool TryRead(byte[] packet, byte revision, out Frame f)
         {
+            return TryRead(packet, 0, packet == null ? 0 : packet.Length, revision, true, out f);
+        }
+        internal static bool TryInspect(byte[] packet, byte revision, out Frame f)
+        {
+            return TryRead(packet, 0, packet == null ? 0 : packet.Length, revision, false, out f);
+        }
+
+        private static bool TryRead(byte[] packet, int offset, int length, byte revision, bool materialize, out Frame f)
+        {
             f = default(Frame);
-            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[7] != revision
-                || packet[5] != 0 || packet[6] != 0) return false;
-            for (int i = 9; i < 16; i++) if (packet[i] != 0) return false;
-            f.Kind = packet[8];
-            f.Stream = BitConverter.ToUInt64(packet, 16);
-            f.Sequence = BitConverter.ToUInt64(packet, 24);
+            if (packet == null || offset < 0 || length < HeaderSize || length > WireProtocol.MaxInnerPayload
+                || offset > packet.Length - length
+                || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic || packet[offset + 7] != revision
+                || packet[offset + 5] != 0 || packet[offset + 6] != 0) return false;
+            for (int index = 9; index < 16; index++) if (packet[offset + index] != 0) return false;
+            f.Kind = packet[offset + 8];
+            f.Stream = BitConverter.ToUInt64(packet, offset + 16);
+            f.Sequence = BitConverter.ToUInt64(packet, offset + 24);
             if (f.Stream == 0 || f.Sequence == ulong.MaxValue || f.Kind > Switch
-                || packet[4] != (f.Kind == Ack ? AckMessage : Message)) return false;
+                || packet[offset + 4] != (f.Kind == Ack ? AckMessage : Message)) return false;
             if (!IsDelivery(f.Kind))
-                return packet.Length == HeaderSize && (f.Kind != Open || f.Sequence == 0);
-            if (f.Sequence == 0 || packet.Length < EventHeaderSize) return false;
-            int guidLength = BitConverter.ToUInt16(packet, 64), nameLength = BitConverter.ToUInt16(packet, 66);
+                return length == HeaderSize && (f.Kind != Open || f.Sequence == 0);
+            if (f.Sequence == 0 || length < EventHeaderSize) return false;
+            int guidLength = BitConverter.ToUInt16(packet, offset + 64), nameLength = BitConverter.ToUInt16(packet, offset + 66);
             if (guidLength < 1 || nameLength < 1 || guidLength > StringLimit || nameLength > StringLimit
-                || packet.Length != EventHeaderSize + (guidLength + nameLength) * 2) return false;
-            f.CaptureSequence = BitConverter.ToUInt64(packet, 32);
-            f.OwnerLease = BitConverter.ToUInt64(packet, 40);
-            f.EmitterLease = BitConverter.ToUInt64(packet, 48);
-            f.OwnerId = BitConverter.ToUInt16(packet, 56);
-            f.Site = packet[58];
-            f.OwnerSlot = packet[59];
-            f.CreatedMs = BitConverter.ToUInt32(packet, 60);
-            f.X = BitConverter.ToSingle(packet, 68);
-            f.Y = BitConverter.ToSingle(packet, 72);
-            f.Z = BitConverter.ToSingle(packet, 76);
-            try
+                || length != EventHeaderSize + (guidLength + nameLength) * 2) return false;
+            f.CaptureSequence = BitConverter.ToUInt64(packet, offset + 32);
+            f.OwnerLease = BitConverter.ToUInt64(packet, offset + 40);
+            f.EmitterLease = BitConverter.ToUInt64(packet, offset + 48);
+            f.OwnerId = BitConverter.ToUInt16(packet, offset + 56);
+            f.Site = packet[offset + 58];
+            f.OwnerSlot = packet[offset + 59];
+            f.CreatedMs = BitConverter.ToUInt32(packet, offset + 60);
+            f.X = BitConverter.ToSingle(packet, offset + 68);
+            f.Y = BitConverter.ToSingle(packet, offset + 72);
+            f.Z = BitConverter.ToSingle(packet, offset + 76);
+            int guidStart = offset + EventHeaderSize, nameStart = guidStart + guidLength * 2;
+            if (!ValidEventFields(f) || !ValidWireText(packet, nameStart, nameLength)
+                || !(f.Site <= 4 ? ValidWireText(packet, guidStart, guidLength)
+                    : ValidGunIdentity(f, null, packet, guidStart, guidLength))) return false;
+            if (materialize)
             {
-                f.Guid = Text.GetString(packet, EventHeaderSize, guidLength * 2);
-                f.Name = Text.GetString(packet, EventHeaderSize + guidLength * 2, nameLength * 2);
+                f.Guid = Text.GetString(packet, guidStart, guidLength * 2);
+                f.Name = Text.GetString(packet, nameStart, nameLength * 2);
             }
-            catch (DecoderFallbackException) { return false; }
-            return ValidEvent(f);
+            return true;
         }
         internal static bool Validate(byte[] packet, byte revision)
-        { Frame f; return TryRead(packet, revision, out f); }
+        { return Validate(packet, 0, packet == null ? 0 : packet.Length, revision); }
+        internal static bool Validate(byte[] packet, int offset, int length, byte revision)
+        { Frame ignored; return TryRead(packet, offset, length, revision, false, out ignored); }
         internal static bool Equal(byte[] a, byte[] b)
         {
             if (a.Length != b.Length) return false;
@@ -157,11 +203,12 @@ namespace EtgMultiplayer
         private sealed class Pending
         {
             internal byte[] Packet;
-            internal bool Attempted, Sent;
+            internal bool Attempted, Sent, AckDuringSend;
             internal float LastAttempt;
         }
         private readonly SortedDictionary<ulong, Pending> pending = new SortedDictionary<ulong, Pending>();
         private readonly Pending open;
+        private Pending sending;
         private ulong nextSequence = 1;
         private bool opened;
         internal readonly ulong Stream;
@@ -193,7 +240,7 @@ namespace EtgMultiplayer
         internal bool EnqueueOwned(byte[] packet)
         {
             AuthoredAudioDeliveryWire.Frame f;
-            if (!CanEnqueue || !AuthoredAudioDeliveryWire.TryRead(packet, Revision, out f)
+            if (!CanEnqueue || !AuthoredAudioDeliveryWire.TryInspect(packet, Revision, out f)
                 || !AuthoredAudioDeliveryWire.IsDelivery(f.Kind) || f.Stream != Stream || f.Sequence != nextSequence) return false;
             pending.Add(nextSequence++, new Pending { Packet = packet });
             return true;
@@ -207,19 +254,26 @@ namespace EtgMultiplayer
         internal bool TryBorrowSend(float now, out ulong sequence, out byte[] packet)
         {
             sequence = 0; packet = null;
-            if (!AuthoredAudioDeliveryWire.Finite(now)) return false;
+            if (sending != null || !AuthoredAudioDeliveryWire.Finite(now)) return false;
             if (!opened)
             {
                 if (!Due(open, now)) return false;
                 packet = open.Packet;
                 return true;
             }
+            if (pending.Count == 0) return false;
             foreach (KeyValuePair<ulong, Pending> pair in pending)
                 if (Due(pair.Value, now))
                 {
                     sequence = pair.Key; packet = pair.Value.Packet; return true;
                 }
             return false;
+        }
+        internal bool TryBeginSend(float now, out ulong sequence, out byte[] packet)
+        {
+            if (!TryBorrowSend(now, out sequence, out packet)) return false;
+            sending = sequence == 0 ? open : pending[sequence];
+            return true;
         }
         private static bool Due(Pending p, float now)
         { return !p.Attempted || now < p.LastAttempt || now - p.LastAttempt >= RetrySeconds; }
@@ -228,20 +282,26 @@ namespace EtgMultiplayer
             Pending p;
             if (sequence == 0) { if (opened) return; p = open; }
             else if (!pending.TryGetValue(sequence, out p)) return;
+            if (object.ReferenceEquals(sending, p)) sending = null;
             p.Attempted = true; p.LastAttempt = now;
             p.Sent |= acceptedByTransport;
+            if (p.AckDuringSend)
+            {
+                p.AckDuringSend = false;
+                if (p.Sent) Acknowledge(Stream, sequence);
+            }
         }
         internal bool Acknowledge(ulong stream, ulong sequence)
         {
             if (stream != Stream) return false;
-            if (sequence == 0)
-            {
-                if (!open.Sent) return false;
-                opened = true; return true;
-            }
             Pending p;
-            if (!opened || !pending.TryGetValue(sequence, out p) || !p.Sent) return false;
-            pending.Remove(sequence); return true;
+            if (sequence == 0) p = open;
+            else if (!opened || !pending.TryGetValue(sequence, out p)) return false;
+            if (object.ReferenceEquals(sending, p)) { p.AckDuringSend = true; return true; }
+            if (!p.Sent) return false;
+            if (sequence == 0) opened = true;
+            else pending.Remove(sequence);
+            return true;
         }
     }
 
@@ -250,6 +310,8 @@ namespace EtgMultiplayer
         internal const int Capacity = 1024;
         private readonly SortedDictionary<ulong, byte[]> packets = new SortedDictionary<ulong, byte[]>();
         private readonly SortedDictionary<ulong, byte[]> retired = new SortedDictionary<ulong, byte[]>();
+        private readonly Dictionary<ulong, bool> ackedThisFrame = new Dictionary<ulong, bool>();
+        private int ackFrame;
         private ulong stream, nextSequence = 1;
         public int Count { get { return packets.Count; } }
         public int RetiredCount { get { return retired.Count; } }
@@ -258,14 +320,38 @@ namespace EtgMultiplayer
         internal bool Receive(byte[] packet, byte revision, out byte[] ack)
         {
             ack = null;
+            ulong sequence;
+            if (!ReceiveSequence(packet, revision, out sequence)) return false;
+            ack = BuildAck(sequence, revision);
+            return true;
+        }
+        internal byte[] BuildAck(ulong sequence, byte revision)
+        {
+            return AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
+                Kind = AuthoredAudioDeliveryWire.Ack, Stream = stream, Sequence = sequence }, revision);
+        }
+        internal bool TryMarkAck(int frame, ulong sequence)
+        {
+            if (ackFrame != frame) { ackedThisFrame.Clear(); ackFrame = frame; }
+            if (ackedThisFrame.ContainsKey(sequence)) return false;
+            ackedThisFrame.Add(sequence, true);
+            return true;
+        }
+        internal void UnmarkAck(ulong expectedStream, int frame, ulong sequence)
+        {
+            if (expectedStream == stream && ackFrame == frame) ackedThisFrame.Remove(sequence);
+        }
+        internal bool ReceiveSequence(byte[] packet, byte revision, out ulong sequence)
+        {
+            sequence = 0;
             AuthoredAudioDeliveryWire.Frame f;
-            if (!AuthoredAudioDeliveryWire.TryRead(packet, revision, out f) || f.Kind == AuthoredAudioDeliveryWire.Ack) return false;
+            if (!AuthoredAudioDeliveryWire.TryInspect(packet, revision, out f) || f.Kind == AuthoredAudioDeliveryWire.Ack) return false;
             if (f.Kind == AuthoredAudioDeliveryWire.Open)
             {
                 if (f.Stream < stream) return false;
                 if (f.Stream != stream)
                 {
-                    packets.Clear(); retired.Clear(); stream = f.Stream; nextSequence = 1;
+                    packets.Clear(); retired.Clear(); ackedThisFrame.Clear(); stream = f.Stream; nextSequence = 1;
                     NeedsBaseline = true;
                 }
             }
@@ -283,8 +369,7 @@ namespace EtgMultiplayer
                     packets.Add(f.Sequence, (byte[])packet.Clone()); nextSequence++;
                 }
             }
-            ack = AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
-                Kind = AuthoredAudioDeliveryWire.Ack, Stream = stream, Sequence = f.Sequence }, revision);
+            sequence = f.Sequence;
             return true;
         }
         internal bool TryPeek(out byte[] packet)
@@ -318,7 +403,7 @@ namespace EtgMultiplayer
         }
         internal void Clear()
         {
-            packets.Clear(); retired.Clear(); stream = 0; nextSequence = 1; NeedsBaseline = true;
+            packets.Clear(); retired.Clear(); ackedThisFrame.Clear(); stream = 0; nextSequence = 1; NeedsBaseline = true;
         }
     }
 }

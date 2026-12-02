@@ -64,7 +64,7 @@ try {
     }
     $pieces.Add((Get-Declaration 'Session' 'PeerTimeout'))
     foreach ($name in @('Magic', 'MaxPeers', 'PacketSize', 'MsgIdentity', 'MsgPlayerState', 'MsgHeartbeat',
-            'FlagFlipX', 'FlagBodyHidden', 'FlagStealthed', 'FlagAltCostume', 'FlagMetalSkin',
+            'FlagFlipX', 'FlagBodyHidden', 'FlagStealthed', 'FlagAltCostume', 'FlagMetalSkin', 'FlagPetting',
             'HeartbeatDatagramCountSize', 'HeartbeatPingSize', 'HeartbeatPingTableSize', 'PingUnknown', 'PingTableFlag',
             'PingReportStaleSeconds', 'RttStaleMs', 'RttSmoothing', 'GameplayHeartbeatInterval', 'heartbeatCountAbsent',
             'heartbeatFallbackPacket', 'heartbeatPingTable', 'pingTableBroadcastDue', 'reportedPingMs', 'reportedPingAt', 'pingRecvScratch')) {

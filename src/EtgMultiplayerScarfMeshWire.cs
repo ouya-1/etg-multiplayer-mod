@@ -84,17 +84,22 @@ namespace EtgMultiplayer
         // 网络边界检查形状与数值；内部处理器只解码已经通过这一关的包。
         public static bool Validate(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != Message) return false;
-            if (data[7] != revision || data[6] > MaxOwnerSlot) return false;
-            int count = data[5];
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
+            if (data == null || packetLength < HeaderSize) return false;
+            if (BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic || data[packetOffset + 4] != Message) return false;
+            if (data[packetOffset + 7] != revision || data[packetOffset + 6] > MaxOwnerSlot) return false;
+            int count = data[packetOffset + 5];
             if (count != AbsentCount && count != VertexCount) return false;
-            if (data.Length != HeaderSize + count * VertexSize) return false;
-            if ((data[8] | (data[9] << 8)) != ItemId) return false;
-            if ((data[10] & ~KnownFlags) != 0 || data[11] > MaxLayer) return false;
-            if (BitConverter.ToUInt32(data, 12) == 0u) return false;
+            if (packetLength != HeaderSize + count * VertexSize) return false;
+            if ((data[packetOffset + 8] | (data[packetOffset + 9] << 8)) != ItemId) return false;
+            if ((data[packetOffset + 10] & ~KnownFlags) != 0 || data[packetOffset + 11] > MaxLayer) return false;
+            if (BitConverter.ToUInt32(data, packetOffset + 12) == 0u) return false;
             for (int i = 0; i < count * 3; i++)
-                if (!Finite(BitConverter.ToSingle(data, HeaderSize + i * 4))) return false;
+                if (!Finite(BitConverter.ToSingle(data, packetOffset + HeaderSize + i * 4))) return false;
             return true;
         }
 

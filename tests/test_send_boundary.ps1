@@ -25,14 +25,21 @@ if (-not (Test-Path -LiteralPath $source)) { throw "Send boundary source not fou
 $methods = @('SendTo', 'TrySendTo', 'InnerTypeOf', 'ChannelIdOf')
 $body = [IO.File]::ReadAllText($source)
 if ($body.Contains('private SendResult? RejectSendTo(')) { $methods += @('RejectSendTo', 'CompleteSendTo') }
+. (Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1')
 $pieces = New-Object System.Collections.Generic.List[string]
 $pieces.Add("using System;`nusing System.Collections.Generic;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {")
 foreach ($name in $methods) {
+    if ($name -eq 'InnerTypeOf') {
+        foreach ($node in (Get-FixtureInnerTypeOverloads $body)) { $pieces.Add($node.ToString()) }
+        continue
+    }
     $pattern = '(?ms)^        private [^\r\n]*\b' + [regex]::Escape($name) + '\b.*?^        \{.*?^        \}'
     $found = [regex]::Matches($body, $pattern)
     if ($found.Count -ne 1) { throw "Method extraction mismatch: $source $name ($($found.Count))" }
     $pieces.Add($found[0].Value)
 }
+$backpressure = [regex]::Match($body, '(?m)^        private float lastStateBackpressureAt\s*=[^;]+;')
+if ($backpressure.Success) { $pieces.Add($backpressure.Value) }
 # `InnerTypeOf` 读的两个常量在产品里是**别名**（其声明在别的 partial 文件，指向协议层那一份），
 # 按名抽取，夹具不自己抄一份值。
 $foreign = @(

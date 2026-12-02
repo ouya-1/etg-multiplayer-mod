@@ -34,12 +34,17 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize + FixedRecordBytes) return false;
-            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+            return ValidSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice data, byte revision)
+        {
+            if (data.Length < HeaderSize + FixedRecordBytes) return false;
+            if (data.ReadUInt32(0) != WireProtocol.Magic
                 || data[4] != Message || data[5] != 0 || data[6] != 1 || data[7] != revision) return false;
             int at = HeaderSize;
             if ((data[at + 2] & ~ActiveFlag) != 0) return false;
-            if (BitConverter.ToUInt32(data, at + 3) == 0) return false;
+            if (data.ReadUInt32(at + 3) == 0) return false;
             int shaderLength = data[at + 7];
             int textureLength = data[at + 8];
             int expected = HeaderSize + FixedRecordBytes + shaderLength + textureLength;
@@ -79,7 +84,7 @@ namespace EtgMultiplayer
             return bytes;
         }
 
-        private static bool TextValid(byte[] data, int at, int length)
+        private static bool TextValid(PacketSlice data, int at, int length)
         {
             for (int i = 0; i < length; i++)
             {

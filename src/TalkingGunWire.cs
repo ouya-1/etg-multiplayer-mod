@@ -45,17 +45,22 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || packet[4] != StateMessage
-                || packet[5] > 3 || packet[6] != revision || (packet[7] & ~7) != 0
-                || BitConverter.ToUInt16(packet, 16) != GunId) return false;
-            if ((packet[7] & Present) == 0)
-                return packet.Length == HeaderSize && (packet[7] & Registered) == 0;
-            if (packet.Length < TextOffset || BitConverter.ToUInt32(packet, 12) == 0
-                || BitConverter.ToUInt16(packet, 44) != packet.Length - TextOffset) return false;
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize || packetLength > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic || packet[start + 4] != StateMessage
+                || packet[start + 5] > 3 || packet[start + 6] != revision || (packet[start + 7] & ~7) != 0
+                || BitConverter.ToUInt16(packet, start + 16) != GunId) return false;
+            if ((packet[start + 7] & Present) == 0)
+                return packetLength == HeaderSize && (packet[start + 7] & Registered) == 0;
+            if (packetLength < TextOffset || BitConverter.ToUInt32(packet, start + 12) == 0
+                || BitConverter.ToUInt16(packet, start + 44) != packetLength - TextOffset) return false;
             for (int offset = 20; offset < 44; offset += 4)
             {
-                float value = BitConverter.ToSingle(packet, offset);
+                float value = BitConverter.ToSingle(packet, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
             return true;

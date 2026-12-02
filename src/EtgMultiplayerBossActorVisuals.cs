@@ -32,9 +32,7 @@ namespace EtgMultiplayer
             public bool overheadDirty, overheadOut;
             public bool actorBound;
             public GameObject sampledOverhead;
-            // 这台实体上一次解析到的 `BroController`（没有就是 null）。宿主每帧要遍历全部
-            // `enemyStates`，而其中绝大多数不是 Bro 一族；不缓存就等于每帧每具小怪都做一次
-            // `GetComponent<BroController>()`。判据带 actor 引用，换实例会重新解析。
+            // 上一次解析到的 `BroController`（没有就是 null）；换实例会重新解析。
             public AIActor broActor;
             public BroController bro;
         }
@@ -47,7 +45,8 @@ namespace EtgMultiplayer
         private void TickBossActorVisuals(float dt)
         {
             if (IsClient) { TickClientBossActorVisuals(); return; }
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            if (!HasLiveBosses) return;
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value == null ? null : pair.Value.actor;
                 if (actor == null) continue;

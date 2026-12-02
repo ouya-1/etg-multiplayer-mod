@@ -50,6 +50,7 @@ namespace EtgMultiplayer
         private int myFloor, hostFloorCounter;
         private readonly List<KeyValuePair<PeerHandle, byte[]>> sent = new List<KeyValuePair<PeerHandle, byte[]>>();
         private bool throwOnSend;
+        private bool verboseLogs;
         private readonly List<string> logged = new List<string>();
         private void LogBoth(string msg) { logged.Add(msg); }
         private SendResult SendTo(byte[] packet, PeerHandle to)
@@ -105,6 +106,7 @@ namespace EtgMultiplayer
             // ---- host publishes one frozen four-slot snapshot per window, to every target ----
             Time.unscaledTime = 100f;
             EtgMultiplayerPlugin host = Host(23.4f, 57.6f, 141.2f);
+            host.verboseLogs = true;
             host.SendHeartbeatBatch(Vector3.zero, 0, 0, 0, 128);
             Check(host.sent.Count == 3, "batch-reaches-every-target");
             bool allFlagged = true, identical = true;
@@ -120,7 +122,11 @@ namespace EtgMultiplayer
             Check(!host.pingTableBroadcastDue, "batch-clears-the-broadcast-flag");
 
             EtgMultiplayerPlugin[] clients = { Client(1, 999f), Client(2, 5f), Client(3, 400f) };
-            for (int i = 0; i < clients.Length; i++) clients[i].NotePingReport(host.sent[i].Value, TableOffset);
+            for (int i = 0; i < clients.Length; i++)
+            {
+                clients[i].verboseLogs = true;
+                clients[i].NotePingReport(host.sent[i].Value, TableOffset);
+            }
             bool clientsAgree = true;
             foreach (EtgMultiplayerPlugin client in clients) clientsAgree &= Same(client.Shown(), expected);
             Check(clientsAgree, "all-clients-display-the-host-snapshot-slot-by-slot");
@@ -129,6 +135,19 @@ namespace EtgMultiplayer
                 && clients[2].logged.Count == 1 && clients[2].logged[0] == "PING-RECV table=--/23/58/141",
                 "publish-and-receive-evidence-lines-carry-the-same-four-values");
             Check(clients[0].DisplayedPingMs(0) < 0f && host.DisplayedPingMs(0) < 0f, "host-row-is-unknown-everywhere");
+
+            EtgMultiplayerPlugin quietHost = Host(23.4f, 57.6f, 141.2f);
+            EtgMultiplayerPlugin quietClient = Client(2, 5f);
+            quietHost.SendHeartbeatBatch(Vector3.zero, 0, 0, 0, 128);
+            byte[] quietPacket = quietHost.sent[1].Value;
+            quietClient.NotePingReport(quietPacket, TableOffset);
+            bool sameTable = true;
+            for (int index = 0; index < HeartbeatPingTableSize; index++)
+                sameTable &= quietPacket[TableOffset + index] == first[TableOffset + index];
+            Check(quietHost.logged.Count == 0, "quiet-host-omits-publish-log");
+            Check(quietClient.logged.Count == 0, "quiet-client-omits-receive-log");
+            Check(sameTable && Same(quietHost.Shown(), expected) && Same(quietClient.Shown(), expected),
+                "quiet-mode-keeps-the-wire-table-and-display-values");
 
             // ---- raw RTT moves but no new window: nobody changes, the host included ----
             host.peers[new PeerHandle { id = 1 }].rttMs = 300f;

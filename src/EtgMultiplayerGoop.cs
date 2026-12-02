@@ -2040,7 +2040,8 @@ namespace EtgMultiplayer
             // S11 (#253): one fixed-length integer line per request so the stall -> request -> cut
             // sequence can be checked from the log alone.  #256 only moves the file flush into the
             // tick's bounded log ring; the text and the per-request count are unchanged.
-            EnqueueGoopLogLine("Goop request: cut=" + cut + " want=" + want + " inFlight=" + (canOpen ? 0 : 1) + " floor=" + floor);
+            if (verboseLogs)
+                EnqueueGoopLogLine("Goop request: cut=" + cut + " want=" + want + " inFlight=" + (canOpen ? 0 : 1) + " floor=" + floor);
             // The band starts where this peer's cut is *now*: the settle path hands back exactly
             // [cut+1, journalFirst-1].  GoopSettleBandMaxIds clamps the count and the peer's next
             // request continues from its advanced cut, so nothing is lost by re-deriving here.

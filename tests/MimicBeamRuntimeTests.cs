@@ -269,6 +269,8 @@ namespace EtgMultiplayer
         private bool CanCreateEnemyDummies() { return ready; }
         private bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
         private void LogBoth(string message) { logs.Add(message); }
+        private struct StatusLogSample { }
+        private void LogStatusSample(ref StatusLogSample sample, string message, float now, bool canRepeat) { LogBoth(message); }
         private bool BroadcastWorldPacket(byte[] packet) { sent.Add(packet); return true; }
         private bool TryFindEnemyActor(AIActor actor, out int id)
         {

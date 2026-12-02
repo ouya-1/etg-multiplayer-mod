@@ -368,12 +368,17 @@ namespace EtgMultiplayer
 
         private static bool ValidEnemyStatusPacket(byte[] data)
         {
-            bool valid = data != null && data.Length >= 8 && BitConverter.ToUInt32(data, 0) == WireProtocol.Magic
+            return ValidEnemyStatusPacketSlice(new PacketSlice(data));
+        }
+
+        private static bool ValidEnemyStatusPacketSlice(PacketSlice data)
+        {
+            bool valid = data.Length >= 8 && data.ReadUInt32(0) == WireProtocol.Magic
                 && data[4] == MsgEnemyStatus && data[6] <= 60 && data[7] == ProtocolRevision
                 && data.Length == 8 + data[6] * EnemyStatusRecordSize;
             if (!valid) return false;
             for (int index = 0; index < data[6]; index++)
-                if (BitConverter.ToInt32(data, 8 + index * EnemyStatusRecordSize + 12) < -1) return false;
+                if (data.ReadInt32(8 + index * EnemyStatusRecordSize + 12) < -1) return false;
             return true;
         }
 

@@ -19,9 +19,10 @@ $wire = Join-Path $root 'src\EtgMultiplayerBabyDragunWire.cs'
 $protocol = Join-Path $root 'src\EtgMultiplayerProtocol.cs'
 $reliable = Join-Path $root 'src\EtgMultiplayerReliableStream.cs'
 $companions = Join-Path $root 'src\EtgMultiplayerCompanionsWire.cs'
+$slice = Join-Path $root 'src\EtgMultiplayerPacketSlice.cs'
 $wireTests = Join-Path $root 'tests\BabyDragunWireTests.cs'
 $wireExe = Join-Path $output 'BabyDragunWireTests.exe'
-& $csc -nologo -langversion:5 -target:exe "-main:BabyDragunWireTests" "-out:$wireExe" $wire $protocol $reliable $companions $wireTests
+& $csc -nologo -langversion:5 -target:exe "-main:BabyDragunWireTests" "-out:$wireExe" $wire $protocol $reliable $companions $slice $wireTests
 if ($LASTEXITCODE -ne 0) { throw 'BabyDragun wire test compile failed.' }
 & $wireExe
 if ($LASTEXITCODE -ne 0) { throw 'BabyDragun wire test failed.' }
@@ -33,7 +34,7 @@ $captureExe = Join-Path $output 'BabyDragunCaptureTests.exe'
 $mapSources = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs') | ForEach-Object { Join-Path $root "src\$_" }
 $types = Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
 if (Test-Path -LiteralPath $types) { $mapSources += $types }
-& $csc -nologo -langversion:5 -target:exe "-main:BabyDragunCaptureTests" "-out:$captureExe" $wire $protocol $reliable $companions $runtime $captureStubs $captureTests @mapSources
+& $csc -nologo -langversion:5 -target:exe "-main:BabyDragunCaptureTests" "-out:$captureExe" $wire $protocol $reliable $companions $slice $runtime $captureStubs $captureTests @mapSources
 if ($LASTEXITCODE -ne 0) { throw 'BabyDragun capture test compile failed.' }
 & $captureExe
 if ($LASTEXITCODE -ne 0) { throw 'BabyDragun capture test failed.' }

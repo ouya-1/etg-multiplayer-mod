@@ -125,12 +125,9 @@ namespace EtgMultiplayer
             if (message.Kind == ProjectileReflectionMessageKind.Snapshot)
                 return message.Snapshot != null && route.Contains(message.Snapshot.Lease)
                     && fromAuthority && route.Remote.Slot != 0;
-            if (message.Kind == ProjectileReflectionMessageKind.LeaseQuery)
-                return message.Lookup != null && toAuthority && route.Local.Slot != 0;
-            if (message.Kind == ProjectileReflectionMessageKind.LeaseReply)
-                return message.Lookup != null && fromAuthority && route.Remote.Slot != 0
-                    && (message.Lookup.Status != ProjectileReflectionLeaseStatus.Available
-                        || route.Contains(message.Lookup.Lease));
+            if (message.Kind == ProjectileReflectionMessageKind.LeaseQuery || message.Kind == ProjectileReflectionMessageKind.LeaseReply)
+                return message.Lookup != null && ValidLeaseRoute(message.Kind, message.Lookup.Status,
+                    message.Lookup.Lease, route);
             if (message.Request == null || !route.Contains(message.Request.ExpectedLease)) return false;
             if (message.Kind == ProjectileReflectionMessageKind.Request || message.Kind == ProjectileReflectionMessageKind.Applied)
                 return toAuthority && route.Local.Equals(message.Request.Requester);
@@ -303,36 +300,69 @@ namespace EtgMultiplayer
             }
         }
 
+        private static bool ValidLeaseRoute(ProjectileReflectionMessageKind kind, ProjectileReflectionLeaseStatus status,
+            ProjectileReflectionLease lease, ProjectileReflectionDeliveryRoute route, bool incoming = false)
+        {
+            bool query = kind == ProjectileReflectionMessageKind.LeaseQuery;
+            bool localAuthority = query == incoming;
+            ProjectileReflectionParticipant authority = localAuthority ? route.Local : route.Remote;
+            ProjectileReflectionParticipant client = localAuthority ? route.Remote : route.Local;
+            return authority.Slot == 0 && authority.Incarnation == route.AuthorityIncarnation && client.Slot != 0
+                && (query || status != ProjectileReflectionLeaseStatus.Available || route.Contains(lease));
+        }
+
+        internal static bool IsLeaseLookup(byte[] packet, int offset)
+        {
+            return packet.Length - offset >= 2 && (packet[offset + 1] == (byte)ProjectileReflectionMessageKind.LeaseQuery
+                || packet[offset + 1] == (byte)ProjectileReflectionMessageKind.LeaseReply);
+        }
+
+        private struct LeaseLookupFields
+        {
+            internal uint ProjectileId;
+            internal ulong Nonce;
+            internal ProjectileReflectionLeaseStatus Status;
+            internal ProjectileReflectionLease Lease;
+            internal ProjectileReflectionParticipant Holder;
+        }
+
+        internal static bool ValidateInboundLeaseLookup(byte[] packet, int offset, ProjectileReflectionDeliveryRoute route)
+        {
+            LeaseLookupFields fields;
+            return TryReadLeaseLookupFields(packet, offset, out fields)
+                && ValidLeaseRoute((ProjectileReflectionMessageKind)packet[offset + 1], fields.Status, fields.Lease, route, true);
+        }
+
         private static bool TryReadLeaseLookup(byte[] packet, out ProjectileReflectionMessage message)
         {
             message = null;
-            if (packet.Length < LeaseQuerySize) return false;
-            ProjectileReflectionLeaseStatus status = (ProjectileReflectionLeaseStatus)packet[2];
-            bool available = status == ProjectileReflectionLeaseStatus.Available;
-            if (packet.Length != (available ? LeaseReplySize : LeaseQuerySize)) return false;
-            using (BinaryReader reader = new BinaryReader(new MemoryStream(packet, false)))
-            {
-                reader.BaseStream.Position = 4;
-                ProjectileReflectionMessage query = CreateLeaseQuery(reader.ReadUInt32(), reader.ReadUInt64());
-                if (query == null) return false;
-                if (packet[1] == (byte)ProjectileReflectionMessageKind.LeaseQuery)
-                {
-                    if (status != ProjectileReflectionLeaseStatus.Query) return false;
-                    message = query;
-                    return true;
-                }
-                ProjectileReflectionLease lease = default(ProjectileReflectionLease);
-                ProjectileReflectionParticipant holder = default(ProjectileReflectionParticipant);
-                if (available)
-                {
-                    lease = new ProjectileReflectionLease(new Guid(reader.ReadBytes(16)),
-                        new Guid(reader.ReadBytes(16)), new Guid(reader.ReadBytes(16)),
-                        reader.ReadUInt16(), reader.ReadUInt32(), reader.ReadUInt64());
-                    holder = ProjectileReflectionDeliveryWire.ReadParticipant(reader);
-                }
-                message = CreateLeaseReply(query.Lookup, status, lease, holder);
-                return message != null;
-            }
+            LeaseLookupFields fields;
+            if (!TryReadLeaseLookupFields(packet, 0, out fields)) return false;
+            message = new ProjectileReflectionMessage((ProjectileReflectionMessageKind)packet[1],
+                new ProjectileReflectionLeaseLookup(fields.ProjectileId, fields.Nonce, fields.Status, fields.Lease, fields.Holder));
+            return true;
+        }
+
+        private static bool TryReadLeaseLookupFields(byte[] packet, int offset, out LeaseLookupFields fields)
+        {
+            fields = default(LeaseLookupFields);
+            int length = packet.Length - offset;
+            if (length < LeaseQuerySize || packet[offset] != Format || packet[offset + 3] != 0) return false;
+            fields.Status = (ProjectileReflectionLeaseStatus)packet[offset + 2];
+            bool available = fields.Status == ProjectileReflectionLeaseStatus.Available;
+            if (length != (available ? LeaseReplySize : LeaseQuerySize)) return false;
+            fields.ProjectileId = BitConverter.ToUInt32(packet, offset + 4);
+            fields.Nonce = BitConverter.ToUInt64(packet, offset + 8);
+            if (fields.ProjectileId == 0 || fields.Nonce == 0 || fields.Nonce == ulong.MaxValue) return false;
+            if (packet[offset + 1] == (byte)ProjectileReflectionMessageKind.LeaseQuery)
+                return fields.Status == ProjectileReflectionLeaseStatus.Query;
+            if (!available)
+                return fields.Status == ProjectileReflectionLeaseStatus.Busy || fields.Status == ProjectileReflectionLeaseStatus.Unavailable;
+            fields.Lease = new ProjectileReflectionLease(EnvelopeCodec.ReadGuid(packet, offset + 16),
+                EnvelopeCodec.ReadGuid(packet, offset + 32), EnvelopeCodec.ReadGuid(packet, offset + 48),
+                BitConverter.ToUInt16(packet, offset + 64), BitConverter.ToUInt32(packet, offset + 66), BitConverter.ToUInt64(packet, offset + 70));
+            fields.Holder = ProjectileReflectionDeliveryWire.ReadParticipant(packet, offset + 78);
+            return fields.Lease.IsValid && fields.Lease.ProjectileId == fields.ProjectileId && fields.Holder.IsValid;
         }
 
         private static byte[] EncodeSnapshot(ProjectileReflectionReplicaState snapshot)
@@ -416,17 +446,27 @@ namespace EtgMultiplayer
         public bool Receive(byte[] packet, ProjectileReflectionParticipant authenticatedSource, out byte[] ack)
         {
             ack = null;
-            ProjectileReflectionDeliveryWire.Frame frame;
-            if (channel.Closed || !authenticatedSource.Equals(Route.Remote)
-                || !ProjectileReflectionDeliveryWire.TryRead(packet, out frame)
-                || !frame.Route.Same(Route.Reverse())) return false;
-            if (frame.Kind == ProjectileReflectionDeliveryWire.Data)
+            ProjectileReflectionDeliveryWire.RouteFields inbound;
+            ulong sequence;
+            uint hash;
+            if (!channel.TryReadInbound(packet, authenticatedSource, out inbound, out sequence, out hash)) return false;
+            if (packet[3] == ProjectileReflectionDeliveryWire.Data)
             {
-                ProjectileReflectionMessage message;
-                if (!ProjectileReflectionMessageCodec.TryRead(frame.Payload, out message)
-                    || !ProjectileReflectionMessageCodec.ValidRoute(message, frame.Route)) return false;
+                int offset = ProjectileReflectionDeliveryWire.HeaderSize;
+                if (ProjectileReflectionMessageCodec.IsLeaseLookup(packet, offset))
+                {
+                    if (!ProjectileReflectionMessageCodec.ValidateInboundLeaseLookup(packet, offset, Route)) return false;
+                }
+                else
+                {
+                    byte[] payload = new byte[packet.Length - offset];
+                    Buffer.BlockCopy(packet, offset, payload, 0, payload.Length);
+                    ProjectileReflectionMessage message;
+                    if (!ProjectileReflectionMessageCodec.TryRead(payload, out message)
+                        || !ProjectileReflectionMessageCodec.ValidRoute(message, inbound.ToRoute())) return false;
+                }
             }
-            return channel.Receive(packet, authenticatedSource, out ack);
+            return channel.ReceiveValidated(packet, sequence, hash, out ack);
         }
 
         public bool TryPeek(out ulong sequence, out ProjectileReflectionMessage message)

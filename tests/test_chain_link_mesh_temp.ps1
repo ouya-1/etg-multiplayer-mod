@@ -339,6 +339,9 @@ namespace Dungeonator
     # the product's own 36-byte encoding, not a fixture re-implementation.
     $sources += Generated 'Protocol.cs' (Product 'EtgMultiplayerProtocol.cs')
     $sources += Generated 'ReliableStream.cs' (Product 'EtgMultiplayerReliableStream.cs')
+    if ($pieces -match '\bPacketSlice\b') {
+        $sources += Generated 'PacketSlice.cs' (Product 'EtgMultiplayerPacketSlice.cs')
+    }
     $libraries = @()
     foreach ($file in @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')) {
         $path = Join-Path $Out $file; $owned.Add($path)

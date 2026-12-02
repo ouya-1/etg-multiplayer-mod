@@ -568,48 +568,94 @@ namespace EtgMultiplayer
             catch (ArgumentException) { return null; }
         }
 
+        private sealed class LayoutRoomText : IComparable<LayoutRoomText>, IComparable
+        {
+            public char[] chars;
+            public int length;
+
+            public int CompareTo(LayoutRoomText other)
+            {
+                int shared = Math.Min(length, other.length);
+                for (int index = 0; index < shared; index++)
+                    if (chars[index] != other.chars[index]) return chars[index] - other.chars[index];
+                return length.CompareTo(other.length);
+            }
+
+            int IComparable.CompareTo(object other) { return CompareTo((LayoutRoomText)other); }
+
+            public void Append(string value)
+            {
+                value.CopyTo(0, chars, length, value.Length);
+                length += value.Length;
+            }
+
+            public void AppendNumber(int value, string negativeSign)
+            {
+                if (value < 0) Append(negativeSign);
+                uint magnitude = value < 0 ? (uint)-(long)value : (uint)value;
+                int start = length;
+                do
+                {
+                    chars[length++] = (char)('0' + magnitude % 10);
+                    magnitude /= 10;
+                } while (magnitude != 0);
+                for (int end = length - 1; start < end; start++, end--)
+                {
+                    char digit = chars[start];
+                    chars[start] = chars[end];
+                    chars[end] = digit;
+                }
+                chars[length++] = ',';
+            }
+        }
+
+        private static readonly string[] layoutCategoryNames = Enum.GetNames(typeof(PrototypeDungeonRoom.RoomCategory));
+        private static LayoutRoomText[] layoutRoomBuffers = new LayoutRoomText[0];
+        private static LayoutRoomText[] layoutRoomTexts = new LayoutRoomText[0];
+        private static byte[] layoutRoomBytes = new byte[0];
+
         private static uint CheckpointLayoutHash()
         {
-            DungeonData data = GameManager.Instance.Dungeon.data;
-            List<string> rooms = new List<string>(data.rooms.Count);
-            StringBuilder roomText = new StringBuilder();
-            char[] coordinateDigits = new char[10];
-            string negativeSign = CultureInfo.CurrentCulture.NumberFormat.NegativeSign;
-            int longestRoom = 0;
-            foreach (RoomHandler room in data.rooms)
+            List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
+            if (layoutRoomTexts.Length < rooms.Count)
             {
-                roomText.Length = 0;
-                for (int coordinateIndex = 0; coordinateIndex < 4; coordinateIndex++)
-                {
-                    int coordinate = coordinateIndex == 0 ? room.area.basePosition.x
-                        : coordinateIndex == 1 ? room.area.basePosition.y
-                        : coordinateIndex == 2 ? room.area.dimensions.x : room.area.dimensions.y;
-                    if (coordinate < 0) roomText.Append(negativeSign);
-                    uint magnitude = coordinate < 0 ? (uint)-(long)coordinate : (uint)coordinate;
-                    int digitStart = coordinateDigits.Length;
-                    do
-                    {
-                        coordinateDigits[--digitStart] = (char)('0' + magnitude % 10);
-                        magnitude /= 10;
-                    } while (magnitude > 0);
-                    roomText.Append(coordinateDigits, digitStart, coordinateDigits.Length - digitStart).Append(',');
-                }
-                roomText.Append(room.area.PrototypeRoomCategory).Append(',').Append(room.GetRoomName());
-                string text = roomText.ToString();
-                rooms.Add(text);
-                int byteCount = Encoding.UTF8.GetByteCount(text);
-                if (byteCount > longestRoom) longestRoom = byteCount;
+                layoutRoomTexts = new LayoutRoomText[rooms.Count];
+                Array.Resize(ref layoutRoomBuffers, rooms.Count);
             }
-            rooms.Sort(StringComparer.Ordinal);
-            byte[] roomBytes = new byte[longestRoom];
+            string negativeSign = CultureInfo.CurrentCulture.NumberFormat.NegativeSign;
+            int longest = 0;
+            for (int index = 0; index < rooms.Count; index++)
+            {
+                RoomHandler room = rooms[index];
+                string name = room.GetRoomName() ?? "";
+                int category = (int)room.area.PrototypeRoomCategory;
+                string categoryName = (uint)category < (uint)layoutCategoryNames.Length ? layoutCategoryNames[category] : null;
+                int capacity = 45 + negativeSign.Length * 4 + (categoryName == null ? 10 + negativeSign.Length : categoryName.Length) + name.Length;
+                LayoutRoomText text = layoutRoomBuffers[index];
+                if (text == null) text = layoutRoomBuffers[index] = new LayoutRoomText();
+                if (text.chars == null || text.chars.Length < capacity) text.chars = new char[Math.Max(128, capacity)];
+                text.length = 0;
+                text.AppendNumber(room.area.basePosition.x, negativeSign);
+                text.AppendNumber(room.area.basePosition.y, negativeSign);
+                text.AppendNumber(room.area.dimensions.x, negativeSign);
+                text.AppendNumber(room.area.dimensions.y, negativeSign);
+                if (categoryName == null) text.AppendNumber(category, negativeSign);
+                else { text.Append(categoryName); text.chars[text.length++] = ','; }
+                text.Append(name);
+                layoutRoomTexts[index] = text;
+                longest = Math.Max(longest, text.length);
+            }
+            Array.Sort(layoutRoomTexts, 0, rooms.Count);
+            int byteCapacity = Encoding.UTF8.GetMaxByteCount(longest);
+            if (layoutRoomBytes.Length < byteCapacity) layoutRoomBytes = new byte[byteCapacity];
             uint hash = 2166136261;
             for (int roomIndex = 0; roomIndex < rooms.Count; roomIndex++)
             {
                 if (roomIndex > 0) hash = unchecked((hash ^ (byte)'|') * 16777619);
-                string text = rooms[roomIndex];
-                int byteCount = Encoding.UTF8.GetBytes(text, 0, text.Length, roomBytes, 0);
+                LayoutRoomText text = layoutRoomTexts[roomIndex];
+                int byteCount = Encoding.UTF8.GetBytes(text.chars, 0, text.length, layoutRoomBytes, 0);
                 for (int byteIndex = 0; byteIndex < byteCount; byteIndex++)
-                    hash = unchecked((hash ^ roomBytes[byteIndex]) * 16777619);
+                    hash = unchecked((hash ^ layoutRoomBytes[byteIndex]) * 16777619);
             }
             return hash == 0 ? 1u : hash;
         }

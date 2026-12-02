@@ -115,3 +115,4 @@ foreach ($mutation in $captureMutations) {
 "MUTANTS $($mutations.Count) detected"
 "CAPTURE MUTANTS $($captureMutations.Count) detected"
 "EVIDENCE $out"
+exit 0

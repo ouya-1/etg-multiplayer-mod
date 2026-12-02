@@ -327,6 +327,13 @@ foreach ($role in @($result.roles)) {
             if ($line -match 'PROFILE   combat-part=(\w+) n=(\d+) total=([\d.]+)ms max=([\d.]+)ms peakFrame=(\d+)') {
                 $combatPartList.Add([pscustomobject]@{line=$lineNo; part=$Matches[1]; count=[long]$Matches[2]
                     totalMs=(Number $Matches[3]); maxMs=(Number $Matches[4]); peakFrame=[long]$Matches[5]})
+            } elseif ($line -match 'PROFILE   combat-parts\(name,n,totalMs,maxMs,peakFrame\):\s+(.+)$') {
+                foreach ($tuple in $Matches[1] -split '\s+') {
+                    if ($tuple -match '^(\w+),([0-9]+),([0-9]+\.[0-9]{3}),([0-9]+\.[0-9]{3}),(-?[0-9]+)$') {
+                        $combatPartList.Add([pscustomobject]@{line=$lineNo; part=$Matches[1]; count=[long]$Matches[2]
+                            totalMs=(Number $Matches[3]); maxMs=(Number $Matches[4]); peakFrame=[long]$Matches[5]})
+                    }
+                }
             }
             if ($line -match '(BURST-PLUGIN|STALL-OURS) frame=([\d.]+)ms plugin=([\d.]+)ms cpu=([\d.]+ms|unknown) phases:(.*)') {
                 $burstList.Add([pscustomobject]@{line=$lineNo; kind=$Matches[1]; frameMs=(Number $Matches[2])

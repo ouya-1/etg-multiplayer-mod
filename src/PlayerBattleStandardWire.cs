@@ -43,19 +43,24 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || packet[6] != revision || (packet[7] & ~63) != 0) return false;
-            if ((packet[7] & Present) == 0)
-                return packet.Length == HeaderSize && packet[7] == 0 && BitConverter.ToUInt32(packet, 16) == 0;
-            if (packet.Length != StateSize || BitConverter.ToUInt32(packet, 16) == 0 || packet[22] > 31 || packet[23] != 0) return false;
-            ushort sprite = BitConverter.ToUInt16(packet, 20);
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 4] != Message || packet[start + 5] > 3 || packet[start + 6] != revision || (packet[start + 7] & ~63) != 0) return false;
+            if ((packet[start + 7] & Present) == 0)
+                return packetLength == HeaderSize && packet[start + 7] == 0 && BitConverter.ToUInt32(packet, start + 16) == 0;
+            if (packetLength != StateSize || BitConverter.ToUInt32(packet, start + 16) == 0 || packet[start + 22] > 31 || packet[start + 23] != 0) return false;
+            ushort sprite = BitConverter.ToUInt16(packet, start + 20);
             if (sprite != FrontSprite && sprite != BackSprite) return false;
             for (int offset = 32; offset <= 80; offset += 4)
             {
-                float value = BitConverter.ToSingle(packet, offset);
+                float value = BitConverter.ToSingle(packet, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
-            float depth = BitConverter.ToSingle(packet, 88);
+            float depth = BitConverter.ToSingle(packet, start + 88);
             if (float.IsNaN(depth) || float.IsInfinity(depth)) return false;
             return true;
         }

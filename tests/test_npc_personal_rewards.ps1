@@ -329,6 +329,11 @@ try {
     [IO.File]::WriteAllText((Join-Path $out 'ProductMethods.cs'), $product, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $out 'NativeMethods.cs'), $native, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $out 'PersonalRewards.cs'), $personal, [Text.UTF8Encoding]::new($false))
+    if ($personal.Contains('ValidNpcPersonalVariantPacketSlice(')) {
+        $slice = 'EtgMultiplayerPacketSlice.cs'
+        $scratch += $slice
+        [IO.File]::WriteAllText((Join-Path $out $slice), (Source-Text "src/$slice"), [Text.UTF8Encoding]::new($false))
+    }
     [IO.File]::WriteAllText((Join-Path $out 'TransactionLedger.cs'), (Source-Text 'src/EtgMultiplayerTransactionLedger.cs'), [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath $fixture -Destination $out
     if ($Case -eq 'rat') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcRatRewardTests.cs') -Destination $out }

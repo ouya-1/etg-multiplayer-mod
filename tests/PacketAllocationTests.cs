@@ -264,7 +264,6 @@ namespace EtgMultiplayer
                     packetSink = EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, ushort.MaxValue, uint.MaxValue, session, 0x89ABCDEFu);
                 }, delegate {
                     packetSink = new byte[WireProtocol.EnvelopeSize + inner.Length];
-                    guidSink = session.ToByteArray();
                 }, 6 * scalarBytes);
                 CheckAllocation("header", delegate {
                     WritePacketHeader(header, 0x02, 255, position, 255, 255, ushort.MaxValue);

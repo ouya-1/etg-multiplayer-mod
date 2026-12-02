@@ -51,7 +51,8 @@ $source = Join-Path $outputRoot 'GhostPresentationMethods.cs'
 $executable = Join-Path $outputRoot 'GhostShotPresentation.exe'
 [IO.File]::WriteAllText($source, ($parts -join "`n"), [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$sources = @($source, (Join-Path $project 'src/EtgMultiplayerGhostShotWire.cs'), (Join-Path $PSScriptRoot 'GhostShotPresentationTests.cs'))
+$sources = @($source, (Join-Path $project 'src/EtgMultiplayerGhostShotWire.cs'),
+    (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'), (Join-Path $PSScriptRoot 'GhostShotPresentationTests.cs'))
 & $compiler /nologo /utf8output /codepage:65001 /target:exe /langversion:5 "/out:$executable" @sources *> (Join-Path $outputRoot 'compile.log')
 if ($LASTEXITCODE) { Get-Content (Join-Path $outputRoot 'compile.log'); throw 'COMPILE_FAILED' }
 & $executable | Tee-Object -FilePath (Join-Path $outputRoot 'test.log')

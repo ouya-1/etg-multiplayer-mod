@@ -135,6 +135,7 @@ namespace EtgMultiplayer
         private int mimicBeamTxVisible, mimicBeamTxCease, mimicBeamRxVisible, mimicBeamRxCease;
         private int mimicBeamGeometryRejected;
         private float mimicBeamDiagAt;
+        private StatusLogSample mimicBeamStatusLog;
 
         private void InstallMimicBeamHooks(Harmony harmony)
         {
@@ -800,14 +801,17 @@ namespace EtgMultiplayer
             if (now - mimicBeamDiagAt > 10f && (mimicBeamSent != 0 || mimicBeamReceived != 0))
             {
                 mimicBeamDiagAt = now;
-                LogBoth("Mimic beam sync tx=" + mimicBeamSent + " rx=" + mimicBeamReceived
+                string message = "Mimic beam sync tx=" + mimicBeamSent + " rx=" + mimicBeamReceived
                     + " rejected=" + mimicBeamRejected + " created=" + mimicBeamCreated
                     + " views=" + mimicBeamViews.Count + " resources=" + mimicBeamResourceMisses
                     + " ambiguous=" + mimicBeamAmbiguous + " pending=" + mimicBeamPending.Count
                     + " txVisible=" + mimicBeamTxVisible + " txCease=" + mimicBeamTxCease
                     + " rxVisible=" + mimicBeamRxVisible + " rxCease=" + mimicBeamRxCease
                     + " geometryRejected=" + mimicBeamGeometryRejected
-                    + " assemblyExpired=" + mimicBeamDropped);
+                    + " assemblyExpired=" + mimicBeamDropped;
+                LogStatusSample(ref mimicBeamStatusLog, message, now, mimicBeamViews.Count == 0
+                    && mimicBeamPending.Count == 0 && mimicBeamRejected == 0 && mimicBeamResourceMisses == 0
+                    && mimicBeamAmbiguous == 0 && mimicBeamGeometryRejected == 0 && mimicBeamDropped == 0);
                 LogMimicBeamDetails(now);
             }
         }
@@ -1065,6 +1069,7 @@ namespace EtgMultiplayer
             mimicBeamSent = 0; mimicBeamReceived = 0; mimicBeamRejected = 0; mimicBeamCreated = 0;
             mimicBeamResourceMisses = 0; mimicBeamAmbiguous = 0; mimicBeamBegins = 0; mimicBeamCeases = 0;
             mimicBeamPendingBytes = 0; mimicBeamDropped = 0; mimicBeamDiagAt = 0f;
+            mimicBeamStatusLog = default(StatusLogSample);
             mimicBeamTxVisible = 0; mimicBeamTxCease = 0; mimicBeamRxVisible = 0; mimicBeamRxCease = 0;
             mimicBeamGeometryRejected = 0;
         }

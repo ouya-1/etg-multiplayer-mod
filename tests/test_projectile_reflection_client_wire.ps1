@@ -1,11 +1,14 @@
 param(
     [string]$Source = '',
     [Parameter(Mandatory)][string]$Out,
-    [switch]$ExpectFailure
+    [switch]$ExpectFailure,
+    [string]$GameDirectory = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
+$projection = Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1'
+. $projection
 if (-not $Source) { $Source = Join-Path $project 'src' }
 $Source = (Resolve-Path -LiteralPath $Source).Path
 $Out = [IO.Path]::GetFullPath($Out)
@@ -54,15 +57,22 @@ try {
         'EtgMultiplayerProjectileDescriptorWire.cs')) { Join-Path $Source $name })
     $members = @(foreach ($name in @('EtgMultiplayerWorld.cs', 'EtgMultiplayerMod.cs',
         'EtgMultiplayerProjectiles.cs', 'EtgMultiplayerSession.cs')) { Join-Path $Source $name })
+    $rangeName = 'EtgMultiplayerPacketValidation.cs'
+    $rangePath = Join-Path $Source $rangeName
+    $ranged = Test-Path -LiteralPath $rangePath -PathType Leaf
+    if ($ranged) {
+        $members += $rangePath
+        $complete += (Join-Path $Source 'EtgMultiplayerStateCoalesce.cs'), (Join-Path $PSScriptRoot 'ReflectionWorldRangeFixture.cs')
+    }
     $fixture = Join-Path $PSScriptRoot 'ProjectileReflectionTransportTests.cs'
     $wireFixture = Join-Path $PSScriptRoot 'ProjectileReflectionClientArbitrationWireTests.cs'
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+    $parser = $PSHOME
     $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
         Join-Path $parser "$name.dll"
     })
     $manifest = @(foreach ($path in $complete + $members +
-        @($fixture, $wireFixture, $PSCommandPath, $csc) + $parsers) {
+        @($fixture, $wireFixture, $projection, $PSCommandPath, $csc) + $parsers) {
         $item = Get-Item -LiteralPath $path
         [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
     })
@@ -72,7 +82,7 @@ try {
         status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
         nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
         parentDispatcherExecution=$false;worldEnvelopeExecution=$false;transportAdapterExecution=$false
-        compilation='Eighteen complete product files plus the verbatim World envelope/game-send members extracted from EtgMultiplayerProjectiles.cs'
+        compilation='Complete reflection product files and projected World envelope/game-send members, including the actual range gate when present'
         boundary='Unity clock, Peer/identity tables, recovery predicates and the physical sender are explicit fixtures. The client Request, the host arbitration handler, the delivery channel and the 0xC1 envelope are the real product paths. The native ReflectBullet body, the authenticated remote transport and four real ends are NOT executed.'
         inputBinding='Direct original inputs with before/after SHA256; only extracted members and the executable are generated'
         scratchMode='exclusive GUID directory under the machine temp root, removed in finally; the workspace keeps only this receipt'
@@ -104,19 +114,21 @@ try {
         $generated = [Text.StringBuilder]::new()
         $null = $generated.Append("using System; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
         $spans = [Collections.Generic.List[object]]::new()
-        function Append-Member([string]$file, [string]$name, [string]$kind = 'method') {
-            $node = Find-Member $file $name $kind
+        function Append-Member([string]$file, [string]$name, [string]$kind = 'method', $node = $null) {
+            if ($null -eq $node) { $node = Find-Member $file $name $kind }
             $inputFile = $parsed[$file]
             $spans.Add([ordered]@{source=$inputFile.path;sha256=(Get-FileHash -LiteralPath $inputFile.path).Hash
                 member=$name;kind=$kind;start=$node.Span.Start;length=$node.Span.Length
                 sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line+1;generatedStart=$generated.Length})
             $null = $generated.Append($inputFile.text.Substring($node.Span.Start, $node.Span.Length)).Append("`n")
         }
-        foreach ($name in @('WrapWithScope', 'WrapWorldPacket', 'TrySendWorldPacketToPeer', 'HandleWorldEnvelope')) {
-            Append-Member 'EtgMultiplayerWorld.cs' $name
+        $roots = @{}
+        foreach ($name in $parsed.Keys) { $roots[$name] = $parsed[$name].root }
+        foreach ($member in (Get-ReflectionWorldProjection $roots)) {
+            Append-Member $member.File $member.Node.Identifier.ValueText -Node $member.Node
         }
-        foreach ($name in @('TrySendTo', 'InnerTypeOf', 'ChannelIdOf')) {
-            Append-Member 'EtgMultiplayerMod.cs' $name
+        if ($ranged) {
+            $null = $generated.Append((Get-ReflectionPacketShapeProjection $roots[$rangeName] $roots['EtgMultiplayerWorld.cs'])).Append("`n")
         }
         foreach ($name in @('MaxPeers', 'MsgPlayerState', 'MsgEnemyRemove')) {
             Append-Member 'EtgMultiplayerMod.cs' $name 'field'
@@ -129,7 +141,7 @@ try {
             Set-Content -LiteralPath (Join-Path $work 'spans.json') -Encoding utf8NoBOM
         $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
         $exe = Join-Path $work 'projectile-reflection-client-wire.exe'
-        $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
+        $core = Join-Path $GameDirectory 'BepInEx/core'
         $arguments = @('/nologo', '/utf8output', '/warn:0', '/langversion:5', '/target:exe',
             '/main:EtgMultiplayer.ReflectionClientArbitrationWireTestEntry', "/out:$exe",
             "/r:$(Join-Path $core '0Harmony.dll')",
@@ -141,7 +153,7 @@ try {
         & $csc @arguments 2>&1 | Set-Content -LiteralPath (Join-Path $work 'compile.log') -Encoding utf8NoBOM
         $result.compilerExit = $LASTEXITCODE
         if ($result.compilerExit -ne 0) { throw "Compile failed: $work\compile.log" }
-        & $exe (Join-Path (Split-Path -Parent $project) 'BepInEx/core') 2>&1 |
+        & $exe $core 2>&1 |
             Set-Content -LiteralPath (Join-Path $work 'test.log') -Encoding utf8NoBOM
         $result.testExit = $LASTEXITCODE
         $lines = @(Get-Content -LiteralPath (Join-Path $work 'test.log'))

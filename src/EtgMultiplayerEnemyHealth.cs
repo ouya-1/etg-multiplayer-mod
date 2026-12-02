@@ -120,6 +120,7 @@ namespace EtgMultiplayer
 
         private void LogEnemyHealthHost(int id, EnemyHealthLast state)
         {
+            if (!verboseLogs) return;
             if (enemyHealthHostLogs >= EnemyHealthHostLogCap) return;
             enemyHealthHostLogs++;
             // 权威端这一行是"真的发过"的凭据：host 与 local 是同一次读数（本端就是权威端）。
@@ -132,6 +133,7 @@ namespace EtgMultiplayer
 
         private void LogEnemyHealthClient(int id, byte mode, float host, HealthHaver health)
         {
+            if (!verboseLogs) return;
             float now = Time.unscaledTime;
             float last;
             if (enemyHealthLogAt.TryGetValue(id, out last) && now - last < EnemyHealthLogSeconds) return;

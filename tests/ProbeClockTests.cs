@@ -24,6 +24,7 @@ namespace UnityEngine
     {
         public float r, g, b, a;
         public Color(float r, float g, float b, float a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+        public bool Equals(Color other) { return r == other.r && g == other.g && b == other.b && a == other.a; }
         public static Color white { get { return new Color(1, 1, 1, 1); } }
     }
     public struct Matrix4x4 { public int value; public static Matrix4x4 identity { get { return new Matrix4x4 { value = 1 }; } } }

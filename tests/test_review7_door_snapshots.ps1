@@ -51,6 +51,9 @@ try {
         'ClearDoorLockState', 'HandleDoorLockRequest', 'ApplyDoorLockRequest', 'CollectDoorSnapshotTargets',
         'CollectDoorSnapshotTargetsInto', 'ReplayDoorLockSnapshotsTo', 'PublishSnapshotFor',
         'TryRefundRatKey', 'RatRejectRefundFlags', 'TryRelockRatDoor')
+    if ($declaration.Members.Identifier.ValueText -ccontains 'RebuildDoorIndex') {
+        $names += 'RebuildDoorIndex', 'DoorIndexIsCurrent', 'IndexDoorLock', 'DoorInIndexScene'
+    }
     $methods = foreach ($name in $names) {
         $members = @($declaration.Members | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name

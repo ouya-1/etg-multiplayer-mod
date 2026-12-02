@@ -1057,37 +1057,51 @@ namespace EtgMultiplayer
         private const int Inner = WireProtocol.EnvelopeSize;
         internal static bool IsPacked(byte[] packet, byte type)
         {
-            return (type == 0x30 || type == 0x77) && packet.Length > Inner + 6
-                && (packet[Inner + 6] & 0x80) != 0;
+            return IsPackedAt(packet, Inner, packet.Length - Inner, type);
+        }
+
+        internal static bool IsPackedAt(byte[] packet, int offset, int length, byte type)
+        {
+            return (type == 0x30 || type == 0x77) && length > 6 && (packet[offset + 6] & 0x80) != 0;
         }
 
         // Validate on the existing datagram-completeness gate before peer decoded statistics.
         internal static bool IsComplete(byte[] packet, byte type)
         {
+            return IsCompleteAt(packet, Inner, packet.Length - Inner, type);
+        }
+
+        internal static bool IsCompleteAt(byte[] packet, int offset, int length, byte type)
+        {
             bool player = type == 0x77;
             int head = player ? 24 : 16;
-            int maskAt = Inner + head + 52;
-            if (packet.Length < maskAt + 2 || BitConverter.ToUInt32(packet, Inner) != WireProtocol.Magic) return false;
-            int count = packet[Inner + 6] & 0x7f;
+            int maskAt = head + 52;
+            if (length < maskAt + 2 || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic) return false;
+            int count = packet[offset + 6] & 0x7f;
             if (count < 2 || count > (player ? 20 : 22)) return false;
             if (player)
             {
-                if (packet[Inner + 5] > 3 || packet[Inner + 7] != WireProtocol.Revision
-                    || BitConverter.ToUInt32(packet, Inner + 8) == 0 || BitConverter.ToInt32(packet, Inner + 12) < 0
-                    || BitConverter.ToUInt32(packet, Inner + 16) == 0) return false;
+                if (packet[offset + 5] > 3 || packet[offset + 7] != WireProtocol.Revision
+                    || BitConverter.ToUInt32(packet, offset + 8) == 0 || BitConverter.ToInt32(packet, offset + 12) < 0
+                    || BitConverter.ToUInt32(packet, offset + 16) == 0) return false;
             }
-            else if (packet[Inner + 5] != WireProtocol.Revision || packet[Inner + 7] != 0) return false;
-            int mask = BitConverter.ToUInt16(packet, maskAt), stride = 0;
+            else if (packet[offset + 5] != WireProtocol.Revision || packet[offset + 7] != 0) return false;
+            int mask = BitConverter.ToUInt16(packet, offset + maskAt), stride = 0;
             if (mask >= 0x1fff) return false; // reserved bits, or larger than raw
             for (; mask != 0; mask &= mask - 1) stride += 4;
-            return packet.Length == maskAt + 2 + (count - 1) * stride;
+            return length == maskAt + 2 + (count - 1) * stride;
         }
 
         // Called after the completeness gate; the stride is exact by construction there.
         internal static int ExpandedLength(byte[] packet, byte type)
         {
+            return ExpandedLengthAt(packet, Inner, type);
+        }
+
+        internal static int ExpandedLengthAt(byte[] packet, int offset, byte type)
+        {
             int head = type == 0x77 ? 24 : 16;
-            int count = packet[Inner + 6] & 0x7f;
+            int count = packet[offset + 6] & 0x7f;
             return head + count * 52;
         }
 
@@ -1100,13 +1114,18 @@ namespace EtgMultiplayer
 
         internal static void ExpandInto(byte[] packet, byte type, byte[] full)
         {
-            int head = type == 0x77 ? 24 : 16, count = packet[Inner + 6] & 0x7f;
+            ExpandIntoAt(packet, Inner, packet.Length - Inner, type, full);
+        }
+
+        internal static void ExpandIntoAt(byte[] packet, int offset, int length, byte type, byte[] full)
+        {
+            int head = type == 0x77 ? 24 : 16, count = packet[offset + 6] & 0x7f;
             int prefix = head + 52;
-            int stride = (packet.Length - (Inner + prefix + 2)) / (count - 1);
-            Buffer.BlockCopy(packet, Inner, full, 0, prefix);
+            int stride = (length - prefix - 2) / (count - 1);
+            Buffer.BlockCopy(packet, offset, full, 0, prefix);
             full[6] = (byte)count;
-            int mask = BitConverter.ToUInt16(packet, Inner + prefix);
-            int source = Inner + prefix + 2;
+            int mask = BitConverter.ToUInt16(packet, offset + prefix);
+            int source = offset + prefix + 2;
             // Reconstruct each run from the absolute first row or this row's packed fields.
             for (int column = 0; column < 13; )
             {
@@ -1115,7 +1134,7 @@ namespace EtgMultiplayer
                 while (column < 13 && ((mask & (1 << column)) != 0) == varying) column++;
                 int bytes = (column - start) * 4;
                 for (int row = 0; row < count - 1; row++)
-                    Buffer.BlockCopy(packet, varying ? source + row * stride : Inner + head + start * 4,
+                    Buffer.BlockCopy(packet, varying ? source + row * stride : offset + head + start * 4,
                         full, prefix + row * 52 + start * 4, bytes);
                 if (varying) source += bytes;
             }
@@ -1128,48 +1147,55 @@ namespace EtgMultiplayer
         // offsets.  The caller reports the reason so a mixed build is visible.
         public static bool TryRead(byte[] data, int length, out WireEnvelope envelope, out string error)
         {
+            return TryRead(data, 0, length, out envelope, out error);
+        }
+
+        public static bool TryRead(byte[] data, int offset, int length, out WireEnvelope envelope, out string error)
+        {
             envelope = new WireEnvelope();
             error = "";
             if (data == null) { error = "null-datagram"; return false; }
             if (length < WireProtocol.EnvelopeSize + 5) { error = "short-datagram"; return false; }
             if (length > WireProtocol.DatagramBudget) { error = "oversize-datagram"; return false; }
-            if (BitConverter.ToUInt32(data, WireProtocol.OffsetMagic) != WireProtocol.Magic)
+            if (offset < 0 || offset > data.Length - length) { error = "datagram-range"; return false; }
+            if (BitConverter.ToUInt32(data, offset + WireProtocol.OffsetMagic) != WireProtocol.Magic)
             {
                 error = "bad-magic";
                 return false;
             }
-            if (data[WireProtocol.OffsetEnvelopeType] != WireProtocol.MsgWorldEnvelope)
+            if (data[offset + WireProtocol.OffsetEnvelopeType] != WireProtocol.MsgWorldEnvelope)
             {
                 error = "not-envelope";
                 return false;
             }
-            byte scope = data[WireProtocol.OffsetScope];
+            byte scope = data[offset + WireProtocol.OffsetScope];
             if (!WireProtocol.IsKnownScope(scope)) { error = "unknown-scope"; return false; }
-            if (BitConverter.ToUInt16(data, WireProtocol.OffsetReserved) != WireProtocol.ReservedMustBeZero)
+            if (BitConverter.ToUInt16(data, offset + WireProtocol.OffsetReserved) != WireProtocol.ReservedMustBeZero)
             {
                 error = "reserved-nonzero";
                 return false;
             }
-            int innerLength = BitConverter.ToUInt16(data, WireProtocol.OffsetInnerLength);
+            int innerLength = BitConverter.ToUInt16(data, offset + WireProtocol.OffsetInnerLength);
             if (innerLength != length - WireProtocol.EnvelopeSize)
             {
                 error = "inner-length-mismatch";
                 return false;
             }
-            byte innerType = data[WireProtocol.EnvelopeSize + 4];
+            int innerOffset = offset + WireProtocol.EnvelopeSize;
+            byte innerType = data[innerOffset + 4];
             if (!WireProtocol.IsPayloadLegalInScope(innerType, scope))
             {
                 error = "scope-mismatch";
                 return false;
             }
-            ushort floor = BitConverter.ToUInt16(data, WireProtocol.OffsetFloor);
-            envelope.EnvelopeType = data[WireProtocol.OffsetEnvelopeType];
+            ushort floor = BitConverter.ToUInt16(data, offset + WireProtocol.OffsetFloor);
+            envelope.EnvelopeType = data[offset + WireProtocol.OffsetEnvelopeType];
             envelope.Scope = scope;
             envelope.Floor = floor;
-            envelope.SessionEpoch = BitConverter.ToUInt32(data, WireProtocol.OffsetSessionEpoch);
-            envelope.WireSessionId = ReadGuid(data, WireProtocol.OffsetWireSessionId);
-            envelope.OriginBindingId = BitConverter.ToUInt32(data, WireProtocol.OffsetOriginBinding);
-            envelope.InnerOffset = WireProtocol.EnvelopeSize;
+            envelope.SessionEpoch = BitConverter.ToUInt32(data, offset + WireProtocol.OffsetSessionEpoch);
+            envelope.WireSessionId = ReadGuid(data, offset + WireProtocol.OffsetWireSessionId);
+            envelope.OriginBindingId = BitConverter.ToUInt32(data, offset + WireProtocol.OffsetOriginBinding);
+            envelope.InnerOffset = innerOffset;
             envelope.InnerLength = innerLength;
             return true;
         }
@@ -1179,6 +1205,27 @@ namespace EtgMultiplayer
                 BitConverter.ToInt16(data, offset + 4), BitConverter.ToInt16(data, offset + 6),
                 data[offset + 8], data[offset + 9], data[offset + 10], data[offset + 11],
                 data[offset + 12], data[offset + 13], data[offset + 14], data[offset + 15]);
+        }
+        [ThreadStatic] private static Guid cachedWireSessionId;
+        [ThreadStatic] private static byte[] wireSessionIdBytes;
+        [ThreadStatic] private static byte[][] sendBuffers;
+
+        internal static byte[] RentForSend(byte[] inner, byte scope, ushort floor, uint sessionEpoch,
+            Guid wireSessionId, uint originBindingId)
+        {
+            if (inner.Length > WireProtocol.MaxInnerPayload)
+                throw new ArgumentException("inner payload exceeds the v18 datagram budget", "inner");
+            if (sendBuffers == null) sendBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
+            byte[] packet = sendBuffers[inner.Length];
+            sendBuffers[inner.Length] = null;
+            if (packet == null) packet = new byte[WireProtocol.EnvelopeSize + inner.Length];
+            WriteInto(packet, inner, scope, floor, sessionEpoch, wireSessionId, originBindingId);
+            return packet;
+        }
+
+        internal static void ReturnAfterSend(byte[] packet)
+        {
+            sendBuffers[packet.Length - WireProtocol.EnvelopeSize] = packet;
         }
         public static byte[] Write(byte[] inner, byte scope, ushort floor, uint sessionEpoch,
             Guid wireSessionId, uint originBindingId)
@@ -1209,7 +1256,12 @@ namespace EtgMultiplayer
             packet[WireProtocol.OffsetSessionEpoch + 1] = (byte)(sessionEpoch >> 8);
             packet[WireProtocol.OffsetSessionEpoch + 2] = (byte)(sessionEpoch >> 16);
             packet[WireProtocol.OffsetSessionEpoch + 3] = (byte)(sessionEpoch >> 24);
-            Array.Copy(wireSessionId.ToByteArray(), 0, packet, WireProtocol.OffsetWireSessionId, 16);
+            if (wireSessionIdBytes == null || cachedWireSessionId != wireSessionId)
+            {
+                wireSessionIdBytes = wireSessionId.ToByteArray();
+                cachedWireSessionId = wireSessionId;
+            }
+            Buffer.BlockCopy(wireSessionIdBytes, 0, packet, WireProtocol.OffsetWireSessionId, 16);
             packet[WireProtocol.OffsetOriginBinding] = (byte)originBindingId;
             packet[WireProtocol.OffsetOriginBinding + 1] = (byte)(originBindingId >> 8);
             packet[WireProtocol.OffsetOriginBinding + 2] = (byte)(originBindingId >> 16);

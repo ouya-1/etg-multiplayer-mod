@@ -27,18 +27,23 @@ namespace EtgMultiplayer
         {
             return !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= limit;
         }
+        private static bool ValidSprite(uint collection, byte kind, byte flags, float x, float y, float z,
+            float angle, float scaleX, float scaleY, float height)
+        {
+            return collection != 0 && (flags & ~7) == 0
+                && (kind == Up || kind == Down || kind == MeduziMuzzle || kind == CannonEyeFlash
+                    || kind == CannonEyeLoop || kind == MimicIntro)
+                && Finite(x, 10000f) && Finite(y, 10000f) && Finite(z, 10000f)
+                && Finite(angle, 360f) && Finite(scaleX, 16f) && Finite(scaleY, 16f) && Finite(height, 128f);
+        }
         public static bool ValidFrame(Frame frame)
         {
             if (frame == null || frame.Sequence == 0 || frame.Sprites == null || frame.Sprites.Length > MaxSprites) return false;
             HashSet<uint> ids = new HashSet<uint>();
             foreach (Sprite sprite in frame.Sprites)
-                if (sprite == null || sprite.Id == 0 || !ids.Add(sprite.Id) || sprite.Collection == 0
-                    || (sprite.Kind != Up && sprite.Kind != Down && sprite.Kind != MeduziMuzzle
-                        && sprite.Kind != CannonEyeFlash && sprite.Kind != CannonEyeLoop
-                        && sprite.Kind != MimicIntro) || (sprite.Flags & ~7) != 0
-                    || !Finite(sprite.X, 10000f) || !Finite(sprite.Y, 10000f) || !Finite(sprite.Z, 10000f)
-                    || !Finite(sprite.Angle, 360f) || !Finite(sprite.ScaleX, 16f) || !Finite(sprite.ScaleY, 16f)
-                    || !Finite(sprite.Height, 128f)) return false;
+                if (sprite == null || sprite.Id == 0 || !ids.Add(sprite.Id)
+                    || !ValidSprite(sprite.Collection, sprite.Kind, sprite.Flags, sprite.X, sprite.Y, sprite.Z,
+                        sprite.Angle, sprite.ScaleX, sprite.ScaleY, sprite.Height)) return false;
             return true;
         }
         public static byte[] Encode(Frame frame, byte revision)
@@ -67,9 +72,7 @@ namespace EtgMultiplayer
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
             frame = null;
-            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[5] != 0 || data[7] != revision || data[14] != 0 || data[15] != 0
-                || data[6] > MaxSprites || data.Length != HeaderSize + data[6] * RecordSize) return false;
+            if (data == null || !ValidHeader(data, 0, data.Length, revision, Message)) return false;
             Frame value = new Frame { Enemy = BitConverter.ToUInt16(data, 12),
                 Sequence = BitConverter.ToUInt32(data, 8), Sprites = new Sprite[data[6]] };
             for (int i = 0; i < value.Sprites.Length; i++)
@@ -87,9 +90,35 @@ namespace EtgMultiplayer
             if (!ValidFrame(value)) return false;
             frame = value; return true;
         }
+        private static bool ValidHeader(byte[] data, int offset, int length, byte revision, byte message)
+        {
+            if (length < HeaderSize || BitConverter.ToUInt32(data, offset) != WireProtocol.Magic
+                || data[offset + 4] != message || data[offset + 5] != 0 || data[offset + 7] != revision
+                || data[offset + 14] != 0 || data[offset + 15] != 0)
+                return false;
+            return data[offset + 6] <= MaxSprites && length == HeaderSize + data[offset + 6] * RecordSize;
+        }
         public static bool Valid(byte[] data, byte revision)
         {
-            Frame ignored; return TryRead(data, revision, out ignored);
+            return data != null && ValidRange(data, 0, data.Length, revision, Message);
+        }
+        internal static bool ValidRange(byte[] data, int offset, int length, byte revision, byte message, bool eyesOnly = false)
+        {
+            if (!ValidHeader(data, offset, length, revision, message) || BitConverter.ToUInt32(data, offset + 8) == 0
+                || (eyesOnly && data[offset + 6] > 8)) return false;
+            int start = offset + HeaderSize;
+            for (int at = start; at < offset + length; at += RecordSize)
+            {
+                uint id = BitConverter.ToUInt32(data, at);
+                if (id == 0 || (eyesOnly && data[at + 10] != Up)
+                    || !ValidSprite(BitConverter.ToUInt32(data, at + 4), data[at + 10], data[at + 11],
+                    BitConverter.ToSingle(data, at + 12), BitConverter.ToSingle(data, at + 16), BitConverter.ToSingle(data, at + 20),
+                    BitConverter.ToSingle(data, at + 24), BitConverter.ToSingle(data, at + 28), BitConverter.ToSingle(data, at + 32),
+                    BitConverter.ToSingle(data, at + 36))) return false;
+                for (int earlier = start; earlier < at; earlier += RecordSize)
+                    if (BitConverter.ToUInt32(data, earlier) == id) return false;
+            }
+            return true;
         }
         public sealed class Replay
         {

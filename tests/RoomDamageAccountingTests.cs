@@ -33,6 +33,7 @@ public partial class EtgMultiplayerPlugin
     private static EtgMultiplayerPlugin Instance;
     private const int MaxPeers = 3;
     private bool settlementFinalized;
+    private bool verboseLogs = true;
     private HealthHaver devolvingHealth = null;
     private bool hosting = true, sessionStarted = true, IsClient, statsRetiredDirty;
     private int hostFloorCounter = 1, myFloor = 1;
@@ -217,6 +218,7 @@ public partial class EtgMultiplayerPlugin
             DeathCreditChecks();
             TotalDeathChecks();
             LethalRoomReceiptChecks();
+            QuietDeathDiagnostics();
             Console.WriteLine("PASS " + checks + " room damage accounting checks");
             return 0;
         }
@@ -253,6 +255,26 @@ public partial class EtgMultiplayerPlugin
             "unknown burst death stays aggregate and boss is recorded once in its death room");
         Check(p.runStats.Count == 2 && p.logs.FindAll(s => s.StartsWith("STATS-ROOM-DEATH ")).Count == 15,
             "late room-death calls cannot duplicate burst receipts or create an unknown participant");
+    }
+
+    private static void QuietDeathDiagnostics()
+    {
+        EtgMultiplayerPlugin plugin = Reset();
+        plugin.verboseLogs = false;
+        Hit(new HealthHaver { health = 0f, IsDead = true }, 1, 5f, true);
+        Check(plugin.GetRunStats(1).kills == 1 && plugin.roomLedger["boss-room"].kills == 1
+            && !plugin.logs.Exists(line => line.StartsWith("STATS-DEATH ") || line.StartsWith("STATS-ROOM-DEATH ")),
+            "quiet omits only ordinary credited details, keeping both ledgers");
+        Hit(new HealthHaver { health = 0f, IsDead = true, IsBoss = true }, 1, 5f, true);
+        Check(plugin.logs.Exists(line => line.StartsWith("STATS-ROOM-DEATH ") && line.Contains("boss=True")),
+            "quiet records boss death");
+        Hit(new HealthHaver { health = 0f, IsDead = true }, -1, 5f, true);
+        Check(plugin.logs.Exists(line => line.Contains("totalCredited=False")), "quiet records unattributed death");
+        HealthHaver missingRoom = new HealthHaver { health = 0f, IsDead = true };
+        missingRoom.aiActor.ParentRoom = null;
+        Hit(missingRoom, 1, 5f, true);
+        Check(plugin.logs.Exists(line => line.Contains("native=" + missingRoom.GetInstanceID())
+            && line.Contains("room= boss=False")), "quiet records missing room credit");
     }
 
     private static void TotalDeathChecks()

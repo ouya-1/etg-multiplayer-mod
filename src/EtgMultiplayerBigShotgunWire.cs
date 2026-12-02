@@ -47,19 +47,24 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length != Size
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || packet[4] != Message || packet[5] > 3 || packet[6] > 1 || packet[7] != revision
-                || BitConverter.ToUInt32(packet, 8) == 0 || BitConverter.ToUInt32(packet, 12) == 0
-                || BitConverter.ToInt32(packet, 16) < 0 || BitConverter.ToInt32(packet, 16) > ushort.MaxValue
-                || BitConverter.ToInt32(packet, 36) < 0
-                || BitConverter.ToInt32(packet, 84) < 0 || BitConverter.ToInt32(packet, 84) > 31) return false;
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength != Size
+                || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || packet[start + 4] != Message || packet[start + 5] > 3 || packet[start + 6] > 1 || packet[start + 7] != revision
+                || BitConverter.ToUInt32(packet, start + 8) == 0 || BitConverter.ToUInt32(packet, start + 12) == 0
+                || BitConverter.ToInt32(packet, start + 16) < 0 || BitConverter.ToInt32(packet, start + 16) > ushort.MaxValue
+                || BitConverter.ToInt32(packet, start + 36) < 0
+                || BitConverter.ToInt32(packet, start + 84) < 0 || BitConverter.ToInt32(packet, start + 84) > 31) return false;
             bool hasGuid = false;
-            for (int offset = 20; offset < 36; offset++) hasGuid |= packet[offset] != 0;
+            for (int offset = 20; offset < 36; offset++) hasGuid |= packet[start + offset] != 0;
             if (!hasGuid) return false;
             for (int offset = 40; offset <= 80; offset += 4)
             {
-                float value = BitConverter.ToSingle(packet, offset);
+                float value = BitConverter.ToSingle(packet, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
             return true;

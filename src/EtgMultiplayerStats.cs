@@ -46,6 +46,9 @@ namespace EtgMultiplayer
         private float statsSendTimer;
         private float statsSnapshotTimer;
         private float statsDiagTimer;
+        private float statsDiagRepeatAt;
+        private int statsDiagRevision, statsDiagMeterRevision, statsDiagStealthSlots;
+        private long statsDiagFaults, statsDiagMeterFaults;
         private bool statsDirty;
         private bool statsBaselineSent;
         private bool hasStatsSnapshot;
@@ -157,8 +160,28 @@ namespace EtgMultiplayer
             if (statsDiagTimer <= 0f)
             {
                 statsDiagTimer = StatsDiagInterval;
-                LogBoth("stats " + DescribePlayerStatsAuthority() + " meters " + DescribeMeterAuthority());
+                LogPlayerStatsWindow(now);
             }
+        }
+
+        private void LogPlayerStatsWindow(float now)
+        {
+            long faults = statsTable.Rejections + statsRejected + statsSlotMismatch + statsSnapshotRejected
+                + statsSelfDrift + statsCollectFailed + statsNonFinite + statsResendsQueued;
+            long meterFaults;
+            int stealthSlots;
+            int meterRevision = MeterDiagnosticState(out meterFaults, out stealthSlots);
+            if (!verboseLogs && !perfReportAlways && now < statsDiagRepeatAt
+                && statsDiagRevision == statsTable.Revision && statsDiagMeterRevision == meterRevision
+                && statsDiagFaults == faults && statsDiagMeterFaults == meterFaults && statsDiagStealthSlots == stealthSlots)
+                return;
+            statsDiagRepeatAt = now + 60f;
+            statsDiagRevision = statsTable.Revision;
+            statsDiagMeterRevision = meterRevision;
+            statsDiagFaults = faults;
+            statsDiagMeterFaults = meterFaults;
+            statsDiagStealthSlots = stealthSlots;
+            LogBoth("stats " + DescribePlayerStatsAuthority() + " meters " + DescribeMeterAuthority());
         }
 
         private static bool SameStatistics(float[] a, float[] b)
@@ -296,6 +319,7 @@ namespace EtgMultiplayer
             hasStatsSnapshot = false;
             statsSnapshotRevision = 0u;
             statsSendTimer = statsSnapshotTimer = 0f;
+            statsDiagRepeatAt = 0f;
             statsSnapshotRows.Clear();
         }
 

@@ -109,6 +109,8 @@ namespace EtgMultiplayer
         private bool LocalVitalsReady() { return ready; }
         private void LogBoth(string message) { }
         private string DescribeMeterAuthority() { return "fixture"; }
+        private bool verboseLogs = false, perfReportAlways = false;
+        private int MeterDiagnosticState(out long faults, out int stealthSlots) { faults = 0; stealthSlots = 0; return 0; }
         private SendResult TrySendWorldPacketToPeer(byte[] packet, object destination)
         {
             if (transportResult == SendResult.Sent || transportResult == SendResult.BufferConsumed) reports.Add(packet);

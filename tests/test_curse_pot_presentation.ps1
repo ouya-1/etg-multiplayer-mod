@@ -234,6 +234,9 @@ try {
     $integration = Write-OwnedInput 'EnvironmentIntegrationProduct.cs' ($pieces -join "`n")
     $compileInputs = [Collections.Generic.List[string]]::new()
     $compileInputs.Add($integration)
+    if ($sources['EtgMultiplayerTorchWire.cs'].Contains('PacketSlice')) {
+        $compileInputs.Add((Write-OwnedInput 'EtgMultiplayerPacketSlice.cs' ([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs')))))
+    }
     foreach ($file in @('EtgMultiplayerCursePots.cs', 'EtgMultiplayerProtocol.cs',
             'EtgMultiplayerTorchWire.cs', 'EtgMultiplayerDemonFaceWaterWire.cs',
             'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransactionLedger.cs')) {

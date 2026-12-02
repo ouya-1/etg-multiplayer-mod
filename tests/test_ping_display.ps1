@@ -142,7 +142,9 @@ if ($Mutations) {
         @('no-seat-invalidation', 'reportedPingMs[slot] = -1f;', 'return;'),
         @('reset-keeps-snapshot', 'for (int index = 0; index < 4; index++) { reportedPingMs[index] = -1f; reportedPingAt[index] = 0f; }', ''),
         @('flag-leaks-out-of-batch', 'finally { pingTableBroadcastDue = false; }', 'finally { }'),
-        @('unknown-decoded-as-value', 'reportedPingMs[index] = value == PingUnknown ? -1f : value;', 'reportedPingMs[index] = value;')
+        @('unknown-decoded-as-value', 'reportedPingMs[index] = value == PingUnknown ? -1f : value;', 'reportedPingMs[index] = value;'),
+        @('publish-logs-in-quiet-mode', 'if (verboseLogs) LogBoth("PING-PUBLISH', 'LogBoth("PING-PUBLISH'),
+        @('receive-logs-in-quiet-mode', 'if (verboseLogs) LogBoth("PING-RECV', 'LogBoth("PING-RECV')
     )
     foreach ($m in $mutants) {
         $count = ([regex]::Matches($text, [regex]::Escape($m[1]))).Count

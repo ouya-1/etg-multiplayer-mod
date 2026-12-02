@@ -1448,10 +1448,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             + " " + (role == "A" ? "hostGenAuthorityFloor" : "lastFollowedFloor") + "="
             + Field<int>(role == "A" ? "hostGenAuthorityFloor" : "lastFollowedFloor");
     }
-    private IEnumerator Barrier(string label)
+    private IEnumerator Barrier(string label, Func<bool> complete = null)
     {
         File.WriteAllText(Path.Combine(root, role + "-" + label + ".ok"), "ready");
         yield return Wait(label, delegate {
+            if (complete != null && complete()) return true;
             foreach (string participant in roles)
                 if (!File.Exists(Path.Combine(root, participant + "-" + label + ".ok"))) return false;
             return true;
@@ -1666,6 +1667,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     }
     private IEnumerator Run()
     {
+        string observation = Arg("-etgm-combat-observation-seconds");
+        if (observation != null)
+            Check(CombatMode && !FullRunMode && !FloorProgressionMode && roles.Length == 2
+                && int.TryParse(observation, NumberStyles.None, CultureInfo.InvariantCulture, out combatObservationSeconds)
+                && combatObservationSeconds >= 60, "COMBAT-OBSERVATION requires two-role Combat and at least 60 seconds");
         // #91/#315: unconditional dispatch proof. This line is outside every if on purpose: it must be
         // visible in any window so "the sidecar never started" can be told apart from "it started but
         // returned", before any pilot branch is judged.
@@ -1757,7 +1763,21 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         Check(door != null && door.specRigidbody != null, "native entrance registered");
         Vector2 entranceGoal = door.specRigidbody.UnitCenter + Vector2.down * 1.5f
             + Vector2.right * ((Array.IndexOf(roles, role) - (roles.Length - 1) * 0.5f) * 0.6f);
-        if (NativeCombatMode)
+        if (combatObservationSeconds > 0)
+        {
+            combatPlayer = GameManager.Instance.PrimaryPlayer;
+            combatPlayer.specRigidbody.OnCollision += ObserveFullRunObstacle;
+            float until = Time.realtimeSinceStartup + 60f;
+            while (GameManager.Instance.IsFoyer)
+            {
+                if (Time.realtimeSinceStartup >= until) throw new TimeoutException("Combat observation native entrance walk");
+                CombatMoveTo(entranceGoal);
+                yield return null;
+            }
+            combatPlayer.specRigidbody.OnCollision -= ObserveFullRunObstacle;
+            ReleaseCombatInput();
+        }
+        else if (NativeCombatMode)
         {
             combatPlayer = GameManager.Instance.PrimaryPlayer;
             combatPlayer.specRigidbody.OnCollision += ObserveCombatCollision;
@@ -1828,7 +1848,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                             }
                             foyerEmptyPathSince = -1f;
                         }
-                        else
+                        else if (combatObservationSeconds == 0)
                         {
                             // 恢复②：侧移后仍无前进 → 原生 WarpToPoint 兜底一次，随后等真实进房。
                             foyerWarpDone = true; foyerWarps++;
@@ -2108,6 +2128,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 if (floor == 1) PrepareFullRunPlayer();
                 PrepareFullRunMap(floor);
                 yield return RunCombatFloor(floor, worldCount);
+                if (combatObservationSeconds > 0) yield break;
                 if (FullRunMode)
                 {
                     fullRunStageStatus[floor] = "PASS";

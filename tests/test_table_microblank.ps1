@@ -125,7 +125,7 @@ try {
     [IO.File]::WriteAllText($fixturePath, $fixture)
     $generated.Add($fixturePath)
     $wireFiles = @('EtgMultiplayerTransactionLedger.cs', 'EtgMultiplayerFireplaceWire.cs', 'EtgMultiplayerKickableWire.cs',
-        'EtgMultiplayerTorchWire.cs', 'EtgMultiplayerDemonFaceWaterWire.cs', 'EtgMultiplayerCrestWire.cs')
+        'EtgMultiplayerTorchWire.cs', 'EtgMultiplayerDemonFaceWaterWire.cs', 'EtgMultiplayerCrestWire.cs', 'EtgMultiplayerPacketSlice.cs')
     $compileInputs = [Collections.Generic.List[string]]::new()
     foreach ($filename in $wireFiles) {
         $path = Join-Path $output $filename

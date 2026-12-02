@@ -41,7 +41,7 @@ public sealed class Renderer
 
 public class Transform { public Quaternion rotation; public Vector3 lossyScale; }
 public struct Quaternion { public float x, y, z, w; }
-public struct Vector3 { public float x, y, z; }
+public struct Vector3 { public float x, y, z; public static Vector3 zero { get { return new Vector3(); } } }
 public class tk2dBaseSprite
 {
     public Transform transform = new Transform();
@@ -67,7 +67,11 @@ public class tk2dBaseSprite
 
 public sealed class tk2dSprite : tk2dBaseSprite { }
 public struct Position { public float y, z; }
-public struct Color32 { public Color32(byte red, byte green, byte blue, byte alpha) { } }
+public struct Color32
+{
+    public byte r, g, b, a;
+    public Color32(byte red, byte green, byte blue, byte alpha) { r = red; g = green; b = blue; a = alpha; }
+}
 
 public partial class EtgMultiplayerPlugin
 {
@@ -105,6 +109,18 @@ public partial class EtgMultiplayerPlugin
         value.SetFloat("_CrackAmount", 0f);
         value.SetColor("_CrackBaseColor", new Color(1f, 0.2f, 0.1f, 1f));
         return value;
+    }
+
+    private static void WriteBossChildMaterial(tk2dBaseSprite sprite, byte[] packet, int at)
+    {
+        BossChildSample sample = new BossChildSample();
+        SampleBossChildMaterial(sprite, ref sample);
+        WriteBossChildMaterial(ref sample, packet, at);
+    }
+
+    private static void WriteBossChildOverrideColor(BossChildView part, byte[] packet, int at)
+    {
+        WriteBossChildColor(SampleBossChildOverrideColor(part), packet, at);
     }
 
     public static void Main()

@@ -539,10 +539,54 @@ namespace EtgMultiplayer
             Check(receiver.plugin.downwellViews.Count == 0 && receiver.plugin.downwellCollections.Count == 0,
                 "floor-session-clear-removes-views-and-collection-cache");
         }
+        private static void RetirementAllocation()
+        {
+            World source = New(0, false, Collection("downwell-retire-pressure", "retire"));
+            AfterImageTrailController active = Equip(source);
+            var first = new GameObject("ended-source-first").AddComponent<AfterImageTrailController>();
+            var second = new GameObject("ended-source-second").AddComponent<AfterImageTrailController>();
+            var firstSource = new DownwellSource { Controller = first, Owner = source.player, Ended = true };
+            var secondSource = new DownwellSource { Controller = second, Owner = source.player, Ended = true };
+            Action sweep = delegate {
+                source.plugin.downwellSources.Add(first, firstSource);
+                source.plugin.downwellSources.Add(second, secondSource);
+                source.plugin.TickPlayerDownwellAfterImage();
+            };
+            for (int tick = 0; tick < 200; tick++) sweep();
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (int tick = 0; tick < 10000; tick++) sweep();
+            long bytes = allocated() - before;
+            Console.WriteLine("DOWNWELL_RETIREMENT ticks=10000 sources_per_tick=2 bytes=" + bytes);
+            Check(bytes == 0 && source.plugin.downwellSources.Count == 1 && source.plugin.downwellSources.ContainsKey(active)
+                && source.plugin.sent.Count == 0, "repeated-source-retirement-keeps-active-source-without-allocating");
+        }
+
         public static int Main()
         {
             Lifecycle();
             CollectionAndDisconnect();
+            World source = New(0, false, Collection("downwell-pressure", "pressure"));
+            AfterImageTrailController controller = Equip(source);
+            source.player.IsDodgeRolling = true;
+            source.player.OnRollStarted(source.player, new Vector2(1, 0));
+            Step(source, controller, .03f, .03f);
+            Step(source, controller, .03f, .03f);
+            DownwellSource tracked = source.plugin.downwellSources[controller];
+            Check(tracked.Shadows.Count > 0, "downwell-pressure-has-native-shadows");
+            for (int tick = 0; tick < 200; tick++)
+                source.plugin.TickPlayerDownwellAfterImage();
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            int sentCount = source.plugin.sent.Count;
+            long before = allocated();
+            for (int tick = 0; tick < 10000; tick++)
+                source.plugin.TickPlayerDownwellAfterImage();
+            long bytes = allocated() - before;
+            Console.WriteLine("DOWNWELL_TRACKING ticks=10000 bytes=" + bytes);
+            Check(bytes == 0 && source.plugin.sent.Count == sentCount, "downwell-source-retirement-sweep-no-garbage");
+            RetirementAllocation();
             Console.WriteLine("PLAYER_DOWNWELL_NATIVE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

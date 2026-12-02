@@ -297,16 +297,21 @@ namespace EtgMultiplayer
 
         private static bool BossFlagProgressPacketValid(byte[] data)
         {
+            return BossFlagProgressPacketValidSlice(new PacketSlice(data));
+        }
+
+        private static bool BossFlagProgressPacketValidSlice(PacketSlice data)
+        {
             if (data[7] != ProtocolRevision || data[5] > NormalLichParadoxProgress || data[6] != 0) return false;
-            if (data[4] == MsgBossFlagProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
-            return data.Length == 20 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u
-                && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)BitConverter.ToInt32(data, 16))
-                    : data[5] == 1 ? (Achievement)BitConverter.ToInt32(data, 16) == Achievement.KILL_BOSS_WITH_GLITTER
-                    : data[5] == 2 ? BitConverter.ToInt32(data, 16) == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
-                    : data[5] == 3 ? BitConverter.ToInt32(data, 16) == (int)TrackedStats.META_CURRENCY
-                    : data[5] == 5 ? BitConverter.ToInt32(data, 16) == (int)TrackedStats.TIMES_KILLED_PAST
-                    : data[5] == NormalLichParadoxProgress ? BitConverter.ToInt32(data, 16) == (int)GungeonFlags.FLAG_EEVEE_UNLOCKED
-                    : BitConverter.ToInt32(data, 16) == (int)CharacterSpecificGungeonFlags.KILLED_PAST);
+            if (data[4] == MsgBossFlagProgressAck) return data.Length == 12 && data.ReadUInt32(8) != 0u;
+            return data.Length == 20 && data.ReadUInt32(8) != 0u && data.ReadUInt32(12) != 0u
+                && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)data.ReadInt32(16))
+                    : data[5] == 1 ? (Achievement)data.ReadInt32(16) == Achievement.KILL_BOSS_WITH_GLITTER
+                    : data[5] == 2 ? data.ReadInt32(16) == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
+                    : data[5] == 3 ? data.ReadInt32(16) == (int)TrackedStats.META_CURRENCY
+                    : data[5] == 5 ? data.ReadInt32(16) == (int)TrackedStats.TIMES_KILLED_PAST
+                    : data[5] == NormalLichParadoxProgress ? data.ReadInt32(16) == (int)GungeonFlags.FLAG_EEVEE_UNLOCKED
+                    : data.ReadInt32(16) == (int)CharacterSpecificGungeonFlags.KILLED_PAST);
         }
 
         private void HandleBossFlagProgress(byte[] packet)

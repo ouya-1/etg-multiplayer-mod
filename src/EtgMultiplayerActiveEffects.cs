@@ -3168,8 +3168,9 @@ namespace EtgMultiplayer
             if (damageCreditLedgerEvents <= 40 || damageCreditLedgerEvents % 200 == 0)
             {
                 damageCreditLogged++;
-                LogBoth("Damage credit recorded: events=" + damageCreditLedgerEvents + " amount=" + amount
-                    + " ledgerTotal=" + damageCreditLedgerTotal + " fatal=" + fatal);
+                if (verboseLogs)
+                    LogBoth("Damage credit recorded: events=" + damageCreditLedgerEvents + " amount=" + amount
+                        + " ledgerTotal=" + damageCreditLedgerTotal + " fatal=" + fatal);
             }
             activeItemDamageCreditEvents = damageCreditLedgerEvents;
             activeItemDamageCreditLast = "events=" + damageCreditLedgerEvents + " amount=" + amount
@@ -3206,7 +3207,7 @@ namespace EtgMultiplayer
                 + damageCreditSequence + " events=" + damageCreditLedgerEvents + " cumulative="
                 + damageCreditLedgerTotal + " delta=" + delta;
             BroadcastWorldPacket(packet);
-            LogBoth("Damage credit sent: " + activeItemDamageCreditLast);
+            if (verboseLogs) LogBoth("Damage credit sent: " + activeItemDamageCreditLast);
         }
 
         // ---- receiver side ----
@@ -3235,8 +3236,9 @@ namespace EtgMultiplayer
             uint sequence = BitConverter.ToUInt32(packet, 8);
             float total = BitConverter.ToSingle(packet, 12);
             int events = BitConverter.ToInt32(packet, 16);
-            LogBoth("Damage credit received: generation=" + generation + " sequence=" + sequence
-                + " events=" + events + " cumulative=" + total);
+            if (verboseLogs)
+                LogBoth("Damage credit received: generation=" + generation + " sequence=" + sequence
+                    + " events=" + events + " cumulative=" + total);
             if (!IsFinite(total) || total < 0f) { activeItemDamageCreditIgnored++; return; }
             if (generation != damageCreditAppliedGeneration)
             {
@@ -3294,8 +3296,9 @@ namespace EtgMultiplayer
             activeItemDamageCreditReceived++;
             activeItemDamageCreditLast = "mySlot=" + mySlot + " generation=" + generation + " sequence="
                 + sequence + " events=" + events + " cumulative=" + total + " delta=" + delta;
-            LogBoth("Damage credit applied on this process: " + activeItemDamageCreditLast
-                + " (the native chain a frozen dummy never fires for its owner)");
+            if (verboseLogs)
+                LogBoth("Damage credit applied on this process: " + activeItemDamageCreditLast
+                    + " (the native chain a frozen dummy never fires for its owner)");
         }
 
         // ---- receiver side ----

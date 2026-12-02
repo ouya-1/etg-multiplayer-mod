@@ -451,6 +451,7 @@ namespace EtgMultiplayer
         // 固定周期诊断行（T-6 analyze 按字段名读）。
         private void PlayerImpactTickDiagnostics()
         {
+            if (!verboseLogs) return;
             float now = Time.unscaledTime;
             if (playerImpactDiagnosticAt >= 0f && now - playerImpactDiagnosticAt < PlayerImpactDiagnosticSeconds) return;
             playerImpactDiagnosticAt = now;

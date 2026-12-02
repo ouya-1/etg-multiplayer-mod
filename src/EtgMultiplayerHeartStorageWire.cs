@@ -88,31 +88,42 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------------------------------
         public static bool IsCompletePacket(byte[] data, byte revision)
         {
-            if (data == null || data.Length < 5) return false;
-            switch (data[4])
+            return data != null && IsCompleteRange(data, 0, data.Length, revision);
+        }
+
+        internal static bool IsCompleteRange(byte[] data, int offset, int length, byte revision)
+        {
+            if (length < 5) return false;
+            switch (data[offset + 4])
             {
-                case MsgStorage: return IsStorageShape(data, revision);
-                case MsgDeposit: return IsDepositShape(data, revision);
-                case MsgWithdraw: return IsWithdrawShape(data, revision);
+                case MsgStorage: return IsStorageShapeAt(data, offset, length, revision);
+                case MsgDeposit: return IsDepositShapeAt(data, offset, length, revision);
+                case MsgWithdraw: return IsWithdrawShapeAt(data, offset, length, revision);
                 default: return false;
             }
         }
 
         public static bool IsStorageShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length != StorageFullSize && data.Length != StorageSingleSize) return false;
-            if (data[4] != MsgStorage || data[7] != revision) return false;
-            if ((data[StorageFlagsOffset] & ~StorageFlagFull) != 0) return false;
-            int count = data[StorageCountOffset];
+            return data != null && IsStorageShapeAt(data, 0, data.Length, revision);
+        }
+
+        private static bool IsStorageShapeAt(byte[] data, int offset, int length, byte revision)
+        {
+            if (length != StorageFullSize && length != StorageSingleSize) return false;
+            if (data[offset + 4] != MsgStorage || data[offset + 7] != revision) return false;
+            byte flags = data[offset + StorageFlagsOffset];
+            if ((flags & ~StorageFlagFull) != 0) return false;
+            int count = data[offset + StorageCountOffset];
             if (count < 1 || count > MaxSlots) return false;
-            if (data.Length != StorageSize(count)) return false;
-            bool full = (data[StorageFlagsOffset] & StorageFlagFull) != 0;
+            if (length != StorageSize(count)) return false;
+            bool full = (flags & StorageFlagFull) != 0;
             if (full && count != StorageFullCount) return false;
             if (!full && count != 1) return false;
             int seen = 0;
             for (int i = 0; i < count; i++)
             {
-                int slot = data[StorageRecordsOffset + i * StorageRecordSize];
+                int slot = data[offset + StorageRecordsOffset + i * StorageRecordSize];
                 if (slot >= MaxSlots) return false;
                 if ((seen & (1 << slot)) != 0) return false;   // 槽位必须互不相同
                 seen |= 1 << slot;
@@ -122,24 +133,29 @@ namespace EtgMultiplayer
 
         public static bool IsDepositShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length != DepositSize) return false;
-            if (data[4] != MsgDeposit || data[7] != revision) return false;
-            if (data[5] >= MaxSlots) return false;
-            if (data[6] != 0) return false;
-            byte kind = data[DepositKindOffset];
+            return data != null && IsDepositShapeAt(data, 0, data.Length, revision);
+        }
+
+        private static bool IsDepositShapeAt(byte[] data, int offset, int length, byte revision)
+        {
+            if (length != DepositSize) return false;
+            if (data[offset + 4] != MsgDeposit || data[offset + 7] != revision) return false;
+            if (data[offset + 5] >= MaxSlots || data[offset + 6] != 0) return false;
+            byte kind = data[offset + DepositKindOffset];
             if (kind != DepositHalfHeart && kind != DepositWholeHeart) return false;
-            if (BitConverter.ToUInt32(data, DepositTxnOffset) == 0) return false;
-            return true;
+            return BitConverter.ToUInt32(data, offset + DepositTxnOffset) != 0;
         }
 
         public static bool IsWithdrawShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length != WithdrawSize) return false;
-            if (data[4] != MsgWithdraw || data[7] != revision) return false;
-            if (data[5] >= MaxSlots) return false;
-            if (data[6] != 0) return false;
-            if (BitConverter.ToUInt32(data, WithdrawTxnOffset) == 0) return false;
-            return true;
+            return data != null && IsWithdrawShapeAt(data, 0, data.Length, revision);
+        }
+
+        private static bool IsWithdrawShapeAt(byte[] data, int offset, int length, byte revision)
+        {
+            return length == WithdrawSize && data[offset + 4] == MsgWithdraw && data[offset + 7] == revision
+                && data[offset + 5] < MaxSlots && data[offset + 6] == 0
+                && BitConverter.ToUInt32(data, offset + WithdrawTxnOffset) != 0;
         }
 
         // ---------------------------------------------------------------------------------------

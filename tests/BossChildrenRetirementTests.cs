@@ -61,6 +61,7 @@ public partial class EtgMultiplayerPlugin
         public tk2dSprite sprite;
         public Material material;
         public Material phantomMaterial;
+        public Material statusMaterial;
         public Material overrideColorMaterial;
         public Material overrideColorBaseline;
     }

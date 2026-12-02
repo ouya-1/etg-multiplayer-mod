@@ -70,7 +70,7 @@ if ($Transport) {
         output=$protocolFixture } | ConvertTo-Json |
         Set-Content -LiteralPath "$protocolFixture.source.json" -Encoding utf8
     $sources += $protocolFixture
-    foreach ($name in @('EtgMultiplayerAuthoredAudioDelivery.cs', 'EtgMultiplayerAuthoredAudioTransport.cs', 'EtgMultiplayerAuthoredAudioPlayback.cs', 'EtgMultiplayerRoomFootprintWire.cs')) {
+    foreach ($name in @('EtgMultiplayerAuthoredAudioDelivery.cs', 'EtgMultiplayerAuthoredAudioTransport.cs', 'EtgMultiplayerAuthoredAudioPlayback.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerProjectileWire.cs')) {
         if (Test-Path -LiteralPath (Join-Path $SourceDirectory $name)) {
             Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $inputs.FullName
             $sources += Join-Path $inputs.FullName $name

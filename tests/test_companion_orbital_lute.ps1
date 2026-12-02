@@ -21,7 +21,7 @@ $failure = $null
 try {
     $sources = @{}
     foreach ($file in @('EtgMultiplayerCompanions.cs', 'EtgMultiplayerCompanionsWire.cs', 'EtgMultiplayerProtocol.cs',
-        'EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs')) {
+        'EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerProjectileWire.cs')) {
         $sources[$file] = if ($SourceRevision) {
             $lines = @(& git -C (Split-Path -Parent $sourceRoot) show ($SourceRevision + ':src/' + $file))
             if ($LASTEXITCODE -ne 0) { throw "Cannot read source revision: $file" }
@@ -67,6 +67,8 @@ try {
     [IO.File]::WriteAllText($product, ($pieces -join "`n"))
     $wire = Join-Path $run.Scratch 'Wire.cs'
     [IO.File]::WriteAllText($wire, $sources['EtgMultiplayerCompanionsWire.cs'])
+    $projectileWire = Join-Path $run.Scratch 'ProjectileWire.cs'
+    [IO.File]::WriteAllText($projectileWire, $sources['EtgMultiplayerProjectileWire.cs'])
     $playout = Join-Path $run.Scratch 'Playout.cs'
     [IO.File]::WriteAllText($playout, $sources['EtgMultiplayerPlayout.cs'])
     $history = Join-Path $run.Scratch 'SampleHistory.cs'
@@ -111,7 +113,8 @@ try {
     $compile = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '/define:INSTALLED_PICKUP_FIXTURE;VITALS_STOCK',
         '-langversion:5', '-main:CompanionOrbitalLuteEntry', ('-out:' + $executable),
         ('-r:' + (Join-Path $framework 'System.dll')), ('-r:' + (Join-Path $framework 'System.Core.dll')),
-        $product, $wire, $playout, $history, $legacyWire, $native, $fixture, (Join-Path $PSScriptRoot 'CompanionOrbitalLuteTests.cs')) + @(Get-CompanionStockMapInputs $SourceDirectory)) 'compile'
+        $product, $wire, $projectileWire, $playout, $history, $legacyWire, $native, $fixture,
+        (Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs'), (Join-Path $PSScriptRoot 'CompanionOrbitalLuteTests.cs')) + @(Get-CompanionStockMapInputs $SourceDirectory)) 'compile'
     if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Orbital lute regression compilation failed' }
     $result.status = 'compiled'
     if (-not $CompileOnly) {

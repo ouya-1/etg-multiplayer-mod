@@ -32,16 +32,19 @@ $completeNames = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs
 $memberNames = @('EtgMultiplayerWorld.cs', 'EtgMultiplayerMod.cs',
     'EtgMultiplayerProjectiles.cs', 'EtgMultiplayerSession.cs')
 $fixture = Join-Path $PSScriptRoot 'ProjectileReflectionTransportTests.cs'
+$projection = Join-Path $PSScriptRoot 'ReflectionWorldProjection.ps1'
+. $projection
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $expectedFailures = @(
     'FAIL transport-grant-exception-restores-root-tick: A completed root tick did not retain an empty budget container.',
     'FAIL transport-tick-budget-container-reused: Root ticks did not reuse and clear the same budget container.',
+    'FAIL transport-ready-idle-allocation: Ready idle reflection tick allocates.',
     'FAIL transport-tick-budget-container-reused-after-exception: Root ticks did not reuse and clear the same budget container.')
 $result = [ordered]@{
     issue=1042;status='INCOMPLETE';source=$Source;sourceHead=$null;out=$Out;baseline=$BaselineRevision;runs=@()
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     parentDispatcherExecution=$false
-    compilation='Twelve complete product files plus seven verbatim World envelope/game-send methods and four constants, for current and baseline with the same fixture'
+    compilation='Complete reflection and protocol files plus verbatim World envelope/game-send members; ranged revisions also project the actual reflection range case'
     boundary='Unity clock, Peer/identity tables, recovery predicates, replica publication/application, lease lookup business callbacks and physical sender are explicit fixtures; parent dispatchers have AST wiring checks, not runtime execution'
 }
 function Read-Product([string]$Name, [string]$Revision) {
@@ -63,8 +66,8 @@ function Find-Member([string]$File, [string]$Name, [string]$Kind = 'method') {
     if ($nodes.Count -ne 1) { throw "Expected one member: $File $Name ($($nodes.Count))" }
     return $nodes[0]
 }
-function Append-Member([string]$File, [string]$Name, [string]$Kind = 'method') {
-    $node = Find-Member $File $Name $Kind
+function Append-Member([string]$File, [string]$Name, [string]$Kind = 'method', $Node = $null) {
+    if ($null -eq $Node) { $Node = Find-Member $File $Name $Kind }
     $inputFile = $parsed[$File]
     $spans.Add([ordered]@{source=$inputFile.path;member=$Name;kind=$Kind
         sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line+1})
@@ -115,7 +118,24 @@ try {
             $complete.Add($path)
         }
         $parsed = @{}
-        foreach ($name in $memberNames) {
+        $rangeName = 'EtgMultiplayerPacketValidation.cs'
+        $ranged = if (!$revision) { Test-Path -LiteralPath (Join-Path $Source $rangeName) -PathType Leaf } else {
+            git -C $project cat-file -e "${revision}:src/$rangeName" 2>$null
+            $LASTEXITCODE -eq 0
+        }
+        $membersForControl = $memberNames
+        if ($ranged) {
+            $membersForControl += $rangeName
+            $coalesceName = 'EtgMultiplayerStateCoalesce.cs'
+            if ($revision) {
+                $coalescePath = Join-Path $Out "$control-$coalesceName"
+                $generatedFiles.Add($coalescePath)
+                [IO.File]::WriteAllText($coalescePath, (Read-Product $coalesceName $revision))
+            } else { $coalescePath = Join-Path $Source $coalesceName }
+            $complete.Add($coalescePath)
+            $complete.Add((Join-Path $PSScriptRoot 'ReflectionWorldRangeFixture.cs'))
+        }
+        foreach ($name in $membersForControl) {
             $text = Read-Product $name $revision
             $parsed[$name] = @{
                 path=if ($revision) { "${revision}:src/$name" } else { Join-Path $Source $name }
@@ -125,11 +145,13 @@ try {
         $generated = [Text.StringBuilder]::new()
         $null = $generated.Append("using System; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
         $spans = [Collections.Generic.List[object]]::new()
-        foreach ($name in @('WrapWithScope', 'WrapWorldPacket', 'TrySendWorldPacketToPeer', 'HandleWorldEnvelope')) {
-            Append-Member 'EtgMultiplayerWorld.cs' $name
+        $roots = @{}
+        foreach ($name in $parsed.Keys) { $roots[$name] = $parsed[$name].root }
+        foreach ($member in (Get-ReflectionWorldProjection $roots)) {
+            Append-Member $member.File $member.Node.Identifier.ValueText -Node $member.Node
         }
-        foreach ($name in @('TrySendTo', 'InnerTypeOf', 'ChannelIdOf')) {
-            Append-Member 'EtgMultiplayerMod.cs' $name
+        if ($ranged) {
+            $null = $generated.Append((Get-ReflectionPacketShapeProjection $roots[$rangeName] $roots['EtgMultiplayerWorld.cs'])).Append("`n")
         }
         foreach ($name in @('MaxPeers', 'MsgPlayerState', 'MsgEnemyRemove')) {
             Append-Member 'EtgMultiplayerMod.cs' $name 'field'
@@ -184,7 +206,7 @@ try {
             if ($entry.failures.Count -ne $expectedFailures.Count -or
                 @(Compare-Object $expectedFailures $entry.failures).Count -ne 0 -or
                 $entry.checks -ne $result.runs[0].checks) {
-                throw 'Baseline must fail only the three budget container checks; original behavior cases must pass.'
+                throw 'Baseline must fail only the budget container and idle allocation checks.'
             }
             $entry.status = 'CONFIRMED_BASELINE_COUNTEREXAMPLES'
         }

@@ -43,7 +43,17 @@ namespace EtgMultiplayer
         private SendResult sendResult = SendResult.Sent;
         private bool LocalVitalsReady() { return ready; }
         private string DescribeMeterAuthority() { return "stub"; }
-        private void LogBoth(string message) { }
+        private bool verboseLogs, perfReportAlways;
+        private int fixtureMeterRevision, fixtureStealthSlots;
+        private long fixtureMeterFaults;
+        private readonly List<string> diagnostics = new List<string>();
+        private int MeterDiagnosticState(out long faults, out int stealthSlots)
+        {
+            faults = fixtureMeterFaults;
+            stealthSlots = fixtureStealthSlots;
+            return fixtureMeterRevision;
+        }
+        private void LogBoth(string message) { diagnostics.Add(message); }
         private byte[] WrapWorldPacket(byte[] packet) { return connected ? packet : null; }
         private long worldPacketsDroppedNoSession;
         private SendResult TrySendTo(byte[] packet, PeerHandle target)
@@ -309,11 +319,45 @@ namespace EtgMultiplayer
                 "new-floor report before host tick retains both values");
         }
 
+        private static void QuietDiagnostics()
+        {
+            EtgMultiplayerPlugin host = New(false, 1);
+            host.LogPlayerStatsWindow(10f);
+            host.playerStatsSnapshotsSent++;
+            host.statsSendSkipped++;
+            host.LogPlayerStatsWindow(15f);
+            Check(host.diagnostics.Count == 1, "steady snapshot and skip counters do not repeat a stats window");
+            host.LogPlayerStatsWindow(70f);
+            Check(host.diagnostics.Count == 2 && host.diagnostics[1].Contains(":snap1"), "quiet heartbeat keeps cumulative counters");
+            host.statsTable.Apply(0, Values(2));
+            host.LogPlayerStatsWindow(75f);
+            host.fixtureMeterRevision++;
+            host.LogPlayerStatsWindow(80f);
+            host.fixtureStealthSlots++;
+            host.LogPlayerStatsWindow(85f);
+            Check(host.diagnostics.Count == 5, "stats, meter and stealth transitions report without waiting for heartbeat");
+            host.statsRejected++;
+            host.LogPlayerStatsWindow(90f);
+            host.fixtureMeterFaults++;
+            host.LogPlayerStatsWindow(95f);
+            Check(host.diagnostics.Count == 7 && host.diagnostics[5].Contains(":pktrej1"), "new stats and meter failures are not suppressed");
+            host.ResetPlayerStatsSession();
+            host.LogPlayerStatsWindow(100f);
+            Check(host.diagnostics.Count == 8, "session reset emits a new baseline");
+            host.verboseLogs = true;
+            host.LogPlayerStatsWindow(105f);
+            host.verboseLogs = false;
+            host.perfReportAlways = true;
+            host.LogPlayerStatsWindow(110f);
+            Check(host.diagnostics.Count == 10, "verbose and perf preserve legacy stats cadence");
+        }
+
         public static int Main()
         {
             SteadySnapshotLoss(); RejectedUplink(); SelfDriftRecovery(); GatesDedupReset();
             EnemySpeedConvergence();
             MissingSelfRowRecovery();
+            QuietDiagnostics();
             Console.WriteLine("STATS_CONVERGENCE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

@@ -56,14 +56,19 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || (data.Length != HeaderSize && data.Length != StateSize)
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != Message
-                || data[5] > 3 || data[7] != revision || BitConverter.ToUInt32(data, 8) == 0) return false;
-            if (BitConverter.ToUInt32(data, 12) == 0) return data.Length == HeaderSize && data[6] == 0;
-            if (data.Length != StateSize || (data[6] & ~15) != 0 || data[26] > 31) return false;
+            return ValidRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] data, int start, int packetLength, byte revision)
+        {
+            if (data == null || (packetLength != HeaderSize && packetLength != StateSize)
+                || BitConverter.ToUInt32(data, start) != WireProtocol.Magic || data[start + 4] != Message
+                || data[start + 5] > 3 || data[start + 7] != revision || BitConverter.ToUInt32(data, start + 8) == 0) return false;
+            if (BitConverter.ToUInt32(data, start + 12) == 0) return packetLength == HeaderSize && data[start + 6] == 0;
+            if (packetLength != StateSize || (data[start + 6] & ~15) != 0 || data[start + 26] > 31) return false;
             for (int offset = 39; offset < 83; offset += 4)
             {
-                float value = BitConverter.ToSingle(data, offset);
+                float value = BitConverter.ToSingle(data, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
             return true;

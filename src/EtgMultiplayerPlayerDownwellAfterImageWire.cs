@@ -58,23 +58,28 @@ namespace EtgMultiplayer
 
         internal static bool Valid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
-                || (packet[4] != StateMessage && packet[4] != EventMessage) || packet[6] != revision
-                || packet[5] > 3 || packet[32] > 10 || packet[34] > 31 || packet[35] > 1
-                || packet[38] != 0 || packet[39] != 0 || packet[7] == 0 || packet[33] == 0
-                || packet.Length != HeaderSize + packet[7] + packet[33]
-                || BitConverter.ToUInt32(packet, 8) == 0 || BitConverter.ToUInt32(packet, 12) == 0
-                || BitConverter.ToUInt32(packet, 24) == 0 || BitConverter.ToUInt32(packet, 28) == 0) return false;
-            ushort flags = BitConverter.ToUInt16(packet, 20);
+            return ValidRange(packet, 0, packet == null ? 0 : packet.Length, revision);
+        }
+
+        internal static bool ValidRange(byte[] packet, int start, int packetLength, byte revision)
+        {
+            if (packet == null || packetLength < HeaderSize || packetLength > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, start) != WireProtocol.Magic
+                || (packet[start + 4] != StateMessage && packet[start + 4] != EventMessage) || packet[start + 6] != revision
+                || packet[start + 5] > 3 || packet[start + 32] > 10 || packet[start + 34] > 31 || packet[start + 35] > 1
+                || packet[start + 38] != 0 || packet[start + 39] != 0 || packet[start + 7] == 0 || packet[start + 33] == 0
+                || packetLength != HeaderSize + packet[start + 7] + packet[start + 33]
+                || BitConverter.ToUInt32(packet, start + 8) == 0 || BitConverter.ToUInt32(packet, start + 12) == 0
+                || BitConverter.ToUInt32(packet, start + 24) == 0 || BitConverter.ToUInt32(packet, start + 28) == 0) return false;
+            ushort flags = BitConverter.ToUInt16(packet, start + 20);
             if ((flags & ~511) != 0 || ((flags & NativeDestroyed) != 0 ? flags != NativeDestroyed : (flags & Alive) == 0)) return false;
             for (int offset = 52; offset < HeaderSize; offset += 4)
             {
-                float value = BitConverter.ToSingle(packet, offset);
+                float value = BitConverter.ToSingle(packet, start + offset);
                 if (float.IsNaN(value) || float.IsInfinity(value)) return false;
             }
-            for (int offset = HeaderSize; offset < packet.Length; offset++)
-                if (packet[offset] < 32 || packet[offset] > 126) return false;
+            for (int offset = HeaderSize; offset < packetLength; offset++)
+                if (packet[start + offset] < 32 || packet[start + offset] > 126) return false;
             return true;
         }
 

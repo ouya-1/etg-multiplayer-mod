@@ -16,8 +16,14 @@ $selections = [ordered]@{
     'EtgMultiplayerScoreboard.cs' = @('ApplyCardItemsText')
 }
 $sources = [Collections.Generic.List[string]]::new()
-$whole = @('EtgMultiplayerMeterWire.cs', 'EtgMultiplayerVitalsEquipmentWire.cs')
+$whole = @('EtgMultiplayerMeterWire.cs', 'EtgMultiplayerVitalsEquipmentWire.cs', 'EtgMultiplayerProjectileWire.cs')
 $mapped = if ($SourceRevision) { (git -C $project ls-tree --name-only $SourceRevision -- src/EtgMultiplayerCompatEquipmentRefs.cs) } else { Test-Path (Join-Path $project 'src/EtgMultiplayerCompatEquipmentRefs.cs') }
+$combatSource = if ($SourceRevision) { (git -C $project show "${SourceRevision}:src/EtgMultiplayerCombat.cs") -join "`n" } else {
+    [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerCombat.cs'))
+}
+if ($combatSource.Contains('void MarkStatsBroadcastDirty(')) {
+    $selections['EtgMultiplayerCombat.cs'] = @('MarkStatsBroadcastDirty')
+}
 if ($mapped) {
     $whole += @('EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatCatalogHello.cs','EtgMultiplayerCompatEquipmentRefs.cs')
     $sources.Add([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompatConsumableTypes.cs')))
@@ -70,8 +76,8 @@ foreach ($sourceName in @($selections.Keys) + $whole) {
     }
 }
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Review7VitalsOrderingTests.cs'))
-$sources.Insert(0, $fixture.Replace('__PRODUCT_MEMBERS__', $members -join "`n"))
-$options = @('/nowarn:0649,0414')
+$sources.Insert(0, "using System.Runtime.InteropServices;`n" + $fixture.Replace('__PRODUCT_MEMBERS__', $members -join "`n"))
+$options = @('/nowarn:0649,0414,0169')
 if ($mapped) { $options += '/define:INSTALLED_PICKUP_FIXTURE;VITALS_STOCK' }
 Add-Type -TypeDefinition ($sources -join "`n") -Language CSharp -CompilerOptions $options
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

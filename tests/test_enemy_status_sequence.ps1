@@ -11,8 +11,14 @@ $source = Join-Path $SourceDirectory 'EtgMultiplayerEnemyStatus.cs'
 $body = [IO.File]::ReadAllText($source)
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
-foreach ($name in @('TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus', 'ReceiveEnemyFlashSequence',
-    'FlashSeqOf', 'DeferEnemyStatus', 'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ValidEnemyStatusPacket')) {
+$methods = @('TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus', 'ReceiveEnemyFlashSequence',
+    'FlashSeqOf', 'DeferEnemyStatus', 'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ValidEnemyStatusPacket')
+$slice = @()
+if ($body.Contains('ValidEnemyStatusPacketSlice(')) {
+    $methods += 'ValidEnemyStatusPacketSlice'
+    $slice += Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs'
+}
+foreach ($name in $methods) {
     $m = [regex]::Matches($body, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
     if ($m.Count -ne 1) { throw "Method extraction mismatch: $name" }
     $pieces.Add($m[0].Value)
@@ -45,7 +51,7 @@ $fixture = Join-Path $PSScriptRoot 'EnemyStatusSequenceTests.cs'
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemyStatusTests.exe'
 Write-Output 'BOUNDARY: Wolf debuffVfx remains null; no Wolf sampling, resource, effect or icon coverage.'
-& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs')
+& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') @slice
 if ($LASTEXITCODE -ne 0) { throw "Sequence compilation failed: $run" }
 & $exe | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($LASTEXITCODE -ne 0) { throw "Sequence regression failed: $run" }

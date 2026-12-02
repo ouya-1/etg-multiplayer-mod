@@ -187,7 +187,7 @@ try {
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $compiled = @($generated, $completionPath, (Join-Path $PSScriptRoot 'RecoveryCompletionTests.cs')) +
-        @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerReliableStream.cs' | ForEach-Object { Join-Path $source $_ })
+        @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerReliableStream.cs' | ForEach-Object { Join-Path $source $_ })
     $define = 'RECOVERY_COMPLETION'
     $main = 'RecoveryCompletionMain'
     if ($CloneRecovery) {

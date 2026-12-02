@@ -40,7 +40,7 @@ public sealed partial class FourPlayerScenario
     private void InstallLobbyReturnHooks(Harmony harmony)
     {
         if (!ReconnectLobbyReturn && !ReconnectLobbyExpiry) return;
-        harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("HandlePacket", Hidden),
+        harmony.Patch(HandlePacketMethod(),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("FaultLobbyReturnIncoming")));
         harmony.Patch(typeof(EtgMultiplayerPlugin).GetMethod("SendTo", Hidden),
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("FaultLobbyReturnOutgoing")));
@@ -48,16 +48,16 @@ public sealed partial class FourPlayerScenario
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("ObserveLobbyReturnReload")));
     }
 
-    public static bool FaultLobbyReturnIncoming(byte[] data, PeerHandle from)
+    public static bool FaultLobbyReturnIncoming(byte[] data, int offset, int count, PeerHandle from)
     {
         FourPlayerScenario test = activeScenario;
-        if (test == null || test.mod == null || data == null || data.Length < 8) return true;
+        if (test == null || test.mod == null || !HasPacketBytes(data, offset, count, 8)) return true;
         if (test.ReturnBlackoutActive())
         {
             test.returnIncomingBlocked++;
             return false;
         }
-        if (!test.returnFaultArmed || data[4] != 0x83 || data[6] != 255
+        if (!test.returnFaultArmed || data[offset + 4] != 0x83 || data[offset + 6] != 255
             || !test.Field<PeerHandle>("manualPeer").Equals(from)) return true;
         if (test.role == "C" || (test.role == "D"
             && !File.Exists(Path.Combine(test.root, "C/return-client-restored.ok"))))
@@ -161,7 +161,7 @@ public sealed partial class FourPlayerScenario
         Array.Copy(Guid.NewGuid().ToByteArray(), 0, hello, ContentManifest.HelloAttemptOffset, 16);
         returnProbeHandle = new PeerHandle { id = 999997, endpoint = new IPEndPoint(IPAddress.Loopback, 18899) };
         returnBusyProbe = true;
-        try { InvokeWith("HandlePacket", hello, returnProbeHandle); }
+        try { InvokeHandlePacket(hello, returnProbeHandle); }
         finally { returnBusyProbe = false; }
         Check(returnBusyRejections == 1 && Map("peers").Count == peersBefore
             && Map("participants").Count == participantsBefore && Map("lobbyHolds").Contains(2),
@@ -438,11 +438,11 @@ public sealed partial class FourPlayerScenario
         if (role != "A")
         {
             byte[] old = File.ReadAllBytes(Path.Combine(root, "A/return-first-packet.bin"));
-            InvokeWith("HandlePacket", old, Field<PeerHandle>("manualPeer"));
+            InvokeHandlePacket(old, Field<PeerHandle>("manualPeer"));
             old[6] = 1;
-            InvokeWith("HandlePacket", old, Field<PeerHandle>("manualPeer"));
+            InvokeHandlePacket(old, Field<PeerHandle>("manualPeer"));
             old[6] = 0;
-            InvokeWith("HandlePacket", old, Field<PeerHandle>("manualPeer"));
+            InvokeHandlePacket(old, Field<PeerHandle>("manualPeer"));
             yield return YieldUnscaled(0.75f);
             Check(returnReloads == beforeReloads + 1 && !Field<bool>("pendingFoyerRestart")
                 && Field<byte>("appliedFoyerRestartSequence") == 1 && NativeReturnReady(),

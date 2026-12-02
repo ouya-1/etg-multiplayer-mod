@@ -288,11 +288,23 @@ namespace EtgMultiplayer
                 .Append(":readFail").Append(meterCollectFailed).Append(":burst").Append(meterBursts)
                 .Append(":vfxMissing").Append(meterVfxMissing).Append(":slots").Append(meterPresentSlots)
                 .Append(":frames").Append(meterPresentFrames);
+            sb.Append(":stealthSlots").Append(CountStealthedMeterPeers());
+            return sb.ToString();
+        }
+
+        private int CountStealthedMeterPeers()
+        {
             int stealth = 0;
             foreach (KeyValuePair<int, Peer> pair in remotePlayers)
                 if (pair.Value != null && pair.Value.remoteStealthed) stealth++;
-            sb.Append(":stealthSlots").Append(stealth);
-            return sb.ToString();
+            return stealth;
+        }
+
+        private int MeterDiagnosticState(out long faults, out int stealthSlots)
+        {
+            faults = meterTable.Rejections + meterCollectFailed + meterVfxMissing;
+            stealthSlots = CountStealthedMeterPeers();
+            return meterTable.Revision;
         }
 
         // ---------------------------------------------------------------------------------------

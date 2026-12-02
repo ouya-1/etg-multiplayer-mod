@@ -64,45 +64,56 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, byte revision, out Snapshot snapshot, out int start)
         {
+            return TryReadSlice(new PacketSlice(data), revision, true, out snapshot, out start);
+        }
+
+        private static bool TryReadSlice(PacketSlice data, byte revision, bool materialize, out Snapshot snapshot, out int start)
+        {
             snapshot = null; start = 0;
-            if (data == null || data.Length < HeaderSize || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+            if (data.Length < HeaderSize || data.ReadUInt32(0) != WireProtocol.Magic
                 || data[4] != Message || data[6] != 0 || data[7] != revision) return false;
-            int count = data[5], total = BitConverter.ToUInt16(data, 12);
-            start = BitConverter.ToUInt16(data, 14);
-            uint sequence = BitConverter.ToUInt32(data, 8);
-            float scaled = BitConverter.ToSingle(data, 20), rate = BitConverter.ToSingle(data, 24);
+            int count = data[5], total = data.ReadUInt16(12);
+            start = data.ReadUInt16(14);
+            uint sequence = data.ReadUInt32(8);
+            float scaled = data.ReadSingle(20), rate = data.ReadSingle(24);
             if (sequence == 0 || count > MaxRecords || data.Length != HeaderSize + count * RecordSize
                 || start + count > total || (total == 0 ? start != 0 || count != 0 : count == 0)
                 || !Finite(scaled) || scaled < 0 || !Finite(rate) || rate < 0 || rate > 1.5f) return false;
-            Record[] records = new Record[count];
+            Record[] records = materialize ? new Record[count] : null;
             for (int index = 0; index < count; index++)
             {
                 int at = HeaderSize + index * RecordSize;
                 Record record = new Record {
-                    AudioSequence = BitConverter.ToUInt64(data, at), Enemy = BitConverter.ToUInt16(data, at + 8),
-                    Kind = data[at + 10], Paused = data[at + 11] != 0, RoomX = BitConverter.ToInt32(data, at + 12),
-                    RoomY = BitConverter.ToInt32(data, at + 16), Frames = BitConverter.ToInt32(data, at + 20),
-                    Phase = BitConverter.ToSingle(data, at + 24), Fps = BitConverter.ToSingle(data, at + 28),
-                    X = BitConverter.ToSingle(data, at + 32), Y = BitConverter.ToSingle(data, at + 36),
-                    Z = BitConverter.ToSingle(data, at + 40), Height = BitConverter.ToSingle(data, at + 44),
-                    ScaleX = BitConverter.ToSingle(data, at + 48), ScaleY = BitConverter.ToSingle(data, at + 52),
-                    ScaleZ = BitConverter.ToSingle(data, at + 56) };
+                    AudioSequence = data.ReadUInt64(at), Enemy = data.ReadUInt16(at + 8),
+                    Kind = data[at + 10], Paused = data[at + 11] != 0, RoomX = data.ReadInt32(at + 12),
+                    RoomY = data.ReadInt32(at + 16), Frames = data.ReadInt32(at + 20),
+                    Phase = data.ReadSingle(at + 24), Fps = data.ReadSingle(at + 28),
+                    X = data.ReadSingle(at + 32), Y = data.ReadSingle(at + 36),
+                    Z = data.ReadSingle(at + 40), Height = data.ReadSingle(at + 44),
+                    ScaleX = data.ReadSingle(at + 48), ScaleY = data.ReadSingle(at + 52),
+                    ScaleZ = data.ReadSingle(at + 56) };
                 if (record.AudioSequence == 0 || record.Kind > 1 || data[at + 11] > 1
-                    || BitConverter.ToUInt32(data, at + 60) != 0 || record.Frames <= 0
+                    || data.ReadUInt32(at + 60) != 0 || record.Frames <= 0
                     || !Finite(record.Phase) || record.Phase < 0 || !Finite(record.Fps) || record.Fps <= 0
                     || !Finite(record.X) || !Finite(record.Y) || !Finite(record.Z) || !Finite(record.Height)
                     || !Finite(record.ScaleX) || !Finite(record.ScaleY) || !Finite(record.ScaleZ)) return false;
-                records[index] = record;
+                if (materialize) records[index] = record;
             }
-            snapshot = new Snapshot { Sequence = sequence, HostMs = BitConverter.ToUInt32(data, 16),
-                ScaledTime = scaled, TimeScale = rate, Records = records };
+            if (materialize)
+                snapshot = new Snapshot { Sequence = sequence, HostMs = data.ReadUInt32(16),
+                    ScaledTime = scaled, TimeScale = rate, Records = records };
             return true;
         }
 
         public static bool Valid(byte[] data, byte revision)
         {
+            return ValidSlice(new PacketSlice(data), revision);
+        }
+
+        internal static bool ValidSlice(PacketSlice data, byte revision)
+        {
             Snapshot snapshot; int start;
-            return TryRead(data, revision, out snapshot, out start);
+            return TryReadSlice(data, revision, false, out snapshot, out start);
         }
 
         public static float PhaseSeconds(Record record, float ageSeconds, float timeScale)

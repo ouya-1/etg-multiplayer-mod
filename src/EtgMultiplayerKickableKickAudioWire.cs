@@ -80,33 +80,43 @@ namespace EtgMultiplayer
 
         public static bool Validate(byte[] data, byte revision)
         {
+            return ValidateRange(data, 0, data == null ? 0 : data.Length, revision);
+        }
+
+        internal static bool ValidateRange(byte[] data, int packetOffset, int packetLength, byte revision)
+        {
             byte ownerSlot;
             Record[] records;
-            return TryRead(data, revision, out ownerSlot, out records);
+            return TryReadRange(data, packetOffset, packetLength, revision, out ownerSlot, out records);
         }
 
         public static bool TryRead(byte[] data, byte revision, out byte ownerSlot, out Record[] records)
         {
+            return TryReadRange(data, 0, data == null ? 0 : data.Length, revision, out ownerSlot, out records);
+        }
+
+        private static bool TryReadRange(byte[] data, int packetOffset, int packetLength, byte revision, out byte ownerSlot, out Record[] records)
+        {
             ownerSlot = 0;
             records = null;
-            if (data == null || data.Length < HeaderSize + RecordSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != Message
-                || data[7] != revision || data[6] > MaxOwnerSlot) return false;
-            int count = data[5];
-            if (count < 1 || count > MaxRecords || data.Length != HeaderSize + RecordSize * count) return false;
+            if (data == null || packetLength < HeaderSize + RecordSize
+                || BitConverter.ToUInt32(data, packetOffset + 0) != WireProtocol.Magic || data[packetOffset + 4] != Message
+                || data[packetOffset + 7] != revision || data[packetOffset + 6] > MaxOwnerSlot) return false;
+            int count = data[packetOffset + 5];
+            if (count < 1 || count > MaxRecords || packetLength != HeaderSize + RecordSize * count) return false;
             Record[] list = new Record[count];
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderSize + i * RecordSize;
-                if (data[at + 9] != 0 || data[at + 10] != 0 || data[at + 11] != 0) return false;
+                if (data[packetOffset + at + 9] != 0 || data[packetOffset + at + 10] != 0 || data[packetOffset + at + 11] != 0) return false;
                 Record record;
-                record.kickId = BitConverter.ToUInt32(data, at);
-                record.eventSeq = BitConverter.ToUInt32(data, at + 4);
-                record.requesterSlot = data[at + 8];
+                record.kickId = BitConverter.ToUInt32(data, packetOffset + at);
+                record.eventSeq = BitConverter.ToUInt32(data, packetOffset + at + 4);
+                record.requesterSlot = data[packetOffset + at + 8];
                 if (!ValidRecord(record)) return false;
                 list[i] = record;
             }
-            ownerSlot = data[6];
+            ownerSlot = data[packetOffset + 6];
             records = list;
             return true;
         }

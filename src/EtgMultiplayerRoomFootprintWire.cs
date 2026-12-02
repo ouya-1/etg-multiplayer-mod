@@ -31,27 +31,34 @@ namespace EtgMultiplayer
             Array.Clear(packet, Offset, Size);
             if (!Valid(value)) return;
             packet[Offset] = 1;
-            Array.Copy(BitConverter.GetBytes(value.MinX), 0, packet, Offset + 1, 4);
-            Array.Copy(BitConverter.GetBytes(value.MinY), 0, packet, Offset + 5, 4);
-            Array.Copy(BitConverter.GetBytes(value.MaxX), 0, packet, Offset + 9, 4);
-            Array.Copy(BitConverter.GetBytes(value.MaxY), 0, packet, Offset + 13, 4);
+            ProjectileWire.WriteUInt32(packet, Offset + 1, unchecked((uint)value.MinX));
+            ProjectileWire.WriteUInt32(packet, Offset + 5, unchecked((uint)value.MinY));
+            ProjectileWire.WriteUInt32(packet, Offset + 9, unchecked((uint)value.MaxX));
+            ProjectileWire.WriteUInt32(packet, Offset + 13, unchecked((uint)value.MaxY));
         }
 
         public static bool TryRead(byte[] packet, out RoomFootprint value)
         {
+            return TryReadAt(packet, 0, packet == null ? 0 : packet.Length, out value);
+        }
+
+        internal static bool TryReadAt(byte[] packet, int offset, int length, out RoomFootprint value)
+        {
             value = new RoomFootprint();
-            if (packet == null || packet.Length < Offset + Size || packet[Offset] > 1) return false;
-            if (packet[Offset] == 0)
+            if (length < Offset + Size) return false;
+            int start = offset + Offset;
+            if (packet[start] > 1) return false;
+            if (packet[start] == 0)
             {
-                for (int i = Offset + 1; i < Offset + Size; i++) if (packet[i] != 0) return false;
+                for (int i = start + 1; i < start + Size; i++) if (packet[i] != 0) return false;
                 return true;
             }
             RoomFootprint candidate = new RoomFootprint {
                 Present = true,
-                MinX = BitConverter.ToInt32(packet, Offset + 1),
-                MinY = BitConverter.ToInt32(packet, Offset + 5),
-                MaxX = BitConverter.ToInt32(packet, Offset + 9),
-                MaxY = BitConverter.ToInt32(packet, Offset + 13)
+                MinX = BitConverter.ToInt32(packet, start + 1),
+                MinY = BitConverter.ToInt32(packet, start + 5),
+                MaxX = BitConverter.ToInt32(packet, start + 9),
+                MaxY = BitConverter.ToInt32(packet, start + 13)
             };
             if (!Valid(candidate)) return false;
             value = candidate;

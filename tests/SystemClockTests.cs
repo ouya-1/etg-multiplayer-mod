@@ -37,8 +37,33 @@ namespace EtgMultiplayer
             mod.DrawSystemClockAt(stamp);
             Check(GUI.text == "H 23:59:59.123", "host role");
             mod.hosting = false;
+            mod.DrawSystemClockAt(stamp);
+            Check(GUI.text == "C 23:59:59.123", "role changes at the same millisecond");
+            string cached = GUI.text;
+            mod.DrawSystemClockAt(stamp.AddTicks(1));
+            Check(ReferenceEquals(cached, GUI.text), "sub-millisecond repaint reuses displayed text");
+            mod.DrawSystemClockAt(stamp.ToOffset(TimeSpan.FromHours(7)));
+            Check(GUI.text == "C 22:59:59.123", "offset changes wall time even at the same UTC instant");
             mod.DrawSystemClockAt(stamp.AddSeconds(1));
             Check(GUI.text == "C 00:00:00.123", "client role and midnight");
+            DateTimeOffset midnight = stamp.AddSeconds(1).AddMilliseconds(-123);
+            for (int tick = 0; tick < 200; tick++) mod.DrawSystemClockAt(midnight.AddMilliseconds(tick));
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (int tick = 0; tick < 10000; tick++) mod.DrawSystemClockAt(midnight.AddMilliseconds(199));
+            long unchanged = allocated() - before;
+            before = allocated();
+            for (int tick = 0; tick < 10000; tick++) mod.DrawSystemClockAt(midnight.AddMilliseconds(tick));
+            long changed = allocated() - before;
+            var chars = new char[14];
+            string comparison = null;
+            before = allocated();
+            for (int tick = 0; tick < 10000; tick++) comparison = new string(chars);
+            long oneString = allocated() - before;
+            GC.KeepAlive(comparison);
+            Console.WriteLine("SYSTEM_CLOCK draws=10000 stable_bytes=" + unchanged + " changed_bytes=" + changed);
+            Check(unchanged == 0 && changed == oneString && GUI.text == "C 00:00:09.999", "exact clock text costs one string only when it changes");
             Check(Object.ReferenceEquals(style, GUI.style) && style.fontSize == 12 && !style.wordWrap,
                 "cached fixed-size nonwrapping style");
             foreach (int width in new int[] { 640, 1280, 1920, 2560, 3840 })
@@ -63,6 +88,7 @@ namespace EtgMultiplayer
             try { mod.DrawSystemClockAt(stamp); } catch (InvalidOperationException) { }
             Check(GUI.matrix.value == 99 && GUI.depth == 17 && GUI.color.Equals(color)
                 && GUI.contentColor.Equals(content), "draw failure restores state");
+            TestConsumablesHud();
             Console.WriteLine("SYSTEM-CLOCK checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

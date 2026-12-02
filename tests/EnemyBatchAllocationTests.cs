@@ -7,7 +7,14 @@ namespace EtgMultiplayer
 
     internal partial class EtgMultiplayerPlugin
     {
-        struct IntVector2 { public int x, y; }
+        struct IntVector2
+        {
+            public int x, y;
+            public static bool operator ==(IntVector2 left, IntVector2 right) { return left.x == right.x && left.y == right.y; }
+            public static bool operator !=(IntVector2 left, IntVector2 right) { return !(left == right); }
+            public override bool Equals(object value) { return value is IntVector2 && this == (IntVector2)value; }
+            public override int GetHashCode() { return x ^ y; }
+        }
         struct Vector2 { public float x, y; }
         struct Vector3 { public float x, y, z; }
         struct Color { public float r, g, b, a; }
@@ -28,9 +35,16 @@ namespace EtgMultiplayer
         {
             public static bool HasInstance = true;
             public static GameManager Instance = new GameManager();
-            public bool IsPaused, ManualControl = true;
-            public GameManager MainCameraController { get { return this; } }
+            public bool IsPaused;
+            public CameraController MainCameraController = new CameraController();
         }
+        sealed class CameraController
+        {
+            public bool LockToRoom, ManualControl = true;
+        }
+        static class SilencerInstance { public static float? s_MaxRadiusLimiter; }
+        private bool hostBossPitTilesBlocked;
+        private IntVector2 hostBossPitTilesRoom;
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = 255;
         private uint bossSequence;

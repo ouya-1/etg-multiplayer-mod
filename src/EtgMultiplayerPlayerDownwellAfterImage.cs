@@ -49,6 +49,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<AfterImageTrailController, DownwellSource> downwellSources
             = new Dictionary<AfterImageTrailController, DownwellSource>();
+        private readonly List<AfterImageTrailController> downwellRetiredSources = new List<AfterImageTrailController>();
         private readonly Dictionary<ulong, DownwellView> downwellViews = new Dictionary<ulong, DownwellView>();
         private readonly Dictionary<string, tk2dSpriteCollectionData> downwellCollections = new Dictionary<string, tk2dSpriteCollectionData>();
         private tk2dSpriteAnimation downwellMaskLibrary, downwellKnightLibrary, downwellRatLibrary;
@@ -246,15 +247,18 @@ namespace EtgMultiplayer
                         if (boots != null) BindPlayerDownwellAfterImage(boots, player);
                     }
             }
-            var retired = new List<AfterImageTrailController>();
-            foreach (var pair in downwellSources)
+            try
             {
-                DownwellSource source = pair.Value;
-                bool ended = source.Ended || source.Controller == null;
-                if (ended || !source.Controller.isActiveAndEnabled) SamplePlayerDownwellAfterImage(source, false);
-                if (ended && source.Shadows.Count == 0) retired.Add(pair.Key);
+                foreach (var pair in downwellSources)
+                {
+                    DownwellSource source = pair.Value;
+                    bool ended = source.Ended || source.Controller == null;
+                    if (ended || !source.Controller.isActiveAndEnabled) SamplePlayerDownwellAfterImage(source, false);
+                    if (ended && source.Shadows.Count == 0) downwellRetiredSources.Add(pair.Key);
+                }
+                foreach (AfterImageTrailController controller in downwellRetiredSources) downwellSources.Remove(controller);
             }
-            foreach (AfterImageTrailController controller in retired) downwellSources.Remove(controller);
+            finally { downwellRetiredSources.Clear(); }
         }
 
         private tk2dSpriteCollectionData ResolvePlayerDownwellCollection(PlayerDownwellAfterImageWire.Frame frame)

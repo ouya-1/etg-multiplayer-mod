@@ -24,7 +24,8 @@ public static class AudioStorm20261201
     {
         int existing = AudioCaptureTests.Main(args);
         int storm = AudioCaptureTests.RunAudioStorm20261201();
-        return existing == 0 && storm == 0 ? 0 : 1;
+        int hotPath = AudioCaptureTests.RunAudioHotPath2097(Array.IndexOf(args, "-audio-hot-path-baseline") >= 0);
+        return existing == 0 && storm == 0 && hotPath == 0 ? 0 : 1;
     }
 }
 

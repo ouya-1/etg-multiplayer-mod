@@ -212,6 +212,7 @@ namespace EtgMultiplayer
         private void BroadcastSessionState() { broadcasts++; }
         private int CountAssigned() { return peers.Count; }
         private void LogBoth(string message) { logs.Add(message); }
+        private void LogCritical(string message) { LogBoth(message); }
         private void BeginBlankFloorNamespace(int oldFloor, int floor) { }
         private void ReleaseClientCheckpoint() { }
         private void ResetClientRecoveryForEpoch(uint epoch) { clientHostResumeRequired = clientHostResumePrepared = clientRecoveryRequired = false; }

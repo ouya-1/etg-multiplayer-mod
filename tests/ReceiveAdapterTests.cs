@@ -22,8 +22,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 byte[] bytes = BoundaryPacket(64, 0x22);
-                p.deferredDatagrams.Enqueue(bytes); p.deferredSources.Enqueue(scene.Peer);
-                p.deferredReceivedTicks.Enqueue(0); p.deferredQueueBytes += bytes.Length;
+                p.ParkDeferred(bytes, scene.Peer, 0);
             }
         }
         private static void QueueNew(BoundaryScene scene, int count, byte opcode)
@@ -67,8 +66,7 @@ namespace EtgMultiplayer
             test("actual-adapter-full-byte-cap-reliable-not-lost", delegate {
                 BoundaryScene s = ReceiveScene(); var p = s.Plugin;
                 byte[] old = BoundaryPacket((int)DeferredQueueByteCapacity, 0x22);
-                p.deferredDatagrams.Enqueue(old); p.deferredSources.Enqueue(s.Peer);
-                p.deferredReceivedTicks.Enqueue(0); p.deferredQueueBytes = old.Length;
+                p.ParkDeferred(old, s.Peer, 0);
                 QueueNew(s, 1, 0x0E); p.PumpReceive();
                 RequireReceive(p.handled.Count == 2 && p.deferredQueueBytes == 0 && p.pumpOverflow == 0
                     && p.handled[0].Length == old.Length && p.handled[1].Length == 64);

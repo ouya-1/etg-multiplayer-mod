@@ -93,7 +93,7 @@ $native += (Members ([IO.File]::ReadAllText((Join-Path $nativeRoot 'CachedChestD
 $native += 'public CachedChestData(string data) { Deserialize(data); }}'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
-$scratch = @('ProductMethods.cs', 'NativeMethods.cs', 'ChestCarryWire.cs', 'ChestCarryRecoveryTests.exe') + $dependencies
+$scratch = @('ProductMethods.cs', 'NativeMethods.cs', 'ChestCarryWire.cs', 'EtgMultiplayerPacketSlice.cs', 'ChestCarryRecoveryTests.exe') + $dependencies
 $report = [ordered]@{
     issue = 1190; status = 'NOT_RUN'; sourceDirectory = $project
     sourceRevision = $(if ($SourceRevision) { $SourceRevision } else { 'WORKTREE' })
@@ -116,7 +116,8 @@ $owner = (Get-Acl -LiteralPath $output).Owner
 try {
     [IO.File]::WriteAllText((Join-Path $output 'ProductMethods.cs'), $product, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $output 'NativeMethods.cs'), $native, [Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText((Join-Path $output 'ChestCarryWire.cs'), (Source-Text 'src/EtgMultiplayerChestCarryWire.cs'), [Text.UTF8Encoding]::new($false))
+    $wire = Source-Text 'src/EtgMultiplayerChestCarryWire.cs'
+    [IO.File]::WriteAllText((Join-Path $output 'ChestCarryWire.cs'), $wire, [Text.UTF8Encoding]::new($false))
     foreach ($dependency in $dependencies) {
         Copy-Item -LiteralPath (Join-Path $game "BepInEx/core/$dependency") -Destination $output
     }
@@ -125,6 +126,11 @@ try {
         "/r:$(Join-Path $output '0Harmony.dll')", "/out:$executable",
         (Join-Path $output 'ProductMethods.cs'), (Join-Path $output 'NativeMethods.cs'),
         (Join-Path $output 'ChestCarryWire.cs'), (Join-Path $PSScriptRoot 'ChestCarryRecoveryTests.cs'))
+    if ($wire.Contains('PacketSlice')) {
+        $slice = Join-Path $output 'EtgMultiplayerPacketSlice.cs'
+        [IO.File]::WriteAllText($slice, (Source-Text 'src/EtgMultiplayerPacketSlice.cs'), [Text.UTF8Encoding]::new($false))
+        $compileArguments += $slice
+    }
     $compilerOutput = @(& $compiler @compileArguments 2>&1)
     $report.compileExit = $LASTEXITCODE
     $compilerOutput | Set-Content -LiteralPath (Join-Path $output 'compile.txt') -Encoding utf8NoBOM

@@ -23,6 +23,11 @@ $start = $source.IndexOf('        private void TickNetworkChallengeRooms(float d
 $end = $source.IndexOf('        private void ClearNetworkChallengeRooms()', [StringComparison]::Ordinal)
 if ($start -lt 0 -or $end -le $start) { throw 'Actual driver method boundaries not found' }
 $method = $source.Substring($start, $end - $start)
+$scratchStart = $source.IndexOf('        private readonly Dictionary<RoomHandler, List<ChallengeParticipant>> challengeOccupied', [StringComparison]::Ordinal)
+if ($scratchStart -ge 0) {
+    $scratchEnd = $source.IndexOf('        private sealed class ChallengeBinding', $scratchStart, [StringComparison]::Ordinal)
+    $method += $source.Substring($scratchStart, $scratchEnd - $scratchStart)
+}
 $session = [IO.File]::ReadAllText((Join-Path $sourceRoot 'EtgMultiplayerSession.cs'))
 $start = $session.IndexOf('        private void RemoveRemotePlayer(int slot)', [StringComparison]::Ordinal)
 $end = $session.IndexOf('        private void ClearPeerState()', [StringComparison]::Ordinal)
@@ -44,7 +49,7 @@ $executable = Join-Path $output 'ChallengeRoomDriverTests.exe'
 & $compiler -nologo -codepage:65001 -utf8output -langversion:5 "-out:$executable" $extracted `
     (Join-Path $PSScriptRoot 'ChallengeRoomDriverTests.cs') (Join-Path $sourceRoot 'EtgMultiplayerChallengeRoomWire.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Challenge room driver fixture compile failed' }
-$result = @(& $executable)
+$result = if ($ExpectIdleFailure) { @(& $executable) } else { @(& $executable --allocation) }
 $testExit = $LASTEXITCODE
 $result | Write-Output
 $result | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8

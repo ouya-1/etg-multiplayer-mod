@@ -40,15 +40,20 @@ namespace EtgMultiplayer
         // IsCompletePacket already checked magic, type and the eight-byte common header.
         internal static bool ValidPayload(byte[] packet)
         {
-            if (packet[5] > 3 || packet[7] != WireProtocol.Revision || packet.Length < 13
-                || BitConverter.ToUInt32(packet, 8) == 0) return false;
-            switch ((CoopSignalKind)packet[6])
+            return ValidPayloadRange(packet, 0, packet == null ? 0 : packet.Length);
+        }
+
+        internal static bool ValidPayloadRange(byte[] packet, int start, int packetLength)
+        {
+            if (packet[start + 5] > 3 || packet[start + 7] != WireProtocol.Revision || packetLength < 13
+                || BitConverter.ToUInt32(packet, start + 8) == 0) return false;
+            switch ((CoopSignalKind)packet[start + 6])
             {
                 case CoopSignalKind.Ping:
-                    return packet.Length == 20 && Finite(BitConverter.ToSingle(packet, 12))
-                        && Finite(BitConverter.ToSingle(packet, 16));
+                    return packetLength == 20 && Finite(BitConverter.ToSingle(packet, start + 12))
+                        && Finite(BitConverter.ToSingle(packet, start + 16));
                 case CoopSignalKind.Phrase:
-                    return packet.Length == 13 && packet[12] < PhraseCount;
+                    return packetLength == 13 && packet[start + 12] < PhraseCount;
                 default: return false;
             }
         }

@@ -228,7 +228,7 @@ namespace EtgMultiplayer
                 bool sent = BroadcastWorldPacket(packet);
                 // R38/R39: the client only ever applied the stop. Log both sides instead of guessing
                 // whether the start frame was never sent, dropped by a scope gate, or superseded.
-                if (bossMusicPlaying || sent || bossMusicSendLogCount < 8)
+                if (verboseLogs && (bossMusicPlaying || sent || bossMusicSendLogCount < 8))
                 {
                     bossMusicSendLogCount++;
                     LogBoth("boss music host send state=" + (bossMusicPlaying ? "play" : "stop")
@@ -255,8 +255,9 @@ namespace EtgMultiplayer
             clientBossMusicVictoryEnding = (packet[6] & BossMusicWire.FlagVictory) != 0;
             clientBossMusicDragunTwo = (packet[6] & BossMusicWire.FlagDragunTwo) != 0;
             bossMusicClientPending = true;
-            LogBoth("boss music client frame state=" + (clientBossMusicPlaying ? "play" : "stop")
-                + " track=" + clientBossMusicTrack + " seq=" + sequence + " owner=" + clientBossMusicOwnerId);
+            if (verboseLogs)
+                LogBoth("boss music client frame state=" + (clientBossMusicPlaying ? "play" : "stop")
+                    + " track=" + clientBossMusicTrack + " seq=" + sequence + " owner=" + clientBossMusicOwnerId);
         }
 
         private void TickClientBossMusic()
