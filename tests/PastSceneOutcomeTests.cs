@@ -13,6 +13,7 @@ namespace UnityEngine
 
 namespace EtgMultiplayer
 {
+    public static class Time { public static float unscaledTime; }
     public struct Vector2 { public Vector2(float horizontal, float vertical) { } }
     public struct Vector3 { public Vector3(float horizontal, float vertical, float depth) { } }
     public struct IntVector2
@@ -73,13 +74,17 @@ namespace EtgMultiplayer
     public class PlayerController
     {
         public static int warps;
+        public readonly HashSet<string> input = new HashSet<string>();
+        public void ClearInputOverride(string key) { input.Remove(key); }
         public void WarpToPoint(Vector2 point, bool first, bool second) { warps++; }
         public void DoSpinfallSpawn(float value) { throw new InvalidOperationException(); }
     }
     public class GameManager
     {
         public static GameManager Instance = new GameManager();
-        public void PauseRaw(bool preventUnpausing) { }
+        public static bool HasInstance { get { return Instance != null; } }
+        public int Pauses;
+        public void PauseRaw(bool preventUnpausing) { Pauses++; }
         public bool IsLoadingLevel;
         public PlayerController PrimaryPlayer;
         public Dungeon Dungeon = new Dungeon();
@@ -136,6 +141,16 @@ namespace EtgMultiplayer
         private FloorDescriptor currentFloorDescriptor;
         private readonly Dictionary<uint, byte[][]> pastSceneControls = new Dictionary<uint, byte[][]>();
         private int myFloor = 6;
+        private bool TryAdvanceToNextQueuedPast() { return false; }
+#if PAST_SCENE_SCOPED_CONTROL
+        private const float PeerTimeout = 8f;
+        private const string PastSceneInput = "past";
+        private float sinceLastRx;
+        private PlayerController pastScenePlayer;
+        private bool nativeDeathPageOwnsSettlement;
+        private int freezes;
+        private void FreezeLocalRunControls() { freezes++; }
+#endif
         private long pastSceneReceived, pastBodyFramesClient;
         private readonly PastSceneWire.Assembler pastSceneAssembler = new PastSceneWire.Assembler();
         private PastSceneWire.Frame pastSceneViewFrame, pastScenePlayerFrame, pastSceneWorldFrame;
@@ -177,6 +192,10 @@ namespace EtgMultiplayer
         private void LogBoth(string value) { }
         private void ClearPastScene()
         {
+#if PAST_SCENE_SCOPED_CONTROL
+            ClearPastSceneViewForFixture();
+            pastSceneAssembler.Clear();
+#endif
             pastSceneActive = false;
             foreach (int id in new List<int>(pastSceneBodies.Keys)) ReleasePastSceneBody(id, RetiringVisualReason.ClipDone);
         }
@@ -218,8 +237,49 @@ namespace EtgMultiplayer
             Console.WriteLine((condition ? "PASS " : "FAIL ") + name);
             if (!condition) failures++;
         }
+#if PAST_SCENE_SCOPED_CONTROL
+        private void ViewAt(float now, uint sequence)
+        {
+            Time.unscaledTime = now;
+            Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.View,
+                Floor = 6, Id = 1, Sequence = sequence, Values = new float[26] }, WireProtocol.Revision));
+        }
+
+        private static void ViewSilence()
+        {
+            var client = Fresh(true);
+            GameManager.Instance = new GameManager();
+            PlayerController player = client.pastScenePlayer = new PlayerController();
+            player.input.Add("unrelated"); player.input.Add(PastSceneInput);
+            client.ViewAt(10f,1);
+            client.ViewAt(14f,2);
+            Time.unscaledTime = 18f;
+            client.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Player,
+                Floor = 6, Id = 2, Sequence = 1, Values = new float[5] },WireProtocol.Revision));
+            Time.unscaledTime = 19f; client.TickPastSceneViewLifetime();
+            Check(client.pastSceneViewFrame != null && player.input.Contains(PastSceneInput), "exactly 5s from latest View keeps control");
+            Time.unscaledTime = 19.5f; GameManager.Instance.IsLoadingLevel = true; client.TickPastSceneViewLifetime();
+            Check(player.input.Contains(PastSceneInput), "loading gates View expiry");
+            GameManager.Instance.IsLoadingLevel = false; client.TickPastSceneViewLifetime();
+            Check(client.pastSceneViewFrame == null && client.pastSceneLastViewAt == 0f && !player.input.Contains(PastSceneInput)
+                && player.input.Contains("unrelated") && client.freezes == 0, "non-View traffic does not retain input after timeout");
+            client.ViewAt(20f,1); player.input.Add(PastSceneInput);
+            client.sinceLastRx = PeerTimeout; client.TickPastSceneViewLifetime();
+            Check(!player.input.Contains(PastSceneInput) && client.pastSceneViewFrame == null, "real link timeout releases a fresh View");
+            client.sinceLastRx = 0f; client.ViewAt(21f,1); player.input.Add(PastSceneInput);
+            client.sessionStarted = false; client.TickPastSceneViewLifetime();
+            Check(!player.input.Contains(PastSceneInput) && client.pastSceneViewFrame == null, "session end releases before early return");
+            client.sessionStarted = true; client.ViewAt(22f,1); player.input.Add(PastSceneInput);
+            Time.unscaledTime = 28f; client.settlementPending = true; client.TickPastSceneViewLifetime();
+            Check(client.freezes == 1 && GameManager.Instance.Pauses == 1 && !player.input.Contains(PastSceneInput),
+                "settlement retains its own handoff even with stale View");
+        }
+#endif
         public static int Main()
         {
+#if PAST_SCENE_SCOPED_CONTROL
+            ViewSilence();
+#endif
             foreach (bool client in new[] { false, true })
             foreach (bool active in new[] { false, true })
             foreach (bool session in new[] { false, true })
@@ -316,6 +376,25 @@ namespace EtgMultiplayer
                 "discarded Warp during loading never teleports the local player");
             Check(!CoopVictoryPagePrefix(true, true) && remote.published.Count == 0,
                 "discarded Warp cannot admit a later local victory");
+#if PAST_SCENE_SCOPED_CONTROL
+            foreach (bool alreadyApplying in new[] { false, true })
+            {
+                remote = Fresh(true);
+                remote.pastSceneApplyingControl = alreadyApplying;
+                GameManager.Instance.PrimaryPlayer = new PlayerController();
+                PlayerController.warps = 0;
+                bool threw = false;
+                try
+                {
+                    remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Warp,
+                        Id = 9, Sequence = 6, Floor = 6, Values = new[] { 5f, 6f, 0f } }, WireProtocol.Revision));
+                }
+                catch (InvalidOperationException) { threw = true; }
+                Check(threw && PlayerController.warps == 1, "unexpected native control failure reaches caller");
+                Check(alreadyApplying == remote.pastSceneApplyingControl, "exception restores prior control allowance " + alreadyApplying);
+                if (!alreadyApplying) Check(!CoopVictoryPagePrefix(true, true), "failed Warp cannot admit later local victory");
+            }
+#endif
             // P5 (#1468): PitTiles bounds validation (out-of-bounds, negative/zero, huge dims, valid frame).
             remote = Fresh(true);
             CellData[,] grid = new CellData[8, 8];

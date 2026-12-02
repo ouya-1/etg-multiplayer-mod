@@ -3,7 +3,7 @@ param(
     [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$BaselineRevision = '',
     [switch]$ExpectRegression,
-    [ValidateSet('none', 'warp-loading-reset', 'settled-world-controls')][string]$NegativeControl = 'none'
+    [ValidateSet('none', 'warp-loading-reset', 'settled-world-controls', 'view-timeout')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -42,12 +42,17 @@ try {
         } else { [IO.File]::ReadAllText((Join-Path $source $name)) }
     }
     if ($NegativeControl -eq 'warp-loading-reset') {
-        $needle = "pastSceneApplyingControl = false;`n                    return;`n                }"
-        if ([regex]::Matches($sources['EtgMultiplayerPastScene.cs'], [regex]::Escape($needle)).Count -ne 1) {
-            throw 'Warp loading reset mutation target missing'
+        $needle = 'finally { pastSceneApplyingControl = previousControl; }'
+        if ($sources['EtgMultiplayerPastScene.cs'].Contains($needle)) {
+            $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle, 'finally { }')
+        } else {
+            $needle = "pastSceneApplyingControl = false;`n                    return;`n                }"
+            if ([regex]::Matches($sources['EtgMultiplayerPastScene.cs'], [regex]::Escape($needle)).Count -ne 1) {
+                throw 'Warp loading reset mutation target missing'
+            }
+            $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle,
+                "return;`n                    return;`n                }")
         }
-        $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle,
-            "return;`n                    return;`n                }")
     }
     if ($NegativeControl -eq 'settled-world-controls') {
         $needle = 'if ((settlementPending || settlementFinalized) && frame.Kind != PastSceneWire.Outcome) return;'
@@ -56,15 +61,35 @@ try {
         }
         $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle, ';')
     }
+    if ($NegativeControl -eq 'view-timeout') {
+        $needle = 'Time.unscaledTime - pastSceneLastViewAt > 5f'
+        if ([regex]::Matches($sources['EtgMultiplayerPastScene.cs'], [regex]::Escape($needle)).Count -ne 1) { throw 'View timeout mutation target missing' }
+        $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle, 'false')
+    }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $victoryEntry = if ($hasTerminalCoordination) { @('CoopVictoryPagePrefix', 'EtgMultiplayerLifecycle.cs') } else { @('PastSceneOutcomePrefix', 'EtgMultiplayerPastScene.cs') }
-    foreach ($entry in @($victoryEntry, @('ApplyPastSceneFrame', 'EtgMultiplayerPastScene.cs'),
-            @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'), @('HandlePastScene', 'EtgMultiplayerPastScene.cs'))) {
+    $entries = @($victoryEntry, @('ApplyPastSceneFrame', 'EtgMultiplayerPastScene.cs'),
+            @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'), @('HandlePastScene', 'EtgMultiplayerPastScene.cs'))
+    $pastSource = $sources['EtgMultiplayerPastScene.cs']
+    if ($pastSource.Contains('private void ApplyPastSceneControl(')) { $entries += ,@('ApplyPastSceneControl', 'EtgMultiplayerPastScene.cs') }
+    if ($pastSource.Contains('private static FieldInfo PastSceneField(')) { $entries += ,@('PastSceneField', 'EtgMultiplayerPastScene.cs') }
+    foreach ($entry in $entries) {
         $name = $entry[0]
         $matches = [regex]::Matches($sources[$entry[1]], '(?ms)^        (?:public|private) [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
         if ($matches.Count -ne 1) { throw "Expected one method: $name" }
         $pieces.Add($matches[0].Value.Replace('PastSceneOutcomePrefix', 'CoopVictoryPagePrefix'))
+    }
+    foreach ($field in 'pastSceneLastViewAt','PastSceneFields','EmptyPastComponents','pastSceneClientFogAt','pastSceneCachedFog','pastSceneDiscoverStage') {
+        $pieces.Add([regex]::Match($pastSource,"(?m)^        private [^;\r\n]+\b$field\b[^;]*;").Value)
+    }
+    if ($pastSource.Contains('private float pastSceneLastViewAt;')) {
+        $tick = [regex]::Match($pastSource, '(?ms)^        private void TickPastScene\(\)\s*\{(.*?)^            if \(IsClient && pastSceneArk').Groups[1].Value
+        $reset = [regex]::Match($pastSource, '(?m)^            pastSceneViewFrame = null; pastSceneLastViewAt = 0f;').Value
+        $release = 'pastScenePlayer.ClearInputOverride(PastSceneInput);'
+        if (!$tick -or !$reset -or !$pastSource.Contains($release)) { throw 'Missing view lifetime or cleanup anchors' }
+        $pieces.Add('private void TickPastSceneViewLifetime() {' + $tick + '}')
+        $pieces.Add('private void ClearPastSceneViewForFixture() { if (pastScenePlayer != null) ' + $release + $reset + '}')
     }
     $pieces.Add('} }')
     if ($hasTerminalCoordination) { $pieces.Add($sources['EtgMultiplayerTerminalCoordination.cs']) }
@@ -81,6 +106,7 @@ try {
     $defines = @()
     if ($hasTerminalCoordination) { $defines += '-define:TERMINAL_COORDINATION' }
     if ($sources['EtgMultiplayerPastSceneWire.cs'].Contains('enum ViewFlags')) { $defines += '-define:PAST_SCENE_VIEW_FLAGS' }
+    if ($pastSource.Contains('private void ApplyPastSceneControl(')) { $defines += '-define:PAST_SCENE_SCOPED_CONTROL' }
     $compile = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$executable" @defines @generated (Join-Path $PSScriptRoot 'PastSceneOutcomeTests.cs') 2>&1)
     $compileExit = $LASTEXITCODE
     $generated.Add($executable)
@@ -118,9 +144,14 @@ if ($ExpectRegression) {
     $expectedFailures = if ($NegativeControl -eq 'settled-world-controls') {
         @('FAIL settled receiver still rejects world controls finalized=False',
             'FAIL settled receiver still rejects world controls finalized=True')
+    } elseif ($NegativeControl -eq 'view-timeout') {
+        @('FAIL non-View traffic does not retain input after timeout')
     } else {
-        @('FAIL discarded Warp during loading releases the control allowance',
-            'FAIL discarded Warp cannot admit a later local victory')
+        if ($pastSource.Contains('private void ApplyPastSceneControl(')) {
+            @('FAIL discarded Warp during loading releases the control allowance', 'FAIL exception restores prior control allowance False')
+        } else {
+            @('FAIL discarded Warp during loading releases the control allowance', 'FAIL discarded Warp cannot admit a later local victory')
+        }
     }
     foreach ($expected in $expectedFailures) {
         if (-not (($testOutput -join "`n").Contains($expected))) { throw "Negative control missed: $expected" }

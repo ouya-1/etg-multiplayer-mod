@@ -664,7 +664,8 @@ try {
                 'activeItemUseReplays', 'activeItemUseUnknown',
                 'activeItemUseLastReplay', 'activeItemUseLastUnknown',
                 'ActiveItemAnswerCapacityPerSlot', 'activeItemAnswers', 'activeItemAnswerOrder',
-                'activeItemAnswerIncarnation', 'ActiveItemAnswer', 'ActiveItemAnswerTable',
+                'activeItemAnswerIncarnation', 'ActiveItemAnswer', 'ActiveItemAnswerTable', 'ClearActiveItemSlotReceipts',
+                'RetireActiveItemAnswersForRebind',
                 'RememberActiveItemAnswer', 'AnswerActiveItemUse', 'BuildActiveItemUsedPacket',
                 'RejectActiveItemUse',
                 # The authority's preflight state the real handler resolves before it accepts a use: the

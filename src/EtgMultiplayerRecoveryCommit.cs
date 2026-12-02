@@ -510,6 +510,7 @@ namespace EtgMultiplayer
                 localVitals = restore.vitals; player.DeathsThisRun = localVitals.deaths;
                 RestoreNpcGunslingTasks(restore);
                 RestoreNpcWinchesterGames(restore);
+                activeItemUseOrdinal = Math.Max(activeItemUseOrdinal, restore.snapshot.activeItemUseOrdinal);
                 restore.completed = true;
                 if (restore.positionPending) pendingTeleporterJournalPosition = restore;
                 LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor

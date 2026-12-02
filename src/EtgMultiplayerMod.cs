@@ -10462,6 +10462,7 @@ namespace EtgMultiplayer
                     else
                     {
                         GUILayout.Label(MenuText("Current Floor: ", "当前楼层: ") + (HasManualPeer ? myFloor : hostFloorCounter));
+                        if (HostResumeRosterPending) DrawDepartedSeatReleaseControls();
                     }
                 }
             }

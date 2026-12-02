@@ -34,7 +34,7 @@ namespace EtgMultiplayer
     {
         internal static void WriteUInt32(byte[] packet, int offset, uint value) { BitConverter.GetBytes(value).CopyTo(packet, offset); }
     }
-    internal static class HeartDispenser { internal static int CurrentHalfHeartsStored; }
+    internal static class HeartDispenser { internal static int CurrentHalfHeartsStored; internal static bool DispenserOnFloor = true; }
     internal static class BulletKingToadieWire { internal sealed class Record { } }
     internal sealed class FrameWorkGovernor
     {
@@ -100,7 +100,8 @@ namespace EtgMultiplayer
         private bool heartEnabled = true, heartWritingNative;
         private bool hosting;
         private long heartRequestExpired, heartMirrorWrites, heartStateRejects, heartWithdrawsApplied, heartWithdrawsRejected,
-            heartWithdrawsSent, heartRequestsDuplicate, heartStateBroadcasts, heartUnreportedDeltas, heartNativeObservedDeposits;
+            heartWithdrawsSent, heartRequestsDuplicate, heartStateBroadcasts, heartUnreportedDeltas, heartNativeObservedDeposits,
+            heartDepositsApplied, heartDepositsRejected;
         private uint heartLastNativeWithdrawTxn;
         private sealed class Peer { public int assignedSlot; }
         private int heartMirrorWritten;
@@ -114,8 +115,6 @@ namespace EtgMultiplayer
         private bool HeartStorageOn() { return heartEnabled && sessionStarted && (!IsClient || mySlot > 0); }
         private int LocalHeartSlot() { return IsClient ? mySlot : 0; }
         private string DescribeHeartStorage() { return ""; }
-        private void RequestHeartDepositDelta(int delta) { throw new InvalidOperationException("Unexpected native deposit"); }
-        private void ApplyHostHeartDeposit(byte slot, byte kind, uint id) { throw new InvalidOperationException("Unexpected host deposit"); }
         private bool IsHeartStorageDrop(int state) { return false; }
         private void DestroyGroundPickup(object pickup, string reason) { throw new InvalidOperationException(); }
 

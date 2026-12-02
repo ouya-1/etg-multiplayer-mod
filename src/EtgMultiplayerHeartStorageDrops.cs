@@ -37,7 +37,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.HeartStorageOn() || HeartDispenser.CurrentHalfHeartsStored <= 0
-                || __0.healthHaver.GetCurrentHealthPercentage() >= 1f || plugin.CanAdmitLocalPickupDrop();
+                || __0.healthHaver.GetCurrentHealthPercentage() >= 1f || plugin.heartLocalHalfHearts > 0
+                || plugin.CanAdmitLocalPickupDrop();
         }
 
         public static IEnumerable<CodeInstruction> HeartStorageSpawnTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -59,7 +60,7 @@ namespace EtgMultiplayer
             origin.transaction = plugin.heartLastNativeWithdrawTxn;
             origin.epoch = plugin.sessionEpoch;
             origin.floor = plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter;
-            if (plugin.IsClient) plugin.pendingHeartStorageDropSpawns.Add(origin);
+            if (plugin.IsClient && origin.transaction != 0) plugin.pendingHeartStorageDropSpawns.Add(origin);
             __result = plugin.TrackHeartStorageSpawn(__result, origin);
         }
 
@@ -101,7 +102,7 @@ namespace EtgMultiplayer
             finally { plugin.spawningSharedPickup = previous; }
             PickupObject pickup = debris != null ? debris.GetComponent<PickupObject>() : null;
             plugin.pendingHeartStorageDropSpawns.Remove(plugin.heartStorageSpawning);
-            if (pickup != null)
+            if (pickup != null && plugin.heartStorageSpawning.transaction != 0)
             {
                 plugin.heartStorageDropSources[pickup.GetInstanceID()] = plugin.heartStorageSpawning;
                 plugin.ObserveLocalDrop(pickup, debris);

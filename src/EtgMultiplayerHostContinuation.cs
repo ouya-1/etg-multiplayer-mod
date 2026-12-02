@@ -851,6 +851,39 @@ namespace EtgMultiplayer
                 && definition != null && definition.dungeonSceneName == floor.scene;
         }
 
+        private Peer FindAbsentHostSeat(int slot)
+        {
+            if (!hosting || IsClient || !sessionStarted || slot < 1 || slot > MaxPeers) return null;
+            foreach (Peer connected in peers.Values)
+                if (connected.assignedSlot == slot) return null;
+            foreach (Peer seat in participants.Values)
+                if (seat.assignedSlot == slot && seat.hostResumeRequired && seat.participantId != Guid.Empty && seat.participantId != participantId)
+                    return seat;
+            return null;
+        }
+
+        private bool ReleaseAbsentHostSeat(int slot)
+        {
+            Peer seat = FindAbsentHostSeat(slot);
+            if (seat == null) return false;
+            ReleaseDepartedSeat(seat, "host-release-missing");
+            if (reconnectWait.Slot == slot) reconnectWait.Clear(this);
+            else rosterRevision++;
+            BroadcastRoster();
+            return true;
+        }
+
+        private void DrawDepartedSeatReleaseControls()
+        {
+            for (int slot = 1; slot <= MaxPeers; slot++)
+                if (FindAbsentHostSeat(slot) != null && GUILayout.Button(MenuText(
+                    "Release absent teammate (seat ", "释放缺席队员（席位 ") + slot + MenuText(")", "）"), GUILayout.Height(26)))
+                {
+                    ReleaseAbsentHostSeat(slot);
+                    return;
+                }
+        }
+
         private void DrawHostCheckpointNotice()
         {
             if (!recoveryRuntimeEnabled || Foyer.DoMainMenu) return;
@@ -860,8 +893,8 @@ namespace EtgMultiplayer
             else if (hostContinuationPending)
                 text = MenuText("RESTORING HOST CHECKPOINT", "\u6b63\u5728\u6062\u590d\u4e3b\u673a\u68c0\u67e5\u70b9");
             else if (HostResumeRosterPending)
-                text = MenuText("WAITING FOR SAVED TEAMMATES TO REJOIN",
-                    "\u7b49\u5f85\u539f\u961f\u53cb\u6062\u590d,\u6682\u4e0d\u80fd\u6362\u5c42");
+                text = MenuText("Waiting for teammates; release absent seats in the co-op panel",
+                    "等待队友恢复；可在联机面板释放缺席席位");
             else if (hostCheckpointBarrier != null || clientCheckpointBarrier != null)
                 text = MenuText("SAVING PARTY CHECKPOINT", "\u6b63\u5728\u4fdd\u5b58\u5168\u961f\u68c0\u67e5\u70b9");
             else if (!IsClient && Time.unscaledTime < hostCheckpointNoticeUntil)

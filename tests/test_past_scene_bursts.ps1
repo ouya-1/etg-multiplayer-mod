@@ -23,10 +23,10 @@ $members = foreach ($name in $names) {
     if ($method.Count -ne 1) { throw "Method not unique: $name" }
     $method[0].ToFullString()
 }
-$members += @($methods | Where-Object { $_.Identifier.ValueText -in 'PastSceneField','ReadPastSceneRenderer','PublishPastSceneRenderer' } |
+$members += @($methods | Where-Object { $_.Identifier.ValueText -in 'PastSceneField','ReadPastSceneRenderer','PublishPastSceneRenderer','ApplyPastSceneControl' } |
     ForEach-Object ToFullString)
 $declarations = 'pastSceneRemovedScratch','pastSceneRootScans','pastSceneSendIds','PastSceneDeathFields','PastSceneFields',
-    'EmptyPastComponents','pastSceneCachedFog','pastSceneClientFogAt'
+    'EmptyPastComponents','pastSceneCachedFog','pastSceneClientFogAt','pastSceneLastViewAt'
 $members += @($root.DescendantNodes() | Where-Object {
     ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -eq 'PastSceneSource') -or
     ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and

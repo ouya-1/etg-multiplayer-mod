@@ -577,7 +577,7 @@ namespace EtgMultiplayer
         private byte mySlot = 1;
         private Guid participantId = Guid.NewGuid(), fixtureHost = Guid.NewGuid(), wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
         private Guid incomeBaselineId, incomeBranchAuthority;
-        private uint sessionEpoch = 3, nextHitSequence;
+        private uint sessionEpoch = 3, nextHitSequence, activeItemUseOrdinal;
         private int manualPeer;
         private int fixtureClaims, fixtureSpread, fixturePublished;
         private readonly List<int> fixtureAcks = new List<int>();
@@ -1042,17 +1042,21 @@ namespace EtgMultiplayer
             Run("held-restart", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); plugin.FinishGrant(40, plugin.KeyState());
                 plugin.gunSoulCompletedSequence = 37;
+                plugin.activeItemUseOrdinal = 79;
                 plugin.CompleteScheduledRecovery();
                 ClientRecoveryJournal journal = plugin.ReadSavedJournal();
                 Check(journal != null && journal.gunSoulWorldSequence == 37 && journal.gunSoul.personalSequence == 0,
                     "journal captures team world sequence independently of personal revival");
                 plugin.completedPickupGrants.Clear();
+                plugin.activeItemUseOrdinal = 0;
                 GameManager.Instance.PrimaryPlayer = FixtureWorld.Player();
                 plugin.gunSoulWorldOnlineStartSequence = 91;
                 int encounters = FixtureWorld.encounters;
                 plugin.RestoreClientJournalTransaction(journal); FixtureWorld.StartFrame();
                 Check(plugin.gunSoulWorldOnlineStartSequence == 37,
                     "held key transaction restores the saved team world sequence");
+                Check(journal.activeItemUseOrdinal == 79 && plugin.activeItemUseOrdinal == 79,
+                    "active item ordinal survives file read and inventory commit");
                 Check(GameManager.Instance.PrimaryPlayer.additionalItems.Count == 1 && FixtureWorld.encounters == encounters,
                     "saved key restored without pickup");
                 plugin.RestoreClientJournalTransaction(journal);
@@ -1245,6 +1249,7 @@ namespace EtgMultiplayer
                 Check(journal != null && journal.jail == null && journal.identity == before.identity
                     && journal.nativeSaveSlot == before.nativeSaveSlot && journal.incomeCommit == before.incomeCommit
                     && journal.grants.Contains(94), "v12 without extension retains existing fields and unknown jail state");
+                Check(journal.activeItemUseOrdinal == 0, "legacy file has no active item ordinal");
                 Check(journal != null && journal.npcTransactions.Length >= 4
                     && NpcTradeCodec.Decode(journal.npcTransactions).Count == 0,
                     "v12 nested empty trade journal passes real codec and owner validation");

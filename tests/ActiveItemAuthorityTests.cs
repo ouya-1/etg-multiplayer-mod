@@ -3235,8 +3235,8 @@ public static class ActiveItemAuthorityTest
         byte[] fresh = host.TestAnswerAt(freshIndex);
         if (fresh != null) rebound.TestReceive(fresh);
         host.TestHostRequest(rebound.TestSentReceiptPacket(0));
-        Check("i914-floor-new-ordinal-one-completes-after-real-reset", freshOrdinal == 1
-            && fresh != null && fresh[5] == 1 && fresh[24] == 2 && host.TestWatermark(2) == 1
+        Check("i914-floor-next-ordinal-completes-after-real-reset", freshOrdinal == 3
+            && fresh != null && fresh[5] == 1 && fresh[24] == 2 && host.TestWatermark(2) == 3
             && rebound.TestPendingCount == 0 && host.TestConfirmed == 1);
     }
 

@@ -217,7 +217,8 @@ namespace EtgMultiplayer
 
         private void StartConvictEndingReplay(ConvictPastController controller, Vector3 bossPosition)
         {
-            if (!IsClient || controller == null || convictEndingReplay != null) return;
+            if (!IsClient || clientEndingReplayAborted || victorySettlementRequested
+                || controller == null || convictEndingReplay != null) return;
             if (ConvictEndingRoutine == null)
                 throw new MissingMethodException("ConvictPastController.HandleBossKilled");
             ConvictEndingReplayLease lease = new ConvictEndingReplayLease { Controller = controller };

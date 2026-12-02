@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$SourceRoot,
     [Parameter(Mandatory)][string]$MainRoot,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$OriginalRef = '2a50402969c582c6dfc63c00e5abbe5cdc852bc9'
+    [string]$OriginalRef = '2a50402969c582c6dfc63c00e5abbe5cdc852bc9',
+    [switch]$ExpectDepositAuthority
 )
 $ErrorActionPreference = 'Stop'
 $SourceRoot = [IO.Path]::GetFullPath($SourceRoot)
@@ -240,6 +241,9 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
         if ($label -eq 'current') {
             $compileArguments += '/define:HEART_STORAGE_R11'
             if ([IO.File]::ReadAllText($sources[0]).Contains('coldHeartWithdrawals')) { $compileArguments += '/define:HEART_STORAGE_COLD_RECOVERY' }
+            if ($ExpectDepositAuthority -or [IO.File]::ReadAllText($sources[0]).Contains('heartLocalHalfHearts')) {
+                $compileArguments += '/define:HEART_STORAGE_DEPOSIT_AUTHORITY'
+            }
         }
         $compileArguments += $sources.ToArray()
         $entry = [ordered]@{ label = $label; compile = $null; run = $null; result = $null }

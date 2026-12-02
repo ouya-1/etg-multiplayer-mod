@@ -29,6 +29,7 @@ namespace EtgMultiplayer
         private readonly int[] heartHalfHearts = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
         private readonly HashSet<ulong> heartTransactions = new HashSet<ulong>();
         private int heartMirrorWritten = -1;
+        private int heartLocalHalfHearts;
         private bool heartWritingNative;
         private uint heartStorageRevision;
         // 单槽状态按本槽水位接纳；生命周期与整表版本相同，已接纳 full 对齐四槽。
@@ -159,7 +160,7 @@ namespace EtgMultiplayer
             }
             if (!IsClient)
             {
-                ApplyHostHeartDeposit(0, kind, netId);
+                ApplyHostHeartDeposit(0, netId);
                 SendHeartStorageSlot(0);
                 return;
             }
@@ -208,45 +209,55 @@ namespace EtgMultiplayer
             // 同 (slot, txn) 只裁决一次；重发只回当前槽值和原 txn，不再应用或抬版本。
             if (HeartTxnSeen(slot, txn)) { heartRequestsDuplicate++; SendHeartStorageSlot(slot, txn); return; }
             HeartTxnRecord(slot, txn);
-            ApplyHostHeartDeposit(slot, kind, netId);
+            ApplyHostHeartDeposit(slot, netId);
             SendHeartStorageSlot(slot, txn);
         }
 
-        private void ApplyHostHeartDeposit(byte slot, byte kind, uint pickupNetId)
+        private void ApplyHostHeartDeposit(byte slot, uint pickupNetId)
         {
-            if (slot >= EtgMultiplayerHeartStorageWire.MaxSlots) { heartDepositsRejected++; return; }
-            NetPickup entry = null;
-            if (pickupNetId != 0 && (!netPickupsById.TryGetValue((int)pickupNetId, out entry)
-                || entry == null || entry.claimed || !(entry.pickup is HealthPickup)
-                || (entry.owner != Guid.Empty && entry.owner != ParticipantForSlot(slot))))
+            NetPickup entry;
+            if (slot >= EtgMultiplayerHeartStorageWire.MaxSlots || pickupNetId == 0
+                || !netPickupsById.TryGetValue((int)pickupNetId, out entry) || entry == null || entry.claimed
+                || (entry.owner != Guid.Empty && entry.owner != ParticipantForSlot(slot)))
             {
                 heartDepositsRejected++;
                 return;
             }
-            if (!HeartDispenser.DispenserOnFloor)
+            HealthPickup pickup = entry.pickup as HealthPickup;
+            if (pickup == null || pickup.armorAmount > 0 || !(pickup.healAmount > 0f)
+                || !HeartDispenser.DispenserOnFloor)
             {
                 // 本端本层没有分配器：不动表，回单槽裁决后请求端把镜像写回权威值。
                 heartDepositsRejected++;
                 return;
             }
+            byte kind = EtgMultiplayerHeartStorageWire.HeartKindFor(pickup.healAmount);
+            if (heartHalfHearts[slot] >= EtgMultiplayerHeartStorageWire.MaxHalfHearts)
+            {
+                heartDepositsRejected++;
+                return;
+            }
+            try { CommitHostPickup(entry, HeartNoGrantee); }
+            catch (Exception e) { LogBoth("Heart deposit removal failed: " + e.Message); }
+            if (!entry.claimed) { heartDepositsRejected++; return; }
+            CreditHostHeartStorage(slot, EtgMultiplayerHeartStorageWire.UnitsFor(kind));
+            LogBoth("Heart deposit applied slot=" + slot + " kind=" + kind + " value=" + heartHalfHearts[slot]
+                + " netId=" + pickupNetId);
+        }
+
+        private bool CreditHostHeartStorage(byte slot, int units)
+        {
             int before = heartHalfHearts[slot];
-            int after = EtgMultiplayerHeartStorageWire.ClampAdd(before, EtgMultiplayerHeartStorageWire.UnitsFor(kind));
-            if (after <= before && before >= EtgMultiplayerHeartStorageWire.MaxHalfHearts)
+            int after = EtgMultiplayerHeartStorageWire.ClampAdd(before, units);
+            if (after <= before)
             {
                 heartDepositsRejected++;   // 槽位满（255）：明确拒绝，不回绕
-                return;
+                return false;
             }
             heartHalfHearts[slot] = after;
             heartStorageRevision++;
-            // 复用既有权威移除：winner = 255（无受让人）⇒ 四端只移除那枚心，不发放任何一种收益。
-            if (entry != null)
-            {
-                try { CommitHostPickup(entry, HeartNoGrantee); }
-                catch (Exception e) { LogBoth("Heart deposit removal failed: " + e.Message); }
-            }
             heartDepositsApplied++;
-            LogBoth("Heart deposit applied slot=" + slot + " kind=" + kind + " value=" + after
-                + " netId=" + pickupNetId);
+            return true;
         }
 
         private void HandleHeartWithdrawPacket(byte[] packet, Peer connection)
@@ -372,22 +383,18 @@ namespace EtgMultiplayer
             heartMirrorWritten = observed;
             if (delta < 0)
             {
-                for (int unit = 0; unit < -delta; unit++) RequestHeartWithdraw();
+                heartLastNativeWithdrawTxn = 0;
+                int localUsed = IsClient ? Math.Min(heartLocalHalfHearts, -delta) : 0;
+                heartLocalHalfHearts -= localUsed;
+                for (int unit = localUsed; unit < -delta; unit++) RequestHeartWithdraw();
                 return;
             }
             // 正 delta：本端出现了"没被拦下的存入"（只可能发生在尚未登记为网络拾取物的地面心上）。
             heartNativeObservedDeposits++;
-            if (IsClient) RequestHeartDepositDelta(delta);
+            if (IsClient) heartLocalHalfHearts = EtgMultiplayerHeartStorageWire.ClampAdd(heartLocalHalfHearts, delta);
             else
             {
-                while (delta > 0)
-                {
-                    byte kind = delta >= 2 ? EtgMultiplayerHeartStorageWire.DepositWholeHeart
-                        : EtgMultiplayerHeartStorageWire.DepositHalfHeart;
-                    ApplyHostHeartDeposit(0, kind, 0u);
-                    delta -= EtgMultiplayerHeartStorageWire.UnitsFor(kind);
-                }
-                SendHeartStorageSlot(0);
+                if (HeartDispenser.DispenserOnFloor && CreditHostHeartStorage(0, delta)) SendHeartStorageSlot(0);
             }
         }
 
@@ -425,33 +432,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // 非网络化地面心的原生存入（本端已经销毁了那枚心）：带 netId = 0 上报（主机只加表，不移除）。
-        private void RequestHeartDepositDelta(int delta)
-        {
-            while (delta > 0)
-            {
-                byte kind = delta >= 2 ? EtgMultiplayerHeartStorageWire.DepositWholeHeart
-                    : EtgMultiplayerHeartStorageWire.DepositHalfHeart;
-                uint txn = NextHeartTxn();
-                byte[] packet = EtgMultiplayerHeartStorageWire.BuildDeposit(ProtocolRevision, mySlot, kind, txn, 0u);
-                PendingHeartRequest pending = new PendingHeartRequest();
-                pending.slot = mySlot;
-                pending.packet = packet;
-                pending.firstSentAt = Time.unscaledTime;
-                pending.nextRetryAt = Time.unscaledTime + HeartRequestRetryInterval;
-                pendingHeartRequests[txn] = pending;
-                if (TransportReady && HasManualPeer)
-                {
-                    SendWorldPacket(packet, manualPeer);
-                    pending.attempts++;
-                    heartDepositsSent++;
-                }
-                heartDepositsWithoutNetId++;
-                delta -= EtgMultiplayerHeartStorageWire.UnitsFor(kind);
-                LogBoth("Heart deposit reported without netId (native local deposit) txn=" + txn);
-            }
-        }
-
         // 本端那一槽的权威值 → 原生静态（动画 / 小地图 / 原生门禁都读它）。
         private void HeartStorageMirrorToNative()
         {
@@ -459,7 +439,7 @@ namespace EtgMultiplayer
             if (slot < 0 || slot >= EtgMultiplayerHeartStorageWire.MaxSlots) return;
             int authoritative = EtgMultiplayerHeartStorageWire.ClampSlot(heartHalfHearts[slot]);
             if (IsClient) authoritative -= heartWithdrawalDebt[slot];
-            authoritative = Math.Max(0, authoritative);
+            authoritative = EtgMultiplayerHeartStorageWire.ClampAdd(Math.Max(0, authoritative), heartLocalHalfHearts);
             if (heartMirrorWritten == authoritative
                 && HeartDispenser.CurrentHalfHeartsStored == authoritative) return;
             bool wasWriting = heartWritingNative;
@@ -480,6 +460,7 @@ namespace EtgMultiplayer
         private void ResetHeartStorageFloor()
         {
             heartMirrorWritten = 0;
+            heartLocalHalfHearts = 0;
             pendingHeartRequests.Clear();
             coldHeartWithdrawals.Clear();
             Array.Clear(heartWithdrawalDebt, 0, heartWithdrawalDebt.Length);

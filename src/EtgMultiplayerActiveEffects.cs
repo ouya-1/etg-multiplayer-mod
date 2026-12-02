@@ -323,7 +323,31 @@ namespace EtgMultiplayer
         // aborted the case body before this stage could even write its own credit record).
         private long activeItemDamageCreditEvents;
         private float activeItemDamageCreditAmount;
-        private string activeItemDamageCreditLast = "none";
+        private struct DamageCreditDiagnostic
+        {
+            public byte stage, generation, slot;
+            public uint sequence;
+            public long events;
+            public float total, delta;
+            public bool fatal;
+        }
+
+        private DamageCreditDiagnostic damageCreditDiagnostic;
+
+        private string ActiveItemDamageCreditLast
+        {
+            get
+            {
+                DamageCreditDiagnostic value = damageCreditDiagnostic;
+                if (value.stage == 0) return "none";
+                if (value.stage == 1)
+                    return "events=" + value.events + " amount=" + value.delta
+                        + " ledgerTotal=" + value.total + " fatal=" + value.fatal;
+                string origin = value.stage == 3 ? "mySlot=" + value.slot + " " : "";
+                return origin + "generation=" + value.generation + " sequence=" + value.sequence
+                    + " events=" + value.events + " cumulative=" + value.total + " delta=" + value.delta;
+            }
+        }
         private long activeItemDamageCreditReceived;
         private float activeItemDamageCreditAppliedAmount;
         private long activeItemDamageCreditIgnored;
@@ -425,12 +449,35 @@ namespace EtgMultiplayer
             return ((long)slot << 40) | ((long)(uint)itemId << 8) | profile;
         }
 
-        // The answer table of one connection incarnation, rebound whenever a slot changes hands.
-        private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(int slot, Guid incarnation)
+        private void ClearActiveItemSlotReceipts(int slot)
+        {
+            activeItemAckPackets.Remove(slot);
+            activeItemAckOrder.Remove(slot);
+            for (int index = activeItemHealAppliedKeys.Count - 1; index >= 0; index--)
+                if ((int)(activeItemHealAppliedKeys[index] >> 32) == slot) activeItemHealAppliedKeys.RemoveAt(index);
+        }
+
+        private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged)
+        {
+            activeItemPending.Clear();
+            activeItemAckPackets.Clear();
+            activeItemAckOrder.Clear();
+            lastActiveItemRequestPacket = null;
+            Array.Clear(lastActiveItemRequestByProfile, 0, lastActiveItemRequestByProfile.Length);
+            if (wireChanged) activeItemHealAppliedKeys.Clear();
+            else
+            {
+                ClearActiveItemSlotReceipts(oldSlot);
+                if (newSlot != oldSlot) ClearActiveItemSlotReceipts(newSlot);
+            }
+        }
+
+        private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation)
         {
             Guid bound;
             if (activeItemAnswerIncarnation.TryGetValue(slot, out bound) && bound != incarnation)
             {
+                activeItemAnswerIncarnation.Remove(slot);
                 activeItemAnswers.Remove(bound);
                 activeItemAnswerOrder.Remove(bound);
                 // The watermark belongs to the connection that produced it.  Leaving it behind would
@@ -440,10 +487,17 @@ namespace EtgMultiplayer
                 activeItemWatermarks.Remove(slot);
                 activeItemRetiredBits.Remove(slot);
                 activeItemShieldUntil.Remove(slot);
+                ClearActiveItemSlotReceipts(slot);
                 activeItemAnswerSlotRebinds++;
                 LogBoth("Active-item answer cache rebound: slot " + slot
                     + " changed connection, the previous incarnation's answers and watermark are dropped");
             }
+        }
+
+        // The answer table of one connection incarnation, rebound whenever a slot changes hands.
+        private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(int slot, Guid incarnation)
+        {
+            RetireActiveItemAnswersForRebind(slot, incarnation);
             activeItemAnswerIncarnation[slot] = incarnation;
             Dictionary<uint, ActiveItemAnswer> table;
             if (!activeItemAnswers.TryGetValue(incarnation, out table))
@@ -3162,19 +3216,17 @@ namespace EtgMultiplayer
         {
             damageCreditLedgerTotal += amount;
             damageCreditLedgerEvents++;
+            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 1, events = damageCreditLedgerEvents,
+                total = damageCreditLedgerTotal, delta = amount, fatal = fatal };
             // The first events of a session are logged one by one (that is the evidence a fixture
             // reads), and after that only every two-hundredth: a firefight can credit thousands of
             // events and the ledger does not need a log line per bullet.
             if (damageCreditLedgerEvents <= 40 || damageCreditLedgerEvents % 200 == 0)
             {
                 damageCreditLogged++;
-                if (verboseLogs)
-                    LogBoth("Damage credit recorded: events=" + damageCreditLedgerEvents + " amount=" + amount
-                        + " ledgerTotal=" + damageCreditLedgerTotal + " fatal=" + fatal);
+                if (verboseLogs) LogBoth("Damage credit recorded: " + ActiveItemDamageCreditLast);
             }
             activeItemDamageCreditEvents = damageCreditLedgerEvents;
-            activeItemDamageCreditLast = "events=" + damageCreditLedgerEvents + " amount=" + amount
-                + " ledgerTotal=" + damageCreditLedgerTotal + " fatal=" + fatal;
         }
 
         // Host side: one message per flush, carrying the ledger's cumulative total.  It is broadcast
@@ -3203,11 +3255,10 @@ namespace EtgMultiplayer
             activeItemDamageCreditSent++;
             activeItemDamageCreditEvents = damageCreditLedgerEvents;
             activeItemDamageCreditAmount = delta;
-            activeItemDamageCreditLast = "generation=" + damageCreditGeneration + " sequence="
-                + damageCreditSequence + " events=" + damageCreditLedgerEvents + " cumulative="
-                + damageCreditLedgerTotal + " delta=" + delta;
+            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 2, generation = damageCreditGeneration,
+                sequence = damageCreditSequence, events = damageCreditLedgerEvents, total = damageCreditLedgerTotal, delta = delta };
             BroadcastWorldPacket(packet);
-            if (verboseLogs) LogBoth("Damage credit sent: " + activeItemDamageCreditLast);
+            if (verboseLogs) LogBoth("Damage credit sent: " + ActiveItemDamageCreditLast);
         }
 
         // ---- receiver side ----
@@ -3294,10 +3345,10 @@ namespace EtgMultiplayer
             activeItemDamageCreditAppliedTotal = total;
             activeItemDamageCreditAppliedAmount += delta;
             activeItemDamageCreditReceived++;
-            activeItemDamageCreditLast = "mySlot=" + mySlot + " generation=" + generation + " sequence="
-                + sequence + " events=" + events + " cumulative=" + total + " delta=" + delta;
+            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 3, slot = mySlot, generation = generation,
+                sequence = sequence, events = events, total = total, delta = delta };
             if (verboseLogs)
-                LogBoth("Damage credit applied on this process: " + activeItemDamageCreditLast
+                LogBoth("Damage credit applied on this process: " + ActiveItemDamageCreditLast
                     + " (the native chain a frozen dummy never fires for its owner)");
         }
 
@@ -3665,7 +3716,6 @@ namespace EtgMultiplayer
             activeItemUseLastReplay = "none";
             activeItemUseLastUnknown = "none";
             activeItemNextAllowed.Clear();
-            activeItemUseOrdinal = 0;
             activeItemUseLast = "none";
             activeItemUseLastReject = "none";
             activeItemUseLastAccepted = "none";

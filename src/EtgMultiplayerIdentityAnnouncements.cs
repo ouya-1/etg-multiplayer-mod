@@ -132,6 +132,7 @@ namespace EtgMultiplayer
             if (!IdentityAnnouncementContextCurrent(candidate)
                 || (IsClient && candidate.roster != lastRosterRevision)
                 || !IdentityAnnouncementNewer(candidate)) return null;
+            IdentityAnnouncementCursor previous = identityAnnouncements[slot];
             Peer player;
             if (remotePlayers.TryGetValue(slot, out player) && player.hasIdentity
                 && (player.originBinding != candidate.binding || player.participantId != candidate.participant
@@ -149,6 +150,10 @@ namespace EtgMultiplayer
                 player.claimedSlot = (byte)slot;
                 remotePlayers[slot] = player;
             }
+            if (IsClient && previous != null
+                && (previous.binding != candidate.binding || previous.participant != candidate.participant))
+                ClearActiveItemSlotReceipts(slot);
+            if (!IsClient) RetireActiveItemAnswersForRebind(slot, source.incarnationId);
             bool logIdentity = !player.hasIdentity || player.charIdentity != candidate.character;
             bool changedCharacter = player.hasIdentity && logIdentity;
             player.handle = from;
