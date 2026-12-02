@@ -67,6 +67,7 @@ namespace __TEST_NAMESPACE__
         public static RoomHandler GetAbsoluteRoom(this Vector2 point) { return Room; }
     }
     internal static class Mathf { public static int RoundToInt(float value) { return (int)Math.Round(value); } }
+    internal static class Time { public static float unscaledTime; }
 
     internal struct Scene
     {
@@ -156,6 +157,7 @@ namespace __TEST_NAMESPACE__
 
         private static EtgMultiplayerPlugin Setup()
         {
+            Time.unscaledTime = 0f;
             Instance = new EtgMultiplayerPlugin();
             GameManager.Instance.Dungeon = new Dungeon();
             UnityEngine.Object.Controllers.Clear();
@@ -185,7 +187,12 @@ namespace __TEST_NAMESPACE__
             target.gameObject.activeInHierarchy = active;
             target.transform.position = new Vector2(x, 8f);
             StaticReferenceManager.WorldLocks.Add(target);
-            if (active) StaticReferenceManager.AllLocks.Add(target);
+            if (active)
+            {
+                StaticReferenceManager.AllLocks.Add(target);
+                typeof(EtgMultiplayerPlugin).GetMethod("DoorLockAwakePostfix", System.Reflection.BindingFlags.Static
+                    | System.Reflection.BindingFlags.Public)?.Invoke(null, new object[] { target });
+            }
             return target;
         }
 
@@ -276,10 +283,12 @@ namespace __TEST_NAMESPACE__
             InteractableLock added = AddLock(30, InteractableLock.InteractableLockMode.NORMAL);
             added.gameObject.scene = 2;
             Vector2 previous = added.transform.position;
+            Time.unscaledTime += 0.5f;
             Check(plugin.Resolve(interactable, DoorLockWire.LockModeNormal, previous) == added, "late native lock indexed");
             added.transform.position = new Vector2(32f, 8f);
             added.lockMode = InteractableLock.InteractableLockMode.RAT_REWARD;
             Check(plugin.Resolve(interactable, DoorLockWire.LockModeNormal, previous) == null, "moved lock evicts old id");
+            Time.unscaledTime += 0.5f;
             Check(plugin.Resolve(interactable, DoorLockWire.LockModeRatReward, added.transform.position) == added,
                 "moved lock indexed under new mode and position");
             added.locked = false;
@@ -309,6 +318,25 @@ namespace __TEST_NAMESPACE__
                 "client resolves dormant object without waking the room");
             Check(UnityEngine.Object.Searches == 0 && Scene.RootReads == 1,
                 "Mastery sleeper hits require neither a global search nor a scene reseed");
+        }
+
+        public static void VerifyMissCooldown()
+        {
+            EtgMultiplayerPlugin plugin = Setup();
+            byte kind = DoorLockWire.ClassDoorController;
+            Scene.RootReads = 0;
+            for (int index = 0; index < 64; index++)
+                Check(plugin.Resolve(kind, 0, new Vector2(10 + index, 8f)) == null, "unknown id must not bind a neighbor");
+            Check(Scene.RootReads == 1, "64 misses share one index rebuild");
+            InteractableLock active = AddLock(90, InteractableLock.InteractableLockMode.NORMAL);
+            Check(plugin.Resolve(DoorLockWire.ClassInteractableLock, DoorLockWire.LockModeNormal, active.transform.position) == active
+                && Scene.RootReads == 1, "a registered late lock resolves without waiting for a scene rebuild");
+            DungeonDoorController sleeping = AddDoor(10, true, active: false);
+            Check(plugin.Resolve(kind, 0, sleeping.transform.position) == null && Scene.RootReads == 1,
+                "a miss during cooldown does not scan even after a dormant door appears");
+            Time.unscaledTime = 0.5f;
+            Check(plugin.Resolve(kind, 0, sleeping.transform.position) == sleeping && Scene.RootReads == 2,
+                "a late sleeping door becomes visible to the resolver without a topology change");
         }
 
         private static void Check(bool condition, string message)

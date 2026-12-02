@@ -78,18 +78,39 @@ namespace UnityEngine
         public Vector3 position, localPosition;
         public Transform parent;
     }
+    public struct Scene : IEquatable<Scene>
+    {
+        private int handle;
+        public static implicit operator Scene(int value) { return new Scene { handle = value }; }
+        public bool IsValid() { return handle > 0; }
+        public bool Equals(Scene other) { return handle == other.handle; }
+        public override bool Equals(object other) { return other is Scene && Equals((Scene)other); }
+        public override int GetHashCode() { return handle; }
+        public static bool operator ==(Scene left, Scene right) { return left.Equals(right); }
+        public static bool operator !=(Scene left, Scene right) { return !left.Equals(right); }
+    }
     public class GameObject : Object
     {
         internal static readonly List<GameObject> all = new List<GameObject>();
         internal readonly List<Component> components = new List<Component>();
         public string name;
-        public int scene = 1;
+        public Scene scene = 1;
         public bool activeSelf = true;
         public readonly Transform transform = new Transform();
         public Func<GameObject> factory;
         public GameObject(string label = "object") { name = label; all.Add(this); }
         public T AddComponent<T>() where T : Component, new()
-        { T component = new T(); component.gameObject = this; components.Add(component); return component; }
+        {
+            T component = new T();
+            component.gameObject = this;
+            components.Add(component);
+            if (activeSelf)
+            {
+                MethodInfo awake = typeof(T).GetMethod("Awake", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (awake != null) awake.Invoke(component, null);
+            }
+            return component;
+        }
         public T GetComponent<T>() where T : class { return components.Where(value => value != null).OfType<T>().FirstOrDefault(); }
         public void SetActive(bool value) { activeSelf = value; }
     }
@@ -169,6 +190,8 @@ namespace Dungeonator
     }
     public class RoomHandler
     {
+        public bool WasEverSecretRoom;
+        public SecretRoomManager secretRoomManager;
         public static readonly List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>();
         public readonly RoomArea area = new RoomArea();
         public readonly HashSet<IPlayerInteractable> registered = new HashSet<IPlayerInteractable>();
@@ -178,9 +201,10 @@ namespace Dungeonator
         public IntVector2 GetCenteredVisibleClearSpot(int width, int height, out bool success) { success = true; return area.basePosition + new IntVector2(3, 3); }
     }
 }
+public class SecretRoomManager { public bool IsOpen; }
 public class PrototypeDungeonRoom
 {
-    public enum RoomCategory { SPECIAL, EXIT }
+    public enum RoomCategory { SPECIAL, EXIT, SECRET }
     public enum RoomSpecialSubCategory { STANDARD_SHOP }
 }
 public interface IPlayerInteractable { }
@@ -317,7 +341,11 @@ public partial class ExtraLifeItem : PassiveItem
     public GameObject BonfireSynergyBonfire;
     private void HandlePreDeath(Vector2 direction) { throw new NotSupportedException("Death execution is outside the private-world fixture."); }
 }
-public partial class PileOfDarkSoulsPickup : PickupObject, IPlayerInteractable { }
+public partial class PileOfDarkSoulsPickup : PickupObject, IPlayerInteractable
+{
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    protected override void OnDestroy() { base.OnDestroy(); }
+}
 public class ChestTeleporterItem : PlayerItem { }
 public class PlayerItem : PickupObject
 {
@@ -337,7 +365,7 @@ public class Gun : PickupObject
     public void GetRidOfMinimapIcon() { }
 }
 public class MetronomeItem : PassiveItem { }
-public class CurrencyPickup : PlayerItem { public int currencyValue; }
+public class CurrencyPickup : PlayerItem { public int currencyValue; public bool IsMetaCurrency; }
 public class KeyBulletPickup : PlayerItem { public int numberKeyBullets; }
 public class HealthPickup : PlayerItem { public float healAmount; public int armorAmount; }
 public class AmmoPickup : PlayerItem { public enum AmmoPickupMode { All, Current, Spread } public AmmoPickupMode mode; }
@@ -378,7 +406,8 @@ namespace EtgMultiplayer
         private bool sessionStarted = true, IsClient = true, localDowned, localGunSoulWaiting, applyingRecovery, applyingPickupGrant;
         private bool ClientRecoveryBlocked, CheckpointLocalBlocked, settlementPending, settlementFinalized, hosting;
         private int myFloor = 3, hostFloorCounter = 3, mySlot = 2, localGunSoulCursedMaximum;
-        private uint sessionEpoch = 4, localBonfireSequence;
+        private uint sessionEpoch = 4;
+        private CompatPickupWireMap pickupWireMap;
         private GameObject observedGunSoulBonfire;
         private RoomHandler networkGunSoulBonfire;
         private byte[] pendingGunSoulBonfire;
@@ -448,6 +477,8 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Fixture()
         {
             UnityEngine.Object.pendingDestroy.Clear(); GameObject.all.Clear(); RoomHandler.unassignedInteractableObjects.Clear();
+            GunSoulRecoveryPile.LiveInstances.Clear();
+            GunSoulRecoveryBonfire.LiveInstances.Clear();
             PickupObjectDatabase.entries.Clear(); ExtraLifeItem.ClearPerLevelData();
             PileOfDarkSoulsPickup.IsPileOfDarkSoulsPickup = false; EncounterTrackable.SuppressNextNotification = false;
             pileCreates = itemCreates = fireCreates = 0;
@@ -470,6 +501,9 @@ namespace EtgMultiplayer
             BraveResources.pilePrefab = new GameObject("pile-asset") { scene = -1 };
             BraveResources.pilePrefab.factory = delegate { pileCreates++; GameObject root = Body("pile"); root.AddComponent<PileOfDarkSoulsPickup>(); return root; };
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(); Instance = plugin;
+            var stock = new List<PickupObject>(new PickupObject[490]);
+            stock[489] = template;
+            plugin.pickupWireMap = CompatPickupWireMap.Build(stock, new CompatPickupCatalog());
             return plugin;
         }
         private static RoomHandler Room(int horizontal, int vertical)
@@ -675,6 +709,10 @@ namespace EtgMultiplayer
             {
                 Harmony harmony = new Harmony("etgm.tests.gunsoul.personal.world");
                 Type hooks = typeof(EtgMultiplayerPlugin);
+                harmony.Patch(AccessTools.Method(typeof(PileOfDarkSoulsPickup), "ToggleItems"),
+                    postfix: new HarmonyMethod(hooks, "GunSoulRecoveryPileSeen"));
+                harmony.Patch(AccessTools.DeclaredMethod(typeof(PileOfDarkSoulsPickup), "OnDestroy"),
+                    prefix: new HarmonyMethod(hooks, "GunSoulRecoveryPileRemoved"));
                 harmony.Patch(AccessTools.Method(typeof(PileOfDarkSoulsPickup), "Pickup"),
                     prefix: new HarmonyMethod(hooks, "GunSoulRecoveryPickupPrefix"),
                     postfix: new HarmonyMethod(hooks, "GunSoulRecoveryPickupPostfix"),

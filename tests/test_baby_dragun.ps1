@@ -30,11 +30,12 @@ if ($LASTEXITCODE -ne 0) { throw 'BabyDragun wire test failed.' }
 $captureTests = Join-Path $root 'tests\BabyDragunCaptureTests.cs'
 $captureStubs = Join-Path $root 'tests\BabyDragunCaptureStubs.cs'
 $runtime = Join-Path $root 'src\EtgMultiplayerBabyDragun.cs'
+$cache = Join-Path $root 'src\EtgMultiplayerSceneAssetCache.cs'
 $captureExe = Join-Path $output 'BabyDragunCaptureTests.exe'
 $mapSources = @('EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatCatalogHello.cs') | ForEach-Object { Join-Path $root "src\$_" }
 $types = Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
 if (Test-Path -LiteralPath $types) { $mapSources += $types }
-& $csc -nologo -langversion:5 -target:exe "-main:BabyDragunCaptureTests" "-out:$captureExe" $wire $protocol $reliable $companions $slice $runtime $captureStubs $captureTests @mapSources
+& $csc -nologo -langversion:5 -target:exe "-main:BabyDragunCaptureTests" "-out:$captureExe" $wire $protocol $reliable $companions $slice $runtime $cache $captureStubs $captureTests @mapSources
 if ($LASTEXITCODE -ne 0) { throw 'BabyDragun capture test compile failed.' }
 & $captureExe
 if ($LASTEXITCODE -ne 0) { throw 'BabyDragun capture test failed.' }

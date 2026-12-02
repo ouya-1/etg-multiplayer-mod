@@ -6,7 +6,7 @@ using UnityEngine;
 namespace UnityEngine
 {
     public struct Rect { public float x, yMax; public Rect(float x,float y,float w,float h) { this.x=x; yMax=y+h; } }
-    public struct Vector2 { public float x,y; public Vector2(float x,float y){this.x=x; this.y=y;} public float sqrMagnitude {get{return x*x+y*y;}} public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2(a.x-b.x,a.y-b.y);} public RoomHandler GetAbsoluteRoom(){return new RoomHandler();} }
+    public struct Vector2 { public float x,y; public Vector2(float x,float y){this.x=x; this.y=y;} public static Vector2 zero { get { return new Vector2(); } } public float sqrMagnitude {get{return x*x+y*y;}} public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2(a.x-b.x,a.y-b.y);} public static bool operator ==(Vector2 a,Vector2 b){return a.Equals(b);} public static bool operator !=(Vector2 a,Vector2 b){return !a.Equals(b);} public override bool Equals(object value){return value is Vector2 && x==((Vector2)value).x && y==((Vector2)value).y;} public override int GetHashCode(){return x.GetHashCode()^y.GetHashCode();} public RoomHandler GetAbsoluteRoom(){return new RoomHandler();} }
     public sealed class RoomHandler {}
     public struct Vector3 { public float x,y,z; public static Vector3 zero { get { return new Vector3(); } } public static implicit operator Vector3(Vector2 p){return new Vector3{x=p.x,y=p.y};} public static Vector3 operator +(Vector3 a,Vector3 b){return new Vector3{x=a.x+b.x,y=a.y+b.y,z=a.z+b.z};} }
     public class Transform { public Vector3 position; public void SetParent(Transform p,bool world) {} }
@@ -31,10 +31,13 @@ namespace EtgMultiplayer
             public Transform transform=new Transform(); public Body specRigidbody=new Body(); public Health healthHaver=new Health();
             public RoomHandler m_currentRoom,m_roomBeforeExit,m_previousExitLinkedRoom; public bool m_inExitLastFrame,InExitCell; public object CurrentExitCell;
             public readonly HashSet<string> keys=new HashSet<string>();
+            public Vector2 CenterPosition { get { return new Vector2(transform.position.x,transform.position.y); } }
+            public void WarpToPoint(Vector2 target,bool preserveVelocity,bool snap){throw UnexpectedMidRunJoin();}
             public void SetInputOverride(string k){keys.Add(k);} public void ClearInputOverride(string k){keys.Remove(k);}
             public PlayerInputState CurrentInputState { get { return keys.Count==0 ? PlayerInputState.AllInput : PlayerInputState.NoInput; } }
         }
-        private class GameManager { public static GameManager Instance; public bool IsFoyer,IsLoadingLevel,IsPaused; public static bool IsReturningToFoyerWithPlayer,IsReturningToBreach; public static bool HasInstance {get{return Instance!=null;}} public PlayerController PrimaryPlayer=new PlayerController(); }
+        private class GameManager { public static GameManager Instance; public bool IsFoyer,IsLoadingLevel,IsPaused; public static bool IsReturningToFoyerWithPlayer,IsReturningToBreach; public static bool HasInstance {get{return Instance!=null;}} public PlayerController PrimaryPlayer=new PlayerController(); public void ForceUnpause(){throw UnexpectedLeave();} public void LoadMainMenu(){throw UnexpectedLeave();} }
+        private static class Foyer { public static bool DoMainMenu; }
         private static class BraveTime {
             public static Dictionary<GameObject,float> sources;
             public static void SetTimeScaleMultiplier(float n,GameObject source){sources[source]=n;}
@@ -47,7 +50,7 @@ namespace EtgMultiplayer
             public static void DrawBanner(Rect box,string text,int size){banner=text;}
             public static bool DrawButton(Rect box,string text,int size){buttons.Add(text);return text==click;}
         }
-        private sealed class Peer { public Guid participantId; public int assignedSlot,loadedFloor,handle; public byte claimedSlot,charIdentity; public bool hasIdentity,recoveryRequired,hostResumeRequired,transportRecoveryPending; public float lastRx,nextPingAt; public byte[] heartbeatPacket; public uint datagramsSentTo,lastSentStamp; }
+        private sealed class Peer { public Guid participantId; public int assignedSlot,loadedFloor,handle; public byte claimedSlot,charIdentity; public bool contentVerified,hasIdentity,recoveryRequired,hostResumeRequired,transportRecoveryPending; public float lastRx,nextPingAt; public byte[] heartbeatPacket; public uint datagramsSentTo,lastSentStamp; }
         private class IdentityAnnouncementCursor {}
         private struct PeerHandle : IEquatable<PeerHandle> {
             public int id; public bool Equals(PeerHandle other){return id==other.id;} public override int GetHashCode(){return id;}
@@ -103,10 +106,29 @@ namespace EtgMultiplayer
         private int NextFreeSlot(){throw new Exception("unexpected new join");} private byte[] BuildSlotAssignment(Peer p){return new byte[1];}
         private SendResult SendTo(byte[] p,PeerHandle h){if(p.Length>4 && p[4]==MsgHeartbeat)heartbeat=p;else assignmentSends++;return SendResult.Sent;} private byte[] BuildIdentityPacket(int i,byte c,Guid g){return null;}
         private void BroadcastPacket(byte[] p){last=p;} private void BroadcastSessionState(){} private void LogBoth(string text){}
+        private object networkMenu;
+        private string linkError;
+        private bool reopenNetworkMenuAfterLeave;
+        private static Exception UnexpectedLeave(){return new InvalidOperationException("host-leave dispatch is outside the wait fixture");}
+        private bool FlushRecoveryWrites(bool durable,bool allowDisconnected){throw UnexpectedLeave();}
+        private void CloseTeamRoom(string reason,bool notify){throw UnexpectedLeave();}
+        private void DumpFrameSeries(){throw UnexpectedLeave();}
+        private void ReleaseRecoveryProtection(){throw UnexpectedLeave();}
+        private void SteamSessionTeardown(string reason){throw UnexpectedLeave();}
+        private void ResetLocalSessionState(){throw UnexpectedLeave();}
+        private static Exception UnexpectedMidRunJoin(){return new InvalidOperationException("mid-run join is outside the reconnect-wait fixture");}
+        private object clientLoadingFloor;
+        private int lastFollowedFloor=2;
+        private bool localMidRunGhostWaiting,clientHotJoinWarpPending;
+        private Vector2 localDownAnchor;
+        private void RecoverCoopPitFall(PlayerController player){throw UnexpectedMidRunJoin();}
+        private void ProtectCoopPlayer(PlayerController player){throw UnexpectedMidRunJoin();}
+        private void ApplyCoopDowningNative(PlayerController player,object source){throw UnexpectedMidRunJoin();}
+        private static Vector2 SafeHotJoinWarpPosition(Vector2 anchor){throw UnexpectedMidRunJoin();}
         private void Enter(){Instance=this; GameManager.Instance=gm; BraveTime.sources=sources;}
         private bool Draw(string click=null){Enter();UiSkin.click=click;UiSkin.buttons.Clear();UiSkin.banner=null;return reconnectWait.Draw(this);}
         private void Tick(){Enter();reconnectWait.Tick(this);} private void Rx(byte[] packet){Enter();ApplyRoster(packet);}
-        private Peer Add(int slot,float age=0){Peer p=new Peer{participantId=Guid.NewGuid(),assignedSlot=slot,handle=slot+10,lastRx=age,loadedFloor=hostFloorCounter};participants.Add(p.participantId,p);peers.Add(p.handle,p);return p;}
+        private Peer Add(int slot,float age=0){Peer p=new Peer{participantId=Guid.NewGuid(),assignedSlot=slot,handle=slot+10,lastRx=age,loadedFloor=hostFloorCounter,contentVerified=true};participants.Add(p.participantId,p);peers.Add(p.handle,p);return p;}
         private float Rate(){float result=1;foreach(float scale in sources.Values)result*=scale;return result;}
         private static void Check(bool ok,string what){checks++; if(!ok)throw new Exception(what); Console.WriteLine("PASS "+what);}
         public static void Run()

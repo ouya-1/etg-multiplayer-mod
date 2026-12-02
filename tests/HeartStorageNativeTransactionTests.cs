@@ -29,7 +29,7 @@ namespace UnityEngine
         public void SetActive(bool active) { activeInHierarchy = active; }
         public static GameObject FindGameObjectWithTag(string name) { return null; }
     }
-    public class Transform { public Vector3 position, localScale; }
+    public class Transform { public Vector3 position, localScale; public Transform parent; }
     public struct Vector2
     {
         public float x, y;
@@ -42,6 +42,7 @@ namespace UnityEngine
     {
         public float x, y;
         public static Vector3 zero;
+        public float sqrMagnitude { get { return x * x + y * y; } }
         public Vector2 XY() { return new Vector2(); }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
         public static implicit operator Vector3(Vector2 value) { return new Vector3 { x = value.x, y = value.y }; }
@@ -227,6 +228,8 @@ public partial class HealthPickup : PickupObject
 public sealed class HealthHaver
 {
     public float percentage = 0.5f;
+    public bool IsDead;
+    public float GetMaxHealth() { return 3f; }
     public float GetCurrentHealthPercentage() { return percentage; }
 }
 public class PlayerController : UnityEngine.Object
@@ -235,10 +238,15 @@ public class PlayerController : UnityEngine.Object
     public readonly Dungeonator.RoomHandler CurrentRoom = new Dungeonator.RoomHandler();
     public Vector2 CenterPosition;
     public IPlayerInteractable interactable;
+    public bool IsGhost;
+    public PlayerInventory inventory = new PlayerInventory();
+    public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
+    public readonly List<PlayerItem> activeItems = new List<PlayerItem>();
     public IPlayerInteractable GetLastInteractable() { return interactable; }
 }
 public partial class HeartDispenser : DungeonPlaceableBehaviour, IPlayerInteractable
 {
+    public HeartDispenser() { specRigidbody.PrimaryPixelCollider.UnitCenter = new Vector2(4, 4); }
     public int halfHeartId = 73;
     public readonly GameObject dustVFX = new GameObject();
     public static bool DispenserOnFloor;
@@ -260,6 +268,7 @@ public class AmmoPickup : PickupObject
 {
     public enum AmmoPickupMode { NORMAL, SPREAD_AMMO }
     public AmmoPickupMode mode;
+    public bool pickedUp;
 }
 public class KeyBulletPickup : PickupObject { }
 public class SilencerItem : PickupObject { }
@@ -296,6 +305,7 @@ public static class LootEngine
         HealthPickup pickup = new HealthPickup { healAmount = 0.5f };
         pickup.transform.position = position;
         DebrisObject debris = new DebrisObject { pickup = pickup };
+        debris.transform.position = position;
         pickup.debris = debris; products.Add(debris);
         return debris;
     }
@@ -307,23 +317,45 @@ public sealed class GameManager
     public static GameManager Instance;
     public Dungeonator.Dungeon Dungeon = new Dungeonator.Dungeon();
     public bool IsFoyer, IsLoadingLevel;
+    public PlayerController PrimaryPlayer;
 }
 public static class ArkController { public static bool IsResettingPlayers; }
 public class Gun : PickupObject
 {
+    public object CurrentOwner;
+    public bool IsInWorld, HasBeenPickedUp;
     public DebrisObject DropGun(float force) { return new DebrisObject(); }
 }
-public class PlayerItem : PickupObject { }
+public class PlayerInventory { public readonly List<Gun> AllGuns = new List<Gun>(); }
+public class PlayerItem : PickupObject { public bool PickedUp; }
+public class PassiveItem : PickupObject { public bool PickedUp; public PlayerController Owner; }
+public class MetronomeItem : PassiveItem
+{
+    public virtual void MidGameSerialize(List<object> values) { }
+    public virtual void MidGameDeserialize(List<object> values) { }
+}
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public class RewardPedestal { }
+public class ShopItemController { }
+public class Chest { }
+public class GunHandController { }
 public class NPCCellKeyItem : PickupObject { }
 public class SellCellController : PickupObject { public void AttemptSellItem(PickupObject pickup) { } }
 
 namespace EtgMultiplayer
 {
+#if HEART_STORAGE_R11
+    internal sealed class CompatPickupCatalog
+    {
+        internal bool TryGetKey(int id, out string key) { key = null; return false; }
+    }
+#endif
     public partial class EtgMultiplayerPlugin
     {
         private const byte ProtocolRevision = 255;
         public static EtgMultiplayerPlugin Instance;
         private bool IsClient, hosting, sessionStarted, TransportReady, HasManualPeer;
+        private bool localDowned, verboseLogs, clientRecoveryDirty;
         private byte mySlot;
         private sealed class Peer { public int assignedSlot, lastDropOperation; public Guid participantId; }
         private struct PeerHandle { public int value; }
@@ -341,6 +373,7 @@ namespace EtgMultiplayer
         }
         private sealed class PickupState
         {
+            public static readonly Dictionary<Type, bool> NativeMetronomeSubclasses = new Dictionary<Type, bool>();
             public int pickupId;
             public byte kind, flags;
             public float timeCooldown, damageCooldown;
@@ -368,6 +401,21 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
         private readonly Dictionary<string, int> seenDropKeys = new Dictionary<string, int>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private static readonly Dictionary<Gun, object> NativeEnemyGuns = new Dictionary<Gun, object>();
+        private static readonly FieldInfo HealthPickedUpField = typeof(HealthPickup).GetField("m_pickedUp", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo KeyPickedUpField = null;
+#if HEART_STORAGE_R11
+        private readonly CompatPickupWireMap pickupWireMap = CreateStockPickupWireMap();
+
+        private static CompatPickupWireMap CreateStockPickupWireMap()
+        {
+            List<PickupObject> stock = new List<PickupObject>(new PickupObject[74]);
+            stock[73] = PickupObjectDatabase.GetById(73);
+            return CompatPickupWireMap.Build(stock, new CompatPickupCatalog());
+        }
+#endif
         private readonly Dictionary<int, byte[]> pendingPickupSpawns = new Dictionary<int, byte[]>();
         private readonly HashSet<int> pickupDefinitionsLogged = new HashSet<int>(), completedPickupGrants = new HashSet<int>(),
             publishedPickupIds = new HashSet<int>(), retiredPickupObjects = new HashSet<int>();
@@ -628,9 +676,19 @@ namespace EtgMultiplayer
             client.TickHeartStorage(0.1f);
             dispenser.Interact(new PlayerController());
             NativeClock.Advance(6.3f);
+#if HEART_STORAGE_COLD_RECOVERY
+            Check("TARGET.timeout-keeps-debt-and-same-request", client.pendingHeartRequests.Count == 0
+                && client.coldHeartWithdrawals.Count == 1 && client.heartWithdrawalDebt[1] == 1
+                && client.sent.Count == 1 && HeartDispenser.CurrentHalfHeartsStored == 0 && LootEngine.spawned == 1, State(client));
+            host.SendHeartStorageFull();
+            client.HandleHeartStoragePacket(host.broadcasts[host.broadcasts.Count - 1]);
+            Check("normal.lost-ack-full-replays-exact-cold-request", client.sent.Count == 2
+                && ReferenceEquals(client.sent[0], client.sent[1]) && client.coldHeartWithdrawals.Count == 1, State(client));
+#else
             Check("TARGET.timeout-keeps-debt-and-same-request", client.pendingHeartRequests.Count == 1
                 && client.sent.Count >= 2 && ReferenceEquals(client.sent[0], client.sent[1])
                 && HeartDispenser.CurrentHalfHeartsStored == 0 && LootEngine.spawned == 1, State(client));
+#endif
             int originalIndex = client.sent.Count - 1;
             Dispatch(host, client, originalIndex);
             client.HandleHeartStoragePacket(host.broadcasts[host.broadcasts.Count - 1]);
@@ -658,6 +716,13 @@ namespace EtgMultiplayer
                 && client.sent.Count == 0 && HeartDispenser.CurrentHalfHeartsStored == 0, State(client));
             client.TransportReady = true; client.HasManualPeer = true;
             NativeClock.Advance(6f); client.TickHeartStorage(0.1f);
+#if HEART_STORAGE_COLD_RECOVERY
+            Check("normal.offline-bottle-not-refilled-after-expiry", client.pendingHeartRequests.Count == 0 && client.sent.Count == 0
+                && client.coldHeartWithdrawals.Count == 2 && HeartDispenser.CurrentHalfHeartsStored == 0
+                && bottle.Contents == EmptyBottleItem.EmptyBottleContents.FULL_HEART, State(client));
+            host.SendHeartStorageFull();
+            client.HandleHeartStoragePacket(host.broadcasts[host.broadcasts.Count - 1]);
+#endif
             Check("TARGET.recovery-resends-unconfirmed-real-change", client.sent.Count == 2, State(client));
             if (client.sent.Count == 2)
             {
@@ -824,7 +889,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin host = Host(), client = Client(1);
             Seed(host, client, 2);
             DebrisObject ordinary = LootEngine.SpawnItem(PickupObjectDatabase.GetById(73).gameObject,
-                new Vector3(), new Vector2(), 1);
+                new Vector3 { x = 4, y = 4 }, new Vector2(), 1);
             client.ObserveLocalDrop(ordinary.pickup, ordinary);
             ordinary.Ground();
             Check("normal.unpaid-world-heart-does-not-bypass-drop-source", client.pendingDrops.Count == 0
@@ -852,7 +917,11 @@ namespace EtgMultiplayer
         public static int Main(string[] arguments)
         {
             bool defaultOff = !HeartStorageAuthorityEnabled;
+#if HEART_STORAGE_R11
+            Check("normal.current-default-enabled", !defaultOff, "captured current product default before enabling test scenarios");
+#else
             Check("normal.default-false", defaultOff, "captured before enabling test scenarios");
+#endif
             Run("dispenser", DelayedDispenser);
             Run("bottle", BottleAndDispenser);
             Run("deposits", DepositsAndNativeOrder);

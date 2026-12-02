@@ -71,6 +71,7 @@ $nativeMethods = @('ReflectionHash', 'ReflectionReferenceHash', 'ReflectionFloat
     'CaptureGrantedClientReflection', 'ClientReflectionGrantedExecution', 'TryDeferProjectionEntry',
     'ReflectionEntryGuardAllows', 'ReadReflectionEntryFields', 'ClientReflectionEntryAbortable',
     'HandleProjectileReflectionResult', 'RememberClientReflectionResultTrace', 'RetryClientReflectionReports')
+$optionalNativeMethods = @('PruneClientReflectionReports', 'ForgetClientReflectionReport')
 
 function Read-Source([string]$Relative, [string]$Revision) {
     if ($Revision) {
@@ -96,6 +97,7 @@ function Write-ProductSlice([string]$Control, [string]$Revision) {
     $root = Parse-Source $text
     $parts = [Collections.Generic.List[string]]::new()
     $parts.Add('using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.CompilerServices; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    $parts.Add('private void NoteProjectileReflectionLeaseDemand(uint id, Projectile projectile) { }')
     $found = [Collections.Generic.HashSet[string]]::new()
     foreach ($node in $root.DescendantNodes()) {
         if ($node.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { continue }
@@ -103,7 +105,7 @@ function Write-ProductSlice([string]$Control, [string]$Revision) {
             $node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
             $node -is [Microsoft.CodeAnalysis.CSharp.Syntax.EnumDeclarationSyntax]
         if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
-            $nativeMethods -ccontains $node.Identifier.ValueText) {
+            ($nativeMethods -ccontains $node.Identifier.ValueText -or $optionalNativeMethods -ccontains $node.Identifier.ValueText)) {
             $include = $true
             $null = $found.Add($node.Identifier.ValueText)
         }

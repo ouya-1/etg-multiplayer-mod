@@ -39,6 +39,9 @@ namespace EtgMultiplayer
             new Dictionary<int, VitalsEquipmentWire.Assembly>();
         private readonly Dictionary<uint, PendingProjectileContact> pendingProjectileContacts =
             new Dictionary<uint, PendingProjectileContact>();
+        private readonly List<uint> expiredProjectileContacts = new List<uint>();
+        private const float ProjectileContactLifetime = 5f;
+        private const float ProjectileContactRetrySeconds = 0.15f;
         // 因为"会话还没开"而没排队的接触包（裸包对端不认）。
         private long pendingContactsDroppedNoSession;
         private readonly HashSet<uint> localProjectileContacts = new HashSet<uint>();
@@ -102,7 +105,10 @@ namespace EtgMultiplayer
         private sealed class PendingProjectileContact
         {
             public byte[] packet;
-            public float nextSend;
+            public PeerHandle host;
+            public uint epoch, binding;
+            public int floor;
+            public float nextSend, expiresAt;
         }
 
         private void InstallVitalsHooks(Harmony harmony)
@@ -216,9 +222,37 @@ namespace EtgMultiplayer
             PendingProjectileContact pending = new PendingProjectileContact();
             pending.packet = WrapWorldPacket(packet);
             if (pending.packet == null) { pendingContactsDroppedNoSession++; return; }
-            pending.nextSend = Time.unscaledTime + 0.15f;
+            float now = Time.unscaledTime;
+            pending.host = manualPeer;
+            pending.epoch = sessionEpoch;
+            pending.floor = myFloor;
+            pending.binding = LocalOriginBinding();
+            pending.nextSend = now + ProjectileContactRetrySeconds;
+            pending.expiresAt = now + ProjectileContactLifetime;
             pendingProjectileContacts[id] = pending;
             SendTo(pending.packet, manualPeer);
+        }
+
+        private void TickProjectileContactRetries()
+        {
+            if (pendingProjectileContacts.Count == 0) return;
+            float now = Time.unscaledTime;
+            uint binding = LocalOriginBinding();
+            foreach (KeyValuePair<uint, PendingProjectileContact> entry in pendingProjectileContacts)
+            {
+                PendingProjectileContact pending = entry.Value;
+                if (!sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
+                    || pending.binding != binding || !pending.host.Equals(manualPeer) || now >= pending.expiresAt)
+                {
+                    expiredProjectileContacts.Add(entry.Key);
+                    continue;
+                }
+                if (now < pending.nextSend || !TransportReady) continue;
+                pending.nextSend = now + ProjectileContactRetrySeconds;
+                SendTo(pending.packet, pending.host);
+            }
+            foreach (uint id in expiredProjectileContacts) pendingProjectileContacts.Remove(id);
+            expiredProjectileContacts.Clear();
         }
 
         private void HandleProjectileContact(byte[] packet, PeerHandle source)
@@ -248,19 +282,15 @@ namespace EtgMultiplayer
         private void TickPlayerVitals(float dt)
         {
             TickCrestOfferings(dt);
+            if (IsClient)
+            {
+                TickProjectileContactRetries();
+                PruneClientReflectionReports(Time.unscaledTime, false);
+            }
             if (!sessionStarted) return;
             // P5-6：属性上报（事件驱动 + 0.25s 有界频率）与主机的逐槽位快照都在这里推进——
             // 复用同一条 tick，不新增每帧入口（`src/EtgMultiplayerStats.cs`）。
             TickPlayerStats(dt);
-            if (IsClient)
-            {
-                foreach (PendingProjectileContact pending in pendingProjectileContacts.Values)
-                    if (Time.unscaledTime >= pending.nextSend)
-                    {
-                        SendTo(pending.packet, manualPeer);
-                        pending.nextSend = Time.unscaledTime + 0.15f;
-                    }
-            }
             if (LocalVitalsReady())
             {
                 PlayerController player = GameManager.Instance.PrimaryPlayer;

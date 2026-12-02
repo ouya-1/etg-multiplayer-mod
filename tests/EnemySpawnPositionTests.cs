@@ -227,6 +227,7 @@ namespace EtgMultiplayer
                 publishedPosition = new Vector3(1f, 2f, 2f),
                 hasPublishedPosition = true
             };
+            plugin.enemySnapBatchSeq = resendState.sampleSeq;
             byte[] movedResend = plugin.BuildEnemyDefinition(50, resendState);
             byte[] samePositionResend = plugin.BuildEnemyDefinition(50, resendState);
             int resendPositionOffset = 9 + movedResend[8];
@@ -379,6 +380,7 @@ namespace EtgMultiplayer
                 publishedPosition = new Vector3(52f, 53f, 53f),
                 hasPublishedPosition = true
             };
+            plugin.enemySnapBatchSeq = snapshotFirstHost.sampleSeq;
             byte[] snapshotFirstDefinition = plugin.BuildEnemyDefinition(51, snapshotFirstHost);
             EnemyState snapshotFirstReplica = new EnemyState
             {

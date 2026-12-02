@@ -144,8 +144,29 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
             if ($method.Count -ne 1) { throw ('Pickup method missing: ' + $methodName) }
             $method[0].ToFullString()
         }
-        $stateSyntax = Read-Syntax (Join-Path $SourceRoot 'src/EtgMultiplayerPickupState.cs')
-        foreach ($methodName in @('EncodePickupState', 'DecodePickupState')) {
+        $stateInput = Join-Path $SourceRoot 'src/EtgMultiplayerPickupState.cs'
+        $codecMembers = @('EncodePickupState', 'DecodePickupState')
+        if ($label -eq 'original') {
+            $stateInput = Join-Path $directory 'HistoricalPickupState.cs'
+            $export = Invoke-Owned -Label 'export-pickup-state' -Executable 'git' -Arguments @('-C', $SourceRoot, 'show',
+                ($OriginalRef + ':src/EtgMultiplayerPickupState.cs')) -StdoutPath $stateInput
+            if ($export.exitCode -ne 0) { throw 'Original pickup codec export failed.' }
+        } else {
+            $codecMembers += 'EncodePickupStateCore', 'DecodePickupStateCore', 'PickupStateEncodedSize', 'TryMetronomeLayout', 'TryMetronomeGun'
+            foreach ($relative in @('EtgMultiplayerCompatWireMap.cs', 'EtgMultiplayerCompatCatalogHello.cs')) {
+                $sources.Add((Join-Path $SourceRoot ('src/' + $relative)))
+            }
+            foreach ($entry in @(@('WorldLoot','IsOwnedOrNonGroundPickup'), @('Identity','ParticipantForSlot'), @('Reconnect','MarkClientRecoveryDirty'))) {
+                $dependency = Read-Syntax (Join-Path $SourceRoot ('src/EtgMultiplayer' + $entry[0] + '.cs'))
+                $methods = @($dependency.DescendantNodes() | Where-Object {
+                    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $entry[1]
+                })
+                if ($methods.Count -ne 1) { throw ('Pickup dependency missing: ' + $entry[1]) }
+                $pickupMethods += $methods[0].ToFullString()
+            }
+        }
+        $stateSyntax = Read-Syntax $stateInput
+        foreach ($methodName in $codecMembers) {
             $method = @($stateSyntax.DescendantNodes() | Where-Object {
                 $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq $methodName
             })
@@ -167,7 +188,10 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
         $compileArguments = @('/noconfig', '/nologo', '/utf8output', '/langversion:5', '/target:exe', '/optimize+',
             ('/reference:' + (Join-Path $framework 'System.dll')),
             ('/reference:' + (Join-Path $framework 'System.Core.dll')), ('/out:' + $executable))
-        if ($label -eq 'current') { $compileArguments += '/define:HEART_STORAGE_R11' }
+        if ($label -eq 'current') {
+            $compileArguments += '/define:HEART_STORAGE_R11'
+            if ([IO.File]::ReadAllText($sources[0]).Contains('coldHeartWithdrawals')) { $compileArguments += '/define:HEART_STORAGE_COLD_RECOVERY' }
+        }
         $compileArguments += $sources.ToArray()
         $entry = [ordered]@{ label = $label; compile = $null; run = $null; result = $null }
         $variants.Add($entry)

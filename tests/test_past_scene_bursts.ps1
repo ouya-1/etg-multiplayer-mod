@@ -61,6 +61,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $output 'PastSceneBurstTests.exe'
 & $compiler /nologo /utf8output /codepage:65001 /langversion:5 /main:EtgMultiplayer.EtgMultiplayerPlugin "/out:$exe" @references $product `
     (Join-Path $project 'src/EtgMultiplayerPastSceneVisual.cs') (Join-Path $project 'src/EtgMultiplayerPastSceneWire.cs') `
+    (Join-Path $project 'src/EtgMultiplayerSceneAssetCache.cs') `
     (Join-Path $project 'src/EtgMultiplayerProtocol.cs') (Join-Path $project 'src/EtgMultiplayerReliableStream.cs') `
     (Join-Path $PSScriptRoot 'PastSceneVisualTests.cs') (Join-Path $PSScriptRoot 'PastSceneBurstTests.cs')
 if ($LASTEXITCODE) { throw 'Burst slice compilation failed' }

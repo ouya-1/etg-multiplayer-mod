@@ -1,4 +1,4 @@
-param([switch]$Mutations)
+param([switch]$Mutations, [string[]]$OnlyMutation)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $root = Split-Path $PSScriptRoot -Parent
@@ -71,7 +71,7 @@ try {
     if ((Method 'private bool TryResolveDoorObject(') -notmatch 'target = null;\s*if \(!DoorLockSceneReady\(\)\) return false;') {
         throw 'Native resolver lacks scene readiness gate'
     }
-    if ($Mutations) {
+    if ($Mutations -or $OnlyMutation.Count) {
         $cases = @(
             @('preload', 'if (!DoorLockSceneReady()) return false;', 'if (false) return false;', 'preload does not resolve or mutate old scene'),
             @('scene', '|| IsHostOrClientLoading()', '|| false', 'preload does not resolve or mutate old scene'),
@@ -104,9 +104,14 @@ try {
             @('rat-reject-refund-ledger', 'if (ledger != null) ledger.Update(txn, DoorLockLedgerRejected);', '', 'rat_reject_lookup_miss_ledger_dedup_resends_refund mode=1'),
             @('rat-reject-timeout-relock', 'TryRelockRatDoor(pending.id, pending.doorClass, pending.lockMode, pending.position,', 'if (false) TryRelockRatDoor(pending.id, pending.doorClass, pending.lockMode, pending.position,', 'rat_reject_timeout_after_epoch_floor_drop_relocks mode=1')
         )
+        foreach ($name in $OnlyMutation) {
+            if (-not ($cases | Where-Object { $_[0] -ceq $name })) { throw "Unknown mutation: $name" }
+        }
         foreach ($case in $cases) {
-            if (!$harness.Contains($case[1])) { throw "Missing mutation target: $($case[0])" }
-            Invoke-Case $case[0] $harness.Replace($case[1], $case[2]) $case[3]
+            if ($OnlyMutation.Count -and $case[0] -cnotin $OnlyMutation) { continue }
+            $target = if ($case[0] -eq 'preload') { Method 'private bool TryApplyDoorState(' } else { $harness }
+            if (!$target.Contains($case[1])) { throw "Missing mutation target: $($case[0])" }
+            Invoke-Case $case[0] $harness.Replace($target, $target.Replace($case[1], $case[2])) $case[3]
         }
     }
 } finally {

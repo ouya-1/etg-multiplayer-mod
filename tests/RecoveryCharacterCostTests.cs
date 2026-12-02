@@ -4,6 +4,7 @@ using System.Collections.Generic;
 
 namespace UnityEngine
 {
+    public static class Time { public static float unscaledTime; }
     public static class Object
     {
         public static FoyerCharacterSelectFlag[] flags = new FoyerCharacterSelectFlag[0];

@@ -17,6 +17,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $wireDirectory = Join-Path $output 'wire'
 $null = New-Item -ItemType Directory -Path $wireDirectory
 $wireSource = Join-Path $project 'src\EtgMultiplayerDoorLordSceneWire.cs'
+$slice = Join-Path $project 'src\EtgMultiplayerPacketSlice.cs'
 $wireFixture = Join-Path $project 'tests\DoorLordSceneWireTests.cs'
 $wireProtocol = Join-Path $wireDirectory 'WireProtocolStub.cs'
 [IO.File]::WriteAllText($wireProtocol, @'
@@ -31,7 +32,7 @@ namespace EtgMultiplayer
 '@, [Text.UTF8Encoding]::new($false))
 $wireExe = Join-Path $wireDirectory 'DoorLordSceneWireTests.exe'
 & $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$wireExe" `
-    $wireSource $wireFixture $wireProtocol 2>&1 |
+    $wireSource $wireFixture $wireProtocol $slice 2>&1 |
     Tee-Object -FilePath (Join-Path $wireDirectory 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw "Door Lord wire compilation failed: $wireDirectory" }
 & $wireExe | Tee-Object -FilePath (Join-Path $wireDirectory 'result.log')
@@ -43,6 +44,7 @@ $productSources = @(
     (Join-Path $project 'src\EtgMultiplayerDoorLordScene.cs'),
     (Join-Path $project 'src\EtgMultiplayerDoorLordSceneWire.cs'),
     (Join-Path $project 'tests\DoorLordSceneProductTests.cs'),
+    $slice,
     $wireProtocol
 )
 $productExe = Join-Path $productDirectory 'DoorLordSceneProductTests.exe'

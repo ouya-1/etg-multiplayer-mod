@@ -32,15 +32,24 @@ namespace EtgMultiplayer
         private RoomHandler clientRatRoom;
         private MetalGearRatRoomController clientMechRoomController;
         private RoomHandler clientMechRoom;
+        private ResourcefulRatRewardRoomController clientRewardRoomController;
         private RoomHandler clientRewardRoom;
+        private float clientRatRoomLookupAt;
 
         private const string ResourcefulRatBossGuid = "6868795625bd46f3ae3e4377adce288b";
         private const int MaxSyncedMouseTraps = 64;
         private ResourcefulRatController hostRatControllerCache;
+        private float hostRatControllerLookupAt;
         private readonly List<RatBossRoomFrame> hostRatMouseTraps = new List<RatBossRoomFrame>();
         private ResourcefulRatController clientRatControllerCache;
+        private float clientRatControllerLookupAt, clientMouseTrapRetryAt;
         private readonly HashSet<uint> clientRatMouseTrapSequences = new HashSet<uint>();
-        private readonly List<RatBossRoomFrame> clientPendingRatMouseTraps = new List<RatBossRoomFrame>();
+        private struct PendingRatMouseTrap
+        {
+            public RatBossRoomFrame Frame;
+            public float ExpiresAt;
+        }
+        private readonly List<PendingRatMouseTrap> clientPendingRatMouseTraps = new List<PendingRatMouseTrap>();
         private readonly List<GameObject> clientRatMouseTraps = new List<GameObject>();
 
         private void InstallRatBossRoomHooks(Harmony harmony)
@@ -106,7 +115,13 @@ namespace EtgMultiplayer
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null) return;
-            if (clientRatRoomController != null && clientMechRoomController != null && clientRewardRoom != null) return;
+            if (clientRatRoomController != null && clientMechRoomController != null && clientRewardRoomController != null) return;
+            float now = Time.unscaledTime;
+            if (now < clientRatRoomLookupAt) return;
+            clientRatRoomLookupAt = now + 0.5f;
+            if (clientRatRoomController == null) clientRatRoom = null;
+            if (clientMechRoomController == null) clientMechRoom = null;
+            if (clientRewardRoomController == null) clientRewardRoom = null;
             System.Collections.Generic.List<RoomHandler> rooms = gm.Dungeon.data.rooms;
             for (int i = 0; i < rooms.Count; i++)
             {
@@ -130,10 +145,10 @@ namespace EtgMultiplayer
                         clientMechRoom = room;
                     }
                 }
-                if (clientRewardRoom == null
-                    && room.hierarchyParent.GetComponentInChildren<ResourcefulRatRewardRoomController>(true) != null)
+                if (clientRewardRoomController == null)
                 {
-                    clientRewardRoom = room;
+                    clientRewardRoomController = room.hierarchyParent.GetComponentInChildren<ResourcefulRatRewardRoomController>(true);
+                    if (clientRewardRoomController != null) clientRewardRoom = room;
                 }
             }
         }
@@ -320,9 +335,8 @@ namespace EtgMultiplayer
                 || plugin.applicationQuitting || Dungeon.IsGenerating || __instance == null || __instance.gameObject == null) return;
             if (plugin.currentFloorDescriptor == null || plugin.currentFloorDescriptor.scene != ResourcefulRatScene) return;
             if (plugin.hostRatMouseTraps.Count >= MaxSyncedMouseTraps) return;
-            if (plugin.hostRatControllerCache == null)
-                plugin.hostRatControllerCache = UnityEngine.Object.FindObjectOfType<ResourcefulRatController>();
-            ResourcefulRatController ratCtrl = plugin.hostRatControllerCache;
+            ResourcefulRatController ratCtrl = FindRatSceneController(ref plugin.hostRatControllerCache,
+                ref plugin.hostRatControllerLookupAt);
             if (ratCtrl == null || ratCtrl.MouseTraps == null) return;
             string instanceName = __instance.gameObject.name;
             int foundVariant = -1;
@@ -362,6 +376,9 @@ namespace EtgMultiplayer
         {
             if (clientRatControllerCache == null)
             {
+                float now = Time.unscaledTime;
+                if (now < clientRatControllerLookupAt) return false;
+                clientRatControllerLookupAt = now + 0.5f;
                 clientRatControllerCache = UnityEngine.Object.FindObjectOfType<ResourcefulRatController>();
                 if (clientRatControllerCache == null)
                 {
@@ -398,7 +415,7 @@ namespace EtgMultiplayer
                 if (clientRatMouseTrapSequences.Count >= MaxSyncedMouseTraps
                     || !clientRatMouseTrapSequences.Add(frame.Sequence)) return;
                 if (!EnvironmentSceneReady() || !TrySpawnClientRatMouseTrap(frame))
-                    clientPendingRatMouseTraps.Add(frame);
+                    clientPendingRatMouseTraps.Add(new PendingRatMouseTrap { Frame = frame });
             }
         }
 
@@ -426,6 +443,7 @@ namespace EtgMultiplayer
                 else
                 {
                     EnsureClientRatBossRoomLinks(clientRatRoomController);
+                    if (pitfallsEnabled && clientMechRoom == null) ready = false;
                     if (grateOpened && !clientRatGrateOpenedApplied)
                     {
                         PlayClientRatGrate(clientRatRoomController);
@@ -449,20 +467,24 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            if (mechDestroyed && !clientMechDestroyedApplied)
+            if (mechDestroyed)
             {
                 if (clientMechRoomController == null) ready = false;
                 else
                 {
+                    if (clientRewardRoom == null) ready = false;
                     if (clientMechRoom != null && clientRewardRoom != null && clientMechRoom.TargetPitfallRoom == null)
                     {
                         clientMechRoom.TargetPitfallRoom = clientRewardRoom;
                         clientMechRoom.ForcePitfallForFliers = true;
                     }
-                    clientMechRoomController.TransformToDestroyedRoom();
-                    if (IsParallelPunchoutPitfallHeld())
-                        clientMechRoomController.EnablePitfalls(false);
-                    clientMechDestroyedApplied = true;
+                    if (!clientMechDestroyedApplied)
+                    {
+                        clientMechRoomController.TransformToDestroyedRoom();
+                        if (IsParallelPunchoutPitfallHeld())
+                            clientMechRoomController.EnablePitfalls(false);
+                        clientMechDestroyedApplied = true;
+                    }
                 }
             }
             if (ready) clientRatBossRoomAppliedSequence = clientRatBossRoomReceivedSequence;
@@ -525,11 +547,7 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 ApplyClientRatBossRoomState();
-                for (int i = clientPendingRatMouseTraps.Count - 1; i >= 0; i--)
-                {
-                    if (TrySpawnClientRatMouseTrap(clientPendingRatMouseTraps[i]))
-                        clientPendingRatMouseTraps.RemoveAt(i);
-                }
+                RetryClientRatMouseTraps(Time.unscaledTime);
                 UpdateClientMechCamera();
                 return;
             }
@@ -540,9 +558,34 @@ namespace EtgMultiplayer
             if (ratBossRoomPublishTimer <= 0f) PublishRatBossRoomState();
         }
 
+        private void RetryClientRatMouseTraps(float now)
+        {
+            if (clientPendingRatMouseTraps.Count == 0 || now < clientMouseTrapRetryAt) return;
+            clientMouseTrapRetryAt = now + 0.5f;
+            for (int i = clientPendingRatMouseTraps.Count - 1; i >= 0; i--)
+            {
+                PendingRatMouseTrap pending = clientPendingRatMouseTraps[i];
+                if (pending.ExpiresAt == 0f)
+                {
+                    pending.ExpiresAt = now + 20f;
+                    clientPendingRatMouseTraps[i] = pending;
+                }
+                if (now >= pending.ExpiresAt)
+                {
+                    clientRatMouseTrapSequences.Remove(pending.Frame.Sequence);
+                    clientPendingRatMouseTraps.RemoveAt(i);
+                }
+                else if (TrySpawnClientRatMouseTrap(pending.Frame)) clientPendingRatMouseTraps.RemoveAt(i);
+            }
+        }
+
         private bool hostRatPhaseTwoRemoteTriggered;
         private bool hostRatRewardRemoteTriggered;
         private bool hostBulletGunonRemoteTriggered;
+        private ResourcefulRatBossRoomController hostRatRoomController;
+        private MetalGearRatRoomController hostMechRoomController;
+        private BulletPastRoomController[] hostBulletRoomCandidates;
+        private float hostRatRoomLookupAt, hostMechRoomLookupAt, hostBulletRoomLookupAt;
         private static readonly MethodInfo MechRoomRewardPitfallMethod =
             AccessTools.Method(typeof(MetalGearRatRoomController), "HandlePitfallIntoReward", Type.EmptyTypes);
         private static readonly MethodInfo BulletPastGunonPitfallMethod =
@@ -597,6 +640,31 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static T FindRatSceneController<T>(ref T controller, ref float retryAt) where T : Component
+        {
+            if (controller != null) return controller;
+            float now = Time.unscaledTime;
+            if (now < retryAt) return null;
+            controller = UnityEngine.Object.FindObjectOfType<T>();
+            retryAt = controller == null ? now + 0.5f : 0f;
+            return controller;
+        }
+
+        private BulletPastRoomController[] FindHostBulletRoomCandidates()
+        {
+            if (hostBulletRoomCandidates != null)
+                foreach (BulletPastRoomController room in hostBulletRoomCandidates)
+                    if (room != null && room.RoomIdentifier == BulletPastRoomController.BulletRoomCategory.ROOM_C)
+                        return hostBulletRoomCandidates;
+            float now = Time.unscaledTime;
+            if (now >= hostBulletRoomLookupAt)
+            {
+                hostBulletRoomLookupAt = now + 0.5f;
+                hostBulletRoomCandidates = UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>();
+            }
+            return hostBulletRoomCandidates;
+        }
+
         private void CheckHostRatPhaseTwoRemotePitfall()
         {
             // #18: If the host is downed (ghost) after multi-phase boss Phase 1/2 dies, a living client
@@ -606,7 +674,7 @@ namespace EtgMultiplayer
                 return;
             if (!hostRatPhaseTwoRemoteTriggered && (ratBossRoomFlags & RatBossRoomWire.FlagGratePitfallsEnabled) != 0)
             {
-                ResourcefulRatBossRoomController controller = UnityEngine.Object.FindObjectOfType<ResourcefulRatBossRoomController>();
+                ResourcefulRatBossRoomController controller = FindRatSceneController(ref hostRatRoomController, ref hostRatRoomLookupAt);
                 RoomHandler ratRoom = controller != null && RatBossRoomField != null
                     ? RatBossRoomField.GetValue(controller) as RoomHandler : null;
                 TryTriggerRemotePitfallTarget(ratRoom, controller, RatBossRoomPitfallMethod,
@@ -614,7 +682,7 @@ namespace EtgMultiplayer
             }
             if (!hostRatRewardRemoteTriggered && (ratBossRoomFlags & RatBossRoomWire.FlagMechDestroyed) != 0)
             {
-                MetalGearRatRoomController mechCtrl = UnityEngine.Object.FindObjectOfType<MetalGearRatRoomController>();
+                MetalGearRatRoomController mechCtrl = FindRatSceneController(ref hostMechRoomController, ref hostMechRoomLookupAt);
                 RoomHandler mechRoom = mechCtrl != null
                     ? GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(mechCtrl.transform.position.IntXY()) : null;
                 TryTriggerRemotePitfallTarget(mechRoom, mechCtrl, MechRoomRewardPitfallMethod,
@@ -622,15 +690,14 @@ namespace EtgMultiplayer
             }
             if (!hostBulletGunonRemoteTriggered && HasLivingGunonInDungeon())
             {
-                BulletPastRoomController[] bulletRooms = UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>();
-                for (int i = 0; i < bulletRooms.Length; i++)
+                BulletPastRoomController[] rooms = FindHostBulletRoomCandidates();
+                for (int index = 0; index < rooms.Length; index++)
                 {
-                    BulletPastRoomController br = bulletRooms[i];
-                    if (br == null || br.RoomIdentifier != BulletPastRoomController.BulletRoomCategory.ROOM_C) continue;
-                    RoomHandler roomC = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(br.transform.position.IntXY());
-                    if (TryTriggerRemotePitfallTarget(roomC, br, BulletPastGunonPitfallMethod,
-                        ref hostBulletGunonRemoteTriggered, "BULLET-PAST-GUNON-REMOTE-TRIGGER"))
-                        break;
+                    BulletPastRoomController room = rooms[index];
+                    if (room == null || room.RoomIdentifier != BulletPastRoomController.BulletRoomCategory.ROOM_C) continue;
+                    RoomHandler roomC = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(room.transform.position.IntXY());
+                    if (TryTriggerRemotePitfallTarget(roomC, room, BulletPastGunonPitfallMethod,
+                        ref hostBulletGunonRemoteTriggered, "BULLET-PAST-GUNON-REMOTE-TRIGGER")) break;
                 }
             }
         }
@@ -655,8 +722,14 @@ namespace EtgMultiplayer
             clientRatRoom = null;
             clientMechRoomController = null;
             clientMechRoom = null;
+            clientRewardRoomController = null;
             clientRewardRoom = null;
+            hostRatRoomController = null;
+            hostMechRoomController = null;
+            hostBulletRoomCandidates = null;
+            clientRatRoomLookupAt = hostRatRoomLookupAt = hostMechRoomLookupAt = hostBulletRoomLookupAt = 0f;
             hostRatControllerCache = null;
+            hostRatControllerLookupAt = clientRatControllerLookupAt = clientMouseTrapRetryAt = 0f;
             hostRatMouseTraps.Clear();
             clientRatControllerCache = null;
             clientRatMouseTrapSequences.Clear();

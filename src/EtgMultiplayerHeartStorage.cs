@@ -24,6 +24,7 @@ namespace EtgMultiplayer
         private const byte HeartNoGrantee = 255;
         private const float HeartRequestRetryInterval = 0.35f;
         private const float HeartRequestTotalTimeout = 5f;
+        private const int HeartColdRecoveryAttempts = 2;
 
         private readonly int[] heartHalfHearts = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
         private readonly HashSet<ulong> heartTransactions = new HashSet<ulong>();
@@ -46,11 +47,15 @@ namespace EtgMultiplayer
             public float firstSentAt;
             public float nextRetryAt;
             public int attempts;
-            public bool timedOut;
+            public int recoveryAttempts;
         }
 
         private readonly Dictionary<uint, PendingHeartRequest> pendingHeartRequests =
             new Dictionary<uint, PendingHeartRequest>();
+        private readonly Dictionary<uint, PendingHeartRequest> coldHeartWithdrawals =
+            new Dictionary<uint, PendingHeartRequest>();
+        private readonly int[] heartWithdrawalDebt = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
+        private readonly List<uint> expiredHeartRequests = new List<uint>();
         // 主机全量组包复用固定四槽 scratch；客户端直接读取已验形状的记录。
         private readonly int[] heartScratchSlots = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
         private readonly int[] heartScratchValues = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
@@ -294,7 +299,15 @@ namespace EtgMultiplayer
                 uint txn = BitConverter.ToUInt32(data, EtgMultiplayerHeartStorageWire.StorageTxnOffset);
                 PendingHeartRequest pending;
                 if (txn != 0 && pendingHeartRequests.TryGetValue(txn, out pending) && pending.slot == slot)
+                {
                     pendingHeartRequests.Remove(txn);
+                    if (pending.packet[4] == MsgHeartWithdraw) heartWithdrawalDebt[slot]--;
+                }
+                else if (txn != 0 && coldHeartWithdrawals.TryGetValue(txn, out pending) && pending.slot == slot)
+                {
+                    coldHeartWithdrawals.Remove(txn);
+                    heartWithdrawalDebt[slot]--;
+                }
             }
             int count = data[EtgMultiplayerHeartStorageWire.StorageCountOffset];
             for (int i = 0; i < count; i++)
@@ -307,6 +320,11 @@ namespace EtgMultiplayer
                 heartSlotRevisions[slot] = revision;
             }
             if (unchecked((int)(revision - heartStorageRevision)) > 0) heartStorageRevision = revision;
+            if (full && unchecked((int)(revision - heartSlotRevisions[mySlot])) >= 0)
+            {
+                HeartStorageRetryPending(false);
+                RecoverColdHeartWithdrawals();
+            }
             if (verboseLogs)
                 LogBoth("Heart storage state rev=" + revision + " full=" + (full ? 1 : 0)
                     + " | " + DescribeHeartStorage());
@@ -377,6 +395,7 @@ namespace EtgMultiplayer
                 SendHeartStorageSlot(0);
                 return;
             }
+            if (heartWithdrawalDebt[mySlot] >= EtgMultiplayerHeartStorageWire.MaxHalfHearts) return;
             byte[] packet = EtgMultiplayerHeartStorageWire.BuildWithdraw(ProtocolRevision, mySlot, txn);
             PendingHeartRequest pending = new PendingHeartRequest();
             pending.slot = mySlot;
@@ -384,6 +403,7 @@ namespace EtgMultiplayer
             pending.firstSentAt = Time.unscaledTime;
             pending.nextRetryAt = Time.unscaledTime + HeartRequestRetryInterval;
             pendingHeartRequests[txn] = pending;
+            heartWithdrawalDebt[mySlot]++;
             if (TransportReady && HasManualPeer)
             {
                 SendWorldPacket(packet, manualPeer);
@@ -425,9 +445,7 @@ namespace EtgMultiplayer
             int slot = LocalHeartSlot();
             if (slot < 0 || slot >= EtgMultiplayerHeartStorageWire.MaxSlots) return;
             int authoritative = EtgMultiplayerHeartStorageWire.ClampSlot(heartHalfHearts[slot]);
-            if (IsClient)
-                foreach (PendingHeartRequest pending in pendingHeartRequests.Values)
-                    if (pending.slot == slot && pending.packet[4] == MsgHeartWithdraw) authoritative--;
+            if (IsClient) authoritative -= heartWithdrawalDebt[slot];
             authoritative = Math.Max(0, authoritative);
             if (heartMirrorWritten == authoritative
                 && HeartDispenser.CurrentHalfHeartsStored == authoritative) return;
@@ -449,6 +467,8 @@ namespace EtgMultiplayer
         {
             heartMirrorWritten = 0;
             pendingHeartRequests.Clear();
+            coldHeartWithdrawals.Clear();
+            Array.Clear(heartWithdrawalDebt, 0, heartWithdrawalDebt.Length);
             HeartTxnReset();
             heartStoragePaidDrops.Clear();
             heartStorageDropSources.Clear();
@@ -482,8 +502,8 @@ namespace EtgMultiplayer
 
         private void TickHeartStorage(float dt)
         {
-            if (!HeartStorageOn()) return;
             HeartStorageRetryPending();
+            if (!HeartStorageOn()) return;
             HeartStorageMirrorToNative();
             if (heartReadyLogged <= 0f)
             {
@@ -492,24 +512,40 @@ namespace EtgMultiplayer
             }
         }
 
-        private void HeartStorageRetryPending()
+        private void HeartStorageRetryPending(bool resend = true)
         {
             if (!IsClient || pendingHeartRequests.Count == 0) return;
             float now = Time.unscaledTime;
+            bool canSend = resend && HeartStorageOn() && TransportReady && HasManualPeer;
             foreach (KeyValuePair<uint, PendingHeartRequest> pair in pendingHeartRequests)
             {
                 PendingHeartRequest pending = pair.Value;
-                if (!pending.timedOut && now - pending.firstSentAt >= HeartRequestTotalTimeout)
+                if (now - pending.firstSentAt >= HeartRequestTotalTimeout)
                 {
                     heartRequestExpired++;
-                    pending.timedOut = true;
+                    expiredHeartRequests.Add(pair.Key);
+                    if (pending.packet[4] == MsgHeartWithdraw) coldHeartWithdrawals.Add(pair.Key, pending);
+                    continue;
                 }
-                if (TransportReady && HasManualPeer && now >= pending.nextRetryAt)
+                if (canSend && pending.slot == mySlot && now >= pending.nextRetryAt)
                 {
                     pending.nextRetryAt = now + HeartRequestRetryInterval;
                     pending.attempts++;
                     SendWorldPacket(pending.packet, manualPeer);
                 }
+            }
+            foreach (uint transaction in expiredHeartRequests) pendingHeartRequests.Remove(transaction);
+            expiredHeartRequests.Clear();
+        }
+
+        private void RecoverColdHeartWithdrawals()
+        {
+            if (!TransportReady || !HasManualPeer) return;
+            foreach (PendingHeartRequest pending in coldHeartWithdrawals.Values)
+            {
+                if (pending.slot != mySlot || pending.recoveryAttempts >= HeartColdRecoveryAttempts) continue;
+                pending.recoveryAttempts++;
+                SendWorldPacket(pending.packet, manualPeer);
             }
         }
 
@@ -525,7 +561,8 @@ namespace EtgMultiplayer
                 .Append(":dup=").Append(heartRequestsDuplicate)
                 .Append(":clear=").Append(heartFloorClears).Append(":cast=").Append(heartStateBroadcasts)
                 .Append(":bad=").Append(heartStateRejects).Append(":exp=").Append(heartRequestExpired)
-                .Append(":pending=").Append(pendingHeartRequests.Count).Append("]")
+                .Append(":pending=").Append(pendingHeartRequests.Count)
+                .Append(":coldWithdraw=").Append(coldHeartWithdrawals.Count).Append("]")
                 .Append(EtgMultiplayerHeartStorageWire.Describe(heartHalfHearts, heartStorageRevision));
             return sb.ToString();
         }

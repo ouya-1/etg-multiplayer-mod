@@ -3245,16 +3245,29 @@ namespace EtgMultiplayer
         private void HandleEnemySpawn(byte[] data)
         {
             int id = BitConverter.ToUInt16(data, 6);
+            int guidLen = data[8];
             byte[] queuedDefinition;
             if (pendingEnemySpawns.TryGetValue(id, out queuedDefinition))
             {
-                uint queuedSequence, incomingSequence;
-                if (TryReadEnemyDefinitionSampleSequence(queuedDefinition, 9 + queuedDefinition[8], out queuedSequence)
-                    && (!TryReadEnemyDefinitionSampleSequence(data, 9 + data[8], out incomingSequence)
-                        || !IsEnemySampleNewer(incomingSequence, queuedSequence)))
-                    data = queuedDefinition;
+                int queuedGuidLen = queuedDefinition[8];
+                if (queuedGuidLen == 0 || 9 + queuedGuidLen > queuedDefinition.Length)
+                {
+                    pendingEnemySpawns.Remove(id);
+                    pendingEnemySpawnAt.Remove(id);
+                    queuedDefinition = null;
+                }
+                else if (guidLen != 0 && 9 + guidLen <= data.Length)
+                {
+                    uint queuedSequence, incomingSequence;
+                    if (TryReadEnemyDefinitionSampleSequence(queuedDefinition, 9 + queuedGuidLen, out queuedSequence)
+                        && (!TryReadEnemyDefinitionSampleSequence(data, 9 + guidLen, out incomingSequence)
+                            || !IsEnemySampleNewer(incomingSequence, queuedSequence)))
+                    {
+                        data = queuedDefinition;
+                        guidLen = queuedGuidLen;
+                    }
+                }
             }
-            int guidLen = data[8];
             if (guidLen == 0 || 9 + guidLen > data.Length) return;
             string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
             // #81：客机到底有没有收到主机的敌人出生包。主机侧实测 crawler 进了 `enemyStates`
@@ -3282,10 +3295,17 @@ namespace EtgMultiplayer
                     BitConverter.ToSingle(data, positionOffset + 4),
                     BitConverter.ToSingle(data, positionOffset + 8));
             }
-            if (IsEnemyTombstoned(id)) return;
+            if (IsEnemyTombstoned(id))
+            {
+                pendingEnemySpawns.Remove(id);
+                pendingEnemySpawnAt.Remove(id);
+                return;
+            }
             EnemyState existing;
             if (enemyStates.TryGetValue(id, out existing) && existing.actor != null)
             {
+                pendingEnemySpawns.Remove(id);
+                pendingEnemySpawnAt.Remove(id);
                 if (haveSpawnPosition && haveSpawnSampleSequence)
                     ApplyEnemySpawnDefinitionPosition(existing, spawnPosition, spawnSampleSequence);
                 return;
@@ -4028,7 +4048,8 @@ namespace EtgMultiplayer
                         // The quota is enforced inside HandleEnemySpawn, which also owns
                         // removing the queued packet: pre-removing here would either lose
                         // a deferred spawn or re-stamp its arrival time.
-                        HandleEnemySpawn(pendingEnemySpawns[pending[i]]);
+                        byte[] queuedSpawn;
+                        if (pendingEnemySpawns.TryGetValue(pending[i], out queuedSpawn)) HandleEnemySpawn(queuedSpawn);
                     }
                 }
                 GameManager gm = GameManager.Instance;

@@ -22,6 +22,10 @@ $members = [ordered]@{
     'EtgMultiplayerMod.cs' = 'Magic MaxPeers PacketSize BuildPacket WritePacketHeader NativeBreachReturnSignal SendHeartbeatBatch SendHeartbeatTo FillHeartbeatPacket HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize PingTableFlag PingUnknown PingReportInterval heartbeatPingTable heartbeatFallbackPacket GameplayHeartbeatInterval RttStaleMs NowStampMs MsgHeartbeat'
     'EtgMultiplayerReconnectWait.cs' = 'ReconnectWait reconnectWait'
     'EtgMultiplayerReconnect.cs' = 'NativePlayerInputReady'
+    'EtgMultiplayerSessionLeave.cs' = 'remoteLeavePending remoteLeaveWire remoteLeaveEpoch remoteLeaveSource remoteLeavePeer remoteLeaveRetryAt HandleRemoteLeave TickRemoteLeave'
+    'EtgMultiplayerRecoveryState.cs' = 'RecoveryPersistSeconds'
+    'EtgMultiplayerFoyerLobby.cs' = 'FoyerLobbyInput'
+    'EtgMultiplayerMidRunJoin.cs' = 'ApplyHostDirectedGhostWait'
     'EtgMultiplayerLifecycle.cs' = 'CoopLife coopLives coopLifeSendTimer coopLifeRevision receivedCoopLifeRevision hasCoopLifeRevision coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback localRecoveryStart localLifePhase GetCoopLife SetLifePhase LifeIsDown BuildCoopLifePacket HandleCoopLife TickCoopLifecycle ApplyLocalCoopRevival'
 }
 $pieces = foreach ($file in $members.Keys) {
