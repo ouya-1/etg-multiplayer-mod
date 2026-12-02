@@ -121,9 +121,11 @@ namespace EtgMultiplayer
 
             // #2005: compiled IL fast reader for GoopNativeTryReadLight (0 reflection / 0 boxing per cell).
             public ReadGoopLightFast readLightFast;
+            public ReadGoopAddRefreshFast readAddRefreshFast;
         }
 
         private delegate bool ReadGoopLightFast(object cellsDict, IntVector2 key, ref GoopNativeLightCell record);
+        private delegate void ReadGoopAddRefreshFast(object data, ref GoopNativeAddRefresh record);
 
         private static GoopNativeLens goopLens;
         private long goopNativeInstalls, goopNativeInstallCells, goopNativeUnsupported;
@@ -243,10 +245,68 @@ namespace EtgMultiplayer
             {
                 lens.supported = true;
                 lens.readLightFast = BuildGoopLightFastReader(lens, data);
+                lens.readAddRefreshFast = BuildGoopAddRefreshReader(lens, data);
                 LogBoth("Goop native adapter supported: " + lens.resolved + "/" + lens.required + " members"
                     + (lens.readLightFast != null ? " (fast-il)" : " (reflection)"));
             }
             goopLens = lens;
+        }
+
+        internal struct GoopNativeAddRefresh
+        {
+            public float remainingLifespan;
+            public bool lifespanOverridden, hasPlayedFireOutro;
+            public int hasBeenFrozen, sourceId;
+
+            public bool SameAs(ref GoopNativeAddRefresh other)
+            {
+                return remainingLifespan == other.remainingLifespan && lifespanOverridden == other.lifespanOverridden
+                    && hasPlayedFireOutro == other.hasPlayedFireOutro && hasBeenFrozen == other.hasBeenFrozen
+                    && sourceId == other.sourceId;
+            }
+        }
+
+        private static ReadGoopAddRefreshFast BuildGoopAddRefreshReader(GoopNativeLens lens, Type dataType)
+        {
+            FieldInfo[] source = { lens.remainingLifespan, lens.lifespanOverridden, lens.fireOutro, lens.hasBeenFrozen, lens.lastSourceId };
+            string[] names = { "remainingLifespan", "lifespanOverridden", "hasPlayedFireOutro", "hasBeenFrozen", "sourceId" };
+            Type snapshot = typeof(GoopNativeAddRefresh);
+            try
+            {
+                DynamicMethod method = new DynamicMethod("EtgmReadGoopAddRefresh", typeof(void),
+                    new Type[] { typeof(object), snapshot.MakeByRefType() }, typeof(EtgMultiplayerPlugin), true);
+                ILGenerator il = method.GetILGenerator();
+                for (int index = 0; index < source.Length; index++)
+                {
+                    FieldInfo target = snapshot.GetField(names[index]);
+                    if (target.FieldType != source[index].FieldType) return null;
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Castclass, dataType);
+                    il.Emit(OpCodes.Ldfld, source[index]);
+                    il.Emit(OpCodes.Stfld, target);
+                }
+                il.Emit(OpCodes.Ret);
+                return (ReadGoopAddRefreshFast)method.CreateDelegate(typeof(ReadGoopAddRefreshFast));
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static bool GoopReadAddRefresh(object data, out GoopNativeAddRefresh record)
+        {
+            record = default(GoopNativeAddRefresh);
+            GoopNativeLens lens = goopLens;
+            if (data == null || lens == null || !lens.supported) return false;
+            if (lens.readAddRefreshFast != null) lens.readAddRefreshFast(data, ref record);
+            else
+            {
+                record.remainingLifespan = (float)lens.remainingLifespan.GetValue(data);
+                record.lifespanOverridden = (bool)lens.lifespanOverridden.GetValue(data);
+                record.hasPlayedFireOutro = (bool)lens.fireOutro.GetValue(data);
+                record.hasBeenFrozen = (int)lens.hasBeenFrozen.GetValue(data);
+                record.sourceId = (int)lens.lastSourceId.GetValue(data);
+            }
+            return true;
         }
 
         private static ReadGoopLightFast BuildGoopLightFastReader(GoopNativeLens lens, Type dataType)
@@ -743,6 +803,13 @@ namespace EtgMultiplayer
             if (goopLens == null || !goopLens.supported || manager == null) return false;
             System.Collections.IDictionary map = GoopNativeCells(manager);
             if (map == null) return false;
+            if (goopLens.readLightFast != null)
+            {
+                GoopNativeLightCell record = new GoopNativeLightCell();
+                exists = goopLens.readLightFast(map, cell, ref record);
+                onFire = exists && record.isOnFire;
+                return true;
+            }
             object data = map[cell];
             if (data == null) return true;
             exists = true;

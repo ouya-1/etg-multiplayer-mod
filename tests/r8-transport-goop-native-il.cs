@@ -57,6 +57,27 @@ public static class R8GoopNativeIl
             "GoopCausalRemovePostfix", "GoopCausalClearPostfix" })
             Check(hooks.Any(instruction => instruction.opcode == OpCodes.Ldstr && Equals(instruction.operand, name)),
                 "actual product hook installation references " + name);
+        MethodInfo observe = plugin.GetMethod("GoopObserveAddTranspiler");
+        Check(observe != null && hooks.Any(instruction => instruction.opcode == OpCodes.Ldstr
+            && Equals(instruction.operand, "GoopObserveAddTranspiler")), "successful host add observation is installed");
+        if (observe != null)
+        {
+            List<CodeInstruction> both = ((IEnumerable<CodeInstruction>)observe.Invoke(null, new object[] { output })).ToList();
+            MethodInfo creation = plugin.GetMethod("GoopObserveAddCreation"), refresh = plugin.GetMethod("GoopObserveAddRefresh");
+            Type cells = manager.GetField("m_goopedCells", BindingFlags.Instance | BindingFlags.NonPublic).FieldType;
+            int creationAt = both.FindIndex(instruction => instruction.Calls(creation));
+            int refreshAt = both.FindIndex(instruction => instruction.Calls(refresh));
+            FieldInfo lifetime = manager.GetNestedType("GoopPositionData", BindingFlags.NonPublic).GetField("remainingLifespan");
+            Check(both.Count == output.Count + 3 && both.Count(instruction => instruction.Calls(creation)) == 1
+                && both.Count(instruction => instruction.Calls(refresh)) == 1, "shipping add produces exactly two new observation sites");
+            Check(creationAt > 0 && both[creationAt - 1].Calls(cells.GetMethod("Add")),
+                "creation fires only after the target manager's native cell insertion");
+            Check(refreshAt > creationAt + 1 && refreshAt + 1 < both.Count && both[refreshAt - 2].Calls(cells.GetMethod("get_Item"))
+                && both[refreshAt - 1].opcode == OpCodes.Dup && both[refreshAt + 1].opcode == OpCodes.Ldfld
+                && Equals(both[refreshAt + 1].operand, lifetime), "refresh uses the actual native cell already on the stack before reading lifetime");
+            Check(both.Where((instruction, index) => index != creationAt && index != refreshAt - 1 && index != refreshAt)
+                .SequenceEqual(output), "both observers preserve the causal observation and all original instruction identities");
+        }
         foreach (string name in new[] { "ClearGoopState", "PublishGoopBaselineCut" })
         {
             List<CodeInstruction> body = PatchProcessor.GetOriginalInstructions(plugin.GetMethod(name,

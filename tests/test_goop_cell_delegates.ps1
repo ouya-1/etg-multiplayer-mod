@@ -7,9 +7,10 @@ $run = New-OfflineFixture '' 'etgm-goop-cell-delegates-'
 try {
     $members = Join-Path $run.Scratch 'Adapter.cs'
     & (Join-Path $root 'tools/extract_product_members.ps1') -Source (Join-Path $root 'src') -Out $members `
-        -Usings @('System.Reflection') -Members @{'EtgMultiplayerGoopNativeAdapter.cs' = @(
+        -Usings @('System.Reflection','System.Reflection.Emit') -Members @{'EtgMultiplayerGoopNativeAdapter.cs' = @(
             'GoopNativeLens', 'goopLens', 'GoopField', 'GoopMethod', 'ProbeGoopNativeAdapter', 'MarkGoopCellDirty',
-            'GoopReplayCellForceClear')}
+            'GoopReplayCellForceClear','GoopNativeLightCell','ReadGoopLightFast','BuildGoopLightFastReader',
+            'GoopNativeAddRefresh','ReadGoopAddRefreshFast','BuildGoopAddRefreshReader','GoopReadAddRefresh')}
     $exe = Join-Path $run.Scratch 'GoopCellDelegates.exe'
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $refs = @('Assembly-CSharp.dll', 'UnityEngine.CoreModule.dll', 'UnityEngine.dll' | ForEach-Object { "-r:$managed/$_" }) + @('-r:System.dll', '-r:System.Core.dll')

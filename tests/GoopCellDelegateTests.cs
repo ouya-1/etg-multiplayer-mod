@@ -43,8 +43,21 @@ namespace EtgMultiplayer
 
             Func<long> bytes = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
                 typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            goopLens.remainingLifespan.SetValue(data, 0.25f);
+            goopLens.lastSourceId.SetValue(data, 7);
+            GoopNativeAddRefresh refresh, after;
+            if (goopLens.readAddRefreshFast == null || !GoopReadAddRefresh(data, out refresh)
+                || refresh.remainingLifespan != 0.25f || refresh.sourceId != 7) throw new Exception("Native refresh fields were not read");
+            goopLens.remainingLifespan.SetValue(data, 3f);
+            if (!GoopReadAddRefresh(data, out after) || after.remainingLifespan != 3f || refresh.SameAs(ref after))
+                throw new Exception("Retained native object did not expose the effective lifetime write");
             goopLens.setDirty.Invoke(manager, new object[] { cell });
             const int count = 4096;
+            long refreshStart = bytes();
+            for (int index = 0; index < count; index++) GoopReadAddRefresh(data, out after);
+            long refreshBytes = bytes() - refreshStart;
+            if (refreshBytes != 0) throw new Exception("Native refresh snapshot allocated bytes: " + refreshBytes);
+            Console.WriteLine("nativeRefreshReads={0} allocatedBytes={1} nativeUnityExecution=false", count, refreshBytes);
             long start = bytes();
             for (int i = 0; i < count; i++) plugin.MarkGoopCellDirty(manager, cell);
             long typed = bytes() - start;
