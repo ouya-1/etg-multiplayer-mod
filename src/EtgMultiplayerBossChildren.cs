@@ -7,6 +7,29 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte DeathFlagsStreamedBoss = 0x02;
+        private const float BossChildrenRepeatSeconds = 0.5f;
+
+        private struct BossChildSample
+        {
+            public uint key, collection, crackTexture;
+            public ushort sprite;
+            public byte flags, material;
+            public Vector3 offset, scale;
+            public float angle, height, charAmount, crackAmount;
+            public Color32 tint;
+            public Color crackColor;
+
+            public bool SameAs(ref BossChildSample other)
+            {
+                return key == other.key && collection == other.collection && sprite == other.sprite
+                    && flags == other.flags && material == other.material && crackTexture == other.crackTexture
+                    && offset.x == other.offset.x && offset.y == other.offset.y && offset.z == other.offset.z
+                    && scale.x == other.scale.x && scale.y == other.scale.y && angle == other.angle && height == other.height
+                    && tint.r == other.tint.r && tint.g == other.tint.g && tint.b == other.tint.b && tint.a == other.tint.a
+                    && charAmount == other.charAmount && crackAmount == other.crackAmount
+                    && SameBossChildColor(crackColor, other.crackColor);
+            }
+        }
 
         private sealed class BossChildView
         {
@@ -31,7 +54,11 @@ namespace EtgMultiplayer
         private sealed class BossChildren
         {
             public AIActor actor;
-            public byte[] packet;
+            public BossChildSample[] sentSamples;
+            public Color sentColor;
+            public byte[][] sendChunks;
+            public float nextSendAt;
+            public bool sentHasColor, sendPending;
             public readonly Dictionary<uint, BossChildView> parts = new Dictionary<uint, BossChildView>();
             public readonly List<BossChildView> statusViews = new List<BossChildView>();
             public readonly Dictionary<uint, tk2dSpriteCollectionData> collections =
@@ -62,6 +89,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, BossChildrenRetirement> bossChildrenRetirements =
             new Dictionary<int, BossChildrenRetirement>();
         private readonly List<int> bossChildrenExpired = new List<int>();
+        private BossChildSample[] bossChildrenSampleScratch;
+        private byte[] bossChildrenEncodeScratch;
         private uint bossChildrenSequence;
         private int bossChildrenRejectedLogs;
 
@@ -385,32 +414,48 @@ namespace EtgMultiplayer
             else children.crackTextures[key] = texture;
         }
 
-        private static void WriteBossChildMaterial(tk2dBaseSprite sprite, byte[] packet, int at)
+        private static void SampleBossChildMaterial(tk2dBaseSprite sprite, ref BossChildSample sample)
         {
             Material material = sprite.renderer.sharedMaterial;
             if (material == null || !material.HasProperty("_CharAmount") || !material.HasProperty("_CrackAmount")
                 || !material.HasProperty("_CracksTex") || !material.HasProperty("_CrackBaseColor")) return;
-            packet[at + 11] = BossChildrenWire.CrackMaterial;
+            sample.material = BossChildrenWire.CrackMaterial;
             Texture texture = material.GetTexture("_CracksTex");
-            uint textureKey = texture != null ? BossChildrenWire.Key(texture.name) : 0u;
-            Array.Copy(BitConverter.GetBytes(textureKey), 0, packet, at + 44, 4);
-            Array.Copy(BitConverter.GetBytes(material.GetFloat("_CharAmount")), 0, packet, at + 48, 4);
-            Array.Copy(BitConverter.GetBytes(material.GetFloat("_CrackAmount")), 0, packet, at + 52, 4);
-            Color color = material.GetColor("_CrackBaseColor");
-            float[] values = { color.r, color.g, color.b, color.a };
-            for (int n = 0; n < values.Length; n++)
-                Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 56 + n * 4, 4);
+            sample.crackTexture = texture != null ? BossChildrenWire.Key(texture.name) : 0u;
+            sample.charAmount = material.GetFloat("_CharAmount");
+            sample.crackAmount = material.GetFloat("_CrackAmount");
+            sample.crackColor = material.GetColor("_CrackBaseColor");
         }
 
-        private static void WriteBossChildOverrideColor(BossChildView part, byte[] packet, int at)
+        private static Color SampleBossChildOverrideColor(BossChildView part)
         {
-            if (!part.roarDummy) return;
+            if (!part.roarDummy || part.source == null || part.source.renderer == null) return default(Color);
             Material material = part.source.renderer.material;
-            if (material == null || !material.HasProperty("_OverrideColor")) return;
-            Color color = material.GetColor("_OverrideColor");
-            float[] values = { color.r, color.g, color.b, color.a };
-            for (int n = 0; n < values.Length; n++)
-                Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + n * 4, 4);
+            return material != null && material.HasProperty("_OverrideColor")
+                ? material.GetColor("_OverrideColor") : default(Color);
+        }
+
+        private static bool SameBossChildColor(Color left, Color right)
+        {
+            return left.r == right.r && left.g == right.g && left.b == right.b && left.a == right.a;
+        }
+
+        private static void WriteBossChildColor(Color color, byte[] packet, int at)
+        {
+            ProjectileWire.WriteSingle(packet, at, color.r);
+            ProjectileWire.WriteSingle(packet, at + 4, color.g);
+            ProjectileWire.WriteSingle(packet, at + 8, color.b);
+            ProjectileWire.WriteSingle(packet, at + 12, color.a);
+        }
+
+        private static void WriteBossChildMaterial(ref BossChildSample sample, byte[] packet, int at)
+        {
+            if (sample.material == 0) return;
+            packet[at + 11] = sample.material;
+            ProjectileWire.WriteUInt32(packet, at + 44, sample.crackTexture);
+            ProjectileWire.WriteSingle(packet, at + 48, sample.charAmount);
+            ProjectileWire.WriteSingle(packet, at + 52, sample.crackAmount);
+            WriteBossChildColor(sample.crackColor, packet, at + 56);
         }
 
         private static bool ResolveBossChildMaterial(BossChildren children, BossChildView part,
@@ -583,11 +628,14 @@ namespace EtgMultiplayer
         private void BroadcastBossChildren()
         {
             if (IsClient || !hosting || !sessionStarted) return;
-            foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
+            if (HasLiveBosses)
             {
-                AIActor actor = entry.Value.actor;
-                if (!HasMirroredBossChildren(actor) || bossChildrenRetirements.ContainsKey(entry.Key)) continue;
-                BroadcastBossChildrenFrame(entry.Key, actor, false);
+                foreach (KeyValuePair<int, EnemyState> entry in hostBossCandidates)
+                {
+                    AIActor actor = entry.Value.actor;
+                    if (!HasMirroredBossChildren(actor) || bossChildrenRetirements.ContainsKey(entry.Key)) continue;
+                    BroadcastBossChildrenFrame(entry.Key, actor, false);
+                }
             }
             foreach (KeyValuePair<int, BossChildrenRetirement> entry in bossChildrenRetirements)
             {
@@ -611,65 +659,117 @@ namespace EtgMultiplayer
             else children = GetBossChildren(id, actor);
             if (!children.valid) return;
             int count = ended ? 0 : children.parts.Count;
-            int length = BossChildrenWire.HeaderSize + count * BossChildrenWire.RecordSize;
-            if (!ended)
-                foreach (BossChildView part in children.parts.Values)
-                    if (part.roarDummy) length += BossChildrenWire.OverrideColorSize;
-            byte[] packet = new byte[length];
-            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
-            packet[4] = BossChildrenWire.MsgBossChildren; packet[6] = (byte)count; packet[7] = ProtocolRevision;
-            packet[5] = (byte)count;
-            packet[15] = (byte)Math.Max(1, (count + BossChildrenWire.PartsPerPacket - 1)
-                / BossChildrenWire.PartsPerPacket);
-            if (++bossChildrenSequence == 0) bossChildrenSequence++;
-            Array.Copy(BitConverter.GetBytes(bossChildrenSequence), 0, packet, 8, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
-            int at = BossChildrenWire.HeaderSize;
+            if (bossChildrenSampleScratch == null) bossChildrenSampleScratch = new BossChildSample[BossChildrenWire.MaxParts];
+            bool changed = children.sendChunks == null || children.sendChunks[0][5] != count;
+            int sampled = 0, colorParts = 0;
+            BossChildView colorPart = null;
             if (!ended)
             foreach (BossChildView part in children.parts.Values)
             {
-                Array.Copy(BitConverter.GetBytes(part.key), 0, packet, at, 4);
+                BossChildSample sample = new BossChildSample { key = part.key };
                 tk2dBaseSprite sprite = part.source;
                 if (sprite != null && sprite.Collection != null && sprite.renderer != null)
                 {
-                    Array.Copy(BitConverter.GetBytes(BossChildrenWire.Key(sprite.Collection.name)), 0, packet, at + 4, 4);
-                    Array.Copy(BitConverter.GetBytes((ushort)sprite.spriteId), 0, packet, at + 8, 2);
-                    packet[at + 10] = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
+                    sample.collection = BossChildrenWire.Key(sprite.Collection.name);
+                    sample.sprite = (ushort)sprite.spriteId;
+                    sample.flags = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
                         | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
-                    Vector3 offset = sprite.transform.position - actor.transform.position;
-                    Vector3 scale = sprite.transform.lossyScale;
-                    float[] values = { offset.x, offset.y, offset.z, sprite.transform.eulerAngles.z,
-                        scale.x, scale.y, sprite.HeightOffGround };
-                    for (int n = 0; n < values.Length; n++)
-                        Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 12 + n * 4, 4);
-                    Color32 color = sprite.color;
-                    packet[at + 40] = color.r; packet[at + 41] = color.g;
-                    packet[at + 42] = color.b; packet[at + 43] = color.a;
-                    if (!part.roarDummy) WriteBossChildMaterial(sprite, packet, at);
+                    sample.offset = sprite.transform.position - actor.transform.position;
+                    sample.scale = sprite.transform.lossyScale;
+                    sample.angle = sprite.transform.eulerAngles.z;
+                    sample.height = sprite.HeightOffGround;
+                    sample.tint = sprite.color;
+                    if (!part.roarDummy) SampleBossChildMaterial(sprite, ref sample);
                 }
+                if (part.roarDummy) { colorParts++; colorPart = part; }
+                if (!changed && !sample.SameAs(ref children.sentSamples[sampled])) changed = true;
+                bossChildrenSampleScratch[sampled++] = sample;
+            }
+            bool hasColor = colorParts == 1;
+            Color color = hasColor ? SampleBossChildOverrideColor(colorPart) : default(Color);
+            changed = changed || hasColor != children.sentHasColor || !SameBossChildColor(color, children.sentColor);
+            float now = Time.unscaledTime;
+            if (changed)
+            {
+                byte[][] chunks = EncodeBossChildren(id, count, hasColor, color, NextBossChildrenSequence());
+                foreach (byte[] chunk in chunks)
+                    if (!BossChildrenWire.Valid(chunk, ProtocolRevision)) return;
+                if (count != 0)
+                {
+                    if (children.sentSamples == null || children.sentSamples.Length < count)
+                        children.sentSamples = new BossChildSample[count];
+                    Array.Copy(bossChildrenSampleScratch, children.sentSamples, count);
+                }
+                children.sentColor = color;
+                children.sentHasColor = hasColor;
+                children.sendChunks = chunks;
+            }
+            else if (!children.sendPending)
+            {
+                if (now < children.nextSendAt) return;
+                uint sequence = NextBossChildrenSequence();
+                byte[][] chunks = new byte[children.sendChunks.Length][];
+                for (int index = 0; index < chunks.Length; index++)
+                {
+                    byte[] chunk = (byte[])children.sendChunks[index].Clone();
+                    ProjectileWire.WriteUInt32(chunk, 8, sequence);
+                    chunks[index] = chunk;
+                }
+                children.sendChunks = chunks;
+            }
+            children.sendPending = false;
+            foreach (byte[] chunk in children.sendChunks)
+                if (!BroadcastWorldPacket(chunk)) children.sendPending = true;
+            children.nextSendAt = now + BossChildrenRepeatSeconds;
+        }
+
+        private uint NextBossChildrenSequence()
+        {
+            if (++bossChildrenSequence == 0) bossChildrenSequence++;
+            return bossChildrenSequence;
+        }
+
+        private byte[][] EncodeBossChildren(int id, int count, bool hasColor, Color color, uint sequence)
+        {
+            if (bossChildrenEncodeScratch == null)
+                bossChildrenEncodeScratch = new byte[BossChildrenWire.HeaderSize
+                    + BossChildrenWire.MaxParts * BossChildrenWire.RecordSize + BossChildrenWire.OverrideColorSize];
+            byte[] packet = bossChildrenEncodeScratch;
+            int length = BossChildrenWire.HeaderSize + count * BossChildrenWire.RecordSize
+                + (hasColor ? BossChildrenWire.OverrideColorSize : 0);
+            Array.Clear(packet, 0, length);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
+            packet[4] = BossChildrenWire.MsgBossChildren; packet[7] = ProtocolRevision;
+            packet[5] = packet[6] = (byte)count;
+            ProjectileWire.WriteUInt32(packet, 8, sequence);
+            ProjectileWire.WriteUInt16(packet, 12, (ushort)id);
+            int at = BossChildrenWire.HeaderSize;
+            for (int index = 0; index < count; index++)
+            {
+                BossChildSample sample = bossChildrenSampleScratch[index];
+                ProjectileWire.WriteUInt32(packet, at, sample.key);
+                ProjectileWire.WriteUInt32(packet, at + 4, sample.collection);
+                ProjectileWire.WriteUInt16(packet, at + 8, sample.sprite);
+                packet[at + 10] = sample.flags;
+                ProjectileWire.WriteSingle(packet, at + 12, sample.offset.x);
+                ProjectileWire.WriteSingle(packet, at + 16, sample.offset.y);
+                ProjectileWire.WriteSingle(packet, at + 20, sample.offset.z);
+                ProjectileWire.WriteSingle(packet, at + 24, sample.angle);
+                ProjectileWire.WriteSingle(packet, at + 28, sample.scale.x);
+                ProjectileWire.WriteSingle(packet, at + 32, sample.scale.y);
+                ProjectileWire.WriteSingle(packet, at + 36, sample.height);
+                packet[at + 40] = sample.tint.r; packet[at + 41] = sample.tint.g;
+                packet[at + 42] = sample.tint.b; packet[at + 43] = sample.tint.a;
+                WriteBossChildMaterial(ref sample, packet, at);
                 at += BossChildrenWire.RecordSize;
             }
-            if (!ended)
-                foreach (BossChildView part in children.parts.Values)
-                    if (part.roarDummy)
-                    {
-                        WriteBossChildOverrideColor(part, packet, at);
-                        break;
-                    }
-            byte[][] chunks = BossChildrenWire.Split(packet);
-            bool valid = true;
-            foreach (byte[] chunk in chunks)
-                if (!BossChildrenWire.Valid(chunk, ProtocolRevision)) valid = false;
-            if (valid)
-            {
-                children.packet = packet;
-                foreach (byte[] chunk in chunks) BroadcastWorldPacket(chunk);
-            }
+            if (hasColor) WriteBossChildColor(color, packet, at);
+            return BossChildrenWire.Split(packet, length);
         }
 
         private void HandleBossChildren(byte[] packet)
         {
-            if (!IsClient || !BossChildrenWire.Valid(packet, ProtocolRevision)) return;
+            if (!IsClient) return;
             int id = BitConverter.ToUInt16(packet, 12);
             BossChildrenRetirement retirement;
             bool retiring = bossChildrenRetirements.TryGetValue(id, out retirement);
@@ -681,7 +781,7 @@ namespace EtgMultiplayer
                 if (bossChildrenFrames.Count >= 32) return;
                 bossChildrenFrames[id] = frame = new BossChildrenFrame();
             }
-            byte[] complete = frame.assembler.Accept(packet, ProtocolRevision);
+            byte[] complete = frame.assembler.AcceptValidated(packet);
             if (complete == null)
             {
                 if (frame.packet == null && frame.receivedAt == 0f) frame.receivedAt = Time.unscaledTime;
@@ -815,7 +915,6 @@ namespace EtgMultiplayer
                         position.y, sprite.IsPerpendicular);
                     at = next;
                 }
-                children.packet = packet;
             }
             PruneBossChildren();
         }

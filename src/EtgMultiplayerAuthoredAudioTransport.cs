@@ -185,10 +185,17 @@ namespace EtgMultiplayer
         {
             int floor = IsClient ? myFloor : hostFloorCounter;
             if (!object.ReferenceEquals(Instance, this) || !sessionStarted || (!IsClient && !hosting)
-                || sessionEpoch == 0 || floor <= 0 || wireSessionId == Guid.Empty)
-            { ClearAuthoredAudioTransport(); return false; }
-            if (!IsClient && CaptureAuthoredAudioOrigin().plugin == null)
-            { ClearAuthoredAudioTransport(); return false; }
+                || sessionEpoch == 0 || floor <= 0 || wireSessionId == Guid.Empty
+                || (!IsClient && CaptureAuthoredAudioOrigin().plugin == null))
+            {
+                if (authoredAudioDeliveryScopeSet || authoredAudioUplinkScopeSet) ClearAuthoredAudioTransport();
+                else
+                {
+                    authoredAudioDeliveryNeedsBaseline = true;
+                    DrainAuthoredAudioPlaybackCleanup();
+                }
+                return false;
+            }
             if (authoredAudioDeliveryScopeSet && (authoredAudioDeliveryClient != IsClient
                 || authoredAudioDeliveryWire != wireSessionId || authoredAudioDeliveryEpoch != sessionEpoch
                 || authoredAudioDeliveryFloor != floor || (IsClient && !authoredAudioDeliveryHost.Equals(manualPeer))
@@ -361,16 +368,22 @@ namespace EtgMultiplayer
             foreach (AuthoredAudioPeerDelivery peer in authoredAudioSendPeers)
                 for (int i = 0; i < 8; i++)
                 {
-                    ulong sequence; byte[] packet;
-                    if (!peer.sender.TryBorrowSend(now, out sequence, out packet)) break;
-                    SendResult result = TrySendWorldPacketToPeer(packet, peer.connection.handle);
+                    if (!TryFlushAuthoredAudioPacket(peer.sender, peer.connection.handle, now)) break;
                     if (!EnsureAuthoredAudioDeliveryScope() || IsClient
                         || !object.ReferenceEquals(scope, authoredAudioDeliveryLease)) return;
                     Peer current;
                     if (!peers.TryGetValue(peer.connection.handle, out current)
                         || !object.ReferenceEquals(current, peer.connection)) break;
-                    peer.sender.Sent(sequence, now, result == SendResult.Sent);
                 }
+        }
+        private bool TryFlushAuthoredAudioPacket(AuthoredAudioDeliverySender sender, PeerHandle target, float now)
+        {
+            ulong sequence; byte[] packet;
+            if (!sender.TryBeginSend(now, out sequence, out packet)) return false;
+            bool sent = false;
+            try { sent = TrySendWorldPacketToPeer(packet, target) == SendResult.Sent; }
+            finally { sender.Sent(sequence, now, sent); }
+            return true;
         }
         private void TickAuthoredAudioEmitterLifecycle(AuthoredAudioPeerDelivery peer)
         {
@@ -564,19 +577,33 @@ namespace EtgMultiplayer
         private void HandleAuthoredAudioDelivery(byte[] packet)
         {
             if (!IsClient || !EnsureAuthoredAudioDeliveryScope()) return;
-            byte[] ack;
+            ulong sequence;
             ulong oldStream = authoredAudioInbox.Stream;
             object scope = authoredAudioDeliveryLease;
-            if (authoredAudioInbox.Receive(packet, ProtocolRevision, out ack))
+            if (authoredAudioInbox.ReceiveSequence(packet, ProtocolRevision, out sequence))
             {
                 ulong acceptedStream = authoredAudioInbox.Stream;
                 if (oldStream != authoredAudioInbox.Stream) ClearAuthoredAudioPlayback();
                 if (EnsureAuthoredAudioDeliveryScope() && IsClient
                     && object.ReferenceEquals(scope, authoredAudioDeliveryLease)
                     && acceptedStream == authoredAudioInbox.Stream)
-                    TrySendWorldPacketToPeer(ack, manualPeer);
+                    TrySendAuthoredAudioAck(authoredAudioInbox, sequence, manualPeer);
             }
             authoredAudioDeliveryNeedsBaseline |= authoredAudioInbox.NeedsBaseline;
+        }
+        private void TrySendAuthoredAudioAck(AuthoredAudioDeliveryInbox inbox, ulong sequence, PeerHandle target)
+        {
+            int frame = Time.frameCount;
+            if (!inbox.TryMarkAck(frame, sequence)) return;
+            ulong stream = inbox.Stream;
+            object scope = authoredAudioDeliveryLease;
+            bool sent = false;
+            try { sent = TrySendWorldPacketToPeer(inbox.BuildAck(sequence, ProtocolRevision), target) == SendResult.Sent; }
+            finally
+            {
+                if (!sent && object.ReferenceEquals(scope, authoredAudioDeliveryLease))
+                    inbox.UnmarkAck(stream, frame, sequence);
+            }
         }
         private void HandleAuthoredAudioDeliveryAck(byte[] packet, Peer connection)
         {
@@ -741,13 +768,11 @@ namespace EtgMultiplayer
         private void FlushAuthoredAudioUplinkSender(int budget)
         {
             float now = Time.realtimeSinceStartup;
+            AuthoredAudioDeliverySender sender = authoredAudioUplinkSender;
             for (int i = 0; i < budget; i++)
             {
-                ulong sequence; byte[] packet;
-                if (!authoredAudioUplinkSender.TryBorrowSend(now, out sequence, out packet)) break;
-                SendResult result = TrySendWorldPacketToPeer(packet, authoredAudioUplinkHost);
-                if (!EnsureAuthoredAudioUplinkScope()) return;
-                authoredAudioUplinkSender.Sent(sequence, now, result == SendResult.Sent);
+                if (!TryFlushAuthoredAudioPacket(sender, authoredAudioUplinkHost, now)) break;
+                if (!EnsureAuthoredAudioUplinkScope() || !object.ReferenceEquals(sender, authoredAudioUplinkSender)) return;
             }
         }
         private void HandleAuthoredAudioUplinkAck(byte[] packet)
@@ -785,15 +810,21 @@ namespace EtgMultiplayer
                 authoredAudioDeliveryNeedsBaseline = true;
             }
             ulong oldStream = endpoint.inbox.Stream;
-            byte[] ack;
-            if (endpoint.inbox.Receive(packet, ProtocolRevision, out ack))
+            ulong sequence;
+            if (endpoint.inbox.ReceiveSequence(packet, ProtocolRevision, out sequence))
             {
-                if (oldStream != endpoint.inbox.Stream)
+                ulong acceptedStream = endpoint.inbox.Stream;
+                if (oldStream != acceptedStream)
                 {
                     endpoint.relayed.Clear();
                     ClearAuthoredAudioUplinkLane(endpoint.lane);
+                    AuthoredAudioUplinkEndpoint current;
+                    Peer peer;
+                    if (!EnsureAuthoredAudioDeliveryScope() || IsClient || acceptedStream != endpoint.inbox.Stream
+                        || !authoredAudioUplinks.TryGetValue(connection.handle, out current) || !object.ReferenceEquals(current, endpoint)
+                        || !peers.TryGetValue(connection.handle, out peer) || !object.ReferenceEquals(peer, connection)) return;
                 }
-                if (ack != null) TrySendWorldPacketToPeer(ack, connection.handle);
+                TrySendAuthoredAudioAck(endpoint.inbox, sequence, connection.handle);
             }
             authoredAudioDeliveryNeedsBaseline |= endpoint.inbox.NeedsBaseline;
         }

@@ -3193,6 +3193,7 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<int, EnemyState> existing in enemyStates)
                     if (existing.Value.actor == actor && existing.Value.floor == hostFloorCounter)
                     {
+                        TrackHostBossCandidate(existing.Key, existing.Value);
                         BroadcastWorldPacket(BuildEnemyDefinition(existing.Key, existing.Value));
                         return;
                     }
@@ -3218,6 +3219,7 @@ namespace EtgMultiplayer
                 int id = wireId;
                 st.wireId = wireId;
                 enemyStates[id] = st;
+                TrackHostBossCandidate(id, st);
                 NoteTransmogrifySpawnedEnemy(id, guid);
                 ObserveEnemyShooter(actor);
                 BroadcastWorldPacket(BuildEnemyDefinition(id, st));
@@ -4452,7 +4454,14 @@ namespace EtgMultiplayer
                     continue;
                 }
                 bool dead = false;
-                try { dead = (a.healthHaver != null && a.healthHaver.IsDead); } catch { dead = true; }
+                try
+                {
+                    HealthHaver health = a.healthHaver;
+                    dead = health != null && health.IsDead;
+                    if (!dead && health != null && health.HasHealthBar && !hostBossCandidates.ContainsKey(kv.Key))
+                        TrackHostBossState(kv.Key, kv.Value);
+                }
+                catch { dead = true; }
                 if (dead)
                 {
                     // #205/#212：这一具的同步终局（`HealthHaver.FinalizeDeath`）已经在本帧扫描之前
@@ -4518,6 +4527,7 @@ namespace EtgMultiplayer
                 if (enemyStates.TryGetValue(removeIds[i], out removed) && !string.IsNullOrEmpty(removed.guid))
                     RememberDeadEnemyGuid(removeIds[i], removed.guid);
                 enemyStates.Remove(removeIds[i]);
+                RemoveHostBossCandidate(removeIds[i]);
             }
 
             // [6]=count, then 3B/entry: 2B id + 1B flags (bit0 = manual

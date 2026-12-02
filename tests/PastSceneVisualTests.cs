@@ -11,7 +11,16 @@ namespace UnityEngine
         public static void Destroy(Object value) { if (value != null) value.Destroyed = true; }
         public static void DestroyImmediate(Object value) { Destroy(value); }
         public int GetInstanceID() { return GetHashCode(); }
-        public static T[] FindObjectsOfType<T>() { return new T[0]; }
+        internal static class SceneQuery<T>
+        {
+            internal static T[] Results = new T[0];
+            internal static int Calls;
+        }
+        public static T[] FindObjectsOfType<T>()
+        {
+            SceneQuery<T>.Calls++;
+            return SceneQuery<T>.Results;
+        }
         public static T FindObjectOfType<T>() { return default(T); }
         // Unity 的 pseudo-null：销毁后的对象与 null 相等。产品里 `root != null` 靠的就是这条语义，
         // 桩不实现它，「销毁后能否重建」就测不出来。
@@ -65,7 +74,14 @@ namespace UnityEngine
     public class Component : Object
     {
         public GameObject gameObject;
-        public Transform transform { get { return gameObject.transform; } }
+        public Transform transform
+        {
+            get
+            {
+                if (this == null) throw new InvalidOperationException("Destroyed component has no native transform.");
+                return gameObject.transform;
+            }
+        }
         public T GetComponent<T>() where T : Component { return gameObject.GetComponent<T>(); }
     }
     public class Transform : Component

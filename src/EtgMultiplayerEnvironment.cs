@@ -68,6 +68,8 @@ namespace EtgMultiplayer
             public byte lastStatus;
             public float lastPublished;
             public bool terminalTrigger;
+            public DraGunRoomPlaceable waitingDragunBridge;
+            public float dragunBridgeDiscoveryAt;
             public byte chestCarrySlot;
             public uint chestCarryToken;
             public bool chestCarryApplied;
@@ -305,8 +307,11 @@ namespace EtgMultiplayer
             public uint epoch;
             public uint connectionGeneration;
             public float receivedAt;
+            public float trapRetryAt;
+            public byte trapAck;
             public PeerHandle source;
         }
+        private PendingEnvironmentRequest resolvingEnvironmentTrap;
         // Per-connection queues drained in a rotating order: a client that
         // floods requests cannot push another client's work behind its own
         // backlog (plan 7.1/7.2; review P2-12).
@@ -439,6 +444,7 @@ namespace EtgMultiplayer
                         || request.packet[25] == CrestDoorWire.EnvironmentKind
                         || request.packet[25] == RatTrapdoorWire.EnvironmentKind
                         || request.packet[24] == EnvironmentHangingRequest
+                        || request.packet[24] == EnvironmentTrapRequest
                         || request.personalVariant != null
                         || request.packet[24] == EnvironmentTruthChestUnsealed) && queue.connection != null)
                         queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
@@ -556,6 +562,16 @@ namespace EtgMultiplayer
                     byte answer = ApplyNpcPersonalVariant(request.personalVariant, queue.connection.participantId);
                     queue.connection.environmentLedger.Update(request.txn, answer);
                     SendEnvironmentAck(request.source, answer, request.txn, request.personalVariant.source, 0f);
+                }
+                else if (request.packet[24] == EnvironmentTrapRequest)
+                {
+                    if (!TryApplyQueuedEnvironmentTrapRequest(request, queue.connection.environmentLedger))
+                    {
+                        queue.requests.Enqueue(request);
+                        pendingHostEnvironmentCount++;
+                        queue.connection.environmentInFlight++;
+                        continue;
+                    }
                 }
                 else ApplyEnvironmentRequest(request.packet, request.slot, request.txn, request.source);
                 // The native Break()/damage is 5-8ms and runs here, not in the pump:
@@ -936,6 +952,15 @@ namespace EtgMultiplayer
             if (pathingTrapDamage != null)
                 harmony.Patch(pathingTrapDamage,
                     prefix: new HarmonyMethod(hooks.GetMethod("PathingTrapDamageRescueGuardPrefix")));
+
+            HarmonyMethod registerFloorTrap = new HarmonyMethod(hooks.GetMethod("FloorTrapStartedPostfix"));
+            foreach (Type trapType in new[] { typeof(BasicTrapController), typeof(HangingObjectController),
+                typeof(ForgeCrushDoorController), typeof(MineCartSwitch), typeof(ForgeFlamePipeController),
+                typeof(BrazierController), typeof(AlarmMushroom) })
+            {
+                MethodInfo start = AccessTools.DeclaredMethod(trapType, "Start");
+                if (start != null) harmony.Patch(start, postfix: registerFloorTrap);
+            }
 
             MethodInfo mineCartSwitchCollision = AccessTools.Method(typeof(MineCartSwitch), "HandleRigidbodyCollision",
                 new Type[] { typeof(CollisionData) });
@@ -2724,6 +2749,7 @@ namespace EtgMultiplayer
             environmentRequestsDeferred++;
             connection.environmentInFlight++;
             ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest || blockner || bigShotgun || crest || ratTrapdoor || hanging
+                || status == EnvironmentTrapRequest
                 ? EnvironmentAckBusy : EnvironmentAckApplied);
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;
@@ -2774,6 +2800,13 @@ namespace EtgMultiplayer
         private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied)
         {
             if (source.IsValid == false) return;
+            PendingEnvironmentRequest request = resolvingEnvironmentTrap;
+            if (request != null && request.txn == txn && request.source.Equals(source))
+            {
+                if (status == EnvironmentAckBusy && !(Time.unscaledTime < request.receivedAt + EnvironmentRequestTotalTimeout))
+                    status = EnvironmentAckUnknown;
+                request.trapAck = status;
+            }
             byte[] packet = new byte[EnvironmentPacketSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgEnvironmentAck;
@@ -2837,20 +2870,57 @@ namespace EtgMultiplayer
             SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
         }
 
+        private bool TryApplyQueuedEnvironmentTrapRequest(PendingEnvironmentRequest request, EnvironmentTransactionLedger ledger)
+        {
+            float now = Time.unscaledTime;
+            if (now < request.trapRetryAt) return false;
+            float deadline = request.receivedAt + EnvironmentRequestTotalTimeout;
+            byte[] packet = request.packet;
+            int id = BitConverter.ToInt32(packet, 8);
+            environmentActorSlot = request.slot;
+            environmentActorExpiresAt = now + 4f;
+            PendingEnvironmentRequest previous = resolvingEnvironmentTrap;
+            request.trapAck = EnvironmentAckBusy;
+            resolvingEnvironmentTrap = request;
+            try
+            {
+                ApplyEnvironmentTrapRequest(id, request.slot, request.txn, request.source,
+                    new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)),
+                    packet[EnvironmentFlipDirectionOffset], packet, now < deadline);
+            }
+            finally { resolvingEnvironmentTrap = previous; }
+            if (request.trapAck == EnvironmentAckBusy)
+            {
+                if (now < deadline)
+                {
+                    request.trapRetryAt = Math.Min(deadline, trapIndexRefreshAt > now ? trapIndexRefreshAt : now + TrapIndexRefreshSeconds);
+                    return false;
+                }
+                request.trapAck = EnvironmentAckUnknown;
+                SendEnvironmentAck(request.source, request.trapAck, request.txn, id, 0f);
+            }
+            ledger.Update(request.txn, request.trapAck);
+            return true;
+        }
+
         // Host side: a client stepped on (or shot, or rolled through) a trap.  The trap's own
         // *damage* stays local to whichever end it happens on; what the authority owns here is the
         // shared visual state, so every end shows the same trap at the same moment.
-        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
+        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position,
+            byte direction, byte[] packet, bool retryOnIndexMiss)
         {
-            BasicTrapController trap = FindTrap(id, position);
-            ForgeCrushDoorController crushDoor = trap == null ? FindCrushDoor(id, position) : null;
-            MineCartSwitch mineSwitch = (trap == null && crushDoor == null) ? FindMineCartSwitch(id, position) : null;
+            float lookupRefreshAt = trapIndexRefreshAt;
+            bool wakeSleeping = MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(!IsClient && hosting, sessionStarted, false);
+            BasicTrapController trap = FindFloorTrap(cachedBasicTraps, id, position, wakeSleeping, lookupRefreshAt);
+            ForgeCrushDoorController crushDoor = trap == null ? FindFloorTrap(cachedCrushDoors, id, position, wakeSleeping, lookupRefreshAt) : null;
+            MineCartSwitch mineSwitch = (trap == null && crushDoor == null)
+                ? FindFloorTrap(cachedMineCartSwitches, id, position, wakeSleeping, lookupRefreshAt) : null;
             ForgeFlamePipeController flamePipe = (trap == null && crushDoor == null && mineSwitch == null)
-                ? FindFlamePipe(id, position) : null;
+                ? FindFloorTrap(cachedFlamePipes, id, position, wakeSleeping, lookupRefreshAt) : null;
             BrazierController brazier = (trap == null && crushDoor == null && mineSwitch == null && flamePipe == null)
-                ? FindBrazier(id, position) : null;
+                ? FindFloorTrap(cachedBraziers, id, position, wakeSleeping, lookupRefreshAt) : null;
             AlarmMushroom alarm = (trap == null && crushDoor == null && mineSwitch == null && flamePipe == null && brazier == null)
-                ? FindAlarmMushroom(id, position) : null;
+                ? FindFloorTrap(cachedAlarmMushrooms, id, position, wakeSleeping, lookupRefreshAt) : null;
             SimpleSecretRoomTrigger secretSwitch = (trap == null && crushDoor == null && mineSwitch == null
                 && flamePipe == null && brazier == null && alarm == null) ? FindSimpleSecretSwitch(id, position) : null;
             InteractableDoorController interactableDoor = (trap == null && crushDoor == null && mineSwitch == null
@@ -2865,8 +2935,9 @@ namespace EtgMultiplayer
                 ?? (Component)interactableDoor ?? bridge;
             if (target == null)
             {
-                // Not in this world (wrong room, or already gone): answer terminally so the
-                // requester's retry loop stops instead of timing out.
+                EnvironmentState known;
+                if (retryOnIndexMiss && lookupRefreshAt == trapIndexRefreshAt && trapIndexDungeon != null
+                    && (!environmentStates.TryGetValue(id, out known) || !known.destroyed)) return;
                 ReplyEnvironmentTerminalState(id, txn, source);
                 return;
             }
@@ -3099,122 +3170,206 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static readonly TrapLookupCache<HangingObjectController> cachedHangingTraps =
-            new TrapLookupCache<HangingObjectController>();
-        private static readonly TrapLookupCache<BasicTrapController> cachedBasicTraps =
-            new TrapLookupCache<BasicTrapController>();
-        private static readonly TrapLookupCache<ForgeCrushDoorController> cachedCrushDoors =
-            new TrapLookupCache<ForgeCrushDoorController>();
-        private static readonly TrapLookupCache<ForgeFlamePipeController> cachedFlamePipes =
-            new TrapLookupCache<ForgeFlamePipeController>();
-        private static readonly TrapLookupCache<BrazierController> cachedBraziers =
-            new TrapLookupCache<BrazierController>();
+        private sealed class FloorTrapTargets<T> where T : Component
+        {
+            private struct Entry
+            {
+                public T item;
+                public int previous;
+                public Vector3 position;
+            }
+
+            private readonly Dictionary<int, int> byId = new Dictionary<int, int>();
+            private readonly List<Entry> entries = new List<Entry>();
+            private readonly bool allowNearest;
+            private readonly bool preferFirstExact;
+
+            public FloorTrapTargets(bool allowNearest, bool preferFirstExact = false)
+            {
+                this.allowNearest = allowNearest;
+                this.preferFirstExact = preferFirstExact;
+            }
+
+            public void Clear()
+            {
+                byId.Clear();
+                entries.Clear();
+            }
+
+            public void Add(T item)
+            {
+                int id = EnvironmentId(EnvironmentTrap, item);
+                int previous;
+                byId.TryGetValue(id, out previous);
+                for (int index = previous; index != 0; index = entries[index - 1].previous)
+                    if (ReferenceEquals(entries[index - 1].item, item)) return;
+                entries.Add(new Entry { item = item, previous = previous, position = item.transform.position });
+                byId[id] = entries.Count;
+            }
+
+            public bool ContainsId(int id) { return byId.ContainsKey(id); }
+
+            private static Transform LiveTransform(T item, bool active)
+            {
+                return item != null && item.gameObject.activeInHierarchy == active ? item.transform : null;
+            }
+
+            public T FindExact(int id, Vector2 position, bool active)
+            {
+                int index;
+                if (!byId.TryGetValue(id, out index)) return null;
+                T match = null;
+                while (index != 0)
+                {
+                    Entry entry = entries[index - 1];
+                    index = entry.previous;
+                    Transform transform = LiveTransform(entry.item, active);
+                    if (transform == null) continue;
+                    Vector3 current = transform.position;
+                    if ((!allowNearest && ((Vector2)current - position).sqrMagnitude > 64f)
+                        || ((current.x != entry.position.x || current.y != entry.position.y || current.z != entry.position.z)
+                            && EnvironmentId(EnvironmentTrap, entry.item) != id)) continue;
+                    if (match == null || (preferFirstExact || !active ? entry.item.GetInstanceID() < match.GetInstanceID()
+                        : entry.item.GetInstanceID() > match.GetInstanceID())) match = entry.item;
+                }
+                return match;
+            }
+
+            public T FindNearest(Vector2 position, bool active)
+            {
+                if (!allowNearest) return null;
+                T nearest = null;
+                float best = 4f;
+                foreach (Entry entry in entries)
+                {
+                    Transform transform = LiveTransform(entry.item, active);
+                    if (transform == null) continue;
+                    float distance = ((Vector2)transform.position - position).sqrMagnitude;
+                    if (distance < best || (distance == best && (nearest == null || entry.item.GetInstanceID() > nearest.GetInstanceID())))
+                    {
+                        best = distance;
+                        nearest = entry.item;
+                    }
+                }
+                return nearest;
+            }
+        }
+
+        private const float TrapIndexRefreshSeconds = 0.5f;
+        private static Dungeon trapIndexDungeon;
+        private static float trapIndexRefreshAt;
+        private static readonly List<GameObject> trapIndexRoots = new List<GameObject>();
+        private static readonly List<BraveBehaviour> trapIndexScratch = new List<BraveBehaviour>();
+        private static readonly FloorTrapTargets<HangingObjectController> cachedHangingTraps =
+            new FloorTrapTargets<HangingObjectController>(false);
+        private static readonly FloorTrapTargets<BasicTrapController> cachedBasicTraps =
+            new FloorTrapTargets<BasicTrapController>(false);
+        private static readonly FloorTrapTargets<ForgeCrushDoorController> cachedCrushDoors =
+            new FloorTrapTargets<ForgeCrushDoorController>(true);
+        private static readonly FloorTrapTargets<MineCartSwitch> cachedMineCartSwitches =
+            new FloorTrapTargets<MineCartSwitch>(true, true);
+        private static readonly FloorTrapTargets<ForgeFlamePipeController> cachedFlamePipes =
+            new FloorTrapTargets<ForgeFlamePipeController>(true);
+        private static readonly FloorTrapTargets<BrazierController> cachedBraziers =
+            new FloorTrapTargets<BrazierController>(true);
+        private static readonly FloorTrapTargets<AlarmMushroom> cachedAlarmMushrooms =
+            new FloorTrapTargets<AlarmMushroom>(true, true);
 
         private static void ClearTrapLookupCaches()
         {
+            trapIndexDungeon = null;
+            trapIndexRefreshAt = 0f;
             cachedHangingTraps.Clear();
             cachedBasicTraps.Clear();
             cachedCrushDoors.Clear();
+            cachedMineCartSwitches.Clear();
             cachedFlamePipes.Clear();
             cachedBraziers.Clear();
+            cachedAlarmMushrooms.Clear();
+        }
+
+        private static void RebuildTrapLookupCaches(Dungeon dungeon, float now)
+        {
+            ClearTrapLookupCaches();
+            trapIndexDungeon = dungeon;
+            trapIndexRefreshAt = now + TrapIndexRefreshSeconds;
+            dungeon.gameObject.scene.GetRootGameObjects(trapIndexRoots);
+            foreach (GameObject root in trapIndexRoots)
+            {
+                root.GetComponentsInChildren(true, trapIndexScratch);
+                foreach (BraveBehaviour item in trapIndexScratch) IndexFloorTrap(item);
+            }
+            trapIndexScratch.Clear();
+            trapIndexRoots.Clear();
+        }
+
+        public static void FloorTrapStartedPostfix(BraveBehaviour __instance)
+        {
+            if (trapIndexDungeon != null && GameManager.HasInstance && GameManager.Instance.Dungeon == trapIndexDungeon
+                && __instance.gameObject.scene == trapIndexDungeon.gameObject.scene) IndexFloorTrap(__instance);
+        }
+
+        private static void IndexFloorTrap(BraveBehaviour item)
+        {
+            if (item == null || item.transform == null) return;
+            if (item is BasicTrapController) cachedBasicTraps.Add((BasicTrapController)item);
+            else if (item is HangingObjectController) cachedHangingTraps.Add((HangingObjectController)item);
+            else if (item is ForgeCrushDoorController) cachedCrushDoors.Add((ForgeCrushDoorController)item);
+            else if (item is MineCartSwitch) cachedMineCartSwitches.Add((MineCartSwitch)item);
+            else if (item is ForgeFlamePipeController) cachedFlamePipes.Add((ForgeFlamePipeController)item);
+            else if (item is BrazierController) cachedBraziers.Add((BrazierController)item);
+            else if (item is AlarmMushroom) cachedAlarmMushrooms.Add((AlarmMushroom)item);
+        }
+
+        private static bool IsFloorTrapIdIndexed(int id)
+        {
+            return cachedBasicTraps.ContainsId(id) || cachedHangingTraps.ContainsId(id)
+                || cachedCrushDoors.ContainsId(id) || cachedMineCartSwitches.ContainsId(id)
+                || cachedFlamePipes.ContainsId(id) || cachedBraziers.ContainsId(id) || cachedAlarmMushrooms.ContainsId(id);
+        }
+
+        private static T FindFloorTrap<T>(FloorTrapTargets<T> targets, int id, Vector2 position, bool wakeSleeping,
+            float lookupRefreshAt = float.NaN)
+            where T : Component
+        {
+            Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
+            if (dungeon == null) return null;
+            if (float.IsNaN(lookupRefreshAt)) lookupRefreshAt = trapIndexRefreshAt;
+            if (trapIndexDungeon != dungeon) RebuildTrapLookupCaches(dungeon, Time.unscaledTime);
+            T match = targets.FindExact(id, position, true);
+            if (match != null) return match;
+            float now = Time.unscaledTime;
+            if (now >= trapIndexRefreshAt)
+            {
+                RebuildTrapLookupCaches(dungeon, now);
+                match = targets.FindExact(id, position, true);
+                if (match != null) return match;
+            }
+            if (wakeSleeping) match = targets.FindExact(id, position, false);
+            if (match == null && lookupRefreshAt != trapIndexRefreshAt && !IsFloorTrapIdIndexed(id))
+            {
+                match = targets.FindNearest(position, true);
+                if (match != null) return match;
+                if (wakeSleeping) match = targets.FindNearest(position, false);
+            }
+            if (match != null)
+                Instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(match, dungeon), match.transform);
+            return match;
         }
 
         private static HangingObjectController FindHanging(int id, Vector2 position)
         {
-            cachedHangingTraps.SyncDungeon(GameManager.HasInstance ? GameManager.Instance.Dungeon : null);
-            HangingObjectController cached;
-            if (cachedHangingTraps.TryGetCached(id, out cached))
-            {
-                if (cached != null && cached.transform != null)
-                {
-                    if (((Vector2)cached.transform.position - position).sqrMagnitude <= 64f) return cached;
-                }
-                else cachedHangingTraps.Remove(id);
-            }
-            if (!cachedHangingTraps.ShouldRebuild(Time.unscaledTime)) return null;
-            cachedHangingTraps.BeginRebuild(Time.unscaledTime);
-            HangingObjectController match = null;
-            HangingObjectController[] all = UnityEngine.Object.FindObjectsOfType<HangingObjectController>();
-            for (int i = 0; i < all.Length; i++)
-            {
-                HangingObjectController hanging = all[i];
-                if (hanging == null || hanging.transform == null) continue;
-                int hid = EnvironmentId(EnvironmentTrap, hanging);
-                cachedHangingTraps.AddRebuilt(hid, hanging);
-                if (hid == id && ((Vector2)hanging.transform.position - position).sqrMagnitude <= 64f)
-                    match = hanging;
-            }
-            return match;
+            return FindFloorTrap(cachedHangingTraps, id, position, false);
         }
 
         private static BasicTrapController FindTrap(int id, Vector2 position)
         {
-            cachedBasicTraps.SyncDungeon(GameManager.HasInstance ? GameManager.Instance.Dungeon : null);
-            BasicTrapController cached;
-            if (cachedBasicTraps.TryGetCached(id, out cached))
-            {
-                if (cached != null && cached.transform != null)
-                {
-                    if (((Vector2)cached.transform.position - position).sqrMagnitude <= 64f) return cached;
-                }
-                else cachedBasicTraps.Remove(id);
-            }
-            if (!cachedBasicTraps.ShouldRebuild(Time.unscaledTime)) return null;
-            cachedBasicTraps.BeginRebuild(Time.unscaledTime);
-            BasicTrapController match = null;
-            BasicTrapController[] all = UnityEngine.Object.FindObjectsOfType<BasicTrapController>();
-            for (int i = 0; i < all.Length; i++)
-            {
-                BasicTrapController trap = all[i];
-                if (trap == null || trap.transform == null) continue;
-                int tid = EnvironmentId(EnvironmentTrap, trap);
-                cachedBasicTraps.AddRebuilt(tid, trap);
-                if (tid == id && ((Vector2)trap.transform.position - position).sqrMagnitude <= 64f)
-                    match = trap;
-            }
-            return match;
+            return FindFloorTrap(cachedBasicTraps, id, position, false);
         }
 
-        private static ForgeCrushDoorController FindCrushDoor(int id, Vector2 position)
+        private static ForgeCrushDoorController FindCrushDoor(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            cachedCrushDoors.SyncDungeon(GameManager.HasInstance ? GameManager.Instance.Dungeon : null);
-            ForgeCrushDoorController cached;
-            if (cachedCrushDoors.TryGetCached(id, out cached))
-            {
-                if (cached != null && cached.transform != null) return cached;
-                cachedCrushDoors.Remove(id);
-            }
-            if (cachedCrushDoors.ShouldRebuild(Time.unscaledTime))
-            {
-                cachedCrushDoors.BeginRebuild(Time.unscaledTime);
-                ForgeCrushDoorController exact = null;
-                ForgeCrushDoorController nearest = null;
-                float best = 4f;
-                ForgeCrushDoorController[] all = UnityEngine.Object.FindObjectsOfType<ForgeCrushDoorController>();
-                for (int i = 0; i < all.Length; i++)
-                {
-                    ForgeCrushDoorController door = all[i];
-                    if (door == null || door.transform == null) continue;
-                    int did = EnvironmentId(EnvironmentTrap, door);
-                    cachedCrushDoors.AddRebuilt(did, door);
-                    if (did == id) exact = door;
-                    if (exact == null)
-                    {
-                        float sq = ((Vector2)door.transform.position - position).sqrMagnitude;
-                        if (sq <= best) { best = sq; nearest = door; }
-                    }
-                }
-                return exact ?? nearest;
-            }
-            ForgeCrushDoorController fallbackNearest = null;
-            float fallbackBest = 4f;
-            foreach (ForgeCrushDoorController door in cachedCrushDoors.Values)
-            {
-                if (door == null || door.transform == null) continue;
-                float sq = ((Vector2)door.transform.position - position).sqrMagnitude;
-                if (sq <= fallbackBest) { fallbackBest = sq; fallbackNearest = door; }
-            }
-            return fallbackNearest;
+            return FindFloorTrap(cachedCrushDoors, id, position, false, lookupRefreshAt);
         }
 
         private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger sw)
@@ -3284,18 +3439,9 @@ namespace EtgMultiplayer
             PublishEnvironmentState(state, EnvironmentTriggered, action);
         }
 
-        private static AlarmMushroom FindAlarmMushroom(int id, Vector2 position)
+        private static AlarmMushroom FindAlarmMushroom(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            AlarmMushroom nearest = null;
-            float best = 4f;
-            foreach (AlarmMushroom mushroom in UnityEngine.Object.FindObjectsOfType<AlarmMushroom>())
-            {
-                if (mushroom == null || mushroom.transform == null) continue;
-                if (EnvironmentId(EnvironmentTrap, mushroom) == id) return mushroom;
-                float sq = ((Vector2)mushroom.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = mushroom; }
-            }
-            return nearest;
+            return FindFloorTrap(cachedAlarmMushrooms, id, position, false, lookupRefreshAt);
         }
 
         private static bool TryStartHostAlarmMushroom(AlarmMushroom mushroom)
@@ -3634,46 +3780,9 @@ namespace EtgMultiplayer
             finally { replayingTrap = false; }
         }
 
-        private static ForgeFlamePipeController FindFlamePipe(int id, Vector2 position)
+        private static ForgeFlamePipeController FindFlamePipe(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            cachedFlamePipes.SyncDungeon(GameManager.HasInstance ? GameManager.Instance.Dungeon : null);
-            ForgeFlamePipeController cached;
-            if (cachedFlamePipes.TryGetCached(id, out cached))
-            {
-                if (cached != null && cached.transform != null) return cached;
-                cachedFlamePipes.Remove(id);
-            }
-            if (cachedFlamePipes.ShouldRebuild(Time.unscaledTime))
-            {
-                cachedFlamePipes.BeginRebuild(Time.unscaledTime);
-                ForgeFlamePipeController exact = null;
-                ForgeFlamePipeController nearest = null;
-                float best = 4f;
-                ForgeFlamePipeController[] all = UnityEngine.Object.FindObjectsOfType<ForgeFlamePipeController>();
-                for (int i = 0; i < all.Length; i++)
-                {
-                    ForgeFlamePipeController pipe = all[i];
-                    if (pipe == null || pipe.transform == null) continue;
-                    int pid = EnvironmentId(EnvironmentTrap, pipe);
-                    cachedFlamePipes.AddRebuilt(pid, pipe);
-                    if (pid == id) exact = pipe;
-                    if (exact == null)
-                    {
-                        float sq = ((Vector2)pipe.transform.position - position).sqrMagnitude;
-                        if (sq <= best) { best = sq; nearest = pipe; }
-                    }
-                }
-                return exact ?? nearest;
-            }
-            ForgeFlamePipeController fallbackNearest = null;
-            float fallbackBest = 4f;
-            foreach (ForgeFlamePipeController pipe in cachedFlamePipes.Values)
-            {
-                if (pipe == null || pipe.transform == null) continue;
-                float sq = ((Vector2)pipe.transform.position - position).sqrMagnitude;
-                if (sq <= fallbackBest) { fallbackBest = sq; fallbackNearest = pipe; }
-            }
-            return fallbackNearest;
+            return FindFloorTrap(cachedFlamePipes, id, position, false, lookupRefreshAt);
         }
 
         private static bool TryBurstFlamePipe(ForgeFlamePipeController pipe)
@@ -3685,46 +3794,9 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static BrazierController FindBrazier(int id, Vector2 position)
+        private static BrazierController FindBrazier(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            cachedBraziers.SyncDungeon(GameManager.HasInstance ? GameManager.Instance.Dungeon : null);
-            BrazierController cached;
-            if (cachedBraziers.TryGetCached(id, out cached))
-            {
-                if (cached != null && cached.transform != null) return cached;
-                cachedBraziers.Remove(id);
-            }
-            if (cachedBraziers.ShouldRebuild(Time.unscaledTime))
-            {
-                cachedBraziers.BeginRebuild(Time.unscaledTime);
-                BrazierController exact = null;
-                BrazierController nearest = null;
-                float best = 4f;
-                BrazierController[] all = UnityEngine.Object.FindObjectsOfType<BrazierController>();
-                for (int i = 0; i < all.Length; i++)
-                {
-                    BrazierController brazier = all[i];
-                    if (brazier == null || brazier.transform == null) continue;
-                    int bid = EnvironmentId(EnvironmentTrap, brazier);
-                    cachedBraziers.AddRebuilt(bid, brazier);
-                    if (bid == id) exact = brazier;
-                    if (exact == null)
-                    {
-                        float sq = ((Vector2)brazier.transform.position - position).sqrMagnitude;
-                        if (sq <= best) { best = sq; nearest = brazier; }
-                    }
-                }
-                return exact ?? nearest;
-            }
-            BrazierController fallbackNearest = null;
-            float fallbackBest = 4f;
-            foreach (BrazierController brazier in cachedBraziers.Values)
-            {
-                if (brazier == null || brazier.transform == null) continue;
-                float sq = ((Vector2)brazier.transform.position - position).sqrMagnitude;
-                if (sq <= fallbackBest) { fallbackBest = sq; fallbackNearest = brazier; }
-            }
-            return fallbackNearest;
+            return FindFloorTrap(cachedBraziers, id, position, false, lookupRefreshAt);
         }
 
         private static bool ApplyBrazierFlip(BrazierController brazier, Vector2 dir, bool spawnGoop)
@@ -3789,18 +3861,9 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position)
+        private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            MineCartSwitch nearest = null;
-            float best = 4f;
-            foreach (MineCartSwitch sw in UnityEngine.Object.FindObjectsOfType<MineCartSwitch>())
-            {
-                if (sw == null || sw.transform == null) continue;
-                if (EnvironmentId(EnvironmentTrap, sw) == id) return sw;
-                float sq = ((Vector2)sw.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = sw; }
-            }
-            return nearest;
+            return FindFloorTrap(cachedMineCartSwitches, id, position, false, lookupRefreshAt);
         }
 
         private static bool ApplyMineCartSwitchRoomState(MineCartSwitch sw, bool useAlternate)
@@ -3918,11 +3981,6 @@ namespace EtgMultiplayer
                 ApplyEnvironmentFlipRequest(packet, id, slot, txn, source);
                 return;
             }
-            if (packet[24] == EnvironmentTrapRequest)
-            {
-                ApplyEnvironmentTrapRequest(id, slot, txn, source, position, packet[EnvironmentFlipDirectionOffset], packet);
-                return;
-            }
             if (kind == EnvironmentChest)
             {
                 if (IsChestCarrySourceTerminal(id))
@@ -4021,7 +4079,7 @@ namespace EtgMultiplayer
         // instead of the client retrying until the 5s deadline.  An id that
         // was never registered here gets a precise "unknown" ACK: the client
         // can then fail the request visibly instead of retrying blindly.
-        private void ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
+        private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
         {
             EnvironmentState state;
             if (environmentStates.TryGetValue(id, out state) && !state.destroyed)
@@ -4030,19 +4088,19 @@ namespace EtgMultiplayer
                 {
                     PublishEnvironmentState(state, state.lastStatus);
                     SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
-                    return;
+                    return EnvironmentAckTerminal;
                 }
                 environmentUnknownReplies++;
                 EnvironmentLogThrottled("unknown-reply", "Environment request for a non-terminal missing id=" + id);
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
-                return;
+                return EnvironmentAckUnknown;
             }
             if (state != null)
             {
                 environmentTerminalReplies++;
                 PublishEnvironmentState(state, EnvironmentBroken);
                 SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
-                return;
+                return EnvironmentAckTerminal;
             }
             // 第 26 轮：**索引显示这具对象在本机已碎/已销毁，但终态台账里没有它** —— 这正是
             // `EnvironmentRequestAnswersWithoutWork` 判"无需干活"的那条分支（indexed && IsBroken）。
@@ -4068,7 +4126,7 @@ namespace EtgMultiplayer
                     + " kind=" + synthesized.kind + " txn=" + txn + " revision=" + synthesized.revision);
                 PublishEnvironmentState(synthesized, EnvironmentBroken);
                 SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
-                return;
+                return EnvironmentAckTerminal;
             }
             // 第 26 轮（裁定 #15 的**保守选项 C**，不改任何权威解析语义、不改协议）：
             // 走到这里 = 主机**当前这一帧**既没有终态台账、也没在索引里找到这具对象
@@ -4083,6 +4141,7 @@ namespace EtgMultiplayer
             environmentResolveBusyReplies++;
             EnvironmentLogThrottled("resolve-busy", "Environment request for an id not resolvable this frame=" + id);
             SendEnvironmentAck(source, EnvironmentAckBusy, txn, id, 0f);
+            return EnvironmentAckBusy;
         }
 
         // 第 26 轮：与 `EnvironmentRequestAnswersWithoutWork` 的 (a) 分支同义 —— 索引里这具对象在本机已是终态
@@ -5267,6 +5326,11 @@ namespace EtgMultiplayer
             environmentStates[id] = state;
             if (kind == EnvironmentDragunBridge)
             {
+                if (old != null && old.kind == kind)
+                {
+                    state.waitingDragunBridge = old.waitingDragunBridge;
+                    state.dragunBridgeDiscoveryAt = old.dragunBridgeDiscoveryAt;
+                }
                 TryReplayDragunBridge(state);
                 return;
             }
@@ -5335,6 +5399,7 @@ namespace EtgMultiplayer
                 return TryReplayChestMimicTransformed(id, position);
             if (kind == EnvironmentTrap)
             {
+                float lookupRefreshAt = trapIndexRefreshAt;
                 BasicTrapController trap = FindTrap(id, position);
                 if (trap != null)
                 {
@@ -5359,19 +5424,19 @@ namespace EtgMultiplayer
                         + " hanging fall index=" + packet[EnvironmentFlipDirectionOffset]);
                     return true;
                 }
-                ForgeCrushDoorController crushDoor = FindCrushDoor(id, position);
+                ForgeCrushDoorController crushDoor = FindCrushDoor(id, position, lookupRefreshAt);
                 if (crushDoor != null)
                 {
                     try { replayingTrap = true; return TryStartCrushDoor(crushDoor); }
                     finally { replayingTrap = false; }
                 }
-                MineCartSwitch mineSwitch = FindMineCartSwitch(id, position);
+                MineCartSwitch mineSwitch = FindMineCartSwitch(id, position, lookupRefreshAt);
                 bool altState;
                 if (mineSwitch != null && TryDecodeMineCartSwitchDirection(packet[EnvironmentFlipDirectionOffset], out altState))
                     return ApplyMineCartSwitchRoomState(mineSwitch, altState);
-                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position);
+                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position, lookupRefreshAt);
                 if (flamePipe != null) return TryBurstFlamePipe(flamePipe);
-                BrazierController brazier = FindBrazier(id, position);
+                BrazierController brazier = FindBrazier(id, position, lookupRefreshAt);
                 bool brazierBreak;
                 float bx, by;
                 if (brazier != null && TryDecodeBrazierAction(packet[EnvironmentFlipDirectionOffset], out brazierBreak, out bx, out by))
@@ -5383,7 +5448,7 @@ namespace EtgMultiplayer
                     }
                     finally { replayingTrap = false; }
                 }
-                AlarmMushroom alarm = FindAlarmMushroom(id, position);
+                AlarmMushroom alarm = FindAlarmMushroom(id, position, lookupRefreshAt);
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
                 SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);
                 if (secretSwitch != null) return ApplySimpleSecretSwitch(secretSwitch);

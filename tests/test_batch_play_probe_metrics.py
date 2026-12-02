@@ -136,6 +136,16 @@ class BatchPlayProbeMetricsTests(unittest.TestCase):
                 self.assertEqual(METRICS.compare(invalid, baseline)[role]["status"], "UNCOVERED")
                 self.assertEqual(invalid["roles"][role]["combatLoad"]["firstInvalidFrame"], FIRST + 40)
 
+    def test_fixed_frame_log_coverage(self):
+        path = self.fixture("exceptions", short=True)
+        for role in ("A", "B"):
+            (path / role / "realplay.log").write_text("capture started\n", encoding="utf-8")
+        (path / "B" / "player.log").write_text("UnityException: fixture record\n", encoding="utf-8")
+        roles = METRICS.analyze_run(path)["roles"]
+        self.assertIsNone(roles["A"]["diagnostics"]["totalExceptionRecords"])
+        self.assertEqual(roles["B"]["diagnostics"]["totalExceptionRecords"], 1)
+        self.assertIn("windowMissing", roles["B"])
+
     def combat_fixture(self, name, *, fallback=False, terminal=True, missing_alloc=False):
         run = self.fixture(name, failure="PROBE_FAILED A: elevator boarding on foot")
         if not terminal:

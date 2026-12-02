@@ -75,6 +75,7 @@ partial class EtgMultiplayerPlugin {
     bool IsClient,hosting,sessionStarted=true,TransportReady=true,HasManualPeer=true; byte mySlot=2; int hostFloorCounter=3,myFloor=3,applyingEffectAttributionSlot;
     class Peer { public bool hasPos=true; public int floor=3; public Vector2 netPos=new Vector2(2,3); }
     struct PeerHandle {public bool IsValid;}
+    sealed class PendingEnvironmentRequest { public uint txn; public PeerHandle source; public float receivedAt; public byte trapAck; }
     class EnemyState {public int floor=3; public AIActor actor;}
     PeerHandle manualPeer=new PeerHandle{IsValid=true}; Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>(); Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
     CompatPickupWireMap pickupWireMap; List<PickupObject> db; byte[] last; static FieldInfo DirectionalIsDoingBarrageField; static FieldInfo OrbitalSynergyUpgradeActiveField=typeof(IounStoneOrbitalItem).GetField("m_synergyUpgradeActive"), GrappleModuleLastUserField=typeof(GrappleModule).GetField("m_lastUser"); static bool IsFinite(float f){return !float.IsNaN(f)&&!float.IsInfinity(f);} bool IsCoopDown(int slot){return false;}

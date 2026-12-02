@@ -38,8 +38,12 @@ function Get-Members([string]$FilePath, [string]$ClassName, [string[]]$Names) {
 
 $envMembers = Get-Members (Join-Path $source 'EtgMultiplayerEnvironment.cs') 'EtgMultiplayerPlugin' @(
     'IsRoomOrAdjacent',
+    'FloorTrapTargets', 'TrapIndexRefreshSeconds', 'trapIndexDungeon', 'trapIndexRefreshAt', 'trapIndexRoots', 'trapIndexScratch',
     'cachedHangingTraps', 'cachedBasicTraps', 'cachedCrushDoors', 'cachedFlamePipes', 'cachedBraziers',
-    'ClearTrapLookupCaches', 'FindHanging', 'FindTrap', 'FindCrushDoor', 'FindFlamePipe', 'FindBrazier'
+    'cachedMineCartSwitches', 'cachedAlarmMushrooms', 'RebuildTrapLookupCaches', 'FindFloorTrap', 'ApplyEnvironmentTrapRequest',
+    'FloorTrapStartedPostfix', 'IndexFloorTrap', 'IsFloorTrapIdIndexed',
+    'TryApplyQueuedEnvironmentTrapRequest', 'SendEnvironmentAck', 'resolvingEnvironmentTrap',
+    'ClearTrapLookupCaches', 'FindHanging', 'FindTrap', 'FindCrushDoor', 'FindFlamePipe', 'FindBrazier', 'FindMineCartSwitch', 'FindAlarmMushroom'
 )
 $pastMembers = Get-Members (Join-Path $source 'EtgMultiplayerPastScene.cs') 'EtgMultiplayerPlugin' @(
     'PastSceneSource'
@@ -59,6 +63,8 @@ $compileSources = @(
     (Join-Path $source 'EtgMultiplayerPastSceneWire.cs'),
     (Join-Path $source 'EtgMultiplayerProtocol.cs'),
     (Join-Path $source 'EtgMultiplayerReliableStream.cs'),
+    (Join-Path $source 'EtgMultiplayerTransactionLedger.cs'),
+    (Join-Path $PSScriptRoot 'EnvironmentTrapIndexTests.cs'),
     (Join-Path $PSScriptRoot 'Floor5PastPerfCacheTests.cs')
 )
 

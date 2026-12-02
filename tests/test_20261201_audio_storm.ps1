@@ -1,10 +1,11 @@
-param([Parameter(Mandatory)][string]$GameDirectory, [switch]$Stress, [string]$Only = '', [string]$OutputDirectory = '')
+param([Parameter(Mandatory)][string]$GameDirectory, [switch]$Stress, [string]$Only = '',
+    [string]$OutputDirectory = '', [string]$SourceDirectory = '', [switch]$AudioHotPathBaseline)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $project ('build/audio-20261201-' + [guid]::NewGuid().ToString('N')) }
 if (Test-Path -LiteralPath $out) { throw "AUDIO_OUTPUT_NOT_FRESH $out" }
 New-Item -ItemType Directory -Path $out | Out-Null
-$source = Join-Path $project 'src'
+$source = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { Join-Path $project 'src' }
 $hook = Join-Path $out 'ProductHook.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $hook -Members @{ 'EtgMultiplayerMod.cs' = @('EnemyEnableHook') }
 $hookText = [IO.File]::ReadAllText($hook)
@@ -27,6 +28,7 @@ $sources += @('Capture', 'Emitter', 'Quarantine', 'Listener', 'Order', 'Journal'
     'Playback', 'Lifecycle', 'Recovery', 'Residual', 'RelayEnd', 'ColdCapture', 'Child') |
     ForEach-Object { Join-Path $PSScriptRoot "AuthoredAudio$($_)Tests.cs" }
 $sources += Join-Path $PSScriptRoot 'AuthoredAudioPlaybackNativeFixture.cs'
+$sources += Join-Path $PSScriptRoot 'AuthoredAudioHotPath2097Tests.cs'
 $core = Join-Path $GameDirectory 'BepInEx/core'
 foreach ($name in @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll')) {
     Copy-Item -LiteralPath (Join-Path $core $name) -Destination $out
@@ -41,6 +43,7 @@ $exe = Join-Path $out 'AudioStorm20261201.exe'
 if ($LASTEXITCODE -ne 0) { throw "AUDIO_COMPILE_FAILED output=$out" }
 $runArgs = @()
 if ($Only) { $runArgs += "-only:$Only" }
+if ($AudioHotPathBaseline) { $runArgs += '-audio-hot-path-baseline' }
 & $exe @runArgs 2>&1 | Tee-Object -FilePath (Join-Path $out 'run.log') |
     Where-Object { "$_" -match '^(FAIL |SUMMARY |AUDIO_|PASS audio-(20261201|review2074|review2075|review2076))' }
 $testExit = $LASTEXITCODE
