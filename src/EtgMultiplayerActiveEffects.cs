@@ -372,6 +372,8 @@ namespace EtgMultiplayer
         // announced without re-deriving it.
         private string activeItemUseLastAccepted = "none";
         private uint activeItemUseOrdinal;
+        private uint activeItemRestoredOrdinal;
+        private int activeItemLocalBoundSlot;
         private byte[] lastActiveItemRequestPacket;
         // The newest request per profile: one activation can produce more than one (a strike and the
         // goop of the same item), so "the last request" is not one packet - measured as a dedupe
@@ -457,6 +459,13 @@ namespace EtgMultiplayer
                 if ((int)(activeItemHealAppliedKeys[index] >> 32) == slot) activeItemHealAppliedKeys.RemoveAt(index);
         }
 
+        private void RestoreActiveItemOrdinal(uint reservedThrough)
+        {
+            activeItemPending.Clear();
+            activeItemUseOrdinal = Math.Max(activeItemUseOrdinal, reservedThrough);
+            activeItemRestoredOrdinal = activeItemUseOrdinal;
+        }
+
         private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged)
         {
             activeItemPending.Clear();
@@ -467,9 +476,14 @@ namespace EtgMultiplayer
             if (wireChanged) activeItemHealAppliedKeys.Clear();
             else
             {
-                ClearActiveItemSlotReceipts(oldSlot);
-                if (newSlot != oldSlot) ClearActiveItemSlotReceipts(newSlot);
+                int previousSlot = oldSlot != 0 ? oldSlot : activeItemLocalBoundSlot;
+                if (previousSlot != newSlot)
+                {
+                    if (previousSlot != 0) ClearActiveItemSlotReceipts(previousSlot);
+                    ClearActiveItemSlotReceipts(newSlot);
+                }
             }
+            activeItemLocalBoundSlot = newSlot;
         }
 
         private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation)
@@ -768,6 +782,7 @@ namespace EtgMultiplayer
             public float nextAttemptAt;
             public float retryInterval = ActiveItemRetryInterval;
             public float deadline;
+            public bool waitingForOrdinal;
             // Set when the authority answered that it had not admitted the activation yet.  A deferral is
             // backpressure, not an outcome: the item was already consumed natively on this machine, so the
             // request keeps retrying until a real outcome (or the session ends) instead of expiring with
@@ -1430,6 +1445,7 @@ namespace EtgMultiplayer
                     + " had a non-finite point; not replicated");
                 return 0;
             }
+            if (activeItemUseOrdinal == uint.MaxValue) return 0u;
             activeItemUseOrdinal++;
             PendingActiveItemRequest pending = new PendingActiveItemRequest();
             pending.itemId = itemId;
@@ -1510,6 +1526,34 @@ namespace EtgMultiplayer
         // executing it twice.
         private void SendActiveItemRequest(PendingActiveItemRequest pending)
         {
+            bool firstSend = pending.attempts == 0 && !pending.deferred;
+            bool blocked = recoveryRuntimeEnabled
+                && ((firstSend && ClientRecoveryBlocked) || pending.ordinal > DurableActiveItemOrdinal());
+            if (!blocked && firstSend && !pending.waitingForOrdinal)
+            {
+                foreach (PendingActiveItemRequest earlier in activeItemPending)
+                {
+                    if (ReferenceEquals(earlier, pending)) break;
+                    if (!earlier.waitingForOrdinal || earlier.ordinal > pending.ordinal) continue;
+                    blocked = true;
+                    break;
+                }
+            }
+            if (blocked)
+            {
+                if (firstSend && !pending.waitingForOrdinal)
+                {
+                    pending.waitingForOrdinal = true;
+                    LogBoth("Active-item request waiting for recovery or a durable ordinal reservation: ordinal " + pending.ordinal);
+                }
+                pending.nextAttemptAt = Time.unscaledTime + ActiveItemAnswerResendInterval;
+                return;
+            }
+            if (pending.waitingForOrdinal)
+            {
+                pending.waitingForOrdinal = false;
+                pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
+            }
             pending.attempts++;
             pending.nextAttemptAt = Time.unscaledTime + pending.retryInterval;
             activeItemUseSent++;
@@ -1704,9 +1748,15 @@ namespace EtgMultiplayer
             }
             if (activeItemPending.Count == 0) return;
             float now = Time.unscaledTime;
+            bool hasOrdinalWaiters = false;
             for (int i = activeItemPending.Count - 1; i >= 0; i--)
             {
                 PendingActiveItemRequest pending = activeItemPending[i];
+                if (pending.waitingForOrdinal)
+                {
+                    hasOrdinalWaiters = true;
+                    continue;
+                }
                 if (!pending.deferred
                     && (now >= pending.deadline || pending.attempts >= ActiveItemMaxAttempts))
                 {
@@ -1727,6 +1777,18 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (now >= pending.nextAttemptAt) SendActiveItemRequest(pending);
+            }
+            if (!hasOrdinalWaiters) return;
+            for (int index = 0; index < activeItemPending.Count;)
+            {
+                PendingActiveItemRequest pending = activeItemPending[index];
+                if (pending.waitingForOrdinal)
+                {
+                    if (now < pending.nextAttemptAt) break;
+                    SendActiveItemRequest(pending);
+                    if (pending.waitingForOrdinal) break;
+                }
+                if (index < activeItemPending.Count && ReferenceEquals(activeItemPending[index], pending)) index++;
             }
         }
 
@@ -3364,12 +3426,13 @@ namespace EtgMultiplayer
             int itemId = item.PickupObjectId;
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             byte profile = packet[ActiveItemProfileOffset];
+            bool oldOwnResult = IsClient && mySlot != 0 && packet[25] == mySlot && ordinal <= activeItemRestoredOrdinal;
             if (HandleActiveItemShieldEndResult(packet, itemId, ordinal, profile)) return;
             TeleporterPrototypeItem teleporter = item as TeleporterPrototypeItem;
             if (profile == ActiveProfileEscape && teleporter == null && packet[5] == ActiveItemResultExecuted) return;
             if (profile == ActiveProfileEscape && packet[27] == TeleporterFlash)
             {
-                if (!IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return;
+                if (oldOwnResult || !IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return;
                 ulong key = ActiveItemHealKey(mySlot, ordinal);
                 if (teleporterFlashApplied.Contains(key)) return;
                 Pixelator.Instance.FadeToColor(0.25f, Color.white, true);
@@ -3385,7 +3448,7 @@ namespace EtgMultiplayer
                 bool entered = false;
                 foreach (DrillTransitionContext context in drillClientRooms.Values)
                     if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y)) entered = true;
-                if (!entered) return;
+                if (!entered && !oldOwnResult) return;
             }
             // The owner stops retransmitting the moment its own use is answered, whichever way it
             // was answered.
@@ -3439,6 +3502,7 @@ namespace EtgMultiplayer
                             + " for a different activation; the recorded receipt is not repeated for it");
                     }
                 }
+                if (oldOwnResult) return;
                 for (int i = activeItemPending.Count - 1; i >= 0; i--)
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];

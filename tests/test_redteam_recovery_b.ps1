@@ -10,11 +10,12 @@ $null = New-Item -ItemType Directory -Path $output
 $projection = Join-Path $output 'ProductMembers.cs'
 & (Join-Path $repo 'tools/extract_product_members.ps1') -Source (Join-Path $repo 'src') -Out $projection -Members @{
     'EtgMultiplayerHostContinuation.cs' = @('FindAbsentHostSeat','ReleaseAbsentHostSeat')
+    'EtgMultiplayerWorld.cs' = @('TryGetClientWorldSender')
     'EtgMultiplayerTerminalCoordination.cs' = @('hostVictoryReceived','clientEndingStartDeadline','clientVictoryPageOpening',
         'clientEndingReplayAborted','hostVictoryOutcomePackets','terminalSettlementPhase','ClientEndingReplayRequired',
         'ClientEndingReplayReady','ReceiveHostVictoryOutcome','TryCompleteClientVictory','TickTerminalCoordination','ResetTerminalCoordination')
     'EtgMultiplayerActiveEffects.cs' = @('ClearLocalActiveItemBinding','ClearActiveItemSlotReceipts','ActiveItemHealKey',
-        'MarkActiveItemHealApplied','activeItemHealAppliedKeys','activeItemAckPackets','activeItemAckOrder','activeItemUseOrdinal',
+        'MarkActiveItemHealApplied','activeItemHealAppliedKeys','activeItemAckPackets','activeItemAckOrder','activeItemUseOrdinal','activeItemLocalBoundSlot',
         'lastActiveItemRequestPacket','lastActiveItemRequestByProfile','DamageCreditDiagnostic','damageCreditDiagnostic',
         'ActiveItemDamageCreditLast','RecordDamageCredit')
 }

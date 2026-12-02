@@ -460,6 +460,14 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer = new PeerHandle(7);
         private bool hasManualPeer = true;
         private bool HasManualPeer { get { return hasManualPeer; } }
+        private bool ClientRecoveryBlocked { get { return false; } }
+        private bool recoveryRuntimeEnabled = true;
+        private uint durableActiveItemOrdinal = uint.MaxValue;
+        private int ordinalReservationChecks;
+        private uint DurableActiveItemOrdinal() { ordinalReservationChecks++; return durableActiveItemOrdinal; }
+        public int TestOrdinalReservationChecks { get { return ordinalReservationChecks; } }
+        public void TestSetOrdinalReservation(bool enabled, uint reservedThrough)
+        { recoveryRuntimeEnabled = enabled; durableActiveItemOrdinal = reservedThrough; }
         private bool IsClient { get { return clientMode; } }
         private readonly List<byte[]> sentWorldPackets = new List<byte[]>();
         private readonly List<float> sentWorldPacketTimes = new List<float>();
@@ -1377,6 +1385,68 @@ public static class ActiveItemAuthorityTest
         for (int i = 0; i < 20; i++) plugin.TestDeliverExecutedAnswer(5, 447, (uint)(10 + i), 6, 1f, 1f);
         Check("many-distinct-activations-are-not-wrongly-limited",
             plugin.TestHealApplied == 23 && plugin.TestHealAppliedKeys == 23);
+        var restoreOrdinal = plugin.GetType().GetMethod("RestoreActiveItemOrdinal", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        if (restoreOrdinal != null)
+        {
+            var recovered = NewClient(2);
+            restoreOrdinal.Invoke(recovered, new object[] { 128u });
+            recovered.TestDeliverExecutedAnswer(2, 447, 128u, 6, 1f, 1f);
+            Check("cold-resume-ignores-old-own-slot-heal-and-ack", recovered.TestHealApplied == 0 && recovered.TestSentReceipts == 0);
+            recovered.TestDeliverExecutedAnswer(3, 447, 128u, 6, 1f, 1f);
+            Check("cold-resume-fence-does-not-hide-another-owners-heal", recovered.TestHealApplied == 1 && recovered.TestSentReceipts == 1);
+            recovered.TestDeliverExecutedAnswer(2, 447, 129u, 6, 1f, 1f);
+            recovered.TestDeliverExecutedAnswer(2, 447, 129u, 6, 1f, 1f);
+            Check("cold-resume-new-own-result-can-heal-once-and-reack", recovered.TestHealApplied == 2 && recovered.TestSentReceipts == 3);
+
+            var warm = NewClient(2);
+            warm.TestDeliverExecutedAnswer(2, 447, 12u, 6, 1f, 1f);
+            byte[] receipt = warm.TestSentReceiptPacket(0);
+            restoreOrdinal.Invoke(warm, new object[] { 128u });
+            warm.TestDeliverExecutedAnswer(2, 448, 12u, 6, 1f, 1f);
+            Check("restored-cutoff-does-not-ack-a-different-item", warm.TestHealApplied == 1 && warm.TestSentReceipts == 1);
+            warm.TestDeliverExecutedAnswer(2, 447, 12u, 6, 1f, 1f);
+            Check("restored-cutoff-replays-known-receipt-without-healing", warm.TestHealApplied == 1
+                && warm.TestSentReceipts == 2 && SameBytes(receipt, warm.TestSentReceiptPacket(1)));
+        }
+    }
+
+    private static void OrdinalReservationPreservesFirstSendAndRetryOrder()
+    {
+        var waiting = NewClient(2);
+        if (waiting.GetType().GetMethod("RestoreActiveItemOrdinal", System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance) == null) return;
+        PlayerItem item = (PlayerItem)PickupObjectDatabase.GetById(447);
+        Time.unscaledTime = 0f;
+        waiting.TestSetOrdinalReservation(true, 0u);
+        for (int index = 0; index < 70; index++) waiting.TestSubmit(item, 6, new Vector2(1f, 1f));
+        Check("ordinal-wait-is-logged-but-no-attempt-is-consumed", waiting.TestSentRequests == 0
+            && waiting.TestPendingCount == 70 && waiting.TestPendingAttempts(0) == 0
+            && waiting.TestHasLog("waiting for recovery or a durable ordinal reservation"));
+        int checksBeforeTick = waiting.TestOrdinalReservationChecks;
+        waiting.TestTickRequests(0.5f, 0.5f);
+        Check("ordinal-wait-has-no-subsecond-poll", waiting.TestOrdinalReservationChecks == checksBeforeTick);
+        waiting.TestTickRequests(7f, 7.5f);
+        Check("ordinal-wait-polls-oldest-once-with-no-attempt", waiting.TestOrdinalReservationChecks == checksBeforeTick + 1
+            && waiting.TestSentRequests == 0 && waiting.TestPendingAttempts(0) == 0);
+        waiting.TestSetOrdinalReservation(true, 128u);
+        waiting.TestSubmit(item, 6, new Vector2(1f, 1f));
+        Check("ordinal-published-before-tick-cannot-leapfrog-waiters", waiting.TestSentRequests == 0);
+        waiting.TestTickRequests(1f, 8.5f);
+        bool ascending = waiting.TestSentRequests == 71;
+        for (int index = 0; ascending && index < 71; index++)
+            ascending = BitConverter.ToUInt32(waiting.TestSentRequestPacket(index), 12) == (uint)(index + 1);
+        Check("ordinal-first-sends-release-increasing-even-beyond-host-retirement-window", ascending);
+        waiting.TestTickRequests(0.16f, 8.66f);
+        bool descending = waiting.TestSentRequests == 142;
+        for (int index = 0; descending && index < 71; index++)
+            descending = SameBytes(waiting.TestSentRequestPacket(70 - index), waiting.TestSentRequestPacket(71 + index));
+        Check("ordinal-release-starts-normal-fast-budget-and-retries-in-reverse", descending);
+
+        var disabled = NewClient(2);
+        disabled.TestSetOrdinalReservation(false, 0u);
+        disabled.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(447), 6, new Vector2(1f, 1f));
+        Check("disabled-recovery-sends-without-journal-or-reservation-lookup", disabled.TestSentRequests == 1
+            && disabled.TestOrdinalReservationChecks == 0);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -3282,6 +3352,7 @@ public static class ActiveItemAuthorityTest
             RealSendIsRetransmittedWhenTheRequestIsLost();
             ForeignAnswerThenTheRealTickStillRetransmits();
             RepeatedAndGlobalHealAnswersAreNotWronglyLimited();
+            OrdinalReservationPreservesFirstSendAndRetryOrder();
             AuthorityAnswersCarryTheAppliedResultAndReplayVerbatim();
             UnrecordedAndFailedOutcomesAreNeverAnnouncedAsExecuted();
             TheAnswerRecordIsBoundedAndBoundToTheConnection();

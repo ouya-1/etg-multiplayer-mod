@@ -50,6 +50,20 @@ namespace EtgMultiplayer
             public List<NpcWinchesterGame> npcWinchesterGames = new List<NpcWinchesterGame>();
         }
 
+        private uint DurableActiveItemOrdinal()
+        {
+            ClientRecoveryJournal journal = availableClientJournal;
+            return journal != null && journal.identity == participantId && journal.epoch == sessionEpoch
+                && journal.slot == mySlot && journal.host == ParticipantForSlot(0) ? journal.activeItemUseOrdinal : 0u;
+        }
+
+        private uint CaptureActiveItemOrdinalReservation()
+        {
+            uint durable = DurableActiveItemOrdinal();
+            if (durable > activeItemUseOrdinal && durable - activeItemUseOrdinal > 32u) return durable;
+            return (uint)Math.Min(uint.MaxValue, (ulong)activeItemUseOrdinal + 128u);
+        }
+
         private static void ValidateClientJournal(ClientRecoveryJournal journal)
         {
             RequireRecovery(journal != null && journal.identity != Guid.Empty && journal.host != Guid.Empty
@@ -274,7 +288,7 @@ namespace EtgMultiplayer
             journal.npcWinchesterGames = CaptureNpcWinchesterGames(player);
             journal.ended = settlementFinalized;
             journal.hitSequence = nextHitSequence; journal.nextDrop = nextDropId;
-            journal.activeItemUseOrdinal = activeItemUseOrdinal;
+            journal.activeItemUseOrdinal = CaptureActiveItemOrdinalReservation();
             // The balance already contains in-memory credits, including credits
             // whose separate income-file write is still pending or has failed.
             journal.incomeBranch = branch;

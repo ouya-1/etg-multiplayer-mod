@@ -577,7 +577,10 @@ namespace EtgMultiplayer
         private byte mySlot = 1;
         private Guid participantId = Guid.NewGuid(), fixtureHost = Guid.NewGuid(), wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
         private Guid incomeBaselineId, incomeBranchAuthority;
-        private uint sessionEpoch = 3, nextHitSequence, activeItemUseOrdinal;
+        private uint sessionEpoch = 3, nextHitSequence, activeItemUseOrdinal, activeItemRestoredOrdinal;
+        private bool HasManualPeer { get { return true; } }
+        private int activeItemUseSent, activeItemUseInvalid, activeItemStrikeSuppressed;
+        private string activeItemUseLast;
         private int manualPeer;
         private int fixtureClaims, fixtureSpread, fixturePublished;
         private readonly List<int> fixtureAcks = new List<int>();
@@ -647,6 +650,7 @@ namespace EtgMultiplayer
         private void BroadcastRunPacket(byte[] packet) { }
         private void SendWorldPacket(byte[] packet, int peer)
         { sentWorldPackets.Add(packet); if (packet[4] == MsgPickupClaim) fixtureClaims++; }
+        private static int ActiveItemWireId(int item) { return item; }
         private void TracePedestalClaim(int slot, NetPickup entry, string phase) { }
         private static Guid ReadParticipantId(byte[] packet, int offset)
         { byte[] identity = new byte[16]; Array.Copy(packet, offset, identity, 0, 16); return new Guid(identity); }
@@ -675,7 +679,8 @@ namespace EtgMultiplayer
                 throw new InvalidOperationException("Pickup ACK does not match a durable grant.");
             fixtureAcks.Add(id);
         }
-        private void LogBoth(string text) { }
+        private readonly List<string> recoveryLogs = new List<string>();
+        private void LogBoth(string text) { recoveryLogs.Add(text); }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private void AssertNpcTradeInventoryCapture() { }
         private static int CaptureRecoveryChallengeMode() { return 0; }
@@ -748,7 +753,6 @@ namespace EtgMultiplayer
         { return new PlayerVitals { deaths = BitConverter.ToInt32(record, 0) }; }
         private bool CanCreateEnemyDummies() { return true; }
         private bool QuarantineInvalidEscrows() { return false; }
-        private void SetRecoveryError(string error) { recoveryError = error; }
         private static void WriteFixtureRecoveryFile(string path, byte kind, byte[] payload)
         {
             if (!allowRecoveryWrite.WaitOne(TimeSpan.FromSeconds(5)))
@@ -839,8 +843,78 @@ namespace EtgMultiplayer
 
         public static int Main(string[] args)
         {
-            try { return RunTests(args); }
+            try { return args.Length == 1 && args[0].StartsWith("--ordinal-", StringComparison.Ordinal) ? RunOrdinalCrash(args[0]) : RunTests(args); }
             finally { recoveryFileWriter.Stop(); allowRecoveryWrite.Close(); }
+        }
+
+        private static int RunOrdinalCrash(string stage)
+        {
+            Run("ordinal-crash", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true);
+                plugin.participantId = new Guid("3544dd22-7dc4-4752-bdb8-76e678892104");
+                plugin.fixtureHost = new Guid("3db7ce3a-d37d-4dd4-b1e1-cf18bb9d7497");
+                plugin.clientRecoveryPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ordinal-crash.bin");
+                var item = new PlayerItem { PickupObjectId = 450 };
+                if (stage == "--ordinal-before-replace")
+                {
+                    plugin.SubmitActiveProfile(item, 1, Vector2.zero, true, 0);
+                    Check(plugin.sentWorldPackets.Count == 0, "first activation waits for durable reservation");
+                    plugin.CompleteScheduledRecovery();
+                    plugin.SendActiveItemRequest(plugin.activeItemPending[0]);
+                    Check(plugin.clientRecoveryWrites == 1 && plugin.sentWorldPackets.Count == 1
+                        && BitConverter.ToUInt32(plugin.sentWorldPackets[0], 12) == 1u, "first durable block releases actual request bytes");
+                    plugin.CompleteScheduledRecovery();
+                    Check(plugin.clientRecoveryWrites == 1, "steady ordinal use does not rewrite unchanged inventory");
+                    uint reserved = plugin.ReadSavedJournal().activeItemUseOrdinal;
+                    for (uint expected = 2; expected <= reserved; expected++)
+                    {
+                        plugin.SubmitActiveProfile(item, 1, Vector2.zero, true, 0);
+                        if (BitConverter.ToUInt32(plugin.sentWorldPackets[plugin.sentWorldPackets.Count - 1], 12) != expected)
+                            throw new InvalidOperationException("Nonmonotonic request bytes.");
+                    }
+                    plugin.SubmitActiveProfile(item, 1, Vector2.zero, true, 0);
+                    allowRecoveryWrite.Reset();
+                    plugin.TickClientRecoveryPersistence(RecoveryPersistSeconds);
+                    Check(reserved == 129u && plugin.sentWorldPackets.Count == reserved && plugin.clientRecoveryWrite != null
+                        && plugin.ReadSavedJournal().activeItemUseOrdinal == reserved, "queued refill cannot send ordinal 130 before file replacement");
+                }
+                else
+                {
+                    plugin.availableClientJournal = plugin.ReadSavedJournal();
+                    uint persisted = plugin.availableClientJournal.activeItemUseOrdinal;
+                    plugin.RestoreActiveItemOrdinal(persisted);
+                    uint next = plugin.SubmitActiveProfile(item, 1, Vector2.zero, true, 0);
+                    Check(next == persisted + 1u && plugin.sentWorldPackets.Count == 0, "cold resume skips the full persisted range and waits for a refill");
+                    if (stage == "--ordinal-after-replace")
+                    {
+                        Check(persisted == 129u, "hard kill before replace leaves last durable floor at 129");
+                        allowRecoveryWrite.Reset();
+                        plugin.TickClientRecoveryPersistence(RecoveryPersistSeconds);
+                        allowRecoveryWrite.Set();
+                        recoveryFileWriter.Wait(plugin.clientRecoveryWrite);
+                        plugin.SendActiveItemRequest(plugin.activeItemPending[0]);
+                        Check(plugin.ReadSavedJournal().activeItemUseOrdinal == 258u && plugin.sentWorldPackets.Count == 0,
+                            "file replacement alone does not release sends before main-thread completion");
+                    }
+                    else
+                    {
+                        Check(persisted == 258u, "hard kill after replace still skips the unpublished range");
+                        plugin.CompleteScheduledRecovery();
+                        plugin.SendActiveItemRequest(plugin.activeItemPending[0]);
+                        Check(plugin.sentWorldPackets.Count == 1 && BitConverter.ToUInt32(plugin.sentWorldPackets[0], 12) == 259u,
+                            "new durable future range sends a non-reused ordinal");
+                        plugin.sessionEpoch++;
+                        plugin.SubmitActiveProfile(item, 1, Vector2.zero, true, 0);
+                        Check(plugin.sentWorldPackets.Count == 1, "a new epoch cannot send from an old journal reservation");
+                    }
+                }
+            });
+            Console.WriteLine("NPC-JAIL cases=" + cases + " checks=" + checks + " failures=" + failures + " infrastructure=" + infrastructure);
+            if (failures != 0 || infrastructure != 0 || stage == "--ordinal-verify")
+                return infrastructure != 0 ? 2 : failures == 0 ? 0 : 1;
+            File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, stage + ".ready"), "ready");
+            Thread.Sleep(Timeout.Infinite);
+            return 2;
         }
 
         private static int RunTests(string[] args)
@@ -871,6 +945,33 @@ namespace EtgMultiplayer
                 InvokeUpdate(key);
                 Check(GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0 && plugin.personalLootTemplates.Count == 0,
                     "unowned native client source cannot grant or distribute");
+            });
+            Run("ordinal-write-failure", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true);
+                string usablePath = plugin.clientRecoveryPath;
+                string invalidParent = usablePath + ".file";
+                File.WriteAllText(invalidParent, "not a directory");
+                plugin.clientRecoveryPath = Path.Combine(invalidParent, "client.bin");
+                var item = new PlayerItem { PickupObjectId = 450 };
+                plugin.SubmitActiveProfile(item, 1, Vector2.zero, true, 0);
+                PendingActiveItemRequest pending = plugin.activeItemPending[0];
+                plugin.CompleteScheduledRecovery();
+                Check(pending.waitingForOrdinal && pending.attempts == 0
+                    && pending.nextAttemptAt == Time.unscaledTime + 1f && plugin.sentWorldPackets.Count == 0,
+                    "failed persistence never sends an unreserved request or consumes an attempt");
+                Check(plugin.recoveryError.StartsWith("Cannot save client state:", StringComparison.Ordinal)
+                    && plugin.recoveryLogs.Exists(message => message.StartsWith("Recovery: Cannot save client state:", StringComparison.Ordinal)),
+                    "real writer failure is reported through the recovery notice and log");
+                plugin.TickClientRecoveryPersistence(RecoveryPersistSeconds - 0.25f);
+                Check(plugin.clientRecoveryWrite == null, "disk write retries are paced by the existing persistence cadence");
+                File.Delete(invalidParent);
+                plugin.TickClientRecoveryPersistence(0.25f);
+                plugin.CompleteClientRecoveryWrite(true);
+                Time.unscaledTime = pending.nextAttemptAt;
+                plugin.SendActiveItemRequest(pending);
+                Check(plugin.clientRecoveryWrites == 1 && plugin.recoveryError == "" && plugin.sentWorldPackets.Count == 1
+                    && BitConverter.ToUInt32(plugin.sentWorldPackets[0], 12) == 1u,
+                    "same request sends after the normal disk retry succeeds");
             });
             Run("reach", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(false);
@@ -1055,8 +1156,8 @@ namespace EtgMultiplayer
                 plugin.RestoreClientJournalTransaction(journal); FixtureWorld.StartFrame();
                 Check(plugin.gunSoulWorldOnlineStartSequence == 37,
                     "held key transaction restores the saved team world sequence");
-                Check(journal.activeItemUseOrdinal == 79 && plugin.activeItemUseOrdinal == 79,
-                    "active item ordinal survives file read and inventory commit");
+                Check(journal.activeItemUseOrdinal == 207 && plugin.activeItemUseOrdinal == 207,
+                    "active item reservation survives file read and inventory commit");
                 Check(GameManager.Instance.PrimaryPlayer.additionalItems.Count == 1 && FixtureWorld.encounters == encounters,
                     "saved key restored without pickup");
                 plugin.RestoreClientJournalTransaction(journal);

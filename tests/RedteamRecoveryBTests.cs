@@ -12,6 +12,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int MaxPeers = 3;
+        private const byte MsgActiveItemUse = 0x5B, MsgPlayerViewport = 0xF0;
+        private uint currentEnvelopeBinding;
         private const int ActiveItemHealKeyCapacity = 64;
         private bool hosting, IsClient, sessionStarted, verboseLogs;
         private uint rosterRevision;
@@ -20,7 +22,7 @@ namespace EtgMultiplayer
         private long damageCreditLedgerEvents, damageCreditLogged, activeItemDamageCreditEvents;
         private int releases, rosters, rosterWaitSlot, logs;
         private readonly ReconnectWait reconnectWait = new ReconnectWait();
-        private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private readonly List<int> activeItemPending = new List<int>();
         private bool victorySettlementRequested, settlementFinalized, settlementPending, controlsClearOnOpen;
@@ -58,7 +60,13 @@ namespace EtgMultiplayer
             public void SetManualControl(bool manual, bool interpolate) { ManualControl = manual; }
             public void StartTrackingPlayer() { }
         }
-        private sealed class Peer { public Guid participantId; public int assignedSlot; public bool hostResumeRequired; }
+        private struct PeerHandle
+        {
+            private int id;
+            public static implicit operator PeerHandle(int id) { return new PeerHandle { id = id }; }
+        }
+        private sealed class Peer { public Guid participantId; public int assignedSlot; public bool hostResumeRequired; public uint originBinding; public float lastRx; }
+        private void ViewportGateRejected(string reason, string shape) { throw new InvalidOperationException(reason); }
         private sealed class ReconnectWait
         {
             public int Slot;
@@ -140,7 +148,11 @@ namespace EtgMultiplayer
             plugin.MarkActiveItemHealApplied(1, 1);
             plugin.MarkActiveItemHealApplied(3, 1);
             plugin.activeItemPending.Add(17);
-            plugin.ClearLocalActiveItemBinding(1, 3, false);
+            plugin.ClearLocalActiveItemBinding(1, 1, false);
+            plugin.ClearLocalActiveItemBinding(0, 1, false);
+            Check(plugin.activeItemHealAppliedKeys.Contains(ActiveItemHealKey(1, 1)) && plugin.activeItemAckPackets.Count == 0,
+                "same-seat reconnect after mySlot reset keeps applied heals but drops local ACK bytes");
+            plugin.ClearLocalActiveItemBinding(0, 3, false);
             Check(plugin.activeItemPending.Count == 0 && plugin.activeItemAckPackets.Count == 0
                 && plugin.activeItemAckOrder.Count == 0 && plugin.activeItemUseOrdinal == 17
                 && plugin.activeItemHealAppliedKeys.Count == 1 && plugin.activeItemHealAppliedKeys[0] == ActiveItemHealKey(2, 1),
@@ -148,6 +160,21 @@ namespace EtgMultiplayer
             plugin.ClearLocalActiveItemBinding(3, 3, true);
             Check(plugin.activeItemHealAppliedKeys.Count == 0 && plugin.activeItemUseOrdinal == 17,
                 "wire session change clears all old heal keys but preserves the ordinal");
+        }
+
+        private static void TestIngressBinding()
+        {
+            var plugin = new EtgMultiplayerPlugin { hosting = true, currentEnvelopeBinding = 30u };
+            var replacement = new Peer { assignedSlot = 2, originBinding = 31u, lastRx = 4f };
+            plugin.peers[91] = replacement;
+            Peer current;
+            Check(!plugin.TryGetClientWorldSender(91, MsgActiveItemUse, out current) && replacement.lastRx == 4f,
+                "reused handle rejects the old active-item uplink binding without renewing liveness");
+            plugin.currentEnvelopeBinding = 31u;
+            Check(plugin.TryGetClientWorldSender(91, MsgActiveItemUse, out current) && current == replacement && replacement.lastRx == 0f,
+                "new binding on the same handle admits the active-item uplink");
+            replacement.originBinding = plugin.currentEnvelopeBinding = 0u;
+            Check(!plugin.TryGetClientWorldSender(91, MsgActiveItemUse, out current), "zero binding cannot admit an active-item request or ACK");
         }
 
         private static void TestDamageCredit()
@@ -207,6 +234,7 @@ namespace EtgMultiplayer
         {
             TestSeats();
             TestReceipts();
+            TestIngressBinding();
             TestDamageCredit();
             TestTerminal();
             Console.WriteLine("REDTEAM-B checks=" + checks + " failures=0");

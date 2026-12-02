@@ -4,11 +4,13 @@ param(
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$DecompiledRoot,
     [ValidateSet('None', 'Source', 'Restore', 'Reach', 'Activation', 'WorldCapture', 'WorldRestore')][string]$Mutation = 'None',
-    [switch]$SchemaOnly
+    [switch]$SchemaOnly,
+    [switch]$OrdinalCrash
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 with -NoProfile is required.' }
 if ($SchemaOnly -and $Mutation -ne 'None') { throw 'SchemaOnly does not run the r2 mutation cases.' }
+if ($OrdinalCrash -and ($SchemaOnly -or $Mutation -ne 'None')) { throw 'OrdinalCrash is a separate process-lifetime suite.' }
 $legacyRevision = 'e1e97d57b67147c359358628a063e949e87890ed'
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
@@ -43,12 +45,13 @@ function Read-Members([string]$Path, [string]$Type, [string[]]$Names, [switch]$A
                 ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
                     $_.Declaration.Variables.Identifier.ValueText -ccontains $name))
         })
+        if ($name -eq 'SubmitActiveProfile') { $nodes = @($nodes | Where-Object { $_.ParameterList.Parameters.Count -eq 5 }) }
         if ($AllowMissing -and $nodes.Count -eq 0) { continue }
         if ($nodes.Count -ne 1) { throw "Expected one member: $Path $Type.$name; found $($nodes.Count)" }
         if ($emitted.Add($nodes[0].SpanStart)) { $nodes[0].ToFullString() }
     }
 }
-function Invoke-OwnedProcess([string]$Name, [string]$Executable, [string[]]$Arguments) {
+function Invoke-OwnedProcess([string]$Name, [string]$Executable, [string[]]$Arguments, [string]$StopAtMarker) {
     $parameters = @{
         FilePath = $Executable; WorkingDirectory = $scratch; WindowStyle = 'Hidden'; PassThru = $true
         RedirectStandardOutput = (Join-Path $output ($Name + '.log'))
@@ -57,6 +60,20 @@ function Invoke-OwnedProcess([string]$Name, [string]$Executable, [string[]]$Argu
     if ($Arguments.Count) { $parameters.ArgumentList = $Arguments }
     $process = Start-Process @parameters
     $processes.Add($process)
+    if ($StopAtMarker) {
+        try {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            while (!(Test-Path -LiteralPath $StopAtMarker) -and !$process.WaitForExit(50) -and $timer.Elapsed.TotalSeconds -lt 20) { }
+            if (!(Test-Path -LiteralPath $StopAtMarker) -or $process.HasExited) {
+                Get-Content -LiteralPath (Join-Path $output ($Name + '.log')) | Write-Host
+                throw "Crash fixture did not stop at $Name"
+            }
+        } finally {
+            if (!$process.HasExited) { Stop-Process -InputObject $process -Force -ErrorAction Stop }
+            if (!$process.WaitForExit(5000)) { throw "Owned crash fixture is still running: $Name" }
+        }
+        return $process.ExitCode
+    }
     $waits = 0
     while (-not $process.WaitForExit(1000)) {
         $waits++
@@ -128,19 +145,24 @@ try {
             'pickupOutcomesDeferred','pickupOutcomeDeferPeak','pickupOutcomeWaits','pickupOutcomeWaitPeak')
         'EtgMultiplayerPickupAcquisition.cs' = @('PickupAcquisition','pickupAcquisitions','pickupAcquisitionGeneration',
             'PickupAcquisitionCurrent','PickupAcquisitionOwned')
+        'EtgMultiplayerActiveEffects.cs' = @('RestoreActiveItemOrdinal','PendingActiveItemRequest','activeItemPending',
+            'SubmitActiveProfile','SendActiveItemRequest','BuildActiveItemRequest','ActiveItemRetryInterval','ActiveItemGiveUpSeconds',
+            'ActiveItemUseDatagramSize','MsgActiveItemUse','ActiveItemProfileOffset','ActiveItemRequestFlagsOffset','ActiveItemAnswerResendInterval',
+            'lastActiveItemRequestPacket','lastActiveItemRequestByProfile')
         'EtgMultiplayerMod.cs' = @('BuildPacket','WritePacketHeader')
         'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate','personalLootSequence','RegisterPersonalWorldLoot','MaterializePersonalLoot',
             'BackfillPersonalLootForLateJoins','CanCollectWorldConsumable','TryAcquireWorldConsumable',
             'IsOwnedOrNonGroundPickup','HealthPickedUpField','KeyPickedUpField')
         'EtgMultiplayerSharing.cs' = @('IsSecretRoom','IsOpenedSecretRoom')
         'EtgMultiplayerReconnect.cs' = @('ClientRecoverySaveResult','MarkClientRecoveryDirty','PersistClientRecovery',
-            'CompleteClientRecoveryWrite','SaveClientRecovery','TickClientRecoveryPersistence')
+            'CompleteClientRecoveryWrite','SaveClientRecovery','TickClientRecoveryPersistence','SetRecoveryError')
         'EtgMultiplayerHeartStorageDrops.cs' = @('IsHeartStorageDrop','HeartStorageDropSource')
         'EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes','RecoveryMagic','RecoveryFormat','HostCheckpointFormat','ClientJournalFormat',
             'RecoveryEquipment','RecoveryInventory','CaptureRecoveryEquipment','CaptureRecoveryInventory','RequireRecovery',
             'ValidateRecoveryInventory','WriteRecoveryEquipment','ReadRecoveryEquipment','EncodeRecoveryInventory','DecodeRecoveryInventory',
             'RecoveryBodyFormat','PackRecoveryFile','UnpackRecoveryFile','RecoveryPersistSeconds','WriteRecoveryFileCore','ReadRecoveryFile')
-        'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal','EncodeClientJournal','DecodeClientJournal','CaptureClientJournal')
+        'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal','EncodeClientJournal','DecodeClientJournal','CaptureClientJournal',
+            'DurableActiveItemOrdinal','CaptureActiveItemOrdinalReservation')
         'EtgMultiplayerRecoveryPickupState.cs' = @('EncodeRecoveryPickupState','DecodeRecoveryPickupState')
         'EtgMultiplayerRecoveryRecordRefs.cs' = @('ReadRecoveryVitalsRecord','ReadRecoveryEquipmentText')
         'EtgMultiplayerScoreboard.cs' = @('CardItemsText','RecoveryInventoryItems','AddRecoveryItem')
@@ -260,7 +282,15 @@ try {
         throw "Fixture compilation failed: $output/compile.log"
     }
     $result.stage = 'run'
-    $runArguments = if ($SchemaOnly) { @('--schema') } else { @() }
+    $runArguments = if ($OrdinalCrash) {
+        $result.killedAt = foreach ($stage in 'before-replace','after-replace') {
+            $argument = '--ordinal-' + $stage
+            $exit = Invoke-OwnedProcess $stage $executable @($argument) (Join-Path $scratch ($argument + '.ready'))
+            Get-Content -LiteralPath (Join-Path $output ($stage + '.log')) | Write-Host
+            [ordered]@{ stage = $stage; exit = $exit }
+        }
+        @('--ordinal-verify')
+    } elseif ($SchemaOnly) { @('--schema') } else { @() }
     $result.testExit = Invoke-OwnedProcess 'run' $executable $runArguments
     $runLog = [IO.File]::ReadAllText((Join-Path $output 'run.log'))
     Write-Output $runLog

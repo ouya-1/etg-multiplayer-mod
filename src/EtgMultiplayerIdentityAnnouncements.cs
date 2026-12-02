@@ -151,7 +151,7 @@ namespace EtgMultiplayer
                 remotePlayers[slot] = player;
             }
             if (IsClient && previous != null
-                && (previous.binding != candidate.binding || previous.participant != candidate.participant))
+                && (previous.epoch != candidate.epoch || previous.participant != candidate.participant))
                 ClearActiveItemSlotReceipts(slot);
             if (!IsClient) RetireActiveItemAnswersForRebind(slot, source.incarnationId);
             bool logIdentity = !player.hasIdentity || player.charIdentity != candidate.character;

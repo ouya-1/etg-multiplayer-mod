@@ -645,7 +645,7 @@ try {
                 'activeItemHealApplied', 'activeItemHealAmountLast', 'activeItemSummonAnnounced',
                 'activeItemRoomObjectAnnounced',
                 'lastActiveItemRequestPacket', 'lastActiveItemRequestByProfile',
-                'PendingActiveItemRequest', 'SubmitActiveProfile', 'activeItemUseOrdinal',
+                'PendingActiveItemRequest', 'SubmitActiveProfile', 'activeItemUseOrdinal', '?activeItemRestoredOrdinal', '?RestoreActiveItemOrdinal',
                 'HandleActiveItemUse', 'HandleActiveItemUsed', 'SendActiveItemUsed',
                 'SendActiveItemRequest', 'BuildActiveItemRequest', '?ActiveItemWireId', '?ReadActiveItem', 'TickActiveItemRequests',
                 'ApplyHealOnThisProcess', 'MarkActiveItemHealApplied', 'ActiveItemHealKey',
