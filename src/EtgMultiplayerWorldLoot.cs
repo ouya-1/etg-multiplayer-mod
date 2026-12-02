@@ -1135,6 +1135,7 @@ namespace EtgMultiplayer
         {
             if (original == null || netPickupsByObject.ContainsKey(original.GetInstanceID())) return;
             if (IsOwnedOrNonGroundPickup(original)) return;
+            if (IsPendingPersonalLoot(original)) return;
             NPCCellKeyItem jailKey = original as NPCCellKeyItem;
             if (jailKey != null && jailKey.IsBeingDestroyed) return;
             Vector2 position = original.transform.position;
@@ -1161,12 +1162,26 @@ namespace EtgMultiplayer
                 MaterializePersonalLoot(template, slot);
         }
 
+        private bool IsPendingPersonalLoot(PickupObject pickup)
+        {
+            foreach (PersonalLootTemplate template in personalLootTemplates)
+                if (template.original == pickup && !template.materializedOwners.Contains(participantId)) return true;
+            return false;
+        }
+
         private void MaterializePersonalLoot(PersonalLootTemplate template, int slot)
         {
             if (template == null || slot < 0 || slot > MaxPeers) return;
             Guid owner = ParticipantForSlot(slot);
-            if (owner == Guid.Empty || !template.materializedOwners.Add(owner)) return;
-            if (template.rainbowGroup != null && template.rainbowGroup.selectedOwners.Contains(owner)) return;
+            if (owner == Guid.Empty || template.materializedOwners.Contains(owner)) return;
+            if (template.rainbowGroup != null && template.rainbowGroup.selectedOwners.Contains(owner))
+            {
+                template.materializedOwners.Add(owner);
+                if (slot == 0) DestroyGroundPickup(template.original, "rainbow-not-selected");
+                return;
+            }
+            if (!HasHostPickupCapacity()) return;
+            template.materializedOwners.Add(owner);
             PickupState state = template.state;
             if (template.pedestalVariant != 0)
             {

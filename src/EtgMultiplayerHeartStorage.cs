@@ -472,6 +472,7 @@ namespace EtgMultiplayer
             HeartTxnReset();
             heartStoragePaidDrops.Clear();
             heartStorageDropSources.Clear();
+            pendingHeartStorageDropSpawns.Clear();
             foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
                 if (IsHeartStorageDrop(pair.Value.state))
                 {

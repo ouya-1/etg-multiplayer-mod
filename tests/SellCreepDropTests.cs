@@ -133,8 +133,16 @@ namespace Dungeonator
         } }
     }
     public sealed partial class Dungeon { public readonly DungeonData data = new DungeonData(); }
+    public class PrototypeDungeonRoom { public enum RoomCategory { NORMAL, SECRET } }
+    public class RoomArea { public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory; }
+    public class SecretRoomManager { public bool IsOpen; }
     public sealed class RoomHandler
-    { public static readonly List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>(); }
+    {
+        public static readonly List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>();
+        public bool WasEverSecretRoom;
+        public SecretRoomManager secretRoomManager;
+        public RoomArea area;
+    }
 }
 public partial struct IntVector2 { public int x, y; }
 public enum VectorConversions { Floor }
@@ -184,6 +192,7 @@ public partial class PlayerController
 public partial class GameManager
 {
     public static GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return Instance != null; } }
     public readonly Dungeon Dungeon = new Dungeon();
     public readonly PlayerController PrimaryPlayer = new PlayerController();
 }
@@ -241,7 +250,14 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        private sealed class PickupState { public int pickupId = 38; public byte kind = 1, flags = 1; }
+        private sealed class PickupState
+        {
+            public int pickupId = 38;
+            public float timeCooldown;
+            public int roomCooldown;
+            public byte kind = 1, flags = 1;
+            public readonly List<object> extra = new List<object>();
+        }
         private sealed class Peer
         {
             public int assignedSlot = 1, lastDropOperation, floor = 1;
@@ -268,9 +284,11 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
         private readonly Dictionary<int, LocalDrop> pendingLocalDrops = new Dictionary<int, LocalDrop>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
-        private readonly Dictionary<string, int> seenDropKeys = new Dictionary<string, int>();
+        private bool HasHostPickupCapacity() { return netPickupsById.Count < 512; }
+        private bool IsPendingPersonalLoot(PickupObject pickup) { return false; }
+        private bool HeartStorageOn() { return false; }
         private readonly HashSet<int> retiredPickupObjects = new HashSet<int>();
-        private int definitions, grants, claims, creations, lastAck;
+        private int definitions, grants, claims, creations, lastAck, receipts;
         private int shareCommits, shareRequests, lastShareResponse = -1;
         private NetPickup lastCreated;
         private static int checks, failures;
@@ -301,6 +319,7 @@ namespace EtgMultiplayer
         private static byte[] BuildPickupControl(byte type, int operation) { return new byte[24]; }
 #endif
         private void SendRunPacket(byte[] packet, PeerHandle target) {
+            receipts++;
             lastAck = BitConverter.ToInt32(packet, 12);
 #if SELL_PRESENTATION
             sent.Add(packet);
@@ -327,6 +346,7 @@ namespace EtgMultiplayer
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player) { grants++; return true; }
         private void CommitHostPickup(NetPickup entry, byte slot) {
 #if SELL_PRESENTATION
+            entry.claimed = true;
             PickupOutcome outcome = new PickupOutcome { slot = slot, state = entry.state,
                 packet = BuildPickupMessage(MsgPickupRemove, entry.netId, entry.state, entry.position, Guid.Empty, slot) };
             pickupOutcomes[entry.netId] = outcome;
@@ -544,7 +564,7 @@ namespace EtgMultiplayer
                         requester + " ordinary share publishes once " + shape);
                 }
             }
-            // P4 (#1468): seenDropKeys preserves run-scoped idempotency across floors while capping size at 512.
+            // P4 (#1468): current receipt window persists across floors.
             EtgMultiplayerPlugin bounded = NewHost(CellType.FLOOR, false);
             GameObject.sellObject = null;
             bounded.HandlePickupDrop(Drop(1, new Vector2(20, 20)), new PeerHandle());
@@ -571,10 +591,15 @@ namespace EtgMultiplayer
                     bounded.HandlePickupDrop(req, new PeerHandle());
                 }
             }
-            Check(bounded.seenDropKeys.Count == 512, "seenDropKeys stays capped at 512 across floors");
-            string peerPrefix = bounded.peers[new PeerHandle()].participantId.ToString("N") + ":";
-            Check(!bounded.seenDropKeys.ContainsKey(peerPrefix + "1") && bounded.seenDropKeys.ContainsKey(peerPrefix + (opSeq - 1)),
-                "oldest drop key evicted while latest drop keys remain cached");
+            DropReceiptWindow boundedWindow = bounded.dropReceiptWindows[bounded.peers[new PeerHandle()].participantId];
+            int stored = 0, result;
+            for (int operation = 1; operation < opSeq; operation++)
+                if (boundedWindow.TryGet(operation, out result)) stored++;
+            Check(stored == 512, "receipt window stays capped at 512 across floors");
+            int receiptsBeforeReplay = bounded.receipts;
+            bounded.HandlePickupDrop(Drop(1, new Vector2(20, 20)), new PeerHandle());
+            Check(!boundedWindow.TryGet(1, out result) && boundedWindow.TryGet(opSeq - 1, out result)
+                && bounded.receipts == receiptsBeforeReplay, "oldest unknown replays cannot recreate or falsely reject, latest receipts remain cached");
             int latestAck = bounded.lastAck;
             int creationsBeforeReplay = bounded.creations;
             byte[] latestReq = Drop(opSeq - 1, new Vector2(20, 20));
@@ -587,7 +612,11 @@ namespace EtgMultiplayer
             rejectedFlood.hostFloorCounter = 2;
             for (int op = 1; op <= 600; op++)
                 rejectedFlood.HandlePickupDrop(Drop(op, new Vector2(20, 20)), new PeerHandle());
-            Check(rejectedFlood.seenDropKeys.Count == 512, "rejected drops (netId=0) also respect 512 cap");
+            DropReceiptWindow rejectedWindow = rejectedFlood.dropReceiptWindows[rejectedFlood.peers[new PeerHandle()].participantId];
+            stored = 0;
+            for (int operation = 1; operation <= 600; operation++)
+                if (rejectedWindow.TryGet(operation, out result) && result == 0) stored++;
+            Check(stored == 512, "rejected drops (netId=0) also respect 512 cap");
             Console.WriteLine("SELL-CREEP checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
 #endif

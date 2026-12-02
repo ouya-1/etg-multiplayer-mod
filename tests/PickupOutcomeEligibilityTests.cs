@@ -50,6 +50,11 @@ public class NPCCellKeyItem : PickupObject { }
 public class DebrisObject : Component { }
 public class RewardPedestal : Component { }
 public class AmmoPickup : PickupObject { public float SpreadAmmoOtherGunsPercent = .3f; }
+public class MetronomeItem : PickupObject
+{
+    public void MidGameSerialize(List<object> data) { }
+    public void MidGameDeserialize(List<object> data) { }
+}
 public class Gun
 {
     public int ammo, AdjustedMaxAmmo = 100, reloads;
@@ -79,6 +84,15 @@ public class SellCellController { public readonly TalkDoerLite SellPitDweller = 
 
 namespace EtgMultiplayer
 {
+    internal sealed class CompatPickupWireMap
+    {
+        internal const int FirstExternal = 32768;
+        internal const byte GroundExternalIdFlag = 128, GroundExternalGunLinkFlag = 64;
+        internal readonly ulong CatalogStamp = 42;
+        internal int ToWirePickupId(int id, bool gun = false) { return id; }
+        internal int FromWirePickupId(int id, bool gun = false) { return id; }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private const int MaxPeers = 3, PacketSize = 24, NpcJailKeyId = 392;
@@ -86,6 +100,15 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = 255;
         private const float PeerTimeout = 8f;
         private bool IsClient, hosting = true, sessionStarted = true, ClientRecoveryBlocked;
+        private bool verboseLogs, clientRecoveryDirty;
+        private static EtgMultiplayerPlugin Instance;
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
+        private readonly HashSet<int> durableFixtureGrants = new HashSet<int>();
+        private sealed class ClientRecoveryJournal { public readonly List<int> grants = new List<int>(); }
+        private sealed class PickupAcquisition { public bool attempted, completed; }
+        private uint pickupAcquisitionGeneration;
+        private readonly Dictionary<PickupState, PickupAcquisition> pickupAcquisitions = new Dictionary<PickupState, PickupAcquisition>();
+        private int PendingOutcomeWork { get { return deferredPickupOutcomes.Count + pickupOutcomeRecovery.Count; } }
         private bool localDowned, settlementPending, settlementFinalized, ready = true, persist = true, acquire = true;
         private byte mySlot;
         private int myFloor = 4, hostFloorCounter = 4, grants, persistenceCalls, acquisitionCalls, vitalsChecks;
@@ -100,6 +123,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Guid> statsSlotOwners = new Dictionary<int, Guid>();
         private readonly Dictionary<Guid, int> statsLastSentRevision = new Dictionary<Guid, int>();
         private readonly Dictionary<int, object> playerVitals = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> vitalsEquipment = new Dictionary<int, object>();
+        private readonly HashSet<byte> heartStorageSlots = new HashSet<byte>();
         private readonly Dictionary<int, object> statsTable = new Dictionary<int, object>();
         private readonly Dictionary<int, object> curseBySlot = new Dictionary<int, object>();
         private sealed class CoopLife { public uint lifeRevision; }
@@ -149,7 +174,27 @@ namespace EtgMultiplayer
         private bool ClaimIsInReach(int slot, NetPickup entry) { return true; }
         private void TracePedestalClaim(int slot, NetPickup entry, string phase) { }
         private bool LocalVitalsReady() { vitalsChecks++; return ready; }
-        private bool PersistClientRecovery() { persistenceCalls++; return persist; }
+        private void FlushRecoveryFixture()
+        {
+            if (!IsClient || !clientRecoveryDirty || ClientRecoveryBlocked) return;
+            clientRecoveryDirty = false;
+            if (!durableFixtureGrants.SetEquals(completedPickupGrants))
+            {
+                persistenceCalls++;
+                if (!persist) return;
+                durableFixtureGrants.Clear();
+                durableFixtureGrants.UnionWith(completedPickupGrants);
+            }
+            ClientRecoveryJournal journal = new ClientRecoveryJournal();
+            journal.grants.AddRange(durableFixtureGrants);
+            AcknowledgeDurablePickupGrants(journal);
+        }
+        private void ResetFixtureSession()
+        {
+            ResetPickupSession();
+            clientRecoveryDirty = false;
+            durableFixtureGrants.Clear();
+        }
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)
         {
             acquisitionCalls++;
@@ -177,14 +222,17 @@ namespace EtgMultiplayer
         private void TickPedestalViews() { }
         private bool CanCreateEnemyDummies() { return false; }
         private void TickPendingDropRetracts() { }
-        private void SendPendingDrop(PendingDrop drop) { throw new InvalidOperationException("Unexpected pending drop"); }
+        private void TickPendingDrops()
+        { if (pendingDrops.Count != 0) throw new InvalidOperationException("Unexpected pending drop"); }
         private void DrainPendingPickupSpawns() { }
         private void SendPickupClaim(NetPickup entry) { throw new InvalidOperationException("Unexpected client claim retry"); }
         private void SendPickupShare(NetPickup entry) { throw new InvalidOperationException("Unexpected client share retry"); }
         private void PublishPickupDefinition(NetPickup entry) { throw new InvalidOperationException("Unexpected definition sweep"); }
         private void ClearPedestalViews() { }
-        private void ClearPickupAcquisitions() { }
+        private void ClearPickupAcquisitions() { pickupAcquisitions.Clear(); }
         private void ClearWorldLootState() { }
+        private void ResetPersonalLootRunHistory() { }
+        private void ResetHeartStorageSlot(byte slot) { heartStorageSlots.Remove(slot); }
         private void ResetNpcRewardOrigins() { }
 
         private static EtgMultiplayerPlugin Endpoint(Guid identity, byte slot)
@@ -195,7 +243,7 @@ namespace EtgMultiplayer
             endpoint.manager.PrimaryPlayer.inventory.AllGuns.Add(new Gun { AdjustedMaxAmmo = 80 });
             return endpoint;
         }
-        private void Activate() { GameManager.Instance = manager; }
+        private void Activate() { GameManager.Instance = manager; Instance = this; }
         private Peer Join(Guid identity, int slot, int handle, bool retainSeat)
         {
             Peer peer = new Peer { participantId = identity, assignedSlot = slot, handle = handle, originBinding = (uint)handle };
@@ -234,7 +282,7 @@ namespace EtgMultiplayer
             return count;
         }
         private void Tick()
-        { Activate(); Time.unscaledTime += 1f; TickSharedPickups(1f); }
+        { Activate(); Time.unscaledTime += 1f; TickSharedPickups(1f); FlushRecoveryFixture(); }
         private void Receive(byte[] packet)
         {
             Activate();
@@ -278,7 +326,7 @@ namespace EtgMultiplayer
             host.ReleaseDepartedSeat(departed, "explicit-leave");
             Check(!host.participants.ContainsKey(WinnerOwner) && !outcome.acknowledged.Contains(WinnerOwner),
                 "explicit departure releases the seat and previous ACK");
-            winner.ResetPickupSession();
+            winner.ResetFixtureSession();
             Peer rejoined = host.Join(WinnerOwner, 1, 33, true);
             host.Activate();
             host.HandlePickupClaim(BuildPickupControl(MsgPickupClaim, 101), rejoined.handle);
@@ -294,7 +342,7 @@ namespace EtgMultiplayer
                 && groundCopy.groundObjectId == 0,
                 "ineligible terminal unregisters the ground copy from both client indexes");
             Check(groundCopy.pickup.destroyed && !groundCopy.pickup.gameObject.active
-                && winner.pickupOutcomes[101].localPickup == null,
+                && winner.PendingOutcomeWork == 0,
                 "ineligible terminal destroys and hides the tracked client ground copy");
             Check(winner.grants == 1 && winner.completedPickupGrants.Contains(101),
                 "explicit leave same Guid rejoin does not regain the old equipment after grant reset");
@@ -553,7 +601,7 @@ namespace EtgMultiplayer
                 int attempts = client.acquisitionCalls, persisted = client.persistenceCalls;
                 client.Tick();
                 int expected = Math.Min(2, 7 - frame * 2);
-                Check(client.acquisitionCalls - attempts == expected && client.persistenceCalls - persisted == expected
+                Check(client.acquisitionCalls - attempts == expected && client.persistenceCalls - persisted == (expected > 0 ? 1 : 0)
                     && client.completedPickupGrants.Count == Math.Min(7, (frame + 1) * 2),
                     "budget burst tick " + frame + " completes only its two-outcome allowance");
                 Check(client.deferredPickupOutcomes.Count == 7 - client.completedPickupGrants.Count,
@@ -596,7 +644,7 @@ namespace EtgMultiplayer
                     bounded &= client.vitalsChecks - checksBefore <= 2;
                     if (frame == 64)
                         foreach (byte[] packet in packets) client.HandlePickupRemove(packet);
-                    queueStable &= client.deferredPickupOutcomes.Count == 7;
+                    queueStable &= client.PendingOutcomeWork == 7;
                 }
                 string label = "budget blocked " + blocker + " ";
                 Check(bounded, label + "attempts at most two finishes per tick throughout the wait");
@@ -607,6 +655,12 @@ namespace EtgMultiplayer
                 client.ready = true;
                 client.localDowned = client.settlementPending = client.settlementFinalized = client.ClientRecoveryBlocked = false;
                 client.mySlot = 1;
+                if (blocker == "recovery")
+                {
+                    client.Tick();
+                    Check(client.grants == 0 && client.deferredPickupOutcomes.Count == 0 && client.PendingOutcomeWork == 7,
+                        label + "first unblocked tick parks expired visuals without losing the seven results");
+                }
                 for (int frame = 0; frame < 4; frame++)
                 {
                     int attempts = client.acquisitionCalls;
@@ -619,7 +673,7 @@ namespace EtgMultiplayer
                     allGranted &= client.completedPickupGrants.Contains(300 + index)
                         && client.acquiredPickupIds.Contains(1300 + index);
                 Check(allGranted && client.grants == 7 && client.CountPackets(0, MsgPickupAck) == 7
-                    && client.deferredPickupOutcomes.Count == 0,
+                    && client.PendingOutcomeWork == 0,
                     label + "recovery reaches every original outcome once and empties the queue");
             }
         }
@@ -640,7 +694,7 @@ namespace EtgMultiplayer
                 bounded &= client.acquisitionCalls - attempts <= 2;
                 if (frame == 64)
                     foreach (byte[] packet in packets) client.HandlePickupRemove(packet);
-                queueStable &= client.deferredPickupOutcomes.Count == 7;
+                queueStable &= client.PendingOutcomeWork == 7;
             }
             Check(bounded && client.acquisitionCalls > 0,
                 "budget acquire-false retries real acquisition with at most two attempts each tick");
@@ -660,7 +714,7 @@ namespace EtgMultiplayer
             for (int index = 0; index < 7; index++)
                 allGranted &= client.completedPickupGrants.Contains(400 + index)
                     && client.acquiredPickupIds.Contains(1400 + index);
-            Check(allGranted && client.grants == 7 && client.deferredPickupOutcomes.Count == 0
+            Check(allGranted && client.grants == 7 && client.PendingOutcomeWork == 0
                 && client.CountPackets(0, MsgPickupAck) == 7,
                 "budget acquire-false recovery grants every previously failed outcome exactly once");
         }
@@ -725,7 +779,7 @@ namespace EtgMultiplayer
                     int persisted = client.persistenceCalls, attempts = client.acquisitionCalls;
                     client.Tick();
                     int expected = Math.Min(2, 3 - frame * 2);
-                    Check(client.persistenceCalls - persisted == expected
+                    Check(client.persistenceCalls - persisted == (expected > 0 ? 1 : 0)
                         && client.acquisitionCalls - attempts == (destinationFloor == 5 ? expected : 0),
                         "budget future-jail floor " + destinationFloor + " tick " + frame + " respects the finish budget");
                 }
@@ -760,17 +814,17 @@ namespace EtgMultiplayer
                 {
                     int persisted = client.persistenceCalls;
                     client.Tick();
-                    bounded &= client.persistenceCalls - persisted <= 2;
+                    bounded &= client.persistenceCalls - persisted <= 1;
                     if (frame == 0)
                     {
                         client.ClearPickupState();
-                        Check(client.completedPickupGrants.Count == 2 && client.deferredPickupOutcomes.Count == 3
+                        Check(client.completedPickupGrants.Count == 2 && client.deferredPickupOutcomes.Count == 0 && client.PendingOutcomeWork == 3
                             && client.CountPackets(0, MsgPickupAck) == 0,
                             label + "same-floor clear retains completed grants and the three unprocessed outcomes");
                     }
                 }
                 Check(bounded && client.completedPickupGrants.Count == 5 && client.CountPackets(0, MsgPickupAck) == 0
-                    && client.persistenceCalls == 5 && client.deferredPickupOutcomes.Count == 0,
+                    && client.persistenceCalls == 3 && client.PendingOutcomeWork == 0 && client.pendingRecoveryPickupAcks.Count == 5,
                     label + "failed persistence withholds ACK after bounded grants without requeueing completed outcomes");
                 Check(spread ? client.manager.PrimaryPlayer.CurrentGun.reloads == 0 && client.manager.PrimaryPlayer.CurrentGun.ammo == 0
                     && client.grants == 0
@@ -792,9 +846,12 @@ namespace EtgMultiplayer
                         redelivered++;
                         client.HandlePickupRemove(delivery.packet);
                     }
-                    Check(redelivered == 5 && client.persistenceCalls - persisted == 5
+                    bool persistedInline = client.persistenceCalls != persisted;
+                    client.FlushRecoveryFixture();
+                    Check(redelivered == 5 && !persistedInline && client.persistenceCalls - persisted == 1
                         && client.CountPackets(0, MsgPickupAck) == 0 && client.deferredPickupOutcomes.Count == 0
-                        && client.completedPickupGrants.Count == 5 && client.acquisitionCalls == attemptsAfterGrant,
+                        && client.completedPickupGrants.Count == 5 && client.pendingRecoveryPickupAcks.Count == 5
+                        && client.acquisitionCalls == attemptsAfterGrant,
                         label + "host retry " + repeat + " repeats persistence without ACK or reacquisition after clear");
                 }
                 client.persist = true;
@@ -807,6 +864,7 @@ namespace EtgMultiplayer
                     if (delivery.target == recipient.handle && delivery.packet[4] == MsgPickupRemove)
                         client.HandlePickupRemove(delivery.packet);
                 }
+                client.FlushRecoveryFixture();
                 HashSet<int> acknowledged = new HashSet<int>();
                 foreach (Delivery delivery in client.sent)
                     if (delivery.target == 0 && delivery.packet[4] == MsgPickupAck)
@@ -819,7 +877,8 @@ namespace EtgMultiplayer
                     allAcknowledged &= acknowledged.Contains(600 + index)
                         && host.pickupOutcomes[600 + index].acknowledged.Contains(recipient.participantId);
                 Check(allAcknowledged && client.CountPackets(0, MsgPickupAck) == 5
-                    && client.persistenceCalls - persistedBeforeRecovery == 5 && client.deferredPickupOutcomes.Count == 0,
+                    && client.persistenceCalls - persistedBeforeRecovery == 1 && client.PendingOutcomeWork == 0
+                    && client.pendingRecoveryPickupAcks.Count == 0,
                     label + "host redelivery retries successful persistence and receives every completed outcome ACK");
                 int removesBeforeAckedTick = host.CountPackets(recipient.handle, MsgPickupRemove);
                 host.Tick();
@@ -856,9 +915,9 @@ namespace EtgMultiplayer
             bool bounded = true, queueStable = true;
             for (int frame = 0; frame < 8; frame++)
             {
-                int checksBefore = client.vitalsChecks, persisted = client.persistenceCalls;
+                int checksBefore = client.vitalsChecks, completedBefore = client.completedPickupGrants.Count;
                 client.Tick();
-                bounded &= client.vitalsChecks - checksBefore + client.persistenceCalls - persisted <= 2;
+                bounded &= client.vitalsChecks - checksBefore + client.completedPickupGrants.Count - completedBefore <= 2;
                 queueStable &= client.deferredPickupOutcomes.Count == 6 - client.completedPickupGrants.Count;
             }
             Check(bounded && queueStable && client.completedPickupGrants.Count == 4 && client.grants == 0,
@@ -893,8 +952,8 @@ namespace EtgMultiplayer
                 client.QueueRemoval(800 + index, new PickupState { pickupId = 1800 + index, kind = 2 }, WinnerOwner, 1);
             client.Tick();
             client.ClearPickupState();
-            Check(client.deferredPickupOutcomes.Count == 5 && client.completedPickupGrants.Count == 0,
-                "budget clear same-floor cleanup preserves all unfinished queue positions");
+            Check(client.deferredPickupOutcomes.Count == 0 && client.PendingOutcomeWork == 5 && client.completedPickupGrants.Count == 0,
+                "budget clear empties the scene queue but preserves all unfinished work");
             client.ready = true;
             for (int frame = 0; frame < 3; frame++)
             {
@@ -916,7 +975,7 @@ namespace EtgMultiplayer
             resetClient.Tick();
             Check(resetClient.completedPickupGrants.Count == 2 && resetClient.deferredPickupOutcomes.Count == 3,
                 "budget reset starts with unfinished rewards and completed grants awaiting host retry");
-            resetClient.ResetPickupSession();
+            resetClient.ResetFixtureSession();
             Check(resetClient.pickupOutcomes.Count == 0 && resetClient.completedPickupGrants.Count == 0
                 && resetClient.deferredPickupOutcomes.Count == 0,
                 "budget reset clears pending outcomes and completed grant records");

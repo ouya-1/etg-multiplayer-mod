@@ -49,6 +49,23 @@ try {
         if ($found.Count -ne 1) { throw "Product member extraction mismatch: $name" }
         $pieces.Add($found[0].Value)
     }
+    if ($body.Contains('private void ResendGroundedCoinSpawns(')) {
+        $found = [regex]::Match($body, '(?ms)^        private void ResendGroundedCoinSpawns\([^\r\n]*\)\r?\n        \{.*?^        \}')
+        $pieces.Add($found.Value)
+        foreach ($name in @('coinSpawnResendAfter', 'coinSpawnResendIds')) {
+            $field = [regex]::Match($body, '(?m)^        private [^\r\n]*\b' + $name + '\b[^\r\n]*;')
+            if (-not $field.Success) { throw "Product field extraction mismatch: $name" }
+            $pieces.Add($field.Value)
+        }
+    }
+    if ($body.Contains('private sealed class PendingPersonalCoinCredit')) {
+        foreach ($pattern in @('(?ms)^        private sealed class PendingPersonalCoinCredit\r?\n        \{.*?^        \}',
+            '(?ms)^        private readonly Dictionary<uint, PendingPersonalCoinCredit> pendingPersonalCoinCredits =.*?;')) {
+            $found = [regex]::Matches($body, $pattern)
+            if ($found.Count -ne 1) { throw 'Personal credit projection mismatch' }
+            $pieces.Add($found[0].Value)
+        }
+    }
     foreach ($name in @('CoinPhaseGrounded', 'CoinPhaseCollected', 'CoinClaimRetrySeconds', 'CoinRejectedTouchRetrySeconds',
         'CoinClaimPacketSize', 'CoinResultPacketSize', 'CoinClaimMaxDistanceSq', 'CoinClaimPoseFreshSeconds',
         'CoinClaimAttemptBudget', 'CoinClaimSlowRetrySeconds', 'MsgCoinClaim', 'MsgCoinResult',
@@ -82,6 +99,7 @@ try {
     $dependencies = @($income, (Join-Path $sourceRoot 'EtgMultiplayerProtocol.cs'),
         (Join-Path $sourceRoot 'EtgMultiplayerReliableStream.cs'),
         (Join-Path $sourceRoot 'EtgMultiplayerMetaCoinRules.cs'),
+        (Join-Path $sourceRoot 'EtgMultiplayerPersonalCoinRules.cs'),
         (Join-Path $PSScriptRoot 'CoinClaimRecoveryTests.cs'),
         (Join-Path $PSScriptRoot 'r9-economy-claim-incarnation.cs'))
     & $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$executable" '-main:EtgMultiplayer.R9EconomyClaimEntry' `

@@ -120,6 +120,7 @@ public class PickupObject : Component
 {
     public int PickupObjectId;
     public bool HasBeenStatProcessed, HasProcessedStatMods;
+    public bool Encountered;
     public int deserializations;
     public virtual void MidGameDeserialize(List<object> values) { deserializations++; }
     public PickupObject() { gameObject.item = this; }
@@ -389,6 +390,8 @@ namespace EtgMultiplayer
         }
         private static void ObserveApplyPostfix() { if (Fixture.apply != null) Fixture.apply(); }
         private void LogBoth(string message) { }
+        private static void MarkAcquiredEquipmentEncountered(PickupObject pickup)
+        { if (pickup != null) pickup.Encountered = true; }
         private void CountMasteryTokenPickup(PlayerController p, PickupState s) { counted++; if (Fixture.count != null) Fixture.count(); }
         private void ReportNpcInteractionError(Exception error)
         {
@@ -702,6 +705,7 @@ namespace EtgMultiplayer
         private int dropGateLogCount, localDropLogCount, writeCalls, sends;
         private readonly Dictionary<int, object> netPickupsByObject = new Dictionary<int, object>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
+        private readonly HashSet<HeartStorageDropOrigin> pendingHeartStorageDropSpawns = new HashSet<HeartStorageDropOrigin>();
         private sealed class Vitals { public uint sequence = 1; }
         private readonly Vitals localVitals = new Vitals();
         private sealed class ClientRecoveryJournal { public bool ended; public int[] activeIds; public int escrowCount; }

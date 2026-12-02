@@ -28,7 +28,7 @@ function Assert-NoReparse([string]$Path) {
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
 }
-function Read-Members([string]$Path, [string]$Type, [string[]]$Names) {
+function Read-Members([string]$Path, [string]$Type, [string[]]$Names, [switch]$AllowMissing) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($Path))
     $errors = @($tree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
     if ($errors.Count) { throw "Source parse error in ${Path}: $($errors[0])" }
@@ -43,6 +43,7 @@ function Read-Members([string]$Path, [string]$Type, [string[]]$Names) {
                 ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
                     $_.Declaration.Variables.Identifier.ValueText -ccontains $name))
         })
+        if ($AllowMissing -and $nodes.Count -eq 0) { continue }
         if ($nodes.Count -ne 1) { throw "Expected one member: $Path $Type.$name; found $($nodes.Count)" }
         if ($emitted.Add($nodes[0].SpanStart)) { $nodes[0].ToFullString() }
     }
@@ -68,7 +69,7 @@ if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
 $null = New-Item -ItemType Directory -Path $scratch
 $owner = (Get-Acl -LiteralPath $output).Owner
 $result = [ordered]@{
-    sourceDirectory = $source; sourceHead = (& git -C $source rev-parse HEAD)
+    sourceDirectory = $source; sourceHead = $(if (-not (& git -C $source rev-parse --show-prefix)) { & git -C $source rev-parse HEAD })
     outputDirectory = $output; status = 'NOT_RUN'; stage = 'extraction'
     compileExit = $null; testExit = $null; cases = $null; checks = $null; failures = $null
     infrastructure = $null; compileErrors = @(); compileWarnings = $null; mutation = $Mutation
@@ -76,14 +77,14 @@ $result = [ordered]@{
     tradeCodecSource = 'src/NpcTradeLedger.cs'
     negativeControl = $null; cleanup = 'NOT_RUN'; nativeUnity = $false; windowPairing = $false
     boundaries = @(
-        'Extracted product kind/capture/codec, pickup prefix/filter/reach/claim/remove/outcome completion, personal template materialization, client journal capture/codec, inventory codec, disk framing and restore transaction execute.'
+        'Extracted product kind/capture/codec, pickup prefix/filter/reach/claim/remove, deferred outcome queue and drain, personal template materialization, client journal capture/codec, inventory codec, disk framing and restore transaction execute.'
         'Native NPCCellKeyItem source, AcquirePuzzleItem, ClearPerLevelData and InteractableLock.Interact/ForceUnlock execute; Harmony patches the fixture native methods.'
         'Unity scene/render/physics and database creation, network packet delivery, ordinary equipment installation, NPC contribution/income payloads and outer recovery receipts are controlled fixture boundaries.'
         'Jail FSM fixtures model active hierarchy and scene enumeration, first Start and repeated RestartOnEnable, selection, variables and Ledge event advancement; the installed PlayMaker engine and actual scene generation do not execute.'
         'Pitfall invokes the native MaybeRespawnIfImportant against fixture LootEngine/world creation. No real physics or installed game process executes.'
         'Mutations disable product source/restore/activation wiring or restore unlimited jail reach; these are interface negative controls, not historical product revisions.'
-        'No real native save or client journal filesystem write executes; actual binary codecs and recovery framing execute in memory.'
-        'Schema cases use the base revision client v12 encoder and file packer, current v17 codec and kind-specific admission; SchemaOnly skips the r2 source and lifecycle cases. Nonempty Gunsling tasks and nonempty Shop/Winchester business remain outside this fixture.'
+        'No native save executes. Product client persistence, background file writing, and durable grant acknowledgement run against journals inside owned scratch.'
+        'Schema cases use the base revision client v12 encoder and file packer, current stock v18 codec and kind-specific admission; SchemaOnly skips the r2 source and lifecycle cases. Nonempty Gunsling tasks and nonempty Shop/Winchester business remain outside this fixture.'
         'The complete product NpcTradeLedger.cs supplies Empty, WriteJournal, ReadJournal, Decode and ValidateOwner; trade capture explicitly supplies a real empty journal, without executing trade transactions.'
     )
 }
@@ -116,20 +117,35 @@ try {
     [IO.File]::WriteAllText((Join-Path $scratch 'LegacySchemaMembers.cs'), $legacyProduct.ToString())
     $members = [ordered]@{
         'EtgMultiplayerPickupState.cs' = @('MaxPickupStateBytes','PickupStateMinimum','PassivePickedThisRun','ActivePickedThisRun',
-            'PickupState','EquipmentKind','CapturePickupState','CapturePickupStateCore','EncodePickupState','DecodePickupState')
+            'PickupState','EquipmentKind','CapturePickupState','CapturePickupStateCore','PickupStateEncodedSize',
+            'TryMetronomeLayout','TryMetronomeGun','EncodePickupState','EncodePickupStateCore','DecodePickupState','DecodePickupStateCore')
         'EtgMultiplayerPickups.cs' = @('NetPickup','LocalDrop','PendingDrop','PickupOutcome','EquipmentPickupPrefix',
             'FilterEquipmentPickup','ClaimIsInReach','FinishClientPickupOutcome','TryAcquireSharedPickup','TrackPickup',
             'CreateOwnedSharedPickup','UnregisterPickup','HandlePickupClaim','CommitHostPickup','HandlePickupRemove',
             'BuildPickupMessage','ReadPickupMessage','HandlePickupSpawn','RegisterOwnedHostPickup','IsCompletePickupStatePacket',
-            'SendPickupClaim','BuildPickupControl','AlignSharedPickup')
+            'SendPickupClaim','BuildPickupControl','AlignSharedPickup','pendingRecoveryPickupAcks','AcknowledgeDurablePickupGrants',
+            'PickupRetryInterval','pickupSpawnRetryAt','deferredPickupOutcomes','EnqueueDeferredPickupOutcome','DrainDeferredPickupOutcomes',
+            'pickupOutcomesDeferred','pickupOutcomeDeferPeak','pickupOutcomeWaits','pickupOutcomeWaitPeak')
+        'EtgMultiplayerPickupAcquisition.cs' = @('PickupAcquisition','pickupAcquisitions','pickupAcquisitionGeneration',
+            'PickupAcquisitionCurrent','PickupAcquisitionOwned')
         'EtgMultiplayerMod.cs' = @('BuildPacket','WritePacketHeader')
         'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate','personalLootSequence','RegisterPersonalWorldLoot','MaterializePersonalLoot',
-            'BackfillPersonalLootForLateJoins','CanCollectWorldConsumable','TryAcquireWorldConsumable')
+            'BackfillPersonalLootForLateJoins','CanCollectWorldConsumable','TryAcquireWorldConsumable',
+            'IsOwnedOrNonGroundPickup','HealthPickedUpField','KeyPickedUpField')
+        'EtgMultiplayerSharing.cs' = @('IsSecretRoom','IsOpenedSecretRoom')
+        'EtgMultiplayerReconnect.cs' = @('ClientRecoverySaveResult','MarkClientRecoveryDirty','PersistClientRecovery',
+            'CompleteClientRecoveryWrite','SaveClientRecovery','TickClientRecoveryPersistence')
+        'EtgMultiplayerHeartStorageDrops.cs' = @('IsHeartStorageDrop','HeartStorageDropSource')
         'EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes','RecoveryMagic','RecoveryFormat','HostCheckpointFormat','ClientJournalFormat',
             'RecoveryEquipment','RecoveryInventory','CaptureRecoveryEquipment','CaptureRecoveryInventory','RequireRecovery',
             'ValidateRecoveryInventory','WriteRecoveryEquipment','ReadRecoveryEquipment','EncodeRecoveryInventory','DecodeRecoveryInventory',
-            'PackRecoveryFile','UnpackRecoveryFile')
+            'RecoveryBodyFormat','PackRecoveryFile','UnpackRecoveryFile','RecoveryPersistSeconds','WriteRecoveryFileCore','ReadRecoveryFile')
         'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal','EncodeClientJournal','DecodeClientJournal','CaptureClientJournal')
+        'EtgMultiplayerRecoveryPickupState.cs' = @('EncodeRecoveryPickupState','DecodeRecoveryPickupState')
+        'EtgMultiplayerRecoveryRecordRefs.cs' = @('ReadRecoveryVitalsRecord','ReadRecoveryEquipmentText')
+        'EtgMultiplayerScoreboard.cs' = @('CardItemsText','RecoveryInventoryItems','AddRecoveryItem')
+        'EtgMultiplayerNpcTradeStorage.cs' = @('ValidateNpcTradeEquipment','EncodeNpcTradeEquipment','DecodeNpcTradeEquipment',
+            'WriteNpcTradeJournal','ReadNpcTradeJournal')
         'EtgMultiplayerRecoveryCommit.cs' = @('RestoreClientJournalTransaction','CleanupClientRecoveryStage')
         'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery',
             'WriteGunSoulRecovery','ReadGunSoulRecovery')
@@ -142,7 +158,19 @@ try {
         'EtgMultiplayerHostCheckpointState.cs' = @('ReadCheckpointBool')
         'EtgMultiplayerDoorLock.cs' = @('DoorIdFor')
     }
-    $imports = 'using System; using System.Collections.Generic; using System.IO; using System.Net; using System.Text; using System.Reflection; using System.Security.Cryptography; using UnityEngine; using Dungeonator; using HarmonyLib; using PeerHandle = System.Int32;'
+    $pickups = Join-Path $source 'src/EtgMultiplayerPickups.cs'
+    if (Read-Members $pickups 'EtgMultiplayerPlugin' @('PickupWait') -AllowMissing) {
+        $members['EtgMultiplayerPickups.cs'] += @('PickupWait','PickupWaitTtl','PickupSpawnCapacity','PickupOutcomeCapacity',
+            'PickupOutcomeRecoveryInterval','QueuePickupOutcome','pickupOutcomeRecovery','pickupOutcomeScene','pickupOutcomeRecoveryTurn')
+    }
+    $hasPickupCapacity = [bool](Read-Members $pickups 'EtgMultiplayerPlugin' @('HasHostPickupCapacity') -AllowMissing)
+    if ($hasPickupCapacity) {
+        $members['EtgMultiplayerPickups.cs'] += @('HasHostPickupCapacity','pickupOutcomeCapacityBlocked',
+            'PickupOutstandingCapacity','PickupGrantJournalCapacity','PickupDropJournalCapacity')
+        $members['EtgMultiplayerWorldLoot.cs'] += 'IsPendingPersonalLoot'
+    }
+    $result.pickupCapacityProjection = $hasPickupCapacity
+    $imports = 'using System; using System.Collections.Generic; using System.Globalization; using System.IO; using System.Net; using System.Text; using System.Reflection; using System.Security.Cryptography; using UnityEngine; using Dungeonator; using HarmonyLib; using PeerHandle = System.Int32;'
     $product = [Text.StringBuilder]::new()
     $null = $product.AppendLine($imports + ' namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($file in $members.Keys) {
@@ -182,6 +210,10 @@ try {
     Copy-Item -LiteralPath (Join-Path $source 'src/NpcTradeLedger.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/EtgMultiplayerProjectileWire.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/EtgMultiplayerCrestOfferingWire.cs') -Destination $scratch
+    foreach ($dependency in 'EtgMultiplayerRecoveryFileWriter.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatCatalogHello.cs',
+            'EtgMultiplayerRecoveryPickupRefs.cs','EtgMultiplayerCompatEquipmentRefs.cs','EtgMultiplayerPacketSlice.cs') {
+        Copy-Item -LiteralPath (Join-Path $source ("src/$dependency")) -Destination $scratch
+    }
     Copy-Item -LiteralPath (Join-Path $decompiled 'NPCCellKeyItem.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'GungeonFlags.cs') -Destination $scratch
     $nativeMembers = [ordered]@{
@@ -215,6 +247,7 @@ try {
     $executable = Join-Path $scratch 'NpcJailKeyTests.exe'
     $arguments = @('/nologo','/utf8output','/codepage:65001','/langversion:5','/target:exe','/optimize-',
         ('/out:"{0}"' -f $executable),('/reference:"{0}"' -f (Join-Path $scratch '0Harmony.dll')))
+    if ($hasPickupCapacity) { $arguments += '/define:NPC_JAIL_PICKUP_CAPACITY' }
     $arguments += @(Get-ChildItem -LiteralPath $scratch -Filter '*.cs' -File | Sort-Object Name | ForEach-Object { '"{0}"' -f $_.FullName })
     $result.stage = 'compile'
     $result.compileExit = Invoke-OwnedProcess 'compile' $compiler $arguments

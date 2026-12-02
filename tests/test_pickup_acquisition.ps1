@@ -121,7 +121,14 @@ if ($Case -eq 'ActiveDropPending') {
         'EquipmentDroppedPostfix', 'ObserveLocalDrop', 'GroundedLocalDrop', 'SendPendingDrop', 'BuildPickupMessage',
         'MsgPickupDrop', 'PickupHeaderSize')
     $dropTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product 'EtgMultiplayerPickups.cs' $SourceRevision))
+    if ($dropTree.ToString().Contains('private bool CanAdmitLocalPickupDrop()')) {
+        $dropMembers += @('CanAdmitLocalPickupDrop', 'PickupDropJournalCapacity', 'DropReceiptWindowSize')
+    }
     foreach ($name in $dropMembers) { $stateProjection += (Member $dropTree $name).ToFullString() }
+    $heartTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product 'EtgMultiplayerHeartStorageDrops.cs' $SourceRevision))
+    foreach ($name in @('HeartStorageDropOrigin', 'HeartStorageDropSource', 'heartStorageDropSources', 'IsHeartStorageDrop')) {
+        $stateProjection += (Member $heartTree $name).ToFullString()
+    }
     $persistTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product 'EtgMultiplayerReconnect.cs' $SourceRevision))
     $stateProjection += (Member $persistTree 'PersistClientRecovery').ToFullString()
 }

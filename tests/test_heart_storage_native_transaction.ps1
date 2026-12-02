@@ -9,6 +9,15 @@ param(
 $ErrorActionPreference = 'Stop'
 $SourceRoot = [IO.Path]::GetFullPath($SourceRoot)
 $MainRoot = [IO.Path]::GetFullPath($MainRoot)
+if (-not [IO.File]::Exists((Join-Path $SourceRoot 'src/EtgMultiplayerHeartStorage.cs')) -or
+    -not [IO.File]::Exists((Join-Path $SourceRoot 'tests/HeartStorageNativeTransactionTests.cs'))) {
+    throw 'SourceRoot must be the checkout or snapshot root containing src/ and tests/, not src/ itself.'
+}
+foreach ($file in @('HeartDispenser.cs', 'EmptyBottleItem.cs', 'HealthPickup.cs')) {
+    if (-not [IO.File]::Exists((Join-Path $MainRoot "decompiled/$file"))) {
+        throw "MainRoot must contain decompiled/$file."
+    }
+}
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if (-not [IO.Path]::GetDirectoryName($OutputDirectory).Equals($tempRoot, [StringComparison]::OrdinalIgnoreCase) -or
@@ -93,7 +102,10 @@ public partial class HeartDispenser {
   set { int captured = NativeHooks.BeforeSet(); $setter NativeHooks.AfterSet(captured); }
  }
  public static void ClearPerLevelData() { NativeHooks.Clear(true); $clear NativeHooks.Clear(false); }
- public void Interact(PlayerController interactor) $(Method-Body $nativeDispenser 'Interact')
+ public void Interact(PlayerController interactor) {
+  if (NativeHooks.AllowDispenserInteract(interactor)) NativeInteract(interactor);
+ }
+ private void NativeInteract(PlayerController interactor) $(Method-Body $nativeDispenser 'Interact')
  private IEnumerator DelayedSpawnHalfHeart() { return NativeHooks.WrapDelayed(NativeDelayedSpawnHalfHeart()); }
  private IEnumerator NativeDelayedSpawnHalfHeart() $delayedBody
 }
@@ -102,14 +114,30 @@ public partial class EmptyBottleItem {
 }
 public partial class HealthPickup {
  public void Interact(PlayerController interactor) $(Method-Body $nativePickup 'Interact')
+ public override void Pickup(PlayerController player) $(Method-Body $nativePickup 'Pickup')
+ public void OnTrigger(SpeculativeRigidbody otherRigidbody, SpeculativeRigidbody selfRigidbody, CollisionData collisionData)
+ $(Method-Body $nativePickup 'OnTrigger')
+ private void PrePickupLogic(SpeculativeRigidbody otherRigidbody, SpeculativeRigidbody selfRigidbody) {
+#if HEART_STORAGE_R11
+  if (!EtgMultiplayer.EtgMultiplayerPlugin.WorldConsumableCollisionPrefix(this, otherRigidbody)) return;
+#endif
+  NativePrePickupLogic(otherRigidbody, selfRigidbody);
+ }
+ private void NativePrePickupLogic(SpeculativeRigidbody otherRigidbody, SpeculativeRigidbody selfRigidbody)
+ $(Method-Body $nativePickup 'PrePickupLogic')
 }
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
  public static bool WorldHeartStoragePrefix(HealthPickup __instance, PlayerController __0)
  $(Method-Body $worldLoot 'WorldHeartStoragePrefix')
+#if HEART_STORAGE_R11
+ public static bool WorldConsumableCollisionPrefix(PickupObject __instance, SpeculativeRigidbody __0)
+ $(Method-Body $worldLoot 'WorldConsumableCollisionPrefix')
+#endif
 } }
 "@
     $summary.nativeInputs = @('HeartDispenser.CurrentHalfHeartsStored/ClearPerLevelData/Interact/DelayedSpawnHalfHeart',
-        'EmptyBottleItem.DoEffect', 'HealthPickup.Interact', 'EtgMultiplayerPlugin.WorldHeartStoragePrefix')
+        'EmptyBottleItem.DoEffect', 'HealthPickup.Interact/OnTrigger/PrePickupLogic/Pickup',
+        'EtgMultiplayerPlugin.WorldHeartStoragePrefix/WorldConsumableCollisionPrefix')
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319'
     foreach ($label in @('current', 'original')) {
         $directory = Join-Path $OutputDirectory ($label + '-generated')
@@ -135,9 +163,13 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
             if ($export.exitCode -ne 0) { throw 'Original pickup source export failed.' }
         }
         $pickupSyntax = Read-Syntax $pickupInput
-        $pickupMethods = foreach ($methodName in @('ObserveLocalDrop', 'GroundedLocalDrop', 'SendPendingDrop',
-                'HandlePickupDrop', 'HandlePickupDropAck', 'HandlePickupSpawn', 'BuildPickupMessage',
-                'ReadPickupMessage', 'IsCompletePickupStatePacket')) {
+        $pickupMethodNames = @('ObserveLocalDrop', 'GroundedLocalDrop', 'SendPendingDrop',
+            'HandlePickupDrop', 'HandlePickupDropAck', 'HandlePickupSpawn', 'BuildPickupMessage',
+            'ReadPickupMessage', 'IsCompletePickupStatePacket')
+        if ($label -eq 'current') {
+            $pickupMethodNames += 'CanAdmitLocalPickupDrop', 'HasHostPickupCapacity', 'SendPickupDropReceipt', 'TickPendingDrops'
+        }
+        $pickupMethods = foreach ($methodName in $pickupMethodNames) {
             $method = @($pickupSyntax.DescendantNodes() | Where-Object {
                 $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq $methodName
             })
@@ -152,11 +184,28 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
                 ($OriginalRef + ':src/EtgMultiplayerPickupState.cs')) -StdoutPath $stateInput
             if ($export.exitCode -ne 0) { throw 'Original pickup codec export failed.' }
         } else {
+            foreach ($memberName in @('PickupWait', 'PendingDrop', 'PickupOutcome', 'DropReceiptWindow',
+                    'PickupRetryInterval', 'PickupWaitTtl', 'PickupSpawnCapacity', 'PickupSpawnRetryLimit',
+                    'PickupDropJournalCapacity', 'PickupOutstandingCapacity', 'PickupDropRecoveryInterval',
+                    'DropReceiptWindowSize', 'DropReceiptPeerCapacity', 'dropReceiptWindows', 'pickupSpawnRetryAt',
+                    'pickupOutcomeCapacityBlocked', 'scratchPendingDropSnapshot', 'pendingDropCursor')) {
+                $declaration = @($pickupSyntax.DescendantNodes() | Where-Object {
+                    $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+                    $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+                    (($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $memberName) -or
+                        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+                            $_.Declaration.Variables.Identifier.ValueText -ccontains $memberName))
+                })
+                if ($declaration.Count -ne 1) { throw "Pickup declaration missing or ambiguous: $memberName" }
+                $pickupMethods += $declaration[0].ToFullString()
+            }
             $codecMembers += 'EncodePickupStateCore', 'DecodePickupStateCore', 'PickupStateEncodedSize', 'TryMetronomeLayout', 'TryMetronomeGun'
             foreach ($relative in @('EtgMultiplayerCompatWireMap.cs', 'EtgMultiplayerCompatCatalogHello.cs')) {
                 $sources.Add((Join-Path $SourceRoot ('src/' + $relative)))
             }
-            foreach ($entry in @(@('WorldLoot','IsOwnedOrNonGroundPickup'), @('Identity','ParticipantForSlot'), @('Reconnect','MarkClientRecoveryDirty'))) {
+            foreach ($entry in @(@('WorldLoot','IsOwnedOrNonGroundPickup'), @('WorldLoot','CanCollectWorldConsumable'),
+                    @('WorldLoot','TryAcquireWorldConsumable'), @('Vitals','LocalVitalsReady'),
+                    @('Identity','ParticipantForSlot'), @('Reconnect','MarkClientRecoveryDirty'))) {
                 $dependency = Read-Syntax (Join-Path $SourceRoot ('src/EtgMultiplayer' + $entry[0] + '.cs'))
                 $methods = @($dependency.DescendantNodes() | Where-Object {
                     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $entry[1]

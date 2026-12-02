@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using HarmonyLib;
 using UnityEngine;
 using Dungeonator;
@@ -65,6 +66,18 @@ namespace UnityEngine
         { foreach (Component component in components) if (component && component is T) return component as T; return null; }
         public T[] GetComponents<T>() where T : class
         { List<T> result = new List<T>(); foreach (Component component in components) if (component && component is T) result.Add(component as T); return result.ToArray(); }
+        public void GetComponentsInChildren<T>(bool includeInactive, List<T> result) where T : Component
+        {
+            result.Clear();
+            foreach (GameObject root in FixtureWorld.objects)
+            {
+                if (root == null || root.scene != scene || (!includeInactive && !root.activeInHierarchy)) continue;
+                Transform ancestor = root.transform;
+                while (ancestor != null && ancestor != transform) ancestor = ancestor.parent;
+                if (ancestor == transform)
+                    foreach (T component in root.GetComponents<T>()) result.Add(component);
+            }
+        }
     }
     public class Component : Object
     {
@@ -127,6 +140,7 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+        public float sqrMagnitude { get { return x * x + y * y + z * z; } }
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
         public static Vector3 zero { get { return new Vector3(); } }
         public static Vector3 operator +(Vector3 first, Vector3 second)
@@ -157,6 +171,12 @@ namespace UnityEngine.SceneManagement
     {
         public int handle;
         public bool IsValid() { return handle > 0; }
+        public void GetRootGameObjects(List<GameObject> result)
+        {
+            result.Clear();
+            foreach (GameObject root in FixtureWorld.objects)
+                if (root != null && root.scene == this && root.transform.parent == null) result.Add(root);
+        }
         public static bool operator ==(Scene first, Scene second) { return first.handle == second.handle; }
         public static bool operator !=(Scene first, Scene second) { return first.handle != second.handle; }
         public override bool Equals(object other) { return other is Scene && ((Scene)other).handle == handle; }
@@ -173,6 +193,7 @@ public static class FixtureWorld
     public static RoomHandler Room(Vector2 position) { return position.x >= 50 ? far : near; }
     public static void Reset()
     {
+        Time.unscaledTime = 0f;
         objects.Clear(); started.Clear(); encounters = bloops = roomEvents = flagWrites = nativeSpawns = 0;
         StaticReferenceManager.AllLocks.Clear(); near.fsms.Clear(); far.fsms.Clear();
         GameStatsManager.Instance = new GameStatsManager(); Minimap.Instance = new Minimap();
@@ -291,26 +312,37 @@ public class PickupObject : BraveBehaviour
 public class Gun : PickupObject
 {
     public readonly List<int> DuctTapeMergedGunIDs = new List<int>();
+    public PlayerController CurrentOwner;
+    public bool IsInWorld;
     public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer, CanGainAmmo, InfiniteAmmo, IsMinusOneGun;
     public int ammo, ClipShotsRemaining, AdjustedMaxAmmo;
     public DebrisObject DropGun(float force) { return gameObject.AddComponent<DebrisObject>(); }
 }
-public class PassiveItem : PickupObject { private bool m_pickedUpThisRun; }
+public class PassiveItem : PickupObject { private bool m_pickedUpThisRun; public bool PickedUp; public PlayerController Owner; }
+public class MetronomeItem : PassiveItem
+{
+    public void MidGameDeserialize(List<object> values) { throw new NotSupportedException("Metronome is outside the jail fixture."); }
+}
 public class PlayerItem : PickupObject
 {
     private bool m_pickedUpThisRun;
+    public bool PickedUp;
     public float CurrentTimeCooldown, CurrentDamageCooldown;
     public int CurrentRoomCooldown, numberOfUses;
 }
 public class SpecialKeyItem : PassiveItem { public enum SpecialKeyType { RESOURCEFUL_RAT_LAIR } public SpecialKeyType keyType; }
 public class CathedralCrestItem : PassiveItem { }
 public class CrestDoorController : BraveBehaviour { }
-public class HealthPickup : PickupObject { public float healAmount; public int armorAmount; public void OnTrigger(SpeculativeRigidbody first, SpeculativeRigidbody second, object collision) { } }
+public class HealthPickup : PickupObject { private bool m_pickedUp; public float healAmount; public int armorAmount; public void OnTrigger(SpeculativeRigidbody first, SpeculativeRigidbody second, object collision) { } }
 public class AmmoPickup : PickupObject { public enum AmmoPickupMode { ONE_CLIP, FULL_AMMO, SPREAD_AMMO } public AmmoPickupMode mode; public bool pickedUp; }
-public class KeyBulletPickup : PickupObject { public int numberKeyBullets; public bool IsRatKey; }
+public class KeyBulletPickup : PickupObject { private bool m_hasBeenPickedUp; public int numberKeyBullets; public bool IsRatKey; }
 public class CurrencyPickup : PickupObject { public int currencyValue; public bool IsMetaCurrency; public void ForceSetPickedUp() { } }
 public class SilencerItem : PickupObject { public bool ForceAsExtant; }
 public class RewardPedestal : BraveBehaviour { }
+public class AIActor : BraveBehaviour { }
+public class ShopItemController : BraveBehaviour { }
+public class Chest : BraveBehaviour { }
+public class GunHandController : BraveBehaviour { }
 public partial class DebrisObject : BraveBehaviour
 {
     public bool Static = true, IsPickupObject = true;
@@ -355,11 +387,15 @@ public class GameStatsManager
 }
 namespace Dungeonator
 {
+    public class PrototypeDungeonRoom { public enum RoomCategory { NORMAL, SECRET } }
+    public class SecretRoomManager { public bool IsOpen; }
     public enum CellType { FLOOR }
     public class CellData { public CellType type; }
-    public class CellArea { public IntVector2 basePosition; }
+    public class CellArea { public IntVector2 basePosition; public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory; }
     public class RoomHandler
     {
+        public bool WasEverSecretRoom;
+        public SecretRoomManager secretRoomManager;
         public readonly CellArea area = new CellArea();
         public readonly List<PlayMakerFSM> fsms = new List<PlayMakerFSM>();
         public List<T> GetComponentsAbsoluteInRoom<T>() where T : class
@@ -511,8 +547,23 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private CompatPickupWireMap pickupWireMap = BuildFixturePickupMap();
+
+        private static CompatPickupWireMap BuildFixturePickupMap()
+        {
+            var stock = new List<PickupObject>(new PickupObject[CompatPickupWireMap.FirstExternal]);
+            for (int id = 0; id < stock.Count; id++) stock[id] = new PickupObject { PickupObjectId = id };
+            var installed = CompatPickupWireMap.Build(stock, new CompatPickupCatalog());
+            for (int id = 0; id < stock.Count; id++) if (installed.ToWirePickupId(id) < 0) stock[id] = null;
+            foreach (KeyValuePair<int, PickupObject> item in PickupObjectDatabase.items) stock[item.Key] = item.Value;
+            return CompatPickupWireMap.Build(stock, new CompatPickupCatalog());
+        }
+        private bool clientRecoveryDirty;
+        private static readonly Dictionary<Gun, object> NativeEnemyGuns = new Dictionary<Gun, object>();
+        private void RecordClientSecretRoomSpawn(Vector2 position, int id) { throw new NotSupportedException("Secret-room spawns are outside the jail fixture."); }
+        private void CleanupClientSecretRoomPrePlacedDuplicates(Vector2 position, int id, PickupObject exclude) { throw new NotSupportedException("Secret-room cleanup is outside the jail fixture."); }
         public static EtgMultiplayerPlugin Instance;
-        private const int MaxPeers = 3, PersonalLootTemplateCapacity = 256, PickupRetryInterval = 1, PeerTimeout = 10;
+        private const int MaxPeers = 3, PersonalLootTemplateCapacity = 256, PeerTimeout = 10;
         private const int PacketSize = 24, PickupHeaderSize = 40, PickupSpawnLength = 71, VitalsRecordSize = 8, WorldEnvelopeSize = 24;
         private const byte MsgPickupAck = 85, MsgPickupClaim = 82, MsgPickupReject = 87, MsgPickupRemove = 83, MsgPickupSpawn = 81, ProtocolRevision = 255, RecoveryKindNpcHost = 4;
         private const uint Magic = 1234;
@@ -528,8 +579,21 @@ namespace EtgMultiplayer
         private Guid incomeBaselineId, incomeBranchAuthority;
         private uint sessionEpoch = 3, nextHitSequence;
         private int manualPeer;
-        private int fixtureSaves, fixtureAcks, fixtureClaims, fixtureSpread, fixturePublished;
-        private byte[] savedJournal;
+        private int fixtureClaims, fixtureSpread, fixturePublished;
+        private readonly List<int> fixtureAcks = new List<int>();
+        private static readonly ManualResetEvent allowRecoveryWrite = new ManualResetEvent(true);
+        private static readonly RecoveryFileWriter recoveryFileWriter = new RecoveryFileWriter(WriteFixtureRecoveryFile);
+        private readonly Dictionary<string, byte[]> failedClientRecoveryWrites = new Dictionary<string, byte[]>();
+        private string clientRecoveryPath, recoveryError = "";
+        private byte[] lastClientJournalBytes, writingClientJournalBytes;
+        private ClientRecoveryJournal availableClientJournal, writingClientJournal;
+        private RecoveryFileWriter.Write clientRecoveryWrite;
+        private long clientRecoveryWrites, walletPersistAfterLocalChange;
+        private float clientRecoveryTimer, sinceLastRx;
+        private bool clientRecoveryReloadRequired, recoveryRuntimeEnabled = true;
+        private bool applyingRecovery, clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering;
+        private object currentFloorDescriptor = new object(), clientLoadingFloor;
+        private int lastFollowedFloor { get { return myFloor; } }
         private readonly List<byte[]> sentWorldPackets = new List<byte[]>();
         private readonly Guid[] slots = { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.Empty };
         private readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
@@ -539,10 +603,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
-        private readonly List<KeyValuePair<int, PickupOutcome>> deferredPickupOutcomes = new List<KeyValuePair<int, PickupOutcome>>();
         private readonly List<PersonalLootTemplate> personalLootTemplates = new List<PersonalLootTemplate>();
         private int personalLootTemplateDrops, personalWorldLootCreated, personalBossLootCreated, personalLootBackfilled;
-        private int pickupOutcomeWaits, pickupOutcomeWaitPeak, pickupUnregisterIndexed, pickupUnregisterEntriesAvoided;
+        private int pickupUnregisterIndexed, pickupUnregisterEntriesAvoided;
         private int pickupUnregisterFallbacks, pickupUnregisterEntriesScanned;
         private sealed class Peer
         {
@@ -554,11 +617,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, object> sellPickupPresentations = new Dictionary<int, object>();
         private readonly Dictionary<int, object> sellPickupRemovals = new Dictionary<int, object>();
         private readonly Dictionary<int, byte[]> pendingPickupSpawns = new Dictionary<int, byte[]>();
-        private readonly Dictionary<int, float> pickupSpawnRetryAt = new Dictionary<int, float>();
         private readonly HashSet<int> pickupDefinitionsLogged = new HashSet<int>(), publishedPickupIds = new HashSet<int>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
-        private sealed class PlayerVitals { public byte flags; public Vector2 hitboxOffset; public uint sequence = 1; public int deaths; public float health, maximum, armor; }
+        private sealed class PlayerVitals { public byte flags; public Vector2 hitboxOffset; public uint sequence = 1; public int deaths; public float health, maximum, armor; public string equipText = ""; }
         private PlayerVitals localVitals = new PlayerVitals();
         private sealed class NpcContribution { }
         private sealed class WalletApplication
@@ -591,8 +653,6 @@ namespace EtgMultiplayer
         private void ShowPublishedPickup(NetPickup entry) { entry.owner = Guid.Empty; }
         private bool DeferSellPickupRemoval(int id, byte[] packet) { return false; }
         private void RemovePendingRetract(int id) { }
-        private void EnqueueDeferredPickupOutcome(int id, PickupOutcome outcome)
-        { deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome)); }
         private bool RecordNpcPickupDecision(PickupObject pickup, bool result) { return result; }
         private sealed class NpcPersonalRewardSource { public Guid owner; public PlayerController player; }
         private static NpcPersonalRewardSource NpcPersonalSource(PickupObject pickup) { return null; }
@@ -607,7 +667,14 @@ namespace EtgMultiplayer
         private void DestroyGroundPickup(PickupObject pickup, string reason = "fixture") { if (pickup) UnityEngine.Object.Destroy(pickup.gameObject); }
         private void ApplySpreadAmmoToTeammate(PickupState state, int slot) { if (state.uses == 2) fixtureSpread++; }
         private bool LocalVitalsReady() { return true; }
-        private void SendRunPacket(byte[] packet, int peer) { fixtureAcks++; }
+        private void SendRunPacket(byte[] packet, int peer)
+        {
+            int id = BitConverter.ToInt32(packet, 8);
+            ClientRecoveryJournal saved = ReadSavedJournal();
+            if (packet[4] != MsgPickupAck || peer != manualPeer || saved == null || !saved.grants.Contains(id))
+                throw new InvalidOperationException("Pickup ACK does not match a durable grant.");
+            fixtureAcks.Add(id);
+        }
         private void LogBoth(string text) { }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private void AssertNpcTradeInventoryCapture() { }
@@ -627,12 +694,12 @@ namespace EtgMultiplayer
         private sealed class NpcGunslingTask { }
         private static List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
         { return new List<NpcGunslingTask>(); }
-        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks, RecoveryPickupRefs refs = null)
         {
             if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the jail fixture.");
             writer.Write(0x47534b31); writer.Write(0);
         }
-        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory, RecoveryPickupRefs refs = null)
         {
             if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
             if (reader.ReadInt32() != 0x47534b31) throw new InvalidDataException("Unexpected Gunsling section.");
@@ -658,20 +725,44 @@ namespace EtgMultiplayer
         { endpoint = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port); return true; }
         private static class SteamJoinTargets { public static bool IsSteamPeerAddress(string text) { return false; } }
         private static bool IsCompletePacket(byte[] bytes) { throw new NotSupportedException("No escrow in jail fixture"); }
-        private static void WriteNpcContributions(BinaryWriter writer, List<NpcContribution> entries) { writer.Write((ushort)0); }
-        private static List<NpcContribution> ReadNpcContributions(BinaryReader reader)
+        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved, RecoveryPickupRefs refs)
+        { WriteNpcShopRecovery(writer, saved); }
+        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader, RecoveryPickupRefs refs)
+        { return ReadNpcShopRecovery(reader); }
+        private static void WriteNpcWinchesterGames(BinaryWriter writer, List<NpcWinchesterGame> games, RecoveryPickupRefs refs)
+        { WriteNpcWinchesterGames(writer, games); }
+        private static List<NpcWinchesterGame> ReadNpcWinchesterGames(BinaryReader reader, RecoveryInventory inventory, RecoveryPickupRefs refs)
+        { return ReadNpcWinchesterGames(reader, inventory); }
+        private static void WriteNpcContributions(BinaryWriter writer, List<NpcContribution> entries, RecoveryPickupRefs refs = null)
+        { RequireRecovery(entries.Count == 0, "fixture contributions must be empty"); writer.Write((ushort)0); }
+        private static List<NpcContribution> ReadNpcContributions(BinaryReader reader, RecoveryPickupRefs refs = null)
         { RequireRecovery(reader.ReadUInt16() == 0, "fixture contributions must be empty"); return new List<NpcContribution>(); }
         private List<NpcContribution> CaptureNpcContributions(RecoveryInventory inventory) { return new List<NpcContribution>(); }
         private byte[] CaptureLocalNpcTrades() { return NpcTradeCodec.Empty(); }
         private string ConnectionText(int peer) { return "127.0.0.1:7777"; }
-        private static void WriteVitalsRecord(byte[] record, int offset, byte slot, PlayerVitals vitals)
-        { Array.Copy(BitConverter.GetBytes(vitals.deaths), 0, record, 0, 4); }
+        private static void WriteVitalsRecord(byte[] record, int offset, byte slot, PlayerVitals vitals, string equipment = null)
+        {
+            Array.Copy(BitConverter.GetBytes(vitals.deaths), 0, record, offset, 4);
+        }
         private static PlayerVitals ReadVitalsRecord(byte[] record, int offset)
         { return new PlayerVitals { deaths = BitConverter.ToInt32(record, 0) }; }
-        private bool PersistClientRecovery()
+        private bool CanCreateEnemyDummies() { return true; }
+        private bool QuarantineInvalidEscrows() { return false; }
+        private void SetRecoveryError(string error) { recoveryError = error; }
+        private static void WriteFixtureRecoveryFile(string path, byte kind, byte[] payload)
         {
-            if (!IsClient) return true;
-            savedJournal = EncodeClientJournal(CaptureClientJournal()); fixtureSaves++; return true;
+            if (!allowRecoveryWrite.WaitOne(TimeSpan.FromSeconds(5)))
+                throw new TimeoutException("Fixture did not release the recovery writer.");
+            WriteRecoveryFileCore(path, kind, payload);
+        }
+        private ClientRecoveryJournal ReadSavedJournal()
+        {
+            return DecodeClientJournal(ReadRecoveryFile(clientRecoveryPath, 2));
+        }
+        private void CompleteScheduledRecovery()
+        {
+            TickClientRecoveryPersistence(RecoveryPersistSeconds);
+            CompleteClientRecoveryWrite(true);
         }
         private sealed class ClientJournalRestore
         {
@@ -723,6 +814,7 @@ namespace EtgMultiplayer
             FixtureWorld.Reset();
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(); Instance = plugin;
             plugin.IsClient = client; plugin.hosting = !client;
+            plugin.clientRecoveryPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "client-" + plugin.participantId.ToString("N") + ".bin");
             if (client) plugin.slots[1] = plugin.participantId;
             else { plugin.fixtureHost = plugin.participantId; plugin.slots[0] = plugin.participantId; }
             return plugin;
@@ -735,13 +827,23 @@ namespace EtgMultiplayer
         {
             byte[] packet = BuildPickupMessage(MsgPickupRemove, id, state, Vector2.zero, participantId, mySlot);
             HandlePickupRemove(packet);
-            foreach (KeyValuePair<int, PickupOutcome> pair in deferredPickupOutcomes.ToArray())
-            { deferredPickupOutcomes.Remove(pair); FinishClientPickupOutcome(pair.Key, pair.Value); }
+            TickPickupOutcome();
+        }
+        private void TickPickupOutcome()
+        {
+            Time.unscaledTime += PickupRetryInterval;
+            DrainDeferredPickupOutcomes(1);
         }
         private static void InvokeUpdate(NPCCellKeyItem key)
         { typeof(NPCCellKeyItem).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(key, null); }
 
         public static int Main(string[] args)
+        {
+            try { return RunTests(args); }
+            finally { recoveryFileWriter.Stop(); allowRecoveryWrite.Close(); }
+        }
+
+        private static int RunTests(string[] args)
         {
             schemaOnly = Array.IndexOf(args, "--schema") >= 0;
             if (!schemaOnly)
@@ -808,9 +910,33 @@ namespace EtgMultiplayer
                     "forceExtant prevents hidden prefab clone");
                 Check(!player.additionalItems[0].renderer.enabled && !player.additionalItems[0].sprite.outlined && Minimap.Instance.icons.Count == 0,
                     "delayed Start cannot re-add held icon or outline");
-                Check(plugin.fixtureSaves == 1 && plugin.fixtureAcks == 1 && plugin.fixtureSpread == 0, "grant persisted before acknowledgement");
+                Check(plugin.clientRecoveryDirty && plugin.fixtureAcks.Count == 0 && !File.Exists(plugin.clientRecoveryPath),
+                    "grant does not acknowledge before starting a durable write");
+                allowRecoveryWrite.Reset();
+                try
+                {
+                    plugin.TickClientRecoveryPersistence(RecoveryPersistSeconds);
+                    plugin.FinishGrant(20, state);
+                    Check(plugin.clientRecoveryWrite != null && !plugin.CompleteClientRecoveryWrite(false)
+                        && plugin.fixtureAcks.Count == 0 && !File.Exists(plugin.clientRecoveryPath)
+                        && plugin.pickupOutcomes.ContainsKey(20) && FixtureWorld.encounters == 1,
+                        "duplicate while the writer is blocked retains the outcome without pickup or acknowledgement");
+                }
+                finally { allowRecoveryWrite.Set(); }
+                bool durable = plugin.CompleteClientRecoveryWrite(true);
+                bool retainedGrant = plugin.completedPickupGrants.Contains(20);
+#if NPC_JAIL_PICKUP_CAPACITY
+                retainedGrant &= !plugin.pickupOutcomes.ContainsKey(20);
+#endif
+                Check(durable && plugin.clientRecoveryWrites == 1 && plugin.fixtureAcks.Count == 1
+                    && plugin.fixtureAcks[0] == 20 && plugin.fixtureSpread == 0 && retainedGrant,
+                    "grant persisted before acknowledgement");
                 plugin.FinishGrant(20, state);
-                Check(player.additionalItems.Count == 1 && FixtureWorld.encounters == 1 && plugin.fixtureAcks == 2,
+#if !NPC_JAIL_PICKUP_CAPACITY
+                plugin.CompleteScheduledRecovery();
+#endif
+                Check(player.additionalItems.Count == 1 && FixtureWorld.encounters == 1 && plugin.clientRecoveryWrites == 1
+                    && plugin.fixtureAcks.Count == 2 && plugin.fixtureAcks[1] == 20,
                     "duplicate terminal packet only reacknowledges");
             });
             Run("claim-owner", delegate {
@@ -857,10 +983,11 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = Fresh(true); PickupState state = plugin.KeyState(); plugin.myFloor = 5;
                 plugin.FinishGrant(30, state);
                 Check(GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0 && plugin.completedPickupGrants.Contains(30), "old floor outcome completes without key installation");
-                Check(plugin.fixtureAcks == 1, "expired outcome still acknowledged");
+                plugin.CompleteScheduledRecovery();
+                Check(plugin.fixtureAcks.Count == 1 && plugin.fixtureAcks[0] == 30, "expired outcome still acknowledged");
                 plugin.myFloor = 3; plugin.FinishGrant(31, state);
                 Check(!plugin.completedPickupGrants.Contains(31), "future floor waits instead of losing grant");
-                plugin.myFloor = 4; plugin.FinishClientPickupOutcome(31, plugin.pickupOutcomes[31]);
+                plugin.myFloor = 4; plugin.TickPickupOutcome();
                 Check(plugin.completedPickupGrants.Contains(31) && GameManager.Instance.PrimaryPlayer.additionalItems.Count == 1,
                     "retained future outcome grants after matching floor becomes ready");
             });
@@ -908,19 +1035,18 @@ namespace EtgMultiplayer
                 Check(host.pickupOutcomes.Count == 1 && host.pickupOutcomes[106].winner == owner,
                     "near replacement commits once without an unlimited-distance exception");
                 Instance = client; client.HandlePickupRemove(host.pickupOutcomes[106].packet);
-                foreach (KeyValuePair<int, PickupOutcome> pair in client.deferredPickupOutcomes.ToArray())
-                    client.FinishClientPickupOutcome(pair.Key, pair.Value);
+                client.TickPickupOutcome();
                 Check(GameManager.Instance.PrimaryPlayer.additionalItems.Contains(replacement.pickup),
                     "native replacement is acquired through actual owner outcome");
             });
             Run("held-restart", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); plugin.FinishGrant(40, plugin.KeyState());
                 plugin.gunSoulCompletedSequence = 37;
-                ClientRecoveryJournal journal = plugin.Journal();
-                Check(journal.gunSoulWorldSequence == 37 && journal.gunSoul.personalSequence == 0,
+                plugin.CompleteScheduledRecovery();
+                ClientRecoveryJournal journal = plugin.ReadSavedJournal();
+                Check(journal != null && journal.gunSoulWorldSequence == 37 && journal.gunSoul.personalSequence == 0,
                     "journal captures team world sequence independently of personal revival");
-                byte[] framed = PackRecoveryFile(2, EncodeClientJournal(journal));
-                journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
+                plugin.completedPickupGrants.Clear();
                 GameManager.Instance.PrimaryPlayer = FixtureWorld.Player();
                 plugin.gunSoulWorldOnlineStartSequence = 91;
                 int encounters = FixtureWorld.encounters;
@@ -938,14 +1064,21 @@ namespace EtgMultiplayer
             });
             Run("consumed-restart", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); plugin.FinishGrant(50, plugin.KeyState());
+                plugin.CompleteScheduledRecovery();
+                ClientRecoveryJournal saved = plugin.ReadSavedJournal();
+                Check(saved != null && saved.grants.Contains(50) && saved.jail != null && saved.jail.held == 1,
+                    "initial durable journal contains the granted key");
                 InteractableLock jail = FixtureWorld.Jail(new Vector2(4, 0));
                 PlayMakerFSM fsm = FixtureWorld.Fsm(new Vector2(5, 0), "Ledge Goblin Dungeon FSM");
                 jail.Interact(GameManager.Instance.PrimaryPlayer);
+                saved = plugin.ReadSavedJournal();
+                Check(saved != null && saved.jail != null && saved.jail.held == 0 && saved.jail.unlocked.Count == 1
+                    && plugin.clientRecoveryWrites == 2, "native consumption and unlock saved together");
                 fsm.FsmVariables.FindFsmString("currentMode").Value = "modeFirstDungeon";
                 fsm.FsmVariables.FindFsmBool("talked").Value = true;
-                ClientRecoveryJournal journal = plugin.Journal();
-                Check(journal.jail.held == 0 && journal.jail.unlocked.Count == 1 && plugin.fixtureSaves == 2,
-                    "native consumption and unlock saved together");
+                plugin.CompleteScheduledRecovery();
+                ClientRecoveryJournal journal = plugin.ReadSavedJournal();
+                plugin.completedPickupGrants.Clear();
                 StaticReferenceManager.AllLocks.Clear(); FixtureWorld.near.fsms.Clear();
                 UnityEngine.Object.Destroy(fsm.gameObject);
                 GameManager.Instance.PrimaryPlayer = FixtureWorld.Player();
@@ -1106,8 +1239,8 @@ namespace EtgMultiplayer
                 before.grants.Add(94);
                 byte[] legacy = EncodeLegacyClientJournal12(before);
                 byte[] framed = PackLegacyRecoveryFile12(2, legacy);
-                Check(BitConverter.ToUInt16(framed, 4) == 12 && ClientJournalFormat == 17,
-                    "historical encoder produces actual v12 file distinct from current v17");
+                Check(BitConverter.ToUInt16(framed, 4) == 12 && ClientJournalFormat == 18,
+                    "historical encoder produces actual v12 file distinct from current stock v18");
                 ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
                 Check(journal != null && journal.jail == null && journal.identity == before.identity
                     && journal.nativeSaveSlot == before.nativeSaveSlot && journal.incomeCommit == before.incomeCommit
@@ -1124,6 +1257,11 @@ namespace EtgMultiplayer
             });
             Run("current-journal-roundtrip", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true);
+                Gun equipment = FixtureWorld.Root(Vector2.zero).AddComponent<Gun>();
+                equipment.PickupObjectId = 15;
+                PickupObjectDatabase.items.Add(equipment.PickupObjectId, equipment);
+                plugin.pickupWireMap = BuildFixturePickupMap();
+                plugin.localVitals.equipText = "15";
                 GameManager.Instance.PrimaryPlayer.AcquirePuzzleItem(FixtureWorld.Key(Vector2.zero, false));
                 InteractableLock jail = FixtureWorld.Jail(new Vector2(4, 0)); jail.IsLocked = false;
                 PlayMakerFSM fsm = FixtureWorld.Fsm(new Vector2(5, 0), "Ledge Goblin Dungeon FSM");
@@ -1134,8 +1272,8 @@ namespace EtgMultiplayer
                 ClientRecoveryJournal before = plugin.CaptureClientJournal();
                 byte[] payload = EncodeClientJournal(before), framed = PackRecoveryFile(2, payload);
                 ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
-                Check(BitConverter.ToUInt16(framed, 4) == 17 && journal != null && journal.jail != null,
-                    "current encoder writes v17 header and roundtrips jail extension without tasks");
+                Check(BitConverter.ToUInt16(framed, 4) == 18 && journal != null && journal.jail != null,
+                    "current encoder writes stock v18 header and roundtrips jail extension without tasks");
                 Check(journal != null && journal.npcTransactions.Length >= 4
                     && NpcTradeCodec.Decode(journal.npcTransactions).Count == 0,
                     "current nested empty trade journal passes real codec and owner validation");
@@ -1146,9 +1284,11 @@ namespace EtgMultiplayer
                 Check(journal != null && journal.jail != null && journal.jail.npcs.Count == 1
                     && journal.jail.npcs[0].mode == "modeFirstDungeon" && journal.jail.npcs[0].talked && journal.jail.npcs[0].hasTalked,
                     "current journal retains saved NPC mode and conversation fields");
+                Check(journal != null && journal.vitals.equipText == "15", "current journal roundtrips a nonempty equipment suffix");
                 Array.Resize(ref payload, payload.Length - 1);
-                Check(DecodeClientJournal(UnpackRecoveryFile(2, PackRecoveryFile(2, payload))) == null,
-                    "truncated current journal suffix is rejected after valid file framing");
+                byte[] unpacked = UnpackRecoveryFile(2, PackRecoveryFile(2, payload));
+                Check(unpacked != null && DecodeClientJournal(unpacked) == null,
+                    "partially truncated current journal suffix is rejected after valid file framing");
             });
             Run("journal-format-boundary", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); ClientRecoveryJournal journal = plugin.CaptureClientJournal();
@@ -1158,7 +1298,7 @@ namespace EtgMultiplayer
                 Check(UnpackRecoveryFile(2, rejected) == null, "client v11 remains rejected");
                 rejected = (byte[])current.Clone(); rejected[4] = 15;
                 Check(UnpackRecoveryFile(2, rejected) == null, "unsupported client v15 remains rejected");
-                rejected = (byte[])current.Clone(); rejected[4] = 18;
+                rejected = (byte[])current.Clone(); rejected[4] = 20;
                 Check(UnpackRecoveryFile(2, rejected) == null, "unknown future client format remains rejected");
                 foreach (byte kind in new byte[] { 1, 3, RecoveryKindNpcHost })
                 {
