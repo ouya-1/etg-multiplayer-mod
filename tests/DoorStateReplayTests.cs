@@ -18,6 +18,7 @@ namespace UnityEngine
     {
         public object component;
         public Scene scene;
+        public static GameObject Find(string name) { return null; }
         public T GetComponent<T>() where T : class { return component as T; }
         public void GetComponentsInChildren<T>(bool includeInactive, List<T> output) { output.Clear(); }
     }

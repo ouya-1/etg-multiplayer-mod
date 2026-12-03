@@ -57,6 +57,9 @@ try {
     if ($declaration.Members.Identifier.ValueText -ccontains 'RebuildDoorIndex') {
         $names += 'RebuildDoorIndex', 'DoorIndexIsCurrent', 'IndexDoorLock', 'DoorInIndexScene'
     }
+    if ($declaration.Members.Identifier.ValueText -ccontains 'DoorMissDetails') {
+        $names += 'DoorMissDetails'
+    }
     $methods = foreach ($name in $names) {
         $members = @($declaration.Members | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name

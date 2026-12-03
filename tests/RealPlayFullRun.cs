@@ -716,7 +716,8 @@ public sealed partial class RealPlayProbe
         {
             InteractableLock target = entrance.WorldLocks[i];
             Check(target != null, "FULLRUN native sewer lock exists");
-            if (role == "A" && target.IsLocked)
+            string locker = roles[i % roles.Length];
+            if (role == locker && target.IsLocked)
             {
                 yield return WalkFullRunInteraction(room, data, target, target.sprite.WorldCenter, "sewer lock");
                 yield return PressFullRunInteract(data, room, target);
@@ -1296,7 +1297,9 @@ public sealed partial class RealPlayProbe
                 + " goal=" + goal.x.ToString("R", CultureInfo.InvariantCulture) + "," + goal.y.ToString("R", CultureInfo.InvariantCulture));
         }
         if (role == actor)
-            yield return WalkFullRunInteraction(room, data, barrel, start - new Vector2(direction * 1.1f, 0f), "barrel turn");
+            yield return WalkFullRunInteraction(room, data, barrel,
+                start - new Vector2(direction * 1.1f, 0f) + (combatPlayer.CenterPosition - combatPlayer.specRigidbody.UnitCenter),
+                "barrel turn");
         yield return Barrier("fullrun-fireplace-turn-ready");
         if (role == actor)
         {

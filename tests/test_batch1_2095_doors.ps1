@@ -80,6 +80,7 @@ $doorsAfter = Compile-Doors $false
 $null = $readyAfter.GetMethod('VerifyRetention').Invoke($null, [object[]]@())
 $null = $doorsAfter.GetMethod('VerifyChanges').Invoke($null, [object[]]@())
 $null = $doorsAfter.GetMethod('VerifyMissCooldown').Invoke($null, [object[]]@())
+$null = $doorsAfter.GetMethod('VerifyAdditiveRoomsScene').Invoke($null, [object[]]@())
 'PASS 64 door misses share one rebuild; late active lock resolves now, late dormant door after cooldown'
 'PASS 0x0C admission/retention/ACK, combined snapshot/resolve and indexed never-started sleepers'
 foreach ($inputLocks in @($false, $true)) {

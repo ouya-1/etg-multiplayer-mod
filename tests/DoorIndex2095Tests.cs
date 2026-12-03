@@ -91,9 +91,11 @@ namespace __TEST_NAMESPACE__
     }
     internal class GameObject
     {
+        public static GameObject RoomsRoot;
         public Scene scene = 1;
         public bool activeInHierarchy = true;
         public BraveBehaviour component;
+        public static GameObject Find(string name) { return name == "_Rooms" ? RoomsRoot : null; }
         public void GetComponentsInChildren<T>(bool includeInactive, List<T> output) where T : BraveBehaviour
         {
             output.Clear();
@@ -159,6 +161,7 @@ namespace __TEST_NAMESPACE__
         {
             Time.unscaledTime = 0f;
             Instance = new EtgMultiplayerPlugin();
+            GameObject.RoomsRoot = null;
             GameManager.Instance.Dungeon = new Dungeon();
             UnityEngine.Object.Controllers.Clear();
             StaticReferenceManager.AllLocks.Clear();
@@ -180,9 +183,10 @@ namespace __TEST_NAMESPACE__
             return door;
         }
 
-        private static InteractableLock AddLock(int x, InteractableLock.InteractableLockMode mode, bool active = true)
+        private static InteractableLock AddLock(int x, InteractableLock.InteractableLockMode mode, bool active = true, int scene = 1)
         {
             InteractableLock target = new InteractableLock { lockMode = mode };
+            target.gameObject.scene = scene;
             target.gameObject.component = target;
             target.gameObject.activeInHierarchy = active;
             target.transform.position = new Vector2(x, 8f);
@@ -337,6 +341,30 @@ namespace __TEST_NAMESPACE__
             Time.unscaledTime = 0.5f;
             Check(plugin.Resolve(kind, 0, sleeping.transform.position) == sleeping && Scene.RootReads == 2,
                 "a late sleeping door becomes visible to the resolver without a topology change");
+        }
+
+        public static void VerifyAdditiveRoomsScene()
+        {
+            EtgMultiplayerPlugin plugin = Setup();
+            byte interactable = DoorLockWire.ClassInteractableLock;
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = new GameObject { scene = 2 } };
+            InteractableLock oldLock = AddLock(20, InteractableLock.InteractableLockMode.NORMAL, active: true, scene: 1);
+            GameObject.RoomsRoot = new GameObject { scene = 3 };
+            InteractableLock roomLock = AddLock(37, InteractableLock.InteractableLockMode.NORMAL, active: true, scene: 3);
+            InteractableLock dormantRoomLock = AddLock(39, InteractableLock.InteractableLockMode.NORMAL, active: false, scene: 3);
+            Scene.RootReads = 0;
+            Check(plugin.Resolve(interactable, DoorLockWire.LockModeNormal, oldLock.transform.position) == null,
+                "old-scene lock stays excluded when additive _Rooms scene is active");
+            Check(Scene.RootReads == 2, "rebuild scans both dungeon scene and distinct _Rooms scene");
+            Check(plugin.Resolve(interactable, DoorLockWire.LockModeNormal, roomLock.transform.position) == roomLock,
+                "active lock in additive _Rooms scene resolves");
+            Check(plugin.Resolve(interactable, DoorLockWire.LockModeNormal, dormantRoomLock.transform.position) == dormantRoomLock,
+                "dormant lock in additive _Rooms scene resolves");
+            InteractableLock lateRoomLock = AddLock(41, InteractableLock.InteractableLockMode.NORMAL, active: true, scene: 3);
+            Check(plugin.Resolve(interactable, DoorLockWire.LockModeNormal, lateRoomLock.transform.position) == lateRoomLock,
+                "late DoorLockAwakePostfix lock in additive _Rooms scene resolves immediately");
+            Check(Scene.RootReads == 2, "late additive _Rooms lock does not trigger extra scene root reads");
+            GameObject.RoomsRoot = null;
         }
 
         private static void Check(bool condition, string message)
