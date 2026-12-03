@@ -110,6 +110,22 @@ function Read-Wiring([hashtable]$Texts, [string]$Control) {
         client_end_dispatch = @($dispatch.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -eq 'HandlePlayerMeshEnds' }).Count -eq 1
         host_mesh_and_end_relay = @($uplink.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -eq 'RelayPlayerMeshPacket' }).Count -eq 2
     }
+    if ($Texts['EtgMultiplayerSession.cs'].Contains('private void HandlePacketRange(')) {
+        $sessionNodes = @(Read-PluginNodes $Texts['EtgMultiplayerSession.cs'])
+        $worldNodes = @(Read-PluginNodes $Texts['EtgMultiplayerWorld.cs'])
+        $entry = @($sessionNodes | Where-Object { $_.Identifier.ValueText -ceq 'HandlePacket' })
+        $range = $sessionNodes | Where-Object { $_.Identifier.ValueText -ceq 'HandlePacketRange' }
+        $dispatchWorld = $worldNodes | Where-Object { $_.Identifier.ValueText -ceq 'DispatchWorldEnvelope' }
+        function Calls($method, $name) {
+            @($method.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq $name }).Count
+        }
+        $checks.packet_to_envelope = $entry.Count -eq 2 -and (Calls $entry[0] HandlePacketRange) -eq 1 -and
+            (Calls $entry[1] HandlePacketRange) -eq 1 -and (Calls $range DispatchWorldEnvelope) -eq 2
+        $checks.packet_shape_gate = (Calls $range IsCompletePacket) -eq 1 -and (Calls $range TryPrepareWorldEnvelope) -eq 1
+        $checks.envelope_to_client_dispatch = (Calls $envelope TryPrepareWorldEnvelope) -eq 1 -and
+            (Calls $envelope DispatchWorldEnvelope) -eq 1 -and (Calls $dispatchWorld HandleWorldPacket) -eq 1
+        $checks.envelope_to_host_dispatch = (Calls $dispatchWorld HandleClientWorldPacket) -eq 1
+    }
     foreach ($name in $checks.Keys) { if (-not $checks[$name]) { throw "$Control AST wiring missing: $name" } }
     return [ordered]@{ control = $Control; kind = 'AST-only; outside 22 behavior cases'; checks = $checks }
 }
@@ -168,7 +184,7 @@ try {
     $sourceFiles = @('EtgMultiplayerPlayerMeshes.cs', 'EtgMultiplayerPlayerShotLease.cs', 'EtgMultiplayerPlayerShotProduction.cs',
         'EtgMultiplayerIdentity.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerWorld.cs',
         'EtgMultiplayerReconnect.cs', 'EtgMultiplayerRecoveryCompletion.cs', 'EtgMultiplayerRecoveryCommit.cs', 'EtgMultiplayerVitals.cs',
-        'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs', 'EtgMultiplayerProjectileWire.cs')
+        'EtgMultiplayerPacketValidation.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs', 'EtgMultiplayerProjectileWire.cs')
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     foreach ($control in @('candidate', 'baseline')) {
         $texts = @{}
@@ -186,7 +202,7 @@ try {
         $spans = [Collections.Generic.List[object]]::new()
         $meshNodes = @(Read-PluginNodes $texts['EtgMultiplayerPlayerMeshes.cs'])
         $meshMembers = @($meshNodes | ForEach-Object { Node-Name $_ } | Where-Object {
-            $_ -notin @('InstallPlayerMeshHooks', 'PlayerTrailStarted', 'PlayerChainLightningLinkUpdated',
+            $_ -notin @('UnityGenericBeamRenderSink','GenericBeamVisualHandle','InstallPlayerMeshHooks', 'PlayerTrailStarted', 'PlayerChainLightningLinkUpdated',
                 'PlayerChainLightningLinkClearing', 'ApplyPlayerMeshVisual', 'ResolvePlayerMeshSprite')
         })
         $meshPath = Write-Generated "$control-Mesh.cs" (Wrap-Plugin (Select-Members $texts['EtgMultiplayerPlayerMeshes.cs'] $meshMembers 'src/EtgMultiplayerPlayerMeshes.cs' $spans))
@@ -196,6 +212,10 @@ try {
         $leasePath = Write-Generated "$control-Lease.cs" (Wrap-Plugin (Select-Members $texts['EtgMultiplayerPlayerShotLease.cs'] $leaseMembers 'src/EtgMultiplayerPlayerShotLease.cs' $spans))
         $product = Select-Members $texts['EtgMultiplayerPlayerShotProduction.cs'] @('PlayerShotProductionTarget', 'playerShotAcceptedRecipients', 'CapturePlayerShotTarget', 'SamePlayerShotTarget') 'src/EtgMultiplayerPlayerShotProduction.cs' $spans
         $product += Select-Members $texts['EtgMultiplayerWorld.cs'] @('HandleWorldEnvelope') 'src/EtgMultiplayerWorld.cs' $spans
+        if ($control -eq 'candidate') {
+            $product += Select-Members $texts['EtgMultiplayerWorld.cs'] @('TryReadWorldPayload','TryPrepareWorldEnvelope','DispatchWorldEnvelope') 'src/EtgMultiplayerWorld.cs' $spans
+            $product += Select-Members $texts['EtgMultiplayerPacketValidation.cs'] @('CopyPacket') 'src/EtgMultiplayerPacketValidation.cs' $spans
+        }
         $product += Select-Members $texts['EtgMultiplayerReconnect.cs'] @('MsgRecoveryHandshake', 'RecoveryHandshakeNonceOffset', 'RecoveryHandshakeSize', 'BuildRecoveryHandshake', 'HandleRecoveryHandshake') 'src/EtgMultiplayerReconnect.cs' $spans
         $product += Select-Members $texts['EtgMultiplayerRecoveryCompletion.cs'] @('ClientRecoveryCompletion', 'CopyRecoveryLife', 'RecoveryLifeSame', 'RecoveryCompletionObjectCurrent', 'CaptureClientRecoveryCompletion', 'RequireClientRecoveryCompletion', 'PublishClientRecoveryCompletion') 'src/EtgMultiplayerRecoveryCompletion.cs' $spans
         $product += Select-Members $texts['EtgMultiplayerRecoveryCommit.cs'] @('CopyRecoveryVitals', 'RecoveryVitalsSame') 'src/EtgMultiplayerRecoveryCommit.cs' $spans
@@ -211,8 +231,10 @@ try {
             '/main:EtgMultiplayer.PlayerMeshOwnerTests', "/out:$executable",
             "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
         if ($control -eq 'candidate') {
-            $arguments += @('/define:MESH_OWNER_1089,STOCK_CATALOG_HELLO', (Join-Path $project 'src/EtgMultiplayerCompatCatalogHello.cs'),
-                (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'))
+            $arguments += @('/define:MESH_OWNER_1089,STOCK_CATALOG_HELLO,MESH_STOCK_COMPAT', (Join-Path $project 'src/EtgMultiplayerCompatCatalogHello.cs'),
+                (Join-Path $PSScriptRoot 'MeshStockCatalogBoundary.cs'), (Join-Path $PSScriptRoot 'MeshLeaseCompatBoundary.cs'),
+                (Join-Path $PSScriptRoot 'MeshEnvelopeBoundary.cs'), (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs'),
+                (Join-Path $project 'src/EtgMultiplayerCompatBeamRelay.cs'))
         }
         $arguments += $fixtures + @($meshPath, $leasePath, $productPath, $admissionProduct)
         foreach ($file in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs', 'EtgMultiplayerProjectileWire.cs')) {

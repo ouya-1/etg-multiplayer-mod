@@ -248,6 +248,16 @@ function Read-Members([string]$Control, [string]$Relative, [string]$Text, [strin
         @($members | Where-Object { $_.Identifier.ValueText -ceq 'TrySendPendingProjectileReflectionGrant' }).Count -eq 1) {
         $Names += 'TrySendPendingProjectileReflectionGrant'
     }
+    if ($Relative -ceq 'src/EtgMultiplayerProjectiles.cs' -and $Text.Contains('private byte[] ProjectileChunkScratch(')) {
+        $Names = @($Names | Where-Object { $_ -notin 'perfArmsProjectileChunks', 'perfArmsProjectileRemove', 'PerfArmsProjectileChunkScratch' })
+        $Names += 'projectileChunks', 'projectileRemovePacket', 'projectileImpactPacket', 'projectileExplosionPacket',
+            'ProjectileChunkScratch', 'BroadcastProjectilePacket', 'RemoteProjectileExtrapolationLimit',
+            'RemoteProjectileExpirySeconds', 'PendingProjectileExpirySeconds', 'InitialRemoteProjectileVelocity',
+            'packedProjectileChunks', 'scratchSingleHostProjectile', 'MarkHostProjectileSent', 'HostProjectileNeedsSend',
+            'HostProjectileDriftUnits', 'HostProjectileKeepaliveSeconds', 'HostProjectileMinCorrectionInterval',
+            'HostProjectileDensityMidThreshold', 'HostProjectileDensityHighThreshold', 'HostProjectileBaseMinInterval',
+            'HostProjectileMidDensityInterval', 'HostProjectileHighDensityInterval'
+    }
     foreach ($name in $Names) {
         $nodes = @($members | Where-Object {
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
@@ -317,6 +327,7 @@ function Write-ScalarStubs {
             if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $node.Identifier.ValueText -ceq 'ReflectionNativeTestEntry') { continue }
             $piece = $text.Substring($node.Span.Start, $node.Span.Length)
+            $piece = $piece.Replace('public static class Time {', 'public static class Time { public static float timeScale = 1f, unscaledDeltaTime = 1f / 60f; public static int frameCount;')
             if ($MeleeBlank) {
                 $piece = $piece.Replace('public struct Vector3', 'public partial struct Vector3').Replace(
                     'public sealed class tk2dSpriteAnimator', 'public sealed partial class tk2dSpriteAnimator')

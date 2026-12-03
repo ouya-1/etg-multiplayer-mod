@@ -99,6 +99,7 @@ namespace EtgMultiplayer
         private void BeginGunSoulWorldRecovery() { }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool value) { }
         private void ClearHeroSacrifice() { }
         private void RemoveBelloParticipant(int slot) { }

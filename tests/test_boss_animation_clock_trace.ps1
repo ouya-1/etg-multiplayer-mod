@@ -29,6 +29,7 @@ $members = @{
     'EtgMultiplayerMeduziBodyAnimation.cs' = @(
         'MeduziBodyReplay', 'MeduziBodyCommand', 'MeduziBodyFacing', 'meduziBodyReplays',
         'meduziBodyFacings', 'meduziPendingBody', 'meduziBodyErrors', 'CaptureMeduziBodyAnimatorState',
+        'meduziPendingBodyKeys', 'meduziPendingBodyCursor', 'MeduziPendingBodyOwnersPerTick',
         'TickMeduziBodyAnimations', 'ApplyMeduziBodyCommand', 'MeduziBodyReplayFor',
         'MeduziBodyLogicalName', 'MeduziBodyClip', 'MeduziBodyMissing'
     )

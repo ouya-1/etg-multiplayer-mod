@@ -315,6 +315,7 @@ namespace EtgMultiplayer
         private float gunAtlasRetryAt, gunAtlasPositiveRecheckAt;
         private ushort localEquipmentRevision = 1;
         private float descriptorResendAt;
+        private float weaponFailureLogAt;
         private readonly Dictionary<int, RemoteWeaponDescriptor> remoteGunDescriptors =
             new Dictionary<int, RemoteWeaponDescriptor>();
         private readonly Dictionary<int, RemoteWeaponDescriptor> remoteWeaponDescriptorHeads =
@@ -451,16 +452,17 @@ namespace EtgMultiplayer
             Vector2 secondaryHandOffset = Vector2.zero;
             byte secondaryPhase = PhaseIdle;
             byte secondaryPhaseFlags = 0;
+            GameManager gm = GameManager.Instance;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            bool primarySampled = false, secondarySampled = false;
             try
             {
-                GameManager gm = GameManager.Instance;
-                PlayerController player = gm != null ? gm.PrimaryPlayer : null;
                 if (player != null)
                 {
                     try { overrideColor = player.CurrentOverrideColor; }
-                    catch (Exception) { }
+                    catch (Exception error) { LogWeaponFailure("override color", error); }
                     try { flatColor = LocalFlatColor(player.sprite); }
-                    catch (Exception) { }
+                    catch (Exception error) { LogWeaponFailure("flat color", error); }
                 }
                 Gun gun = player != null ? player.CurrentGun : null;
                 if (gun != null) gunId = ToWireGunId(EffectiveGunPickupId(gun));
@@ -503,12 +505,29 @@ namespace EtgMultiplayer
                         angle = (ushort)Mathf.Clamp(Mathf.RoundToInt(degrees * 65535f / 360f), 0, 65535);
                     }
                 }
+                primarySampled = true;
+            }
+            catch (Exception error)
+            {
+                gunId = NoRemoteGun;
+                gunInHand = null;
+                spriteId = -1;
+                angle = 0;
+                state = 0;
+                handOffset = Vector2.zero;
+                phase = PhaseIdle;
+                phaseFlags = 0;
+                LogWeaponFailure("primary sample", error);
+            }
+            try
+            {
                 // #225: the second gun is sampled from the object the shooter's own game draws, by
                 // the same rules as the primary (own sprite id/aim/hand/phase, never the primary's
                 // values standing in for it).  CurrentSecondaryGun is the native reading: it is null
                 // unless the native inventory is actually dual-wielding.
                 Gun secondary = player != null ? player.CurrentSecondaryGun : null;
-                if (gunId != NoRemoteGun && secondary != null) secondaryGunId = ToWireGunId(EffectiveGunPickupId(secondary));
+                if ((!primarySampled || gunId != NoRemoteGun) && secondary != null)
+                    secondaryGunId = ToWireGunId(EffectiveGunPickupId(secondary));
                 if (secondaryGunId != NoRemoteGun)
                 {
                     secondaryInHand = secondary;
@@ -538,11 +557,44 @@ namespace EtgMultiplayer
                     secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary, ref localSecondaryOperationId,
                         ref lastSecondaryPhase, ref secondaryPhaseStartedAt);
                 }
+                secondarySampled = true;
             }
-            catch (Exception) { }
+            catch (Exception error)
+            {
+                secondaryPresent = false;
+                secondaryInHand = null;
+                secondaryState = 0;
+                secondaryPhase = PhaseIdle;
+                LogWeaponFailure("secondary sample", error);
+            }
+            // If primary sampling failed, SendWeaponDescriptor cannot publish a swapped pair this
+            // frame. Suppress secondary presence unless its descriptor-level identity matches the
+            // last announced pair so B's pose/sprite can never be rendered under A's descriptor.
+            if (!primarySampled && secondaryPresent
+                && !(lastLocalSecondaryPresent
+                    && secondaryGunId == lastLocalSecondaryGunId
+                    && secondaryCollectionHash == lastLocalSecondaryCollectionHash
+                    && secondaryContentHash == lastLocalSecondaryContentHash
+                    && secondaryClipCount == lastLocalSecondaryClipCount
+                    && lastBuiltWeaponDescriptor != null
+                    && lastBuiltWeaponDescriptor.Length == WeaponDescriptorSize
+                    && lastBuiltWeaponDescriptor[7] == WeaponDescriptorKindGun
+                    && lastBuiltWeaponDescriptor[57] == 1
+                    && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 40) == secondaryGunId
+                    && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 44) == secondaryCollectionHash
+                    && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 46) == secondaryContentHash
+                    && lastBuiltWeaponDescriptor[56] == secondaryClipCount))
+            {
+                secondaryPresent = false;
+                secondaryInHand = null;
+                secondaryState = 0;
+                secondaryPhase = PhaseIdle;
+                secondaryPhaseFlags = 0;
+            }
             gunSwitchedThisSample = false;
             bool secondarySwitchedThisSample = false;
-            if (gunId != lastLocalGunId || collection != lastLocalGunCollection)
+            if (primarySampled && secondarySampled
+                && (gunId != lastLocalGunId || collection != lastLocalGunCollection))
             {
                 // A new gun - or the same gun drawn from another atlas - is a switch, and only a
                 // switch makes the receiver build a new object.  Sprite changes within one gun are
@@ -566,10 +618,11 @@ namespace EtgMultiplayer
             // (other gun, atlas, content, clip, or the pair appearing/disappearing) has to move the
             // equipment revision explicitly or the receiver would never receive the new record.
             // A swap changes the primary too, so the revision is bumped once per sample.
-            if (secondaryPresent != lastLocalSecondaryPresent || secondaryGunId != lastLocalSecondaryGunId
+            if (primarySampled && secondarySampled
+                && (secondaryPresent != lastLocalSecondaryPresent || secondaryGunId != lastLocalSecondaryGunId
                 || secondaryCollectionHash != lastLocalSecondaryCollectionHash
                 || secondaryContentHash != lastLocalSecondaryContentHash
-                || secondaryClipCount != lastLocalSecondaryClipCount)
+                || secondaryClipCount != lastLocalSecondaryClipCount))
             {
                 lastLocalSecondaryPresent = secondaryPresent;
                 lastLocalSecondaryGunId = secondaryGunId;
@@ -623,8 +676,16 @@ namespace EtgMultiplayer
             }
             // A descriptor rides the same equipment change that starts a new gun: the receiver
             // cannot draw before it arrives, so it must not be left to a slow periodic tick alone.
-            if (Time.unscaledTime >= descriptorResendAt || gunSwitchedThisSample || secondarySwitchedThisSample)
+            if (primarySampled && secondarySampled
+                && (Time.unscaledTime >= descriptorResendAt || gunSwitchedThisSample || secondarySwitchedThisSample))
                 SendWeaponDescriptor();
+        }
+
+        private void LogWeaponFailure(string operation, Exception error)
+        {
+            if (Time.unscaledTime < weaponFailureLogAt) return;
+            weaponFailureLogAt = Time.unscaledTime + 2f;
+            LogBoth("WEAPON: " + operation + " failed: " + (error == null ? "send rejected" : error.Message));
         }
 
         // The native phase of the held weapon, as far as this process can read it.  A phase is
@@ -945,7 +1006,6 @@ namespace EtgMultiplayer
             Vector2 secondaryHand = Vector2.zero, secondaryMuzzle = Vector2.zero;
             bool secondaryPresent = false;
             byte variant = 0;
-            try
             {
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
@@ -1002,7 +1062,6 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            catch (Exception) { }
             pkt[7] = gunId == NoRemoteGun ? WeaponDescriptorKindEmpty : WeaponDescriptorKindGun;
             ProjectileWire.WriteUInt16(pkt, 8, localEquipmentRevision);
             ProjectileWire.WriteUInt16(pkt, 10, gunId);
@@ -1051,9 +1110,21 @@ namespace EtgMultiplayer
 
         private void SendWeaponDescriptor()
         {
-            descriptorResendAt = Time.unscaledTime + DescriptorResendSeconds;
-            try { BroadcastWorldPacket(BuildWeaponDescriptor()); }
-            catch (Exception) { }
+            ushort previousRevision = localEquipmentRevision;
+            byte[] previousDescriptor = lastBuiltWeaponDescriptor;
+            descriptorResendAt = Time.unscaledTime + 0.25f;
+            try
+            {
+                if (BroadcastWorldPacket(BuildWeaponDescriptor()))
+                {
+                    descriptorResendAt = Time.unscaledTime + DescriptorResendSeconds;
+                    return;
+                }
+                LogWeaponFailure("descriptor", null);
+            }
+            catch (Exception error) { LogWeaponFailure("descriptor", error); }
+            localEquipmentRevision = previousRevision;
+            lastBuiltWeaponDescriptor = previousDescriptor;
         }
 
         private const float DescriptorResendSeconds = 2f;

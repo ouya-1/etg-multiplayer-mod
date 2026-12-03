@@ -124,6 +124,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, RemoteGunVisual> remoteGunVisuals = new Dictionary<int, RemoteGunVisual>();
         private readonly Dictionary<int, RemoteGunVfxLease> remoteGunVfxLeases = new Dictionary<int, RemoteGunVfxLease>();
         private Peer currentPeer;
+        private sealed class StockGunMap
+        {
+            public Gun ShadowGun(int id) { return PickupObjectDatabase.GetById(id) as Gun; }
+        }
+        private readonly StockGunMap pickupWireMap = new StockGunMap();
+        private static ushort FromWireGunId(int id) { return (ushort)id; }
+        private static ushort ToWireGunId(int id) { return (ushort)id; }
         private bool sessionStarted = true;
         private static EtgMultiplayerPlugin Instance;
         private Action<int> remoteGunVfxReplay;

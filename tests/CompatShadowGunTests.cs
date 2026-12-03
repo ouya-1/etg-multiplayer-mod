@@ -68,7 +68,7 @@ namespace UnityEngine {
         public static void Destroy(GameObject go) { go.activeInHierarchy = false; }
     }
     public static class Time { public static int frameCount = 1; public static float unscaledTime; }
-    public static class Mathf { public const float Deg2Rad=(float)(Math.PI/180); public static float Cos(float n){return (float)Math.Cos(n);} public static float Sin(float n){return (float)Math.Sin(n);} public static float Abs(float n){return Math.Abs(n);} public static int Max(int a,int b){return Math.Max(a,b);} public static int FloorToInt(float n) { return (int)Math.Floor(n); } public static int RoundToInt(float n) { return (int)Math.Round(n); } }
+    public static class Mathf { public const float Deg2Rad=(float)(Math.PI/180); public static float Cos(float n){return (float)Math.Cos(n);} public static float Sin(float n){return (float)Math.Sin(n);} public static float Abs(float n){return Math.Abs(n);} public static int Max(int a,int b){return Math.Max(a,b);} public static float Max(float first,float second){return Math.Max(first,second);} public static float Clamp(float value,float min,float max){return Math.Max(min,Math.Min(max,value));} public static int FloorToInt(float n) { return (int)Math.Floor(n); } public static int RoundToInt(float n) { return (int)Math.Round(n); } }
 }
 public struct IntVector2 {
     public IntVector2(int x,int y) { }
@@ -89,7 +89,12 @@ public class ScreenShakeSettings {} public class CameraController { public void 
 public class PlayerStats {} public class CollisionData {} public class KnockbackDoer {} public class MinorBreakable {} public class MajorBreakable {} public class DeadlyDeadlyGoopManager {} public class Exploder {} public class ExplosionData {} public enum CoreDamageTypes {} public enum TrackedStats {} public class GameStatsManager {} public class Component {}
 public class Renderer { public bool enabled = true; }
 public class tk2dSpriteCollectionData { public string name = "fixture-collection"; }
-public class Mesh { public int vertexCount=4, subMeshCount=1; public int[] triangles={0,1,2,0,2,3}; }
+public class Mesh
+{
+    public int vertexCount=4, subMeshCount=1;
+    public int[] triangles={0,1,2,0,2,3};
+    public void GetTriangles(List<int> values, int submesh) { values.Clear(); values.AddRange(triangles); }
+}
 public class MeshFilter { public Mesh sharedMesh = new Mesh(); }
 public class tk2dBaseSprite {
     public Renderer renderer = new Renderer(); public bool FlipX, FlipY; public int spriteId; public GameObject gameObject = new GameObject();
@@ -142,6 +147,8 @@ public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
 public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class Gun : PickupObject {
+    public bool IsTrickGun, RequiresFundsToShoot, IsHeroSword;
+    public int CurrencyCostPerShot;
     public Gun Original; public Projectile LastProjectile { get; set; } public GameActor CurrentOwner;
     public readonly GameObject gameObject = new GameObject(); public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, ceased;
@@ -177,6 +184,8 @@ public class GunInventory {
 }
 public class GameActor { }
 public class PlayerController : GameActor {
+    public Consumables carriedConsumables = new Consumables();
+    public HealthHaver healthHaver = new HealthHaver();
     public int PlayerIDX; public bool IsPrimaryPlayer {get{return PlayerIDX==0;}} public Vector2 unadjustedAimPoint;
     public GunInventory inventory = new GunInventory(); public Transform gunAttachPoint, secondaryPivot;
     public Transform SecondaryGunPivot {get{return secondaryPivot??(secondaryPivot=new Transform{parent=gunAttachPoint.parent});}}
@@ -186,6 +195,13 @@ public class PlayerController : GameActor {
     public tk2dBaseSprite sprite; public SpeculativeRigidbody specRigidbody; public RoomHandler m_currentRoom;
 }
 public class PlayerSpaceshipController : PlayerController { }
+public class Consumables { public int Currency; }
+public class HealthHaver
+{
+    public float GetMaxHealth() { return 6f; }
+    public void SetHealthMaximum(float value) { }
+    public void ForceSetCurrentHealth(float value) { }
+}
 public class EnemyDatabaseEntry { public string myGuid = "enemy"; }
 public class EnemyDatabase { public static EnemyDatabase Instance = new EnemyDatabase(); public List<EnemyDatabaseEntry> Entries = new List<EnemyDatabaseEntry> {new EnemyDatabaseEntry()}; }
 public static class StaticReferenceManager { public static List<Projectile> AllProjectiles = new List<Projectile>(); }
@@ -225,6 +241,14 @@ namespace EtgMultiplayer {
         readonly Dictionary<int,RemoteSecondarySample> remoteSecondarySamples = new Dictionary<int,RemoteSecondarySample>();
         readonly RemoteWeaponDescriptor desc = new RemoteWeaponDescriptor(); RemoteWeaponDescriptor DescriptorFor(int slot) { return desc; }
         static FieldInfo ShadowCurrentRoomField; static bool GhostWantsShip() { return false; }
+        static readonly FieldInfo ShadowInvGunsField = AccessTools.Field(typeof(GunInventory), "m_guns"),
+            ShadowInvStowedField = AccessTools.Field(typeof(GunInventory), "m_gunStowedTime"),
+            ShadowInvCurrentGunField = AccessTools.Field(typeof(GunInventory), "m_currentGun"),
+            ShadowInvSecondaryGunField = AccessTools.Field(typeof(GunInventory), "m_currentSecondaryGun");
+        sealed class PlayerVitals { public float maximum, health; }
+        readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+        static void SwapShadowTrickGunForm(ShadowPeerRig rig, Gun gun, bool wantAlt, ref bool currentAlt, ref bool wasFiring)
+        { throw new Exception("Trick-gun transition outside shadow compatibility fixture"); }
         void DestroyShadowPeer(int slot) { shadowPeers.Remove(slot); }
         ShadowPeerRig CreateShadowPeerRig(Peer p,GameObject ghost) { return new ShadowPeerRig { pc = new PlayerController(), root = new GameObject(), charIdentity=p.charIdentity }; }
         static void PruneDeadShadowObjects() {} static void SyncShadowBodyPosition(PlayerController pc, Vector3 position) {}
@@ -564,6 +588,7 @@ namespace EtgMultiplayer {
             }
         }
         static int Main(string[] args) {
+            try {
             var plugin=new EtgMultiplayerPlugin(); Instance=plugin; string slots=args[1];
             switch(args[0]) {
                 case "stock":plugin.StockCase(slots,false);break; case "warm":plugin.StockCase(slots,true);break;
@@ -574,6 +599,10 @@ namespace EtgMultiplayer {
                 case "modules":plugin.ModuleCase(slots);break; case "reuse":plugin.ReuseCase(slots);break; default:throw new ArgumentException("unknown case");
             }
             Console.WriteLine("{0}: checks={1} failures={2}",args[0],checks,failures); return failures==0?0:1;
+            } catch (Exception error) {
+                Console.WriteLine("ERROR " + args[0] + " " + error.GetType().Name + ": " + error.Message);
+                return 2;
+            }
         }
     }
 }

@@ -603,6 +603,7 @@ namespace EtgMultiplayer
         private double BirthGroupNowMs() { return Time.unscaledTime * 1000.0; }
         private void RestorePreparedHideColliders(PreparedHideState hide) { }
         private void RestorePreparedHideRenderers(PreparedHideState hide) { }
+        private void ReturnPreparedHideState(PreparedHideState hide) { }
         private void StartRemoteProjectilePresentation(Projectile projectile) { }
         private void PerfDangerSpawn(double milliseconds) { }
         private void PerfRemoteProjectileSpawn() { }

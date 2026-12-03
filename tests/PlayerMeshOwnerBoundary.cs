@@ -148,8 +148,54 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, int> statsTable = new Dictionary<int, int>(), curseBySlot = new Dictionary<int, int>();
         private readonly Dictionary<int, uint> rescueSequences = new Dictionary<int, uint>();
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>(), finalReadyVitals = new Dictionary<int, PlayerVitals>();
-        private sealed class PickupOutcome { public readonly HashSet<Guid> acknowledged = new HashSet<Guid>(); }
+        private sealed class PickupOutcome
+        {
+            public readonly HashSet<Guid> acknowledged = new HashSet<Guid>();
+#if MESH_OWNER_1089
+            public readonly HashSet<Guid> beneficiaries = new HashSet<Guid>();
+#endif
+        }
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
+#if MESH_OWNER_1089
+        private sealed partial class Peer
+        {
+            public bool playerShotShell, stablePoof, checkpointDeflate, hasChestFriendship, hasBankBag;
+        }
+        private sealed class HybridTransportBoundary { public void ForgetPeer(PeerHandle handle) { } }
+        private HybridTransportBoundary hybridHostTransport;
+        private readonly Dictionary<Projectile, int> firedShotSources = new Dictionary<Projectile, int>();
+        private readonly Dictionary<int, object> vitalsEquipment = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> coopSignals = new Dictionary<int, object>();
+        private bool pickupOutcomeCapacityBlocked;
+        private static bool IsSteamPeerHandle(PeerHandle handle) { return false; }
+        private bool MidRunJoinAllowedInCurrentScene() { return true; }
+        private void NoteMidRunJoinAdmitted(int slot) { }
+        private void DropDeferredPacketsFrom(PeerHandle handle) { }
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearRemotePlayers() { }
+        private void ResetMidRunJoinState() { }
+        private void ClearCompanionPetSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearCompatPersistentVisualSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearPlayerRageFaceSlot(int slot) { }
+        private void ClearPlayerJetpackSlot(int slot) { }
+        private void ClearGunLightSlot(int slot) { }
+        private void ClearTalkingGunSlot(int slot) { }
+        private void ClearBlackHolePresentationSlot(int slot) { }
+        private void ClearInstantSingleVisualSlot(int slot) { }
+        private void ClearCompatProjectileImpactVfxSlot(int slot) { }
+        private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation) { }
+        private void ResetHeartStorageSlot(int slot) { }
+        private CoopLife GetCoopLife(int slot)
+        {
+            CoopLife life;
+            if (!coopLives.TryGetValue(slot, out life)) coopLives[slot] = life = new CoopLife();
+            return life;
+        }
+#endif
         private void ReleaseSteamParticipant(Guid identity) { }
         private void InvalidatePingSlot(int slot) { }
         private bool localCloneWaiting;

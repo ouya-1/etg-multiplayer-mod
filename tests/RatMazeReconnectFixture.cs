@@ -38,6 +38,7 @@ namespace EtgMultiplayer
         private void BeginGunSoulWorldRecovery() { gunSoulWorldRecovering = true; }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }

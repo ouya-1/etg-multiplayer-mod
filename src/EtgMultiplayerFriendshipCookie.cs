@@ -33,6 +33,8 @@ namespace EtgMultiplayer
             {
                 Vector2 position;
                 if (slot == initiator || !IsCoopDown(slot) || !TryCoopPosition(slot, out position)) continue;
+                CoopLife life = GetCoopLife(slot);
+                if (life.reason == LifeReasonMidRunWait || life.deaths <= 0) continue;
                 float distance = (position - origin).sqrMagnitude;
                 if (distance >= nearest) continue;
                 nearest = distance;
@@ -123,10 +125,25 @@ namespace EtgMultiplayer
                 cookieRevival = null;
                 IDisposable disposable = native as IDisposable;
                 if (disposable != null) disposable.Dispose();
-                player.ClearInputOverride("revivepause");
-                player.IsCurrentlyCoopReviving = false;
-                player.ClearDeadFlags();
+                if (player != null)
+                {
+                    player.ClearInputOverride("revivepause");
+                    player.IsCurrentlyCoopReviving = false;
+                    player.ClearDeadFlags();
+                    if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
+                }
             }
+        }
+
+        private void ClearCookieRevival()
+        {
+            IEnumerator revival = cookieRevival;
+            cookieRevival = null;
+            cookieRevivingPlayer = null;
+            if (revival == null) return;
+            StopCoroutine(revival);
+            IDisposable disposable = revival as IDisposable;
+            if (disposable != null) disposable.Dispose();
         }
     }
 }

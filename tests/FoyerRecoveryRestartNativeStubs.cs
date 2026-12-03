@@ -306,6 +306,7 @@ namespace EtgMultiplayer
         private void ResetConsumablesHudSession() { }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ClearGunSoulReset() { }

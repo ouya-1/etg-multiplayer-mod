@@ -4,6 +4,21 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+#if MESH_OWNER_1089
+    internal enum CoopRevivalKind : byte
+    {
+        Ordinary,
+        FriendshipCookie,
+        HeroSacrifice,
+        Chest,
+        ChestImmediate,
+        Boss
+    }
+    internal static class VitalsEquipmentWire
+    {
+        internal sealed class Page { }
+    }
+#endif
     public partial class EtgMultiplayerPlugin
     {
         private sealed class ClientRecoveryHandshake
@@ -25,6 +40,9 @@ namespace EtgMultiplayer
             public byte phase, reason, profile;
             public uint lifeRevision;
             public Vector2 anchor;
+#if MESH_OWNER_1089
+            public CoopRevivalKind revival;
+#endif
         }
         private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
         private readonly Dictionary<PlayerController, ClientJournalRestore> clientJournalRestores =
@@ -66,6 +84,12 @@ namespace EtgMultiplayer
         private void ReplayRecentDeathDescriptors() { }
         private void BeginDrillRoomReplay(Peer peer) { }
         private void ClearClientInventoryPreparation() { clientInventoryPreparation = null; }
+#if MESH_OWNER_1089
+        private byte[] pendingRecoveryHandshakePacket;
+        private PeerHandle pendingRecoveryHandshakePeer;
+        private void SendHeartStorageFull() { }
+        private void ReplayMeduziCorpseTerminals(PeerHandle handle) { }
+#endif
 
         private byte[] MeshRecoveryAck(Peer peer)
         {

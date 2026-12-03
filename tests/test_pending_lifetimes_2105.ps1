@@ -45,9 +45,10 @@ $parts += 'private readonly Dictionary<int, byte> pendingClientRoomClearBirths =
 $parts += 'private readonly Queue<int> pendingClientRoomClearTerminals = new Queue<int>();'
 $parts += 'private void NoteClientRoomClearTerminal(int id, bool silent) { }'
 $parts += 'private void ApplyPendingClientRoomClearTerminal() { }'
+$parts += 'private void DrainPendingClientRoomClearTerminals() { pendingClientRoomClearTerminals.Clear(); }'
 $parts += (Select-Member $mod 'DrainPendingEnemySpawns').ToString()
 $spawn = Select-Member $mod 'MaterializeEnemySpawn'
-$parts += $spawn.ToString().Substring(0, $spawn.Body.SpanStart - $spawn.SpanStart) + '{ RecordBirth(id, spawnReceivedAt); }'
+$parts += $spawn.ToString().Substring(0, $spawn.Body.SpanStart - $spawn.SpanStart) + '{ RecordBirth(id, spawnReceivedAt); return true; }'
 $settlement = @((Select-Member (Read-Members 'Scoreboard') 'TickSettlement').DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'IsClient' -and
     $_.Statement.ToString().Contains('MsgFinalStatsReady')

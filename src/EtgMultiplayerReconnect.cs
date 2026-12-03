@@ -340,6 +340,7 @@ namespace EtgMultiplayer
             WaitForIncomeRecoveryWrite();
             ClearBossRevival();
             ClearChestRevival();
+            ClearCookieRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ResetClientHostContinuation();
@@ -1185,6 +1186,7 @@ namespace EtgMultiplayer
             if (gunSoulReset != null) BeginGunSoulWorldRecovery();
             ClearBossRevival();
             ClearChestRevival();
+            ClearCookieRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             admissionAttemptId = Guid.NewGuid();

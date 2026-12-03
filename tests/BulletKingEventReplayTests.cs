@@ -75,6 +75,8 @@ namespace UnityEngine
         public T GetComponentInChildren<T>(bool includeInactive) where T : Component { return GetComponent<T>(); }
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Component
         { return toadie is T ? new T[] { toadie as T } : new T[0]; }
+        public void GetComponentsInChildren<T>(bool includeInactive, List<T> destination) where T : Component
+        { destination.Clear(); if (toadie is T) destination.Add(toadie as T); }
         public int GetInstanceID() { return id; }
         public void SetActive(bool active) { activeSelf = active; }
         public static GameObject Find(string name) { return null; }
@@ -119,7 +121,7 @@ namespace UnityEngine
 }
 
 public class tk2dBaseSprite : MonoBehaviour { public Renderer renderer = new Renderer(); public bool depthUsesTrimmedBounds; public float HeightOffGround; }
-public class NetworkEnemyReplica : MonoBehaviour { }
+public class NetworkEnemyReplica : MonoBehaviour { public ushort wireId; }
 public class PlayParticleSystemDuringBossIntro : MonoBehaviour { }
 public class tk2dSpriteAttachPoint : MonoBehaviour { }
 public class PowderSkullParticleController : MonoBehaviour { }
@@ -134,6 +136,7 @@ public class AIAnimator : Component
 }
 public class AIActor : MonoBehaviour
 {
+    public bool IsMimicEnemy;
     public bool forceUsesTrimmedBounds, IsTransmogrified;
     public RoomHandler ParentRoom;
     public AIAnimator aiAnimator;
@@ -172,10 +175,25 @@ namespace EtgMultiplayer
             public Vector3 net, prev, publishedPosition; public uint sampleSeq, positionSeq;
             public bool hasSampleSeq, hasPositionSeq, hasPublishedPosition, hittable, visible;
             public float positionReceivedAt, createdAt, bodyHeight; public NetworkEnemyReplica replica;
+            public float lastPoseAt;
+            public bool clientTerminal;
             public History history = new History();
         }
         private sealed class History { public void Add(float x, float y, float time, uint seq) { } }
         private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
+        private readonly List<MonoBehaviour> enemySpawnBehaviours = new List<MonoBehaviour>();
+        private readonly List<Collider> enemySpawnColliders = new List<Collider>();
+        private bool corpseShadersPrewarmed;
+        private readonly Dictionary<int, object> pendingDeathDescriptors = new Dictionary<int, object>();
+        private sealed class PendingDeathVisual { public EnemyState state; }
+        private readonly Queue<PendingDeathVisual> pendingEnemyDeathVisuals = new Queue<PendingDeathVisual>();
+        private static AIActor FindEnemyDummyRealBody(AIActorDummy dummy) { return dummy.realPrefab.GetComponent<AIActor>(); }
+        private void ApplyEnemyTerminal(EnemyState state, long started) { state.clientTerminal = true; }
+        private void NoteClientRoomClearBirth(int id, AIActor actor, Vector3 position) { }
+        private void RemoveClientMimicChestAt(AIActor actor, int wireId = -1) { }
+        private void ClearEnemyDummiesRoomCache() { enemyDummiesFrame = -1; }
+        private uint enemySnapBatchSeq;
+        private uint NextEnemySnapSeq() { return ++enemySnapBatchSeq; }
         private int myFloor, spawnReceiveDiag, replicaSpawnDiag, replicaDummyPrefabsResolved, replicaBodiesActivated, replicaSpawnLogs, replicaStrictOffCount;
         private bool spawningDummy, replicaStrictOff, pendingStartSeen;
         private float followLoadTimer = -1, enemySpawnToReadyMs, enemySpawnToReadyMaxMs;

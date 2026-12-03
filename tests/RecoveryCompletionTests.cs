@@ -293,6 +293,7 @@ namespace EtgMultiplayer
         private bool localHeroEligible, localHeroFinished, localCloneWaiting, localGunSoulWaiting;
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private System.Collections.IEnumerator cookieRevival, heroSacrificeRoutine;
         private void StopCoroutine(System.Collections.IEnumerator routine) { }
         private void ClearHeroSacrifice() { }

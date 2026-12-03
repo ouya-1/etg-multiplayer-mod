@@ -126,6 +126,7 @@ namespace UnityEngine
 
     public class Mesh : Object
     {
+        public void GetTriangles(List<int> values, int submesh) { values.Clear(); values.AddRange(triangles); }
         public Vector3[] vertices = new Vector3[4];
         public Vector2[] uv = new Vector2[4];
         public Color32[] colors32 = new Color32[4];

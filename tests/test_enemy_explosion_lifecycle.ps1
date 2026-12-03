@@ -208,6 +208,10 @@ try {
         [void]$mutants.Add((Invoke-Case 'mut-receiver-ignores-fps' $mutantC $true))
         $mutantD = Change $extracted 'if (normal == Vector2.zero) launcher.Launch(); else launcher.Launch(normal);' 'launcher.Launch();'
         [void]$mutants.Add((Invoke-Case 'mut-receiver-drops-normal' $mutantD $true))
+        $mutantQueue = Change $extracted 'if (pendingExplosionVisuals.Count >= 256) { explosionExpired++; return; }' ''
+        [void]$mutants.Add((Invoke-Case 'mut-unbounded-queue' $mutantQueue $true))
+        $mutantDrain = Change $extracted 'int remaining = 16;' 'int remaining = int.MaxValue;'
+        [void]$mutants.Add((Invoke-Case 'mut-unbounded-drain' $mutantDrain $true))
     }
 
     $state.ok = $true

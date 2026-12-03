@@ -48,6 +48,7 @@ namespace EtgMultiplayer
         private long incomeBaselineInstalls;
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private bool ConnectionMatches(PeerHandle target, string address) { return target.Equals(manualPeer); }

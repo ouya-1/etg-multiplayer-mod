@@ -186,6 +186,11 @@ try {
         'EtgMultiplayerWorld.cs' = @('HandleWorldEnvelope')
     }
     $pieces = [Collections.Generic.List[string]]::new()
+    if ($Control -eq 'Current') {
+        $selections['EtgMultiplayerWorld.cs'] += @('TryReadWorldPayload','TryPrepareWorldEnvelope','DispatchWorldEnvelope')
+        $selections['EtgMultiplayerWeapons.cs'] = @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun')
+        $selections['EtgMultiplayerPacketValidation.cs'] = @('CopyPacket')
+    }
     foreach ($file in $selections.Keys) {
         $text = Product $file
         if ($selections[$file] -eq '*') {
@@ -335,6 +340,10 @@ namespace Dungeonator
     $boundaryText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerChainLinkMeshBoundary.cs'))
     $sources += Generated 'ChainLinkMeshBoundary.cs' $boundaryText
     $sources += Join-Path $PSScriptRoot 'NonBatchMeshTransport.cs'
+    if ($Control -eq 'Current') {
+        $sources += (Join-Path $PSScriptRoot 'MeshStockCatalogBoundary.cs'), (Join-Path $project 'src/EtgMultiplayerCompatBeamRelay.cs')
+        $sources += (Join-Path $PSScriptRoot 'MeshEnvelopeBoundary.cs')
+    }
     # Real protocol + reliable-stream sources: the envelope the receiver accepts is
     # the product's own 36-byte encoding, not a fixture re-implementation.
     $sources += Generated 'Protocol.cs' (Product 'EtgMultiplayerProtocol.cs')

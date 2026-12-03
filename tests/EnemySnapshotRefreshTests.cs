@@ -118,7 +118,7 @@ public static class AccessTools {
 
 public partial class EtgMultiplayerPlugin {
     private void TrackClientGunjurerSpin(int id, EnemyState state) { }
-    private sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; public byte wizardSpinPhase; public bool wizardSpinCharmed; }
+    private sealed class EnemyState { public AIActor actor, formActor; public object formSource; public byte formAdapter; public string guid; public bool displacerImage; public byte wizardSpinPhase; public bool wizardSpinCharmed; }
     private sealed class EnemyStatusVfx {
         public GameObject stunVfx;
         public tk2dBaseSprite debuffVfx = null;
@@ -126,6 +126,7 @@ public partial class EtgMultiplayerPlugin {
         public readonly List<string> identifiers = new List<string>();
     }
     private bool sessionStarted = true, hosting, enemyStatusActive;
+    private bool verboseLogs;
     private bool IsClient { get { return !hosting; } }
     private const byte ProtocolRevision = 94;
     // Fixture fields also let the unmodified accepted sender compile before refresh clocks exist.
@@ -155,7 +156,7 @@ public partial class EtgMultiplayerPlugin {
     private EtgMultiplayerPlugin peer;
     private bool dropNext, failNext;
     private bool BroadcastWorldPacket(byte[] data) {
-        attempted.Add(data);
+        attempted.Add((byte[])data.Clone());
         if (failNext) { failNext=false; return false; }
         if (dropNext) { dropNext=false; return true; }
         if (peer != null) {

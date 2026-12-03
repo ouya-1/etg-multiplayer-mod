@@ -27,6 +27,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<BasicTrapController, ChallengePlaceable> challengeFlameTraps =
             new Dictionary<BasicTrapController, ChallengePlaceable>();
         private uint nextChallengePlaceable, challengePlaceableSequence;
+        private readonly List<ChallengePlaceableWire.Record> challengePlaceableSendScratch = new List<ChallengePlaceableWire.Record>();
         private static readonly FieldInfo ChallengeTrapPhase = AccessTools.Field(typeof(BasicTrapController), "m_state");
         private static readonly FieldInfo ChallengeTrapStateTimer = AccessTools.Field(typeof(BasicTrapController), "m_stateTimer");
         private static readonly FieldInfo ChallengeTrapTriggerTimer = AccessTools.Field(typeof(BasicTrapController), "m_triggerTimer");
@@ -187,7 +188,8 @@ namespace EtgMultiplayer
         private void TickRoomChallengePlaceables()
         {
             if (!sessionStarted || !CanCreateEnemyDummies() || IsClient) return;
-            List<ChallengePlaceableWire.Record> records = null;
+            List<ChallengePlaceableWire.Record> records = challengePlaceableSendScratch;
+            records.Clear();
             foreach (ChallengePlaceable item in challengePlaceables.Values)
             {
                 if (Time.unscaledTime < item.PublishAt) continue;
@@ -200,19 +202,18 @@ namespace EtgMultiplayer
                     if (item.Minor != null && item.Minor.IsBroken) record.Flags |= ChallengePlaceableWire.Broken;
                     if (item.Trap != null)
                     {
-                        record.Phase = (byte)Convert.ToInt32(ChallengeTrapPhase.GetValue(item.Trap));
-                        record.StateTimer = (float)ChallengeTrapStateTimer.GetValue(item.Trap);
-                        record.TriggerTimer = (float)ChallengeTrapTriggerTimer.GetValue(item.Trap);
-                        record.DisabledTimer = (float)ChallengeTrapDisabledTimer.GetValue(item.Trap);
+                        record.Phase = (byte)item.Trap.m_state;
+                        record.StateTimer = item.Trap.m_stateTimer;
+                        record.TriggerTimer = item.Trap.m_triggerTimer;
+                        record.DisabledTimer = item.Trap.m_disabledTimer;
                         if (item.Trap.triggerMethod == BasicTrapController.TriggerMethod.Script)
                             record.Flags |= ChallengePlaceableWire.Stopped;
                     }
                 }
-                if (records == null) records = new List<ChallengePlaceableWire.Record>();
                 records.Add(record);
                 item.PublishAt = Time.unscaledTime + (item.Trap != null && record.Flags == 0 ? 0.05f : 0.75f);
             }
-            if (records == null) return;
+            if (records.Count == 0) return;
             for (int start = 0; start < records.Count; start += ChallengePlaceableWire.MaxRecords)
                 BroadcastWorldPacket(ChallengePlaceableWire.Write(++challengePlaceableSequence, ProtocolRevision,
                     records, start, Math.Min(ChallengePlaceableWire.MaxRecords, records.Count - start)));

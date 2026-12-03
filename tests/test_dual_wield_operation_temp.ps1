@@ -4,13 +4,14 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('DualWield', 'Presentation', 'ChargeStats', 'ContinuousMuzzle', 'MeleePhase')][string]$Suite = 'DualWield',
     [string]$NativeModuleSource,
+    [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$ParserDirectory = $PSHOME,
     [switch]$CandidateOnly,
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$project = [IO.Path]::GetFullPath($SourceRoot)
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Output must be absolute.' }
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
@@ -258,7 +259,9 @@ try {
                 'lastLocalSecondaryContentHash','lastLocalSecondaryClipCount','lastLocalSecondaryPresent',
                 'localSecondarySwitches','secondaryPresenceSamples','secondaryFooterMisses','remoteSecondarySamplesReceived',
                 'descriptorResendAt','localOperationId','?localSecondaryOperationId','?ShadowShotBit','?ShadowShotPulse','?primaryShot','lastLocalPhase','lastSecondaryPhase',
+                'lastBuiltWeaponDescriptor','WeaponDescriptorSize','WeaponDescriptorKindGun',
                 'gunSwitchedThisSample','localPhaseStartedAt','UpdateOperation','WriteWeaponFooter','IngestWeaponFooter',
+                '?LogWeaponFailure','?weaponFailureLogAt','?ShipAimAngleField',
                 'WeaponFooterValid','GunPhase','GunStateFlags','GunInHand','SlashPhase','SlashLatchSeconds',
                 'localSwordAnimWasPlaying','localSlashLatchUntil','localSlashUnobservableLogged','?localSwordGun',
                 'LocalFlatColor','CollectionHash','GunContentHash','WeaponOwnerForSlot',
@@ -305,7 +308,9 @@ try {
         }, $true))
         if ($tables.Count -ne 1) { throw 'Expected a literal presentation member table.' }
         $members = $tables[0].SafeGetValue()
-        $members['EtgMultiplayerWeapons.cs'] += '?ShipAimAngleField'
+        $members['EtgMultiplayerWeapons.cs'] += @('?ShipAimAngleField','?ToWireGunId','?FromWireGunId')
+        $members['EtgMultiplayerMod.cs'] += '?Instance'
+        $members['EtgMultiplayerShadowPlayer.cs'] = @('?EffectiveGunPickupId','?transformedGunTargetIds','?IsLocalTrickGunAlternate','?localTrickGunAlternate')
         $members['EtgMultiplayerGunPresentation.cs'] += '?remoteSuckTick'
         if ($Suite -eq 'ChargeStats') {
             $members['EtgMultiplayerStats.cs'] += @('CollectLocalStatValues','BuildPlayerStatsPacket','AcceptPlayerStats',
@@ -313,7 +318,7 @@ try {
                 'PlayerStatsMaxRecordsPerPacket','statsSnapshotSlots','statsSnapshotValues','statsSnapshotTimer',
                 'statsSendTimer','statsSnapshotRevision','statsSnapshotRows','statsMirrorScratch','hasStatsSnapshot',
                 'statsBaselineSent','statsDirty','statsReportsSent','statsSlotMismatch','statsSelfDrift',
-                '?statsReportOwners','?statsFloor','?RefreshPlayerStatsFloor')
+                '?statsReportOwners','?statsFloor','?statsDiagRepeatAt','?RefreshPlayerStatsFloor')
         }
         $protocol = Read-Source 'src/EtgMultiplayerProtocol.cs' ''
         $wire = [regex]::Match($protocol, 'public const byte Revision = (\d+);')
@@ -386,8 +391,8 @@ try {
                 @(Compare-Object ($controlChecks | Sort-Object) ($names | Sort-Object)).Count -ne 0) {
                 throw "$control did not execute the exact check set."
             }
-        } elseif ($Suite -eq 'Presentation' -and $outcomes.Count -ne 104) {
-            throw 'Presentation did not execute all 104 checks.'
+        } elseif ($Suite -eq 'Presentation' -and $outcomes.Count -ne 106) {
+            throw 'Presentation did not execute all 106 checks.'
         }
         if ($control -in @('baseline', 'regression')) {
             $controlFailures = if ($control -eq 'regression') { $regressionFailures } else { $expectedFailures }

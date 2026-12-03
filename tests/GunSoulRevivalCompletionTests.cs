@@ -300,6 +300,7 @@ namespace EtgMultiplayer
         { if (!condition) throw new InvalidDataException(message); }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ResetLobbyReadiness() { }

@@ -3352,8 +3352,9 @@ namespace EtgMultiplayer
         private void DrainPendingEnemySpawns()
         {
             KeyValuePair<int, byte[]> spawn;
-            bool haveRoomClearTerminal = pendingClientRoomClearTerminals.Count != 0;
-            if ((!haveRoomClearTerminal && pendingEnemySpawns.Count == 0) || !CanCreateEnemyDummies()) return;
+            if (pendingClientRoomClearTerminals.Count == 0 && pendingEnemySpawns.Count == 0) return;
+            if (!CanCreateEnemyDummies()) return;
+            if (pendingClientRoomClearTerminals.Count != 0) DrainPendingClientRoomClearTerminals();
             while (pendingEnemySpawns.TryPeek(out spawn) && IsEnemyTombstoned(spawn.Key))
             {
                 pendingEnemySpawns.Remove(spawn.Key);
@@ -3361,40 +3362,33 @@ namespace EtgMultiplayer
                 pendingToadieEvents.Remove(spawn.Key);
                 NoteClientRoomClearTerminal(spawn.Key, true);
             }
-            if (!haveRoomClearTerminal && pendingEnemySpawns.Count == 0) return;
+            if (pendingEnemySpawns.Count == 0) return;
             if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy))
             {
                 workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassEnemy);
                 return;
             }
             workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            bool materialized = false;
             try
             {
-                if (haveRoomClearTerminal)
-                {
-                    ApplyPendingClientRoomClearTerminal();
-                    return;
-                }
                 int id = spawn.Key;
                 float spawnReceivedAt = pendingEnemySpawnAt[id];
                 List<BulletKingToadieWire.Record> toadieEvents;
                 if (pendingToadieEvents.TryGetValue(id, out toadieEvents)) pendingToadieEvents.Remove(id);
                 pendingEnemySpawns.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
-                MaterializeEnemySpawn(id, spawn.Value, spawnReceivedAt, toadieEvents);
+                materialized = MaterializeEnemySpawn(id, spawn.Value, spawnReceivedAt, toadieEvents);
             }
             finally
             {
-                if (!haveRoomClearTerminal)
-                {
-                    if (enemyStates.ContainsKey(spawn.Key)) pendingClientRoomClearBirths.Remove(spawn.Key);
-                    else NoteClientRoomClearTerminal(spawn.Key, true);
-                }
+                if (materialized || enemyStates.ContainsKey(spawn.Key)) pendingClientRoomClearBirths.Remove(spawn.Key);
+                else NoteClientRoomClearTerminal(spawn.Key, true);
                 workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             }
         }
 
-        private void MaterializeEnemySpawn(int id, byte[] data, float spawnReceivedAt, List<BulletKingToadieWire.Record> toadieEvents)
+        private bool MaterializeEnemySpawn(int id, byte[] data, float spawnReceivedAt, List<BulletKingToadieWire.Record> toadieEvents)
         {
             int guidLen = data[8];
             string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
@@ -3411,7 +3405,7 @@ namespace EtgMultiplayer
             if (prefab == null)
             {
                 LogBoth("SPAWN: unknown guid '" + guid + "'");
-                return;
+                return false;
             }
             // Preserve the dummy/body flag for existing database identities. Native four-pillar
             // children instead resolve to their own templates through EnemyResourceIdentity.
@@ -3467,7 +3461,11 @@ namespace EtgMultiplayer
             finally { spawningDummy = false; }
             ProfileSpawn();
             PerfEnemyReplicaSpawn();
-            if (go == null) return;
+            if (go == null)
+            {
+                LogBoth("SPAWN: instantiate failed for '" + guid + "'");
+                return false;
+            }
             go.name = "EtgmEnemy_" + id;
             // P3-2：D 端残留的最后一处分岔 —— 这具复制体是**何时**被创建的（在移除之后创建 ⇒ id 复用/重建）。
             if (id >= 20 && replicaSpawnLogs < 24)
@@ -3621,6 +3619,7 @@ namespace EtgMultiplayer
             enemySpawnToReadyMs = (Time.unscaledTime - spawnReceivedAt) * 1000f;
             if (enemySpawnToReadyMs > enemySpawnToReadyMaxMs) enemySpawnToReadyMaxMs = enemySpawnToReadyMs;
             LogDummyStructure(go, id, guid);
+            return true;
         }
 
         // `GenerateDefaultBlobShadow` **只定义在 `GameActor`**（`decompiled/GameActor.cs:1073`，protected，
@@ -6518,6 +6517,7 @@ namespace EtgMultiplayer
             pendingEnemySpawnAt.Clear();
             pendingClientRoomClearBirths.Clear();
             pendingClientRoomClearTerminals.Clear();
+            pendingClientRoomClearKeys.Clear();
             latestClientRoomSequence = clientRoomClearCycle = 0;
             pendingEnemyPoses.Clear();
             missingEnemyIds.Clear();
@@ -11222,6 +11222,7 @@ namespace EtgMultiplayer
 
         private void OnDestroy()
         {
+            Application.onBeforeRender -= AllocBeforeRenderProbe;
             ClearDeferredDatagrams();
             FlushFileLog();
             if (!applicationQuitting) ShutdownRecoveryWriter();

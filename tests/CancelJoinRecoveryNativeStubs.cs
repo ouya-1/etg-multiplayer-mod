@@ -201,6 +201,7 @@ namespace EtgMultiplayer
         private bool ConnectionMatches(PeerHandle peer, string address) { return peer.ToString() == address; }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool value) { }
         private void ClearHeroSacrifice() { }
         private void ProtectForRecovery() { protections++; }

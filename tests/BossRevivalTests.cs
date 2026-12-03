@@ -593,6 +593,7 @@ namespace EtgMultiplayer
                 chestRevivingPlayer = null;
             }
         }
+        private void ClearCookieRevival() { }
 
         private void ReleaseGhostCorpse(int slot) { }
         private IEnumerator RunHeroSacrifice(PlayerController player) { yield break; }

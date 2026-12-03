@@ -132,12 +132,21 @@ namespace EtgMultiplayer
         {
             public ushort lastReloadScenePlacedOperationId;
         }
+        private static ushort FromWireGunId(int id) { return (ushort)id; }
         private void LogBoth(string text) { }
         private void LogLifeOrb(string text, int slot, RemoteLifeOrbState state) { }
+        private readonly List<object> coopSignals = new List<object>();
+        private readonly HashSet<int> playerItemPoofSeen = new HashSet<int>();
+        private readonly HashSet<int> kickableKickAudioSeen = new HashSet<int>();
+        private int playerItemPoofSendNotConnected;
+        private readonly Queue<object> playerItemPoofQueue = new Queue<object>();
         private void ClearSuperhotClock() { }
         private void ClearCompanionPetting() { }
         private void ClearPlayerBurnBurst() { }
         private void ClearPlayerCosmic() { }
+        private void ClearCompatPersistentVisuals() { }
+        private void ClearCompatProjectileImpactVfx() { }
+        private void ResetCompatWorldPointVfxState(bool clearSeen) { }
         private void ClearPlayerBattleStandard() { }
         private void ClearPlayerRageFace() { }
         private void ClearPlayerJetpack() { }

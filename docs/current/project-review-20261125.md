@@ -1,5 +1,48 @@
 # 联机项目审查
 
+## Batch H4（#2128，2026-12-04）
+
+独立基于 `c1f0a475`，不依赖 H1/H2/H3。C# 5 BuildOnly：0 错误、48 项既有警告；发行 18/18。协议/ABI 不变。未部署、未实机，未用 WINDOW。
+
+| 专项 | 离线结果 |
+|---|---|
+| BUG-33/34 | 弹幕缓冲 13 项/4 个负控、障碍 24/11、放置 20/7。稳态创建扫描和隔离扫描各 4096 次 0 B；首次建池和扩容不在该结论内。 |
+| BUG-35 | 状态序列 607/11 个负控、快照刷新 36/8；4096 次稳态采样 0 B。独立闪光扩展用例候选与基线均为 233/235：晚到子表面材质和新 phantom 的两条断言仍失败。 |
+| BUG-36、P2-04/18 | 武器采样、描述符失败及近战门控 63 项/11 个负控；主枪采样失败时，禁止把新副枪姿态配给旧描述符。拳击战 61 项 wire、137 项运行检查、5 个负控。Cecil 基线比对包括武器 footer、描述符构建和发送；单/双枪不需重发的稳态 footer 均实测 0 B，不含发包。 |
+| P2-12/13/14/15 | 解绑诊断回调；同房同代同序的等价终态合并，上限 512、每帧最多 16，不占创建配额；实例化失败释放预登记，登记后异常仍保留活体。生成定位 114 项、两项预算负控。爆炸队列上限 256、每帧最多 16；生命周期 152 项、6 个负控。 |
+| P2-26/27/37 | 友谊饼干 83 项、5 个负控；排除中途等待及未死亡槽位。克隆异常重试随 H3 BUG-27，不重复移植。表现采集 6 方法 Cecil；玩家网格稳态 4096 次 0 B，拓扑改变仍需分配。Boss 既有日志有 3 处装箱/1 个数组。 |
+
+### 候选 vs 父基线 `c1f0a475` 同夹具对照表
+
+两侧使用相同测试文件和断言，只切换产品源码。表内失败不计为通过；编译或抽取阻塞不能证明相应行为正确。产品表现问题归 #2131，旧抽取漂移归 #2132；两类均未在本批启动修复。
+
+| 历史套件 / 模式 | H4 候选 | 父基线 | 相同失败及归属 |
+|---|---|---|---|
+| `test_enemy_status_regressions -IndependentFlashChecks` | FAIL 233/235 | FAIL 233/235 | `late-clone-restores-clamp-inherited-from-flashing-source`、`new-phantom-participates-in-current-flash-True`。#2131；稳态状态收发 4096 次 0 B 不代替材质恢复验收。 |
+| `test_steam_ready_batch` | FAIL，退出 1 | FAIL，退出 1 | 混合发送为 `[3]`，预期 `[3,1]`；`mesh must finish this call, retrying only definite skips`。 |
+| `test_compat_shadow_guns` | 11/13，退出 1 | 11/13，退出 1 | `equip`、`drive` 均抛 `NullReferenceException`。 |
+| `test_player_mesh_lease_temp` | 23 条断言失败后异常 | 同左 | `stable` 2、`drop` 2、`wouldblock` 2、`change-budget` 1、`round-robin` 5、`end-ttl` 2、三种 `dirty` 各 3；`InvalidMeshCursor()` 越界，外层退出 1。 |
+| `test_chain_link_mesh_temp -Control Current` | FAIL 24/25 | FAIL 24/25 | `part33-expiry-and-end`：租期届满后 part33 未退场。 |
+| `test_player_mesh_owner_temp` | FAIL 20/22 | FAIL 20/22 | `mesh1089-ack104-recovery`、`mesh1089-ack104-local-higher`：恢复发布未完成。 |
+| `test_player_shot_variant_catalog` | 当前臂 99/99 | 当前臂 99/99 | 两侧另跑固定历史负控 `4af56f5e`，均 98 项中 46 项失败；外层按预期退出 0。历史臂不计为通过，其 46 项也不是候选或父基线的失败。 |
+| `test_gun_vfx_batch -Suite ChargeMuzzle` | FAIL 46/47 | FAIL 46/47 | `muzzle-footprint-exact-length`：92 字节输入的长度语义不符；批内未更改此产品路径。 |
+| `test_reflection_pause_retirement_temp -MeleeBlank`；`test_primary_weapon_playout` | 编译阻塞 5；49 项 | 编译阻塞 5；49 项 | 前者缺接触重试及反射清理等 5 个成员；后者两侧 11 种编译诊断相同。临时补依赖的诊断运行不计入上述结果。 |
+| `test_dual_wield_operation_temp` | 25/25、106/106、28/28、27/27、18/18 | 同左 | DualWield、Presentation、ChargeStats、ContinuousMuzzle、MeleePhase。固定旧提交 `b36e61bd` / `8a3a41f7` 缺 `EtgMultiplayerShadowPlayer.cs`，旧对照未能编译，不记通过。 |
+
+**复活、楼层及重连旧抽取（#2132）：** 下表的数字是同一夹具在编译或选择成员时返回的归一化诊断数，不是已执行的产品断言数。分号分隔的数字按套件列出的顺序对应。
+
+| 历史套件 / 模式（省略 `test_`） | H4 候选 | 父基线 | 首个或代表性阻塞 |
+|---|---|---|---|
+| `boss_revival`；`player_revival_state`；`revival_snapshot_ownership` | 阻塞 10；6；69 | 阻塞 10；6；69 | `RosterAllDead`、结算状态字段、`PlayerController.IsFrozen` 等。 |
+| `clone`；`floor_slot_assignment`；`compat_custom_floor` | 阻塞 3；21；13 | 阻塞 3；21；13 | `CompatApi` / `customFloorKey`、`UsesOrdinaryLoader` / 楼层队列、`ResetSequentialPastQueue` 等。 |
+| `foyer_recovery_restart`；`reconnect_broadcast_streams`；`reconnect_identity_retirement` | 阻塞 19；17；6 | 阻塞 19；17；6 | 返厅恢复字段、`FlushRecoveryWrites` / `DeferredDatagram`、槽位道具回执等。 |
+| `chest_revival`；`hero_sacrifice`；`recovery_completion`；`recovery_handshake` | 阻塞 4；3；3；3 | 阻塞 4；3；3；3 | 缺 `VitalsEquipmentWire`；宝箱夹具另缺 `DraGunRoomPlaceable`。这是 H4 夹具，不是 H3 的 323 项行为测试。 |
+| `recovery_save_slot`；`gun_soul_reset`；`gun_soul_revival_completion` | 阻塞 5；3；1 | 阻塞 5；3；1 | 存档缺 `CrestRecoverySnapshot` / `RecoveryPickupRefs`；枪魂 wire 缺 `PacketSlice`。 |
+| `cancel_join_recovery`；`replace_stop_session`；`rat_maze_authority` | 阻塞 3；3；1 | 阻塞 3；3；1 | `HandlePacket` 成员抽取不唯一。 |
+| `hanging_interaction`；`breakable_column`；`20261201_scene` | 阻塞 4；3；5 | 阻塞 4；3；5 | `DraGunRoomPlaceable` / `ShrineChestResult`、`Missing deferred/drain region`、过去场景字段 / `m_position`。 |
+| `20261201_recovery` | 阻塞 6 | 阻塞 6 | 事件解绑的 H4 测试桩已补齐；剩余为 `ClearDeferredDatagrams`、拾取账本容量、`sellPickupRemovals` 等旧依赖。 |
+| `first_floor_seat_lifecycle`；`floor_readiness_product` | 阻塞 3；3 | 阻塞 3；3 | 指定真实 `decompiled/GameManager.cs`；两侧同缺 `ClearStalePlayerSupportingPlatforms`、`corpseShadersPrewarmed`、`PrewarmCorpseShaders`。`bossrush_floors` 在真实输入下两侧均 300/300。 |
+
 2026-11-26，第十九轮已交付。#1706 Goop恢复的传播与退场状态已随PR1708合入`137c1915`；全项目目标仍未完成，不能把局部修复、离线断言或行政关闭当全产品完成率。
 
 ## 2026-11-26 并行审查：图鉴与 Boss 集结

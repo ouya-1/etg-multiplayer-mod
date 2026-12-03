@@ -37,6 +37,9 @@ namespace EtgMultiplayer
         private void NoteUntoleratedDrop(Peer peer, byte type, string where) { throw new Exception("unexpected reliable drop: " + where); }
         private class Reset { public bool worldStarted; public GunSoulResetWire.Frame frame; public List<byte[]> worldPackets; }
         private Reset gunSoulReset;
+        private float lastStateBackpressureAt;
+        private bool TryCoalesceWorldBroadcast(byte[] packet) { return false; }
+        private bool TryCoalesceWorldSend(byte[] packet, PeerHandle peer) { return false; }
 
         private static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
         private static void CheckDto(FakeBridge.Sent entry, uint connection, int lane, int flags, byte[] bytes)

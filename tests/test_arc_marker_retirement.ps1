@@ -43,14 +43,16 @@ try {
         } else { [IO.File]::ReadAllText((Join-Path $project ('src\' + $file))) }
     }
     $source = $sources['EtgMultiplayerProjectiles.cs']
+    if ($source.Contains('private void ReturnPreparedHideState(')) { $members += 'ReturnPreparedHideState' }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    $pieces.Add([regex]::Match($source, '(?m)^        private readonly Stack<PreparedHideState> preparedHidePool = [^;]+;').Value)
     foreach ($name in $members) {
         $matches = [regex]::Matches($source, '(?ms)^        (?:private|public) [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
         if ($matches.Count -ne 1) { throw "Method extraction mismatch: $name" }
         $pieces.Add($matches[0].Value)
     }
-    foreach ($name in @('NetworkProjectile', 'RemoteProjectileCollision', 'PreparedHideState')) {
+    foreach ($name in @('NetworkProjectile', 'RemoteProjectileCollision', 'RemoteProjectileExplosion', 'PreparedHideState')) {
         $matches = [regex]::Matches($source, '(?ms)^        private sealed class ' + $name + '\b.*?^        \}')
         if ($matches.Count -ne 1) { throw "Class extraction mismatch: $name" }
         $pieces.Add($matches[0].Value)
@@ -65,7 +67,7 @@ try {
     [IO.File]::WriteAllText($pooling, $sources['EtgMultiplayerProjectilePooling.cs'], [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $fixture = Join-Path $PSScriptRoot 'ArcMarkerRetirementTests.cs'
-    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:ArcMarkerRetirementTests "-out:$executable" $extracted $boundaries $presentation $pooling $fixture 2>&1)
+    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:ArcMarkerRetirementTests "-out:$executable" $extracted $boundaries $presentation $pooling $fixture (Join-Path $PSScriptRoot 'H4ProjectileExternalSeams.cs') 2>&1)
     $compileExit = $LASTEXITCODE
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
     $testOutput = @(& $executable 2>&1)

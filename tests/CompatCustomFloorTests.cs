@@ -270,6 +270,7 @@ namespace EtgMultiplayer
         private void BeginBlankFloorNamespace(int oldFloor, int newFloor) { }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool v) { }
         private void ClearHeroSacrifice() { }
         private void ClearNativeGenerationTrace() { }

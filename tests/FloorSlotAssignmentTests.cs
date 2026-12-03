@@ -136,6 +136,7 @@ namespace EtgMultiplayer
         private void LogCritical(string text) { LogBoth(text); }
         private void ClearBossRevival() { revivalClears++; }
         private void ClearChestRevival() { revivalClears++; }
+        private void ClearCookieRevival() { revivalClears++; }
         private void SetCoopChestMode(bool enabled) { revivalClears++; }
         private void ClearHeroSacrifice() { revivalClears++; }
         private void ClearEnemies() { clearEnemies++; }
@@ -274,10 +275,10 @@ namespace EtgMultiplayer
                 "normal SlotAssign first does not invent a waiter");
             Check(p.ratMazeRecoveryResets == 1, "first SlotAssign requests one fresh maze baseline");
             Clock(10); p.ReceiveDescriptor(Descriptor()); FloorDescriptor waiter = p.clientFloorWait;
-            Check(p.ClientFloorWaitMatches() && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 4,
+            Check(p.ClientFloorWaitMatches() && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 5,
                 "normal descriptor captures assigned identity exactly once");
             Clock(11); p.ReceiveDescriptor(Descriptor()); p.AcceptSlotAssignment(p.Slot());
-            Check(p.clientFloorWait == waiter && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 4,
+            Check(p.clientFloorWait == waiter && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 5,
                 "normal same-generation and SlotAssign repeats do not restart waiter");
             Check(p.ratMazeRecoveryResets == 1, "ordinary SlotAssign repeats do not reset maze baseline");
             p.TickExplicitFloor(0); Check(GameManager.Instance.NativeLoads == 0 && p.sent.Count == 0,
@@ -293,13 +294,13 @@ namespace EtgMultiplayer
             Clock(50); p.AcceptSlotAssignment(p.Slot());
             Check(p.clientFloorWait == waiter && p.currentFloorDescriptor == waiter && p.ClientFloorWaitMatches()
                 && p.clientFloorWaitWire == WireA && p.clientFloorWaitSlot == 1 && p.clientFloorWaitStartedAt == 10
-                && !p.clientFloorNativeWaitStarted && !p.clientFloorWaitFailed && p.revivalClears == 4,
+                && !p.clientFloorNativeWaitStarted && !p.clientFloorWaitFailed && p.revivalClears == 5,
                 "descriptor-first legal assignment continues only wire/slot without resetting admission");
             Check(p.recoveryBarriers == 1 && p.rotations == 1 && p.crystalClears == 1 && p.remoteRemovals == 1,
                 "descriptor-first preserves existing wire/binding/slot side effects");
             Clock(51); p.ReceiveDescriptor(Descriptor()); p.AcceptSlotAssignment(p.Slot());
             Check(p.clientFloorWait == waiter && p.ClientFloorWaitMatches() && p.clientFloorWaitStartedAt == 10
-                && p.clearEnemies == 1 && p.revivalClears == 4 && p.recoveryBarriers == 1,
+                && p.clearEnemies == 1 && p.revivalClears == 5 && p.recoveryBarriers == 1,
                 "Descriptor SlotAssign same-generation Descriptor and repeated slot stay idempotent");
             p.fixtureRecoveryReady = false; p.fixtureSnapshotReady = true; p.TickExplicitFloor(0);
             Check(GameManager.Instance.NativeLoads == 0 && p.sent.Count == 0,
@@ -317,7 +318,7 @@ namespace EtgMultiplayer
                 && !p.ClientFloorWaitAllowsReady() && p.sent.Count == 0 && GameManager.Instance.NativeLoads == 0,
                 "descriptor-first admission expires at original boundary rather than mismatch return");
             p.ReceiveDescriptor(Descriptor()); p.AcceptSlotAssignment(p.Slot());
-            Check(p.clientFloorWaitFailed && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 4,
+            Check(p.clientFloorWaitFailed && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 5,
                 "retransmissions cannot revive failed admission");
         }
         private static void NativeInProgress()
@@ -334,7 +335,7 @@ namespace EtgMultiplayer
                 "first assignment preserves the active native waiter and native timing/error fields");
             p.ReceiveDescriptor(Descriptor()); p.AcceptSlotAssignment(p.Slot()); p.TickExplicitFloor(0);
             Check(GameManager.Instance.NativeLoads == 1 && p.nativeDescriptorLoads == 1 && p.sent.Count == 0
-                && p.clientFloorWaitStartedAt == 20 && p.revivalClears == 4,
+                && p.clientFloorWaitStartedAt == 20 && p.revivalClears == 5,
                 "in-flight repeats do not reload, renew native budget or clear revival");
             Clock(199.99f); p.TickExplicitFloor(0); Check(p.menuReturns == 0, "native original budget remains open before 200");
             Clock(200); p.TickExplicitFloor(0);
@@ -350,7 +351,7 @@ namespace EtgMultiplayer
             Check(p.clientFloorWaitFailed && p.menuReturns == 1, "preassignment admission can fail through actual Tick");
             Clock(191); p.AcceptSlotAssignment(p.Slot());
             Check(p.ClientFloorWaitMatches() && p.clientFloorWait == waiter && p.clientFloorWaitStartedAt == 10
-                && p.clientFloorWaitFailed && !p.clientFloorNativeWaitStarted && p.revivalClears == 4
+                && p.clientFloorWaitFailed && !p.clientFloorNativeWaitStarted && p.revivalClears == 5
                 && !p.ClientFloorWaitAllowsReady(), "first assignment never restarts a failed waiter");
             p.fixtureSnapshotReady = true; p.TickExplicitFloor(1);
             Check(GameManager.Instance.NativeLoads == 0 && p.sent.Count == 0, "failed waiter remains unable to load or Ready");
@@ -363,7 +364,7 @@ namespace EtgMultiplayer
             Check(p.ratMazeRecoveryResets == 2, "changed binding requests another fresh maze baseline");
             Check(p.localOriginBinding == 8 && p.recoveryBarriers == 2 && p.rotations == 2
                 && p.clientFloorWait == waiter && p.clientFloorWaitWire == WireA && p.clientFloorWaitSlot == 1
-                && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 4,
+                && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 5,
                 "later same-wire binding change keeps its existing recovery side effects, not a new continuation");
             Clock(30); p.AcceptSlotAssignment(p.Slot(1, WireB, 9)); p.ReceiveDescriptor(Descriptor());
             Check(p.ratMazeRecoveryResets == 3, "changed wire requests another fresh maze baseline");
@@ -418,14 +419,14 @@ namespace EtgMultiplayer
             p.AcceptSlotAssignment(p.Slot()); p.TickExplicitFloor(0);
             Check(p.clientFloorWait == null && p.sent.Count == 0, "assignment after reset does not resurrect the old floor");
             Clock(200); p.ReceiveDescriptor(Descriptor());
-            Check(p.ClientFloorWaitMatches() && p.clientFloorWaitStartedAt == 200 && p.revivalClears == 8,
+            Check(p.ClientFloorWaitMatches() && p.clientFloorWaitStartedAt == 200 && p.revivalClears == 10,
                 "new session after leave owns a fresh descriptor budget");
             p = NewClient(); p.AcceptSlotAssignment(p.Slot()); Clock(10); p.ReceiveDescriptor(Descriptor());
             Clock(190); p.TickExplicitFloor(0); FloorDescriptor old = p.clientFloorWait;
             Clock(200); p.ReceiveDescriptor(Descriptor(2));
             Check(p.clientFloorWait != old && p.clientFloorWait == p.currentFloorDescriptor && p.ClientFloorWaitMatches()
                 && p.myFloor == 2 && p.clientFloorWaitStartedAt == 200 && !p.clientFloorWaitFailed
-                && !p.clientFloorNativeWaitStarted && p.revivalClears == 8,
+                && !p.clientFloorNativeWaitStarted && p.revivalClears == 10,
                 "new generation retains existing supersession and failure reset semantics");
             p.AcceptSlotAssignment(p.Slot(1, WireB, 8)); Check(!p.ClientFloorWaitMatches(), "later wire remains unmatched before newer descriptor");
             Clock(210); p.ReceiveDescriptor(Descriptor(3));

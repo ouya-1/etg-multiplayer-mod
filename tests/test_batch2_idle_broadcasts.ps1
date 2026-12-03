@@ -5,7 +5,7 @@ $run = Join-Path $root ('build/batch2-idle-' + (Get-Date -Format 'yyyyMMdd-HHmms
 $null = New-Item -ItemType Directory -Path $run -Force
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $fixture = Join-Path $PSScriptRoot 'Batch2IdleBroadcastTests.cs'
-$wire = @('Protocol','ReliableStream','ProjectileWire','ReinforcementVfxWire','ScarfMeshWire') |
+$wire = @('Protocol','ReliableStream','ProjectileWire','ReinforcementVfxWire','ScarfMeshWire','PacketSlice') |
     ForEach-Object { Join-Path $root "src/EtgMultiplayer$_.cs" }
 
 function Product([string]$Name, [bool]$Candidate) {

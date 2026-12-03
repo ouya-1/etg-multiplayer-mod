@@ -1224,7 +1224,16 @@ namespace EtgMultiplayer
             BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelStart(++minigameSequence,
                 ProtocolRevision, parallelPunchoutActiveSessionId,
                 parallelPunchoutState.ParticipantMask, parallelPunchoutStartFlags));
-            SampleLocalParallelProgress(0, false, false, MinigameOutcome.None);
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm == null ? null : gm.PrimaryPlayer;
+            if (localDowned || player == null || player.IsGhost
+                || (player.healthHaver != null && player.healthHaver.IsDead))
+            {
+                ClearParallelPunchoutLocalInstance();
+                parallelPunchoutState.ApplyReport(0, parallelPunchoutActiveSessionId, true, true,
+                    MinigameOutcome.Aborted, 0, 0, 0, null);
+            }
+            else SampleLocalParallelProgress(0, false, false, MinigameOutcome.None);
             BroadcastParallelPunchoutStatus();
         }
 
@@ -1245,7 +1254,8 @@ namespace EtgMultiplayer
             SetParallelPunchoutPitfallHeld(true);
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm == null ? null : gm.PrimaryPlayer;
-            bool cannotPlay = player == null || (player.healthHaver != null && player.healthHaver.IsDead);
+            bool cannotPlay = localDowned || player == null || player.IsGhost
+                || (player.healthHaver != null && player.healthHaver.IsDead);
             if (!cannotPlay)
             {
                 if (gm.MainCameraController != null)

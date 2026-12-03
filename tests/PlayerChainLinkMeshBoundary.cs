@@ -163,7 +163,10 @@ namespace UnityEngine
         public static implicit operator Color(Color32 value)
         { return new Color(value.r / 255f, value.g / 255f, value.b / 255f, value.a / 255f); }
     }
-    public class Shader : Object { }
+    public class Shader : Object
+    {
+        public static Shader Find(string name) { return new Shader { name = name }; }
+    }
     public class Material : Object
     {
         public Shader shader;
@@ -171,6 +174,7 @@ namespace UnityEngine
         public readonly Dictionary<string, Color> colors = new Dictionary<string, Color>();
         public readonly List<string> writes = new List<string>();
         public Material() { }
+        public Material(Shader sourceShader) { shader = sourceShader; }
         public Material(Material source)
         {
             name = source.name; shader = source.shader;
@@ -236,6 +240,10 @@ namespace UnityEngine
         private Color32[] colors = new Color32[0];
         private int[] indices = new int[0];
         public int subMeshCount = 1;
+        public void GetTriangles(List<int> values, int submesh) { values.Clear(); values.AddRange(indices); }
+        public void GetVertices(List<Vector3> values) { values.Clear(); values.AddRange(positions); }
+        public void GetUVs(int channel, List<Vector2> values) { values.Clear(); values.AddRange(texcoords); }
+        public void GetColors(List<Color32> values) { values.Clear(); values.AddRange(colors); }
         public int vertexCount { get { return positions.Length; } }
         public Vector3[] vertices { get { return (Vector3[])positions.Clone(); } set { positions = (Vector3[])value.Clone(); } }
         public Vector2[] uv { get { return (Vector2[])texcoords.Clone(); } set { texcoords = (Vector2[])value.Clone(); } }
@@ -358,7 +366,7 @@ public class Projectile : Component
     public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
     { return gameObject.GetComponentsInChildren<T>(includeInactive); }
 }
-public class BeamController : Component { }
+public class BeamController : Component { public Gun Gun; }
 public class TrailController : Component
 {
     public SpeculativeRigidbody specRigidbody;
@@ -553,6 +561,16 @@ namespace EtgMultiplayer
         private readonly HashSet<string> unknownPlayerShots = new HashSet<string>();
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
         private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();
+#if LINK_PART33
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
+        private readonly Dictionary<Projectile, int> firedShotSources = new Dictionary<Projectile, int>();
+        private int PlayerShotSourceId(Projectile projectile)
+        {
+            int localId;
+            return firedShotSources.TryGetValue(projectile, out localId) ? localId : -1;
+        }
+        private bool ShadowDrawsPlayerShot(PlayerController player, Projectile projectile) { return false; }
+#endif
         private readonly float[] lastCasingTime = new float[4];
         private readonly Vector2[] lastCasingPosition = new Vector2[4];
         private struct OffsetBoundary { public void Reset() { } }

@@ -537,6 +537,7 @@ public class GameManager : Component
 
 public class PlayerController : Component
 {
+    public bool IsGhost;
     public HealthHaver healthHaver;
     public RoomHandler CurrentRoom;
     public Vector3 lastWarpedTo;
@@ -623,7 +624,7 @@ namespace EtgMultiplayer
 public partial class EtgMultiplayerPlugin
 {
     public static EtgMultiplayerPlugin Instance;
-    public bool IsClient, hosting, sessionStarted = true;
+    public bool IsClient, hosting, localDowned, sessionStarted = true;
     private bool applicationQuitting;
     public byte mySlot;
     public int sent;
@@ -1162,6 +1163,67 @@ public static class MinigameAuthorityRuntimeTests
         return sourcePrefab;
     }
 
+    private static void ParallelIneligiblePlayersSkip()
+    {
+        foreach (string condition in new[] { "downed", "ghost", "dead", "missing" })
+        {
+            EtgMultiplayerPlugin host = Plugin();
+            host.connectedMask = 3;
+            MetalGearRatRoomController room = new GameObject("skip-room").AddComponent<MetalGearRatRoomController>();
+            AIActor rat;
+            PunchoutController fight = SetupParallelEnvironment(host, room, out rat);
+            host.localDowned = condition == "downed";
+            GameManager.Instance.PrimaryPlayer.IsGhost = condition == "ghost";
+            GameManager.Instance.PrimaryPlayer.healthHaver.IsDead = condition == "dead";
+            if (condition == "missing") GameManager.Instance.PrimaryPlayer = null;
+            Invoke(host, "HandlePunchoutInit", fight);
+            ParallelPunchoutState state = Field<ParallelPunchoutState>(host, "parallelPunchoutState");
+            Check(Field<PunchoutController>(host, "parallelPunchoutLocal") == null && fight.teardownCalls == 1,
+                "ineligible host tears down own fight: " + condition);
+            ParallelPunchoutStatus status = MinigameAuthorityWire.ReadParallelStatus(host.packets.Last());
+            ParallelPunchoutSlotRecord[] slots = Field<ParallelPunchoutSlotRecord[]>(state, "slots");
+            Check(status.DoneMask == 1 && slots[0].Skipped && slots[0].Finished
+                && !state.AllDone && state.ParticipantMask == 3,
+                "ineligible host reports finished while living client remains: " + condition);
+            byte[] start = host.packets[0];
+            Check(start[13] == (byte)MinigameFrame.ParallelStart && host.IsParallelPunchoutPitfallHeld(),
+                "ineligible host still broadcasts start and holds pitfall: " + condition);
+
+            EtgMultiplayerPlugin client = Plugin();
+            client.IsClient = true; client.hosting = false; client.mySlot = 1;
+            SetupParallelEnvironment(client, room, out rat);
+            client.HandleMinigameAuthority(start);
+            Check(Field<PunchoutController>(client, "parallelPunchoutLocal") != null,
+                "living client starts despite host ineligibility: " + condition);
+            host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(10, WireProtocol.Revision,
+                new ParallelPunchoutReport { SessionId = state.SessionId, Slot = 1,
+                    Flags = MinigameAuthorityWire.ReportFlagFinished, Outcome = MinigameOutcome.PunchoutWin,
+                    Phase = 3, HealthPct = 100, KeysDropped = 0 }), 1);
+            Check(!host.IsParallelPunchoutActive(), "skipped host does not block settlement: " + condition);
+
+            client = Plugin(); client.IsClient = true; client.hosting = false; client.mySlot = 1;
+            SetupParallelEnvironment(client, room, out rat);
+            client.localDowned = condition == "downed";
+            GameManager.Instance.PrimaryPlayer.IsGhost = condition == "ghost";
+            GameManager.Instance.PrimaryPlayer.healthHaver.IsDead = condition == "dead";
+            if (condition == "missing") GameManager.Instance.PrimaryPlayer = null;
+            int initialized = PunchoutController.nativeInitializations;
+            client.HandleMinigameAuthority(start);
+            ParallelPunchoutReport report = MinigameAuthorityWire.ReadParallelReport(client.packets.Last());
+            Check(Field<PunchoutController>(client, "parallelPunchoutLocal") == null
+                && PunchoutController.nativeInitializations == initialized
+                && report.Flags == (MinigameAuthorityWire.ReportFlagFinished | MinigameAuthorityWire.ReportFlagSkipped)
+                && report.Outcome == MinigameOutcome.Aborted,
+                "ineligible client skips native fight and reports finished: " + condition);
+            int count = client.packets.Count;
+            client.HandleMinigameAuthority(start);
+            Check(client.packets.Count == count, "duplicate start does not reenter skipped client: " + condition);
+            client.TickMinigameAuthority(1.1f);
+            Check(client.packets.Count > count && MinigameAuthorityWire.ReadParallelReport(client.packets.Last()).Flags == report.Flags,
+                "skipped client retries terminal report: " + condition);
+        }
+    }
+
     private static void ParallelTwoPlayerBestKeyWinsAndSpawnsOnce()
     {
         EtgMultiplayerPlugin host = Plugin();
@@ -1621,6 +1683,7 @@ public static class MinigameAuthorityRuntimeTests
             HudBindingArenaCameraAndResultAutoDismiss();
             HostSkipsZeroCollectionTicksAndBroadcasts30Hz();
             ParallelTwoPlayerBestKeyWinsAndSpawnsOnce();
+            ParallelIneligiblePlayersSkip();
             ParallelHostFinishesLastTeardownOnce();
             ParallelLocalInputIsZeroLatencyPassthrough();
             ParallelDeadClientSkipsAndNeverBlocksTeam();

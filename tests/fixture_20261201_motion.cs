@@ -103,11 +103,11 @@ public class SpeculativeRigidbody
 }
 namespace EtgMultiplayer
 {
-    internal struct ProjectileReflectionReplicaState { }
+    internal class ProjectileReflectionReplicaState { }
     internal struct ProjectileReflectionObservation { }
-    internal struct ProjectileReflectionAgunimState { }
-    internal struct ProjectileReflectionLeaseLookup { }
-    internal struct ProjectileReflectionMessageDelivery { }
+    internal class ProjectileReflectionAgunimState { }
+    internal class ProjectileReflectionLeaseLookup { }
+    internal class ProjectileReflectionMessageDelivery { }
     internal static class AllocA1Pilot
     {
         public const int PlayerShotWireBit = 16;
@@ -150,7 +150,7 @@ namespace EtgMultiplayer
         private long playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotions, playerShotModelBounceReanchors;
         private NetworkProjectile RentClientNetworkProjectile() { return new NetworkProjectile(); }
         private PlayerShot AcquireTeammateShot(PlayerShotOwnerLease lease, int clockCalibration)
-        { return new PlayerShot { ownerLease = lease, frame = new NetworkProjectile() }; }
+        { return new PlayerShot { ownerLease = lease, frame = new NetworkProjectile { clockCalibration = clockCalibration } }; }
         private sealed class PlayerShotOwnerLease { public int slot, floor; public uint binding; }
         private PlayerShotOwnerLease localPlayerShotOwner;
         private uint playerShotSequence;
@@ -226,6 +226,7 @@ namespace EtgMultiplayer
         private void AbandonPreparedProjectile(NetworkProjectile state, bool destroy) { }
         private void RestorePreparedHideColliders(PreparedHideState hide) { }
         private void RestorePreparedHideRenderers(PreparedHideState hide) { }
+        private void ReturnPreparedHideState(PreparedHideState hide) { }
         private void ApplyProjectileVisual(NetworkProjectile state) { }
         private void RememberClientReflectionProjection(Projectile projectile, uint id) { }
         private void StartRemoteProjectilePresentation(Projectile projectile) { }

@@ -34,6 +34,18 @@ namespace EtgMultiplayer
         private static void IngestDeathPresentation(Peer peer, byte[] packet) { }
         private void DisposeRemoteSecondaryGunVisual(int slot, string reason) { }
         private void LogBoth(string message) { }
+        private bool verboseLogs = true;
+        private static EtgMultiplayerPlugin Instance;
+        private bool IsLocalTrickGunAlternate(Gun gun) { return false; }
+        private static int EffectiveGunPickupId(Gun gun) { return gun.PickupObjectId; }
+        private static ushort ToWireGunId(int id) { return (ushort)id; }
+        private static ushort FromWireGunId(int id) { return (ushort)id; }
+        private StockGunMap pickupWireMap = new StockGunMap();
+        private sealed class StockGunMap
+        {
+            public int ToWirePickupId(int id, bool gun) { return id; }
+            public Gun ShadowGun(ushort id) { return PickupObjectDatabase.GetById(id) as Gun; }
+        }
         private bool RemoteGunShotSeen(int slot, float since) { return false; }
         private GunVisualResource ResolveGunVisual(ushort gunId)
         { return new GunVisualResource { nativeGun = PickupObjectDatabase.GetById(gunId) as Gun }; }
@@ -51,6 +63,7 @@ namespace EtgMultiplayer
         private void Advance(float seconds)
         {
             Time.deltaTime = seconds;
+            BraveTime.DeltaTime = seconds;
             Time.unscaledTime += seconds;
             for (int index = scheduled.Count - 1; index >= 0; index--)
                 if (!scheduled[index].MoveNext()) scheduled.RemoveAt(index);

@@ -61,6 +61,7 @@ class Harness
     {
         throw new NotSupportedException("Cookie revival is outside this ownership fixture.");
     }
+    void ClearCookieRevival() { if (cookieRevival != null) { StopCoroutine(cookieRevival); ((IDisposable)cookieRevival).Dispose(); cookieRevival = null; } }
     // SOURCE_METHODS
     static int checks;
     static void Check(bool condition, string label)

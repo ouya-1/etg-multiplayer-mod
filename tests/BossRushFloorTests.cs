@@ -151,6 +151,7 @@ namespace EtgMultiplayer
         private static string MenuText(string english, string chinese) { return english; }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool value) { }
         private void ClearHeroSacrifice() { }
         private void StartCoroutine(IEnumerator routine) { while (routine.MoveNext()) { } }

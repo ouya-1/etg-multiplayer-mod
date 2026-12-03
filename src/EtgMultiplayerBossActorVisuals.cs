@@ -74,9 +74,9 @@ namespace EtgMultiplayer
                 float elapsed = 0f;
                 try
                 {
-                    active = BroEnrageActiveField != null && (bool)BroEnrageActiveField.GetValue(bro);
-                    overhead = BroOverheadInstanceField.GetValue(bro) as GameObject;
-                    elapsed = (float)BroOverheadTimerField.GetValue(bro);
+                    active = bro.m_isEnraged;
+                    overhead = bro.m_overheadVfxInstance;
+                    elapsed = bro.m_overheadVfxTimer;
                 }
                 catch (Exception) { }
                 if (overhead != null) state.sampledOverhead = overhead;

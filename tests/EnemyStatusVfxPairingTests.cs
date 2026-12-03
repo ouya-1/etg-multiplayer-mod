@@ -41,12 +41,14 @@ namespace UnityEngine
     }
     public sealed class GameObject : Object
     {
+        private readonly Dictionary<Type, object> components = new Dictionary<Type, object>();
+        public T AddComponent<T>() where T : class, new() { T value = new T(); components.Add(typeof(T), value); return value; }
         public string name;
         public readonly Transform transform = new Transform();
         public readonly tk2dBaseSprite sprite;
         public PlayerHandController hand;
         public GameObject(string value) { name = value; sprite = new tk2dSprite(this); }
-        public T GetComponent<T>() where T : class { return (sprite as T) ?? (hand as T); }
+        public T GetComponent<T>() where T : class { object value; return components.TryGetValue(typeof(T), out value) ? value as T : (sprite as T) ?? (hand as T); }
         public void SetActive(bool value) { }
     }
     public sealed class Transform
@@ -102,7 +104,8 @@ namespace UnityEngine
         }
     }
     public struct Bounds { public Vector3 min, max; }
-    public sealed class Material
+    public class MonoBehaviour : Object { }
+    public sealed class Material : Object
     {
         public Material() { }
         public Material(Material source) { tint = source.tint; keywords.AddRange(source.keywords); }
@@ -116,7 +119,20 @@ namespace UnityEngine
         public Color GetColor(string property) { return tint; }
         public void SetColor(string property, Color value) { tint = value; tintWrites++; }
     }
-    public sealed class Renderer { public Material material = new Material(); public Material sharedMaterial { get { return material; } set { material = value; } } public bool enabled = true; }
+    public sealed class Renderer
+    {
+        public Material material = new Material();
+        public Material sharedMaterial { get { return material; } set { material = value; } }
+        public bool enabled = true;
+        private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+        private readonly Dictionary<Type, object> components = new Dictionary<Type, object>();
+        public Renderer gameObject { get { return this; } }
+        public T GetComponent<T>() where T : class { object value; return components.TryGetValue(typeof(T), out value) ? value as T : null; }
+        public T AddComponent<T>() where T : class, new() { T value = new T(); components.Add(typeof(T), value); return value; }
+        public Color VisibleColor { get { Color color; return block.TryRead("_OverrideColor", out color) ? color : sharedMaterial.tint; } }
+        public void GetPropertyBlock(MaterialPropertyBlock destination) { destination.CopyFrom(block); }
+        public void SetPropertyBlock(MaterialPropertyBlock source) { block.CopyFrom(source); }
+    }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
     {
@@ -134,14 +150,23 @@ namespace UnityEngine
     }
 }
 
+public class tk2dSpriteDefinition { public Material materialInst; }
 public class tk2dBaseSprite
 {
+    public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE, OVERRIDE_MATERIAL_COMPLEX }
+    public SpriteMaterialOverrideMode OverrideMaterialMode;
+    public tk2dSpriteDefinition CurrentSprite;
+    protected void UpdateMaterial() { }
     public readonly GameObject gameObject;
     public readonly Renderer renderer = new Renderer();
     public Vector2 WorldCenter = new Vector2(4, 5);
     public Vector2 WorldTopCenter = new Vector2(4, 6);
     public float HeightOffGround;
-    public bool usesOverrideMaterial;
+    public bool usesOverrideMaterial
+    {
+        get { return OverrideMaterialMode != SpriteMaterialOverrideMode.NONE; }
+        set { OverrideMaterialMode = value ? SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE : SpriteMaterialOverrideMode.NONE; }
+    }
     public Color color = Color.white;
     public bool IsPerpendicular;
     public tk2dSprite[] outlines = new tk2dSprite[0];
@@ -200,9 +225,9 @@ public sealed class GunHandController
 }
 public class GameActor : UnityEngine.Object
 {
-    private readonly List<string> m_overrideColorSources = new List<string>();
-    private readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
-    private readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
+    public readonly List<string> m_overrideColorSources = new List<string>();
+    public readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
+    public readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
     public readonly Dictionary<string, Color> colors = new Dictionary<string, Color>();
     public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
     public bool IsGone;
@@ -333,9 +358,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly List<GoopDefinition> goopDefinitions = new List<GoopDefinition>();
         private readonly List<byte[]> sent = new List<byte[]>();
+        private bool retainStatusPackets;
         private bool sessionStarted = true, hosting;
         private const byte ProtocolRevision = WireProtocol.Revision;
-        private void BroadcastWorldPacket(byte[] packet) { sent.Add((byte[])packet.Clone()); }
+        private void BroadcastWorldPacket(byte[] packet) { sent.Add(retainStatusPackets ? packet : (byte[])packet.Clone()); }
         private void LogBoth(string message) { }
         private static int checks, failures;
         private sealed class BossChildView { public tk2dBaseSprite source, sprite; public tk2dSprite[] outlines; public string path; public Material statusMaterial, phantomMaterial, material; }
