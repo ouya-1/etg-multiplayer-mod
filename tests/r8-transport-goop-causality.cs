@@ -69,7 +69,7 @@ namespace EtgMultiplayer
             IntVector2 fresh = new IntVector2(4, 4), stale = new IntVector2(5, 4);
             BraveTime.scaledTime = 10f;
             GoopRecord(host, oldManager, GoopWire.OpCircle, 1.125f, 1f, .4f, 0f, 0f, -1, false);
-            if (!lostFirst) client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 0, 1, 1, false));
+            if (!lostFirst) client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 0, 1, 1, false));
             if (!lostFirst) oldManager.Cells[stale].IsFrozen = true;
             BraveTime.scaledTime = 11f;
             if (removal == GoopWire.OpRemoveCircle)
@@ -88,7 +88,7 @@ namespace EtgMultiplayer
                 bool liveCreation = GoopWire.TryReadOps(host.BuildGoopOps(host.goopJournal, 0, 1, 1, true),
                     ProtocolRevision, 2, out earlySequence, out earlyOps, out earlyError)
                     && earlyOps.Count == 1 && earlyOps[0].remainingTicks != GoopWire.MissingRemainingTicks;
-                client.HandleGoopOps(earlyRemoval);
+                client.ReceiveAndDrain(earlyRemoval);
                 Check(liveCreation && client.goopUnresolvedOpIds.Contains(1)
                     && client.goopUnresolvedOpIds.Contains(2) && !client.IsGoopOpApplied(2)
                     && oldManager.Cells.Count == 0 && client.appliedGoopOpPrefix == 0,
@@ -97,7 +97,7 @@ namespace EtgMultiplayer
             }
             BraveTime.scaledTime = lostFirst ? 12f : 13.9f;
             GoopRecord(host, newManager, GoopWire.OpCircle, 1f, 1f, .125f, 0f, 0f, 33, false);
-            client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
+            client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
             Console.WriteLine("R8_TRACE add3 kind=" + removal + " cross=" + secondManager + " lost=" + lostFirst
                 + " cells=" + newManager.Cells.Count + " causal=" + client.goopCellCreations.Count
                 + " hasNewer=" + client.GoopHasNewerCellCreation(fresh, 2)
@@ -108,7 +108,7 @@ namespace EtgMultiplayer
             newManager.Dirty.Clear();
             oldManager.Dirty.Clear();
             BraveTime.scaledTime = lostFirst ? 12.5f : 14.1f;
-            client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, lostFirst ? 0 : 1,
+            client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, lostFirst ? 0 : 1,
                 lostFirst ? 3 : 2, 2, true));
             string label = "kind=" + removal + " crossManager=" + secondManager + " lostFirst=" + lostFirst;
             Check(newManager.Cells.ContainsKey(fresh) && ReferenceEquals(newManager.Cells[fresh], newest)
@@ -251,7 +251,7 @@ namespace EtgMultiplayer
 
             BraveTime.scaledTime = 11f;
             GoopRecord(host, manager, GoopWire.OpRemoveCircle, 1.125f, 1f, .4f, 0f, 0f, -1, false);
-            client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
+            client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
             Check(client.goopUnresolvedOpIds.Contains(1) && client.goopUnresolvedOpIds.Contains(2)
                 && client.appliedGoopOpPrefix == 0 && manager.Cells.ContainsKey(overlap)
                 && manager.Cells.ContainsKey(oldRemainder),
@@ -259,7 +259,7 @@ namespace EtgMultiplayer
 
             BraveTime.scaledTime = 13.9f;
             GoopRecord(host, manager, GoopWire.OpCircle, 1f, 1f, .125f, 0f, 0f, 33, false);
-            client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
+            client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
             DeadlyDeadlyGoopManager.GoopPositionData newest = manager.Cells[overlap];
             Check(newest.lastSourceID == 33 && newest.frameGooped == Time.frameCount
                 && client.IsGoopOpApplied(3) && !client.IsGoopOpApplied(1) && !client.IsGoopOpApplied(2),
@@ -267,7 +267,7 @@ namespace EtgMultiplayer
 
             BraveTime.scaledTime = 14.1f;
             byte[] replay = host.BuildGoopOps(host.goopJournal, 0, 2, 2, true);
-            client.HandleGoopOps(replay);
+            client.ReceiveAndDrain(replay);
             Check(manager.Cells.ContainsKey(overlap) && ReferenceEquals(manager.Cells[overlap], newest)
                 && newest.lastSourceID == 33,
                 "R8 exact replay Add1 preserves the newer A-overlap cell");

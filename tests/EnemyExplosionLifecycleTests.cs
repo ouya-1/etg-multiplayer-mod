@@ -53,6 +53,7 @@ namespace UnityEngine
     public class GameObject : Object
     {
         public bool active = true;
+        public int behaviourScans;
         public int layer;
         public readonly List<Component> components = new List<Component>();
         public readonly Transform transform;
@@ -93,6 +94,7 @@ namespace UnityEngine
         public T[] GetComponentsInChildren<T>() where T : class { return GetComponentsInChildren<T>(false); }
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
         {
+            if (typeof(T) == typeof(MonoBehaviour)) behaviourScans++;
             List<T> found = new List<T>();
             Collect<T>(found);
             return found.ToArray();
@@ -282,6 +284,7 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         public bool IsClient, hosting, sessionStarted;
         public bool dummiesAllowed = true;
+        private bool verboseLogs = false;
         public int hostFloorCounter;
         public readonly List<byte[]> broadcast = new List<byte[]>();
         public readonly List<string> logs = new List<string>();
@@ -289,6 +292,7 @@ namespace EtgMultiplayer
         public bool CanCreateEnemyDummies() { return dummiesAllowed; }
         public void BroadcastWorldPacket(byte[] packet) { broadcast.Add(packet); }
         public void LogBoth(string line) { logs.Add(line); }
+        private static AIActor ResolveEnemyResourcePrefab(string guid) { return EnemyDatabase.GetOrLoadByGuid(guid); }
         public static void Switch(EtgMultiplayerPlugin plugin) { Instance = plugin; }
 
         private static int checks;
@@ -414,7 +418,12 @@ namespace EtgMultiplayer
             BraveTime.ScaledTimeSinceStartup = 100f;
 
             byte[] blastPacket = host.broadcast[0];
+            host.HandleEnemyExplosionVisual(blastPacket);
+            Check(host.pendingExplosionVisuals.Count == 0 && host.explosionReceived == 0, "host does not admit remote explosion presentation");
             client.HandleEnemyExplosionVisual(blastPacket);
+            Check(client.explosionViews.Count == 0 && client.pendingExplosionVisuals.Count == 1 && blastPrefab.behaviourScans == 0,
+                "receive queues without touching the prefab hierarchy");
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             Check(client.explosionViews.Count == 1, "receiver created the blast view");
             Check(client.explosionRendered == 1, "receiver ran the real presentation");
             ExplosionView blastView;
@@ -448,6 +457,7 @@ namespace EtgMultiplayer
             Check(defaultFrame.DefaultEffect, "default-effect flag survives the wire");
             Switch(client);
             client.HandleEnemyExplosionVisual(host.broadcast[1]);
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             Check(client.explosionViews.Count == 2, "receiver created the default-effect view");
             ExplosionView defaultView;
             Check(client.explosionViews.TryGetValue(defaultFrame.Sequence, out defaultView), "default view keyed by sequence");
@@ -473,6 +483,7 @@ namespace EtgMultiplayer
             Time.unscaledTime = 200f;
             BraveTime.ScaledTimeSinceStartup = 200f;
             client.HandleEnemyExplosionVisual(host.broadcast[2]);
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             Check(client.explosionViews.Count == 3, "receiver created the warning view");
             ExplosionView warningView;
             Check(client.explosionViews.TryGetValue(warningFrame.Sequence, out warningView), "warning view keyed by sequence");
@@ -523,7 +534,9 @@ namespace EtgMultiplayer
             Check(EnemyExplosionWire.TryRead(host.broadcast[firstMechPacket], host.ProtocolRevision, out mechFrame),
                 "mech first record decoded");
             client.HandleEnemyExplosionVisual(host.broadcast[firstMechPacket]);
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             ExplosionView mechView = client.explosionViews[mechFrame.Sequence];
+            Check(blastPrefab.behaviourScans == 1, "same prefab reuses the safety scan across blast and mech events");
             tk2dBaseSprite mechSprite = SpriteOf(mechView.owned[0]);
             Check(!mechView.soundPending && LauncherOf(mechView.owned[0]).launches == 0,
                 "direct mech VFX does not invent Exploder sound or debris-launch side effects");
@@ -547,6 +560,19 @@ namespace EtgMultiplayer
             IEnumerator clientOriginal = clientExplosions;
             NativeMechDeathExplosionsPostfix(mech, ref clientExplosions);
             Check(object.ReferenceEquals(clientExplosions, clientOriginal), "client coroutine is not observed as authority");
+
+            GameObject unsafePrefab = new GameObject("GameplayScript");
+            unsafePrefab.Add(new ExplodeOnDeath());
+            string rejected = client.ExplosionVisualPrefabRejection(unsafePrefab);
+            int rejectedScans = unsafePrefab.behaviourScans;
+            Check(rejected != null && client.ExplosionVisualPrefabRejection(unsafePrefab) == rejected
+                && unsafePrefab.behaviourScans == rejectedScans, "unsafe prefab stays rejected without rescanning");
+            GameObject replacement = new GameObject("Replacement") { instanceId = unsafePrefab.instanceId };
+            Check(client.ExplosionVisualPrefabRejection(replacement) == null && replacement.behaviourScans == 1,
+                "reused instance ID does not reuse a different prefab's safety verdict");
+            client.ClearEnemyExplosionVisuals();
+            Check(client.ExplosionVisualPrefabRejection(replacement) == null && replacement.behaviourScans == 2,
+                "floor clear releases safety verdicts");
 
             Console.WriteLine("PASS checks=" + checks);
         }

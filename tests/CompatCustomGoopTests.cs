@@ -10,6 +10,16 @@ namespace UnityEngine
         public static GoopDefinition[] Loaded = new GoopDefinition[0];
         public static T[] FindObjectsOfTypeAll<T>() where T : class { return Loaded as T[]; }
     }
+    public static class Time { public static float unscaledTime; public static int frameCount; }
+}
+
+namespace UnityEngine.SceneManagement
+{
+    public struct Scene { public override int GetHashCode() { return 0; } }
+    public static class SceneManager
+    {
+        public static Scene GetActiveScene() { return new Scene(); }
+    }
 }
 
 public sealed class GoopDefinition
@@ -204,13 +214,19 @@ namespace EtgMultiplayer
         {
             Resources.Loaded = loaded;
             StaticReferenceManager.AllGoops.Clear();
+#if BASELINE_CONTROL
             GoopDefinitionCache.Clear();
+#else
+            goopDefinitionCatalogLoaded = false;
+#endif
             EtgMultiplayerPlugin peer = new EtgMultiplayerPlugin();
             peer.hosting = isHost;
             peer.sessionStarted = true;
             peer.mySlot = isHost ? 0 : 1;
 #if !BASELINE_CONTROL
             peer.goopCustomRegistry = registry;
+            Time.frameCount++;
+            peer.TickGoopDefinitionCatalog();
 #endif
             return peer;
         }
@@ -419,6 +435,13 @@ namespace EtgMultiplayer
             bool converted = client.GoopWireCellToNative(missingCell, out nativeCell);
             Check(!converted && client.goopUnknownDefinitions == beforeUnknown + 1,
                 "missing-key-baseline-cell-explicitly-refused");
+
+            Check(clientReg.Register("mod_x:poison_plus", clientVanillaPoison), "custom-key-registers-after-table");
+            client.HandleGoopDefinitions(defTable);
+            clientVanillaPoison.name = "new-asset-name";
+            clientVanillaPoison.damageToPlayers = 10f;
+            Check(ReferenceEquals(client.GoopDefinitionByIndex(idxCustom), clientVanillaPoison),
+                "duplicate-table-binds-late-custom-key-without-fingerprinting-mutable-content");
         }
 
         private static void TestFloorResetPreservesCustomRegistry()

@@ -874,10 +874,6 @@ namespace EtgMultiplayer
         private readonly List<int> scratchRemoveIds = new List<int>();
         private readonly List<int> scratchBossDeathIds = new List<int>();
         private readonly List<int> scratchDisplacerImageIds = new List<int>();
-        // TickEnemySync's deferred-spawn pass runs every frame on the client; it
-        // used to copy the whole pending-spawn map before looking at its first
-        // four entries.
-        private readonly List<int> scratchPendingEnemySpawnIds = new List<int>();
         // R81：主机把"已经变成同伴的存量登记"静默退役的次数（无死亡描述符/掉落/统计）。
         private long companionReplicaRetired;
         // R81：客户端收到 0x04 静默退役后收掉复制体的次数。
@@ -1331,7 +1327,7 @@ namespace EtgMultiplayer
         private static readonly bool replicaStrictOff =
             Environment.GetEnvironmentVariable("ETGM_REPLICA_STRICT_OFF") == "1";
         private int replicaStrictOffCount;
-        private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
+        private readonly PendingCreationQueue<int, byte[]> pendingEnemySpawns = new PendingCreationQueue<int, byte[]>();
 
         private bool IsClient
         {
@@ -3276,30 +3272,7 @@ namespace EtgMultiplayer
         {
             int id = BitConverter.ToUInt16(data, 6);
             int guidLen = data[8];
-            byte[] queuedDefinition;
-            if (pendingEnemySpawns.TryGetValue(id, out queuedDefinition))
-            {
-                int queuedGuidLen = queuedDefinition[8];
-                if (queuedGuidLen == 0 || 9 + queuedGuidLen > queuedDefinition.Length)
-                {
-                    pendingEnemySpawns.Remove(id);
-                    pendingEnemySpawnAt.Remove(id);
-                    queuedDefinition = null;
-                }
-                else if (guidLen != 0 && 9 + guidLen <= data.Length)
-                {
-                    uint queuedSequence, incomingSequence;
-                    if (TryReadEnemyDefinitionSampleSequence(queuedDefinition, 9 + queuedGuidLen, out queuedSequence)
-                        && (!TryReadEnemyDefinitionSampleSequence(data, 9 + guidLen, out incomingSequence)
-                            || !IsEnemySampleNewer(incomingSequence, queuedSequence)))
-                    {
-                        data = queuedDefinition;
-                        guidLen = queuedGuidLen;
-                    }
-                }
-            }
             if (guidLen == 0 || 9 + guidLen > data.Length) return;
-            string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
             // #81：客机到底有没有收到主机的敌人出生包。主机侧实测 crawler 进了 `enemyStates`
             // （`inEnemyStates=1`），客机却始终没有那个对象；此前只有 dummy 条目会打日志，
             // 普通 guid 一律静默，无法区分「没收到包」与「收到了但被某道闸门挡掉」。
@@ -3307,24 +3280,15 @@ namespace EtgMultiplayer
             if (spawnReceiveDiag < 8)
             {
                 spawnReceiveDiag++;
-                LogBoth("SPAWN-RX id=" + id + " guid=" + guid + " len=" + data.Length
+                LogBoth("SPAWN-RX id=" + id + " guid=" + EnemyGuidFromSpawnPacket(data) + " len=" + data.Length
                     + " tombstoned=" + (IsEnemyTombstoned(id) ? 1 : 0)
                     + " existing=" + (enemyStates.ContainsKey(id) ? 1 : 0)
                     + " canCreate=" + (CanCreateEnemyDummies() ? 1 : 0));
             }
             int positionOffset = 9 + guidLen;
-            bool haveSpawnPosition = data.Length >= positionOffset + 12;
             uint spawnSampleSequence;
             bool haveSpawnSampleSequence = TryReadEnemyDefinitionSampleSequence(data, positionOffset,
                 out spawnSampleSequence);
-            Vector3 spawnPosition = Vector3.zero;
-            if (haveSpawnPosition)
-            {
-                spawnPosition = new Vector3(
-                    BitConverter.ToSingle(data, positionOffset),
-                    BitConverter.ToSingle(data, positionOffset + 4),
-                    BitConverter.ToSingle(data, positionOffset + 8));
-            }
             if (IsEnemyTombstoned(id))
             {
                 pendingEnemySpawns.Remove(id);
@@ -3336,42 +3300,87 @@ namespace EtgMultiplayer
             {
                 pendingEnemySpawns.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
-                if (haveSpawnPosition && haveSpawnSampleSequence)
+                if (haveSpawnSampleSequence)
+                {
+                    Vector3 spawnPosition = new Vector3(BitConverter.ToSingle(data, positionOffset),
+                        BitConverter.ToSingle(data, positionOffset + 4), BitConverter.ToSingle(data, positionOffset + 8));
                     ApplyEnemySpawnDefinitionPosition(existing, spawnPosition, spawnSampleSequence);
+                }
                 return;
             }
-            // Position refreshes keep this birth's events; a different prefab does not own them.
-            if (queuedDefinition != null && data != queuedDefinition && pendingToadieEvents.ContainsKey(id)
-                && EnemyGuidFromSpawnPacket(queuedDefinition) != guid) pendingToadieEvents.Remove(id);
-            if (!CanCreateEnemyDummies())
+            byte[] queuedDefinition;
+            if (pendingEnemySpawns.TryGetValue(id, out queuedDefinition))
             {
-                pendingEnemySpawns[id] = data;
-                if (!pendingEnemySpawnAt.ContainsKey(id)) pendingEnemySpawnAt[id] = Time.unscaledTime;
-                return;
+                uint queuedSequence;
+                if (TryReadEnemyDefinitionSampleSequence(queuedDefinition, 9 + queuedDefinition[8], out queuedSequence)
+                    && (!haveSpawnSampleSequence || !IsEnemySampleNewer(spawnSampleSequence, queuedSequence)))
+                {
+                    RegisterRoomEnemyArrival(id, queuedDefinition, 9 + queuedDefinition[8]);
+                    return;
+                }
+                // Position refreshes keep this birth's events; a different prefab does not own them.
+                if (pendingToadieEvents.ContainsKey(id)
+                    && EnemyGuidFromSpawnPacket(queuedDefinition) != EnemyGuidFromSpawnPacket(data)) pendingToadieEvents.Remove(id);
             }
+            if (pendingEnemySpawns.Set(id, data)) pendingEnemySpawnAt[id] = Time.unscaledTime;
+            RegisterRoomEnemyArrival(id, data, positionOffset);
+        }
+
+        private void RegisterRoomEnemyArrival(int id, byte[] data, int positionOffset)
+        {
+            if (!sessionStarted || data.Length < positionOffset + 12 || clientRoomClearEnemyRooms.ContainsKey(id)
+                || !CanCreateEnemyDummies()) return;
+            Vector3 position = new Vector3(BitConverter.ToSingle(data, positionOffset),
+                BitConverter.ToSingle(data, positionOffset + 4), BitConverter.ToSingle(data, positionOffset + 8));
+            if (!IsFinite(position.x) || !IsFinite(position.y)) return;
+            AIActor prefab = FindLoadedEnemyRoomClearPrefab(EnemyGuidFromSpawnPacket(data));
+            AIActorDummy dummy = prefab as AIActorDummy;
+            if (dummy != null && data.Length > positionOffset + 12 && (data[positionOffset + 12] & 1) != 0)
+            {
+                AIActor realBody = FindEnemyDummyRealBody(dummy);
+                if (realBody != null) prefab = realBody;
+            }
+            NoteClientRoomClearBirth(id, prefab, position);
+        }
+
+        private void DrainPendingEnemySpawns()
+        {
+            KeyValuePair<int, byte[]> spawn;
+            if (pendingEnemySpawns.Count == 0 || !CanCreateEnemyDummies()) return;
+            while (pendingEnemySpawns.TryPeek(out spawn) && IsEnemyTombstoned(spawn.Key))
+            {
+                pendingEnemySpawns.Remove(spawn.Key);
+                pendingEnemySpawnAt.Remove(spawn.Key);
+                pendingToadieEvents.Remove(spawn.Key);
+            }
+            if (pendingEnemySpawns.Count == 0) return;
             if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy))
             {
-                // R6 (plan 9.3 Materialization, 9.4 step 5): this frame's replica
-                // creation quota is spent.  The packet stays queued with its ORIGINAL
-                // arrival time, so the spawn->ready metric reports the real deferral
-                // (the old drain path re-stamped the arrival every frame, which
-                // reset the metric the R5 plan defined).
-                pendingEnemySpawns[id] = data;
-                if (!pendingEnemySpawnAt.ContainsKey(id)) pendingEnemySpawnAt[id] = Time.unscaledTime;
                 workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassEnemy);
                 return;
             }
-            // The arrival the ready-latency is measured from: a deferred spawn keeps
-            // its original arrival time (the packet was received earlier), an
-            // immediate one arrived now.  Read before the pending map is cleared.
-            float spawnReceivedAt;
-            if (!pendingEnemySpawnAt.TryGetValue(id, out spawnReceivedAt))
-                spawnReceivedAt = Time.unscaledTime;
-            List<BulletKingToadieWire.Record> toadieEvents = null;
-            if (queuedDefinition != null && pendingToadieEvents.TryGetValue(id, out toadieEvents))
-                pendingToadieEvents.Remove(id);
+            int id = spawn.Key;
+            float spawnReceivedAt = pendingEnemySpawnAt[id];
+            List<BulletKingToadieWire.Record> toadieEvents;
+            if (pendingToadieEvents.TryGetValue(id, out toadieEvents)) pendingToadieEvents.Remove(id);
             pendingEnemySpawns.Remove(id);
             pendingEnemySpawnAt.Remove(id);
+            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            try { MaterializeEnemySpawn(id, spawn.Value, spawnReceivedAt, toadieEvents); }
+            finally { workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)); }
+        }
+
+        private void MaterializeEnemySpawn(int id, byte[] data, float spawnReceivedAt, List<BulletKingToadieWire.Record> toadieEvents)
+        {
+            int guidLen = data[8];
+            string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
+            int positionOffset = 9 + guidLen;
+            bool haveSpawnPosition = data.Length >= positionOffset + 12;
+            Vector3 spawnPosition = haveSpawnPosition ? new Vector3(BitConverter.ToSingle(data, positionOffset),
+                BitConverter.ToSingle(data, positionOffset + 4), BitConverter.ToSingle(data, positionOffset + 8)) : Vector3.zero;
+            uint spawnSampleSequence;
+            bool haveSpawnSampleSequence = TryReadEnemyDefinitionSampleSequence(data, positionOffset,
+                out spawnSampleSequence);
 
             AIActor prefab = null;
             try { prefab = ResolveEnemyResourcePrefab(guid); } catch { }
@@ -3393,26 +3402,23 @@ namespace EtgMultiplayer
             }
             if (hostRealBody && prefab is AIActorDummy)
             {
-                GameObject realPrefabObject = (prefab as AIActorDummy).realPrefab;
-                AIActor realActor = realPrefabObject != null ? realPrefabObject.GetComponent<AIActor>() : null;
+                AIActorDummy dummy = (AIActorDummy)prefab;
                 // 本体的 `AIActor` 可能在**子节点**上（夹具生成同一条路径就是这么兜的：先 `GetComponent`
                 // 再 `GetComponentInChildren`）。少了这一步：`realActor` 为 null ⇒ 换体失败 ⇒ 客户端仍然
                 // 实例化**雕像** ⇒ 雕像没有 `HealthHaver` ⇒ 原生 `GameActor.Awake → RegisterOverrideColor
                 // → OnOverrideColorsChanged` 空引用（`healthHaver.bodySprites`）⇒ 复制体半初始化
                 // （`active=0 / sprite=-`）⇒ 客户端看不到 Boss。实测 `run=20260923-032219-760` B 端栈：
                 // `GameActor.OnOverrideColorsChanged ← GameActor.RegisterOverrideColor ← GameActor.Awake ← AIActor.Awake ← Instantiate`。
-                if (realActor == null && realPrefabObject != null)
-                    realActor = realPrefabObject.GetComponentInChildren<AIActor>(true);
+                AIActor realActor = FindEnemyDummyRealBody(dummy);
                 if (realActor != null)
                 {
                     prefab = realActor;
                     replicaDummyPrefabsResolved++;
                     if (replicaDummyPrefabsResolved <= 3)
-                        LogBoth("replica dummy resolved guid=" + guid + " -> " + realPrefabObject.name);
+                        LogBoth("replica dummy resolved guid=" + guid + " -> " + dummy.realPrefab.name);
                 }
             }
 
-            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             spawningDummy = true;
             GameObject go = null;
             try
@@ -3437,7 +3443,6 @@ namespace EtgMultiplayer
             finally { spawningDummy = false; }
             ProfileSpawn();
             PerfEnemyReplicaSpawn();
-            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             if (go == null) return;
             go.name = "EtgmEnemy_" + id;
             // P3-2：D 端残留的最后一处分岔 —— 这具复制体是**何时**被创建的（在移除之后创建 ⇒ id 复用/重建）。
@@ -4081,20 +4086,7 @@ namespace EtgMultiplayer
                 TickEnemyFormClient();
                 // #371/#202：钥匙子弹离场时的 alpha 淡出是连续量，按本端帧推进。
                 TickKeybulletFades();
-                if (CanCreateEnemyDummies())
-                {
-                    scratchPendingEnemySpawnIds.Clear();
-                    foreach (int queuedSpawnId in pendingEnemySpawns.Keys) scratchPendingEnemySpawnIds.Add(queuedSpawnId);
-                    List<int> pending = scratchPendingEnemySpawnIds;
-                    for (int i = 0; i < pending.Count && i < 4; i++)
-                    {
-                        // The quota is enforced inside HandleEnemySpawn, which also owns
-                        // removing the queued packet: pre-removing here would either lose
-                        // a deferred spawn or re-stamp its arrival time.
-                        byte[] queuedSpawn;
-                        if (pendingEnemySpawns.TryGetValue(pending[i], out queuedSpawn)) HandleEnemySpawn(queuedSpawn);
-                    }
-                }
+                DrainPendingEnemySpawns();
                 GameManager gm = GameManager.Instance;
                 if (gm != null && !gm.IsLoadingLevel && !pendingStartSeen && followLoadTimer < 0f)
                 {

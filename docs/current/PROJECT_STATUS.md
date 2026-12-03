@@ -1,6 +1,6 @@
 # 当前项目状态
 
-Release 33 [`v0.388.7`](RELEASE-v0.388.7.md)（`184e8166`）已发布，C388/wire255/ABI5 `2026120301`。覆盖 #2111–#2116（Batch A–D：PR #2113/#2114/#2117/#2118）：无 Boss 普通房空转治理、收包尖峰清零、战斗缓冲复用、Goop 47 个方法 Cecil `reflect_ops=0`。双开 3,120 帧第 1 层实机对比 `v0.388.6`：主机 `plugin` −38%–45%、`combat` −65%–67%、`midKB/f` 7.1→6.3；客机 `plugin` −22.7%、`net` −53.6%、`RECV-SLOW` 18→2、`0x11`/`0x1A` 慢包清零、p99 19.45→18.16ms（0 异常，未永久部署）。[发行台账](RELEASES-LEDGER.md) · [性能台账](steam-stutter-audit-20261120.md)
+[`v0.388.7`](RELEASE-v0.388.7.md) 已发布，C388/wire255/ABI5 `2026120301`。Batch A–D 已验第一层双端各 3,120 帧。五层实战后的 Batch E #2120（矿洞油灯、收包帧预算）与 Batch F #2119（FullRun 底座收据）独立送审；候选未实机、未部署，Batch G 等用户复核。[性能与边界](steam-stutter-audit-20261120.md)
 
 
 ## 检查点与发行

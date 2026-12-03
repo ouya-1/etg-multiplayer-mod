@@ -88,6 +88,7 @@ namespace UnityEngine
         public GameObject() { transform.gameObject = this; }
         public void SetActive(bool value) { activeSelf = value; if (value) activations++; }
         public T GetComponent<T>() where T : class { return (sprite as T) ?? (particles as T); }
+        public T GetComponentInChildren<T>(bool includeInactive) where T : class { return GetComponent<T>(); }
     }
     public struct Vector2
     {
@@ -180,7 +181,11 @@ public class ShrineBenefit
     public BenefitType benefitType;
     public StatModifier[] statMods;
 }
-public class tk2dSpriteAnimator { public UnityEngine.Renderer renderer = new UnityEngine.Renderer(); }
+public class tk2dSpriteAnimator
+{
+    public UnityEngine.Renderer renderer = new UnityEngine.Renderer();
+    public T GetComponent<T>() where T : class { return renderer as T; }
+}
 public static class GlassPrayerGeometry
 {
     public static Vector3 ToVector3ZUp(this Vector2 value) { return new Vector3(value.x, value.y, 0); }

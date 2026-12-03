@@ -39,14 +39,11 @@ $parts = foreach ($file in $sets.Keys) {
 }
 $mod = Read-Members 'Mod'
 $parts += (Select-Member $mod 'EnemyGuidFromSpawnPacket').ToString()
-$spawn = (Select-Member $mod 'HandleEnemySpawn').ToString()
-$marker = $spawn.IndexOf('AIActor prefab = null;', [StringComparison]::Ordinal)
-if ($marker -lt 0) { throw 'Missing native spawn boundary' }
-$parts += $spawn.Substring(0, $marker) + 'RecordBirth(id, spawnReceivedAt); }'
-$drain = @((Select-Member $mod 'TickEnemySync').DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'CanCreateEnemyDummies()' -and
-    $_.Statement.ToString().Contains('scratchPendingEnemySpawnIds')
-})
+$parts += (Select-Member $mod 'HandleEnemySpawn').ToString()
+$parts += 'private void RegisterRoomEnemyArrival(int id, byte[] data, int positionOffset) { }'
+$parts += (Select-Member $mod 'DrainPendingEnemySpawns').ToString()
+$spawn = Select-Member $mod 'MaterializeEnemySpawn'
+$parts += $spawn.ToString().Substring(0, $spawn.Body.SpanStart - $spawn.SpanStart) + '{ RecordBirth(id, spawnReceivedAt); }'
 $settlement = @((Select-Member (Read-Members 'Scoreboard') 'TickSettlement').DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'IsClient' -and
     $_.Statement.ToString().Contains('MsgFinalStatsReady')
@@ -54,8 +51,7 @@ $settlement = @((Select-Member (Read-Members 'Scoreboard') 'TickSettlement').Des
 $ack = @((Select-Member $mod 'HandleWorldPacket').DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'type == MsgProjectileContactAck'
 })
-if ($drain.Count -ne 1 -or $settlement.Count -ne 1 -or $ack.Count -ne 1) { throw 'Product drain, settlement or ACK branch missing' }
-$parts += 'private void TickPendingBirths() { ' + $drain[0].ToString() + ' }'
+if ($settlement.Count -ne 1 -or $ack.Count -ne 1) { throw 'Product settlement or ACK branch missing' }
 $parts += 'private void TickClientSettlement(float dt) ' + $settlement[0].Statement.ToString()
 $parts += 'private void AcceptContactAck(byte[] data) { ' + $ack[0].Statement.ToString() + ' }'
 $compiled = Join-Path $run.Scratch 'Product.cs'
@@ -64,6 +60,7 @@ $exe = Join-Path $run.Scratch 'PendingLifetimes.exe'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $result = Invoke-OfflineFixtureProcess $run $compiler @('-nologo', '-utf8output', '-langversion:5', '-optimize+', "-out:$exe", $compiled,
     (Join-Path $source 'EtgMultiplayerDoorLockWire.cs'), (Join-Path $source 'EtgMultiplayerHeartStorageWire.cs'),
+    (Join-Path $source 'EtgMultiplayerWorkScheduler.cs'),
     (Join-Path $PSScriptRoot 'PendingLifetimes2105Tests.cs')) 'compile'
 if ($result.ExitCode -ne 0) { throw $result.Text }
 $result = Invoke-OfflineFixtureProcess $run $exe @() 'test'

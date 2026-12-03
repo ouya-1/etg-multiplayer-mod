@@ -292,10 +292,8 @@ namespace EtgMultiplayer
         // Environment replay itself is the expensive part: a single
         // MsgEnvironmentState datagram costs 5-6ms because it runs a native
         // Break()/flip with VFX and debris (measured: SLOW PACKET inner=0x7D
-        // len=52 ms=5.40-5.97).  Replays are therefore allowed one per frame on
-        // the receive path and the rest wait in the bounded pending set, which
-        // is drained under the same allowance on later frames.
-        private const int EnvironmentReplaysPerFrame = 1;
+        // len=52 ms=5.40-5.97). Receive only queues; native replay runs in TickEnvironment.
+        private const int EnvironmentReplaysPerFrame = 0;
         private const int EnvironmentReplayDrainPerFrame = 2;
         // The host applies a client's damage request through the same native
         // break path (5-8ms with VFX and debris: RECV-SLOW samples of
@@ -597,18 +595,14 @@ namespace EtgMultiplayer
         private void ResetEnvironmentScanBudget()
         {
             environmentScansThisFrame = 0;
-            environmentReplaysThisFrame = 0;
+            environmentReplaysThisFrame = EnvironmentReplaysPerFrame;
         }
 
-        // One replay inline while the allowance lasts; beyond that the request is
-        // parked by id (so repeats overwrite instead of queueing) and drained
-        // later.  The pending set is bounded and never holds more than one entry
-        // per object.
+        // Remaining allowance for the dedicated replay paths; the general queue has its own drain budget.
         private bool EnvironmentReplayAllowed()
         {
-            if (!EnvironmentSceneReady() || ClientRecoveryEnvironmentHeld()) return false;
-            if (environmentReplaysThisFrame >= EnvironmentReplaysPerFrame) return false;
-            environmentReplaysThisFrame++;
+            if (environmentReplaysThisFrame <= 0 || !EnvironmentSceneReady() || ClientRecoveryEnvironmentHeld()) return false;
+            environmentReplaysThisFrame--;
             return true;
         }
 
@@ -5200,8 +5194,8 @@ namespace EtgMultiplayer
                     if (status == EnvironmentChestCarried && !old.chestCarryApplied
                         && !pendingEnvironmentReplays.ContainsKey(id))
                     {
-                        if (!EnvironmentReplayAllowed() || !TryReplayChestCarrySource(id, old.position))
-                            DeferEnvironmentReplay(id, packet);
+                        if (!EnvironmentReplayAllowed()) DeferEnvironmentReplay(id, packet, readyForUpdate: true);
+                        else if (!TryReplayChestCarrySource(id, old.position)) DeferEnvironmentReplay(id, packet);
                     }
                     return;
                 }
@@ -5284,7 +5278,7 @@ namespace EtgMultiplayer
             if (status == EnvironmentAlive && kind != EnvironmentMajor) return;
             if (!EnvironmentReplayAllowed())
             {
-                DeferEnvironmentReplay(id, packet);
+                DeferEnvironmentReplay(id, packet, readyForUpdate: true);
                 return;
             }
             Component indexed = null;
@@ -6200,6 +6194,7 @@ namespace EtgMultiplayer
             TickNpcBlockner();
             TickNpcTutorial();
             if (!sessionStarted || !EnvironmentSceneReady()) return;
+            environmentReplaysThisFrame = 1;
             TickRatMaze(dt);
             TickRatBossRooms(dt);
             TickRatTrapdoors(dt);
@@ -6360,6 +6355,7 @@ namespace EtgMultiplayer
 
         private void ClearEnvironmentState()
         {
+            ClearBossLightHelpers();
             ClearCustomChestVisuals();
             ClearCompatChestReconnectState();
             ClearRatMaze();

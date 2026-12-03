@@ -283,11 +283,7 @@ namespace EtgMultiplayer
                 byte[] birth = host.BuildEnemyDefinition(0, host.enemyStates[0]);
                 Time.unscaledTime = 0;
                 late.workGovernor.BeginFrame(0);
-                if (quota)
-                {
-                    // Two other materializations spend the real two-enemies-per-frame quota.
-                    foreach (int id in new[] { 10, 11 }) late.ReceiveForTest(host.BuildEnemyDefinition(id, new EnemyState { guid = "other" }));
-                }
+                if (quota) late.workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy);
                 else GameManager.Instance.PrimaryPlayer.IsFalling = true;
                 late.ReceiveForTest(birth);
                 if (!late.pendingEnemySpawns.ContainsKey(0) || late.enemyStates.ContainsKey(0))
@@ -303,13 +299,7 @@ namespace EtgMultiplayer
                         Time.unscaledTime += delay;
                         Time.frameCount++;
                         late.workGovernor.BeginFrame(Time.unscaledTime * 1000);
-                        if (quota)
-                            for (int j = 0; j < 2; j++)
-                            {
-                                int id = 10 + 2 * pass + j;
-                                late.ReceiveForTest(host.BuildEnemyDefinition(id, new EnemyState { guid = "other" }));
-                                if (!late.enemyStates.ContainsKey(id)) throw new Exception("New frame did not spend its creation slots");
-                            }
+                        if (quota) late.workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy);
                         foreach (var sender in host.scheduled) sender.MoveNext();
                     }
                     if (host.sent.Count != 2) throw new Exception("Expected one real resend of each action");
@@ -371,7 +361,14 @@ namespace EtgMultiplayer
                 GameManager.Instance.PrimaryPlayer.IsFalling = false;
                 Time.frameCount++;
                 late.workGovernor.BeginFrame(0);
+                if (scenario == "cap") Time.unscaledTime += 2f;
                 late.ReceiveForTest(host.BuildEnemyDefinition(0, birthState));
+                if (scenario == "cap")
+                {
+                    Time.unscaledTime += PendingEnemyPoseSeconds - 0.5f;
+                    late.MaintainEnemyCaches();
+                }
+                late.DrainForTest();
                 if (scenario == "tombstone")
                 {
                     if (late.enemyStates.ContainsKey(0)) failures.Add("buried deferred birth materialized");

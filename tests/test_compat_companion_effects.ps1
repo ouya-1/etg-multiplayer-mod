@@ -18,7 +18,7 @@ try {
     }
     $parts = @{
         'EtgMultiplayerCompanions.cs' = 'LocalCompanion CompanionProxy CompanionCursor MsgCompanionState CompanionKindActor CompanionKindOrbitalUpgrade CompanionKindHover CompanionVariantItem CompanionVariantProcessorPrefix CompanionIdentityCapacity CompanionDefinitionResendSeconds IsCompanionOrbital PrepareCompanionDefinition TryCompanionOrbitalVariantBytes companionPublishable companionNextDefinitionAt companionSequence companionCursors companionStatesSent companionHoverProxyCreated companionLastEvent companionPrefabs companionPrefabMissing companionVariantLogged companionVariantRejected SendCompanionState RelayCompanionPacket HandleCompanionState HandleCompanionEnds TryAcceptCompanionPacket ApplyCompanionRecord ApplyCompanionHoverRecord BuildCompanionHoverProxy TryResolveCompanionPrefab TryParseCompanionVariant LogCompanionVariantRejected CompanionProcessorPrefab CompanionItemPrefab ReadAscii' -split ' '
-        'EtgMultiplayerEnemyResources.cs' = 'OrbitalItemResourcePrefix OrbitalItemResourceIdentity ResolveOrbitalItemPrefab ResolveEnemyResourcePrefab StatueResourcePrefix StatueDatabaseGuid AdvancedDragunResourcePrefix' -split ' '
+        'EtgMultiplayerEnemyResources.cs' = 'OrbitalItemResourcePrefix OrbitalItemResourceIdentity ResolveOrbitalItemPrefab ResolveEnemyResourcePrefab StatueResourcePrefix StatueDatabaseGuid AdvancedDragunResourcePrefix enemyPrefabsByGuid' -split ' '
         'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterInstantiateTelefrag')
     }
     $members = foreach ($file in $parts.Keys) {

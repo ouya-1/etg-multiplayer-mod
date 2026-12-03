@@ -23,7 +23,7 @@ namespace EtgMultiplayer
                     host.hosting = true;
                     host.goopDefinitions.Add(manager.goopDefinition);
                     GoopRecordCell(host, manager, GoopWire.OpAddCell, 1, 1, 0f);
-                    client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 0, 1, 1, false));
+                    client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 0, 1, 1, false));
                     Check(manager.Exists && client.appliedGoopOpPrefix == 1,
                         "R8 setup existing native terrain finite=" + finite + " replay=" + replay);
                     GoopRecord(host, manager, GoopWire.OpRemoveCircle, 1, 1, 2, 0, 0,
@@ -38,7 +38,7 @@ namespace EtgMultiplayer
                     Check(readable && decoded.Count == 1
                         && decoded[0].remainingTicks == GoopWire.EternalRemainingTicks,
                         "R8 delayed circle removal remains event finite=" + finite + " replay=" + replay);
-                    client.HandleGoopOps(delayed);
+                    client.ReceiveAndDrain(delayed);
                     Check(manager.Calls.Count == 2 && manager.Calls[1] == GoopWire.OpRemoveCircle
                         && !manager.Exists && manager.Cells.Count == 0,
                         "R8 delayed circle removal enters native boundary finite=" + finite + " replay=" + replay);
@@ -46,11 +46,11 @@ namespace EtgMultiplayer
                         && client.goopExpiredDistinctIds == 0,
                         "R8 removal is applied rather than expired-settled finite=" + finite + " replay=" + replay);
                     int nativeCalls = manager.Calls.Count;
-                    client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 1, 1, 3, true));
+                    client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 1, 1, 3, true));
                     Check(manager.Calls.Count == nativeCalls && client.goopReplayDuplicates == 1,
                         "R8 delayed circle removal stays deduplicated finite=" + finite + " replay=" + replay);
                     GoopRecordCell(host, manager, GoopWire.OpAddCell, 1, 1, 0f);
-                    client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 2, 1, 4, false));
+                    client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 2, 1, 4, false));
                     Check(manager.Exists && client.appliedGoopOpPrefix == 3,
                         "R8 legitimate later creation remains usable finite=" + finite + " replay=" + replay);
                 }
@@ -70,7 +70,7 @@ namespace EtgMultiplayer
                 GoopRecord(host, manager, kind, 1, 1, 2, kind == GoopWire.OpRing ? 3 : 2, 1,
                     GoopWire.SourceCauseNone, false);
                 BraveTime.scaledTime = 14f;
-                client.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 0, 1, 1, true));
+                client.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 0, 1, 1, true));
                 Check(manager.Calls.Count == 0 && client.appliedGoopOpPrefix == 1
                     && client.goopExpiredDistinctIds == 1,
                     "R8 expired creation still settles without resurrection kind=" + kind);

@@ -182,6 +182,7 @@ namespace EtgMultiplayer
             var recipient = client.plugin;
             client.Use(); recipient.HandleVitalsSnapshot(source.broadcastAnswers[0]);
             PlayerVitals previous = recipient.playerVitals[2];
+            PlayerVitals scratch = recipient.vitalsSnapshotIncoming[2];
             source.vitalsRevision = 2;
             source.localVitals.health = 1f;
             source.BroadcastPlayerVitals();
@@ -192,11 +193,16 @@ namespace EtgMultiplayer
             duplicate[6] = 2;
             recipient.HandleVitalsSnapshot(duplicate);
             Check("duplicate slot leaves the snapshot unapplied", recipient.receivedVitalsRevision == 1
-                && object.ReferenceEquals(previous, recipient.playerVitals[2]));
+                && object.ReferenceEquals(previous, recipient.playerVitals[2]) && previous.health == 2.5f);
+            duplicate[12 + VitalsRecordSize] = 3;
+            BitConverter.GetBytes(float.NaN).CopyTo(duplicate, 12 + VitalsRecordSize + 8);
+            recipient.HandleVitalsSnapshot(duplicate);
+            Check("malformed later record cannot mutate an earlier published slot", recipient.receivedVitalsRevision == 1
+                && previous.health == 2.5f && !recipient.playerVitals.ContainsKey(3));
             recipient.HandleVitalsSnapshot(valid);
-            Check("next snapshot replaces records without changing prior values", recipient.receivedVitalsRevision == 2
-                && previous.health == 2.5f && recipient.playerVitals[2].health == 1f
-                && !object.ReferenceEquals(previous, recipient.playerVitals[2]));
+            Check("next snapshot updates the published record in place", recipient.receivedVitalsRevision == 2
+                && previous.health == 1f && object.ReferenceEquals(previous, recipient.playerVitals[2])
+                && object.ReferenceEquals(scratch, recipient.vitalsSnapshotIncoming[2]));
         }
         private static void VitalsCases()
         {

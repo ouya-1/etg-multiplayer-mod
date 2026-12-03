@@ -69,7 +69,7 @@ class EnvironmentTerminalReplayTests
     void HandleCursePotState(byte[] packet) { throw new NotSupportedException("Curse pot replay is outside this fixture"); }
     void HandleTorchState(TorchEvent value) { throw new NotSupportedException("Torch replay is outside this fixture"); }
     void HandleDemonFaceWaterState(DemonFaceWaterEvent value) { throw new NotSupportedException("Water replay is outside this fixture"); }
-    const int EnvironmentIndexCapacity = 4096, EnvironmentReplaysPerFrame = 1;
+    const int EnvironmentIndexCapacity = 4096;
     const int EnvironmentReplayMaxAttempts = 8, EnvironmentReplayGiveUpLogCap = 8;
     const float EnvironmentReplayRetrySeconds = .25f, EnvironmentReplayAttemptWindowSeconds = 2f;
     const float EnvironmentTerminalReplayRetrySeconds = 5f;
@@ -110,7 +110,7 @@ class EnvironmentTerminalReplayTests
     Dictionary<int, int> pendingEnvironmentReplayAttempts = new Dictionary<int, int>();
     Dictionary<int, uint> pendingEnvironmentReplayEpoch = new Dictionary<int, uint>();
     Dictionary<int, int> pendingEnvironmentReplayFloor = new Dictionary<int, int>();
-    int environmentReplaysThisFrame, environmentReplaysDeferred, environmentReplaysPendingMax;
+    int environmentScansThisFrame, environmentReplaysThisFrame, environmentReplaysDeferred, environmentReplaysPendingMax;
     int environmentReplaysStale, environmentReplaysGaveUp, environmentReplaysGiveUpLogged;
     uint sessionEpoch = 1;
     int myFloor = 1, calls, indexedLookups, clearedRequests;
@@ -173,15 +173,14 @@ class EnvironmentTerminalReplayTests
     {
         Time.unscaledTime = 0;
         var t = new EnvironmentTerminalReplayTests();
+        t.ResetEnvironmentScanBudget();
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentAlive, 1, 90));
-        Check(t.pendingEnvironmentReplays.ContainsKey(1), "unresolved HP is parked");
+        Check(t.pendingEnvironmentReplays.ContainsKey(1) && t.calls == 0, "fresh HP is parked without a receive replay");
         t.targetReady = true;
-        t.environmentReplaysThisFrame = 0;
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentAlive, 2, 30));
-        Check(t.appliedHp == 30, "new HP applied immediately");
-        Time.unscaledTime = 1;
-        t.DrainEnvironmentReplays(1);
-        Check(t.appliedHp == 30, "superseded queued HP cannot overwrite newer HP");
+        Check(t.calls == 0 && t.pendingEnvironmentReplayAttempts[1] == 1, "new HP replaces the earlier replay episode");
+        t.DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
+        Check(t.calls == 1 && t.appliedHp == 30, "same-frame drain replays latest HP only");
         Check(t.pendingEnvironmentReplays.Count == 0
             && !t.pendingEnvironmentReplayAttempts.ContainsKey(1)
             && !t.pendingEnvironmentReplayFirstAt.ContainsKey(1)
@@ -192,16 +191,13 @@ class EnvironmentTerminalReplayTests
 
         t = new EnvironmentTerminalReplayTests();
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentAlive, 1, 90));
-        t.environmentReplaysThisFrame = 0;
         t.targetReady = true;
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentBroken, 2));
-        int before = t.calls;
-        Time.unscaledTime = 2;
-        t.DrainEnvironmentReplays(1);
-        Check(t.calls == before && t.appliedStatus == EnvironmentBroken, "break retires queued alive replay");
+        Check(t.calls == 0, "break replay does not run during receive");
+        t.DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
+        Check(t.calls == 1 && t.appliedStatus == EnvironmentBroken, "break retires queued alive replay");
 
         t = new EnvironmentTerminalReplayTests();
-        t.environmentReplaysThisFrame = EnvironmentReplaysPerFrame;
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentAlive, 10, 60));
         byte[] queued = t.pendingEnvironmentReplays[1];
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentAlive, 10, 90));
@@ -217,12 +213,11 @@ class EnvironmentTerminalReplayTests
         Time.unscaledTime = 3;
         t.DrainEnvironmentReplays(1);
         Check(t.appliedHp == 20, "latest deferred revision wins");
-        before = t.calls;
+        int before = t.calls;
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentAlive, 11, 20));
         Check(t.calls == before, "accepted duplicate is not replayed");
 
         t = new EnvironmentTerminalReplayTests();
-        t.environmentReplaysThisFrame = EnvironmentReplaysPerFrame;
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentAlive, uint.MaxValue, 90));
         t.HandleEnvironmentState(t.Packet(EnvironmentMajor, EnvironmentAlive, 1, 10));
         Check(BitConverter.ToUInt32(t.pendingEnvironmentReplays[1], 12) == 1,
@@ -285,17 +280,16 @@ class EnvironmentTerminalReplayTests
     }
     bool HasPendingForTest(int id) { return pendingEnvironmentReplays.ContainsKey(id); }
 
-    static void TestIndexMissDeferred()
+    static void TestSameFrameDrain()
     {
         Time.unscaledTime = 1;
         var test = new EnvironmentTerminalReplayTests { targetIndexed = false };
         byte[] first = test.Packet(EnvironmentMajor, EnvironmentAlive, 1, 60);
         test.HandleEnvironmentState(first);
         Array.Clear(first, 0, first.Length);
-        Check(test.indexedLookups == 1 && test.calls == 0 && test.pendingEnvironmentReplayAt[1] == Time.unscaledTime
+        Check(test.indexedLookups == 0 && test.calls == 0 && test.pendingEnvironmentReplayAt[1] == Time.unscaledTime
             && test.pendingEnvironmentReplays[1][25] == EnvironmentMajor,
-            "missing index defers an owned packet to the next update replay pass");
-        test.environmentReplaysThisFrame = 0;
+            "receive defers an owned packet without resolving the index");
         byte[] terminal = test.Packet(EnvironmentMajor, EnvironmentBroken, 2);
         test.HandleEnvironmentState(terminal);
         Array.Clear(terminal, 0, terminal.Length);
@@ -314,6 +308,17 @@ class EnvironmentTerminalReplayTests
             "cold folding table is deferred before spawn attempts to warm its index");
         test.DrainEnvironmentReplays(1);
         Check(test.calls == 1 && test.pendingEnvironmentReplays.Count == 0, "table spawn replays in update");
+
+        test = new EnvironmentTerminalReplayTests { targetReady = true };
+        for (int id = 1; id <= EnvironmentReplayDrainPerFrame + 1; id++)
+            test.HandleEnvironmentState(test.Packet(EnvironmentTrap, EnvironmentTriggered, id: id));
+        Check(test.calls == 0, "trap burst is queued during receive");
+        test.DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
+        Check(test.calls == EnvironmentReplayDrainPerFrame && test.pendingEnvironmentReplays.Count == 1,
+            "same-frame drain respects the replay budget");
+        test.DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
+        Check(test.calls == EnvironmentReplayDrainPerFrame + 1 && test.pendingEnvironmentReplays.Count == 0,
+            "following tick drains the remainder");
     }
 
     static void TestCapacity()
@@ -348,7 +353,7 @@ class EnvironmentTerminalReplayTests
     {
         TestSupersession();
         TestMajorAliveRetry();
-        TestIndexMissDeferred();
+        TestSameFrameDrain();
         TestCapacity();
         for (byte kind = 1; kind <= 3; kind++)
         {

@@ -96,6 +96,16 @@ function Invoke-Mode([string]$Mode) {
         'private static bool GoopEffectAllowed(EtgMultiplayerPlugin plugin, GameActor actor)',
         'public static bool GoopPlayerStepAllowed()'
     )
+    if (-not $isBaseline) {
+        $goopSigs += @(
+            'private static bool RefreshGoopDefinitionCatalog()',
+            'private static void IndexGoopCatalogEntry(',
+            'private static GoopDefinitionKey VerifyGoopDefinitionForFrame(',
+            'private void TickGoopDefinitionCatalog()'
+        )
+        $ratMazeSrc = [IO.File]::ReadAllText((Join-Path $root 'src\EtgMultiplayerRatMaze.cs'))
+        $members.Add((Get-Member $ratMazeSrc 'private sealed class ReferenceComparer<T>'))
+    }
     foreach ($sig in $goopSigs) {
         $member = Get-Member $goopSrc $sig
         if ($sig -eq 'private struct GoopFloatBits') {
@@ -126,10 +136,19 @@ function Invoke-Mode([string]$Mode) {
         'private long goopDefinitionTablesSent, goopDefinitionTablesReceived;'
     )
     if (-not $isBaseline) {
-        $fields += 'private CompatCustomGoopRegistry goopCustomRegistry;'
+        $fields += @(
+            'private CompatCustomGoopRegistry goopCustomRegistry;',
+            'private static readonly Dictionary<string, List<GoopDefinition>> GoopNamedDefinitionCache = new Dictionary<string, List<GoopDefinition>>(StringComparer.Ordinal);',
+            'private static bool goopDefinitionCatalogLoaded, goopDefinitionCatalogRefreshPending;',
+            'private static int goopDefinitionCatalogScene;',
+            'private static float goopDefinitionCatalogRetryAt;',
+            '[ThreadStatic] private static List<GoopDefinition> goopDefinitionPath;',
+            'private static readonly Dictionary<GoopDefinition, GoopDefinitionKey> GoopVerifiedDefinitions = new Dictionary<GoopDefinition, GoopDefinitionKey>(new ReferenceComparer<GoopDefinition>());',
+            'private static int goopDefinitionVerifiedFrame;'
+        )
     }
 
-    $slice = "using System;`nusing System.Collections.Generic;`nusing System.Text;`nusing UnityEngine;`n" +
+    $slice = "using System;`nusing System.Collections.Generic;`nusing System.Runtime.CompilerServices;`nusing System.Text;`nusing UnityEngine;`n" +
         "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
         ($fields -join "`n") + "`n" + ($members -join "`n") + "`n} }"
 

@@ -52,6 +52,7 @@ $declarations = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
 $hasAddObserver = $false
 $hasScopeFinalizers = $false
+$hasReceiveQueue = $false
 $typed = $false
 foreach ($file in $members.Keys) {
     $text = if ($BaselineRef) {
@@ -72,6 +73,11 @@ foreach ($file in $members.Keys) {
         } else { $_.Identifier.ValueText }
     })
     $names = $members[$file]
+    if ($file -eq 'EtgMultiplayerGoop.cs') {
+        $hasReceiveQueue = $identifiers -ccontains 'DrainReceivedGoopOps'
+        if ($hasReceiveQueue) { $names += 'DrainReceivedGoopOps', 'pendingGoopOps', 'receivedGoopOps', 'GoopReceiveOpsPerFrame' }
+        if ($identifiers -ccontains 'PendingGoopOp') { $names += 'PendingGoopOp' }
+    }
     if ($NativeGeometry -and $file -eq 'EtgMultiplayerGoop.cs') {
         if ($identifiers -ccontains 'goopPrimitiveChanged') { $names += 'goopPrimitiveChanged' }
         if ($identifiers -ccontains 'ShouldThrottleGoopCellRefresh') {
@@ -233,6 +239,7 @@ $arguments = @('/nologo', '/noconfig', '/langversion:5', '/define:GOOP_REMOVE_OR
 if ($hasAddObserver) { $arguments += '/define:GOOP_OBSERVED_ADD' }
 if ($typed) { $arguments += '/define:GOOP_TYPED_ADAPTER' }
 if ($hasScopeFinalizers) { $arguments += '/define:GOOP_DEPTH_FINALIZERS' }
+if (!$hasReceiveQueue) { $arguments += '/define:GOOP_IMMEDIATE_RECEIVE' }
 if ($ScopeNegativeControl -ne 'none' -and !$hasScopeFinalizers) { throw 'Scope controls require the current causal projection.' }
 & $compiler @arguments > (Join-Path $OutputRoot 'compile.log') 2>&1
 if ($LASTEXITCODE) { Get-Content (Join-Path $OutputRoot 'compile.log'); exit 2 }

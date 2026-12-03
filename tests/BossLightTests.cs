@@ -13,9 +13,7 @@ namespace UnityEngine
 {
     public class Object
     {
-        public static readonly List<Object> Objects = new List<Object>();
         public bool Destroyed;
-        public Object() { Objects.Add(this); }
         public static bool operator ==(Object left, Object right)
         {
             bool leftNull = ReferenceEquals(left, null) || left.Destroyed;
@@ -40,11 +38,18 @@ namespace UnityEngine
         public static bool operator !=(Vector3 left, Vector3 right) { return !(left == right); }
         public override bool Equals(object other) { return other is Vector3 && this == (Vector3)other; }
         public override int GetHashCode() { return x.GetHashCode(); }
-        public IntVector2 IntXY() { return new IntVector2 { x = (int)Math.Floor(x), y = (int)Math.Floor(y) }; }
+        public IntVector2 IntXY(VectorConversions convert = VectorConversions.Round)
+        {
+            return convert == VectorConversions.Floor
+                ? new IntVector2 { x = (int)Math.Floor(x), y = (int)Math.Floor(y) }
+                : new IntVector2 { x = (int)Math.Round(x), y = (int)Math.Round(y) };
+        }
     }
+    public class GameObject : Object { public bool activeInHierarchy = true; }
     public class Component : Object
     {
         public Transform transform;
+        public GameObject gameObject;
         public T GetComponent<T>() where T : Component
         {
             foreach (Component component in transform.Components) if (component is T) return (T)component;
@@ -85,6 +90,7 @@ namespace UnityEngine
         { return length - Math.Abs(value % (2f * length) - length); }
     }
 }
+public enum VectorConversions { Round, Floor }
 public struct IntVector2 { public int x, y; }
 public class BraveBehaviour : MonoBehaviour { protected virtual void OnDestroy() { } }
 public class TimeInvariantMonoBehaviour : BraveBehaviour { protected virtual void InvariantUpdate(float delta) { } }
@@ -136,14 +142,7 @@ namespace Dungeonator
         public List<AIActor> GetActiveEnemies(ActiveEnemyType kind) { return activeEnemies; }
         public List<T> GetComponentsAbsoluteInRoom<T>() where T : Behaviour
         {
-            List<T> result = new List<T>();
-            foreach (UnityEngine.Object candidate in UnityEngine.Object.Objects)
-            {
-                T component = candidate as T;
-                if (component != null && GameManager.Instance.Dungeon.GetRoomFromPosition(component.transform.position.IntXY()) == this)
-                    result.Add(component);
-            }
-            return result;
+            throw new InvalidOperationException("Boss death must not scan the scene");
         }
     }
 }
@@ -152,11 +151,12 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin : MonoBehaviour
     {
         public static EtgMultiplayerPlugin Instance;
-        public bool IsClient = true, hosting;
+        public bool IsClient = true, hosting, sessionStarted;
         private int myFloor = 1, enemyHealthFailed;
         private sealed class EnemyState { public AIActor actor; public int floor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private void LogBoth(string message) { }
+        private void OnEnemyEnabled(AIActor actor) { }
         private void InstallHelicopterSnowHooks(Harmony harmony) { }
         public void Install(Harmony harmony) { InstallNativeEnemyPlacementHooks(harmony); }
         public void AddBoss(int identity, AIActor actor, int floor)
@@ -185,7 +185,6 @@ public static class BossLightTests
     { if (helper.enabled) AccessTools.Method(typeof(BossLightHelper), "InvariantUpdate").Invoke(helper, new object[] { 0.5f }); }
     private static EtgMultiplayerPlugin Fresh()
     {
-        UnityEngine.Object.Objects.Clear();
         GameManager.Instance = new GameManager();
         GameManager.Instance.Dungeon.Rooms.Add(0, new RoomHandler());
         GameManager.Instance.Dungeon.Rooms.Add(1, new RoomHandler());
@@ -277,9 +276,11 @@ public static class BossLightTests
         Case("terminal-before-light-start", delegate {
             plugin = Fresh(); AIActor boss = Boss(10f); plugin.AddBoss(9, boss, 1);
             BossLightHelper helper = Lamp(10f);
-            plugin.ReceiveDeath(9); helper.Start(); Update(helper);
+            plugin.ReceiveDeath(9);
+            Check(boss.healthHaver.Current == 100f, "terminal does not touch health before a light is registered");
+            helper.Start(); Update(helper);
             Check(helper.enabled && helper.StartedCoroutines == 1 && plugin.PendingCoroutines == 0,
-                "native Start does not disable a light already initialized by an earlier terminal");
+                "native Start binds a light to a same-room terminal already in the dying registry");
         });
         Case("terminal-before-first-light-update", delegate {
             plugin = Fresh(); AIActor boss = Boss(10f); plugin.AddBoss(8, boss, 1);
@@ -293,8 +294,43 @@ public static class BossLightTests
             plugin = Fresh(); BossLightHelper helper = Lamp(10f); helper.Start();
             AIActor other = Boss(110f); plugin.AddBoss(5, other, 1); plugin.ReceiveDeath(5);
             Check(other.healthHaver.Current == 100f && !helper.enabled, "unrelated room death does not alter health or bind the light");
-            helper.Destroyed = true; plugin.StepCoroutines();
+            helper.Destroyed = true;
+            AIActor boss = Boss(10f); plugin.AddBoss(6, boss, 1); plugin.ReceiveDeath(6);
+            Check(boss.healthHaver.Current == 100f && Field(helper, "m_bossHealth") == null,
+                "cached destroyed light is ignored during a same-room terminal");
+            plugin.StepCoroutines();
             Check(plugin.PendingCoroutines == 0, "destroyed waiting room light releases its coroutine");
+        });
+        Case("dungeon-transition", delegate {
+            plugin = Fresh(); BossLightHelper oldHelper = Lamp(10f); oldHelper.Start();
+            RoomHandler room = GameManager.Instance.Dungeon.Rooms[0];
+            GameManager.Instance.Dungeon = new Dungeon();
+            GameManager.Instance.Dungeon.Rooms.Add(0, room);
+            BossLightHelper helper = Lamp(10f); helper.Start();
+            AIActor boss = Boss(10f); plugin.AddBoss(6, boss, 1); plugin.ReceiveDeath(6); plugin.StepCoroutines();
+            Check(Field(oldHelper, "m_bossHealth") == null && plugin.PendingCoroutines == 0,
+                "replacing Dungeon clears old registrations and stops their bind polling");
+            Check(ReferenceEquals(Field(helper, "m_bossHealth"), boss.healthHaver) && boss.healthHaver.IsDead,
+                "current dungeon registration receives terminal even at a reused room position");
+        });
+        Case("room-cell-boundary", delegate {
+            plugin = Fresh();
+            BossLightHelper left = Lamp(99.25f); left.Start();
+            BossLightHelper right = Lamp(99.75f); right.Start();
+            AIActor rightBoss = Boss(110f); plugin.AddBoss(6, rightBoss, 1); plugin.ReceiveDeath(6);
+            Check(ReferenceEquals(Field(right, "m_bossHealth"), rightBoss.healthHaver) && rightBoss.healthHaver.IsDead
+                && Field(left, "m_bossHealth") == null,
+                "native rounding puts the light above the half-cell boundary in the next room only");
+            AIActor leftBoss = Boss(10f); plugin.AddBoss(7, leftBoss, 1); plugin.ReceiveDeath(7);
+            Check(ReferenceEquals(Field(left, "m_bossHealth"), leftBoss.healthHaver) && leftBoss.healthHaver.IsDead,
+                "native rounding keeps the light below the half-cell boundary in the original room");
+        });
+        Case("world-reset", delegate {
+            plugin = Fresh(); BossLightHelper helper = Lamp(10f); helper.Start();
+            AccessTools.Method(typeof(EtgMultiplayerPlugin), "ClearBossLightHelpers").Invoke(plugin, null);
+            AIActor boss = Boss(10f); plugin.AddBoss(6, boss, 1); plugin.ReceiveDeath(6); plugin.StepCoroutines();
+            Check(boss.healthHaver.Current == 100f && Field(helper, "m_bossHealth") == null && plugin.PendingCoroutines == 0,
+                "explicit world reset forgets cached lights in the same Dungeon");
         });
         Case("rejected-registration", delegate {
             plugin = Fresh(); BossLightHelper helper = Lamp(10f); helper.Start();

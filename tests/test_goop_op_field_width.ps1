@@ -11,7 +11,7 @@ function Run-Case([string]$Name,[string]$SourceText,[bool]$ExpectedPass) {
     $inputPath=Join-Path $out ($Name+'.cs')
     $exe=Join-Path $out ($Name+'.exe')
     [IO.File]::WriteAllText($inputPath,$SourceText)
-    & $csc /nologo /target:exe "/out:$exe" $inputPath $test
+    & $csc /nologo -langversion:5 /target:exe "/out:$exe" $inputPath $test
     if($LASTEXITCODE -ne 0){throw "Compilation failed: $Name"}
     & $exe 2>&1 | Tee-Object -FilePath (Join-Path $out ($Name+'.log')) | Write-Host
     $code=$LASTEXITCODE
@@ -22,10 +22,10 @@ $cases=@()
 $cases+=Run-Case 'current' $text (-not $ExpectCurrentFailure)
 if(-not $ExpectCurrentFailure) {
     $mutations=@(
-        @{name='remaining-low-byte';old='ReadUInt32(data, at + 12) == 0u';new='data[at + 12] == 0u'},
-        @{name='definition-low-byte';old='ReadUInt16(data, at + 16) >= definitionCount.Value';new='data[at + 16] >= definitionCount.Value'},
-        @{name='definition-off-by-one';old='ReadUInt16(data, at + 16) >= definitionCount.Value';new='ReadUInt16(data, at + 16) > definitionCount.Value'},
-        @{name='replay-zero-rejected';old='ReadUInt32(data, at + 12) == 0u && data[OpsFlagsOffset] != OpsFlagReplay';new='ReadUInt32(data, at + 12) == 0u'}
+        @{name='remaining-low-byte';old='ReadUInt32(data, start + at + 12) == 0u';new='data[start + at + 12] == 0u'},
+        @{name='definition-low-byte';old='ReadUInt16(data, start + at + 16) >= definitionCount.Value';new='data[start + at + 16] >= definitionCount.Value'},
+        @{name='definition-off-by-one';old='ReadUInt16(data, start + at + 16) >= definitionCount.Value';new='ReadUInt16(data, start + at + 16) > definitionCount.Value'},
+        @{name='replay-zero-rejected';old='ReadUInt32(data, start + at + 12) == 0u && data[start + OpsFlagsOffset] != OpsFlagReplay';new='ReadUInt32(data, start + at + 12) == 0u'}
     )
     foreach($m in $mutations) {
         if(([regex]::Matches($text,[regex]::Escape($m.old))).Count -ne 1){throw "Mutation target not unique: $($m.name)"}

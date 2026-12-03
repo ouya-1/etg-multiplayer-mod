@@ -39,7 +39,8 @@ $visualStart = $visual.IndexOf('private sealed class ExplosionSend')
 $visualEnd = $visual.IndexOf('private long explosionSoundPlayed')
 $members.Add($visual.Substring($visualStart, $visualEnd - $visualStart))
 foreach ($signature in @('private void QueueEnemyExplosionVisual(', 'private void HandleEnemyExplosionVisual(',
-    'private static bool ExplosionVisualPrefabSafe(', 'private void PresentNativeExplosionVisual(',
+    'private void DrainPendingEnemyExplosionVisuals(', 'private static bool ExplosionVisualPrefabSafe(',
+    'private string ExplosionVisualPrefabRejection(', 'private void PresentNativeExplosionVisual(',
     'private void DestroyExplosionView(', 'private void ClearEnemyExplosionVisuals(')) {
     $members.Add((Get-Member $visual $signature))
 }
@@ -51,6 +52,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $OutputDirectory 'MechDeathExplosionsTests.exe'
 $arguments = @('/nologo', '/utf8output', '/langversion:5', "/out:$executable", $product,
     (Join-Path $project 'src/EtgMultiplayerEnemyExplosionWire.cs'),
+    (Join-Path $project 'src/EtgMultiplayerWorkScheduler.cs'),
     (Join-Path $project 'src/EtgMultiplayerScopedNativeIterator.cs'),
     (Join-Path $project 'tests/EnemyExplosionLifecycleTests.cs'))
 & $compiler @arguments

@@ -191,16 +191,20 @@ try {
         }
         $slice = $memberText.Substring(0, $tailAt) + ($extra -join "`n") + "`n" +
             $stubs + $tail
+        $receiveQueue = $false
         if ($LiveTailOnly) {
             $liveMembers = [Collections.Generic.List[string]]::new()
             $liveMembers.Add((Get-Member $goop 'private sealed class GoopOp'))
             $liveMembers.Add((Get-One 'native replay age counters' $adapter '(?m)^        private long goopReplayAgedCells, goopReplayAgedOps;'))
+            $receiveQueue = $goop.Contains('private void DrainReceivedGoopOps()')
+            if ($receiveQueue) { $liveMembers.Add((Get-Member $goop 'private void DrainReceivedGoopOps()')) }
+            if ($goop.Contains('private struct PendingGoopOp')) { $liveMembers.Add((Get-Member $goop 'private struct PendingGoopOp')) }
             foreach ($signature in @('private void TickGoop()',
                 'private byte[] BuildGoopOps(List<GoopOp> ops, int start, int count, uint sequence, bool replay)',
                 'private uint RemainingTicks(float recordedAt, float lifespanSeconds)',
                 'private void HandleGoopOps(byte[] packet)',
-                'private bool ApplyGoopOp(GoopOpWire op, bool replay, out bool repairable)',
-                'private void GoopAgeReplayedOp(GoopDefinition definition, DeadlyDeadlyGoopManager manager, GoopOpWire op)',
+                'private bool ApplyGoopOp(GoopOpWire op, bool replay, out bool repairable',
+                'private void GoopAgeReplayedOp(GoopDefinition definition, DeadlyDeadlyGoopManager manager, GoopOpWire op',
                 'private void SettleGoopOp(ulong opId)',
                 'private void HandleGoopRequest(byte[] packet, Peer connection)',
                 'private void EnqueueGoopLogLine(string line)', 'private void FlushGoopPendingLogLines()',
@@ -264,6 +268,7 @@ try {
         }
         $compileInputs[$mode] = $sources
         $symbols = @('POST_FIX')
+        if ($receiveQueue) { $symbols += 'GOOP_RECEIVE_QUEUE' }
         if ($definitionIdentity) { $symbols += 'GOOP_DEFINITION_IDENTITY' }
         if ($typedGoopAdapter) { $symbols += 'TYPED_GOOP_ADAPTER' }
         if ($goopRegistryCut) { $symbols += 'GOOP_REGISTRY_CUT' }

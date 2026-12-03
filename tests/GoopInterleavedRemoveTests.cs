@@ -67,7 +67,7 @@ namespace EtgMultiplayer
                     "actual replay retains original eternal Add1/Remove2 kind=" + remove);
 
                 // TARGET: the newer Add3 really enters before older replay closes the holes.
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
                 InterleavedRemoveTrace("target", remove, "liveRemove2", p, m);
                 Check(m.Calls.Count == 0 && !m.Exists && m.Cells.Count == 0
                     && !p.IsGoopOpApplied(1) && !p.IsGoopOpApplied(2) && !p.IsGoopOpApplied(3)
@@ -75,7 +75,7 @@ namespace EtgMultiplayer
                     && p.goopUnresolvedOpIds.Count == 2 && p.goopUnresolvedOpIds.Contains(1)
                     && p.goopUnresolvedOpIds.Contains(2) && p.goopRepairPending,
                     "target early Remove2 waits with both holes kind=" + remove);
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
                 InterleavedRemoveTrace("target", remove, "liveAdd3", p, m);
                 bool nativeExists, onFire;
                 Check(m.Calls.Count == 1 && m.Calls[0] == add && m.Exists
@@ -85,7 +85,7 @@ namespace EtgMultiplayer
                     && p.goopUnresolvedOpIds.Count == 2 && p.goopUnresolvedOpIds.Contains(1)
                     && p.goopUnresolvedOpIds.Contains(2) && p.goopRepairPending,
                     "target Add3 is native-live while older holes remain kind=" + remove);
-                p.HandleGoopOps(replay);
+                p.ReceiveAndDrain(replay);
                 InterleavedRemoveTrace("target", remove, "replayAdd1Remove2", p, m);
                 Check(p.IsGoopOpApplied(1) && p.IsGoopOpApplied(2) && p.IsGoopOpApplied(3)
                     && p.appliedGoopOpPrefix == 3 && p.GoopCut() == 3 && p.goopUnresolvedOpIds.Count == 0
@@ -94,7 +94,7 @@ namespace EtgMultiplayer
                 int beforeDuplicate = m.Calls.Count;
                 long duplicates = p.goopReplayDuplicates;
                 // A fresh live datagram sequence exercises op-id deduplication, not the stale filter.
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 2, 1, 4, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 2, 1, 4, false));
                 InterleavedRemoveTrace("target", remove, "duplicateAdd3", p, m);
                 Check(m.Calls.Count == beforeDuplicate && p.goopReplayDuplicates == duplicates + 1
                     && p.IsGoopOpApplied(3) && p.appliedGoopOpPrefix == 3 && p.GoopCut() == 3
@@ -108,18 +108,18 @@ namespace EtgMultiplayer
 
                 // Independent control: normal Add1 -> Remove2 -> Add3 and then Remove4.
                 p = Client(); m = DeadlyDeadlyGoopManager.Current;
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 0, 1, 1, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 0, 1, 1, false));
                 InterleavedRemoveTrace("in-order", remove, "liveAdd1", p, m);
                 Check(m.Calls.Count == 1 && m.Calls[0] == add && m.Exists && p.IsGoopOpApplied(1)
                     && p.appliedGoopOpPrefix == 1 && p.GoopCut() == 1 && p.goopUnresolvedOpIds.Count == 0,
                     "in-order Add1 creates native terrain kind=" + remove);
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
                 InterleavedRemoveTrace("in-order", remove, "liveRemove2", p, m);
                 Check(m.Calls.Count == 2 && m.Calls[1] == remove && !m.Exists && m.Cells.Count == 0
                     && p.IsGoopOpApplied(2) && p.appliedGoopOpPrefix == 2 && p.GoopCut() == 2
                     && p.goopUnresolvedOpIds.Count == 0,
                     "in-order Remove2 removes native terrain kind=" + remove);
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
                 InterleavedRemoveTrace("in-order", remove, "liveAdd3", p, m);
                 Check(m.Calls.Count == 3 && m.Calls[0] == add && m.Calls[1] == remove && m.Calls[2] == add
                     && m.Exists && m.Cells.ContainsKey(new IntVector2(1, 1))
@@ -141,20 +141,20 @@ namespace EtgMultiplayer
 
                 // Independent #848 control: repair Add1/Remove2 before admitting the new Add3.
                 p = Client(); m = DeadlyDeadlyGoopManager.Current;
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
                 InterleavedRemoveTrace("repair848", remove, "liveRemove2", p, m);
                 Check(m.Calls.Count == 0 && !p.IsGoopOpApplied(2) && p.appliedGoopOpPrefix == 0
                     && p.GoopCut() == 0 && p.goopUnresolvedOpIds.Count == 2
                     && p.goopUnresolvedOpIds.Contains(1) && p.goopUnresolvedOpIds.Contains(2) && p.goopRepairPending,
                     "848 control early Remove2 waits for Add1 kind=" + remove);
-                p.HandleGoopOps(replay);
+                p.ReceiveAndDrain(replay);
                 InterleavedRemoveTrace("repair848", remove, "replayAdd1Remove2", p, m);
                 Check(m.Calls.Count == 2 && m.Calls[0] == add && m.Calls[1] == remove && !m.Exists
                     && m.Cells.Count == 0 && p.IsGoopOpApplied(1) && p.IsGoopOpApplied(2)
                     && p.appliedGoopOpPrefix == 2 && p.GoopCut() == 2 && p.goopUnresolvedOpIds.Count == 0
                     && !p.goopRepairPending && !p.goopBaselineRequested,
                     "848 control repairs creation before removal kind=" + remove);
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 2, 1, 3, false));
                 InterleavedRemoveTrace("repair848", remove, "liveAdd3", p, m);
                 Check(m.Calls.Count == 3 && m.Calls[2] == add && m.Exists
                     && m.Cells.ContainsKey(new IntVector2(1, 1)) && p.IsGoopOpApplied(3)

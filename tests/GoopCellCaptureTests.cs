@@ -634,7 +634,7 @@ namespace EtgMultiplayer
             }
             catch { source = null; }
             string span = source == null ? null
-                : MethodSpan(source, "private bool ApplyGoopOp(GoopOpWire op, bool replay, out bool repairable)");
+                : MethodSpan(source, "private bool ApplyGoopOp(GoopOpWire op, bool replay, out bool repairable");
             Check(span != null, "apply-cell-gate-method-span-found");
             if (span == null) return;
             Check(ApplyCellKindContract(span), "apply-destructive-cell-kinds-retain-creation-order-gates");

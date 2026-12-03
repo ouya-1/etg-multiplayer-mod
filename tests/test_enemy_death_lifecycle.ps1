@@ -145,6 +145,7 @@ if ($Suite -eq 'Death') {
     $members.Add((Read-Span $visuals 'private sealed class ExplosionSend' 'private void QueueEnemyExplosionVisual'))
     foreach ($method in @('private void QueueEnemyExplosionVisual', 'private void TickEnemyExplosionVisuals',
         'private void HandleEnemyExplosionVisual', 'private static bool ExplosionVisualPrefabSafe',
+        'private void DrainPendingEnemyExplosionVisuals', 'private string ExplosionVisualPrefabRejection',
         'private void PresentNativeExplosionVisual', 'private void DestroyExplosionView', 'private void ClearEnemyExplosionVisuals')) {
         $members.Add((Read-Method $visuals $method))
     }
@@ -153,6 +154,7 @@ if ($Suite -eq 'Death') {
     $inputs.Add((Join-Path $PSScriptRoot 'EnemyExplosionLifecycleTests.cs'))
     $inputs.Add((Join-Path $PSScriptRoot 'EnemyExplosionGameClockTests.cs'))
     $inputs.Add((Join-Path $sourceRoot 'EtgMultiplayerEnemyExplosionWire.cs'))
+    $inputs.Add((Join-Path $sourceRoot 'EtgMultiplayerWorkScheduler.cs'))
     $inputs.Add((Join-Path $sourceRoot 'EtgMultiplayerScopedNativeIterator.cs'))
 }
 

@@ -4,7 +4,21 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public class Component
+    public class Object
+    {
+        public bool destroyed;
+        public static T[] FindObjectsOfType<T>() { return new T[0]; }
+        public static bool operator ==(Object left, Object right)
+        {
+            bool leftNull = ReferenceEquals(left, null) || left.destroyed;
+            bool rightNull = ReferenceEquals(right, null) || right.destroyed;
+            return leftNull || rightNull ? leftNull && rightNull : ReferenceEquals(left, right);
+        }
+        public static bool operator !=(Object left, Object right) { return !(left == right); }
+        public override bool Equals(object other) { return ReferenceEquals(this, other); }
+        public override int GetHashCode() { return base.GetHashCode(); }
+    }
+    public class Component : Object
     {
         public GameObject gameObject;
         public Transform transform { get { return gameObject.transform; } }
@@ -39,16 +53,45 @@ namespace UnityEngine
             foreach (Component component in components) if (component is T) return component as T;
             return null;
         }
+        public T GetComponentInChildren<T>(bool includeInactive) where T : class
+        {
+            T component = GetComponent<T>();
+            if (component != null) return component;
+            foreach (Transform child in transform.children)
+            {
+                component = child.gameObject.GetComponentInChildren<T>(includeInactive);
+                if (component != null) return component;
+            }
+            return null;
+        }
     }
 }
 public class AIActor : Component { public string EnemyGuid; }
 public class AIActorDummy : AIActor { public GameObject realPrefab; }
 public class BossStatuesController : Component { }
 public class BossStatueController : Component { }
-public static class EnemyDatabase
+public class DraGunController : Component { public bool isAdvanced; public AIActor AdvancedDraGunPrefab; }
+public class PlayerOrbitalItem { public Component OrbitalPrefab; }
+public static class PickupObjectDatabase { public static object GetById(int id) { return null; } }
+public class EnemyDatabaseEntry
 {
+    public string name;
+    public AIActor loadedPrefab;
+    public T GetPrefab<T>() where T : class { return loadedPrefab as T; }
+}
+public class EnemyDatabase
+{
+    public static bool HasInstance { get { return Instance != null; } }
+    public static EnemyDatabase Instance;
+    public readonly List<EnemyDatabaseEntry> Entries = new List<EnemyDatabaseEntry>();
     public static readonly Dictionary<string, AIActor> entries = new Dictionary<string, AIActor>();
+    public static readonly Dictionary<string, EnemyDatabaseEntry> nativeEntries = new Dictionary<string, EnemyDatabaseEntry>();
     public static int lookups;
+    public static EnemyDatabaseEntry GetEntry(string guid)
+    {
+        EnemyDatabaseEntry entry;
+        return nativeEntries.TryGetValue(guid, out entry) ? entry : null;
+    }
     public static AIActor GetOrLoadByGuid(string guid)
     {
         lookups++;
@@ -60,6 +103,18 @@ namespace EtgMultiplayer
 {
     public sealed partial class EtgMultiplayerPlugin
     {
+        private static EtgMultiplayerPlugin Instance;
+        private bool IsClient = false;
+        private sealed class EnemyState { public AIActor actor; }
+        private sealed class PickupWireMap
+        {
+            public int ToWirePickupId(int id) { return id; }
+            public int FromWirePickupId(int id) { return id; }
+        }
+        private readonly PickupWireMap pickupWireMap = new PickupWireMap();
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly HashSet<int> silentRetiredEnemyIds = new HashSet<int>();
+        private void LogBoth(string message) { }
         private static int failures, checks;
         private static void Check(bool ok, string name)
         {
@@ -108,6 +163,7 @@ namespace EtgMultiplayer
                     System.Text.Encoding.ASCII.GetBytes(identity)) == identity, "catalog encoding " + actor.name);
             }
             Check(identities.Count == 4, "four distinct component identities");
+            Check(EnemyDatabase.lookups == 1, "all statue parts share the database GUID lookup");
             var catalog = new List<ProjectileDescriptorWire2>();
             foreach (AIActor actor in live)
                 catalog.Add(new ProjectileDescriptorWire2 { guid = EnemyResourceIdentity(actor), kind = 0 });
@@ -133,6 +189,28 @@ namespace EtgMultiplayer
             EnemyDatabase.entries[ordinary.EnemyGuid] = ordinary;
             Check(EnemyResourceIdentity(ordinary) == ordinary.EnemyGuid
                 && ResolveEnemyResourcePrefab(ordinary.EnemyGuid) == ordinary, "ordinary identity unchanged");
+            int cachedLookups = EnemyDatabase.lookups;
+            Check(ResolveEnemyResourcePrefab(ordinary.EnemyGuid) == ordinary && EnemyDatabase.lookups == cachedLookups,
+                "live prefab resolution reuses the database result");
+            ordinary.destroyed = true;
+            AIActor replacement = new GameObject("replacement").Add(new AIActor());
+            EnemyDatabase.entries["native-guid"] = replacement;
+            Check(ResolveEnemyResourcePrefab("native-guid") == replacement && EnemyDatabase.lookups == cachedLookups + 1,
+                "destroyed Unity reference is resolved again");
+            Check(ResolveEnemyResourcePrefab("late-guid") == null, "missing database entry returns null");
+            EnemyDatabase.entries["late-guid"] = replacement;
+            Check(ResolveEnemyResourcePrefab("late-guid") == replacement, "miss does not poison a later lookup");
+            EnemyDatabase.Instance = new EnemyDatabase();
+            EnemyDatabase.nativeEntries["loaded-guid"] = new EnemyDatabaseEntry { loadedPrefab = replacement };
+            EnemyDatabase.nativeEntries["cold-guid"] = new EnemyDatabaseEntry();
+            EnemyDatabase.entries["cold-guid"] = replacement;
+            int lookupsBeforeRoomClear = EnemyDatabase.lookups;
+            Check(FindLoadedEnemyRoomClearPrefab("loaded-guid") == replacement
+                && FindLoadedEnemyRoomClearPrefab("cold-guid") == null
+                && EnemyDatabase.lookups == lookupsBeforeRoomClear, "room arrival checks loaded templates without loading a cold asset");
+            Check(ResolveEnemyResourcePrefab("loaded-guid") == replacement && EnemyDatabase.lookups == lookupsBeforeRoomClear,
+                "room arrival shares the resolved prefab with materialization");
+            ordinary.destroyed = false;
             ordinary.EnemyGuid = null;
             Check(EnemyResourceIdentity(ordinary) == null, "unknown guidless actor rejected");
             int lookups = EnemyDatabase.lookups;
@@ -152,8 +230,10 @@ namespace EtgMultiplayer
             Check(ResolveEnemyResourcePrefab(StatueResourcePrefix + "Uzi") == null, "wrong template root rejected");
             dummy.realPrefab = null;
             Check(ResolveEnemyResourcePrefab(StatueResourcePrefix + "Uzi") == null, "missing real prefab rejected");
+            dummy.destroyed = true;
             EnemyDatabase.entries[StatueDatabaseGuid] = ordinary;
             Check(ResolveEnemyResourcePrefab(StatueResourcePrefix + "Uzi") == null, "wrong database type rejected");
+            ordinary.destroyed = true;
             EnemyDatabase.entries.Clear();
             Check(ResolveEnemyResourcePrefab(StatueResourcePrefix + "Uzi") == null, "missing database entry rejected");
             GameObject oversized = Root();

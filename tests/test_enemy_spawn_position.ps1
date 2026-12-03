@@ -19,16 +19,18 @@ function Get-ProductMethod([string]$source, [string]$name) {
 }
 
 $world = Read-ProductSource 'EtgMultiplayerWorld.cs'
+$rooms = Read-ProductSource 'EtgMultiplayerRooms.cs'
 $mod = Read-ProductSource 'EtgMultiplayerMod.cs'
 $projectiles = Read-ProductSource 'EtgMultiplayerProjectiles.cs'
 $placement = Read-ProductSource 'EtgMultiplayerEnemySpawnPosition.cs'
 $history = Read-ProductSource 'EtgMultiplayerSampleHistory.cs'
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'EnemySpawnPositionTests.cs'))
-$spawnMethod = Get-ProductMethod $mod 'HandleEnemySpawn'
+$scheduler = Read-ProductSource 'EtgMultiplayerWorkScheduler.cs'
+$spawnMethod = Get-ProductMethod $mod 'MaterializeEnemySpawn'
 $creationBoundary = $spawnMethod.IndexOf('            AIActor prefab = null;', [StringComparison]::Ordinal)
 if ($creationBoundary -lt 0) { throw 'SPAWN_RESOURCE_BOUNDARY_NOT_FOUND' }
-$spawnAdmission = $spawnMethod.Substring(0, $creationBoundary) +
-    "            RecordSpawnForTest(data, spawnPosition, spawnReceivedAt);`n        }"
+$spawnMaterialization = $spawnMethod.Substring(0, $creationBoundary) +
+    "            RecordSpawnForTest(data, spawnPosition, spawnReceivedAt, toadieEvents);`n        }"
 $transform = Get-ProductMethod (Read-ProductSource 'EtgMultiplayerEnemyTransmogrify.cs') 'SwapOrMaterializeTransmogrifiedReplica'
 # Exercise the new-ID admission and post-registration placement, excluding Unity object setup.
 $admission = [regex]::Match($transform, '(?ms)^            if \([^\r\n]+\)\r?\n            \{\r?\n                pendingTransmogrifiedIds\.Add\(newEntityId\);\s*return;\s*\}\s*(?=GameObject go =)')
@@ -38,6 +40,7 @@ if (-not $placementTail.Success) { throw 'TRANSFORM_PLACEMENT_BOUNDARY_NOT_FOUND
 $body = @(
     'using System.Text; using System.Collections.Generic; using UnityEngine;'
     $history
+    ($scheduler -replace '(?m)^using .*?;\r?\n', '')
     $fixture
     'namespace EtgMultiplayer { static class BulletKingToadieWire { public class Record { } } public partial class EtgMultiplayerPlugin {'
     'private readonly Dictionary<int, List<BulletKingToadieWire.Record>> pendingToadieEvents = new Dictionary<int, List<BulletKingToadieWire.Record>>();'
@@ -51,7 +54,15 @@ $body = @(
     (Get-ProductMethod $mod 'ApplyEnemySnapSample')
     (Get-ProductMethod $mod 'ApplyPendingEnemyPoseAfterSpawn')
     ('private void ApplyTransformPlacementForTest(int newEntityId, EnemyState st, GameObject go) { Vector3 position = st.net; ' + $admission.Value + $placementTail.Groups['body'].Value + '}')
-    $spawnAdmission
+    (Get-ProductMethod $mod 'HandleEnemySpawn')
+    (Get-ProductMethod $mod 'RegisterRoomEnemyArrival')
+    (Get-ProductMethod $mod 'DrainPendingEnemySpawns')
+    (Get-ProductMethod $rooms 'NetworkRoomKey')
+    (Get-ProductMethod $rooms 'GetClientRoomClearWitness')
+    (Get-ProductMethod $rooms 'NoteClientRoomClearBirth')
+    (Get-ProductMethod $rooms 'NoteClientRoomClearTerminal')
+    (Get-ProductMethod $rooms 'ConsumeClientRoomClear')
+    $spawnMaterialization
     (Get-ProductMethod $mod 'InterpEntity')
     (Get-ProductMethod $mod 'InterpEntityHistory')
     (Get-ProductMethod $mod 'InterpEnemyHistory')
@@ -61,7 +72,7 @@ $body = @(
     (Get-ProductMethod $placement 'PublishEnemySpawnPosition')
     '} }'
 ) -join "`r`n"
-Add-Type -TypeDefinition $body -Language CSharp
+Add-Type -TypeDefinition $body -Language CSharp -CompilerOptions '/langversion:5'
 if ([EtgMultiplayer.EtgMultiplayerPlugin]::Run() -ne 0) { throw 'Enemy spawn position contract failed' }
 
 $complete = $mod
@@ -89,6 +100,9 @@ if (-not $placement.Contains('AccessTools.Method(typeof(PhysicsEngine), "LateUpd
 if (-not $placement.Contains('plugin.TrackEnemySpawnPosition(spawnedActor);')) { throw 'SPAWN_TRACKING_HOOK_MISSING' }
 if (-not $placement.Contains('plugin.CompletePendingEnemySpawnPositions();')) { throw 'POST_PHYSICS_COMPLETION_MISSING' }
 if (-not $world.Contains('state.publishedPosition = position;')) { throw 'DEFINITION_POSITION_WATERMARK_MISSING' }
+if (-not $spawnMethod.Contains('NoteClientRoomClearBirth(id, st.actor, haveSpawnPosition ? spawnPosition : go.transform.position);')) { throw 'SPAWN_ROOM_CLEAR_FALLBACK_MISSING' }
+$remove = Get-ProductMethod $mod 'HandleEnemyRemove'
+if (-not $remove.Contains('NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);')) { throw 'REMOVE_ROOM_CLEAR_TERMINAL_MISSING' }
 if (-not $complete.Contains('state.publishedPosition = p;')) { throw 'SNAPSHOT_POSITION_WATERMARK_MISSING' }
 if (-not $placement.Contains('position.x == state.publishedPosition.x')) { throw 'POSITION_CORRECTION_WATERMARK_MISSING' }
 Write-Output 'PASS enemy spawn position integration: optional legacy sequence, post-physics Harmony hook, deferred placement, independent snapshot/position watermarks, resend sequencing, real sample history'

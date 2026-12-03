@@ -9,7 +9,7 @@ using Mono.Cecil;
 using UnityEngine;
 
 namespace UnityEngine { public struct Vector2 { } }
-public struct IntVector2 { }
+public struct IntVector2 { public int x, y; }
 public class GameActor { public int Contacts, Damage, Status; }
 public sealed class AIActor : GameActor { }
 public sealed class PlayerController : GameActor { }
@@ -67,6 +67,10 @@ namespace EtgMultiplayer
         private const int MaxPeers = 3;
         private long goopNativeEffectsDuringInstall, goopNativeIgnitions, goopNativeIgnitionsDuringInstall;
         private void ProbeGoopNativeAdapter() { }
+        private bool goopNativeAdapterReady, goopIgniteCellPublishable;
+        private void InstallGoopCellHooks(Harmony harmony, MethodInfo igniteCell) { }
+        private static void GoopRecordCell(EtgMultiplayerPlugin plugin, DeadlyDeadlyGoopManager manager,
+            byte kind, int x, int y, float fraction) { throw new InvalidOperationException("Unexpected cell capture in step fixture"); }
         private void LogBoth(string text) { }
         public static void GoopCirclePostfix() { }
         public static void GoopRingPostfix() { }

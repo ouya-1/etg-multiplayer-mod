@@ -20,6 +20,7 @@ namespace UnityEngine
     }
     public static class Time { public static float unscaledTime; public static int frameCount; }
 }
+public struct IntVector2 { public int x, y; public IntVector2(int x, int y) { this.x = x; this.y = y; } }
 public static class BraveTime
 {
     public static float ScaledTimeSinceStartup { get { return UnityEngine.Time.unscaledTime; } }
@@ -131,6 +132,18 @@ namespace EtgMultiplayer
             set { instance = value; }
         }
         private bool sessionStarted = true, hosting, applyingNetworkGoop;
+        private bool goopPrimitiveChanged = true, goopApplyingCreation;
+        private int goopPrimitiveDepth;
+        private ulong goopApplyingOpId;
+        private long goopCellAppliedAdd, goopCellAppliedRemove, goopCellAppliedIgnite,
+            goopCellAppliedForceClear, goopCellInjectedForceClearApplied, goopCellInjectedRemoveVerified,
+            goopCellInjectedIgniteVerified, goopCellFaults, goopCellRefused;
+        private bool GoopNativeCellState(DeadlyDeadlyGoopManager manager, IntVector2 cell, out bool exists, out bool onFire)
+        { throw new NotSupportedException(); }
+        private bool GoopReplayCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell, float fraction) { throw new NotSupportedException(); }
+        private bool GoopReplayCellRemove(DeadlyDeadlyGoopManager manager, IntVector2 cell) { throw new NotSupportedException(); }
+        private bool GoopReplayCellIgnite(DeadlyDeadlyGoopManager manager, IntVector2 cell) { throw new NotSupportedException(); }
+        private bool GoopReplayCellForceClear(int x, int y) { throw new NotSupportedException(); }
         private uint goopHostTick;
         private ulong nextGoopOpId = 1UL;
         private readonly List<GoopOp> goopBatch = new List<GoopOp>();
@@ -174,7 +187,7 @@ namespace EtgMultiplayer
         private uint GoopCut() { return goopUnresolvedOpIds.Count == 0 ? 0u : 0u; }
         private void RequestGoopReplay(string reason) { }
         private void GoopAgeReplayedOp(GoopDefinition definition, DeadlyDeadlyGoopManager manager,
-            GoopOpWire op) { goopReplayAgedOpCalls++; }
+            GoopOpWire op, bool replay = true, float queueDwell = 0f) { goopReplayAgedOpCalls++; }
         private int goopReplayAgedOpCalls;
 
         private static int checks, failures;

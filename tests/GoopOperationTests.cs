@@ -19,6 +19,10 @@ public static class BraveTime
 }
 public class GameManager { public static GameManager Instance = new GameManager(); public bool IsLoadingLevel; }
 public class GoopDefinition { public bool usesLifespan; public float lifespan = 5, fadePeriod; }
+public static class StaticReferenceManager
+{
+    public static readonly List<DeadlyDeadlyGoopManager> AllGoops = new List<DeadlyDeadlyGoopManager>();
+}
 public class DeadlyDeadlyGoopManager
 {
     public static float GOOP_GRID_SIZE = 0.25f;
@@ -30,7 +34,16 @@ public class DeadlyDeadlyGoopManager
     public bool Exists, ThrowNext;
     public float Age;
     public Action OnEntry;
-    public static DeadlyDeadlyGoopManager GetGoopManagerForGoopType(GoopDefinition d) { return Current; }
+    public static DeadlyDeadlyGoopManager GetGoopManagerForGoopType(GoopDefinition definition)
+    {
+        if (Current == null) return null;
+        foreach (DeadlyDeadlyGoopManager manager in StaticReferenceManager.AllGoops)
+            if (ReferenceEquals(manager.goopDefinition, definition)) return manager;
+        DeadlyDeadlyGoopManager created = ReferenceEquals(Current.goopDefinition, definition)
+            ? Current : new DeadlyDeadlyGoopManager { goopDefinition = definition };
+        StaticReferenceManager.AllGoops.Add(created);
+        return created;
+    }
     private void Enter(byte kind)
     {
         if (ThrowNext) { ThrowNext = false; throw new InvalidOperationException("native-boundary-fault"); }
@@ -72,6 +85,10 @@ namespace EtgMultiplayer
     {
         const byte ProtocolRevision = WireProtocol.Revision;
         bool hosting, sessionStarted = true, applyingNetworkGoop;
+#if !GOOP_REMOVE_ORDER && !GOOP_HOTPATH
+        ulong goopApplyingOpId;
+        bool goopApplyingCreation;
+#endif
         bool IsClient { get { return !hosting && sessionStarted; } }
         uint sessionEpoch = 1, goopHostTick, goopSequence, appliedGoopSequence;
         ulong nextGoopOpId = 1, goopNextExpectedOpId = 1, goopCutApplied, appliedGoopOpPrefix, goopGapDetected;
@@ -113,9 +130,6 @@ namespace EtgMultiplayer
         // #256: the proactive offer is queued for the staged cut instead of being cut inline; the
         // fixture counts the offer exactly like the old direct SendGoopBaseline(null, true) call.
         void QueueGoopProactiveCutOffer() { baselines++; }
-#if !GOOP_REMOVE_ORDER
-        void RequestGoopBaseline(string reason) { goopBaselineRequested = true; }
-#endif
         // #253 fixture boundaries: the repair bookkeeping and floor-end residual are covered by
         // the dedicated convergence suite; this fixture only needs the symbols to compile.
         void NoteGoopDefinitionNeed() { }
@@ -144,9 +158,11 @@ namespace EtgMultiplayer
         {
             Time.unscaledTime = 1;
             GameManager.Instance = new GameManager();
+            StaticReferenceManager.AllGoops.Clear();
             DeadlyDeadlyGoopManager.Current = new DeadlyDeadlyGoopManager();
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
             p.goopDefinitions.Add(DeadlyDeadlyGoopManager.Current.goopDefinition);
+            DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(p.goopDefinitions[0]);
 #if GOOP_REMOVE_ORDER
             goopLens = new GoopNativeLens
             {
@@ -175,7 +191,14 @@ namespace EtgMultiplayer
         }
         void Receive(uint sequence, bool replay, params GoopOpWire[] ops)
         {
-            HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire>(ops), sequence, 1, replay, ProtocolRevision));
+            ReceiveAndDrain(GoopWire.BuildOps(new List<GoopOpWire>(ops), sequence, 1, replay, ProtocolRevision));
+        }
+        void ReceiveAndDrain(byte[] packet)
+        {
+            HandleGoopOps(packet);
+#if !GOOP_IMMEDIATE_RECEIVE
+            DrainReceivedGoopOps();
+#endif
         }
 #if GOOP_REMOVE_ORDER
         static void RemoveOrderCases()
@@ -206,18 +229,18 @@ namespace EtgMultiplayer
                 Check(decoded && wire.Count == 2 && wire[0].remainingTicks == GoopWire.EternalRemainingTicks
                     && wire[1].remainingTicks == GoopWire.EternalRemainingTicks,
                     "eternal journal replay keeps both events kind=" + remove);
-                p.HandleGoopOps(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
+                p.ReceiveAndDrain(host.BuildGoopOps(host.goopJournal, 1, 1, 2, false));
                 Check(m.Calls.Count == 0 && !p.IsGoopOpApplied(2) && p.appliedGoopOpPrefix == 0
                     && p.GoopCut() == 0 && p.goopUnresolvedOpIds.Contains(1)
                     && p.goopUnresolvedOpIds.Contains(2) && p.goopRepairPending,
                     "early removal waits without marking or clearing holes kind=" + remove);
-                p.HandleGoopOps(replay);
+                p.ReceiveAndDrain(replay);
                 Check(m.Calls.Count == 2 && m.Calls[0] == add && m.Calls[1] == remove && !m.Exists,
                     "lost add repaired before removal kind=" + remove);
                 Check(p.appliedGoopOpPrefix == 2 && p.GoopCut() == 2 && p.goopUnresolvedOpIds.Count == 0
                     && !p.goopRepairPending && !p.goopBaselineRequested,
                     "replay settles contiguous prefix and repair kind=" + remove);
-                p.HandleGoopOps(replay);
+                p.ReceiveAndDrain(replay);
                 Check(m.Calls.Count == 2 && !m.Exists, "duplicate replay cannot recreate removed terrain kind=" + remove);
                 p.Receive(3, false, Op(3, add));
                 Check(m.Calls.Count == 3 && m.Calls[2] == add && m.Exists && p.appliedGoopOpPrefix == 3,
@@ -337,6 +360,7 @@ namespace EtgMultiplayer
         {
 #if GOOP_HOTPATH
             GoopHotpathCases();
+            GoopReceiveSchedulingCases();
             Console.WriteLine("GOOP_HOTPATH checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
 #else

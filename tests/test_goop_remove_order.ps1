@@ -3,12 +3,12 @@ param(
     [Parameter(Mandatory)][string]$ParserRoot,
     [string]$OutputRoot = '',
     [ValidateRange(1000, 30000)][int]$ChildTimeoutMs = 30000,
-    [ValidateSet('remove-order', 'interleaved')][string]$Mode = 'remove-order'
+    [ValidateSet('remove-order', 'interleaved', 'ops')][string]$Mode = 'remove-order'
 )
 # #848/#860: real product member spans + GoopWire; only native/catalog/transport boundaries are fixtures.
 # Inputs are read in place. No frozen-copy, hash, input-fence or legacy receipt helpers.
 # Default --remove-order stays unchanged. --interleaved-remove diagnoses newer terrain lost to older replay.
-# Original GoopOperationTests assertions remain unrun here; diagnostic failures are not expected passes.
+# The ops mode runs the original GoopOperationTests; diagnostic failures are not expected passes.
 # Run this script with PowerShell 7 -NoProfile; bound the outer invocation to 120 seconds.
 # Exit: 0 passed, 1 failed assertions, 2 blocked (compile/launch/timeout/missing result/cleanup).
 $ErrorActionPreference = 'Stop'
@@ -18,9 +18,11 @@ $ParserRoot = [IO.Path]::GetFullPath($ParserRoot)
 $fixture = Join-Path $PSScriptRoot 'GoopOperationTests.cs'
 $interleavedFixture = Join-Path $PSScriptRoot 'GoopInterleavedRemoveTests.cs'
 $fixtureList = @($fixture, $interleavedFixture)
-$issue = if ($Mode -eq 'interleaved') { 860 } else { 848 }
-$summaryLabel = if ($Mode -eq 'interleaved') { 'GOOP_INTERLEAVED_REMOVE' } else { 'GOOP_REMOVE_ORDER' }
-$entrypoint = if ($Mode -eq 'interleaved') { '--interleaved-remove' } else { '--remove-order' }
+$issue = if ($Mode -eq 'interleaved') { 860 } elseif ($Mode -eq 'ops') { 9 } else { 848 }
+$summaryLabel = if ($Mode -eq 'interleaved') { 'GOOP_INTERLEAVED_REMOVE' } elseif ($Mode -eq 'ops') {
+    'GOOP_OPS'
+} else { 'GOOP_REMOVE_ORDER' }
+$entrypoint = if ($Mode -eq 'interleaved') { '--interleaved-remove' } else { "--$Mode" }
 $summaryPattern = '^' + [regex]::Escape($summaryLabel) + ' checks=\d+ failures=\d+ nativeUnityExecution=false$'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
@@ -125,6 +127,15 @@ try {
     }
     Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.dll')
     Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.CSharp.dll')
+    $goopText = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerGoop.cs'))
+    $receiveQueue = $goopText.Contains('private void DrainReceivedGoopOps()')
+    $symbols = 'GOOP_REMOVE_ORDER'
+    if ($receiveQueue) {
+        $members['EtgMultiplayerGoop.cs'] += 'DrainReceivedGoopOps', 'pendingGoopOps', 'receivedGoopOps', 'GoopReceiveOpsPerFrame'
+        if ($goopText.Contains('struct PendingGoopOp')) {
+            $members['EtgMultiplayerGoop.cs'] += 'PendingGoopOp'
+        }
+    } else { $symbols += ',GOOP_IMMEDIATE_RECEIVE' }
     $typed = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerGoopNativeAdapter.cs')).Contains('goopNativeAdapterReady')
     if ($typed) {
         $adapter = 'EtgMultiplayerGoopNativeAdapter.cs'
@@ -172,7 +183,7 @@ try {
         "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($declarations -join "`n") + "`n} }`n"
     [IO.File]::WriteAllText($generated, $text, [Text.UTF8Encoding]::new($false))
     $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
-        '-define:GOOP_REMOVE_ORDER', '-optimize+', '-target:exe', "-out:$exe",
+        "-define:$symbols", '-optimize+', '-target:exe', "-out:$exe",
         "-r:$framework/System.dll", "-r:$framework/System.Core.dll") +
         @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRecoveryReadiness.cs',
             'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerGoopWire.cs' | ForEach-Object { Join-Path $SourceRoot $_ }) +
@@ -232,7 +243,7 @@ try {
         checks = $checks; failures = $failures; childTimeoutMs = $ChildTimeoutMs;
         startedUtc = $startedUtc; finishedUtc = [DateTime]::UtcNow.ToString('o');
         nativeUnityExecution = $false; shippingIlVerified = $false; pixelsVerified = $false;
-        legacyAssertions = 'not-run; original GoopOperationTests assertions retained unchanged';
+        legacyAssertions = if ($Mode -eq 'ops') { 'run' } else { 'not-run in this mode' };
         outputRoot = $OutputRoot; cleanup = $cleanup }
     [IO.File]::WriteAllText((Join-Path $OutputRoot 'result.json'), ($result | ConvertTo-Json -Depth 12))
     foreach ($child in $children) { $child.process.Dispose() }

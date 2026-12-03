@@ -31,6 +31,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(TorchController), "Start"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TorchStartPostfix"));
             harmony.Patch(AccessTools.Method(typeof(TorchController), "OnEnterTrigger"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TorchTriggerPrefix"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TorchTriggerTranspiler"));
         }
 
@@ -44,9 +45,25 @@ namespace EtgMultiplayer
                 ResendAt = Time.unscaledTime + TorchRepairInterval });
         }
 
+        public static bool TorchTriggerPrefix(TorchController __instance, CollisionData __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+
+            SpeculativeRigidbody other = __2.OtherRigidbody;
+            Projectile projectile = other ? other.projectile : null;
+            if (!plugin.IsClient) return !IsShadowProjectile(projectile);
+            if (!projectile || !__instance.specRigidbody) return false;
+            if (__instance.m_isLit)
+                __instance.sparkVfx.SpawnAtPosition(__instance.specRigidbody.UnitCenter);
+            if (projectile.Owner && projectile.Owner == GameManager.Instance.PrimaryPlayer)
+                SubmitTorchCollision(__instance, projectile, true);
+            return false;
+        }
+
         public static IEnumerable<CodeInstruction> TorchTriggerTranspiler(IEnumerable<CodeInstruction> instructions)
         {
-            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SubmitTorchCollision");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ObserveNativeTorchCollision");
             foreach (CodeInstruction instruction in instructions)
             {
                 if ((instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt)
@@ -59,19 +76,26 @@ namespace EtgMultiplayer
             }
         }
 
-        public static void SubmitTorchCollision(TorchController torch, Projectile projectile)
+        private static void ObserveNativeTorchCollision(TorchController torch, Projectile projectile)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient)
+            bool before = (bool)torchLitField.GetValue(torch);
+            torchCollision.Invoke(torch, new object[] { projectile });
+            if (plugin != null && plugin.sessionStarted && plugin.hosting && plugin.EnvironmentSceneReady()
+                && before != (bool)torchLitField.GetValue(torch)) plugin.PublishTorch(torch, projectile.LastVelocity);
+        }
+
+        public static void SubmitTorchCollision(TorchController torch, Projectile projectile, bool triggerHit = false)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!triggerHit && (plugin == null || !plugin.IsClient || !plugin.sessionStarted))
             {
-                bool before = (bool)torchLitField.GetValue(torch);
-                torchCollision.Invoke(torch, new object[] { projectile });
-                if (plugin != null && plugin.sessionStarted && plugin.hosting && plugin.EnvironmentSceneReady()
-                    && before != (bool)torchLitField.GetValue(torch)) plugin.PublishTorch(torch, projectile.LastVelocity);
+                ObserveNativeTorchCollision(torch, projectile);
                 return;
             }
             if (!plugin.EnvironmentSceneReady() || !plugin.TransportReady || !plugin.HasManualPeer) return;
-            if (!TorchCollisionCanChangeState(torch, projectile.damageTypes)) return;
+            if (!TorchCollisionCanChangeState(torch, projectile.damageTypes)
+                && !(triggerHit && torch.m_isLit && (torch.deployGoop || torch.igniteGoop))) return;
             uint transaction = ++plugin.environmentRequestCounter;
             if (transaction == 0) transaction = ++plugin.environmentRequestCounter;
             Vector3 position = torch.transform.position;
@@ -112,18 +136,32 @@ namespace EtgMultiplayer
         {
             foreach (TorchBinding binding in torchBindings)
             {
-                if (binding.Torch == null || binding.Dungeon != GameManager.Instance.Dungeon || binding.Id != value.Id) continue;
-                bool lit = (bool)torchLitField.GetValue(binding.Torch);
+                TorchController torch = binding.Torch;
+                if (torch == null || binding.Dungeon != GameManager.Instance.Dungeon || binding.Id != value.Id || !torch.specRigidbody) continue;
+                bool lit = (bool)torchLitField.GetValue(torch);
+                if (lit)
+                {
+                    torch.sparkVfx.SpawnAtPosition(torch.specRigidbody.UnitCenter);
+                    if (torch.deployGoop)
+                        DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(torch.goopToDeploy)
+                            .TimedAddGoopCircle(torch.specRigidbody.UnitBottomCenter, torch.goopRadius);
+                    if (torch.igniteGoop)
+                    {
+                        Vector2 center = new Vector2(torch.specRigidbody.UnitCenter.x, torch.transform.position.y);
+                        for (int index = 0; index < StaticReferenceManager.AllGoops.Count; index++)
+                            StaticReferenceManager.AllGoops[index].IgniteGoopCircle(center, torch.igniteRadius);
+                    }
+                }
                 bool water = (value.DamageTypes & (int)CoreDamageTypes.Water) != 0;
                 bool fire = (value.DamageTypes & (int)CoreDamageTypes.Fire) != 0;
                 bool next = lit;
-                if (lit && (water || binding.Torch.anyProjectileBreaks)) next = false;
-                else if (!lit && binding.Torch.canBeRelit && fire) next = true;
+                if (lit && (water || torch.anyProjectileBreaks)) next = false;
+                else if (!lit && torch.canBeRelit && fire) next = true;
                 if (next != lit)
                 {
                     Vector2 velocity = new Vector2(value.VelocityX, value.VelocityY);
-                    TorchApply(binding.Torch, next, velocity);
-                    PublishTorch(binding.Torch, velocity);
+                    TorchApply(torch, next, velocity);
+                    PublishTorch(torch, velocity);
                 }
                 return EnvironmentAckApplied;
             }
