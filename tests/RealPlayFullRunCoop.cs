@@ -753,24 +753,29 @@ public sealed partial class RealPlayProbe
             row.shared = true;
             CaptureProbeScreenshot(Path.Combine(output, row.id + "-public.png"));
             WriteFullRunCoop();
-            yield return Barrier(row.id + "-public");
-            if (slot == recipient)
+            fullRunObservePedestalClaims = true;
+            try
             {
-                yield return AcquireFullRunPedestal(room, data, world, reward);
+                yield return Barrier(row.id + "-public");
+                if (slot == recipient)
+                {
+                    yield return AcquireFullRunPedestal(room, data, world, reward);
+                }
+                yield return Barrier(row.id + "-claimed");
+                float stableUntil = Time.realtimeSinceStartup + 3f;
+                while (Time.realtimeSinceStartup < stableUntil)
+                {
+                    CheckFullRunPedestalWorld(data, room, world);
+                    object outcome = FullRunPedestalOutcome(reward.netId);
+                    Check(outcome != null && Member<Guid>(outcome, "winner") == FullRunParticipant(recipient)
+                        && Member<byte>(outcome, "slot") == recipient, "FULLRUN shared reward winner is recipient");
+                    Check(FullRunPedestalEntry(reward) == null && FullRunPedestalRetired(view, room),
+                        "FULLRUN shared display retires on both peers");
+                    if (slot == sender) Check(before.SetEquals(FullRunInventoryInstances()), "FULLRUN sharing sender inventory unchanged");
+                    yield return null;
+                }
             }
-            yield return Barrier(row.id + "-claimed");
-            float stableUntil = Time.realtimeSinceStartup + 3f;
-            while (Time.realtimeSinceStartup < stableUntil)
-            {
-                CheckFullRunPedestalWorld(data, room, world);
-                object outcome = Field<IDictionary>("pickupOutcomes")[reward.netId];
-                Check(outcome != null && Member<Guid>(outcome, "winner") == FullRunParticipant(recipient)
-                    && Member<byte>(outcome, "slot") == recipient, "FULLRUN shared reward winner is recipient");
-                Check(FullRunPedestalEntry(reward) == null && FullRunPedestalRetired(view, room),
-                    "FULLRUN shared display retires on both peers");
-                if (slot == sender) Check(before.SetEquals(FullRunInventoryInstances()), "FULLRUN sharing sender inventory unchanged");
-                yield return null;
-            }
+            finally { ClearFullRunPedestalObservation(); }
             yield return Barrier(row.id + "-sender-unchanged");
             row.claimed = row.retired = row.senderUnchanged = true;
             Check(FullRunSharePassed(row), "FULLRUN complete bidirectional pedestal sharing evidence");

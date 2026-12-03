@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using Dungeonator;
+using EtgMultiplayer;
 using HarmonyLib;
 using InControl;
 using UnityEngine;
@@ -78,6 +79,37 @@ public sealed partial class RealPlayProbe
         internal string status = "PENDING", detail = "awaiting native reward";
     }
     private readonly List<FullRunPedestalEvidence> fullRunPedestalEvidence = new List<FullRunPedestalEvidence>();
+    private readonly Dictionary<object, object> fullRunObservedReceipts = new Dictionary<object, object>();
+    private readonly Dictionary<int, object> fullRunObservedOutcomes = new Dictionary<int, object>();
+    private bool fullRunObservePedestalClaims;
+    private void ClearFullRunPedestalObservation()
+    {
+        fullRunObservePedestalClaims = false;
+        fullRunObservedReceipts.Clear();
+        fullRunObservedOutcomes.Clear();
+    }
+    private static void FullRunPedestalEquipmentPostfix(EtgMultiplayerPlugin __instance, object __0, bool __result)
+    {
+        RealPlayProbe probe = instance;
+        if (!__result || probe == null || !probe.fullRunObservePedestalClaims || !ReferenceEquals(probe.mod, __instance)) return;
+        object receipt = probe.Field<IDictionary>("pickupAcquisitions")[__0];
+        if (receipt != null) probe.fullRunObservedReceipts[__0] = receipt;
+    }
+    private static void FullRunPedestalHostPostfix(EtgMultiplayerPlugin __instance, object __0)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.fullRunObservePedestalClaims || !ReferenceEquals(probe.mod, __instance)) return;
+        int id = Member<int>(__0, "netId");
+        object outcome = probe.Field<IDictionary>("pickupOutcomes")[id];
+        if (outcome != null) probe.fullRunObservedOutcomes[id] = outcome;
+    }
+    private static void FullRunPedestalClientPostfix(EtgMultiplayerPlugin __instance, int __0, object __1)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.fullRunObservePedestalClaims || !ReferenceEquals(probe.mod, __instance)) return;
+        if (probe.Field<HashSet<int>>("completedPickupGrants").Contains(__0))
+            probe.fullRunObservedOutcomes[__0] = __1;
+    }
     private static FullRunPedestalEvidence ReadFullRunPedestal(string line, int world)
     {
         string[] fields = line.Split('\t');
@@ -157,13 +189,21 @@ public sealed partial class RealPlayProbe
             && Member<tk2dBaseSprite>(view, "m_itemDisplaySprite") == null
             && !room.IsRegistered(view) && !RoomHandler.unassignedInteractableObjects.Contains(view);
     }
+    private object FullRunPedestalOutcome(int netId)
+    {
+        object outcome = Field<IDictionary>("pickupOutcomes")[netId];
+        if (outcome == null) fullRunObservedOutcomes.TryGetValue(netId, out outcome);
+        return outcome;
+    }
     private bool FullRunPedestalReceipt(FullRunPedestalEvidence row, out object receipt)
     {
         receipt = null;
-        object outcome = Field<IDictionary>("pickupOutcomes")[row.netId];
+        object outcome = FullRunPedestalOutcome(row.netId);
         if (outcome == null || Member<Guid>(outcome, "winner") != row.owner
             || Member<byte>(outcome, "slot") != (role == "A" ? 0 : Field<byte>("mySlot"))) return false;
-        receipt = Field<IDictionary>("pickupAcquisitions")[Member<object>(outcome, "state")];
+        object state = Member<object>(outcome, "state");
+        receipt = Field<IDictionary>("pickupAcquisitions")[state];
+        if (receipt == null) fullRunObservedReceipts.TryGetValue(state, out receipt);
         if (receipt == null || !Member<bool>(receipt, "completed") || !Member<bool>(receipt, "consumed")
             || Member<bool>(receipt, "busy") || Member<PlayerController>(receipt, "player") != combatPlayer
             || !ReferenceEquals(Member<object>(receipt, "dungeon"), GameManager.Instance.Dungeon)
@@ -274,8 +314,13 @@ public sealed partial class RealPlayProbe
         fullRunPedestalEvidence.Remove(stage);
         fullRunPedestalEvidence.AddRange(mine);
         WriteFullRunPedestals();
-        foreach (FullRunPedestalEvidence row in mine)
-            yield return AcquireFullRunPedestal(room, data, world, row);
+        fullRunObservePedestalClaims = true;
+        try
+        {
+            foreach (FullRunPedestalEvidence row in mine)
+                yield return AcquireFullRunPedestal(room, data, world, row);
+        }
+        finally { ClearFullRunPedestalObservation(); }
         yield return Barrier("pedestal-complete-f" + scope);
     }
     private string FullRunInteractionIdentity(IPlayerInteractable target, RoomHandler room)
