@@ -27,6 +27,7 @@ public class PickupObject
     public enum ItemQuality { EXCLUDED = -100, SPECIAL = -50, COMMON = 0, D, C, B, A, S }
     public int PickupObjectId;
     public ItemQuality quality;
+    public ContentSource contentSource;
     public readonly GameObject gameObject;
     public PickupObject() { gameObject = new GameObject { pickup = this }; }
     public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
@@ -41,7 +42,6 @@ public class KeyBulletPickup : PickupObject { }
 public class CurrencyPickup : PickupObject { }
 public class SilencerItem : PickupObject { }
 public class NPCCellKeyItem : PickupObject { }
-public static class GlobalItemIds { public const int Spice = 276; }
 public class EncounterTrackable
 {
     public bool unlocked = true;

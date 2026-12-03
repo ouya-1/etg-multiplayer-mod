@@ -20,7 +20,7 @@ namespace EtgMultiplayer
             public object dungeon;
             public uint epoch, generation;
             public int floor;
-            public bool attempted, busy, consumed, inserted, random, completed, allowRandom, masteryAttempted;
+            public bool attempted, busy, consumed, inserted, random, completed, rejected, allowRandom, masteryAttempted;
         }
 
         [ThreadStatic] private static PickupAcquisition pickupAcquisition;
@@ -41,6 +41,9 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PickupRandomAcquisitionTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(Gun), "Pickup", new Type[] { typeof(PlayerController) }),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PickupRandomEntryTranspiler"));
+            HarmonyMethod oneShot = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PickupOneShotPassiveTranspiler");
+            harmony.Patch(AccessTools.Method(typeof(GungeonMapItem), "Pickup", new Type[] { typeof(PlayerController) }), transpiler: oneShot);
+            harmony.Patch(AccessTools.Method(typeof(ItemBlueprintItem), "Pickup", new Type[] { typeof(PlayerController) }), transpiler: oneShot);
             pickupAcquisitionReady = true;
         }
 
@@ -61,9 +64,8 @@ namespace EtgMultiplayer
 
         private static bool PickupAcquisitionOwned(PickupAcquisition attempt)
         {
-            // Duplicate actives are consumed by the native Destroy branch.
             if (!attempt.inserted && ReferenceEquals(attempt.acquired, null))
-                return attempt.state.kind == 3 && !attempt.random;
+                return attempt.consumed && !attempt.random;
             if (attempt.acquired == null) return false;
             Gun gun = attempt.acquired as Gun;
             if (gun != null) return attempt.inventory.AllGuns.Contains(gun);
@@ -89,8 +91,10 @@ namespace EtgMultiplayer
             }
             if (attempt.busy || !ReferenceEquals(attempt.player, player) || !PickupAcquisitionCurrent(attempt))
                 return false;
+            if (attempt.rejected) return false;
             if (attempt.completed) return true;
             bool previous = applyingPickupGrant;
+            GameObject staged = null;
             attempt.busy = true;
             pickupAcquisition = attempt;
             applyingPickupGrant = true;
@@ -103,26 +107,33 @@ namespace EtgMultiplayer
                     {
                         PickupObject prefab = PickupObjectDatabase.GetById(state.pickupId);
                         if (prefab == null || EquipmentKind(prefab) != state.kind) return false;
-                        // Instantiate/deserialize callbacks may have side effects even if they throw.
-                        attempt.attempted = true;
-                        pickup = UnityEngine.Object.Instantiate(prefab.gameObject, player.CenterPosition,
-                            Quaternion.identity).GetComponent<PickupObject>();
-                        ApplyPickupState(pickup, state, false);
+                        staged = UnityEngine.Object.Instantiate(prefab.gameObject, player.CenterPosition, Quaternion.identity);
+                        if (staged == null) return false;
+                        pickup = staged.GetComponent<PickupObject>();
                     }
                     if (pickup == null || EquipmentKind(pickup) != state.kind
                         || pickup.PickupObjectId != state.pickupId) return false;
                     if ((pickup is Gun && player.inventory.AllGuns.Contains((Gun)pickup))
                         || (pickup is PlayerItem && player.activeItems.Contains((PlayerItem)pickup))
-                        || (pickup is PassiveItem && player.passiveItems.Contains((PassiveItem)pickup))) return false;
-                    attempt.source = pickup;
-                    attempt.attempted = true;
+                        || (pickup is PassiveItem && player.passiveItems.Contains((PassiveItem)pickup)))
+                    {
+                        staged = null;
+                        attempt.rejected = PickupAcquisitionCurrent(attempt);
+                        return false;
+                    }
+                    if (staged != null) ApplyPickupState(pickup, state, false);
                     if (!PickupAcquisitionCurrent(attempt)) return false;
+                    pickup.gameObject.SetActive(true);
+                    PlayerItem active = pickup as PlayerItem;
+                    if (active != null) active.ForceAsExtant = true;
+                    if (pickup == null || !PickupAcquisitionCurrent(attempt)) return false;
+                    attempt.source = pickup;
+                    bool returned = false;
                     try
                     {
-                        pickup.gameObject.SetActive(true);
-                        PlayerItem active = pickup as PlayerItem;
-                        if (active != null) active.ForceAsExtant = true;
-                        if (!attempt.consumed && PickupAcquisitionCurrent(attempt)) pickup.Pickup(player);
+                        attempt.attempted = true;
+                        pickup.Pickup(player);
+                        returned = true;
                     }
                     catch (Exception e) { ReportNpcInteractionError(e); }
                     // Passives retain the exact ground instance; guns are cloned and duplicate
@@ -132,6 +143,11 @@ namespace EtgMultiplayer
                         attempt.acquired = pickup;
                         attempt.inserted = true;
                         attempt.consumed = true;
+                    }
+                    if (returned && !attempt.consumed)
+                    {
+                        attempt.rejected = PickupAcquisitionCurrent(attempt);
+                        return false;
                     }
                 }
                 if (!PickupAcquisitionCurrent(attempt) || !attempt.consumed
@@ -158,6 +174,10 @@ namespace EtgMultiplayer
                 applyingPickupGrant = previous;
                 pickupAcquisition = null;
                 attempt.busy = false;
+                if (!attempt.attempted && !attempt.rejected && !PickupAcquisitionCurrent(attempt))
+                    pickupAcquisitions.Remove(state);
+                if (staged != null && !attempt.consumed && (!attempt.attempted || attempt.rejected))
+                    UnityEngine.Object.Destroy(staged);
             }
         }
 
@@ -230,6 +250,16 @@ namespace EtgMultiplayer
             if (exact) RecordPickupActive(player, input, false);
         }
 
+        public static void PickupOneShotPassiveConsumed(UnityEngine.Object target, PassiveItem input, PlayerController player)
+        {
+            bool exact = ReferenceEquals(target, input.gameObject);
+            UnityEngine.Object.Destroy(target);
+            PickupAcquisition attempt = pickupAcquisition;
+            if (exact && attempt != null && ReferenceEquals(attempt.source, input)
+                && ReferenceEquals(attempt.player, player) && attempt.plugin.PickupAcquisitionCurrent(attempt))
+                attempt.consumed = true;
+        }
+
         public static Gun PickupRandomGunAdd(GunInventory inventory, Gun input, bool makeActive)
         {
             PickupAcquisition attempt = pickupAcquisition;
@@ -299,6 +329,24 @@ namespace EtgMultiplayer
                 }
             body.Add(load);
             body.Add(new CodeInstruction(OpCodes.Ldarg_1));
+        }
+
+        public static IEnumerable<CodeInstruction> PickupOneShotPassiveTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo destroy = AccessTools.Method(typeof(UnityEngine.Object), "Destroy", new Type[] { typeof(UnityEngine.Object) });
+            List<CodeInstruction> body = new List<CodeInstruction>();
+            foreach (CodeInstruction instruction in original)
+            {
+                CodeInstruction copy = new CodeInstruction(instruction);
+                if (copy.Calls(destroy))
+                {
+                    AddPickupAcquisitionLoads(body, copy);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "PickupOneShotPassiveConsumed");
+                }
+                body.Add(copy);
+            }
+            return body;
         }
 
         public static IEnumerable<CodeInstruction> PickupGunAcquisitionTranspiler(IEnumerable<CodeInstruction> original)

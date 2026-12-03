@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$GameDirectory,
+    [ValidateSet('NoTerminalSettlement', 'DropUnresolvedFence')][string]$NegativeControl,
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src')
 )
 $ErrorActionPreference = 'Stop'
@@ -96,7 +97,18 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
     $references += @('-define:NATIVE_DROP_ORDER', "-r:$out/0Harmony.dll")
 }
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $SourceDirectory -Out $product -Usings $usings -Members $members
-[IO.File]::WriteAllText($product, "using PeerHandle = System.Int32;`n" + [IO.File]::ReadAllText($product))
+$productText = [IO.File]::ReadAllText($product)
+if ($NegativeControl) {
+    $anchor, $replacement, $expectedFailure = if ($NegativeControl -eq 'NoTerminalSettlement') {
+        '!attempt.rejected)', 'attempt != null)', 'FAIL known rejections settle instead of blocking the client checkpoint'
+    } else {
+        'entry.Value.attempted && !entry.Value.completed', 'entry.Value.consumed && !entry.Value.completed',
+            'FAIL unknown attempted native result is not replayed or acknowledged'
+    }
+    if ([regex]::Matches($productText, [regex]::Escape($anchor)).Count -ne 1) { throw "Negative control anchor not unique: $NegativeControl" }
+    $productText = $productText.Replace($anchor, $replacement)
+}
+[IO.File]::WriteAllText($product, "using PeerHandle = System.Int32;`n" + $productText)
 $previous = @(& git -C $project show '2957d096:src/EtgMultiplayerPickups.cs') -join "`n"
 if ($LASTEXITCODE -ne 0) { throw 'Baseline unavailable' }
 $method = [regex]::Matches($previous, '(?ms)^        private void DrainPendingPickupSpawns\(\).*?^        \}')
@@ -110,5 +122,12 @@ $exe = Join-Path $out 'PickupPending2105.exe'
     @references $product $baseline (Join-Path $PSScriptRoot 'PickupPending2105Tests.cs') @inputs 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw "PICKUP_2105_COMPILE_FAILED $out" }
-& $exe | Tee-Object -FilePath (Join-Path $out 'run.log')
-if ($LASTEXITCODE -ne 0) { throw "PICKUP_2105_FAILED $out" }
+$result = @(& $exe | Tee-Object -FilePath (Join-Path $out 'run.log'))
+$testExit = $LASTEXITCODE
+$result
+if ($NegativeControl) {
+    if ($testExit -ne 1 -or $result -cnotcontains $expectedFailure -or -not ($result -match '^PICKUP_2105 checks=\d+ failures=[1-9]\d* ')) {
+        throw "PICKUP_2105_NEGATIVE_CONTROL_NOT_DETECTED $NegativeControl $out"
+    }
+    Write-Output "PICKUP_2105_NEGATIVE_CONTROL_DETECTED $NegativeControl"
+} elseif ($testExit -ne 0) { throw "PICKUP_2105_FAILED $out" }

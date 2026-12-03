@@ -38,6 +38,7 @@ namespace UnityEngine
     // stub must be instantiable as a field/variable type (UnityEngine.Object is not a static class).
     public class Object
     {
+        public static void Destroy(GameObject source) { source.SetActive(false); }
         public static GameObject Instantiate(GameObject source, Vector2 position, Quaternion rotation)
         { return source.pickup.Clone().gameObject; }
     }
@@ -125,6 +126,11 @@ namespace EtgMultiplayer
         private sealed class Readiness { public bool GameplayAllowed = true; }
         private sealed class PickupState
         { public int pickupId; public byte kind = 1; public readonly List<int> mergedGunIds = new List<int>(); }
+        private sealed class RecoveryPickupRefs { }
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
+        private const int NoRemoteGun = ushort.MaxValue;
+        private int ToWireGunId(int id) { int wire = pickupWireMap.ToWirePickupId(id, true); return wire < 0 ? NoRemoteGun : wire; }
+        private int FromWireGunId(int id) { return ToWireGunId(id); }
         private sealed class RecoveryEquipment
         { public PickupState state = new PickupState(); public List<int> mergedGuns = new List<int>(); }
         private sealed class RecoveryInventory { public List<int> guns = new List<int>(); }
@@ -134,6 +140,7 @@ namespace EtgMultiplayer
             public RecoveryInventory inventory;
             public List<NpcContribution> records = new List<NpcContribution>();
             public byte[] transactions;
+            public object crest;
         }
         private enum NpcDebitEvidence { Prepared, Removed, Uncertain }
         private enum NpcRewardEvidence { None, Returned }
@@ -250,6 +257,17 @@ namespace EtgMultiplayer
         private bool NpcRemoteInReach(int slot, Vector2 target, float maximum, out Peer remote)
         { remote = null; return inReach; }
         private void SendRunPacket(byte[] packet, PeerHandle destination) { sent.Add(packet); }
+#if NPC_DEFERRED_RECEIVE_FIXTURE
+        private void QueueRecoveryReceive(byte[] packet, PeerHandle source)
+        {
+            switch (packet[4])
+            {
+                case MsgNpcTradeRequest: ProcessReceivedNpcTradeRequest(packet, source); break;
+                case MsgNpcTradeReply: ProcessReceivedNpcTradeReply(packet); break;
+                default: throw new InvalidOperationException("Unexpected NPC fixture message.");
+            }
+        }
+#endif
         // The shipped reporter is a bounded budget (src/EtgMultiplayerNpcInteraction.cs:80-84:
         // `if (npcInteractionErrors++ < 8)`). Mirroring it here is what makes a routine
         // duplicate/late receipt distinguishable from a real invariant failure.
@@ -263,6 +281,7 @@ namespace EtgMultiplayer
         private static void ApplyPickupState(PickupObject pickup, PickupState state, bool owned, bool acquired = false)
         { if (pickup is Gun) ReconstructMergedVolley((Gun)pickup, state); }
         private void CountMasteryTokenPickup(PlayerController player, PickupState state) { }
+        private static void MarkAcquiredEquipmentEncountered(PickupObject pickup) { }
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)
         { return TryAcquireSharedEquipment(state, pickup, player); }
         private PickupObject CreateRecoveryItem(RecoveryEquipment equipment, PlayerController player)
@@ -276,8 +295,9 @@ namespace EtgMultiplayer
                 mergedGuns = pickup is Gun ? new List<int>(((Gun)pickup).DuctTapeMergedGunIDs) : new List<int>() };
             equipment.state.mergedGunIds.AddRange(equipment.mergedGuns); return equipment;
         }
-        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> items, byte kind)
+        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> items, byte kind, RecoveryPickupRefs refs = null)
         {
+            if (refs != null) throw new NotSupportedException("External recovery references are outside this fixture.");
             writer.Write((ushort)items.Count);
             foreach (RecoveryEquipment item in items)
             {
@@ -286,8 +306,9 @@ namespace EtgMultiplayer
                 writer.Write((byte)item.mergedGuns.Count); foreach (int id in item.mergedGuns) writer.Write(id);
             }
         }
-        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> items, byte kind, int max)
+        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> items, byte kind, int max, RecoveryPickupRefs refs = null)
         {
+            if (refs != null) throw new NotSupportedException("External recovery references are outside this fixture.");
             int count = reader.ReadUInt16(); RequireRecovery(count <= max, "fixture equipment count");
             for (int i = 0; i < count; i++)
             {
@@ -306,6 +327,8 @@ namespace EtgMultiplayer
         private List<NpcContribution> CaptureNpcContributions(RecoveryInventory inventory) { return npcContributions; }
         private void RestoreNpcContributionRecords(List<NpcContribution> records)
         { npcContributions.Clear(); npcContributions.AddRange(records); }
+        private void RestoreCrestTransactions(object crest)
+        { if (crest != null) throw new NotSupportedException("Crest recovery is outside this fixture."); }
         private const byte RecoveryKindNpcHost = 4;
         private string NpcHostJournalPath(Guid host, Guid authorityBranch, uint epoch) { return Path.Combine(recoveryDirectory, "host.fixture"); }
         private static bool SameNpcHostPayload(byte[] a, byte[] b) { return NpcTradeCodec.Same(a, b); }
@@ -519,11 +542,16 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin[] pair = Pair(); EtgMultiplayerPlugin host = pair[0], client = pair[1];
             NpcTrade first = Pay(host, client, client.NewTrade(3));
             NpcTrade next = client.NewTrade(3); next.service = first.service;
-            next.participant = host.participantId;
             Guid payment = next.payments[0].id;
             host.Switch();
-            Check(host.ProcessNpcTradeCommand(next, NpcTradeCommand.Reserve, payment, host.participantId, 0) == null,
-                "other participant cannot reserve while original operation awaits its result");
+            Check(host.ProcessNpcTradeCommand(next, NpcTradeCommand.Reserve, payment, client.participantId, 1) == null,
+                "same payer cannot reserve again while its operation awaits a result");
+            NpcTrade parallel = NpcTradeCodec.Copy(next);
+            parallel.id = Guid.NewGuid(); parallel.participant = host.participantId;
+            Guid parallelPayment = parallel.payments[0].id = Guid.NewGuid();
+            NpcTrade independent = host.ProcessNpcTradeCommand(parallel, NpcTradeCommand.Reserve, parallelPayment, host.participantId, 0);
+            Check(independent != null && independent.Payment(parallelPayment).authorized,
+                "another payer can reserve a reusable service independently");
             client.Switch();
             first.proposedResult = EncodeNpcTradeEquipment(new RecoveryEquipment { state = new PickupState { pickupId = 30 } });
             first.rewardX = 4; first.rewardY = 5;
@@ -531,15 +559,15 @@ namespace EtgMultiplayer
             Check(host.ProcessNpcTradeCommand(first, NpcTradeCommand.Result, Guid.Empty, client.participantId, 1) == null,
                 "failed result persistence publishes no release");
             host.failWrite = false;
-            Check(host.ProcessNpcTradeCommand(next, NpcTradeCommand.Reserve, payment, host.participantId, 0) == null,
-                "uncommitted result retains exclusive service");
+            Check(host.ProcessNpcTradeCommand(next, NpcTradeCommand.Reserve, payment, client.participantId, 1) == null,
+                "uncommitted result retains this payer's service lock");
             NpcTrade committed = host.ProcessNpcTradeCommand(first, NpcTradeCommand.Result, Guid.Empty, client.participantId, 1);
             Check(committed != null && committed.claim == NpcTradeClaim.None, "result commits independently of a claim");
             host.npcTrades.Clear(); host.npcTradeLoadedBranch = Guid.Empty;
             Check(host.EnsureNpcHostTransactions(), "host reloads result without recipient activity");
-            NpcTrade accepted = host.ProcessNpcTradeCommand(next, NpcTradeCommand.Reserve, payment, host.participantId, 0);
+            NpcTrade accepted = host.ProcessNpcTradeCommand(next, NpcTradeCommand.Reserve, payment, client.participantId, 1);
             Check(accepted != null && accepted.Payment(payment).authorized,
-                "other participant can reserve reusable service while original recipient is absent");
+                "same payer can reserve again once its outcome is durable without claiming the prior reward");
             Check(host.ProcessNpcTradeCommand(committed, NpcTradeCommand.Claim, Guid.Empty, host.participantId, 0) == null,
                 "service reuse does not transfer ownership of the previous reward");
             NpcTrade claimed = host.ProcessNpcTradeCommand(committed, NpcTradeCommand.Claim, Guid.Empty, client.participantId, 1);
@@ -551,8 +579,9 @@ namespace EtgMultiplayer
             claimed.localClaim = NpcTradeLocalClaim.Applied;
             NpcTrade acknowledged = host.ProcessNpcTradeCommand(claimed, NpcTradeCommand.Ack, Guid.Empty, client.participantId, 1);
             Check(acknowledged != null && acknowledged.claim == NpcTradeClaim.Acknowledged
-                && NpcTradeCodec.HoldsService(NpcTradeCodec.Find(host.npcTrades, next.id)),
-                "late ACK cannot release the next participant's active operation");
+                && NpcTradeCodec.HoldsService(NpcTradeCodec.Find(host.npcTrades, next.id))
+                && NpcTradeCodec.HoldsService(NpcTradeCodec.Find(host.npcTrades, parallel.id)),
+                "late ACK cannot release either independent active operation");
             Check(host.nextPickupNetId == 201 && host.nativeDebits == 0 && host.nativeGrants == 0,
                 "reservation and late receipt do not duplicate results or enter native execution");
         }
@@ -721,6 +750,9 @@ namespace EtgMultiplayer
             };
             Check(!client.FinishNpcTradeClaim(trade, runtime) && heldBeforeFinalizer,
                 "exact native insertion is tagged before a callback can export the reward through F/drop");
+            client.duringGrant = null;
+            Check(!client.FinishNpcTradeClaim(trade, runtime) && client.nativeGrants == 1,
+                "retry after a callback drops a receipted gun never re-enters native acquisition");
             Refuses(delegate { client.CaptureRecoveryInventory(client.world.PrimaryPlayer); },
                 "unknown dropped-in-callback outcome remains quarantined rather than escaping its prepared image");
             pair = Pair(); client = pair[1]; trade = client.NewTrade(2);
