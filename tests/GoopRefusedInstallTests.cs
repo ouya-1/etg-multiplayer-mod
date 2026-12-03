@@ -21,7 +21,7 @@ public class GameManager
     public bool IsLoadingLevel;
 }
 public class GoopDefinition { }
-public class DeadlyDeadlyGoopManager { }
+public class DeadlyDeadlyGoopManager { public sealed class GoopPositionData { } }
 public struct IntVector2 { public int x, y; }
 
 namespace EtgMultiplayer
@@ -36,6 +36,7 @@ namespace EtgMultiplayer
         int myFloor = 3;
         PeerHandle manualPeer = new PeerHandle { id = 1 };
         object currentFloorDescriptor = new object(), clientLoadingFloor;
+        static readonly IEqualityComparer<IntVector2> GoopCellComparer = EqualityComparer<IntVector2>.Default;
         bool pendingStartSeen;
         float followLoadTimer = -1f;
         // Goop definition list and snapshot/deferred flags come from real field slices.

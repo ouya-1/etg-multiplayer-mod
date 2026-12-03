@@ -3292,7 +3292,7 @@ namespace EtgMultiplayer
             if (IsEnemyTombstoned(id))
             {
                 pendingEnemySpawns.Remove(id);
-                pendingEnemySpawnAt.Remove(id);
+                if (pendingEnemySpawnAt.Remove(id)) NoteClientRoomClearTerminal(id, true);
                 return;
             }
             EnemyState existing;
@@ -3300,6 +3300,7 @@ namespace EtgMultiplayer
             {
                 pendingEnemySpawns.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
+                pendingClientRoomClearBirths.Remove(id);
                 if (haveSpawnSampleSequence)
                 {
                     Vector3 spawnPosition = new Vector3(BitConverter.ToSingle(data, positionOffset),
@@ -3328,46 +3329,67 @@ namespace EtgMultiplayer
 
         private void RegisterRoomEnemyArrival(int id, byte[] data, int positionOffset)
         {
-            if (!sessionStarted || data.Length < positionOffset + 12 || clientRoomClearEnemyRooms.ContainsKey(id)
-                || !CanCreateEnemyDummies()) return;
-            Vector3 position = new Vector3(BitConverter.ToSingle(data, positionOffset),
-                BitConverter.ToSingle(data, positionOffset + 4), BitConverter.ToSingle(data, positionOffset + 8));
-            if (!IsFinite(position.x) || !IsFinite(position.y)) return;
-            AIActor prefab = FindLoadedEnemyRoomClearPrefab(EnemyGuidFromSpawnPacket(data));
-            AIActorDummy dummy = prefab as AIActorDummy;
-            if (dummy != null && data.Length > positionOffset + 12 && (data[positionOffset + 12] & 1) != 0)
+            Vector3 position;
+            if (!sessionStarted || clientRoomClearEnemyRooms.ContainsKey(id) || pendingClientRoomClearBirths.ContainsKey(id)
+                || !TryReadRoomClearSpawnPosition(data, positionOffset, out position)) return;
+            ClientRoomClearBirthStamp stamp = CaptureClientRoomClearBirth(position);
+            pendingClientRoomClearBirths.Add(id, stamp);
+            if (stamp.hasRoom && CanCreateEnemyDummies())
             {
-                AIActor realBody = FindEnemyDummyRealBody(dummy);
-                if (realBody != null) prefab = realBody;
+                AIActor prefab = FindLoadedEnemyRoomClearPrefab(EnemyGuidFromSpawnPacket(data));
+                AIActorDummy dummy = prefab as AIActorDummy;
+                if (dummy != null && data.Length > positionOffset + 12 && (data[positionOffset + 12] & 1) != 0)
+                {
+                    AIActor realBody = FindEnemyDummyRealBody(dummy);
+                    if (realBody != null) prefab = realBody;
+                }
+                NoteClientRoomClearBirth(id, prefab, position);
             }
-            NoteClientRoomClearBirth(id, prefab, position);
         }
 
         private void DrainPendingEnemySpawns()
         {
             KeyValuePair<int, byte[]> spawn;
-            if (pendingEnemySpawns.Count == 0 || !CanCreateEnemyDummies()) return;
+            bool haveRoomClearTerminal = pendingClientRoomClearTerminals.Count != 0;
+            if ((!haveRoomClearTerminal && pendingEnemySpawns.Count == 0) || !CanCreateEnemyDummies()) return;
             while (pendingEnemySpawns.TryPeek(out spawn) && IsEnemyTombstoned(spawn.Key))
             {
                 pendingEnemySpawns.Remove(spawn.Key);
                 pendingEnemySpawnAt.Remove(spawn.Key);
                 pendingToadieEvents.Remove(spawn.Key);
+                NoteClientRoomClearTerminal(spawn.Key, true);
             }
-            if (pendingEnemySpawns.Count == 0) return;
+            if (!haveRoomClearTerminal && pendingEnemySpawns.Count == 0) return;
             if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy))
             {
                 workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassEnemy);
                 return;
             }
-            int id = spawn.Key;
-            float spawnReceivedAt = pendingEnemySpawnAt[id];
-            List<BulletKingToadieWire.Record> toadieEvents;
-            if (pendingToadieEvents.TryGetValue(id, out toadieEvents)) pendingToadieEvents.Remove(id);
-            pendingEnemySpawns.Remove(id);
-            pendingEnemySpawnAt.Remove(id);
             workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            try { MaterializeEnemySpawn(id, spawn.Value, spawnReceivedAt, toadieEvents); }
-            finally { workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)); }
+            try
+            {
+                if (haveRoomClearTerminal)
+                {
+                    ApplyPendingClientRoomClearTerminal();
+                    return;
+                }
+                int id = spawn.Key;
+                float spawnReceivedAt = pendingEnemySpawnAt[id];
+                List<BulletKingToadieWire.Record> toadieEvents;
+                if (pendingToadieEvents.TryGetValue(id, out toadieEvents)) pendingToadieEvents.Remove(id);
+                pendingEnemySpawns.Remove(id);
+                pendingEnemySpawnAt.Remove(id);
+                MaterializeEnemySpawn(id, spawn.Value, spawnReceivedAt, toadieEvents);
+            }
+            finally
+            {
+                if (!haveRoomClearTerminal)
+                {
+                    if (enemyStates.ContainsKey(spawn.Key)) pendingClientRoomClearBirths.Remove(spawn.Key);
+                    else NoteClientRoomClearTerminal(spawn.Key, true);
+                }
+                workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            }
         }
 
         private void MaterializeEnemySpawn(int id, byte[] data, float spawnReceivedAt, List<BulletKingToadieWire.Record> toadieEvents)
@@ -5362,7 +5384,6 @@ namespace EtgMultiplayer
             {
                 int id = BitConverter.ToUInt16(data, off);
                 byte flags = data[off + 2];
-                NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 EnemyState st;
                 bool hadState = enemyStates.TryGetValue(id, out st);
                 if (hadState && st != null && (flags & CompanionAdmission.DeathFlagsDisplacerImage) != 0)
@@ -5383,9 +5404,12 @@ namespace EtgMultiplayer
                 // late projectile for this owner resolves its template from the guid,
                 // never from the (now dead) actor.
                 string spawnGuid = hadState ? st.guid : null;
-                byte[] deferred;
+                byte[] deferred = null;
                 if (string.IsNullOrEmpty(spawnGuid) && pendingEnemySpawns.TryGetValue(id, out deferred))
                     spawnGuid = EnemyGuidFromSpawnPacket(deferred);
+                if (!hadState && deferred != null && (flags & CompanionAdmission.DeathFlagsSilentRetire) == 0)
+                    QueuePendingClientRoomClearTerminal(id, deferred, spawnGuid);
+                NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 RememberDeadEnemyGuid(id, spawnGuid);
                 pendingEnemySpawns.Remove(id);
                 pendingToadieEvents.Remove(id);
@@ -6490,6 +6514,9 @@ namespace EtgMultiplayer
             ClearEnemyChildPoseState();
             pendingEnemySpawns.Clear();
             pendingEnemySpawnAt.Clear();
+            pendingClientRoomClearBirths.Clear();
+            pendingClientRoomClearTerminals.Clear();
+            latestClientRoomSequence = clientRoomClearCycle = 0;
             pendingEnemyPoses.Clear();
             missingEnemyIds.Clear();
             removedEnemyIds.Clear();

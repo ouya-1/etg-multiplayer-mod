@@ -75,6 +75,7 @@ using System.Collections.Generic;
 using UnityEngine;
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 $methods
+private void QueuePendingClientRoomClearTerminal(int id, byte[] definition, string guid) { }
 private void AdmissionGuard(AIActor actor) { $($guard.Value) admitted.Add(actor); }
 private void ResetAdmission() { $($reset.Value) }
 } }

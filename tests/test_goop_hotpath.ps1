@@ -25,9 +25,9 @@ $members = Join-Path $out 'ProductMembers.cs'
     'EtgMultiplayerGoop.cs' = @('GoopOp', 'GoopRecord', 'GoopAppend', 'TickGoop',
         'BuildGoopOps', 'RemainingTicks', 'HandleGoopOps', 'DrainReceivedGoopOps',
         '?PendingGoopOp', 'pendingGoopOps', 'receivedGoopOps', 'GoopReceiveOpsPerFrame', 'ApplyGoopOp', 'GoopAgeReplayedOp',
-        'IsGoopOpApplied', 'MarkGoopOpApplied', 'SettleGoopOp', 'GoopRepairSettled',
+        'IsGoopOpApplied', 'MarkGoopOpApplied', 'SettleGoopOp', 'GoopRepairSettled', 'PublishGoopBaselineCut',
         'NoteGoopUnresolved', 'MinGoopUnresolved', 'RequestGoopReplay', 'RequestGoopBaseline', 'GoopCut',
-        'hasAppliedGoopSequence', 'goopSnapshotRequired', 'GoopJournalCapacity',
+        'hasAppliedGoopSequence', 'goopSnapshotRequired', 'goopBaselineTailPending', 'GoopJournalCapacity',
         'GoopLiveDatagramsPerFrame', 'GoopJournalPruneSlack', 'GoopUnresolvedCapacity',
         'GoopReplayAgeFloorSeconds', 'GoopBaselineProactiveSeconds')
     'EtgMultiplayerGoopBaseline.cs' = @('clientGoopBaselinePhase', 'GoopBaselinePhaseIdle')
@@ -42,7 +42,7 @@ $clear = $tree.GetRoot().DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ClearGoopState'
 }
 $resetStatements = @($clear.Body.Statements | Where-Object {
-    $_.ToString() -cmatch '^(pendingGoopOps|receivedGoopOps|appliedGoopSequence|hasAppliedGoopSequence)\s*[.=]'
+    $_.ToString() -cmatch '^(pendingGoopOps|receivedGoopOps|appliedGoopSequence|hasAppliedGoopSequence|goopBaselineTailPending)\s*[.=]'
 })
 $reset = Join-Path $out 'ReceiveReset.cs'
 [IO.File]::WriteAllText($reset, "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +

@@ -94,6 +94,12 @@ $variants = @(
         replacement = 'if (false)'; expected = '^FAIL e1-host-ignite-' },
     @{ name = 'drop-goop-only-hit'; target = 'product'; anchor = ' && !(triggerHit && torch.m_isLit && (torch.deployGoop || torch.igniteGoop))';
         replacement = ''; expected = '^FAIL e1-client-ordinary-lit-hit-' },
+    @{ name = 'drop-beam-flag'; target = 'product'; anchor = ' | (triggerHit ? 0 : TorchWire.BeamHitFlag)';
+        replacement = ''; expected = '^FAIL beam-water-request-flag$' },
+    @{ name = 'beam-trigger-effects'; target = 'product'; anchor = 'if (lit && !beamHit)';
+        replacement = 'if (lit)'; expected = '^FAIL beam-water-host-no-trigger-effects$' },
+    @{ name = 'drop-beam-lit-state'; target = 'product'; anchor = 'return torch.m_isLit ? douses : relights;';
+        replacement = 'return douses || relights;'; expected = '^FAIL beam-fire-lit-does-not-dispatch$' },
     @{ name = 'accept-nonlocal'; target = 'product'; anchor = 'if (projectile.Owner && projectile.Owner == GameManager.Instance.PrimaryPlayer)';
         replacement = ''; expected = '^FAIL e1-client-invalid-and-nonlocal-hits-' }
 )

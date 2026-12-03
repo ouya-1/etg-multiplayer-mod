@@ -84,6 +84,7 @@ if ((!$Revision -or $BulletScript) -and (Test-Path -LiteralPath $policy)) {
     $members += 'private void PresentBlackPhantomDeath(AIActor actor, EnemyDeathDescriptor? descriptor) { }'
     $members += 'private void InstallCorpsePresentationHooks(HarmonyLib.Harmony harmony) { }'
 }
+$members += 'private void QueuePendingClientRoomClearTerminal(int id, byte[] definition, string guid) { }'
 $generated = "using System; using System.Reflection; using System.Collections.Generic; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
     ($members -join "`n") + "`n} }"
 if ($BulletScript) { $generated += "`npublic partial class tk2dSpriteAnimator {`n" + $nativePlay.Value + "`n}" }

@@ -316,10 +316,27 @@ namespace EtgMultiplayer
                 return null;
             }
 
-            GoopDefinition result = null;
-            ulong resolvedHash = 0;
+            if (CompatCustomGoopRegistry.IsWireKey(key)) return null;
             List<GoopDefinition> entries;
-            if (GoopNamedDefinitionCache.TryGetValue(key, out entries))
+            GoopNamedDefinitionCache.TryGetValue(key, out entries);
+            for (int pass = entries == null ? 1 : 0; pass <= 1; pass++)
+            {
+                if (pass == 1)
+                {
+                    // A named friendly-fire hit is consumed once; it cannot wait for the catalog tick.
+                    if (entries == null) entries = new List<GoopDefinition>();
+                    else entries.Clear();
+                    foreach (GoopDefinition definition in Resources.FindObjectsOfTypeAll<GoopDefinition>())
+                        if (definition != null && definition.name == key) entries.Add(definition);
+                    List<DeadlyDeadlyGoopManager> managers = StaticReferenceManager.AllGoops;
+                    if (managers != null)
+                        foreach (DeadlyDeadlyGoopManager manager in managers)
+                            if (manager != null && manager.goopDefinition != null && manager.goopDefinition.name == key
+                                && !entries.Contains(manager.goopDefinition)) entries.Add(manager.goopDefinition);
+                    if (entries.Count != 0) GoopNamedDefinitionCache[key] = entries;
+                }
+                GoopDefinition result = null;
+                ulong resolvedHash = 0;
                 foreach (GoopDefinition definition in entries)
                 {
                     if (definition == null) continue;
@@ -333,8 +350,10 @@ namespace EtgMultiplayer
                     result = definition;
                     resolvedHash = identity.Content;
                 }
-            if (result == null) goopDefinitionCatalogRefreshPending = true;
-            return result;
+                if (result != null) return result;
+            }
+            goopDefinitionCatalogRefreshPending = true;
+            return null;
         }
 
         private static GoopDefinitionKey VerifyGoopDefinitionForFrame(GoopDefinition definition)
@@ -1548,7 +1567,11 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !__state.entered) return;
-            if (!plugin.hosting) { plugin.goopAddPositionDepth--; return; }
+            if (!plugin.hosting)
+            {
+                if (plugin.goopAddPositionDepth > 0) plugin.goopAddPositionDepth--;
+                return;
+            }
             GoopAddObservation observation = plugin.goopAddObservation;
             plugin.goopAddObservation = __state;
             try
@@ -1974,6 +1997,16 @@ namespace EtgMultiplayer
                 appliedGoopSequence = sequence;
                 hasAppliedGoopSequence = true;
             }
+            int excess = pendingGoopOps.Count + receivedGoopOps.Count - GoopJournalCapacity;
+            if (excess > 0)
+            {
+                for (int index = 0; index < excess; index++) pendingGoopOps.Dequeue();
+                if (!goopSnapshotRequired)
+                {
+                    goopSnapshotRequired = true;
+                    RequestGoopBaseline("receive-capacity");
+                }
+            }
             float admittedAt = BraveTime.ScaledTimeSinceStartup;
             for (int index = 0; index < receivedGoopOps.Count; index++)
                 pendingGoopOps.Enqueue(new PendingGoopOp { op = receivedGoopOps[index], replay = replay, admittedAt = admittedAt });
@@ -1982,7 +2015,7 @@ namespace EtgMultiplayer
 
         private void DrainReceivedGoopOps()
         {
-            int managers = StaticReferenceManager.AllGoops.Count;
+            int managers = StaticReferenceManager.AllGoops != null ? StaticReferenceManager.AllGoops.Count : 0;
             float now = BraveTime.ScaledTimeSinceStartup;
             for (int index = 0; index < GoopReceiveOpsPerFrame && pendingGoopOps.Count != 0; index++)
             {
@@ -2063,7 +2096,7 @@ namespace EtgMultiplayer
                 }
                 else goopOpsApplied++;
                 if (op.opId >= goopNextExpectedOpId) goopNextExpectedOpId = op.opId + 1UL;
-                if (faulted || StaticReferenceManager.AllGoops.Count > managers) break;
+                if (faulted || (StaticReferenceManager.AllGoops != null && StaticReferenceManager.AllGoops.Count > managers)) break;
             }
         }
 
@@ -2074,25 +2107,6 @@ namespace EtgMultiplayer
         private bool ApplyGoopOp(GoopOpWire op, bool replay, out bool repairable, float queueDwell = 0f)
         {
             repairable = false;
-            bool finiteCreation = !op.Eternal && (op.kind <= GoopWire.OpRect || op.kind == GoopWire.OpAddCell);
-            if (op.remainingTicks == GoopWire.MissingRemainingTicks
-                || (finiteCreation && queueDwell >= op.remainingTicks / (float)GoopWire.TicksPerSecond))
-            {
-                // The terrain this op would create has already expired on the
-                // host or while waiting in the receive queue.
-                // The host answers a replay with exactly this marker for the ids whose
-                // terrain is gone, and that is a *settled* answer: neither side holds
-                // the terrain, so the id must stop being unresolved - otherwise the cut
-                // stays pinned below an id no replay can deliver and the repair loop can
-                // never converge (measured before #253 as "Goop repair gave up after 32
-                // attempts: unresolved=351 cut=0 expected=392"; the 32-attempt give-up itself
-                // was removed by #253 - the marker still settles the id).
-                goopExpiredReplayRejects++;
-                if (!IsGoopOpApplied(op.opId)) goopExpiredDistinctIds++;
-                MarkGoopOpApplied(op.opId);
-                SettleGoopOp(op.opId);
-                return false;
-            }
             if (IsGoopOpApplied(op.opId))
             {
                 goopReplayDuplicates++;
@@ -2116,6 +2130,25 @@ namespace EtgMultiplayer
                         + " holes=" + goopUnresolvedOpIds.Count + " replay=" + replay
                         + " (n=" + goopUnresolvedDuplicateLogs + ")");
                 }
+                return false;
+            }
+            bool finiteCreation = !op.Eternal && (op.kind <= GoopWire.OpRect || op.kind == GoopWire.OpAddCell);
+            if (op.remainingTicks == GoopWire.MissingRemainingTicks
+                || (finiteCreation && queueDwell >= op.remainingTicks / (float)GoopWire.TicksPerSecond))
+            {
+                // The terrain this op would create has already expired on the
+                // host or while waiting in the receive queue.
+                // The host answers a replay with exactly this marker for the ids whose
+                // terrain is gone, and that is a *settled* answer: neither side holds
+                // the terrain, so the id must stop being unresolved - otherwise the cut
+                // stays pinned below an id no replay can deliver and the repair loop can
+                // never converge (measured before #253 as "Goop repair gave up after 32
+                // attempts: unresolved=351 cut=0 expected=392"; the 32-attempt give-up itself
+                // was removed by #253 - the marker still settles the id).
+                goopExpiredReplayRejects++;
+                goopExpiredDistinctIds++;
+                SettleGoopOp(op.opId);
+                MarkGoopOpApplied(op.opId);
                 return false;
             }
             // New circle/ring/line/rect terrain and AddCell stay independent of
@@ -2362,11 +2395,10 @@ namespace EtgMultiplayer
         private void MarkGoopOpApplied(ulong opId)
         {
             if (opId > goopCutApplied) goopCutApplied = opId;
-            if (goopUnresolvedOpIds.Count > 0 && goopUnresolvedOpIds.Remove(opId)
-                && goopUnresolvedOpIds.Count == 0)
+            if (goopUnresolvedOpIds.Count > 0 && goopUnresolvedOpIds.Remove(opId))
             {
-                // The contiguous prefix is whole again: stop repairing (and stop pulling snapshots).
-                GoopRepairSettled();
+                goopUnresolvedAsks.Remove(opId);
+                if (goopUnresolvedOpIds.Count == 0) GoopRepairSettled();
             }
             if (opId <= appliedGoopOpPrefix) return;
             appliedGoopOpIds.Add(opId);
@@ -2954,6 +2986,7 @@ namespace EtgMultiplayer
             goopUnresolvedAsks.Clear();
             goopUnresolvedDropped = 0;
             goopRepairPending = false;
+            goopBaselineTailPending = false;
             goopRepairNextAt = 0f;
             goopRepairNoProgress = 0;
             goopRepairSnapshotWait = 0;
@@ -3280,6 +3313,7 @@ namespace EtgMultiplayer
         private readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
         private long goopUnresolvedDropped;
         private bool goopRepairPending;
+        private bool goopBaselineTailPending;
         private float goopRepairNextAt;
         private string goopRepairReason = "";
         // #1447：goopRepairGaveUp（:rg）已退役——#253 C4 已移除放弃路径，改由无进展/达上限后升级基线快照（goopRepairEscalations）。
@@ -3353,13 +3387,9 @@ namespace EtgMultiplayer
         // it, and the cut can move past it.
         private void SettleGoopOp(ulong opId)
         {
-            for (int i = goopUnresolvedOpIds.Count - 1; i >= 0; i--)
-            {
-                if (goopUnresolvedOpIds[i] != opId) continue;
-                goopUnresolvedOpIds.RemoveAt(i);
-                goopUnresolvedAsks.Remove(opId);
-                goopExpiredReplaySettled++;
-            }
+            if (!goopUnresolvedOpIds.Remove(opId)) return;
+            goopUnresolvedAsks.Remove(opId);
+            goopExpiredReplaySettled++;
             // A settle is new information: the host has just said this id needs no delivery, so the
             // covered prefix can move and the next request can ask for a cut the journal now covers.
             // D1: the settle is progress, so the no-progress counter restarts; only when something is
@@ -3389,6 +3419,11 @@ namespace EtgMultiplayer
         private void PublishGoopBaselineCut(ulong opCut)
         {
             goopCellCreations.Clear();
+            for (int remaining = pendingGoopOps.Count; remaining > 0; remaining--)
+            {
+                PendingGoopOp pending = pendingGoopOps.Dequeue();
+                if (pending.op.opId > opCut) pendingGoopOps.Enqueue(pending);
+            }
             // Installation replaces terrain, so pre-cut operations must never replay it.
             // Post-cut traffic is requested afresh after the install barrier releases.
             appliedGoopOpPrefix = opCut;
@@ -3402,6 +3437,7 @@ namespace EtgMultiplayer
             goopBaselineRequested = false;
             goopRepairNoProgress = 0;
             goopRepairSnapshotWait = 0;
+            goopBaselineTailPending = true;
             RequestGoopReplay("baseline-tail");
         }
 
@@ -3514,7 +3550,7 @@ namespace EtgMultiplayer
                 goopRepairNoProgress = 0;
                 goopRepairNextAt = 0f;
             }
-            if (!goopRepairPending && goopUnresolvedOpIds.Count == 0) return;
+            if (!goopRepairPending && !goopBaselineTailPending && goopUnresolvedOpIds.Count == 0) return;
             if (myFloor <= 0) return;
             float now = Time.unscaledTime;
             if (now < goopRepairNextAt) return;
@@ -3569,7 +3605,7 @@ namespace EtgMultiplayer
                 goopRepairSigCount = goopUnresolvedOpIds.Count;
                 goopRepairNoProgress = 0;
             }
-            else goopRepairNoProgress++;
+            else if (!goopBaselineTailPending || goopUnresolvedOpIds.Count != 0) goopRepairNoProgress++;
             int capped = 0;
             for (int i = 0; i < goopUnresolvedOpIds.Count; i++)
             {
@@ -3663,6 +3699,7 @@ namespace EtgMultiplayer
                 GoopWire.BuildRequest((ushort)myFloor, GoopCut(), want, ProtocolRevision), manualPeer);
             // A baseline-tail request has no holes to wake it again after local backpressure.
             goopRepairPending = result != SendResult.Sent && result != SendResult.BufferConsumed;
+            if (!goopRepairPending) goopBaselineTailPending = false;
             if (goopReplayRequests <= 3 || goopReplayRequests % 10 == 0)
                 LogBoth("Goop repair " + goopReplayRequests + " (" + goopRepairReason + "): cut=" + GoopCut()
                     + " expected=" + goopNextExpectedOpId + " unresolved=" + goopUnresolvedOpIds.Count

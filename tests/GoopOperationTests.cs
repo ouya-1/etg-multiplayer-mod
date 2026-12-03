@@ -21,7 +21,7 @@ public class GameManager { public static GameManager Instance = new GameManager(
 public class GoopDefinition { public bool usesLifespan; public float lifespan = 5, fadePeriod; }
 public static class StaticReferenceManager
 {
-    public static readonly List<DeadlyDeadlyGoopManager> AllGoops = new List<DeadlyDeadlyGoopManager>();
+    public static List<DeadlyDeadlyGoopManager> AllGoops = new List<DeadlyDeadlyGoopManager>();
 }
 public class DeadlyDeadlyGoopManager
 {

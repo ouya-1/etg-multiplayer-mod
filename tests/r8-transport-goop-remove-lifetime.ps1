@@ -77,6 +77,7 @@ foreach ($file in $members.Keys) {
         $hasReceiveQueue = $identifiers -ccontains 'DrainReceivedGoopOps'
         if ($hasReceiveQueue) { $names += 'DrainReceivedGoopOps', 'pendingGoopOps', 'receivedGoopOps', 'GoopReceiveOpsPerFrame' }
         if ($identifiers -ccontains 'PendingGoopOp') { $names += 'PendingGoopOp' }
+        if ($NativeGeometry -and $identifiers -ccontains 'goopBaselineTailPending') { $names += 'goopBaselineTailPending' }
     }
     if ($NativeGeometry -and $file -eq 'EtgMultiplayerGoop.cs') {
         if ($identifiers -ccontains 'goopPrimitiveChanged') { $names += 'goopPrimitiveChanged' }

@@ -397,6 +397,7 @@ namespace EtgMultiplayer
         private readonly HashSet<ulong> appliedGoopOpIds = new HashSet<ulong>();
         private readonly Queue<ulong> appliedGoopOpOrder = new Queue<ulong>();
         private readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
+        private readonly Dictionary<ulong, byte> goopUnresolvedAsks = new Dictionary<ulong, byte>();
         private bool goopSnapshotRequired;
         private const int clientGoopBaselinePhase = 0;
         private const int GoopBaselinePhaseIdle = 0;
@@ -852,6 +853,15 @@ namespace EtgMultiplayer
                 && CountKind(GoopWire.OpIgniteCell) == igniteOpsBefore,
                 "capture-non-host-maps-to-existing-glc-bucket rejects=" + plugin.goopLocalAuthorRejects
                 + " expected=" + (rejects + 1) + " igniteOps=" + CountKind(GoopWire.OpIgniteCell));
+#if GOOP_OBSERVED_ADD
+            GoopAddObservation observation;
+            GoopAddPositionPrefix(m, out observation);
+            Check(plugin.goopAddPositionDepth == 1, "client add-position enters its depth scope");
+            GoopAddPositionPostfix(m, new IntVector2(9, 9), 1f, false, -1, -1, observation);
+            Check(plugin.goopAddPositionDepth == 0, "client add-position exits its depth scope");
+            GoopAddPositionPostfix(m, new IntVector2(9, 9), 1f, false, -1, -1, observation);
+            Check(plugin.goopAddPositionDepth == 0, "client add-position exit at zero cannot underflow");
+#endif
             plugin.hosting = true;
         }
 

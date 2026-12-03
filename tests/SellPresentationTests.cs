@@ -404,8 +404,11 @@ namespace EtgMultiplayer
             Check(!client.environmentStates[BitConverter.ToInt32(phaseThree, 8)].terminalTrigger, "missing seller keeps terminal pending");
             GameObject.sellObject = target;
             client.ApplySellPitState(client.environmentStates[BitConverter.ToInt32(phaseThree, 8)]);
-            Check(!GameManager.Instance.Dungeon.data[11, 10].fallingPrevented && UnityEngine.Object.effects == 0,
-                "late terminal restores physical pit without stale explosion");
+            Check(!GameManager.Instance.Dungeon.data[11, 10].fallingPrevented && UnityEngine.Object.effects == 1,
+                "delayed live terminal restores physical pit and plays missed blast");
+            client.HandleSellPitState(phaseTwo);
+            client.ApplySellPitState(client.environmentStates[BitConverter.ToInt32(phaseThree, 8)]);
+            Check(UnityEngine.Object.effects == 1, "replayed terminal and late second phase never repeat blast");
             client.ClearSellPresentation();
             Check(client.sellPitApplied.Count == 0, "floor reset retires pit presentation markers");
             host = Endpoint(false);

@@ -72,6 +72,10 @@ namespace EtgMultiplayer
         private void CheckGoopRepairResidual() { }
         private void MaybeRunGoopCellCaptureSelfTest() { }
         private void TickGoopDefinitions() { }
+#if GOOP_RECEIVE_QUEUE && GOOP_DEFINITION_IDENTITY
+        private static GoopDefinitionKey VerifyGoopDefinitionForFrame(GoopDefinition definition)
+        { return new GoopDefinitionKey(definition.name, GoopDefinitionFingerprint(definition)); }
+#endif
         private void ReceiveLiveTailOps(byte[] packet)
         {
             HandleGoopOps(packet);
@@ -215,6 +219,12 @@ namespace EtgMultiplayer
                 ax = 88, ay = 88 }, false, out repairable);
             Check(!acceptedRemoval && repairable && clientManagers[0].Cells.Contains(new IntVector2(88, 88)),
                 "actual busy gate refuses terrain-dependent removal without entering native boundary");
+#if GOOP_RECEIVE_QUEUE
+            GoopOpWire expiredAtCut = new GoopOpWire { opId = 20, kind = GoopWire.OpAddCell,
+                remainingTicks = 1, ax = 99, ay = 99, bx = 1f };
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { expiredAtCut }, 1, 1, true, ProtocolRevision));
+            Check(client.pendingGoopOps.Count == 1, "covered finite op waits in receive FIFO during baseline install");
+#endif
             Feed(client, snapshot, 1);
             for (int step = 0; step < 40 && client.clientGoopBaselinePhase != GoopBaselinePhaseIdle; step++)
                 client.TickGoopBaselineInstall();
@@ -235,6 +245,19 @@ namespace EtgMultiplayer
             client.liveTailSendResults.Enqueue(SendResult.Sent);
             Time.unscaledTime += 1;
             Time.realtimeSinceStartup = Time.unscaledTime;
+#if GOOP_RECEIVE_QUEUE
+            Check(client.pendingGoopOps.Count == 0, "actual install pruned the waiting op at the published cut");
+            expiredAtCut.opId = 19;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { expiredAtCut }, 2, 1, true, ProtocolRevision));
+            Time.unscaledTime += 0.1f;
+            Time.realtimeSinceStartup = Time.unscaledTime;
+            long beforeExpired = client.goopExpiredReplayRejects;
+            long beforeDuplicates = client.goopReplayDuplicates;
+            client.TickGoop();
+            Check(client.pendingGoopOps.Count == 0 && client.goopExpiredReplayRejects == beforeExpired
+                && client.goopReplayDuplicates == beforeDuplicates + 1 && client.goopRepairPending,
+                "late covered op is a duplicate before expiry and does not cancel the installed tail");
+#endif
             client.TickGoopRepair();
             Check(client.liveTailSendAttempts == 1 && client.sent.Count == 0 && client.goopRepairPending,
                 "actual #851 repair path keeps pending on WouldBlock");

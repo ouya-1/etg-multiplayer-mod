@@ -32,10 +32,26 @@ namespace EtgMultiplayer
         {
             public bool seenEnemyCount, sawTerminal;
             public int live;
-            public uint birthAfterSequence, cycle;
+            public uint birthAfterSequence, cycle, lastClearSequence;
+        }
+        private struct ClientRoomClearBirthStamp
+        {
+            public int roomKey;
+            public bool hasRoom;
+            public uint roomBirthSeq, cycle;
+        }
+        private struct PendingClientRoomClearTerminal
+        {
+            public ClientRoomClearBirthStamp stamp;
+            public string guid;
+            public Vector3 position;
+            public bool hostRealBody;
         }
         private readonly Dictionary<int, ClientRoomClearWitness> clientRoomClearWitnesses = new Dictionary<int, ClientRoomClearWitness>();
         private readonly Dictionary<int, KeyValuePair<int, uint>> clientRoomClearEnemyRooms = new Dictionary<int, KeyValuePair<int, uint>>();
+        private readonly Dictionary<int, ClientRoomClearBirthStamp> pendingClientRoomClearBirths = new Dictionary<int, ClientRoomClearBirthStamp>();
+        private readonly Queue<PendingClientRoomClearTerminal> pendingClientRoomClearTerminals = new Queue<PendingClientRoomClearTerminal>();
+        private uint latestClientRoomSequence, clientRoomClearCycle;
         // Reusable per-frame scratch (ObserveNetworkRooms runs every frame and
         // used to allocate four collections each time).
         private readonly Dictionary<int, RoomHandler> scratchCurrentRooms = new Dictionary<int, RoomHandler>();
@@ -828,6 +844,8 @@ namespace EtgMultiplayer
                 incoming.Clear();
                 return;
             }
+            if (latestClientRoomSequence == 0 || unchecked((int)(sequence - latestClientRoomSequence)) > 0)
+                latestClientRoomSequence = sequence;
             foreach (KeyValuePair<int, NetworkRoom> pair in incoming)
             {
                 NetworkRoom previous;
@@ -854,19 +872,21 @@ namespace EtgMultiplayer
 
         private void NoteClientRoomClearBirth(int id, AIActor actor, Vector3 position)
         {
-            if (!IsClient || !sessionStarted || actor == null || actor.IgnoreForRoomClear || actor.IsHarmlessEnemy) return;
-            RoomHandler room = position.GetAbsoluteRoom();
-            if (room == null || clientRoomClearEnemyRooms.ContainsKey(id)) return;
-            int key = NetworkRoomKey(room.area.basePosition);
-            ClientRoomClearWitness witness = GetClientRoomClearWitness(key);
-            clientRoomClearEnemyRooms.Add(id, new KeyValuePair<int, uint>(key, witness.cycle));
+            if (!IsClient || !sessionStarted || actor == null || actor.IgnoreForRoomClear || actor.IsHarmlessEnemy
+                || clientRoomClearEnemyRooms.ContainsKey(id)) return;
+            ClientRoomClearBirthStamp stamp;
+            if (!pendingClientRoomClearBirths.TryGetValue(id, out stamp)) stamp = CaptureClientRoomClearBirth(position);
+            ClientRoomClearWitness witness = ResolveClientRoomClearBirth(ref stamp, position);
+            if (witness == null) return;
+            pendingClientRoomClearBirths.Remove(id);
+            clientRoomClearEnemyRooms.Add(id, new KeyValuePair<int, uint>(stamp.roomKey, witness.cycle));
             witness.live++;
-            NetworkRoom current;
-            witness.birthAfterSequence = networkRooms.TryGetValue(key, out current) ? current.sequence : 0u;
+            AdvanceRoomClearBirthSequence(witness, stamp.roomBirthSeq);
         }
 
         private void NoteClientRoomClearTerminal(int id, bool silent)
         {
+            pendingClientRoomClearBirths.Remove(id);
             KeyValuePair<int, uint> birth;
             if (!clientRoomClearEnemyRooms.TryGetValue(id, out birth)) return;
             clientRoomClearEnemyRooms.Remove(id);
@@ -874,6 +894,87 @@ namespace EtgMultiplayer
             if (birth.Value != witness.cycle) return;
             witness.live--;
             if (!silent) witness.sawTerminal = true;
+        }
+
+        private static bool TryReadRoomClearSpawnPosition(byte[] data, int offset, out Vector3 position)
+        {
+            position = Vector3.zero;
+            if (data.Length < offset + 12) return false;
+            position = new Vector3(BitConverter.ToSingle(data, offset), BitConverter.ToSingle(data, offset + 4),
+                BitConverter.ToSingle(data, offset + 8));
+            return IsFinite(position.x) && IsFinite(position.y);
+        }
+
+        private ClientRoomClearBirthStamp CaptureClientRoomClearBirth(Vector3 position)
+        {
+            var stamp = new ClientRoomClearBirthStamp { roomBirthSeq = latestClientRoomSequence, cycle = clientRoomClearCycle };
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating || gm.IsFoyer
+                || pendingStartSeen || followLoadTimer >= 0f || gm.Dungeon == null || gm.Dungeon.data == null) return stamp;
+            RoomHandler room = position.GetAbsoluteRoom();
+            if (room == null) return stamp;
+            stamp.hasRoom = true;
+            stamp.roomKey = NetworkRoomKey(room.area.basePosition);
+            NetworkRoom current;
+            stamp.roomBirthSeq = networkRooms.TryGetValue(stamp.roomKey, out current) ? current.sequence : 0u;
+            return stamp;
+        }
+
+        private ClientRoomClearWitness ResolveClientRoomClearBirth(ref ClientRoomClearBirthStamp stamp, Vector3 position)
+        {
+            if (!stamp.hasRoom)
+            {
+                RoomHandler room = position.GetAbsoluteRoom();
+                if (room == null) return null;
+                stamp.roomKey = NetworkRoomKey(room.area.basePosition);
+            }
+            ClientRoomClearWitness witness = GetClientRoomClearWitness(stamp.roomKey);
+            if (unchecked((int)(witness.cycle - stamp.cycle)) > 0
+                && (stamp.roomBirthSeq == 0 || unchecked((int)(stamp.roomBirthSeq - witness.lastClearSequence)) < 0)) return null;
+            return witness;
+        }
+
+        private void QueuePendingClientRoomClearTerminal(int id, byte[] data, string guid)
+        {
+            if (!sessionStarted || clientRoomClearEnemyRooms.ContainsKey(id)) return;
+            Vector3 position;
+            int offset = 9 + data[8];
+            if (!TryReadRoomClearSpawnPosition(data, offset, out position)) return;
+            ClientRoomClearBirthStamp stamp;
+            pendingClientRoomClearBirths.TryGetValue(id, out stamp);
+            pendingClientRoomClearTerminals.Enqueue(new PendingClientRoomClearTerminal
+            {
+                stamp = stamp,
+                guid = guid,
+                position = position,
+                hostRealBody = data.Length > offset + 12 && (data[offset + 12] & 1) != 0
+            });
+        }
+
+        private void ApplyPendingClientRoomClearTerminal()
+        {
+            PendingClientRoomClearTerminal birth = pendingClientRoomClearTerminals.Dequeue();
+            ClientRoomClearWitness witness = ResolveClientRoomClearBirth(ref birth.stamp, birth.position);
+            if (witness == null) return;
+            AIActor prefab;
+            try { prefab = ResolveEnemyResourcePrefab(birth.guid); }
+            catch { return; }
+            AIActorDummy dummy = prefab as AIActorDummy;
+            if (birth.hostRealBody && dummy != null)
+            {
+                AIActor realBody = FindEnemyDummyRealBody(dummy);
+                if (realBody != null) prefab = realBody;
+            }
+            if (prefab == null || prefab.IgnoreForRoomClear || prefab.IsHarmlessEnemy) return;
+            witness.sawTerminal = true;
+            AdvanceRoomClearBirthSequence(witness, birth.stamp.roomBirthSeq);
+        }
+
+        private static void AdvanceRoomClearBirthSequence(ClientRoomClearWitness witness, uint roomBirthSeq)
+        {
+            if (roomBirthSeq != 0 && (witness.birthAfterSequence == 0
+                || unchecked((int)(roomBirthSeq - witness.birthAfterSequence)) > 0))
+                witness.birthAfterSequence = roomBirthSeq;
         }
 
         private bool ConsumeClientRoomClear(int key, NetworkRoom state)
@@ -884,7 +985,9 @@ namespace EtgMultiplayer
                 || (witness.birthAfterSequence != 0 && unchecked((int)(state.sequence - witness.birthAfterSequence)) <= 0))) return false;
             witness.seenEnemyCount = witness.sawTerminal = false;
             witness.live = 0;
-            witness.cycle++;
+            witness.birthAfterSequence = 0;
+            witness.lastClearSequence = state.sequence;
+            witness.cycle = ++clientRoomClearCycle;
             return true;
         }
 

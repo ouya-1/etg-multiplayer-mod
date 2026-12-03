@@ -16,6 +16,7 @@ namespace EtgMultiplayer
         internal const byte EnvironmentKind = 14;
         internal const byte HitRequest = 7, Lit = 1, Doused = 2;
         internal const int Size = 40;
+        internal const int BeamHitFlag = 1 << 30;
 
         internal static byte[] Build(TorchEvent value, byte revision)
         {

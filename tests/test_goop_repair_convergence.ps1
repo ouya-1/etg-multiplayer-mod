@@ -33,7 +33,7 @@ $members = @{
         'GoopCut', 'RequestGoopReplay', 'NoteGoopDefinitionNeed', 'GoopDefinitionWant', 'CheckGoopRepairResidual',
         'GoopReplayRequestSeconds', 'GoopBaselineRepeatSeconds', 'GoopRepairStallLimit',
         'GoopRepairNoProgressLimit', 'GoopRepairSnapshotWaitMaxSeconds', 'GoopRepairSnapshotWaitCap',
-        'GoopRepairAskPerIdCap', 'GoopJournalCapacity', 'GoopUnresolvedCapacity')
+        'GoopRepairAskPerIdCap', 'GoopJournalCapacity', 'GoopUnresolvedCapacity', '?goopBaselineTailPending')
     'EtgMultiplayerGoopBaseline.cs' = @('clientGoopBaselineId', 'clientGoopBaselinePhase', 'goopBaselineShapeRejects',
         'GoopBaselinePhaseIdle', 'GoopBaselinePhaseAwaitingParts', 'GoopBaselinePhaseAwaitingEnd',
         'GoopBaselinePhaseInstalling', 'GoopBaselinePhaseCommitting')

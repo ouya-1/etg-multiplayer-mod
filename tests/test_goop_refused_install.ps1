@@ -133,6 +133,9 @@ try {
         }
         $members = [Collections.Generic.List[string]]::new()
         foreach ($signature in $goopMethods) { $members.Add((Get-Member $source['EtgMultiplayerGoop.cs'] $signature)) }
+        if ($source['EtgMultiplayerGoop.cs'].Contains('private struct PendingGoopOp')) {
+            $members.Add((Get-Member $source['EtgMultiplayerGoop.cs'] 'private struct PendingGoopOp'))
+        }
         foreach ($signature in $baselineMembers) { $members.Add((Get-Member $source['EtgMultiplayerGoopBaseline.cs'] $signature)) }
         $fieldSources = @($source['EtgMultiplayerGoop.cs'], $source['EtgMultiplayerGoopBaseline.cs'])
         if ($mode -eq 'current' -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))) {

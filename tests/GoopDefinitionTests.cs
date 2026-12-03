@@ -353,6 +353,29 @@ namespace EtgMultiplayer
                 client.TickGoopDefinitionCatalog();
                 Check(ResolveGoopDefinition("shared") == null, "late-same-name-content-is-ambiguous-after-refresh");
             });
+            Case("one-shot-named-fire", delegate {
+                Client();
+                GoopDefinition effect = Definition("fresh-fire", true);
+                effect.fireEffect = new GameActorFireEffect();
+                Resources.Loaded = new[] { effect };
+                GoopDefinition resolved = ResolveGoopDefinition(effect.name);
+                Check(resolved != null && resolved.fireEffect == effect.fireEffect && Resources.CatalogScans == 2,
+                    "one-shot-fire-resolves-newly-loaded-name-before-next-catalog-tick");
+                Check(ResolveGoopDefinition(effect.name) == effect && Resources.CatalogScans == 2,
+                    "one-shot-fire-warms-only-the-named-lookup");
+                GoopDefinition replacement = Definition(effect.name, false);
+                Resources.Loaded = new[] { replacement };
+                effect.name = "old-fire";
+                Time.frameCount++;
+                Check(ResolveGoopDefinition(replacement.name) == replacement && Resources.CatalogScans == 3,
+                    "one-shot-fire-replaces-stale-cached-name-on-same-hit");
+                GoopDefinition managerOnly = Definition("manager-fire", true);
+                StaticReferenceManager.AllGoops.Add(new DeadlyDeadlyGoopManager { goopDefinition = managerOnly });
+                Check(ResolveGoopDefinition(managerOnly.name) == managerOnly, "one-shot-fire-resolves-manager-only-name");
+                GoopDefinition other = Definition("ambiguous-fire", false);
+                Resources.Loaded = new[] { other, Definition(other.name, true) };
+                Check(ResolveGoopDefinition(other.name) == null, "cold-name-lookup-rejects-ambiguous-effects");
+            });
             Case("missing", delegate {
                 GoopDefinition absent = Definition("absent", true), known = Definition("known", false);
                 EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();

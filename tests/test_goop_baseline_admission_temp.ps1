@@ -198,7 +198,6 @@ try {
             $liveMembers.Add((Get-One 'native replay age counters' $adapter '(?m)^        private long goopReplayAgedCells, goopReplayAgedOps;'))
             $receiveQueue = $goop.Contains('private void DrainReceivedGoopOps()')
             if ($receiveQueue) { $liveMembers.Add((Get-Member $goop 'private void DrainReceivedGoopOps()')) }
-            if ($goop.Contains('private struct PendingGoopOp')) { $liveMembers.Add((Get-Member $goop 'private struct PendingGoopOp')) }
             foreach ($signature in @('private void TickGoop()',
                 'private byte[] BuildGoopOps(List<GoopOp> ops, int start, int count, uint sequence, bool replay)',
                 'private uint RemainingTicks(float recordedAt, float lifespanSeconds)',

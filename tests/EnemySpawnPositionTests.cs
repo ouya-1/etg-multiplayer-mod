@@ -41,8 +41,10 @@ namespace UnityEngine
     public class RoomHandler { public RoomArea area = new RoomArea(); }
     public static class FixtureRoomLookup
     {
+        public static bool RoomAvailable = true;
         public static RoomHandler GetAbsoluteRoom(this Vector3 position)
         {
+            if (!RoomAvailable) return null;
             return new RoomHandler { area = new RoomArea { basePosition = new IntVector2((int)position.x, (int)position.y) } };
         }
     }
@@ -91,7 +93,7 @@ namespace EtgMultiplayer
         {
             public bool seenEnemyCount, sawTerminal;
             public int live;
-            public uint birthAfterSequence, cycle;
+            public uint birthAfterSequence, cycle, lastClearSequence;
         }
         private int hostFloorCounter = 4;
         private sealed class EnemyState
@@ -108,6 +110,7 @@ namespace EtgMultiplayer
             public float positionReceivedAt = -99f;
             public long poses;
             public bool clientTerminal = false;
+            public bool displacerImage;
             public PositionSampleHistory history = new PositionSampleHistory(0.1f);
             public bool flip, hittable, visible, gone, inactive, engaged, bodyFrameRewound;
             public byte clipIndex, frameIndex, shadowSprite;
@@ -168,7 +171,12 @@ namespace EtgMultiplayer
         }
 
         private void AddCatalogGuid(string guid) { }
-        private AIActor ResolveEnemyResourcePrefab(string guid) { return null; }
+        private AIActor ResolveEnemyResourcePrefab(string guid)
+        {
+            resolvedRoomClearPrefabs.Add(guid);
+            AIActor prefab;
+            return coldRoomClearPrefabs.TryGetValue(guid, out prefab) ? prefab : null;
+        }
         private string EnemyResourceIdentity(AIActor actor) { return "fixture"; }
         private float SampleArrivalTime() { return Time.unscaledTime; }
         private bool BroadcastWorldPacket(byte[] packet) { sentPackets.Add(packet); return true; }
@@ -816,6 +824,9 @@ namespace EtgMultiplayer
                 "floor clear cancels pending birth");
 
             CheckRoomClearAdmission();
+            CheckDeferredRoomClear();
+            CheckRoomClearReadiness();
+            CheckRoomClearRetirements();
 
             if (failures.Count != 0)
             {

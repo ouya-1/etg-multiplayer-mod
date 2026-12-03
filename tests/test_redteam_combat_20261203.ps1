@@ -17,7 +17,9 @@ $product = Join-Path $out 'Combat.cs'
     'EtgMultiplayerProjectiles.cs' = @('watchedProjectiles','WatchProjectile','OnNetworkProjectileDestroyed','OnWatchedProjectileDestroying')
     'EtgMultiplayerCompatShadowGuns.cs' = @('firedShotSources','ForgetFiredShot')
     'EtgMultiplayerRooms.cs' = @('RoomRecordSize','NetworkRoom','networkRooms','?roomStateIncoming','NetworkRoomKey','ClientRoomClearWitness',
-        'clientRoomClearWitnesses','clientRoomClearEnemyRooms','HandleRoomState','GetClientRoomClearWitness',
+        'clientRoomClearWitnesses','clientRoomClearEnemyRooms','ClientRoomClearBirthStamp','pendingClientRoomClearBirths',
+        'latestClientRoomSequence','CaptureClientRoomClearBirth','ResolveClientRoomClearBirth','AdvanceRoomClearBirthSequence',
+        'HandleRoomState','GetClientRoomClearWitness',
         'NoteClientRoomClearBirth','NoteClientRoomClearTerminal','ConsumeClientRoomClear')
     'EtgMultiplayerCombat.cs' = @('NativeCombatOwner','nativeCombatOwner','nativeCombatDeathOwners','LocalCombatOwnerSlot','CaptureNativeCombatOwner',
         'NativeCombatOwnerSlot','PinballOwnerSlot','EnterNativeCombatOwner','InstallNativeCombatOwnerHooks',

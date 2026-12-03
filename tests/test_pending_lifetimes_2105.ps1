@@ -41,6 +41,10 @@ $mod = Read-Members 'Mod'
 $parts += (Select-Member $mod 'EnemyGuidFromSpawnPacket').ToString()
 $parts += (Select-Member $mod 'HandleEnemySpawn').ToString()
 $parts += 'private void RegisterRoomEnemyArrival(int id, byte[] data, int positionOffset) { }'
+$parts += 'private readonly Dictionary<int, byte> pendingClientRoomClearBirths = new Dictionary<int, byte>();'
+$parts += 'private readonly Queue<int> pendingClientRoomClearTerminals = new Queue<int>();'
+$parts += 'private void NoteClientRoomClearTerminal(int id, bool silent) { }'
+$parts += 'private void ApplyPendingClientRoomClearTerminal() { }'
 $parts += (Select-Member $mod 'DrainPendingEnemySpawns').ToString()
 $spawn = Select-Member $mod 'MaterializeEnemySpawn'
 $parts += $spawn.ToString().Substring(0, $spawn.Body.SpanStart - $spawn.SpanStart) + '{ RecordBirth(id, spawnReceivedAt); }'

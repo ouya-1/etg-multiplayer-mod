@@ -317,6 +317,7 @@ namespace EtgMultiplayer
             Check(client.sent.Count == 1 && client.pendingEnvironmentRequests.Count == 1, "client-actual-dispatch-" + sconce);
             if (client.sent.Count == 0) return;
             byte[] request = client.sent[0]; Peer peer = new Peer(); Activate(host);
+            Check((TorchWire.Read(request).DamageTypes & TorchWire.BeamHitFlag) == 0, "client-trigger-has-no-beam-flag-" + sconce);
             host.HandleEnvironmentRequest(request, peer); host.HandleEnvironmentRequest(request, peer);
             Check(hostTorch.IsLit && peer.environmentLedger.StatusOf(1) == EnvironmentAckBusy && host.pendingHostEnvironmentCount == 1,
                 "host-admission-and-duplicate-busy-" + sconce);
@@ -430,6 +431,48 @@ namespace EtgMultiplayer
                     "e1-host-native-transition-and-pre-hit-sparks-" + index);
             }
         }
+        private static void BeamCases()
+        {
+            EtgMultiplayerPlugin host = World(false); TorchController hostTorch = Torch(false, true);
+            DeadlyDeadlyGoopManager goop = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(hostTorch.goopToDeploy);
+            EtgMultiplayerPlugin client = World(true); TorchController clientTorch = Torch(false, true);
+            Projectile water = new Projectile { Owner = client.manager.PrimaryPlayer, damageTypes = CoreDamageTypes.Water };
+            Projectile fire = new Projectile { Owner = client.manager.PrimaryPlayer, damageTypes = CoreDamageTypes.Fire };
+            SubmitTorchCollision(clientTorch, water);
+            Check(clientTorch.IsLit && clientTorch.NativeCalls == 0 && clientTorch.sparkVfx.Spawns == 0 && client.goops.Count == 0,
+                "beam-water-client-waits-without-trigger-effects");
+            Check(client.sent.Count == 1 && client.pendingEnvironmentRequests.Count == 1, "beam-water-dispatch");
+            if (client.sent.Count == 0) return;
+            byte[] request = client.sent[0];
+            Check(TorchWire.Valid(request, ProtocolRevision)
+                && TorchWire.Read(request).DamageTypes == ((int)CoreDamageTypes.Water | TorchWire.BeamHitFlag), "beam-water-request-flag");
+            Peer peer = new Peer(); Activate(host);
+            host.HandleEnvironmentRequest(request, peer); host.TickHostEnvironmentRequests();
+            Check(!hostTorch.IsLit && hostTorch.douseVfx.Spawns == 1 && peer.environmentLedger.StatusOf(1) == EnvironmentAckApplied
+                && host.broadcasts.Count == 1, "beam-water-host-douses");
+            Check(goop.Adds == 0 && goop.Ignitions == 0 && hostTorch.sparkVfx.Spawns == 0, "beam-water-host-no-trigger-effects");
+            if (host.broadcasts.Count != 1) return;
+            Activate(client); client.HandleEnvironmentAck(host.sent.Last()); client.HandleTorchState(TorchWire.Read(host.broadcasts[0]));
+            Check(!clientTorch.IsLit && clientTorch.douseVfx.Spawns == 1, "beam-water-state-reaches-client");
+            SubmitTorchCollision(clientTorch, water);
+            Check(client.sent.Count == 1, "beam-water-doused-does-not-dispatch");
+
+            int beforeRelight = client.sent.Count;
+            SubmitTorchCollision(clientTorch, fire);
+            Check(client.sent.Count == beforeRelight + 1, "beam-fire-doused-dispatches");
+            if (client.sent.Count == beforeRelight) return;
+            Activate(host); host.HandleEnvironmentRequest(client.sent.Last(), peer); host.TickHostEnvironmentRequests();
+            Check(hostTorch.IsLit && host.broadcasts.Count == 2, "beam-fire-host-relights");
+            if (host.broadcasts.Count != 2) return;
+            Activate(client); client.HandleEnvironmentAck(host.sent.Last()); client.HandleTorchState(TorchWire.Read(host.broadcasts[1]));
+            int afterRelight = client.sent.Count;
+            for (int frame = 0; frame < 3; frame++) SubmitTorchCollision(clientTorch, fire);
+            Check(clientTorch.IsLit && client.sent.Count == afterRelight, "beam-fire-lit-does-not-dispatch");
+            Activate(host);
+            for (int index = afterRelight; index < client.sent.Count; index++) host.HandleEnvironmentRequest(client.sent[index], peer);
+            host.TickHostEnvironmentRequests();
+            Check(goop.Adds == 0 && goop.Ignitions == 0 && hostTorch.sparkVfx.Spawns == 0, "beam-fire-host-no-trigger-effects");
+        }
         private static void BranchCases()
         {
             foreach (int branch in Enumerable.Range(0, 5))
@@ -460,6 +503,13 @@ namespace EtgMultiplayer
             local.deployGoop = true;
             SubmitTorchCollision(local, new Projectile());
             Check(client.sent.Count == 0, "beam-admission-not-expanded-for-goop-only-hits");
+            Instance = null;
+            Projectile water = new Projectile { damageTypes = CoreDamageTypes.Water };
+            TorchController withoutPlugin = new TorchController { deployGoop = true, igniteGoop = true };
+            SubmitTorchCollision(withoutPlugin, water, true);
+            Check(withoutPlugin.IsLit && withoutPlugin.NativeCalls == 0, "trigger-submit-without-plugin-is-ignored");
+            SubmitTorchCollision(withoutPlugin, water);
+            Check(!withoutPlugin.IsLit && withoutPlugin.NativeCalls == 1, "beam-without-plugin-keeps-native-collision");
         }
         private static void StaticFacts(string path, string source)
         {
@@ -497,7 +547,7 @@ namespace EtgMultiplayer
             try
             {
                 new EtgMultiplayerPlugin().InstallTorchHooks(new Harmony("etgm.tests.torch"));
-                WireCases(); FlowCases(false); FlowCases(true); GoopCases(); BranchCases(); StaticFacts(args[0], args[1]);
+                WireCases(); FlowCases(false); FlowCases(true); GoopCases(); BeamCases(); BranchCases(); StaticFacts(args[0], args[1]);
             }
             catch (Exception error) { unexpected++; Console.WriteLine("UNEXPECTED " + error); }
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " unexpected=" + unexpected + " nativeUnityExecution=false");

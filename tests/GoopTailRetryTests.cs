@@ -17,7 +17,7 @@ public class GameManager
     public bool IsLoadingLevel;
 }
 public class GoopDefinition { }
-public class DeadlyDeadlyGoopManager { }
+public class DeadlyDeadlyGoopManager { public sealed class GoopPositionData { } }
 public struct IntVector2 { }
 
 namespace EtgMultiplayer
@@ -61,6 +61,7 @@ namespace EtgMultiplayer
         int myFloor = 3, hostFloorCounter = 3;
         PeerHandle manualPeer = new PeerHandle { id = 1 };
         object currentFloorDescriptor = new object(), clientLoadingFloor;
+        static readonly IEqualityComparer<IntVector2> GoopCellComparer = EqualityComparer<IntVector2>.Default;
         bool pendingStartSeen;
         float followLoadTimer = -1f;
         readonly List<GoopDefinition> goopDefinitions = new List<GoopDefinition>();
@@ -142,8 +143,40 @@ namespace EtgMultiplayer
             goopBaselineRequested = true;
             PublishGoopBaselineCut(42UL);
         }
+        static void ReorderedTail(bool expired)
+        {
+            EtgMultiplayerPlugin client = Client();
+            client.PublishGoopBaselineCut(100UL);
+            client.NoteGoopUnresolved(101UL, true);
+            client.goopUnresolvedAsks[101UL] = 1;
+            client.MarkGoopOpApplied(102UL);
+            client.goopNextExpectedOpId = 103UL;
+            if (expired) client.SettleGoopOp(101UL);
+            client.MarkGoopOpApplied(101UL);
+            Check(client.GoopCut() == 102 && client.goopUnresolvedOpIds.Count == 0
+                && client.goopUnresolvedAsks.Count == 0, "reordered-tail-hole-and-ask-settled-" + expired);
+
+            client.sdk.Next = SendResult.WouldBlock;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                Time.unscaledTime = 1f + attempt * 0.5f;
+                client.TickGoopRepair();
+                Check(client.RequestAt(attempt, 102u, GoopWire.RequestWantReplay) && client.sdk.Accepted.Count == 0,
+                    "reordered-tail-wouldblock-" + expired + "-" + attempt);
+            }
+            Time.unscaledTime = 2.5f;
+            client.sdk.Next = expired ? SendResult.BufferConsumed : SendResult.Sent;
+            client.TickGoopRepair();
+            Check(client.RequestAt(3, 102u, GoopWire.RequestWantReplay) && client.sdk.Accepted.Count == 1,
+                "reordered-tail-replay-accepted-" + expired);
+            Time.unscaledTime = 3f;
+            client.TickGoopRepair();
+            Check(client.sdk.Attempts.Count == 4, "reordered-tail-no-retry-after-acceptance-" + expired);
+        }
         public static int Main()
         {
+            ReorderedTail(false);
+            ReorderedTail(true);
             foreach (bool trackedHoles in new[] { true, false })
             {
                 EtgMultiplayerPlugin required = Client();

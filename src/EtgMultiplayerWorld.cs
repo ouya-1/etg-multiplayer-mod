@@ -270,6 +270,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < scratchEnemyIds.Count; i++)
             {
                 pendingEnemySpawns.Remove(scratchEnemyIds[i]);
+                NoteClientRoomClearTerminal(scratchEnemyIds[i], true);
                 pendingToadieEvents.Remove(scratchEnemyIds[i]);
                 pendingEnemySpawnAt.Remove(scratchEnemyIds[i]);
                 enemySpawnEvictions++;
@@ -298,6 +299,7 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<int, float> pair in pendingEnemySpawnAt)
                     if (pair.Value < oldestAt) { oldestAt = pair.Value; oldest = pair.Key; }
                 pendingEnemySpawns.Remove(oldest);
+                NoteClientRoomClearTerminal(oldest, true);
                 pendingToadieEvents.Remove(oldest);
                 pendingEnemySpawnAt.Remove(oldest);
                 enemySpawnEvictions++;

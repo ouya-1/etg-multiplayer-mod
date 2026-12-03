@@ -93,22 +93,24 @@ namespace EtgMultiplayer
                 ObserveNativeTorchCollision(torch, projectile);
                 return;
             }
-            if (!plugin.EnvironmentSceneReady() || !plugin.TransportReady || !plugin.HasManualPeer) return;
-            if (!TorchCollisionCanChangeState(torch, projectile.damageTypes)
+            if (plugin == null || !plugin.EnvironmentSceneReady() || !plugin.TransportReady || !plugin.HasManualPeer) return;
+            if (!TorchCollisionCanChangeState(torch, projectile.damageTypes, triggerHit)
                 && !(triggerHit && torch.m_isLit && (torch.deployGoop || torch.igniteGoop))) return;
             uint transaction = ++plugin.environmentRequestCounter;
             if (transaction == 0) transaction = ++plugin.environmentRequestCounter;
             Vector3 position = torch.transform.position;
             TorchEvent value = new TorchEvent { Id = EnvironmentId(TorchWire.EnvironmentKind, torch), Revision = transaction,
-                X = position.x, Y = position.y, DamageTypes = (int)projectile.damageTypes,
+                X = position.x, Y = position.y, DamageTypes = (int)projectile.damageTypes | (triggerHit ? 0 : TorchWire.BeamHitFlag),
                 VelocityX = projectile.LastVelocity.x, VelocityY = projectile.LastVelocity.y, Slot = plugin.mySlot, Request = true };
             plugin.DispatchEnvironmentRequest(TorchWire.Build(value, ProtocolRevision), value.Id, transaction);
         }
 
-        private static bool TorchCollisionCanChangeState(TorchController torch, CoreDamageTypes damage)
+        private static bool TorchCollisionCanChangeState(TorchController torch, CoreDamageTypes damage, bool triggerHit)
         {
-            return torch.anyProjectileBreaks || (damage & CoreDamageTypes.Water) != 0
-                || (torch.canBeRelit && (damage & CoreDamageTypes.Fire) != 0);
+            bool douses = torch.anyProjectileBreaks || (damage & CoreDamageTypes.Water) != 0;
+            bool relights = torch.canBeRelit && (damage & CoreDamageTypes.Fire) != 0;
+            if (triggerHit) return douses || relights;
+            return torch.m_isLit ? douses : relights;
         }
 
         private void PublishTorch(TorchController torch, Vector2 velocity, bool baseline = false)
@@ -134,12 +136,13 @@ namespace EtgMultiplayer
 
         private byte ApplyTorchRequest(TorchEvent value)
         {
+            bool beamHit = (value.DamageTypes & TorchWire.BeamHitFlag) != 0;
             foreach (TorchBinding binding in torchBindings)
             {
                 TorchController torch = binding.Torch;
                 if (torch == null || binding.Dungeon != GameManager.Instance.Dungeon || binding.Id != value.Id || !torch.specRigidbody) continue;
                 bool lit = (bool)torchLitField.GetValue(torch);
-                if (lit)
+                if (lit && !beamHit)
                 {
                     torch.sparkVfx.SpawnAtPosition(torch.specRigidbody.UnitCenter);
                     if (torch.deployGoop)

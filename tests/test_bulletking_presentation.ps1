@@ -49,6 +49,10 @@ $routes = Join-Path $OutputDirectory 'SpawnRoutes.cs'
     void ReceiveForTest(byte[] data) { byte type = data[4]; $($dispatch -join ' else ') }
     void DrainForTest() { $($drain.Value) }
     private void RegisterRoomEnemyArrival(int id, byte[] data, int positionOffset) { }
+    private readonly Dictionary<int, byte> pendingClientRoomClearBirths = new Dictionary<int, byte>();
+    private readonly Queue<int> pendingClientRoomClearTerminals = new Queue<int>();
+    private void NoteClientRoomClearTerminal(int id, bool silent) { }
+    private void ApplyPendingClientRoomClearTerminal() { }
 } }")
 $fullPaths = $fullFiles | ForEach-Object { Join-Path $source $_ }
 $out = Join-Path $OutputDirectory 'BulletKingPresentationTests.exe'

@@ -131,6 +131,128 @@ namespace EtgMultiplayer
                 "replay repairs an op refused after deferred receipt");
         }
 
+        private static void GoopQueueOverflowCases()
+        {
+            EtgMultiplayerPlugin client = Client();
+            uint sequence = 1;
+            for (int start = 1; start <= GoopJournalCapacity; start += GoopWire.MaxOpsPerMessage)
+            {
+                List<GoopOpWire> ops = new List<GoopOpWire>();
+                int end = Math.Min(start + GoopWire.MaxOpsPerMessage, GoopJournalCapacity + 1);
+                for (int id = start; id < end; id++) ops.Add(Op((ulong)id, GoopWire.OpCircle));
+                client.HandleGoopOps(GoopWire.BuildOps(ops, sequence++, 1, false, ProtocolRevision));
+            }
+            Check(client.pendingGoopOps.Count == GoopJournalCapacity && !client.goopSnapshotRequired,
+                "receive queue reaches its limit without asking for a snapshot");
+            ulong next = (ulong)GoopJournalCapacity + 1;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(next, GoopWire.OpCircle), Op(next + 1, GoopWire.OpCircle) },
+                sequence++, 1, false, ProtocolRevision));
+            Check(client.pendingGoopOps.Count == GoopJournalCapacity && client.pendingGoopOps.Peek().op.opId == 3
+                && client.goopSnapshotRequired && client.goopBaselineRequested && client.goopRepairPending
+                && client.goopRepairReason == "receive-capacity" && client.GoopCut() == 0,
+                "overflow drops the two oldest entries and arms a baseline without advancing the cut");
+            client.goopRepairSnapshotWait = 1;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(next + 2, GoopWire.OpCircle) },
+                sequence, 1, false, ProtocolRevision));
+            ulong expected = 4;
+            bool ordered = true;
+            foreach (PendingGoopOp pending in client.pendingGoopOps) ordered &= pending.op.opId == expected++;
+            Check(ordered && client.pendingGoopOps.Count == GoopJournalCapacity && expected == next + 3
+                && client.goopRepairSnapshotWait == 1, "repeated overflow preserves FIFO and the ongoing baseline retry");
+            List<ulong> entered = new List<ulong>();
+            DeadlyDeadlyGoopManager.Current.OnEntry = delegate { entered.Add(client.goopApplyingOpId); };
+            client.TickGoop();
+            Check(entered.Count == GoopReceiveOpsPerFrame && entered[0] == 4
+                && entered[entered.Count - 1] == 3 + (ulong)GoopReceiveOpsPerFrame
+                && client.GoopCut() == 0 && client.goopSnapshotRequired,
+                "after overflow the drain resumes in FIFO order while the dropped prefix still needs repair");
+        }
+
+        private static void GoopBaselineQueueCases()
+        {
+            EtgMultiplayerPlugin client = Client();
+            GoopOpWire expired = Op(3, GoopWire.OpCircle);
+            expired.remainingTicks = 1;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(5, GoopWire.OpCircle), expired,
+                Op(4, GoopWire.OpCircle), Op(6, GoopWire.OpCircle), Op(2, GoopWire.OpCircle) },
+                1, 1, true, ProtocolRevision));
+            Time.unscaledTime += 1f;
+            client.PublishGoopBaselineCut(4);
+            PendingGoopOp[] retained = client.pendingGoopOps.ToArray();
+            Check(retained.Length == 2 && retained[0].op.opId == 5 && retained[1].op.opId == 6
+                && retained[0].replay && retained[1].replay && retained[0].admittedAt == 1f
+                && retained[1].admittedAt == 1f, "baseline prunes interleaved entries through its cut and retains tail order and timing");
+            List<ulong> entered = new List<ulong>();
+            DeadlyDeadlyGoopManager.Current.OnEntry = delegate { entered.Add(client.goopApplyingOpId); };
+            client.TickGoop();
+            Check(string.Join(",", entered) == "5,6" && client.goopExpiredDistinctIds == 0 && client.goopRepairPending,
+                "covered queue work never reaches native replay or clears the tail request");
+
+            client = Client();
+            client.PublishGoopBaselineCut(4);
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { expired }, 1, 1, true, ProtocolRevision));
+            Time.unscaledTime += 1f;
+            client.TickGoop();
+            Check(client.goopReplayDuplicates == 1 && client.goopExpiredReplayRejects == 0 && client.goopRepairPending,
+                "late covered op that expires in the queue is rejected as a duplicate before expiry handling");
+
+            client = Client();
+            client.PublishGoopBaselineCut(4);
+            expired.opId = 5;
+            expired.remainingTicks = GoopWire.MissingRemainingTicks;
+            client.Receive(1, true, expired);
+            Check(client.IsGoopOpApplied(5) && client.goopExpiredDistinctIds == 1 && client.goopExpiredReplaySettled == 0
+                && client.goopRepairPending && client.goopRepairReason == "baseline-tail",
+                "untracked expiry advances the cut without settling the pending tail request");
+
+            client = Client();
+            client.NoteGoopUnresolved(1, true);
+            client.goopUnresolvedAsks[1] = 1;
+            expired.opId = 1;
+            GoopOpWire second = expired;
+            second.opId = 2;
+            List<DeadlyDeadlyGoopManager> managers = StaticReferenceManager.AllGoops;
+            StaticReferenceManager.AllGoops = null;
+            try
+            {
+                client.Receive(1, true, expired, second);
+                Check(client.GoopCut() == 2 && client.pendingGoopOps.Count == 0 && client.goopExpiredDistinctIds == 2,
+                    "terminal receive work drains without a native manager list");
+                Check(client.goopUnresolvedOpIds.Count == 0 && !client.goopUnresolvedAsks.ContainsKey(1)
+                    && client.goopExpiredReplaySettled == 1 && !client.goopRepairPending,
+                    "settling a tracked expiry clears its ask and closes the completed repair");
+            }
+            catch (NullReferenceException)
+            {
+                Check(false, "terminal receive work drains without a native manager list");
+            }
+            finally { StaticReferenceManager.AllGoops = managers; }
+        }
+
+        private static void GoopReorderedTailCases()
+        {
+            foreach (bool expired in new[] { false, true })
+            {
+                EtgMultiplayerPlugin client = Client();
+                client.PublishGoopBaselineCut(100);
+                List<ulong> entered = new List<ulong>();
+                DeadlyDeadlyGoopManager.Current.OnEntry = delegate { entered.Add(client.goopApplyingOpId); };
+                GoopOpWire late = Op(101, GoopWire.OpCircle);
+                if (expired) late.remainingTicks = GoopWire.MissingRemainingTicks;
+                client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(102, GoopWire.OpCircle) },
+                    2, 1, false, ProtocolRevision));
+                client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { late }, 1, 1, true, ProtocolRevision));
+                client.TickGoop();
+                Check(string.Join(",", entered) == (expired ? "102" : "102,101") && client.GoopCut() == 102
+                    && client.goopGapDetected == 1 && client.goopUnresolvedOpIds.Count == 0
+                    && client.goopUnresolvedAsks.Count == 0 && client.goopBaselineTailPending,
+                    "reordered 102 then 101 settles the gap and ask without losing the installed tail, expired=" + expired);
+                client.ResetFixtureGoopReceiveState();
+                Check(!client.goopBaselineTailPending,
+                    "floor reset drops the unsent baseline tail, expired=" + expired);
+            }
+        }
+
         private static void GoopQueueDwellCases()
         {
             goopNativeAdapterReady = true;
@@ -188,6 +310,9 @@ namespace EtgMultiplayer
         private static void GoopHotpathCases()
         {
             GoopQueueDwellCases();
+            GoopQueueOverflowCases();
+            GoopBaselineQueueCases();
+            GoopReorderedTailCases();
             foreach (int production in new[] { 40, 100 })
             {
                 EtgMultiplayerPlugin host = Client();

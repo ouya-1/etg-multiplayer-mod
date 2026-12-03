@@ -299,6 +299,8 @@ namespace EtgMultiplayer
                 || (phase != 1f && phase != 2f && phase != 3f)) return;
             EnvironmentState previous;
             if (environmentStates.TryGetValue(id, out previous) && unchecked((int)(revision - previous.revision)) <= 0) return;
+            // New bindings receive a terminal snapshot, not the live opening animation.
+            if (packet[4] != MsgSellControl && phase == 3f) sellPitApplied[id] = 2;
             EnvironmentState state = new EnvironmentState { id = id, kind = EnvironmentSellPit, revision = revision,
                 position = position, hitPoints = phase, lastStatus = EnvironmentTriggered };
             environmentStates[id] = state;
@@ -318,7 +320,7 @@ namespace EtgMultiplayer
             seller.SellPitDweller.PreventInteraction = true;
             seller.SellPitDweller.PreventCoopInteraction = true;
             seller.SellPitDweller.playerApproachRadius = -1f;
-            if (phase == 2 && applied < 2)
+            if (applied < 2 && (phase == 2 || (phase == 3 && state.revision == 3)))
                 UnityEngine.Object.Instantiate(seller.SellExplosionVFX, seller.transform.position, Quaternion.identity);
             if (phase == 3)
             {
