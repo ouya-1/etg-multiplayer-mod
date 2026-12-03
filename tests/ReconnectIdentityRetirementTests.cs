@@ -30,6 +30,7 @@ namespace EtgMultiplayer
         {
             public PeerHandle handle;
             public Guid participantId;
+            public Guid incarnationId;
             public uint originBinding;
             public int assignedSlot;
             public byte claimedSlot, charIdentity;
@@ -102,6 +103,11 @@ namespace EtgMultiplayer
         private uint LocalOriginBinding() { return localOriginBinding; }
         private SteamBackendKind SelectedSteamBackendKind() { return SteamBackendKind.Sockets; }
         private bool PersistClientRecovery() { persisted++; return true; }
+        private bool FlushRecoveryWrites() { return PersistClientRecovery(); }
+        private void ClearActiveItemSlotReceipts(int slot) { }
+        private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation) { }
+        private void ClearCompatPersistentVisualSlot(int slot) { }
+        private void ClearCompatProjectileImpactVfxSlot(int slot) { }
         private void ProtectForRecovery() { protectedCount++; }
         private void DropDeferredPacketsFrom(PeerHandle peer) { droppedDeferred++; }
         private void ResetRatMazeRecoveryBaseline() { }

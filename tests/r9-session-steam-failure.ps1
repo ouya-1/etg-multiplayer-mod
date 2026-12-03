@@ -35,14 +35,15 @@ foreach ($name in @('HandleSteamLobbyEnter', 'OpenSteamTransport', 'StartSteamCl
 if ($bridge.Contains('private void LeaveLegacyPublicRoom()')) { $members.Add((Member $bridge 'EtgMultiplayerPlugin' 'LeaveLegacyPublicRoom')) }
 $members.Add((Member (Source 'EtgMultiplayerSteamTransport.cs') 'EtgMultiplayerPlugin' 'SteamP2PTransport'))
 $compat = Member (Source 'EtgMultiplayerProtocol.cs') 'WireProtocol' 'CompatibilityRevision'
+$budget = Member (Source 'EtgMultiplayerProtocol.cs') 'WireProtocol' 'DatagramBudget'
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'r9-session-steam-failure.cs'))
-$declarations = foreach ($file in @('EtgMultiplayerTransport.cs', 'EtgMultiplayerSteamLobby.cs', 'EtgMultiplayerSteamConnectFlow.cs')) {
+$declarations = foreach ($file in @('EtgMultiplayerTransport.cs', 'EtgMultiplayerSteamLobby.cs', 'EtgMultiplayerSteamConnectFlow.cs', 'EtgMultiplayerSteamRejoinRules.cs')) {
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $file)).GetRoot()
     $root.Members | ForEach-Object ToFullString
 }
 $declarations += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'))
 $definition = "using System; using System.Collections.Generic; using System.Globalization; using System.Text; using System.Net;`n" +
-    ($declarations -join "`n") + "`n" + $fixture.Replace('__PRODUCT_MEMBERS__', $members -join "`n").Replace('__COMPATIBILITY__', $compat)
+    ($declarations -join "`n") + "`n" + $fixture.Replace('__PRODUCT_MEMBERS__', $members -join "`n").Replace('__COMPATIBILITY__', ($compat + $budget))
 Add-Type -TypeDefinition $definition -Language CSharp -CompilerOptions @('/nowarn:0649,0414')
 Write-Host 'Boundary: actual lobby-enter/open/failure/timeout/reconnect/leave/close methods, complete SteamLobbySession/SteamConnectFlow and Legacy adapter. Steam SDK, no-ICE routing policy, Sockets adapter, authority/membership inputs, runtime selector, game binding and recovery-service endpoints are stubs. No Steam/game/native bridge or disk output.'
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunSteamFailure()

@@ -4,6 +4,7 @@ $project = Split-Path -Parent $PSScriptRoot
 $output = Join-Path $project ('build/chest-key-escrow-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $output
 $source = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerEnvironment.cs')).Replace("`r`n", "`n")
+$masterySource = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMasteryHiddenFloor.cs')).Replace("`r`n", "`n")
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ChestKeyEscrowFixture.cs'))
 $cases = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TruthChestTests.cs')).Replace("`r`n", "`n")
 function Get-ProductSlice([string]$Text, [string]$Pattern) {
@@ -34,6 +35,7 @@ if ($clearStatements.Count -ne 3) { throw 'Missing chest-key reset statements' }
 $world = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerWorld.cs'))
 $worldSend = Get-ProductSlice $world '(?ms)^        private SendResult TrySendWorldPacketToPeer\([^)]*\)\s*\r?\n        \{.*?^        \}'
 $parts = @($parts) + @($declarations) + @($worldSend, "private void FxResetChestRequests() { $($clearStatements.Value -join "`n") }")
+$parts += Get-ProductSlice $masterySource '(?ms)^        private static bool RejectLockBrokenChestOpenPrefix\([^)]*\)\s*\n        \{.*?^        \}'
 $caseMethods = foreach ($name in 'TestChestKeyEscrow','DeliverChestAck') {
     Get-ProductSlice $cases "(?ms)^        private static void $name\([^)]*\)\s*\n        \{.*?^        \}"
 }
@@ -46,7 +48,9 @@ $variants = @(
     @{name='no-refund'; before='if (status != EnvironmentAckApplied) escrow.Refund();'; after='if (status != EnvironmentAckApplied) GC.KeepAlive(status);';
         expected='Terminal restores exactly one normal key'},
     @{name='oversubscribe'; before='plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity'; after='false';
-        expected='full queue cannot debit a key'}
+        expected='full queue cannot debit a key'},
+    @{name='broken-lock-prefix-bool'; before='__result = EnvironmentAckTerminal;'; after='__result = 0;';
+        expected='lock-broken chest open prefix returns EnvironmentAckTerminal'}
 )
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 foreach ($variant in $variants) {

@@ -112,9 +112,15 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly HashSet<PeerHandle> pendingTransportRecovery = new HashSet<PeerHandle>();
         private readonly BaselineEndpoint baselineTransfers = new BaselineEndpoint();
-        private readonly Queue<byte[]> deferredDatagrams = new Queue<byte[]>();
-        private readonly Queue<PeerHandle> deferredSources = new Queue<PeerHandle>();
-        private readonly Queue<long> deferredReceivedTicks = new Queue<long>();
+        private sealed class ReceivedPacket
+        {
+            public byte[] buffer;
+            public PeerHandle peer;
+            public int count;
+            public bool released;
+            public void Release() { released = true; }
+        }
+        private readonly Queue<DeferredDatagram> deferredDatagrams = new Queue<DeferredDatagram>();
         private long deferredQueueBytes;
         private readonly List<object> pendingEnemyRemovals = new List<object>(), recentEnemyRemovals = new List<object>();
         private readonly List<object> recentDeathDescriptors = new List<object>();
@@ -157,6 +163,20 @@ namespace EtgMultiplayer
         { sent.Add(new SentPacket { packet = (byte[])packet.Clone(), target = target }); }
         private void SendTo(byte[] packet, PeerHandle target) { SendWorldPacket(packet, target); }
         private void PersistClientRecovery() { persisted++; }
+        private bool FlushRecoveryWrites() { PersistClientRecovery(); return true; }
+        private bool IsCoopDown(int slot) { return false; }
+        private void ClearCompanionPetSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearCompatPersistentVisualSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearPlayerRageFaceSlot(int slot) { }
+        private void ClearPlayerJetpackSlot(int slot) { }
+        private void ClearGunLightSlot(int slot) { }
+        private void ClearTalkingGunSlot(int slot) { }
+        private void ClearBlackHolePresentationSlot(int slot) { }
+        private void ClearInstantSingleVisualSlot(int slot) { }
+        private void ClearCompatProjectileImpactVfxSlot(int slot) { }
         private void ProtectForRecovery() { protectedCalls++; reconnectServices.Add("protect"); }
         private object gunSoulReset;
         private void BeginGunSoulWorldRecovery() { throw new NotSupportedException("Gun Soul recovery is outside the broadcast stream fixture."); }

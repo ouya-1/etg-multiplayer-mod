@@ -52,6 +52,7 @@ namespace EtgMultiplayer
         private const uint Magic = 0x4D475445;
         private const byte BigShotgunEnvironmentKind = 19;
         private bool IsClient, sessionStarted = true, replayingEnvironment, TransportReady = true, HasManualPeer = true;
+        private bool hosting = true;
         private LinkState link = LinkState.Connected;
         private bool chestSendBlocked;
         private static bool drillOwnsChest;
@@ -60,6 +61,15 @@ namespace EtgMultiplayer
         private int worldPacketsDroppedNoSession;
         private Chest currentChest;
         private static int checks, failures;
+        private static class MasteryHiddenFloorRules
+        {
+            public static bool ShouldRejectRemoteLockBrokenChestOpen(bool isHost, bool sessionActive, bool chestLockBroken)
+            {
+                return isHost && sessionActive && chestLockBroken;
+            }
+        }
+        private static Chest FindTruthChest(int id) { return Instance != null && Instance.currentChest != null && Instance.currentChest.id == id ? Instance.currentChest : null; }
+        private Chest FindChestCarrySource(int id, Vector2 position) { return FindTruthChest(id); }
 
         private Chest AddChest(string name, int horizontal = 6)
         {
@@ -107,9 +117,22 @@ namespace EtgMultiplayer
             Console.WriteLine("FAIL: " + name);
         }
         /*CASE_METHODS*/
+        private static void CheckLockBrokenPrefixReturnsTerminal()
+        {
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.IsClient = false;
+            host.hosting = true;
+            host.sessionStarted = true;
+            Chest broken = host.AddChest("broken", 99);
+            broken.IsLockBroken = true;
+            byte result = 0;
+            bool cont = RejectLockBrokenChestOpenPrefix(host, 99, Vector2.zero, ref result);
+            Check(!cont && result == EnvironmentAckTerminal, "lock-broken chest open prefix returns EnvironmentAckTerminal");
+        }
         public static int Main()
         {
             TestChestKeyEscrow();
+            CheckLockBrokenPrefixReturnsTerminal();
             Console.WriteLine("Chest key escrow checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }

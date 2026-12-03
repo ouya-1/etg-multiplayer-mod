@@ -1,6 +1,8 @@
 # 当前项目状态
 
-[`v0.388.8`](RELEASE-v0.388.8.md) 已发布，C388/wire255/ABI5 `2026120301`。在 [`v0.388.7`](RELEASE-v0.388.7.md) 基础上已合入并发布 Batch E（PR #2121 / #2120）、Batch F（PR #2122 / #2119）、增量 `_Rooms` 锁索引与 Abbey 下水道实机通（`d13d689d`）、第 6 层客户端 `MovingPlatform.OnDestroy` / `SupportingPlatforms` 清理（`30d1f1d8`）与 Batch G 6 层探针（`2ca264f3`）。`build/real-play-floorprog6-g-r11` 完成同机双开 1–6 层（至 `tt_bullethell`）全通且 0 异常、0 `DOOR: unresolved=1`、Goop 检查点全一致。未永久部署，公网跨机 Steam 与四人满编长局待测。[性能与边界](steam-stutter-audit-20261120.md)
+当前 #2124 / Batch H2 从 main `c1f0a475` 独立分叉，BUG-03/11/23/24/25/26/30/31/32 离线验收完成，见 [H2台账](review-h2-20261203.md)。H1 #2123 同基线分叉。两批开放 PR 推送后暂停 Review，禁止合并、永久部署或开始 H3/H4；未实机、未用 WINDOW。
+
+[`v0.388.8`](RELEASE-v0.388.8.md) 已发布，C388/wire255/ABI5 `2026120301`。E/F、增量 `_Rooms`、六层 MovingPlatform 与 G 已包含。`build/real-play-floorprog6-g-r11` 同机双开1–6层已有0异常/0未解门/Goop一致记录，公网和四人长局待测，未永久部署。[性能与边界](steam-stutter-audit-20261120.md)
 
 
 ## 检查点与发行
@@ -17,8 +19,6 @@
 - **霸权币（已合）**：#1570/PR1572入`caec9baf`（compat360）；元货币独立拾取，离线过、**未实机**。
 - **非Boss/特殊Boss与飞行员过去（已合）**：#1543–#1564入`d46341a0`/`72376a2c`；#1535–#1542入`28707590`（compat354）；#1529–#1534入`b08b3b51`/`1578c117`；离线过、**未实机**。
 - **老鼠与并行拳击（已合）**：#1517–#1527 PR1518–1528 入 `f5c303dd`（compat350），未实机。
-
-- 旧版 [v0.348.0 离线发行证据](evidence-release348-20261124/verification.md)。
 
 - [动画同步](animation-sync-audit-20261124.md)：六票合`cab8fb37`；#1717两版217/0；毒火#1725 339/0；Blockner#1737 148/0。未实机。
 
@@ -59,4 +59,4 @@
 
 ## 后续维护
 
-#1158复核已PR1160合发315；武器1144 3/4、667 2/4、商店0/4、枪魂0/4、1134 1/3保。未实机，271。[历史](../history/INDEX.md) · [发行](RELEASES-LEDGER.md)。
+#1158已PR1160合发315；武器1144 3/4、667 2/4、商店0/4、枪魂0/4、1134 1/3保，未实机。[历史](../history/INDEX.md) · [发行](RELEASES-LEDGER.md)。

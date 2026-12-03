@@ -61,6 +61,7 @@ namespace Steamworks
             return key == "etgm_visibility" ? Visibility : "room";
         }
         public static int GetNumLobbyMembers(CSteamID lobby) { return 2; }
+        public static int GetLobbyMemberLimit(CSteamID lobby) { return 4; }
         public static bool DeleteLobbyData(CSteamID lobby, string key) { return false; }
         public static bool SetLobbyJoinable(CSteamID lobby, bool joinable) { return true; }
         public static void LeaveLobby(CSteamID lobby) { Left.Add(lobby.m_SteamID); Memberships.Remove(lobby.m_SteamID); }
@@ -83,7 +84,7 @@ namespace EtgMultiplayer
     {
         __PRODUCT_MEMBERS__
 
-        private enum TransportKind { None, Udp, Steam }
+        private enum TransportKind { None, Udp, Steam, Hybrid }
         private enum LinkState { Connecting, Connected }
         private const ulong HostId = 76561198000000001UL, LobbyId = 109775240000000001UL;
         private const int RecoveryFormat = 10;
@@ -108,7 +109,7 @@ namespace EtgMultiplayer
         private float helloTimer;
         private bool hosting, sessionStarted, HasManualPeer;
         private bool IsClient { get { return !hosting && HasManualPeer; } }
-        private ITransport activeTransport, udpTransport = new TransportBoundary();
+        private ITransport activeTransport, hybridHostTransport, udpTransport = new TransportBoundary();
         private TransportKind activeTransportKind = TransportKind.Udp;
         private int bindings, cancelledMembership, clearedBindings;
         private static int checks, failures;
@@ -167,6 +168,7 @@ namespace EtgMultiplayer
         private void CancelSteamMembershipRecovery() { cancelledMembership++; }
         private void ClearSteamParticipantBindings() { clearedBindings++; }
         private static string OwnSteamId() { return "76561198000000002"; }
+        private static ulong OwnSteamIdValue() { return 76561198000000002UL; }
         private bool IsActualSteamMember(string id) { return SteamMatchmaking.Memberships.Contains(LobbyId); }
         private void LeaveNetworkSession(string reason, bool notifyPeers)
         {
