@@ -52,7 +52,7 @@ public sealed partial class RealPlayProbe
             int value;
             if (!int.TryParse(Arg("-etgm-progression-floors") ?? "5", NumberStyles.Integer,
                     CultureInfo.InvariantCulture, out value)) return 5;
-            return value < 1 ? 1 : (value > 5 ? 5 : value);
+            return value < 1 ? 1 : (value > 6 ? 6 : value);
         }
     }
 
@@ -1677,16 +1677,72 @@ public sealed partial class RealPlayProbe
         progressionLegStarted = -1f;
         BossGullObserveEnd(floor);
         CheckFloorProgressionPeerFailure();
-        List<RoomHandler> exitRoute = CombatRoute(boss, data.Exit);
-        if (exitRoute.Count == 0)
-            FailFloorProgression(floor, "exit-route-missing", "native room graph has no boss->exit route");
-        // #245: WalkFullRunBossExitRoute yields WalkCombatRoom one level down; the recursive pump is
-        // what makes that grandchild timeout observable here instead of at the probe's top driver.
-        progressionLegStarted = Time.realtimeSinceStartup;
-        progressionStage = "floor " + floor + " boss egress and native departure";
-        yield return PumpProgression(WalkFullRunBossExitRoute(boss, exitRoute, floor, step),
-            "exit-route", floor);
-        progressionLegStarted = -1f;
+        List<DraGunRoomPlaceable> dragunPlaceables = boss.GetComponentsAbsoluteInRoom<DraGunRoomPlaceable>();
+        if (dragunPlaceables != null && dragunPlaceables.Count > 0)
+        {
+            float bridgeDeadline = Time.realtimeSinceStartup + 45f;
+            while (true)
+            {
+                CheckFloorProgressionPeerFailure();
+                bool bridgeReady = false;
+                for (int i = 0; i < dragunPlaceables.Count; i++)
+                {
+                    DraGunRoomPlaceable placeable = dragunPlaceables[i];
+                    if (placeable == null) continue;
+                    MovingPlatform bridge = typeof(DraGunRoomPlaceable).GetField("m_deathBridge", Hidden)
+                        .GetValue(placeable) as MovingPlatform;
+                    if (FullRunBridgeReady(placeable.DraGunKilled, bridge == null ? null : bridge.specRigidbody))
+                    {
+                        bridgeReady = true;
+                        break;
+                    }
+                }
+                if (bridgeReady) break;
+                if (Time.realtimeSinceStartup > bridgeDeadline)
+                    FailFloorProgression(floor, "dragun-bridge-timeout", "native Dragun death bridge not ready");
+                yield return null;
+            }
+            fullRunRegions = null; fullRunRollEdges.Clear();
+            fullRunGoalRoom = null; fullRunGoalReachable = null;
+            combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0;
+        }
+        if (combatPlayer != null && combatPlayer.CurrentRoom != data.Exit
+            && (combatPlayer.CurrentRoom != boss || !FullRunPositionInRoom(combatPlayer, data, boss)))
+        {
+            Vector2 bossGoal = CombatRoomGoal(boss, boss.area.UnitCenter);
+            Log("PROGRESSION-BOSS-RETURN floor=" + floor + " role=" + role + " current="
+                + (combatPlayer.CurrentRoom == null ? "null" : combatPlayer.CurrentRoom.GetRoomName())
+                + " boss=" + boss.GetRoomName() + " goal=" + bossGoal);
+            float returnUntil = Time.realtimeSinceStartup + 30f;
+            while (combatPlayer.CurrentRoom != boss || !FullRunPositionInRoom(combatPlayer, data, boss))
+            {
+                CheckFloorProgressionPeerFailure();
+                if (Time.realtimeSinceStartup >= returnUntil)
+                    FailFloorProgression(floor, "boss-return-timeout",
+                        "could not return inside defeated boss room " + boss.GetRoomName());
+                CombatTick("boss-return", bossGoal);
+                yield return null;
+            }
+            ReleaseCombatInput();
+        }
+        if (combatPlayer != null && combatPlayer.CurrentRoom == data.Exit
+            && FullRunPositionInRoom(combatPlayer, data, data.Exit))
+        {
+            Log("PROGRESSION-BOSS-ALREADY-EXIT floor=" + floor + " role=" + role);
+        }
+        else
+        {
+            List<RoomHandler> exitRoute = CombatRoute(boss, data.Exit);
+            if (exitRoute.Count == 0)
+                FailFloorProgression(floor, "exit-route-missing", "native room graph has no boss->exit route");
+            // #245: WalkFullRunBossExitRoute yields WalkCombatRoom one level down; the recursive pump is
+            // what makes that grandchild timeout observable here instead of at the probe's top driver.
+            progressionLegStarted = Time.realtimeSinceStartup;
+            progressionStage = "floor " + floor + " boss egress and native departure";
+            yield return PumpProgression(WalkFullRunBossExitRoute(boss, exitRoute, floor, step),
+                "exit-route", floor);
+            progressionLegStarted = -1f;
+        }
         CheckFloorProgressionPeerFailure();
         // Both peers stand in the native exit room before either boards: the elevator's own
         // COOP_2_PLAYER gate refuses departure until every living player is inside its trigger.
@@ -1708,14 +1764,27 @@ public sealed partial class RealPlayProbe
         else
         {
             ExitController exitDoor = FindFloorProgressionExitDoor(data);
-            if (exitDoor == null)
-                FailFloorProgression(floor, "native-exit-missing",
-                    "no ElevatorDepartureController or ExitController in data.Exit");
-            departureKind = "exit-door";
-            departureName = exitDoor.gameObject.name;
-            Log("PROGRESSION-DEPART-BEGIN floor=" + floor + " role=" + role + " kind=exit-door"
-                + " object=" + departureName);
-            yield return WalkFloorProgressionExitDoor(exitDoor, floor, deadline);
+            if (exitDoor != null)
+            {
+                departureKind = "exit-door";
+                departureName = exitDoor.gameObject.name;
+                Log("PROGRESSION-DEPART-BEGIN floor=" + floor + " role=" + role + " kind=exit-door"
+                    + " object=" + departureName);
+                yield return WalkFloorProgressionExitDoor(exitDoor, floor, deadline);
+            }
+            else
+            {
+                BulletVeilController exitVeil = SelectFullRunEndingVeil(
+                    UnityEngine.Object.FindObjectsOfType<BulletVeilController>(), data.Exit);
+                if (exitVeil == null)
+                    FailFloorProgression(floor, "native-exit-missing",
+                        "no ElevatorDepartureController, ExitController, or BulletVeilController in data.Exit");
+                departureKind = "bullet-hell";
+                departureName = exitVeil.gameObject.name;
+                Log("PROGRESSION-DEPART-BEGIN floor=" + floor + " role=" + role + " kind=bullet-hell"
+                    + " object=" + departureName);
+                yield return WalkFloorProgressionBulletHell(exitVeil, data, floor, deadline);
+            }
         }
         yield return WaitFloorProgressionChanged(floor);
         combatFloors++;
@@ -1801,6 +1870,196 @@ public sealed partial class RealPlayProbe
             combatPlayer.forcedInput = Vector2.zero;
         }
         CombatTrigger(false);
+    }
+
+    private IEnumerator WalkFloorProgressionBulletHell(BulletVeilController exitVeil, DungeonData data,
+        int floor, float deadline)
+    {
+        PixelCollider trigger = FullRunEndingTrigger(exitVeil, data.Exit);
+        if (trigger == null)
+            FailFloorProgression(floor, "bullet-hell-veil-trigger-missing",
+                "native BulletVeilController trigger missing");
+        while (!GameManager.Instance.IsLoadingLevel
+            && GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverrideState.END_TIMES)
+        {
+            CheckFloorProgressionPeerFailure();
+            if (Time.realtimeSinceStartup >= deadline)
+                FailFloorProgression(floor, "bullet-hell-veil-timeout",
+                    "native BulletVeilController not crossed");
+            CombatTick("ending-exit", FullRunEndingGoal(combatPlayer, trigger));
+            DriveFullRunEndingEntry(trigger);
+            yield return null;
+        }
+        ReleaseCombatInput();
+        while (GameManager.Instance.IsLoadingLevel
+            || GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverrideState.END_TIMES
+            || GameManager.Instance.PrimaryPlayer == null
+            || GameManager.Instance.PrimaryPlayer.IsInputOverridden
+            || UnityEngine.Object.FindObjectOfType<ArkController>() == null)
+        {
+            CheckFloorProgressionPeerFailure();
+            if (Time.realtimeSinceStartup >= deadline)
+                FailFloorProgression(floor, "endtimes-ready-timeout", "END_TIMES scene not ready");
+            yield return null;
+        }
+        combatPlayer = GameManager.Instance.PrimaryPlayer;
+        combatObstacles.Clear(); fullRunRegions = null; fullRunRollEdges.Clear();
+        fullRunGoalRoom = null; fullRunGoalReachable = null;
+        combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0;
+        File.WriteAllText(Path.Combine(root, role + "-progression-endtimes" + floor + ".ok"), "ready",
+            new UTF8Encoding(false));
+        yield return WaitFloorProgressionFiles(floor, "progression-endtimes" + floor,
+            Math.Max(150f, FloorProgressionSeconds));
+        if (role == "A")
+        {
+            HellDragZoneController zone = null;
+            foreach (HellDragZoneController candidate in UnityEngine.Object.FindObjectsOfType<HellDragZoneController>())
+            {
+                if (candidate == null || !candidate.gameObject.activeInHierarchy) continue;
+                if (candidate.specRigidbody != null && candidate.specRigidbody.enabled)
+                {
+                    zone = candidate;
+                    break;
+                }
+            }
+            if (zone == null)
+                FailFloorProgression(floor, "hell-drag-missing",
+                    "no active native HellDragZoneController in END_TIMES");
+            bool holeActive = zone.HoleObject != null && zone.HoleObject.activeInHierarchy;
+            Vector2 hellGoal = holeActive
+                ? (Vector2)zone.HoleObject.transform.position
+                : zone.specRigidbody.UnitCenter;
+            Log("PROGRESSION-HELL-DRAG floor=" + floor + " role=" + role + " goal=" + hellGoal
+                + " holeActive=" + holeActive);
+            float endingDeadline = Math.Max(deadline, Time.realtimeSinceStartup + 180f);
+            while (combatPlayer == null || combatPlayer.CurrentInputState == PlayerInputState.NoInput
+                || combatPlayer.IsInputOverridden || !combatPlayer.IsVisible)
+            {
+                CheckFloorProgressionPeerFailure();
+                if (Time.realtimeSinceStartup >= endingDeadline)
+                    FailFloorProgression(floor, "endtimes-control-timeout",
+                        "player control did not unlock in END_TIMES");
+                SuspendCombatDrive();
+                yield return null;
+            }
+            fullRunEndingEntered = true;
+            fullRunEndingHazards.Clear();
+            try
+            {
+                combatObstacles.Clear(); fullRunRegions = null; fullRunRollEdges.Clear();
+                fullRunGoalRoom = null; fullRunGoalReachable = null;
+                combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0;
+                DungeonData endData = GameManager.Instance.Dungeon != null
+                    ? GameManager.Instance.Dungeon.data
+                    : null;
+                if (endData == null)
+                    FailFloorProgression(floor, "hell-drag-data-missing",
+                        "no DungeonData in END_TIMES");
+                IntVector2 hellCell = hellGoal.ToIntVector2(VectorConversions.Floor);
+                RoomHandler endRoom = endData.GetAbsoluteRoomFromPosition(hellCell);
+                List<Vector2> hellCandidates = new List<Vector2>();
+                for (int y = hellCell.y - 6; y <= hellCell.y + 6; y++)
+                {
+                    for (int x = hellCell.x - 6; x <= hellCell.x + 6; x++)
+                    {
+                        if (!endData.CheckInBoundsAndValid(x, y)) continue;
+                        if (!FullRunWalkable(endData, x, y) || endData[x, y].isOccupied
+                            || endData.isTopWall(x, y))
+                            continue;
+                        if (endRoom != null && endData.GetAbsoluteRoomFromPosition(new IntVector2(x, y)) != endRoom)
+                            continue;
+                        hellCandidates.Add(new Vector2(x + 0.5f, y + 0.5f));
+                    }
+                }
+                if (hellCandidates.Count == 0)
+                    FailFloorProgression(floor, "hell-drag-candidates-missing",
+                        "no walkable cells near HellDragZoneController at " + hellGoal);
+                hellCandidates.Sort(delegate(Vector2 a, Vector2 b)
+                {
+                    float da = Vector2.Distance(a, hellGoal);
+                    float db = Vector2.Distance(b, hellGoal);
+                    bool aOutside = da >= 2.7f;
+                    bool bOutside = db >= 2.7f;
+                    if (aOutside != bOutside) return aOutside ? -1 : 1;
+                    return da.CompareTo(db);
+                });
+                Log("PROGRESSION-HELL-DRAG-ROUTE floor=" + floor + " candidates=" + hellCandidates.Count
+                    + " first=" + hellCandidates[0]);
+                yield return SelectFullRunWalkCandidate(hellCandidates, endRoom, endingDeadline);
+                List<Vector2> hellPath = new List<Vector2>();
+                int hellPathIndex = 0;
+                float hellRepathAt = 0f;
+                float traceAt = 0f;
+                while (!GameManager.Instance.IsLoadingLevel
+                    && Field<int>("hostFloorCounter") == floor)
+                {
+                    CheckFloorProgressionPeerFailure();
+                    if (Time.realtimeSinceStartup >= endingDeadline)
+                        FailFloorProgression(floor, "hell-drag-timeout",
+                            "native HellDragZoneController did not trigger");
+                    if (combatPlayer == null || combatPlayer.CurrentInputState == PlayerInputState.NoInput
+                        || combatPlayer.IsInputOverridden || !combatPlayer.IsVisible)
+                    {
+                        if (combatPlayer != null && Time.realtimeSinceStartup >= traceAt)
+                        {
+                            traceAt = Time.realtimeSinceStartup + 2f;
+                            Log("PROGRESSION-HELL-DRAG-WAIT floor=" + floor + " here=" + combatPlayer.CenterPosition
+                                + " goal=" + hellGoal + " dist="
+                                + Vector2.Distance(combatPlayer.CenterPosition, hellGoal).ToString("0.00", CultureInfo.InvariantCulture)
+                                + " inputState=" + combatPlayer.CurrentInputState
+                                + " override=" + combatPlayer.IsInputOverridden
+                                + " visible=" + combatPlayer.IsVisible
+                                + " path=" + hellPathIndex + "/" + hellPath.Count);
+                        }
+                        SuspendCombatDrive();
+                        yield return null;
+                        continue;
+                    }
+                    Vector2 here = combatPlayer.CenterPosition;
+                    combatPathStart = here.ToIntVector2(VectorConversions.Floor);
+                    if (Time.realtimeSinceStartup >= hellRepathAt || hellPathIndex >= hellPath.Count)
+                    {
+                        hellRepathAt = Time.realtimeSinceStartup + 1f;
+                        hellPath.Clear();
+                        hellPathIndex = 0;
+                        if (Pathfinding.Pathfinder.HasInstance)
+                        {
+                            Pathfinding.Path path = FullRunFindPath(here, hellGoal, true);
+                            if (path != null)
+                                foreach (IntVector2 cell in path.Positions)
+                                    hellPath.Add(Pathfinding.Pathfinder.GetClearanceOffset(cell, path.Clearance));
+                        }
+                        hellPath.Add(hellGoal);
+                    }
+                    while (hellPathIndex < hellPath.Count - 1
+                        && Vector2.Distance(here, hellPath[hellPathIndex]) <= 0.6f)
+                        hellPathIndex++;
+                    Vector2 stepTarget = hellPathIndex < hellPath.Count ? hellPath[hellPathIndex] : hellGoal;
+                    Vector2 delta = stepTarget - here;
+                    combatPlayer.usingForcedInput = true;
+                    combatPlayer.forcedInput = delta.sqrMagnitude > 0.01f ? delta.normalized : Vector2.zero;
+                    CombatTrigger(false);
+                    if (Time.realtimeSinceStartup >= traceAt)
+                    {
+                        traceAt = Time.realtimeSinceStartup + 2f;
+                        Log("PROGRESSION-HELL-DRAG-WAIT floor=" + floor + " here=" + here
+                            + " goal=" + hellGoal + " dist="
+                            + Vector2.Distance(here, hellGoal).ToString("0.00", CultureInfo.InvariantCulture)
+                            + " inputState=" + combatPlayer.CurrentInputState
+                            + " override=" + combatPlayer.IsInputOverridden
+                            + " visible=" + combatPlayer.IsVisible
+                            + " path=" + hellPathIndex + "/" + hellPath.Count
+                            + " forced=" + combatPlayer.forcedInput);
+                    }
+                    yield return null;
+                }
+            }
+            finally
+            {
+                fullRunEndingEntered = false;
+                ReleaseCombatInput();
+            }
+        }
     }
 
     private IEnumerator WaitFloorProgressionChanged(int floor)
