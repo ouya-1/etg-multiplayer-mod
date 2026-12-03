@@ -203,6 +203,12 @@ public sealed partial class RealPlayProbe
             postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveCombatEnemyShot"));
         if (FullRunMode)
         {
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "TryAcquireSharedEquipment"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "FullRunPedestalEquipmentPostfix"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "CommitHostPickup"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "FullRunPedestalHostPostfix"));
+            hooks.Patch(AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "FinishClientPickupOutcome"),
+                postfix: new HarmonyMethod(typeof(RealPlayProbe), "FullRunPedestalClientPostfix"));
             foreach (Type[] args in new Type[][] { Type.EmptyTypes, new Type[] { typeof(Vector2) } })
                 hooks.Patch(AccessTools.Method(typeof(MinorBreakable), "Break", args),
                     postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunBarrelBreak"));
@@ -2645,6 +2651,7 @@ public sealed partial class RealPlayProbe
     private string RecordCombatEvidence(string result)
     {
         if (!NativeCombatMode) return result;
+        if (FullRunMode) ClearFullRunPedestalObservation();
         ReleaseCombatInput();
         if (combatTrace != null) { combatTrace.Dispose(); combatTrace = null; }
         // The floor-progression entry publishes its own per-floor receipt and pass/fail verdict;
