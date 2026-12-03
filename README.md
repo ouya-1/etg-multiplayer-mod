@@ -4,13 +4,13 @@
 
 ## 最新下载
 
-[v0.388.7 正式发布 · 2026-12-03](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.388.7)。**联机的所有玩家都要用 0.388.7**（兼容代 **`388`**、玩法内包字节 **`255`**）；兼容代仍为 `388`，原生网络桥接为 **ABI 5（`2026120301`）**（与 `0.388.5`/`0.388.6` 相同）。
+[v0.388.8 正式发布 · 2026-12-03](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.388.8)。**联机的所有玩家都要用 0.388.8**（兼容代 **`388`**、玩法内包字节 **`255`**）；兼容代仍为 `388`，原生网络桥接为 **ABI 5（`2026120301`）**（与 `0.388.5`/`0.388.6`/`0.388.7` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.7/EtG-Multiplayer-v0.388.7-full-20261203.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.7/EtG-Multiplayer-v0.388.7.zip)。退出游戏，如从 **`v0.388.4` 或更早版本升级**，**务必把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起替换到 `BepInEx/plugins/`**——千万不要只换 DLL（原生桥已于 `v0.388.5` 升级至 **`2026120301`**，不换 `etgm_native/` 会被旧桥检查拦住，无需替换外部加载器）；从 `v0.388.5`/`v0.388.6` 升级可同样覆盖更新。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.8/EtG-Multiplayer-v0.388.8-full-20261203.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.8/EtG-Multiplayer-v0.388.8.zip)。退出游戏，如从 **`v0.388.4` 或更早版本升级**，**务必把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起替换到 `BepInEx/plugins/`**——千万不要只换 DLL（原生桥已于 `v0.388.5` 升级至 **`2026120301`**，不换 `etgm_native/` 会被旧桥检查拦住，无需替换外部加载器）；从 `v0.388.5`/`v0.388.6`/`v0.388.7` 升级可同样覆盖更新。
 
-[本版大白话说明](docs/current/RELEASE-v0.388.7.md)（[上一版 v0.388.6 说明](docs/current/RELEASE-v0.388.6.md)）介绍了这次 **`v0.388.7`** 的四批次定向性能优化（`#2111`–`#2116` / PR `#2113`、`#2114`、`#2117`、`#2118`）：
-- **普通房无 Boss 空转治理 + 收包尖峰清零 + 战斗收发缓冲复用 + Goop 第 2 批强类型去反射**：去掉了无 Boss 房间里 `LichIntroDoer` / `DraGun` / `BossStatueController` 等每帧全图扫描、音频所有者 O(N²) 查表、敌怪循环里反复扫 `Camera.main` 和 `EnemyDatabase.GetOrLoadByGuid`；把 `0x11`/`0x1A` 死亡视觉演出（保持立即关碰撞）、未命中索引的环境破坏重放和 `0x01` 零延迟弹壳移出收包热点并预热尸块 Shader；为 12 类高频同步包开启零拷贝借用并池化主机弹丸记录、复用快照/姿态/射击与网格缓冲；把 `EtgMultiplayerGoopNativeAdapter` 及敌怪状态/尸体/弹丸拖尾热路径改成 Publicized 强类型直接访问（Mono.Cecil 实测 47 个目标方法全为 `reflect_ops=0`、`IDictionary_ops=0`、`IntVector2_box=0`）。同机双开 3,120 帧战斗实测对比 `v0.388.6`（零异常、零残留 `EtG.exe`）：主机 `plugin` 总耗时降 **38%–45%**（`combat` 降 **65%–67%**，`bossPresentation` 降 **89%–90%**，`ghostParts.enemies` 降 **52%–56%**，`midKB/f` 中位数 `7.1 → 6.3`）；客机 `plugin` 降 **22.7%**（`net` 降 **53.6%**），`bossPresentation`/`telegraphs`/`0x2C`/`0x01` 尖峰均压降 **94%–98%**，战斗期 `0x11`/`0x1A` 慢包清零，`RECV-SLOW` 由 18 条降至 2 条，`pumpHardStop` 由 32 降至 13（稳态战斗期 0 新增），`FRAME-STATS` p99 由 `19.45ms` 降至 `18.16ms`。
+[本版大白话说明](docs/current/RELEASE-v0.388.8.md)（[上一版 v0.388.7 说明](docs/current/RELEASE-v0.388.7.md)）介绍了 **`v0.388.8`** 的稳定性、收包帧预算与全 6 层实机修复：
+- **Batch E 收包预算与矿洞油灯 + `_Rooms` 隐藏房锁索引 + 第 6 层 Bullet Hell 通关与移动平台清理**：把敌怪副本生成/冷却、Boss 灯光、死亡与爆炸表现移出收包热点并控制单帧预算；区分矿洞油灯的水光束熄灯与实体弹行为，补全冷原型清敌见证与 Goop 重放队列收敛（Mono.Cecil 对照 23 个 Goop 方法无新增反射与装箱）。修复增量 `_Rooms` 隐藏房场景 `InteractableLock` 漏编索引问题（双开 Abbey 实机通过 Oubliette 23 房与 Blobulord，下水道双锁 0 `unresolved=1`）。修复主客机切换进第 6 层（`tt_bullethell`）时客户端玩家 `SupportingPlatforms` 残留已销毁移动平台触发 `HandlePitChecks` `NullReferenceException` 的问题；同机双开完成 1–6 层（`Castle -> Forge -> EndTimes -> Bullet Hell`）实机全通（双端指纹、布局哈希与 Goop 检查点完全一致，0 异常，0 `unresolved=1`）。
 
 ## 默认 Steam Sockets 使用说明（v0.383.0 起）
 
