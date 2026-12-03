@@ -62,7 +62,7 @@ switch($Mutation) {
     BreakGoop { $from='binding.minor.goopsOnBreak = false;';$to='';$expected='FAIL: delayed break cannot produce duplicate gameplay goop' }
     GenericBreakPosition { $from='PositionKickable(binding, new Vector3(position.x, position.y, snapshot.value.Z));';$to='';$expected='FAIL: generic break arriving first uses authoritative final position' }
     ReplayBudget { $from='budget = 16;';$to='budget = 17;';$expected='FAIL: client replay obeys sixteen-operation frame budget' }
-    PendingAck { $from='ledger.Admit(txn, fireplace || kickable || torch';$to='ledger.Admit(txn, kickable ? EnvironmentAckApplied : fireplace || kickable || torch';$expected='FAIL: pending duplicate not acknowledged as executed' }
+    PendingAck { $from='ledger.Admit(txn, EnvironmentAckBusy);';$to='ledger.Admit(txn, EnvironmentAckApplied);';$expected='FAIL: pending duplicate not acknowledged as executed' }
     QueueDispatch { $from='byte answer = ApplyKickableRequest(request.packet, request.slot);';$to='byte answer = EnvironmentAckApplied;';$expected='FAIL: queue uses native kick dispatcher' }
     QueueEpoch { $from='request.epoch != sessionEpoch';$to='false';$expected='FAIL: queued identity rejected epoch' }
     QueueFloor { $from='request.floor != hostFloorCounter';$to='false';$expected='FAIL: queued identity rejected floor' }

@@ -183,14 +183,19 @@ namespace EtgMultiplayer
         }
         private static bool IsEnvironmentDirection(byte direction) { return direction < 4; }
         private bool IsChestCarrySourceTerminal(int id) { return false; }
-        private bool OpenChestForClient(int id, Vector2 position) { throw new NotSupportedException(); }
+        private byte OpenChestForClient(int id, Vector2 position) { throw new NotSupportedException(); }
         private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
         private bool TrySpawnFoldingTable(object spawn) { throw new NotSupportedException(); }
         private bool TryReplayChestOpen(int id, Vector2 position) { throw new NotSupportedException(); }
         private bool TryReplayChestCarrySource(int id, Vector2 position) { throw new NotSupportedException(); }
-        private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }
+        private byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }
         private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position) { throw new NotSupportedException(); }
-        private void ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { throw new NotSupportedException("Missing/terminal host lookup boundary"); }
+        private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { throw new NotSupportedException("Missing/terminal host lookup boundary"); }
+        private const byte EnvironmentLedgerRetryable = 5;
+        private void SettleChestKey(uint txn, byte status) { }
+        private bool HasChestKeyEscrow(uint txn) { return false; }
+        private void CancelUnsentChestKeys(float now) { }
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
         private void HandleCursePotRequest(byte[] packet, Peer connection) { throw new NotSupportedException(); }
         private void HandleCursePotState(byte[] packet) { throw new NotSupportedException(); }
         private void HandleCrestDoorState(byte[] packet) { throw new NotSupportedException(); }

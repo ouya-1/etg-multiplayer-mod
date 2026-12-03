@@ -317,7 +317,7 @@ public sealed class Chest : MonoBehaviour
     public bool IsLocked;
     public bool IsLockBroken;
     public bool IsGlitched;
-    public bool IsBroken;
+    public bool IsBroken, IsSealed;
     public bool IsTruthChest { get { return false; } }
     public SpecialChestIdentifier ChestIdentifier;
     public tk2dSpriteAnimator[] SubAnimators;
@@ -763,7 +763,7 @@ namespace EtgMultiplayer
         internal void FxUpdateMode() { UpdateCoopChestMode(); }
         internal void FxFreeze(byte kind, Component component) { FreezeEnvironmentId(kind, component); }
         internal int FxComputeId(byte kind, Component component) { return ComputeEnvironmentId(kind, component); }
-        internal bool FxOpenChest(int id, Vector2 position) { return OpenChestForClient(id, position); }
+        internal bool FxOpenChest(int id, Vector2 position) { return OpenChestForClient(id, position) == EnvironmentAckApplied; }
         internal bool FxTryReplayChest(int id, Vector2 position) { return TryReplayChestOpen(id, position); }
         internal void FxHandleEnvironment(byte[] packet) { HandleEnvironmentState(packet); }
         internal void FxSeedEnvironmentState(int id, byte kind, uint revision, Vector2 position,
