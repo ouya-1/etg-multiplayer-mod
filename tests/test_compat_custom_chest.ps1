@@ -25,9 +25,9 @@ $wiringPresent = $envText.Contains('NotifyCustomChestOpenChanged') `
     -and $envText.Contains('HandleCustomChestVisualState') `
     -and $envText.Contains('RepublishCustomChestVisuals') `
     -and $envText.Contains('ClearCustomChestVisuals')
-$compatRevUnchanged = $protoText.Contains('CompatibilityRevision = 386;')
+$compatRevUnchanged = $protoText.Contains('CompatibilityRevision = 388;')
 
-"MODE=offline-csharp5-clr; source=$src; has_product=$hasProduct; wiring_present=$wiringPresent; compat_rev_386=$compatRevUnchanged; output=$out"
+"MODE=offline-csharp5-clr; source=$src; has_product=$hasProduct; wiring_present=$wiringPresent; compat_rev_388=$compatRevUnchanged; output=$out"
 
 try {
     if (-not $hasProduct -or -not $wiringPresent) {

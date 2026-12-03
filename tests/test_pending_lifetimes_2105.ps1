@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$OutputDirectory)
+param([string]$OutputDirectory, [ValidateSet('', 'cold-full-only')][string]$NegativeControl = '')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $run = New-OfflineFixture $OutputDirectory 'etgm-pending2105-'
@@ -58,6 +58,12 @@ $ack = @((Select-Member $mod 'HandleWorldPacket').DescendantNodes() | Where-Obje
 if ($settlement.Count -ne 1 -or $ack.Count -ne 1) { throw 'Product settlement or ACK branch missing' }
 $parts += 'private void TickClientSettlement(float dt) ' + $settlement[0].Statement.ToString()
 $parts += 'private void AcceptContactAck(byte[] data) { ' + $ack[0].Statement.ToString() + ' }'
+if ($NegativeControl -eq 'cold-full-only') {
+    $pattern = '\(full \|\| \(data\[EtgMultiplayerHeartStorageWire.StorageRecordsOffset\] == mySlot\s*&& coldHeartWithdrawals.Count > 0\)\)'
+    $matched = @($parts | Where-Object { $_ -match $pattern })
+    if ($matched.Count -ne 1) { throw 'Cold recovery mutation target missing' }
+    $parts = @($parts | ForEach-Object { $_ -replace $pattern, 'full' })
+}
 $compiled = Join-Path $run.Scratch 'Product.cs'
 $exe = Join-Path $run.Scratch 'PendingLifetimes.exe'
 [IO.File]::WriteAllText($compiled, "using System; using System.Collections.Generic; namespace EtgMultiplayer { internal partial class EtgMultiplayerPlugin {`n" + ($parts -join "`n") + "`n} }")
@@ -69,5 +75,5 @@ $result = Invoke-OfflineFixtureProcess $run $compiler @('-nologo', '-utf8output'
 if ($result.ExitCode -ne 0) { throw $result.Text }
 $result = Invoke-OfflineFixtureProcess $run $exe @() 'test'
 Write-Output $result.Text
-if ($result.ExitCode -ne 0) { throw 'B5 lifecycle fixture failed.' }
 Remove-OfflineFixtureScratch $run
+if ($result.ExitCode -ne 0) { throw 'B5 lifecycle fixture failed.' }
