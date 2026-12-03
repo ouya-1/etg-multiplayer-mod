@@ -17,18 +17,23 @@ public partial class EtgMultiplayerPlugin
     private readonly Dictionary<int, BossAssembly> bossAssemblies = new Dictionary<int, BossAssembly>();
     private readonly List<BossAssembly> scratchBossAssemblySnapshot = new List<BossAssembly>();
     private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
-    private readonly HashSet<int> down = new HashSet<int>();
+    private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
+    private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+    private PlayerController cookieRevivingPlayer, heroSacrificePlayer;
+    private sealed class CoopLife { public int deaths; public byte reason; public bool downed; }
+    private sealed class PlayerVitals { public byte flags; public Vector2 hitboxOffset; }
     private Component availableIntro = new GenericIntroDoer();
 
     private bool CanCreateEnemyDummies() { return scenesReady; }
-    private bool IsCoopDown(int slot) { return down.Contains(slot); }
-    private bool CoopSlotConnected(int slot) { return slot == 0 || (slot == 1 && peers.Count != 0); }
-    private bool TryCoopPosition(int slot, out Vector2 position)
+    private void SetDown(int slot, bool value)
     {
-        position = slot == 0 ? (Vector2)GameManager.Instance.PrimaryPlayer.transform.position : remotePlayers[slot].netPos;
-        return true;
+        coopLives[slot] = new CoopLife { deaths = 1, downed = value };
     }
-    private BossAssembly GetBossAssembly(RoomHandler room) { return null; }
+    private BossAssembly GetBossAssembly(RoomHandler room)
+    {
+        BossAssembly gate;
+        return bossAssemblies.TryGetValue(NetworkRoomKey(room.area.basePosition), out gate) ? gate : null;
+    }
     private static bool PrepareBossLanding(BossAssembly gate) { return true; }
     private Component FindAssembledBossIntro(RoomHandler room) { return availableIntro; }
     private bool IsFinite(float value) { return !float.IsInfinity(value) && !float.IsNaN(value); }
@@ -46,6 +51,7 @@ public partial class EtgMultiplayerPlugin
         GameManager.Instance = new GameManager();
         Time.unscaledTime = 10f;
         BossAssembly gate = Gate(101, 0, 0);
+        gate.room.area.basePosition.x = gate.key;
         gate.bound = true;
         GameManager.Instance.Dungeon.data.room = gate.room;
         GameManager.Instance.PrimaryPlayer.CurrentRoom = new RoomHandler();
@@ -55,10 +61,6 @@ public partial class EtgMultiplayerPlugin
         remotePlayers[1] = remote;
         gate.identities[1] = remote.participantId;
         bossAssemblies.Add(gate.key, gate);
-        down.Add(1);
-        TickBossAssemblies(0f);
-        Check(gate.phase == 0 && gate.present == 1 && gate.required == 2, "phase zero still requires living connected party");
-        down.Clear();
         TickBossAssemblies(0f);
         Check(gate.phase == 1 && gate.token != 0 && gate.boardingDeadline == 17f, "actual gather starts the seven-second boarding deadline");
         Check(GameManager.Instance.PrimaryPlayer.locks.Contains("etgm-boss-assembly"), "pending native arrival owns input lock");
@@ -74,7 +76,7 @@ public partial class EtgMultiplayerPlugin
             Peer remote;
             BossAssembly gate = host.ArmHostBoss(out remote);
             uint token = gate.token;
-            if (state == 0) host.down.Add(1);
+            if (state == 0) host.SetDown(1, true);
             if (state == 1) remote.recoveryRequired = true;
             if (state == 2) remote.hostResumeRequired = true;
             if (state == 3) remote.transportRecoveryPending = true;
@@ -94,6 +96,7 @@ public partial class EtgMultiplayerPlugin
         BossAssembly pending = timeout.ArmHostBoss(out ignored);
         uint expiredToken = pending.token;
         Time.unscaledTime = 16.99f;
+        ignored.lastPacketTime = Time.unscaledTime;
         timeout.TickBossAssemblies(0f);
         Check(pending.phase == 1 && timeout.localBossBoardingKey == pending.key, "healthy missing ACK still waits before deadline");
         timeout.scenesReady = false;

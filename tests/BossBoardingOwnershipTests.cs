@@ -10,6 +10,7 @@ public struct Vector2
     public static Vector2 zero { get { return new Vector2(); } }
     public float sqrMagnitude { get { return x * x + y * y; } }
     public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+    public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
     public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
     public IntVector2 ToIntVector2(VectorConversions ignored) { return new IntVector2(); }
 }
@@ -19,31 +20,70 @@ public struct Vector3
     public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
     public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
 }
-public struct IntVector2 { }
+public struct IntVector2 { public int x; }
 public enum VectorConversions { Floor }
 public enum CellType { FLOOR, PIT }
 public sealed class Cell { public CellType type = CellType.FLOOR; }
 public sealed class RoomHandler
 {
+    public readonly RoomArea area = new RoomArea();
+    public enum VisibilityStatus { CURRENT }
     public BossTriggerZone[] bossTriggerZones;
     public bool IsSealed;
     public string GetRoomName() { return "fixture-room"; }
 }
+public sealed class RoomArea
+{
+    public IntVector2 basePosition;
+    public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.BOSS;
+}
+public static class PrototypeDungeonRoom { public enum RoomCategory { BOSS } }
 public class Component
 {
     public string name = "fixture-intro";
     public int starts;
-    public T GetComponent<T>() where T : class { return null; }
+    public readonly Dictionary<Type, object> components = new Dictionary<Type, object>();
+    public T GetComponent<T>() where T : class
+    {
+        object value;
+        return components.TryGetValue(typeof(T), out value) ? value as T : null;
+    }
 }
-public class AIActor { }
+public class AIActor : Component
+{
+    public RoomHandler ParentRoom;
+    public bool IsGone;
+    public readonly HealthHaver healthHaver = new HealthHaver();
+    public int GetInstanceID() { return 1; }
+}
+public class HealthHaver { public bool IsDead; }
 public class GenericIntroDoer : Component
 {
-    public enum TriggerType { BossTriggerZone }
+    public enum TriggerType { BossTriggerZone, PlayerEnteredRoom }
     public TriggerType triggerType;
-    public void TriggerSequence(PlayerController player) { starts++; }
+    public int skips;
+    public bool m_isRunning, m_hasTriggeredWalkIn;
+    public void SkipWalkIn() { skips++; m_hasTriggeredWalkIn = true; }
+    public void TriggerSequence(PlayerController player)
+    {
+        if (player == null) throw new Exception("FAIL: null primary intro player");
+        starts++;
+    }
 }
 public class GatlingGullIntroDoer : Component { public void TriggerSequence(PlayerController player) { starts++; } }
-public class BossTriggerZone { public RoomHandler ParentRoom; public bool HasTriggered; }
+public class SpecificIntroDoer { public bool IsIntroFinished; }
+public class HelicopterIntroDoer { }
+public class MetalGearRatIntroDoer { }
+public class MegalichIntroDoer { }
+public class InfinilichIntroDoer { }
+public class AdvancedDraGunIntroDoer { }
+public class ObjectVisibilityManager { public void ChangeToVisibility(RoomHandler.VisibilityStatus status) { } }
+public class BossTriggerZone
+{
+    public RoomHandler ParentRoom;
+    public bool HasTriggered;
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+}
 public class DungeonDoorController
 {
     public sealed class DoorObject { public bool activeInHierarchy = true; }
@@ -73,14 +113,22 @@ public class CameraController
     public Vector3 OverridePosition;
     public readonly Transform transform = new Transform();
 }
-public sealed class Body { public Vector2 Velocity; }
+public enum ColliderType { HitBox }
+public sealed class SpeculativeRigidbody
+{
+    public Vector2 Velocity, UnitCenter, UnitBottomLeft, UnitTopRight;
+    public Transform transform;
+    public Vector2 GetUnitCenter(ColliderType type) { return transform == null ? UnitCenter : (Vector2)transform.position; }
+}
 public sealed class PlayerController
 {
     public RoomHandler CurrentRoom;
+    public bool IsGhost;
     public readonly Transform transform = new Transform();
-    public readonly Body specRigidbody = new Body();
+    public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly HashSet<string> locks = new HashSet<string>();
     public int warps;
+    public PlayerController() { specRigidbody.transform = transform; }
     public void SetInputOverride(string key) { locks.Add(key); }
     public void ClearInputOverride(string key) { locks.Remove(key); }
     public void WarpToPoint(Vector2 point, bool unused, bool unused2) { transform.position = point; warps++; }
@@ -90,7 +138,7 @@ public sealed class GameManager
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public readonly Dungeon Dungeon = new Dungeon();
-    public readonly PlayerController PrimaryPlayer = new PlayerController();
+    public PlayerController PrimaryPlayer = new PlayerController();
     public CameraController MainCameraController;
     public bool IsPaused, IsLoadingLevel, PreventPausing;
 }
@@ -101,7 +149,7 @@ public partial class EtgMultiplayerPlugin
     private bool IsClient, localDowned, applyingBossBoarding;
     private bool ClientRecoveryBlocked;
     private bool ready = true;
-    private int mySlot, localBossBoardingKey, hostFloorCounter = 1;
+    private int mySlot, localBossBoardingKey, hostFloorCounter = 1, myFloor = 1;
     private long bossBoardingsApplied;
     private Guid participantId = Guid.NewGuid();
     private object manualPeer;
@@ -116,7 +164,7 @@ public partial class EtgMultiplayerPlugin
     }
     private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
     private readonly List<byte[]> sent = new List<byte[]>();
-    private bool LocalVitalsReady() { return ready; }
+    private bool LocalVitalsReady() { return ready && GameManager.Instance.PrimaryPlayer != null; }
     private static byte[] BuildPickupControl(byte type, int key)
     {
         byte[] packet = new byte[16];
@@ -222,6 +270,7 @@ public partial class EtgMultiplayerPlugin
             Guards();
 #if BOARDING_DEADLINE
             BossSoftlockCases();
+            H1BossCases();
 #endif
             Console.WriteLine("PASS " + checks + " boarding ownership checks; nativeUnityExecution=false");
             return 0;

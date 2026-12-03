@@ -663,7 +663,8 @@ namespace EtgMultiplayer
 
         private void ActivateRemoteBossZone(int slot, RoomHandler room)
         {
-            if (room == null || GameManager.Instance.PreventPausing || BossAssemblyHolding(room)) return;
+            if (room == null || GameManager.Instance.PreventPausing || BossAssemblyHolding(room)
+                || IsBossIntroPending(room)) return;
             SpeculativeRigidbody target;
             if (!remoteTargetBodies.TryGetValue(slot, out target) || target == null) return;
             Vector2 position = target.UnitCenter;

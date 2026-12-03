@@ -5,11 +5,14 @@ $project=Split-Path -Parent $PSScriptRoot
 $out=Join-Path $project ('build/boss-boarding-ownership-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs=Join-Path $out 'inputs'
 $null=New-Item -ItemType Directory -Path $inputs -Force
-$paths=@((Join-Path $project 'src/EtgMultiplayerBossAssembly.cs'),(Join-Path $PSScriptRoot 'BossBoardingOwnershipTests.cs'),$PSCommandPath)
+$paths=@((Join-Path $project 'src/EtgMultiplayerBossAssembly.cs'),
+    (Join-Path $project 'src/EtgMultiplayerLifecycle.cs'),(Join-Path $project 'src/EtgMultiplayerRooms.cs'),
+    (Join-Path $PSScriptRoot 'BossBoardingOwnershipTests.cs'),(Join-Path $PSScriptRoot 'BossAssemblySoftlockTests.cs'),
+    (Join-Path $PSScriptRoot 'H1BossTests.cs'),$PSCommandPath)
 $manifest=@(foreach($path in $paths){
     $snapshot=Join-Path $inputs (Split-Path $path -Leaf)
     Copy-Item -LiteralPath $path -Destination $snapshot
-    [pscustomobject]@{source=$path;snapshot=$snapshot;sha256=(Get-FileHash -LiteralPath $snapshot).Hash}
+    [pscustomobject]@{source=$path;snapshot=$snapshot}
 })
 function Extract([string]$text) {
     $parts=@('using System; public partial class EtgMultiplayerPlugin {')
@@ -17,8 +20,9 @@ function Extract([string]$text) {
     if($text.Contains('private void TickBossBoardingCommit(')) {
         $names+=@('ReleaseBossBoarding','BossBoardingSlotEligible','TickBossBoardingCommit','CommitBossBoarding',
             'TickBossAssemblies','EvaluateBossAssembly','StartAssembledBossIntro','BuildBossAssemblyPacket',
-            'HandleBossAssembly','HandleBossAssemblyAck','ClearBossAssemblies','BossGateDoorSealed')
-        foreach($constant in 'BossBoardingTimeout','BossAssemblyPacketSize') {
+            'HandleBossAssembly','HandleBossAssemblyAck','ClearBossAssemblies','BossGateDoorSealed',
+            'BossAssemblyHasLivingArrival','IsBossIntroPending','BossAssemblyHolding')
+        foreach($constant in 'BossBoardingTimeout','BossAssemblyPacketSize','BossAssemblyPositionGrace') {
             $value=[regex]::Match($text,"(?m)^        private const [^=]+\b$constant = [^;]+;")
             if(-not $value.Success){throw "Missing constant: $constant"}
             $parts+=$value.Value
@@ -31,7 +35,19 @@ function Extract([string]$text) {
     }
     $gate=[regex]::Match($text,'(?ms)^        private sealed class BossAssembly\s*\{.*?^        \}')
     if(-not $gate.Success){throw 'Missing product BossAssembly'}
-    $parts+=$gate.Value,'}'
+    $parts+=$gate.Value
+    if($names -contains 'BossAssemblyHasLivingArrival') {
+        $life=Get-Content -LiteralPath (Join-Path $inputs 'EtgMultiplayerLifecycle.cs') -Raw
+        foreach($name in 'IsCoopDown','CoopSlotConnected','TryCoopPosition') {
+            $match=[regex]::Match($life,'(?ms)^        private [^\r\n]*\b'+$name+'\([^\r\n]*\).*?^        \}')
+            if(-not $match.Success){throw "Missing lifecycle member: $name"}
+            $parts+=$match.Value
+        }
+        $parts+=[regex]::Match($life,'(?m)^        private const byte LifeReasonMidRunWait = [^;]+;').Value
+        $rooms=Get-Content -LiteralPath (Join-Path $inputs 'EtgMultiplayerRooms.cs') -Raw
+        $parts+=[regex]::Match($rooms,'(?ms)^        private void ActivateRemoteBossZone\([^\r\n]*\).*?^        \}').Value
+    }
+    $parts+='}'
     return $parts -join "`r`n"
 }
 $compiler="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -41,7 +57,8 @@ function Run([string]$name,[string]$text,[string]$failure='') {
     $exe=Join-Path $out "$name.exe"
     $extra=@()
     if($text.Contains('private void TickBossBoardingCommit(')) {
-        $extra=@('-define:BOARDING_DEADLINE',(Join-Path $PSScriptRoot 'BossAssemblySoftlockTests.cs'))
+        $extra=@('-define:BOARDING_DEADLINE',(Join-Path $inputs 'BossAssemblySoftlockTests.cs'),
+            (Join-Path $inputs 'H1BossTests.cs'))
     }
     $compile=@(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $source (Join-Path $inputs 'BossBoardingOwnershipTests.cs') @extra 2>&1)
     $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.log")
@@ -59,7 +76,7 @@ if($BeforeSource){
     $path=(Resolve-Path -LiteralPath $BeforeSource).Path
     $snapshot=Join-Path $inputs 'BeforeBossAssembly.cs'
     Copy-Item -LiteralPath $path -Destination $snapshot
-    $manifest += [pscustomobject]@{source=$path;snapshot=$snapshot;sha256=(Get-FileHash -LiteralPath $snapshot).Hash}
+    $manifest += [pscustomobject]@{source=$path;snapshot=$snapshot}
     $null=Run 'before' (Extract (Get-Content -LiteralPath $snapshot -Raw)) 'completed room cannot release pending room lock'
 }
 $count=0
@@ -75,12 +92,33 @@ if($Mutations){
         @('NoDeadline','Time.unscaledTime >= gate.boardingDeadline','false'),
         @('Recovery','!peer.recoveryRequired && !peer.hostResumeRequired','true'),
         @('LateRelease','if (gate.phase == 2) ReleaseBossBoarding(gate);','if (gate.phase == 2 && !localDowned) ReleaseBossBoarding(gate);'),
-        @('PhaseZero','!IsCoopDown(slot) && TryCoopPosition(slot, out point)','TryCoopPosition(slot, out point)'),
+        @('PhaseZero','!CoopSlotConnected(slot) || IsCoopDown(slot)','!CoopSlotConnected(slot)',
+            'H1 BUG19 downed peer is outside gather denominator'),
+        @('MidRunWait','life.deaths > 0 || life.reason == LifeReasonMidRunWait','life.deaths > 0',
+            'H1 BUG19 zero-death midrun wait cannot block gathering'),
+        @('NoPositionGrace','now + BossAssemblyPositionGrace','now',
+            'H1 BUG19 missing living position gets grace'),
+        @('NoPositionExpiry','if (now >= deadline) continue;','',
+            'H1 BUG19 missing living peer expires only after full grace'),
+        @('NoPositionReset','if (hasPosition) gate.SetPositionDeadline(slot, 0f);','if (hasPosition) {}',
+            'H1 BUG19 a fresh loss receives a fresh grace deadline'),
+        @('HostOnlyIntro','if (gate.phase == 1 ? !BossBoardingSlotEligible(gate, slot) : IsCoopDown(slot)) continue;',
+            'if (slot != 0 || !BossBoardingSlotEligible(gate, slot)) continue;',
+            'H1 BUG21 living remote launches intro without host in room'),
+        @('TerminalRosterOnly','if (gate.phase == 1 ? !BossBoardingSlotEligible(gate, slot) : IsCoopDown(slot)) continue;',
+            'if (!BossBoardingSlotEligible(gate, slot)) continue;',
+            'H1 BUG21 fresh remote outside original mask resumes'),
+        @('MissingPrimary','!gm.IsPaused && gm.PrimaryPlayer != null && BossAssemblyHasLivingArrival(gate)',
+            '!gm.IsPaused && BossAssemblyHasLivingArrival(gate)', 'FAIL: null primary intro player'),
+        @('WalkIn','zoneIntro.SkipWalkIn();','', 'H1 BUG21 Generic intro skips WalkIn'),
+        @('RemotePending','|| IsBossIntroPending(room)','', 'H1 BUG21 pending intro prevents remote trigger pollution'),
         @('StaleSequence','unchecked((int)(sequence - gate.sequence)) <= 0','false')
     )
     foreach($case in $cases){
         if(-not $methods.Contains($case[1])){throw "Mutation target absent: $($case[0])"}
-        $null=Run $case[0] ($methods.Replace($case[1],$case[2])) 'FAIL:'
+        $failure=if($case.Count -gt 3){$case[3]}else{'FAIL:'}
+        $mutationLog=Run $case[0] ($methods.Replace($case[1],$case[2])) $failure
+        "MUTATION-REJECTED $($case[0]): $mutationLog"
         $count++
     }
 }
