@@ -9,7 +9,7 @@
 param(
     [Parameter(Mandatory)][string]$ProductPath,
     [Parameter(Mandatory)][string]$Out,
-    [ValidateRange(1,5)][int]$Floors = 5,
+    [ValidateRange(1,6)][int]$Floors = 5,
     [ValidateRange(30,900)][int]$Seconds = 300,
     # Additive A/B knob: forwarded to the child runner; default 90 keeps ordinary floor runs unchanged.
     [ValidateRange(5,240)][int]$ProjectileSeconds = 90,
@@ -378,8 +378,13 @@ try {
             throw "Native departure evidence differs: A=$($departuresA.Count) B=$($departuresB.Count) expected=$($Floors - 1)"
         }
         foreach ($departure in @($departuresA + $departuresB)) {
-            if ([string]$departure.kind -notin @('elevator','exit-door')) {
-                throw "Floor $($departure.floor) departure is not a native elevator/exit-door: kind=$($departure.kind)"
+            $allowedKinds = if ($Floors -ge 6 -and [int]$departure.floor -eq 5) {
+                @('elevator','exit-door','bullet-hell')
+            } else {
+                @('elevator','exit-door')
+            }
+            if ([string]$departure.kind -notin $allowedKinds) {
+                throw "Floor $($departure.floor) departure is not a native $($allowedKinds -join '/'): kind=$($departure.kind)"
             }
         }
     }

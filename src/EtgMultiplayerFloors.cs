@@ -378,6 +378,13 @@ namespace EtgMultiplayer
                 LogBoth("P5-18 Ark interact hook missing: ArkController.Interact not found");
             harmony.Patch(typeof(ArkController).GetMethod("OnEnteredRange"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ArkEnteredRangePostfix")));
+            MethodInfo platformDestroy = typeof(MovingPlatform).GetMethod("OnDestroy",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (platformDestroy != null)
+                harmony.Patch(platformDestroy, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
+                    .GetMethod("MovingPlatformOnDestroyPrefix", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)));
+            else
+                LogBoth("MovingPlatform.OnDestroy hook missing");
             harmony.Patch(AccessTools.Method(typeof(ArkController), "ResetPlayers"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ArkResetPlayersPrefix"));
             MethodInfo guideDogMethod = AccessTools.Method(typeof(GuidePastController), "HandleDogGoingNuts", Type.EmptyTypes);
@@ -387,6 +394,65 @@ namespace EtgMultiplayer
             InstallHostCheckpointHooks(harmony);
             InstallRecoveryChallengeHooks(harmony);
             LogBoth("Explicit native floor destination hooks applied.");
+        }
+
+        private static void PruneActorSupportingPlatforms(GameActor actor, MovingPlatform removed, bool clearAll)
+        {
+            if (!actor) return;
+            System.Collections.Generic.List<MovingPlatform> platforms = actor.SupportingPlatforms;
+            if (platforms == null || platforms.Count == 0) return;
+            SpeculativeRigidbody actorBody = actor.specRigidbody;
+            for (int i = platforms.Count - 1; i >= 0; i--)
+            {
+                MovingPlatform plat = platforms[i];
+                bool isDestroyed = !plat;
+                if (!clearAll && !isDestroyed && !ReferenceEquals(plat, removed)) continue;
+                if (!isDestroyed && actorBody != null)
+                {
+                    SpeculativeRigidbody platBody = plat.specRigidbody;
+                    if (platBody != null) platBody.DeregisterCarriedRigidbody(actorBody);
+                }
+                platforms.RemoveAt(i);
+            }
+        }
+
+        private static void PrunePlayerAndCompanions(PlayerController player, MovingPlatform removed, bool clearAll)
+        {
+            if (!player) return;
+            PruneActorSupportingPlatforms(player, removed, clearAll);
+            System.Collections.Generic.List<AIActor> comps = player.companions;
+            if (comps == null) return;
+            for (int c = 0; c < comps.Count; c++)
+                PruneActorSupportingPlatforms(comps[c], removed, clearAll);
+        }
+
+        internal static void ClearStalePlayerSupportingPlatforms(GameManager gm, MovingPlatform removed, bool clearAll)
+        {
+            if (gm == null) return;
+            PlayerController primary = gm.PrimaryPlayer;
+            PlayerController[] players = gm.AllPlayers;
+            bool sawPrimary = false;
+            if (players != null)
+            {
+                for (int i = 0; i < players.Length; i++)
+                {
+                    PlayerController p = players[i];
+                    if (!p) continue;
+                    if (ReferenceEquals(p, primary)) sawPrimary = true;
+                    PrunePlayerAndCompanions(p, removed, clearAll);
+                }
+            }
+            if (!sawPrimary)
+                PrunePlayerAndCompanions(primary, removed, clearAll);
+        }
+
+        public static void MovingPlatformOnDestroyPrefix(MovingPlatform __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return;
+            ClearStalePlayerSupportingPlatforms(gm, __instance, false);
         }
 
         // 客户端点 Ark：不执行原生流程（那会让它自己黑屏），只记数并说明原因。
@@ -1876,6 +1942,7 @@ namespace EtgMultiplayer
                     ResetArkPlayer(arkPlayer, arkReset);
                     if (clientRecoveryRequired && arkReset == 1) clientRecoveryArkFactoryReset = true;
                 }
+                ClearStalePlayerSupportingPlatforms(gm, null, true);
                 if (currentFloorDescriptor.restart)
                 {
                     ResetSequentialPastQueue();

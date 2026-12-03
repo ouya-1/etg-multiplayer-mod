@@ -766,7 +766,7 @@ public sealed partial class RealPlayProbe
     private bool CombatCellAllowed(IntVector2 cell)
     {
         if (cell == combatPathStart) return true;
-        if (FullRunMode || frameTimingPair) return FullRunCellAllowed(cell);
+        if (FullRunMode || frameTimingPair || fullRunEndingEntered) return FullRunCellAllowed(cell);
         Vector2 centre = cell.ToVector2() + new Vector2(0.5f, 0.5f);
         foreach (KeyValuePair<SpeculativeRigidbody, PixelCollider> obstacle in combatObstacles)
         {
@@ -801,14 +801,14 @@ public sealed partial class RealPlayProbe
             IntVector2 cell = Vector2.Lerp(from, to, (float)i / steps).ToIntVector2(VectorConversions.Floor);
             if (!data.CheckInBoundsAndValid(cell.x, cell.y)) return false;
             CellData item = data[cell.x, cell.y];
-            bool floor = FullRunMode ? FullRunWalkable(data, cell.x, cell.y) : item.type == CellType.FLOOR;
+            bool floor = (FullRunMode || fullRunEndingEntered) ? FullRunWalkable(data, cell.x, cell.y) : item.type == CellType.FLOOR;
             if (!floor || !CombatCellAllowed(cell)) return false;
         }
         return true;
     }
     private Vector2 CombatRoomGoal(RoomHandler room, Vector2 desired)
     {
-        if (FullRunMode) return FullRunRoomGoal(room, desired);
+        if (FullRunMode || fullRunEndingEntered) return FullRunRoomGoal(room, desired);
         DungeonData data = GameManager.Instance.Dungeon.data;
         Vector2 best = room.area.UnitCenter;
         float distance = float.MaxValue;
@@ -982,12 +982,12 @@ public sealed partial class RealPlayProbe
             if (tracePath) Log("FULLRUN path begin from=" + here + " to=" + goal);
             if (Pathfinding.Pathfinder.HasInstance)
             {
-                if (FullRunMode) path = FullRunFindPath(here, goal, false);
+                if (FullRunMode || fullRunEndingEntered) path = FullRunFindPath(here, goal, false);
                 else
                 Pathfinding.Pathfinder.Instance.GetPath(
                     here.ToIntVector2(VectorConversions.Floor), goal.ToIntVector2(VectorConversions.Floor), out path,
                     new IntVector2(1, 1), CellTypes.FLOOR, CombatCellAllowed, null, false);
-                if (FullRunMode && (path == null || !path.WillReachFinalGoal))
+                if ((FullRunMode || fullRunEndingEntered) && (path == null || !path.WillReachFinalGoal))
                 {
                     Pathfinding.Path alternate = FullRunFindPath(here, goal, true);
                     if (tracePath) Log("FULLRUN occupied-cell route complete="

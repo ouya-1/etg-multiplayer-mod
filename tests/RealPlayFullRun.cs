@@ -716,7 +716,8 @@ public sealed partial class RealPlayProbe
         {
             InteractableLock target = entrance.WorldLocks[i];
             Check(target != null, "FULLRUN native sewer lock exists");
-            if (role == "A" && target.IsLocked)
+            string locker = roles[i % roles.Length];
+            if (role == locker && target.IsLocked)
             {
                 yield return WalkFullRunInteraction(room, data, target, target.sprite.WorldCenter, "sewer lock");
                 yield return PressFullRunInteract(data, room, target);
@@ -1296,7 +1297,9 @@ public sealed partial class RealPlayProbe
                 + " goal=" + goal.x.ToString("R", CultureInfo.InvariantCulture) + "," + goal.y.ToString("R", CultureInfo.InvariantCulture));
         }
         if (role == actor)
-            yield return WalkFullRunInteraction(room, data, barrel, start - new Vector2(direction * 1.1f, 0f), "barrel turn");
+            yield return WalkFullRunInteraction(room, data, barrel,
+                start - new Vector2(direction * 1.1f, 0f) + (combatPlayer.CenterPosition - combatPlayer.specRigidbody.UnitCenter),
+                "barrel turn");
         yield return Barrier("fullrun-fireplace-turn-ready");
         if (role == actor)
         {
@@ -2929,6 +2932,29 @@ public sealed partial class RealPlayProbe
             long key = ((long)edge.fromRegion << 32) | (uint)edge.toRegion;
             int count; counts.TryGetValue(key, out count); counts[key] = count + 1;
         }
+        int reach = Mathf.CeilToInt(distance) + 1;
+        Dictionary<int, int> minX = new Dictionary<int, int>();
+        Dictionary<int, int> maxX = new Dictionary<int, int>();
+        Dictionary<int, int> minY = new Dictionary<int, int>();
+        Dictionary<int, int> maxY = new Dictionary<int, int>();
+        for (int rx = 0; rx < data.Width; rx++)
+            for (int ry = 0; ry < data.Height; ry++)
+            {
+                int r = fullRunRegions[rx, ry];
+                if (r == 0) continue;
+                if (acceptCandidate != null && r != onlyOrigin) continue;
+                int existing;
+                if (!minX.TryGetValue(r, out existing) || rx < existing) minX[r] = rx;
+                if (!maxX.TryGetValue(r, out existing) || rx > existing) maxX[r] = rx;
+                if (!minY.TryGetValue(r, out existing) || ry < existing) minY[r] = ry;
+                if (!maxY.TryGetValue(r, out existing) || ry > existing) maxY[r] = ry;
+            }
+        Vector2[] angleDirs = new Vector2[120];
+        for (int a = 0; a < 120; a++)
+        {
+            double radians = (a * 3) * Math.PI / 180d;
+            angleDirs[a] = new Vector2((float)Math.Cos(radians), (float)Math.Sin(radians));
+        }
         int before = fullRunRollEdges.Count, attempts = 0;
         long slice = System.Diagnostics.Stopwatch.GetTimestamp();
         for (int x = 0; x < data.Width; x++)
@@ -2939,6 +2965,23 @@ public sealed partial class RealPlayProbe
                 if (acceptCandidate != null && destination != onlyDestination) continue;
                 // The Forge remains in DungeonData after the native ending warp.
                 if (data.GetAbsoluteRoomFromPosition(new IntVector2(x, y)) != room) continue;
+                bool nearbyOrigin = false;
+                foreach (KeyValuePair<int, int> kvp in minX)
+                {
+                    int r = kvp.Key;
+                    if (r == destination) continue;
+                    int pairCount;
+                    if (acceptCandidate == null
+                        && counts.TryGetValue(((long)r << 32) | (uint)destination, out pairCount)
+                        && pairCount >= 16) continue;
+                    if (kvp.Value <= x + reach && maxX[r] >= x - reach
+                        && minY[r] <= y + reach && maxY[r] >= y - reach)
+                    {
+                        nearbyOrigin = true;
+                        break;
+                    }
+                }
+                if (!nearbyOrigin) continue;
                 // Landing-centred sub-cell positions cover narrow curved platforms that
                 // a cell-centre launch plus three longitudinal offsets can miss.
                 for (int px = 2; px <= 14; px += 2)
@@ -2956,8 +2999,7 @@ public sealed partial class RealPlayProbe
                                     slice = System.Diagnostics.Stopwatch.GetTimestamp();
                                 }
                             }
-                            double radians = angle * Math.PI / 180d;
-                            Vector2 direction = new Vector2((float)Math.Cos(radians), (float)Math.Sin(radians));
+                            Vector2 direction = angleDirs[angle / 3];
                             Vector2 to = new Vector2(x + px / 16f, y + py / 16f);
                             Vector2 from = to - direction * distance;
                             int origin = FullRunRegionAt(from);
@@ -3420,9 +3462,21 @@ public sealed partial class RealPlayProbe
         // Leave the potentially expensive planning frame before applying walking input.
         yield return null;
         float nextPlatformWaitLog = 0f;
+        float prevStepAt = Time.realtimeSinceStartup, smoothedDt = 0f, estSpeed = 11f;
         while (true)
         {
             if (Time.realtimeSinceStartup > deadline) throw new TimeoutException("FullRun walk to roll launch");
+            float nowStep = Time.realtimeSinceStartup;
+            float stepDt = nowStep - prevStepAt;
+            prevStepAt = nowStep;
+            if (stepDt > 0f && stepDt < 0.5f)
+                smoothedDt = smoothedDt <= 0f ? stepDt : Mathf.Max(stepDt, smoothedDt * 0.7f);
+            if (combatPlayer.specRigidbody != null && combatPlayer.forcedInput.sqrMagnitude > 0.25f)
+            {
+                float measured = combatPlayer.specRigidbody.Velocity.magnitude / combatPlayer.forcedInput.magnitude;
+                if (!float.IsNaN(measured) && !float.IsInfinity(measured) && measured > estSpeed && measured <= 25f)
+                    estSpeed = measured;
+            }
             if (!FullRunRollControlReady(combatPlayer, data))
             {
                 CombatTrigger(false); combatPlayer.usingForcedInput = true;
@@ -3446,11 +3500,12 @@ public sealed partial class RealPlayProbe
                 yield return null;
                 continue;
             }
-            if (Vector2.Distance(here, origin) < 0.9f && CombatClearLine(here, origin))
+            float rampRadius = Mathf.Max(0.3f, estSpeed * smoothedDt * 1.4f);
+            if (Vector2.Distance(here, origin) < Mathf.Max(0.9f, rampRadius) && CombatClearLine(here, origin))
             {
                 CombatTrigger(false); combatPlayer.usingForcedInput = true;
                 Vector2 delta = origin - here;
-                combatPlayer.forcedInput = delta.normalized * Mathf.Min(1f, delta.magnitude / 0.3f);
+                combatPlayer.forcedInput = delta.normalized * Mathf.Min(1f, delta.magnitude / rampRadius);
             }
             else CombatTick("walk-to-roll", origin);
             ObserveFullRunRollWalk(origin, "approach");

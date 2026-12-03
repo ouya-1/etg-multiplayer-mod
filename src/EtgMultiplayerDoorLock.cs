@@ -105,6 +105,7 @@ namespace EtgMultiplayer
         private readonly List<InteractableLock> placedDoorLocks = new List<InteractableLock>();
         private readonly Dictionary<int, object> doorObjectById = new Dictionary<int, object>();
         private Dungeon doorIndexDungeon;
+        private GameObject doorIndexRoomsHost;
         private uint doorIndexEpoch;
         private int doorIndexFloor, doorIndexRoomCount;
         private float doorIndexRefreshAt;
@@ -895,7 +896,7 @@ namespace EtgMultiplayer
                 doorLockLookupMisses++;
                 DoorLog("state-unresolved", DoorLockWire.Describe(id, state, unlockedBy, ends, doorClass, lockMode,
                     "txn=" + txn + " unresolved=1 epoch=" + pending.epoch + " floor=" + pending.floor
-                    + " rev=" + revision + " pending=" + pendingDoorStates.Count));
+                    + " rev=" + revision + " pending=" + pendingDoorStates.Count + DoorMissDetails(doorClass, position)));
                 return false;
             }
             if (state != DoorLockWire.StateLocked)
@@ -1005,6 +1006,7 @@ namespace EtgMultiplayer
             placedDoorLocks.Clear();
             doorObjectById.Clear();
             doorIndexDungeon = null;
+            doorIndexRoomsHost = null;
             doorIndexRefreshAt = 0f;
             doorSnapshotTargets.Clear();
             doorReplayTargets.Clear();
@@ -1309,20 +1311,33 @@ namespace EtgMultiplayer
             if (DoorIndexIsCurrent(dungeon) && now < doorIndexRefreshAt) return;
             doorIndexRefreshAt = now + DoorIndexRefreshSeconds;
             doorIndexDungeon = dungeon;
+            doorIndexRoomsHost = GameObject.Find("_Rooms");
+            if (doorIndexRoomsHost == null || doorIndexRoomsHost.scene == dungeon.gameObject.scene)
+                doorIndexRoomsHost = GameObject.Find("_Doors");
+            if (doorIndexRoomsHost != null && doorIndexRoomsHost.scene == dungeon.gameObject.scene)
+                doorIndexRoomsHost = null;
             doorIndexEpoch = sessionEpoch;
             doorIndexFloor = IsClient ? myFloor : hostFloorCounter;
             doorIndexRoomCount = dungeon.data.rooms.Count;
             doorControllers.Clear();
             placedDoorLocks.Clear();
-            dungeon.gameObject.scene.GetRootGameObjects(doorIndexRoots);
-            foreach (GameObject root in doorIndexRoots)
+            for (int pass = 0; pass < 2; pass++)
             {
-                root.GetComponentsInChildren(true, doorIndexControllerScratch);
-                foreach (DungeonDoorController door in doorIndexControllerScratch) doorControllers.Add(door);
-                root.GetComponentsInChildren(true, doorIndexLockScratch);
-                placedDoorLocks.AddRange(doorIndexLockScratch);
+                if (pass == 0)
+                    dungeon.gameObject.scene.GetRootGameObjects(doorIndexRoots);
+                else if (doorIndexRoomsHost != null)
+                    doorIndexRoomsHost.scene.GetRootGameObjects(doorIndexRoots);
+                else
+                    break;
+                foreach (GameObject root in doorIndexRoots)
+                {
+                    root.GetComponentsInChildren(true, doorIndexControllerScratch);
+                    foreach (DungeonDoorController door in doorIndexControllerScratch) doorControllers.Add(door);
+                    root.GetComponentsInChildren(true, doorIndexLockScratch);
+                    placedDoorLocks.AddRange(doorIndexLockScratch);
+                }
+                doorIndexRoots.Clear();
             }
-            doorIndexRoots.Clear();
             doorIndexControllerScratch.Clear();
             doorIndexLockScratch.Clear();
             doorObjectById.Clear();
@@ -1351,7 +1366,41 @@ namespace EtgMultiplayer
 
         private bool DoorInIndexScene(BraveBehaviour door)
         {
-            return door != null && door.gameObject.scene == doorIndexDungeon.gameObject.scene;
+            return door != null && doorIndexDungeon != null
+                && (door.gameObject.scene == doorIndexDungeon.gameObject.scene
+                    || (doorIndexRoomsHost != null && door.gameObject.scene == doorIndexRoomsHost.scene));
+        }
+
+        private string DoorMissDetails(byte doorClass, Vector2 position)
+        {
+            string info = " pos=" + position + " indexed=" + doorObjectById.Count;
+            if (doorClass != DoorLockWire.ClassInteractableLock) return info;
+            List<InteractableLock> locks = StaticReferenceManager.AllLocks;
+            int count = locks != null ? locks.Count : -1;
+            info += " allLocks=" + count;
+            if (locks == null || locks.Count == 0) return info;
+            InteractableLock nearest = null;
+            float bestDist = float.MaxValue;
+            int limit = locks.Count > 64 ? 64 : locks.Count;
+            for (int i = 0; i < limit; i++)
+            {
+                InteractableLock candidate = locks[i];
+                if (candidate == null) continue;
+                float dist = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    nearest = candidate;
+                }
+            }
+            if (nearest != null)
+            {
+                Vector2 nPos = nearest.transform.position;
+                int nId = DoorIdFor(DoorLockWire.ClassInteractableLock, (byte)nearest.lockMode, nPos);
+                info += " nearestId=" + nId + " nearestPos=" + nPos + " nearestMode=" + (byte)nearest.lockMode
+                    + " inScene=" + (DoorInIndexScene(nearest) ? 1 : 0);
+            }
+            return info;
         }
 
         private bool IsIndexedDoorMatch(object cached, byte doorClass, byte lockMode, int id, Vector2 expected)

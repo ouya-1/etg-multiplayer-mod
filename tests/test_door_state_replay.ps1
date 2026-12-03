@@ -43,7 +43,7 @@ foreach ($signature in @('private bool DoorLockSceneReady(', 'private bool TryAp
     'private void ReplayDoorLockSnapshotsTo(', 'private void PublishSnapshotFor(',
     'private bool TryRefundRatKey(', 'private byte RatRejectRefundFlags(',
     'private bool TryRelockRatDoor(', 'private void RebuildDoorIndex(', 'private bool DoorIndexIsCurrent(',
-    'private void IndexDoorLock(', 'private bool DoorInIndexScene(')) {
+    'private void IndexDoorLock(', 'private bool DoorInIndexScene(', 'private string DoorMissDetails(')) {
     if ($source.Contains($signature)) { $methods += Method $signature }
 }
 $template = [IO.File]::ReadAllText((Join-Path $out 'DoorStateReplayTests.cs'))

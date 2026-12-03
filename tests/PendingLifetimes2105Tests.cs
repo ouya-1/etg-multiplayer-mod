@@ -81,6 +81,7 @@ namespace EtgMultiplayer
             return liveDoors.Contains(id);
         }
         private void DoorLog(string key, string message) { }
+        private string DoorMissDetails(byte doorClass, Vector2 position) { return ""; }
         private void LogBoth(string message) { }
         private PendingDoorLockRequest TakePendingDoorRequest(int id) { return null; }
         private bool ChargeDoorKey(object target) { throw new InvalidOperationException(); }

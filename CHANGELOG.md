@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.388.8](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.8) (2026-12-03)
+
+- **矿洞油灯、收包帧预算与 Goop 重放收敛（Batch E，PR #2121 / #2120）**：区分实体弹与水/火光束对油灯的触发语义；将远端敌怪副本生成、冷却、Boss 灯、死亡与爆炸表现移出收包热点并控帧预算；Goop 重放设 512 上限、基线安装裁剪与尾部重试。
+- **增量 `_Rooms` 场景门锁索引与 Abbey 下水道修复**：修复增量 `_Rooms` 场景内 `InteractableLock` 漏编索引问题，双开实机通过 Oubliette 23 房与 Blobulord（下水道两把门锁双向 0 `unresolved=1`）。
+- **第 6 层切层客户端 `MovingPlatform` 清理修复**：修复客户端站在 `MovingPlatform` 上切层（如 `EndTimes_Chamber` → `tt_bullethell`）时残留已销毁平台导致 `HandlePitChecks()` 连续 `NullReferenceException` 的问题。
+- **Batch F & G — 1–6 层 Bullet Hell 双开实机通关（PR #2122）**：同机双开 `Castle -> Forge -> EndTimes -> Bullet Hell` 探针全通（双端指纹、布局哈希与 Goop 检查点一致，0 异常，0 `DOOR: unresolved=1`）。
+
 ## [v0.388.7](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.7) (2026-12-03)
 
 - **无 Boss 普通房空转治理（Batch A，PR #2113 / #2111）**：7 类 Boss/预警轮询补全 `HasLiveBosses` 与候选集早退；修复 `TickStatueTrailHost` 节流 bug；帧级缓存 `CanCreateEnemyDummies()` 与视口；音频所有者改 O(1) 查表并池化发射器。
