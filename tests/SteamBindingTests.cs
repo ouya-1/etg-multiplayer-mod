@@ -88,6 +88,8 @@ namespace EtgMultiplayer
         private const float PeerTimeout = 8f;
 
         private SteamSocketsTransport steamSocketsTransport;
+        private sealed class CompositeHostTransport { public void ForgetPeer(PeerHandle peer) { } }
+        private CompositeHostTransport hybridHostTransport;
         private SteamConnectFlow steamSocketsFlow;
         private SteamLobbySession steamLobby;
         private string steamError = "";

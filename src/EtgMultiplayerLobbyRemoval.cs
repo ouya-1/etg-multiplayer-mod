@@ -84,6 +84,13 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private bool HasPendingLobbyRemovalForHandle(PeerHandle handle)
+        {
+            foreach (KeyValuePair<Guid, PendingLobbyRemoval> entry in pendingLobbyRemovals)
+                if (entry.Value.handle.Equals(handle)) return true;
+            return false;
+        }
+
         private void FinishLobbyRemoval(Guid identity)
         {
             PendingLobbyRemoval pending;

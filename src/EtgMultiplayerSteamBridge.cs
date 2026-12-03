@@ -640,10 +640,12 @@ namespace EtgMultiplayer
             if (now < steamTimeoutGraceUntil) return;
             foreach (KeyValuePair<PeerHandle, double> handshake in pendingInboundHandshakeAt)
                 if (now - handshake.Value >= PeerTimeout) expiredInboundHandshakes.Add(handshake.Key);
-            foreach (PeerHandle handle in expiredInboundHandshakes)
+            for (int i = 0; i < expiredInboundHandshakes.Count; i++)
             {
+                PeerHandle handle = expiredInboundHandshakes[i];
                 pendingInboundHandshakeAt.Remove(handle);
                 DropDeferredPacketsFrom(handle);
+                if (hybridHostTransport != null) hybridHostTransport.ForgetPeer(handle);
                 steamSocketsTransport.Close(handle, DisconnectReason.Timeout);
             }
             expiredInboundHandshakes.Clear();
@@ -911,7 +913,12 @@ namespace EtgMultiplayer
                 steamSocketsBoundPeer = default(PeerHandle);
                 if (activeTransport != null) activeTransport.Close(manualPeer, DisconnectReason.Timeout);
             }
-            if (steamLobby != null) steamLobby.NoteSessionFailure("peer-timeout");
+            if (steamLobby != null
+                && steamLobby.Phase != SteamLobbyPhase.Suspended
+                && steamLobby.Phase != SteamLobbyPhase.Reconnecting)
+            {
+                steamLobby.NoteSessionFailure("peer-timeout");
+            }
         }
 
         // R05（细则 §6.3）：主机侧的连接终态只处理**这一条**连接。必须复用超时清理那条路

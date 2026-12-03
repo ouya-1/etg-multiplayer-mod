@@ -327,8 +327,12 @@ namespace EtgMultiplayer
             }
             if (type == MsgHello)
             {
-                if (pendingInboundHandshakeAt.Count != 0) pendingInboundHandshakeAt.Remove(from);
                 HandleParticipantHello(data, from);
+                if (pendingInboundHandshakeAt.Count != 0
+                    && (peers.ContainsKey(from) || HasPendingLobbyRemovalForHandle(from)))
+                {
+                    pendingInboundHandshakeAt.Remove(from);
+                }
                 return;
             }
             if (type == MsgLobbyReady) { AcceptLobbyReady(data, from); return; }

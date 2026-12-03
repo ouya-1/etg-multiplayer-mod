@@ -56,6 +56,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
         private readonly Dictionary<int, float> lobbyHolds = new Dictionary<int, float>();
+        private sealed class PendingLobbyRemoval { public PeerHandle handle; }
+        private readonly Dictionary<Guid, PendingLobbyRemoval> pendingLobbyRemovals =
+            new Dictionary<Guid, PendingLobbyRemoval>();
         private readonly HashSet<Peer> hitHistories = new HashSet<Peer>();
         private readonly HashSet<PeerHandle> deferred = new HashSet<PeerHandle>();
         private readonly List<int> pendingDrillRoomEvents = new List<int>(), pendingEnemyHits = new List<int>();
@@ -107,7 +110,17 @@ namespace EtgMultiplayer
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ProtectForRecovery() { protectedForRecovery = true; }
-        private void HandleParticipantHello(byte[] data, PeerHandle from) { peers.Add(from, new Peer { handle = from }); }
+        private PeerHandle rejectedHelloPeer, removalHelloPeer;
+        private void HandleParticipantHello(byte[] data, PeerHandle from)
+        {
+            if (from.Equals(rejectedHelloPeer)) return;
+            if (from.Equals(removalHelloPeer))
+            {
+                pendingLobbyRemovals[Guid.NewGuid()] = new PendingLobbyRemoval { handle = from };
+                return;
+            }
+            peers.Add(from, new Peer { handle = from });
+        }
 
         private static void Check(bool condition, string name)
         {
@@ -200,29 +213,61 @@ namespace EtgMultiplayer
                 }
                 else Check(plugin.steamLobby.Suspends == 0, "bug31-no-udp-steam-failure");
             }
+
+            var reconnectWire = new Connection();
+            var reconnectHandle = new PeerHandle { id = 18 };
+            var reconnecting = new EtgMultiplayerPlugin { IsClient = true, sessionStarted = true,
+                activeTransportKind = TransportKind.Steam, activeTransport = reconnectWire,
+                backend = SteamBackendKind.Sockets, manualPeer = reconnectHandle, steamSocketsBoundPeer = reconnectHandle };
+            int gen = reconnecting.steamLobby.BeginCreateLobby("1");
+            Check(reconnecting.steamLobby.HandleLobbyCreated(gen, true, "2") && reconnecting.steamLobby.NoteHostSessionStarted(),
+                "fixture-reconnect-lobby-active");
+            reconnecting.steamLobby.NoteSessionEstablished();
+            reconnecting.steamLobby.NoteBaselineInstalled();
+            reconnecting.steamLobby.NoteSessionFailure("sockets-bound-peer-closed");
+            reconnecting.steamSocketsBoundPeer = default(PeerHandle);
+            double reconnectDelay;
+            Check(reconnecting.steamLobby.BeginReconnect(30d, out reconnectDelay)
+                && reconnecting.steamLobby.Phase == SteamLobbyPhase.Reconnecting, "fixture-reconnecting");
+            reconnecting.DropConnection(reconnectHandle, new Peer { handle = reconnectHandle }, "expired");
+            Check(reconnecting.steamLobby.Phase == SteamLobbyPhase.Reconnecting && reconnecting.steamLobby.Suspends == 1,
+                "bug31-no-double-suspend-during-reconnect");
         }
 
         private static void InboundExpiresAndRetires()
         {
             var wire = new Connection();
-            var plugin = new EtgMultiplayerPlugin { hosting = true, steamSocketsTransport = wire };
+            var lan = new Connection();
+            var hybrid = new CompositeHostTransport(lan, wire);
+            var plugin = new EtgMultiplayerPlugin { hosting = true, steamSocketsTransport = wire, hybridHostTransport = hybrid };
             var missing = new PeerHandle { id = 1 };
             var hello = new PeerHandle { id = 2 };
             var disconnected = new PeerHandle { id = 3 };
             var outbound = new PeerHandle { id = 4 };
+            var rejected = new PeerHandle { id = 5 };
+            var kicked = new PeerHandle { id = 6 };
+            plugin.rejectedHelloPeer = rejected;
+            plugin.removalHelloPeer = kicked;
             UnityEngine.Time.realtimeSinceStartup = 20f;
-            foreach (PeerHandle handle in new[] { missing, hello, disconnected, outbound })
+            foreach (PeerHandle handle in new[] { missing, hello, disconnected, outbound, rejected, kicked })
             {
                 wire.live.Add(handle);
+                hybrid.SetPeerOrigin(handle, handle.Equals(missing) || handle.Equals(rejected)
+                    ? PeerTransportOrigin.Lan : PeerTransportOrigin.Steam);
                 plugin.NoteSteamInboundConnected(new SteamPeerEvent { Peer = handle,
                     AttemptGeneration = handle.Equals(outbound) ? 1 : 0 });
             }
-            Check(plugin.pendingInboundHandshakeAt.Count == 3, "bug32-track-inbound-only");
+            Check(plugin.pendingInboundHandshakeAt.Count == 5, "bug32-track-inbound-only");
             wire.live.Remove(disconnected);
             plugin.HandleSteamHostPeerDisconnected(disconnected);
             Check(!plugin.pendingInboundHandshakeAt.ContainsKey(disconnected), "bug32-disconnect-without-business-peer");
             plugin.DispatchHelloFixture(MsgHello, null, hello);
             Check(!plugin.pendingInboundHandshakeAt.ContainsKey(hello) && plugin.peers.ContainsKey(hello), "bug32-hello-clears-deadline");
+            plugin.DispatchHelloFixture(MsgHello, null, kicked);
+            Check(!plugin.pendingInboundHandshakeAt.ContainsKey(kicked), "bug32-removal-hello-clears-deadline");
+            plugin.DispatchHelloFixture(MsgHello, null, rejected);
+            Check(plugin.pendingInboundHandshakeAt.ContainsKey(rejected) && !plugin.peers.ContainsKey(rejected),
+                "bug32-rejected-hello-stays-tracked");
             plugin.deferred.Add(missing);
             plugin.TickSteamInboundHandshakeTimeout(27.99d);
             Check(wire.closes == 0, "bug32-no-early-timeout");
@@ -231,9 +276,13 @@ namespace EtgMultiplayer
             Check(wire.closes == 0 && plugin.pendingInboundHandshakeAt.ContainsKey(missing), "bug32-loading-grace");
             plugin.TickSteamInboundHandshakeTimeout(30d);
             plugin.TickSteamInboundHandshakeTimeout(31d);
-            Check(wire.closes == 1 && !wire.live.Contains(missing) && wire.live.Contains(hello) && wire.live.Contains(outbound)
+            Check(wire.closes == 2 && !wire.live.Contains(missing) && !wire.live.Contains(rejected)
+                && wire.live.Contains(hello) && wire.live.Contains(kicked) && wire.live.Contains(outbound)
+                && hybrid.GetPeerOrigin(missing) != PeerTransportOrigin.Lan
+                && hybrid.GetPeerOrigin(rejected) != PeerTransportOrigin.Lan
+                && hybrid.GetPeerOrigin(hello) == PeerTransportOrigin.Steam
                 && wire.lastReason == DisconnectReason.Timeout && plugin.pendingInboundHandshakeAt.Count == 0
-                && !plugin.deferred.Contains(missing), "bug32-releases-half-open-handle");
+                && !plugin.deferred.Contains(missing), "bug32-rejected-hello-expires-and-forgets-origin");
         }
 
         public static int Main()

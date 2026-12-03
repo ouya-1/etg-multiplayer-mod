@@ -16,6 +16,7 @@ $extraction = Join-Path $out 'Product.cs'
     'EtgMultiplayerSession.cs' = @('PeerTimeout', 'DropConnection', 'CloseHostPeer')
     'EtgMultiplayerFoyerLobby.cs' = @('TryHoldLobbySeat')
     'EtgMultiplayerIdentity.cs' = @('MsgHello')
+    'EtgMultiplayerLobbyRemoval.cs' = @('HasPendingLobbyRemovalForHandle')
     'EtgMultiplayerReconnect.cs' = @('ResetCurrentClientForReconnect')
     'EtgMultiplayerMod.cs' = @('TransportKind')
     'EtgMultiplayerSteamBridge.cs' = @('pendingInboundHandshakeAt', 'expiredInboundHandshakes',
@@ -40,10 +41,13 @@ $controls = @(
     @{ name = 'close-kick'; before = 'if (reason != "removed") CloseHostPeer(handle, reason);'; after = 'CloseHostPeer(handle, reason);'; expected = 'FAIL bug30-kick-route-still-live' },
     @{ name = 'close-before-unbind'; before = 'steamSocketsBoundPeer = default(PeerHandle);'; after = ''; expected = 'FAIL bug31-unbind-close-notify-order' },
     @{ name = 'close-udp'; before = 'if (activeTransportKind != TransportKind.Steam) return;'; after = 'if (activeTransportKind != TransportKind.Steam) { activeTransport.Close(manualPeer, DisconnectReason.Timeout); return; }'; expected = 'FAIL bug31-close-sockets-only' },
-    @{ name = 'skip-session-failure'; before = 'if (steamLobby != null) steamLobby.NoteSessionFailure("peer-timeout");'; after = ''; expected = 'FAIL bug31-schedules-reconnect' },
+    @{ name = 'skip-session-failure'; before = 'steamLobby.NoteSessionFailure("peer-timeout");'; after = ''; expected = 'FAIL bug31-schedules-reconnect' },
+    @{ name = 'double-suspend-during-reconnect'; before = '&& steamLobby.Phase != SteamLobbyPhase.Reconnecting)'; after = '|| true)'; expected = 'FAIL bug31-no-double-suspend-during-reconnect' },
     @{ name = 'leak-disconnected-handshake'; before = 'pendingInboundHandshakeAt.Remove(handle);'; after = ''; pick = 'first'; expected = 'FAIL bug32-disconnect-without-business-peer' },
     @{ name = 'ignore-loading-grace'; before = 'if (now < steamTimeoutGraceUntil) return;'; after = ''; expected = 'FAIL bug32-loading-grace' },
-    @{ name = 'keep-half-open'; before = 'steamSocketsTransport.Close(handle, DisconnectReason.Timeout);'; after = ''; expected = 'FAIL bug32-releases-half-open-handle' }
+    @{ name = 'keep-half-open'; before = 'steamSocketsTransport.Close(handle, DisconnectReason.Timeout);'; after = ''; expected = 'FAIL bug32-rejected-hello-expires-and-forgets-origin' },
+    @{ name = 'remove-hello-before-admit'; before = '&& (peers.ContainsKey(from) || HasPendingLobbyRemovalForHandle(from)))'; after = ')'; expected = 'FAIL bug32-rejected-hello-stays-tracked' },
+    @{ name = 'skip-forget-origin-on-timeout'; before = 'if (hybridHostTransport != null) hybridHostTransport.ForgetPeer(handle);'; after = ''; expected = 'FAIL bug32-rejected-hello-expires-and-forgets-origin' }
 )
 $sources = @('EtgMultiplayerTransport.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerHybridTransport.cs',
     'EtgMultiplayerSteamLobby.cs' | ForEach-Object { Join-Path $source $_ })

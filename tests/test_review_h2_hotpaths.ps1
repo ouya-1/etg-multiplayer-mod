@@ -22,7 +22,7 @@ function Get-HotCalls($Method) {
 try {
     $plugin = $candidate.GetType('EtgMultiplayer.EtgMultiplayerPlugin')
     $oldPlugin = $previous.GetType('EtgMultiplayer.EtgMultiplayerPlugin')
-    foreach ($name in 'IsCompleteEnvironmentStateSlice', 'IsCompleteCustomChestSlice', 'HandleHeartStoragePacket') {
+    foreach ($name in 'IsCompleteEnvironmentStateSlice', 'IsCompleteCustomChestSlice', 'HandleHeartStoragePacket', 'TickSteamInboundHandshakeTimeout') {
         $method = @($plugin.Methods | Where-Object Name -eq $name)
         if ($method.Count -ne 1) { throw "Expected one method: $name" }
         $oldMethod = @($oldPlugin.Methods | Where-Object Name -eq $name)
@@ -32,7 +32,7 @@ try {
             $priorCount = @($oldCalls | Where-Object { $_ -ceq $group.Name }).Count
             if ($group.Count -gt $priorCount) { throw "New reflection/LINQ/boxing in $name : $($group.Name)" }
         }
-        if ($name -like 'IsComplete*') {
+        if ($name -like 'IsComplete*' -or $name -eq 'TickSteamInboundHandshakeTimeout') {
             $allocations = @($method[0].Body.Instructions | Where-Object { $_.OpCode.Code -in 'Newarr', 'Newobj', 'Box' })
             if ($allocations.Count) { throw "Allocation instruction in $name" }
         }
