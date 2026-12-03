@@ -26,6 +26,15 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<int> pendingDrillRoomEvents = new List<int>();
+        private readonly List<int> pendingEnemyHits = new List<int>();
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearGhosts() { }
+        private void ResetMidRunJoinState() { }
         private readonly List<int> originBindings = new List<int>();
 
         private static Guid ReadParticipantId(byte[] packet, int offset)

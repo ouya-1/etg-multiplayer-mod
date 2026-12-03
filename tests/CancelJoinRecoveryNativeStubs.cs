@@ -214,6 +214,8 @@ namespace EtgMultiplayer
         private void DiscardConnectionWork(Peer peer) { events.Add("discard"); }
         private void DumpLinkLedger(Peer peer, string reason) { }
         private void ClearPingSnapshot() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }

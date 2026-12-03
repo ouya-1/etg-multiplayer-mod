@@ -81,6 +81,15 @@ namespace EtgMultiplayer
         private object clientRecoveryHandshake = new object();
         private readonly EndpointLedger coopSignals = new EndpointLedger(); // No HUD signals in this fixture.
         private readonly List<object> pendingDrillRoomEvents = new List<object>();
+        private readonly List<object> pendingEnemyHits = new List<object>();
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearGhosts() { }
+        private void ResetMidRunJoinState() { }
         private PeerHandle manualPeer = new PeerHandle(1), steamSocketsBoundPeer;
         private ulong steamSocketsBoundHost = 9001;
         private TransportKind activeTransportKind = TransportKind.Udp;

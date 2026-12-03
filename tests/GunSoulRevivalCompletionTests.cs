@@ -305,6 +305,8 @@ namespace EtgMultiplayer
         private void ResetLobbyReadiness() { }
         private void DiscardConnectionWork(Peer peer) { }
         private void ClearPingSnapshot() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }

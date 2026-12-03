@@ -35,6 +35,11 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private readonly Dictionary<int, float> lobbyHolds = new Dictionary<int, float>();
         private readonly List<int> pendingEnemyHits = new List<int>();
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason)
+        {
+            if (activeTransport != null) activeTransport.Close(handle, DisconnectReason.Timeout);
+        }
         private readonly Guid wireSessionId = Guid.NewGuid();
         private bool TransportReady { get { return activeTransport != null; } }
         private PeerHandle manualPeer;

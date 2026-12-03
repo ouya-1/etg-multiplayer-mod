@@ -192,6 +192,8 @@ namespace EtgMultiplayer
         // 计划 7.3 第 6 条：帧停顿（地图加载占住主线程）不算网络超时，但只把判定往后顺延**停顿本身**
         // 的时长，不会把真故障无限期藏起来。
         private double steamTimeoutGraceUntil;
+        private readonly Dictionary<PeerHandle, double> pendingInboundHandshakeAt = new Dictionary<PeerHandle, double>();
+        private readonly List<PeerHandle> expiredInboundHandshakes = new List<PeerHandle>();
         // 只增不减的诊断计数（有界日志的替代品：每帧被问到的拒绝只累计，不打印）。
         private long steamSocketsEventsSeen;
         private long steamSocketsIncomingRefused;
@@ -630,6 +632,21 @@ namespace EtgMultiplayer
             SteamPeerEvent ev;
             while (steamSocketsTransport.TryDequeueEvent(out ev)) HandleSteamSocketsEvent(ev);
             TickSteamConnectTimeout();
+            TickSteamInboundHandshakeTimeout(flowNow);
+        }
+
+        private void TickSteamInboundHandshakeTimeout(double now)
+        {
+            if (now < steamTimeoutGraceUntil) return;
+            foreach (KeyValuePair<PeerHandle, double> handshake in pendingInboundHandshakeAt)
+                if (now - handshake.Value >= PeerTimeout) expiredInboundHandshakes.Add(handshake.Key);
+            foreach (PeerHandle handle in expiredInboundHandshakes)
+            {
+                pendingInboundHandshakeAt.Remove(handle);
+                DropDeferredPacketsFrom(handle);
+                steamSocketsTransport.Close(handle, DisconnectReason.Timeout);
+            }
+            expiredInboundHandshakes.Clear();
         }
 
         private void TickSteamConnectTimeout()
@@ -774,6 +791,7 @@ namespace EtgMultiplayer
         private void NoteSteamInboundConnected(SteamPeerEvent ev)
         {
             if (steamSocketsTransport == null) return;
+            if (ev.AttemptGeneration == 0) pendingInboundHandshakeAt[ev.Peer] = Time.realtimeSinceStartup;
             ulong steamId;
             string id = steamSocketsTransport.TryGetSteamId(ev.Peer, out steamId)
                 ? SteamIdText(steamId) : "?";
@@ -885,12 +903,24 @@ namespace EtgMultiplayer
                 + "; the stable host and the recovery journal are kept for the reconnect backoff.");
         }
 
+        private void HandleSteamClientPeerTimeout()
+        {
+            if (activeTransportKind != TransportKind.Steam) return;
+            if (SelectedSteamBackendKind() == SteamBackendKind.Sockets)
+            {
+                steamSocketsBoundPeer = default(PeerHandle);
+                if (activeTransport != null) activeTransport.Close(manualPeer, DisconnectReason.Timeout);
+            }
+            if (steamLobby != null) steamLobby.NoteSessionFailure("peer-timeout");
+        }
+
         // R05（细则 §6.3）：主机侧的连接终态只处理**这一条**连接。必须复用超时清理那条路
         // （`DropConnection(..., "expired")` 保留席位与原身份，等对应客户端重连），**禁止**调用显式
         // 离开的 `HandlePeerLeaveRequest`——它会 `ReleaseDepartedSeat`，把本该留给重连恢复的席位释放掉。
         // 也不关 host listener、不动其他客户端。
         private void HandleSteamHostPeerDisconnected(PeerHandle handle)
         {
+            pendingInboundHandshakeAt.Remove(handle);
             Peer old;
             if (!peers.TryGetValue(handle, out old) || old == null) return;
             peers.Remove(handle);
@@ -2342,6 +2372,7 @@ namespace EtgMultiplayer
             // 保留，迟到事件仍会被上面的代次闸门丢掉）。
             if (steamSocketsFlow != null) steamSocketsFlow.Clear();
             steamTimeoutGraceUntil = 0d;
+            pendingInboundHandshakeAt.Clear();
             // R05（细则 §6.1）：真正离场 = 这一局结束，"认的 host/peer"一并清零；普通断连**不**清
             // （重连要靠 `steamSocketsBoundHost` 核验事件对端还是原来那个 host）。
             steamSocketsAttemptHost = 0UL;

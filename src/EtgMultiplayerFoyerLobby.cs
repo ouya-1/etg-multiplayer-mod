@@ -191,6 +191,7 @@ namespace EtgMultiplayer
             if (peer == null || peer.assignedSlot < 1 || peer.participantId == Guid.Empty) return false;
             if (lobbyHolds.ContainsKey(peer.assignedSlot)) return false;
             DiscardConnectionWork(peer);
+            CloseHostPeer(handle, "expired");
             peer.lastRx = 0f;
             peer.handle = default(PeerHandle);
             participants[peer.participantId] = peer;

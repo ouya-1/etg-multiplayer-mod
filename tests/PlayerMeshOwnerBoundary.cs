@@ -141,6 +141,8 @@ namespace EtgMultiplayer
         private void PerfP2ForgetTrailSprites(Projectile projectile) { }
         private void ClearPlayerShotState()
         { playerShotOwners.Clear(); teammateShots.Clear(); endedTeammateShots.Clear(); ClearPlayerMeshState(); }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private sealed class HitHistory { public bool hasHighest; public uint highest; }
         private readonly Dictionary<Peer, HitHistory> hitHistories = new Dictionary<Peer, HitHistory>();
         private readonly Dictionary<int, Guid> statsSlotOwners = new Dictionary<int, Guid>();

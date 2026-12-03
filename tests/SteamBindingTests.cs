@@ -103,6 +103,9 @@ namespace EtgMultiplayer
         private bool steamSocketsFaulted;
         private double steamLastFlowAt = -1d;
         private double steamTimeoutGraceUntil;
+        private readonly Dictionary<PeerHandle, double> pendingInboundHandshakeAt = new Dictionary<PeerHandle, double>();
+        private readonly List<PeerHandle> expiredInboundHandshakes = new List<PeerHandle>();
+        private void DropDeferredPacketsFrom(PeerHandle handle) { }
         private long steamCallbackGaps;
         private double steamWorstCallbackGapSeconds;
         private LinkState link;

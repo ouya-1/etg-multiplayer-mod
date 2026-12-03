@@ -103,6 +103,7 @@ namespace EtgMultiplayer
         private ulong steamSocketsAttemptHost, steamSocketsBoundHost;
         private PeerHandle steamSocketsBoundPeer;
         private double steamTimeoutGraceUntil;
+        private readonly Dictionary<PeerHandle, double> pendingInboundHandshakeAt = new Dictionary<PeerHandle, double>();
         private LinkState link;
         private float helloTimer;
         private bool hosting, sessionStarted, HasManualPeer;

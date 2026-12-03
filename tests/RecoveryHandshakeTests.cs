@@ -56,6 +56,15 @@ namespace EtgMultiplayer
     {
         private void ReplayDoctorPresentation(Peer peer) { }
         private void RepublishLocalDoctorPresentation() { }
+        private readonly List<int> pendingEnemyHits = new List<int>();
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearGhosts() { }
+        private void ResetMidRunJoinState() { }
         private const float PeerTimeout = 10f;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, hosting, sessionStarted = true, recoveryRuntimeEnabled = true;

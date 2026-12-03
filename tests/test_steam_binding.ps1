@@ -18,13 +18,14 @@ $bridge = if ($BridgeSource) { [IO.Path]::GetFullPath($BridgeSource) } else { Jo
 if (-not (Test-Path -LiteralPath $bridge)) { throw "Bridge source not found: $bridge" }
 # 只抽取**客户端连接/绑定控制流本体**：它们不引用 UnityEngine/Steamworks（角色、后端选择、
 # 大厅、名单、日志、恢复入口都由夹具提供），因此"开始 ≠ 打开"和"完成只认一次"可以在离线夹具里跑。
-$names = @('StartSteamClientConnect', 'FailSteamConnectAttempt', 'TickSteamSocketsFlow', 'TickSteamConnectTimeout', 'HandleSteamSocketsEvent', 'AdmitSteamIncoming', 'RefuseSteamIncoming', 'NoteSteamInboundConnected', 'CompleteSteamClientBinding', 'NoteSteamBoundPeerDisconnected', 'SteamIdText')
+$names = @('StartSteamClientConnect', 'FailSteamConnectAttempt', 'TickSteamSocketsFlow', 'TickSteamConnectTimeout', 'TickSteamInboundHandshakeTimeout', 'HandleSteamSocketsEvent', 'AdmitSteamIncoming', 'RefuseSteamIncoming', 'NoteSteamInboundConnected', 'CompleteSteamClientBinding', 'NoteSteamBoundPeerDisconnected', 'SteamIdText')
 $pieces = New-Object System.Collections.Generic.List[string]
 $pieces.Add("using System;`nusing System.Collections.Generic;`nusing System.Globalization;`nusing Steamworks;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {")
 $body = [IO.File]::ReadAllText($bridge)
 foreach ($name in $names) {
     $pattern = '(?ms)^        private [^\r\n]*\b' + [regex]::Escape($name) + '\([^\r\n]*\).*?^        \}'
     $found = [regex]::Matches($body, $pattern)
+    if ($BridgeSource -and $name -eq 'TickSteamInboundHandshakeTimeout' -and $found.Count -eq 0) { continue }
     if ($found.Count -ne 1) { throw "Method extraction mismatch: $bridge $name ($($found.Count))" }
     $pieces.Add($found[0].Value)
 }

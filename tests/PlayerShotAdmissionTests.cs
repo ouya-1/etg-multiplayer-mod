@@ -77,6 +77,8 @@ namespace EtgMultiplayer
         private void ReleasePeerPoseNamespace(Peer peer) { }
         private void ResetLobbyReadiness() { }
         private void ClearPingSnapshot() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }
         private void ClearGhosts() { }

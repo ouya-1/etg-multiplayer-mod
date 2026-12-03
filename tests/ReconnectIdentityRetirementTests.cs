@@ -66,6 +66,15 @@ namespace EtgMultiplayer
         private readonly HashSet<int> ghostIdentity = new HashSet<int>();
         private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<int> pendingDrillRoomEvents = new List<int>();
+        private readonly List<int> pendingEnemyHits = new List<int>();
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearGhosts() { }
+        private void ResetMidRunJoinState() { }
         private readonly List<byte[]> sent = new List<byte[]>();
         private Guid wireSessionId, participantId, admissionAttemptId;
         private uint localOriginBinding;
