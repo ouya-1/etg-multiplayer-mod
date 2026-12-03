@@ -205,6 +205,7 @@ namespace EtgMultiplayer
         private static RoomHandler RemoteRoomAt(Peer peer, Dungeon dungeon) { return peer.hasPos ? peer.room : null; }
         private static RoomHandler ResolveHiddenFloorRoom(Component obj, Dungeon dungeon) { return obj.room; }
 #if HOT_PATHS
+        private readonly Dictionary<RoomHandler, byte> remoteEntryDoorRevisions = new Dictionary<RoomHandler, byte>();
         private bool IsSlotConnectedInRoom(int slot, RoomHandler room, Dungeon dungeon)
         {
             Peer peer;
@@ -436,7 +437,7 @@ namespace EtgMultiplayer
         }
 
 #if HOT_PATHS
-        public static void RunHotPathsFixture(bool previous)
+        public static void RunHotPathsFixture(bool previous, bool remoteSeals)
         {
             var plugin = new EtgMultiplayerPlugin();
             var dungeon = new Dungeon();
@@ -501,6 +502,28 @@ namespace EtgMultiplayer
             Check(plugin.remoteYellowChamberCharmed.Count == 0 && !oldFloor.Erased, "floor change drops yellow tracking without consume");
 
             bossRoom.Enemies.Add(boss);
+            if (remoteSeals)
+            {
+                remote.room = unsealedRoom;
+                plugin.remoteEntryDoorRevisions[unsealedRoom] = 2;
+                plugin.TickBossFlawlessTracking(dungeon);
+                Check(!plugin.bossFlawlessRooms.ContainsKey(unsealedRoom), "even remote revision does not start boss tracking");
+                plugin.remoteEntryDoorRevisions[unsealedRoom] = 3;
+                plugin.TickBossFlawlessTracking(dungeon);
+                BossFlawlessRoomState remoteState;
+                Check(plugin.bossFlawlessRooms.TryGetValue(unsealedRoom, out remoteState)
+                    && remoteState.participated[1] && remoteState.baseArmor[1] == remote.armor && !remoteState.damaged[1],
+                    "odd remote seal tracks client-only boss participation");
+                remote.armor++;
+                plugin.TickBossFlawlessTracking(dungeon);
+                Check(remoteState.damaged[1], "damage in client-only boss fight loses mastery eligibility");
+                int queries = unsealedRoom.ReusedQueries;
+                plugin.remoteEntryDoorRevisions[unsealedRoom] = 4;
+                plugin.TickBossFlawlessTracking(dungeon);
+                Check(unsealedRoom.ReusedQueries == queries, "even release stops remote-only boss scanning");
+                plugin.remoteEntryDoorRevisions[unsealedRoom] = 5;
+                Console.WriteLine("PASS odd remote seal tracks mastery damage and even revision releases it");
+            }
             plugin.remoteYellowChamberCharmed.Add(1, new AIActor { ParentRoom = bossRoom });
             const int ticks = 4096;
             for (int tick = 0; tick < ticks; tick++)

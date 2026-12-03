@@ -22,6 +22,7 @@ function Block([string]$source,[string]$pattern) {
     $source.Substring($match.Index,$end-$match.Index)
 }
 $pickup=Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerPickups.cs') -Raw
+$state=Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerPickupState.cs') -Raw
 $sharing=Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerSharing.cs') -Raw
 $world=Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerWorldLoot.cs') -Raw
 $pedestal=Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerPedestal.cs') -Raw
@@ -35,8 +36,21 @@ foreach($name in @('MaterializePersonalLoot','BackfillPersonalLootForLateJoins')
 foreach($name in @('NetPickup','LocalDrop','PendingDrop','PickupOutcome')) {
     $parts+=Block $pickup ("(?m)^        private sealed class $name\s*\{")
 }
+$parts+=Block $pickup '(?m)^        private struct PickupWait\s*\{'
+$parts+=Block $state '(?m)^        private sealed class PickupState\s*\{'
+foreach($name in @('PickupStateEncodedSize','TryMetronomeLayout','TryMetronomeGun','EncodePickupStateCore','DecodePickupStateCore')) {
+    $parts+=Block $state ("(?m)^        private static [\w\[\]]+ $name\([^)]*\)\s*\{")
+}
+foreach($name in @('PickupHeaderSize','PickupSpawnLength','PickupRetryInterval','PickupWaitTtl','PickupSpawnRetryLimit',
+    'PickupSpawnCapacity','PickupOutstandingCapacity','DeferredPickupOutcomesPerFrame','PickupOutcomeSweepPerTick',
+    'MsgPickupSpawn','MsgPickupDrop','MsgPickupClaim','MsgPickupRemove','MsgPickupReject','pickupSpawnRetryAt','scratchPickupSpawns',
+    'scratchPickupSnapshot','pickupOutcomeCursor','pickupOutcomeCapacityBlocked','PickupStateMinimum','MaxPickupStateBytes')) {
+    $match=[regex]::Match("$pickup`n$state", "(?m)^        private [^=;\r\n]+\b$name\s*(?:=[^;]+)?;")
+    if(!$match.Success){throw "Missing field $name"}
+    $parts+=$match.Value
+}
 foreach($name in @('BuildPickupMessage','ReadPickupMessage','IsCompletePickupStatePacket','HandlePickupSpawn','DrainPendingPickupSpawns','TickSharedPickups',
-    'CommitHostPickup','UnregisterPickup','HandlePickupClaim')) {
+    'CommitHostPickup','HasHostPickupCapacity','UnregisterPickup','HandlePickupClaim')) {
     $parts+=Block $pickup ("(?m)^        private (?:static )?[\w\[\]]+ $name\([^)]*\)\s*\{")
 }
 foreach($name in @('PublishPickupDefinition','ShowPublishedPickup')) {
@@ -57,7 +71,7 @@ foreach($check in @(
         $sendClaim.Contains('if (!entry.claimLogged)'),'request trace uses existing first-claim log gate'),
     @($boss.Contains('pedestal = __instance, pedestalVariant = variant'),'native host platform retained'),
     @(!$boss.Contains('CreateOwnedSharedPickup(') -and !$boss.Contains('Destroy('),'boss does not convert to ground or destroy base'),
-    @($materialize.Contains('CreatePedestalPickup(') -and $materialize.Contains('DecodePickupState(encoded, 0, encoded.Length)'),'late joins get distinct logical reward state'),
+    @($materialize.Contains('CreatePedestalPickup(') -and $materialize.Contains('personal = personal.CopyForAcquisition();'),'late joins get distinct logical reward state'),
     @(!$pedestal.Contains('.DoPickup(') -and !$pedestal.Contains('.Spawn(') -and !$pedestal.Contains('HandleSpawnBehavior('),'replica does not run native reward spawn/grant')
 )) { if(!$check[0]) {throw "Integration contract: $($check[1])"} }
 $methods=($parts -join "`n").Replace("`r`n","`n")
@@ -76,7 +90,7 @@ switch($Mutation) {
     'AuthorityContent' {$needle='view.contents = contents;';$replacement='view.contents = null;';$expectedFailure='FAIL: late native view displays authoritative item'}
     'ReplayScope' {$needle='finally { configuringPedestalView = previous; }';$replacement='finally { }';$expectedFailure='FAIL: native failure resets replay scope'}
     'DropInjection' {$needle='packet[4] != MsgPickupSpawn && packet[23] != 0';$replacement='false';$expectedFailure='FAIL: client drop cannot inject pedestal descriptor'}
-    'DistinctState' {$needle='personal = DecodePickupState(encoded, 0, encoded.Length);';$replacement='personal = template.state;';$expectedFailure='FAIL: personal rewards have separate acquisition identities'}
+    'DistinctState' {$needle='personal = personal.CopyForAcquisition();';$replacement='personal = template.state;';$expectedFailure='FAIL: personal rewards have separate acquisition identities'}
     'TracePosition' {$needle='position.x.ToString("R", culture)';$replacement='position.y.ToString("R", culture)';$expectedFailure='FAIL: claim trace preserves position age and hitbox offset'}
     'TraceBounds' {$needle='bounds.min.x.ToString("R", culture)';$replacement='bounds.max.x.ToString("R", culture)';$expectedFailure='FAIL: claim trace records exact native boundary without admitting it'}
     'TraceRepeat' {$needle='if (!entry.rejectLogged)';$replacement='if (true)';$expectedFailure='FAIL: rejected claim diagnostic is bounded without suppressing replies'}
