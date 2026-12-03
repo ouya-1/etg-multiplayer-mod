@@ -1,4 +1,4 @@
-param([switch]$SealOnly, [string]$ProductRoot, [string]$NativeRoomSource)
+param([switch]$SealOnly, [string]$ProductRoot, [string]$NativeRoomSource, [string]$GameRoot)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -14,7 +14,7 @@ $null = New-Item -ItemType Directory -Path $inputDirectory
 $names = @('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerRoomMusic.cs',
     'EtgMultiplayerRooms.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerTargets.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs',
-    'EtgMultiplayerMod.cs', 'EtgMultiplayerPlayout.cs')
+    'EtgMultiplayerMod.cs', 'EtgMultiplayerPlayout.cs', 'CoopSignalState.cs')
 if (Test-Path -LiteralPath (Join-Path $project 'src/EtgMultiplayerRoomEntryScope.cs')) {
     $names += 'EtgMultiplayerRoomEntryScope.cs'
 }
@@ -40,7 +40,8 @@ $end = $rooms.IndexOf('        private void InstallNetworkRoomHooks')
 if ($start -lt 0 -or $end -le $start) { throw 'Room field extraction mismatch' }
 $pieces.Add($rooms.Substring($start, $end - $start))
 foreach ($name in @('ResolveRemoteRoom', 'ObserveNetworkRooms', 'ObserveRemoteRoomEntriesOnClient', 'ClearNetworkRooms',
-    'ClientWillSealOnEntry', 'ClientRoomEnteredPostfix', 'TickNetworkRooms', 'HandleRoomState', 'NetworkRoomKey', 'RemoteEntrySealGuard', 'RemoteBossWalkInGuard')) {
+    'ClientWillSealOnEntry', 'ClientRoomEnteredPostfix', 'TickNetworkRooms', 'HandleRoomState', 'NetworkRoomKey', 'RemoteEntrySealGuard', 'RemoteBossWalkInGuard',
+    'GetClientRoomClearWitness', 'ConsumeClientRoomClear')) {
     $pieces.Add((Extract-Method $rooms $name))
 }
 if ($rooms -match 'private void SetRemoteEntryDoorSealed\(') { $pieces.Add((Extract-Method $rooms 'SetRemoteEntryDoorSealed')) }
@@ -49,6 +50,7 @@ foreach ($name in @('IsRemoteTargetEligible', 'IsRemoteTargetBody', 'IsRemoteEne
     $pieces.Add((Extract-Method (Read-Input 'EtgMultiplayerTargets.cs') $name))
 }
 $pieces.Add((Extract-Method (Read-Input 'EtgMultiplayerMod.cs') 'SampleArrivalTime'))
+$pieces.Add([regex]::Match((Read-Input 'EtgMultiplayerMod.cs'), '(?m)^        private const byte FlagPetting = [^;]+;').Value)
 foreach ($name in @('ResetRemotePoseSpatialState', 'ResetRemotePoseState', 'ReleasePeerPoseNamespace', 'EnsurePoseNamespace',
     'PayloadHash', 'PosePayloadHash', 'ApplyRemotePose', 'LogPoseAvailability')) {
     $pieces.Add((Extract-Method (Read-Input 'EtgMultiplayerSession.cs') $name))
@@ -64,11 +66,12 @@ $extracted = Join-Path $run 'RoomMethods.cs'
     sha256 = (Get-FileHash -LiteralPath $extracted).Hash }) |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $sources = @($extracted) + @(@('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerRoomMusic.cs',
-    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerPlayout.cs',
+    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerPlayout.cs', 'CoopSignalState.cs',
     'RoomAdmissionTests.cs', 'RoomAdmissionIntegrationTests.cs', 'RoomEntryScopeTests.cs') | ForEach-Object { Join-Path $inputDirectory $_ })
 if ($names -contains 'EtgMultiplayerRoomEntryScope.cs') { $sources += Join-Path $inputDirectory 'EtgMultiplayerRoomEntryScope.cs' }
 if (Test-Path -LiteralPath (Join-Path $project 'src/RoomEntrySealRules.cs')) { $sources += Join-Path $project 'src/RoomEntrySealRules.cs' }
-$core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
+if (!$GameRoot) { $GameRoot = Split-Path -Parent $project }
+$core = Join-Path $GameRoot 'BepInEx/core'
 Get-ChildItem -LiteralPath $core -Filter '*.dll' -File | Copy-Item -Destination $run
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 function Compile-Case([string]$name, [string[]]$files) {
@@ -291,7 +294,7 @@ $wiring = @(
     @($mod.Contains('WriteRoomFootprint(inner)'), 'send path writes footprint'),
     @($rooms.Contains('hooks.GetMethod("NativeRoomVisibilityEngagementGuard")'), 'native visibility prefix installed'),
     @((Read-Input 'EtgMultiplayerTargets.cs').Contains('!CanEngageNetworkRoom(actor.GetAbsoluteParentRoom())'), 'target selection requires admission'),
-    @((Read-Input 'EtgMultiplayerProtocol.cs').Contains('public const byte Revision = 140;'), 'current negotiated revision is pinned to 140')
+    @((Read-Input 'EtgMultiplayerProtocol.cs').Contains('public const byte Revision = 255;'), 'current wire revision is pinned to 255')
 )
 foreach ($case in $wiring) { if (-not $case[0]) { throw "Wiring check failed: $($case[1])" } }
 [pscustomobject]@{ checks = [int]$baselineResult.Groups[1].Value; mutationCount = $mutations.Count; wiringChecks = $wiring.Count;

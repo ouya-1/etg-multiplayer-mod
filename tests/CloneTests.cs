@@ -159,7 +159,7 @@ namespace EtgMultiplayer
         private int restores;
 
         private sealed class Peer { public int assignedSlot; public float lastRx; public bool recoveryRequired; }
-        private sealed class CoopLife { public int deaths = 1; public bool downed = true; public CoopRevivalKind revival; }
+        private sealed class CoopLife { public int deaths = 1; public bool downed = true; public byte reason; public CoopRevivalKind revival; }
         private sealed class PlayerVitals
         {
             public uint sequence;
@@ -178,6 +178,7 @@ namespace EtgMultiplayer
             public string scene;
             public bool restart, resume, rainbow, firstShortcutFloor;
             public byte lobbyMembers, bossRushMode, cloneSlot, pastMode, arkReset, shortcutFloor;
+            public string customFloorKey;
         }
         private sealed class CheckpointSender { public byte[] bytes, digest; public int rawLength; }
         private static class MeterWire

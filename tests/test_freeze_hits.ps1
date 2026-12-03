@@ -778,7 +778,7 @@ if (decision.State == TxnState.Executed)
         } | ForEach-Object ToFullString)
         $blankPieces += Members (Product 'EtgMultiplayerEnemyStatus.cs') 'EtgMultiplayerPlugin' @('EnemyStunPrefix')
         $blankPieces += Members (Product 'EtgMultiplayerIdentity.cs') 'EtgMultiplayerPlugin' @('ProtocolRevision')
-        $blankPieces += Members (Product 'EtgMultiplayerLifecycle.cs') 'EtgMultiplayerPlugin' @('localDowned','IsCoopDown','CoopLife','coopLives','LifePhaseAlive','LifeReasonNone','LifeProfileNone')
+        $blankPieces += Members (Product 'EtgMultiplayerLifecycle.cs') 'EtgMultiplayerPlugin' @('localDowned','IsCoopDown','CoopLife','coopLives','LifePhaseAlive','LifeReasonNone','LifeReasonMidRunWait','LifeProfileNone')
         $blankPieces += Members (Product 'EtgMultiplayerVitals.cs') 'EtgMultiplayerPlugin' @('PlayerVitals','playerVitals')
         $blankPieces += Members (Product 'EtgMultiplayerFriendshipCookie.cs') 'EtgMultiplayerPlugin' @('cookieRevivingPlayer')
         $hero = Product 'EtgMultiplayerHeroSacrifice.cs'
