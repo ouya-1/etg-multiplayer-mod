@@ -128,6 +128,7 @@ public static class BossKillCam
     public static GatlingGullOutroDoer hackGatlingGullOutroDoer;
     public static void ClearPerLevelData() { hackGatlingGullOutroDoer = null; }
 }
+public sealed class DebrisObject : Component { }
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
@@ -135,8 +136,7 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private static VFXPool MimicIntroPool(AIActor actor) { throw new InvalidOperationException("unexpected Mimic"); }
         private static VFXPool CannonbalrogEyePool(AIActor actor, byte kind) { throw new InvalidOperationException("unexpected Cannonbalrog"); }
-        private void TrackMimicIntroOwners() { throw new InvalidOperationException("unexpected Mimic"); }
-        private void TrackCannonbalrogEyeOwners() { throw new InvalidOperationException("unexpected Cannonbalrog"); }
+        private void TrackChargeCandidates() { throw new InvalidOperationException("unexpected charge owner"); }
         private void StopGullBossMusic(string reason) { }
         private int SnapshotBossIntroIdForActor(AIActor actor) { int id; return TryFindEnemyActor(actor, out id) ? id : -1; }
         public bool IsClient, hosting, sessionStarted = true, ready = true;
@@ -153,7 +153,6 @@ namespace EtgMultiplayer
             id = -1; return false;
         }
         private readonly Dictionary<int, GameObject> corpseObjectByEntity = new Dictionary<int, GameObject>();
-        private readonly Dictionary<int, GameObject> corpseFollowers = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, Vector2> corpseFollowerAligned = new Dictionary<int, Vector2>();
         private readonly Dictionary<int, float> corpseFollowerAlignedAt = new Dictionary<int, float>();
         private readonly List<byte[]> sent = new List<byte[]>();
@@ -316,6 +315,11 @@ namespace EtgMultiplayer
             Instance = plugin;
             return plugin;
         }
+        private void BindHostCorpse(int id, GameObject corpse)
+        {
+            corpseObjectByEntity[id] = corpse;
+            RegisterGullOutroSource(id, corpse);
+        }
         private static EtgMultiplayerPlugin ClientPlugin()
         {
             Time.unscaledTime = 10f;
@@ -341,7 +345,7 @@ namespace EtgMultiplayer
         {
             var plugin = HostPlugin();
             var host = Corpse("HostGull", 100, false);
-            plugin.corpseObjectByEntity[1] = host.Item1;
+            plugin.BindHostCorpse(1, host.Item1);
 
             plugin.TickGullOutro();
             Check(plugin.sent.Count == 0, "no source before native sequence populates crows");
@@ -372,7 +376,7 @@ namespace EtgMultiplayer
             var plugin = HostPlugin();
             var host = Corpse("BadGull", 0, true);
             host.Item2.SeedCrows(99); // not the audited 100
-            plugin.corpseObjectByEntity[1] = host.Item1;
+            plugin.BindHostCorpse(1, host.Item1);
             plugin.TickGullOutro();
             Time.unscaledTime += GullOutroWire.SampleInterval;
             plugin.TickGullOutro();
@@ -487,7 +491,7 @@ namespace EtgMultiplayer
             hostCorpse.Item2.sprite.scale = new Vector3(0.5f, 0.5f, 1f);
             tk2dSprite hostShadow = GullShadowOf(hostCorpse);
             hostShadow.scale = new Vector3(0.5f, 0.5f, 1f);
-            host.corpseObjectByEntity[1] = hostCorpse.Item1;
+            host.BindHostCorpse(1, hostCorpse.Item1);
             host.TickGullOutro();
 
             // Reassemble the host's most recent frame and confirm the wire carries the half scale
@@ -618,9 +622,9 @@ namespace EtgMultiplayer
             {
                 var plugin = HostPlugin();
                 var notReady = Corpse("NotReadyGull", 100, false); // never seeded => m_extantCrows == null
-                plugin.corpseObjectByEntity[1] = notReady.Item1;
+                plugin.BindHostCorpse(1, notReady.Item1);
                 var ready = Corpse("ReadyGull", 100, true);        // 100 crows => safe to stream
-                plugin.corpseObjectByEntity[2] = ready.Item1;
+                plugin.BindHostCorpse(2, ready.Item1);
                 plugin.TickGullOutro();
                 Check(!plugin.gullOutroSources.ContainsKey(1),
                     "source discovery skips corpse without a populated native crow list");
@@ -630,7 +634,7 @@ namespace EtgMultiplayer
             {
                 var plugin = HostPlugin();
                 var wrong = Corpse("WrongGull", 99, true); // seeded with 99 crows
-                plugin.corpseObjectByEntity[1] = wrong.Item1;
+                plugin.BindHostCorpse(1, wrong.Item1);
                 plugin.TickGullOutro();
                 Check(plugin.sent.Count == 0, "non-native host source refused to stream");
                 Check(plugin.gullOutroErrors > 0, "non-native host source records a failure");
@@ -673,7 +677,7 @@ namespace EtgMultiplayer
                 Check(EntityIdAllocator.TryAllocate(ref next, out id) && id == first, "Gull uses allocator boundary identity");
                 var host = HostPlugin();
                 var source = Corpse("BoundarySource", 100, true);
-                host.corpseObjectByEntity[id] = source.Item1;
+                host.BindHostCorpse(id, source.Item1);
                 host.TickGullOutro();
                 Check(host.sent.Count == 5, "allocated boundary emits all five chunks");
                 var client = ClientPlugin();
@@ -724,7 +728,7 @@ namespace EtgMultiplayer
             client.RegisterCorpseFollower(0, local.Item1);
             var host = new EtgMultiplayerPlugin { hosting = true };
             var source = Corpse("TransferHost", 100, true);
-            host.corpseObjectByEntity[0] = source.Item1;
+            host.BindHostCorpse(0, source.Item1);
             host.TickGullOutro();
             foreach (byte[] packet in host.sent) client.HandleGullOutro(packet);
             client.TickGullOutro();
@@ -743,7 +747,7 @@ namespace EtgMultiplayer
             BraveTime.gameTime = 100f;
             var host = HostPlugin();
             var native = Corpse("SlowNativeGull", 100, true);
-            host.corpseObjectByEntity[1] = native.Item1;
+            host.BindHostCorpse(1, native.Item1);
             var client = ClientPlugin();
             var local = Corpse("SlowReplicaGull", 100, false);
             client.RegisterGullOutroReplica(1, local.Item1);

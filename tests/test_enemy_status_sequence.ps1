@@ -28,12 +28,20 @@ foreach ($name in @('EnemyStatusSample', 'PendingEnemyStatus', 'EnemyFlashState'
     if ($m.Count -ne 1) { throw "Class extraction mismatch: $name" }
     $pieces.Add($m[0].Value)
 }
+$surface = [regex]::Match($body, '(?ms)^        private struct EnemyFlashSurface\b.*?^        \}')
+if ($surface.Success) { $pieces.Add($surface.Value) }
 foreach ($name in @('MsgEnemyStatus', 'EnemyStatusRecordSize', 'EnemyStatusSendInterval', 'EnemyStatusFastInterval',
     'EnemyStatusRefreshInterval', 'EnemyFlashSeconds', 'EnemyStatusPendingMax', 'EnemyStatusPendingSeconds')) {
     $m = [regex]::Matches($body, '(?m)^        private const [^\r\n]*\b' + $name + ' = [^;]+;')
     if ($m.Count -ne 1) { throw "Constant extraction mismatch: $name" }
     $pieces.Add($m[0].Value)
 }
+foreach ($name in @('EnemyStatusSendLimit', 'enemyStatusPacketScratch', 'enemyStatusRecordScratch', 'localPredictedFlashAt')) {
+    $match = [regex]::Match($body, '(?m)^        private (?:static )?readonly [^;\r\n]+\b' + $name + ' = [^;]+;')
+    if ($match.Success) { $pieces.Add($match.Value) }
+}
+$flashSkip = [regex]::Match($body, '(?m)^        private const float LocalPredictedFlashSkipSeconds = [^;]+;')
+if ($flashSkip.Success) { $pieces.Add($flashSkip.Value) }
 $pieces.Add('private static bool AcceptsStatusShape(byte[] data) { return ValidEnemyStatusPacket(data); }')
 $pieces.Add('}')
 $protocol = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'))
@@ -71,7 +79,7 @@ foreach ($mutation in $mutations) {
     $mutated = Join-Path $run ($mutation.Name + '.cs')
     [IO.File]::WriteAllText($mutated, $baseline.Replace($mutation.Old, $mutation.New))
     $mutantExe = Join-Path $run ($mutation.Name + '.exe')
-    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') *> (Join-Path $run ($mutation.Name + '-compile.log'))
+    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') @slice *> (Join-Path $run ($mutation.Name + '-compile.log'))
     if ($LASTEXITCODE -ne 0) { throw "Mutation must compile: $($mutation.Name)" }
     $output = & $mutantExe
     $code = $LASTEXITCODE

@@ -31,8 +31,19 @@ namespace EtgMultiplayer
         private const int PickupRemoveLength = PickupSpawnLength;
         private const int PickupClaimLength = PacketSize;
         private const float PickupRetryInterval = 0.35f;
+        private const float PickupWaitTtl = 12f;
+        private const float PickupSpawnRetryLimit = 2.8f;
+        private const float PickupDropRecoveryInterval = 4f;
+        private const float PickupOutcomeRecoveryInterval = 1f;
+        private const int PickupSpawnCapacity = 512;
+        private const int PickupOutcomeCapacity = 64;
+        private const int PickupOutstandingCapacity = 1024;
+        private const int PickupGrantJournalCapacity = 100000;
+        private const int PickupDropJournalCapacity = 256;
+        private const int DropReceiptWindowSize = 512;
+        private const int DropReceiptPeerCapacity = 64;
         // V04（0x5A）：撤回（`MsgPickupRetract`）是单发且没有 ACK，丢了主机的幻影拷贝会一直留到会话/
-        // 换层清理。改成待发队列 + 有界重发（同一个 operation id，主机侧按 `seenDropKeys` 幂等）。
+        // 换层清理。改成待发队列 + 有界重发（同一个 operation id，主机侧按回执窗口幂等）。
         // `PickupRetractResendCount` 是**总尝试预算**（收到 Ack 时立刻发的那一份计作第 1 次）；
         // 预算用尽即明确放弃（`pickupRetractTimeouts`），条目摘表。
         private const int PickupRetractResendCount = 3;
@@ -78,6 +89,7 @@ namespace EtgMultiplayer
         {
             public byte[] packet;
             public float sentAt;
+            public float retryAt, retryUntil, retryDelay;
             public LocalDrop escrow;
             public PickupState state;
             public bool rejected;
@@ -98,24 +110,62 @@ namespace EtgMultiplayer
             public byte slot;
             public PickupObject localPickup;
             public float nextSend;
+            public float retryAt, retryUntil, retryDelay;
             public readonly HashSet<Guid> beneficiaries = new HashSet<Guid>();
             public readonly HashSet<Guid> acknowledged = new HashSet<Guid>();
+        }
+
+        private sealed class DropReceiptWindow
+        {
+            private readonly int[] operations = new int[DropReceiptWindowSize];
+            private readonly int[] results = new int[DropReceiptWindowSize];
+            public int highest;
+
+            public bool TryGet(int operation, out int result)
+            {
+                int index = operation % DropReceiptWindowSize;
+                result = results[index];
+                return operation > highest - DropReceiptWindowSize && operations[index] == operation;
+            }
+
+            public void Record(int operation, int result)
+            {
+                int index = operation % DropReceiptWindowSize;
+                operations[index] = operation;
+                results[index] = result;
+                highest = Math.Max(highest, operation);
+            }
+        }
+
+        private struct PickupWait
+        {
+            public float due, until;
+            private float delay;
+
+            public void Retry(float now, float limit)
+            {
+                delay = Math.Min(limit, Math.Max(PickupRetryInterval, delay * 2f));
+                due = now + delay;
+            }
         }
 
         private readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
         private readonly Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
         private readonly Dictionary<int, LocalDrop> pendingLocalDrops = new Dictionary<int, LocalDrop>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
-        private readonly Dictionary<string, int> seenDropKeys = new Dictionary<string, int>();
+        private readonly Dictionary<Guid, DropReceiptWindow> dropReceiptWindows = new Dictionary<Guid, DropReceiptWindow>();
         private readonly Dictionary<int, byte[]> pendingPickupSpawns = new Dictionary<int, byte[]>();
-        private readonly Dictionary<int, float> pickupSpawnRetryAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, PickupWait> pickupSpawnRetryAt = new Dictionary<int, PickupWait>();
+        private readonly List<KeyValuePair<int, byte[]>> scratchPickupSpawns = new List<KeyValuePair<int, byte[]>>();
         private readonly HashSet<int> pickupDefinitionsLogged = new HashSet<int>();
         private readonly HashSet<int> pickupSpawnFailuresLogged = new HashSet<int>();
         private int pickupSpawnCursor;
+        private int pendingDropCursor;
         private long masteryTokensCounted;   // V-3b：个人 Master Round 记入 run 记录的次数
         private float pickupDiagAt;
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
-        // `pickupOutcomes` 每局只增不减（判重 + ACK 记账），而重发循环原先每帧遍历全表；
+        private bool pickupOutcomeCapacityBlocked;
+        // 重发循环原先每帧遍历全表；
         // 深局里拾取数直接变成每帧固定开销。改成游标轮转：每帧只扫一段（上限
         // `PickupOutcomeSweepPerTick`），下一个 `nextSend` 到点的条目最多晚
         // `count/上限` 帧 ≈ 数十毫秒被扫到，远小于 0.35 s 的重发间隔。
@@ -127,6 +177,7 @@ namespace EtgMultiplayer
             new List<KeyValuePair<int, LocalDrop>>();
         private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot =
             new List<KeyValuePair<int, PendingDrop>>();
+        private readonly List<NetPickup> scratchPickupSnapshot = new List<NetPickup>();
         // 撤回路径（收包 `RemovePendingRetract` 与每帧 `TickPendingDropRetracts`）各自复用这一份，
         // 不与上面 `TickSharedPickups` 迭代中的 `scratchPendingDropSnapshot` 共用，避免互相清空。
         private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingRetracts =
@@ -137,8 +188,12 @@ namespace EtgMultiplayer
         // destroy - is therefore deferred out of the receive pump and replayed under a
         // per-frame budget in the main tick.  The outcome is registered synchronously, so the
         // decision (and the Ack) is unchanged, only when the native call runs.
-        private readonly List<KeyValuePair<int, PickupOutcome>> deferredPickupOutcomes =
-            new List<KeyValuePair<int, PickupOutcome>>();
+        private readonly Queue<KeyValuePair<int, PickupOutcome>> deferredPickupOutcomes =
+            new Queue<KeyValuePair<int, PickupOutcome>>();
+        private readonly Queue<KeyValuePair<int, PickupOutcome>> pickupOutcomeRecovery =
+            new Queue<KeyValuePair<int, PickupOutcome>>();
+        private int pickupOutcomeScene;
+        private bool pickupOutcomeRecoveryTurn = true;
         private const int DeferredPickupOutcomesPerFrame = 2;
         private long pickupOutcomesDeferred;
         private long pickupOutcomeDeferPeak;
@@ -177,7 +232,7 @@ namespace EtgMultiplayer
                 // P1-2: pickup removals whose native Pickup()/destroy was moved out of the
                 // receive pump, and the worst backlog the deferred queue reached.
                 + ":pd" + pickupOutcomesDeferred + ":pk" + pickupOutcomeDeferPeak
-                + ":pq" + deferredPickupOutcomes.Count
+                + ":pq" + deferredPickupOutcomes.Count + "/" + pickupOutcomeRecovery.Count
                 + ":pw" + pickupOutcomeWaits
                 // P2-5: personal-copy backfills for late-joining participants, and the
                 // templates still tracked / dropped on floor change.
@@ -238,6 +293,17 @@ namespace EtgMultiplayer
             // #239 plan v5 §4 A: one hook, owned by the coin attract file; no other pickup logic moves.
             InstallCoinAttractHook(harmony);
             LogBoth("Reliable shared-equipment hooks applied: " + count + " concrete pickup methods.");
+        }
+
+        private bool CanAdmitLocalPickupDrop()
+        {
+            if (!IsClient) return true;
+            int reserved = pendingLocalDrops.Count + pendingHeartStorageDropSpawns.Count;
+            if (pendingDrops.Count + reserved >= PickupDropJournalCapacity) return false;
+            long operation = (long)nextDropId + reserved;
+            foreach (int pending in pendingDrops.Keys)
+                if (operation - pending >= DropReceiptWindowSize) return false;
+            return operation > 0 && operation < int.MaxValue - 1;
         }
 
         public static bool EquipmentDropAllowedPrefix(PickupObject __0)
@@ -347,6 +413,7 @@ namespace EtgMultiplayer
                 int known = pickup.GetInstanceID();
                 if (pendingLocalDrops.ContainsKey(known) || netPickupsByObject.ContainsKey(known))
                     gate = "already-tracked";
+                else if (!CanAdmitLocalPickupDrop()) gate = "recovery-capacity";
             }
             if (gate != null)
             {
@@ -427,6 +494,7 @@ namespace EtgMultiplayer
                     DestroyGroundPickup(drop.pickup, "drop-escrow");
                     return;
                 }
+                if (!CanAdmitLocalPickupDrop()) return;
                 int id = nextDropId;
                 if (id <= 0) throw new InvalidOperationException("Drop sequence exhausted.");
                 if (drop.heartStorageTransaction != 0)
@@ -466,7 +534,7 @@ namespace EtgMultiplayer
             RainbowLootGroup rainbowGroup = null)
         {
             if (pickup == null || netPickupsByObject.ContainsKey(pickup.GetInstanceID())
-                || netPickupsById.Count >= 512) return;
+                || !HasHostPickupCapacity()) return;
             PickupState state = CapturePickupState(pickup);
             if (state == null) return;
             NetPickup entry = new NetPickup();
@@ -617,6 +685,7 @@ namespace EtgMultiplayer
             NetPickup entry;
             if (!netPickupsByObject.TryGetValue(instanceId, out entry))
             {
+                if (!IsClient && IsPendingPersonalLoot(pickup)) return false;
                 RoomHandler pickupRoom = GameManager.HasInstance && GameManager.Instance.Dungeon != null
                     && GameManager.Instance.Dungeon.data != null
                     ? pickup.transform.position.GetAbsoluteRoom() : null;
@@ -749,6 +818,8 @@ namespace EtgMultiplayer
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && peer.participantId != Guid.Empty)
                     outcome.beneficiaries.Add(peer.participantId);
             pickupOutcomes[entry.netId] = outcome;
+            pickupOutcomeCapacityBlocked = false;
+            if (slot == 0) pickupAcquisitions.Remove(entry.state);
             CommitNpcRewardPickup(entry.pickup);
             UnregisterPickup(entry, slot == 0);
             foreach (Peer peer in peers.Values)
@@ -756,6 +827,31 @@ namespace EtgMultiplayer
             if (slot <= MaxPeers) CommitRainbowChoice(entry);
             LogBoth("Pickup committed " + entry.netId + " winner=" + slot
                 + " item=" + entry.pickupObjectId + " floor=" + hostFloorCounter);
+        }
+
+        private bool HasHostPickupCapacity()
+        {
+            if (IsClient) return true;
+            if (netPickupsById.Count >= PickupSpawnCapacity) return false;
+            if (netPickupsById.Count + pickupOutcomes.Count < PickupOutstandingCapacity) return true;
+            if (pickupOutcomeCapacityBlocked) return false;
+            int reclaim = 0;
+            foreach (KeyValuePair<int, PickupOutcome> pair in pickupOutcomes)
+            {
+                bool settled = true;
+                foreach (Guid identity in pair.Value.beneficiaries)
+                    if (identity != participantId && !pair.Value.acknowledged.Contains(identity))
+                    {
+                        settled = false;
+                        break;
+                    }
+                if (!settled) continue;
+                reclaim = pair.Key;
+                break;
+            }
+            if (reclaim != 0) return pickupOutcomes.Remove(reclaim);
+            pickupOutcomeCapacityBlocked = true;
+            return false;
         }
 
         private static void DetachPickupInteraction(PickupObject pickup)
@@ -946,6 +1042,7 @@ namespace EtgMultiplayer
 
         private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)
         {
+            if (!HasHostPickupCapacity()) return null;
             PickupObject source = PickupObjectDatabase.GetById(state.pickupId);
             // V-3b 诊断：Master Round 的个人复制体在客户端这一层被静默丢弃时，必须留下原因。
             bool masteryShare = GameManager.HasInstance && GameManager.Instance.Dungeon != null
@@ -1050,7 +1147,12 @@ namespace EtgMultiplayer
                 if (entry.debris != null && entry.debris.Static) AlignSharedPickup(entry);
                 return;
             }
-            if (pendingPickupSpawns.Count < 512) pendingPickupSpawns[id] = packet;
+            if (!pendingPickupSpawns.ContainsKey(id))
+            {
+                if (pendingPickupSpawns.Count >= PickupSpawnCapacity) return;
+                pickupSpawnRetryAt[id] = new PickupWait { until = Time.unscaledTime + PickupWaitTtl };
+            }
+            pendingPickupSpawns[id] = packet;
         }
 
         private void HandlePickupRemove(byte[] packet)
@@ -1061,12 +1163,16 @@ namespace EtgMultiplayer
             if (state == null || (packet[22] > MaxPeers && packet[22] != 255)) return;
             if (completedPickupGrants.Contains(id))
             {
-                pendingRecoveryPickupAcks.Add(id);
-                MarkClientRecoveryDirty();
+                if (pendingRecoveryPickupAcks.Contains(id)) MarkClientRecoveryDirty();
+                else SendRunPacket(BuildPickupControl(MsgPickupAck, id), manualPeer);
                 return;
             }
             if (pickupOutcomes.ContainsKey(id)) return;
+            int outstanding = pickupOutcomes.Count + sellPickupRemovals.Count;
+            if (!sellPickupRemovals.ContainsKey(id) && (outstanding >= PickupOutstandingCapacity
+                || completedPickupGrants.Count + outstanding >= PickupGrantJournalCapacity)) return;
             if (DeferSellPickupRemoval(id, packet)) return;
+            sellPickupRemovals.Remove(id);
             PickupOutcome outcome = new PickupOutcome();
             outcome.state = state;
             outcome.winner = ReadParticipantId(packet, 24);
@@ -1138,43 +1244,70 @@ namespace EtgMultiplayer
 
         private void EnqueueDeferredPickupOutcome(int id, PickupOutcome outcome)
         {
-            outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
-            deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome));
+            float now = Time.unscaledTime;
+            outcome.retryAt = now + PickupRetryInterval;
+            outcome.retryUntil = now + PickupWaitTtl;
+            QueuePickupOutcome(new KeyValuePair<int, PickupOutcome>(id, outcome), now, false);
             pickupOutcomesDeferred++;
             if (deferredPickupOutcomes.Count > pickupOutcomeDeferPeak)
                 pickupOutcomeDeferPeak = deferredPickupOutcomes.Count;
         }
 
+        private void QueuePickupOutcome(KeyValuePair<int, PickupOutcome> pair, float now, bool recovery)
+        {
+            if (recovery || deferredPickupOutcomes.Count >= PickupOutcomeCapacity)
+            {
+                pair.Value.retryAt = now + PickupOutcomeRecoveryInterval;
+                pickupOutcomeRecovery.Enqueue(pair);
+            }
+            else deferredPickupOutcomes.Enqueue(pair);
+        }
+
         // P1-2 / P2-4: replay the deferred pickup outcomes under a per-frame budget.  A room
         // clear can queue several in one pump pass; running them all inside the pump spiked the
-        // frame, so they run here instead - still exactly once, still in arrival order.  An
-        // outcome whose precondition is not met yet keeps its place (its nextSend gates when it
-        // is tried again), so a won-but-not-yet-collectable reward is never lost.
+        // frame, so they run here instead.
         private void DrainDeferredPickupOutcomes(int budget)
         {
-            int scanned = deferredPickupOutcomes.Count;
-            while (budget > 0 && scanned > 0 && deferredPickupOutcomes.Count > 0)
+            float now = Time.unscaledTime;
+            int remaining = deferredPickupOutcomes.Count;
+            int recoveryRemaining = budget;
+            while (budget > 0)
             {
-                scanned--;
-                KeyValuePair<int, PickupOutcome> pair = deferredPickupOutcomes[0];
-                deferredPickupOutcomes.RemoveAt(0);
+                bool hot = remaining > 0 && deferredPickupOutcomes.Count > 0;
+                bool recovery = recoveryRemaining > 0 && pickupOutcomeRecovery.Count > 0
+                    && pickupOutcomeRecovery.Peek().Value.retryAt <= now;
+                if (!hot && !recovery) break;
+                recovery &= !hot || pickupOutcomeRecoveryTurn;
+                KeyValuePair<int, PickupOutcome> pair;
+                if (recovery) { pair = pickupOutcomeRecovery.Dequeue(); recoveryRemaining--; }
+                else { pair = deferredPickupOutcomes.Dequeue(); remaining--; }
                 if (completedPickupGrants.Contains(pair.Key)) continue;
-                if (Time.unscaledTime < pair.Value.nextSend)
+                if (!recovery && now >= pair.Value.retryUntil)
                 {
-                    // Not its turn yet: keep it queued, unchanged, for a later tick.
-                    deferredPickupOutcomes.Add(pair);
+                    QueuePickupOutcome(pair, now, true);
+                    continue;
+                }
+                if (now < pair.Value.retryAt)
+                {
+                    deferredPickupOutcomes.Enqueue(pair);
                     continue;
                 }
                 budget--;
-                pair.Value.nextSend = Time.unscaledTime + PickupRetryInterval;
+                pickupOutcomeRecoveryTurn = !recovery;
+                int scene = pickupOutcomeScene;
                 try { FinishClientPickupOutcome(pair.Key, pair.Value); }
                 finally
                 {
-                    if (!completedPickupGrants.Contains(pair.Key))
+                    PickupOutcome current;
+                    if (!completedPickupGrants.Contains(pair.Key) && pickupOutcomes.TryGetValue(pair.Key, out current)
+                        && ReferenceEquals(current, pair.Value))
                     {
-                        deferredPickupOutcomes.Add(pair);
-                        if (deferredPickupOutcomes.Count > pickupOutcomeWaitPeak)
-                            pickupOutcomeWaitPeak = deferredPickupOutcomes.Count;
+                        float retryFrom = Time.unscaledTime;
+                        current.retryDelay = Math.Min(0.7f, Math.Max(PickupRetryInterval, current.retryDelay * 2f));
+                        current.retryAt = retryFrom + current.retryDelay;
+                        QueuePickupOutcome(pair, retryFrom, recovery || scene != pickupOutcomeScene);
+                        int waiting = deferredPickupOutcomes.Count + pickupOutcomeRecovery.Count;
+                        if (waiting > pickupOutcomeWaitPeak) pickupOutcomeWaitPeak = waiting;
                     }
                 }
             }
@@ -1209,8 +1342,11 @@ namespace EtgMultiplayer
             {
                 DestroyGroundPickup(outcome.localPickup, "claim-lost");
             }
+            PickupOutcome current;
+            if (!pickupOutcomes.TryGetValue(id, out current) || !ReferenceEquals(current, outcome)) return;
             outcome.localPickup = null;
             completedPickupGrants.Add(id);
+            pickupAcquisitions.Remove(outcome.state);
             LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + mine + " floor=" + myFloor);
             pendingRecoveryPickupAcks.Add(id);
             MarkClientRecoveryDirty();
@@ -1223,7 +1359,10 @@ namespace EtgMultiplayer
             if (pendingRecoveryPickupAcks.Count == 0) return;
             foreach (int id in journal.grants)
                 if (pendingRecoveryPickupAcks.Remove(id))
+                {
+                    pickupOutcomes.Remove(id);
                     SendRunPacket(BuildPickupControl(MsgPickupAck, id), manualPeer);
+                }
         }
 
 
@@ -1239,6 +1378,16 @@ namespace EtgMultiplayer
         {
             if (player == null || player.inventory == null) return false;
             if (state.kind == 4) return TryAcquireWorldConsumable(state, pickup, player);
+            PickupAcquisition receipt;
+            if (IsClient && pickupAcquisitions.TryGetValue(state, out receipt) && receipt.consumed && !receipt.busy
+                && receipt.epoch == sessionEpoch && !PickupAcquisitionCurrent(receipt) && player != null
+                && ReferenceEquals(receipt.player, player) && ReferenceEquals(receipt.inventory, player.inventory)
+                && GameManager.HasInstance && GameManager.Instance.Dungeon != null && PickupAcquisitionOwned(receipt))
+            {
+                receipt.floor = myFloor;
+                receipt.dungeon = GameManager.Instance.Dungeon;
+                receipt.generation = pickupAcquisitionGeneration;
+            }
             return TryAcquireSharedEquipment(state, pickup, player);
         }
 
@@ -1246,9 +1395,9 @@ namespace EtgMultiplayer
         {
             Peer peer;
             PickupOutcome outcome;
-            if (peers.TryGetValue(source, out peer)
-                && pickupOutcomes.TryGetValue(BitConverter.ToInt32(packet, 8), out outcome))
-                outcome.acknowledged.Add(peer.participantId);
+            if (peers.TryGetValue(source, out peer) && peer.assignedSlot > 0
+                && pickupOutcomes.TryGetValue(BitConverter.ToInt32(packet, 8), out outcome)
+                && outcome.acknowledged.Add(peer.participantId)) pickupOutcomeCapacityBlocked = false;
         }
 
         private void HandlePickupDrop(byte[] packet, PeerHandle source)
@@ -1259,7 +1408,26 @@ namespace EtgMultiplayer
             int operation;
             Vector2 position;
             PickupState state = ReadPickupMessage(packet, out operation, out position);
-            if (state == null) return;
+            if (state == null || operation == int.MaxValue) return;
+            DropReceiptWindow window;
+            if (!dropReceiptWindows.TryGetValue(connection.participantId, out window))
+            {
+                if (dropReceiptWindows.Count == DropReceiptPeerCapacity)
+                {
+                    SendPickupDropReceipt(operation, 0, source);
+                    return;
+                }
+                window = new DropReceiptWindow();
+                dropReceiptWindows.Add(connection.participantId, window);
+            }
+            if (operation <= window.highest - DropReceiptWindowSize) return;
+            int netId;
+            if (window.TryGet(operation, out netId))
+            {
+                connection.lastDropOperation = Math.Max(connection.lastDropOperation, window.highest);
+                SendPickupDropReceipt(operation, netId, source);
+                return;
+            }
             bool heartDrop = IsHeartStorageDrop(state);
             ulong heartSource = 0;
             int heartNetId = -1;
@@ -1270,71 +1438,39 @@ namespace EtgMultiplayer
                 heartSource = ((ulong)(byte)connection.assignedSlot << 32) | transaction;
                 if (!heartStoragePaidDrops.TryGetValue(heartSource, out heartNetId)) return;
             }
-            connection.lastDropOperation = Math.Max(connection.lastDropOperation, operation);
-            string key = connection.participantId.ToString("N") + ":" + operation;
-            int netId;
-            if (!seenDropKeys.TryGetValue(key, out netId))
+            if (!CanCreateEnemyDummies() && hostCheckpointBarrier == null) return;
+            PickupObject template = PickupObjectDatabase.GetById(state.pickupId);
+            bool valid = template != null && EquipmentKind(template) == state.kind
+                && ((state.flags & 1) != 0 || (heartDrop && template is HealthPickup))
+                && BitConverter.ToUInt16(packet, 5) == hostFloorCounter;
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            int cellX = Mathf.FloorToInt(position.x), cellY = Mathf.FloorToInt(position.y);
+            valid &= data.CheckInBoundsAndValid(cellX, cellY) && (data[cellX, cellY].type == CellType.FLOOR
+                || (data[cellX, cellY].type == CellType.PIT && data[cellX, cellY].fallingPrevented));
+            NetPickup created = null;
+            if (heartDrop && heartNetId >= 0) netId = heartNetId;
+            else if (valid && HasHostPickupCapacity())
             {
-                if (!CanCreateEnemyDummies() && hostCheckpointBarrier == null) return;
-                PickupObject template = PickupObjectDatabase.GetById(state.pickupId);
-                bool valid = template != null && EquipmentKind(template) == state.kind
-                    && ((state.flags & 1) != 0 || (heartDrop && template is HealthPickup))
-                    && netPickupsById.Count < 512 && BitConverter.ToUInt16(packet, 5) == hostFloorCounter;
-                DungeonData data = GameManager.Instance.Dungeon.data;
-                int x = Mathf.FloorToInt(position.x), y = Mathf.FloorToInt(position.y);
-                valid &= data.CheckInBoundsAndValid(x, y) && (data[x, y].type == CellType.FLOOR
-                    || (data[x, y].type == CellType.PIT && data[x, y].fallingPrevented));
-                netId = heartDrop && heartNetId >= 0 ? heartNetId : valid ? nextPickupNetId++ : 0;
-                NetPickup created = netId > 0 && (!heartDrop || heartNetId < 0)
-                    ? CreateOwnedSharedPickup(netId, state, position, connection.participantId) : null;
-                if (created == null && (!heartDrop || heartNetId < 0)) netId = 0;
-                if (heartDrop) heartStoragePaidDrops[heartSource] = netId;
-                const int seenDropKeysCap = 512;
-                if (seenDropKeys.Count >= seenDropKeysCap)
-                {
-                    // operation (nextDropId) is run-scoped rather than per-floor, so seenDropKeys must survive
-                    // floor changes to preserve cross-floor drop idempotency; bound growth by evicting the oldest entry.
-                    string oldestPositiveKey = null;
-                    int oldestNetId = int.MaxValue;
-                    string oldestZeroKey = null;
-                    int oldestZeroOp = int.MaxValue;
-                    int zeroCount = 0;
-                    foreach (KeyValuePair<string, int> entry in seenDropKeys)
-                    {
-                        if (entry.Value > 0)
-                        {
-                            if (oldestPositiveKey == null || entry.Value < oldestNetId)
-                            {
-                                oldestPositiveKey = entry.Key;
-                                oldestNetId = entry.Value;
-                            }
-                        }
-                        else
-                        {
-                            zeroCount++;
-                            int sep = entry.Key.LastIndexOf(':');
-                            int op;
-                            if (sep < 0 || !int.TryParse(entry.Key.Substring(sep + 1), out op)) op = int.MaxValue;
-                            if (oldestZeroKey == null || op < oldestZeroOp)
-                            {
-                                oldestZeroKey = entry.Key;
-                                oldestZeroOp = op;
-                            }
-                        }
-                    }
-                    string evictKey = (oldestPositiveKey == null || (oldestZeroKey != null && zeroCount >= seenDropKeysCap / 2))
-                        ? oldestZeroKey : oldestPositiveKey;
-                    if (evictKey != null) seenDropKeys.Remove(evictKey);
-                }
-                seenDropKeys[key] = netId;
-                if (created != null)
-                {
-                    GameObject sellObject = GameObject.FindGameObjectWithTag("SellCellController");
-                    SellCellController sellCell = sellObject != null ? sellObject.GetComponent<SellCellController>() : null;
-                    if (sellCell != null) sellCell.AttemptSellItem(created.pickup);
-                    PublishPickupDefinition(created);
-                }
+                int id = nextPickupNetId++;
+                created = CreateOwnedSharedPickup(id, state, position, connection.participantId);
+                netId = created != null ? id : 0;
             }
+            else netId = 0;
+            if (heartDrop) heartStoragePaidDrops[heartSource] = netId;
+            window.Record(operation, netId);
+            connection.lastDropOperation = Math.Max(connection.lastDropOperation, window.highest);
+            if (created != null)
+            {
+                GameObject sellObject = GameObject.FindGameObjectWithTag("SellCellController");
+                SellCellController sellCell = sellObject != null ? sellObject.GetComponent<SellCellController>() : null;
+                if (sellCell != null) sellCell.AttemptSellItem(created.pickup);
+                PublishPickupDefinition(created);
+            }
+            SendPickupDropReceipt(operation, netId, source);
+        }
+
+        private void SendPickupDropReceipt(int operation, int netId, PeerHandle source)
+        {
             byte[] receipt = BuildPickupControl(MsgPickupDropAck, operation);
             Array.Copy(BitConverter.GetBytes(netId), 0, receipt, 12, 4);
             SendRunPacket(receipt, source);
@@ -1344,7 +1480,7 @@ namespace EtgMultiplayer
         {
             int operation = BitConverter.ToInt32(packet, 8);
             PendingDrop pending;
-            if (!pendingDrops.TryGetValue(operation, out pending)) return;
+            if (!pendingDrops.TryGetValue(operation, out pending) || pending.retractNetId > 0) return;
             if (BitConverter.ToInt32(packet, 12) <= 0) { pending.rejected = true; return; }
             // The host now owns a shared copy, so the local object is normally destroyed to leave
             // one authoritative copy.  It must not be destroyed when the local player's own game
@@ -1362,7 +1498,7 @@ namespace EtgMultiplayer
                 //
                 // V04（0x5A）：这里的撤回是单发、没有 ACK，丢了主机的幻影拷贝就一直留着。所以条目
                 // **不再立刻摘表**：留在 `pendingDrops` 里当待发队列，按 `PickupRetractResendCount`
-                // 有界重发（同一个 operation id，主机侧按 `seenDropKeys` 幂等），直到主机的移除广播
+                // 有界重发（同一个 operation id，主机侧按回执窗口幂等），直到主机的移除广播
                 // 落地（`RemovePendingRetract`）或次数用尽（`pickupRetractTimeouts`）。
                 int retractNetId = BitConverter.ToInt32(packet, 12);
                 pending.retractNetId = retractNetId;
@@ -1388,9 +1524,10 @@ namespace EtgMultiplayer
             int operation = BitConverter.ToInt32(packet, 12);
             if (netId <= 0 || operation <= 0)
                 return;
-            string key = connection.participantId.ToString("N") + ":" + operation;
+            DropReceiptWindow window;
             int known;
-            if (!seenDropKeys.TryGetValue(key, out known) || known != netId)
+            if (!dropReceiptWindows.TryGetValue(connection.participantId, out window) || !window.TryGet(operation, out known)
+                || known != netId)
             {
                 pickupRetractRejected++;
                 return;
@@ -1398,14 +1535,10 @@ namespace EtgMultiplayer
             NetPickup entry;
             if (!netPickupsById.TryGetValue(netId, out entry))
             {
-                // Already retired (the drop was claimed, or a retract arrived twice): the key is
-                // dropped either way so a later drop can use its own operation id.
                 pickupRetractMissing++;
-                seenDropKeys.Remove(key);
                 return;
             }
             if (entry.claimed) return;
-            seenDropKeys.Remove(key);
             pickupRetracted++;
             // The same authoritative removal a claim uses: the host destroys its copy and every
             // client retires its replica (including the retracting client, whose own object is not
@@ -1422,7 +1555,6 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(operation), 0, packet, 12, 4);
             dropRetractsSent++;
             SendRunPacket(packet, manualPeer);
-            LogBoth("Pickup retract sent net=" + netId + " operation=" + operation);
         }
 
         private void HandlePickupReject(byte[] packet)
@@ -1454,7 +1586,7 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 // V-3b 诊断：只在这张表非空时、每秒一行，回答"为什么个人定义没被物化"。
-                if (pendingPickupSpawns.Count > 0 && Time.unscaledTime - pickupDiagAt > 1f)
+                if (verboseLogs && pendingPickupSpawns.Count > 0 && Time.unscaledTime - pickupDiagAt > 1f)
                 {
                     pickupDiagAt = Time.unscaledTime;
                     LogBoth("V3B-TICK pending=" + pendingPickupSpawns.Count + " blocked=" + ClientRecoveryBlocked
@@ -1464,22 +1596,7 @@ namespace EtgMultiplayer
                 // P1-2: replay pickup-remove outcomes dequeued from the pump, bounded per frame.
                 DrainDeferredPickupOutcomes(DeferredPickupOutcomesPerFrame);
                 TickPendingDropRetracts();
-                scratchPendingDropSnapshot.Clear();
-                foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) scratchPendingDropSnapshot.Add(entry);
-                foreach (KeyValuePair<int, PendingDrop> pair in scratchPendingDropSnapshot)
-                {
-                    PendingDrop drop = pair.Value;
-                    if (drop.retractNetId > 0) continue;   // 待发撤回由 TickPendingDropRetracts 单独推进
-                    if (Time.unscaledTime - drop.sentAt < PickupRetryInterval) continue;
-                    if (!drop.rejected) SendPendingDrop(drop);
-                    else if (LocalVitalsReady())
-                    {
-                        drop.sentAt = Time.unscaledTime;
-                        if (drop.escrow.debris != null) drop.escrow.debris.gameObject.SetActive(true);
-                        if (TryAcquireSharedPickup(drop.state, drop.escrow.pickup, GameManager.Instance.PrimaryPlayer))
-                            pendingDrops.Remove(pair.Key);
-                    }
-                }
+                TickPendingDrops();
                 if (CanCreateEnemyDummies())
                     DrainPendingPickupSpawns();
                 foreach (NetPickup entry in netPickupsById.Values)
@@ -1495,8 +1612,11 @@ namespace EtgMultiplayer
             if (pickupSnapshotTimer <= 0f && CanCreateEnemyDummies())
             {
                 pickupSnapshotTimer = 0.75f;
-                foreach (NetPickup entry in new List<NetPickup>(netPickupsById.Values))
+                scratchPickupSnapshot.Clear();
+                scratchPickupSnapshot.AddRange(netPickupsById.Values);
+                for (int index = 0; index < scratchPickupSnapshot.Count; index++)
                 {
+                    NetPickup entry = scratchPickupSnapshot[index];
                     if (entry.pedestalVariant == 0)
                     {
                         if (entry.pickup == null) { CommitHostPickup(entry, 255); continue; }
@@ -1504,6 +1624,7 @@ namespace EtgMultiplayer
                     }
                     PublishPickupDefinition(entry);
                 }
+                scratchPickupSnapshot.Clear();
             }
             if (pickupOutcomes.Count > 0)
             {
@@ -1527,31 +1648,86 @@ namespace EtgMultiplayer
             }
         }
 
+        private void TickPendingDrops()
+        {
+            if (pendingDrops.Count == 0) return;
+            scratchPendingDropSnapshot.Clear();
+            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) scratchPendingDropSnapshot.Add(entry);
+            float now = Time.unscaledTime;
+            int count = scratchPendingDropSnapshot.Count;
+            int start = pendingDropCursor % count;
+            int budget = 4;
+            for (int index = 0; index < count && budget > 0; index++)
+            {
+                int position = (start + index) % count;
+                pendingDropCursor = (position + 1) % count;
+                KeyValuePair<int, PendingDrop> pair = scratchPendingDropSnapshot[position];
+                PendingDrop drop = pair.Value;
+                PendingDrop current;
+                if (drop.retractNetId > 0 || !pendingDrops.TryGetValue(pair.Key, out current) || !ReferenceEquals(drop, current)) continue;
+                if (drop.retryUntil == 0f)
+                {
+                    drop.retryUntil = now + PickupWaitTtl;
+                    drop.retryAt = drop.sentAt + PickupRetryInterval;
+                }
+                if (now < drop.retryAt) continue;
+                budget--;
+                drop.retryDelay = Math.Min(PickupSpawnRetryLimit, Math.Max(PickupRetryInterval, drop.retryDelay * 2f));
+                drop.retryAt = now + (now >= drop.retryUntil ? PickupDropRecoveryInterval : drop.retryDelay);
+                if (!drop.rejected) SendPendingDrop(drop);
+                else if (LocalVitalsReady())
+                {
+                    drop.sentAt = now;
+                    if (!IsHeartStorageDrop(drop.state) && drop.escrow.debris != null)
+                        drop.escrow.debris.gameObject.SetActive(true);
+                    if (TryAcquireSharedPickup(drop.state, drop.escrow.pickup, GameManager.Instance.PrimaryPlayer)
+                        && pendingDrops.Remove(pair.Key))
+                    {
+                        pickupAcquisitions.Remove(drop.state);
+                        MarkClientRecoveryDirty();
+                    }
+                }
+            }
+            scratchPendingDropSnapshot.Clear();
+        }
+
         private void DrainPendingPickupSpawns()
         {
             if (pendingPickupSpawns.Count == 0) return;
             int budget = 4;
-            List<KeyValuePair<int, byte[]>> queued = new List<KeyValuePair<int, byte[]>>(pendingPickupSpawns);
+            List<KeyValuePair<int, byte[]>> queued = scratchPickupSpawns;
+            queued.Clear();
+            foreach (KeyValuePair<int, byte[]> entry in pendingPickupSpawns) queued.Add(entry);
+            float now = Time.unscaledTime;
             int start = pickupSpawnCursor % queued.Count;
             for (int i = 0; i < queued.Count; i++)
             {
                 int index = (start + i) % queued.Count;
                 KeyValuePair<int, byte[]> pair = queued[index];
                 pickupSpawnCursor = (index + 1) % queued.Count;
-                float retryAt;
-                if (pickupSpawnRetryAt.TryGetValue(pair.Key, out retryAt) && Time.unscaledTime < retryAt) continue;
-                int id;
-                Vector2 position;
-                PickupState state = ReadPickupMessage(pair.Value, out id, out position);
-                if (state == null || pickupOutcomes.ContainsKey(id) || completedPickupGrants.Contains(id)
-                    || netPickupsById.ContainsKey(id))
+                byte[] definition;
+                if (!pendingPickupSpawns.TryGetValue(pair.Key, out definition) || !ReferenceEquals(definition, pair.Value)) continue;
+                PickupWait wait;
+                if (!pickupSpawnRetryAt.TryGetValue(pair.Key, out wait)) wait.until = now + PickupWaitTtl;
+                if (now < wait.due && now < wait.until) continue;
+                if (now >= wait.until || pickupOutcomes.ContainsKey(pair.Key) || completedPickupGrants.Contains(pair.Key)
+                    || netPickupsById.ContainsKey(pair.Key))
                 {
                     pendingPickupSpawns.Remove(pair.Key);
                     pickupSpawnRetryAt.Remove(pair.Key);
                     continue;
                 }
-                // Keep the authoritative definition until materialization succeeds or it is retired.
-                pickupSpawnRetryAt[pair.Key] = Time.unscaledTime + PickupRetryInterval;
+                int id;
+                Vector2 position;
+                PickupState state = ReadPickupMessage(pair.Value, out id, out position);
+                if (state == null)
+                {
+                    pendingPickupSpawns.Remove(pair.Key);
+                    pickupSpawnRetryAt.Remove(pair.Key);
+                    continue;
+                }
+                wait.Retry(now, PickupSpawnRetryLimit);
+                pickupSpawnRetryAt[pair.Key] = wait;
                 NetPickup created = pair.Value[23] == 0
                     ? CreateOwnedSharedPickup(id, state, position, ReadParticipantId(pair.Value, 24))
                     : CreatePedestalPickup(id, state, position, ReadParticipantId(pair.Value, 24), pair.Value[23], null);
@@ -1560,21 +1736,53 @@ namespace EtgMultiplayer
                     pendingPickupSpawns.Remove(pair.Key);
                     pickupSpawnRetryAt.Remove(pair.Key);
                 }
-                else if (pickupSpawnFailuresLogged.Count < 512 && pickupSpawnFailuresLogged.Add(id))
+                else if (verboseLogs && pickupSpawnFailuresLogged.Count < 512 && pickupSpawnFailuresLogged.Add(id))
                     LogBoth("PICKUP-CREATE-WAIT net=" + id + " item=" + state.pickupId + " floor=" + myFloor);
                 if (--budget == 0) break;
+            }
+            queued.Clear();
+        }
+
+        private void ClearFloorPickupAcquisitions()
+        {
+            if (!IsClient) { ClearPickupAcquisitions(); return; }
+            pickupAcquisitionGeneration++;
+            List<PickupState> discard = null;
+            foreach (KeyValuePair<PickupState, PickupAcquisition> entry in pickupAcquisitions)
+            {
+                if (entry.Value.attempted && !entry.Value.completed) continue;
+                if (discard == null) discard = new List<PickupState>();
+                discard.Add(entry.Key);
+            }
+            if (discard != null)
+                foreach (PickupState state in discard) pickupAcquisitions.Remove(state);
+        }
+
+        private void ClearDeferredPickupOutcomes()
+        {
+            pickupOutcomeScene++;
+            float now = Time.unscaledTime;
+            while (deferredPickupOutcomes.Count > 0) QueuePickupOutcome(deferredPickupOutcomes.Dequeue(), now, true);
+            if (!IsClient) return;
+            foreach (PickupOutcome outcome in pickupOutcomes.Values)
+            {
+                PickupObject pickup = outcome.localPickup;
+                outcome.localPickup = null;
+                DestroyGroundPickup(pickup, "outcome-teardown");
             }
         }
 
         private void ClearPickupState()
         {
             ClearPedestalViews();
-            ClearPickupAcquisitions();
+            ClearFloorPickupAcquisitions();
+            ClearDeferredPickupOutcomes();
             if (IsClient)
                 foreach (NetPickup entry in new List<NetPickup>(netPickupsById.Values))
                     DestroyGroundPickup(entry.pickup, "session-teardown");
             netPickupsById.Clear();
             netPickupsByObject.Clear();
+            scratchPickupSnapshot.Clear();
             pendingLocalDrops.Clear();
             pendingPickupSpawns.Clear();
             pickupSpawnRetryAt.Clear();
@@ -1585,8 +1793,6 @@ namespace EtgMultiplayer
             publishedPickupIds.Clear();
             shareKeyConsumed = false;
             pickupSnapshotTimer = 0f;
-            // seenDropKeys is intentionally retained across floors because drop operation ids (nextDropId)
-            // are run-scoped; growth is bounded to 512 entries in HandlePickupDrop and cleared in ResetPickupSession.
             ClearWorldLootState();
             ResetNpcRewardOrigins();
         }
@@ -1594,18 +1800,22 @@ namespace EtgMultiplayer
         private void ResetPickupSession()
         {
             ClearPickupState();
+            ClearPickupAcquisitions();
             ResetPersonalLootRunHistory();
             foreach (PendingDrop drop in pendingDrops.Values)
                 DestroyGroundPickup(drop.escrow.pickup, "session-teardown");
             pendingDrops.Clear();
+            pendingDropCursor = 0;
             foreach (PickupOutcome outcome in pickupOutcomes.Values)
                 DestroyGroundPickup(outcome.localPickup, "outcome-teardown");
             pickupOutcomes.Clear();
-            deferredPickupOutcomes.Clear();
+            pickupOutcomeCapacityBlocked = false;
+            pickupOutcomeRecovery.Clear();
+            pickupOutcomeRecoveryTurn = true;
             completedPickupGrants.Clear();
             pendingRecoveryPickupAcks.Clear();
             retiredPickupObjects.Clear();
-            seenDropKeys.Clear();
+            dropReceiptWindows.Clear();
             nextPickupNetId = nextDropId = 1;
         }
     }

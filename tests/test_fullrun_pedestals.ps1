@@ -12,13 +12,15 @@ $manifest = foreach ($name in @('RealPlayFullRun.cs','RealPlayCombat.cs','FullRu
 }
 $body = [IO.File]::ReadAllText((Join-Path $inputs 'RealPlayFullRun.cs'))
 $combat = [IO.File]::ReadAllText((Join-Path $inputs 'RealPlayCombat.cs'))
+$coop = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayFullRunCoop.cs'))
 $parts = [Collections.Generic.List[string]]::new()
-$parts.Add('using System; using System.Collections; using System.Collections.Generic; using System.Globalization; using System.IO; public partial class RealPlayProbe {')
+$parts.Add('using System; using System.Collections; using System.Collections.Generic; using System.Globalization; using System.IO; using EtgMultiplayer; public partial class RealPlayProbe {')
 foreach ($name in @('ReadFullRunPedestal','WriteFullRunPedestals','FinishFullRunPedestals','FullRunPedestalEntry',
     'FullRunPedestalDisplay','FullRunPedestalRetired','FullRunPedestalReceipt','FullRunInventoryInstances',
     'FullRunPedestalManifest','FullRunPedestalInventoryDelta','FullRunStages','FullRunEvidenceCell',
     'FullRunInteractionIdentity','ObserveFullRunPedestalCandidates','FullRunPedestalStandpoints','FullRunNearestInteraction',
-    'SettleFullRunPedestal')) {
+    'SettleFullRunPedestal','ClearFullRunPedestalObservation','FullRunPedestalEquipmentPostfix',
+    'FullRunPedestalHostPostfix','FullRunPedestalClientPostfix','FullRunPedestalOutcome')) {
     $matches = [regex]::Matches($body, '(?ms)^    private [^\r\n]*\b' + $name + '\([^)]*\).*?^    \}')
     if ($matches.Count -ne 1) { throw "Method extraction mismatch: $name" }
     $parts.Add($matches[0].Value)
@@ -28,13 +30,33 @@ foreach ($name in @('FullRunPedestalEvidence','FullRunStage')) {
     if ($matches.Count -ne 1) { throw "Record extraction mismatch: $name" }
     $parts.Add($matches[0].Value)
 }
-foreach ($name in @('fullRunPedestalEvidence','FullRunRouteName')) {
+foreach ($name in @('fullRunPedestalEvidence','FullRunRouteName','fullRunObservedReceipts',
+    'fullRunObservedOutcomes','fullRunObservePedestalClaims')) {
     $matches = [regex]::Matches($body, '(?m)^    private [^\r\n]*\b' + $name + '[^\r\n]*$')
     if ($matches.Count -ne 1) { throw "Field extraction mismatch: $name" }
     $parts.Add($matches[0].Value)
 }
+$install = [regex]::Match($combat, '(?ms)^    private void InstallCombatProbe\(\).*?^    \}').Value
+$hooks = [regex]::Match($install, '(?ms)^        if \(FullRunMode\)\s+\{.*?^        \}').Value
+foreach ($hook in @(@{ Target='TryAcquireSharedEquipment'; Postfix='FullRunPedestalEquipmentPostfix' },
+    @{ Target='CommitHostPickup'; Postfix='FullRunPedestalHostPostfix' },
+    @{ Target='FinishClientPickupOutcome'; Postfix='FullRunPedestalClientPostfix' })) {
+    $target = '"' + $hook.Target + '"'
+    $binding = '\.Patch\(AccessTools\.Method\(typeof\(EtgMultiplayer\.EtgMultiplayerPlugin\), ' + $target +
+        '\),\s+postfix: new HarmonyMethod\(typeof\(RealPlayProbe\), "' + $hook.Postfix + '"\)\);'
+    if ([regex]::Matches($combat, $target).Count -ne 1 -or $hooks -cnotmatch $binding) {
+        throw "Expected one FullRun-only combat Postfix: $($hook.Target)"
+    }
+}
 $route = [regex]::Match($body, '(?ms)^    private IEnumerator RunFullRunPedestals\([^)]*\).*?^    \}').Value
 $route += [regex]::Match($body, '(?ms)^    private IEnumerator AcquireFullRunPedestal\([^)]*\).*?^    \}').Value
+if ($route -notmatch 'fullRunObservePedestalClaims = true;\s+try\s+\{\s+foreach .*\s+yield return AcquireFullRunPedestal\([^)]*\);\s+\}\s+finally \{ ClearFullRunPedestalObservation\(\); \}' -or
+    $coop -notmatch 'fullRunObservePedestalClaims = true;\s+try\s+\{\s+yield return Barrier\(row.id \+ "-public"\);' -or
+    $coop -notmatch 'FullRunPedestalOutcome\(reward.netId\);' -or
+    $coop -notmatch 'finally \{ ClearFullRunPedestalObservation\(\); \}' -or
+    $combat -notmatch 'private string RecordCombatEvidence\(string result\)\s+\{\s+if \(!NativeCombatMode\) return result;\s+if \(FullRunMode\) ClearFullRunPedestalObservation\(\);') {
+    throw 'Pedestal observation must be scoped to the native claim and both sides of the sharing check'
+}
 foreach ($required in @('FullRunPedestalManifest(room, world)', 'File.ReadAllLines(manifest)',
     'manifestIds.Add(row.netId)', 'Check(mine.Count > 0', 'FullRunPedestalDisplay(view, row.item, room)',
     '!FullRunNearestInteraction(room, view, combatPlayer, p)',

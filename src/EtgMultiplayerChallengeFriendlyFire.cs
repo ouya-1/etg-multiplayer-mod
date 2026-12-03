@@ -449,6 +449,40 @@ namespace EtgMultiplayer
             return flags;
         }
 
+        private readonly Dictionary<GameActorFireEffect, GoopDefinition> friendlyFireGoops =
+            new Dictionary<GameActorFireEffect, GoopDefinition>();
+        private float friendlyFireGoopScanAt;
+        private readonly Dictionary<GameActorFireEffect, float> friendlyFireUnresolved = new Dictionary<GameActorFireEffect, float>();
+        private readonly Queue<GameActorFireEffect> friendlyFireUnresolvedOrder = new Queue<GameActorFireEffect>();
+
+        private GoopDefinition FindFriendlyFireGoop(GameActorFireEffect effect, bool fromProjectile = false)
+        {
+            GoopDefinition value;
+            if (friendlyFireGoops.TryGetValue(effect, out value) && value != null) return value;
+            float now = Time.unscaledTime;
+            float retryAt;
+            if (now < friendlyFireGoopScanAt && (!fromProjectile ||
+                (friendlyFireUnresolved.TryGetValue(effect, out retryAt) && now < retryAt))) return null;
+            friendlyFireGoopScanAt = now + 2f;
+            friendlyFireGoops.Clear();
+            foreach (GoopDefinition goop in Resources.FindObjectsOfTypeAll<GoopDefinition>())
+            {
+                if (goop == null || goop.fireEffect == null || friendlyFireGoops.ContainsKey(goop.fireEffect)) continue;
+                friendlyFireGoops.Add(goop.fireEffect, goop);
+            }
+            friendlyFireGoops.TryGetValue(effect, out value);
+            if (fromProjectile && value == null)
+            {
+                if (!friendlyFireUnresolved.ContainsKey(effect))
+                {
+                    if (friendlyFireUnresolvedOrder.Count == 128) friendlyFireUnresolved.Remove(friendlyFireUnresolvedOrder.Dequeue());
+                    friendlyFireUnresolvedOrder.Enqueue(effect);
+                }
+                friendlyFireUnresolved[effect] = now + 2f;
+            }
+            return value;
+        }
+
         private void ChallengeFriendlyFireSendArm(ChallengeFriendlyFireArmedShot armed)
         {
             if (armed.SourceProjectile != null)
@@ -489,7 +523,7 @@ namespace EtgMultiplayer
                 {
                     armed.Source.Effects |= ChallengeFriendlyFireWire.DirectFire;
                     armed.Source.FireChance = projectile.FireApplyChance;
-                    if (!ReferenceEquals(armed.FireEffect, projectile.fireEffect))
+                    if (!ReferenceEquals(armed.FireEffect, projectile.fireEffect) || armed.Source.FireSource == 0)
                     {
                         armed.FireEffect = projectile.fireEffect;
                         armed.Source.FireSource = 0;
@@ -498,13 +532,17 @@ namespace EtgMultiplayer
                         if (synergy != null && ReferenceEquals(synergy.FireEffect, projectile.fireEffect))
                             armed.Source.FireSource = 1;
                         else
-                            foreach (GoopDefinition goop in Resources.FindObjectsOfTypeAll<GoopDefinition>())
-                                if (ReferenceEquals(goop.fireEffect, projectile.fireEffect))
-                                {
-                                    armed.Source.FireSource = 2;
-                                    armed.Source.FireGoop = goop.name;
-                                    break;
-                                }
+                        {
+                            PlayerController owner = projectile.Owner as PlayerController;
+                            GoopDefinition goop = owner == null ? null : owner.CurrentGoop;
+                            if (goop == null || !ReferenceEquals(goop.fireEffect, projectile.fireEffect))
+                                goop = FindFriendlyFireGoop(projectile.fireEffect, true);
+                            if (goop != null)
+                            {
+                                armed.Source.FireSource = 2;
+                                armed.Source.FireGoop = goop.name;
+                            }
+                        }
                     }
                 }
                 if (projectile.statusEffectsToApply.Exists(effect => effect is GameActorFireEffect && effect.AffectsPlayers))
@@ -1129,6 +1167,10 @@ namespace EtgMultiplayer
             challengeFriendlyFireDepartedRecipients.Clear();
             challengeFriendlyFireTickKeys.Clear();
             challengeFriendlyFireBlankCapture.Clear();
+            friendlyFireGoops.Clear();
+            friendlyFireGoopScanAt = 0f;
+            friendlyFireUnresolved.Clear();
+            friendlyFireUnresolvedOrder.Clear();
         }
     }
 }

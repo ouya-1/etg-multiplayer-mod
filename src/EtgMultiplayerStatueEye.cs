@@ -25,6 +25,7 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, StatueEyeOwner> statueEyeOwners = new Dictionary<int, StatueEyeOwner>();
         private readonly Dictionary<int, StatueEyeView> statueEyeViews = new Dictionary<int, StatueEyeView>();
+        private readonly List<int> statueEyeIds = new List<int>();
         private readonly BeholsterChargeWire.Replay statueEyeReplay = new BeholsterChargeWire.Replay();
         private float statueEyeAt;
         private uint statueEyeSequence;
@@ -43,13 +44,16 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (!sessionStarted || !CanCreateEnemyDummies())
             {
-                foreach (int id in new List<int>(statueEyeViews.Keys)) DestroyStatueEyeView(id);
+                statueEyeIds.Clear();
+                statueEyeIds.AddRange(statueEyeViews.Keys);
+                foreach (int id in statueEyeIds) DestroyStatueEyeView(id);
                 ClearStatueTrailGlow();
                 return;
             }
-            TickStatueTrailGlow(now);
+            if (!IsClient && !HasLiveBosses && statueEyeOwners.Count == 0 && statueTrailOwners.Count == 0) return;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             RoomHandler room = player == null ? null : player.CurrentRoom;
+            TickStatueTrailGlow(now, room);
             if (IsClient)
             {
                 foreach (KeyValuePair<ushort, BeholsterChargeWire.Replay.Entry> pair in statueEyeReplay.Entries)
@@ -71,8 +75,7 @@ namespace EtgMultiplayer
             }
             if (!hosting || now < statueEyeAt) return;
             statueEyeAt = now + BeholsterChargeWire.SampleInterval;
-            // enemyStates is the authority's identity table; never assign guessed ids.
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value.actor;
                 if (actor == null || pair.Value.floor != hostFloorCounter || actor.ParentRoom != room) continue;
@@ -87,8 +90,10 @@ namespace EtgMultiplayer
                 try { SampleStatueEye(pair.Key, owner, now); }
                 catch (Exception error) { StatueEyeFailed(error); }
             }
-            foreach (int id in new List<int>(statueEyeOwners.Keys))
-                if (!enemyStates.ContainsKey(id) || statueEyeOwners[id].actor == null) statueEyeOwners.Remove(id);
+            statueEyeIds.Clear();
+            foreach (KeyValuePair<int, StatueEyeOwner> pair in statueEyeOwners)
+                if (!enemyStates.ContainsKey(pair.Key) || pair.Value.actor == null) statueEyeIds.Add(pair.Key);
+            foreach (int id in statueEyeIds) statueEyeOwners.Remove(id);
         }
         private static bool StatueEyeReplicaInRoom(EnemyState state, RoomHandler room)
         {
@@ -243,7 +248,9 @@ namespace EtgMultiplayer
         }
         private void ClearStatueEyeGlow()
         {
-            foreach (int id in new List<int>(statueEyeViews.Keys)) DestroyStatueEyeView(id);
+            statueEyeIds.Clear();
+            statueEyeIds.AddRange(statueEyeViews.Keys);
+            foreach (int id in statueEyeIds) DestroyStatueEyeView(id);
             statueEyeOwners.Clear(); statueEyeReplay.Clear(); statueEyeAt = 0;
             ClearStatueTrailGlow();
         }

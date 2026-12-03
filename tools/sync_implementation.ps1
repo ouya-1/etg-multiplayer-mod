@@ -523,10 +523,11 @@ if ($Action -eq 'build') {
     if ($Action -eq 'goop-ops') {
         $extracted = Join-Path $out 'GoopOperationProductMembers.cs'
         & (Join-Path $PSScriptRoot 'extract_product_members.ps1') -Source $Source -Out $extracted -Members @{
-            'EtgMultiplayerGoop.cs' = @('GoopOp', 'GoopRecord', 'TickGoop', 'BuildGoopOps', 'RemainingTicks',
-                'HandleGoopOps', 'ApplyGoopOp', 'GoopAgeReplayedOp', 'IsGoopOpApplied', 'MarkGoopOpApplied',
+            'EtgMultiplayerGoop.cs' = @('GoopOp', 'GoopRecord', 'GoopAppend', 'TickGoop', 'BuildGoopOps', 'RemainingTicks',
+                'HandleGoopOps', 'DrainReceivedGoopOps', 'PendingGoopOp', 'pendingGoopOps', 'receivedGoopOps', 'GoopReceiveOpsPerFrame',
+                'ApplyGoopOp', 'GoopAgeReplayedOp', 'IsGoopOpApplied', 'MarkGoopOpApplied',
                 'SettleGoopOp', 'GoopRepairSettled', 'NoteGoopUnresolved', 'MinGoopUnresolved',
-                'RequestGoopReplay', 'GoopCut', '?hasAppliedGoopSequence', '?goopSnapshotRequired',
+                'RequestGoopReplay', 'RequestGoopBaseline', 'GoopCut', '?hasAppliedGoopSequence', '?goopSnapshotRequired',
                 'GoopJournalCapacity', 'GoopLiveDatagramsPerFrame', 'GoopJournalPruneSlack',
                 'GoopUnresolvedCapacity', 'GoopReplayAgeFloorSeconds', 'GoopBaselineProactiveSeconds')
             'EtgMultiplayerGoopBaseline.cs' = @('clientGoopBaselinePhase', 'GoopBaselinePhaseIdle')

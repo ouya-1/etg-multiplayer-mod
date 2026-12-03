@@ -210,12 +210,22 @@ namespace EtgMultiplayer
             Check(BitConverter.ToUInt16(host, 22) == ushort.MaxValue && BitConverter.ToUInt32(host, 24) == 0
                 && BitConverter.ToUInt32(host, 28) == 12500u, "host send prefix wire fields");
             CheckPosition(host, 0x3FA00000u, 0xC0200000u, 0x80000000u);
+#if REUSED_POSE
+            for (int offset = 32; offset < host.Length; offset++) host[offset] = 0xFF;
+#endif
             sender.IsClient = true;
             Time.unscaledTime = 12.75f;
             byte[] client = sender.SamplePoseSendPrefix(position, 7, 8, 9, 10);
             Check(sender.poseTx == 2 && BitConverter.ToUInt16(client, 22) == 0x1234
                 && BitConverter.ToUInt32(client, 24) == 1 && BitConverter.ToUInt32(client, 28) == 12750u,
                 "client send prefix keeps own floor sequence and tick");
+#if REUSED_POSE
+            Check(ReferenceEquals(host, client), "the host and client samples use the same scratch");
+            byte[] fresh = BuildPlayerStatePacket(3, position, 7, 8, 9, 10, 0x1234, 1, 12750);
+            bool equal = fresh.Length == client.Length;
+            for (int offset = 0; equal && offset < fresh.Length; offset++) equal = fresh[offset] == client[offset];
+            Check(equal, "reused pose matches fresh wire bytes and clears every stale footer byte");
+#endif
         }
 
         private static long Measure(Action action)
@@ -279,9 +289,13 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin();
             CheckAllocation("pose-send-prefix", delegate {
                 packetSink = sender.SamplePoseSendPrefix(position, 7, 8, 9, 10);
+#if REUSED_POSE
+            }, delegate { }, 3 * scalarBytes);
+#else
             }, delegate {
                 packetSink = BuildPlayerStatePacket(0, position, 7, 8, 9, 10, 0, sender.playerStateSendSeq, sender.playerStateSourceTick);
             }, 3 * scalarBytes);
+#endif
             GC.KeepAlive(packetSink);
             GC.KeepAlive(guidSink);
             GC.KeepAlive(header);

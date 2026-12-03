@@ -28,6 +28,8 @@ namespace UnityEngine
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
         public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
         public static Vector2 operator *(Vector2 a, float s) { return new Vector2(a.x * s, a.y * s); }
+        public static Vector2 operator /(Vector2 a, float s) { return new Vector2(a.x / s, a.y / s); }
+        public float sqrMagnitude { get { return x * x + y * y; } }
         public static float Distance(Vector2 a, Vector2 b)
         {
             float dx = a.x - b.x, dy = a.y - b.y;
@@ -41,6 +43,11 @@ namespace UnityEngine
                 return length <= 0f ? new Vector2(0f, 0f) : new Vector2(x / length, y / length);
             }
         }
+    }
+    public static class Mathf
+    {
+        public static int CeilToInt(float value) { return (int)Math.Ceiling(value); }
+        public static int FloorToInt(float value) { return (int)Math.Floor(value); }
     }
     // #254: the per-cell capture members take the native IntVector2 argument; this is the same
     // two-int struct the shipping manager keys m_goopedCells by.
@@ -122,14 +129,11 @@ public struct GoopCellKey
 
 // One native cell.  Field set and semantics come from the shipping GoopPositionData and from the
 // entries that write it (IgniteCell / FreezeCell / ElectrifyCell / LateUpdate / AddGoopedPosition).
-public class GoopCell
+public class GoopCell : DeadlyDeadlyGoopManager.GoopPositionData
 {
     public int x, y;
     public int frameGooped;
-    public int lastSourceID = -1;
-    public bool IsOnFire, IsElectrified, IsFrozen, HasPlayedFireIntro, HasPlayedFireOutro, eternal;
-    public bool lifespanOverridden;
-    public float remainingLifespan;
+    public bool IsOnFire, IsElectrified, IsFrozen, HasPlayedFireIntro, eternal;
     public float remainingFireTimer;
     public float totalOnFireTime;
     public float remainingFreezeTimer;
@@ -145,6 +149,10 @@ public class GoopCell
 // and print the offsets, so a model that drifted from the assembly is visible in the same result.
 public class DeadlyDeadlyGoopManager
 {
+    public class GoopPositionData : GoopObservedAddFixtureCell { }
+
+    public const float GOOP_GRID_SIZE = 1f;
+    public int GetInstanceID() { return 1; }
     public static DeadlyDeadlyGoopManager Current;
     public GoopDefinition goopDefinition = new GoopDefinition();
     public readonly Dictionary<GoopCellKey, GoopCell> cells = new Dictionary<GoopCellKey, GoopCell>();
@@ -212,7 +220,16 @@ public class DeadlyDeadlyGoopManager
     {
         // #254: the per-cell add hook is driven exactly as Harmony drives it: prefix before the body,
         // postfix after it, with the native arguments.
+        IntVector2 position = new IntVector2(pos.x, pos.y);
+#if GOOP_OBSERVED_ADD
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopAddObservation state;
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPrefix(this, out state);
+#elif GOOP_ADD_STATE
+        bool state;
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPrefix(this, position, out state);
+#else
         EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPrefix();
+#endif
         try
         {
             Enter("AddGoopedPosition", sourceId, suppressSplashes, sourceFrameCount, pos.x, pos.y, radiusFraction, 0f, 0f);
@@ -234,11 +251,19 @@ public class DeadlyDeadlyGoopManager
             cell.lastSourceID = sourceId;
             cell.remainingLifespan = goopDefinition.GetLifespan(radiusFraction);
             cells.Add(pos, cell);
+#if GOOP_OBSERVED_ADD
+            EtgMultiplayer.EtgMultiplayerPlugin.GoopObserveAddCreation();
+#endif
         }
         finally
         {
-            EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPostfix(this, new IntVector2(pos.x, pos.y),
-                radiusFraction, suppressSplashes, sourceId, sourceFrameCount);
+#if GOOP_OBSERVED_ADD || GOOP_ADD_STATE
+            EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPostfix(this, position, radiusFraction,
+                suppressSplashes, sourceId, sourceFrameCount, state);
+#else
+            EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPostfix(this, position, radiusFraction,
+                suppressSplashes, sourceId, sourceFrameCount);
+#endif
         }
     }
 
@@ -338,7 +363,7 @@ public class DeadlyDeadlyGoopManager
     // IL: IgniteGoopCircle iterates its box and calls IgniteCell once per cell.
     public void IgniteGoopCircle(Vector2 center, float radius)
     {
-        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
+        CaptureTransformCircle("IgniteGoopCircle", center, radius);
         CircleCalls++;
         Enter("IgniteGoopCircle", -1, false, -1, center.x, center.y, radius, 0f, 0f);
         IgniteCell(new GoopCellKey((int)center.x, (int)center.y));
@@ -347,7 +372,7 @@ public class DeadlyDeadlyGoopManager
     }
     public void FreezeGoopCircle(Vector2 center, float radius)
     {
-        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
+        CaptureTransformCircle("FreezeGoopCircle", center, radius);
         CircleCalls++;
         Enter("FreezeGoopCircle", -1, false, -1, center.x, center.y, radius, 0f, 0f);
         FreezeCell(new GoopCellKey((int)center.x, (int)center.y));
@@ -356,12 +381,21 @@ public class DeadlyDeadlyGoopManager
     }
     public void ElectrifyGoopCircle(Vector2 center, float radius)
     {
-        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
+        CaptureTransformCircle("ElectrifyGoopCircle", center, radius);
         CircleCalls++;
         Enter("ElectrifyGoopCircle", -1, false, -1, center.x, center.y, radius, 0f, 0f);
         ElectrifyCell(new GoopCellKey((int)center.x, (int)center.y));
         EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPostfix(this, center, radius,
             typeof(DeadlyDeadlyGoopManager).GetMethod("ElectrifyGoopCircle"));
+    }
+
+    private void CaptureTransformCircle(string name, Vector2 center, float radius)
+    {
+#if GOOP_TRANSFORM_MUTATION
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformCirclePrefix(this, center, radius, GetType().GetMethod(name));
+#else
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
+#endif
     }
 
     // IL: IgniteGoopLine/FreezeGoopLine/ElectrifyGoopLine walk the segment in `radius` steps
@@ -485,6 +519,39 @@ namespace EtgMultiplayer
         private long goopNativeCellAdds, goopNativeCellRemoves, goopNativeCellIgnites,
             goopNativeCellForceClears, goopNativeCellAddPointsCalls;
         private long goopNativeIgnitions, goopNativeIgnitionsDuringInstall;
+        private static DeadlyDeadlyGoopManager goopTimedRectScope;
+#if GOOP_ADD_STATE
+        private static readonly FieldInfo GoopMGoopedCellsField;
+#endif
+#if GOOP_TRANSFORM_MUTATION
+        private sealed class FixtureLens { public bool supported = true; }
+        private static readonly FixtureLens goopLens = new FixtureLens();
+        private struct GoopNativeLightCell
+        {
+            public bool isOnFire, isFrozen, lifespanOverridden;
+            public float remainingLifespan, remainingFreezeTimer;
+        }
+        private static System.Collections.IDictionary GoopNativeCells(DeadlyDeadlyGoopManager manager) { return manager.cells; }
+        private bool GoopNativeTryReadLight(System.Collections.IDictionary cells, IntVector2 key, out GoopNativeLightCell result)
+        {
+            var cell = cells[new GoopCellKey(key.x, key.y)] as GoopCell;
+            result = new GoopNativeLightCell();
+            if (cell == null) return false;
+            result.isOnFire = cell.IsOnFire;
+            result.isFrozen = cell.IsFrozen;
+            result.lifespanOverridden = cell.lifespanOverridden;
+            result.remainingLifespan = cell.remainingLifespan;
+            result.remainingFreezeTimer = cell.remainingFreezeTimer;
+            return true;
+        }
+#endif
+        internal void FixtureUnknownTransform()
+        {
+#if GOOP_TRANSFORM_MUTATION
+            GoopTransformPrefix();
+            goopTransformChanged = true;
+#endif
+        }
 
         // The adapter's pre-state read, against the fixture's own cell map.
         private bool GoopNativeCellState(DeadlyDeadlyGoopManager manager, IntVector2 cell,
@@ -506,6 +573,9 @@ namespace EtgMultiplayer
 
         public static void Reset(EtgMultiplayerPlugin plugin)
         {
+#if GOOP_OBSERVED_ADD
+            EnableFixtureGoopObservation();
+#endif
             plugin.sessionStarted = true;
             plugin.hosting = true;
             plugin.applyingNetworkGoop = false;
@@ -591,18 +661,21 @@ public static class GoopReplayTimingTests
         // A1: one native line call, five inner circle calls (IL loop, distance 4 / radius 1).
         EtgMultiplayer.EtgMultiplayerPlugin p = Host();
         DeadlyDeadlyGoopManager m = FreshManager();
+        for (int step = 0; step < 5; step++) m.Cell(step, 0);
         m.IgniteGoopLine(new Vector2(0f, 0f), new Vector2(4f, 0f), 1f);
         int line = EtgMultiplayer.EtgMultiplayerPlugin.CountKind(p, EtgMultiplayer.GoopWire.OpIgniteLine);
         int circle = EtgMultiplayer.EtgMultiplayerPlugin.CountKind(p, EtgMultiplayer.GoopWire.OpIgniteCircle);
-        Check(line == 1 && circle == m.CircleCalls && m.CircleCalls == 5,
+        Check(line == 1 && circle == NestedCircleOps(m) && m.CircleCalls == 5,
             "line-transform-records-one-op-per-inner-circle-current: line=" + line
             + " circleOps=" + circle + " nativeCircleCalls=" + m.CircleCalls);
 
         // A2: the circle entry on its own records exactly one op (positive control).
         p = Host();
         m = FreshManager();
+        m.Cell(1, 1);
         m.IgniteGoopCircle(new Vector2(1f, 1f), 1f);
-        Check(EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(p) == 1 && m.CircleCalls == 1,
+        Check(EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(p) == 1 && m.CircleCalls == 1
+            && EtgMultiplayer.EtgMultiplayerPlugin.CountKind(p, EtgMultiplayer.GoopWire.OpIgniteCircle) == 1,
             "circle-transform-records-once: ops=" + EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(p));
 
         // A3: a replayed (network-applied) transform must not be re-published (negative control).
@@ -629,22 +702,33 @@ public static class GoopReplayTimingTests
         // A5: the step count follows the geometry, so the extra ops are not a constant.
         p = Host();
         m = FreshManager();
+        m.Cell(0, 0); m.Cell(2, 0); m.Cell(4, 0);
         m.FreezeGoopLine(new Vector2(0f, 0f), new Vector2(4f, 0f), 2f);
         int freezeLines = EtgMultiplayer.EtgMultiplayerPlugin.CountKind(p, EtgMultiplayer.GoopWire.OpFreezeLine);
         int freezeCircles = EtgMultiplayer.EtgMultiplayerPlugin.CountKind(p, EtgMultiplayer.GoopWire.OpFreezeCircle);
-        Check(freezeLines == 1 && freezeCircles == m.CircleCalls && m.CircleCalls == 3,
+        Check(freezeLines == 1 && freezeCircles == NestedCircleOps(m) && m.CircleCalls == 3,
             "line-step-count-follows-radius-current: line=" + freezeLines + " circleOps="
             + freezeCircles + " nativeCircleCalls=" + m.CircleCalls);
 
         // A6: an unknown entry name is counted and records nothing (fail-closed control).
         p = Host();
         m = FreshManager();
+        p.FixtureUnknownTransform();
         EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPostfix(m, new Vector2(0f, 0f), 1f,
             typeof(DeadlyDeadlyGoopManager).GetMethod("RemoveGoopCircle"));
         Check(EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(p) == 0
             && EtgMultiplayer.EtgMultiplayerPlugin.TransformUnknowns(p) == 1,
             "unknown-transform-name-is-counted-not-recorded: ops="
             + EtgMultiplayer.EtgMultiplayerPlugin.BatchCount(p));
+    }
+
+    private static int NestedCircleOps(DeadlyDeadlyGoopManager manager)
+    {
+#if GOOP_TRANSFORM_MUTATION
+        return 0;
+#else
+        return manager.CircleCalls;
+#endif
     }
 
     // ---- B: the frame stamp and the native re-add guard --------------------
@@ -669,9 +753,11 @@ public static class GoopReplayTimingTests
                 // is <= the frame, so the very next instruction on the not-taken path is the `ret`
                 // that refuses a future stamp.  Checking the pair is what pins the direction.
                 if (field != null && field.Name == "frameGooped"
-                    && body[i].OpCode == Mono.Cecil.Cil.OpCodes.Ldfld && i + 1 < body.Length
-                    && body[i + 1].OpCode == Mono.Cecil.Cil.OpCodes.Ble && i + 2 < body.Length
-                    && body[i + 2].OpCode == Mono.Cecil.Cil.OpCodes.Ret) hasGuard = true;
+                    && body[i].OpCode == Mono.Cecil.Cil.OpCodes.Ldfld && i + 4 < body.Length
+                    && body[i + 1].OpCode == Mono.Cecil.Cil.OpCodes.Ldloc_S
+                    && body[i + 2].OpCode == Mono.Cecil.Cil.OpCodes.Ble
+                    && body[i + 3].OpCode == Mono.Cecil.Cil.OpCodes.Ret
+                    && ReferenceEquals(body[i + 2].Operand, body[i + 4])) hasGuard = true;
                 if (field != null && field.Name == "frameGooped"
                     && body[i].OpCode == Mono.Cecil.Cil.OpCodes.Stfld) { hasStamp = true; stamps++; }
             }
@@ -870,6 +956,8 @@ public static class GoopReplayTimingTests
         // differs from the host's drops a transform the host applied (gate divergence).
         a = FreshManager();
         b = FreshManager();
+        a.Cell(0, 0);
+        b.Cell(0, 0);
         a.ElectrifyCell(new GoopCellKey(0, 0));
         b.FreezeCell(new GoopCellKey(0, 0));
         b.ElectrifyCell(new GoopCellKey(0, 0));

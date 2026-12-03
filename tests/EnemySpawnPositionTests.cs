@@ -37,6 +37,17 @@ namespace UnityEngine
     }
     public static class Time { public static float unscaledTime; }
     public static class Mathf { public static float Min(float left, float right) { return Math.Min(left, right); } }
+    public class RoomArea { public IntVector2 basePosition; }
+    public class RoomHandler { public RoomArea area = new RoomArea(); }
+    public static class FixtureRoomLookup
+    {
+        public static bool RoomAvailable = true;
+        public static RoomHandler GetAbsoluteRoom(this Vector3 position)
+        {
+            if (!RoomAvailable) return null;
+            return new RoomHandler { area = new RoomArea { basePosition = new IntVector2((int)position.x, (int)position.y) } };
+        }
+    }
 }
 
 namespace EtgMultiplayer
@@ -45,10 +56,11 @@ namespace EtgMultiplayer
     {
         public GameObject gameObject = new GameObject();
         public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+        public bool IgnoreForRoomClear, IsHarmlessEnemy;
         public Transform transform { get { return gameObject.transform; } }
     }
 
-    public class AIActorDummy : AIActor { }
+    public class AIActorDummy : AIActor { public AIActor realBody; }
     public sealed class EnemyReplica { public bool engaged; }
 
     public partial class EtgMultiplayerPlugin
@@ -57,7 +69,7 @@ namespace EtgMultiplayer
         private const byte MsgEnemySpawn = 0x13;
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<int, PendingEnemyPose> pendingEnemyPoses = new Dictionary<int, PendingEnemyPose>();
-        private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
+        private readonly PendingCreationQueue<int, byte[]> pendingEnemySpawns = new PendingCreationQueue<int, byte[]>();
         private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>();
         private readonly HashSet<int> tombstones = new HashSet<int>();
         private readonly HashSet<int> pendingTransmogrifiedIds = new HashSet<int>();
@@ -67,9 +79,22 @@ namespace EtgMultiplayer
         private byte[] materializedDefinition;
         private Vector3 materializedPosition;
         private float materializedArrival;
+        private List<BulletKingToadieWire.Record> materializedToadieEvents;
         private readonly List<AIActor> pendingEnemySpawnPositions = new List<AIActor>();
         private readonly List<byte[]> sentPackets = new List<byte[]>();
         private bool sessionStarted = true;
+        private bool IsClient { get { return true; } }
+        private static readonly Dictionary<string, AIActor> admittedPrefabs = new Dictionary<string, AIActor>();
+        private readonly Dictionary<int, NetworkRoom> networkRooms = new Dictionary<int, NetworkRoom>();
+        private readonly Dictionary<int, ClientRoomClearWitness> clientRoomClearWitnesses = new Dictionary<int, ClientRoomClearWitness>();
+        private readonly Dictionary<int, KeyValuePair<int, uint>> clientRoomClearEnemyRooms = new Dictionary<int, KeyValuePair<int, uint>>();
+        private sealed class NetworkRoom { public int enemies = 0; public byte flags = 0; public uint sequence; }
+        private sealed class ClientRoomClearWitness
+        {
+            public bool seenEnemyCount, sawTerminal;
+            public int live;
+            public uint birthAfterSequence, cycle, lastClearSequence;
+        }
         private int hostFloorCounter = 4;
         private sealed class EnemyState
         {
@@ -84,6 +109,8 @@ namespace EtgMultiplayer
             public float lastPacket, lastPoseAt, createdAt;
             public float positionReceivedAt = -99f;
             public long poses;
+            public bool clientTerminal = false;
+            public bool displacerImage;
             public PositionSampleHistory history = new PositionSampleHistory(0.1f);
             public bool flip, hittable, visible, gone, inactive, engaged, bodyFrameRewound;
             public byte clipIndex, frameIndex, shadowSprite;
@@ -119,24 +146,37 @@ namespace EtgMultiplayer
         private static readonly List<string> failures = new List<string>();
         private static int checks;
 
-        private sealed class FrameWorkGovernor
-        {
-            public const int CreateClassEnemy = 1;
-            public bool available = true;
-            public int consumed, deferred;
-            public bool TryConsumeCreate(int createClass)
-            { if (!available) return false; consumed++; return true; }
-            public void NoteCreateDeferred(int createClass) { deferred++; }
-        }
-
         private bool CanCreateEnemyDummies() { return canCreate; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private static AIActor FindLoadedEnemyRoomClearPrefab(string guid)
+        {
+            AIActor prefab;
+            return admittedPrefabs.TryGetValue(guid, out prefab) ? prefab : null;
+        }
+        private static AIActor FindEnemyDummyRealBody(AIActorDummy dummy) { return dummy.realBody; }
         private bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
         private void LogBoth(string message) { }
-        private void RecordSpawnForTest(byte[] packet, Vector3 position, float arrival)
-        { materializedDefinition = packet; materializedPosition = position; materializedArrival = arrival; }
+        private void RecordSpawnForTest(byte[] packet, Vector3 position, float arrival, List<BulletKingToadieWire.Record> toadieEvents)
+        {
+            materializedDefinition = packet;
+            materializedPosition = position;
+            materializedArrival = arrival;
+            materializedToadieEvents = toadieEvents;
+        }
+        private byte[] PendingDefinition(int id)
+        {
+            byte[] definition;
+            pendingEnemySpawns.TryGetValue(id, out definition);
+            return definition;
+        }
 
         private void AddCatalogGuid(string guid) { }
-        private AIActor ResolveEnemyResourcePrefab(string guid) { return null; }
+        private AIActor ResolveEnemyResourcePrefab(string guid)
+        {
+            resolvedRoomClearPrefabs.Add(guid);
+            AIActor prefab;
+            return coldRoomClearPrefabs.TryGetValue(guid, out prefab) ? prefab : null;
+        }
         private string EnemyResourceIdentity(AIActor actor) { return "fixture"; }
         private float SampleArrivalTime() { return Time.unscaledTime; }
         private bool BroadcastWorldPacket(byte[] packet) { sentPackets.Add(packet); return true; }
@@ -147,6 +187,55 @@ namespace EtgMultiplayer
         {
             checks++;
             if (!condition) failures.Add(name);
+        }
+
+        private static void CheckRoomClearAdmission()
+        {
+            var client = new EtgMultiplayerPlugin { canCreate = true };
+            var originalPosition = new Vector3(5, 6, 0);
+            var birth = new EnemyState { guid = "room-clear-fixture", net = originalPosition };
+            admittedPrefabs[birth.guid] = new AIActor();
+            int roomKey = NetworkRoomKey(new IntVector2(5, 6));
+            var oldOpen = new NetworkRoom { sequence = 9 };
+            client.networkRooms.Add(roomKey, oldOpen);
+            client.workGovernor.BeginFrame(0);
+            client.HandleEnemySpawn(client.BuildEnemyDefinition(71, birth));
+            Check(client.materializedDefinition == null && client.workGovernor.CreateGranted(FrameWorkGovernor.CreateClassEnemy) == 0
+                && client.clientRoomClearEnemyRooms.ContainsKey(71), "ready spawn records room arrival before materialization");
+
+            birth.net = new Vector3(8, 9, 0);
+            client.HandleEnemySpawn(client.BuildEnemyDefinition(71, birth));
+            client.NoteClientRoomClearBirth(71, admittedPrefabs[birth.guid], birth.net);
+            KeyValuePair<int, uint> arrival;
+            Check(client.clientRoomClearEnemyRooms.TryGetValue(71, out arrival) && arrival.Key == roomKey
+                && client.clientRoomClearWitnesses[roomKey].live == 1,
+                "refresh and replica fallback neither move nor double-register the original arrival");
+            client.NoteClientRoomClearTerminal(71, false);
+            client.NoteClientRoomClearTerminal(71, false);
+            client.tombstones.Add(71);
+            client.DrainPendingEnemySpawns();
+            Check(client.materializedDefinition == null && client.pendingEnemySpawns.Count == 0
+                && !client.ConsumeClientRoomClear(roomKey, oldOpen), "same-pump terminal does not create a replica or consume an old open state");
+            var newOpen = new NetworkRoom { sequence = 10 };
+            Check(client.ConsumeClientRoomClear(roomKey, newOpen) && !client.ConsumeClientRoomClear(roomKey, newOpen),
+                "same-pump ready birth and terminal yield one authoritative clear without a positive enemy-count sample");
+
+            birth.net = originalPosition;
+            client.HandleEnemySpawn(client.BuildEnemyDefinition(72, birth));
+            client.NoteClientRoomClearTerminal(72, true);
+            Check(!client.ConsumeClientRoomClear(roomKey, newOpen), "silent retirement never supplies a combat terminal");
+            admittedPrefabs[birth.guid].IgnoreForRoomClear = true;
+            client.HandleEnemySpawn(client.BuildEnemyDefinition(73, birth));
+            admittedPrefabs[birth.guid].IgnoreForRoomClear = false;
+            admittedPrefabs[birth.guid].IsHarmlessEnemy = true;
+            client.HandleEnemySpawn(client.BuildEnemyDefinition(74, birth));
+            admittedPrefabs.Clear();
+            client.HandleEnemySpawn(client.BuildEnemyDefinition(75, birth));
+            admittedPrefabs[birth.guid] = new AIActor();
+            client.canCreate = false;
+            client.HandleEnemySpawn(client.BuildEnemyDefinition(76, birth));
+            Check(client.clientRoomClearEnemyRooms.Count == 0, "ignored, harmless, cold and not-ready definitions are not guessed as births");
+            admittedPrefabs.Clear();
         }
 
         public static int Run()
@@ -169,8 +258,9 @@ namespace EtgMultiplayer
             Check(BitConverter.ToSingle(definition, positionOffset) == 3f
                 && BitConverter.ToSingle(definition, positionOffset + 4) == 4f,
                 "spawn definition retains the native position fields");
+            uint sequence;
             Check(EtgMultiplayerPlugin.TryReadEnemyDefinitionSampleSequence(definition, positionOffset,
-                out uint sequence) && sequence == 17,
+                out sequence) && sequence == 17,
                 "receiver reads the appended sequence");
             byte[] legacyDefinition = new byte[definition.Length - 4];
             Array.Copy(definition, legacyDefinition, legacyDefinition.Length);
@@ -227,6 +317,7 @@ namespace EtgMultiplayer
                 publishedPosition = new Vector3(1f, 2f, 2f),
                 hasPublishedPosition = true
             };
+            plugin.enemySnapBatchSeq = resendState.sampleSeq;
             byte[] movedResend = plugin.BuildEnemyDefinition(50, resendState);
             byte[] samePositionResend = plugin.BuildEnemyDefinition(50, resendState);
             int resendPositionOffset = 9 + movedResend[8];
@@ -379,6 +470,7 @@ namespace EtgMultiplayer
                 publishedPosition = new Vector3(52f, 53f, 53f),
                 hasPublishedPosition = true
             };
+            plugin.enemySnapBatchSeq = snapshotFirstHost.sampleSeq;
             byte[] snapshotFirstDefinition = plugin.BuildEnemyDefinition(51, snapshotFirstHost);
             EnemyState snapshotFirstReplica = new EnemyState
             {
@@ -414,7 +506,6 @@ namespace EtgMultiplayer
             Check(!withoutPose.hasSampleSeq && withoutPose.visible && !withoutPose.hittable && withoutPose.net.x == 3f,
                 "a transform without a buffered pose keeps the event placement and initial flags");
             byte[] queuedNewForm = plugin.BuildEnemyDefinition(73, new EnemyState { actor = transformed, guid = guid, sampleSeq = 22 });
-            plugin.workGovernor.available = false;
             plugin.HandleEnemySpawn(queuedNewForm);
             plugin.pendingEnemyPoses[73] = new PendingEnemyPose { seq = 21, hittable = true };
             EnemyState queued = new EnemyState { actor = new AIActor() };
@@ -422,7 +513,6 @@ namespace EtgMultiplayer
             Check(plugin.pendingTransmogrifiedIds.Contains(73) && plugin.pendingEnemySpawns.ContainsKey(73)
                 && plugin.pendingEnemySpawnAt.ContainsKey(73) && plugin.pendingEnemyPoses.ContainsKey(73)
                 && !queued.hasSampleSeq, "deferred birth retains its newer position and transform mark for the budgeted retry");
-            plugin.workGovernor.available = true;
 
             AIActor pendingActor = new AIActor();
             pendingActor.transform.position = new Vector3(20f, 20f, 20f);
@@ -627,45 +717,48 @@ namespace EtgMultiplayer
                 sourceState.net = new Vector3(12f, 13f, 0f);
                 byte[] newDefinition = sender.BuildEnemyDefinition(0, sourceState);
                 EtgMultiplayerPlugin deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
-                deferred.workGovernor.available = readinessBlocked;
+                deferred.workGovernor.BeginFrame(0);
+                if (!readinessBlocked) deferred.workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy);
                 Time.unscaledTime = 30f;
                 deferred.HandleEnemySpawn(newDefinition);
                 Time.unscaledTime = 30.1f;
                 deferred.HandleEnemySpawn(oldDefinition);
-                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], newDefinition)
+                deferred.DrainPendingEnemySpawns();
+                Check(object.ReferenceEquals(deferred.PendingDefinition(0), newDefinition)
                     && deferred.pendingEnemySpawnAt[0] == 30f && deferred.materializedDefinition == null,
                     "deferred newer definition survives an older arrival; readinessBlocked=" + readinessBlocked);
                 deferred.canCreate = true;
-                deferred.workGovernor.available = true;
+                deferred.workGovernor.BeginFrame(16);
                 Time.unscaledTime = 30.2f;
-                deferred.HandleEnemySpawn(deferred.pendingEnemySpawns[0]);
+                deferred.DrainPendingEnemySpawns();
                 Check(object.ReferenceEquals(deferred.materializedDefinition, newDefinition)
                     && deferred.materializedPosition.x == 12f && deferred.materializedArrival == 30f
                     && deferred.pendingEnemySpawns.Count == 0 && deferred.pendingEnemySpawnAt.Count == 0
-                    && deferred.workGovernor.consumed == 1,
+                    && deferred.workGovernor.CreateGranted(FrameWorkGovernor.CreateClassEnemy) == (readinessBlocked ? 1 : 2),
                     "queue drain creates the newest known position once; readinessBlocked=" + readinessBlocked);
 
                 deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
-                deferred.workGovernor.available = readinessBlocked;
+                deferred.workGovernor.BeginFrame(0);
                 Time.unscaledTime = 31f;
                 deferred.HandleEnemySpawn(newDefinition);
                 deferred.canCreate = true;
-                deferred.workGovernor.available = true;
                 Time.unscaledTime = 31.1f;
                 deferred.HandleEnemySpawn(oldDefinition);
+                Check(deferred.materializedDefinition == null && deferred.workGovernor.CreateGranted(FrameWorkGovernor.CreateClassEnemy) == 0,
+                    "ready receiver does not materialize or spend creation quota");
+                deferred.DrainPendingEnemySpawns();
                 Check(object.ReferenceEquals(deferred.materializedDefinition, newDefinition)
                     && deferred.materializedPosition.x == 12f && deferred.materializedArrival == 31f,
                     "older arrival when creation resumes uses the newer queued definition; readinessBlocked=" + readinessBlocked);
 
                 deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
-                deferred.workGovernor.available = readinessBlocked;
                 deferred.HandleEnemySpawn(oldDefinition);
                 deferred.HandleEnemySpawn(newDefinition);
-                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], newDefinition),
+                Check(object.ReferenceEquals(deferred.PendingDefinition(0), newDefinition),
                     "newer arrival replaces an older pending definition");
                 byte[] sameSequence = (byte[])newDefinition.Clone();
                 deferred.HandleEnemySpawn(sameSequence);
-                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], newDefinition),
+                Check(object.ReferenceEquals(deferred.PendingDefinition(0), newDefinition),
                     "equal sequence keeps the first accepted pending definition");
 
                 sourceState.sampleSeq = uint.MaxValue;
@@ -673,31 +766,67 @@ namespace EtgMultiplayer
                 sourceState.net = new Vector3(22f, 23f, 0f);
                 byte[] afterWrap = sender.BuildEnemyDefinition(0, sourceState);
                 deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
-                deferred.workGovernor.available = readinessBlocked;
                 deferred.HandleEnemySpawn(beforeWrap);
                 deferred.HandleEnemySpawn(afterWrap);
                 deferred.HandleEnemySpawn(beforeWrap);
-                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], afterWrap),
+                Check(object.ReferenceEquals(deferred.PendingDefinition(0), afterWrap),
                     "pending definition sequence comparison handles wraparound");
 
                 byte[] unsequencedDefinition = new byte[afterWrap.Length - 4];
                 Array.Copy(afterWrap, unsequencedDefinition, unsequencedDefinition.Length);
                 deferred.HandleEnemySpawn(unsequencedDefinition);
-                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], afterWrap),
+                Check(object.ReferenceEquals(deferred.PendingDefinition(0), afterWrap),
                     "unsequenced retry cannot erase a sequenced pending correction");
                 deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
-                deferred.workGovernor.available = readinessBlocked;
                 deferred.HandleEnemySpawn(unsequencedDefinition);
                 deferred.HandleEnemySpawn(afterWrap);
-                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], afterWrap),
+                Check(object.ReferenceEquals(deferred.PendingDefinition(0), afterWrap),
                     "sequenced definition upgrades an unsequenced pending definition");
                 deferred.tombstones.Add(0);
                 deferred.canCreate = true;
-                deferred.workGovernor.available = true;
+                deferred.workGovernor.BeginFrame(0);
                 deferred.HandleEnemySpawn(afterWrap);
-                Check(deferred.materializedDefinition == null && deferred.workGovernor.consumed == 0,
+                deferred.DrainPendingEnemySpawns();
+                Check(deferred.materializedDefinition == null && deferred.workGovernor.CreateGranted(FrameWorkGovernor.CreateClassEnemy) == 0,
                     "tombstoned pending enemy never consumes creation budget or materializes");
             }
+
+            var fifo = new EtgMultiplayerPlugin { canCreate = true };
+            var first = new EnemyState { guid = "first", net = new Vector3(1, 0, 0) };
+            var second = new EnemyState { guid = "second", net = new Vector3(2, 0, 0) };
+            fifo.workGovernor.BeginFrame(0);
+            fifo.HandleEnemySpawn(fifo.BuildEnemyDefinition(40, first));
+            fifo.HandleEnemySpawn(fifo.BuildEnemyDefinition(20, second));
+            var birthEvents = new List<BulletKingToadieWire.Record> { new BulletKingToadieWire.Record() };
+            fifo.pendingToadieEvents[40] = birthEvents;
+            fifo.pendingToadieEvents[20] = birthEvents;
+            first.net = new Vector3(3, 0, 0);
+            fifo.HandleEnemySpawn(fifo.BuildEnemyDefinition(40, first));
+            second.guid = "changed-guid";
+            second.net = new Vector3(4, 0, 0);
+            fifo.HandleEnemySpawn(fifo.BuildEnemyDefinition(20, second));
+            fifo.DrainPendingEnemySpawns();
+            fifo.DrainPendingEnemySpawns();
+            Check(fifo.materializedPosition.x == 3 && fifo.pendingEnemySpawns.Count == 1 && fifo.pendingEnemySpawns.ContainsKey(20),
+                "oldest birth uses latest position and only one birth drains per frame");
+            Check(ReferenceEquals(fifo.materializedToadieEvents, birthEvents) && !fifo.pendingToadieEvents.ContainsKey(40),
+                "ordinary position refresh preserves dependent events until materialization");
+            fifo.workGovernor.BeginFrame(16);
+            fifo.DrainPendingEnemySpawns();
+            Check(fifo.materializedPosition.x == 4 && fifo.pendingEnemySpawns.Count == 0, "next frame drains second birth");
+            Check(fifo.materializedToadieEvents == null, "a replaced prefab never receives the prior birth's events");
+            fifo.HandleEnemySpawn(fifo.BuildEnemyDefinition(40, first));
+            fifo.pendingEnemySpawns.Clear();
+            fifo.pendingEnemySpawnAt.Clear();
+            fifo.workGovernor.BeginFrame(32);
+            fifo.DrainPendingEnemySpawns();
+            Check(fifo.materializedPosition.x == 4 && fifo.workGovernor.CreateGranted(FrameWorkGovernor.CreateClassEnemy) == 2,
+                "floor clear cancels pending birth");
+
+            CheckRoomClearAdmission();
+            CheckDeferredRoomClear();
+            CheckRoomClearReadiness();
+            CheckRoomClearRetirements();
 
             if (failures.Count != 0)
             {

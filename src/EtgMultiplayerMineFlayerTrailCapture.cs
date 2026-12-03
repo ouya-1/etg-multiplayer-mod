@@ -43,7 +43,7 @@ namespace EtgMultiplayer
 
         private void TickMineFlayerTrailCaptures()
         {
-            if (!CanCaptureMineFlayerTrails() || mineFlayerTrailRoutine != null) return;
+            if (!HasLiveBosses || mineFlayerTrailRoutine != null || !CanCaptureMineFlayerTrails()) return;
             mineFlayerTrailRoutine = StartCoroutine(ObserveMineFlayerTrails(mineFlayerTrailGeneration));
         }
 
@@ -68,6 +68,7 @@ namespace EtgMultiplayer
                     if (float.IsNaN(now) || float.IsInfinity(now) || now < sampleAt) continue;
                     sampleAt = now + ProjectileSnapshotInterval;
                     SampleMineFlayerTrailCaptures();
+                    if (!HasLiveBosses && mineFlayerTrailCaptures.Count == 0) yield break;
                 }
             }
             finally

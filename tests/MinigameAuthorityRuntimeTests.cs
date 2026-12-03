@@ -616,7 +616,7 @@ namespace HarmonyLib
     }
 }
 
-public struct PeerHandle { }
+public struct PeerHandle { public int id; }
 
 namespace EtgMultiplayer
 {
@@ -632,8 +632,16 @@ public partial class EtgMultiplayerPlugin
     private const byte ProtocolRevision = WireProtocol.Revision;
     private const int MaxPeers = 3;
     private PeerHandle manualPeer;
+    private sealed class Peer { public int assignedSlot; public bool transportRecoveryPending; public PeerHandle handle; }
+    private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+    public readonly List<PeerHandle> worldUnicasts = new List<PeerHandle>();
+    public void AttachPeer(int slot, int id, bool recovering = false)
+    {
+        PeerHandle handle = new PeerHandle { id = id };
+        peers[handle] = new Peer { assignedSlot = slot, handle = handle, transportRecoveryPending = recovering };
+    }
     private bool BroadcastWorldPacket(byte[] packet) { sent++; packets.Add(packet); return true; }
-    private void SendWorldPacket(byte[] packet, PeerHandle peer) { sent++; packets.Add(packet); }
+    private void SendWorldPacket(byte[] packet, PeerHandle peer) { sent++; packets.Add(packet); worldUnicasts.Add(peer); }
     private bool CoopSlotConnected(byte slot) { return slot < 4 && (connectedMask & (1 << slot)) != 0; }
     private void LogBoth(string text) { }
 }
@@ -1513,6 +1521,32 @@ public static class MinigameAuthorityRuntimeTests
         host.HandleMinigameAction(first, 1);
         Check(host.packets.Count == before && LootEngine.Spawned.Count == awards.Length && PickupObjectDatabase.Lookups.Count == lookups,
             "late first copy cannot settle or spawn twice");
+        Time.unscaledTime = 20f;
+        host.AttachPeer(1, 31);
+        host.AttachPeer(2, 32);
+        ParallelPunchoutReport wrongSession = report;
+        wrongSession.SessionId = (byte)(report.SessionId == 1 ? 2 : 1);
+        ParallelPunchoutReport notBoarded = report;
+        notBoarded.Slot = 2;
+        host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(300u, WireProtocol.Revision, wrongSession), 1);
+        host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(301u, WireProtocol.Revision, notBoarded), 2);
+        host.HandleMinigameAction(WithUnknownTail(first, first[23]), 1);
+        host.HandleMinigameAction(first, 2);
+        Check(host.packets.Count == before, "settled session rejects stale session, unboarded slot, spoof and unknown reward");
+        int unicast = host.worldUnicasts.Count;
+        host.HandleMinigameAction(retry, 1);
+        byte[] recovered = host.packets.Last();
+        Check(host.packets.Count == before + 1 && host.worldUnicasts.Count == unicast + 1
+            && host.worldUnicasts.Last().id == 31 && MinigameAuthorityWire.ReadParallelTerminal(recovered).Rewards.SequenceEqual(pooledWire),
+            "lost terminal recovered only to authenticated reporting slot");
+        host.HandleMinigameAction(first, 1);
+        Check(host.packets.Count == before + 1, "same-slot terminal recovery is throttled");
+        Time.unscaledTime += 0.5f;
+        host.HandleMinigameAction(first, 1);
+        Check(host.packets.Count == before + 2 && host.worldUnicasts.Count == unicast + 2
+            && LootEngine.Spawned.Count == awards.Length && PickupObjectDatabase.Lookups.Count == lookups,
+            "second lost terminal recovers without re-settling rewards");
+        before = host.packets.Count;
         Invoke(host, "ReplayParallelPunchoutTo", new PeerHandle());
         byte[] replay = host.packets.Last();
         Check(host.packets.Count == before + 1 && replay[13] == terminal[13]
@@ -1531,7 +1565,7 @@ public static class MinigameAuthorityRuntimeTests
             && DungeonPlaceableUtility.Spawned.Count == notes && LootEngine.Spawned.Count == awards.Length
             && PickupObjectDatabase.Lookups.Count == lookups,
             "unknown parallel terminal tail does not retire waiting state, present results or apply stock outcome");
-        client.HandleMinigameAuthority(terminal);
+        client.HandleMinigameAuthority(recovered);
         client.HandleMinigameAuthority(replay);
         Check(clientRoom.pitfallsEnabled && Field<int[]>(client, "minigameTerminalRewards").SequenceEqual(
             new[] { ClientBell, ClientAntler, glass, glass, glass }) && clientStats.GetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE)

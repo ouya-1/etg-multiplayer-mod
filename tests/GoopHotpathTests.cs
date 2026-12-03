@@ -20,8 +20,299 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static void GoopReceiveSchedulingCases()
+        {
+            EtgMultiplayerPlugin client = Client();
+            DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Current;
+            manager.goopDefinition.usesLifespan = true;
+            List<ulong> entered = new List<ulong>();
+            manager.OnEntry = delegate
+            {
+                entered.Add(client.goopApplyingOpId);
+                manager.m_goopedCells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.GoopPositionData
+                { frameGooped = Time.frameCount, remainingLifespan = 5f };
+            };
+            int packetSize = GoopWire.MaxOpsPerMessage;
+            for (int packet = 0; packet < 5; packet++)
+            {
+                List<GoopOpWire> ops = new List<GoopOpWire>();
+                for (int index = 0; index < packetSize; index++)
+                {
+                    GoopOpWire op = Op((ulong)(packet * packetSize + index + 1), GoopWire.OpCircle);
+                    op.remainingTicks = 2 * GoopWire.TicksPerSecond;
+                    ops.Add(op);
+                }
+                bool replay = packet == 4;
+                client.HandleGoopOps(GoopWire.BuildOps(ops, replay ? 1u : (uint)packet + 1u, 1, replay, ProtocolRevision));
+            }
+            byte[] stale = GoopWire.BuildOps(new List<GoopOpWire> { Op(71, GoopWire.OpCircle) }, 3, 1, false, ProtocolRevision);
+            client.HandleGoopOps(stale);
+            stale[5] ^= 1;
+            client.HandleGoopOps(stale);
+            Check(entered.Count == 0 && client.appliedGoopOpPrefix == 0 && client.goopNextExpectedOpId == 1
+                && client.pendingGoopOps.Count == 70 && client.goopOpsReceived == 70,
+                "receive admits work without running native ops or advancing the applied cut");
+            Check(client.goopStaleDatagramDrops == 1 && client.goopInvalidDrops == 1,
+                "invalid and stale packets do not enqueue or disturb the accepted replay");
+            client.TickGoop();
+            Check(entered.Count == 56 && client.goopOpsApplied == 56 && client.GoopCut() == 56
+                && client.pendingGoopOps.Count == 14 && client.goopReplayAgedOps == 0,
+                "TickGoop drains only 56 warm ops and leaves the replay untouched");
+            client.DrainReceivedGoopOps();
+            bool ordered = entered.Count == 70;
+            for (int index = 0; index < entered.Count; index++) ordered &= entered[index] == (ulong)index + 1;
+            Check(ordered && client.pendingGoopOps.Count == 0 && client.GoopCut() == 70
+                && client.goopReplayAgedOps == packetSize,
+                "deferred replay retains FIFO order and its age flag across datagrams");
+
+            client = Client();
+            manager = DeadlyDeadlyGoopManager.Current;
+            client.goopDefinitions.Add(new GoopDefinition());
+            client.goopDefinitions.Add(new GoopDefinition());
+            GoopOpWire coldFirst = Op(2, GoopWire.OpRing); coldFirst.definitionIndex = 1;
+            GoopOpWire coldSecond = Op(4, GoopWire.OpRing); coldSecond.definitionIndex = 2;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(1, GoopWire.OpCircle), coldFirst,
+                Op(3, GoopWire.OpCircle), coldSecond, Op(5, GoopWire.OpCircle) }, 1, 1, false, ProtocolRevision));
+            Check(StaticReferenceManager.AllGoops.Count == 1 && manager.Calls.Count == 0,
+                "receive does not resolve a cold native manager");
+            client.DrainReceivedGoopOps();
+            Check(StaticReferenceManager.AllGoops.Count == 2 && manager.Calls.Count == 1
+                && StaticReferenceManager.AllGoops[1].Calls.Count == 1
+                && client.GoopCut() == 2 && client.pendingGoopOps.Count == 3,
+                "first cold manager stops the frame after preceding warm work");
+            client.DrainReceivedGoopOps();
+            Check(StaticReferenceManager.AllGoops.Count == 3 && manager.Calls.Count == 2
+                && StaticReferenceManager.AllGoops[1].Calls.Count == 1 && StaticReferenceManager.AllGoops[2].Calls.Count == 1
+                && client.GoopCut() == 4 && client.pendingGoopOps.Count == 1,
+                "next frame resumes FIFO and stops at the next cold manager");
+            client.DrainReceivedGoopOps();
+            Check(StaticReferenceManager.AllGoops.Count == 3 && manager.Calls.Count == 3
+                && client.GoopCut() == 5 && client.pendingGoopOps.Count == 0,
+                "remaining warm work drains once without creating more managers");
+
+            client = Client();
+            manager = DeadlyDeadlyGoopManager.Current;
+            manager.ThrowNext = true;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(1, GoopWire.OpCircle), Op(2, GoopWire.OpRing) },
+                1, 1, false, ProtocolRevision));
+            client.DrainReceivedGoopOps();
+            Check(manager.Calls.Count == 0 && client.goopOpApplyFaults == 1 && !client.applyingNetworkGoop
+                && client.goopUnresolvedOpIds.Contains(1) && client.pendingGoopOps.Count == 1 && client.goopOpsSkipped == 1,
+                "native fault retains its repair hole and leaves later ops for the next drain");
+            client.DrainReceivedGoopOps();
+            Check(manager.Calls.Count == 1 && manager.Calls[0] == GoopWire.OpRing && client.IsGoopOpApplied(2)
+                && client.GoopCut() == 0 && client.pendingGoopOps.Count == 0,
+                "next drain applies independent terrain without settling the failed op");
+            client.Receive(1, true, Op(1, GoopWire.OpCircle));
+            Check(client.GoopCut() == 2 && client.goopUnresolvedOpIds.Count == 0,
+                "old replay repairs a deferred fault without disturbing the later op");
+
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(3, GoopWire.OpCircle) }, 9, 1, false, ProtocolRevision));
+            Check(client.pendingGoopOps.Count == 1, "clear test has undrained work");
+            client.ResetFixtureGoopReceiveState();
+            client.TickGoop();
+            Check(client.pendingGoopOps.Count == 0 && client.receivedGoopOps.Count == 0 && manager.Calls.Count == 2,
+                "floor clear drops queued work and reusable decode entries without applying them");
+            client.Receive(1, false, Op(4, GoopWire.OpCircle));
+            Check(manager.Calls.Count == 3 && client.IsGoopOpApplied(4) && !client.IsGoopOpApplied(3),
+                "post-clear datagram restarts sequence without replaying the old queue");
+
+            client = Client();
+            manager = DeadlyDeadlyGoopManager.Current;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(1, GoopWire.OpCircle) }, 1, 1, false, ProtocolRevision));
+            GameManager.Instance.IsLoadingLevel = true;
+            client.TickGoop();
+            Check(manager.Calls.Count == 0 && client.goopOpsDeferredWhileLoading == 1
+                && client.goopUnresolvedOpIds.Contains(1) && !client.IsGoopOpApplied(1),
+                "loading started after receipt still defers native mutation at drain");
+            GameManager.Instance.IsLoadingLevel = false;
+            client.Receive(1, true, Op(1, GoopWire.OpCircle));
+            Check(manager.Calls.Count == 1 && client.GoopCut() == 1 && !client.goopRepairPending,
+                "replay repairs an op refused after deferred receipt");
+        }
+
+        private static void GoopQueueOverflowCases()
+        {
+            EtgMultiplayerPlugin client = Client();
+            uint sequence = 1;
+            for (int start = 1; start <= GoopJournalCapacity; start += GoopWire.MaxOpsPerMessage)
+            {
+                List<GoopOpWire> ops = new List<GoopOpWire>();
+                int end = Math.Min(start + GoopWire.MaxOpsPerMessage, GoopJournalCapacity + 1);
+                for (int id = start; id < end; id++) ops.Add(Op((ulong)id, GoopWire.OpCircle));
+                client.HandleGoopOps(GoopWire.BuildOps(ops, sequence++, 1, false, ProtocolRevision));
+            }
+            Check(client.pendingGoopOps.Count == GoopJournalCapacity && !client.goopSnapshotRequired,
+                "receive queue reaches its limit without asking for a snapshot");
+            ulong next = (ulong)GoopJournalCapacity + 1;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(next, GoopWire.OpCircle), Op(next + 1, GoopWire.OpCircle) },
+                sequence++, 1, false, ProtocolRevision));
+            Check(client.pendingGoopOps.Count == GoopJournalCapacity && client.pendingGoopOps.Peek().op.opId == 3
+                && client.goopSnapshotRequired && client.goopBaselineRequested && client.goopRepairPending
+                && client.goopRepairReason == "receive-capacity" && client.GoopCut() == 0,
+                "overflow drops the two oldest entries and arms a baseline without advancing the cut");
+            client.goopRepairSnapshotWait = 1;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(next + 2, GoopWire.OpCircle) },
+                sequence, 1, false, ProtocolRevision));
+            ulong expected = 4;
+            bool ordered = true;
+            foreach (PendingGoopOp pending in client.pendingGoopOps) ordered &= pending.op.opId == expected++;
+            Check(ordered && client.pendingGoopOps.Count == GoopJournalCapacity && expected == next + 3
+                && client.goopRepairSnapshotWait == 1, "repeated overflow preserves FIFO and the ongoing baseline retry");
+            List<ulong> entered = new List<ulong>();
+            DeadlyDeadlyGoopManager.Current.OnEntry = delegate { entered.Add(client.goopApplyingOpId); };
+            client.TickGoop();
+            Check(entered.Count == GoopReceiveOpsPerFrame && entered[0] == 4
+                && entered[entered.Count - 1] == 3 + (ulong)GoopReceiveOpsPerFrame
+                && client.GoopCut() == 0 && client.goopSnapshotRequired,
+                "after overflow the drain resumes in FIFO order while the dropped prefix still needs repair");
+        }
+
+        private static void GoopBaselineQueueCases()
+        {
+            EtgMultiplayerPlugin client = Client();
+            GoopOpWire expired = Op(3, GoopWire.OpCircle);
+            expired.remainingTicks = 1;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(5, GoopWire.OpCircle), expired,
+                Op(4, GoopWire.OpCircle), Op(6, GoopWire.OpCircle), Op(2, GoopWire.OpCircle) },
+                1, 1, true, ProtocolRevision));
+            Time.unscaledTime += 1f;
+            client.PublishGoopBaselineCut(4);
+            PendingGoopOp[] retained = client.pendingGoopOps.ToArray();
+            Check(retained.Length == 2 && retained[0].op.opId == 5 && retained[1].op.opId == 6
+                && retained[0].replay && retained[1].replay && retained[0].admittedAt == 1f
+                && retained[1].admittedAt == 1f, "baseline prunes interleaved entries through its cut and retains tail order and timing");
+            List<ulong> entered = new List<ulong>();
+            DeadlyDeadlyGoopManager.Current.OnEntry = delegate { entered.Add(client.goopApplyingOpId); };
+            client.TickGoop();
+            Check(string.Join(",", entered) == "5,6" && client.goopExpiredDistinctIds == 0 && client.goopRepairPending,
+                "covered queue work never reaches native replay or clears the tail request");
+
+            client = Client();
+            client.PublishGoopBaselineCut(4);
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { expired }, 1, 1, true, ProtocolRevision));
+            Time.unscaledTime += 1f;
+            client.TickGoop();
+            Check(client.goopReplayDuplicates == 1 && client.goopExpiredReplayRejects == 0 && client.goopRepairPending,
+                "late covered op that expires in the queue is rejected as a duplicate before expiry handling");
+
+            client = Client();
+            client.PublishGoopBaselineCut(4);
+            expired.opId = 5;
+            expired.remainingTicks = GoopWire.MissingRemainingTicks;
+            client.Receive(1, true, expired);
+            Check(client.IsGoopOpApplied(5) && client.goopExpiredDistinctIds == 1 && client.goopExpiredReplaySettled == 0
+                && client.goopRepairPending && client.goopRepairReason == "baseline-tail",
+                "untracked expiry advances the cut without settling the pending tail request");
+
+            client = Client();
+            client.NoteGoopUnresolved(1, true);
+            client.goopUnresolvedAsks[1] = 1;
+            expired.opId = 1;
+            GoopOpWire second = expired;
+            second.opId = 2;
+            List<DeadlyDeadlyGoopManager> managers = StaticReferenceManager.AllGoops;
+            StaticReferenceManager.AllGoops = null;
+            try
+            {
+                client.Receive(1, true, expired, second);
+                Check(client.GoopCut() == 2 && client.pendingGoopOps.Count == 0 && client.goopExpiredDistinctIds == 2,
+                    "terminal receive work drains without a native manager list");
+                Check(client.goopUnresolvedOpIds.Count == 0 && !client.goopUnresolvedAsks.ContainsKey(1)
+                    && client.goopExpiredReplaySettled == 1 && !client.goopRepairPending,
+                    "settling a tracked expiry clears its ask and closes the completed repair");
+            }
+            catch (NullReferenceException)
+            {
+                Check(false, "terminal receive work drains without a native manager list");
+            }
+            finally { StaticReferenceManager.AllGoops = managers; }
+        }
+
+        private static void GoopReorderedTailCases()
+        {
+            foreach (bool expired in new[] { false, true })
+            {
+                EtgMultiplayerPlugin client = Client();
+                client.PublishGoopBaselineCut(100);
+                List<ulong> entered = new List<ulong>();
+                DeadlyDeadlyGoopManager.Current.OnEntry = delegate { entered.Add(client.goopApplyingOpId); };
+                GoopOpWire late = Op(101, GoopWire.OpCircle);
+                if (expired) late.remainingTicks = GoopWire.MissingRemainingTicks;
+                client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { Op(102, GoopWire.OpCircle) },
+                    2, 1, false, ProtocolRevision));
+                client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { late }, 1, 1, true, ProtocolRevision));
+                client.TickGoop();
+                Check(string.Join(",", entered) == (expired ? "102" : "102,101") && client.GoopCut() == 102
+                    && client.goopGapDetected == 1 && client.goopUnresolvedOpIds.Count == 0
+                    && client.goopUnresolvedAsks.Count == 0 && client.goopBaselineTailPending,
+                    "reordered 102 then 101 settles the gap and ask without losing the installed tail, expired=" + expired);
+                client.ResetFixtureGoopReceiveState();
+                Check(!client.goopBaselineTailPending,
+                    "floor reset drops the unsent baseline tail, expired=" + expired);
+            }
+        }
+
+        private static void GoopQueueDwellCases()
+        {
+            goopNativeAdapterReady = true;
+            foreach (float elapsed in new[] { 0f, .125f, .5f })
+            {
+                EtgMultiplayerPlugin client = Client();
+                DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Current;
+                manager.goopDefinition.usesLifespan = true;
+                manager.goopDefinition.lifespan = 5f;
+                GoopOpWire shortLife = Op(2, GoopWire.OpCircle);
+                shortLife.remainingTicks = 25;
+                GoopOpWire remove = Op(4, GoopWire.OpRemoveCircle);
+                GoopOpWire electrify = Op(5, GoopWire.OpElectrifyCircle);
+                remove.remainingTicks = electrify.remainingTicks = 1;
+                client.goopDefinitions.Add(new GoopDefinition());
+                GoopOpWire cold = Op(1, GoopWire.OpCircle);
+                cold.definitionIndex = 1;
+                IntVector2 cell = new IntVector2(2, 2);
+                float lifeBeforeRemove = -1f;
+                List<ulong> entered = new List<ulong>();
+                manager.OnEntry = delegate
+                {
+                    ulong id = client.goopApplyingOpId;
+                    entered.Add(id);
+                    if (id == 2)
+                        manager.m_goopedCells[cell] = new DeadlyDeadlyGoopManager.GoopPositionData
+                        { frameGooped = Time.frameCount, remainingLifespan = 5f };
+                    if (id == 4 && manager.m_goopedCells.ContainsKey(cell))
+                        lifeBeforeRemove = manager.m_goopedCells[cell].remainingLifespan;
+                };
+                try
+                {
+                    BraveTime.scaledTime = 10f;
+                    client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { cold, shortLife,
+                        Op(3, GoopWire.OpCircle), remove, electrify }, 1, 1, false, ProtocolRevision));
+                    client.TickGoop();
+                    Check(entered.Count == 0 && client.pendingGoopOps.Count == 4 && client.GoopCut() == 1,
+                        "cold creation leaves the finite op queued for another frame elapsed=" + elapsed);
+                    Time.frameCount++;
+                    Time.unscaledTime += 10f;
+                    BraveTime.scaledTime = 10f + elapsed;
+                    client.TickGoop();
+                    bool expired = elapsed == .5f;
+                    Check(string.Join(",", entered) == (expired ? "3,4,5" : "2,3,4,5")
+                        && client.GoopCut() == 5 && client.goopUnresolvedOpIds.Count == 0,
+                        "queue dwell settles only expired finite creations and retains native FIFO elapsed=" + elapsed);
+                    Check(expired ? client.goopExpiredDistinctIds == 1 && lifeBeforeRemove == -1f
+                        : client.goopExpiredDistinctIds == 0 && Math.Abs(lifeBeforeRemove - (5f - elapsed)) < .001f,
+                        "live creation loses only scaled queue dwell, not sender age or wall time elapsed=" + elapsed);
+                }
+                finally { BraveTime.scaledTime = null; }
+            }
+        }
+
         private static void GoopHotpathCases()
         {
+            GoopQueueDwellCases();
+            GoopQueueOverflowCases();
+            GoopBaselineQueueCases();
+            GoopReorderedTailCases();
             foreach (int production in new[] { 40, 100 })
             {
                 EtgMultiplayerPlugin host = Client();
@@ -194,21 +485,16 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin client = Client();
             DeadlyDeadlyGoopManager cells = DeadlyDeadlyGoopManager.Current;
             Time.frameCount = 70;
-            cells.Cells[new IntVector2(4, 0)] = new DeadlyDeadlyGoopManager.CellData { frameGooped = 70, remainingLifespan = 5 };
-            cells.Cells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.CellData { frameGooped = 70, remainingLifespan = 5 };
-            cells.Cells[new IntVector2(0, 0)] = new DeadlyDeadlyGoopManager.CellData { frameGooped = 69, remainingLifespan = 5 };
-            goopLens = new GoopNativeLens { supported = true,
-                cells = typeof(DeadlyDeadlyGoopManager).GetField("Cells"),
-                frameGooped = typeof(DeadlyDeadlyGoopManager.CellData).GetField("frameGooped"),
-                remainingLifespan = typeof(DeadlyDeadlyGoopManager.CellData).GetField("remainingLifespan"),
-                setDirty = typeof(DeadlyDeadlyGoopManager).GetMethod("SetDirty",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) };
+            cells.m_goopedCells[new IntVector2(4, 0)] = new DeadlyDeadlyGoopManager.GoopPositionData { frameGooped = 70, remainingLifespan = 5 };
+            cells.m_goopedCells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.GoopPositionData { frameGooped = 70, remainingLifespan = 5 };
+            cells.m_goopedCells[new IntVector2(0, 0)] = new DeadlyDeadlyGoopManager.GoopPositionData { frameGooped = 69, remainingLifespan = 5 };
+            goopNativeAdapterReady = true;
             int aged = client.GoopNativeAgeCells(cells, line, 2, 5);
-            Check(aged == 1 && cells.DirtyCalls == 1 && cells.Cells[new IntVector2(2, 2)].remainingLifespan == 3,
+            Check(aged == 1 && cells.DirtyCalls == 1 && cells.m_goopedCells[new IntVector2(2, 2)].remainingLifespan == 3,
                 "hotpath-age-only-current-frame-covered-cell");
-            Check(cells.Cells[new IntVector2(4, 0)].remainingLifespan == 5,
+            Check(cells.m_goopedCells[new IntVector2(4, 0)].remainingLifespan == 5,
                 "hotpath-old-line-preserves-same-frame-new-cell-outside-line");
-            Check(cells.Cells[new IntVector2(0, 0)].remainingLifespan == 5,
+            Check(cells.m_goopedCells[new IntVector2(0, 0)].remainingLifespan == 5,
                 "hotpath-age-preserves-older-frame-cell");
 
             // #1484: Goop remaining lifespan uses BraveTime.ScaledTimeSinceStartup so slow motion
@@ -250,15 +536,15 @@ namespace EtgMultiplayer
                 Time.frameCount = 90;
                 clientMap.OnEntry = delegate
                 {
-                    clientMap.Cells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.CellData
+                    clientMap.m_goopedCells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.GoopPositionData
                     {
                         frameGooped = 90,
                         remainingLifespan = 6f
                     };
                 };
                 byte[] replayPacket = scaledHost.BuildGoopOps(scaledHost.goopJournal, 0, 1, 1, true);
-                scaledClient.HandleGoopOps(replayPacket);
-                float clientRemaining = clientMap.Cells[new IntVector2(2, 2)].remainingLifespan;
+                scaledClient.ReceiveAndDrain(replayPacket);
+                float clientRemaining = clientMap.m_goopedCells[new IntVector2(2, 2)].remainingLifespan;
                 Check(scaledClient.goopExpiredReplayRejects == 0 && Math.Abs(clientRemaining - 4.02f) < 0.03f,
                     "lifespan-slowmo-replay-ages-by-scaled-delta");
 
@@ -280,5 +566,11 @@ namespace EtgMultiplayer
 public partial class DeadlyDeadlyGoopManager
 {
     public int DirtyCalls;
-    private void SetDirty(IntVector2 cell) { DirtyCalls++; }
+    public void SetDirty(IntVector2 cell) { DirtyCalls++; }
+}
+
+public sealed class IntVector2EqualityComparer : IEqualityComparer<IntVector2>
+{
+    public bool Equals(IntVector2 first, IntVector2 second) { return first.x == second.x && first.y == second.y; }
+    public int GetHashCode(IntVector2 value) { return unchecked(value.x * 397 ^ value.y); }
 }

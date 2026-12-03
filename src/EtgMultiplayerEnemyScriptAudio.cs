@@ -36,22 +36,21 @@ namespace EtgMultiplayer
         private void InstallEnemyScriptAudio(Harmony harmony)
         {
             if (AuthoredAudioNativePost == null) return;
-            harmony.Patch(AuthoredAudioNativePost,
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyScriptAudioPrefix"));
+            enemyScriptAudioHookInstalled = PatchEnemyScriptAudio(harmony, "EnemyScriptAudioPrefix", true,
+                delegate { return AuthoredAudioNativePost; });
             // `ZeldaChargeBehavior.cs:367` 的 `Play_ENM_cube_dash_01`：发声点是
             // `BeginState(FireState.Charging)`，发射器是 `PrimaryPlayer.gameObject`，按发射器解析
             // 宿主时会被放行，所以在实例上按 `BehaviorBase.m_aiActor` 捕获。
-            PatchBehaviorAudio(harmony, typeof(ZeldaChargeBehavior), "EnemyScriptAudioZeldaPrefix");
-            harmony.Patch(AccessTools.Method(typeof(DashBehavior), "BeginState"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyDashAudioTranspiler"));
-            harmony.Patch(AccessTools.Method(typeof(GameActorCharmEffect), "OnEffectApplied",
-                new Type[] { typeof(GameActor), typeof(RuntimeGameActorEffectData), typeof(float) }),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CharmEffectAudioTranspiler"));
-            Type freezeClosure = typeof(GameActorFreezeEffect).GetNestedType("<OnEffectApplied>c__AnonStorey0",
-                BindingFlags.NonPublic);
-            harmony.Patch(AccessTools.Method(freezeClosure, "<>m__1"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeDeathAudioTranspiler"));
-            enemyScriptAudioHookInstalled = true;
+            PatchEnemyScriptAudio(harmony, "EnemyScriptAudioZeldaPrefix", true,
+                delegate { return AccessTools.Method(typeof(ZeldaChargeBehavior), "BeginState"); });
+            PatchEnemyScriptAudio(harmony, "EnemyDashAudioTranspiler", false,
+                delegate { return AccessTools.Method(typeof(DashBehavior), "BeginState"); });
+            PatchEnemyScriptAudio(harmony, "CharmEffectAudioTranspiler", false,
+                delegate { return AccessTools.Method(typeof(GameActorCharmEffect), "OnEffectApplied",
+                    new Type[] { typeof(GameActor), typeof(RuntimeGameActorEffectData), typeof(float) }); });
+            PatchEnemyScriptAudio(harmony, "FreezeDeathAudioTranspiler", false,
+                delegate { return AccessTools.Method(AccessTools.Inner(typeof(GameActorFreezeEffect),
+                    "<OnEffectApplied>c__AnonStorey0"), "<>m__1"); });
         }
 
         public static IEnumerable<CodeInstruction> EnemyDashAudioTranspiler(IEnumerable<CodeInstruction> original)
@@ -112,16 +111,17 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void PatchBehaviorAudio(Harmony harmony, Type behavior, string prefix)
+        private bool PatchEnemyScriptAudio(Harmony harmony, string hook, bool prefix, Func<MethodInfo> resolve)
         {
             try
             {
-                MethodInfo method = behavior.GetMethod("BeginState",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                if (method == null) return;
-                harmony.Patch(method, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), prefix));
+                MethodInfo method = resolve();
+                if (method == null) throw new MissingMethodException(hook);
+                HarmonyMethod handler = new HarmonyMethod(typeof(EtgMultiplayerPlugin), hook);
+                harmony.Patch(method, prefix: prefix ? handler : null, transpiler: prefix ? null : handler);
+                return true;
             }
-            catch (Exception) { }
+            catch (Exception error) { LogBoth("Enemy script audio hook failed: " + hook + " " + error.Message); return false; }
         }
 
         // 只在真的发那一声时登记；判定一律是"实例的 aiActor 已在 enemyStates 里"。

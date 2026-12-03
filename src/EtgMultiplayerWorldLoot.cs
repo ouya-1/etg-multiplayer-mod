@@ -305,8 +305,19 @@ namespace EtgMultiplayer
                 if (method.Name != "SpawnCurrency" && method.Name != "SpawnCurrencyManual") continue;
                 ParameterInfo[] parameters = method.GetParameters();
                 if (parameters.Length == 0 || parameters[0].ParameterType != typeof(Vector2)) continue;
-                InstallPatch(harmony, "SpawnCurrency/" + parameters.Length + "/" + currencyHooks,
-                    method, "CurrencySpawnPrefix", "CurrencySpawnPostfix");
+                bool personal = method.Name == "SpawnCurrencyManual";
+                string label = method.Name + (personal ? "/personal/" : "/") + parameters.Length + "/" + currencyHooks;
+                try
+                {
+                    harmony.Patch(method,
+                        prefix: new HarmonyMethod(hooks.GetMethod(personal ? "PersonalCurrencySpawnPrefix" : "CurrencySpawnPrefix")),
+                        finalizer: new HarmonyMethod(hooks.GetMethod(personal ? "PersonalCurrencySpawnFinalizer" : "CurrencySpawnFinalizer")));
+                    InstallTrace("OK " + label);
+                }
+                catch (Exception error)
+                {
+                    InstallTrace("ERR " + label + ": " + error.GetType().Name + ": " + error.Message);
+                }
                 currencyHooks++;
             }
             MethodInfo spawnDebris = AccessTools.Method(typeof(SpawnManager), "SpawnDebris",
@@ -548,6 +559,31 @@ namespace EtgMultiplayer
         // rather than flagged because the 3-argument SpawnCurrency overload
         // nests the 7-argument one.
         private static int currencySpawnDepth;
+        private static int personalWalletCoinDepth;
+
+        public static void CurrencySpawnPrefix()
+        {
+            currencySpawnDepth++;
+        }
+
+        public static Exception CurrencySpawnFinalizer(Exception __exception)
+        {
+            if (currencySpawnDepth > 0) currencySpawnDepth--;
+            return __exception;
+        }
+
+        public static void PersonalCurrencySpawnPrefix()
+        {
+            currencySpawnDepth++;
+            personalWalletCoinDepth++;
+        }
+
+        public static Exception PersonalCurrencySpawnFinalizer(Exception __exception)
+        {
+            if (personalWalletCoinDepth > 0) personalWalletCoinDepth--;
+            if (currencySpawnDepth > 0) currencySpawnDepth--;
+            return __exception;
+        }
         // 金币来源归因（R10.3 带掉落行）：带深度的（死亡奖励 / SpawnCurrency 系列）与**深度之外**
         // 被观察到的各多少。后者正是"控制器自己造币"那类路径，出问题时靠这两个数定位。
         private long coinsObservedInDepth, coinsObservedOutsideDepth;
@@ -684,16 +720,6 @@ namespace EtgMultiplayer
         {
             if (spawnDepth > 0 || rewardDepth > 0) coinsObservedInDepth++;
             else coinsObservedOutsideDepth++;
-        }
-
-        public static void CurrencySpawnPrefix()
-        {
-            currencySpawnDepth++;
-        }
-
-        public static void CurrencySpawnPostfix()
-        {
-            if (currencySpawnDepth > 0) currencySpawnDepth--;
         }
 
         // Every coin from SpawnCurrency/SpawnCurrencyManual and every ordinary
@@ -1111,6 +1137,7 @@ namespace EtgMultiplayer
         {
             if (original == null || netPickupsByObject.ContainsKey(original.GetInstanceID())) return;
             if (IsOwnedOrNonGroundPickup(original)) return;
+            if (IsPendingPersonalLoot(original)) return;
             NPCCellKeyItem jailKey = original as NPCCellKeyItem;
             if (jailKey != null && jailKey.IsBeingDestroyed) return;
             Vector2 position = original.transform.position;
@@ -1137,12 +1164,26 @@ namespace EtgMultiplayer
                 MaterializePersonalLoot(template, slot);
         }
 
+        private bool IsPendingPersonalLoot(PickupObject pickup)
+        {
+            foreach (PersonalLootTemplate template in personalLootTemplates)
+                if (template.original == pickup && !template.materializedOwners.Contains(participantId)) return true;
+            return false;
+        }
+
         private void MaterializePersonalLoot(PersonalLootTemplate template, int slot)
         {
             if (template == null || slot < 0 || slot > MaxPeers) return;
             Guid owner = ParticipantForSlot(slot);
-            if (owner == Guid.Empty || !template.materializedOwners.Add(owner)) return;
-            if (template.rainbowGroup != null && template.rainbowGroup.selectedOwners.Contains(owner)) return;
+            if (owner == Guid.Empty || template.materializedOwners.Contains(owner)) return;
+            if (template.rainbowGroup != null && template.rainbowGroup.selectedOwners.Contains(owner))
+            {
+                template.materializedOwners.Add(owner);
+                if (slot == 0) DestroyGroundPickup(template.original, "rainbow-not-selected");
+                return;
+            }
+            if (!HasHostPickupCapacity()) return;
+            template.materializedOwners.Add(owner);
             PickupState state = template.state;
             if (template.pedestalVariant != 0)
             {
@@ -1468,6 +1509,7 @@ namespace EtgMultiplayer
 
         private void ClearWorldLootState()
         {
+            currencySpawnDepth = 0;
             bossRewardRooms.Clear();
             adoptedSecretRooms.Clear();
             clientSecretRoomSpawns.Clear();

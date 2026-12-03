@@ -120,7 +120,7 @@ class FlippableCover { }
 public class Chest : Component { }
 public class HangingObjectController : Component
 {
-    protected bool m_hasFallen, m_subsidiary;
+    public bool m_hasFallen, m_subsidiary;
     protected MinorBreakable TriggerObjectBreakable;
     protected tk2dSpriteAnimator TriggerObjectAnimator;
     protected RoomHandler m_room = new RoomHandler();

@@ -37,13 +37,13 @@ public class GenericIntroDoer : Component
     public PortraitSlideSettings portraitSlideSettings = new PortraitSlideSettings();
     public enum TriggerType { PlayerEnteredRoom, BossTriggerZone }
     public TriggerType triggerType;
-    private RoomHandler m_room;
+    public RoomHandler m_room;
     public GenericIntroDoer(RoomHandler room) { m_room = room; }
 }
 public class GatlingGullIntroDoer : Component { public PortraitSlideSettings portraitSlideSettings = new PortraitSlideSettings(); }
 public class BulletBrosIntroDoer : Component
 {
-    private bool m_initialized;
+    public bool m_initialized;
     public void CompleteNativeInitialization() { m_initialized = true; }
 }
 public class ObjectVisibilityManager : Component
@@ -78,15 +78,9 @@ public partial class EtgMultiplayerPlugin
     private NativeRoomEntryScope activeNativeRoomEntry;
     private RoomHandler ownedArrivalRoom;
     private bool BossAssemblyOwnsArrival(RoomHandler room) { return room != null && room == ownedArrivalRoom; }
-    private sealed class BossAssembly { public byte phase; public RoomHandler room; public Component selectedIntro; }
-    private RoomHandler heldRoom;
+    private sealed class BossAssembly { public byte phase; public bool introPending; public RoomHandler room; public Component selectedIntro; }
     private BossAssembly testGate;
     private BossAssembly GetBossAssembly(RoomHandler room) { return testGate != null && testGate.room == room ? testGate : null; }
-    private static readonly FieldInfo BossAssemblyIntroRoom = typeof(GenericIntroDoer)
-        .GetField("m_room", BindingFlags.Instance | BindingFlags.NonPublic);
-    private static readonly FieldInfo BossTwinIntroInitialized = typeof(BulletBrosIntroDoer)
-        .GetField("m_initialized", BindingFlags.Instance | BindingFlags.NonPublic);
-    private bool BossAssemblyHolding(RoomHandler room) { return room != null && room == heldRoom; }
     private static int checks, failures;
     private static void Check(bool value, string name)
     {
@@ -161,7 +155,7 @@ public partial class EtgMultiplayerPlugin
             "visibility preparation cannot commit uninitialized twins");
         Check(hiddenRoom.enemies.TrueForAll(a => a.enabled && a.ShadowObject != null),
             "unready twins still prepare both native visibility dependencies");
-        Check(!((bool)BossTwinIntroInitialized.GetValue(hiddenTwins)),
+        Check(!hiddenTwins.m_initialized,
             "visibility preparation does not forge native initialization");
         hiddenTwins.CompleteNativeInitialization();
         Check(FindAssembledBossIntro(hiddenRoom) == first,
@@ -213,13 +207,16 @@ public partial class EtgMultiplayerPlugin
             "room resolution covers independent and actor intros");
         Instance = null;
         Check(BossAssemblyIntroPrefix(root), "no plugin leaves native trigger alone");
-        Instance = new EtgMultiplayerPlugin { sessionStarted = false, heldRoom = room };
+        Instance = new EtgMultiplayerPlugin { sessionStarted = false, testGate = new BossAssembly { room = room } };
         Check(BossAssemblyIntroPrefix(root), "offline native trigger unchanged");
         Instance.sessionStarted = true;
         Check(!BossAssemblyIntroPrefix(root), "uncommitted independent intro blocked");
         Check(!BossAssemblyIntroPrefix(actorIntro), "uncommitted actor intro blocked");
         Check(BossAssemblyIntroPrefix(new GenericIntroDoer(other)), "unrelated room not blocked");
-        Instance.heldRoom = null;
+        Instance.testGate.phase = 2;
+        Instance.testGate.introPending = true;
+        Check(!BossAssemblyIntroPrefix(root), "terminal grace blocks duplicate native intro while host retry owns it");
+        Instance.testGate.introPending = false;
         Check(BossAssemblyIntroPrefix(root), "committed room can start native intro");
         Instance.IsClient = true;
         Check(!BossAssemblyIntroPrefix(root), "client cannot execute a committed room-owned intro");

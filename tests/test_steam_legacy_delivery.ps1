@@ -88,10 +88,10 @@ try {
         $class[0].Value + "`r`n" + $probe[0].Value + "`r`n} }`r`n")
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The .NET Framework C# compiler is required.' }
-    $common = @((Join-Path $src 'EtgMultiplayerTransport.cs'), (Join-Path $src 'EtgMultiplayerSteamLobby.cs'))
+    $common = @((Join-Path $src 'EtgMultiplayerTransport.cs'), (Join-Path $src 'EtgMultiplayerSteamLobby.cs'),
+        (Join-Path $src 'EtgMultiplayerProtocol.cs'), (Join-Path $src 'EtgMultiplayerReliableStream.cs'))
     $policyPath = Join-Path $src 'EtgMultiplayerTransportPolicy.cs'
     $adapterSources = $common + @($policyPath, $slice,
-        (Join-Path $src 'EtgMultiplayerProtocol.cs'), (Join-Path $src 'EtgMultiplayerReliableStream.cs'),
         (Join-Path $src 'EtgMultiplayerAuthoredAudioDelivery.cs'),
         (Join-Path $PSScriptRoot 'SteamLegacyDeliveryTests.cs'))
     foreach ($suite in @('adapter', 'r13')) {

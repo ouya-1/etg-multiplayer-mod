@@ -57,7 +57,7 @@ namespace EtgMultiplayer
             public int site;
             public Transform sourceParent;
             public string childSlot;
-            public int id, floor;
+            public int id, floor, rosterCount;
             public string guid;
             public AIActor actor;
             public EnemyState state;
@@ -81,7 +81,8 @@ namespace EtgMultiplayer
             internal int slot;
             internal ushort gunId;
             internal long token;
-            internal UnityEngine.Object player, gun;
+            internal PlayerController player;
+            internal Gun gun;
             internal object ownerLeaseKey = new object();
             internal object emitterLeaseKey = new object();
             internal string guid, lastSwitch;
@@ -113,25 +114,12 @@ namespace EtgMultiplayer
         private int authoredAudioCaptureFloor;
         private Guid authoredAudioCaptureWire;
         private bool authoredAudioCaptureReady;
-        // #220 gun/duck capture: hooks are installed separately so the enemy-site fixture keeps
-        // its historic entry point, and every game type is resolved through reflection because
-        // that fixture does not stub Gun/PlayerController/GameManager.
         private readonly Dictionary<UnityEngine.Object, AuthoredAudioGunTenure> authoredAudioGunTenures
             = new Dictionary<UnityEngine.Object, AuthoredAudioGunTenure>();
         private long authoredAudioGunTenureCounter;
         private AuthoredAudioGunTenure authoredAudioDuckLowerTenure;
         private static bool authoredAudioGunHooksReady, authoredAudioGunEventReady;
         private static bool authoredAudioGunSwitchReady, authoredAudioDuckReady;
-        private static Type authoredAudioGunType, authoredAudioPlayerType, authoredAudioGameManagerType;
-        private static PropertyInfo authoredAudioGunOwnerProperty, authoredAudioGunIdProperty;
-        private static FieldInfo authoredAudioGunIdField;
-        private static PropertyInfo authoredAudioManagerPrimaryProperty;
-        private static FieldInfo authoredAudioManagerPrimaryField;
-        private static MethodInfo authoredAudioGameObjectGetComponentType;
-        private static MethodInfo authoredAudioNativeSetSwitch;
-        private static FieldInfo authoredAudioLocalSlotField, authoredAudioLocalFloorField;
-        private static PropertyInfo authoredAudioPlayerCurrentGunProperty;
-        private static FieldInfo authoredAudioPlayerCurrentGunField;
         [ThreadStatic] private static int authoredAudioNativePlaybackDepth;
 
         private static MethodInfo AuthoredAudioSite(byte site)
@@ -178,120 +166,27 @@ namespace EtgMultiplayer
             }
             MethodInfo setSwitch = AccessTools.Method(typeof(AkSoundEngine), "SetSwitch",
                 new Type[] { typeof(string), typeof(string), typeof(GameObject) });
-            Type gunType = AuthoredAudioFindType("Gun");
-            Type playerType = AuthoredAudioFindType("PlayerController");
-            Type managerType = AuthoredAudioFindType("GameManager");
-            PropertyInfo gunOwner = gunType == null ? null : AuthoredAudioFindProperty(gunType, "CurrentOwner");
-            PropertyInfo gunIdProperty = gunType == null ? null : AuthoredAudioFindProperty(gunType, "PickupObjectId");
-            FieldInfo gunIdField = gunType == null ? null : AuthoredAudioFindField(gunType, "PickupObjectId");
-            PropertyInfo managerPrimary = managerType == null ? null : AuthoredAudioFindProperty(managerType, "PrimaryPlayer");
-            FieldInfo managerPrimaryField = managerType == null ? null : AuthoredAudioFindField(managerType, "PrimaryPlayer");
-            PropertyInfo managerInstance = managerType == null ? null : AuthoredAudioFindProperty(managerType, "Instance");
-            FieldInfo managerInstanceField = managerType == null ? null : AuthoredAudioFindField(managerType, "Instance");
-            PropertyInfo playerGun = playerType == null ? null : AuthoredAudioFindProperty(playerType, "CurrentGun");
-            FieldInfo playerGunField = playerType == null ? null : AuthoredAudioFindField(playerType, "CurrentGun");
-            MethodInfo getComponent = typeof(GameObject).GetMethod("GetComponent", new Type[] { typeof(Type) });
             // The duck IL probe stays a diagnostic: the duck channel is identified by the event name
             // contract, so Gun.Attack/CeaseAttack are never patched and the duck stack stays empty.
-            MethodInfo duckAttack = gunType == null ? null : AuthoredAudioFindDuckMethod(gunType, "Attack", AuthoredAudioDuckLower);
-            MethodInfo duckCease = gunType == null ? null : AuthoredAudioFindDuckMethod(gunType, "CeaseAttack", AuthoredAudioDuckStop);
+            MethodInfo duckAttack = AuthoredAudioFindDuckMethod(typeof(Gun), "Attack", AuthoredAudioDuckLower);
+            MethodInfo duckCease = AuthoredAudioFindDuckMethod(typeof(Gun), "CeaseAttack", AuthoredAudioDuckStop);
             AuthoredAudioGunDiagnostic("duck-il Attack=" + (duckAttack == null ? "missing" : "found")
                 + " CeaseAttack=" + (duckCease == null ? "missing" : "found")
                 + " (probe only; Attack/CeaseAttack are not patched)");
-            bool gunIdentity = gunType != null && gunOwner != null
-                && (gunIdProperty != null || gunIdField != null);
-            bool managerIdentity = managerType != null
-                && (managerPrimary != null || managerPrimaryField != null)
-                && (managerInstance != null || managerInstanceField != null);
-            bool playerGunIdentity = playerGun != null || playerGunField != null;
-            bool gunEventReady = gunIdentity && getComponent != null;
-            bool switchReady = gunEventReady && setSwitch != null && setSwitch.IsStatic;
-            bool duckReady = gunIdentity && managerIdentity && playerGunIdentity;
-            authoredAudioGunType = gunType;
-            authoredAudioPlayerType = playerType;
-            authoredAudioGameManagerType = managerType;
-            authoredAudioGunOwnerProperty = gunOwner;
-            authoredAudioGunIdProperty = gunIdProperty;
-            authoredAudioGunIdField = gunIdField;
-            authoredAudioManagerPrimaryProperty = managerPrimary;
-            authoredAudioManagerPrimaryField = managerPrimaryField;
-            authoredAudioManagerInstanceProperty = managerInstance;
-            authoredAudioManagerInstanceField = managerInstanceField;
-            authoredAudioPlayerCurrentGunProperty = playerGun;
-            authoredAudioPlayerCurrentGunField = playerGunField;
-            authoredAudioGameObjectGetComponentType = getComponent;
-            authoredAudioNativeSetSwitch = setSwitch;
-            authoredAudioLocalSlotField = typeof(EtgMultiplayerPlugin).GetField("mySlot",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            authoredAudioLocalFloorField = typeof(EtgMultiplayerPlugin).GetField("myFloor",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            authoredAudioGunEventReady = gunEventReady;
+            bool switchReady = setSwitch != null && setSwitch.IsStatic;
+            authoredAudioGunEventReady = true;
             authoredAudioGunSwitchReady = switchReady;
-            authoredAudioDuckReady = duckReady;
-            if (!gunEventReady)
-                AuthoredAudioGunDiagnostic("gun-site-5 capture disabled: "
-                    + (gunIdentity ? "GameObject.GetComponent(Type) missing" : "Gun identity shape missing"));
+            authoredAudioDuckReady = true;
             if (!switchReady)
-                AuthoredAudioGunDiagnostic("gun-switch capture disabled: "
-                    + (gunEventReady ? "SetSwitch(string,string,GameObject) missing" : "gun event capture disabled"));
-            if (!duckReady)
-                AuthoredAudioGunDiagnostic("duck capture disabled: "
-                    + (gunIdentity ? "" : "gun identity missing; ")
-                    + (managerIdentity ? "" : "GameManager identity missing; ")
-                    + (playerGunIdentity ? "" : "PlayerController.CurrentGun missing"));
-            if (!gunEventReady && !duckReady)
-            {
-                AuthoredAudioGunDiagnostic("gun capture hooks: nothing to patch");
-                AuthoredAudioEmitGunCapabilities(false, false, false);
-                return;
-            }
+                AuthoredAudioGunDiagnostic("gun-switch capture disabled: SetSwitch(string,string,GameObject) missing");
             harmony.Patch(AuthoredAudioNativePost,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "AuthoredAudioGunPostPrefix"));
             if (switchReady)
                 harmony.Patch(setSwitch,
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "AuthoredAudioGunSwitchPrefix"));
             authoredAudioGunHooksReady = true;
-            AuthoredAudioGunDiagnostic("gun capture hooks: postEvent=1 gun=" + (gunEventReady ? 1 : 0)
-                + " switch=" + (switchReady ? 1 : 0) + " duck=" + (duckReady ? 1 : 0));
-            AuthoredAudioEmitGunCapabilities(gunEventReady, switchReady, duckReady);
-        }
-
-        private static PropertyInfo authoredAudioManagerInstanceProperty;
-        private static FieldInfo authoredAudioManagerInstanceField;
-
-        private static Type AuthoredAudioFindType(string name)
-        {
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                if (assembly == null) continue;
-                Type type = null;
-                try { type = assembly.GetType(name, false); }
-                catch (Exception) { type = null; }
-                if (type != null) return type;
-            }
-            return null;
-        }
-
-        private static PropertyInfo AuthoredAudioFindProperty(Type type, string name)
-        {
-            for (Type current = type; current != null; current = current.BaseType)
-            {
-                PropertyInfo property = current.GetProperty(name, BindingFlags.Static | BindingFlags.Instance
-                    | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-                if (property != null && property.CanRead && property.GetIndexParameters().Length == 0) return property;
-            }
-            return null;
-        }
-
-        private static FieldInfo AuthoredAudioFindField(Type type, string name)
-        {
-            for (Type current = type; current != null; current = current.BaseType)
-            {
-                FieldInfo field = current.GetField(name, BindingFlags.Static | BindingFlags.Instance
-                    | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-                if (field != null) return field;
-            }
-            return null;
+            AuthoredAudioGunDiagnostic("gun capture hooks: postEvent=1 gun=1 switch=" + (switchReady ? 1 : 0) + " duck=1");
+            AuthoredAudioEmitGunCapabilities(true, switchReady, true);
         }
 
         private static MethodInfo AuthoredAudioFindDuckMethod(Type type, string name, string literal)
@@ -385,27 +280,25 @@ namespace EtgMultiplayer
         }
 
         // --- native observation prefixes -------------------------------------------------------
-        private static void AuthoredAudioGunPostPrefix(object[] __args)
+        private static void AuthoredAudioGunPostPrefix(string __0, GameObject __1)
         {
             if (authoredAudioNativePlaybackDepth != 0) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !authoredAudioGunHooksReady || plugin.authoredAudioPostsInFlight != 0) return;
-            if (__args == null || __args.Length < 2) return;
-            string eventName = __args[0] as string;
-            GameObject emitter = __args[1] as GameObject;
+            string eventName = __0;
+            GameObject emitter = __1;
             if (string.IsNullOrEmpty(eventName) || emitter == null || eventName.Length > AuthoredAudioNameLimit) return;
             plugin.AuthoredAudioObserveGunPost(eventName, emitter);
         }
 
-        private static void AuthoredAudioGunSwitchPrefix(object[] __args)
+        private static void AuthoredAudioGunSwitchPrefix(string __0, string __1, GameObject __2)
         {
             if (authoredAudioNativePlaybackDepth != 0) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !authoredAudioGunHooksReady || plugin.authoredAudioPostsInFlight != 0) return;
-            if (__args == null || __args.Length < 3) return;
-            string group = __args[0] as string;
-            string state = __args[1] as string;
-            GameObject emitter = __args[2] as GameObject;
+            string group = __0;
+            string state = __1;
+            GameObject emitter = __2;
             if (group != AuthoredAudioSwitchGroup || string.IsNullOrEmpty(state) || state.Length > AuthoredAudioNameLimit
                 || emitter == null) return;
             plugin.AuthoredAudioObserveGunSwitch(state, emitter);
@@ -427,10 +320,10 @@ namespace EtgMultiplayer
             if (eventName != AuthoredAudioDuckLower && eventName != AuthoredAudioDuckStop) return;
             if (!authoredAudioDuckReady) return;
             GameObject manager = AuthoredAudioGameManagerObject();
-            if (manager == null || !object.ReferenceEquals(emitter, manager)) return;
+            if (!object.ReferenceEquals(emitter, manager)) return;
             AuthoredAudioGunTenure duckTenure = AuthoredAudioDuckTenure(eventName, out origin);
             if (duckTenure == null) return;
-            AuthoredAudioPublishGunEvent(duckTenure, origin, eventName, manager, 6, AuthoredAudioObservationEvent, false);
+            AuthoredAudioPublishGunEvent(duckTenure, origin, eventName, emitter, 6, AuthoredAudioObservationEvent, false);
         }
 
         private void AuthoredAudioObserveGunSwitch(string state, GameObject emitter)
@@ -494,18 +387,10 @@ namespace EtgMultiplayer
         // #220 native: the duck channel is identified by the event name and the GameManager emitter
         // instead of patching Gun.Attack/CeaseAttack. The lower event binds the local primary
         // player's current gun; the stop event prefers that recorded tenure while it is current.
-        private static object AuthoredAudioLocalPlayerGun()
+        private static Gun AuthoredAudioLocalPlayerGun()
         {
-            object player = AuthoredAudioPrimaryPlayer();
-            if (player == null) return null;
-            try
-            {
-                if (authoredAudioPlayerCurrentGunProperty != null)
-                    return authoredAudioPlayerCurrentGunProperty.GetValue(player, null);
-                return authoredAudioPlayerCurrentGunField == null
-                    ? null : authoredAudioPlayerCurrentGunField.GetValue(player);
-            }
-            catch (Exception) { return null; }
+            PlayerController player = AuthoredAudioPrimaryPlayer();
+            return player == null ? null : player.CurrentGun;
         }
 
         private AuthoredAudioGunTenure AuthoredAudioDuckTenure(string eventName, out AuthoredAudioOrigin origin)
@@ -513,8 +398,7 @@ namespace EtgMultiplayer
             origin = default(AuthoredAudioOrigin);
             if (eventName == AuthoredAudioDuckLower)
             {
-                object gun = AuthoredAudioLocalPlayerGun();
-                AuthoredAudioGunTenure lower = gun == null ? null : AuthoredAudioTenureForGun(gun, out origin);
+                AuthoredAudioGunTenure lower = AuthoredAudioTenureForGun(AuthoredAudioLocalPlayerGun(), out origin);
                 authoredAudioDuckLowerTenure = lower;
                 return lower;
             }
@@ -527,8 +411,7 @@ namespace EtgMultiplayer
                 // A scope refresh retires the saved tenure; only a still-current one owns this stop.
                 if (AuthoredAudioGunSourceCurrent(AuthoredAudioGunSourceOf(recorded))) return recorded;
             }
-            object fallback = AuthoredAudioLocalPlayerGun();
-            return fallback == null ? null : AuthoredAudioTenureForGun(fallback, out origin);
+            return AuthoredAudioTenureForGun(AuthoredAudioLocalPlayerGun(), out origin);
         }
 
         // Install/probe diagnostics must be present in the native log. LogBoth is resolved through
@@ -603,122 +486,65 @@ namespace EtgMultiplayer
             authoredAudioObservationCount++;
         }
 
-        // --- gun tenure identity (reflection only; the capture fixture stubs no game types) ------
-        private static GameObject AuthoredAudioGameObjectOf(UnityEngine.Object value)
-        {
-            Component component = value as Component;
-            return component == null ? null : component.gameObject;
-        }
-
         private static GameObject AuthoredAudioGunObject(UnityEngine.Object gun)
         {
-            return AuthoredAudioGameObjectOf(gun);
+            Component component = gun as Component;
+            return component == null ? null : component.gameObject;
         }
 
         private AuthoredAudioGunTenure AuthoredAudioTenureForEmitter(GameObject emitter, out AuthoredAudioOrigin origin)
         {
-            origin = default(AuthoredAudioOrigin);
-            if (emitter == null || authoredAudioGameObjectGetComponentType == null || authoredAudioGunType == null)
-                return null;
-            object gun = null;
-            try { gun = authoredAudioGameObjectGetComponentType.Invoke(emitter, new object[] { authoredAudioGunType }); }
-            catch (Exception) { gun = null; }
-            return gun == null ? null : AuthoredAudioTenureForGun(gun, out origin);
+            return AuthoredAudioTenureForGun(emitter.GetComponent<Gun>(), out origin);
         }
 
-        private AuthoredAudioGunTenure AuthoredAudioTenureForGun(object gun, out AuthoredAudioOrigin origin)
+        private AuthoredAudioGunTenure AuthoredAudioTenureForGun(Gun gun, out AuthoredAudioOrigin origin)
         {
             origin = default(AuthoredAudioOrigin);
-            if (gun == null || authoredAudioGunOwnerProperty == null) return null;
-            object owner = null;
-            try { owner = authoredAudioGunOwnerProperty.GetValue(gun, null); }
-            catch (Exception) { return null; }
+            if (gun == null) return null;
+            PlayerController owner = gun.CurrentOwner as PlayerController;
             if (owner == null || !object.ReferenceEquals(owner, AuthoredAudioPrimaryPlayer())) return null;
-            int slot = IsClient ? AuthoredAudioPluginLocalSlot() : 0;
+            int slot = IsClient ? mySlot : 0;
             if (IsClient && (slot <= 0 || slot > 3)) return null;
-            int gunId = AuthoredAudioGunId(gun);
+            int gunId = gun.PickupObjectId;
             if (gunId < 0 || gunId > ushort.MaxValue) return null;
-            UnityEngine.Object gunObject = gun as UnityEngine.Object;
-            if (gunObject == null) return null;
             // Refresh only an eligible source, before looking up a tenure or its switch state.
             origin = CaptureAuthoredAudioOrigin();
             if (origin.plugin == null) return null;
             AuthoredAudioGunTenure current;
-            if (authoredAudioGunTenures.TryGetValue(gunObject, out current)
+            if (authoredAudioGunTenures.TryGetValue(gun, out current)
                 && current.slot == slot && object.ReferenceEquals(current.gun, gun)
                 && object.ReferenceEquals(current.player, owner)
                 && current.gunId == (ushort)gunId) return current;
             long token = ++authoredAudioGunTenureCounter;
             current = new AuthoredAudioGunTenure {
                 slot = slot, gunId = (ushort)gunId, token = token,
-                player = owner as UnityEngine.Object, gun = gun as UnityEngine.Object,
+                player = owner, gun = gun,
                 guid = "s" + slot.ToString() + ":g" + gunId.ToString() + ":t" + token.ToString() };
-            authoredAudioGunTenures[gunObject] = current;
+            authoredAudioGunTenures[gun] = current;
             return current;
         }
 
-        private static int AuthoredAudioGunId(object gun)
+        private static PlayerController AuthoredAudioPrimaryPlayer()
         {
-            try
-            {
-                object value = authoredAudioGunIdProperty != null
-                    ? authoredAudioGunIdProperty.GetValue(gun, null)
-                    : authoredAudioGunIdField.GetValue(gun);
-                return value is int ? (int)value : -1;
-            }
-            catch (Exception) { return -1; }
-        }
-
-        private static object AuthoredAudioPrimaryPlayer()
-        {
-            object manager = AuthoredAudioGameManagerInstance();
-            if (manager == null) return null;
-            try
-            {
-                if (authoredAudioManagerPrimaryProperty != null)
-                    return authoredAudioManagerPrimaryProperty.GetValue(manager, null);
-                return authoredAudioManagerPrimaryField == null
-                    ? null : authoredAudioManagerPrimaryField.GetValue(manager);
-            }
-            catch (Exception) { return null; }
-        }
-
-        private static object AuthoredAudioGameManagerInstance()
-        {
-            if (authoredAudioGameManagerType == null) return null;
-            try
-            {
-                return authoredAudioManagerInstanceProperty != null
-                    ? authoredAudioManagerInstanceProperty.GetValue(null, null)
-                    : authoredAudioManagerInstanceField.GetValue(null);
-            }
-            catch (Exception) { return null; }
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            return manager == null ? null : manager.PrimaryPlayer;
         }
 
         private static GameObject AuthoredAudioGameManagerObject()
         {
-            return AuthoredAudioGameObjectOf((UnityEngine.Object)AuthoredAudioGameManagerInstance());
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            return manager == null ? null : manager.gameObject;
         }
 
         private static int AuthoredAudioPluginLocalSlot()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || authoredAudioLocalSlotField == null) return 0;
-            try { return Convert.ToInt32(authoredAudioLocalSlotField.GetValue(plugin)); }
-            catch (Exception) { return 0; }
-        }
-
-        private static int AuthoredAudioPluginLocalFloor()
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || authoredAudioLocalFloorField == null) return 0;
-            try { return Convert.ToInt32(authoredAudioLocalFloorField.GetValue(plugin)); }
-            catch (Exception) { return 0; }
+            return plugin == null ? 0 : plugin.mySlot;
         }
 
         private int AuthoredAudioOriginFloor()
         {
-            return IsClient ? AuthoredAudioPluginLocalFloor() : hostFloorCounter;
+            return IsClient ? myFloor : hostFloorCounter;
         }
 
         private bool AuthoredAudioGunSourceCurrent(AuthoredAudioGunSource source)
@@ -736,16 +562,14 @@ namespace EtgMultiplayer
         // emits End, so retirement does not wait for the next capture event.
         private void AuthoredAudioValidateGunTenures()
         {
-            if (authoredAudioGunTenures.Count == 0 || authoredAudioGunOwnerProperty == null) return;
-            object primary = AuthoredAudioPrimaryPlayer();
+            if (authoredAudioGunTenures.Count == 0) return;
+            PlayerController primary = AuthoredAudioPrimaryPlayer();
             List<UnityEngine.Object> expired = null;
             foreach (KeyValuePair<UnityEngine.Object, AuthoredAudioGunTenure> pair in authoredAudioGunTenures)
             {
-                object owner = null;
-                try { owner = authoredAudioGunOwnerProperty.GetValue(pair.Value.gun, null); }
-                catch (Exception) { owner = null; }
-                if (primary != null && owner != null && object.ReferenceEquals(owner, primary)
-                    && object.ReferenceEquals(owner, pair.Value.player)) continue;
+                Gun gun = pair.Value.gun;
+                if (gun != null && primary != null && object.ReferenceEquals(gun.CurrentOwner, primary)
+                    && object.ReferenceEquals(primary, pair.Value.player)) continue;
                 if (expired == null) expired = new List<UnityEngine.Object>();
                 expired.Add(pair.Key);
             }
@@ -782,13 +606,12 @@ namespace EtgMultiplayer
         // back into the journal (that would echo remote events as local ones).
         private static bool AuthoredAudioNativeSetSwitch(string group, string state, GameObject emitter)
         {
-            if (authoredAudioNativeSetSwitch == null || emitter == null) return false;
+            if (!authoredAudioGunSwitchReady || emitter == null) return false;
             int depth = authoredAudioNativePlaybackDepth;
             authoredAudioNativePlaybackDepth = depth + 1;
             try
             {
-                object result = authoredAudioNativeSetSwitch.Invoke(null, new object[] { group, state, emitter });
-                return result != null && result.ToString() == "AK_Success";
+                return AkSoundEngine.SetSwitch(group, state, emitter) == AKRESULT.AK_Success;
             }
             catch (Exception) { return false; }
             finally { authoredAudioNativePlaybackDepth = depth; }
@@ -1017,33 +840,40 @@ namespace EtgMultiplayer
                     || string.IsNullOrEmpty(state.guid)) return default(AuthoredAudioEnemyOwner);
                 owner = new AuthoredAudioEnemyOwner { id = pair.Key, floor = state.floor,
                     guid = state.guid, actor = actor, state = state, lease = state.authoredAudioLease,
-                    source = source, site = site, sourceParent = sourceParent, childSlot = childSlot };
+                    source = source, site = site, sourceParent = sourceParent, childSlot = childSlot,
+                    rosterCount = enemyStates.Count };
             }
             return owner;
         }
 
         private bool AuthoredAudioEnemyOwnerCurrent(AuthoredAudioEnemyOwner owner, UnityEngine.Object source, int site)
         {
+            if (owner.state == null || owner.actor == null || owner.actor.CompanionOwner != null
+                || owner.floor != hostFloorCounter || owner.state.floor != owner.floor
+                || owner.state.guid != owner.guid || !object.ReferenceEquals(owner.state.actor, owner.actor)
+                || !object.ReferenceEquals(owner.state.authoredAudioLease, owner.lease)) return false;
+            EnemyState current;
+            if (enemyStates.TryGetValue(owner.id, out current))
+            {
+                if (!object.ReferenceEquals(current, owner.state)) return false;
+            }
+            // 死亡当帧：`TickEnemySync` 先于 `TickAuthoredAudioTransport` 跑，并在同一帧把死者移出
+            // `enemyStates`。窗口 `native91phase1`/`audiofix1`/`phase2` 曾因此漏掉同帧的
+            // `Play_ENM_death` / `Play_CHR_general_death_01`；保留同一身体和租约上已捕获的声音。
+            else if (owner.actor.healthHaver == null || !owner.actor.healthHaver.IsDead) return false;
             Transform sourceParent;
             string childSlot;
-            if (owner.state == null || owner.actor == null || owner.actor.CompanionOwner != null
-                || !object.ReferenceEquals(AuthoredAudioSourceActor(source, site, out sourceParent, out childSlot), owner.actor)
-                || !object.ReferenceEquals(owner.sourceParent, sourceParent) || childSlot != owner.childSlot) return false;
-            AuthoredAudioEnemyOwner current = CaptureAuthoredAudioEnemyOwner(source, site);
-            if (current.state != null)
-                return current.id == owner.id && current.floor == owner.floor && current.guid == owner.guid
-                    && object.ReferenceEquals(current.state, owner.state)
-                    && object.ReferenceEquals(current.lease, owner.lease);
-            // 死亡当帧：`TickEnemySync` 先于 `TickAuthoredAudioTransport` 跑，并在同一帧把死者移出
-            // `enemyStates`。与死亡同帧发出的两条音效（`decompiled/HealthHaver.cs:817-818` 的
-            // `Play_ENM_death` / `Play_CHR_general_death_01`）于是在这里查不到 owner，被判陈旧丢掉。
-            // 窗口 `native91phase1`/`audiofix1`/`phase2` 客机各少这 2 条，`vfx3` 因为音效比移除早一帧才齐。
-            //
-            // 接受条件是「这具身体确实死了」而不是「它不在表里」：`IsDead` 把死亡移除与换层/主动
-            // 退役区分开，后者仍按原判据丢弃。
-            return owner.floor == hostFloorCounter && owner.actor.healthHaver != null
-                && owner.actor.healthHaver.IsDead
-                && object.ReferenceEquals(owner.state.actor, owner.actor);
+            return object.ReferenceEquals(AuthoredAudioSourceActor(source, site, out sourceParent, out childSlot), owner.actor)
+                && object.ReferenceEquals(owner.sourceParent, sourceParent) && childSlot == owner.childSlot;
+        }
+
+        private bool AuthoredAudioEnemyOwnerConflictedDuringPost(AuthoredAudioEnemyOwner owner)
+        {
+            if (enemyStates.Count == owner.rosterCount) return false;
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                if (pair.Key != owner.id && pair.Value.floor == owner.floor
+                    && object.ReferenceEquals(pair.Value.actor, owner.actor)) return true;
+            return false;
         }
 
         private void RenewAuthoredAudioEnemyLease(AIActor actor)
@@ -1066,7 +896,8 @@ namespace EtgMultiplayer
                 || (site < 3 ? !(source is tk2dSpriteAnimator)
                     : site == 3 ? !(source is AIActor)
                     : !(source is AudioAnimatorListener || source is AIBulletBank || source is GenericIntroDoer))
-                || (owner.state != null && !AuthoredAudioEnemyOwnerCurrent(owner, source, site))
+                || (owner.state != null && (!AuthoredAudioEnemyOwnerCurrent(owner, source, site)
+                    || AuthoredAudioEnemyOwnerConflictedDuringPost(owner)))
                 || (emitterOwner.lease != null && !AuthoredAudioEmitterOwnerCurrent(emitterOwner, emitter))
                 || sequence == 0)
             {

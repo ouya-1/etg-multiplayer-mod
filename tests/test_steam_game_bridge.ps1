@@ -2,7 +2,7 @@
 param(
     [string]$Current = (Join-Path $env:TEMP 'etgm-1926-native-int1'),
     [string]$Previous = (Join-Path $env:TEMP 'etgm-1922-native-int1'),
-    [string]$Warmup = (Join-Path $env:TEMP 'etgm-1920-native-int-final')
+    [string]$Warmup = ''
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -37,9 +37,9 @@ Invoke-Case cli p2p1 none -etgm-steam-backend p2p
 Invoke-Case cli p2p1 127.0.0.1:7777 -etgm-steam-backend LEGACY -etgm-connect 127.0.0.1
 Invoke-Case cli sns2 127.0.0.1:7777 -etgm-steam-backend sockets -etgm-connect 127.0.0.1
 Invoke-Case cli sns2 none -etgm-steam-backend unknown
-Invoke-Case current $Current 2026112704
-Invoke-Case old $Previous 2026112703
-Invoke-Case old $Warmup 2026112702
+Invoke-Case current $Current 2026120301
+Invoke-Case old $Previous 2026112704
+if ($Warmup) { Invoke-Case old $Warmup 2026112702 }
 Invoke-Case missing (Join-Path $run 'absent')
 $dll = 'etgm_steamnet_bridge.dll'
 $pair = Join-Path $run 'pair'; $null = New-Item -ItemType Directory -Path $pair

@@ -51,7 +51,8 @@ namespace EtgMultiplayer
         private sealed class Lifetime { public bool IsReplica; public bool Finished(float now, float gameTime = 0f) { return false; } }
         private void CaptureNpcTutorialKill(HealthHaver health) { }
         private bool TryRetireCompanionEnemy(int id, EnemyState state) { return false; }
-        private bool ShouldSyncEnemy(EnemyState state) { return true; }
+        private int CollectEnemyScopeViewports() { return 0; }
+        private bool ShouldSyncEnemy(EnemyState state, int viewportCount) { return true; }
         private void BuryEnemyId(int id) { }
         private void RememberDeadEnemyGuid(int id, string guid) { }
         private uint NextDeathStreamSeq() { return 1; }

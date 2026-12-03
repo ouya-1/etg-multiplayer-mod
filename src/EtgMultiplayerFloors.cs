@@ -353,7 +353,8 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcRainbowModeTranspiler"));
             harmony.Patch(typeof(GameManager).GetMethod("LoadCustomLevel"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelHook")),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")));
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NativeFloorLoadFinalizer"));
             harmony.Patch(typeof(GameManager).GetMethod("GetResourcefulRatSolution"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ResourcefulRatSolutionPrefix")));
             // #237：这两条入口改挂**记账版**前缀 —— 客机在非 follow 窗口仍然不许执行它们
@@ -558,8 +559,13 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            if (__state) plugin.nativeFloorLoadDepth = Math.Max(0, plugin.nativeFloorLoadDepth - 1);
             if (__state || plugin.followingHostLoad) plugin.OnAfterLoadNextLevel();
+        }
+
+        public static Exception NativeFloorLoadFinalizer(bool __state, Exception __exception)
+        {
+            if (__state && Instance != null && Instance.nativeFloorLoadDepth > 0) Instance.nativeFloorLoadDepth--;
+            return __exception;
         }
 
         private FloorDescriptor DescribeNativeDestination(string custom, bool next)
@@ -1692,6 +1698,7 @@ namespace EtgMultiplayer
                     + " epoch=" + clientLoadingFloor.epoch
                     + " waited=" + (Time.unscaledTime - clientNativeLoadStartedAt).ToString("0.0"));
                 TraceFloorTransition("native-ready");
+                if (!corpseShadersPrewarmed) PrewarmCorpseShaders();
                 if (floorTimingClientFloor == clientLoadingFloor.generation)
                 {
                     floorTimingClientLoadEndAt = Time.unscaledTime;
@@ -1733,6 +1740,7 @@ namespace EtgMultiplayer
                     TraceFloorTransition("readiness-wait");
                     return;
                 }
+                if (!corpseShadersPrewarmed) PrewarmCorpseShaders();
                 clientFloorWait = null;
                 pendingStartSeen = false;
                 if (hasPendingRoomSeal)

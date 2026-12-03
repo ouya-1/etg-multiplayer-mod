@@ -61,7 +61,11 @@ while ($depth -gt 0 -and $end -lt $corpses.Length) {
     $end++
 }
 if ($depth -ne 0) { throw 'Corpse follower method unbalanced' }
-$follower = 'using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { ' + $corpses.Substring($start, $end - $start) + ' } }'
+$followerType = [regex]::Match($corpses, '(?ms)^        private struct CorpseFollower\b.*?^        \}').Value
+$followers = [regex]::Match($corpses, '(?m)^        private readonly Dictionary<int, (?:CorpseFollower|GameObject)> corpseFollowers = [^;]+;').Value
+if (!$followers) { throw 'Corpse follower storage missing' }
+$follower = 'using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { ' +
+    $followerType + $followers + $corpses.Substring($start, $end - $start) + ' } }'
 [IO.File]::WriteAllText((Join-Path $inputs 'Follower.generated.cs'), $follower)
 $death = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerDeathFx.cs'))
 $signature = 'private static void TransferNativeCorpseShadow(AIActor actor, GameObject corpse)'

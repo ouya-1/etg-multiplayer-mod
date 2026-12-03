@@ -67,6 +67,9 @@ namespace EtgMultiplayer
             public bool destroyed;
             public byte lastStatus;
             public float lastPublished;
+            public float convergenceUntil;
+            public uint convergenceRevision;
+            public float replayOnSnapshotAt;
             public bool terminalTrigger;
             public DraGunRoomPlaceable waitingDragunBridge;
             public float dragunBridgeDiscoveryAt;
@@ -93,6 +96,15 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
         private readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, byte[]> pendingTableFlips = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, float> pendingTableFlipRetryAt = new Dictionary<int, float>();
+        private readonly List<KeyValuePair<int, byte[]>> pendingEnvironmentScratch = new List<KeyValuePair<int, byte[]>>();
+        private readonly List<KeyValuePair<int, byte[]>> pendingTableFlipScratch = new List<KeyValuePair<int, byte[]>>();
+        private int pendingEnvironmentCursor, pendingTableFlipCursor;
+        private readonly List<EnvironmentState> environmentBroadcastScratch = new List<EnvironmentState>();
+        private readonly List<KeyValuePair<int, Vector2>> environmentFlipBroadcastScratch = new List<KeyValuePair<int, Vector2>>();
+        private readonly Dictionary<int, float> environmentFlipConvergenceUntil = new Dictionary<int, float>();
+        private readonly Dictionary<int, uint> environmentFlipConvergenceRevision = new Dictionary<int, uint>();
+        private int environmentBroadcastCursor, environmentFlipBroadcastCursor, environmentPushCursor;
         // Client-side pending requests are keyed by transaction, not by object:
         // two legitimate attacks on the same object are two transactions, and
         // the host's precise ACK names the one it answered.
@@ -280,10 +292,8 @@ namespace EtgMultiplayer
         // Environment replay itself is the expensive part: a single
         // MsgEnvironmentState datagram costs 5-6ms because it runs a native
         // Break()/flip with VFX and debris (measured: SLOW PACKET inner=0x7D
-        // len=52 ms=5.40-5.97).  Replays are therefore allowed one per frame on
-        // the receive path and the rest wait in the bounded pending set, which
-        // is drained under the same allowance on later frames.
-        private const int EnvironmentReplaysPerFrame = 1;
+        // len=52 ms=5.40-5.97). Receive only queues; native replay runs in TickEnvironment.
+        private const int EnvironmentReplaysPerFrame = 0;
         private const int EnvironmentReplayDrainPerFrame = 2;
         // The host applies a client's damage request through the same native
         // break path (5-8ms with VFX and debris: RECV-SLOW samples of
@@ -585,18 +595,14 @@ namespace EtgMultiplayer
         private void ResetEnvironmentScanBudget()
         {
             environmentScansThisFrame = 0;
-            environmentReplaysThisFrame = 0;
+            environmentReplaysThisFrame = EnvironmentReplaysPerFrame;
         }
 
-        // One replay inline while the allowance lasts; beyond that the request is
-        // parked by id (so repeats overwrite instead of queueing) and drained
-        // later.  The pending set is bounded and never holds more than one entry
-        // per object.
+        // Remaining allowance for the dedicated replay paths; the general queue has its own drain budget.
         private bool EnvironmentReplayAllowed()
         {
-            if (!EnvironmentSceneReady() || ClientRecoveryEnvironmentHeld()) return false;
-            if (environmentReplaysThisFrame >= EnvironmentReplaysPerFrame) return false;
-            environmentReplaysThisFrame++;
+            if (environmentReplaysThisFrame <= 0 || !EnvironmentSceneReady() || ClientRecoveryEnvironmentHeld()) return false;
+            environmentReplaysThisFrame--;
             return true;
         }
 
@@ -606,22 +612,23 @@ namespace EtgMultiplayer
                 || gunSoulWorldRecovering) && !gunSoulWorldRecoveryReady;
         }
 
-        private void DeferEnvironmentReplay(int id, byte[] packet)
+        private void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false)
         {
             if (!pendingEnvironmentReplays.ContainsKey(id) && pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity) return;
             if (!pendingEnvironmentReplays.ContainsKey(id)) environmentReplaysDeferred++;
             pendingEnvironmentReplays[id] = (byte[])packet.Clone();
-            pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentReplayRetrySeconds;
             pendingEnvironmentReplayDeferredAt[id] = Time.unscaledTime;
             // R3：记这一次尝试。首次排队开始一个"重放 episode"，随后的重排继续累加。
             int replayAttempts;
-            if (pendingEnvironmentReplayAttempts.TryGetValue(id, out replayAttempts))
-                pendingEnvironmentReplayAttempts[id] = replayAttempts + 1;
-            else
+            if (!pendingEnvironmentReplayAttempts.TryGetValue(id, out replayAttempts))
             {
-                pendingEnvironmentReplayAttempts[id] = 1;
+                replayAttempts = 0;
                 pendingEnvironmentReplayFirstAt[id] = Time.unscaledTime;
             }
+            pendingEnvironmentReplayAttempts[id] = replayAttempts + 1;
+            pendingEnvironmentReplayAt[id] = Time.unscaledTime + (readyForUpdate ? 0f : EnvironmentReplayRetrySeconds);
+            if (pendingEnvironmentReplayAttempts[id] >= EnvironmentReplayMaxAttempts)
+                pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
             // Isolation identity at admission: the drain re-checks it before
             // replaying, so a packet parked before a floor change or a new
             // session can never be applied to the next world (review P1-02).
@@ -631,9 +638,7 @@ namespace EtgMultiplayer
                 environmentReplaysPendingMax = pendingEnvironmentReplays.Count;
         }
 
-        // R3（第 20 轮裁定）：热循环上限。同一 id 在 2 秒窗口内已尝试满 8 次仍解不出 ⇒ 不再以
-        // 0.25s 的周期无限重排（第 20 轮那类"永远解不出"的状态曾把客户端的 ms 抬到 300+/档，
-        // 而 `walk` 纹丝不动）。口径是"只掐热循环"：慢速重试（首尝试距今 > 2s）不受限。
+        // 终态另走低频重放。普通状态至少给满时间和次数，再结束这一轮。
         private bool EnvironmentReplayEpisodeExhausted(int id)
         {
             int attempts;
@@ -641,7 +646,7 @@ namespace EtgMultiplayer
             if (!pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)) return false;
             if (!pendingEnvironmentReplayFirstAt.TryGetValue(id, out first)) return false;
             if (attempts < EnvironmentReplayMaxAttempts) return false;
-            return Time.unscaledTime - first <= EnvironmentReplayAttemptWindowSeconds;
+            return Time.unscaledTime - first >= EnvironmentReplayAttemptWindowSeconds;
         }
 
         private void EnvironmentReplayEpisodeClear(int id)
@@ -682,6 +687,7 @@ namespace EtgMultiplayer
                 byte[] packet = pendingEnvironmentReplays[id];
                 pendingEnvironmentReplays.Remove(id);
                 pendingEnvironmentReplayAt.Remove(id);
+                pendingEnvironmentReplayDeferredAt.Remove(id);
                 uint pendingEpoch;
                 int pendingFloor;
                 pendingEnvironmentReplayEpoch.TryGetValue(id, out pendingEpoch);
@@ -717,6 +723,7 @@ namespace EtgMultiplayer
                 {
                     int attempts;
                     if ((IsColumnTerminalStatus(kind, status)
+                            || (status == EnvironmentBroken && kind == EnvironmentChest)
                             || (kind == EnvironmentChest && (status == EnvironmentChestCarried || (packet[27] & 12) != 0)))
                         && pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)
                         && attempts >= EnvironmentReplayMaxAttempts)
@@ -730,6 +737,9 @@ namespace EtgMultiplayer
                     {
                         // R3：掐掉热循环（计数 + 首批 8 条一行日志，之后只计数）。
                         EnvironmentReplayEpisodeClear(id);
+                        EnvironmentState unresolved;
+                        if (environmentStates.TryGetValue(id, out unresolved))
+                            unresolved.replayOnSnapshotAt = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
                         environmentReplaysGaveUp++;
                         if (environmentReplaysGiveUpLogged < EnvironmentReplayGiveUpLogCap)
                         {
@@ -781,32 +791,10 @@ namespace EtgMultiplayer
         private long hangingTriggerPublishes;
         private long hangingTriggerReplays;
         private static MethodInfo hangingFallInteracted;
+        // Retained for sibling partial files (EtgMultiplayerHangingInteraction / EtgMultiplayerMasteryHiddenFloor).
         private static readonly FieldInfo NativeHangingHasFallen = AccessTools.Field(typeof(HangingObjectController), "m_hasFallen");
-        private static readonly FieldInfo CrushDoorIsCrushingField = AccessTools.Field(typeof(ForgeCrushDoorController), "m_isCrushing");
-        private static readonly MethodInfo CrushDoorHandleCrushMethod = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleCrush");
-        private static readonly FieldInfo ChestHasCheckedFusesField = AccessTools.Field(typeof(Chest), "m_hasBeenCheckedForFuses");
         private static readonly FieldInfo ChestExtantFuseField = AccessTools.Field(typeof(Chest), "extantFuse");
-        private static readonly MethodInfo ChestTriggerCountdownMethod = AccessTools.Method(typeof(Chest), "TriggerCountdownTimer");
         private static readonly MethodInfo ChestExplodeInSadnessMethod = AccessTools.Method(typeof(Chest), "ExplodeInSadness");
-        private static readonly FieldInfo FlamePipeHasBurstField = AccessTools.Field(typeof(ForgeFlamePipeController), "m_hasBurst");
-        private static readonly MethodInfo FlamePipeHandleBurstMethod = AccessTools.Method(typeof(ForgeFlamePipeController), "HandleBurst");
-        private static readonly FieldInfo BrazierFlippedField = AccessTools.Field(typeof(BrazierController), "m_flipped");
-        private static readonly FieldInfo BrazierFlipTimeField = AccessTools.Field(typeof(BrazierController), "m_flipTime");
-        private static readonly FieldInfo BrazierCachedFlipVectorField = AccessTools.Field(typeof(BrazierController), "m_cachedFlipVector");
-        private static readonly FieldInfo AlarmMushroomTriggeredField = AccessTools.Field(typeof(AlarmMushroom), "m_triggered");
-        private static readonly FieldInfo InteractableDoorHasOpenedField = AccessTools.Field(typeof(InteractableDoorController), "m_hasOpened");
-        private static readonly MethodInfo InteractableDoorIsValidMethod = AccessTools.Method(typeof(InteractableDoorController), "IsValidForUse");
-        private static readonly MethodInfo InteractableDoorOpenMethod = AccessTools.Method(typeof(InteractableDoorController), "Open");
-        private static readonly MethodInfo AlarmMushroomTriggerMethod = AccessTools.Method(typeof(AlarmMushroom), "Trigger");
-        private static readonly MethodInfo AlarmMushroomDestroyMethod = AccessTools.Method(typeof(AlarmMushroom), "DestroyMushroom");
-        private static readonly FieldInfo BabyDragunRoomField = AccessTools.Field(typeof(BabyDragunJailController), "m_room");
-        private static readonly FieldInfo BabyDragunItemsEatenField = AccessTools.Field(typeof(BabyDragunJailController), "m_itemsEaten");
-        private static readonly FieldInfo BabyDragunSellingField = AccessTools.Field(typeof(BabyDragunJailController), "m_currentlySellingAnItem");
-        private static readonly MethodInfo BabyDragunEatCorpseMethod = AccessTools.Method(typeof(BabyDragunJailController), "EatCorpse",
-            new Type[] { typeof(TalkDoerLite) });
-        private static readonly MethodInfo InvisibleBridgeRegenerateMethod = AccessTools.Method(typeof(InvisibleBridgeMaker), "RegenerateBridge");
-        private static readonly FieldInfo TrapEnemyActiveField = AccessTools.Field(typeof(TrapEnemyConfigurator), "m_isActive");
-        private static readonly FieldInfo TrapEnemyRoomField = AccessTools.Field(typeof(TrapEnemyConfigurator), "m_parentRoom");
         private static readonly FieldInfo GungeonEggBrokenField = AccessTools.Field(typeof(GungeonEggItem), "m_isBroken");
         private static readonly MethodInfo GungeonEggHatchMethod = AccessTools.Method(typeof(GungeonEggItem), "HatchToDragun");
         private readonly Dictionary<int, float> mineCartSwitchRequestAt = new Dictionary<int, float>();
@@ -896,7 +884,6 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks.GetMethod("HangingObjectInteractPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectInteractPostfix")));
             // Breakable callbacks bypass Trigger/Interact; observe the actual native fall too.
-            if (NativeHangingHasFallen == null) LogBoth("Hanging fall state field missing: publication disabled.");
             foreach (string name in new string[] { "TriggerFallBroken", "TriggerFallInteracted" })
             {
                 try
@@ -1012,8 +999,9 @@ namespace EtgMultiplayer
                 new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
             if (alarmCollision != null)
                 harmony.Patch(alarmCollision, prefix: new HarmonyMethod(hooks.GetMethod("AlarmMushroomCollisionPrefix")));
-            if (AlarmMushroomTriggerMethod != null)
-                harmony.Patch(AlarmMushroomTriggerMethod, prefix: new HarmonyMethod(hooks.GetMethod("AlarmMushroomTriggerPrefix")));
+            MethodInfo alarmTrigger = AccessTools.Method(typeof(AlarmMushroom), "Trigger");
+            if (alarmTrigger != null)
+                harmony.Patch(alarmTrigger, prefix: new HarmonyMethod(hooks.GetMethod("AlarmMushroomTriggerPrefix")));
 
             MethodInfo warpPointTrigger = AccessTools.Method(typeof(WarpPointHandler), "HandleTriggerEntered",
                 new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
@@ -1048,8 +1036,9 @@ namespace EtgMultiplayer
                 harmony.Patch(interactableDoorInteract,
                     prefix: new HarmonyMethod(hooks.GetMethod("InteractableDoorInteractPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("InteractableDoorInteractPostfix")));
-            if (InteractableDoorOpenMethod != null)
-                harmony.Patch(InteractableDoorOpenMethod,
+            MethodInfo interactableDoorOpen = AccessTools.Method(typeof(InteractableDoorController), "Open");
+            if (interactableDoorOpen != null)
+                harmony.Patch(interactableDoorOpen,
                     postfix: new HarmonyMethod(hooks.GetMethod("InteractableDoorOpenPostfix")));
 
             MethodInfo secretRoomOpenDoor = AccessTools.Method(typeof(SecretRoomManager), "OpenDoor", Type.EmptyTypes);
@@ -1068,8 +1057,9 @@ namespace EtgMultiplayer
             if (slideCollision != null)
                 harmony.Patch(slideCollision, prefix: new HarmonyMethod(hooks.GetMethod("SlideSurfaceCollisionPrefix")));
 
-            if (InvisibleBridgeRegenerateMethod != null)
-                harmony.Patch(InvisibleBridgeRegenerateMethod,
+            MethodInfo bridgeRegen = AccessTools.Method(typeof(InvisibleBridgeMaker), "RegenerateBridge");
+            if (bridgeRegen != null)
+                harmony.Patch(bridgeRegen,
                     prefix: new HarmonyMethod(hooks.GetMethod("InvisibleBridgeRegeneratePrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("InvisibleBridgeRegeneratePostfix")));
             MethodInfo bridgeDamaged = AccessTools.Method(typeof(InvisibleBridgeMaker), "HandlePlayerDamaged",
@@ -1089,8 +1079,9 @@ namespace EtgMultiplayer
                 new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
             if (eggTrigger != null)
                 harmony.Patch(eggTrigger, prefix: new HarmonyMethod(hooks.GetMethod("GungeonEggTriggerPrefix")));
-            if (GungeonEggHatchMethod != null)
-                harmony.Patch(GungeonEggHatchMethod,
+            MethodInfo eggHatch = AccessTools.Method(typeof(GungeonEggItem), "HatchToDragun");
+            if (eggHatch != null)
+                harmony.Patch(eggHatch,
                     prefix: new HarmonyMethod(hooks.GetMethod("GungeonEggHatchPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("GungeonEggHatchPostfix")));
 
@@ -1171,8 +1162,9 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController) });
             if (chestRoomEntered != null)
                 harmony.Patch(chestRoomEntered, prefix: new HarmonyMethod(hooks.GetMethod("ChestRoomEnteredPrefix")));
-            if (ChestTriggerCountdownMethod != null)
-                harmony.Patch(ChestTriggerCountdownMethod, postfix: new HarmonyMethod(hooks.GetMethod("ChestTriggerCountdownPostfix")));
+            MethodInfo chestTriggerCountdown = AccessTools.Method(typeof(Chest), "TriggerCountdownTimer");
+            if (chestTriggerCountdown != null)
+                harmony.Patch(chestTriggerCountdown, postfix: new HarmonyMethod(hooks.GetMethod("ChestTriggerCountdownPostfix")));
             MethodInfo chestCountdown = AccessTools.Method(typeof(Chest), "HandleExplosionCountdown",
                 new Type[] { typeof(ChestFuseController) });
             if (chestCountdown != null)
@@ -1249,20 +1241,6 @@ namespace EtgMultiplayer
             return trap != null && !(trap is ProjectileTrapController) && !challengeFlameTraps.ContainsKey(trap);
         }
 
-        private static readonly FieldInfo CartTurretParentRoomField =
-            AccessTools.Field(typeof(CartTurretController), "m_parentRoom");
-        private static readonly FieldInfo CartTurretTargetField =
-            AccessTools.Field(typeof(CartTurretController), "m_targetPlayer");
-        private static readonly FieldInfo CartTurretActiveEnvField =
-            AccessTools.Field(typeof(CartTurretController), "m_active");
-        private static readonly FieldInfo CartTurretAwakeEnvField =
-            AccessTools.Field(typeof(CartTurretController), "m_awakeTimer");
-        private static readonly FieldInfo CartTurretFireEnvField =
-            AccessTools.Field(typeof(CartTurretController), "m_fireTimer");
-        private static readonly MethodInfo CartTurretFireBulletMethod =
-            AccessTools.Method(typeof(CartTurretController), "FireBullet",
-                new Type[] { typeof(Transform), typeof(float), typeof(string) });
-
         private bool IsPointNearDownedTeammate(Vector2 pos)
         {
             if (!sessionStarted) return false;
@@ -1314,18 +1292,6 @@ namespace EtgMultiplayer
                 || (!string.IsNullOrEmpty(sourceName) && string.Equals(sourceName, StringTableManager.GetEnemiesString("#TRAP"), StringComparison.Ordinal));
             return isTrapDamage && IsPointNearDownedTeammate(player.CenterPosition);
         }
-
-        private static readonly FieldInfo SimpleTurretParentRoomField =
-            AccessTools.Field(typeof(SimpleTurretController), "m_parentRoom");
-        private static readonly FieldInfo SimpleTurretActiveField =
-            AccessTools.Field(typeof(SimpleTurretController), "m_active");
-        private static readonly FieldInfo SimpleTurretAwakeField =
-            AccessTools.Field(typeof(SimpleTurretController), "m_awakeTimer");
-        private static readonly FieldInfo SimpleTurretFireField =
-            AccessTools.Field(typeof(SimpleTurretController), "m_fireTimer");
-        private static readonly MethodInfo SimpleTurretFireBulletMethod =
-            AccessTools.Method(typeof(SimpleTurretController), "FireBullet",
-                new Type[] { typeof(Transform), typeof(Vector2), typeof(string) });
 
         public static bool BasicTrapDamageRescueGuardPrefix(BasicTrapController __instance, SpeculativeRigidbody __0)
         {
@@ -1383,8 +1349,7 @@ namespace EtgMultiplayer
             // Sibling of #16: SimpleTurretController is host-authoritative; never run local
             // unsynced firing on clients, and gate host firing on a living player in m_parentRoom.
             if (plugin.IsClient) return false;
-            RoomHandler parentRoom = SimpleTurretParentRoomField != null
-                ? SimpleTurretParentRoomField.GetValue(__instance) as RoomHandler : null;
+            RoomHandler parentRoom = __instance.m_parentRoom;
             if (parentRoom == null) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController host = gm != null ? gm.PrimaryPlayer : null;
@@ -1404,21 +1369,17 @@ namespace EtgMultiplayer
                 }
             }
             if (!anyRemoteInRoom) return false;
-            object activeObj = SimpleTurretActiveField != null ? SimpleTurretActiveField.GetValue(__instance) : null;
-            if (!(activeObj is bool) || !(bool)activeObj) return false;
-            object awakeObj = SimpleTurretAwakeField != null ? SimpleTurretAwakeField.GetValue(__instance) : null;
-            float awake = awakeObj is float ? (float)awakeObj - BraveTime.DeltaTime : 0f;
-            if (SimpleTurretAwakeField != null) SimpleTurretAwakeField.SetValue(__instance, awake);
+            if (!__instance.m_active) return false;
+            float awake = __instance.m_awakeTimer - BraveTime.DeltaTime;
+            __instance.m_awakeTimer = awake;
             if (awake > 0f) return false;
-            object fireObj = SimpleTurretFireField != null ? SimpleTurretFireField.GetValue(__instance) : null;
-            float fireTimer = fireObj is float ? (float)fireObj - BraveTime.DeltaTime : 0f;
-            if (fireTimer <= 0f && SimpleTurretFireBulletMethod != null && __instance.BarrelTransform != null)
+            float fireTimer = __instance.m_fireTimer - BraveTime.DeltaTime;
+            if (fireTimer <= 0f && __instance.BarrelTransform != null)
             {
-                SimpleTurretFireBulletMethod.Invoke(__instance,
-                    new object[] { __instance.BarrelTransform, __instance.ShootDirection, "default" });
+                __instance.FireBullet(__instance.BarrelTransform, __instance.ShootDirection, "default");
                 fireTimer = __instance.TimeBetweenShots;
             }
-            if (SimpleTurretFireField != null) SimpleTurretFireField.SetValue(__instance, fireTimer);
+            __instance.m_fireTimer = fireTimer;
             return false;
         }
 
@@ -1428,8 +1389,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             // Cart turrets are host-authoritative; never run local turret AI / unsynced firing on clients.
             if (plugin.IsClient) return false;
-            RoomHandler parentRoom = CartTurretParentRoomField != null
-                ? CartTurretParentRoomField.GetValue(__instance) as RoomHandler : null;
+            RoomHandler parentRoom = __instance.m_parentRoom;
             if (parentRoom == null) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
@@ -1463,31 +1423,28 @@ namespace EtgMultiplayer
 
             if (!hasRemoteTarget)
             {
-                if (CartTurretTargetField != null) CartTurretTargetField.SetValue(__instance, null);
+                __instance.m_targetPlayer = null;
                 return false;
             }
 
-            object activeObj = CartTurretActiveEnvField != null ? CartTurretActiveEnvField.GetValue(__instance) : null;
-            if (!(activeObj is bool) || !(bool)activeObj)
+            if (!__instance.m_active)
                 return false;
 
-            object awakeObj = CartTurretAwakeEnvField != null ? CartTurretAwakeEnvField.GetValue(__instance) : null;
-            float awake = awakeObj is float ? (float)awakeObj - BraveTime.DeltaTime : 0f;
-            if (CartTurretAwakeEnvField != null) CartTurretAwakeEnvField.SetValue(__instance, awake);
+            float awake = __instance.m_awakeTimer - BraveTime.DeltaTime;
+            __instance.m_awakeTimer = awake;
             if (awake > 0f) return false;
 
             float angle = BraveMathCollege.Atan2Degrees(bestTargetPos - turretPos);
             if (!float.IsNaN(angle) && !float.IsInfinity(angle))
             {
                 __instance.transform.rotation = Quaternion.Euler(0f, 0f, angle);
-                object fireObj = CartTurretFireEnvField != null ? CartTurretFireEnvField.GetValue(__instance) : null;
-                float fireTimer = fireObj is float ? (float)fireObj - BraveTime.DeltaTime : 0f;
-                if (fireTimer <= 0f && CartTurretFireBulletMethod != null && __instance.BarrelTransform != null)
+                float fireTimer = __instance.m_fireTimer - BraveTime.DeltaTime;
+                if (fireTimer <= 0f && __instance.BarrelTransform != null)
                 {
-                    CartTurretFireBulletMethod.Invoke(__instance, new object[] { __instance.BarrelTransform, angle, "default" });
+                    __instance.FireBullet(__instance.BarrelTransform, angle, "default");
                     fireTimer = __instance.TimeBetweenShots;
                 }
-                if (CartTurretFireEnvField != null) CartTurretFireEnvField.SetValue(__instance, fireTimer);
+                __instance.m_fireTimer = fireTimer;
             }
             return false;
         }
@@ -1626,7 +1583,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || __instance == null
                 || IsNpcPersonalReward(__instance)) return;
-            if (ChestHasCheckedFusesField != null) ChestHasCheckedFusesField.SetValue(__instance, true);
+            __instance.m_hasBeenCheckedForFuses = true;
         }
 
         public static void ChestTriggerCountdownPostfix(Chest __instance)
@@ -1634,7 +1591,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
                 || IsNpcPersonalReward(__instance)) return;
-            if (ChestExtantFuseField != null && ChestExtantFuseField.GetValue(__instance) != null)
+            if (__instance.extantFuse != null)
                 plugin.PublishChestFuseState(__instance, EnvironmentChestFuseLit);
         }
 
@@ -1668,7 +1625,7 @@ namespace EtgMultiplayer
 
         public static void ChestForceKillFusePrefix(Chest __instance, out bool __state)
         {
-            __state = __instance != null && ChestExtantFuseField != null && ChestExtantFuseField.GetValue(__instance) != null;
+            __state = __instance != null && __instance.extantFuse != null;
         }
 
         public static void ChestForceKillFusePostfix(Chest __instance, bool __state)
@@ -1697,7 +1654,7 @@ namespace EtgMultiplayer
 
         public static bool FlamePipeCollisionPrefix(ForgeFlamePipeController __instance, CollisionData __0, out bool __state)
         {
-            __state = __instance != null && FlamePipeHasBurstField != null && (bool)FlamePipeHasBurstField.GetValue(__instance);
+            __state = __instance != null && __instance.m_hasBurst;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null
                 || __0.OtherRigidbody == null || __0.OtherRigidbody.projectile == null) return true;
@@ -1729,13 +1686,13 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __state || __instance == null) return;
-            if (FlamePipeHasBurstField != null && (bool)FlamePipeHasBurstField.GetValue(__instance))
+            if (__instance.m_hasBurst)
                 plugin.PublishFlamePipeBurst(__instance);
         }
 
         public static bool FlamePipeBeamPrefix(ForgeFlamePipeController __instance, BeamController __0, out bool __state)
         {
-            __state = __instance != null && FlamePipeHasBurstField != null && (bool)FlamePipeHasBurstField.GetValue(__instance);
+            __state = __instance != null && __instance.m_hasBurst;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             PlayerController owner = __0 != null ? __0.Owner as PlayerController : null;
@@ -1765,7 +1722,7 @@ namespace EtgMultiplayer
 
         public static bool BrazierInteractPrefix(BrazierController __instance, PlayerController __0, out bool __state)
         {
-            __state = __instance != null && BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(__instance);
+            __state = __instance != null && __instance.m_flipped;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
             if (__0 == null || IsNetworkGhost(__0)) return false;
@@ -1786,10 +1743,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
                 || __state || __instance == null) return;
-            if (BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(__instance))
+            if (__instance.m_flipped)
             {
-                Vector2 v = BrazierCachedFlipVectorField != null
-                    ? (Vector2)BrazierCachedFlipVectorField.GetValue(__instance) : Vector2.right;
+                Vector2 v = __instance.m_cachedFlipVector;
                 plugin.PublishBrazierState(__instance, EncodeBrazierFlipVector(v.x, v.y), false);
             }
         }
@@ -1802,8 +1758,8 @@ namespace EtgMultiplayer
             if (__0 == null || IsNetworkGhost(__0)) return false;
             if (plugin.IsClient && __state)
             {
-                bool flipped = BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(__instance);
-                float flipTime = BrazierFlipTimeField != null ? (float)BrazierFlipTimeField.GetValue(__instance) : -1f;
+                bool flipped = __instance.m_flipped;
+                float flipTime = __instance.m_flipTime;
                 if ((__0.IsDodgeRolling || flipped) && (__0.IsDodgeRolling || !(Time.realtimeSinceStartup - flipTime < 0.25f)))
                     plugin.SendEnvironmentTrapRequest(__instance, BrazierActionBreak);
                 return true;
@@ -1851,8 +1807,7 @@ namespace EtgMultiplayer
             if (p == null || IsNetworkGhost(p)) return false;
             if (plugin.IsClient)
             {
-                bool triggered = AlarmMushroomTriggeredField != null && (bool)AlarmMushroomTriggeredField.GetValue(__instance);
-                if (!triggered)
+                if (!__instance.m_triggered)
                 {
                     int key = __instance.GetInstanceID();
                     float lastAt;
@@ -1873,8 +1828,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             if (plugin.IsClient) return false;
-            bool triggered = AlarmMushroomTriggeredField != null && (bool)AlarmMushroomTriggeredField.GetValue(__instance);
-            if (!triggered) plugin.PublishAlarmMushroomTriggered(__instance);
+            if (!__instance.m_triggered) plugin.PublishAlarmMushroomTriggered(__instance);
             return true;
         }
 
@@ -1891,9 +1845,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             if (plugin.IsClient) return false;
-            if (Dungeon.IsGenerating || BabyDragunRoomField == null || BabyDragunItemsEatenField == null) return true;
-            RoomHandler room = BabyDragunRoomField.GetValue(__instance) as RoomHandler;
-            int eaten = (int)BabyDragunItemsEatenField.GetValue(__instance);
+            if (Dungeon.IsGenerating) return true;
+            RoomHandler room = __instance.m_room;
+            int eaten = __instance.m_itemsEaten;
             if (room == null || eaten >= __instance.RequiredItems) return true;
             if (GameManager.HasInstance && GameManager.Instance.AllPlayers != null)
             {
@@ -1920,8 +1874,7 @@ namespace EtgMultiplayer
                         __instance.AttemptSellItem(pickup);
                 }
             }
-            bool selling = BabyDragunSellingField != null && (bool)BabyDragunSellingField.GetValue(__instance);
-            if (!selling && __instance.CagedBabyDragun != null && BabyDragunEatCorpseMethod != null)
+            if (!__instance.m_currentlySellingAnItem && __instance.CagedBabyDragun != null)
             {
                 for (int k = 0; k < StaticReferenceManager.AllNpcs.Count; k++)
                 {
@@ -1932,8 +1885,7 @@ namespace EtgMultiplayer
                         if (dist < 3f)
                         {
                             RoomHandler.unassignedInteractableObjects.Remove(npc);
-                            __instance.StartCoroutine((System.Collections.IEnumerator)BabyDragunEatCorpseMethod.Invoke(
-                                __instance, new object[] { npc }));
+                            __instance.StartCoroutine(__instance.EatCorpse(npc));
                         }
                     }
                 }
@@ -1944,10 +1896,9 @@ namespace EtgMultiplayer
         public static void BabyDragunJailUpdatePostfix(BabyDragunJailController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
-                || BabyDragunItemsEatenField == null) return;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
             int key = __instance.GetInstanceID();
-            int eaten = (int)BabyDragunItemsEatenField.GetValue(__instance);
+            int eaten = __instance.m_itemsEaten;
             int prev = 0;
             plugin.hostBabyDragunEatenPublished.TryGetValue(key, out prev);
             if (eaten > prev)
@@ -1960,9 +1911,8 @@ namespace EtgMultiplayer
         public static void BabyDragunJailDestroyPrefix(BabyDragunJailController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
-                || BabyDragunItemsEatenField == null) return;
-            int eaten = (int)BabyDragunItemsEatenField.GetValue(__instance);
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            int eaten = __instance.m_itemsEaten;
             if (eaten >= __instance.RequiredItems)
                 plugin.PublishBabyDragunJailState(__instance, eaten, true);
         }
@@ -2016,18 +1966,14 @@ namespace EtgMultiplayer
 
         private static bool InteractableDoorIsOpen(InteractableDoorController door)
         {
-            return door != null && InteractableDoorHasOpenedField != null
-                && (bool)InteractableDoorHasOpenedField.GetValue(door);
+            return door != null && door.m_hasOpened;
         }
 
         private static bool InteractableDoorCanOpen(InteractableDoorController door)
         {
-            if (door == null || InteractableDoorIsOpen(door)) return false;
-            if (InteractableDoorIsValidMethod != null)
-            {
-                try { return (bool)InteractableDoorIsValidMethod.Invoke(door, null); }
-                catch (Exception) { }
-            }
+            if (door == null || door.m_hasOpened) return false;
+            try { return door.IsValidForUse(); }
+            catch (Exception) { }
             return true;
         }
 
@@ -2143,9 +2089,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             if (plugin.IsClient) return false;
-            if (TrapEnemyActiveField != null && TrapEnemyRoomField != null && (bool)TrapEnemyActiveField.GetValue(__instance))
+            if (__instance.m_isActive)
             {
-                RoomHandler room = TrapEnemyRoomField.GetValue(__instance) as RoomHandler;
+                RoomHandler room = __instance.m_parentRoom;
                 if (room != null)
                 {
                     foreach (Peer peer in plugin.remotePlayers.Values)
@@ -2163,7 +2109,7 @@ namespace EtgMultiplayer
 
         public static bool GungeonEggHatchPrefix(GungeonEggItem __instance, out bool __state)
         {
-            __state = __instance != null && GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(__instance);
+            __state = __instance != null && __instance.m_isBroken;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
             return !plugin.IsClient;
@@ -2174,14 +2120,13 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
                 || __state || __instance == null) return;
-            if (GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(__instance))
+            if (__instance.m_isBroken)
                 plugin.PublishGungeonEggHatched(__instance);
         }
 
         public static bool CrushDoorTriggerPrefix(ForgeCrushDoorController __instance, SpeculativeRigidbody __0, out bool __state)
         {
-            __state = __instance != null && CrushDoorIsCrushingField != null
-                && !(bool)CrushDoorIsCrushingField.GetValue(__instance);
+            __state = __instance != null && !__instance.m_isCrushing;
             EtgMultiplayerPlugin plugin = Instance;
             if (__instance == null || plugin == null || !plugin.sessionStarted || plugin.replayingTrap)
                 return true;
@@ -2199,8 +2144,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap) return;
-            if (__instance == null || !__state || CrushDoorIsCrushingField == null) return;
-            if ((bool)CrushDoorIsCrushingField.GetValue(__instance)) plugin.PublishTrapTriggered(__instance);
+            if (__instance == null || !__state) return;
+            if (__instance.m_isCrushing) plugin.PublishTrapTriggered(__instance);
         }
 
         public static bool CrushDoorImpactPrefix(ForgeCrushDoorController __instance,
@@ -2450,9 +2395,14 @@ namespace EtgMultiplayer
             uint previous;
             if (tableRevisions.TryGetValue(id, out previous)
                 && (unchecked((int)(revision - previous)) < 0
-                    || (revision == previous && !pendingTableFlips.ContainsKey(id)))) return;
+                    || (revision == previous && !pendingTableFlips.ContainsKey(id)
+                        && !pendingTableFlipRetryAt.ContainsKey(id)))) return;
+            float retryAt;
+            if (revision == previous && pendingTableFlipRetryAt.TryGetValue(id, out retryAt)
+                && Time.unscaledTime < retryAt) return;
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             if (!IsFinite(position.x) || !IsFinite(position.y)) return;
+            if (revision != previous) EnvironmentTableFlipEpisodeClear(id);
             FlippableCover target = FindTable(id, position, EnvironmentSourceState);
             uint pendingRevision;
             // An echo acknowledges our earlier body position, not a teleport back into
@@ -2462,17 +2412,19 @@ namespace EtgMultiplayer
                 && tablePendingPushRevisions.TryGetValue(id, out pendingRevision)
                 && pendingRevision == previous && revision == (previous == uint.MaxValue ? 1u : previous + 1u)
                 && (TableWorldPosition(target) - position).sqrMagnitude < 4f;
+            if (target == null && !pendingTableFlips.ContainsKey(id) && pendingTableFlips.Count >= EnvironmentIndexCapacity) return;
+            tableFlipOrigins[id] = new TableFlipOrigin { slot = packet[27], binding = BitConverter.ToUInt32(packet, 28) };
+            bool needsReplay = target == null || (!ownPushAck && !TryApplyTableFlip(target, position, direction));
+            if (needsReplay && !pendingTableFlips.ContainsKey(id) && pendingTableFlips.Count >= EnvironmentIndexCapacity) return;
             tablePendingPushRevisions.Remove(id);
             tableRevisions[id] = revision;
             tableDirections[id] = direction;
-            // Remember the authoritative pose: the client-side push reporter
-            // compares against it, and without this entry that reporter bailed
-            // out immediately (the map was only ever written on the host).
             tableFlipPositions[id] = position;
-            tableFlipOrigins[id] = new TableFlipOrigin { slot = packet[27], binding = BitConverter.ToUInt32(packet, 28) };
-            if (target == null || (!ownPushAck && !TryApplyTableFlip(target, position, direction)))
+            if (needsReplay)
             {
-                pendingTableFlips[id] = (byte[])packet.Clone();
+                byte[] retained;
+                if (!pendingTableFlips.TryGetValue(id, out retained) || !ReferenceEquals(packet, retained))
+                    pendingTableFlips[id] = (byte[])packet.Clone();
                 EnvironmentTableFlipEpisodeStart(id);
                 EnvironmentLogThrottled("table-deferred", "Table flip deferred: missing or unapplied table id=" + id + " pos=" + position);
                 return;
@@ -2754,7 +2706,7 @@ namespace EtgMultiplayer
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;
             pending.demonFaceWater = water;
-            pending.packet = packet;
+            pending.packet = (byte[])packet.Clone();
             pending.slot = connection.assignedSlot;
             pending.txn = txn;
             pending.floor = hostFloorCounter;
@@ -2973,8 +2925,7 @@ namespace EtgMultiplayer
                 }
                 else if (flamePipe != null)
                 {
-                    bool alreadyBurst = FlamePipeHasBurstField != null && (bool)FlamePipeHasBurstField.GetValue(flamePipe);
-                    if (!alreadyBurst && TryBurstFlamePipe(flamePipe)) PublishFlamePipeBurst(flamePipe);
+                    if (!flamePipe.m_hasBurst && TryBurstFlamePipe(flamePipe)) PublishFlamePipeBurst(flamePipe);
                 }
                 else if (brazier != null)
                 {
@@ -2990,9 +2941,8 @@ namespace EtgMultiplayer
                         }
                         else
                         {
-                            bool wasFlipped = BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(brazier);
                             Vector2 dir = new Vector2(dx, dy);
-                            if (!wasFlipped && ApplyBrazierFlip(brazier, dir, true))
+                            if (!brazier.m_flipped && ApplyBrazierFlip(brazier, dir, true))
                                 PublishBrazierState(brazier, EncodeBrazierFlipVector(dir.x, dir.y), false);
                         }
                     }
@@ -3135,7 +3085,7 @@ namespace EtgMultiplayer
         private void PublishHangingTriggered(HangingObjectController hanging, byte index)
         {
             if (hanging == null || !sessionStarted || IsClient) return;
-            if (NativeHangingHasFallen == null || !(bool)NativeHangingHasFallen.GetValue(hanging)) return;
+            if (!hanging.m_hasFallen) return;
             int id = EnvironmentId(EnvironmentTrap, hanging);
             if (id <= 0) return;
             EnvironmentState state;
@@ -3446,20 +3396,17 @@ namespace EtgMultiplayer
 
         private static bool TryStartHostAlarmMushroom(AlarmMushroom mushroom)
         {
-            if (mushroom == null || AlarmMushroomTriggeredField == null || AlarmMushroomTriggerMethod == null) return false;
-            if ((bool)AlarmMushroomTriggeredField.GetValue(mushroom)) return true;
-            mushroom.StartCoroutine((System.Collections.IEnumerator)AlarmMushroomTriggerMethod.Invoke(mushroom, null));
+            if (mushroom == null) return false;
+            if (mushroom.m_triggered) return true;
+            mushroom.StartCoroutine(mushroom.Trigger());
             return true;
         }
 
         private static bool TryReplayAlarmMushroomVisuals(AlarmMushroom mushroom)
         {
             if (mushroom == null) return false;
-            if (AlarmMushroomTriggeredField != null)
-            {
-                if ((bool)AlarmMushroomTriggeredField.GetValue(mushroom)) return true;
-                AlarmMushroomTriggeredField.SetValue(mushroom, true);
-            }
+            if (mushroom.m_triggered) return true;
+            mushroom.m_triggered = true;
             if (mushroom.spriteAnimator != null) mushroom.spriteAnimator.Play("alarm_mushroom_alarm");
             if (mushroom.TriggerVFX != null && mushroom.specRigidbody != null)
                 SpawnManager.SpawnVFX(mushroom.TriggerVFX, mushroom.specRigidbody.UnitCenter + new Vector2(0f, 2f), Quaternion.identity);
@@ -3470,37 +3417,26 @@ namespace EtgMultiplayer
         private static System.Collections.IEnumerator ClientAlarmMushroomDestroyRoutine(AlarmMushroom mushroom)
         {
             yield return new WaitForSeconds(2f);
-            if (mushroom != null && AlarmMushroomDestroyMethod != null)
-                AlarmMushroomDestroyMethod.Invoke(mushroom, null);
+            if (mushroom != null)
+                mushroom.DestroyMushroom();
         }
 
         private static BabyDragunJailController FindBabyDragunJail(int id, Vector2 position)
         {
-            BabyDragunJailController nearest = null;
-            float best = 4f;
-            foreach (BabyDragunJailController jail in UnityEngine.Object.FindObjectsOfType<BabyDragunJailController>())
-            {
-                if (jail == null || jail.transform == null) continue;
-                if (EnvironmentId(EnvironmentTrap, jail) == id) return jail;
-                float sq = ((Vector2)jail.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = jail; }
-            }
-            return nearest;
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedBabyDragunJails, id, position, 4f, false);
         }
 
         private static bool ApplyBabyDragunJailState(BabyDragunJailController jail, int itemsEaten, bool released)
         {
             if (jail == null) return false;
-            if (BabyDragunItemsEatenField != null)
+            int prev = jail.m_itemsEaten;
+            if (itemsEaten > prev)
             {
-                int prev = (int)BabyDragunItemsEatenField.GetValue(jail);
-                if (itemsEaten > prev)
-                {
-                    BabyDragunItemsEatenField.SetValue(jail, itemsEaten);
-                    if (jail.CagedBabyDragun != null && jail.CagedBabyDragun.spriteAnimator != null)
-                        jail.CagedBabyDragun.spriteAnimator.PlayForDuration("baby_dragun_weak_eat", -1f, "baby_dragun_weak_idle");
-                    AkSoundEngine.PostEvent("Play_NPC_BabyDragun_Munch_01", jail.gameObject);
-                }
+                jail.m_itemsEaten = itemsEaten;
+                if (jail.CagedBabyDragun != null && jail.CagedBabyDragun.spriteAnimator != null)
+                    jail.CagedBabyDragun.spriteAnimator.PlayForDuration("baby_dragun_weak_eat", -1f, "baby_dragun_weak_idle");
+                AkSoundEngine.PostEvent("Play_NPC_BabyDragun_Munch_01", jail.gameObject);
             }
             if (released)
             {
@@ -3512,16 +3448,8 @@ namespace EtgMultiplayer
 
         private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
         {
-            SimpleSecretRoomTrigger nearest = null;
-            float best = 4f;
-            foreach (SimpleSecretRoomTrigger sw in UnityEngine.Object.FindObjectsOfType<SimpleSecretRoomTrigger>())
-            {
-                if (sw == null || sw.transform == null) continue;
-                if (EnvironmentId(EnvironmentTrap, sw) == id) return sw;
-                float sq = ((Vector2)sw.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = sw; }
-            }
-            return nearest;
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedSimpleSecretSwitches, id, position, 4f, false);
         }
 
         private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger sw)
@@ -3559,26 +3487,8 @@ namespace EtgMultiplayer
 
         private static InteractableDoorController FindInteractableDoor(int id, Vector2 position)
         {
-            InteractableDoorController nearest = null;
-            float best = 4f;
-            foreach (InteractableDoorController door in UnityEngine.Object.FindObjectsOfType<InteractableDoorController>())
-            {
-                if (door == null || door.transform == null) continue;
-                if (EnvironmentId(EnvironmentTrap, door) == id) return door;
-                float sq = ((Vector2)door.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = door; }
-            }
-            if (nearest != null) return nearest;
-            InteractableDoorController[] allDoors = Resources.FindObjectsOfTypeAll<InteractableDoorController>();
-            for (int i = 0; i < allDoors.Length; i++)
-            {
-                InteractableDoorController door = allDoors[i];
-                if (door == null || door.transform == null || !door.gameObject.scene.IsValid()) continue;
-                if (EnvironmentId(EnvironmentTrap, door) == id) return door;
-                float sq = ((Vector2)door.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = door; }
-            }
-            return nearest;
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedInteractableDoors, id, position, 4f, true);
         }
 
         private bool ApplyInteractableDoor(InteractableDoorController door)
@@ -3590,13 +3500,7 @@ namespace EtgMultiplayer
                 replayingTrap = true;
                 try
                 {
-                    if (InteractableDoorOpenMethod != null) InteractableDoorOpenMethod.Invoke(door, null);
-                    else
-                    {
-                        if (InteractableDoorHasOpenedField != null) InteractableDoorHasOpenedField.SetValue(door, true);
-                        if (door.spriteAnimator != null) door.spriteAnimator.Play();
-                        if (door.specRigidbody != null) door.specRigidbody.enabled = false;
-                    }
+                    door.Open();
                 }
                 finally { replayingTrap = prev; }
             }
@@ -3630,11 +3534,10 @@ namespace EtgMultiplayer
 
         private static ComplexSecretRoomTrigger FindComplexSecretTriggerForRoom(SecretRoomManager room)
         {
-            if (room == null) return null;
-            ComplexSecretRoomTrigger[] all = Resources.FindObjectsOfTypeAll<ComplexSecretRoomTrigger>();
-            for (int i = 0; i < all.Length; i++)
+            if (room == null || !EnsureExtraTrapLookupCache()) return null;
+            for (int i = 0; i < cachedComplexSecretTriggers.Count; i++)
             {
-                ComplexSecretRoomTrigger trigger = all[i];
+                ComplexSecretRoomTrigger trigger = cachedComplexSecretTriggers[i];
                 if (trigger == null || !trigger.gameObject.scene.IsValid()) continue;
                 if (trigger.referencedSecretRoom == room) return trigger;
             }
@@ -3643,26 +3546,8 @@ namespace EtgMultiplayer
 
         private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
         {
-            ComplexSecretRoomTrigger nearest = null;
-            float best = 4f;
-            foreach (ComplexSecretRoomTrigger trigger in UnityEngine.Object.FindObjectsOfType<ComplexSecretRoomTrigger>())
-            {
-                if (trigger == null || trigger.transform == null) continue;
-                if (EnvironmentId(EnvironmentTrap, trigger) == id) return trigger;
-                float sq = ((Vector2)trigger.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = trigger; }
-            }
-            if (nearest != null) return nearest;
-            ComplexSecretRoomTrigger[] all = Resources.FindObjectsOfTypeAll<ComplexSecretRoomTrigger>();
-            for (int i = 0; i < all.Length; i++)
-            {
-                ComplexSecretRoomTrigger trigger = all[i];
-                if (trigger == null || trigger.transform == null || !trigger.gameObject.scene.IsValid()) continue;
-                if (EnvironmentId(EnvironmentTrap, trigger) == id) return trigger;
-                float sq = ((Vector2)trigger.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = trigger; }
-            }
-            return nearest;
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedComplexSecretTriggers, id, position, 4f, true);
         }
 
         private bool ApplyComplexSecretTrigger(ComplexSecretRoomTrigger trigger)
@@ -3681,14 +3566,14 @@ namespace EtgMultiplayer
 
         private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker bridge)
         {
-            if (bridge == null || !sessionStarted || IsClient || InvisibleBridgeRegenerateMethod == null) return;
+            if (bridge == null || !sessionStarted || IsClient) return;
             int id = EnvironmentId(EnvironmentTrap, bridge);
             if (id <= 0) return;
             int prev = 0;
             invisibleBridgeGeneration.TryGetValue(id, out prev);
             int next = (prev + 1) % InvisibleBridgeGenMod;
             invisibleBridgeGeneration[id] = next;
-            InvisibleBridgeRegenerateMethod.Invoke(bridge, null);
+            bridge.RegenerateBridge();
             EnvironmentState state;
             if (!environmentStates.TryGetValue(id, out state))
             {
@@ -3729,38 +3614,31 @@ namespace EtgMultiplayer
 
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position)
         {
-            InvisibleBridgeMaker nearest = null;
-            float best = 4f;
-            foreach (InvisibleBridgeMaker bridge in UnityEngine.Object.FindObjectsOfType<InvisibleBridgeMaker>())
-            {
-                if (bridge == null || bridge.transform == null) continue;
-                if (EnvironmentId(EnvironmentTrap, bridge) == id) return bridge;
-                float sq = ((Vector2)bridge.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = bridge; }
-            }
-            return nearest;
+            if (!EnsureExtraTrapLookupCache()) return null;
+            return FindExtraTrapInCache(cachedInvisibleBridges, id, position, 4f, false);
         }
 
         private bool ApplyClientInvisibleBridge(InvisibleBridgeMaker bridge, int id, int gen)
         {
-            if (bridge == null || InvisibleBridgeRegenerateMethod == null) return false;
+            if (bridge == null) return false;
             int curGen = 0;
             if (invisibleBridgeGeneration.TryGetValue(id, out curGen) && curGen == gen) return true;
             invisibleBridgeGeneration[id] = gen;
-            InvisibleBridgeRegenerateMethod.Invoke(bridge, null);
+            bridge.RegenerateBridge();
             return true;
         }
 
         private static GungeonEggItem FindGungeonEgg(int id, Vector2 position)
         {
+            if (!EnsureExtraTrapLookupCache()) return null;
             GungeonEggItem nearest = null;
             float best = 9f;
-            foreach (GungeonEggItem egg in UnityEngine.Object.FindObjectsOfType<GungeonEggItem>())
+            for (int i = 0; i < cachedGungeonEggs.Count; i++)
             {
-                if (egg == null || egg.transform == null) continue;
+                GungeonEggItem egg = cachedGungeonEggs[i];
+                if (egg == null || egg.transform == null || !egg.gameObject.activeInHierarchy) continue;
                 if (EnvironmentId(EnvironmentTrap, egg) == id) return egg;
-                bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(egg);
-                if (broken) continue;
+                if (egg.m_isBroken) continue;
                 float sq = ((Vector2)egg.transform.position - position).sqrMagnitude;
                 if (sq <= best) { best = sq; nearest = egg; }
             }
@@ -3769,12 +3647,12 @@ namespace EtgMultiplayer
 
         private bool TryReplayGungeonEggHatch(GungeonEggItem egg)
         {
-            if (egg == null || GungeonEggHatchMethod == null) return false;
-            if (GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(egg)) return true;
+            if (egg == null) return false;
+            if (egg.m_isBroken) return true;
             try
             {
                 replayingTrap = true;
-                GungeonEggHatchMethod.Invoke(egg, null);
+                egg.HatchToDragun();
                 return true;
             }
             finally { replayingTrap = false; }
@@ -3787,10 +3665,10 @@ namespace EtgMultiplayer
 
         private static bool TryBurstFlamePipe(ForgeFlamePipeController pipe)
         {
-            if (pipe == null || FlamePipeHasBurstField == null || FlamePipeHandleBurstMethod == null) return false;
-            if ((bool)FlamePipeHasBurstField.GetValue(pipe)) return true;
-            FlamePipeHasBurstField.SetValue(pipe, true);
-            pipe.StartCoroutine((System.Collections.IEnumerator)FlamePipeHandleBurstMethod.Invoke(pipe, null));
+            if (pipe == null) return false;
+            if (pipe.m_hasBurst) return true;
+            pipe.m_hasBurst = true;
+            pipe.StartCoroutine(pipe.HandleBurst());
             return true;
         }
 
@@ -3802,12 +3680,12 @@ namespace EtgMultiplayer
         private static bool ApplyBrazierFlip(BrazierController brazier, Vector2 dir, bool spawnGoop)
         {
             if (brazier == null) return false;
-            if (BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(brazier)) return true;
+            if (brazier.m_flipped) return true;
             if (dir.sqrMagnitude <= 0.0001f) dir = Vector2.right;
             else dir.Normalize();
-            if (BrazierFlippedField != null) BrazierFlippedField.SetValue(brazier, true);
-            if (BrazierCachedFlipVectorField != null) BrazierCachedFlipVectorField.SetValue(brazier, dir);
-            if (BrazierFlipTimeField != null) BrazierFlipTimeField.SetValue(brazier, Time.realtimeSinceStartup);
+            brazier.m_flipped = true;
+            brazier.m_cachedFlipVector = dir;
+            brazier.m_flipTime = Time.realtimeSinceStartup;
             if (GameManager.HasInstance && GameManager.Instance.Dungeon != null)
             {
                 RoomHandler room = GameManager.Instance.Dungeon.GetRoomFromPosition(brazier.transform.position.IntXY());
@@ -3839,9 +3717,8 @@ namespace EtgMultiplayer
         {
             if (brazier == null) return false;
             if (brazier.specRigidbody == null || !brazier.specRigidbody.enabled) return true;
-            bool flipped = BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(brazier);
-            Vector2 cachedVec = BrazierCachedFlipVectorField != null
-                ? (Vector2)BrazierCachedFlipVectorField.GetValue(brazier) : Vector2.right;
+            bool flipped = brazier.m_flipped;
+            Vector2 cachedVec = brazier.m_cachedFlipVector;
             if (brazier.spriteAnimator != null)
             {
                 string clip = flipped && brazier.directionalBreakAnims != null
@@ -3924,13 +3801,10 @@ namespace EtgMultiplayer
             if (status == EnvironmentChestFuseLit)
             {
                 if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
-                if (ChestHasCheckedFusesField != null) ChestHasCheckedFusesField.SetValue(chest, true);
-                if (ChestExtantFuseField != null && ChestExtantFuseField.GetValue(chest) != null) return true;
-                if (ChestTriggerCountdownMethod != null)
-                {
-                    ChestTriggerCountdownMethod.Invoke(chest, null);
-                    AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
-                }
+                chest.m_hasBeenCheckedForFuses = true;
+                if (chest.extantFuse != null) return true;
+                chest.TriggerCountdownTimer();
+                AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
                 return true;
             }
             if (status == EnvironmentChestFuseKilled)
@@ -3941,11 +3815,10 @@ namespace EtgMultiplayer
             }
             if (chest.IsBroken) return true;
             chest.ForceKillFuse();
-            if (ChestExplodeInSadnessMethod == null) return false;
             try
             {
                 replayingChestFuse = true;
-                ChestExplodeInSadnessMethod.Invoke(chest, null);
+                chest.ExplodeInSadness();
                 return chest.IsBroken;
             }
             catch (Exception e) { LogBoth("Chest fuse explode replay failed: " + e.Message); return false; }
@@ -3954,10 +3827,10 @@ namespace EtgMultiplayer
 
         private static bool TryStartCrushDoor(ForgeCrushDoorController door)
         {
-            if (door == null || CrushDoorIsCrushingField == null || CrushDoorHandleCrushMethod == null) return false;
-            if ((bool)CrushDoorIsCrushingField.GetValue(door)) return true;
-            CrushDoorIsCrushingField.SetValue(door, true);
-            door.StartCoroutine((System.Collections.IEnumerator)CrushDoorHandleCrushMethod.Invoke(door, null));
+            if (door == null) return false;
+            if (door.m_isCrushing) return true;
+            door.m_isCrushing = true;
+            door.StartCoroutine(door.HandleCrush());
             return true;
         }
 
@@ -4037,7 +3910,7 @@ namespace EtgMultiplayer
                 }
                 else if (kind == EnvironmentObject)
                 {
-                    AccessTools.Method(typeof(BreakableObject), "Break").Invoke(target, null);
+                    ((BreakableObject)target).Break();
                     applied = 1f;
                 }
             }
@@ -4166,8 +4039,8 @@ namespace EtgMultiplayer
             try
             {
                 if (chest.IsLocked && !chest.IsLockBroken)
-                    AccessTools.Method(typeof(Chest), "Unlock").Invoke(chest, null);
-                AccessTools.Method(typeof(Chest), "Open").Invoke(chest, new object[] { opener });
+                    chest.Unlock();
+                chest.Open(opener);
                 LogBoth("Chest opened for remote participant id=" + id);
                 return chest.pickedUp || chest.IsGlitched;
             }
@@ -4228,7 +4101,7 @@ namespace EtgMultiplayer
             }
             state.revision++;
             if (state.revision == 0) state.revision = 1;
-            state.coopChest = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(__instance) == "coop_chest_open";
+            state.coopChest = __instance.overrideOpenAnimName == "coop_chest_open";
             state.truthChest = __instance.IsTruthChest;
             plugin.PublishEnvironmentState(state, EnvironmentOpened);
             plugin.NotifyCustomChestOpenChanged(id, true);
@@ -4293,7 +4166,7 @@ namespace EtgMultiplayer
                 if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
                 MajorBreakable major = chest.GetComponent<MajorBreakable>();
                 if (major != null) major.usesTemporaryZeroHitPointsState = false;
-                string anim = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(chest);
+                string anim = chest.overrideOpenAnimName;
                 if (string.IsNullOrEmpty(anim)) anim = chest.openAnimName;
                 string customOpenAnim;
                 if (!environmentStates[id].coopChest && TryApplyCustomChestOpenVisual(id, chest, out customOpenAnim))
@@ -4317,9 +4190,9 @@ namespace EtgMultiplayer
             if (chest.LockAnimator != null) chest.LockAnimator.PlayAndDestroyObject(chest.LockOpenAnim);
         }
 
-        private bool TryReplayMajorHitPoints(int id, Vector2 position, float hitPoints)
+        private bool TryReplayMajorHitPoints(int id, Vector2 position, float hitPoints, Component target = null)
         {
-            Component target = FindEnvironmentObject(id, EnvironmentMajor, position, EnvironmentSourceState);
+            if (target == null) target = FindEnvironmentObject(id, EnvironmentMajor, position, EnvironmentSourceState);
             if (target == null) return false;
             MajorBreakable major = (MajorBreakable)target;
             if (BossRewardChestSpawning(major.GetComponent<Chest>())) return false;
@@ -4679,13 +4552,71 @@ namespace EtgMultiplayer
             if (!pendingTableFlipAttempts.TryGetValue(id, out attempts)) return false;
             if (!pendingTableFlipFirstAt.TryGetValue(id, out first)) return false;
             if (attempts < EnvironmentTableFlipMaxAttempts) return false;
-            return Time.unscaledTime - first <= EnvironmentReplayAttemptWindowSeconds;
+            return Time.unscaledTime - first >= EnvironmentReplayAttemptWindowSeconds;
         }
 
         private void EnvironmentTableFlipEpisodeClear(int id)
         {
             pendingTableFlipAttempts.Remove(id);
             pendingTableFlipFirstAt.Remove(id);
+            pendingTableFlipRetryAt.Remove(id);
+        }
+
+        private void DrainPendingEnvironmentObjects(int budget)
+        {
+            pendingEnvironmentScratch.Clear();
+            foreach (KeyValuePair<int, byte[]> pending in pendingEnvironmentStates) pendingEnvironmentScratch.Add(pending);
+            int count = pendingEnvironmentScratch.Count;
+            int scans = 0;
+            while (scans++ < count && budget > 0)
+            {
+                if (pendingEnvironmentCursor >= count) pendingEnvironmentCursor = 0;
+                KeyValuePair<int, byte[]> pending = pendingEnvironmentScratch[pendingEnvironmentCursor++];
+                budget--;
+                byte[] packet = pending.Value;
+                bool done = packet[24] == EnvironmentSpawned && packet[25] == EnvironmentTableSpawn
+                    ? TrySpawnFoldingTable(environmentStates[pending.Key])
+                    : packet[24] == EnvironmentBroken && TryReplayEnvironmentState(packet);
+                if (done) pendingEnvironmentStates.Remove(pending.Key);
+            }
+            pendingEnvironmentScratch.Clear();
+        }
+
+        private void DrainPendingTableFlips(int budget)
+        {
+            if (pendingTableFlipCursor >= pendingTableFlipScratch.Count)
+            {
+                pendingTableFlipScratch.Clear();
+                foreach (KeyValuePair<int, byte[]> pending in pendingTableFlips) pendingTableFlipScratch.Add(pending);
+                pendingTableFlipCursor = 0;
+            }
+            while (pendingTableFlipCursor < pendingTableFlipScratch.Count && budget > 0)
+            {
+                int id = pendingTableFlipScratch[pendingTableFlipCursor++].Key;
+                byte[] packet;
+                if (!pendingTableFlips.TryGetValue(id, out packet)) continue;
+                float retryAt;
+                if (pendingTableFlipRetryAt.TryGetValue(id, out retryAt) && Time.unscaledTime < retryAt) continue;
+                budget--;
+                int attempts;
+                pendingTableFlipAttempts.TryGetValue(id, out attempts);
+                pendingTableFlipAttempts[id] = attempts + 1;
+                HandleTableFlip(packet);
+                if (!pendingTableFlips.ContainsKey(id)) continue;
+                if (EnvironmentTableFlipEpisodeExhausted(id))
+                {
+                    pendingTableFlips.Remove(id);
+                    EnvironmentTableFlipEpisodeClear(id);
+                    pendingTableFlipRetryAt[id] = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
+                    tableFlipsGaveUp++;
+                    if (environmentTableFlipsGiveUpLogged < EnvironmentReplayGiveUpLogCap)
+                    {
+                        environmentTableFlipsGiveUpLogged++;
+                        LogBoth("ENV-FLIP-GIVEUP id=" + id);
+                    }
+                }
+                else pendingTableFlipRetryAt[id] = Time.unscaledTime + 0.75f;
+            }
         }
 
         private static string EnvironmentSourceName(byte source)
@@ -5064,7 +4995,7 @@ namespace EtgMultiplayer
             state.hitPoints = hitPoints;
             Chest chest = component.GetComponent<Chest>();
             state.coopChest = chest != null
-                && (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(chest) == "coop_chest_open";
+                && chest.overrideOpenAnimName == "coop_chest_open";
             state.destroyed |= destroyed;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
@@ -5263,8 +5194,8 @@ namespace EtgMultiplayer
                     if (status == EnvironmentChestCarried && !old.chestCarryApplied
                         && !pendingEnvironmentReplays.ContainsKey(id))
                     {
-                        if (!EnvironmentReplayAllowed() || !TryReplayChestCarrySource(id, old.position))
-                            DeferEnvironmentReplay(id, packet);
+                        if (!EnvironmentReplayAllowed()) DeferEnvironmentReplay(id, packet, readyForUpdate: true);
+                        else if (!TryReplayChestCarrySource(id, old.position)) DeferEnvironmentReplay(id, packet);
                     }
                     return;
                 }
@@ -5283,6 +5214,12 @@ namespace EtgMultiplayer
                 }
                 if (unchecked((int)(revision - old.revision)) <= 0)
                 {
+                    if (revision == old.revision && status == old.lastStatus && old.replayOnSnapshotAt > 0f
+                        && Time.unscaledTime >= old.replayOnSnapshotAt)
+                    {
+                        old.replayOnSnapshotAt = 0f;
+                        DeferEnvironmentReplay(id, packet);
+                    }
                     // ͬ版本的可信不可逆终态仍能结束遗留事务，但不得二次重放原生 Break。
                     if (revision == old.revision && old.destroyed && status == EnvironmentBroken
                         && kind >= EnvironmentMinor && kind <= EnvironmentObject)
@@ -5341,8 +5278,18 @@ namespace EtgMultiplayer
             if (status == EnvironmentAlive && kind != EnvironmentMajor) return;
             if (!EnvironmentReplayAllowed())
             {
-                DeferEnvironmentReplay(id, packet);
+                DeferEnvironmentReplay(id, packet, readyForUpdate: true);
                 return;
+            }
+            Component indexed = null;
+            if (kind <= EnvironmentObject)
+            {
+                indexed = FindEnvironmentObject(id, kind, position, EnvironmentSourceState, indexedOnly: true);
+                if (indexed == null)
+                {
+                    DeferEnvironmentReplay(id, packet, readyForUpdate: true);
+                    return;
+                }
             }
             if (kind == EnvironmentChest && !TryReplayBossRewardChestBirth(id))
             {
@@ -5352,7 +5299,8 @@ namespace EtgMultiplayer
             if (status == EnvironmentSpawned && kind == EnvironmentChest) return;
             if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
             {
-                if (!TrySpawnFoldingTable(state)) DeferEnvironmentReplay(id, packet);
+                if (!environmentKindWarm[EnvironmentTableSpawn]) DeferEnvironmentReplay(id, packet, readyForUpdate: true);
+                else if (!TrySpawnFoldingTable(state)) DeferEnvironmentReplay(id, packet);
                 else pendingEnvironmentStates.Remove(id);
                 return;
             }
@@ -5376,14 +5324,14 @@ namespace EtgMultiplayer
             }
             if (status == EnvironmentAlive && kind == EnvironmentMajor)
             {
-                if (!TryReplayMajorHitPoints(id, position, hitPoints)) DeferEnvironmentReplay(id, packet);
+                if (!TryReplayMajorHitPoints(id, position, hitPoints, indexed)) DeferEnvironmentReplay(id, packet);
                 else pendingEnvironmentStates.Remove(id);
                 return;
             }
-            if (!TryReplayEnvironmentState(packet)) DeferEnvironmentReplay(id, packet);
+            if (!TryReplayEnvironmentState(packet, indexed, indexedOnly: true)) DeferEnvironmentReplay(id, packet);
         }
 
-        private bool TryReplayEnvironmentState(byte[] packet)
+        private bool TryReplayEnvironmentState(byte[] packet, Component target = null, bool indexedOnly = false)
         {
             int id = BitConverter.ToInt32(packet, 8);
             byte kind = packet[25];
@@ -5484,7 +5432,7 @@ namespace EtgMultiplayer
                 if (column == null) return false;
                 return ReplayColumnState(column, columnStatus);
             }
-            Component target = FindEnvironmentObject(id, kind, position, EnvironmentSourceState);
+            if (target == null) target = FindEnvironmentObject(id, kind, position, EnvironmentSourceState, indexedOnly);
             if (verboseLogs || target == null)
                 EnvironmentLogThrottled("env-target", "Environment target id=" + id + " kind=" + kind + " found=" + (target != null));
             if (target == null) return false;
@@ -5519,14 +5467,14 @@ namespace EtgMultiplayer
                     return major.IsDestroyed;
                 }
                 else if (kind == EnvironmentObject)
-                    AccessTools.Method(typeof(BreakableObject), "Break").Invoke(target, null);
+                    ((BreakableObject)target).Break();
                 return true;
             }
             catch (Exception e) { LogBoth("Environment replay failed: " + e.Message); return false; }
             finally { replayingEnvironment = false; replayingCoopChestBreak = false; }
         }
 
-        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source)
+        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source, bool indexedOnly = false)
         {
             if (id <= 0 || !EnvironmentSceneReady()) return null;
             ProfileLookup();
@@ -5563,6 +5511,7 @@ namespace EtgMultiplayer
                 environmentIndexStale++;
                 environmentResolveIndexStale = true;   // 诊断：这个 id 曾进过索引、但被判"活体不符"
             }
+            if (indexedOnly) return null;
 
             // The cached per-floor lists first: this is the path every request
             // actually takes, and it must not walk the scene graph.
@@ -6107,10 +6056,7 @@ namespace EtgMultiplayer
                     OnTeleportedObstacleReinitialized(body);
                 }
                 if (cover.sprite == null || cover.spriteAnimator == null)
-                {
-                    MethodInfo start = AccessTools.Method(typeof(FlippableCover), "Start");
-                    if (start != null) start.Invoke(cover, null);
-                }
+                    cover.Start();
             }
             catch { return false; }
             if (cover.sprite == null || cover.spriteAnimator == null) return false;
@@ -6248,6 +6194,7 @@ namespace EtgMultiplayer
             TickNpcBlockner();
             TickNpcTutorial();
             if (!sessionStarted || !EnvironmentSceneReady()) return;
+            environmentReplaysThisFrame = 1;
             TickRatMaze(dt);
             TickRatBossRooms(dt);
             TickRatTrapdoors(dt);
@@ -6263,6 +6210,7 @@ namespace EtgMultiplayer
             else TickHostTablePush(dt);
             DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
             TickHostEnvironmentRequests();
+            if (!IsClient) TickEnvironmentConvergence();
             environmentSnapshotTimer -= dt;
             if (environmentSnapshotTimer <= 0f && environmentMaintenanceStage < 0) environmentMaintenanceStage = 0;
             switch (environmentMaintenanceStage)
@@ -6284,60 +6232,21 @@ namespace EtgMultiplayer
                 // Bounded per tick: a room's whole snapshot arrives at once and
                 // replaying all of it in one frame is what produced the 127ms
                 // client frame.  Leftovers stay pending for the next tick.
-                int processed = 0;
-                foreach (KeyValuePair<int, byte[]> pending in new List<KeyValuePair<int, byte[]>>(pendingEnvironmentStates))
-                {
-                    if (processed >= EnvironmentStatesPerTick) break;
-                    if (pending.Value[24] != EnvironmentSpawned || pending.Value[25] != EnvironmentTableSpawn) continue;
-                    processed++;
-                    if (TrySpawnFoldingTable(environmentStates[pending.Key])) pendingEnvironmentStates.Remove(pending.Key);
-                }
-                foreach (KeyValuePair<int, byte[]> pending in new List<KeyValuePair<int, byte[]>>(pendingTableFlips))
-                {
-                    if (processed >= EnvironmentStatesPerTick) break;
-                    processed++;
-                    int id = pending.Key;
-                    Vector2 position = new Vector2(BitConverter.ToSingle(pending.Value, 16), BitConverter.ToSingle(pending.Value, 20));
-                    FlippableCover target = FindTable(id, position, EnvironmentSourceDrain);
-                    int flips;
-                    pendingTableFlipAttempts.TryGetValue(id, out flips);
-                    pendingTableFlipAttempts[id] = flips + 1;
-                    if (target != null) HandleTableFlip(pending.Value);
-                    if (pendingTableFlips.ContainsKey(id))
-                    {
-                        // A missing stable identity is not the nearest surviving table.
-                        // Bound retries without transferring its state to another object.
-                        if (EnvironmentTableFlipEpisodeExhausted(id))
-                        {
-                            pendingTableFlips.Remove(id);
-                            EnvironmentTableFlipEpisodeClear(id);
-                            tableFlipsGaveUp++;
-                            if (environmentTableFlipsGiveUpLogged < EnvironmentReplayGiveUpLogCap)
-                            {
-                                environmentTableFlipsGiveUpLogged++;
-                                LogBoth("ENV-FLIP-GIVEUP id=" + id + " pos=" + position.ToString("0.0"));
-                            }
-                        }
-                        continue;
-                    }
-                }
-                foreach (KeyValuePair<int, byte[]> pending in new List<KeyValuePair<int, byte[]>>(pendingEnvironmentStates))
-                {
-                    if (processed >= EnvironmentStatesPerTick) break;
-                    processed++;
-                    if (pending.Value[24] == EnvironmentBroken && TryReplayEnvironmentState(pending.Value))
-                        pendingEnvironmentStates.Remove(pending.Key);
-                }
+                DrainPendingEnvironmentObjects(EnvironmentStatesPerTick / 2);
+                DrainPendingTableFlips(EnvironmentStatesPerTick / 2);
                 TickEnvironmentRequests();
                 return;
             }
             // Flipped tables stay pushable (native CanBePushed physics).
             // A player pushing one moves it only locally: republish the new
             // authoritative pose with a bumped revision until convergence.
-            int hostProcessed = 0;
-            foreach (KeyValuePair<int, Vector2> flip in new List<KeyValuePair<int, Vector2>>(tableFlipPositions))
+            tablePushScratch.Clear();
+            foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions) tablePushScratch.Add(flip);
+            int hostProcessed = Math.Min(EnvironmentStatesPerTick, tablePushScratch.Count);
+            while (hostProcessed-- > 0)
             {
-                if (hostProcessed++ >= EnvironmentStatesPerTick) break;
+                if (environmentPushCursor >= tablePushScratch.Count) environmentPushCursor = 0;
+                KeyValuePair<int, Vector2> flip = tablePushScratch[environmentPushCursor++];
                 FlippableCover pushed = FindTable(flip.Key, flip.Value, EnvironmentSourceDrain);
                 if (pushed == null || !pushed.IsFlipped) continue;
                 Vector2 now = TableWorldPosition(pushed);
@@ -6352,17 +6261,40 @@ namespace EtgMultiplayer
                     LogBoth("Pushed table id=" + flip.Key + " moved to " + now.ToString("0.0"));
                 }
             }
+            tablePushScratch.Clear();
+            RepublishCustomChestVisuals();
+        }
+
+        private void TickEnvironmentConvergence()
+        {
+            if (environmentFlipBroadcastCursor >= environmentFlipBroadcastScratch.Count
+                || environmentFlipBroadcastScratch.Count != tableFlipPositions.Count)
+            {
+                environmentFlipBroadcastScratch.Clear();
+                foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions) environmentFlipBroadcastScratch.Add(flip);
+                if (environmentFlipBroadcastCursor >= environmentFlipBroadcastScratch.Count) environmentFlipBroadcastCursor = 0;
+            }
             // Flips are lossy-UDP critical state, exactly like destroyed
             // objects: republish until every client has converged.
-            foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions)
+            int flipBudget = Math.Min(2, environmentFlipBroadcastScratch.Count - environmentFlipBroadcastCursor);
+            while (flipBudget-- > 0)
             {
-                float sent;
-                if (!tableFlipSentAt.TryGetValue(flip.Key, out sent)
-                    || Time.unscaledTime - sent <= 0.75f) continue;
+                KeyValuePair<int, Vector2> flip = environmentFlipBroadcastScratch[environmentFlipBroadcastCursor++];
                 uint revision;
                 byte direction;
                 if (!tableRevisions.TryGetValue(flip.Key, out revision)
                     || !tableDirections.TryGetValue(flip.Key, out direction)) continue;
+                uint sentRevision;
+                if (!environmentFlipConvergenceRevision.TryGetValue(flip.Key, out sentRevision) || sentRevision != revision)
+                {
+                    environmentFlipConvergenceRevision[flip.Key] = revision;
+                    environmentFlipConvergenceUntil[flip.Key] = Time.unscaledTime + 3f;
+                }
+                float sent;
+                float interval = Time.unscaledTime < environmentFlipConvergenceUntil[flip.Key] ? 0.75f : 5f;
+                if (!tableFlipSentAt.TryGetValue(flip.Key, out sent) || Time.unscaledTime - sent <= interval) continue;
+                Vector2 position;
+                if (!tableFlipPositions.TryGetValue(flip.Key, out position)) continue;
                 tableFlipSentAt[flip.Key] = Time.unscaledTime;
                 byte[] packet = new byte[TableFlipPacketSize];
                 Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
@@ -6370,8 +6302,8 @@ namespace EtgMultiplayer
                 packet[7] = ProtocolRevision;
                 Array.Copy(BitConverter.GetBytes(flip.Key), 0, packet, 8, 4);
                 Array.Copy(BitConverter.GetBytes(revision), 0, packet, 12, 4);
-                Array.Copy(BitConverter.GetBytes(flip.Value.x), 0, packet, 16, 4);
-                Array.Copy(BitConverter.GetBytes(flip.Value.y), 0, packet, 20, 4);
+                Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 16, 4);
+                Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
                 packet[24] = direction;
                 packet[25] = 1;
                 byte pushingSlot;
@@ -6383,8 +6315,23 @@ namespace EtgMultiplayer
             // single lost datagram would otherwise leave a pot unbroken or a
             // chest closed on one client forever, so republish until every
             // client has converged (receivers dedupe by revision).
-            foreach (EnvironmentState state in environmentStates.Values)
+            if (environmentBroadcastCursor >= environmentBroadcastScratch.Count
+                || environmentBroadcastScratch.Count != environmentStates.Count)
             {
+                environmentBroadcastScratch.Clear();
+                foreach (EnvironmentState state in environmentStates.Values) environmentBroadcastScratch.Add(state);
+                if (environmentBroadcastCursor >= environmentBroadcastScratch.Count) environmentBroadcastCursor = 0;
+            }
+            int stateBudget = Math.Min(EnvironmentStatesPerTick - 2, environmentBroadcastScratch.Count - environmentBroadcastCursor);
+            while (stateBudget-- > 0)
+            {
+                EnvironmentState state = environmentBroadcastScratch[environmentBroadcastCursor++];
+                if (state.kind == EnvironmentMinor && state.destroyed && HasCapturedKickableBreak(state.id)) continue;
+                if (state.convergenceRevision != state.revision)
+                {
+                    state.convergenceRevision = state.revision;
+                    state.convergenceUntil = Time.unscaledTime + 3f;
+                }
                 if (state.lastStatus == EnvironmentChestFuseLit && (state.fuseChest == null || state.fuseChest.IsBroken || state.fuseChest.IsOpen))
                 {
                     if (state.fuseChest != null && state.fuseChest.IsBroken) { state.destroyed = true; state.lastStatus = EnvironmentBroken; }
@@ -6393,20 +6340,22 @@ namespace EtgMultiplayer
                 }
                 bool activeFuseRepublish = state.lastStatus == EnvironmentChestFuseLit
                     || (state.lastStatus == EnvironmentChestFuseKilled && Time.unscaledTime < state.fuseKillRepublishUntil);
+                float interval = activeFuseRepublish || Time.unscaledTime < state.convergenceUntil ? 0.75f : 5f;
                 if ((state.bossRewardChest != null || state.destroyed || state.lastStatus == EnvironmentOpened
+                        || (state.kind == EnvironmentTableSpawn && state.lastStatus == EnvironmentSpawned)
                         || state.lastStatus == EnvironmentChestCarried
                         || state.lastStatus == EnvironmentTruthChestUnsealed
                         || activeFuseRepublish
                         || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered)
                         || (state.kind == EnvironmentTrap && state.lastStatus == EnvironmentTriggered && state.switchDirection != 0))
-                    && Time.unscaledTime - state.lastPublished > 0.75f)
+                    && Time.unscaledTime - state.lastPublished > interval)
                     PublishEnvironmentState(state, state.lastStatus, state.switchDirection);
             }
-            RepublishCustomChestVisuals();
         }
 
         private void ClearEnvironmentState()
         {
+            ClearBossLightHelpers();
             ClearCustomChestVisuals();
             ClearCompatChestReconnectState();
             ClearRatMaze();
@@ -6470,6 +6419,15 @@ namespace EtgMultiplayer
             pendingEnvironmentReplayFirstAt.Clear();
             pendingTableFlipAttempts.Clear();
             pendingTableFlipFirstAt.Clear();
+            pendingTableFlipRetryAt.Clear();
+            pendingEnvironmentScratch.Clear();
+            pendingTableFlipScratch.Clear();
+            pendingEnvironmentCursor = pendingTableFlipCursor = 0;
+            environmentBroadcastScratch.Clear();
+            environmentFlipBroadcastScratch.Clear();
+            environmentFlipConvergenceUntil.Clear();
+            environmentFlipConvergenceRevision.Clear();
+            environmentBroadcastCursor = environmentFlipBroadcastCursor = environmentPushCursor = 0;
             environmentIdsDumped = false;
             environmentKindsRebuiltMask = 0;
             environmentIdsDumpScratch.Clear();
@@ -6495,7 +6453,7 @@ namespace EtgMultiplayer
                     ((IDisposable)transform.routine).Dispose();
                 }
                 if (entry.Key != null && transform.owner != null
-                    && (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(entry.Key) == "coop_chest_open")
+                    && entry.Key.overrideOpenAnimName == "coop_chest_open")
                     transform.owner.StartCoroutine((System.Collections.IEnumerator)NativeChestTransform.Invoke(entry.Key, new object[] { true }));
             }
             coopChestTransforms.Clear();
@@ -6516,6 +6474,7 @@ namespace EtgMultiplayer
             environmentStates.Clear();
             pendingEnvironmentStates.Clear();
             ClearTrapLookupCaches();
+            ClearExtraTrapLookupCaches();
             pendingTableFlips.Clear();
             replayingTableFlip = false;
             playerTableFlipSource = null;

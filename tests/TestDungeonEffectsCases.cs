@@ -11,6 +11,12 @@ using UnityEngine;
 
 public sealed partial class FourPlayerScenario
 {
+    private string DamageCreditDiagnosticText()
+    {
+        PropertyInfo property = typeof(EtgMultiplayerPlugin).GetProperty("ActiveItemDamageCreditLast", Hidden);
+        return property == null ? FieldOr<string>("activeItemDamageCreditLast", "none") : (string)property.GetValue(mod, null);
+    }
+
     // The summon stage's own subject: the stationary enemy the authority's entity fights in its
     // measurement window (and, for the item's own "enemies in the room" precondition, the only enemy
     // the fixture guarantees to be there).
@@ -10765,7 +10771,7 @@ private static List<string> ParticleNamesNear(Vector2 near, float radius)
             + " updates=" + (credit1.Length > 5 ? credit1[5].ToString(CultureInfo.InvariantCulture) : "?")
             + " received=" + FieldOr<long>("activeItemDamageCreditReceived", 0L) + " ignored="
             + FieldOr<long>("activeItemDamageCreditIgnored", 0L) + " last["
-            + FieldOr<string>("activeItemDamageCreditLast", "none") + "]";
+            + DamageCreditDiagnosticText() + "]";
         observations.Observe(nativeActionKey, "damage-ledger-native-source", role, facts1,
             Time.realtimeSinceStartup);
         // The authority's own blank is a real player action that was never submitted to anyone: the
@@ -10860,7 +10866,7 @@ private static List<string> ParticleNamesNear(Vector2 near, float radius)
             + Number(appliedDelta2) + " sentDelta=" + Number(sentDelta2) + " received="
             + FieldOr<long>("activeItemDamageCreditReceived", 0L) + " ignored="
             + FieldOr<long>("activeItemDamageCreditIgnored", 0L) + " last["
-            + FieldOr<string>("activeItemDamageCreditLast", "none") + "]";
+            + DamageCreditDiagnosticText() + "]";
         observations.Observe(nativeActionKey, "damage-ledger-direct", role, facts2,
             Time.realtimeSinceStartup);
         // One and the same native quantity on all four processes: the authority's own copy is the game's
@@ -11223,7 +11229,7 @@ private static List<string> ParticleNamesNear(Vector2 near, float radius)
             + " expected=" + Number(expected) + " events="
             + FieldOr<long>("activeItemDamageCreditEvents", 0L) + " sent="
             + FieldOr<long>("activeItemDamageCreditSent", 0L) + " enemy=" + Number(enemyBefore) + "->"
-            + Number(enemyAfter) + " applied[" + FieldOr<string>("activeItemDamageCreditLast", "none")
+            + Number(enemyAfter) + " applied[" + DamageCreditDiagnosticText()
             + "] accepted[" + FieldOr<string>("activeItemUseLastAccepted", "none") + "]";
         observations.Observe(nativeActionKey, "active-item-damage-credit", role, facts,
             Time.realtimeSinceStartup);
@@ -11254,7 +11260,7 @@ private static List<string> ParticleNamesNear(Vector2 near, float radius)
         // two remote owners).
         int ownSlot = (int)FieldOr<byte>("mySlot", 255);
         string answered = FieldOr<string>("activeItemUseLastAccepted", "none");
-        string appliedHere = FieldOr<string>("activeItemDamageCreditLast", "none");
+        string appliedHere = DamageCreditDiagnosticText();
         if (role == user)
             CheckProduct(total > 0f && answered.StartsWith("profile=", StringComparison.Ordinal)
                 && appliedHere.StartsWith("mySlot=" + ownSlot + " ", StringComparison.Ordinal),

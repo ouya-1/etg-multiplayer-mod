@@ -8,14 +8,31 @@ namespace UnityEngine
     public static class Resources
     {
         public static GoopDefinition[] Loaded = new GoopDefinition[0];
-        public static T[] FindObjectsOfTypeAll<T>() where T : class { return Loaded as T[]; }
+        public static int CatalogScans;
+        public static T[] FindObjectsOfTypeAll<T>() where T : class { CatalogScans++; return Loaded as T[]; }
+    }
+    public static class Time { public static float unscaledTime; public static int frameCount; }
+}
+namespace UnityEngine.SceneManagement
+{
+    public struct Scene
+    {
+        public int handle;
+        public override int GetHashCode() { return handle; }
+    }
+    public static class SceneManager
+    {
+        public static int ActiveScene;
+        public static Scene GetActiveScene() { return new Scene { handle = ActiveScene }; }
     }
 }
 public sealed class GoopDefinition
 {
     public sealed class GoopDamageTypeInteraction
     { public int damageType, ignitionMode; public bool electrifiesGoop, freezesGoop; }
-    public string name;
+    private string definitionName;
+    public int NameReads;
+    public string name { get { NameReads++; return definitionName; } set { definitionName = value; } }
     public bool usesLifespan, damagesPlayers, damagesEnemies, isOily, eternal, CanBeIgnited,
         SelfIgnites, ignitionChangesLifetime, playerStepsChangeLifetime, fireBurnsEnemies,
         CanBeElectrified, CanBeFrozen;
@@ -87,8 +104,15 @@ namespace EtgMultiplayer
         { return new GoopDefinition { name = name, damagesPlayers = harmful, damageToPlayers = harmful ? 1f : 0f }; }
         private static EtgMultiplayerPlugin Client(params GoopDefinition[] loaded)
         {
-            Resources.Loaded = loaded; StaticReferenceManager.AllGoops.Clear(); GoopDefinitionCache.Clear();
-            return new EtgMultiplayerPlugin();
+            Resources.Loaded = loaded;
+            Resources.CatalogScans = 0;
+            StaticReferenceManager.AllGoops.Clear();
+            goopDefinitionCatalogLoaded = false;
+            Time.unscaledTime = 0;
+            Time.frameCount++;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+            client.TickGoopDefinitionCatalog();
+            return client;
         }
         private static void Distinguish(string label, Action<GoopDefinition> change)
         {
@@ -156,7 +180,7 @@ namespace EtgMultiplayer
             var host = new EtgMultiplayerPlugin();
             ushort index = host.GoopDefinitionIndexFor(rich);
             Allocation("registered-index", delegate { return host.GoopDefinitionIndexFor(rich); }, 256);
-            Allocation("resolved-index", delegate { return host.GoopDefinitionByIndex(index) == rich ? 1UL : 0UL; }, 256);
+            Allocation("resolved-index", delegate { return host.GoopDefinitionByIndex(index) == rich ? 1UL : 0UL; }, 0);
             uint[] bits = { 0u, 0x80000000u, 1u, 0x3F800000u, 0x7F800000u, 0xFF800000u, 0x7FC00001u, 0x7FC00002u };
             foreach (uint value in bits)
             {
@@ -200,6 +224,50 @@ namespace EtgMultiplayer
                 client.HandleGoopDefinitions(host.BuildGoopDefinitionTable());
                 original.damageToPlayers = 99;
                 Check(client.GoopDefinitionByIndex(0) == null, "mutated-resolved-reference-is-not-applied-under-old-identity");
+            });
+            Case("warm-frame-mutation", delegate {
+                GoopDefinition original = RichDefinition("changed");
+                GoopDefinition nested = Definition("nested", false);
+                original.CheeseModifierEffect.CheeseGoop = nested;
+                nested.CheeseModifierEffect = new GameActorCheeseEffect { CheeseGoop = original };
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+                host.GoopDefinitionIndexFor(original);
+                EtgMultiplayerPlugin client = Client(original);
+                byte[] table = host.BuildGoopDefinitionTable();
+                int readsBeforeBind = original.NameReads;
+                client.HandleGoopDefinitions(table);
+                Check(original.NameReads == readsBeforeBind, "table-binding-uses-index-without-verifying-live-content");
+                Check(client.GoopDefinitionByIndex(0) == original, "cyclic-definition-resolves-before-mutation");
+                int verifiedReads = original.NameReads;
+                Check(verifiedReads == readsBeforeBind + 2, "first-use-fingerprints-exact-reference-once");
+                nested.CheeseModifierEffect.CheeseGoop = nested;
+                bool allBound = true;
+                client.HandleGoopDefinitions(table);
+                EtgMultiplayerPlugin anotherClient = new EtgMultiplayerPlugin();
+                anotherClient.HandleGoopDefinitions(table);
+                for (int i = 0; i < 64; i++) allBound &= client.GoopDefinitionByIndex(0) == original;
+                Check(allBound && anotherClient.GoopDefinitionByIndex(0) == original && original.NameReads == verifiedReads,
+                    "warm-intra-frame-lookups-reuse-verification-across-table-retries-and-peers");
+                Time.frameCount++;
+                Check(client.GoopDefinitionByIndex(0) == null && original.NameReads == verifiedReads + 2,
+                    "next-frame-use-refingerprints-and-refuses-mutated-cycle-target");
+                Check(client.GoopDefinitionByIndex(0) == null && original.NameReads == verifiedReads + 2,
+                    "failed-verification-is-also-cached-within-frame");
+                nested.CheeseModifierEffect.CheeseGoop = original;
+                original.goopDamageTypeInteractions[63].freezesGoop = true;
+                Time.frameCount++;
+                Check(client.GoopDefinitionByIndex(0) == null, "mutated-damage-interaction-is-refused");
+                original.goopDamageTypeInteractions[63].freezesGoop = false;
+                original.SpeedModifierEffect.SpeedMultiplier = .5f;
+                Time.frameCount++;
+                Check(client.GoopDefinitionByIndex(0) == null, "mutated-status-effect-is-refused");
+                original.SpeedModifierEffect.SpeedMultiplier = .75f;
+                original.name = "renamed";
+                Time.frameCount++;
+                Check(client.GoopDefinitionByIndex(0) == null, "renamed-definition-is-refused");
+                original.name = "changed";
+                Time.frameCount++;
+                Check(client.GoopDefinitionByIndex(0) == original, "restored-content-still-matches-original-identity");
             });
             Case("status-fields", delegate {
                 Distinguish("green-fire", delegate(GoopDefinition d) { d.UsesGreenFire = true; });
@@ -274,6 +342,39 @@ namespace EtgMultiplayer
                 Check(!GoopWire.ValidateDefinitions(duplicate, ProtocolRevision, out parsed, out error)
                     && error == GoopWireError.BadRevision, "new-revision-rejects-old-definition-semantics");
                 Check(ResolveGoopDefinition("shared") == null, "ambiguous-name-only-lookup-fails-closed");
+                Check(Resources.CatalogScans == 1, "duplicate-tables-and-name-lookup-share-catalog");
+                harmful.damagesPlayers = false;
+                harmful.damageToPlayers = 0;
+                Time.frameCount++;
+                Check(ResolveGoopDefinition("shared") != null, "equal-content-is-not-name-ambiguity");
+                GoopDefinition late = Definition("shared", true);
+                Resources.Loaded = new[] { harmless, harmful, late };
+                Time.unscaledTime = 2f;
+                client.TickGoopDefinitionCatalog();
+                Check(ResolveGoopDefinition("shared") == null, "late-same-name-content-is-ambiguous-after-refresh");
+            });
+            Case("one-shot-named-fire", delegate {
+                Client();
+                GoopDefinition effect = Definition("fresh-fire", true);
+                effect.fireEffect = new GameActorFireEffect();
+                Resources.Loaded = new[] { effect };
+                GoopDefinition resolved = ResolveGoopDefinition(effect.name);
+                Check(resolved != null && resolved.fireEffect == effect.fireEffect && Resources.CatalogScans == 2,
+                    "one-shot-fire-resolves-newly-loaded-name-before-next-catalog-tick");
+                Check(ResolveGoopDefinition(effect.name) == effect && Resources.CatalogScans == 2,
+                    "one-shot-fire-warms-only-the-named-lookup");
+                GoopDefinition replacement = Definition(effect.name, false);
+                Resources.Loaded = new[] { replacement };
+                effect.name = "old-fire";
+                Time.frameCount++;
+                Check(ResolveGoopDefinition(replacement.name) == replacement && Resources.CatalogScans == 3,
+                    "one-shot-fire-replaces-stale-cached-name-on-same-hit");
+                GoopDefinition managerOnly = Definition("manager-fire", true);
+                StaticReferenceManager.AllGoops.Add(new DeadlyDeadlyGoopManager { goopDefinition = managerOnly });
+                Check(ResolveGoopDefinition(managerOnly.name) == managerOnly, "one-shot-fire-resolves-manager-only-name");
+                GoopDefinition other = Definition("ambiguous-fire", false);
+                Resources.Loaded = new[] { other, Definition(other.name, true) };
+                Check(ResolveGoopDefinition(other.name) == null, "cold-name-lookup-rejects-ambiguous-effects");
             });
             Case("missing", delegate {
                 GoopDefinition absent = Definition("absent", true), known = Definition("known", false);
@@ -281,14 +382,43 @@ namespace EtgMultiplayer
                 host.GoopDefinitionIndexFor(absent); host.GoopDefinitionIndexFor(known);
                 EtgMultiplayerPlugin client = Client(known);
                 client.clientGoopBaselineParts.Add(1);
-                client.HandleGoopDefinitions(host.BuildGoopDefinitionTable());
+                byte[] table = host.BuildGoopDefinitionTable();
+                client.HandleGoopDefinitions(table);
                 Check(client.GoopDefinitionByIndex(0) == null && client.GoopDefinitionByIndex(1) == known,
                     "missing-definition-keeps-slot-and-does-not-substitute");
                 Check(client.goopBaselineRequested && client.replayRequests == 1,
                     "table-after-baseline-parts-requests-missing-begin");
                 Resources.Loaded = new[] { known, absent };
-                client.HandleGoopDefinitions(host.BuildGoopDefinitionTable());
+                for (int i = 0; i < 8; i++) client.HandleGoopDefinitions(table);
+                client.TickGoopDefinitionCatalog();
+                Check(Resources.CatalogScans == 1 && client.GoopDefinitionByIndex(0) == null,
+                    "missing-entries-do-not-rescan-on-table-receive");
+                Time.unscaledTime = 2f;
+                client.HandleGoopDefinitions(table);
+                Check(Resources.CatalogScans == 1, "receive-does-not-refresh-even-after-retry-interval");
+                client.TickGoopDefinitionCatalog();
                 Check(client.GoopDefinitionByIndex(0) == absent, "late-catalog-can-resolve-missing-slot");
+                Check(Resources.CatalogScans == 2, "one-work-tick-rescan-resolves-all-misses");
+                EtgMultiplayerPlugin anotherClient = new EtgMultiplayerPlugin();
+                anotherClient.HandleGoopDefinitions(table);
+                Check(Resources.CatalogScans == 2 && anotherClient.GoopDefinitionByIndex(0) == absent,
+                    "catalog-is-shared-across-peer-instances");
+            });
+            Case("floor-catalog", delegate {
+                GoopDefinition first = Definition("floor-first", false), last = Definition("floor-last", true);
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+                host.GoopDefinitionIndexFor(last);
+                EtgMultiplayerPlugin client = Client(first);
+                UnityEngine.SceneManagement.SceneManager.ActiveScene++;
+                Resources.Loaded = new GoopDefinition[0];
+                StaticReferenceManager.AllGoops.Add(new DeadlyDeadlyGoopManager { goopDefinition = last });
+                client.HandleGoopDefinitions(host.BuildGoopDefinitionTable());
+                Check(Resources.CatalogScans == 1 && client.GoopDefinitionByIndex(0) == null,
+                    "new-floor-table-stages-identity-without-scanning-in-receive");
+                client.TickGoopDefinitionCatalog();
+                Check(Resources.CatalogScans == 2 && client.GoopDefinitionByIndex(0) == last,
+                    "floor-change-reindexes-manager-definitions-without-waiting-for-retry");
+                Check(ResolveGoopDefinition("floor-first") == null, "floor-change-drops-obsolete-catalog-entry");
             });
             Case("capacity", delegate {
                 EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
@@ -320,6 +450,12 @@ namespace EtgMultiplayer
                 client.HandleGoopDefinitions(malformed);
                 Check(client.GoopDefinitionByIndex(0) == first && client.GoopDefinitionByIndex(1) == second,
                     "nonsequential-table-rejection-is-atomic");
+                byte[] noFingerprint = host.BuildGoopDefinitionTable();
+                Array.Clear(noFingerprint, GoopWire.DefinitionsHeaderSize + 6, 8);
+                client = Client(first, second);
+                client.HandleGoopDefinitions(noFingerprint);
+                Check(client.goopDefinitionMismatches == 1 && client.goopDefinitions.Count == 0,
+                    "vanilla-wire-identity-cannot-use-name-only-resolution");
             });
             Case("null", delegate {
                 EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();

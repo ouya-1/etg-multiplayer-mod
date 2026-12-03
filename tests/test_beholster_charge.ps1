@@ -88,7 +88,7 @@ $mutations = @(
     @{Name='auto-collider'; File='EtgMultiplayerBeholsterCharge.cs'; Before='|| ChargeCreatesCollider(collection.spriteDefinitions[part.Frame])'; After=''; Expected='FAIL collision-bearing resource rejected before sprite creation'},
     @{Name='cannon-flash-kind'; File='EtgMultiplayerBeholsterChargeWire.cs'; Before=' || kind == CannonEyeFlash'; After=''; Expected='FAIL cannon both native eye pools captured'},
     @{Name='cannon-loop-kind'; File='EtgMultiplayerBeholsterChargeWire.cs'; Before='|| kind == CannonEyeLoop '; After=''; Expected='FAIL cannon both native eye pools captured'},
-    @{Name='cannon-no-catchup'; File='EtgMultiplayerBeholsterCharge.cs'; Before='TrackCannonbalrogEyeOwners();'; After=''; Expected='FAIL cannon pre-enrollment native event catches up'},
+    @{Name='cannon-no-catchup'; File='EtgMultiplayerBeholsterCharge.cs'; Before='if (chargeCandidates.Count != 0) TrackChargeCandidates();'; After=''; Expected='FAIL cannon pre-enrollment native event catches up'},
     @{Name='cannon-skip-flash'; File='EtgMultiplayerBeholsterCharge.cs'; Before='DiscoverChargeSources(owner, owner.cannonEyeFlashPool, BeholsterChargeWire.CannonEyeFlash);'; After=''; Expected='FAIL cannon both native eye pools captured'},
     @{Name='cannon-skip-loop'; File='EtgMultiplayerBeholsterCharge.cs'; Before='DiscoverChargeSources(owner, owner.cannonEyeLoopPool, BeholsterChargeWire.CannonEyeLoop);'; After=''; Expected='FAIL cannon both native eye pools captured'},
     @{Name='cannon-ambiguous-pool'; File='EtgMultiplayerCannonbalrogEyes.cs'; Before='if (found) return null;'; After=''; Expected='FAIL cannon ambiguous pool rejected'},

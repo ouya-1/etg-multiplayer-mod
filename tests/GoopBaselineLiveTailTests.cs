@@ -47,8 +47,12 @@ namespace EtgMultiplayer
         private int liveTailSendAttempts;
         private object currentFloorDescriptor = new object();
         private float followLoadTimer = -1f;
+#if TYPED_GOOP_ADAPTER
+        private bool goopNativeAdapterReady = true;
+#else
         private sealed class GoopNativeLens { internal bool supported = true; }
         private GoopNativeLens goopLens = new GoopNativeLens();
+#endif
         private Peer FindPeerBySlot(int slot)
         {
             foreach (Peer peer in peers.Values) if (peer.assignedSlot == slot) return peer;
@@ -68,6 +72,17 @@ namespace EtgMultiplayer
         private void CheckGoopRepairResidual() { }
         private void MaybeRunGoopCellCaptureSelfTest() { }
         private void TickGoopDefinitions() { }
+#if GOOP_RECEIVE_QUEUE && GOOP_DEFINITION_IDENTITY
+        private static GoopDefinitionKey VerifyGoopDefinitionForFrame(GoopDefinition definition)
+        { return new GoopDefinitionKey(definition.name, GoopDefinitionFingerprint(definition)); }
+#endif
+        private void ReceiveLiveTailOps(byte[] packet)
+        {
+            HandleGoopOps(packet);
+#if GOOP_RECEIVE_QUEUE
+            DrainReceivedGoopOps();
+#endif
+        }
         private bool GoopReplayCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell, float fraction)
         {
             manager.Cells[cell] = new GoopNativeCell { occupied = true,
@@ -146,7 +161,7 @@ namespace EtgMultiplayer
                 DeadlyDeadlyGoopManager.Managers[client.goopDefinitions[0]],
                 DeadlyDeadlyGoopManager.Managers[client.goopDefinitions[1]] };
             Check(!object.ReferenceEquals(hostManagers[0], clientManagers[0]), "host/client native maps are distinct");
-            client.HandleGoopOps(live);
+            client.ReceiveLiveTailOps(live);
             Check(client.appliedGoopOpPrefix == 0 && client.goopCutApplied == 21
                 && client.goopUnresolvedOpIds.Count == 20 && client.goopNextExpectedOpId == 22
                 && clientManagers[0].Cells.Contains(new IntVector2(88, 88)),
@@ -169,7 +184,7 @@ namespace EtgMultiplayer
                 host.TickGoopResend();
                 Check(host.goopSettleMarkersBuilt == 20 && host.liveTailBroadcasts.Count == 2,
                     "actual other-peer request produced broadcast settle band1..20");
-                foreach (byte[] markers in host.liveTailBroadcasts) client.HandleGoopOps(markers);
+                foreach (byte[] markers in host.liveTailBroadcasts) client.ReceiveLiveTailOps(markers);
                 Check(client.appliedGoopOpPrefix == 21 && client.GoopCut() == 21,
                     "host evicted-id markers complete prefix while older snapshot is assembling");
                 client.TickGoopRequest();
@@ -204,6 +219,12 @@ namespace EtgMultiplayer
                 ax = 88, ay = 88 }, false, out repairable);
             Check(!acceptedRemoval && repairable && clientManagers[0].Cells.Contains(new IntVector2(88, 88)),
                 "actual busy gate refuses terrain-dependent removal without entering native boundary");
+#if GOOP_RECEIVE_QUEUE
+            GoopOpWire expiredAtCut = new GoopOpWire { opId = 20, kind = GoopWire.OpAddCell,
+                remainingTicks = 1, ax = 99, ay = 99, bx = 1f };
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { expiredAtCut }, 1, 1, true, ProtocolRevision));
+            Check(client.pendingGoopOps.Count == 1, "covered finite op waits in receive FIFO during baseline install");
+#endif
             Feed(client, snapshot, 1);
             for (int step = 0; step < 40 && client.clientGoopBaselinePhase != GoopBaselinePhaseIdle; step++)
                 client.TickGoopBaselineInstall();
@@ -224,6 +245,19 @@ namespace EtgMultiplayer
             client.liveTailSendResults.Enqueue(SendResult.Sent);
             Time.unscaledTime += 1;
             Time.realtimeSinceStartup = Time.unscaledTime;
+#if GOOP_RECEIVE_QUEUE
+            Check(client.pendingGoopOps.Count == 0, "actual install pruned the waiting op at the published cut");
+            expiredAtCut.opId = 19;
+            client.HandleGoopOps(GoopWire.BuildOps(new List<GoopOpWire> { expiredAtCut }, 2, 1, true, ProtocolRevision));
+            Time.unscaledTime += 0.1f;
+            Time.realtimeSinceStartup = Time.unscaledTime;
+            long beforeExpired = client.goopExpiredReplayRejects;
+            long beforeDuplicates = client.goopReplayDuplicates;
+            client.TickGoop();
+            Check(client.pendingGoopOps.Count == 0 && client.goopExpiredReplayRejects == beforeExpired
+                && client.goopReplayDuplicates == beforeDuplicates + 1 && client.goopRepairPending,
+                "late covered op is a duplicate before expiry and does not cancel the installed tail");
+#endif
             client.TickGoopRepair();
             Check(client.liveTailSendAttempts == 1 && client.sent.Count == 0 && client.goopRepairPending,
                 "actual #851 repair path keeps pending on WouldBlock");
@@ -277,7 +311,7 @@ namespace EtgMultiplayer
                 && replayOps.Count == 1 && replayOps[0].opId == 21
                 && replay[GoopWire.OpsFlagsOffset] == GoopWire.OpsFlagReplay,
                 "actual Start/Build/Resend preserved id21 and replay flag");
-            client.HandleGoopOps(replay);
+            client.ReceiveLiveTailOps(replay);
             Check(clientManagers[0].Cells.Count == 3 && clientManagers[0].Cells.Contains(new IntVector2(88, 88))
                 && client.appliedGoopOpPrefix == 21 && client.goopCutApplied == 21
                 && client.goopNextExpectedOpId == 22 && client.goopUnresolvedOpIds.Count == 0,
@@ -287,7 +321,7 @@ namespace EtgMultiplayer
                 && client.goopReplayAgedOps == 1, "actual replay age calculation reaches modeled native-age boundary");
             int writes = client.liveTailNativeWrites.Count;
             long duplicates = client.goopReplayDuplicates;
-            client.HandleGoopOps(replay);
+            client.ReceiveLiveTailOps(replay);
             GoopNativeCell duplicate = (GoopNativeCell)clientManagers[0].Cells[new IntVector2(88, 88)];
             Check(client.liveTailNativeWrites.Count == writes && client.goopReplayDuplicates == duplicates + 1
                 && duplicate.remainingLifespan == recovered.remainingLifespan && clientManagers[0].Cells.Count == 3,

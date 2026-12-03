@@ -71,9 +71,10 @@ $generated = "using System; using System.Collections; using System.Collections.G
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $output 'ChallengeRoomSnapshotTests.exe'
 $wire = Join-Path $sourceRoot 'EtgMultiplayerChallengeRoomWire.cs'
+$slice = Join-Path $sourceRoot 'EtgMultiplayerPacketSlice.cs'
 $fixture = Join-Path $PSScriptRoot 'ChallengeRoomSnapshotTests.cs'
 & $compiler -nologo -codepage:65001 -utf8output -langversion:5 "-out:$executable" `
-    $extracted $wire $fixture
+    $extracted $wire $slice $fixture
 if ($LASTEXITCODE -ne 0) { throw 'Challenge room snapshot fixture compile failed' }
 
 $result = @(& $executable)

@@ -55,14 +55,17 @@ function Build-Product([string]$Root, [string]$SelectedMutation) {
         'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulPilePickedUp','GunSoulBonfiredRooms','nextGunSoulPileRecoveryId','gunSoulRecoveryPickupActive',
             'pendingGunSoulRecoveryWorld','GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery','PendingGunSoulRecoveryWorld',
             'CaptureGunSoulRecovery','CurrentGunSoulRecoveryWorld','QueueGunSoulRecoveryWorld','TickGunSoulRecoveryWorld',
-            'GunSoulRecoveryBonfirePrefix','GunSoulRecoveryBonfireFinished')
+            'GunSoulRecoveryBonfirePrefix','GunSoulRecoveryBonfireFinished','PlayerHasDarkSoulsExtraLife',
+            'HasLiveGunSoulRecoveryPile','GunSoulRecoveryPileSeen','GunSoulRecoveryPileRemoved')
         'EtgMultiplayerGunSoulPile.cs' = @('droppingGunSoulIntoPile','GunSoulRecoveryPickupPrefix','GunSoulRecoveryPickupPostfix',
             'GunSoulRecoveryPickupFinished','GunSoulPileTranspiler','DropGunSoulIntoPile')
-        'EtgMultiplayerGunSoulReset.cs' = @('GunSoulBonfirePostfix')
+        'EtgMultiplayerGunSoulReset.cs' = @('GunSoulBonfirePostfix','gunSoulCompletedSequence')
         'EtgMultiplayerRecoveryState.cs' = @('RecoveryEquipment','CaptureRecoveryEquipment','CreateRecoveryItem','RequireRecovery')
-        'EtgMultiplayerPickupState.cs' = @('MaxPickupStateBytes','PassivePickedThisRun','ActivePickedThisRun','applyingPickupState',
-            'PickupState','EquipmentKind','CapturePickupState','CapturePickupStateCore','EncodePickupState','ApplyPickupState','ReconstructMergedVolley')
+        'EtgMultiplayerPickupState.cs' = @('MaxPickupStateBytes','PickupStateMinimum','PassivePickedThisRun','ActivePickedThisRun','applyingPickupState',
+            'PickupState','EquipmentKind','CapturePickupState','CapturePickupStateCore','PickupStateEncodedSize',
+            'TryMetronomeLayout','TryMetronomeGun','EncodePickupState','EncodePickupStateCore','ApplyPickupState','ReconstructMergedVolley')
         'EtgMultiplayerPickups.cs' = @('DetachPickupInteraction','EquipmentPickupPrefix','FilterEquipmentPickup','UnregisterPickup')
+        'EtgMultiplayerSharing.cs' = @('IsOpenedSecretRoom')
         'EtgMultiplayerCombat.cs' = @('IsFinite')
         'EtgMultiplayerMod.cs' = @('Magic')
         'EtgMultiplayerIdentity.cs' = @('ProtocolRevision')
@@ -163,6 +166,9 @@ try {
         'ProductMembers.cs' = (Build-Product $source $Mutation)
         'NativeMembers.cs' = (Build-Native $decompiled)
         'GunSoulPersonalWorldTests.cs' = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GunSoulPersonalWorldTests.cs'))
+    }
+    foreach ($dependency in 'EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatCatalogHello.cs') {
+        $generated.Add($dependency, [IO.File]::ReadAllText((Join-Path $source ("src/$dependency"))))
     }
     foreach ($name in $generated.Keys) {
         $path = Join-Path $output $name; $scratch.Add($path)

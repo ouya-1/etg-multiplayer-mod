@@ -36,6 +36,8 @@ $memberSelection = @{
         'GoopPublishAllowed', 'GoopRecord', 'GoopAppend', 'GoopRecordCell',
         'GoopCellAuthorityHost', 'GoopCellCaptureGate',
         'GoopPrimitivePrefix', 'GoopPrimitiveExit', 'GoopTransformPrefix', 'GoopTransformExit',
+        'GoopTransformCirclePrefix', 'goopPrimitiveChanged', 'GoopCellRefreshKey', 'goopCellRefreshSentAt',
+        'goopCellRefreshExpiry', 'GoopCellRefreshCooldownSeconds', 'ShouldThrottleGoopCellRefresh',
         'GoopCirclePostfix', 'GoopRingPostfix', 'GoopLinePostfix', 'GoopRectPostfix',
         'GoopRemoveCirclePostfix', 'GoopTransformPostfix', 'GoopTransformLinePostfix', 'GoopTransformKind',
         'GoopAddPointsPrefix', 'GoopAddPointsPostfix', 'GoopAddPositionPrefix', 'GoopAddPositionPostfix',
@@ -47,11 +49,25 @@ $memberSelection = @{
 if (Test-Path -LiteralPath (Join-Path $source 'EtgMultiplayerGoopCausality.cs')) {
     $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation')
 }
+$observedAdd = [IO.File]::ReadAllText($productSource).Contains('struct GoopAddObservation')
+$typed = [IO.File]::ReadAllText($adapterSource).Contains('goopNativeAdapterReady')
+if ($observedAdd) {
+    $memberSelection['EtgMultiplayerGoop.cs'] += 'GoopAddObservation', 'goopAddObservation', 'GoopAddObservationHook',
+        'GoopObserveAddCreation', 'GoopObserveAddRefresh', 'GoopAddChanged'
+    $memberSelection['EtgMultiplayerGoopNativeAdapter.cs'] = @('GoopNativeAddRefresh')
+    if ($typed) { $memberSelection['EtgMultiplayerGoopNativeAdapter.cs'] += 'GoopReadAddRefresh' }
+}
 & $extractor -Source $source -Out $members -Usings @('System.Reflection') -Members $memberSelection
+if ($typed) {
+    $projection = [IO.File]::ReadAllText($members).Replace('private static bool GoopReadAddRefresh(', 'private static bool ReadFixtureGoopRefresh(')
+    [IO.File]::WriteAllText($members, $projection)
+}
 $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimize+', '/target:exe',
     "/out:$exe",
     "-r:$framework/System.dll", "-r:$framework/System.Core.dll",
-    $wire, $members, $fixture)
+    $wire, $members, $fixture, (Join-Path $PSScriptRoot 'fixtures/GoopObservedAddFixture.cs'))
+if ($observedAdd) { $arguments += '/define:GOOP_OBSERVED_ADD' }
+if ($typed) { $arguments += '/define:GOOP_TYPED_ADAPTER' }
 if ([IO.File]::ReadAllText($productSource).Contains('goopCellAddFrame')) {
     $arguments += Join-Path $PSScriptRoot 'fixtures/GoopLegacyCellCaptureFields.cs'
 }

@@ -10,9 +10,6 @@ namespace EtgMultiplayer
     {
         private const byte MsgProjectileSnapshot = 0x30;
         private const byte MsgProjectileRemove = 0x31;
-        private static readonly System.Reflection.FieldInfo projectileTrailStoppingField =
-            typeof(ProjectileTrailRendererController).GetField("isStopping",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         // #246（Revision 135）：0x30 头 12→16B，尾部追加 sourceMillis；[5]=ProtocolRevision、
         // [7] 保留 0。记录 52B。精确长度/版本门在 HandleProjectileSnapshot 自防卫（不改
         // Mod.cs/World.cs）。
@@ -97,13 +94,11 @@ namespace EtgMultiplayer
         private readonly List<NetworkProjectile> scratchRemoteProjectileStates = new List<NetworkProjectile>();
         private readonly List<NetworkProjectile> scratchSingleHostProjectile = new List<NetworkProjectile>(1);
         private readonly List<Rigidbody2D> scratchProjectileRigidbodies = new List<Rigidbody2D>();
-        // #308 候选 B（arm 1 门控）：0x30 分包按 count 复用**精确长度**缓冲（索引=count）。
-        // 复用安全的前提：BroadcastWorldPacket -> WrapWorldPacket -> EnvelopeCodec.Write 会为
-        // 每个包新建 envelope 并 Array.Copy(inner)，inner 在发送返回后不再被引用；而包长度必须
-        // 精确（WrapWorldPacket/长度校验用 inner.Length），所以不能拿超长缓冲去发。
-        private readonly byte[][] perfArmsProjectileChunks = new byte[MaxProjectileSnapshotRecords + 1][];
-        // #308 候选 B：0x31 删除包固定 12B scratch；每次写满 12 字节（含 [5]/[7] 保留字节 0）。
-        private readonly byte[] perfArmsProjectileRemove = new byte[12];
+        private readonly byte[][] projectileChunks = new byte[MaxProjectileSnapshotRecords + 1][];
+        private readonly byte[][] packedProjectileChunks = new byte[(ProjectileHeaderSize + MaxProjectileSnapshotRecords * ProjectileRecordSize) / 4 + 1][];
+        private readonly byte[] projectileRemovePacket = new byte[12];
+        private readonly byte[] projectileImpactPacket = new byte[28];
+        private readonly byte[] projectileExplosionPacket = new byte[44];
         private bool remoteProjectileTickActive;
         private Comparison<uint> pendingProjectileOrder;
         private uint nextProjectileId;
@@ -295,22 +290,116 @@ namespace EtgMultiplayer
             public float appliedAngle;
             public float appliedStoppingTrailLifetime;
             public bool appliedStoppingTrail;
+
+            public void ResetForPool()
+            {
+                id = 0u;
+                projectile = null;
+                owner = 0;
+                destroyAudioPosted = false;
+                kind = 0;
+                template = 0;
+                module = 0;
+                variant = 0;
+                flags = 0;
+                position = default(Vector3);
+                velocity = default(Vector2);
+                damage = 0f;
+                damageTypes = (CoreDamageTypes)0;
+                spriteId = 0;
+                angle = 0f;
+                scale = Vector2.one;
+                stoppingTrailLifetime = 0f;
+                sequence = 0u;
+                sourceMillis = 0u;
+                birthGroupKey = 0u;
+                birthBatchPending = false;
+                clock = default(SourceSampleClock);
+                clockCalibration = 0;
+                committedFrame = -1;
+                silence = 0f;
+                silenceFrame = -1;
+                relocateFrame = false;
+                reflection = null;
+                reflectionObservation = default(ProjectileReflectionObservation);
+                reflectionAgunim = null;
+                reflectionAppliedTo = null;
+                reflectionComponentsRestored = false;
+                reflectionMotionRestored = false;
+                reflectionLease = null;
+                reflectionLeaseChannel = null;
+                reflectionLeaseProjectile = null;
+                reflectionLeaseAttemptAt = 0f;
+                reflectionLeaseRetired = false;
+                reflectionLeaseNativeSource = null;
+                reflectionLeaseDemandUntil = 0f;
+                lastPacket = 0f;
+                receivedAt = 0f;
+                createdAt = 0f;
+                motion = default(ProjectileMotionHistory);
+                terminalEffects = 0;
+                terminalCollision = null;
+                terminalExplosion = null;
+                hostSendCount = 0;
+                hostConfirmSend = false;
+                hostPaused = false;
+                hostAnchorPos = hostAnchorVel = hostAnchorScale = hostLastReadPos = Vector2.zero;
+                hostAnchorTime = hostLastReadTime = hostAnchorAngle = hostAnchorStoppingTrail = 0f;
+                hostKeepaliveAt = hostResumeAt = 0f;
+                hostAnchorFlags = 0;
+                hostAnchorSpriteId = 0;
+                clientSmoothVel = Vector2.zero;
+                clientSnapped = false;
+                clientPendingSampleTime = 0f;
+                clientHasPendingSample = false;
+                clientVisualAngle = 0f;
+                clientVisualAngleInit = false;
+                visualPrimed = false;
+                appliedFlags = 0;
+                appliedDamage = 0f;
+                appliedDamageTypes = (CoreDamageTypes)0;
+                appliedScale = Vector2.zero;
+                appliedAngle = 0f;
+                appliedStoppingTrailLifetime = 0f;
+                appliedStoppingTrail = false;
+            }
         }
 
         private const int MaxPooledNetworkProjectiles = 512;
         private readonly Stack<NetworkProjectile> clientProjectileStatePool = new Stack<NetworkProjectile>();
+        private readonly Stack<NetworkProjectile> hostProjectileStatePool = new Stack<NetworkProjectile>();
+        private readonly List<NetworkProjectile> retiredHostProjectileStates = new List<NetworkProjectile>();
+        private int hostProjectileRetirementFrame = -1;
+
+        private NetworkProjectile RentHostNetworkProjectile()
+        {
+            RecycleHostProjectileStates();
+            return hostProjectileStatePool.Count > 0 ? hostProjectileStatePool.Pop() : new NetworkProjectile();
+        }
+
+        private void ReturnHostNetworkProjectile(NetworkProjectile state)
+        {
+            RecycleHostProjectileStates();
+            if (hostProjectileStatePool.Count + retiredHostProjectileStates.Count < MaxPooledNetworkProjectiles)
+                retiredHostProjectileStates.Add(state);
+        }
+
+        private void RecycleHostProjectileStates()
+        {
+            int frame = Time.frameCount;
+            if (hostProjectileRetirementFrame == frame) return;
+            hostProjectileRetirementFrame = frame;
+            foreach (NetworkProjectile state in retiredHostProjectileStates)
+            {
+                state.ResetForPool();
+                hostProjectileStatePool.Push(state);
+            }
+            retiredHostProjectileStates.Clear();
+        }
 
         private NetworkProjectile RentClientNetworkProjectile()
         {
-            if (clientProjectileStatePool.Count > 0)
-            {
-                NetworkProjectile reused = clientProjectileStatePool.Pop();
-                reused.scale = Vector2.one;
-                reused.committedFrame = -1;
-                reused.silenceFrame = -1;
-                return reused;
-            }
-            return new NetworkProjectile();
+            return clientProjectileStatePool.Count > 0 ? clientProjectileStatePool.Pop() : new NetworkProjectile();
         }
 
         private void ReturnClientNetworkProjectile(NetworkProjectile state)
@@ -320,67 +409,7 @@ namespace EtgMultiplayer
             if (remoteProjectiles.ContainsKey(id) || pendingProjectiles.ContainsKey(id)
                 || preparedProjectiles.ContainsKey(id) || hostProjectiles.ContainsKey(id))
                 return;
-            state.id = 0u;
-            state.projectile = null;
-            state.owner = 0;
-            state.destroyAudioPosted = false;
-            state.kind = 0;
-            state.template = 0;
-            state.module = 0;
-            state.variant = 0;
-            state.flags = 0;
-            state.position = Vector3.zero;
-            state.velocity = Vector2.zero;
-            state.damage = 0f;
-            state.damageTypes = (CoreDamageTypes)0;
-            state.spriteId = 0;
-            state.angle = 0f;
-            state.scale = Vector2.one;
-            state.stoppingTrailLifetime = 0f;
-            state.sequence = 0u;
-            state.sourceMillis = 0u;
-            state.birthGroupKey = 0u;
-            state.birthBatchPending = false;
-            state.clock = default(SourceSampleClock);
-            state.clockCalibration = 0;
-            state.committedFrame = -1;
-            state.silence = 0f;
-            state.silenceFrame = -1;
-            state.relocateFrame = false;
-            state.reflection = null;
-            state.reflectionObservation = default(ProjectileReflectionObservation);
-            state.reflectionAgunim = null;
-            state.reflectionAppliedTo = null;
-            state.reflectionComponentsRestored = false;
-            state.reflectionMotionRestored = false;
-            state.reflectionLease = null;
-            state.reflectionLeaseChannel = null;
-            state.reflectionLeaseProjectile = null;
-            state.reflectionLeaseAttemptAt = 0f;
-            state.reflectionLeaseRetired = false;
-            state.reflectionLeaseNativeSource = null;
-            state.reflectionLeaseDemandUntil = 0f;
-            state.lastPacket = 0f;
-            state.receivedAt = 0f;
-            state.createdAt = 0f;
-            state.motion = default(ProjectileMotionHistory);
-            state.terminalEffects = 0;
-            state.terminalCollision = null;
-            state.terminalExplosion = null;
-            state.clientSmoothVel = Vector2.zero;
-            state.clientSnapped = false;
-            state.clientPendingSampleTime = 0f;
-            state.clientHasPendingSample = false;
-            state.clientVisualAngle = 0f;
-            state.clientVisualAngleInit = false;
-            state.visualPrimed = false;
-            state.appliedFlags = 0;
-            state.appliedDamage = 0f;
-            state.appliedDamageTypes = (CoreDamageTypes)0;
-            state.appliedScale = Vector2.zero;
-            state.appliedAngle = 0f;
-            state.appliedStoppingTrailLifetime = 0f;
-            state.appliedStoppingTrail = false;
+            state.ResetForPool();
             if (clientProjectileStatePool.Count < MaxPooledNetworkProjectiles)
                 clientProjectileStatePool.Push(state);
         }
@@ -401,6 +430,7 @@ namespace EtgMultiplayer
             InstallProjectileDestroyAudioHooks(harmony);
             InstallProjectileReflectionHooks(harmony);
             InstallMeleeBlankHooks(harmony);
+            InstallNativeCombatOwnerHooks(harmony);
             harmony.Patch(typeof(AIBulletBank).GetMethod("CreateProjectileFromBank", new Type[] {
                 typeof(Vector2), typeof(float), typeof(string), typeof(string), typeof(bool), typeof(bool), typeof(bool) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBankProjectileCreated")));
@@ -429,7 +459,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(Gun), "ShootSingleProjectile"), transpiler: observeShot);
             harmony.Patch(AccessTools.Method(typeof(Gun), "BeginFiringBeam"), transpiler: observeShot);
             harmony.Patch(AccessTools.Method(typeof(Projectile), "OnDestroy"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ForgetFiredShot"));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "OnWatchedProjectileDestroying"));
             harmony.Patch(typeof(Projectile).GetMethod("OnSpawned"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileReused")));
             harmony.Patch(typeof(Projectile).GetMethod("OnDespawned"),
@@ -1145,17 +1175,23 @@ namespace EtgMultiplayer
         private static bool ProjectileMatches(Projectile prefab, Projectile live, bool nameOnly)
         {
             if (prefab == null || live == null) return false;
-            if (live.name == prefab.name || live.name == prefab.name + "(Clone)") return true;
+            string prefabName = prefab.name;
+            string liveName = live.name;
+            if (liveName == prefabName) return true;
             // PrefabPool.nameInstance appends (totalCount + 1).ToString("#000").
             // Match that suffix before the sprite fallback, which fails after an animated bullet advances.
-            string cloneName = prefab.name + "(Clone)";
-            if (live.name != null && live.name.Length >= cloneName.Length + 3
-                && live.name.StartsWith(cloneName, StringComparison.Ordinal))
+            const string cloneSuffix = "(Clone)";
+            int prefixLength = prefabName == null ? 0 : prefabName.Length;
+            int cloneLength = prefixLength + cloneSuffix.Length;
+            if (liveName != null && (liveName.Length == cloneLength || liveName.Length >= cloneLength + 3)
+                && (prefabName == null || liveName.StartsWith(prefabName, StringComparison.Ordinal))
+                && string.CompareOrdinal(liveName, prefixLength, cloneSuffix, 0, cloneSuffix.Length) == 0)
             {
+                if (liveName.Length == cloneLength) return true;
                 bool digits = true, positive = false;
-                for (int i = cloneName.Length; i < live.name.Length; i++)
+                for (int i = cloneLength; i < liveName.Length; i++)
                 {
-                    char digit = live.name[i];
+                    char digit = liveName[i];
                     if (digit < '0' || digit > '9') { digits = false; break; }
                     if (digit != '0') positive = true;
                 }
@@ -1169,7 +1205,7 @@ namespace EtgMultiplayer
         {
             if (projectile == null || NativeReflectionQuarantined(projectile)
                 || hostProjectileIds.ContainsKey(projectile)) return;
-            NetworkProjectile state = new NetworkProjectile();
+            NetworkProjectile state = RentHostNetworkProjectile();
             state.id = ++nextProjectileId;
             if (state.id == 0) state.id = ++nextProjectileId;
             state.projectile = projectile;
@@ -1204,8 +1240,17 @@ namespace EtgMultiplayer
             if (watchedProjectiles.Add(projectile)) projectile.OnDestruction += OnNetworkProjectileDestroyed;
         }
 
+        private static void OnWatchedProjectileDestroying(Projectile __instance)
+        {
+            ForgetFiredShot(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.OnNetworkProjectileDestroyed(__instance);
+        }
+
         private void OnNetworkProjectileDestroyed(Projectile projectile)
         {
+            if (!watchedProjectiles.Remove(projectile)) return;
+            projectile.OnDestruction -= OnNetworkProjectileDestroyed;
             ForgetShadowProjectile(projectile);
             RetireHostProjectileReflection(projectile);
             ForgetLocalPlayerShot(projectile);
@@ -1349,15 +1394,14 @@ namespace EtgMultiplayer
             hostProjectiles.Remove(id);
             ForgetMeduziProjectileVisual(id);
             bool hasExplosion = (state.terminalEffects & 1) != 0 && state.terminalExplosion != null;
-            int length = hasExplosion ? 44 : state.terminalCollision == null ? 12 : 28;
-            byte[] packet = PerfArms.Candidate("B") && length == 12
-                ? perfArmsProjectileRemove : new byte[length];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            byte[] packet = hasExplosion ? projectileExplosionPacket
+                : state.terminalCollision == null ? projectileRemovePacket : projectileImpactPacket;
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgProjectileRemove;
             packet[5] = 0;
             packet[6] = 1;
             packet[7] = state.terminalEffects;
-            Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
+            ProjectileWire.WriteUInt32(packet, 8, id);
             if (state.terminalCollision != null)
             {
                 ProjectileWire.WriteSingle(packet, 12, state.terminalCollision.x);
@@ -1367,12 +1411,14 @@ namespace EtgMultiplayer
             }
             if (hasExplosion)
             {
+                if (state.terminalCollision == null) Array.Clear(packet, 12, 16);
                 ProjectileWire.WriteSingle(packet, 28, state.terminalExplosion.position.x);
                 ProjectileWire.WriteSingle(packet, 32, state.terminalExplosion.position.y);
                 ProjectileWire.WriteSingle(packet, 36, state.terminalExplosion.sourceNormal.x);
                 ProjectileWire.WriteSingle(packet, 40, state.terminalExplosion.sourceNormal.y);
             }
-            BroadcastWorldPacket(packet);
+            ReturnHostNetworkProjectile(state);
+            BroadcastProjectilePacket(packet);
         }
 
         internal const int HostProjectileDensityMidThreshold = 60;
@@ -1478,7 +1524,7 @@ namespace EtgMultiplayer
             state.stoppingTrailLifetime = 0f;
             ProjectileTrailRendererController trailController = projectile.TrailRendererController;
             if (trailController != null && trailController.customTrailRenderer != null
-                && (bool)projectileTrailStoppingField.GetValue(trailController))
+                && trailController.isStopping)
             {
                 state.flags |= 0x10;
                 state.stoppingTrailLifetime = trailController.customTrailRenderer.lifeTime;
@@ -1577,6 +1623,7 @@ namespace EtgMultiplayer
 
         private void TickProjectileSync(float dt)
         {
+            RecycleHostProjectileStates();
             AdvanceReplicaPresentationClock();
             SourceClockDiagLog();
             LogTrapAuthority();
@@ -1653,6 +1700,7 @@ namespace EtgMultiplayer
                     uint sourceMillis = SourceMillisNow();
                     for (int start = 0; start < live.Count; start += MaxProjectileSnapshotRecords)
                         BroadcastProjectileChunk(live, start, Math.Min(MaxProjectileSnapshotRecords, live.Count - start), sourceMillis);
+                    live.Clear();
                 }
             }
             else if (IsClient) TickRemoteProjectiles();
@@ -1886,10 +1934,7 @@ namespace EtgMultiplayer
         private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count,
             uint sourceMillis)
         {
-            bool pack = count >= ProjectileWire.MinPackRecords;
-            byte[] packet;
-            if (pack || PerfArms.Candidate("B")) packet = PerfArmsProjectileChunkScratch(count);
-            else packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
+            byte[] packet = ProjectileChunkScratch(count);
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgProjectileSnapshot;
             packet[5] = ProtocolRevision;   // #246：版本字节（原来恒 0 的保留位）
@@ -1903,27 +1948,30 @@ namespace EtgMultiplayer
                 state.sourceMillis = sourceMillis;
                 WriteProjectileRecord(packet, ProjectileHeaderSize + i * ProjectileRecordSize, state);
             }
-            // Never publish the packing workspace: a deferred world/reset send can outlive this tick.
-            if (pack)
+            int mask;
+            int packedLength = ProjectileWire.GetPackedRecordsLength(packet, ProjectileHeaderSize, out mask);
+            if (packedLength != 0)
             {
-                byte[] encoded = ProjectileWire.PackRecords(packet, ProjectileHeaderSize);
-                packet = ReferenceEquals(encoded, packet) ? (byte[])packet.Clone() : encoded;
+                int slot = packedLength / 4;
+                byte[] packed = packedProjectileChunks[slot];
+                if (packed == null) packedProjectileChunks[slot] = packed = new byte[packedLength];
+                ProjectileWire.PackRecordsInto(packet, ProjectileHeaderSize, mask, packed);
+                packet = packed;
             }
-            BroadcastWorldPacket(packet);
+            BroadcastProjectilePacket(packet);
         }
 
-        // #308 候选 B：index=count 的精确长度缓冲。count 越界（正常调用不会出现）时不缓存、照旧分配，
-        // 保持与原实现的包形状一致。
-        private byte[] PerfArmsProjectileChunkScratch(int count)
+        private bool BroadcastProjectilePacket(byte[] packet)
         {
-            int length = ProjectileHeaderSize + count * ProjectileRecordSize;
-            if (count < 1 || count > MaxProjectileSnapshotRecords) return new byte[length];
-            byte[] packet = perfArmsProjectileChunks[count];
-            if (packet == null || packet.Length != length)
-            {
-                packet = new byte[length];
-                perfArmsProjectileChunks[count] = packet;
-            }
+            if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)
+                packet = (byte[])packet.Clone();
+            return BroadcastWorldPacket(packet);
+        }
+
+        private byte[] ProjectileChunkScratch(int count)
+        {
+            byte[] packet = projectileChunks[count];
+            if (packet == null) projectileChunks[count] = packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
             return packet;
         }
 
@@ -2719,7 +2767,7 @@ namespace EtgMultiplayer
                 {
                     if (!state.appliedStoppingTrail)
                     {
-                        projectileTrailStoppingField.SetValue(trailController, true);
+                        trailController.isStopping = true;
                         state.appliedStoppingTrail = true;
                     }
                     if (!primed || state.appliedStoppingTrailLifetime != state.stoppingTrailLifetime)
@@ -3059,6 +3107,8 @@ namespace EtgMultiplayer
             ClearPooledProjectileState();
             hostProjectiles.Clear();
             hostProjectileIds.Clear();
+            retiredHostProjectileStates.Clear();
+            hostProjectileStatePool.Clear();
             enemyScriptOwners.Clear();
             meduziBankCaptureLogs.Clear();
             pendingProjectiles.Clear();
@@ -3198,7 +3248,7 @@ namespace EtgMultiplayer
                     int start = chunk * MaxProjectileSnapshotRecords;
                     int count = total - start;
                     if (count > MaxProjectileSnapshotRecords) count = MaxProjectileSnapshotRecords;
-                    byte[] packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
+                    byte[] packet = ProjectileChunkScratch(count);
                     ProjectileWire.WriteUInt32(packet, 0, Magic);
                     packet[4] = MsgProjectileSnapshot;
                     packet[5] = ProtocolRevision;
@@ -3214,14 +3264,14 @@ namespace EtgMultiplayer
                         BirthGroupTraceRecord(BirthGroupTraceRow.StageSend, member.id, batchKey,
                             member.ordinal, total, chunk);
                     }
-                    if (!BroadcastWorldPacket(packet)) { ok = false; break; }
+                    if (!BroadcastProjectilePacket(packet)) { ok = false; break; }
                     packets++;
                     bytes += packet.Length;
                 }
                 if (ok)
                 {
                     if (birthBatchPlan.WriteSealPacket(birthGroupSealScratch, ProtocolRevision, total)
-                        == BirthGroupPolicy.SealPacketSize && BroadcastWorldPacket(birthGroupSealScratch))
+                        == BirthGroupPolicy.SealPacketSize && BroadcastProjectilePacket(birthGroupSealScratch))
                     {
                         birthGroupSealsSent++;
                         bytes += BirthGroupPolicy.SealPacketSize;

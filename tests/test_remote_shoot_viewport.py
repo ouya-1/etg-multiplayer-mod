@@ -91,10 +91,11 @@ def field_member(text, signature, attribute=None):
 
 
 def extract_product(targets, views):
+    viewport = re.search(r"private (?:sealed class|struct) PlayerViewport\b", views)
     members = [
         ("remoteTargetBodies",
          field_member(targets, "private readonly Dictionary<int, SpeculativeRigidbody> remoteTargetBodies =")),
-        ("PlayerViewport", brace_member(views, "private sealed class PlayerViewport")),
+        ("PlayerViewport", brace_member(views, viewport.group())),
         ("EnemyViewportScope", brace_member(views, "private sealed class EnemyViewportScope")),
         ("enemyViewportScope",
          field_member(views, "private static EnemyViewportScope enemyViewportScope;", "[ThreadStatic]")),

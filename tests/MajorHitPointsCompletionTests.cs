@@ -75,11 +75,13 @@ partial class MajorHitPointsCompletionTests
     bool IsClient = true, targetReady = true, replayingEnvironment, replayingTrap;
     MajorBreakable target = new MajorBreakable();
     Stopwatch profileClock = Stopwatch.StartNew();
-    Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source)
+    readonly bool[] environmentKindWarm = new bool[8];
+    Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source, bool indexedOnly = false)
     { return targetReady && id == 1 ? target : null; }
     bool EnvironmentSceneReady() { return true; }
     bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
-    bool TryReplayEnvironmentState(byte[] packet) { otherCalls++; target.IsDestroyed = true; return true; }
+    bool TryReplayEnvironmentState(byte[] packet, Component target = null, bool indexedOnly = false)
+    { otherCalls++; this.target.IsDestroyed = true; return true; }
     bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
     bool TrySpawnFoldingTable(object spawn) { otherCalls++; return true; }
     bool TryReplayChestOpen(Vector2 position) { otherCalls++; return true; }
@@ -230,11 +232,11 @@ partial class MajorHitPointsCompletionTests
         test.HandleEnvironmentState(test.Packet(EnvironmentMajor, EnvironmentAlive));
         for (int attempt = 1; attempt <= 8; attempt++)
         {
-            Time.unscaledTime = attempt * .25f;
+            Time.unscaledTime = test.pendingEnvironmentReplayAt[1];
             test.DrainEnvironmentReplays(1);
         }
         Check(test.environmentReplaysGaveUp == 1 && test.pendingEnvironmentReplays.Count == 0,
-            "original eight attempts within two seconds remain bounded");
+            "eight actual attempts remain bounded");
         Time.unscaledTime = 0;
         test = new MajorHitPointsCompletionTests();
         test.target.TemporarilyInvulnerable = true;
@@ -242,8 +244,8 @@ partial class MajorHitPointsCompletionTests
         test.pendingEnvironmentReplayAttempts[1] = 8;
         Time.unscaledTime = 3;
         test.DrainEnvironmentReplays(1);
-        Check(test.environmentReplaysGaveUp == 0 && test.pendingEnvironmentReplays.ContainsKey(1),
-            "original slow attempt beyond two seconds is not a timeout");
+        Check(test.environmentReplaysGaveUp == 1 && !test.pendingEnvironmentReplays.ContainsKey(1),
+            "exhausted ordinary episode stops after the minimum time");
     }
     public static void Main()
     {

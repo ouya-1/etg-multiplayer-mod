@@ -12,6 +12,7 @@ namespace EtgMultiplayer
         public int hostFloorCounter = 7, logged;
         private sealed class EnemyState { public AIActor actor; public int floor; public Vector3 net; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private bool HasLiveBosses { get { return enemyStates.Count != 0; } }
         public readonly HashSet<int> tombstones = new HashSet<int>();
         private bool CanCreateEnemyDummies() { return ready; }
         private bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }

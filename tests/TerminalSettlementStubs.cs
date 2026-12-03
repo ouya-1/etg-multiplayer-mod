@@ -12,6 +12,7 @@ namespace UnityEngine
         public static void DontDestroyOnLoad(Object target) { }
     }
     public class GameObject : Object { }
+    public class Renderer : Object { public bool enabled = true; }
     public class Transform : Object
     {
         public Vector3 position;
@@ -108,7 +109,7 @@ public class AIActor : UnityEngine.Object
 public class HealthHaver { public bool IsDead, PreventAllDamage; }
 public class SpeculativeRigidbody { public Vector2 Velocity; }
 public class Gun { public void CeaseAttack(bool value) { } }
-public class Sprite { public Vector2 WorldCenter; }
+public class Sprite { public Vector2 WorldCenter; public Renderer renderer = new Renderer(); }
 public class PlayerController : UnityEngine.Object
 {
     public HealthHaver healthHaver = new HealthHaver();
@@ -232,6 +233,9 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         static partial void OnPastSceneObstacleReinitialized(object obstacle);
+        private static string MenuText(string english, string chinese) { return chinese; }
+        private bool TryAdvanceToNextQueuedPast() { return false; }
+        private void ApplyHostDirectedGhostWait() { }
         private void ApplyClientCoopPastDuelSettlement() { }
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, PacketSize = 24;
@@ -246,7 +250,7 @@ namespace EtgMultiplayer
         private int teamCloneSlot;
         private string deathSummaryOpenReport;
         private long gameOverRequests, gameOverRequestFailures;
-        private uint statsRevision = 10, sessionTick = 20, rosterRevision = 5;
+        private uint statsRevision = 10, sessionTick = 20, rosterRevision = 5, sessionEpoch = 1;
         private uint settlementRevision, settlementChecksum, settlementFreezeTick, settlementMembershipRevision;
         private uint closingStatsRevision;
         private Guid settlementId, settlementBranch, runBranchId = Guid.NewGuid();
@@ -322,12 +326,23 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer = new PeerHandle { id = 2 };
         private readonly List<byte[]> sentRun = new List<byte[]>(), sentWorld = new List<byte[]>();
         private bool pastSceneActive, pastSceneApplyingControl;
+        private bool clientBossIntro, bossCameraLeaseApplied, bossHostManualCamera;
+        private bool bossMusicPlaying, bossMusicVictoryEnding, hostEndingWatchdogActive;
+        private string bossMusicTrack;
+        private int bossMusicStops;
+        private float bossMusicNextSendAt;
         private float pastSceneDiscoverAt;
         private uint pastSceneSequence;
         private long pastSceneReceived, pastSceneSent, pastBodyFramesClient, pastBodyPackets;
         private readonly PastSceneWire.Assembler pastSceneAssembler = new PastSceneWire.Assembler();
         private readonly Dictionary<uint, byte[][]> pastSceneControls = new Dictionary<uint, byte[][]>();
         private readonly Dictionary<uint, byte[][]> pastSceneLatestStates = new Dictionary<uint, byte[][]>();
+        private sealed class PastSceneVisual
+        {
+            public bool Alive;
+            public bool IsAlive() { return Alive; }
+        }
+        private readonly Dictionary<uint, PastSceneVisual> pastSceneViews = new Dictionary<uint, PastSceneVisual>();
         private Guid ParticipantForSlot(int slot) { return runStats[slot].participantId; }
         private PlayerRunStats GetRunStats(int slot) { return runStats[slot]; }
         private bool ParticipantSlotReserved(int slot) { return slot <= 1; }
@@ -362,6 +377,9 @@ namespace EtgMultiplayer
             GameManager.Instance.events.Add("ClearPastScene");
             pastSceneActive = false;
         }
+        private IEnumerator HostEndingSettlementWatchdogCR(int floorAtStart, uint epochAtStart)
+        { throw new NotSupportedException("Host ending watchdog is outside the terminal fixture."); }
+        private Coroutine StartCoroutine(IEnumerator routine) { return new Coroutine(routine); }
         private void StopCoroutine(Coroutine coroutine) { }
     }
 }

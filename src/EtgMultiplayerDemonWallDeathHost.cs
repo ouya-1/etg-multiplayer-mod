@@ -23,6 +23,7 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (!DemonWallDeathWire.Finite(now) || now < 0f || now < demonWallSendClock) return;
             demonWallSendClock = now;
+            if (demonWallDeathCaptures.Count == 0) return;
             if (demonWallSentFrame && demonWallSendFrame == workGovernor.FrameId) return;
             demonWallSentFrame = true;
             demonWallSendFrame = workGovernor.FrameId;

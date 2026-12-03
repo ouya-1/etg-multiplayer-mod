@@ -63,12 +63,20 @@ namespace Steamworks
             return EFriendRelationship.k_EFriendRelationshipFriend;
         }
     }
-    public struct SteamAPICall_t { }
+    public struct SteamAPICall_t
+    {
+        public uint Id;
+        public static readonly SteamAPICall_t Invalid;
+        public static bool operator ==(SteamAPICall_t left, SteamAPICall_t right) { return left.Id == right.Id; }
+        public static bool operator !=(SteamAPICall_t left, SteamAPICall_t right) { return !(left == right); }
+        public override bool Equals(object other) { return other is SteamAPICall_t && this == (SteamAPICall_t)other; }
+        public override int GetHashCode() { return (int)Id; }
+    }
     public static class SteamMatchmaking
     {
         public static string Metadata, Visibility = "friends";
         public static int Joins, Leaves;
-        public static SteamAPICall_t JoinLobby(CSteamID lobby) { Joins++; return new SteamAPICall_t(); }
+        public static SteamAPICall_t JoinLobby(CSteamID lobby) { Joins++; return new SteamAPICall_t { Id = (uint)Joins }; }
         public static void LeaveLobby(CSteamID lobby) { Leaves++; }
         public static int GetLobbyMemberLimit(CSteamID lobby) { return 4; }
         public static int GetNumLobbyMembers(CSteamID lobby) { return 2; }
@@ -117,6 +125,21 @@ namespace Steamworks
     public sealed class CallResult<T>
     {
         private Action<T, bool> callback;
+#if STEAM_LOBBY_CALL_POOL
+        private bool live;
+        public static CallResult<T> Registered;
+
+        public static CallResult<T> Create(Action<T, bool> callback) { return new CallResult<T> { callback = callback }; }
+        public void Set(SteamAPICall_t call) { Cancel(); Registered = this; Handles.Live++; live = true; }
+        public void Fire(T value) { if (live) { Cancel(); callback(value, false); } }
+        public void Cancel()
+        {
+            if (!live) return;
+            if (Registered == this) Registered = null;
+            Handles.Live--;
+            live = false;
+        }
+#else
         private bool live = true;
         public static CallResult<T> Create(Action<T, bool> callback)
         {
@@ -126,6 +149,7 @@ namespace Steamworks
         public void Set(SteamAPICall_t call) { }
         public void Fire(T value) { Cancel(); callback(value, false); }
         public void Cancel() { if (live) { Handles.Live--; live = false; } }
+#endif
     }
     public sealed class Callback<T>
     {
@@ -192,10 +216,15 @@ namespace EtgMultiplayer
     {
         private SteamLobbySession steamLobby;
         private bool steamBridgeInstalled;
+        private static ulong cachedOwnSteamId;
+        private static string cachedOwnSteamIdText;
+        private static bool UiLanguageIsChinese() { return false; }
         private string steamAvailabilityReason = "", steamError = "", steamLastEvent = "", steamContentHash = "";
         private float steamAvailabilityRetryAt;
+#if !STEAM_LOBBY_CALL_POOL
         private CallResult<LobbyCreated_t> steamCreateResult;
         private CallResult<LobbyEnter_t> steamJoinResult;
+#endif
         private Callback<GameLobbyJoinRequested_t> steamJoinRequested;
 #if RICH_PRESENCE
         private readonly SteamRoomPresence steamRoomPresence = new SteamRoomPresence();
@@ -206,7 +235,11 @@ namespace EtgMultiplayer
         private static void ReceiveSteamLobbyInvite(string id) { }
         private static bool ReadyHandles(bool legacy)
         {
-            return Handles.Live == (legacy ? 6 : 4) + PresenceHandles && Handles.Presence == PresenceHandles;
+            int configured = legacy ? 6 : 4;
+#if STEAM_LOBBY_CALL_POOL
+            configured -= 2;
+#endif
+            return Handles.Live == configured + PresenceHandles && Handles.Presence == PresenceHandles;
         }
         private Callback<LobbyChatUpdate_t> steamChatUpdate;
         private Callback<P2PSessionRequest_t> steamSessionRequest;
@@ -260,10 +293,12 @@ namespace EtgMultiplayer
         }
         private void InstallSteamSocketsBackend() { socketsInstalls++; }
         private void UninstallSteamSocketsBackend() { }
+#if !STEAM_LOBBY_CALL_POOL
         private readonly List<CallResult<LobbyCreated_t>> steamPendingCreates =
             new List<CallResult<LobbyCreated_t>>();
         private readonly List<CallResult<LobbyEnter_t>> steamPendingJoins =
             new List<CallResult<LobbyEnter_t>>();
+#endif
         private IDisposable steamTransport;
         private bool panelOpen;
         private enum NetworkMenuView { Closed, Choose, Steam, SteamBrowser, Join, Connecting }

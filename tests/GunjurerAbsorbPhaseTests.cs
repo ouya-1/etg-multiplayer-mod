@@ -28,8 +28,9 @@ namespace UnityEngine
     {
         public bool activeInHierarchy = true;
         public object component;
+        public int componentLookups;
         public Transform transform = new Transform();
-        public T GetComponent<T>() where T : class { return component as T; }
+        public T GetComponent<T>() where T : class { componentLookups++; return component as T; }
     }
 }
 
@@ -132,9 +133,13 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private bool verboseLogs;
         private sealed class EnemyState
         {
             public AIActor actor;
+            public AIActor formActor;
+            public byte formAdapter;
+            public object formSource;
             public string guid = "fixture-wizard";
             public bool displacerImage;
             public byte wizardSpinPhase;
@@ -266,6 +271,7 @@ namespace EtgMultiplayer
             client.Deliver(1, 2, 22);
             Check(client.enemyStates[1].wizardSpinPhase == 2, "unknown state did not consume sequence");
             client.ClearEnemyForm();
+            client.clientGunjurerSpins.Clear();
             client.enemyStates.Clear();
             client.enemyStates[1] = new EnemyState { actor = actor };
             shot = Shot(owner, 12f, 20f);
@@ -282,6 +288,7 @@ namespace EtgMultiplayer
             Check(client.enemyStates[1].wizardSpinPhase == 3 && client.enemyStates[2].wizardSpinPhase == 2,
                 "actors keep independent phases");
             client.enemyStates.Remove(2);
+            client.clientGunjurerSpins.Remove(2);
             shot = Shot(owner, 12f, 20f);
             client.TickClientGunjurerBulletAbsorb();
             Check(shot.DeathCalls == 0, "retired actor cannot absorb through saved phase");
@@ -297,18 +304,31 @@ namespace EtgMultiplayer
             AIActor actor = WizardActor(wizard, true);
             actor.gameObject.component = new TBulonController { m_state = 1 };
             actor.behaviorSpeculator.MovementBehaviors.Add(new KeybulletFleeBehavior { m_state = 3 });
+            EnemyState enemy = new EnemyState { actor = actor };
             byte adapter, phase, flags;
-            Check(ReadEnemyForm(actor, out adapter, out phase, out flags)
+            Check(ReadEnemyForm(enemy, out adapter, out phase, out flags)
                 && adapter == EnemyFormWire.AdapterWizardSpin && phase == 2,
                 "wizard phase is not shadowed by earlier controller or movement adapters");
-            actor.behaviorSpeculator.AttackBehaviors.Clear();
-            Check(ReadEnemyForm(actor, out adapter, out phase, out flags)
+            enemy.actor = new AIActor();
+            enemy.actor.gameObject.component = new TBulonController { m_state = 1 };
+            enemy.actor.behaviorSpeculator.MovementBehaviors.Add(new KeybulletFleeBehavior { m_state = 3 });
+            Check(ReadEnemyForm(enemy, out adapter, out phase, out flags)
                 && adapter == EnemyFormWire.AdapterTBulon && phase == 1,
-                "non-wizard actor keeps existing controller precedence");
-            actor.gameObject.component = null;
-            Check(ReadEnemyForm(actor, out adapter, out phase, out flags)
+                "replacement actor keeps existing controller precedence");
+            enemy.actor = new AIActor();
+            enemy.actor.behaviorSpeculator.MovementBehaviors.Add(new KeybulletFleeBehavior { m_state = 3 });
+            Check(ReadEnemyForm(enemy, out adapter, out phase, out flags)
                 && adapter == EnemyFormWire.AdapterKeybullet && phase == 3,
-                "non-wizard actor keeps existing movement adapter");
+                "next replacement actor resolves its own movement adapter");
+            enemy.actor = new AIActor();
+            Check(!ReadEnemyForm(enemy, out adapter, out phase, out flags) && adapter == EnemyFormWire.AdapterNone,
+                "ordinary replacement clears the old adapter");
+            int lookups = enemy.actor.gameObject.componentLookups;
+            Check(lookups > 0 && !ReadEnemyForm(enemy, out adapter, out phase, out flags)
+                && enemy.actor.gameObject.componentLookups == lookups, "ordinary actor reuses the negative lookup");
+            enemy.actor = actor;
+            Check(ReadEnemyForm(enemy, out adapter, out phase, out flags) && adapter == EnemyFormWire.AdapterWizardSpin,
+                "actor replacement invalidates the negative lookup");
         }
 
         private static void CharmChangesWithinPhase()

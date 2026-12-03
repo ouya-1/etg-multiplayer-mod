@@ -178,7 +178,6 @@ namespace EtgMultiplayer
     public sealed class ReplicaRootPlayback { public void Restore() { } }
     public partial class EtgMultiplayerPlugin
     {
-        private Guid wireSessionId = new Guid("12345678-1234-1234-1234-123456789abc");
         private static readonly Dictionary<GameActor, float> healthAtFreeze = new Dictionary<GameActor, float>();
         private static HealthHaver throwOnDamage;
         public static void ObserveExplosionFreeze(GameActor actor) { healthAtFreeze[actor] = actor.healthHaver.GetCurrentHealth(); }

@@ -5,6 +5,7 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    public static class Time { public static float unscaledTime; }
     public class Object
     {
         public bool Destroyed;
@@ -384,6 +385,16 @@ public static class PastSceneVisualTests
         string[] missed = PastSceneVisual.TakeMissingShaderNames();
         Check(missed.Length == 1 && missed[0] == "Brave/AbsentShader", "missing shader name recorded");
         Check(PastSceneVisual.TakeMissingShaderNames().Length == 0, "missing shader names drain once");
+        MeshRenderer missingRenderer = GameObject.Created[GameObject.Created.Count - 1].GetComponent<MeshRenderer>();
+        Shader lateShader = new Shader { name = "Brave/AbsentShader" };
+        Resources.Loaded.Add(lateShader);
+        Time.unscaledTime = 1.99f;
+        broken.Apply(absent);
+        Check(missingRenderer.sharedMaterials[0] == null, "unchanged material slot waits out shader cooldown");
+        Time.unscaledTime = 2f;
+        broken.Apply(absent);
+        Check(missingRenderer.sharedMaterials[0].shader == lateShader, "unchanged material slot acquires late shader after expiry");
+        broken.Dispose();
         // 主机侧 `ReadMaterial(null)` 返回默认 `MaterialState`，其 `Shader` 是空串；
         // 客机 `Shader.Find("")` 同样返回 null。这条路径与「找不到具名 shader」不同，
         // 但后果一样：材质是坏的、每帧 ApplyMaterial 都 NRE。名字记成空串即可定位。

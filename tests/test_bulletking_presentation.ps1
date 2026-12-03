@@ -21,8 +21,9 @@ $members = @{
         'MaxMissingEnemyIds', 'removedEnemyIds', 'scratchEnemyIds', 'enemyPoseExpiries', 'enemyPoseRejects', 'enemySpawnEvictions',
         'enemyCacheMaintainAt', 'enemyCacheLogAt', 'enemyMissingClears', 'enemyTombstoneEvictions',
         'evictedEnemyTombstoneCount', 'exactDeadEnemyIds', 'IsEnemyTombstoned', 'BuryEnemyId', 'MaxEnemyTombstones')
-    'EtgMultiplayerMod.cs' = @('Magic', 'MsgEnemySpawn', 'pendingEnemySpawns', 'scratchPendingEnemySpawnIds',
-        'HandleEnemySpawn', 'CanCreateEnemyDummies', 'IsEnemySampleNewer', 'EnemyGuidFromSpawnPacket')
+    'EtgMultiplayerMod.cs' = @('Magic', 'MsgEnemySpawn', 'pendingEnemySpawns',
+        'HandleEnemySpawn', 'DrainPendingEnemySpawns', 'MaterializeEnemySpawn', 'CanCreateEnemyDummies', '?enemyDummiesFrame', '?enemyDummiesRoom', '?enemyDummiesRooms',
+        '?canCreateEnemyDummiesThisFrame', 'IsEnemySampleNewer', 'EnemyGuidFromSpawnPacket')
 }
 if ($Revision) {
     $source = $OutputDirectory
@@ -33,20 +34,25 @@ if ($Revision) {
     $PresentationSource = Join-Path $source 'EtgMultiplayerBulletKingPresentation.cs'
 }
 $slice = Join-Path $OutputDirectory 'ProductMembers.cs'
-& (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $slice -Usings System.Collections -Members $members
+& (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $slice -Usings @('System.Collections', 'Dungeonator') -Members $members
 $mod = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))
-# Keep the two real dispatch arms and the client tick's drain loop; omit unrelated opcodes and frame work.
+# Keep the two real dispatch arms and the client tick's drain call; omit unrelated opcodes and frame work.
 $dispatch = foreach ($type in 'MsgEnemySpawn', 'BulletKingToadieWire.Message') {
     $arm = [regex]::Match($mod, 'else (if \(type == ' + [regex]::Escape($type) + '\)\s*\{\s*if \(IsClient\) [^;]+;\s*\})')
     if (!$arm.Success) { throw "Missing client dispatch: $type" }
     $arm.Groups[1].Value
 }
-$drain = [regex]::Match($mod, '(?ms)^                if \(CanCreateEnemyDummies\(\)\)\s*\{\s*scratchPendingEnemySpawnIds\.Clear\(\);.*?^                \}')
+$drain = [regex]::Match($mod, '(?m)^                DrainPendingEnemySpawns\(\);')
 if (!$drain.Success) { throw 'Missing pending enemy drain' }
 $routes = Join-Path $OutputDirectory 'SpawnRoutes.cs'
 [IO.File]::WriteAllText($routes, "using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
     void ReceiveForTest(byte[] data) { byte type = data[4]; $($dispatch -join ' else ') }
     void DrainForTest() { $($drain.Value) }
+    private void RegisterRoomEnemyArrival(int id, byte[] data, int positionOffset) { }
+    private readonly Dictionary<int, byte> pendingClientRoomClearBirths = new Dictionary<int, byte>();
+    private readonly Queue<int> pendingClientRoomClearTerminals = new Queue<int>();
+    private void NoteClientRoomClearTerminal(int id, bool silent) { }
+    private void ApplyPendingClientRoomClearTerminal() { }
 } }")
 $fullPaths = $fullFiles | ForEach-Object { Join-Path $source $_ }
 $out = Join-Path $OutputDirectory 'BulletKingPresentationTests.exe'

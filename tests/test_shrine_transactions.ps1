@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$BepInExCore,
     [switch]$ExpectFailure,
     [switch]$ChestSenderOnly,
+    [switch]$ReplayQueues2105,
     [string]$SourceRevision = '',
     [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn', 'NoGlassActiveGate',
         'NoMirror', 'NoCrystal', 'NoAccept', 'WrongOrder', 'WrongEmitter', 'WrongPrayerPrefab', 'WrongOffset', 'WrongAnchor',
@@ -37,6 +38,7 @@ $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
 $inputs += Join-Path $Source 'EtgMultiplayerPlayerPresentation.cs'
 $inputs += Join-Path $PSScriptRoot 'ShrineTransactionTests.cs'
 $inputs += Join-Path $PSScriptRoot 'ShrineChestResultTests.cs'
+if ($ReplayQueues2105) { $inputs += Join-Path $PSScriptRoot 'ReplayQueues2105Tests.cs' }
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')
 $inputs += @(foreach ($name in $libraries) { Join-Path $BepInExCore $name })
 foreach ($path in $inputs) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing input: $path" } }
@@ -142,11 +144,13 @@ try {
     $framework = Split-Path -Parent $csc
     $defines = 'SHRINE_BODY_CACHE;SHRINE_CHEST_RESULTS'
     if ($ChestSenderOnly) { $defines += ';SHRINE_CHEST_SENDER_ONLY' }
+    if ($ReplayQueues2105) { $defines += ';REPLAY_SHRINE_2105' }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', "/define:$defines", '/optimize-', "/out:$exe",
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
     $arguments += $cacheSource
     $arguments += @(foreach ($name in $names + @('ShrineTransactionTests.cs', 'ShrineChestResultTests.cs')) { Join-Path $Out $name })
+    if ($ReplayQueues2105) { $arguments += '/main:EtgMultiplayer.ReplayQueues2105Entry', (Join-Path $Out 'ReplayQueues2105Tests.cs') }
     $result.compileCommand = @($csc) + $arguments
     $result.compilerInvoked = $true
     $compile = @(& $csc @arguments 2>&1)

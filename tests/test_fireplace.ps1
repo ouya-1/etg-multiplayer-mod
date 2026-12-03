@@ -22,9 +22,9 @@ $manifest = foreach ($relative in $files) {
     [ordered]@{ path=$relative; sha256=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash }
 }
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding utf8
-$source = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerFireplace.cs'))
-$wire = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerFireplaceWire.cs'))
-$envSource = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironment.cs'))
+$source = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerFireplace.cs')).Replace("`r`n","`n")
+$wire = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerFireplaceWire.cs')).Replace("`r`n","`n")
+$envSource = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironment.cs')).Replace("`r`n","`n")
 $protocol = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerProtocol.cs'))
 $revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);').Groups[1].Value
 if (-not $revision) { throw 'Product protocol revision missing' }
@@ -47,10 +47,36 @@ $queueSource = $queue -join "`r`n"
 foreach ($contract in @('InstallFireplaceHooks(harmony);','TickFireplaces(dt);','ClearFireplaces();',
     'HandleFireplaceState(packet);','byte answer = ApplyFireplaceRequest(request.packet, request.slot,',
     'queue.connection.environmentLedger.Update(request.txn, answer);',
-    'ledger.Admit(txn, fireplace || kickable ? EnvironmentAckBusy : EnvironmentAckApplied);',
     'fireplaceValue.Slot != connection.assignedSlot',
-    'if (!fireplace && !kickable && EnvironmentRequestAnswersWithoutWork(id, kind))')) {
+    'EnvironmentRequestAnswersWithoutWork(id, kind)')) {
     if (-not $envSource.Contains($contract)) { throw "Missing fireplace integration: $contract" }
+}
+$pendingAck = [regex]::Match($queueSource, 'ledger\.Admit\(txn, (fireplace\s*\|\|[^?;]+\?\s*EnvironmentAckBusy\s*:\s*EnvironmentAckApplied)\);')
+if (!$pendingAck.Success) { throw 'Missing busy ledger admission for queued fireplace work' }
+$fireplaceDispatch = [regex]::Match($queueSource, '(?ms)^                else if \(request\.packet\[25\] == FireplaceWire\.EnvironmentKind\)\n.*?^                \}').Value
+if (!$fireplaceDispatch) { throw 'Missing real fireplace queue dispatch' }
+$constants = @(
+    foreach ($name in @('EnvironmentPacketSize','EnvironmentFlipDirectionOffset','EnvironmentMinor','EnvironmentMajor','EnvironmentTableSpawn',
+        'EnvironmentTrap','EnvironmentChest','EnvironmentDamaged','EnvironmentFlipRequest','EnvironmentTrapRequest',
+        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentRequestTotalTimeout')) {
+        $constant = [regex]::Match($envSource, "(?m)^        private const \w+ $name = [^;]+;").Value
+        if (!$constant) { throw "Missing real $name" }
+        $constant
+    }
+    foreach ($entry in @(@('BigShotgun','BigShotgunEnvironmentKind'), @('TruthChest','EnvironmentTruthChestUnsealed'),
+        @('CursePots','EnvironmentCursePot'), @('HangingInteraction','EnvironmentHangingRequest'))) {
+        $product = [IO.File]::ReadAllText((Join-Path $project "src/EtgMultiplayer$($entry[0]).cs"))
+        $constant = [regex]::Match($product, "(?m)^        private const byte $($entry[1]) = [^;]+;").Value
+        if (!$constant) { throw "Missing real $($entry[1])" }
+        $constant
+    }
+)
+$fixture = $fixture.Replace('// QUEUE_CONSTANTS_SOURCE', ($constants -join "`n"))
+$dependencies = foreach ($name in 'PacketSlice','CrestWire','CrestOfferingWire','KickableWire','RatMazeWire','RatTrapdoorWire','TorchWire','DemonFaceWaterWire') {
+    $filename = "EtgMultiplayer$name.cs"
+    $copy = Join-Path $inputs $filename
+    Copy-Item -LiteralPath (Join-Path $project "src/$filename") -Destination $copy
+    $copy
 }
 $from = ''; $to = ''; $expected = ''
 switch ($Mutation) {
@@ -62,7 +88,7 @@ switch ($Mutation) {
     World { $from='gm.Dungeon == binding.dungeon'; $to='true'; $expected='FAIL: old binding cannot execute in a new dungeon' }
     Duplicate { $from='terminal.value.Flags & ~FireplaceNativeFlags(binding)'; $to='terminal.value.Flags'; $expected='FAIL: duplicates never repeat native side effects' }
     Reserved { $from='for (int i = 27; i < Size; i++) if (packet[i] != 0) return false;'; $to=''; $expected='FAIL: invalid wire field 27' }
-    PendingAck { $from='fireplace || kickable ? EnvironmentAckBusy : EnvironmentAckApplied'; $to='EnvironmentAckApplied'; $expected='FAIL: queued duplicate cannot acknowledge execution' }
+    PendingAck { $from=$pendingAck.Groups[1].Value; $to='EnvironmentAckApplied'; $expected='FAIL: queued duplicate cannot acknowledge execution' }
     LedgerCommit { $from='queue.connection.environmentLedger.Update(request.txn, answer);'; $to=''; $expected='FAIL: completed duplicate returns committed ledger result' }
     QueueEpoch { $from='request.epoch != sessionEpoch'; $to='false'; $expected='FAIL: queued stale identity rejected epoch' }
     QueueFloor { $from='request.floor != hostFloorCounter'; $to='false'; $expected='FAIL: queued stale identity rejected floor' }
@@ -80,7 +106,7 @@ switch ($Mutation) {
     PositionWaitRadius { $from='if (waitForPosition) return EnvironmentAckBusy;'; $to='if (waitForPosition) return EnvironmentAckApplied;'; $expected='FAIL: outdated range retains original queued action without success' }
     PositionWaitDeadline { $from='Time.unscaledTime - request.receivedAt < FireplacePositionWaitSeconds'; $to='true'; $expected='FAIL: waiting action revalidates or expires range' }
     PositionWaitCount {
-        $from=[regex]::Match($queueSource, 'queue.requests.Enqueue\(request\);\r?\n                        pendingHostEnvironmentCount\+\+;').Value
+        $from=[regex]::Match($fireplaceDispatch, 'queue.requests.Enqueue\(request\);\r?\n                        pendingHostEnvironmentCount\+\+;').Value
         $to='queue.requests.Enqueue(request);'; $expected='FAIL: outdated range retains original queued action without success'
     }
     PositionWaitFlight { $from='queue.connection.environmentInFlight++;'; $to=''; $expected='FAIL: outdated range retains original queued action without success' }
@@ -90,6 +116,9 @@ if ($Mutation -ne 'None') {
     if (-not $from) { throw "Mutation anchor missing: $Mutation" }
     if ($source.Contains($from)) { $source=$source.Replace($from,$to) }
     elseif ($wire.Contains($from)) { $wire=$wire.Replace($from,$to) }
+    elseif ($Mutation -in 'LedgerCommit','PositionWaitCount','PositionWaitFlight' -and $fireplaceDispatch.Contains($from)) {
+        $queueSource=$queueSource.Replace($fireplaceDispatch,$fireplaceDispatch.Replace($from,$to))
+    }
     elseif ($queueSource.Contains($from)) { $queueSource=$queueSource.Replace($from,$to) }
     else { throw "Mutation anchor missing: $Mutation" }
 }
@@ -99,7 +128,7 @@ $fixture = $fixture.Replace('// QUEUE_SOURCE', $queueSource)
 [IO.File]::WriteAllText((Join-Path $out 'FireplaceTests.cs'),$fixture)
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $exe = Join-Path $out 'fireplace.exe'
-$compile = & $csc /nologo /utf8output /langversion:5 "/out:$exe" (Join-Path $out 'Fireplace.cs') (Join-Path $out 'FireplaceWire.cs') (Join-Path $out 'FireplaceTests.cs') (Join-Path $inputs 'EtgMultiplayerTransactionLedger.cs') 2>&1
+$compile = & $csc /nologo /utf8output /langversion:5 "/out:$exe" (Join-Path $out 'Fireplace.cs') (Join-Path $out 'FireplaceWire.cs') (Join-Path $out 'FireplaceTests.cs') (Join-Path $inputs 'EtgMultiplayerTransactionLedger.cs') @dependencies 2>&1
 $compile | Set-Content -LiteralPath (Join-Path $out 'compile.txt') -Encoding utf8
 if ($LASTEXITCODE -ne 0) { $compile | Write-Output; throw "Fireplace fixture compile failed: $out" }
 $result = & $exe 2>&1

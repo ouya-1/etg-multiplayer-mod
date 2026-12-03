@@ -122,7 +122,7 @@ namespace EtgMultiplayer
 
             Check(goop.Contains("GoopWire.IsGeometryValid(op, ax, ay, bx, by, cx)")
                 && goop.Contains("if (!replay && remaining == GoopWire.MissingRemainingTicks) remaining = 1u;")
-                && goop.Contains("GoopWire.TryReadOps(packet, ProtocolRevision, null, out sequence, out ops, out error)"),
+                && goop.Contains("GoopWire.TryReadOpsInto(packet, ProtocolRevision, null, receivedGoopOps, out sequence, out error)"),
                 "contract-goop-guards-and-midfloor-def-handling");
             Check(rocket.Contains("AcquireTeammateShotVisual") && rocket.Contains("ReleaseTeammateShotVisual")
                 && rocket.Contains("ClearTeammateShotVisualPool") && rocket.Contains("TeammateShotVisualPoolCapacity"),

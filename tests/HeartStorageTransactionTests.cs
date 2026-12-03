@@ -24,7 +24,8 @@ namespace HarmonyLib
     public sealed class HarmonyMethod { public HarmonyMethod(MethodInfo method) { } }
     public sealed class Harmony
     {
-        public void Patch(MethodInfo original, HarmonyMethod postfix = null) { }
+        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null,
+            HarmonyMethod finalizer = null) { }
     }
     public static class AccessTools
     {
@@ -65,7 +66,20 @@ namespace EtgMultiplayer
         private byte mySlot;
         private sealed class Peer { public int assignedSlot; }
         private Peer manualPeer;
-        private sealed class NetPickup { public int netId; public bool claimed; public PickupObject pickup; public int groundObjectId; }
+        private sealed class NetPickup { public int netId; public bool claimed; public PickupObject pickup; public int groundObjectId; public Guid owner; }
+#if SCOPED_HEART_STORAGE
+        private bool verboseLogs;
+        private uint heartLastNativeWithdrawTxn;
+        private sealed class PendingDrop { public int state; public PendingDrop escrow; public PickupObject pickup; }
+        private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
+        private readonly Dictionary<ulong, int> heartStoragePaidDrops = new Dictionary<ulong, int>();
+        private readonly HashSet<object> pendingHeartStorageDropSpawns = new HashSet<object>();
+        private readonly Dictionary<int, int> heartStorageDropSources = new Dictionary<int, int>();
+        private void InstallHeartStorageDropHooks(HarmonyLib.Harmony harmony) { throw new InvalidOperationException("Native hook boundary"); }
+        private Guid ParticipantForSlot(int slot) { throw new InvalidOperationException("Fixture does not admit owned ground pickups"); }
+        private bool IsHeartStorageDrop(int state) { throw new InvalidOperationException("Native escrow boundary"); }
+        private void DestroyGroundPickup(PickupObject pickup, string reason) { throw new InvalidOperationException("Native escrow boundary"); }
+#endif
         private readonly Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
         private readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
         private readonly List<byte[]> sent = new List<byte[]>();
@@ -173,6 +187,16 @@ namespace EtgMultiplayer
             HeartDispenser.CurrentHalfHeartsStored = 1;
             b.heartMirrorWritten = 0;
             b.HeartStorageReconcileNative();
+#if HEART_STORAGE_DEPOSIT_AUTHORITY
+            b.HeartStorageMirrorToNative();
+            Check("shared-heart.native-delta-uses-local-credit", b.sent.Count == 0
+                && b.pendingHeartRequests.Count == 0 && HeartDispenser.CurrentHalfHeartsStored == 1,
+                "unregistered native heart remains spendable on its own client");
+            host.HandleHeartDepositPacket(EtgMultiplayerHeartStorageWire.BuildDeposit(255, 1, 1, 1, 0),
+                new Peer { assignedSlot = 1 });
+            Check("shared-heart.zero-id-cannot-credit-host", host.heartHalfHearts[1] == 0 && host.heartStorageRevision == 0
+                && host.heartDepositsRejected == 1 && host.removals == 0, State(host));
+#else
             Check("shared-heart.native-delta-uses-zero-id", b.sent.Count == 1
                 && BitConverter.ToUInt32(b.sent[0], EtgMultiplayerHeartStorageWire.DepositNetIdOffset) == 0,
                 "native reconcile sends the unregistered-heart delta");
@@ -180,6 +204,7 @@ namespace EtgMultiplayer
             Check("shared-heart.native-delta-zero-id-preserved", host.heartHalfHearts[1] == 1
                 && host.heartStorageRevision == 1 && host.heartDepositsApplied == 1
                 && host.removals == 0 && !host.netPickupsById.ContainsKey(0), State(host));
+#endif
         }
         private static uint ReplyTxn(byte[] packet)
         {
@@ -365,13 +390,16 @@ namespace EtgMultiplayer
             b.HandleHeartStoragePacket(equalAck);
             Check("equal.ack-finishes-without-regression", b.pendingHeartRequests.Count == 0
                 && b.heartHalfHearts[1] == 1 && b.heartStorageRevision == 1, State(b));
-            // Preserve and explicitly expose the existing unconditional full rollback, not a repair claim.
             b.RequestHeartDeposit(Ground(host, b, 152, 0.5f), new PlayerController());
             host.HandleHeartDepositPacket(b.sent[1], new Peer { assignedSlot = 1 });
             b.HandleHeartStoragePacket(host.broadcasts[2]);
             Check("full.new-single-first", b.heartHalfHearts[1] == 2 && b.heartStorageRevision == 2, State(b));
             b.HandleHeartStoragePacket(full);
+#if SCOPED_HEART_STORAGE
+            Check("policy.stale-full-preserves-newer-slot", b.heartHalfHearts[1] == 2 && b.heartStorageRevision == 2, State(b));
+#else
             Check("full.existing-stale-full-rollback-preserved", b.heartHalfHearts[1] == 1 && b.heartStorageRevision == 1, State(b));
+#endif
         }
 
         private static void NormalAndRefused()
@@ -436,7 +464,11 @@ namespace EtgMultiplayer
         private static void TimeoutAndGate()
         {
             EtgMultiplayerPlugin b = Client(1), host = Host();
+#if SCOPED_HEART_STORAGE
+            Check("policy.default-enabled", !defaultGateWasFalse, "captured current feature default");
+#else
             Check("gate.default-is-false", defaultGateWasFalse, "captured before any scenario enables the feature");
+#endif
             HeartStorageAuthorityEnabled = false;
             HealthPickup pickup = Ground(host, b, 163, 0.5f);
             Check("gate.deposit-not-applicable", !b.HeartStorageDepositApplies(pickup, new PlayerController()), "authority false");
@@ -513,6 +545,11 @@ namespace EtgMultiplayer
                 && !EtgMultiplayerHeartStorageWire.IsWithdrawShape(EtgMultiplayerHeartStorageWire.BuildWithdraw(255, 1, 0), 255), "txn0 requests invalid");
             EtgMultiplayerPlugin host = Host(), b = Client(1);
             host.heartStorageRevision = uint.MaxValue - 1; // Seed a wrap boundary, not replacement version logic.
+#if SCOPED_HEART_STORAGE
+            b.heartStorageRevision = host.heartStorageRevision - 1;
+            for (int slot = 0; slot < b.heartSlotRevisions.Length; slot++)
+                b.heartSlotRevisions[slot] = b.heartStorageRevision;
+#endif
             host.SendHeartStorageFull();
             b.HandleHeartStoragePacket(host.broadcasts[0]);
             b.heartRequestCounter = uint.MaxValue;
@@ -549,6 +586,22 @@ namespace EtgMultiplayer
             b.RequestHeartDeposit(Ground(host, b, 183, 0.5f), new PlayerController());
             b.HeartTxnRecord(1, 1);
             b.OnHeartFloorCleared();
+#if SCOPED_HEART_STORAGE
+            Check("policy.native-floor-clear-is-not-namespace-change", b.pendingHeartRequests.Count == 1 && b.HeartTxnSeen(1, 1)
+                && b.heartHalfHearts[1] == 3 && b.heartStorageRevision == 7 && b.heartSlotRevisions[1] == 7, State(b));
+            b.ResetHeartStorageFloor();
+            Check("policy.floor-reset-clears-debt-watermarks-and-mirror", b.pendingHeartRequests.Count == 0 && !b.HeartTxnSeen(1, 1)
+                && b.heartHalfHearts[1] == 0 && b.heartStorageRevision == 0 && b.heartSlotRevisions[1] == 0
+                && b.heartMirrorWritten == 0 && b.heartRequestCounter == 1, State(b));
+            host.HeartTxnRecord(1, 1);
+            host.ResetHeartStorageFloor();
+            host.SendHeartStorageFull();
+            byte[] full = host.broadcasts[1];
+            b.HandleHeartStoragePacket(full);
+            Check("policy.host-floor-full-restores-new-namespace", full.Length == 20 && host.heartStorageRevision == 1
+                && !host.HeartTxnSeen(1, 1) && b.heartStorageRevision == 1 && b.heartHalfHearts[0] == 0
+                && b.heartHalfHearts[1] == 0 && b.heartHalfHearts[2] == 0 && b.heartHalfHearts[3] == 0, State(b));
+#else
             Check("floor.client-clear-keeps-state-and-global", b.pendingHeartRequests.Count == 0 && !b.HeartTxnSeen(1, 1)
                 && b.heartRequestCounter == 1 && b.heartHalfHearts[1] == 3 && b.heartStorageRevision == 7
                 && b.heartMirrorWritten == -1, State(b));
@@ -575,6 +628,7 @@ namespace EtgMultiplayer
 #if !ORIGINAL_HEART_STORAGE
             Check("watermarks.tracking-retains-full-lifecycle", b.heartSlotRevisions[0] == 8 && b.heartSlotRevisions[1] == 8
                 && b.heartSlotRevisions[2] == 8 && b.heartSlotRevisions[3] == 8, "all four remain8");
+#endif
 #endif
         }
 
@@ -626,7 +680,7 @@ namespace EtgMultiplayer
                     .Append(checks[i].passed ? "true" : "false").Append(",\"detail\":").Append(Json(checks[i].detail)).Append('}');
             }
             result.Append("],\"limitations\":[\"conditional native/Harmony/clock/World/ground boundaries\","
-                + "\"wholeSession and native hooks NOTRUN\",\"existing stale full rollback retained\"]}");
+                + "\"wholeSession and native hooks NOTRUN\",\"stale full and namespace policies tested per product era\"]}");
             Console.WriteLine("RESULT " + result);
             if (args.Length == 1) File.WriteAllText(args[0], result.ToString(), new UTF8Encoding(false));
             return failures.Count == 0 ? 0 : 1;

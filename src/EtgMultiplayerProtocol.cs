@@ -753,6 +753,7 @@ namespace EtgMultiplayer
             0x44, // MsgCoinGrantAck
             0x45, // MsgCoinLedger
             0x4B, // MsgCoinBaseline (R3: income + live-coin install)
+            0x1C, // MsgCoinPersonalCredit (owner-only spilled coin return + ACK)
             0x50, // MsgPickupDrop
             0x53, // MsgPickupRemove
             0x54, // MsgSettlement
@@ -1213,13 +1214,19 @@ namespace EtgMultiplayer
         internal static byte[] RentForSend(byte[] inner, byte scope, ushort floor, uint sessionEpoch,
             Guid wireSessionId, uint originBindingId)
         {
-            if (inner.Length > WireProtocol.MaxInnerPayload)
+            return RentForSend(inner, inner.Length, scope, floor, sessionEpoch, wireSessionId, originBindingId);
+        }
+
+        internal static byte[] RentForSend(byte[] inner, int innerLength, byte scope, ushort floor, uint sessionEpoch,
+            Guid wireSessionId, uint originBindingId)
+        {
+            if (innerLength > WireProtocol.MaxInnerPayload)
                 throw new ArgumentException("inner payload exceeds the v18 datagram budget", "inner");
             if (sendBuffers == null) sendBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
-            byte[] packet = sendBuffers[inner.Length];
-            sendBuffers[inner.Length] = null;
-            if (packet == null) packet = new byte[WireProtocol.EnvelopeSize + inner.Length];
-            WriteInto(packet, inner, scope, floor, sessionEpoch, wireSessionId, originBindingId);
+            byte[] packet = sendBuffers[innerLength];
+            sendBuffers[innerLength] = null;
+            if (packet == null) packet = new byte[WireProtocol.EnvelopeSize + innerLength];
+            WriteInto(packet, inner, scope, floor, sessionEpoch, wireSessionId, originBindingId, innerLength);
             return packet;
         }
 
@@ -1242,8 +1249,9 @@ namespace EtgMultiplayer
 
         // Caller owns the exact-size destination for the whole write and subsequent sends.
         internal static void WriteInto(byte[] packet, byte[] inner, byte scope, ushort floor,
-            uint sessionEpoch, Guid wireSessionId, uint originBindingId)
+            uint sessionEpoch, Guid wireSessionId, uint originBindingId, int innerLength = -1)
         {
+            if (innerLength < 0) innerLength = inner.Length;
             packet[WireProtocol.OffsetMagic] = (byte)(WireProtocol.Magic & 0xFF);
             packet[WireProtocol.OffsetMagic + 1] = (byte)((WireProtocol.Magic >> 8) & 0xFF);
             packet[WireProtocol.OffsetMagic + 2] = (byte)((WireProtocol.Magic >> 16) & 0xFF);
@@ -1266,11 +1274,11 @@ namespace EtgMultiplayer
             packet[WireProtocol.OffsetOriginBinding + 1] = (byte)(originBindingId >> 8);
             packet[WireProtocol.OffsetOriginBinding + 2] = (byte)(originBindingId >> 16);
             packet[WireProtocol.OffsetOriginBinding + 3] = (byte)(originBindingId >> 24);
-            packet[WireProtocol.OffsetInnerLength] = (byte)inner.Length;
-            packet[WireProtocol.OffsetInnerLength + 1] = (byte)(inner.Length >> 8);
+            packet[WireProtocol.OffsetInnerLength] = (byte)innerLength;
+            packet[WireProtocol.OffsetInnerLength + 1] = (byte)(innerLength >> 8);
             packet[WireProtocol.OffsetReserved] = (byte)WireProtocol.ReservedMustBeZero;
             packet[WireProtocol.OffsetReserved + 1] = (byte)(WireProtocol.ReservedMustBeZero >> 8);
-            Array.Copy(inner, 0, packet, WireProtocol.EnvelopeSize, inner.Length);
+            Array.Copy(inner, 0, packet, WireProtocol.EnvelopeSize, innerLength);
         }
     }
     // The gate the product actually uses for an incoming remote pose: envelope

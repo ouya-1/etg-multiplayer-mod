@@ -1,8 +1,62 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Text;
 
 namespace EtgMultiplayer
 {
+    internal sealed class PendingCreationQueue<TKey, TValue>
+    {
+        private readonly LinkedList<KeyValuePair<TKey, TValue>> order = new LinkedList<KeyValuePair<TKey, TValue>>();
+        private readonly Dictionary<TKey, LinkedListNode<KeyValuePair<TKey, TValue>>> entries =
+            new Dictionary<TKey, LinkedListNode<KeyValuePair<TKey, TValue>>>();
+
+        public int Count { get { return entries.Count; } }
+
+        public bool ContainsKey(TKey key) { return entries.ContainsKey(key); }
+
+        public bool TryGetValue(TKey key, out TValue value)
+        {
+            LinkedListNode<KeyValuePair<TKey, TValue>> node;
+            bool found = entries.TryGetValue(key, out node);
+            value = found ? node.Value.Value : default(TValue);
+            return found;
+        }
+
+        public bool Set(TKey key, TValue value)
+        {
+            var entry = new KeyValuePair<TKey, TValue>(key, value);
+            LinkedListNode<KeyValuePair<TKey, TValue>> node;
+            if (entries.TryGetValue(key, out node))
+            {
+                node.Value = entry;
+                return false;
+            }
+            entries.Add(key, order.AddLast(entry));
+            return true;
+        }
+
+        public bool TryPeek(out KeyValuePair<TKey, TValue> entry)
+        {
+            var head = order.First;
+            entry = head == null ? default(KeyValuePair<TKey, TValue>) : head.Value;
+            return head != null;
+        }
+
+        public void Remove(TKey key)
+        {
+            LinkedListNode<KeyValuePair<TKey, TValue>> node;
+            if (!entries.TryGetValue(key, out node)) return;
+            entries.Remove(key);
+            order.Remove(node);
+        }
+
+        public void Clear()
+        {
+            entries.Clear();
+            order.Clear();
+        }
+    }
+
     // R6 (plan 9.1/9.2/9.4 step 1): one work governor for a whole plugin frame.
     //
     // The review that opened R6 found two measurement defects rather than only a
@@ -96,14 +150,14 @@ namespace EtgMultiplayer
         private string lastOverBudgetPhase = "";
         private double lastOverBudgetMs;
 
-        // Enemy creation keeps its existing quota. Projectile bursts use measured
+        // Enemy creation is limited to one queued birth per frame. Projectile bursts use measured
         // frame headroom; this count is only the zero-cost/faulty-clock guard.
         // g73's fixed eight replicas/frame delayed a 512-shot wave by one second.
         public const int CreateClassEnemy = 0;
         public const int CreateClassProjectile = 1;
         public const int ProjectileCreateMinimumPerFrame = 12;
         public const int CreateClassCount = 2;
-        private static readonly int[] CreateQuota = new int[] { 2, 128 };
+        private static readonly int[] CreateQuota = new int[] { 1, 128 };
         private readonly int[] createUsed = new int[CreateClassCount];
         private readonly int[] createPeakPerFrame = new int[CreateClassCount];
         private readonly long[] createGranted = new long[CreateClassCount];

@@ -144,7 +144,9 @@ try {
     [void]$parts.Add((Span $visualsText 'private sealed class ExplosionSend' 'private long explosionReceived, explosionRendered, explosionExpired, explosionResourceMissing, explosionSendOverflow;'))
     [void]$parts.Add((Member $visualsText 'private void QueueEnemyExplosionVisual(' $false))
     [void]$parts.Add((Member $visualsText 'private void HandleEnemyExplosionVisual(' $false))
+    [void]$parts.Add((Member $visualsText 'private void DrainPendingEnemyExplosionVisuals(' $false))
     [void]$parts.Add((Member $visualsText 'private static bool ExplosionVisualPrefabSafe(' $false))
+    [void]$parts.Add((Member $visualsText 'private string ExplosionVisualPrefabRejection(' $false))
     [void]$parts.Add((Member $visualsText 'private void PresentNativeExplosionVisual(' $false))
     [void]$parts.Add((Member $visualsText 'private void DestroyExplosionView(' $false))
     [void]$parts.Add((Member $visualsText 'private void ClearEnemyExplosionVisuals(' $false))
@@ -168,7 +170,8 @@ try {
         $exe = Join-Path $dir 'run.exe'
         $compileOut = Join-Path $dir 'compile.out'; $compileErr = Join-Path $dir 'compile.err'
         $iterator = Join-Path $project 'src/EtgMultiplayerScopedNativeIterator.cs'
-        $compile = Start-Bound $csc ('-nologo -langversion:5 -target:exe -optimize+ -out:"' + $exe + '" "' + $source + '" "' + $wireCopy + '" "' + $testCopy + '" "' + $iterator + '"') $compileOut $compileErr $dir
+        $scheduler = Join-Path $project 'src/EtgMultiplayerWorkScheduler.cs'
+        $compile = Start-Bound $csc ('-nologo -langversion:5 -target:exe -optimize+ -out:"' + $exe + '" "' + $source + '" "' + $wireCopy + '" "' + $testCopy + '" "' + $iterator + '" "' + $scheduler + '"') $compileOut $compileErr $dir
         if ($compile.ExitCode -ne 0) {
             $context = ''
             foreach ($match in [regex]::Matches((Read-Log $compileOut) + (Read-Log $compileErr), 'extracted\.cs\((\d+),')) {

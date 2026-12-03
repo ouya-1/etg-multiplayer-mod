@@ -64,7 +64,7 @@ try {
         Write-Host ("MUTATION=" + $Mutation)
     }
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
-    $names = @('NetworkProjectile', 'ProjectileRecordSize', 'projectileTrailStoppingField', 'TrapOwnerFamily', 'remoteProjectiles',
+    $names = @('NetworkProjectile', 'ProjectileRecordSize', 'TrapOwnerFamily', 'remoteProjectiles',
         'remoteProjectileIds', 'pendingProjectiles', 'removedProjectileIds', 'projectileSnapshotsReceived', 'projectileUnknownRemovals',
         'scratchPendingProjectileIds', 'scratchExpiredProjectileIds', 'scratchRemoteProjectileStates',
         'remoteProjectileTickActive', 'HandleProjectileSnapshot', 'IsProjectileSampleNewer',
@@ -85,7 +85,7 @@ try {
         # 必须抽真实实现（含 PreparedHideState 与恢复函数），不能空桩。
         'AbandonPreparedProjectile', 'AbandonPreparedHideState', 'RestorePreparedHideColliders',
         'RestorePreparedHideRenderers', 'PreparedHideState', 'preparedHideStates')
-    $optional = @('pendingProjectileOrder', 'ComparePendingProjectiles')
+    $optional = @('pendingProjectileOrder', 'ComparePendingProjectiles', 'projectileTrailStoppingField')
     # Pulled from src/EtgMultiplayerProjectilePooling.cs: the borrow, the retired-identity
     # cleanup, the disabled-component tracking/restore and the pool return, compiled
     # unchanged beside the main members.

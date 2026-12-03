@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         private const byte MsgBossAssembly = 0x75;
         private const byte MsgBossAssemblyAck = 0x76;
         private const int BossAssemblyPacketSize = 128;
+        private const float BossBoardingTimeout = 7f;
         private readonly Dictionary<int, BossAssembly> bossAssemblies = new Dictionary<int, BossAssembly>();
         // `TickBossAssemblies` walks a snapshot of that map on every frame; the
         // snapshot is reused instead of being copied each tick.
@@ -24,14 +25,6 @@ namespace EtgMultiplayer
         private int localBossBoardingKey;
         private long bossBoardingsApplied;
         private long bossAssemblyIntrosStarted;
-        private static readonly System.Reflection.FieldInfo BossAssemblyIntroRoom =
-            AccessTools.Field(typeof(GenericIntroDoer), "m_room");
-        private static readonly System.Reflection.FieldInfo BossTwinIntroInitialized =
-            AccessTools.Field(typeof(BulletBrosIntroDoer), "m_initialized");
-        private static readonly System.Reflection.FieldInfo DraGunRoomField =
-            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room");
-        private static readonly System.Reflection.FieldInfo DraGunControllerField =
-            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_dragunController");
 
         private sealed class BossAssembly
         {
@@ -51,6 +44,8 @@ namespace EtgMultiplayer
             public uint token;
             public uint localToken;
             public float nextAck;
+            public float boardingDeadline;
+            public bool introPending;
             public readonly Vector2[] landing = new Vector2[4];
             public readonly Guid[] identities = new Guid[4];
         }
@@ -110,16 +105,16 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin p = Instance;
             if (p == null || !p.sessionStarted || !p.IsClient || __instance == null || __instance.DraGunKilled) return;
-            RoomHandler room = DraGunRoomField.GetValue(__instance) as RoomHandler;
+            RoomHandler room = __instance.m_room;
             if (room == null) return;
-            DraGunController ctrl = DraGunControllerField.GetValue(__instance) as DraGunController;
+            DraGunController ctrl = __instance.m_dragunController;
             if (ctrl == null)
             {
                 List<DraGunController> controllers = room.GetComponentsAbsoluteInRoom<DraGunController>();
                 if (controllers != null && controllers.Count > 0)
                 {
                     ctrl = controllers[0];
-                    DraGunControllerField.SetValue(__instance, ctrl);
+                    __instance.m_dragunController = ctrl;
                 }
             }
             if (ctrl != null && !ctrl.HasDoneIntro && (p.clientBossIntro || p.bossCombatViewLeaseApplied || p.HasActiveBossFrameInRoom(room)))
@@ -155,21 +150,19 @@ namespace EtgMultiplayer
         {
             yield return null;
             if (placeable == null) yield break;
-            RoomHandler room = (RoomHandler)AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room").GetValue(placeable);
+            RoomHandler room = placeable.m_room;
             while (room == null && placeable != null)
             {
                 yield return null;
-                room = (RoomHandler)AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room").GetValue(placeable);
+                room = placeable.m_room;
             }
             if (placeable == null) yield break;
             List<DraGunController> controllers = room.GetComponentsAbsoluteInRoom<DraGunController>();
             // Native Update already rebinds a missing controller. Start must still
             // initialize the bridge/bounds when the authoritative boss has not arrived.
-            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_dragunController")
-                .SetValue(placeable, controllers.Count == 0 ? null : controllers[0]);
-            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_deathBridge")
-                .SetValue(placeable, placeable.GetComponentInChildren<MovingPlatform>());
-            AccessTools.Method(typeof(DraGunRoomPlaceable), "FindPitBounds").Invoke(placeable, null);
+            placeable.m_dragunController = controllers.Count == 0 ? null : controllers[0];
+            placeable.m_deathBridge = placeable.GetComponentInChildren<MovingPlatform>();
+            placeable.FindPitBounds();
         }
 
         private BossAssembly GetBossAssembly(RoomHandler room)
@@ -247,7 +240,8 @@ namespace EtgMultiplayer
             // Clients read native intro metadata but never execute its gameplay/camera
             // lifecycle. Room-owned intros are not beneath a quarantined replica actor.
             if (plugin.IsClient) return false;
-            return !plugin.BossAssemblyHolding(BossIntroRoom(__instance));
+            BossAssembly gate = plugin.GetBossAssembly(BossIntroRoom(__instance));
+            return gate == null || (gate.phase == 2 && !gate.introPending);
         }
 
         private static RoomHandler BossIntroRoom(Component intro)
@@ -256,15 +250,8 @@ namespace EtgMultiplayer
             AIActor actor = intro.GetComponent<AIActor>();
             if (actor != null) return actor.ParentRoom;
             GenericIntroDoer generic = intro as GenericIntroDoer;
-            return generic != null ? (RoomHandler)BossAssemblyIntroRoom.GetValue(generic) : null;
+            return generic != null ? generic.m_room : null;
         }
-
-        private static readonly System.Reflection.FieldInfo HeliBehaviorTimerField =
-            AccessTools.Field(typeof(HelicopterSeekTargetBehavior), "m_timer");
-        private static readonly System.Reflection.FieldInfo HeliBehaviorIsMovingField =
-            AccessTools.Field(typeof(HelicopterSeekTargetBehavior), "m_isMoving");
-        private static readonly System.Reflection.FieldInfo HeliBehaviorDeltaTimeField =
-            AccessTools.Field(typeof(BehaviorBase), "m_deltaTime");
 
         public static bool HelicopterSeekTargetUpdatePrefix(HelicopterSeekTargetBehavior __instance,
             ref BehaviorResult __result, AIActor ___m_aiActor)
@@ -306,11 +293,9 @@ namespace EtgMultiplayer
                 }
             }
 
-            object dtObj = HeliBehaviorDeltaTimeField != null ? HeliBehaviorDeltaTimeField.GetValue(__instance) : null;
-            float dt = dtObj is float ? (float)dtObj : BraveTime.DeltaTime;
-            object tObj = HeliBehaviorTimerField != null ? HeliBehaviorTimerField.GetValue(__instance) : null;
-            float timer = tObj is float ? (float)tObj + dt : dt;
-            if (HeliBehaviorTimerField != null) HeliBehaviorTimerField.SetValue(__instance, timer);
+            float dt = __instance.m_deltaTime;
+            float timer = __instance.m_timer + dt;
+            __instance.m_timer = timer;
 
             Vector2 unitBottomLeft = bossRoom.area.UnitBottomLeft;
             float localOffsetY = Mathf.Max(0f, maxTargetY - unitBottomLeft.y);
@@ -327,7 +312,7 @@ namespace EtgMultiplayer
                 if (__instance.MaxSpeed >= 0f && vel.magnitude > __instance.MaxSpeed)
                     vel = __instance.MaxSpeed * vel.normalized;
             }
-            if (HeliBehaviorIsMovingField != null) HeliBehaviorIsMovingField.SetValue(__instance, true);
+            __instance.m_isMoving = true;
             ___m_aiActor.OverridePathVelocity = vel;
             __result = BehaviorResult.Continue;
             return false;
@@ -357,8 +342,7 @@ namespace EtgMultiplayer
                 // #9: If a client already engaged/damaged Agunim on R&G Dept (4.5 floor)
                 // before the host walked in, do not keep the boss frozen indefinitely.
                 GenericIntroDoer genIntro = ___m_aiActor.GetComponent<GenericIntroDoer>();
-                bool genRunning = genIntro != null && GenericIntroIsRunningField != null
-                    && (bool)GenericIntroIsRunningField.GetValue(genIntro);
+                bool genRunning = genIntro != null && genIntro.m_isRunning;
                 bool walkedIn = genIntro != null && GenericIntroWalkInField != null
                     && (bool)GenericIntroWalkInField.GetValue(genIntro);
                 if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth()
@@ -533,6 +517,7 @@ namespace EtgMultiplayer
             gate.meeting = meeting; gate.present = packet[6]; gate.required = packet[28];
             gate.mask = mask; gate.acknowledgements = packet[30];
             for (int slot = 0; slot < 4; slot++) { gate.landing[slot] = landing[slot]; gate.identities[slot] = identities[slot]; }
+            if (phase == 2) ReleaseBossBoarding(gate);
         }
 
         private bool BossArrivalMatches(BossAssembly gate, int slot)
@@ -549,18 +534,24 @@ namespace EtgMultiplayer
 
         private void ApplyBossBoarding(BossAssembly gate)
         {
+            if (gate.phase == 2) ReleaseBossBoarding(gate);
             int slot = IsClient ? mySlot : 0;
             if (gate.token == 0 || (gate.mask & (1 << slot)) == 0 || gate.identities[slot] != participantId
-                || gate.room == null || localDowned || !LocalVitalsReady()) return;
+                || gate.room == null || localDowned || ClientRecoveryBlocked || !LocalVitalsReady()) return;
             if (gate.localToken != gate.token)
             {
+                if (gate.phase == 2 && localBossBoardingKey != 0) return;
                 Vector2 landing = gate.landing[slot];
                 DungeonData data = GameManager.Instance.Dungeon.data;
                 IntVector2 cell = landing.ToIntVector2(VectorConversions.Floor);
                 if (!data.CheckInBoundsAndValid(cell) || data[cell].type != CellType.FLOOR
                     || data.GetAbsoluteRoomFromPosition(cell) != gate.room) return;
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
-                player.SetInputOverride("etgm-boss-assembly");
+                if (gate.phase == 1)
+                {
+                    localBossBoardingKey = gate.key;
+                    player.SetInputOverride("etgm-boss-assembly");
+                }
                 applyingBossBoarding = true;
                 try { player.WarpToPoint(landing, false, true); }
                 finally { applyingBossBoarding = false; }
@@ -586,20 +577,9 @@ namespace EtgMultiplayer
                     camera.transform.position = new Vector3(landing.x, landing.y, at.z);
                 }
                 gate.localToken = gate.token;
-                localBossBoardingKey = gate.key;
                 bossBoardingsApplied++;
             }
-            if (gate.phase == 2)
-            {
-                // Completed rooms keep ticking during Boss Rush; only the current
-                // boarding owner may release the shared native input override.
-                if (localBossBoardingKey == gate.key)
-                {
-                    GameManager.Instance.PrimaryPlayer.ClearInputOverride("etgm-boss-assembly");
-                    localBossBoardingKey = 0;
-                }
-                return;
-            }
+            if (gate.phase == 2) return;
             if (!BossArrivalMatches(gate, slot)) return;
             if (!IsClient) { gate.acknowledgements |= 1; return; }
             if (Time.unscaledTime < gate.nextAck) return;
@@ -609,6 +589,27 @@ namespace EtgMultiplayer
             SendWorldPacket(ack, manualPeer);
         }
 
+        private void ReleaseBossBoarding(BossAssembly gate)
+        {
+            if (localBossBoardingKey == gate.key)
+            {
+                localBossBoardingKey = 0;
+                if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
+                    GameManager.Instance.PrimaryPlayer.ClearInputOverride("etgm-boss-assembly");
+            }
+        }
+
+        private bool BossBoardingSlotEligible(BossAssembly gate, int slot)
+        {
+            if ((gate.mask & (1 << slot)) == 0 || IsCoopDown(slot)) return false;
+            if (slot == 0) return gate.identities[0] == participantId && !localDowned && LocalVitalsReady();
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot == slot && peer.participantId == gate.identities[slot]
+                    && peer.lastRx < PeerTimeout && !peer.recoveryRequired && !peer.hostResumeRequired
+                    && !peer.transportRecoveryPending) return true;
+            return false;
+        }
+
         private void HandleBossAssemblyAck(byte[] packet, PeerHandle source)
         {
             Peer peer; BossAssembly gate;
@@ -616,7 +617,7 @@ namespace EtgMultiplayer
                 || !bossAssemblies.TryGetValue(BitConverter.ToInt32(packet, 8), out gate) || gate.phase != 1
                 || gate.token != BitConverter.ToUInt32(packet, 12)) return;
             int slot = peer.assignedSlot;
-            if ((gate.mask & (1 << slot)) != 0 && gate.identities[slot] == peer.participantId && BossArrivalMatches(gate, slot))
+            if (gate.identities[slot] == peer.participantId && BossBoardingSlotEligible(gate, slot) && BossArrivalMatches(gate, slot))
                 gate.acknowledgements |= (byte)(1 << slot);
         }
 
@@ -638,7 +639,7 @@ namespace EtgMultiplayer
                 }
                 BulletBrosIntroDoer twins = actor.GetComponent<BulletBrosIntroDoer>();
                 if (twins != null && (!twins.enabled || !twins.gameObject.activeInHierarchy
-                    || BossTwinIntroInitialized == null || !(bool)BossTwinIntroInitialized.GetValue(twins)))
+                    || !twins.m_initialized))
                     twinsReady = false;
             }
             if (!twinsReady) return null;
@@ -671,9 +672,8 @@ namespace EtgMultiplayer
             Component intro = FindAssembledBossIntro(gate.room);
             if (intro == null) return;
             gate.selectedIntro = intro;
-            gate.phase = 2;
-            ApplyBossBoarding(gate);
-            BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
+            gate.introPending = false;
+            if (gate.phase == 1) CommitBossBoarding(gate);
             GatlingGullIntroDoer gull = intro as GatlingGullIntroDoer;
             if (gull != null) gull.TriggerSequence(GameManager.Instance.PrimaryPlayer);
             else ((GenericIntroDoer)intro).TriggerSequence(GameManager.Instance.PrimaryPlayer);
@@ -685,6 +685,29 @@ namespace EtgMultiplayer
             bossAssemblyIntrosStarted++;
             LogBoth("Boss assembly committed: " + gate.room.GetRoomName() + " token=" + gate.token
                 + " intro=" + intro.name + " actor=" + (intro.GetComponent<AIActor>() != null));
+        }
+
+        private void CommitBossBoarding(BossAssembly gate)
+        {
+            gate.phase = 2;
+            ReleaseBossBoarding(gate);
+            BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
+        }
+
+        private void TickBossBoardingCommit(BossAssembly gate, bool canStartIntro)
+        {
+            if (gate.phase != 1) return;
+            bool timedOut = Time.unscaledTime >= gate.boardingDeadline;
+            if (canStartIntro && BossBoardingSlotEligible(gate, 0))
+            {
+                byte required = 0;
+                for (int slot = 0; slot <= MaxPeers; slot++)
+                    if (BossBoardingSlotEligible(gate, slot)) required |= (byte)(1 << slot);
+                if (timedOut || (gate.acknowledgements & required) == required) StartAssembledBossIntro(gate);
+            }
+            if (!timedOut || gate.phase != 1) return;
+            gate.introPending = true;
+            CommitBossBoarding(gate);
         }
 
         private static GenericIntroDoer FindRoomBossPresentationIntro(RoomHandler room)
@@ -713,7 +736,13 @@ namespace EtgMultiplayer
 
         private void TickBossAssemblies(float dt)
         {
-            if (!sessionStarted || !CanCreateEnemyDummies() || settlementPending || settlementFinalized) return;
+            if (!sessionStarted || settlementPending || settlementFinalized) return;
+            if (!CanCreateEnemyDummies())
+            {
+                if (!IsClient)
+                    foreach (BossAssembly gate in bossAssemblies.Values) TickBossBoardingCommit(gate, false);
+                return;
+            }
             GameManager gm = GameManager.Instance;
             foreach (RoomHandler room in gm.Dungeon.data.rooms)
             {
@@ -740,6 +769,7 @@ namespace EtgMultiplayer
                     if (!IsClient && !gm.IsPaused && EvaluateBossAssembly(gate) && PrepareBossLanding(gate))
                     {
                         gate.phase = 1; gate.token = ++nextBossBoardingToken;
+                        gate.boardingDeadline = Time.unscaledTime + BossBoardingTimeout;
                         BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
                     }
                 }
@@ -756,12 +786,12 @@ namespace EtgMultiplayer
                             + " at=" + boarded.transform.position.x.ToString("F2")
                             + "," + boarded.transform.position.y.ToString("F2"));
                 }
-                if (!IsClient && gate.phase == 1)
+                if (!IsClient)
                 {
-                    byte required = 0;
-                    for (int slot = 0; slot < 4; slot++)
-                        if ((gate.mask & (1 << slot)) != 0 && CoopSlotConnected(slot)) required |= (byte)(1 << slot);
-                    if (required != 0 && (gate.acknowledgements & required) == required) StartAssembledBossIntro(gate);
+                    bool canStartIntro = !gm.IsPaused && gm.PrimaryPlayer.CurrentRoom == gate.room;
+                    if (gate.introPending && canStartIntro && BossBoardingSlotEligible(gate, 0))
+                        StartAssembledBossIntro(gate);
+                    TickBossBoardingCommit(gate, canStartIntro);
                 }
                 if (!IsClient && publish) BroadcastWorldPacket(BuildBossAssemblyPacket(gate));
             }

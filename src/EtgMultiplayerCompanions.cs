@@ -445,6 +445,8 @@ namespace EtgMultiplayer
             public bool hasDefinition;
             public float nextBuildAt;
             public GameObject go;
+            public Renderer[] renderers;
+            public Renderer[] luteRenderers;
             public tk2dBaseSprite sprite;
             public List<MonoBehaviour> babyAnimations;
             public tk2dSpriteAnimationClip[] clips;
@@ -1719,6 +1721,7 @@ namespace EtgMultiplayer
                 sprite.SetSprite(collection, proxy.hoverSpriteId);
                 sprite.PlaceAtLocalPositionByAnchor(Vector3.zero, tk2dBaseSprite.Anchor.MiddleCenter);
                 proxy.go = go;
+                proxy.renderers = go.GetComponentsInChildren<Renderer>(true);
                 proxy.sprite = sprite;
                 proxy.clips = null;
                 proxy.clip = null;
@@ -1729,6 +1732,7 @@ namespace EtgMultiplayer
             {
                 if (go != null) UnityEngine.Object.Destroy(go);
                 proxy.go = null;
+                proxy.renderers = null;
                 proxy.sprite = null;
                 companionHoverResourceMissing++;
                 proxy.nextBuildAt = Time.unscaledTime + 1f;
@@ -2017,6 +2021,7 @@ namespace EtgMultiplayer
                 try { go.SetActive(true); }
                 finally { spawningDummy = previousSpawningDummy; }
             }
+            proxy.renderers = go.GetComponentsInChildren<Renderer>(true);
             SetCompanionProxyVisible(proxy, proxy.visible);
             companionSpawned++;
             companionLastEvent = "rebuild slot=" + proxy.slot + " key=" + proxy.key
@@ -2104,8 +2109,15 @@ namespace EtgMultiplayer
         {
             proxy.visible = visible;
             if (proxy.go == null) return;
-            Renderer[] renderers = proxy.go.GetComponentsInChildren<Renderer>(true);
-            for (int i = 0; i < renderers.Length; i++) renderers[i].enabled = visible;
+            SetCompanionRendererVisibility(proxy.renderers, visible);
+            SetCompanionRendererVisibility(proxy.luteRenderers, visible);
+        }
+
+        private static void SetCompanionRendererVisibility(Renderer[] renderers, bool visible)
+        {
+            if (renderers == null) return;
+            for (int i = 0; i < renderers.Length; i++)
+                if (renderers[i] != null) renderers[i].enabled = visible;
         }
 
         private void DestroyCompanionProxy(Dictionary<uint, CompanionProxy> map, uint key, CompanionProxy proxy,
@@ -2119,6 +2131,8 @@ namespace EtgMultiplayer
                 companionDestroyed++;
             }
             proxy.go = null;
+            proxy.renderers = null;
+            proxy.luteRenderers = null;
             proxy.sprite = null;
             proxy.babyAnimations = null;
             proxy.luteVfx = null;
@@ -2313,11 +2327,12 @@ namespace EtgMultiplayer
                         buffSprite.transform.position = new Vector3(centerPosition.x, centerPosition.y + 1.25f, 0f);
                     }
                     proxy.luteVfx.transform.parent = proxy.go.transform;
+                    proxy.luteRenderers = proxy.luteVfx.GetComponentsInChildren<Renderer>(true);
                     if (!orbital)
                     {
                         buffSprite.HeightOffGround = 0.2f;
                     }
-                    buffSprite.renderer.enabled = proxy.visible;
+                    SetCompanionRendererVisibility(proxy.luteRenderers, proxy.visible);
                     if (!orbital)
                     {
                         proxy.sprite.AttachRenderer(buffSprite);
@@ -2327,6 +2342,7 @@ namespace EtgMultiplayer
                 {
                     UnityEngine.Object.Destroy(proxy.luteVfx);
                     proxy.luteVfx = null;
+                    proxy.luteRenderers = null;
                 }
                 proxy.sprite.UpdateZDepth();
                 if (orbital && proxy.luteVfx != null)

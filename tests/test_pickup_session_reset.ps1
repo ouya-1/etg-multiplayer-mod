@@ -8,12 +8,21 @@ $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
 }
 $null = New-Item -ItemType Directory -Path $out
 $text = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerPickups.cs'))
-$source = 'using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
-foreach ($name in @('ClearPickupState', 'ResetPickupSession')) {
-    $matches = [regex]::Matches($text, '(?ms)^        private void ' + $name + '\(\)\r?\n        \{.*?^        \}')
+$source = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
+$source += [regex]::Match($text, '(?m)^        private readonly List<NetPickup> scratchPickupSnapshot = [^;]+;').Value
+foreach ($name in @('QueuePickupOutcome', 'ClearFloorPickupAcquisitions', 'ClearDeferredPickupOutcomes', 'ClearPickupState', 'ResetPickupSession')) {
+    $matches = [regex]::Matches($text, '(?ms)^        private void ' + $name + '\([^)]*\)\r?\n        \{.*?^        \}')
     if ($matches.Count -ne 1) { throw "Method extraction mismatch: $name" }
     $source += $matches[0].Value
 }
+foreach ($name in @('PickupOutcomeCapacity', 'PickupOutcomeRecoveryInterval', 'DropReceiptWindowSize')) {
+    $matches = [regex]::Matches($text, '(?m)^        private const \w+ ' + $name + ' = [^;]+;')
+    if ($matches.Count -ne 1) { throw "Field extraction mismatch: $name" }
+    $source += $matches[0].Value
+}
+$window = [regex]::Match($text, '(?ms)^        private sealed class DropReceiptWindow\r?\n        \{.*?^        \}')
+if (!$window.Success) { throw 'Missing drop receipt window' }
+$source += $window.Value
 $source += '}}'
 $generated = Join-Path $out 'PickupSessionResetProduct.cs'
 [IO.File]::WriteAllText($generated, $source)

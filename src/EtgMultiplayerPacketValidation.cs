@@ -142,6 +142,9 @@ namespace EtgMultiplayer
                 case MsgCoinBaseline:
                     valid = CoinBaselineWire.ValidateSlice(new PacketSlice(data, offset, length));
                     return true;
+                case PersonalCoinRules.MsgCoinPersonalCredit:
+                    valid = PersonalCoinRules.IsValidSlice(data, offset, length, ProtocolRevision);
+                    return true;
                 case MapTeleportWire.MsgMapTeleportRequest:
                     valid = MapTeleportWire.IsRequestSlice(new PacketSlice(data, offset, length), ProtocolRevision);
                     return true;

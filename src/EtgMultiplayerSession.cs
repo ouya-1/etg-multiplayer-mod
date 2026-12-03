@@ -209,6 +209,7 @@ namespace EtgMultiplayer
                     connection.playerShotShell = data[46] != 0;
                     connection.stablePoof = data[47] != 0;
                     bool firstSlotAssignment = mySlot == 0;
+                    bool sessionChanged = false, bindingChanged = false;
                     if (data.Length >= PacketSize + 20)
                     {
                         // protocol 18: the host names the wire session and the
@@ -216,9 +217,9 @@ namespace EtgMultiplayer
                         // real incarnation change, not a cosmetic refresh.
                         Guid announcedSession = ReadParticipantId(data, 24);
                         uint announcedBinding = BitConverter.ToUInt32(data, 40);
-                        bool sessionChanged = AcceptWireSession(announcedSession);
+                        sessionChanged = AcceptWireSession(announcedSession);
                         if (sessionChanged) clientTeamEntryGranted = false;
-                        bool bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
+                        bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
                         if (firstSlotAssignment || sessionChanged || bindingChanged)
                             ResetRatMazeRecoveryBaseline();
                         if (bindingChanged)
@@ -247,6 +248,8 @@ namespace EtgMultiplayer
                     if (data[6] == 1 && !clientHostResumeRequired
                         && (!sessionStarted || clientRecoveryCompletedEpoch != sessionEpoch))
                         clientRecoveryRequired = true;
+                    if (sessionChanged || bindingChanged || mySlot != data[5])
+                        ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged);
                     if (mySlot != data[5])
                     {
                         mySlot = data[5];
@@ -1133,6 +1136,8 @@ namespace EtgMultiplayer
             {
                 if (gunSoulReset != null) BeginGunSoulWorldRecovery();
                 pendingDrillRoomEvents.Clear();
+                ClearBossAssemblies();
+                ClearPastScene();
                 ClearPingSnapshot();
                 ClearPlayerShotState();
                 ClearCoopPastDuel();
@@ -1338,6 +1343,7 @@ namespace EtgMultiplayer
             if (identity != Guid.Empty) participants.Remove(identity);
             if (slot > 0)
             {
+                RetireActiveItemAnswersForRebind(slot, Guid.Empty);
                 ResetHeartStorageSlot((byte)slot);
                 InvalidatePingSlot(slot);
                 statsSlotOwners.Remove(slot);
@@ -1352,11 +1358,14 @@ namespace EtgMultiplayer
             }
             hitHistories.Remove(seat);
             if (identity != Guid.Empty)
+            {
+                pickupOutcomeCapacityBlocked = false;
                 foreach (PickupOutcome outcome in pickupOutcomes.Values)
                 {
                     outcome.beneficiaries.Remove(identity);
                     outcome.acknowledged.Remove(identity);
                 }
+            }
             peerSeatsReleased++;
             LogBoth("Departed seat released (" + reason + "): identity=" + identity.ToString("N")
                 + " slot=" + slot + " participants=" + participants.Count

@@ -51,8 +51,22 @@ foreach ($name in @('EnemyState','EnemySample')) {
     $parts += Block $mod "(?m)^        private sealed class $name\s*\{"
 }
 $parts += Block $world '(?m)^        private sealed class PendingEnemyPose\s*\{'
+$parts += Block $world '(?m)^        private void ParseDeathRecords\([^)]*\)\s*\{'
+$combatSource = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerCombat.cs') -Raw
+$parts += Block $combatSource '(?m)^        private void ConfigureEnemyHitCollider\([^)]*\)\s*\{'
+$transmogrify = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerEnemyTransmogrify.cs') -Raw
+$swap = Block $transmogrify '(?m)^        private void SwapOrMaterializeTransmogrifiedReplica\([^)]*\)\s*\{'
+if (!$swap.Contains('ConfigureEnemyHitCollider(existing);') -or !$swap.Contains('ConfigureEnemyHitCollider(st);') -or
+    !$swap.Contains('st.clientTerminal = pendingDeathDescriptors.ContainsKey(newEntityId);') -or
+    $swap.IndexOf('st.clientTerminal =') -ge $swap.IndexOf('ApplyPendingEnemyPoseAfterSpawn(')) {
+    throw 'Both transmogrify paths must preserve terminal collision state and prime it before pending pose adoption.'
+}
+$deathProfiles = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerEnemyDeathProfiles.cs') -Raw
+$parts += Block $deathProfiles '(?m)^    internal struct EnemyDeathDescriptor\s*\{'
+$deathConstants = [regex]::Matches($deathProfiles, '(?m)^        public const \w+ \w+ = [^;]+;').Value
+$parts += 'private static class EnemyDeathProfiles {' + ($deathConstants -join "`n") + '}'
 foreach ($name in @('ApplyEnemyPresence','GetEnemySample','IsEnemySampleNewer','HandleEnemySnap',
-    'ApplyEnemySnapSample','ApplyPendingEnemyPoseAfterSpawn')) {
+    'ApplyEnemySnapSample','ApplyPendingEnemyPoseAfterSpawn','ApplyEnemyTerminal')) {
     $parts += Block $mod "(?m)^        private (?:static )?\w+ $name\([^)]*\)\s*\{"
 }
 $flags = [regex]::Matches($mod, '(?m)^        private const byte EnemySnap(?:Flag\w+|DefinedFlags)\s*=[^;]+;')
@@ -61,13 +75,17 @@ $parts += @($flags | ForEach-Object { $_.Value })
 $recordSize = [regex]::Match($mod, '(?m)^        private const int EnemySnapshotRecordSize\s*=[^;]+;')
 if (-not $recordSize.Success) { throw 'Missing current snapshot record size.' }
 $parts += $recordSize.Value
-$gunSource = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs') -Raw
-$gunType = Block $gunSource '(?m)^    public struct EnemyGunPose\s*\{'
-$encoder = [regex]::Match($mod, '(?s)                bool inactive = !a\.gameObject\.activeInHierarchy;.*?pkt\[off \+ 6\] = .*?;')
+$encoder = [regex]::Match($mod, '(?s)                bool inactive = !a\.gameObject\.activeInHierarchy;.*?byte snapFlags = .*?;')
 if (-not $encoder.Success) { throw 'Missing actual host encoder.' }
 $tick = Block $mod '(?m)^        private void TickEnemyGhosts\(float dt\)'
 if ($tick -notmatch 'if \(st.lastPacket < -50f\) continue;[^\r\n]*\r?\n\s*ApplyEnemyPresence\(st\);') {
     throw 'Tick must repair presence after the first-snapshot guard.'
+}
+$terminal = Block $mod '(?m)^        private void HandleEnemyRemove\(byte\[\] data\)'
+if ($terminal.IndexOf('ApplyEnemyTerminal(state, terminalStarted);') -lt 0 -or
+    $terminal.IndexOf('ApplyEnemyTerminal(state, terminalStarted);') -gt $terminal.IndexOf('NoteClientRoomClearTerminal(') -or
+    $terminal.IndexOf('ApplyEnemyTerminal(state, terminalStarted);') -gt $terminal.IndexOf('QueueEnemyDeathVisuals(')) {
+    throw 'Removal must shut down collision before terminal cleanup and presentation routing.'
 }
 $result.tickWiringChecked = $true
 $protocol = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerProtocol.cs') -Raw
@@ -87,7 +105,6 @@ if ($filter.Count -ne $filterConditions.Count) { throw 'Missing actual combat el
 $generated = $template.Replace('/* PRODUCT */', ($parts -join "`n")).
     Replace('/* ENCODER */', $encoder.Value).
     Replace('/* COMBAT FILTER */', ($filter -join ' || '))
-$generated = $generated.Replace('public sealed class Tests', $gunType + "`npublic sealed class Tests")
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 function Run-Case([string]$name, [string]$source, [string]$expected = '') {
     $file = Join-Path $out "$name.cs"; $exe = Join-Path $out "$name.exe"
@@ -96,7 +113,9 @@ function Run-Case([string]$name, [string]$source, [string]$expected = '') {
     $case = [ordered]@{ name = $name; compileExit = $null; exitCode = $null; expectedFailure = $expected; output = @() }
     $cases.Add($case)
     $source | Set-Content -LiteralPath $file -Encoding utf8BOM
-    $compile = & $compiler /nologo /utf8output /langversion:5 "/out:$exe" $file (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1
+    $dependencies = @('EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerEnemySnapWire.cs', 'EtgMultiplayerEnemyGunPoseWire.cs') |
+        ForEach-Object { Join-Path $project "src/$_" }
+    $compile = & $compiler /nologo /utf8output /langversion:5 "/out:$exe" $file @dependencies 2>&1
     $case.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.txt") -Encoding utf8NoBOM
     if ($case.compileExit -ne 0) { throw "Compile failed $name : $compile" }
@@ -115,9 +134,13 @@ if (-not $SkipMutations) {
     $mutations = @(
         @('encode','a.IsGone ? EnemySnapFlagGone : 0','0','encoder preserves independent authority bits'),
         @('decode','s.gone = (flags & EnemySnapFlagGone) != 0;','s.gone = false;','live presence round trip'),
-        @('live','state.gone = sample.gone;','state.gone = false;','live presence round trip'),
+        @('live','state.gone = state.clientTerminal || sample.gone;','state.gone = false;','live presence round trip'),
         @('pending','pose.gone = s.gone;','pose.gone = false;','pending pose carries gone'),
-        @('adopt','state.gone = pose.gone;','state.gone = false;','late spawn adopts native presence'),
+        @('adopt','state.gone = state.clientTerminal || pose.gone;','state.gone = false;','late spawn adopts native presence'),
+        @('terminal-descriptor','if (!graced && enemyStates.TryGetValue(id, out state)) ApplyEnemyTerminal(state, terminalStarted);','','descriptor immediately stops gameplay and collision'),
+        @('terminal-pose','state.hittable = !state.clientTerminal && sample.hittable;','state.hittable = sample.hittable;','newer pose preserves terminal shutdown and visual sample'),
+        @('terminal-swap','state.clientTerminal || pendingDeathDescriptors.ContainsKey(state.wireId)','pendingDeathDescriptors.ContainsKey(state.wireId)','transmogrified actor inherits the terminal latch after descriptor expiry'),
+        @('terminal-pending','state.clientTerminal || pendingDeathDescriptors.ContainsKey(state.wireId)','state.clientTerminal','pending pose cannot arm a terminal spawn'),
         @('apply','state.actor.IsGone = state.gone;','state.actor.IsGone = false;','live presence round trip'),
         @('conflate','state.actor.IsGone = state.gone;','state.actor.IsGone = !state.hittable;','live presence round trip'),
         @('client','!IsClient || state == null','state == null','host state is never overwritten'),

@@ -520,19 +520,21 @@ namespace EtgMultiplayer
     // receiver reports a terminal state.
     public sealed class ReliableTransactionSender
     {
+        private const int MaxRetryBackoffShift = 5;
+
         private struct Outgoing
         {
             public ulong Seq;
             public TransactionKey Key;
             public uint PayloadHash;
             public byte State;
-            public float FirstSentAt;
+            public float LastScheduledAt;
+            public int RetryBackoffShift;
             public int Sends;
             // P2-7 (H6): the receiver acknowledged a NON-terminal state (Accepted/Executing).
             // That means it has the request and is working on it - re-sending it just gets a
             // `Duplicate` (the receiver answers Accepted slots with Duplicate) which maps back
-            // to a non-terminal state, so the entry could never reach a terminal ACK while its
-            // retransmit timer (based on the unchanged FirstSentAt) kept firing.  An accepted
+            // to a non-terminal state while the receiver is still working. An accepted
             // entry therefore stops being a retransmit candidate; it stays in the outbox only
             // so a later terminal ACK can still release it.
             public bool Accepted;
@@ -596,7 +598,7 @@ namespace EtgMultiplayer
             entry.Key = key;
             entry.PayloadHash = payloadHash;
             entry.State = TxnState.Pending;
-            entry.FirstSentAt = now;
+            entry.LastScheduledAt = now;
             entry.Sends = 0;
             outbox.Add(entry);
             seqByKey[key] = nextSeq;
@@ -605,18 +607,22 @@ namespace EtgMultiplayer
             return entry.Seq;
         }
 
-        public int RetransmitsDue(float now, float timeoutSeconds, float[] outSeqs, int max)
+        public int RetransmitsDue(float now, float timeoutSeconds, ulong[] outSeqs, int max)
         {
             int count = 0;
-            for (int i = 0; i < outbox.Count && count < max; i++)
+            int limit = Math.Min(max, outSeqs.Length);
+            for (int i = 0; i < outbox.Count && count < limit; i++)
             {
                 Outgoing entry = outbox[i];
                 // P2-7 (H6): an accepted-but-not-terminal entry is not a retransmit
                 // candidate - the peer already has it.
                 if (entry.Accepted) continue;
-                if (now - entry.FirstSentAt < timeoutSeconds) continue;
-                if (count < outSeqs.Length) outSeqs[count] = entry.Seq;
-                count++;
+                float interval = timeoutSeconds * (1 << entry.RetryBackoffShift);
+                if (now - entry.LastScheduledAt < interval) continue;
+                outSeqs[count++] = entry.Seq;
+                entry.LastScheduledAt = now;
+                if (entry.RetryBackoffShift < MaxRetryBackoffShift) entry.RetryBackoffShift++;
+                outbox[i] = entry;
             }
             return count;
         }

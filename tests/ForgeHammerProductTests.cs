@@ -125,6 +125,7 @@ public static class StringTableManager { public static string GetEnemiesString(s
 public class GameManager
 {
     public static GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return Instance != null; } }
     public bool IsLoadingLevel;
     public Dungeon Dungeon = new Dungeon();
     public PlayerController PrimaryPlayer = new PlayerController();
@@ -216,13 +217,13 @@ public class tk2dSpriteAnimator
 }
 public class ForgeHammerController
 {
-    private enum HammerState { InitialDelay, PreSwing, Swing, Grounded, UpSwing, Gone }
-    private HammerState m_state = HammerState.Gone;
-    private RoomHandler m_room;
-    private bool m_isActive, m_attackIsLeft;
-    private float m_timer, m_additionalTrackTimer;
-    private Vector2 m_targetOffset;
-    private string m_inAnim, m_outAnim;
+    public enum HammerState { InitialDelay, PreSwing, Swing, Grounded, UpSwing, Gone }
+    public HammerState m_state = HammerState.Gone;
+    public RoomHandler m_room;
+    public bool m_isActive, m_attackIsLeft;
+    public float m_timer, m_additionalTrackTimer;
+    public Vector2 m_targetOffset;
+    public string m_inAnim, m_outAnim;
     public bool TracksPlayer = true, ForceLeft, ForceRight;
     public float LocalTimeScale = 1, FlashDurationBeforeAttack = 0.5f, KnockbackForcePlayers = 50;
     public string Hammer_Anim_In_Left = "left", Hammer_Anim_In_Right = "right", Hammer_Anim_Out_Left = "out-left", Hammer_Anim_Out_Right = "out-right";
@@ -249,12 +250,12 @@ public class ForgeHammerController
     public void Update() { }
     public void BeginState(HammerStateUnused state) { }
     public enum HammerStateUnused { None }
-    private void UpdateState(HammerState state) { NativeUpdates++; }
-    private void OnPostRigidbodyMovement() { PostMovementCalls++; }
+    public void UpdateState(HammerState state) { NativeUpdates++; }
+    public void OnPostRigidbodyMovement() { PostMovementCalls++; }
     private void OnEntered(PlayerController player) { EnteredCalls++; Activate(); }
     public void Activate() { m_isActive = true; ActivateCalls++; }
     public void Deactivate() { m_isActive = false; DeactivateCalls++; }
-    private void ForceStop() { ForceStops++; m_state = HammerState.Gone; specRigidbody.enabled = false; }
+    public void ForceStop() { ForceStops++; m_state = HammerState.Gone; specRigidbody.enabled = false; }
     private void HandleAnimationEvent() { WorldImpacts++; }
 }
 public class Projectile { public GameObject gameObject; public bool Physics = true; public object Owner; }
@@ -297,8 +298,19 @@ namespace EtgMultiplayer
         private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
         private readonly List<byte[]> Sent = new List<byte[]>();
         private readonly List<NetworkProjectile> Shots = new List<NetworkProjectile>();
-        private bool IsLivingLocalRoomOccupant(PlayerController player) { return player.CurrentRoom != null; }
+        private bool IsLivingLocalRoomOccupant(PlayerController player) { return player != null && player.CurrentRoom != null; }
         private RoomHandler ResolveRemoteRoom(Peer peer) { return peer.Room; }
+        private bool IsPointNearDownedTeammate(Vector2 point) { return false; }
+        private bool TryCoopPosition(int slot, out Vector2 position)
+        {
+            Peer peer;
+            position = new Vector2();
+            if (!remotePlayers.TryGetValue(slot, out peer)) return false;
+            position = peer.netPos;
+            PlayerVitals vitals;
+            if (playerVitals.TryGetValue(slot, out vitals)) position += vitals.hitboxOffset;
+            return true;
+        }
         private uint SourceMillisNow() { return 12345; }
         private void BroadcastWorldPacket(byte[] packet) { Sent.Add(packet); }
         private void RegisterHostProjectile(Projectile projectile, int owner, byte kind, ushort template, byte module, byte variant)
@@ -384,7 +396,7 @@ namespace EtgMultiplayer
                     "client mirrors phase and quantized landing " + phase);
             }
             Check(!ForgeHammerUpdatePrefix(hammer) && !ForgeHammerMovementPrefix(hammer)
-                && !ForgeHammerLocalCyclePrefix(hammer) && !ForgeHammerStatePrefix(hammer, NativeForgeHammerStates.GetValue(3)),
+                && !ForgeHammerLocalCyclePrefix(hammer) && !ForgeHammerStatePrefix(hammer, ForgeHammerController.HammerState.Grounded),
                 "client rejects independent selection movement animation impact and cycle");
             Check(hammer.WorldImpacts == 0 && hammer.NativeUpdates == 0 && plugin.Shots.Count == 0,
                 "client replay does not execute native world impact or bank");
@@ -440,17 +452,17 @@ namespace EtgMultiplayer
             plugin.RegisterForgeHammer(hammer, room);
             ForgeHammerBinding binding = plugin.forgeHammers[hammer];
             hammer.Activate();
-            NativeForgeHammerState.SetValue(hammer, NativeForgeHammerStates.GetValue((int)ForgeHammerPhase.PreSwing));
-            Check(!ForgeHammerStatePrefix(hammer, NativeForgeHammerStates.GetValue(1)) && binding.TargetSlot == 2
+            hammer.m_state = ForgeHammerController.HammerState.PreSwing;
+            Check(!ForgeHammerStatePrefix(hammer, ForgeHammerController.HammerState.PreSwing) && binding.TargetSlot == 2
                 && Math.Abs(binding.TargetPosition.x - 20) < 0.001f, "host chooses actual remote room occupant not primary");
             Check(hammer.TargetAnimator.LastName == "hammer_right_target"
                 && Math.Abs(hammer.transform.position.x / 0.0625f - Math.Round(hammer.transform.position.x / 0.0625f)) < 0.001f,
                 "host native side warning and pixel quantization");
-            NativeForgeHammerState.SetValue(hammer, NativeForgeHammerStates.GetValue((int)ForgeHammerPhase.Gone));
+            hammer.m_state = ForgeHammerController.HammerState.Gone;
             Check(!ForgeHammerUpdatePrefix(hammer) && hammer.Active && hammer.NativeUpdates == 1,
                 "remote-only occupant keeps host native phase progression active");
-            NativeForgeHammerState.SetValue(hammer, NativeForgeHammerStates.GetValue((int)ForgeHammerPhase.Grounded));
-            Check(ForgeHammerStatePrefix(hammer, NativeForgeHammerStates.GetValue(3)) && binding.Impact == 1, "host native world impact remains enabled");
+            hammer.m_state = ForgeHammerController.HammerState.Grounded;
+            Check(ForgeHammerStatePrefix(hammer, ForgeHammerController.HammerState.Grounded) && binding.Impact == 1, "host native world impact remains enabled");
             Projectile prefab = new Projectile { Owner = hammer };
             GameObject prefabObject = new GameObject { projectile = prefab }; prefab.gameObject = prefabObject;
             hammer.bulletBank.Bullets.Add(new AIBulletBank.Entry { Name = "default", BulletObject = prefabObject });
@@ -482,7 +494,7 @@ namespace EtgMultiplayer
             Check(!plugin.TryCaptureForgeHammerProjectile(new AIBulletBank { Hammer = hammer }, "default", new GameObject()),
                 "only controller own serialized bank owns impact ring");
             plugin.remotePlayers[2].Room = Room(80);
-            NativeForgeHammerState.SetValue(hammer, NativeForgeHammerStates.GetValue((int)ForgeHammerPhase.Gone));
+            hammer.m_state = ForgeHammerController.HammerState.Gone;
             ForgeHammerUpdatePrefix(hammer);
             Check(!hammer.Active, "host gone room with no occupants deactivates");
             GameManager.Instance.Dungeon.tileIndices.tilesetId = GlobalDungeonData.ValidTilesets.CASTLEGEON;
@@ -492,7 +504,7 @@ namespace EtgMultiplayer
                 "other floor Challenge HammerTime not expanded");
             GameManager.Instance.Dungeon.tileIndices.tilesetId = GlobalDungeonData.ValidTilesets.FORGEGEON;
             hammer.Activate();
-            NativeForgeHammerState.SetValue(hammer, NativeForgeHammerStates.GetValue((int)ForgeHammerPhase.Swing));
+            hammer.m_state = ForgeHammerController.HammerState.Swing;
             plugin.ClearForgeHammers();
             Check(hammer.ForceStops == 1 && hammer.Phase == (int)ForgeHammerPhase.Gone
                 && !hammer.specRigidbody.enabled && ForgeHammerMovementPrefix(hammer),

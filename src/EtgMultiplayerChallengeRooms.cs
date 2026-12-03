@@ -464,8 +464,12 @@ namespace EtgMultiplayer
 
         private void TickNetworkChallengeRooms(float dt)
         {
-            if (!sessionStarted || !CanCreateEnemyDummies()) return;
-            try { TickActiveNetworkChallengeRooms(dt); }
+            if (!sessionStarted) return;
+            int mode = CaptureRecoveryChallengeMode();
+            if (mode == (int)ChallengeModeType.None && challengeRoomGroups.Count == 0
+                && (IsClient ? localNpcGunslingTarget == null : !challengeSnapshotWasActive)) return;
+            if (!CanCreateEnemyDummies()) return;
+            try { TickActiveNetworkChallengeRooms(dt, mode); }
             finally
             {
                 challengeGroupTick.Clear();
@@ -478,10 +482,10 @@ namespace EtgMultiplayer
             }
         }
 
-        private void TickActiveNetworkChallengeRooms(float dt)
+        private void TickActiveNetworkChallengeRooms(float dt, int mode)
         {
             GameManager manager = GameManager.Instance;
-            ChallengeManager root = CaptureRecoveryChallengeMode() == (int)ChallengeModeType.None
+            ChallengeManager root = mode == (int)ChallengeModeType.None
                 ? null : ChallengeManager.Instance;
             if (!IsClient && root != null && root.ChallengeMode == ChallengeModeType.GunslingKingTemporary
                 && root.GunslingTargetRoom != null
@@ -587,15 +591,33 @@ namespace EtgMultiplayer
             }
             if (!IsClient)
             {
+                if (challengeSnapshotDungeon != manager.Dungeon)
+                {
+                    challengeSnapshotDungeon = manager.Dungeon;
+                    challengeSnapshotWasActive = false;
+                    challengeSnapshotTimer = 0f;
+                }
+                if (mode != (int)ChallengeModeType.None)
+                {
+                    challengeSnapshotWasActive = true;
+                    challengeSnapshotTimer = Math.Min(challengeSnapshotTimer, 0.25f);
+                }
+                if (!challengeSnapshotWasActive) return;
                 challengeSnapshotTimer -= dt;
                 if (challengeSnapshotTimer <= 0f)
                 {
-                    challengeSnapshotTimer = 0.25f;
+                    challengeSnapshotTimer = mode == (int)ChallengeModeType.None ? 2f : 0.25f;
                     BroadcastRoomChallengeSnapshot();
                 }
+                return;
+            }
+            if (mode == (int)ChallengeModeType.None && challengeRoomGroups.Count == 0 && localNpcGunslingTarget == null)
+            {
+                challengeProfileTimer = 0f;
+                return;
             }
             challengeProfileTimer -= dt;
-            if (IsClient && challengeProfileTimer <= 0f)
+            if (challengeProfileTimer <= 0f)
             {
                 challengeProfileTimer = 0.1f;
                 PlayerController player = manager.PrimaryPlayer;
@@ -610,6 +632,9 @@ namespace EtgMultiplayer
                         localNpcGunslingTarget == null ? 0 : NetworkRoomKey(localNpcGunslingTarget.area.basePosition)), manualPeer);
             }
         }
+
+        private Dungeon challengeSnapshotDungeon;
+        private bool challengeSnapshotWasActive;
 
         private void ClearNetworkChallengeRooms()
         {

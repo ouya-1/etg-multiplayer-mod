@@ -145,7 +145,7 @@ Assert-Source $bossesText.Contains('TickClientDemonWallPlay') 'Bosses ticks clie
 Assert-Source $bossesText.Contains('ClearClientDemonWallPlay') 'Bosses clears client DemonWall state'
 Assert-Source $specialText.Contains('ClientDemonWallMovementRestrictor') 'SpecialBosses implements client DemonWall movement restrictor'
 Assert-Source $specialText.Contains('ShouldDemonWallCrushHit') 'SpecialBosses implements ShouldDemonWallCrushHit'
-Assert-Source $pastText.Contains('FogUpdateParticleSystem') 'PastScene caches DimensionFog UpdateParticleSystem'
+Assert-Source $pastText.Contains('__instance.UpdateParticleSystem()') 'PastScene calls DimensionFog UpdateParticleSystem directly'
 Assert-Source $pastText.Contains('fog.enabled = true;') 'PastScene keeps client DimensionFog enabled for particle emission'
 Assert-Source $bossesText.Contains('BossPacketFlagHostBlankLimited = 16') 'Bosses defines HostBlankLimited bit4'
 Assert-Source $bossesText.Contains('TickClientBossArenaPlay') 'Bosses ticks client DraGun/Agunim/HighPriest arena bounds'

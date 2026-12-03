@@ -54,8 +54,8 @@ public static class BraveTime
 }
 public class GoopDefinition
 {
-    public bool usesLifespan = true, eternal, CanBeFrozen, CanBeIgnited, SelfIgnites, ignitionChangesLifetime;
-    public float lifespan = 2f, fadePeriod = 1f, selfIgniteDelay, ignitedLifetime = 2f;
+    public bool usesLifespan = true, eternal, CanBeFrozen, CanBeIgnited, CanBeElectrified, SelfIgnites, ignitionChangesLifetime;
+    public float lifespan = 2f, fadePeriod = 1f, selfIgniteDelay, ignitedLifetime = 2f, freezeLifespan;
     public object baseColor32;
     public float GetLifespan(float fraction) { return usesLifespan ? lifespan : float.MaxValue; }
 }
@@ -91,13 +91,22 @@ public static class SpawnManager { public static GameObject SpawnVFX(GameObject 
 public static class BraveMathCollege { public static float SmoothStepToLinearStepInterpolate(float first, float second, float value) { return value; } }
 public static class StaticReferenceManager { public static List<DeadlyDeadlyGoopManager> AllGoops = new List<DeadlyDeadlyGoopManager>(); }
 public class GoopException { public Vector2 First; public float Second; }
+public sealed class IntVector2EqualityComparer : IEqualityComparer<IntVector2>
+{
+    public bool Equals(IntVector2 left, IntVector2 right) { return left.x == right.x && left.y == right.y; }
+    public int GetHashCode(IntVector2 cell) { return unchecked(cell.x * 397 ^ cell.y); }
+}
 public partial class DeadlyDeadlyGoopManager
 {
     public static DeadlyDeadlyGoopManager Current;
     public static readonly Dictionary<IntVector2, DeadlyDeadlyGoopManager> allGoopPositionMap = new Dictionary<IntVector2, DeadlyDeadlyGoopManager>();
     private static readonly List<GoopException> m_goopExceptions = new List<GoopException>();
-    public readonly Dictionary<IntVector2, GoopPositionData> Cells = new Dictionary<IntVector2, GoopPositionData>();
-    private Dictionary<IntVector2, GoopPositionData> m_goopedCells { get { return Cells; } }
+    internal readonly Dictionary<IntVector2, GoopPositionData> m_goopedCells =
+        new Dictionary<IntVector2, GoopPositionData>(new IntVector2EqualityComparer());
+    public Dictionary<IntVector2, GoopPositionData> Cells { get { return m_goopedCells; } }
+    private static int nextInstanceId;
+    private readonly int instanceId = ++nextInstanceId;
+    public int GetInstanceID() { return instanceId; }
     public readonly HashSet<IntVector2> m_goopedPositions = new HashSet<IntVector2>();
     public readonly HashSet<IntVector2> Dirty = new HashSet<IntVector2>();
     public readonly bool[,] m_dirtyFlags = new bool[8, 8];
@@ -117,14 +126,18 @@ public partial class DeadlyDeadlyGoopManager
             if (ReferenceEquals(manager.goopDefinition, definition)) return manager;
         return null;
     }
-    private void IgniteCell(IntVector2 position) { GoopPositionData data; if (Cells.TryGetValue(position, out data)) data.IsOnFire = true; }
+    internal void IgniteCell(IntVector2 position) { GoopPositionData data; if (Cells.TryGetValue(position, out data)) data.IsOnFire = true; }
     private void FreezeCell(IntVector2 position) { GoopPositionData data; if (Cells.TryGetValue(position, out data)) data.IsFrozen = true; }
     public void AddGoopLine(Vector2 first, Vector2 second, float radius) { AddGoopCircle(first, radius); }
     public void AddGoopRect(Vector2 first, Vector2 second) { AddGoopedPosition(first.ToIntVector2(), 0f, false, -1, -1); }
+    public void AddGoopPoints(List<Vector2> points, float radius, Vector2 excludeCenter, float excludeRadius)
+    {
+        foreach (Vector2 point in points) AddGoopedPosition(point.ToIntVector2());
+    }
     public void IgniteGoopCircle(Vector2 center, float radius) { }
     public void FreezeGoopCircle(Vector2 center, float radius) { }
     public void ElectrifyGoopCircle(Vector2 center, float radius) { }
-    public void IgniteGoopLine(Vector2 first, Vector2 second, float radius) { }
+    public void IgniteGoopLine(Vector2 p1, Vector2 p2, float radius) { }
     public void FreezeGoopLine(Vector2 first, Vector2 second, float radius) { }
     public void ElectrifyGoopLine(Vector2 first, Vector2 second, float radius) { }
 }

@@ -4,6 +4,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using EtgMultiplayer;
+
+namespace EtgMultiplayer { public class EtgMultiplayerPlugin { } }
 
 public struct Vector2
 {
@@ -87,6 +90,8 @@ public class DungeonData { }
 public static class Time { public static float realtimeSinceStartup; }
 public partial class RealPlayProbe
 {
+    private static RealPlayProbe instance;
+    private readonly EtgMultiplayerPlugin mod = new EtgMultiplayerPlugin();
     private string role = "B", output;
     private PlayerController combatPlayer = new PlayerController();
     private readonly Dictionary<string, object> fields = new Dictionary<string, object>();
@@ -123,6 +128,7 @@ public partial class RealPlayProbe
     private sealed class State { public byte kind = 2; }
     private sealed class Entry
     {
+        public int netId = 1;
         public int pickupObjectId = 10;
         public byte pedestalVariant = 1;
         public Guid owner;
@@ -448,9 +454,106 @@ public partial class RealPlayProbe
         Assert(!FullRunPedestalInventoryDelta(before, before, true, item), "inserted receipt needs new instance");
         TestSettling();
     }
+    private static void TestReclaimedReceipts(bool host)
+    {
+        RealPlayProbe probe = new RealPlayProbe { role = host ? "A" : "B" };
+        instance = probe;
+        Guid owner = Guid.NewGuid();
+        byte slot = host ? (byte)0 : (byte)1;
+        State state = new State();
+        Outcome outcome = new Outcome { winner = owner, slot = slot, state = state };
+        Entry entry = new Entry();
+        PassiveItem item = new PassiveItem();
+        Receipt receipt = new Receipt { player = probe.combatPlayer, state = state, acquired = item };
+        probe.combatPlayer.passiveItems.Add(item);
+        probe.fields["mySlot"] = slot;
+        IDictionary outcomes = new Hashtable(), acquisitions = new Hashtable { { state, receipt } };
+        HashSet<int> completed = new HashSet<int>();
+        probe.fields["pickupOutcomes"] = outcomes;
+        probe.fields["pickupAcquisitions"] = acquisitions;
+        probe.fields["completedPickupGrants"] = completed;
+        FullRunPedestalEvidence row = new FullRunPedestalEvidence { netId = 1, item = 10,
+            variant = 1, world = 1, owner = owner };
+        Action commit = delegate {
+            if (host) FullRunPedestalHostPostfix(probe.mod, entry);
+            else FullRunPedestalClientPostfix(probe.mod, entry.netId, outcomes[entry.netId]);
+        };
+        FullRunPedestalEquipmentPostfix(probe.mod, state, true);
+        Assert(probe.fullRunObservedReceipts.Count == 0, "no acquisition observation outside pedestal check");
+        probe.fullRunObservePedestalClaims = true;
+        FullRunPedestalEquipmentPostfix(probe.mod, state, false);
+        Assert(probe.fullRunObservedReceipts.Count == 0, "false acquisition result is not recorded");
+        FullRunPedestalEquipmentPostfix(probe.mod, state, true);
+        Assert(ReferenceEquals(probe.fullRunObservedReceipts[state], receipt) && ReferenceEquals(acquisitions[state], receipt),
+            "successful acquisition observes the actual receipt without changing the product table");
+        if (host)
+        {
+            commit();
+            Assert(probe.fullRunObservedOutcomes.Count == 0, "host outcome must exist in the product table");
+            outcomes[1] = outcome;
+        }
+        else
+        {
+            outcomes[1] = outcome;
+            commit();
+            Assert(probe.fullRunObservedOutcomes.Count == 0, "client grant must be complete before caching");
+            completed.Add(1);
+        }
+        acquisitions.Clear();
+        commit();
+        Assert(ReferenceEquals(probe.fullRunObservedOutcomes[1], outcome) && ReferenceEquals(outcomes[1], outcome),
+            "commit observes the actual outcome without changing the product table");
+        object result;
+        Assert(probe.FullRunPedestalReceipt(row, out result) && ReferenceEquals(result, receipt),
+            "committed receipt survives acquisition reclamation");
+        outcomes.Clear();
+        Assert(probe.FullRunPedestalReceipt(row, out result) && ReferenceEquals(result, receipt),
+            "exact committed receipt survives reclamation of both product records");
+        State otherState = new State();
+        Outcome live = new Outcome { winner = Guid.NewGuid(), slot = slot, state = otherState };
+        outcomes[1] = live;
+        Assert(!probe.FullRunPedestalReceipt(row, out result), "conflicting live outcome takes precedence");
+        live.winner = owner;
+        Assert(!probe.FullRunPedestalReceipt(row, out result), "live outcome must use the receipt for its own state");
+        Receipt liveReceipt = new Receipt { completed = false, player = probe.combatPlayer, state = state, acquired = item };
+        outcomes[1] = outcome;
+        acquisitions[state] = liveReceipt;
+        Assert(!probe.FullRunPedestalReceipt(row, out result), "incomplete live receipt takes precedence");
+        liveReceipt.completed = true;
+        Assert(probe.FullRunPedestalReceipt(row, out result) && ReferenceEquals(result, liveReceipt),
+            "valid live receipt is used instead of retained evidence");
+        acquisitions.Clear(); outcomes.Clear();
+        probe.combatPlayer.passiveItems.Clear();
+        Assert(!probe.FullRunPedestalReceipt(row, out result), "reclaimed receipt still needs exact inventory ownership");
+        probe.combatPlayer.passiveItems.Add(item);
+        receipt.floor = 2;
+        Assert(!probe.FullRunPedestalReceipt(row, out result), "reclaimed receipt still needs the correct world");
+        receipt.floor = 1;
+
+        entry.netId = 2;
+        Outcome remote = new Outcome { winner = Guid.NewGuid(), slot = host ? (byte)1 : (byte)0, state = otherState };
+        outcomes[2] = remote;
+        completed.Add(2);
+        commit();
+        outcomes.Clear();
+        Assert(ReferenceEquals(probe.FullRunPedestalOutcome(2), remote) && ReferenceEquals(probe.FullRunPedestalOutcome(1), outcome),
+            "co-op can observe a remote outcome independently of a local receipt");
+        probe.ClearFullRunPedestalObservation();
+        Assert(!probe.fullRunObservePedestalClaims && probe.fullRunObservedReceipts.Count == 0
+            && probe.FullRunPedestalOutcome(1) == null && probe.FullRunPedestalOutcome(2) == null,
+            "cleanup releases all observed receipts and outcomes");
+        instance = null;
+    }
     public static int Main(string[] args)
     {
-        try { Run(args[0]); Console.WriteLine("FULLRUN-PEDESTALS checks=" + checks + " failures=0"); return 0; }
+        try
+        {
+            Run(args[0]);
+            TestReclaimedReceipts(true);
+            TestReclaimedReceipts(false);
+            Console.WriteLine("FULLRUN-PEDESTALS checks=" + checks + " failures=0");
+            return 0;
+        }
         catch (Exception error) { Console.WriteLine(error.Message); return 1; }
     }
 }

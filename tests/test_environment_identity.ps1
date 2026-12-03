@@ -24,10 +24,10 @@ $manifest = foreach ($path in @((Join-Path $SourceDirectory 'EtgMultiplayerEnvir
     [ordered]@{original=$original;snapshot=$frozen}
 }
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
-$members = @('EnvironmentMinor','EnvironmentMajor','EnvironmentObject','EnvironmentTableSpawn','EnvironmentTrap',
+$members = @('EnvironmentMinor','EnvironmentMajor','EnvironmentObject','EnvironmentTableSpawn','EnvironmentChest','EnvironmentTrap',
     'EnvironmentIndexCapacity','EnvironmentMissingCacheCapacity','EnvironmentMissingCacheSeconds',
     'EnvironmentIndexRebuildSeconds','EnvironmentFrozenIdCapacity','FrozenEnvironmentId',
-    'environmentFrozenIdByInstance','EnvironmentId','FrozenEnvironmentIdOf','FreezeEnvironmentId',
+    'environmentFrozenIdByInstance','environmentSceneObjects','EnvironmentId','FrozenEnvironmentIdOf','FreezeEnvironmentId',
     'PruneFrozenEnvironmentIds','ComputeEnvironmentId','SearchEnvironmentLists','IsLiveEnvironmentTarget',
     'IndexEnvironmentObject','FindEnvironmentObject')
 $projected = Join-Path $inputs 'EnvironmentProductMembers.cs'

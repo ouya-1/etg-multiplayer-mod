@@ -35,7 +35,7 @@ try {
         }
         $result[$label] = $record
         $sources = @()
-        foreach ($name in @('EtgMultiplayerTransport.cs', 'EtgMultiplayerSteamLobby.cs')) {
+        foreach ($name in @('EtgMultiplayerTransport.cs', 'EtgMultiplayerSteamLobby.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
             if ($label -eq 'baseline') {
                 $text = @(& git -C $project show ($BaselineRef + ':src/' + $name) 2>&1)
                 if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline file: $name" }

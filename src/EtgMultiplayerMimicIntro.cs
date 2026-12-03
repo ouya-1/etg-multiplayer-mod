@@ -62,15 +62,32 @@ namespace EtgMultiplayer
             SampleBeholsterCharge(id, owner, true);
         }
 
-        private void TrackMimicIntroOwners()
+        private void RegisterChargeCandidate(int id, EnemyState state)
         {
-            foreach (var pair in enemyStates)
+            AIActor actor = state.actor;
+            if (actor.EnemyGuid == CannonbalrogEyeGuid || HasMimicIntro(actor)) chargeCandidates.Add(id);
+        }
+
+        private void TrackChargeCandidates()
+        {
+            chargeIds.Clear();
+            foreach (int id in chargeCandidates)
             {
-                AIActor actor = pair.Value.actor;
-                if (!HasMimicIntro(actor)) continue;
-                try { TrackMimicIntroOwner(pair.Key, actor); }
+                EnemyState state;
+                if (!enemyStates.TryGetValue(id, out state) || state.actor == null)
+                {
+                    chargeIds.Add(id);
+                    continue;
+                }
+                AIActor actor = state.actor;
+                try
+                {
+                    if (actor.EnemyGuid == CannonbalrogEyeGuid) TrackCannonbalrogEyeOwner(id, actor);
+                    else TrackMimicIntroOwner(id, actor);
+                }
                 catch (Exception e) { ChargeObservationFailed(e); }
             }
+            foreach (int id in chargeIds) chargeCandidates.Remove(id);
         }
     }
 }

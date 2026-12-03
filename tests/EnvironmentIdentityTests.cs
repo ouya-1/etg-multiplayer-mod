@@ -129,6 +129,17 @@ namespace EtgMultiplayer
             Check("neighbor-retains-own-identity", EnvironmentId(EnvironmentMinor, neighbor) == neighborId && neighborId != id);
 
             p = Scene();
+            var late = p.Minor(3, 4);
+            id = EnvironmentId(EnvironmentMinor, late);
+            var position = new Vector2(3, 4);
+            Check("receive misses skip scene rebuild and list walk",
+                p.FindEnvironmentObject(id, EnvironmentMinor, position, 1, true) == null
+                && p.rebuildCalls == 0 && p.environmentListWalkItems == 0 && p.environmentIndexMissingUntil.Count == 0);
+            Check("update resolves and seeds the exact late target", p.Find(id, EnvironmentMinor, 3, 4) == late);
+            Check("next receive resolves the exact indexed target",
+                p.FindEnvironmentObject(id, EnvironmentMinor, position, 1, true) == late && p.rebuildCalls == 0);
+
+            p = Scene();
             absent = p.Minor(0, 0);
             id = EnvironmentId(EnvironmentMinor, absent);
             p.minorList.Remove(absent);

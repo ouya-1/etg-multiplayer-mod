@@ -16,7 +16,7 @@ namespace EtgMultiplayer
         {
             public AIActor actor;
             public int floor = 7;
-            public bool visible = true, gunHidden;
+            public bool visible = true, gunHidden, hasCapturedBeam;
         }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly HashSet<int> tombstones = new HashSet<int>();
@@ -49,6 +49,7 @@ namespace EtgMultiplayer
             AIActor actor = new GameObject("enemy-" + id).AddComponent<AIActor>();
             actor.EnemyGuid = guid;
             enemyStates[id] = new EnemyState { actor = actor };
+            if (hosting) RegisterMimicBeamOwner(id, enemyStates[id]);
             return actor;
         }
 
@@ -384,8 +385,26 @@ namespace EtgMultiplayer
             host.ClearMimicBeams(); client.ClearMimicBeams(); rat.ClearMimicBeams();
         }
 
+        private static void MultiLateAttachDuringLoad()
+        {
+            Time.unscaledTime = 65;
+            var host = new EtgMultiplayerPlugin { hosting = true, ready = false };
+            AIActor owner = host.MultiEnemy(9, "late-attach-fixture");
+            AIBeamShooter shooter = MultiShooter(owner, 0, "late-attach");
+            Instance = host;
+            MimicBeamShooterPostfix(shooter);
+            MultiCheck(host.sent.Count == 0, "beam attached during load emits nothing while the gate is closed");
+            host.ready = true;
+            host.TickMimicBeams(.05f);
+            HostMimicBeam beam;
+            MultiCheck(host.hostMimicBeams.TryGetValue(9, out beam) && beam.visible && host.sent.Count > 0,
+                "first ready tick samples a beam attached while the gate was closed");
+            host.ClearMimicBeams();
+        }
+
         public static int RunMultiEmitterTests()
         {
+            MultiLateAttachDuringLoad();
             MultiVolley(1, MimicBeamGuid);
             MultiVolley(2, "shelleton-fixture");
             MultiVolley(4, "detonator-fixture");

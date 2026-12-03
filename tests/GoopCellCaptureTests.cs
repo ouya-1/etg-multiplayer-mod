@@ -19,6 +19,14 @@ namespace UnityEngine
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 operator /(Vector2 value, float divisor) { return new Vector2(value.x / divisor, value.y / divisor); }
+        public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
+    }
+    public static class Mathf
+    {
+        public static int CeilToInt(float value) { return (int)Math.Ceiling(value); }
+        public static int FloorToInt(float value) { return (int)Math.Floor(value); }
     }
     public struct IntVector2
     {
@@ -55,26 +63,28 @@ public class GoopDefinition
     public float lifespan = 5f, fadePeriod = 1f;
     public float lifespanRadialReduction = 3f;
     public bool CanBeIgnited = true;
+    public bool CanBeFrozen = true, CanBeElectrified = true, ignitionChangesLifetime;
+    public float freezeLifespan = 10f, ignitedLifetime = 5f;
     public float GetLifespan(float radialFraction)
     {
         return usesLifespan ? lifespan - lifespanRadialReduction * radialFraction : float.MaxValue;
     }
 }
 
-public class GoopCell
-{
-    public bool IsOnFire;
-    public float remainingLifespan;
-    public int frameGooped;
-    public int lastSourceID = -1;
-}
+public class GoopCell : DeadlyDeadlyGoopManager.GoopPositionData { }
 
 public class DeadlyDeadlyGoopManager
 {
+    public class GoopPositionData : GoopObservedAddFixtureCell
+    {
+        public bool IsOnFire;
+        public int frameGooped;
+    }
     public static readonly List<DeadlyDeadlyGoopManager> Managers = new List<DeadlyDeadlyGoopManager>();
     public DeadlyDeadlyGoopManager() { Managers.Add(this); }
     public static DeadlyDeadlyGoopManager Current;
     public static float GOOP_GRID_SIZE = 1f;
+    public int GetInstanceID() { return Managers.IndexOf(this); }
     public GoopDefinition goopDefinition = new GoopDefinition();
     public readonly Dictionary<IntVector2, GoopCell> cells = new Dictionary<IntVector2, GoopCell>();
     public readonly List<string> Entries = new List<string>();
@@ -146,7 +156,8 @@ public class DeadlyDeadlyGoopManager
     // IgniteGoopCircle's per-cell loop.
     public void IgniteGoopCircle(Vector2 center, float radius)
     {
-        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformCirclePrefix(this, center, radius,
+            typeof(DeadlyDeadlyGoopManager).GetMethod("IgniteGoopCircle"));
         Entries.Add("IgniteGoopCircle");
         IntVector2 key = new IntVector2((int)center.x, (int)center.y);
         if (cells.ContainsKey(key)) IgniteCell(key);
@@ -158,7 +169,8 @@ public class DeadlyDeadlyGoopManager
     // bodies mirror IgniteGoopCircle (the prefix/postfix pair brackets the native call).
     public void FreezeGoopCircle(Vector2 center, float radius)
     {
-        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformCirclePrefix(this, center, radius,
+            typeof(DeadlyDeadlyGoopManager).GetMethod("FreezeGoopCircle"));
         Entries.Add("FreezeGoopCircle");
         EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPostfix(this, center, radius,
             typeof(DeadlyDeadlyGoopManager).GetMethod("FreezeGoopCircle"));
@@ -166,7 +178,8 @@ public class DeadlyDeadlyGoopManager
 
     public void ElectrifyGoopCircle(Vector2 center, float radius)
     {
-        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPrefix();
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformCirclePrefix(this, center, radius,
+            typeof(DeadlyDeadlyGoopManager).GetMethod("ElectrifyGoopCircle"));
         Entries.Add("ElectrifyGoopCircle");
         EtgMultiplayer.EtgMultiplayerPlugin.GoopTransformPostfix(this, center, radius,
             typeof(DeadlyDeadlyGoopManager).GetMethod("ElectrifyGoopCircle"));
@@ -220,7 +233,13 @@ public class DeadlyDeadlyGoopManager
     public void AddGoopedPosition(IntVector2 pos, float radiusFraction, bool suppressSplashes,
         int sourceId, int sourceFrameCount)
     {
-        EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPrefix();
+#if GOOP_OBSERVED_ADD
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopAddObservation observation;
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPrefix(this, out observation);
+#else
+        bool wasOccupied;
+        EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPrefix(this, pos, out wasOccupied);
+#endif
         try
         {
             Entries.Add("AddGoopedPosition");
@@ -228,7 +247,11 @@ public class DeadlyDeadlyGoopManager
             GoopCell existing;
             if (cells.TryGetValue(pos, out existing))
             {
+#if GOOP_OBSERVED_ADD
+                EtgMultiplayer.EtgMultiplayerPlugin.GoopObserveAddRefresh(existing);
+#endif
                 existing.remainingLifespan = Math.Max(existing.remainingLifespan, goopDefinition.GetLifespan(radiusFraction));
+                existing.lifespanOverridden = true;
                 existing.lastSourceID = sourceId;
                 return;
             }
@@ -239,11 +262,19 @@ public class DeadlyDeadlyGoopManager
             cell.lastSourceID = sourceId;
             cell.remainingLifespan = goopDefinition.GetLifespan(radiusFraction);
             cells[pos] = cell;
+#if GOOP_OBSERVED_ADD
+            EtgMultiplayer.EtgMultiplayerPlugin.GoopObserveAddCreation();
+#endif
         }
         finally
         {
+#if GOOP_OBSERVED_ADD
             EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPostfix(this, pos, radiusFraction,
-                suppressSplashes, sourceId, sourceFrameCount);
+                suppressSplashes, sourceId, sourceFrameCount, observation);
+#else
+            EtgMultiplayer.EtgMultiplayerPlugin.GoopAddPositionPostfix(this, pos, radiusFraction,
+                suppressSplashes, sourceId, sourceFrameCount, wasOccupied);
+#endif
         }
     }
 
@@ -366,6 +397,7 @@ namespace EtgMultiplayer
         private readonly HashSet<ulong> appliedGoopOpIds = new HashSet<ulong>();
         private readonly Queue<ulong> appliedGoopOpOrder = new Queue<ulong>();
         private readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
+        private readonly Dictionary<ulong, byte> goopUnresolvedAsks = new Dictionary<ulong, byte>();
         private bool goopSnapshotRequired;
         private const int clientGoopBaselinePhase = 0;
         private const int GoopBaselinePhaseIdle = 0;
@@ -416,6 +448,24 @@ namespace EtgMultiplayer
             onFire = data.IsOnFire;
             return true;
         }
+        private sealed class Lens { public bool supported = true; }
+        private static Lens goopLens = new Lens();
+        private static readonly FieldInfo GoopMGoopedCellsField = typeof(DeadlyDeadlyGoopManager).GetField("cells");
+        private struct GoopNativeLightCell
+        {
+            public bool isOnFire, isFrozen, lifespanOverridden;
+            public float remainingLifespan, remainingFreezeTimer;
+        }
+        private static System.Collections.IDictionary GoopNativeCells(DeadlyDeadlyGoopManager manager) { return manager.cells; }
+        private bool GoopNativeTryReadLight(System.Collections.IDictionary cells, IntVector2 key, out GoopNativeLightCell record)
+        {
+            GoopCell cell = cells[key] as GoopCell;
+            record = new GoopNativeLightCell();
+            if (cell == null) return false;
+            record.isOnFire = cell.IsOnFire;
+            record.remainingLifespan = cell.remainingLifespan;
+            return true;
+        }
         private bool GoopReplayCellAdd(DeadlyDeadlyGoopManager manager, IntVector2 cell, float fraction)
         {
             manager.AddGoopedPosition(cell, fraction, false, -1, -1);
@@ -447,6 +497,9 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             Instance = plugin;
+#if GOOP_OBSERVED_ADD
+            EnableFixtureGoopObservation();
+#endif
             Time.unscaledTime = 10f;
             Time.frameCount = 100;
             GameManager.Instance = new GameManager();
@@ -582,13 +635,13 @@ namespace EtgMultiplayer
             }
             catch { source = null; }
             string span = source == null ? null
-                : MethodSpan(source, "private bool ApplyGoopOp(GoopOpWire op, bool replay, out bool repairable)");
+                : MethodSpan(source, "private bool ApplyGoopOp(GoopOpWire op, bool replay, out bool repairable");
             Check(span != null, "apply-cell-gate-method-span-found");
             if (span == null) return;
-            Check(ApplyCellKindContract(span), "apply-cell-kinds-bypass-shape-order-gates");
-            string gated = span.Replace("if (!GoopWire.IsCellKind(op.kind))", "if (true)");
+            Check(ApplyCellKindContract(span), "apply-destructive-cell-kinds-retain-creation-order-gates");
+            string gated = span.Replace("op.kind == GoopWire.OpRemoveCell || op.kind == GoopWire.OpForceClearCell", "true");
             Check(gated != span && !ApplyCellKindContract(gated),
-                "apply-cell-gate-check-rejects-shape-gated-events");
+                "apply-cell-gate-check-rejects-gating-all-events");
             string noForceCount = span.Replace("goopCellAppliedForceClear++;", "");
             Check(noForceCount != span && !ApplyCellKindContract(noForceCount),
                 "apply-cell-gate-check-rejects-missing-force-clear-counter");
@@ -600,7 +653,7 @@ namespace EtgMultiplayer
         private static bool ApplyCellKindContract(string span)
         {
             if (span == null) return false;
-            int bypass = span.IndexOf("if (!GoopWire.IsCellKind(op.kind))", StringComparison.Ordinal);
+            int bypass = span.IndexOf("op.kind == GoopWire.OpRemoveCell || op.kind == GoopWire.OpForceClearCell", StringComparison.Ordinal);
             int hole = span.IndexOf("goopUnresolvedOpIds[i] >= op.opId", StringComparison.Ordinal);
             if (bypass < 0 || hole < 0 || bypass > hole) return false;
             int force = span.IndexOf("if (op.kind == GoopWire.OpForceClearCell)", StringComparison.Ordinal);
@@ -721,8 +774,11 @@ namespace EtgMultiplayer
             m.IgniteCell(new IntVector2(9, 9));
             Check(CountKind(GoopWire.OpIgniteCell) == 1, "capture-ignite-absent-cell-is-not-published");
             m.IgniteGoopCircle(new Vector2(2f, 2f), 1f);
+            Check(CountKind(GoopWire.OpIgniteCircle) == 0, "capture-already-burning-area-is-not-republished");
+            m.cells[new IntVector2(2, 2)].IsOnFire = false;
+            m.IgniteGoopCircle(new Vector2(2f, 2f), 1f);
             Check(CountKind(GoopWire.OpIgniteCircle) == 1 && CountKind(GoopWire.OpIgniteCell) == 1
-                && plugin.goopCellNestedTransform == 1, "capture-transform-inner-ignite-excluded");
+                && plugin.goopCellNestedTransform == 2, "capture-transform-inner-ignite-excluded");
             m.AddGoopCircle(new Vector2(3f, 3f), 1f);
             Check(CountKind(GoopWire.OpCircle) == 1 && CountKind(GoopWire.OpAddCell) == 0
                 && plugin.goopCellNestedAddPos >= 1, "capture-primitive-inner-add-excluded");
@@ -797,6 +853,15 @@ namespace EtgMultiplayer
                 && CountKind(GoopWire.OpIgniteCell) == igniteOpsBefore,
                 "capture-non-host-maps-to-existing-glc-bucket rejects=" + plugin.goopLocalAuthorRejects
                 + " expected=" + (rejects + 1) + " igniteOps=" + CountKind(GoopWire.OpIgniteCell));
+#if GOOP_OBSERVED_ADD
+            GoopAddObservation observation;
+            GoopAddPositionPrefix(m, out observation);
+            Check(plugin.goopAddPositionDepth == 1, "client add-position enters its depth scope");
+            GoopAddPositionPostfix(m, new IntVector2(9, 9), 1f, false, -1, -1, observation);
+            Check(plugin.goopAddPositionDepth == 0, "client add-position exits its depth scope");
+            GoopAddPositionPostfix(m, new IntVector2(9, 9), 1f, false, -1, -1, observation);
+            Check(plugin.goopAddPositionDepth == 0, "client add-position exit at zero cannot underflow");
+#endif
             plugin.hosting = true;
         }
 

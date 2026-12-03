@@ -109,7 +109,19 @@ namespace UnityEngine
         public override bool Equals(object other) { return other is Color && this == (Color)other; }
         public override int GetHashCode() { return r.GetHashCode(); }
     }
-    public class Shader : Object { public string name; }
+    public class Shader : Object
+    {
+        public string name;
+        private static readonly List<string> properties = new List<string>();
+        public static int PropertyToID(string property)
+        {
+            int index = properties.IndexOf(property);
+            if (index >= 0) return index;
+            properties.Add(property);
+            return properties.Count - 1;
+        }
+        internal static string PropertyName(int id) { return properties[id]; }
+    }
     public class Material : Object
     {
         internal static readonly List<Material> owned = new List<Material>();
@@ -123,6 +135,8 @@ namespace UnityEngine
         public bool HasProperty(string name) { return name != "_SpecialFlags" || specialFlags; }
         public Vector4 GetVector(string name) { Vector4 value; return vectors.TryGetValue(name, out value) ? value : new Vector4(); }
         public void SetVector(string name, Vector4 value) { vectors[name] = value; }
+        public Vector4 GetVector(int id) { return GetVector(Shader.PropertyName(id)); }
+        public void SetVector(int id, Vector4 value) { SetVector(Shader.PropertyName(id), value); }
         public void SetFloat(string key, float value) { floats[key] = value; }
         public void SetColor(string key, Color value) { colors[key] = value; }
     }

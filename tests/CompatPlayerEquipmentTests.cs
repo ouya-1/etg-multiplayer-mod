@@ -42,6 +42,10 @@ namespace EtgMultiplayer
         private float localGhostSpeed, statsTimer, coopLifeSendTimer, vitalsSendTimer;
         private uint statsRevision;
         private bool settlementFinalized;
+        private bool recoveryRuntimeEnabled, ClientRecoveryBlocked;
+        private uint activeItemRestoredOrdinal;
+        private uint DurableActiveItemOrdinal() { return 0; }
+        private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation) { }
         private int heroSacrificeSlot = -1;
         private const byte LifePhaseAlive = 0, LifeReasonRecovered = 7;
         private readonly Dictionary<int, PlayerRunStats> runStats = new Dictionary<int, PlayerRunStats>();
@@ -150,8 +154,59 @@ namespace EtgMultiplayer
         {
             byte[] copy = (byte[])p.Clone(); Array.Copy(BitConverter.GetBytes(id), 0, copy, 8, 4); return copy;
         }
+        private static void VitalsScratchCases()
+        {
+            var host = new End(6000, true);
+            var client = new End(2000, false);
+            host.Use(); host.Equip(false, false);
+            var player = host.gm.PrimaryPlayer;
+            player.inventory.AllGuns.Add(new Gun { PickupObjectId = 7 });
+            player.activeItems.Add(new PlayerItem { PickupObjectId = 10 });
+            player.passiveItems.Add(new PassiveItem { PickupObjectId = 11 });
+            string previousText = host.plugin.SelfEquipText();
+            Check("identical equipment uses the cached string", previousText == "7,10,11"
+                && object.ReferenceEquals(previousText, host.plugin.SelfEquipText()));
+            player.activeItems[0].PickupObjectId = 11;
+            player.passiveItems[0].PickupObjectId = 10;
+            Check("same count in a different order rebuilds the equipment string", host.plugin.SelfEquipText() == "7,11,10"
+                && previousText == "7,10,11");
+            host.Equip(false, true);
+            Check("removing all equipment publishes empty text", host.plugin.SelfEquipText() == "");
+            host.gm.PrimaryPlayer = null;
+            Check("unavailable local inventory preserves null", host.plugin.SelfEquipText() == null);
+
+            var source = host.plugin;
+            source.playerVitals[2] = source.localVitals;
+            source.vitalsRevision = 1;
+            source.BroadcastPlayerVitals();
+            var recipient = client.plugin;
+            client.Use(); recipient.HandleVitalsSnapshot(source.broadcastAnswers[0]);
+            PlayerVitals previous = recipient.playerVitals[2];
+            PlayerVitals scratch = recipient.vitalsSnapshotIncoming[2];
+            source.vitalsRevision = 2;
+            source.localVitals.health = 1f;
+            source.BroadcastPlayerVitals();
+            byte[] valid = source.broadcastAnswers[1];
+            byte[] duplicate = new byte[12 + 2 * VitalsRecordSize];
+            Array.Copy(valid, duplicate, valid.Length);
+            Array.Copy(valid, 12, duplicate, 12 + VitalsRecordSize, VitalsRecordSize);
+            duplicate[6] = 2;
+            recipient.HandleVitalsSnapshot(duplicate);
+            Check("duplicate slot leaves the snapshot unapplied", recipient.receivedVitalsRevision == 1
+                && object.ReferenceEquals(previous, recipient.playerVitals[2]) && previous.health == 2.5f);
+            duplicate[12 + VitalsRecordSize] = 3;
+            BitConverter.GetBytes(float.NaN).CopyTo(duplicate, 12 + VitalsRecordSize + 8);
+            recipient.HandleVitalsSnapshot(duplicate);
+            Check("malformed later record cannot mutate an earlier published slot", recipient.receivedVitalsRevision == 1
+                && previous.health == 2.5f && !recipient.playerVitals.ContainsKey(3));
+            recipient.HandleVitalsSnapshot(valid);
+            Check("next snapshot updates the published record in place", recipient.receivedVitalsRevision == 2
+                && previous.health == 1f && object.ReferenceEquals(previous, recipient.playerVitals[2])
+                && object.ReferenceEquals(scratch, recipient.vitalsSnapshotIncoming[2]));
+        }
         private static void VitalsCases()
         {
+            VitalsScratchCases();
             var sender = new End(4000, false); var host = new End(6000, true); var recipient = new End(2000, false);
             var h = host.plugin; var r = recipient.plugin;
             sender.Equip(false, false); var stock = sender.Reports(1).Single();

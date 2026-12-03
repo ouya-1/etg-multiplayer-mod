@@ -15,6 +15,7 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = WireProtocol.Revision;
         private sealed class EnemyState { public AIActor actor = null; public int floor = 7; public bool visible = true; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly Dictionary<int, EnemyState> hostBossCandidates = new Dictionary<int, EnemyState>();
         internal readonly HashSet<int> tombstones = new HashSet<int>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly List<string> logs = new List<string>();

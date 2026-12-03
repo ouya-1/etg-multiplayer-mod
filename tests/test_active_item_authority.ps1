@@ -645,7 +645,7 @@ try {
                 'activeItemHealApplied', 'activeItemHealAmountLast', 'activeItemSummonAnnounced',
                 'activeItemRoomObjectAnnounced',
                 'lastActiveItemRequestPacket', 'lastActiveItemRequestByProfile',
-                'PendingActiveItemRequest', 'SubmitActiveProfile', 'activeItemUseOrdinal',
+                'PendingActiveItemRequest', 'SubmitActiveProfile', 'activeItemUseOrdinal', '?activeItemRestoredOrdinal', '?RestoreActiveItemOrdinal',
                 'HandleActiveItemUse', 'HandleActiveItemUsed', 'SendActiveItemUsed',
                 'SendActiveItemRequest', 'BuildActiveItemRequest', '?ActiveItemWireId', '?ReadActiveItem', 'TickActiveItemRequests',
                 'ApplyHealOnThisProcess', 'MarkActiveItemHealApplied', 'ActiveItemHealKey',
@@ -664,7 +664,8 @@ try {
                 'activeItemUseReplays', 'activeItemUseUnknown',
                 'activeItemUseLastReplay', 'activeItemUseLastUnknown',
                 'ActiveItemAnswerCapacityPerSlot', 'activeItemAnswers', 'activeItemAnswerOrder',
-                'activeItemAnswerIncarnation', 'ActiveItemAnswer', 'ActiveItemAnswerTable',
+                'activeItemAnswerIncarnation', 'ActiveItemAnswer', 'ActiveItemAnswerTable', 'ClearActiveItemSlotReceipts',
+                'RetireActiveItemAnswersForRebind',
                 'RememberActiveItemAnswer', 'AnswerActiveItemUse', 'BuildActiveItemUsedPacket',
                 'RejectActiveItemUse',
                 # The authority's preflight state the real handler resolves before it accepts a use: the

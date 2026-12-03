@@ -31,6 +31,7 @@ $boundary = $boundary.Replace('public static int Clamp(', 'public static float C
 $members = foreach ($name in 'ReadEnemyChildSlot','ApplyEnemyChildClip','EnemyChildClipFor') {
     Slice $child "(?ms)^        private (?:static )?\w+ $name\(.*?^        \}"
 }
+$members += [regex]::Match($child, '(?m)^        private static readonly int EnemyChildEmissivePowerId = [^;]+;').Value
 $key = Slice $child '(?s)bool key = !slot\.primed \|\| record.clipHash != slot.clipHash \|\| record.clipIndex.*?;'
 $remember = Slice $child '(?s)slot\.sentFrame = frame;.*?slot\.flags = record\.flags;'
 $freezeScale = Slice $effect 'actor\.aiAnimator\.FpsScale = \(\(!actor\.IsFalling\)[^;]+;'
@@ -41,7 +42,8 @@ $boundary
 public class GameObject { public bool activeInHierarchy=true; }
 public struct Vector3 { public float x,y,z; }
 public class Transform { public GameObject gameObject=new GameObject(); public Vector3 localPosition,localScale,localEulerAngles; }
-public class Material { public bool HasProperty(string name){return false;} public float GetFloat(string name){return 0f;} }
+public static class Shader { public static int PropertyToID(string name){return 1;} }
+public class Material { public bool HasProperty(string name){return false;} public float GetFloat(string name){return 0f;} public bool HasProperty(int id){return false;} public float GetFloat(int id){return 0f;} }
 public class Renderer { public bool enabled=true; public Material sharedMaterial; }
 public class tk2dBaseSprite { public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE, OVERRIDE_MATERIAL_COMPLEX } public bool FlipX,usesOverrideMaterial; public float HeightOffGround; public Renderer renderer=new Renderer(); public GameObject gameObject=new GameObject(); }
 public class Library { public tk2dSpriteAnimationClip[] clips; }

@@ -346,6 +346,17 @@ namespace EtgMultiplayer
             client=new EtgMultiplayerPlugin(); client.Deliver(host.sent[0]); client.DropMeduziRoot(1); client.tombstones.Add(1);
             client.enemyStates[1]=Actor(); client.Deliver(host.sent[1]); client.TickMeduziAnimations();
             Check(client.enemyStates[1].actor.aiAnimator.calls.Count==0,"removed actor drops queued water commands and rejects late event");
+            client = new EtgMultiplayerPlugin();
+            for (int id = 1; id <= 33; id++)
+                client.HandleMeduziBodyAnimation(id, MeduziPresentationWire.BodyEnd, 0, 0f, 0u);
+            Check(client.meduziPendingBody.Count == 32, "unresolved Meduzi command owners are bounded");
+            float now = Time.unscaledTime;
+            Time.unscaledTime = now + 16f;
+            client.TickMeduziBodyAnimations();
+            Check(client.meduziPendingBody.Count == 28, "expired Meduzi command lists respect tick budget");
+            for (int tick = 0; tick < 7; tick++) client.TickMeduziBodyAnimations();
+            Check(client.meduziPendingBody.Count == 0, "expired Meduzi commands release queue capacity");
+            Time.unscaledTime = now;
         }
         private static void Root()
         {

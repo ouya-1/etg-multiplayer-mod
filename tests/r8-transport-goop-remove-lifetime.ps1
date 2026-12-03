@@ -5,6 +5,7 @@ param(
     [string]$BaselineRef = '',
     [switch]$NativeGeometry,
     [switch]$FirstFix,
+    [ValidateSet('none','primitive','transform','points','position','force')][string]$ScopeNegativeControl = 'none',
     [string]$GameRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon'
 )
 $ErrorActionPreference = 'Stop'
@@ -49,6 +50,10 @@ Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.CSharp.dll')
 $declarations = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
+$hasAddObserver = $false
+$hasScopeFinalizers = $false
+$hasReceiveQueue = $false
+$typed = $false
 foreach ($file in $members.Keys) {
     $text = if ($BaselineRef) {
         $content = & git -C (Split-Path $SourceRoot -Parent) show "${BaselineRef}:src/$file"
@@ -57,17 +62,71 @@ foreach ($file in $members.Keys) {
     } else { [IO.File]::ReadAllText((Join-Path $SourceRoot $file)) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw "Syntax error: $file" }
-    $nodes = $tree.GetRoot().DescendantNodes()
+    $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
+        $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+        $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+    })
+    $identifiers = @($nodes | ForEach-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            $_.Declaration.Variables.Identifier.ValueText
+        } else { $_.Identifier.ValueText }
+    })
+    $names = $members[$file]
+    if ($file -eq 'EtgMultiplayerGoop.cs') {
+        $hasReceiveQueue = $identifiers -ccontains 'DrainReceivedGoopOps'
+        if ($hasReceiveQueue) { $names += 'DrainReceivedGoopOps', 'pendingGoopOps', 'receivedGoopOps', 'GoopReceiveOpsPerFrame' }
+        if ($identifiers -ccontains 'PendingGoopOp') { $names += 'PendingGoopOp' }
+        if ($NativeGeometry -and $identifiers -ccontains 'goopBaselineTailPending') { $names += 'goopBaselineTailPending' }
+    }
+    if ($NativeGeometry -and $file -eq 'EtgMultiplayerGoop.cs') {
+        if ($identifiers -ccontains 'goopPrimitiveChanged') { $names += 'goopPrimitiveChanged' }
+        if ($identifiers -ccontains 'ShouldThrottleGoopCellRefresh') {
+            $names += @('ShouldThrottleGoopCellRefresh', 'GoopCellRefreshKey', 'goopCellRefreshSentAt',
+                'GoopCellRefreshCooldownSeconds')
+            if ($identifiers -ccontains 'goopCellRefreshExpiry') { $names += 'goopCellRefreshExpiry' }
+        }
+        $hasAddObserver = $identifiers -ccontains 'GoopObserveAddTranspiler'
+        $hasScopeFinalizers = $identifiers -ccontains 'GoopAddPositionScope'
+        if ($hasScopeFinalizers) {
+            $names += @('GoopPrimitiveScope', 'GoopPrimitivePrefix', 'GoopPrimitiveExit', 'GoopCirclePostfix',
+                'GoopTransformScope', 'GoopTransformPrefix', 'GoopTransformCirclePrefix', 'GoopTransformExit',
+                'GoopTransformKind', 'GoopTransformLinePostfix', 'GoopPublishAllowed', 'GoopAddPointsPrefix',
+                'GoopAddPointsPostfix', 'GoopAddPointsFinalizer', 'GoopAddPositionScope', 'GoopForceClearScope',
+                'ClearGoopCaptureScopes')
+        }
+        if ($hasAddObserver) {
+            $names += @('GoopObserveAddTranspiler', 'GoopObserveAddCreation', 'GoopObserveAddRefresh',
+                'GoopAddChanged', 'GoopAddObservation', 'goopAddObservation', 'GoopAddObservationHook')
+        } elseif ($identifiers -ccontains 'GoopMGoopedCellsField') { $names += 'GoopMGoopedCellsField' }
+    }
+    if ($file -eq 'EtgMultiplayerGoopNativeAdapter.cs') {
+        $typed = $identifiers -ccontains 'goopNativeAdapterReady'
+        if ($typed) {
+            $names = @($names | Where-Object { $_ -notin 'GoopNativeLens','goopLens' })
+            $names += 'goopNativeAdapterReady','GoopCellComparer','GoopNativeLightCell'
+        }
+        if ($identifiers -ccontains 'ReadGoopLightFast') { $names += @('ReadGoopLightFast', 'GoopNativeLightCell') }
+        if ($identifiers -ccontains 'GoopNativeCellExists') { $names += 'GoopNativeCellExists' }
+        if ($identifiers -ccontains 'ReadGoopAddRefreshFast') {
+            $names += @('ReadGoopAddRefreshFast', 'GoopNativeAddRefresh')
+        }
+        if ($hasAddObserver) {
+            $names += 'GoopReadAddRefresh'
+            $names += if ($typed) { 'GoopNativeAddRefresh' } else { 'BuildGoopAddRefreshReader' }
+        }
+        if ($hasScopeFinalizers) { $names += 'GoopNativeTryReadLight' }
+    }
     $seen = [Collections.Generic.HashSet[int]]::new()
-    foreach ($name in $members[$file]) {
+    foreach ($name in $names) {
         $matches = @($nodes | Where-Object {
-            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
-            (($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
+            ($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
                 ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-                    $_.Declaration.Variables.Identifier.ValueText -ccontains $name)) -and
-            $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
-            $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+                    $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
         })
+        if ($name -eq 'GoopNativeTryReadLight') {
+            $matches = @($matches | Where-Object { $_.ParameterList.Parameters[0].Type.ToString() -ne 'DeadlyDeadlyGoopManager' })
+        }
         if ($matches.Count -ne 1) { throw "Ambiguous/missing member $file $name" }
         $node = $matches[0]
         if ($FirstFix -and $name -eq 'GoopRecord') {
@@ -84,9 +143,10 @@ foreach ($file in $members.Keys) {
             line = $tree.GetLineSpan($node.Span).StartLinePosition.Line + 1 })
     }
 }
+$nativeImports = if ($NativeGeometry) { "using System.Reflection.Emit; using HarmonyLib;`n" } else { '' }
 [IO.File]::WriteAllText($generated,
     "using System; using System.Collections.Generic; using System.Reflection; using System.Text; using UnityEngine;`n" +
-    "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+    $nativeImports + "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
     ($declarations -join "`n") + "`n} }`n")
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
@@ -105,8 +165,14 @@ if ($NativeGeometry) {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
         $_.Identifier.ValueText -ceq 'GoopNativeAgeCells'
     })[0].ToString()
-    [IO.File]::WriteAllText($boundaryPlugin, "using System; using System.Collections.Generic; using UnityEngine;`n" +
-        $namespace.ToFullString().Replace($ageStub, '').Replace('typeof(DeadlyDeadlyGoopManager.CellData)', 'typeof(DeadlyDeadlyGoopManager.GoopPositionData)').Replace('GetField("onFire")', 'GetField("IsOnFire")').Replace('void LogBoth(string text) { }', 'void LogBoth(string text) { Console.WriteLine(text); }'))
+    $boundary = $namespace.ToFullString().Replace($ageStub, '').Replace('void LogBoth(string text) { }', 'void LogBoth(string text) { Console.WriteLine(text); }')
+    if ($typed) {
+        $boundary = [regex]::Replace($boundary, '(?ms)goopLens = new GoopNativeLens\s*\{.*?^\s*\};', 'goopNativeAdapterReady = true;')
+        $boundary = $boundary.Replace('goopLens.supported', 'goopNativeAdapterReady')
+    } else {
+        $boundary = $boundary.Replace('GetField("Cells")', 'GetField("m_goopedCells", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)').Replace('typeof(DeadlyDeadlyGoopManager.CellData)', 'typeof(DeadlyDeadlyGoopManager.GoopPositionData)').Replace('GetField("onFire")', 'GetField("IsOnFire")')
+    }
+    [IO.File]::WriteAllText($boundaryPlugin, "using System; using System.Collections.Generic; using UnityEngine;`n" + $boundary)
     $nativePath = Join-Path $GameRoot 'multiplayer_mod/decompiled/DeadlyDeadlyGoopManager.cs'
     $nativeType = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($nativePath)).GetRoot().Members |
         Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] })[0]
@@ -131,6 +197,7 @@ if ($NativeGeometry) {
             $position = $nativeText.IndexOf('{')
             $nativeText = $nativeText.Insert($position + 1, 'GoopPositionData value;')
         }
+        if ($typed) { $nativeText = $nativeText.Replace('private void ', 'internal void ') }
         $nativeMembers.Add($nativeText)
         $spans.Add([ordered]@{ file = $nativePath; member = $name; languageAdaptation = 'out-var declarations hoisted for C#5 only' })
     }
@@ -170,6 +237,11 @@ $arguments = @('/nologo', '/noconfig', '/langversion:5', '/define:GOOP_REMOVE_OR
         'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerGoopWire.cs' |
         ForEach-Object { Join-Path $SourceRoot $_ }) +
     $fixturePaths + $extraReferences
+if ($hasAddObserver) { $arguments += '/define:GOOP_OBSERVED_ADD' }
+if ($typed) { $arguments += '/define:GOOP_TYPED_ADAPTER' }
+if ($hasScopeFinalizers) { $arguments += '/define:GOOP_DEPTH_FINALIZERS' }
+if (!$hasReceiveQueue) { $arguments += '/define:GOOP_IMMEDIATE_RECEIVE' }
+if ($ScopeNegativeControl -ne 'none' -and !$hasScopeFinalizers) { throw 'Scope controls require the current causal projection.' }
 & $compiler @arguments > (Join-Path $OutputRoot 'compile.log') 2>&1
 if ($LASTEXITCODE) { Get-Content (Join-Path $OutputRoot 'compile.log'); exit 2 }
 $start = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -178,6 +250,7 @@ $start.CreateNoWindow = $true
 $start.RedirectStandardOutput = $true
 $start.RedirectStandardError = $true
 $start.ArgumentList.Add((Join-Path $GameRoot 'BepInEx/core'))
+$start.ArgumentList.Add($ScopeNegativeControl)
 $process = [Diagnostics.Process]::Start($start)
 $stdout = $process.StandardOutput.ReadToEndAsync()
 $stderr = $process.StandardError.ReadToEndAsync()
@@ -198,7 +271,8 @@ if ($checks -le 0 -or ($failures -eq 0 -and $exitCode -ne 0) -or
     ($failures -gt 0 -and $exitCode -ne 1)) { throw 'R8 summary and exit disagree.' }
 $result = [ordered]@{ sourceRoot = $SourceRoot; baselineRef = $BaselineRef;
     members = @($spans); exitCode = $exitCode; checks = $checks; failures = $failures;
-    nativeUnityExecution = $false; nativeGeometry = [bool]$NativeGeometry; firstFix = [bool]$FirstFix; summary = $summary }
+    nativeUnityExecution = $false; nativeGeometry = [bool]$NativeGeometry; firstFix = [bool]$FirstFix;
+    scopeNegativeControl = $ScopeNegativeControl; summary = $summary }
 $result | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputRoot 'result.json')
 for ($entry = Get-Item -LiteralPath $OutputRoot; $entry; $entry = $entry.Parent) {
     if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Cleanup reparse ancestor.' }

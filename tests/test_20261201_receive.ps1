@@ -7,6 +7,7 @@ $generated = Join-Path $out ('ReceiveMembers-' + [Guid]::NewGuid().ToString('N')
 $members = @{
     'EtgMultiplayerMod.cs' = @('InnerTypeOf', 'IsBudgetExemptDatagram', 'HandleStateCoalescedBatch', 'DispatchStateCoalescedBatch',
         'TryCoalesceWorldBroadcast', 'stateCoalescer', 'coalescedUnpackScratch', 'coalescedRealtimeBuffers', 'IsEnemySampleNewer')
+    'EtgMultiplayerProfiler.cs' = @('CoalescedChildProfile', 'profileCoalescedChildren', 'ProfileCoalescedChild', 'ReportCoalescedChildren')
     'EtgMultiplayerWorld.cs' = @('MsgWorldEnvelope', 'WorldEnvelopeSize', 'BroadcastWorldPacket', 'WrapWorldPacket', 'WrapWithScope',
         'CanBorrowEnvelopeInner')
     'EtgMultiplayerIdentity.cs' = @('EnsureWireSession')
@@ -23,6 +24,10 @@ $modText = Get-Content (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs') -Raw
 $start = $modText.IndexOf('private static bool IsBudgetExemptDatagram')
 $end = $modText.IndexOf('private ', $start + 20)
 $exemption = $modText.Substring($start, $end - $start)
+$world = $texts['EtgMultiplayerWorld.cs']
+$borrow = [regex]::Match($world, '(?ms)^        private static bool CanBorrowEnvelopeInner\(.*?^        \}')
+if (!$borrow.Success) { throw 'Missing envelope ownership classifier' }
+$exemption += $borrow.Value
 $constantNames = @([regex]::Matches($exemption, '(?<!\.)\b(?:Msg[A-Za-z0-9_]+|WorldEnvelopeSize)\b') |
     ForEach-Object Value | Sort-Object -Unique)
 $constantNames += @('MsgVitalsReport', 'MsgVitalsSnapshot', 'MsgBossState', 'MsgRoomState', 'MsgSpectrePhase', 'MsgSuperhotReport',
@@ -54,6 +59,7 @@ $qualified += $constantNames | Where-Object { $_ -like 'MsgGoop*' } | ForEach-Ob
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $SourceDirectory -Out $generated -Members $members
 $stubs = [Collections.Generic.List[string]]::new()
 foreach ($group in ($qualified | Group-Object { $_.Split('.')[0] })) {
+    if ($group.Name -eq 'EnemyHealthWire') { continue }
     $declarations = [Collections.Generic.List[string]]::new()
     foreach ($file in $sourceFiles) {
         $text = $texts[$file.Name]

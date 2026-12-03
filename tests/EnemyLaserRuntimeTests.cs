@@ -385,9 +385,9 @@ namespace EtgMultiplayer
             host.hosting = true; host.IsClient = true; EnemyGunLaserPostfix(gun);
             host.CaptureEnemyLaser(0, actor, gun);
             Check(host.sent.Count == 0, "client cannot capture host warnings");
-            host.IsClient = false; host.ready = false; EnemyGunLaserPostfix(gun);
+            host.IsClient = false; host.ready = false; native.renderer.enabled = false; EnemyGunLaserPostfix(gun);
             Check(host.sent.Count == 0, "loading does not observe");
-            host.ready = true; EnemyGunLaserPostfix(gun);
+            host.ready = true; native.renderer.enabled = true; host.TickEnemyLaserSights(0.05f);
             Check(host.sent.Count == 1, "first host sight sampled for enemy zero");
             EnemyLaserWire.Frame first = Last(host);
             Check(first.EnemyId == 0 && (first.Flags & EnemyLaserWire.Green) != 0, "professional green variant preserved");

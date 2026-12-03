@@ -17,7 +17,7 @@ namespace EtgMultiplayer
         //   * `PhysicalReceives` 只在 `Receive` 真的从 socket 读到时自增；
         //   * deferred drain（把上一帧存下的数据报再处理一遍）走 `DeferredDrains`，不计入物理收包。
         // 错误/截断/oversize 各有独立结果，**不返回"成功的空包"**。
-        private sealed class UdpTransport : ITransport, IPacketRecycler
+        private sealed class UdpTransport : ITransport, IPacketRecycler, IReceiveBacklogProbe
         {
             private UdpClient client;
             private TransportState state = TransportState.Closed;
@@ -124,6 +124,8 @@ namespace EtgMultiplayer
                     catch (Exception) { return 0; }
                 }
             }
+
+            public bool HasPendingReceive { get { return PendingBytes > 0; } }
 
             // 绑定端口。与原来的循环完全一致：从 basePort 起尝试，遇到占用就往后挪。
             // 返回 true 表示绑上了，`boundPort` 给实际端口。

@@ -9,8 +9,9 @@ New-Item -ItemType Directory -Path $run | Out-Null
 Write-Output "VISIBILITY_OUTPUT $run"
 $mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'))
 $parts = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerReplicaParts.cs'))
-function Extract([string]$Pattern) {
-    $matches = [regex]::Matches($mod, $Pattern)
+$world = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerWorld.cs'))
+function Extract([string]$Pattern, [string]$Source = $mod) {
+    $matches = [regex]::Matches($Source, $Pattern)
     if ($matches.Count -ne 1) { throw "Extraction mismatch: $Pattern" }
     $matches[0].Value
 }
@@ -19,10 +20,28 @@ $presence = Extract '(?ms)^        private void ApplyEnemyPresence\([^)]*\)\s*\{
 $visibility = Extract '(?ms)^        private static void ApplyEnemyVisibility\([^)]*\)\s*\{.*?^        \}'
 $childVisibility = Extract '(?ms)^        private void ApplyEnemyChildVisibility\([^)]*\)\s*\{.*?^        \}'
 $tick = Extract '(?ms)^        private void TickEnemyGhosts\([^)]*\)\s*\{.*?^        \}'
-if ($tick.IndexOf('if (EnemyReplicaParked(st)) continue;') -lt 0 -or
-    $tick.IndexOf('if (EnemyReplicaParked(st)) continue;') -gt $tick.IndexOf('ApplyEnemyPresence(st);') -or
+$parked = 'if (EnemyReplicaParked(st, localViewport, hasViewport)) continue;'
+if ($tick.IndexOf($parked) -lt 0 -or
+    $tick.IndexOf($parked) -gt $tick.IndexOf('ApplyEnemyPresence(st);') -or
     -not $tick.Contains('if (collisionChanged || bodyStale)')) { throw 'Existing parked/moving-body gates missing' }
-Write-Output 'VISIBILITY_GHOST_WIRING PASS parked and moved/collision gates retained; staticOnly=True'
+$recovery = Extract '(?ms)^        private void TickEnemyRecovery\([^)]*\)\s*\{.*?^        \}' $world
+$broadcast = Extract '(?ms)^        private void BroadcastEnemySnap\([^)]*\)\s*\{.*?^        \}'
+$enemyLoop = 'foreach (KeyValuePair<int, EnemyState>'
+$viewportRead = 'bool hasViewport = LocalGameplayViewport(out localViewport);'
+foreach ($consumer in @($tick, $recovery)) {
+    if ([regex]::Matches($consumer, 'LocalGameplayViewport\(').Count -ne 1 -or
+        $consumer.IndexOf($viewportRead) -lt 0 -or $consumer.IndexOf($viewportRead) -gt $consumer.IndexOf($enemyLoop)) {
+        throw 'Expected one local viewport read before each client enemy loop'
+    }
+}
+$collectViewports = 'int viewportCount = sessionStarted ? CollectEnemyScopeViewports() : 0;'
+if (-not $recovery.Contains('if (EnemyReplicaParked(staleState, localViewport, hasViewport)) continue;') -or
+    [regex]::Matches($broadcast, 'CollectEnemyScopeViewports\(').Count -ne 1 -or
+    $broadcast.IndexOf($collectViewports) -lt 0 -or $broadcast.IndexOf($collectViewports) -gt $broadcast.IndexOf($enemyLoop) -or
+    -not $broadcast.Contains('if (ShouldSyncEnemy(kv.Value, viewportCount)) alive.Add(kv);')) {
+    throw 'Expected client parking and host viewport union in the enemy loops'
+}
+Write-Output 'VISIBILITY_GHOST_WIRING PASS shared viewport reads and moving-body gates; staticOnly=True'
 $runtime = [IO.File]::ReadAllText((Join-Path $project 'tests/ReplicaBodyMotionTests.cs'))
 function Replace-Once([string]$Text, [string]$Before, [string]$After) {
     if ([regex]::Matches($Text, [regex]::Escape($Before)).Count -ne 1) { throw "Fixture adaptation mismatch: $Before" }
@@ -31,7 +50,9 @@ function Replace-Once([string]$Text, [string]$Before, [string]$After) {
 foreach ($type in @('Component','Transform','GameObject','Renderer','AIActor','tk2dBaseSprite','SpeculativeRigidbody')) {
     $runtime = Replace-Once $runtime "public class $type :" "public partial class $type :"
 }
+$runtime = Replace-Once $runtime 'public struct Vector3' 'public partial struct Vector3'
 $runtime = Replace-Once $runtime 'public bool activeInHierarchy = true;' 'public bool activeInHierarchy { get { return activeSelf && (transform.parent == null || transform.parent.gameObject.activeInHierarchy); } }'
+$runtime = Replace-Once $runtime 'public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }' 'public T GetComponent<T>() where T : class { if (typeof(T) == typeof(GunHandController)) GameObject.gunHandComponentLookups++; return gameObject.GetComponent<T>(); }'
 $runtime = Replace-Once $runtime 'public bool enabled = true; public Material material;' 'public Material material;'
 $runtime = Replace-Once $runtime 'public void UpdateZDepth() { depthUpdates++; renderedHeight = HeightOffGround; }' 'public void UpdateZDepth() { depthUpdates++; renderedHeight = HeightOffGround; IsZDepthDirty = false; if (simulateDepth) { Vector3 current = transform.position; current.z = current.y - HeightOffGround + (depthUsesTrimmedBounds && IsPerpendicular ? 2f * GetBounds().min.y : 0f); transform.position = current; } }'
 $runtime = Replace-Once $runtime 'private sealed class EnemyState { public AIActor actor; public bool hittable = true; }' ''
@@ -72,6 +93,9 @@ if ($Mutations) {
         @('nested-child', 'state.visibilityHierarchyCount != hierarchyCount', 'false', 'nested attachment hidden immediately'),
         @('gunhand', 'ancestor.GetComponent<GunHandController>() == null', 'true', 'GunHand and particles remain separately controlled'),
         @('inactive-gunhand', 'ancestor.GetComponent<GunHandController>() == null', '(!ancestor.gameObject.activeInHierarchy || ancestor.GetComponent<GunHandController>() == null)', 'inactive mimic cache excludes GunHand descendants'),
+        @('inactive-gunhand-discovery', 'GetComponentInChildren<GunHandController>(true)', 'GetComponentInChildren<GunHandController>(false)', 'inactive mimic cache excludes GunHand descendants'),
+        @('stale-gunhand-discovery', 'state.visibilityHasGunHandController = state.actor.GetComponentInChildren<GunHandController>(true)', 'if (cacheChanged) state.visibilityHasGunHandController = state.actor.GetComponentInChildren<GunHandController>(true)', 'late inactive GunHand keeps its weapon hidden on wake'),
+        @('ordinary-gunhand-walk', 'if (!state.visibilityHasGunHandController) { renderers[kept++] = renderer; continue; }', '', 'ordinary visibility skips per-renderer GunHand lookups'),
         @('native-hide', '|| !sprite.enabled || sprite.renderer.enabled != state.visible;', '|| !sprite.enabled;', 'native forced hide repaired'),
         @('same-count-replacement', 'Time.unscaledTime >= state.visibilityRefreshAt', 'false', 'same-count nested replacement refreshed'),
         @('geometry-depth', '|| state.visibilityDepthOffset != depthOffset', '', 'sprite frame trimmed bounds update depth'),

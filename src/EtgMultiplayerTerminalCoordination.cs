@@ -1,8 +1,11 @@
 namespace EtgMultiplayer
 {
+    using UnityEngine;
+
     public partial class EtgMultiplayerPlugin
     {
         private bool hostVictoryReceived;
+        private float clientEndingStartDeadline;
         private bool clientVictoryPageOpening;
         private bool clientEndingReplayAborted;
         private byte[][] hostVictoryOutcomePackets;
@@ -43,6 +46,7 @@ namespace EtgMultiplayer
 
         private void ReceiveHostVictoryOutcome()
         {
+            if (!hostVictoryReceived) clientEndingStartDeadline = Time.unscaledTime + 5f;
             hostVictoryReceived = true;
             TryCompleteClientVictory();
         }
@@ -52,7 +56,30 @@ namespace EtgMultiplayer
             if (!IsClient || !hostVictoryReceived) return;
             if (!victorySettlementRequested)
             {
-                if (ClientEndingReplayRequired && !ClientEndingReplayReady) return;
+                if (ClientEndingReplayRequired && !ClientEndingReplayReady)
+                {
+                    if (guideEndingReplay != null || convictEndingReplay != null
+                        || Time.unscaledTime < clientEndingStartDeadline || !GameManager.HasInstance) return;
+                    clientEndingReplayAborted = true;
+                    ClearBossDeathView();
+                    ClearPastScene();
+                    GameManager manager = GameManager.Instance;
+                    PlayerController[] players = manager.AllPlayers;
+                    if (players != null)
+                        foreach (PlayerController player in players)
+                        {
+                            if (player == null) continue;
+                            player.ClearInputOverride("past");
+                            player.ClearInputOverride("time tube");
+                        }
+                    CameraController camera = manager.MainCameraController;
+                    if (camera != null && camera.ManualControl)
+                    {
+                        camera.SetManualControl(false, false);
+                        camera.StartTrackingPlayer();
+                    }
+                    LogBoth("Client Past ending did not start within 5s of authority; opening the victory page.");
+                }
                 OpenClientPastVictoryPage();
                 if (!victorySettlementRequested) return;
                 if (guideEndingReplay != null)
@@ -77,6 +104,7 @@ namespace EtgMultiplayer
         private void ResetTerminalCoordination()
         {
             hostVictoryReceived = false;
+            clientEndingStartDeadline = 0f;
             clientVictoryPageOpening = false;
             clientEndingReplayAborted = false;
             hostVictoryOutcomePackets = null;

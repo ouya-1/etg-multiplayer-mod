@@ -17,6 +17,7 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = WireProtocol.Revision;
         private sealed class EnemyState { public AIActor actor; public int floor; public Vector3 net; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private bool HasLiveBosses { get { return enemyStates.Count != 0; } }
         private bool CanCreateEnemyDummies() { return true; }
         private bool IsEnemyTombstoned(int id) { return false; }
         private void LogBoth(string message) { }

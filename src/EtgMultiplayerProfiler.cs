@@ -28,6 +28,11 @@ namespace EtgMultiplayer
         private readonly Dictionary<byte, long> profileRecvInvalid = new Dictionary<byte, long>();
         private readonly Dictionary<byte, long> profileHandlerTicks = new Dictionary<byte, long>();
         private readonly Dictionary<byte, long> profileHandlerMaxTicks = new Dictionary<byte, long>();
+        private struct CoalescedChildProfile
+        {
+            public long count, totalTicks, maxTicks;
+        }
+        private readonly CoalescedChildProfile[] profileCoalescedChildren = new CoalescedChildProfile[256];
         private double profileWindowStart = -1.0;
         private double profileFrameMaxMs;
         private int profileFrames;
@@ -1096,6 +1101,13 @@ namespace EtgMultiplayer
             profileRecvTotal++;
         }
 
+        private void ProfileCoalescedChild(byte type, long ticks)
+        {
+            profileCoalescedChildren[type].count++;
+            profileCoalescedChildren[type].totalTicks += ticks;
+            if (ticks > profileCoalescedChildren[type].maxTicks) profileCoalescedChildren[type].maxTicks = ticks;
+        }
+
         private void ProfileInvalidPacket(byte type)
         {
             if (!profileEnabled) return;
@@ -1440,6 +1452,29 @@ namespace EtgMultiplayer
                     + " max=" + (ProfileSeconds(maxTicks) * 1000.0).ToString("0.000") + "ms"
                     + (invalid > 0 ? " invalid=" + invalid : ""));
             }
+            ReportCoalescedChildren();
+        }
+
+        private void ReportCoalescedChildren()
+        {
+            StringBuilder line = null;
+            int slowest = 0;
+            long slowestTicks = -1;
+            for (int type = 0; type < profileCoalescedChildren.Length; type++)
+            {
+                CoalescedChildProfile child = profileCoalescedChildren[type];
+                if (child.count == 0) continue;
+                if (line == null) line = new StringBuilder("PROFILE   coalesced-children(opcode,n,totalMs,maxMs):");
+                line.Append(" 0x").Append(type.ToString("X2")).Append(',').Append(child.count)
+                    .Append(',').Append((ProfileSeconds(child.totalTicks) * 1000.0).ToString("0.000"))
+                    .Append(',').Append((ProfileSeconds(child.maxTicks) * 1000.0).ToString("0.000"));
+                if (child.maxTicks <= slowestTicks) continue;
+                slowest = type;
+                slowestTicks = child.maxTicks;
+            }
+            if (line != null)
+                LogBoth(line.Append(" slowest=0x").Append(slowest.ToString("X2"))
+                    .Append(" max=").Append((ProfileSeconds(slowestTicks) * 1000.0).ToString("0.000")).Append("ms").ToString());
         }
 
         private void Reset()
@@ -1455,6 +1490,7 @@ namespace EtgMultiplayer
             profileRecvInvalid.Clear();
             profileHandlerTicks.Clear();
             profileHandlerMaxTicks.Clear();
+            Array.Clear(profileCoalescedChildren, 0, profileCoalescedChildren.Length);
             profileFrameMaxMs = 0.0;
             profileFrames = 0;
             profileRecvTotal = 0;

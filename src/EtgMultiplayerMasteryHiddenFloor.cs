@@ -322,7 +322,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> localMasteryCreditedFloors = new HashSet<int>();
         private readonly HashSet<int> localForgeClearCreditedFloors = new HashSet<int>();
 
-        private readonly HiddenFloorSceneCache hiddenFloorCache = new HiddenFloorSceneCache();
+        private readonly HiddenFloorSceneCache hiddenFloorCache = HiddenFloorSceneCache.Shared;
         private bool hiddenFloorHadLivingRemote;
         private bool masteryHiddenFloorTransitionTriggered;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1];
@@ -555,10 +555,10 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(demonWaterReq, prefix: new HarmonyMethod(hooks, "WakeDemonFaceBeforeWaterRequestPrefix"));
             }
-            MethodInfo scanShrines = AccessTools.Method(hooks, "ScanShrinesForId");
-            if (scanShrines != null)
+            MethodInfo findShrine = AccessTools.Method(hooks, "FindShrine");
+            if (findShrine != null)
             {
-                harmony.Patch(scanShrines, postfix: new HarmonyMethod(hooks, "ScanSleepingShrinesForIdPostfix"));
+                harmony.Patch(findShrine, postfix: new HarmonyMethod(hooks, "WakeSleepingShrinePostfix"));
             }
             MethodInfo chestCarryFind = AccessTools.Method(hooks, "FindChestCarrySource");
             if (chestCarryFind != null)
@@ -860,7 +860,9 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController) });
             if (bombAppEffect != null)
             {
-                harmony.Patch(bombAppEffect, postfix: new HarmonyMethod(hooks, "ClientBombCompanionAppDoEffectPostfix"));
+                harmony.Patch(bombAppEffect,
+                    transpiler: new HarmonyMethod(hooks, "BombCompanionAppProjectileTranspiler"),
+                    postfix: new HarmonyMethod(hooks, "ClientBombCompanionAppDoEffectPostfix"));
             }
             MethodInfo ironCoinEffect = AccessTools.Method(typeof(IronCoinItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
@@ -1515,8 +1517,8 @@ namespace EtgMultiplayer
             if (projRigidbodyCollision != null)
             {
                 harmony.Patch(projRigidbodyCollision,
-                    prefix: new HarmonyMethod(hooks, "ClientOrbitalShieldOrShootableContactPrefix"),
-                    postfix: new HarmonyMethod(hooks, "ClientOrbitalShieldOrShootableContactPostfix"));
+                    prefix: new HarmonyMethod(typeof(OrbitalCollisionHooks), "ClientOrbitalShieldOrShootableContactPrefix"),
+                    postfix: new HarmonyMethod(typeof(OrbitalCollisionHooks), "ClientOrbitalShieldOrShootableContactPostfix"));
             }
             if (applyTrap != null)
             {
@@ -2286,11 +2288,14 @@ namespace EtgMultiplayer
             if (binding != null || IsClient || !hosting || !sessionStarted) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            CrestDoorController[] doors = Resources.FindObjectsOfTypeAll<CrestDoorController>();
+            CrestDoorController[] doors = HiddenFloorCandidates<CrestDoorController>();
             for (int i = 0; i < doors.Length; i++)
             {
                 CrestDoorController door = doors[i];
                 if (door == null || !door.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(CrestDoorWire.EnvironmentKind, door) != frame.door) continue;
+                Vector3 position = door.transform.position;
+                if (Math.Abs(position.x - frame.x) > 1f / 16f || Math.Abs(position.y - frame.y) > 1f / 16f) continue;
                 RoomHandler room = ResolveHiddenFloorRoom(door, gm.Dungeon);
                 WakeHiddenFloorRoom(room, door.transform);
                 RegisterCrestDoor(door, gm.Dungeon);
@@ -2407,8 +2412,7 @@ namespace EtgMultiplayer
             {
                 Peer remote;
                 if (!TryLivingRemotePos(slot, out remote)) continue;
-                int roomCount = gm.Dungeon.data.rooms == null ? 0 : gm.Dungeon.data.rooms.Count;
-                hiddenFloorCache.RefreshIfNeeded(hostFloorCounter, roomCount);
+                hiddenFloorCache.RefreshIfNeeded(gm.Dungeon, hostFloorCounter, Time.unscaledTime, false);
                 hiddenFloorHadLivingRemote = true;
                 WakeOccupiedHiddenFloorRooms(gm.Dungeon);
                 TickRemoteHiddenFloorEntries(gm, gm.Dungeon);
@@ -2889,7 +2893,7 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            DemonFaceController[] faces = Resources.FindObjectsOfTypeAll<DemonFaceController>();
+            DemonFaceController[] faces = HiddenFloorCandidates<DemonFaceController>();
             for (int i = 0; i < faces.Length; i++)
             {
                 DemonFaceController face = faces[i];
@@ -2902,61 +2906,16 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ScanSleepingShrinesForIdPostfix(int id, ref Component __result)
+        private static void WakeSleepingShrinePostfix(EtgMultiplayerPlugin __instance, Component __result)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
-                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, __result != null))
+            if (__instance == null || __instance.IsClient || !__instance.hosting || !__instance.sessionStarted
+                || __result == null || __result.gameObject.activeInHierarchy)
             {
                 return;
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-
-            AdvancedShrineController[] advanced = Resources.FindObjectsOfTypeAll<AdvancedShrineController>();
-            for (int i = 0; i < advanced.Length; i++)
-            {
-                AdvancedShrineController s = advanced[i];
-                if (s != null && s.gameObject.scene.IsValid() && ShrineIdOf(s) == id)
-                {
-                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(s, gm.Dungeon), s.transform);
-                    __result = s;
-                    return;
-                }
-            }
-            ShrineController[] simple = Resources.FindObjectsOfTypeAll<ShrineController>();
-            for (int i = 0; i < simple.Length; i++)
-            {
-                ShrineController s = simple[i];
-                if (s != null && s.gameObject.scene.IsValid() && ShrineIdOf(s) == id)
-                {
-                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(s, gm.Dungeon), s.transform);
-                    __result = s;
-                    return;
-                }
-            }
-            BeholsterShrineController[] beholster = Resources.FindObjectsOfTypeAll<BeholsterShrineController>();
-            for (int i = 0; i < beholster.Length; i++)
-            {
-                BeholsterShrineController s = beholster[i];
-                if (s != null && s.gameObject.scene.IsValid() && ShrineIdOf(s) == id)
-                {
-                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(s, gm.Dungeon), s.transform);
-                    __result = s;
-                    return;
-                }
-            }
-            ChallengeShrineController[] challenge = Resources.FindObjectsOfTypeAll<ChallengeShrineController>();
-            for (int i = 0; i < challenge.Length; i++)
-            {
-                ChallengeShrineController s = challenge[i];
-                if (s != null && s.gameObject.scene.IsValid() && ShrineIdOf(s) == id)
-                {
-                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(s, gm.Dungeon), s.transform);
-                    __result = s;
-                    return;
-                }
-            }
+            __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(__result, gm.Dungeon), __result.transform);
         }
 
         private static void FindSleepingChestCarrySourcePostfix(EtgMultiplayerPlugin __instance, int id,
@@ -2969,7 +2928,7 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            Chest[] chests = Resources.FindObjectsOfTypeAll<Chest>();
+            Chest[] chests = HiddenFloorCandidates<Chest>();
             for (int i = 0; i < chests.Length; i++)
             {
                 Chest chest = chests[i];
@@ -2982,7 +2941,7 @@ namespace EtgMultiplayer
                 __result = chest;
                 return;
             }
-            MirrorController[] mirrors = Resources.FindObjectsOfTypeAll<MirrorController>();
+            MirrorController[] mirrors = HiddenFloorCandidates<MirrorController>();
             for (int i = 0; i < mirrors.Length; i++)
             {
                 MirrorController mirror = mirrors[i];
@@ -3023,7 +2982,7 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            Chest[] chests = Resources.FindObjectsOfTypeAll<Chest>();
+            Chest[] chests = HiddenFloorCandidates<Chest>();
             for (int i = 0; i < chests.Length; i++)
             {
                 Chest chest = chests[i];
@@ -3059,7 +3018,7 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            ResourcefulRatMinesHiddenTrapdoor[] doors = Resources.FindObjectsOfTypeAll<ResourcefulRatMinesHiddenTrapdoor>();
+            ResourcefulRatMinesHiddenTrapdoor[] doors = HiddenFloorCandidates<ResourcefulRatMinesHiddenTrapdoor>();
             for (int i = 0; i < doors.Length; i++)
             {
                 ResourcefulRatMinesHiddenTrapdoor door = doors[i];
@@ -3081,16 +3040,11 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
             RoomHandler remoteRoom = RemoteRoomAt(connection, gm.Dungeon);
             if (remoteRoom == null) return;
-            int roomCount = gm.Dungeon.data.rooms == null ? 0 : gm.Dungeon.data.rooms.Count;
-            if (__instance.hiddenFloorCache.IsCurrent(__instance.hostFloorCounter, roomCount)
-                && __instance.WakeSellCellsInRoom(__instance.hiddenFloorCache.SellCells, remoteRoom, gm.Dungeon)) return;
-            // A drop is not replayed next tick. A warm cache from other rooms cannot answer a room-local miss.
-            __instance.WakeSellCellsInRoom(__instance.hiddenFloorCache.RefreshSellCells(), remoteRoom, gm.Dungeon);
+            __instance.WakeSellCellsInRoom(HiddenFloorCandidates<SellCellController>(), remoteRoom, gm.Dungeon);
         }
 
-        private bool WakeSellCellsInRoom(SellCellController[] cells, RoomHandler remoteRoom, Dungeon dungeon)
+        private void WakeSellCellsInRoom(SellCellController[] cells, RoomHandler remoteRoom, Dungeon dungeon)
         {
-            bool found = false;
             for (int i = 0; i < cells.Length; i++)
             {
                 SellCellController sell = cells[i];
@@ -3099,10 +3053,8 @@ namespace EtgMultiplayer
                 if (sellRoom == remoteRoom)
                 {
                     WakeHiddenFloorRoom(sellRoom, sell.transform);
-                    found = true;
                 }
             }
-            return found;
         }
 
         private static void TryResolveSleepingDoorObjectPostfix(EtgMultiplayerPlugin __instance,
@@ -3164,7 +3116,7 @@ namespace EtgMultiplayer
             if (blankRoom == null) return;
 
             __instance.WakeHiddenFloorRoom(blankRoom, null);
-            MajorBreakable[] breakables = Resources.FindObjectsOfTypeAll<MajorBreakable>();
+            MajorBreakable[] breakables = HiddenFloorCandidates<MajorBreakable>();
             for (int i = 0; i < breakables.Length; i++)
             {
                 MajorBreakable mb = breakables[i];
@@ -3189,11 +3141,14 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            FireplaceController[] fps = Resources.FindObjectsOfTypeAll<FireplaceController>();
+            FireplaceController[] fps = HiddenFloorCandidates<FireplaceController>();
             for (int i = 0; i < fps.Length; i++)
             {
                 FireplaceController fp = fps[i];
                 if (fp == null || !fp.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(FireplaceWire.EnvironmentKind, fp) != value.Id) continue;
+                Vector3 position = fp.transform.position;
+                if (Math.Abs(position.x - value.X) > 1f / 16f || Math.Abs(position.y - value.Y) > 1f / 16f) continue;
                 RoomHandler room = ResolveHiddenFloorRoom(fp, gm.Dungeon);
                 __instance.WakeHiddenFloorRoom(room, fp.transform);
                 RegisterFireplaceBinding(fp, gm.Dungeon);
@@ -3211,7 +3166,7 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
             SimpleSecretRoomTrigger nearest = null;
             float best = 4f;
-            SimpleSecretRoomTrigger[] switches = Resources.FindObjectsOfTypeAll<SimpleSecretRoomTrigger>();
+            SimpleSecretRoomTrigger[] switches = HiddenFloorCandidates<SimpleSecretRoomTrigger>();
             for (int i = 0; i < switches.Length; i++)
             {
                 SimpleSecretRoomTrigger sw = switches[i];
@@ -3248,7 +3203,7 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
             BabyDragunJailController nearest = null;
             float best = 4f;
-            BabyDragunJailController[] jails = Resources.FindObjectsOfTypeAll<BabyDragunJailController>();
+            BabyDragunJailController[] jails = HiddenFloorCandidates<BabyDragunJailController>();
             for (int i = 0; i < jails.Length; i++)
             {
                 BabyDragunJailController jail = jails[i];
@@ -3425,7 +3380,7 @@ namespace EtgMultiplayer
 
             T nearest = null;
             float best = maxSqrDistance;
-            T[] candidates = Resources.FindObjectsOfTypeAll<T>();
+            T[] candidates = HiddenFloorCandidates<T>();
             for (int i = 0; i < candidates.Length; i++)
             {
                 T item = candidates[i];
@@ -3488,7 +3443,7 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
             GungeonEggItem nearest = null;
             float best = 9f;
-            GungeonEggItem[] eggs = Resources.FindObjectsOfTypeAll<GungeonEggItem>();
+            GungeonEggItem[] eggs = HiddenFloorCandidates<GungeonEggItem>();
             for (int i = 0; i < eggs.Length; i++)
             {
                 GungeonEggItem egg = eggs[i];
@@ -3551,7 +3506,7 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            KickableObject[] items = Resources.FindObjectsOfTypeAll<KickableObject>();
+            KickableObject[] items = HiddenFloorCandidates<KickableObject>();
             for (int i = 0; i < items.Length; i++)
             {
                 KickableObject item = items[i];
@@ -3600,7 +3555,7 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            TorchController[] torches = Resources.FindObjectsOfTypeAll<TorchController>();
+            TorchController[] torches = HiddenFloorCandidates<TorchController>();
             for (int i = 0; i < torches.Length; i++)
             {
                 TorchController torch = torches[i];
@@ -3667,7 +3622,7 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            MineCartController[] carts = Resources.FindObjectsOfTypeAll<MineCartController>();
+            MineCartController[] carts = HiddenFloorCandidates<MineCartController>();
             MineCartController found = null;
             bool exactMatch = false;
             MineCartController nearest = null;
@@ -3750,7 +3705,7 @@ namespace EtgMultiplayer
                 HasAliveSleepingGunslingNpc(sleepingGunslingCache),
                 Time.unscaledTime, sleepingGunslingNextEmptyScanAt))
             {
-                TalkDoerLite[] all = Resources.FindObjectsOfTypeAll<TalkDoerLite>();
+                TalkDoerLite[] all = HiddenFloorCandidates<TalkDoerLite>();
                 System.Collections.Generic.List<TalkDoerLite> filtered =
                     new System.Collections.Generic.List<TalkDoerLite>(4);
                 if (all != null)
@@ -3860,7 +3815,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            FireplaceController[] fps = Resources.FindObjectsOfTypeAll<FireplaceController>();
+            FireplaceController[] fps = HiddenFloorCandidates<FireplaceController>();
             FireplaceController fp = null;
             FireplaceController nearest = null;
             float best = 4f;
@@ -3941,7 +3896,7 @@ namespace EtgMultiplayer
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            BaseShopController[] shops = Resources.FindObjectsOfTypeAll<BaseShopController>();
+            BaseShopController[] shops = HiddenFloorCandidates<BaseShopController>();
             for (int i = 0; i < shops.Length; i++)
             {
                 BaseShopController shop = shops[i];
@@ -4011,31 +3966,7 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            Chest[] chests = Resources.FindObjectsOfTypeAll<Chest>();
-            Chest chest = null;
-            Chest nearest = null;
-            float best = 4f;
-            bool finitePos = IsFinite(position.x) && IsFinite(position.y);
-            for (int i = 0; i < chests.Length; i++)
-            {
-                Chest candidate = chests[i];
-                if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
-                if (EnvironmentId(EnvironmentTrap, candidate) == id)
-                {
-                    chest = candidate;
-                    break;
-                }
-                if (finitePos)
-                {
-                    float sq = ((Vector2)candidate.transform.position - position).sqrMagnitude;
-                    if (sq <= best)
-                    {
-                        best = sq;
-                        nearest = candidate;
-                    }
-                }
-            }
-            if (chest == null) chest = nearest;
+            Chest chest = FindChestByTrapIdOrPosition(id, position);
             if (chest == null)
             {
                 __instance.ReplyEnvironmentTerminalState(id, txn, source);
@@ -4365,7 +4296,7 @@ namespace EtgMultiplayer
 
         private static Chest FindChestByTrapIdOrPosition(int id, Vector2 position)
         {
-            Chest[] chests = Resources.FindObjectsOfTypeAll<Chest>();
+            Chest[] chests = HiddenFloorCandidates<Chest>();
             Chest nearest = null;
             float best = 4f;
             bool finitePos = IsFinite(position.x) && IsFinite(position.y);
@@ -5470,6 +5401,39 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static IEnumerable<CodeInstruction> BombCompanionAppProjectileTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo retire = AccessTools.Method(typeof(Projectile), "DieInAir");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BombCompanionAppRetireProjectile");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(retire))
+                {
+                    instruction.opcode = System.Reflection.Emit.OpCodes.Call;
+                    instruction.operand = replacement;
+                }
+                yield return instruction;
+            }
+        }
+
+        private static void BombCompanionAppRetireProjectile(Projectile projectile, bool suppressInAirEffects,
+            bool allowActorSpawns, bool allowProjectileSpawns, bool killedEarly)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && plugin.sessionStarted
+                && (plugin.remoteProjectileIds.ContainsKey(projectile) || plugin.preparedProjectileIds.ContainsKey(projectile))) return;
+            projectile.DieInAir(suppressInAirEffects, allowActorSpawns, allowProjectileSpawns, killedEarly);
+        }
+
+        private static void RetireBombCompanionAppProjectiles()
+        {
+            List<Projectile> targets = new List<Projectile>();
+            foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
+                if (projectile != null && projectile.GetComponent<ExplosiveModifier>() != null) targets.Add(projectile);
+            foreach (Projectile projectile in targets)
+                if (projectile != null) projectile.DieInAir();
+        }
+
         private static void ClientBombCompanionAppDoEffectPostfix(BombCompanionAppItem __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -5518,6 +5482,7 @@ namespace EtgMultiplayer
                         }
                     }
                 }
+                RetireBombCompanionAppProjectiles();
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
@@ -10720,7 +10685,8 @@ namespace EtgMultiplayer
             // With no source gun the native synergy gate cannot pass.
             // Its legacy fallback is meaningful only if every usable effect is the same.
             AppliesGoopDoerModifier unique = null;
-            foreach (AppliesGoopDoerModifier m in Resources.FindObjectsOfTypeAll<AppliesGoopDoerModifier>())
+            Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
+            foreach (AppliesGoopDoerModifier m in HiddenFloorSceneCache.Shared.LoadedGoopCatalog(dungeon, hostFloorCounter, Time.unscaledTime))
             {
                 if (m == null || m.IsSynergyContingent || m.goopDefinitionToUse == null) continue;
                 if (unique != null && (m.goopDefinitionToUse != unique.goopDefinitionToUse || m.goopRadius != unique.goopRadius)) return null;
@@ -11690,53 +11656,55 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ClientOrbitalShieldOrShootableContactPrefix(
-            Projectile __instance, CollisionData rigidbodyCollision, ref ClientBulletContactState __state)
+        private static class OrbitalCollisionHooks
         {
-            __state = null;
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
-                || __instance == null || rigidbodyCollision == null || rigidbodyCollision.OtherRigidbody == null)
+            private static void ClientOrbitalShieldOrShootableContactPrefix(
+                Projectile __instance, CollisionData rigidbodyCollision, ref ClientBulletContactState __state)
             {
-                return;
-            }
-            uint id;
-            if (!plugin.remoteProjectileIds.TryGetValue(__instance, out id) || id == 0u) return;
-            SpeculativeRigidbody other = rigidbodyCollision.OtherRigidbody;
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (primary == null) return;
+                __state = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                    || __instance == null || rigidbodyCollision == null || rigidbodyCollision.OtherRigidbody == null)
+                {
+                    return;
+                }
+                uint id;
+                if (!plugin.remoteProjectileIds.TryGetValue(__instance, out id) || id == 0u) return;
+                SpeculativeRigidbody other = rigidbodyCollision.OtherRigidbody;
+                PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                if (primary == null) return;
 
-            PlayerOrbital orbital = other.GetComponent<PlayerOrbital>();
-            bool isLocalOrbital = orbital != null && orbital.Owner == primary;
-            BreakableShieldController shield = other.GetComponent<BreakableShieldController>();
-            PlayerController shieldOwner = shield != null && BreakableShieldOwnerField != null
-                ? BreakableShieldOwnerField.GetValue(shield) as PlayerController : null;
-            bool isLocalShield = shieldOwner != null && shieldOwner == primary;
+                PlayerOrbital orbital = other.GetComponent<PlayerOrbital>();
+                bool isLocalOrbital = orbital != null && orbital.Owner == primary;
+                BreakableShieldController shield = other.GetComponent<BreakableShieldController>();
+                PlayerController shieldOwner = shield != null && BreakableShieldOwnerField != null
+                    ? BreakableShieldOwnerField.GetValue(shield) as PlayerController : null;
+                bool isLocalShield = shieldOwner != null && shieldOwner == primary;
 
-            if (MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(
-                plugin.IsClient, plugin.sessionStarted, true, isLocalOrbital, isLocalShield))
-            {
-                ClientBulletContactState blockerState = new ClientBulletContactState();
-                blockerState.id = id;
-                blockerState.isBlocker = true;
-                __state = blockerState;
-                return;
-            }
+                if (MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(
+                    plugin.IsClient, plugin.sessionStarted, true, isLocalOrbital, isLocalShield))
+                {
+                    ClientBulletContactState blockerState = new ClientBulletContactState();
+                    blockerState.id = id;
+                    blockerState.isBlocker = true;
+                    __state = blockerState;
+                    return;
+                }
 
-            Projectile otherProj = other.projectile;
-            if (MasteryHiddenFloorRules.ShouldForwardClientShootableProjectileHit(
-                plugin.IsClient,
-                plugin.sessionStarted,
-                true,
-                __instance.collidesWithProjectiles,
-                otherProj != null && otherProj.Owner == primary))
-            {
-                ClientBulletContactState hitState = new ClientBulletContactState();
-                hitState.id = id;
-                hitState.isPlayerBullet = true;
-                hitState.preHitHealth = __instance.projectileHitHealth;
-                __state = hitState;
-            }
+                Projectile otherProj = other.projectile;
+                if (MasteryHiddenFloorRules.ShouldForwardClientShootableProjectileHit(
+                    plugin.IsClient,
+                    plugin.sessionStarted,
+                    true,
+                    __instance.collidesWithProjectiles,
+                    otherProj != null && otherProj.Owner == primary))
+                {
+                    ClientBulletContactState hitState = new ClientBulletContactState();
+                    hitState.id = id;
+                    hitState.isPlayerBullet = true;
+                    hitState.preHitHealth = __instance.projectileHitHealth;
+                    __state = hitState;
+                }
         }
 
         private static void ClientOrbitalShieldOrShootableContactPostfix(
@@ -11768,6 +11736,8 @@ namespace EtgMultiplayer
                         unchecked((int)__state.id), new Vector2(delta, 0f), ClientShootableProjectileHitTrapAction);
                 }
             }
+        }
+
         }
 
         private static bool ApplyClientShootableProjectileHitTrapPrefix(

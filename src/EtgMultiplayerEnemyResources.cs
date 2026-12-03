@@ -22,6 +22,8 @@ namespace EtgMultiplayer
         // （`decompiled/BabyDragunController.cs:205-234`）。它同样可能没有 EnemyGuid；有 itemId
         // 就足够两端解析同一个预制体。
         private const string OrbitalItemResourcePrefix = "etgm-orbital-item:";
+        private static readonly Dictionary<string, AIActor> enemyPrefabsByGuid =
+            new Dictionary<string, AIActor>(StringComparer.Ordinal);
 
         // 解析缓存：预制体是全局资源，一局只解析一次；失败留计数与一次日志，不刷屏。
         // #93 修复 CS0120：解析入口由 static 的 ResolveEnemyResourcePrefab 调用，缓存字段必须是 static ——
@@ -90,12 +92,45 @@ namespace EtgMultiplayer
                 if (identity == AdvancedDragunResourcePrefix) return ResolveAdvancedDragunPrefab();
                 if (identity.StartsWith(OrbitalItemResourcePrefix, StringComparison.Ordinal))
                     return ResolveOrbitalItemPrefab(identity.Substring(OrbitalItemResourcePrefix.Length));
-                return EnemyDatabase.GetOrLoadByGuid(identity);
+                AIActor prefab;
+                if (enemyPrefabsByGuid.TryGetValue(identity, out prefab))
+                {
+                    if (prefab != null) return prefab;
+                    enemyPrefabsByGuid.Remove(identity);
+                }
+                prefab = EnemyDatabase.GetOrLoadByGuid(identity);
+                if (prefab != null) enemyPrefabsByGuid.Add(identity, prefab);
+                return prefab;
             }
             string partName = identity.Substring(StatueResourcePrefix.Length);
             if (!IsStatuePartName(partName)) return null;
-            AIActorDummy dummy = EnemyDatabase.GetOrLoadByGuid(StatueDatabaseGuid) as AIActorDummy;
+            AIActorDummy dummy = ResolveEnemyResourcePrefab(StatueDatabaseGuid) as AIActorDummy;
             return dummy == null ? null : FindStatueResourcePart(dummy.realPrefab, partName);
+        }
+
+        private static AIActor FindLoadedEnemyRoomClearPrefab(string identity)
+        {
+            if (identity == AdvancedDragunResourcePrefix) return advancedDragunPrefabResolved;
+            if (identity.StartsWith(OrbitalItemResourcePrefix, StringComparison.Ordinal)) return null;
+            if (identity.StartsWith(StatueResourcePrefix, StringComparison.Ordinal))
+            {
+                AIActorDummy dummy = FindLoadedEnemyRoomClearPrefab(StatueDatabaseGuid) as AIActorDummy;
+                return dummy != null ? FindStatueResourcePart(dummy.realPrefab, identity.Substring(StatueResourcePrefix.Length)) : null;
+            }
+            AIActor prefab;
+            if (enemyPrefabsByGuid.TryGetValue(identity, out prefab) && prefab != null) return prefab;
+            EnemyDatabaseEntry entry = EnemyDatabase.HasInstance ? EnemyDatabase.GetEntry(identity) : null;
+            prefab = entry == null ? null : entry.loadedPrefab as AIActor;
+            if (prefab != null) enemyPrefabsByGuid[identity] = prefab;
+            return prefab;
+        }
+
+        private static AIActor FindEnemyDummyRealBody(AIActorDummy dummy)
+        {
+            GameObject body = dummy.realPrefab;
+            if (body == null) return null;
+            AIActor actor = body.GetComponent<AIActor>();
+            return actor != null ? actor : body.GetComponentInChildren<AIActor>(true);
         }
 
         // #93：高级体预制体的本地解析。①优先读场上任何普通枪龙（主机本体 / 客机复制体）的公开字段

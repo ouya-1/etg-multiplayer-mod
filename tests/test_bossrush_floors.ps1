@@ -75,8 +75,16 @@ $routes = [IO.File]::ReadAllText((Join-Path $source 'BossRushRoutes.cs'))
 $members = [ordered]@{}
 foreach ($name in @('FloorDescriptor', 'PastSceneNames', 'IsPastScene', 'ValidPastRoute', 'ValidShortcutRoute',
     'DescribeNativeDestination', 'BuildFloorDescriptor', 'AcceptFloorDescriptor', 'NativeFloorDestinationMatches',
-    'FloorAlreadyStandsHere', 'NativeFloorReady', 'BeginClientFloorWait')) {
+    'FloorAlreadyStandsHere', 'NativeFloorReady', 'BeginClientFloorWait', 'LoadCustomLevelPostfix')) {
     $members[$name] = Read-Member $floorsClass $name
+}
+$floorFinalizer = $floorsClass.Members.Identifier.ValueText -ccontains 'NativeFloorLoadFinalizer'
+if ($floorFinalizer) { $members['NativeFloorLoadFinalizer'] = Read-Member $floorsClass 'NativeFloorLoadFinalizer' }
+$defines = @()
+if ($floorFinalizer) { $defines += '/define:NATIVE_FLOOR_FINALIZER' }
+if ($floorsClass.Members.Identifier.ValueText -ccontains 'TickRecoveryFloor') {
+    $defines += '/define:DEFERRED_FIXTURE_FLOOR_ADMISSION'
+    foreach ($name in @('QueueRecoveryFloor','TickRecoveryFloor','ApplyRecoveryFloor')) { $members[$name] = Read-Member $floorsClass $name }
 }
 foreach ($name in @('InstallBossRushFloorHooks', 'BossRushFlowPrefix', 'FloorDestinationAvailable',
     'NativeBossRushFloorMatches', 'InvokeNativeFloorDestination')) { $members[$name] = Read-Member $bossClass $name }
@@ -94,6 +102,9 @@ foreach ($name in @('CloneSetNextLevelIndex', 'CloneDelayedNextLevel', 'CloneDel
 }
 foreach ($name in @('PackRecoveryFile', 'UnpackRecoveryFile', 'RecoveryMagic', 'RecoveryFormat',
     'HostCheckpointFormat', 'ClientJournalFormat')) { $members[$name] = Read-Member $recoveryClass $name }
+if ($recoveryClass.Members.Identifier.ValueText -ccontains 'RecoveryBodyFormat') {
+    $members['RecoveryBodyFormat'] = Read-Member $recoveryClass 'RecoveryBodyFormat'
+}
 foreach ($name in @('RecoveryKindNpcHost', 'NpcHostJournalFormat')) { $members[$name] = Read-Member $npcHostClass $name }
 $native = ''
 foreach ($name in @('InstantLoadBossRushFloor', 'LoadCustomLevel', 'LoadNextLevel',
@@ -179,8 +190,10 @@ try {
             $scratch.Add($path); [IO.File]::WriteAllText($path, $entry[1], [Text.UTF8Encoding]::new($false)); $sources += $path
         }
         $exe = Join-Path $output ($case[0] + '.exe'); $scratch.Add($exe)
-        $compileLog = @(& $compiler /nologo /utf8output /langversion:5 "/r:$cecilCopy" "/out:$exe" @sources `
-            (Join-Path $PSScriptRoot 'BossRushFloorTests.cs') (Join-Path $PSScriptRoot 'BossRushOrdinaryFlowTests.cs') 2>&1)
+        $compileArgs = @('/nologo', '/utf8output', '/langversion:5', "/r:$cecilCopy", "/out:$exe",
+            (Join-Path $PSScriptRoot 'BossRushFloorTests.cs'), (Join-Path $PSScriptRoot 'BossRushOrdinaryFlowTests.cs'),
+            (Join-Path $PSScriptRoot 'FloorLoadFixtureHooks.cs'), (Join-Path $source 'EtgMultiplayerCompatCustomFloor.cs')) + $sources + $defines
+        $compileLog = @(& $compiler @compileArgs 2>&1)
         $compileExit = $LASTEXITCODE
         $compileLog | Set-Content -LiteralPath (Join-Path $output ($case[0] + '-compile.log')) -Encoding utf8NoBOM
         if ($compileExit -ne 0) { throw "Compilation failed: $($case[0]); not behavioral evidence." }

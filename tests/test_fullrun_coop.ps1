@@ -185,7 +185,7 @@ foreach ($anchor in @('min.x - 1.5f', 'max.x + 1.5f', 'min.y - 1.5f', 'max.y + 1
 }
 # These are input-path contracts only; they do not substitute for coroutine or native runtime execution.
 if ([regex]::Matches($combat, 'yield return RunFullRunArrivalSharing\(\);').Count -ne 1 -or
-    $combat -notmatch 'if \(FullRunMode && floor == 1 && roles.Length == 2\)\s+yield return RunFullRunArrivalSharing\(\);\s+if \(FullRunMode && floor == 1 && Arg\("-etgm-real-water-fixture"\)' -or
+    $combat -notmatch 'if \(FullRunMode && floor == 1 && roles.Length == 2\)\s+yield return RunFullRunArrivalSharing\(\);\s+if \(FullRunMode && FullRunRouteName == "Abbey" && floor == 1\)\s+yield return RunFullRunFireplace\(floor\);\s+List<RoomHandler> route = CombatRoute\(combatPlayer.CurrentRoom, boss\);' -or
     $fullrun -match 'RunFullRunPedestalSharing|fullRunSharedPedestals') {
     throw 'Arrival sharing must run once in normal floor-one flow, never after the boss'
 }

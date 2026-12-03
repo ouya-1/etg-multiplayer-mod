@@ -43,9 +43,15 @@ namespace EtgMultiplayer
 
         private void InstallReinforcementVfx(Harmony harmony)
         {
-            Type iterator = typeof(AIActor).GetNestedType("<HandleReinforcementFall_CR>c__Iterator1", BindingFlags.NonPublic);
-            harmony.Patch(AccessTools.Method(iterator, "MoveNext"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveReinforcementVfxTranspiler"));
+            try
+            {
+                MethodInfo iterator = AccessTools.Method(typeof(AIActor), "HandleReinforcementFall_CR", new[] { typeof(float) });
+                MethodInfo moveNext = (iterator == null ? null : AccessTools.EnumeratorMoveNext(iterator))
+                    ?? AccessTools.Method(AccessTools.Inner(typeof(AIActor), "<HandleReinforcementFall_CR>c__Iterator1"), "MoveNext");
+                if (moveNext == null) throw new MissingMethodException("AIActor.HandleReinforcementFall_CR.MoveNext");
+                harmony.Patch(moveNext, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveReinforcementVfxTranspiler"));
+            }
+            catch (Exception error) { LogBoth("Reinforcement VFX hook failed: " + error.Message); }
         }
 
         public static IEnumerable<CodeInstruction> ObserveReinforcementVfxTranspiler(

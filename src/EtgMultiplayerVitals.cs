@@ -35,14 +35,21 @@ namespace EtgMultiplayer
         private const int RecoveryHandshakeVitalsOffset = 40;
         private const int RecoveryHandshakeTailOffset = 96;
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+        private readonly Dictionary<int, PlayerVitals> vitalsSnapshotIncoming = new Dictionary<int, PlayerVitals>(MaxPeers + 1);
         private readonly Dictionary<int, VitalsEquipmentWire.Assembly> vitalsEquipment =
             new Dictionary<int, VitalsEquipmentWire.Assembly>();
         private readonly Dictionary<uint, PendingProjectileContact> pendingProjectileContacts =
             new Dictionary<uint, PendingProjectileContact>();
+        private readonly List<uint> expiredProjectileContacts = new List<uint>();
+        private const float ProjectileContactLifetime = 5f;
+        private const float ProjectileContactRetrySeconds = 0.15f;
         // 因为"会话还没开"而没排队的接触包（裸包对端不认）。
         private long pendingContactsDroppedNoSession;
         private readonly HashSet<uint> localProjectileContacts = new HashSet<uint>();
         private PlayerVitals localVitals = new PlayerVitals();
+        private readonly List<int> selfEquipScratch = new List<int>();
+        private readonly List<int> selfEquipIds = new List<int>();
+        private string selfEquipCachedText = "";
         private float vitalsSendTimer;
         private float vitalsBroadcastTimer;
         private uint vitalsRevision;
@@ -102,7 +109,10 @@ namespace EtgMultiplayer
         private sealed class PendingProjectileContact
         {
             public byte[] packet;
-            public float nextSend;
+            public PeerHandle host;
+            public uint epoch, binding;
+            public int floor;
+            public float nextSend, expiresAt;
         }
 
         private void InstallVitalsHooks(Harmony harmony)
@@ -111,8 +121,9 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerArmorDropTranspiler"));
             harmony.Patch(typeof(Projectile).GetMethod("OnRigidbodyCollision",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerProjectileContactPrefix")),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerProjectileContactPostfix")));
+                prefix: new HarmonyMethod(typeof(VitalsCollisionHooks), "PlayerProjectileContactPrefix"),
+                postfix: new HarmonyMethod(typeof(VitalsCollisionHooks), "PlayerProjectileContactPostfix"),
+                finalizer: new HarmonyMethod(typeof(VitalsCollisionHooks), "Finalizer"));
             // P5-4（`D19` 依赖链：神龛 / Curse / Coolness / LotJ）：原版属性**不重算不生效**，
             // 重算才是"某个玩家的属性刚刚变了"的**离散事件**（受伤 / 拾取丢弃 / 换手持枪 / 边缘触发）。
             // 只**观测**，绝不主动调用重算——进新层若不受伤/不拾取/不换枪，原版可以避开重算
@@ -152,32 +163,41 @@ namespace EtgMultiplayer
             if (localVitals.sequence != 0) { vitalsSendTimer = 0f; statRecalcPushes++; }
         }
 
-        public static void PlayerProjectileContactPrefix(Projectile __instance, CollisionData rigidbodyCollision,
-            ref object __state)
+        private static class VitalsCollisionHooks
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            GameManager gm = GameManager.Instance;
-            if (plugin == null || !plugin.sessionStarted || gm == null || gm.PrimaryPlayer == null
-                || rigidbodyCollision.OtherRigidbody != gm.PrimaryPlayer.specRigidbody) return;
-            uint id;
-            if (!(plugin.IsClient ? plugin.remoteProjectileIds : plugin.hostProjectileIds).TryGetValue(__instance, out id))
-                return;
-            ProjectileContactObservation state = new ProjectileContactObservation();
-            state.id = id;
-            state.previous = plugin.contactProjectileId;
-            plugin.contactProjectileId = id;
-            if (plugin.IsClient) plugin.localProjectileContacts.Add(id);
-            __state = state;
-        }
+            public static void PlayerProjectileContactPrefix(Projectile __instance, CollisionData rigidbodyCollision,
+                ref object __state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                GameManager gm = GameManager.Instance;
+                if (plugin == null || !plugin.sessionStarted || gm == null || gm.PrimaryPlayer == null
+                    || rigidbodyCollision.OtherRigidbody != gm.PrimaryPlayer.specRigidbody) return;
+                uint id;
+                if (!(plugin.IsClient ? plugin.remoteProjectileIds : plugin.hostProjectileIds).TryGetValue(__instance, out id))
+                    return;
+                ProjectileContactObservation state = new ProjectileContactObservation();
+                state.id = id;
+                state.previous = plugin.contactProjectileId;
+                __state = state;
+                plugin.contactProjectileId = id;
+                if (plugin.IsClient) plugin.localProjectileContacts.Add(id);
+            }
 
-        public static void PlayerProjectileContactPostfix(Projectile __instance, object __state)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            ProjectileContactObservation state = __state as ProjectileContactObservation;
-            if (plugin == null || state == null) return;
-            plugin.contactProjectileId = state.previous;
-            if (plugin.IsClient && !plugin.remoteProjectileIds.ContainsKey(__instance))
-                plugin.QueueProjectileContact(state.id);
+            public static void PlayerProjectileContactPostfix(Projectile __instance, object __state)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                ProjectileContactObservation state = __state as ProjectileContactObservation;
+                if (plugin == null || state == null) return;
+                if (plugin.IsClient && !plugin.remoteProjectileIds.ContainsKey(__instance))
+                    plugin.QueueProjectileContact(state.id);
+            }
+
+            public static Exception Finalizer(object __state, Exception __exception)
+            {
+                ProjectileContactObservation state = __state as ProjectileContactObservation;
+                if (state != null && Instance != null) Instance.contactProjectileId = state.previous;
+                return __exception;
+            }
         }
 
         private bool BeforePlayerDamage(HealthHaver health, ref object observation)
@@ -216,9 +236,37 @@ namespace EtgMultiplayer
             PendingProjectileContact pending = new PendingProjectileContact();
             pending.packet = WrapWorldPacket(packet);
             if (pending.packet == null) { pendingContactsDroppedNoSession++; return; }
-            pending.nextSend = Time.unscaledTime + 0.15f;
+            float now = Time.unscaledTime;
+            pending.host = manualPeer;
+            pending.epoch = sessionEpoch;
+            pending.floor = myFloor;
+            pending.binding = LocalOriginBinding();
+            pending.nextSend = now + ProjectileContactRetrySeconds;
+            pending.expiresAt = now + ProjectileContactLifetime;
             pendingProjectileContacts[id] = pending;
             SendTo(pending.packet, manualPeer);
+        }
+
+        private void TickProjectileContactRetries()
+        {
+            if (pendingProjectileContacts.Count == 0) return;
+            float now = Time.unscaledTime;
+            uint binding = LocalOriginBinding();
+            foreach (KeyValuePair<uint, PendingProjectileContact> entry in pendingProjectileContacts)
+            {
+                PendingProjectileContact pending = entry.Value;
+                if (!sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
+                    || pending.binding != binding || !pending.host.Equals(manualPeer) || now >= pending.expiresAt)
+                {
+                    expiredProjectileContacts.Add(entry.Key);
+                    continue;
+                }
+                if (now < pending.nextSend || !TransportReady) continue;
+                pending.nextSend = now + ProjectileContactRetrySeconds;
+                SendTo(pending.packet, pending.host);
+            }
+            foreach (uint id in expiredProjectileContacts) pendingProjectileContacts.Remove(id);
+            expiredProjectileContacts.Clear();
         }
 
         private void HandleProjectileContact(byte[] packet, PeerHandle source)
@@ -248,19 +296,15 @@ namespace EtgMultiplayer
         private void TickPlayerVitals(float dt)
         {
             TickCrestOfferings(dt);
+            if (IsClient)
+            {
+                TickProjectileContactRetries();
+                PruneClientReflectionReports(Time.unscaledTime, false);
+            }
             if (!sessionStarted) return;
             // P5-6：属性上报（事件驱动 + 0.25s 有界频率）与主机的逐槽位快照都在这里推进——
             // 复用同一条 tick，不新增每帧入口（`src/EtgMultiplayerStats.cs`）。
             TickPlayerStats(dt);
-            if (IsClient)
-            {
-                foreach (PendingProjectileContact pending in pendingProjectileContacts.Values)
-                    if (Time.unscaledTime >= pending.nextSend)
-                    {
-                        SendTo(pending.packet, manualPeer);
-                        pending.nextSend = Time.unscaledTime + 0.15f;
-                    }
-            }
             if (LocalVitalsReady())
             {
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
@@ -507,14 +551,15 @@ namespace EtgMultiplayer
 
         // 这一端自己那件装备的 id 串。主机上报 slot 0（它自己），客户端上报 `mySlot`。
         // 直接读本机的 `PlayerController`——这是**本端唯一权威的一份**。
-        private static string SelfEquipText()
+        private string SelfEquipText()
         {
             try
             {
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm == null ? null : gm.PrimaryPlayer;
                 if (player == null || player.inventory == null) return null;
-                List<int> items = new List<int>();
+                List<int> items = selfEquipScratch;
+                items.Clear();
                 if (player.healthHaver != null && player.healthHaver.HasCrest)
                     items.Add(GlobalItemIds.CathedralCrest);
                 for (int i = 0; i < player.inventory.AllGuns.Count; i++)
@@ -531,13 +576,22 @@ namespace EtgMultiplayer
                     if (player.passiveItems[i] != null && player.passiveItems[i].PickupObjectId > 0
                         && !items.Contains(player.passiveItems[i].PickupObjectId))
                         items.Add(player.passiveItems[i].PickupObjectId);
+                if (items.Count == selfEquipIds.Count)
+                {
+                    int index = 0;
+                    while (index < items.Count && items[index] == selfEquipIds[index]) index++;
+                    if (index == items.Count) return selfEquipCachedText;
+                }
                 StringBuilder text = new StringBuilder();
                 for (int i = 0; i < items.Count; i++)
                 {
                     if (text.Length > 0) text.Append(',');
                     text.Append(items[i].ToString(CultureInfo.InvariantCulture));
                 }
-                return text.ToString();
+                selfEquipCachedText = text.ToString();
+                selfEquipIds.Clear();
+                selfEquipIds.AddRange(items);
+                return selfEquipCachedText;
             }
             catch (Exception) { return null; }
         }
@@ -558,12 +612,12 @@ namespace EtgMultiplayer
                 : CardItemsText(RecoveryInventoryItems(inventory));
         }
 
-        private static PlayerVitals ReadVitalsNetworkRecord(byte[] packet, int offset)
+        private static PlayerVitals ReadVitalsNetworkRecord(byte[] packet, int offset, PlayerVitals reuse = null)
         {
             if (packet == null || offset < 0 || offset + VitalsRecordSize > packet.Length) return null;
             VitalsEquipmentWire.Page page = VitalsEquipmentWire.Read(packet, offset + VitalsCoreSize);
             if (page == null) return null;
-            PlayerVitals vitals = ReadVitalsCore(packet, offset, "");
+            PlayerVitals vitals = ReadVitalsCore(packet, offset, "", reuse);
             if (vitals == null) return null;
             vitals.equipmentRevision = page.revision;
             vitals.equipmentPage = page;
@@ -583,9 +637,9 @@ namespace EtgMultiplayer
             if (complete == null) incoming.equipmentRevision = previous == null ? 0 : previous.equipmentRevision;
         }
 
-        private static PlayerVitals ReadVitalsCore(byte[] packet, int offset, string equipText)
+        private static PlayerVitals ReadVitalsCore(byte[] packet, int offset, string equipText, PlayerVitals reuse = null)
         {
-            PlayerVitals vitals = new PlayerVitals();
+            PlayerVitals vitals = reuse ?? new PlayerVitals();
             vitals.equipText = equipText;
             vitals.flags = packet[offset + 1];
             // P5-1：偏移 2 是本端玩家的 Curse（见 WriteVitalsCore）。旧格式该字节为 0，
@@ -793,33 +847,62 @@ namespace EtgMultiplayer
         {
             uint revision = BitConverter.ToUInt32(packet, 8);
             if (hasReceivedVitals && unchecked((int)(revision - receivedVitalsRevision)) < 0) return;
-            Dictionary<int, PlayerVitals> incoming = new Dictionary<int, PlayerVitals>();
+            Dictionary<int, PlayerVitals> incoming = vitalsSnapshotIncoming;
+            int seenSlots = 0;
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = 12 + i * VitalsRecordSize;
                 int slot = packet[offset];
-                PlayerVitals vitals = ReadVitalsNetworkRecord(packet, offset);
-                if (slot > MaxPeers || vitals == null || incoming.ContainsKey(slot)) return;
+                if (slot > MaxPeers || (seenSlots & (1 << slot)) != 0) return;
+                PlayerVitals scratch;
+                incoming.TryGetValue(slot, out scratch);
+                PlayerVitals vitals = ReadVitalsNetworkRecord(packet, offset, scratch);
+                if (vitals == null) return;
+                seenSlots |= 1 << slot;
                 incoming[slot] = vitals;
             }
             hasReceivedVitals = true;
             receivedVitalsRevision = revision;
-            foreach (KeyValuePair<int, PlayerVitals> entry in incoming)
+            for (int i = 0; i < packet[6]; i++)
             {
-                AssembleVitalsEquipment(entry.Key, entry.Value);
-                RecordPersonalSlotEquipmentText(entry.Key, entry.Value.equipText);
-                playerVitals[entry.Key] = entry.Value;
+                int slot = packet[12 + i * VitalsRecordSize];
+                PlayerVitals snapshot = incoming[slot];
+                AssembleVitalsEquipment(slot, snapshot);
+                RecordPersonalSlotEquipmentText(slot, snapshot.equipText);
+                PlayerVitals vitals;
+                if (!playerVitals.TryGetValue(slot, out vitals)) playerVitals[slot] = vitals = new PlayerVitals();
+                vitals.sequence = snapshot.sequence;
+                vitals.flags = snapshot.flags;
+                vitals.health = snapshot.health;
+                vitals.maximum = snapshot.maximum;
+                vitals.armor = snapshot.armor;
+                vitals.damageTaken = snapshot.damageTaken;
+                vitals.armorLost = snapshot.armorLost;
+                vitals.deaths = snapshot.deaths;
+                vitals.hitboxOffset = snapshot.hitboxOffset;
+                vitals.hitboxSize = snapshot.hitboxSize;
+                vitals.equipText = snapshot.equipText;
+                vitals.equipmentRevision = snapshot.equipmentRevision;
+                vitals.equipmentPage = snapshot.equipmentPage;
+                vitals.equipmentComplete = snapshot.equipmentComplete;
+                vitals.curse = snapshot.curse;
+                vitals.statusBits = snapshot.statusBits;
+                vitals.lastPacket = snapshot.lastPacket;
                 // P5-25②：快照里的 meter 位与上报同源（同一条 `ReadVitalsCore`），所以客户端
                 // 每槽位镜像也在这儿更新一次——他人视图的表现 tick 读的就是这张表。
-                NotePlayerMeters(entry.Key, entry.Value.statusBits);
+                NotePlayerMeters(slot, vitals.statusBits);
             }
         }
 
         private void ResetVitalsSession()
         {
             playerVitals.Clear();
+            vitalsSnapshotIncoming.Clear();
             vitalsEquipment.Clear();
             localVitals = new PlayerVitals();
+            selfEquipScratch.Clear();
+            selfEquipIds.Clear();
+            selfEquipCachedText = "";
             vitalsRevision = 0;
             vitalsReportPage = vitalsSnapshotPage = 0;
             hasReceivedVitals = false;

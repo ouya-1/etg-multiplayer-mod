@@ -10,24 +10,31 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
 $project = Split-Path -Parent $PSScriptRoot
 $source = if ($SourceDirectory) { [IO.Path]::GetFullPath($SourceDirectory) } else { Join-Path $project 'src' }
 $sourceProject = Split-Path -Parent $source
-$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path (Split-Path -Parent $project) 'multiplayer_mod\tools\sync_audit\bin\Debug\net8.0' }
+$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { $PSHOME }
 $legacyRevision = '2fc7b4e842a2b9f19dd7ee3c974685076b4c82db'
-$legacyMembers = @('PickupOutcome', 'CommitHostPickup', 'ReleaseDepartedSeat', 'SendPickupOutcomePacket')
+$legacyMembers = @('CommitHostPickup', 'ReleaseDepartedSeat', 'SendPickupOutcomePacket')
+$legacySpread = @('spreadAmmoTeammateApplies', 'spreadAmmoGunsRefilled', 'ApplySpreadAmmoToTeammate')
 foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
     Add-Type -Path (Join-Path $parser $assembly)
 }
 $members = [ordered]@{
-    'EtgMultiplayerPickupState.cs' = @('PickupState', 'MaxPickupStateBytes', 'PickupStateMinimum', 'EncodePickupState', 'DecodePickupState')
+    'EtgMultiplayerPickupState.cs' = @('PickupState', 'MaxPickupStateBytes', 'PickupStateMinimum', 'EncodePickupState', 'DecodePickupState',
+        'PickupStateEncodedSize', 'TryMetronomeLayout', 'TryMetronomeGun', 'EncodePickupStateCore', 'DecodePickupStateCore')
     'EtgMultiplayerPickups.cs' = @('MsgPickupDrop', 'MsgPickupSpawn', 'MsgPickupClaim', 'MsgPickupRemove', 'MsgPickupAck', 'MsgPickupReject',
         'PickupHeaderSize', 'PickupSpawnLength', 'PickupRetryInterval', 'NetPickup', 'LocalDrop', 'PendingDrop', 'PickupOutcome',
-        'netPickupsById', 'netPickupsByObject', 'pendingLocalDrops', 'pendingDrops', 'seenDropKeys', 'pendingPickupSpawns', 'pickupSpawnRetryAt',
+        'netPickupsById', 'netPickupsByObject', 'pendingLocalDrops', 'pendingDrops', 'pendingPickupSpawns', 'pickupSpawnRetryAt',
         'pickupDefinitionsLogged', 'pickupSpawnFailuresLogged', 'pickupSpawnCursor', 'pickupDiagAt', 'pickupOutcomes',
         'scratchLocalDropSnapshot', 'scratchPendingDropSnapshot', 'deferredPickupOutcomes', 'DeferredPickupOutcomesPerFrame',
         'pickupOutcomesDeferred', 'pickupOutcomeDeferPeak', 'pickupOutcomeWaits', 'pickupOutcomeWaitPeak', 'completedPickupGrants',
         'retiredPickupObjects', 'nextPickupNetId', 'nextDropId', 'pickupSnapshotTimer', 'TrackPickup', 'BuildPickupMessage',
         'IsCompletePickupStatePacket', 'ReadPickupMessage', 'BuildPickupControl', 'HandlePickupClaim', 'CommitHostPickup',
         'UnregisterPickup', 'HandlePickupRemove', 'RemovePendingRetract', 'EnqueueDeferredPickupOutcome', 'DrainDeferredPickupOutcomes',
-        'FinishClientPickupOutcome', 'HandlePickupAck', 'TickSharedPickups', 'ClearPickupState', 'ResetPickupSession')
+        'FinishClientPickupOutcome', 'HandlePickupAck', 'TickSharedPickups', 'ClearPickupState', 'ResetPickupSession',
+        'PickupWait', 'PickupWaitTtl', 'PickupOutcomeRecoveryInterval', 'PickupOutcomeCapacity', 'QueuePickupOutcome',
+        'pickupOutcomeRecovery', 'pickupOutcomeRecoveryTurn', 'pickupOutcomeScene', 'ClearDeferredPickupOutcomes',
+        'ClearFloorPickupAcquisitions', 'scratchPendingRetracts', 'pickupOutcomeCursor', 'PickupOutcomeSweepPerTick',
+        'pendingRecoveryPickupAcks', 'AcknowledgeDurablePickupGrants', 'pendingDropCursor')
+    'EtgMultiplayerReconnect.cs' = @('MarkClientRecoveryDirty')
     'EtgMultiplayerMod.cs' = @('BuildPacket', 'WritePacketHeader')
     'EtgMultiplayerIdentity.cs' = @('ParticipantForSlot')
     'EtgMultiplayerSession.cs' = @('ReleaseDepartedSeat')
@@ -40,15 +47,45 @@ if ($SourceRevision) {
     $oldLoot = @(& git -C $sourceProject show "${SourceRevision}:src/EtgMultiplayerWorldLoot.cs")
     if ($LASTEXITCODE -ne 0) { throw 'SOURCE_REVISION_UNAVAILABLE EtgMultiplayerWorldLoot.cs' }
     if (($oldLoot -join "`n").Contains('private void ApplySpreadAmmoToTeammate(')) {
-        $members['EtgMultiplayerWorldLoot.cs'] = @('spreadAmmoTeammateApplies', 'spreadAmmoGunsRefilled', 'ApplySpreadAmmoToTeammate')
+        $members['EtgMultiplayerWorldLoot.cs'] = $legacySpread
     }
 }
-foreach ($file in $members.Keys) {
-    if ($SourceRevision) {
+$legacyObserver = $null
+if ($LegacyOutcomeEligibility) {
+    $members['EtgMultiplayerWorldLoot.cs'] = $legacySpread
+    $legacyMembers += $legacySpread
+    $text = @(& git -C $project show "${legacyRevision}:src/EtgMultiplayerPickups.cs")
+    if ($LASTEXITCODE -ne 0) { throw 'LEGACY_REVISION_UNAVAILABLE pickup observer' }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($text -join "`n"))
+    $legacyFinish = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'FinishClientPickupOutcome'
+    })
+    if ($legacyFinish.Count -ne 1) { throw 'LEGACY_FINISH_NOT_UNIQUE' }
+    $observer = @($legacyFinish[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+            $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+            $_.Expression.Expression.ToString() -ceq 'ApplySpreadAmmoToTeammate'
+    })
+    if ($observer.Count -ne 1) { throw 'LEGACY_OBSERVER_NOT_UNIQUE' }
+    $legacyObserver = $observer[0].ToString()
+}
+foreach ($file in @($members.Keys)) {
+    if ($LegacyOutcomeEligibility -and $file -eq 'EtgMultiplayerWorldLoot.cs') {
+        $sourceText = ''
+    } elseif ($SourceRevision) {
         $sourceText = @(& git -C $sourceProject show "${SourceRevision}:src/$file")
         if ($LASTEXITCODE -ne 0) { throw "SOURCE_REVISION_UNAVAILABLE $file" }
         $sourceText = $sourceText -join "`n"
     } else { $sourceText = [IO.File]::ReadAllText((Join-Path $source $file)) }
+    if ($file -eq 'EtgMultiplayerPickups.cs') {
+        if ($sourceText.Contains('private readonly List<NetPickup> scratchPickupSnapshot')) {
+            $members[$file] += 'scratchPickupSnapshot'
+        }
+        if ($sourceText.Contains('class DropReceiptWindow')) {
+            $members[$file] += @('DropReceiptWindow', 'DropReceiptWindowSize', 'dropReceiptWindows', 'PickupOutstandingCapacity',
+                'PickupGrantJournalCapacity', 'pickupOutcomeCapacityBlocked')
+        } else { $members[$file] += @('seenDropKeys', 'archivedDropReceipts') }
+    }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($sourceText)
     $legacyTree = $null
     if ($LegacyOutcomeEligibility -and @($members[$file] | Where-Object { $_ -in $legacyMembers }).Count) {
@@ -60,12 +97,19 @@ foreach ($file in $members.Keys) {
         $memberTree = if ($LegacyOutcomeEligibility -and $name -in $legacyMembers) { $legacyTree } else { $tree }
         $nodes = @($memberTree.GetRoot().DescendantNodes() | Where-Object {
             (($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or
-                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name) -or
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name) -or
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
                 @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }).Count -eq 1)
         })
         if ($nodes.Count -ne 1) { throw "SOURCE_MEMBER_NOT_UNIQUE ${file}:$name" }
-        $null = $projection.AppendLine($nodes[0].ToFullString())
+        $member = $nodes[0].ToFullString()
+        if ($legacyObserver -and $name -eq 'FinishClientPickupOutcome') {
+            $anchor = 'DestroyGroundPickup(outcome.localPickup, "claim-lost");'
+            if ([regex]::Matches($member, [regex]::Escape($anchor)).Count -ne 1) { throw 'OBSERVER_ANCHOR_NOT_UNIQUE' }
+            $member = $member.Replace($anchor, "$legacyObserver`n                $anchor")
+        }
+        $null = $projection.AppendLine($member)
         $extracted += $file + ':' + $name
     }
 }

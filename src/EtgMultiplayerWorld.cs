@@ -48,7 +48,13 @@ namespace EtgMultiplayer
                 || innerType == MsgRunStats || innerType == EnemyHealthWire.Message
                 || innerType == MsgCorpseState || innerType == MsgCorpseRemove
                 || innerType == MsgCorpseKick || innerType == MsgCorpseBlastFx
-                || innerType == MsgSuperhotReport || innerType == MsgSuperhotState;
+                || innerType == MsgSuperhotReport || innerType == MsgSuperhotState
+                || innerType == MsgEnemyHitAck || innerType == MsgPlayerShotEnds
+                || innerType == MsgPlayerViewport || innerType == MsgEnvironmentState
+                || innerType == MsgEnemyStatus || innerType == EnemyFormWire.Message
+                || innerType == EnemyVfxWire.Message || innerType == EnemySubPartsWire.Message
+                || innerType == EnemyChildAnimWire.Message || innerType == EnemyChildAnimatorWire.Message
+                || innerType == EnemyChildAnimationWire.Message || innerType == EnemyChildPoseWire.Message;
         }
 
         private byte[] BorrowEnvelopeInnerBuffer(int length)
@@ -175,12 +181,12 @@ namespace EtgMultiplayer
                 corpseGraceExpired++;
                 // 第 27 轮续⑭（2026-09-21）：宽限过期以前是**直接销毁复制体**（"和终端路径原来一样"），
                 // 结果是"战斗越密死得越难看"（台账 W-1 原话）。现在改成走**无描述符的死亡表现**：
-                // `ReplayEnemyDeathVisuals(..., null)` 会用尸体自身朝向解析方向 clip（`fbk` 计数），
+                // 无描述符死亡表现会用尸体自身朝向解析方向 clip（`fbk` 计数），
                 // 播完再由它自己收尾（尸体/销毁）—— 语义与旧路径一致，只是多了那段动画。
                 EnemyState expired = grace.state;
                 if (expired != null && expired.actor != null && expired.actor.gameObject != null)
                 {
-                    ReplayEnemyDeathVisuals(expired, (EnemyDeathDescriptor?)null);
+                    QueueEnemyDeathVisuals(expired, null);
                     enemyReplicasDiscarded++;   // 与旧路径同一个事实：这具复制体被丢弃了
                 }
             }
@@ -264,6 +270,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < scratchEnemyIds.Count; i++)
             {
                 pendingEnemySpawns.Remove(scratchEnemyIds[i]);
+                NoteClientRoomClearTerminal(scratchEnemyIds[i], true);
                 pendingToadieEvents.Remove(scratchEnemyIds[i]);
                 pendingEnemySpawnAt.Remove(scratchEnemyIds[i]);
                 enemySpawnEvictions++;
@@ -292,6 +299,7 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<int, float> pair in pendingEnemySpawnAt)
                     if (pair.Value < oldestAt) { oldestAt = pair.Value; oldest = pair.Key; }
                 pendingEnemySpawns.Remove(oldest);
+                NoteClientRoomClearTerminal(oldest, true);
                 pendingToadieEvents.Remove(oldest);
                 pendingEnemySpawnAt.Remove(oldest);
                 enemySpawnEvictions++;
@@ -549,6 +557,7 @@ namespace EtgMultiplayer
                 || type == MsgCoinAdopt || type == MsgCoinResult
                 || type == MsgCoinGrant || type == MsgCoinGrantAck || type == MsgCoinLedger
                 || type == MsgCoinBaseline
+                || type == PersonalCoinRules.MsgCoinPersonalCredit
                 // Goop primitives, the negotiated definition table, journal
                 // requests and the cell baseline are all floor state (G/R4).
                 || type == MsgGoopOps || type == MsgGoopRequest
@@ -674,7 +683,7 @@ namespace EtgMultiplayer
             if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3
                 && packet[4] != GunSoulResetWire.Message && packet[4] != GunSoulResetWire.AckMessage)
             {
-                gunSoulReset.worldPackets.Add(packet);
+                gunSoulReset.worldPackets.Add((byte[])packet.Clone());
                 return true;
             }
             // 会话没开时 `WrapWorldPacket` 返回 null（裸发一定会被对端的会话闸门拒掉），
@@ -709,9 +718,10 @@ namespace EtgMultiplayer
         // 行为一字不改）；这里是同一个 wrap+send，只是把结果返回。
         private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle target)
         {
-            byte[] wrapped = WrapWorldPacket(packet);
+            byte[] wrapped = WrapWorldPacket(packet, true);
             if (wrapped == null) { worldPacketsDroppedNoSession++; return SendResult.NotConnected; }
-            return TrySendTo(wrapped, target);
+            try { return TrySendTo(wrapped, target); }
+            finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }
         // 因为"会话还没开"而没发出去的世界包。此前它们是**裸发**的：对端一律按会话未开丢弃，
         // 发送端却以为自己发了（实测 `20260918-140117-819` 的 `shots=tx0/0` 与三发子弹全灭）。
@@ -871,6 +881,8 @@ namespace EtgMultiplayer
                     ViewportGateRejected("host peer lookup", "hosting=" + hosting + " known=" + peers.ContainsKey(source));
                 return false;
             }
+            if (opcode == MsgActiveItemUse && (connection.originBinding == 0u
+                || currentEnvelopeBinding != connection.originBinding)) return false;
             connection.lastRx = 0f;
             return true;
         }
@@ -1028,6 +1040,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgCoinClaim) HandleCoinClaim(packet, connection);
             else if (packet[4] == MsgCoinAnnounce) HandleCoinAnnounce(packet, connection);
             else if (packet[4] == MsgCoinGrantAck) HandleCoinGrantAck(packet, connection);
+            else if (packet[4] == PersonalCoinRules.MsgCoinPersonalCredit) HandleCoinPersonalCredit(packet, connection);
             else if (packet[4] == MsgPickupClaim) HandlePickupClaim(packet, source);
             else if (packet[4] == MsgPickupAck) HandlePickupAck(packet, source);
             else if (packet[4] == MsgNpcTradeRequest) HandleNpcTradeRequest(packet, source);
@@ -1151,6 +1164,8 @@ namespace EtgMultiplayer
             sequence = BitConverter.ToUInt32(data, positionOffset + 13);
             return true;
         }
+        private readonly List<int> enemyRecoveryIds = new List<int>(100);
+
         private void TickEnemyRecovery(float dt)
         {
             MaintainEnemyCaches();
@@ -1159,7 +1174,8 @@ namespace EtgMultiplayer
             // 不会被登记进 `missingEnemyIds`，而它恰恰是"主机早已终结、移除包在我们到达之前就播完"的那种。
             if (enemyRecoveryTimer > 0f || !TransportReady) return;
             enemyRecoveryTimer = 0.25f;
-            List<int> ids = new List<int>();
+            List<int> ids = enemyRecoveryIds;
+            ids.Clear();
             foreach (int id in missingEnemyIds)
             {
                 if (pendingEnemySpawns.ContainsKey(id)) continue;
@@ -1179,6 +1195,8 @@ namespace EtgMultiplayer
             {
                 float staleBefore = Time.unscaledTime - 1.2f;   // P3-2：窗口收紧（快照间隔 ~0.1s），避免稀疏姿态刷新掩盖真陈旧
                 int staleQueued = 0;
+                Rect localViewport;
+                bool hasViewport = LocalGameplayViewport(out localViewport);
                 foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
                 {
                     if (staleQueued >= 32) break;
@@ -1188,7 +1206,7 @@ namespace EtgMultiplayer
                     // 规格 A：收敛出视口的活体副本是"停放的"，不是"缺原体的幽灵"——它不收姿态也不再
                     // 每 0.25s 发 `0x14` 请求（否则就是不收敛时的请求风暴）。走回本地玩家视野时，
                     // 正常重校验会给它一次请求，由主机答复决定去留。
-                    if (EnemyReplicaParked(staleState)) continue;
+                    if (EnemyReplicaParked(staleState, localViewport, hasViewport)) continue;
                     if (missingEnemyIds.Contains(kv.Key)) continue;
                     ids.Add(kv.Key);
                     staleQueued++;
@@ -1292,6 +1310,7 @@ namespace EtgMultiplayer
         // 尸体宽限 / pending 缓存 / 毒因与 tint 计数全部照旧）。
         private void ParseDeathRecords(byte[] data)
         {
+            long terminalStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             int n = data[6];
             float now = Time.unscaledTime;
             for (int i = 0; i < n && 8 + EnemyDeathProfiles.WireRecordSize * i
@@ -1303,11 +1322,14 @@ namespace EtgMultiplayer
                 // resurrect anything: the id is never reused, so the descriptor is simply dropped - and it is
                 // counted, because a descriptor that arrives after its own terminal is a real wire order
                 // (fault-delayed), not a silent no-op.
-                if (IsEnemyTombstoned(id) && !HasCorpseGrace(id))
+                bool graced = HasCorpseGrace(id);
+                if (IsEnemyTombstoned(id) && !graced)
                 {
                     deathDescriptorsTombstoned++;
                     continue;
                 }
+                EnemyState state;
+                if (!graced && enemyStates.TryGetValue(id, out state)) ApplyEnemyTerminal(state, terminalStarted);
                 if (pendingDeathDescriptors.Count >= MaxPendingDeathDescriptors)
                     DropOldestDeathDescriptor();
                 EnemyDeathDescriptor d = new EnemyDeathDescriptor();
@@ -1339,7 +1361,6 @@ namespace EtgMultiplayer
                 // queued as pending - there is no later terminal left to consume it - and every
                 // counter below still sees it, so the cause evidence a run/FIXTURE reads is
                 // unchanged (`deathCausePoisonedReceived` is asserted by the T06 cases).
-                bool graced = HasCorpseGrace(id);
                 if (!graced) pendingDeathDescriptors[id] = d;
                 deathDescriptorsReceived++;
                 if ((d.causeFlags & EnemyDeathProfiles.StatusPoisoned) != 0) deathCausePoisonedReceived++;
@@ -1350,7 +1371,7 @@ namespace EtgMultiplayer
                 if (graced)
                 {
                     EnemyState gracedState = TakeCorpseGrace(id);
-                    if (gracedState != null) ReplayEnemyDeathVisuals(gracedState, (EnemyDeathDescriptor?)d);
+                    if (gracedState != null) QueueEnemyDeathVisuals(gracedState, d);
                 }
             }
         }

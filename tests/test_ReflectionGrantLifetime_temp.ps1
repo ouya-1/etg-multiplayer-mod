@@ -47,7 +47,8 @@ $methods = @('ReflectionHash','ReflectionReferenceHash','ReflectionFloatHash','T
     'ForwardClientReflectionRequest','HandleProjectileReflectionGrant','ExecuteGrantedClientReflection','ReflectionParentMatches',
     'RunGrantedReflectionTail','ApplyGrantedClientReflection','RestoreGrantedClientReflection','CaptureGrantedClientReflection',
     'ClientReflectionGrantedExecution','TryDeferProjectionEntry','ReflectionEntryGuardAllows','ReadReflectionEntryFields','ClientReflectionEntryAbortable',
-    'HandleProjectileReflectionResult','RememberClientReflectionResultTrace','RetryClientReflectionReports','RetireClientReflectionExecution')
+    'HandleProjectileReflectionResult','RememberClientReflectionResultTrace','RetryClientReflectionReports','RetireClientReflectionExecution',
+    'PruneClientReflectionReports','ForgetClientReflectionReport')
 $complete = @('EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerTransport.cs',
     'EtgMultiplayerProjectileReflectionHandoff.cs','EtgMultiplayerProjectileReflectionObservation.cs','EtgMultiplayerProjectileReflectionState.cs',
     'EtgMultiplayerProjectileReflectionAgunim.cs','EtgMultiplayerProjectileReflectionReplicaState.cs','EtgMultiplayerProjectileReflectionMessages.cs',
@@ -101,7 +102,7 @@ try {
         }
     }
     $sources.Add((Generated 'scalars.cs' ('using System; using System.Collections.Generic; using System.Linq; using System.Runtime.CompilerServices; using UnityEngine;' + ($scalars -join "`n") +
-        'public sealed partial class Projectile { public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; } }')))
+        'public sealed partial class Projectile { public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; } public void GetComponentsInChildren<T>(bool includeInactive, List<T> output) { output.Clear(); } }')))
     $sources.Add((Join-Path $PSScriptRoot 'ReflectionGrantLifetimeTests.cs'))
     $libraries = foreach ($name in @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll')) {
         $path = Join-Path $Out $name; Copy-Item -LiteralPath (Join-Path $CoreDirectory $name) -Destination $path; $generated.Add($path); $path

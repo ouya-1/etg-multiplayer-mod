@@ -28,18 +28,38 @@ namespace EtgMultiplayer
         // first observation - or while that path is not running - the trim fails open.
         private bool enemyScopeRosterObserved;
         private readonly HashSet<RoomHandler> revealedMapRooms = new HashSet<RoomHandler>();
-        // The occupant's own room-clear notification (see ApplyNetworkRooms): the authoritative enemy count
-        // last seen for this process's own room, and the rooms whose clear has already been applied.  A room
-        // with enemies again re-arms its entry, so a reset room notifies again exactly as the native chain
-        // would.
-        private readonly Dictionary<int, int> ownRoomClearArmed = new Dictionary<int, int>();
-        private readonly HashSet<int> ownRoomClearsApplied = new HashSet<int>();
+        private sealed class ClientRoomClearWitness
+        {
+            public bool seenEnemyCount, sawTerminal;
+            public int live;
+            public uint birthAfterSequence, cycle, lastClearSequence;
+        }
+        private struct ClientRoomClearBirthStamp
+        {
+            public int roomKey;
+            public bool hasRoom;
+            public uint roomBirthSeq, cycle;
+        }
+        private struct PendingClientRoomClearTerminal
+        {
+            public ClientRoomClearBirthStamp stamp;
+            public string guid;
+            public Vector3 position;
+            public bool hostRealBody;
+        }
+        private readonly Dictionary<int, ClientRoomClearWitness> clientRoomClearWitnesses = new Dictionary<int, ClientRoomClearWitness>();
+        private readonly Dictionary<int, KeyValuePair<int, uint>> clientRoomClearEnemyRooms = new Dictionary<int, KeyValuePair<int, uint>>();
+        private readonly Dictionary<int, ClientRoomClearBirthStamp> pendingClientRoomClearBirths = new Dictionary<int, ClientRoomClearBirthStamp>();
+        private readonly Queue<PendingClientRoomClearTerminal> pendingClientRoomClearTerminals = new Queue<PendingClientRoomClearTerminal>();
+        private uint latestClientRoomSequence, clientRoomClearCycle;
         // Reusable per-frame scratch (ObserveNetworkRooms runs every frame and
         // used to allocate four collections each time).
         private readonly Dictionary<int, RoomHandler> scratchCurrentRooms = new Dictionary<int, RoomHandler>();
         private readonly HashSet<RoomHandler> scratchEnteredRooms = new HashSet<RoomHandler>();
         private readonly List<RoomHandler> scratchRoomList = new List<RoomHandler>();
         private readonly List<int> scratchRoomSlots = new List<int>();
+        private readonly Dictionary<int, byte[]> roomStateSendBuffers = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, NetworkRoom> roomStateIncoming = new Dictionary<int, NetworkRoom>();
         private uint roomStateSequence;
         private float roomStateTimer;
         private float roomObservationTimer;
@@ -730,20 +750,27 @@ namespace EtgMultiplayer
             return live;
         }
 
-        private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence)
+        private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence,
+            bool reuseBuffer = false)
         {
-            byte[] packet = new byte[12 + count * RoomRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            int length = 12 + count * RoomRecordSize;
+            byte[] packet;
+            if (!reuseBuffer || (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3))
+                packet = new byte[length];
+            else if (!roomStateSendBuffers.TryGetValue(length, out packet))
+                roomStateSendBuffers[length] = packet = new byte[length];
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgRoomState;
+            packet[5] = 0;
             packet[6] = (byte)count;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            ProjectileWire.WriteUInt32(packet, 8, sequence);
             for (int i = 0; i < count; i++)
             {
                 RoomHandler room = rooms[start + i];
                 int offset = 12 + i * RoomRecordSize;
-                Array.Copy(BitConverter.GetBytes((short)room.area.basePosition.x), 0, packet, offset, 2);
-                Array.Copy(BitConverter.GetBytes((short)room.area.basePosition.y), 0, packet, offset + 2, 2);
+                ProjectileWire.WriteUInt16(packet, offset, unchecked((ushort)room.area.basePosition.x));
+                ProjectileWire.WriteUInt16(packet, offset + 2, unchecked((ushort)room.area.basePosition.y));
                 packet[offset + 4] = (byte)((room.IsSealed ? 1 : 0)
                     | (room.visibility != RoomHandler.VisibilityStatus.OBSCURED ? 2 : 0)
                     | (room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All) ? 4 : 0)
@@ -757,7 +784,7 @@ namespace EtgMultiplayer
                 // raw count the occupant of a cleared room could never reopen it.
                 int enemies = Math.Min(65535, room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear));
                 if (enemies > 0) enemies = Math.Min(65535, LiveRoomClearEnemies(room));
-                Array.Copy(BitConverter.GetBytes((ushort)enemies), 0, packet, offset + 6, 2);
+                ProjectileWire.WriteUInt16(packet, offset + 6, (ushort)enemies);
             }
             return packet;
         }
@@ -765,7 +792,7 @@ namespace EtgMultiplayer
         private void PublishNetworkRoom(RoomHandler room)
         {
             if (IsClient || !hosting || !sessionStarted || room == null || !CanCreateEnemyDummies()) return;
-            byte[] packet = BuildRoomStatePacket(new List<RoomHandler> { room }, 0, 1, roomStateSequence + 1);
+            byte[] packet = BuildRoomStatePacket(new List<RoomHandler> { room }, 0, 1, roomStateSequence + 1, true);
             int key = NetworkRoomKey(room.area.basePosition);
             int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
             int previous;
@@ -780,7 +807,8 @@ namespace EtgMultiplayer
         {
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (sequence == 0) return;
-            Dictionary<int, NetworkRoom> incoming = new Dictionary<int, NetworkRoom>();
+            Dictionary<int, NetworkRoom> incoming = roomStateIncoming;
+            incoming.Clear();
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = 12 + i * RoomRecordSize;
@@ -791,7 +819,11 @@ namespace EtgMultiplayer
                 room.enemies = BitConverter.ToUInt16(packet, offset + 6);
                 room.sequence = sequence;
                 int key = NetworkRoomKey(room.origin);
-                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~63) != 0 || incoming.ContainsKey(key)) return;
+                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~63) != 0 || incoming.ContainsKey(key))
+                {
+                    incoming.Clear();
+                    return;
+                }
                 incoming[key] = room;
             }
             if (!IsClient)
@@ -809,15 +841,154 @@ namespace EtgMultiplayer
                         }
                     }
                 }
+                incoming.Clear();
                 return;
             }
+            if (latestClientRoomSequence == 0 || unchecked((int)(sequence - latestClientRoomSequence)) > 0)
+                latestClientRoomSequence = sequence;
             foreach (KeyValuePair<int, NetworkRoom> pair in incoming)
             {
                 NetworkRoom previous;
                 if (!networkRooms.TryGetValue(pair.Key, out previous)
                     || unchecked((int)(sequence - previous.sequence)) > 0)
+                {
                     networkRooms[pair.Key] = pair.Value;
+                    if (pair.Value.enemies > 0) GetClientRoomClearWitness(pair.Key).seenEnemyCount = true;
+                }
             }
+            incoming.Clear();
+        }
+
+        private ClientRoomClearWitness GetClientRoomClearWitness(int key)
+        {
+            ClientRoomClearWitness witness;
+            if (!clientRoomClearWitnesses.TryGetValue(key, out witness))
+            {
+                witness = new ClientRoomClearWitness();
+                clientRoomClearWitnesses.Add(key, witness);
+            }
+            return witness;
+        }
+
+        private void NoteClientRoomClearBirth(int id, AIActor actor, Vector3 position)
+        {
+            if (!IsClient || !sessionStarted || actor == null || actor.IgnoreForRoomClear || actor.IsHarmlessEnemy
+                || clientRoomClearEnemyRooms.ContainsKey(id)) return;
+            ClientRoomClearBirthStamp stamp;
+            if (!pendingClientRoomClearBirths.TryGetValue(id, out stamp)) stamp = CaptureClientRoomClearBirth(position);
+            ClientRoomClearWitness witness = ResolveClientRoomClearBirth(ref stamp, position);
+            if (witness == null) return;
+            pendingClientRoomClearBirths.Remove(id);
+            clientRoomClearEnemyRooms.Add(id, new KeyValuePair<int, uint>(stamp.roomKey, witness.cycle));
+            witness.live++;
+            AdvanceRoomClearBirthSequence(witness, stamp.roomBirthSeq);
+        }
+
+        private void NoteClientRoomClearTerminal(int id, bool silent)
+        {
+            pendingClientRoomClearBirths.Remove(id);
+            KeyValuePair<int, uint> birth;
+            if (!clientRoomClearEnemyRooms.TryGetValue(id, out birth)) return;
+            clientRoomClearEnemyRooms.Remove(id);
+            ClientRoomClearWitness witness = clientRoomClearWitnesses[birth.Key];
+            if (birth.Value != witness.cycle) return;
+            witness.live--;
+            if (!silent) witness.sawTerminal = true;
+        }
+
+        private static bool TryReadRoomClearSpawnPosition(byte[] data, int offset, out Vector3 position)
+        {
+            position = Vector3.zero;
+            if (data.Length < offset + 12) return false;
+            position = new Vector3(BitConverter.ToSingle(data, offset), BitConverter.ToSingle(data, offset + 4),
+                BitConverter.ToSingle(data, offset + 8));
+            return IsFinite(position.x) && IsFinite(position.y);
+        }
+
+        private ClientRoomClearBirthStamp CaptureClientRoomClearBirth(Vector3 position)
+        {
+            var stamp = new ClientRoomClearBirthStamp { roomBirthSeq = latestClientRoomSequence, cycle = clientRoomClearCycle };
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating || gm.IsFoyer
+                || pendingStartSeen || followLoadTimer >= 0f || gm.Dungeon == null || gm.Dungeon.data == null) return stamp;
+            RoomHandler room = position.GetAbsoluteRoom();
+            if (room == null) return stamp;
+            stamp.hasRoom = true;
+            stamp.roomKey = NetworkRoomKey(room.area.basePosition);
+            NetworkRoom current;
+            stamp.roomBirthSeq = networkRooms.TryGetValue(stamp.roomKey, out current) ? current.sequence : 0u;
+            return stamp;
+        }
+
+        private ClientRoomClearWitness ResolveClientRoomClearBirth(ref ClientRoomClearBirthStamp stamp, Vector3 position)
+        {
+            if (!stamp.hasRoom)
+            {
+                RoomHandler room = position.GetAbsoluteRoom();
+                if (room == null) return null;
+                stamp.roomKey = NetworkRoomKey(room.area.basePosition);
+            }
+            ClientRoomClearWitness witness = GetClientRoomClearWitness(stamp.roomKey);
+            if (unchecked((int)(witness.cycle - stamp.cycle)) > 0
+                && (stamp.roomBirthSeq == 0 || unchecked((int)(stamp.roomBirthSeq - witness.lastClearSequence)) < 0)) return null;
+            return witness;
+        }
+
+        private void QueuePendingClientRoomClearTerminal(int id, byte[] data, string guid)
+        {
+            if (!sessionStarted || clientRoomClearEnemyRooms.ContainsKey(id)) return;
+            Vector3 position;
+            int offset = 9 + data[8];
+            if (!TryReadRoomClearSpawnPosition(data, offset, out position)) return;
+            ClientRoomClearBirthStamp stamp;
+            pendingClientRoomClearBirths.TryGetValue(id, out stamp);
+            pendingClientRoomClearTerminals.Enqueue(new PendingClientRoomClearTerminal
+            {
+                stamp = stamp,
+                guid = guid,
+                position = position,
+                hostRealBody = data.Length > offset + 12 && (data[offset + 12] & 1) != 0
+            });
+        }
+
+        private void ApplyPendingClientRoomClearTerminal()
+        {
+            PendingClientRoomClearTerminal birth = pendingClientRoomClearTerminals.Dequeue();
+            ClientRoomClearWitness witness = ResolveClientRoomClearBirth(ref birth.stamp, birth.position);
+            if (witness == null) return;
+            AIActor prefab;
+            try { prefab = ResolveEnemyResourcePrefab(birth.guid); }
+            catch { return; }
+            AIActorDummy dummy = prefab as AIActorDummy;
+            if (birth.hostRealBody && dummy != null)
+            {
+                AIActor realBody = FindEnemyDummyRealBody(dummy);
+                if (realBody != null) prefab = realBody;
+            }
+            if (prefab == null || prefab.IgnoreForRoomClear || prefab.IsHarmlessEnemy) return;
+            witness.sawTerminal = true;
+            AdvanceRoomClearBirthSequence(witness, birth.stamp.roomBirthSeq);
+        }
+
+        private static void AdvanceRoomClearBirthSequence(ClientRoomClearWitness witness, uint roomBirthSeq)
+        {
+            if (roomBirthSeq != 0 && (witness.birthAfterSequence == 0
+                || unchecked((int)(roomBirthSeq - witness.birthAfterSequence)) > 0))
+                witness.birthAfterSequence = roomBirthSeq;
+        }
+
+        private bool ConsumeClientRoomClear(int key, NetworkRoom state)
+        {
+            ClientRoomClearWitness witness;
+            if ((state.flags & 1) != 0 || state.enemies != 0 || !clientRoomClearWitnesses.TryGetValue(key, out witness)) return false;
+            if (!witness.seenEnemyCount && (!witness.sawTerminal || witness.live != 0
+                || (witness.birthAfterSequence != 0 && unchecked((int)(state.sequence - witness.birthAfterSequence)) <= 0))) return false;
+            witness.seenEnemyCount = witness.sawTerminal = false;
+            witness.live = 0;
+            witness.birthAfterSequence = 0;
+            witness.lastClearSequence = state.sequence;
+            witness.cycle = ++clientRoomClearCycle;
+            return true;
         }
 
         // Clients receive the same per-player positions the host does, so they can
@@ -886,7 +1057,7 @@ namespace EtgMultiplayer
                     List<RoomHandler> rooms = GameManager.Instance.Dungeon.data.rooms;
                     uint sequence = ++roomStateSequence;
                     for (int i = 0; i < rooms.Count; i += 128)
-                        BroadcastWorldPacket(BuildRoomStatePacket(rooms, i, Math.Min(128, rooms.Count - i), sequence));
+                        BroadcastWorldPacket(BuildRoomStatePacket(rooms, i, Math.Min(128, rooms.Count - i), sequence, true));
                 }
                 return;
             }
@@ -898,7 +1069,7 @@ namespace EtgMultiplayer
                 List<RoomHandler> rooms = gm.Dungeon.data.rooms;
                 uint sequence = ++roomStateSequence;
                 for (int index = 0; index < rooms.Count; index += 128)
-                    SendWorldPacket(BuildRoomStatePacket(rooms, index, Math.Min(128, rooms.Count - index), sequence), manualPeer);
+                    SendWorldPacket(BuildRoomStatePacket(rooms, index, Math.Min(128, rooms.Count - index), sequence, true), manualPeer);
             }
             roomObservationTimer -= dt;
             if (roomObservationTimer <= 0f)
@@ -960,30 +1131,21 @@ namespace EtgMultiplayer
                         // advanced - the state the fixture measures as
                         // "the client's own item really advanced its room cooldown".
                         int ownRoomKey = NetworkRoomKey(room.area.basePosition);
-                        if (state.enemies > 0)
+                        if (ConsumeClientRoomClear(ownRoomKey, state))
                         {
-                            ownRoomClearArmed[ownRoomKey] = state.enemies;
-                            ownRoomClearsApplied.Remove(ownRoomKey);
-                        }
-                        else if ((state.flags & 1) == 0 && state.enemies == 0)
-                        {
-                            int seen;
-                            if (!ownRoomClearArmed.TryGetValue(ownRoomKey, out seen)) seen = 0;
-                            if (seen > 0 && ownRoomClearsApplied.Add(ownRoomKey))
+                            try
                             {
-                                try
-                                {
-                                    gm.PrimaryPlayer.OnRoomCleared();
-                                    LogBoth("Client applied the authoritative room clear of "
-                                        + room.GetRoomName() + " (native chain owed by the frozen dummies).");
-                                }
-                                catch (Exception error)
-                                {
-                                    LogBoth("Client room-clear notification failed: " + error.Message);
-                                }
+                                gm.PrimaryPlayer.OnRoomCleared();
+                                LogBoth("Client applied the authoritative room clear of "
+                                    + room.GetRoomName() + " (native chain owed by the frozen dummies).");
+                            }
+                            catch (Exception error)
+                            {
+                                LogBoth("Client room-clear notification failed: " + error.Message);
                             }
                         }
-                        else if (room.IsSealed && Time.unscaledTime - clientSealDiagAt > 2f)
+                        else if ((state.flags & 1) != 0 && state.enemies == 0
+                            && room.IsSealed && Time.unscaledTime - clientSealDiagAt > 2f)
                         {
                             // The occupant's own doors are released by the host's
                             // authoritative "unsealed and empty" state.  When that
@@ -1030,6 +1192,8 @@ namespace EtgMultiplayer
             pendingClientRoomEntry = null;
             lastClientDoorState = null;
             networkRooms.Clear();
+            roomStateIncoming.Clear();
+            roomStateSendBuffers.Clear();
             remoteEntryDoorRevisions.Clear();
             publishedRoomSignatures.Clear();
             observedPlayerRooms.Clear();
@@ -1042,8 +1206,9 @@ namespace EtgMultiplayer
             finishedRoomEngagement.Clear();
             hostTriggeredBossIntros.Clear();
             foreach (Peer peer in remotePlayers.Values) ResetRemotePoseSpatialState(peer);
-            ownRoomClearArmed.Clear();
-            ownRoomClearsApplied.Clear();
+            clientRoomClearEnemyRooms.Clear();
+            clientRoomClearWitnesses.Clear();
+            nativeCombatDeathOwners.Clear();
             roomStateSequence = 0;
             roomStateTimer = roomObservationTimer = 0f;
         }

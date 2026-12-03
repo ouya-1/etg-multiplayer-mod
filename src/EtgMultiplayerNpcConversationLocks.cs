@@ -28,6 +28,7 @@ namespace EtgMultiplayer
         {
             public NpcConversationLock lease;
             public bool ending;
+            public BeginConversation beginAction;
             public EndConversation endAction;
         }
 
@@ -72,36 +73,40 @@ namespace EtgMultiplayer
         public static bool NpcConversationBeginPrefix(BeginConversation __instance, bool __runOriginal, out object __state)
         {
             __state = null;
-            if (!__runOriginal) return false;
-            if (npcConversationCall != null) return false;
             EtgMultiplayerPlugin plugin = Instance;
+            if (!__runOriginal || npcConversationCall != null) return RejectNpcConversationAction(__instance);
             if (plugin == null || !plugin.sessionStarted) return true;
             try
             {
                 TalkDoerLite npc = __instance.Owner.GetComponent<TalkDoerLite>();
-                PlayerController player = npc == null ? null : npc.TalkingPlayer;
-                // Preserve native passive/explicitly unlocked conversations, without adopting their locks.
+                if (npc == null || !npc.gameObject.activeInHierarchy || !__instance.Fsm.Active || __instance.Fsm.Finished
+                    || !__instance.Active || __instance.Finished || !ReferenceEquals(__instance.Fsm.ActiveState, __instance.State))
+                    return RejectNpcConversationAction(__instance);
+                PlayerController player = npc.TalkingPlayer;
+                bool needsAssociation = player == null;
+                if (needsAssociation && GameManager.HasInstance) player = GameManager.Instance.PrimaryPlayer;
+                if (!plugin.CanUseLocalNpc(player) || (needsAssociation
+                    ? player.TalkPartner != null || player.IsTalking || npc.HasPlayerLocked
+                    : !ReferenceEquals(player.TalkPartner, npc) || !player.IsTalking))
+                    return RejectNpcConversationAction(__instance);
+                GameUIRoot ui = GameUIRoot.Instance;
+                if (ui == null) return RejectNpcConversationAction(__instance);
                 bool locked = __instance.locked == BeginConversation.LockedConversation.Locked
                     || (__instance.locked == BeginConversation.LockedConversation.Default
                         && __instance.conversationType == BeginConversation.ConversationType.Normal);
                 if (!locked) return true;
-                if (player == null && GameManager.HasInstance) player = GameManager.Instance.PrimaryPlayer;
-                if (!plugin.CanUseLocalNpc(player) || npc == null || !npc.gameObject.activeInHierarchy
-                    || !__instance.Fsm.Active || !ReferenceEquals(__instance.Fsm.ActiveState, __instance.State)) return false;
-                if (npc.TalkingPlayer == null)
-                {
-                    if (player.TalkPartner != null || player.IsTalking || npc.HasPlayerLocked) return false;
-                    npc.TalkingPlayer = player;
-                }
-                if (!ReferenceEquals(npc.TalkingPlayer, player)
-                    || !ReferenceEquals(player.TalkPartner, npc) || !player.IsTalking) return false;
                 NpcConversationLock lease;
                 if (plugin.npcConversationLocks.TryGetValue(npc, out lease) && lease.closed && lease.reassociated
                     && lease.inputClean && lease.lowerClean && lease.coreClean && !npc.HasPlayerLocked)
                     plugin.npcConversationLocks.Remove(npc);
                 if (plugin.npcConversationLocks.TryGetValue(npc, out lease))
                 {
-                    if (!NpcConversationLockCurrent(lease)) { plugin.CloseNpcConversationLock(lease); return false; }
+                    if (!ReferenceEquals(__instance.Fsm, lease.fsm)) return RejectNpcConversationAction(__instance);
+                    if (!NpcConversationLockCurrent(lease))
+                    {
+                        plugin.CloseNpcConversationLock(lease);
+                        return RejectNpcConversationAction(__instance);
+                    }
                 }
                 else
                 {
@@ -109,22 +114,35 @@ namespace EtgMultiplayer
                     if (plugin.npcConversationLocks.Count >= 256)
                         throw new InvalidOperationException("NPC conversation lock capacity reached");
                     lease = new NpcConversationLock { plugin = plugin, npc = npc, player = player,
-                        ui = GameUIRoot.Instance, fsm = __instance.Fsm, dungeon = GameManager.Instance.Dungeon,
+                        ui = ui, fsm = __instance.Fsm, dungeon = GameManager.Instance.Dungeon,
                         epoch = plugin.sessionEpoch, floor = plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter,
                         key = "etgm-npc-conversation-" + Guid.NewGuid().ToString("N") };
-                    if (lease.ui == null) return false;
+                    if (needsAssociation) npc.TalkingPlayer = player;
+                    if (!NpcConversationLockCurrent(lease)) return RejectNpcConversationAction(__instance);
                     plugin.npcConversationLocks.Add(npc, lease);
                 }
-                npcConversationCall = new NpcConversationCall { lease = lease };
+                npcConversationCall = new NpcConversationCall { lease = lease, beginAction = __instance };
                 __state = npcConversationCall;
                 return true;
             }
-            catch (Exception e) { plugin.ReportNpcInteractionError(e); return false; }
+            catch (Exception e) { plugin.ReportNpcInteractionError(e); return RejectNpcConversationAction(__instance); }
         }
 
-        public static bool NpcConversationEndPrefix(EndConversation __instance, out object __state)
+        private static bool RejectNpcConversationAction(FsmStateAction action)
         {
-            return BeginNpcConversationEnd(__instance.Owner.GetComponent<TalkDoerLite>(), __instance, out __state);
+            NpcConversationCall running = npcConversationCall;
+            if (action != null && !action.Finished && (running == null
+                || (!ReferenceEquals(action, running.beginAction) && !ReferenceEquals(action, running.endAction))))
+                action.Finish();
+            return false;
+        }
+
+        public static bool NpcConversationEndPrefix(EndConversation __instance, bool __runOriginal, out object __state)
+        {
+            __state = null;
+            if (!__runOriginal || npcConversationCall != null) return RejectNpcConversationAction(__instance);
+            TalkDoerLite npc = __instance.Owner == null ? null : __instance.Owner.GetComponent<TalkDoerLite>();
+            return BeginNpcConversationEnd(npc, __instance, out __state);
         }
 
         public static bool NpcConversationForceEndPrefix(TalkDoerLite __0, out object __state)
@@ -135,15 +153,17 @@ namespace EtgMultiplayer
         private static bool BeginNpcConversationEnd(TalkDoerLite npc, EndConversation action, out object state)
         {
             state = null;
-            if (npcConversationCall != null) return false;
+            if (npcConversationCall != null) return RejectNpcConversationAction(action);
             EtgMultiplayerPlugin plugin = Instance;
             NpcConversationLock lease;
-            if (plugin == null || npc == null || !plugin.npcConversationLocks.TryGetValue(npc, out lease)) return true;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (npc == null) return action == null || RejectNpcConversationAction(action);
+            if (!plugin.npcConversationLocks.TryGetValue(npc, out lease)) return true;
             if (!NpcConversationLockCurrent(lease, true) || (action != null && (!ReferenceEquals(action.Fsm, lease.fsm)
                 || !action.Active || action.Finished || !ReferenceEquals(action.Fsm.ActiveState, action.State))))
             {
                 plugin.CloseNpcConversationLock(lease);
-                return false;
+                return RejectNpcConversationAction(action);
             }
             npcConversationCall = new NpcConversationCall { lease = lease, ending = true, endAction = action };
             state = npcConversationCall;
@@ -284,6 +304,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e) { call.lease.plugin.ReportNpcInteractionError(e); }
             finally { if (ReferenceEquals(npcConversationCall, call)) npcConversationCall = null; }
+            if (__exception == null) RejectNpcConversationAction((FsmStateAction)call.beginAction ?? call.endAction);
             return __exception;
         }
 

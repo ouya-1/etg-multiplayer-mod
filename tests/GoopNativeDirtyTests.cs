@@ -47,7 +47,7 @@ public partial class DeadlyDeadlyGoopManager
         public float remainingElectrifiedTime, remainingTimeTilSelfIgnition, totalOnFireTime, totalFrozenTime;
     }
 
-    private readonly Dictionary<IntVector2, GoopPositionData> m_goopedCells =
+    public readonly Dictionary<IntVector2, GoopPositionData> m_goopedCells =
         new Dictionary<IntVector2, GoopPositionData>();
     private readonly HashSet<IntVector2> m_goopedPositions = new HashSet<IntVector2>();
     private readonly Hashtable m_containedActors = new Hashtable();
@@ -63,7 +63,7 @@ public partial class DeadlyDeadlyGoopManager
         return data;
     }
 
-    private void AddGoopedPosition(IntVector2 cell, float fraction, bool suppressSplashes,
+    public void AddGoopedPosition(IntVector2 cell, float fraction, bool suppressSplashes,
         int sourceId, int sourceFrameCount)
     {
         Adds++;
@@ -77,7 +77,7 @@ public partial class DeadlyDeadlyGoopManager
         data.remainingLifespan = Math.Max(data.remainingLifespan, 8f);
     }
 
-    private void RemoveGoopedPosition(IntVector2 cell)
+    public void RemoveGoopedPosition(IntVector2 cell)
     {
         Removes++;
         m_goopedCells.Remove(cell);
@@ -124,9 +124,13 @@ namespace EtgMultiplayer
         private static void RestoreCase(IntVector2 cell, string expected, string label)
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            DeadlyDeadlyGoopManager manager = new DeadlyDeadlyGoopManager();
+#if GOOP_TYPED_NATIVE
+            Check(Object.ReferenceEquals(GoopNativeCells(manager), manager.m_goopedCells), label + "-native-storage");
+#else
             plugin.ProbeGoopNativeAdapter();
             Check(goopLens.supported, label + "-native-probe");
-            DeadlyDeadlyGoopManager manager = new DeadlyDeadlyGoopManager();
+#endif
             DeadlyDeadlyGoopManager.GoopPositionData data = manager.Seed(cell);
             manager.ClearDirty();
             GoopNativeCell record = new GoopNativeCell {
@@ -146,7 +150,9 @@ namespace EtgMultiplayer
         private static void AgeCase(IntVector2 cell, string expected, string label)
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+#if !GOOP_TYPED_NATIVE
             plugin.ProbeGoopNativeAdapter();
+#endif
             DeadlyDeadlyGoopManager manager = new DeadlyDeadlyGoopManager();
             DeadlyDeadlyGoopManager.GoopPositionData data = manager.Seed(cell);
             int aged = plugin.GoopNativeAgeCells(manager,
@@ -160,7 +166,9 @@ namespace EtgMultiplayer
         private static void AgeControls()
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+#if !GOOP_TYPED_NATIVE
             plugin.ProbeGoopNativeAdapter();
+#endif
             DeadlyDeadlyGoopManager manager = new DeadlyDeadlyGoopManager();
             IntVector2 cell = new IntVector2(42, 63);
             DeadlyDeadlyGoopManager.GoopPositionData data = manager.Seed(cell);
@@ -182,6 +190,9 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
+#if GOOP_TYPED_NATIVE
+            goopNativeAdapterReady = true;
+#endif
             Check(DeadlyDeadlyGoopManager.GOOP_GRID_SIZE == 0.25f, "shipping-grid-size");
             IntVector2[] cells = { new IntVector2(2, 3), new IntVector2(42, 63),
                 new IntVector2(40, 60), new IntVector2(59, 79), new IntVector2(0, 0),

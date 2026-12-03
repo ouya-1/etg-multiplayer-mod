@@ -21,6 +21,11 @@ namespace EtgMultiplayer
         private const byte BigShotgunEnvironmentKind=16,EnvironmentHangingRequest=21;
         private const byte EnvironmentCursePot=8,EnvironmentChest=3,EnvironmentMajor=2;
         private const float EnvironmentRequestTotalTimeout=4f;
+        private int environmentActorSlot;
+        private float environmentActorExpiresAt,trapIndexRefreshAt;
+        private PendingEnvironmentRequest resolvingEnvironmentTrap;
+        private void ApplyEnvironmentTrapRequest(int id,int slot,uint txn,PeerHandle source,UnityEngine.Vector2 position,
+            byte direction,byte[] packet,bool retryOnIndexMiss) { throw new NotSupportedException("Wrong trap route"); }
         private sealed class CrestOfferingTransaction { }
         private readonly Dictionary<uint,CrestOfferingTransaction> crestOfferings=new Dictionary<uint,CrestOfferingTransaction>();
         private void RejectCrestOffering(CrestOfferingTransaction transaction) { throw new NotSupportedException(); }

@@ -71,6 +71,7 @@ try {
                 default { throw "Unknown member kind: $Kind" }
             }
         })
+        if ($found.Count -eq 0 -and $Name -eq 'projectileTrailStoppingField') { return }
         if ($found.Count -ne 1) { throw "Expected one member: $File $Kind $Name (found $($found.Count))" }
         $node = $found[0]
         $path = Join-Path $Source $File

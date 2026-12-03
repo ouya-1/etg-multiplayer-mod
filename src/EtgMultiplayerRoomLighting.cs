@@ -12,11 +12,13 @@ namespace EtgMultiplayer
         private sealed class RoomLightingObservation
         {
             public byte[] Packet;
+            public int TerminalRepeats;
         }
 
         private uint roomLightingSequence;
         private readonly Dictionary<RoomHandler, RoomLightingObservation> observedRoomLighting =
             new Dictionary<RoomHandler, RoomLightingObservation>();
+        private readonly List<RoomHandler> roomLightingFinished = new List<RoomHandler>();
         private float roomLightingSendAt;
         private readonly Dictionary<int, RoomLightingStream> roomLightingStreams =
             new Dictionary<int, RoomLightingStream>();
@@ -30,14 +32,19 @@ namespace EtgMultiplayer
             if (IsClient || !hosting || observedRoomLighting.Count == 0
                 || Time.unscaledTime < roomLightingSendAt) return;
             roomLightingSendAt = Time.unscaledTime + 0.1f;
-            foreach (RoomLightingObservation observation in observedRoomLighting.Values)
+            foreach (KeyValuePair<RoomHandler, RoomLightingObservation> entry in observedRoomLighting)
             {
+                RoomLightingObservation observation = entry.Value;
                 if (observation.Packet == null) continue;
                 byte[] packet = (byte[])observation.Packet.Clone();
                 if (++roomLightingSequence == 0) roomLightingSequence++;
                 Array.Copy(BitConverter.GetBytes(roomLightingSequence), 0, packet, 8, 4);
                 if (RoomLightingWire.Valid(packet, ProtocolRevision)) BroadcastWorldPacket(packet);
+                if (observation.TerminalRepeats > 0 && --observation.TerminalRepeats == 0)
+                    roomLightingFinished.Add(entry.Key);
             }
+            foreach (RoomHandler room in roomLightingFinished) observedRoomLighting.Remove(room);
+            roomLightingFinished.Clear();
         }
 
         private void HandleRoomLighting(byte[] packet)
@@ -97,10 +104,14 @@ namespace EtgMultiplayer
             __result = new LightingEnumerator(__result, delegate(bool completed)
             {
                 RoomLightingObservation current;
-                if (!plugin.observedRoomLighting.TryGetValue(room, out current) || current != observation
-                    || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted
+                if (!plugin.observedRoomLighting.TryGetValue(room, out current) || current != observation) return;
+                if (plugin.IsClient || !plugin.hosting || !plugin.sessionStarted
                     || GameManager.Instance != gm || gm.IsLoadingLevel || gm.Dungeon != dungeon
-                    || !Pixelator.HasInstance) return;
+                    || !Pixelator.HasInstance)
+                {
+                    if (reverse && completed) plugin.observedRoomLighting.Remove(room);
+                    return;
+                }
                 Pixelator pixelator = Pixelator.Instance;
                 Color color = dungeon.PlayerLightColor;
                 float[] values = { RenderSettings.ambientIntensity, dungeon.PlayerLightRadius,
@@ -125,6 +136,7 @@ namespace EtgMultiplayer
                     plugin.roomLightingSequence, origin.x, origin.y, flags, values);
                 if (observation.Packet == null)
                     throw new InvalidOperationException("Native room lighting sample rejected by wire bounds");
+                if (reverse && completed) observation.TerminalRepeats = 3;
             }, delegate(Exception error)
             {
                 RoomLightingObservation current;
@@ -166,6 +178,7 @@ namespace EtgMultiplayer
             lightingSuppressedRoom = null;
             roomLightingSequence = 0;
             observedRoomLighting.Clear();
+            roomLightingFinished.Clear();
             roomLightingSendAt = 0f;
             roomLightingStreams.Clear();
         }

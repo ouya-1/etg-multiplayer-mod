@@ -263,7 +263,7 @@ public class Pixelator : Component
     public static bool HasInstance { get { return Instance != null; } }
     public float fade, saturation = 1f;
     public int CurrentMacroResolutionX = 1280, CurrentMacroResolutionY = 720;
-    private float m_gammaAdjustment;
+    public float m_gammaAdjustment;
     public Color FadeColor;
     public bool DoRenderGBuffer = true, DoFinalNonFadedLayer, DoOcclusionLayer = true, DoMinimap = true;
     public Material FadeMaterial = new Material(new Shader()), AdditionalCoreStackRenderPass;
@@ -301,9 +301,9 @@ public class Minimap
 }
 public class EndTimesNebulaController : MonoBehaviour
 {
-    private bool m_isActive;
-    private RenderTexture m_partiallyActiveRenderTarget;
-    private Material m_portalMaterial = new Material(new Shader());
+    public bool m_isActive;
+    public RenderTexture m_partiallyActiveRenderTarget;
+    public Material m_portalMaterial = new Material(new Shader());
     public bool Active { get { return m_isActive; } }
     public RenderTexture PartialTarget { get { return m_partiallyActiveRenderTarget; } }
     public Material PortalMaterial { get { return m_portalMaterial; } }
@@ -395,14 +395,14 @@ public class ArkController : MonoBehaviour
     public tk2dBaseSprite LightSpriteBeam, HellCrackSprite;
     public List<Transform> ParallaxTransforms = new List<Transform>();
     public GameObject GunPrefab, HeldGunPrefab;
-    private Transform m_heldPastGun;
+    public Transform m_heldPastGun;
     public void SetHeld(Transform value) { m_heldPastGun = value; }
 }
 public class PilotPastController : MonoBehaviour
 {
     public GameObject FriendTalker, HegemonyShip, TheRock, Quad;
     public GameObject[] AdditionalHegemonyShips, FloatingCrap;
-    private PlayerController m_pilot, m_coop;
+    public PlayerController m_pilot, m_coop;
 }
 public class PastLabMarineController : MonoBehaviour { }
 public class RobotPastController : MonoBehaviour { }

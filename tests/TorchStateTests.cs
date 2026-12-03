@@ -59,12 +59,52 @@ public static class Conversions
     public static RoomHandler GetAbsoluteRoom(this Vector3 value) { return GameManager.Instance.Dungeon.Room; }
     public static Vector3 ToVector3ZUp(this Vector2 value) { return new Vector3(value.x, value.y, 0); }
 }
-public class GameManager { public static GameManager Instance; public Dungeon Dungeon = new Dungeon(); }
+public class GameManager
+{
+    public static GameManager Instance;
+    public Dungeon Dungeon = new Dungeon();
+    public PlayerController PrimaryPlayer = new PlayerController();
+}
+public class PlayerController : Component { }
 public class FlippableCover : Component { }
+public class DraGunRoomPlaceable : Component { }
+public class Chest : Component { }
 public enum CoreDamageTypes { None = 0, Fire = 4, Water = 32 }
-public class Projectile { public CoreDamageTypes damageTypes; public Vector2 LastVelocity = new Vector2(3, 4); }
+public class Projectile : Component
+{
+    public Component Owner;
+    public CoreDamageTypes damageTypes;
+    public Vector2 LastVelocity = new Vector2(3, 4);
+}
 public class Sprite { }
-public class Body { public Vector2 UnitCenter = new Vector2(10, 12); }
+public class SpeculativeRigidbody : Component
+{
+    public Projectile projectile;
+    public Vector2 UnitCenter = new Vector2(11, 14), UnitBottomCenter = new Vector2(9, 8);
+}
+public class CollisionData { public SpeculativeRigidbody OtherRigidbody; }
+public class GoopDefinition { }
+public static class StaticReferenceManager { public static List<DeadlyDeadlyGoopManager> AllGoops; }
+public class DeadlyDeadlyGoopManager
+{
+    public GoopDefinition Definition;
+    public int Adds, Ignitions;
+    public Vector2 AddCenter, IgniteCenter;
+    public float AddRadius, IgniteRadius, Duration;
+    public bool SuppressSplashes;
+    public static DeadlyDeadlyGoopManager GetGoopManagerForGoopType(GoopDefinition definition)
+    {
+        foreach (DeadlyDeadlyGoopManager manager in StaticReferenceManager.AllGoops)
+            if (manager.Definition == definition) return manager;
+        DeadlyDeadlyGoopManager result = new DeadlyDeadlyGoopManager { Definition = definition };
+        StaticReferenceManager.AllGoops.Add(result);
+        return result;
+    }
+    public void TimedAddGoopCircle(Vector2 center, float radius, float duration = 0.5f, bool suppressSplashes = false)
+    { Adds++; AddCenter = center; AddRadius = radius; Duration = duration; SuppressSplashes = suppressSplashes; }
+    public void IgniteGoopCircle(Vector2 center, float radius)
+    { Ignitions++; IgniteCenter = center; IgniteRadius = radius; }
+}
 public class Visibility
 {
     public readonly HashSet<Renderer> ignored = new HashSet<Renderer>();
@@ -74,8 +114,8 @@ public class Visibility
 public class VFXPool
 {
     public int Spawns, Clears; public Vector3 Position; public bool Keep; public Sprite Parent;
-    public void SpawnAtPosition(Vector3 position, float angle, object parent, object normal, object velocity,
-        object offset, bool keep, object height, Sprite sprite)
+    public void SpawnAtPosition(Vector3 position, float angle = 0f, object parent = null, object normal = null,
+        object velocity = null, object offset = null, bool keep = false, object height = null, Sprite sprite = null)
     { Spawns++; Position = position; Keep = keep; Parent = sprite; }
     public void DestroyAll() { Clears++; }
 }
@@ -97,20 +137,39 @@ public class Animator
 }
 public class TorchController : Component
 {
-    private bool m_isLit = true;
+    internal bool m_isLit = true;
     public bool canBeRelit = true, anyProjectileBreaks, disappearAfterDouse, createsShardsOnDouse;
-    public int NativeCalls, Sparks, Starts;
+    public bool deployGoop, igniteGoop;
+    public GoopDefinition goopToDeploy = new GoopDefinition();
+    public float goopRadius = 3.25f, igniteRadius = 0.75f;
+    public int NativeCalls, Starts;
     public Renderer[] renderers = new[] { new Renderer(), new Renderer() };
     public Visibility visibilityManager = new Visibility(); public CellData Cell = new CellData();
     public Transform douseOffset = new Transform { position = new Vector3(10, 12, 1) };
-    public Body specRigidbody = new Body(); public Sprite sprite = new Sprite(); public VFXPool douseVfx = new VFXPool();
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); public Sprite sprite = new Sprite();
+    public VFXPool douseVfx = new VFXPool(), sparkVfx = new VFXPool();
     public ShardCluster[] douseShards = new[] { new ShardCluster() }; public Animator flameAnimator = new Animator();
     public string flameAnim = "flame", dousedAnim = "douse";
     public bool IsLit { get { return m_isLit; } }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Start() { Starts++; }
+    public void Hit(Projectile projectile)
+    { OnEnterTrigger(specRigidbody, null, new CollisionData { OtherRigidbody = new SpeculativeRigidbody { projectile = projectile } }); }
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public void OnEnterTrigger(Projectile projectile)
-    { if (projectile == null) return; if (m_isLit) Sparks++; AnyCollision(projectile); }
+    private void OnEnterTrigger(SpeculativeRigidbody mySpecRigidbody, SpeculativeRigidbody sourceSpecRigidbody, CollisionData collisionData)
+    {
+        Projectile projectile = collisionData.OtherRigidbody.projectile;
+        if (!projectile) return;
+        if (m_isLit)
+        {
+            sparkVfx.SpawnAtPosition(specRigidbody.UnitCenter);
+            if (deployGoop)
+                DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(goopToDeploy).TimedAddGoopCircle(specRigidbody.UnitBottomCenter, goopRadius);
+            if (igniteGoop)
+                foreach (DeadlyDeadlyGoopManager manager in StaticReferenceManager.AllGoops)
+                    manager.IgniteGoopCircle(new Vector2(specRigidbody.UnitCenter.x, transform.position.y), igniteRadius);
+        }
+        AnyCollision(projectile);
+    }
     [MethodImpl(MethodImplOptions.NoInlining)] public void BeamCollision(Projectile projectile) { AnyCollision(projectile); }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void AnyCollision(Projectile projectile)
@@ -140,6 +199,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private sealed class ShrineChestResult { }
+        private sealed class CrestOfferingTransaction { }
+        private readonly Dictionary<Guid, CrestOfferingTransaction> crestOfferings = new Dictionary<Guid, CrestOfferingTransaction>();
+        private int environmentActorSlot;
+        private float environmentActorExpiresAt, trapIndexRefreshAt;
+        private void RejectCrestOffering(CrestOfferingTransaction transaction) { throw new NotSupportedException("Wrong crest route"); }
+        private void BeginCrestOffering(CrestOfferingTransaction transaction, int slot) { throw new NotSupportedException("Wrong crest route"); }
+        private byte ApplyBigShotgunRequest(byte[] packet, int slot) { throw new NotSupportedException("Wrong shotgun route"); }
+        private void CompleteBigShotgun(uint transaction, byte status) { throw new NotSupportedException("Wrong shotgun route"); }
+        private byte ApplyRatTrapdoorRequest(RatTrapdoorMessage value) { throw new NotSupportedException("Wrong trapdoor route"); }
+        private void HandleRatMazeInput(byte[] packet, Peer peer) { throw new NotSupportedException("Wrong maze route"); }
+        private byte ApplyHangingInteractionRequest(byte[] packet, int slot) { throw new NotSupportedException("Wrong hanging route"); }
+        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position,
+            byte direction, byte[] packet, bool retryOnIndexMiss) { throw new NotSupportedException("Wrong trap route"); }
         private byte ApplyNpcBlocknerRequest(byte[] packet, int slot)
         { throw new NotSupportedException("Blockner requests are outside the torch fixture."); }
         private sealed class NpcPersonalVariant { public int source; }
@@ -159,6 +232,7 @@ namespace EtgMultiplayer
         private byte mySlot; private int hostFloorCounter = 1; private uint sessionEpoch = 1;
         private GameManager manager = new GameManager();
         private readonly List<TorchBinding> savedBindings = new List<TorchBinding>();
+        private readonly List<DeadlyDeadlyGoopManager> goops = new List<DeadlyDeadlyGoopManager>();
         private struct PeerHandle { public int Value; public bool IsValid { get { return Value > 0; } } }
         private sealed class Peer
         {
@@ -197,12 +271,14 @@ namespace EtgMultiplayer
         {
             if (Instance != null) { Instance.savedBindings.Clear(); Instance.savedBindings.AddRange(torchBindings); }
             torchBindings.Clear(); torchBindings.AddRange(plugin.savedBindings); Instance = plugin; GameManager.Instance = plugin.manager;
+            StaticReferenceManager.AllGoops = plugin.goops;
         }
         private static EtgMultiplayerPlugin World(bool client)
         { EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { IsClient = client, hosting = !client, mySlot = client ? (byte)1 : (byte)0 }; Activate(plugin); return plugin; }
-        private static TorchController Torch(bool sconce)
+        private static TorchController Torch(bool sconce, bool goop = false)
         {
-            TorchController torch = new TorchController { anyProjectileBreaks = sconce, canBeRelit = !sconce, createsShardsOnDouse = sconce };
+            TorchController torch = new TorchController { anyProjectileBreaks = sconce, canBeRelit = !sconce,
+                createsShardsOnDouse = sconce, deployGoop = goop, igniteGoop = goop };
             torch.transform.position = new Vector3(10, 12, 0); torch.Start(); return torch;
         }
         private static TorchEvent Hit(int id, uint revision, CoreDamageTypes damage)
@@ -233,18 +309,30 @@ namespace EtgMultiplayer
         }
         private static void FlowCases(bool sconce)
         {
-            EtgMultiplayerPlugin host = World(false); TorchController hostTorch = Torch(sconce);
-            EtgMultiplayerPlugin client = World(true); TorchController clientTorch = Torch(sconce);
-            clientTorch.OnEnterTrigger(new Projectile { damageTypes = sconce ? CoreDamageTypes.None : CoreDamageTypes.Water });
-            Check(clientTorch.IsLit && clientTorch.NativeCalls == 0 && clientTorch.Sparks == 1, "client-original-trigger-before-authority-" + sconce);
+            EtgMultiplayerPlugin host = World(false); TorchController hostTorch = Torch(sconce, !sconce);
+            EtgMultiplayerPlugin client = World(true); TorchController clientTorch = Torch(sconce, !sconce);
+            clientTorch.Hit(new Projectile { Owner = client.manager.PrimaryPlayer, damageTypes = sconce ? CoreDamageTypes.None : CoreDamageTypes.Water });
+            Check(clientTorch.IsLit && clientTorch.NativeCalls == 0 && clientTorch.sparkVfx.Spawns == 1, "client-only-cosmetic-spark-before-authority-" + sconce);
+            Check(client.goops.Count == 0, "e1-client-no-goop-on-hit-" + sconce);
             Check(client.sent.Count == 1 && client.pendingEnvironmentRequests.Count == 1, "client-actual-dispatch-" + sconce);
             if (client.sent.Count == 0) return;
             byte[] request = client.sent[0]; Peer peer = new Peer(); Activate(host);
+            Check((TorchWire.Read(request).DamageTypes & TorchWire.BeamHitFlag) == 0, "client-trigger-has-no-beam-flag-" + sconce);
             host.HandleEnvironmentRequest(request, peer); host.HandleEnvironmentRequest(request, peer);
             Check(hostTorch.IsLit && peer.environmentLedger.StatusOf(1) == EnvironmentAckBusy && host.pendingHostEnvironmentCount == 1,
                 "host-admission-and-duplicate-busy-" + sconce);
             host.TickHostEnvironmentRequests();
             Check(!hostTorch.IsLit && hostTorch.NativeCalls == 0 && host.broadcasts.Count == 1, "host-request-applies-original-state-" + sconce);
+            if (!sconce)
+            {
+                DeadlyDeadlyGoopManager deployed = host.goops.SingleOrDefault();
+                Check(deployed != null && deployed.Definition == hostTorch.goopToDeploy && deployed.Adds == 1
+                    && deployed.AddCenter.x == 9 && deployed.AddCenter.y == 8 && deployed.AddRadius == 3.25f
+                    && deployed.Duration == 0.5f && !deployed.SuppressSplashes, "e1-host-deploy-native-arguments");
+                Check(deployed != null && deployed.Ignitions == 1 && deployed.IgniteCenter.x == 11 && deployed.IgniteCenter.y == 12
+                    && deployed.IgniteRadius == 0.75f && hostTorch.sparkVfx.Spawns == 1
+                    && hostTorch.sparkVfx.Position.x == 11 && hostTorch.sparkVfx.Position.y == 14, "e1-host-ignite-includes-new-goop-and-sparks");
+            }
             Check(!hostTorch.renderers[0].enabled && hostTorch.visibilityManager.ignored.Count == 2, "visual-renderers-hidden-" + sconce);
             Check(!hostTorch.Cell.cellVisualData.lightObject.active, "visual-cell-doused-" + sconce);
             Check(hostTorch.douseVfx.Spawns == 1 && hostTorch.douseVfx.Keep && hostTorch.douseVfx.Parent == hostTorch.sprite,
@@ -266,10 +354,15 @@ namespace EtgMultiplayer
             Check(!clientTorch.IsLit && clientTorch.douseVfx.Spawns == 1, "downlink-dedup-douse-" + sconce);
             Activate(host); host.HandleEnvironmentRequest(request, peer); host.TickHostEnvironmentRequests();
             Check(hostTorch.douseVfx.Spawns == 1, "host-transaction-dedup-" + sconce);
+            if (!sconce)
+                Check(host.goops.Sum(goop => goop.Adds) == 1 && host.goops.Sum(goop => goop.Ignitions) == 1
+                    && client.goops.Count == 0, "e1-retry-and-downlink-do-not-repeat-goop");
             int id = EnvironmentId(14, hostTorch); host.ApplyTorchRequest(Hit(id, 2, CoreDamageTypes.Fire));
             Check(hostTorch.IsLit == !sconce, "sconce-canBeRelit-preserved-" + sconce);
             if (!sconce)
             {
+                Check(host.goops.Sum(goop => goop.Adds) == 1 && host.goops.Sum(goop => goop.Ignitions) == 1
+                    && hostTorch.sparkVfx.Spawns == 1, "e1-relight-does-not-spark-deploy-or-ignite");
                 Check(hostTorch.renderers.All(renderer => renderer.enabled) && hostTorch.visibilityManager.ignored.Count == 0
                     && hostTorch.douseVfx.Clears == 1 && hostTorch.flameAnimator.Animation == "flame", "visual-original-relight");
                 Check(hostTorch.Cell.cellVisualData.lightObject.active, "visual-cell-relit");
@@ -278,6 +371,107 @@ namespace EtgMultiplayer
                 Activate(host); host.ApplyTorchRequest(Hit(id, 3, CoreDamageTypes.Water));
                 Check(!hostTorch.IsLit && hostTorch.douseVfx.Spawns == 2, "host-second-valid-douse");
             }
+        }
+        private static Projectile shadowProjectile;
+        private static bool IsShadowProjectile(Projectile projectile) { return projectile != null && projectile == shadowProjectile; }
+        private static void GoopCases()
+        {
+            foreach (bool deploy in new[] { false, true })
+            {
+                EtgMultiplayerPlugin host = World(false); TorchController hostTorch = Torch(false, true);
+                hostTorch.deployGoop = deploy; hostTorch.igniteGoop = !deploy;
+                DeadlyDeadlyGoopManager existing = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(new GoopDefinition());
+                EtgMultiplayerPlugin client = World(true); TorchController clientTorch = Torch(false, true);
+                clientTorch.deployGoop = deploy; clientTorch.igniteGoop = !deploy;
+                clientTorch.Hit(new Projectile { Owner = client.manager.PrimaryPlayer });
+                Check(client.sent.Count == 1 && client.goops.Count == 0, "e1-client-ordinary-lit-hit-dispatched-" + deploy);
+                if (client.sent.Count == 0) continue;
+                Activate(host);
+                Peer peer = new Peer();
+                host.HandleEnvironmentRequest(client.sent[0], peer); host.TickHostEnvironmentRequests();
+                Check(hostTorch.IsLit && hostTorch.sparkVfx.Spawns == 1 && host.broadcasts.Count == 0
+                    && host.goops.Sum(goop => goop.Adds) == (deploy ? 1 : 0) && existing.Ignitions == (deploy ? 0 : 1),
+                    "e1-host-ordinary-hit-effects-without-state-change-" + deploy);
+                host.HandleEnvironmentRequest(client.sent[0], peer); host.TickHostEnvironmentRequests();
+                Check(peer.environmentLedger.StatusOf(1) == EnvironmentAckApplied && hostTorch.sparkVfx.Spawns == 1
+                    && host.goops.Sum(goop => goop.Adds) == (deploy ? 1 : 0) && existing.Ignitions == (deploy ? 0 : 1),
+                    "e1-host-retry-does-not-repeat-lit-hit-effects-" + deploy);
+            }
+
+            EtgMultiplayerPlugin invalidClient = World(true); TorchController torch = Torch(false, true);
+            torch.Hit(null);
+            torch.Hit(new Projectile { Owner = invalidClient.manager.PrimaryPlayer, destroyed = true });
+            torch.Hit(new Projectile { Owner = new PlayerController() });
+            torch.Hit(new Projectile());
+            Check(invalidClient.sent.Count == 0 && invalidClient.goops.Count == 0 && torch.NativeCalls == 0,
+                "e1-client-invalid-and-nonlocal-hits-not-submitted");
+            Check(!TorchTriggerPrefix(torch, new CollisionData()), "e1-client-no-other-rigidbody");
+            torch.specRigidbody = null;
+            Check(!TorchTriggerPrefix(torch, new CollisionData { OtherRigidbody = new SpeculativeRigidbody {
+                projectile = new Projectile { Owner = invalidClient.manager.PrimaryPlayer } } }) && invalidClient.sent.Count == 0,
+                "e1-client-no-torch-rigidbody");
+
+            EtgMultiplayerPlugin transitionHost = World(false); TorchController transitionTorch = Torch(false, true);
+            shadowProjectile = new Projectile { damageTypes = CoreDamageTypes.Water };
+            transitionTorch.Hit(shadowProjectile);
+            Check(transitionTorch.IsLit && transitionTorch.sparkVfx.Spawns == 0 && transitionHost.goops.Count == 0,
+                "host-visual-shadow-does-not-duplicate-remote-trigger");
+            shadowProjectile = null;
+            TorchController nativeTorch = new TorchController { deployGoop = true, igniteGoop = true };
+            CoreDamageTypes both = CoreDamageTypes.Fire | CoreDamageTypes.Water;
+            CoreDamageTypes[] damage = { CoreDamageTypes.Fire, both, CoreDamageTypes.None, both, CoreDamageTypes.Water };
+            bool[] lit = { true, false, false, true, false };
+            int id = EnvironmentId(14, transitionTorch);
+            for (int index = 0; index < damage.Length; index++)
+            {
+                nativeTorch.Hit(new Projectile { damageTypes = damage[index] });
+                transitionHost.ApplyTorchRequest(Hit(id, (uint)index + 1, damage[index]));
+                Check(transitionTorch.IsLit == lit[index] && transitionTorch.IsLit == nativeTorch.IsLit
+                    && transitionTorch.sparkVfx.Spawns == nativeTorch.sparkVfx.Spawns,
+                    "e1-host-native-transition-and-pre-hit-sparks-" + index);
+            }
+        }
+        private static void BeamCases()
+        {
+            EtgMultiplayerPlugin host = World(false); TorchController hostTorch = Torch(false, true);
+            DeadlyDeadlyGoopManager goop = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(hostTorch.goopToDeploy);
+            EtgMultiplayerPlugin client = World(true); TorchController clientTorch = Torch(false, true);
+            Projectile water = new Projectile { Owner = client.manager.PrimaryPlayer, damageTypes = CoreDamageTypes.Water };
+            Projectile fire = new Projectile { Owner = client.manager.PrimaryPlayer, damageTypes = CoreDamageTypes.Fire };
+            SubmitTorchCollision(clientTorch, water);
+            Check(clientTorch.IsLit && clientTorch.NativeCalls == 0 && clientTorch.sparkVfx.Spawns == 0 && client.goops.Count == 0,
+                "beam-water-client-waits-without-trigger-effects");
+            Check(client.sent.Count == 1 && client.pendingEnvironmentRequests.Count == 1, "beam-water-dispatch");
+            if (client.sent.Count == 0) return;
+            byte[] request = client.sent[0];
+            Check(TorchWire.Valid(request, ProtocolRevision)
+                && TorchWire.Read(request).DamageTypes == ((int)CoreDamageTypes.Water | TorchWire.BeamHitFlag), "beam-water-request-flag");
+            Peer peer = new Peer(); Activate(host);
+            host.HandleEnvironmentRequest(request, peer); host.TickHostEnvironmentRequests();
+            Check(!hostTorch.IsLit && hostTorch.douseVfx.Spawns == 1 && peer.environmentLedger.StatusOf(1) == EnvironmentAckApplied
+                && host.broadcasts.Count == 1, "beam-water-host-douses");
+            Check(goop.Adds == 0 && goop.Ignitions == 0 && hostTorch.sparkVfx.Spawns == 0, "beam-water-host-no-trigger-effects");
+            if (host.broadcasts.Count != 1) return;
+            Activate(client); client.HandleEnvironmentAck(host.sent.Last()); client.HandleTorchState(TorchWire.Read(host.broadcasts[0]));
+            Check(!clientTorch.IsLit && clientTorch.douseVfx.Spawns == 1, "beam-water-state-reaches-client");
+            SubmitTorchCollision(clientTorch, water);
+            Check(client.sent.Count == 1, "beam-water-doused-does-not-dispatch");
+
+            int beforeRelight = client.sent.Count;
+            SubmitTorchCollision(clientTorch, fire);
+            Check(client.sent.Count == beforeRelight + 1, "beam-fire-doused-dispatches");
+            if (client.sent.Count == beforeRelight) return;
+            Activate(host); host.HandleEnvironmentRequest(client.sent.Last(), peer); host.TickHostEnvironmentRequests();
+            Check(hostTorch.IsLit && host.broadcasts.Count == 2, "beam-fire-host-relights");
+            if (host.broadcasts.Count != 2) return;
+            Activate(client); client.HandleEnvironmentAck(host.sent.Last()); client.HandleTorchState(TorchWire.Read(host.broadcasts[1]));
+            int afterRelight = client.sent.Count;
+            for (int frame = 0; frame < 3; frame++) SubmitTorchCollision(clientTorch, fire);
+            Check(clientTorch.IsLit && client.sent.Count == afterRelight, "beam-fire-lit-does-not-dispatch");
+            Activate(host);
+            for (int index = afterRelight; index < client.sent.Count; index++) host.HandleEnvironmentRequest(client.sent[index], peer);
+            host.TickHostEnvironmentRequests();
+            Check(goop.Adds == 0 && goop.Ignitions == 0 && hostTorch.sparkVfx.Spawns == 0, "beam-fire-host-no-trigger-effects");
         }
         private static void BranchCases()
         {
@@ -292,7 +486,7 @@ namespace EtgMultiplayer
                 Check(expected, "visual-original-animation-branch-" + branch);
             }
             EtgMultiplayerPlugin host = World(false); TorchController local = Torch(false);
-            local.OnEnterTrigger(new Projectile { damageTypes = CoreDamageTypes.Water });
+            local.Hit(new Projectile { damageTypes = CoreDamageTypes.Water });
             Check(local.NativeCalls == 1 && !local.IsLit && host.broadcasts.Count == 1, "host-local-original-call-and-publish");
             host.torchStates.Clear(); host.TickTorches(); Check(host.broadcasts.Count == 2 && local.NativeCalls == 1, "same-dungeon-network-state-rebuild");
             host.manager.Dungeon = new Dungeon(); Check(host.ApplyTorchRequest(Hit(EnvironmentId(14, local), 1, CoreDamageTypes.Water)) == EnvironmentAckUnknown,
@@ -303,9 +497,19 @@ namespace EtgMultiplayer
             client = World(true); state.Id = EnvironmentId(14, neighbour); client.HandleTorchState(state);
             TorchController late = Torch(false); client.TickTorches(); Check(!late.IsLit && late.douseVfx.Spawns == 1, "downlink-before-start-binding");
             EtgMultiplayerPlugin offline = World(false); offline.sessionStarted = false; local = Torch(false);
-            local.OnEnterTrigger(new Projectile { damageTypes = CoreDamageTypes.Water }); Check(local.NativeCalls == 1 && offline.broadcasts.Count == 0, "offline-original");
+            local.Hit(new Projectile { damageTypes = CoreDamageTypes.Water }); Check(local.NativeCalls == 1 && offline.broadcasts.Count == 0, "offline-original");
             client = World(true); local = Torch(false); local.BeamCollision(new Projectile { damageTypes = CoreDamageTypes.Water });
-            Check(local.NativeCalls == 1 && client.sent.Count == 0, "beam-unmodified-outside-bullet-coverage");
+            Check(local.NativeCalls == 1 && client.sent.Count == 0, "bullet-hook-does-not-patch-native-beam");
+            local.deployGoop = true;
+            SubmitTorchCollision(local, new Projectile());
+            Check(client.sent.Count == 0, "beam-admission-not-expanded-for-goop-only-hits");
+            Instance = null;
+            Projectile water = new Projectile { damageTypes = CoreDamageTypes.Water };
+            TorchController withoutPlugin = new TorchController { deployGoop = true, igniteGoop = true };
+            SubmitTorchCollision(withoutPlugin, water, true);
+            Check(withoutPlugin.IsLit && withoutPlugin.NativeCalls == 0, "trigger-submit-without-plugin-is-ignored");
+            SubmitTorchCollision(withoutPlugin, water);
+            Check(!withoutPlugin.IsLit && withoutPlugin.NativeCalls == 1, "beam-without-plugin-keeps-native-collision");
         }
         private static void StaticFacts(string path, string source)
         {
@@ -316,6 +520,11 @@ namespace EtgMultiplayer
                 foreach (string name in new[] { "OnEnterTrigger", "BeamCollision" })
                     Check(type.Methods.Single(method => method.Name == name).Body.Instructions.Count(instruction => instruction.Operand is MethodReference
                         && ((MethodReference)instruction.Operand).FullName == collision.FullName) == 1, "cecil-one-original-call-" + name);
+                string[] triggerCalls = type.Methods.Single(method => method.Name == "OnEnterTrigger").Body.Instructions
+                    .Select(instruction => instruction.Operand as MethodReference).Where(method => method != null).Select(method => method.Name).ToArray();
+                int spark = Array.IndexOf(triggerCalls, "SpawnAtPosition"), deploy = Array.IndexOf(triggerCalls, "TimedAddGoopCircle");
+                int ignite = Array.IndexOf(triggerCalls, "IgniteGoopCircle"), any = Array.IndexOf(triggerCalls, "AnyCollision");
+                Check(spark >= 0 && spark < deploy && deploy < ignite && ignite < any, "cecil-native-sparks-deploy-ignite-before-collision");
                 Check(collision.Body.Instructions.Any(instruction => instruction.Operand is FieldReference
                     && ((FieldReference)instruction.Operand).Name == "canBeRelit") && collision.Body.Instructions.Any(instruction => instruction.Operand is FieldReference
                     && ((FieldReference)instruction.Operand).Name == "anyProjectileBreaks"), "cecil-original-eligibility-fields");
@@ -324,11 +533,13 @@ namespace EtgMultiplayer
                         && ((MethodReference)instruction.Operand).Name == name), "cecil-original-visual-branch-" + name);
             }
             string environment = File.ReadAllText(Path.Combine(source, "EtgMultiplayerEnvironment.cs"));
-            string mod = File.ReadAllText(Path.Combine(source, "EtgMultiplayerMod.cs"));
             Check(environment.Contains("InstallTorchHooks(harmony);") && environment.Contains("HandleTorchState(TorchWire.Read(packet));")
                 && environment.Contains("TickTorches();") && environment.Contains("torchStates.Clear();")
                 && !environment.Contains("torchBindings.Clear();"), "static-install-downlink-tick-network-clear");
-            Check(mod.Contains("data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision)"), "static-wire-boundary");
+            string range = File.ReadAllText(Path.Combine(source, "EtgMultiplayerMidWorldRange.cs"));
+            string validation = File.ReadAllText(Path.Combine(source, "EtgMultiplayerPacketValidation.cs"));
+            Check(validation.Contains("TryValidateMidWorldRange(") && range.Contains("case MsgEnvironmentState:")
+                && range.Contains("data[25] != TorchWire.EnvironmentKind || TorchWire.ValidSlice(data, ProtocolRevision)"), "static-wire-boundary");
         }
         public static int Main(string[] args)
         {
@@ -336,7 +547,7 @@ namespace EtgMultiplayer
             try
             {
                 new EtgMultiplayerPlugin().InstallTorchHooks(new Harmony("etgm.tests.torch"));
-                WireCases(); FlowCases(false); FlowCases(true); BranchCases(); StaticFacts(args[0], args[1]);
+                WireCases(); FlowCases(false); FlowCases(true); GoopCases(); BeamCases(); BranchCases(); StaticFacts(args[0], args[1]);
             }
             catch (Exception error) { unexpected++; Console.WriteLine("UNEXPECTED " + error); }
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " unexpected=" + unexpected + " nativeUnityExecution=false");

@@ -32,6 +32,8 @@ namespace EtgMultiplayer
         private long enemyVfxDyingNoted;
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<ushort, EnemyChildEntity> enemyChildEntities = new Dictionary<ushort, EnemyChildEntity>();
+        private readonly Dictionary<string, EnemyChildSlotTable> enemyChildTables = new Dictionary<string, EnemyChildSlotTable>();
+        private readonly HashSet<ushort> hostEnemyChildAnimatorCandidates = new HashSet<ushort>();
         private readonly List<ushort> enemyChildStale = new List<ushort>();
         private readonly Dictionary<ushort, EnemyVfxDyingBody> enemyVfxDying = new Dictionary<ushort, EnemyVfxDyingBody>();
         private readonly List<ushort> enemyVfxDyingStale = new List<ushort>();
@@ -39,12 +41,20 @@ namespace EtgMultiplayer
         private readonly List<ushort> observed = new List<ushort>();
         private sealed class EnemyState { public AIActor actor; public string guid; public int floor; }
         private sealed class EnemyChildEntity { public int seenFrame; }
+        private sealed class EnemyChildSlotTable { public string[] paths; public string excluded; }
         private static int checks, failures;
 
-        private void SampleEnemyChild(ushort id, AIActor actor, string guid, bool dying, int frame)
+        private bool SampleEnemyChild(ushort id, AIActor actor, string guid, bool dying, int frame)
         {
             sampled.Add(id + ":" + dying);
             enemyChildEntities[id] = new EnemyChildEntity { seenFrame = frame };
+            return true;
+        }
+
+        private void RegisterDyingBody(ushort id, AIActor actor)
+        {
+            NoteEnemyVfxDying(id, actor);
+            TrackHostEnemyChildAnimator(id, actor.EnemyGuid);
         }
 
         private void ObserveEnemyChild(ushort id, AIActor actor, string guid, int milliseconds)
@@ -80,7 +90,7 @@ namespace EtgMultiplayer
         {
             SampleAt(100f, 100f);
             var actor = new AIActor();
-            NoteEnemyVfxDying(4, actor);
+            RegisterDyingBody(4, actor);
             SampleAt(100.2f, 100.2f);
             Check(sampled.Count == 1 && sampled[0] == "4:True", "normal dying child reaches D2 sampler");
             Check(observed.Count == 1 && observed[0] == 4, "normal dying child reaches observation");
@@ -97,7 +107,7 @@ namespace EtgMultiplayer
         {
             SampleAt(300f, 200f);
             var actor = new AIActor();
-            NoteEnemyVfxDying(7, actor);
+            RegisterDyingBody(7, actor);
             Check(enemyVfxDying[7].until == 208f, "registration deadline is eight game seconds");
             SampleAt(300.01f, 200.01f);
             Check(EnemyVfxDyingBodyFor(7) == actor, "fresh death body lookup succeeds after earlier pause");
@@ -109,7 +119,7 @@ namespace EtgMultiplayer
         {
             SampleAt(400f, 400f);
             var actor = new AIActor();
-            NoteEnemyVfxDying(9, actor);
+            RegisterDyingBody(9, actor);
             SampleAt(409f, 400.09f);
             Check(EnemyVfxDyingBodyFor(9) == actor, "0.01 speed retains the unfinished Mech child death clip");
             Check(sampled.Count == 1 && observed.Count == 1, "0.01 speed samples and observes after nine wall seconds");
@@ -119,6 +129,7 @@ namespace EtgMultiplayer
             Check(EnemyVfxDyingBodyFor(9) == null, "game deadline expires the owner lookup");
             Check(sampled.Count == 0 && observed.Count == 0, "expired owner is neither sampled nor observed");
             Check(!enemyChildEntities.ContainsKey(9), "expired child entity retires");
+            Check(!hostEnemyChildAnimatorCandidates.Contains(9), "expired owner leaves the sampling candidates");
             PruneEnemyVfxDying();
             Check(enemyVfxDying.Count == 0, "existing game-clock prune removes expired owner");
         }
@@ -128,7 +139,8 @@ namespace EtgMultiplayer
             SampleAt(10f, 10f);
             var actor = new AIActor();
             enemyStates[2] = new EnemyState { actor = actor, guid = actor.EnemyGuid, floor = hostFloorCounter };
-            NoteEnemyVfxDying(2, actor);
+            TrackHostEnemyChildAnimator(2, actor.EnemyGuid);
+            RegisterDyingBody(2, actor);
             SampleAt(10.1f, 10.1f);
             Check(sampled.Count == 1 && sampled[0] == "2:False", "live table wins overlap without double sampling");
             Check(observed.Count == 1, "live table wins overlap without double observation");
@@ -137,12 +149,27 @@ namespace EtgMultiplayer
             Check(sampled.Count == 0, "client never enters the host sampler");
         }
 
+        private void RegistrationFiltersKnownEmptyTables()
+        {
+            var actor = new AIActor();
+            enemyStates[0] = new EnemyState { actor = actor, guid = actor.EnemyGuid, floor = hostFloorCounter };
+            enemyChildTables[actor.EnemyGuid] = new EnemyChildSlotTable { paths = new string[0] };
+            TrackHostEnemyChildAnimator(0, actor.EnemyGuid);
+            SampleAt(10f, 10f);
+            Check(sampled.Count == 0, "known empty prefab does not enter the sampler");
+            enemyChildTables[actor.EnemyGuid].excluded = "noPrefab";
+            TrackHostEnemyChildAnimator(0, actor.EnemyGuid);
+            SampleAt(10.1f, 10.1f);
+            Check(sampled.Count == 1 && sampled[0] == "0:False", "temporarily missing table remains eligible for retry");
+        }
+
         public static int Main()
         {
             new EtgMultiplayerPlugin().NormalThenPaused();
             new EtgMultiplayerPlugin().EarlierPauseBeforeDeath();
             new EtgMultiplayerPlugin().SlowGameAndExpiry();
             new EtgMultiplayerPlugin().LiveAndDyingOverlap();
+            new EtgMultiplayerPlugin().RegistrationFiltersKnownEmptyTables();
             Console.WriteLine("CHILD_DYING_CLOCK checks=" + checks + " failures=" + failures + " game=not-run window=not-used");
             return failures == 0 ? 0 : 1;
         }

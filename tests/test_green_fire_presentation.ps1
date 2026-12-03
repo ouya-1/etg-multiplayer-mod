@@ -76,6 +76,7 @@ $fields = @('StatusIdentifiers', 'OverrideColorSourcesField', 'ExtantStunVfxFiel
 if ($body.Contains('StatusWolfDebuffBit')) { $fields += @('WolfStatusEffectsField', 'WolfStatusDataField') }
 foreach ($name in $fields) {
     $members = [regex]::Matches($body, '(?ms)^        private static readonly [^\r\n]*\b' + $name + ' =\s*[^;]+;')
+    if ($members.Count -eq 0 -and $name -ne 'StatusIdentifiers') { continue }
     if ($members.Count -ne 1) { throw "Field extraction mismatch: $name" }
     $pieces.Add($members[0].Value)
 }

@@ -158,8 +158,8 @@ function Run-Case([string]$Name, [hashtable]$Arguments, [string]$Failure = '') {
 }
 
 # Name the expected candidate independently of the packager's source lookup.
-$currentId = '2026112704'
-$oldId = '2026112703'
+$currentId = '2026120301'
+$oldId = '2026112704'
 $oldStamp = $utf8.GetBytes("buildId=$oldId`nabiVersion=5`nsdkHeaderId=offline-fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n")
 $fixtureStamp = $utf8.GetBytes("buildId=$currentId`r`nabiVersion=5`r`nsdkHeaderId=offline-fixture`r`nmoduleBytes=5120`r`nmoduleSha256=offline-fixture`r`n")
 $newStamp = $fixtureStamp

@@ -10,18 +10,6 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte ForgeHammerProjectileKind = 3;
-        private static readonly FieldInfo NativeForgeHammerRoom = AccessTools.Field(typeof(ForgeHammerController), "m_room");
-        private static readonly FieldInfo NativeForgeHammerState = AccessTools.Field(typeof(ForgeHammerController), "m_state");
-        private static readonly FieldInfo NativeForgeHammerActive = AccessTools.Field(typeof(ForgeHammerController), "m_isActive");
-        private static readonly FieldInfo NativeForgeHammerTimer = AccessTools.Field(typeof(ForgeHammerController), "m_timer");
-        private static readonly FieldInfo NativeForgeHammerTrackTimer = AccessTools.Field(typeof(ForgeHammerController), "m_additionalTrackTimer");
-        private static readonly FieldInfo NativeForgeHammerLeft = AccessTools.Field(typeof(ForgeHammerController), "m_attackIsLeft");
-        private static readonly FieldInfo NativeForgeHammerOffset = AccessTools.Field(typeof(ForgeHammerController), "m_targetOffset");
-        private static readonly FieldInfo NativeForgeHammerIn = AccessTools.Field(typeof(ForgeHammerController), "m_inAnim");
-        private static readonly FieldInfo NativeForgeHammerOut = AccessTools.Field(typeof(ForgeHammerController), "m_outAnim");
-        private static readonly MethodInfo NativeForgeHammerUpdateState = AccessTools.Method(typeof(ForgeHammerController), "UpdateState");
-        private static readonly MethodInfo NativeForgeHammerForceStop = AccessTools.Method(typeof(ForgeHammerController), "ForceStop");
-        private static readonly Array NativeForgeHammerStates = Enum.GetValues(NativeForgeHammerState.FieldType);
 
         private sealed class ForgeHammerBinding
         {
@@ -67,7 +55,7 @@ namespace EtgMultiplayer
 
         public static void ForgeHammerStartPostfix(ForgeHammerController __instance)
         {
-            if (Instance != null) Instance.RegisterForgeHammer(__instance, (RoomHandler)NativeForgeHammerRoom.GetValue(__instance));
+            if (Instance != null) Instance.RegisterForgeHammer(__instance, __instance.m_room);
         }
 
         public static void ForgeHammerDestroyPostfix(ForgeHammerController __instance)
@@ -76,8 +64,7 @@ namespace EtgMultiplayer
             if (Instance != null && Instance.forgeHammers.TryGetValue(__instance, out binding))
             {
                 if (PhysicsEngine.Instance != null)
-                    PhysicsEngine.Instance.OnPostRigidbodyMovement -= (Action)Delegate.CreateDelegate(typeof(Action),
-                        __instance, AccessTools.Method(typeof(ForgeHammerController), "OnPostRigidbodyMovement"));
+                    PhysicsEngine.Instance.OnPostRigidbodyMovement -= __instance.OnPostRigidbodyMovement;
                 binding.Room.OnEnemiesCleared -= __instance.Deactivate;
                 RoomHandler.OnEnteredEventHandler entered = (RoomHandler.OnEnteredEventHandler)
                     AccessTools.Field(typeof(RoomHandler), "Entered").GetValue(binding.Room);
@@ -147,9 +134,9 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || !plugin.forgeHammers.TryGetValue(__instance, out binding))
                 return true;
             if (plugin.IsClient) return false;
-            object state = NativeForgeHammerState.GetValue(__instance);
-            bool active = (bool)NativeForgeHammerActive.GetValue(__instance);
-            if (Convert.ToInt32(state) == (int)ForgeHammerPhase.Gone)
+            ForgeHammerController.HammerState state = __instance.m_state;
+            bool active = __instance.m_isActive;
+            if (state == ForgeHammerController.HammerState.Gone)
             {
                 if (!active) return false;
                 plugin.CollectForgeHammerTargets(binding.Room);
@@ -161,21 +148,20 @@ namespace EtgMultiplayer
                         return false;
                 }
             }
-            float timer = (float)NativeForgeHammerTimer.GetValue(__instance);
-            NativeForgeHammerTimer.SetValue(__instance, Mathf.Max(0f,
-                timer - BraveTime.DeltaTime * __instance.LocalTimeScale));
-            NativeForgeHammerUpdateState.Invoke(__instance, new[] { state });
+            __instance.m_timer = Mathf.Max(0f,
+                __instance.m_timer - BraveTime.DeltaTime * __instance.LocalTimeScale);
+            __instance.UpdateState(state);
             return false;
         }
 
-        public static bool ForgeHammerStatePrefix(ForgeHammerController __instance, object state)
+        public static bool ForgeHammerStatePrefix(ForgeHammerController __instance, ForgeHammerController.HammerState state)
         {
             EtgMultiplayerPlugin plugin = Instance;
             ForgeHammerBinding binding;
             if (plugin == null || !plugin.sessionStarted || !plugin.forgeHammers.TryGetValue(__instance, out binding))
                 return true;
             if (plugin.IsClient) return false;
-            ForgeHammerPhase phase = (ForgeHammerPhase)Convert.ToInt32(state);
+            ForgeHammerPhase phase = (ForgeHammerPhase)(int)state;
             if (phase == ForgeHammerPhase.Grounded)
             {
                 binding.Impact++;
@@ -186,7 +172,7 @@ namespace EtgMultiplayer
             if (plugin.forgeHammerTargets.Count == 0)
             {
                 __instance.Deactivate();
-                NativeForgeHammerState.SetValue(__instance, NativeForgeHammerStates.GetValue((int)ForgeHammerPhase.Gone));
+                __instance.m_state = ForgeHammerController.HammerState.Gone;
                 binding.TargetSlot = byte.MaxValue;
                 return false;
             }
@@ -207,14 +193,14 @@ namespace EtgMultiplayer
                     rightDistance++;
                 left = leftDistance < rightDistance;
             }
-            NativeForgeHammerLeft.SetValue(__instance, left);
-            NativeForgeHammerIn.SetValue(__instance, left ? __instance.Hammer_Anim_In_Left : __instance.Hammer_Anim_In_Right);
-            NativeForgeHammerOut.SetValue(__instance, left ? __instance.Hammer_Anim_Out_Left : __instance.Hammer_Anim_Out_Right);
-            NativeForgeHammerOffset.SetValue(__instance, left ? new Vector2(1.9375f, 1.9375f) : new Vector2(4.625f, 1.9375f));
+            __instance.m_attackIsLeft = left;
+            __instance.m_inAnim = left ? __instance.Hammer_Anim_In_Left : __instance.Hammer_Anim_In_Right;
+            __instance.m_outAnim = left ? __instance.Hammer_Anim_Out_Left : __instance.Hammer_Anim_Out_Right;
+            __instance.m_targetOffset = left ? new Vector2(1.9375f, 1.9375f) : new Vector2(4.625f, 1.9375f);
             __instance.TargetAnimator.StopAndResetFrame();
             __instance.TargetAnimator.renderer.enabled = __instance.TracksPlayer;
             __instance.TargetAnimator.PlayAndDisableRenderer(left ? "hammer_left_target" : "hammer_right_target");
-            NativeForgeHammerTimer.SetValue(__instance, __instance.FlashDurationBeforeAttack);
+            __instance.m_timer = __instance.FlashDurationBeforeAttack;
             if (__instance.TracksPlayer) plugin.TrackForgeHammer(binding);
             return false;
         }
@@ -238,7 +224,7 @@ namespace EtgMultiplayer
             }
             binding.TargetPosition = BraveMathCollege.ClampToBounds(binding.TargetPosition,
                 binding.Room.area.UnitBottomLeft + Vector2.one, binding.Room.area.UnitTopRight - Vector2.one);
-            Vector2 offset = (Vector2)NativeForgeHammerOffset.GetValue(binding.Hammer);
+            Vector2 offset = binding.Hammer.m_targetOffset;
             binding.Hammer.transform.position = (binding.TargetPosition - offset).Quantize(0.0625f);
             binding.Hammer.TargetAnimator.sprite.UpdateZDepth();
             binding.Hammer.sprite.UpdateZDepth();
@@ -251,11 +237,12 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || !plugin.forgeHammers.TryGetValue(__instance, out binding))
                 return true;
             if (plugin.IsClient) return false;
-            ForgeHammerPhase phase = (ForgeHammerPhase)Convert.ToInt32(NativeForgeHammerState.GetValue(__instance));
+            ForgeHammerPhase phase = (ForgeHammerPhase)(int)__instance.m_state;
             if (__instance.TracksPlayer && (phase == ForgeHammerPhase.PreSwing
-                || (phase == ForgeHammerPhase.Swing && (float)NativeForgeHammerTrackTimer.GetValue(__instance) > 0f)))
+                || (phase == ForgeHammerPhase.Swing && __instance.m_additionalTrackTimer > 0f)))
                 plugin.TrackForgeHammer(binding);
-            if (phase != ForgeHammerPhase.Gone || (bool)NativeForgeHammerActive.GetValue(__instance))
+            if (plugin.hosting && Time.unscaledTime >= binding.PublishAt
+                && (phase != ForgeHammerPhase.Gone || __instance.m_isActive))
                 plugin.PublishForgeHammer(binding);
             return false;
         }
@@ -276,9 +263,9 @@ namespace EtgMultiplayer
                 HammerId = binding.Id, Sequence = ++binding.Sequence, SourceMillis = SourceMillisNow(),
                 RoomX = binding.Room.area.basePosition.x, RoomY = binding.Room.area.basePosition.y,
                 PlacedX = binding.PlacedPosition.x, PlacedY = binding.PlacedPosition.y, Impact = binding.Impact,
-                Phase = (ForgeHammerPhase)Convert.ToInt32(NativeForgeHammerState.GetValue(hammer)), TargetSlot = binding.TargetSlot,
-                Flags = (byte)(((bool)NativeForgeHammerActive.GetValue(hammer) ? ForgeHammerWire.Active : 0)
-                    | ((bool)NativeForgeHammerLeft.GetValue(hammer) ? ForgeHammerWire.Left : 0)
+                Phase = (ForgeHammerPhase)(int)hammer.m_state, TargetSlot = binding.TargetSlot,
+                Flags = (byte)((hammer.m_isActive ? ForgeHammerWire.Active : 0)
+                    | (hammer.m_attackIsLeft ? ForgeHammerWire.Left : 0)
                     | (hammer.specRigidbody.enabled ? ForgeHammerWire.BodyEnabled : 0)),
                 PositionX = position.x, PositionY = position.y, PositionZ = position.z,
                 TargetX = binding.TargetPosition.x, TargetY = binding.TargetPosition.y,
@@ -298,7 +285,20 @@ namespace EtgMultiplayer
                 };
             }
             BroadcastWorldPacket(ForgeHammerWire.Encode(frame, ProtocolRevision));
-            binding.PublishAt = Time.unscaledTime + 0.05f;
+            binding.PublishAt = Time.unscaledTime + (frame.Phase == ForgeHammerPhase.Gone
+                && (frame.Flags & ForgeHammerWire.Active) == 0 ? 12f : 0.05f);
+        }
+
+        private void TickForgeHammerPublication(ForgeHammerBinding binding)
+        {
+            if (Time.unscaledTime < binding.PublishAt) return;
+            if (binding.Id == 0 && !binding.Hammer.m_isActive
+                && binding.Hammer.m_state == ForgeHammerController.HammerState.Gone)
+            {
+                binding.PublishAt = Time.unscaledTime + 0.25f;
+                return;
+            }
+            PublishForgeHammer(binding);
         }
 
         private void TickForgeHammers()
@@ -307,7 +307,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || manager == null || manager.IsLoadingLevel || manager.Dungeon == null) return;
             foreach (ForgeHammerController hammer in StaticReferenceManager.AllForgeHammers)
                 if (hammer != null && !forgeHammers.ContainsKey(hammer))
-                    RegisterForgeHammer(hammer, (RoomHandler)NativeForgeHammerRoom.GetValue(hammer));
+                    RegisterForgeHammer(hammer, hammer.m_room);
             foreach (ForgeHammerBinding binding in forgeHammers.Values)
             {
                 if (binding.Hammer == null) continue;
@@ -316,8 +316,8 @@ namespace EtgMultiplayer
                     if (!binding.Replica)
                     {
                         binding.Replica = true;
-                        NativeForgeHammerState.SetValue(binding.Hammer, NativeForgeHammerStates.GetValue((int)ForgeHammerPhase.Gone));
-                        NativeForgeHammerActive.SetValue(binding.Hammer, false);
+                        binding.Hammer.m_state = ForgeHammerController.HammerState.Gone;
+                        binding.Hammer.m_isActive = false;
                         binding.Hammer.specRigidbody.enabled = false;
                         for (int index = 0; index < binding.Animators.Length; index++)
                         {
@@ -328,7 +328,7 @@ namespace EtgMultiplayer
                     }
                     if (binding.Latest != null) ApplyForgeHammer(binding, binding.Latest);
                 }
-                else if (hosting && Time.unscaledTime >= binding.PublishAt) PublishForgeHammer(binding);
+                else if (hosting) TickForgeHammerPublication(binding);
             }
         }
 
@@ -372,10 +372,10 @@ namespace EtgMultiplayer
         {
             ForgeHammerController hammer = binding.Hammer;
             hammer.transform.position = new Vector3(frame.PositionX, frame.PositionY, frame.PositionZ);
-            NativeForgeHammerState.SetValue(hammer, NativeForgeHammerStates.GetValue((int)frame.Phase));
-            NativeForgeHammerActive.SetValue(hammer, (frame.Flags & ForgeHammerWire.Active) != 0);
+            hammer.m_state = (ForgeHammerController.HammerState)(int)frame.Phase;
+            hammer.m_isActive = (frame.Flags & ForgeHammerWire.Active) != 0;
             bool left = (frame.Flags & ForgeHammerWire.Left) != 0;
-            NativeForgeHammerLeft.SetValue(hammer, left);
+            hammer.m_attackIsLeft = left;
             for (int index = 0; index < binding.Animators.Length; index++)
             {
                 tk2dSpriteAnimator animator = binding.Animators[index];
@@ -457,8 +457,8 @@ namespace EtgMultiplayer
                 if (binding.Hammer == null) continue;
                 if (binding.Replica)
                 {
-                    NativeForgeHammerState.SetValue(binding.Hammer, NativeForgeHammerStates.GetValue((int)ForgeHammerPhase.Gone));
-                    NativeForgeHammerActive.SetValue(binding.Hammer, false);
+                    binding.Hammer.m_state = ForgeHammerController.HammerState.Gone;
+                    binding.Hammer.m_isActive = false;
                     binding.Hammer.specRigidbody.enabled = false;
                     for (int index = 0; index < binding.Animators.Length; index++)
                     {
@@ -467,7 +467,7 @@ namespace EtgMultiplayer
                         binding.Animators[index].enabled = binding.AnimatorEnabled[index];
                     }
                 }
-                else NativeForgeHammerForceStop.Invoke(binding.Hammer, null);
+                else binding.Hammer.ForceStop();
             }
             forgeHammers.Clear();
             forgeHammerIds.Clear();

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Mono.Cecil;
@@ -9,7 +10,8 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public class Object { }
+    public class Object { public static void Destroy(Object value) { } }
+    public class MonoBehaviour : Object { }
     public class Transform { public Vector3 position; }
     public class GameObject : Object
     {
@@ -17,8 +19,23 @@ namespace UnityEngine
         public readonly tk2dSprite sprite;
         public PlayerController player;
         public string Name;
+        private readonly Dictionary<Type, object> components = new Dictionary<Type, object>();
         public GameObject() { sprite = new tk2dSprite(this); }
-        public T GetComponent<T>() where T : class { return typeof(T) == typeof(PlayerController) ? player as T : sprite as T; }
+        public T GetComponent<T>() where T : class
+        {
+            object value;
+            if (components.TryGetValue(typeof(T), out value)) return value as T;
+            return typeof(T) == typeof(PlayerController) ? player as T : sprite as T;
+        }
+        public T AddComponent<T>() where T : class, new() { T value = new T(); components.Add(typeof(T),value); return value; }
+        public void ReturnToPool()
+        {
+            foreach (object value in components.Values)
+            {
+                MethodInfo disable = value.GetType().GetMethod("OnDisable", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (disable != null) disable.Invoke(value, null);
+            }
+        }
     }
     public struct Vector2
     {
@@ -38,32 +55,60 @@ namespace UnityEngine
         public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; }
         public static readonly Color clear = new Color();
     }
-    public class Material
+    public class Material : Object
     {
         public Color Color;
+        public static int Copies;
+        public Material() { }
+        public Material(Material source) { Color = source.Color; Copies++; }
         public void SetColor(string name, Color color) { Color = color; }
         public Color GetColor(string name) { return Color; }
+        public bool HasProperty(string name) { return name == "_OverrideColor"; }
+        public bool IsKeywordEnabled(string name) { return false; }
+        public void EnableKeyword(string name) { }
+        public void DisableKeyword(string name) { }
     }
-    public class Renderer { public readonly Material material = new Material(); }
+    public class Renderer
+    {
+        public GameObject gameObject;
+        public Material sharedMaterial = new Material();
+        public Material material { get { return sharedMaterial; } }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+        private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+        public Color VisibleColor { get { Color color; return block.TryRead("_OverrideColor", out color) ? color : sharedMaterial.Color; } }
+        public void GetPropertyBlock(MaterialPropertyBlock destination) { destination.CopyFrom(block); }
+        public void SetPropertyBlock(MaterialPropertyBlock source) { block.CopyFrom(source); }
+    }
 }
 public class tk2dBaseSprite
 {
     public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE }
     public SpriteMaterialOverrideMode OverrideMaterialMode;
+    public tk2dSpriteDefinition CurrentSprite;
+    public bool usesOverrideMaterial
+    {
+        get { return OverrideMaterialMode != SpriteMaterialOverrideMode.NONE; }
+        set { OverrideMaterialMode = value ? SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE : SpriteMaterialOverrideMode.NONE; }
+    }
     public GameObject gameObject;
     public Transform transform { get { return gameObject.transform; } }
     public readonly Renderer renderer = new Renderer();
     public bool FlipX, FlipY;
     public float HeightOffGround = 0.75f;
-    public tk2dBaseSprite(GameObject owner) { gameObject = owner; }
+    public tk2dBaseSprite(GameObject owner) { gameObject = owner; renderer.gameObject = owner; }
+    protected virtual void UpdateMaterial() { }
     public void UpdateZDepth() { Vector3 position = transform.position; position.z = position.y - HeightOffGround; transform.position = position; }
 }
+public class tk2dSpriteDefinition { public Material materialInst; }
 public class tk2dSprite : tk2dBaseSprite { public tk2dSprite(GameObject owner) : base(owner) { } }
 public enum PlayableCharacters { Pilot, Convict, Robot, Ninja, Cosmonaut, Soldier, Guide, CoopCultist, Bullet, Eevee, Gunslinger }
+namespace Dungeonator
+{
 public class Dungeon
 {
     public readonly DustUpVFX dungeonDustups = new DustUpVFX();
     public readonly SharedDungeonSettings sharedSettingsPrefab = new SharedDungeonSettings();
+}
 }
 public class SharedDungeonSettings
 {
@@ -71,7 +116,7 @@ public class SharedDungeonSettings
     public GameObject additionalWebDustup = new GameObject { Name = "web" };
     public GameObject additionalTableDustup = new GameObject { Name = "table" };
 }
-public class GameManager { public static GameManager Instance; public PlayerController PrimaryPlayer; public Dungeon Dungeon = new Dungeon(); }
+public class GameManager { public static GameManager Instance; public static bool HasInstance { get { return Instance != null; } } public PlayerController PrimaryPlayer; public Dungeonator.Dungeon Dungeon = new Dungeonator.Dungeon(); }
 public static class ResourceCache
 {
     public static readonly GameObject Ghost = new GameObject { Name = "ghost" }, Rat = new GameObject { Name = "rat" };
@@ -96,6 +141,7 @@ public static class SpawnManager
     }
     public static readonly List<Spawn> Calls = new List<Spawn>();
     public static bool Fail;
+    public static GameObject ReuseNext;
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static GameObject SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation)
     { return SpawnVFX(prefab, position, rotation, false); }
@@ -103,7 +149,8 @@ public static class SpawnManager
     public static GameObject SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools)
     {
         if (Fail) return null;
-        GameObject result = new GameObject { Name = prefab.Name + " instance" };
+        GameObject result = ReuseNext ?? new GameObject { Name = prefab.Name + " instance" };
+        ReuseNext = null;
         result.transform.position = position;
         result.sprite.FlipX = prefab.sprite.FlipX;
         result.sprite.FlipY = prefab.sprite.FlipY;
@@ -233,7 +280,8 @@ namespace EtgMultiplayer
                 && read.Slot == 2 && read.X == 2 && read.Height == 0.75f && read.Alpha == 0.6f, "wire-roundtrip");
             foreach (int offset in new[] { 0, 4, 5, 6, 7, 8, 12, 13, 14, 15 })
             {
-                byte[] invalid = (byte[])packet.Clone(); invalid[offset] = offset == 8 ? (byte)0 : (byte)255;
+                byte[] invalid = (byte[])packet.Clone();
+                invalid[offset] = offset == 7 ? (byte)(packet[offset] ^ 1) : offset == 8 ? (byte)0 : (byte)255;
                 Check(!PlayerDustWire.Valid(invalid, ProtocolRevision), "wire-invalid-" + offset);
             }
             foreach (int offset in Enumerable.Range(0, 8).Select(index => 16 + index * 4))
@@ -270,8 +318,37 @@ namespace EtgMultiplayer
                 Check(replay.Prefab == original.Prefab && replay.IgnoresPools == original.IgnoresPools
                     && replay.Result.transform.position.x == value.X && replay.Result.transform.position.z == value.Z
                     && replay.Result.sprite.HeightOffGround == value.Height, "replay-original-resource-pool-position-" + surface);
-                if (surface == "water") Check(replay.Result.sprite.renderer.material.Color.g == value.Green
-                    && replay.Result.sprite.OverrideMaterialMode == tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE, "replay-water-color");
+                if (surface == "water")
+                {
+#if SCOPED_PRESENTATION_TINT
+                    var renderer = replay.Result.sprite.renderer;
+                    Color visible = renderer.VisibleColor;
+                    Check(visible.r == value.Red && visible.g == value.Green && visible.b == value.Blue && visible.a == value.Alpha
+                        && replay.Result.sprite.OverrideMaterialMode == tk2dBaseSprite.SpriteMaterialOverrideMode.NONE, "replay-water-color");
+                    replay.Result.ReturnToPool();
+                    Material shared = renderer.sharedMaterial;
+                    int copies = Material.Copies;
+                    var foreign = new MaterialPropertyBlock();
+                    foreign.SetColor("_Other", new Color(0.1f, 0.2f, 0.3f, 0.75f));
+                    renderer.SetPropertyBlock(foreign);
+                    SpawnManager.ReuseNext = replay.Result;
+                    plugin.ReplayPlayerDust(value);
+                    Check(renderer.sharedMaterial == shared && copies == Material.Copies && renderer.VisibleColor.g == value.Green,
+                        "replay-water-pool-same-material-no-clone");
+                    replay.Result.ReturnToPool();
+                    renderer.GetPropertyBlock(foreign);
+                    Check(renderer.VisibleColor.a == shared.Color.a && foreign.GetColor("_Other").a == 0.75f,
+                        "replay-water-pool-restores-prior-block-and-untinted-material");
+                    value.Flags &= unchecked((byte)~PlayerDustWire.WaterColor);
+                    SpawnManager.ReuseNext = replay.Result;
+                    plugin.ReplayPlayerDust(value);
+                    Check(renderer.sharedMaterial == shared && renderer.VisibleColor.a == shared.Color.a,
+                        "replay-water-untinted-next-birth-does-not-inherit-tint");
+#else
+                    Check(replay.Result.sprite.renderer.material.Color.g == value.Green
+                        && replay.Result.sprite.OverrideMaterialMode == tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE, "replay-water-color");
+#endif
+                }
                 Check(playerDustCaptures.Count == 0, "capture-finished-" + surface);
             }
             EtgMultiplayerPlugin paced = Setup(false, out player); player.Elapsed = 0.05f;
@@ -371,7 +448,7 @@ namespace EtgMultiplayer
             }
             string mod = File.ReadAllText(Path.Combine(source, "EtgMultiplayerMod.cs"));
             string world = File.ReadAllText(Path.Combine(source, "EtgMultiplayerWorld.cs"));
-            Check(mod.Contains("InstallPlayerDustHooks(h);") && mod.Contains("return PlayerDustWire.Valid(data, ProtocolRevision);")
+            Check((mod.Contains("InstallPlayerDustHooks(h);") || mod.Contains("() => InstallPlayerDustHooks(h)")) && mod.Contains("return PlayerDustWire.Valid(data, ProtocolRevision);")
                 && mod.Contains("if (IsClient) HandlePlayerDust(data);"), "static-install-shape-downlink");
             Check(world.Contains("|| type == PlayerDustWire.Message") && world.Contains("HandlePlayerDustUplink(packet, connection);"), "static-world-uplink");
             Check(mod.Contains("playerDustCaptures.Clear();") && mod.Contains("playerDustOwner = null;")

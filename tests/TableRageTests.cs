@@ -203,8 +203,14 @@ public class FlippableSubElement
 }
 public class MinorBreakable : Component { public bool IsBroken; }
 public class MajorBreakable : Component { public bool IsDestroyed; public void TriggerTemporaryDestructibleVFXClear() { } }
-public class Chest : Component { }
-public class ShrineChestResult { }
+public class Chest : Component { public bool IsOpen, IsBroken; }
+public class DraGunRoomPlaceable : Component { }
+public class ShrineChestResult
+{
+    public byte prefab, lootKind, chestType, identifier;
+    public ushort flags;
+    public float z;
+}
 public class DungeonData
 {
     public enum Direction { NORTH, NORTHEAST, EAST, SOUTHEAST, SOUTH, SOUTHWEST, WEST, NORTHWEST }
@@ -338,11 +344,14 @@ namespace EtgMultiplayer
         private const uint Magic = TABLE_MAGIC;
         private const byte ProtocolRevision = TABLE_REVISION, MsgTableFlip = 0x7C, MsgEnvironmentState = 0x7D;
         private const int TableFlipPacketSize = 32, EnvironmentPacketSize = 40, EnvironmentFlipDirectionOffset = 26;
+        private const int BossRewardChestPacketSize = 50;
         private const int MaxPeers = TABLE_MAX_PEERS;
         private const byte EnvironmentTableSpawn = 4, EnvironmentFlipRequest = 5,
             EnvironmentSourceHostRequest = 4, EnvironmentSourceState = 0,
             EnvironmentSourceHostPush = 3,
             EnvironmentAckApplied = 1, EnvironmentAckUnknown = 3;
+        private const byte EnvironmentChestCarried = 7, EnvironmentTruthChestUnsealed = 8,
+            EnvironmentChestFuseLit = 9, EnvironmentChestFuseKilled = 10, EnvironmentSellPit = 16;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient, sessionStarted = true, replayingTableFlip;
         private bool TransportReady = true, HasManualPeer = true;
@@ -394,8 +403,8 @@ namespace EtgMultiplayer
         private void MarkRemoteTableFlip() { }
         private void ReindexTableAfterMove(FlippableCover table) { }
         private static void OnTeleportedObstacleReinitialized(SpeculativeRigidbody body) { }
-        private void EnvironmentTableFlipEpisodeStart(int id) { }
-        private void EnvironmentTableFlipEpisodeClear(int id) { }
+        private bool HasCapturedKickableBreak(int id) { throw new NotSupportedException("Expected a table, not a barrel"); }
+        private void SendSellPitSnapshot(EnvironmentState state, byte[] packet) { throw new NotSupportedException("Expected a table, not a sell pit"); }
         private void EnvironmentLogThrottled(string key, string text) { }
         private void LogBoth(string text) { }
 
@@ -460,7 +469,7 @@ namespace EtgMultiplayer
         }
         private static void PacketValidation()
         {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 369, "compat369-wire255");
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 388, "compat388-wire255");
             byte[] packet = new byte[32];
             BitConverter.GetBytes(Magic).CopyTo(packet, 0);
             packet[4] = MsgTableFlip;
@@ -521,9 +530,16 @@ namespace EtgMultiplayer
             Admit(host, request, 1, 101);
             Check(host.item.RageElapsed == 0 && host.owner.stats.Damage == 1 && host.item.blank == 1,
                 "nonflipping-host399-not-buffed-by-client-request");
+            bool originInCallback = false;
+            client.owner.OnTableFlipped += delegate(FlippableCover flipped) {
+                TableFlipOrigin origin;
+                originInCallback = client.plugin.tableFlipOrigins.TryGetValue(flipped.id, out origin)
+                    && origin.slot == 1 && origin.binding == 101;
+            };
             Replay(client, LastState(host));
             Check(client.item.RageElapsed == 5 && client.owner.stats.Damage == 2 && client.owner.vfx == 1,
                 "true-client-owner-executes-native-rage");
+            Check(originInCallback, "production-origin-is-visible-in-native-flip-callback");
             World unattributed = New(false, 0, 51);
             FlippableCover noPlayer = unattributed.Add(12);
             noPlayer.Flip(DungeonData.Direction.EAST);
@@ -571,7 +587,7 @@ namespace EtgMultiplayer
             host.Activate();
             Time.unscaledTime += 1f;
             int beforeResend = host.plugin.wire.Count;
-            host.plugin.FixtureRepublishTables();
+            host.plugin.TickEnvironmentConvergence();
             byte[] repeated = LastState(host);
             Check(host.plugin.wire.Count == beforeResend + 1 && BitConverter.ToUInt32(repeated, 12) == BitConverter.ToUInt32(moved, 12)
                 && repeated[26] == 2 && repeated[27] == 1 && BitConverter.ToUInt32(repeated, 28) == 101,
@@ -658,6 +674,60 @@ namespace EtgMultiplayer
                 && !world.plugin.tableChainOrigin.HasValue && world.plugin.tableRageSource == null,
                 "production-clear-table-statements-drop-origins-and-context");
         }
+        private static void FullQueueAndLateFoldingTable()
+        {
+            World host = New(false, 0, 51);
+            FlippableCover folding = host.Add(60);
+            const int foldingSource = 321;
+            host.plugin.PublishFoldingTable(folding, foldingSource);
+            byte[] initialBirth = host.plugin.wire[0];
+            folding.Interact(host.owner);
+            byte[] initialFlip = LastState(host);
+
+            World full = New(true, 1, 101);
+            for (int index = 0; index < EnvironmentIndexCapacity; index++)
+                full.plugin.pendingTableFlips.Add(1000 + index, initialFlip);
+            Replay(full, initialFlip);
+            Check(!full.plugin.tableRevisions.ContainsKey(60) && !full.plugin.tableFlipOrigins.ContainsKey(60)
+                && full.plugin.pendingTableFlips.Count == EnvironmentIndexCapacity, "full-table-queue-does-not-stamp-revision");
+            full.plugin.pendingTableFlips.Clear();
+            Replay(full, initialFlip);
+            Check(full.plugin.pendingTableFlips.ContainsKey(60), "same-revision-retransmit-after-capacity-recovers");
+            FlippableCover bound = full.Add(60);
+            full.plugin.DrainPendingTableFlips(1);
+            Check(bound.IsFlipped && bound.directionCalls == 1 && !full.plugin.pendingTableFlips.ContainsKey(60),
+                "real-drain-applies-pending-flip-when-binding-appears");
+
+            World late = New(true, 1, 101);
+            Replay(late, initialFlip);
+            for (int retry = 1; retry < EnvironmentTableFlipMaxAttempts; retry++)
+            {
+                Time.unscaledTime += 0.75f;
+                late.plugin.DrainPendingTableFlips(1);
+            }
+            Check(late.plugin.tableFlipsGaveUp == 1 && !late.plugin.pendingTableFlips.ContainsKey(60),
+                "missing-table-attempts-are-bounded");
+            Replay(late, initialFlip);
+            Check(!late.plugin.pendingTableFlips.ContainsKey(60), "same-revision-does-not-bypass-table-cooldown");
+            Time.unscaledTime += EnvironmentTerminalReplayRetrySeconds + 0.1f;
+            host.Activate();
+            int before = host.plugin.wire.Count;
+            host.plugin.TickEnvironmentConvergence();
+            int birthIndex = host.plugin.wire.FindIndex(before, packet => packet[4] == MsgEnvironmentState);
+            byte[] birth = birthIndex >= 0 ? host.plugin.wire[birthIndex] : null;
+            Check(birth != null && birth[24] == EnvironmentSpawned && birth[25] == EnvironmentTableSpawn
+                && BitConverter.ToInt32(birth, 8) == 60 && BitConverter.ToInt32(birth, 32) == foldingSource
+                && BitConverter.ToSingle(birth, 16) == folding.transform.position.x
+                && BitConverter.ToSingle(birth, 20) == folding.transform.position.y
+                && BitConverter.ToUInt32(birth, 12) == BitConverter.ToUInt32(initialBirth, 12),
+                "late-join-folding-birth-keeps-authoritative-id-source-position-and-revision");
+            if (birth == null) return;
+            late.Activate();
+            FlippableCover lateTable = late.Add(BitConverter.ToInt32(birth, 8));
+            Replay(late, LastState(host));
+            Check(lateTable.IsFlipped && lateTable.directionCalls == 1 && late.item.RageElapsed == 0
+                && !late.plugin.pendingTableFlipRetryAt.ContainsKey(60), "late-folding-table-applies-authoritative-flip-once-after-cooldown");
+        }
         public static int Main()
         {
             PacketValidation();
@@ -665,6 +735,7 @@ namespace EtgMultiplayer
             LossPushAndReuse();
             FlockingAndNestedScopes();
             SynergyAndClear();
+            FullQueueAndLateFoldingTable();
             Console.WriteLine("TABLE_RAGE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

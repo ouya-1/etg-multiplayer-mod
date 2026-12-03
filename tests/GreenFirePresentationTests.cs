@@ -112,7 +112,7 @@ namespace UnityEngine
 public sealed class tk2dSpriteAnimator { }
 public sealed class BehaviorSpeculator
 {
-    private tk2dSpriteAnimator m_extantStunVFX;
+    internal tk2dSpriteAnimator m_extantStunVFX;
     public void SetObservedVfx(tk2dSpriteAnimator value) { m_extantStunVFX = value; }
 }
 public static class ResourceCache
@@ -149,8 +149,8 @@ public class SpeculativeRigidbody
 
 public class GameActor
 {
-    protected readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
-    protected readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
+    internal readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
+    internal readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
     public bool IsGone;
     public Color CurrentOverrideColor = new Color(0, 1, .05f, 1);
     public readonly List<string> m_overrideColorSources = new List<string>();

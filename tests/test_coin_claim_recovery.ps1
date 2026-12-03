@@ -25,7 +25,8 @@ $source = Join-Path $SourceDirectory 'EtgMultiplayerCurrency.cs'
 $income = Join-Path $SourceDirectory 'EtgMultiplayerIncome.cs'
 $dependencies = @($income, (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'),
     (Join-Path $SourceDirectory 'EtgMultiplayerReliableStream.cs'),
-    (Join-Path $SourceDirectory 'EtgMultiplayerMetaCoinRules.cs'))
+    (Join-Path $SourceDirectory 'EtgMultiplayerMetaCoinRules.cs'),
+    (Join-Path $project 'src/EtgMultiplayerPersonalCoinRules.cs'))
 $fixture = Join-Path $PSScriptRoot 'CoinClaimRecoveryTests.cs'
 # #239 A: the shared global-nearest attract strategy lives in its own product file. The extraction is
 # optional on disk so a missing implementation surfaces as the fixture's compile error (the red step),
@@ -44,6 +45,23 @@ foreach ($name in @('WorldCoin','NextCoinClaimId','BeginLocalCoinClaim','ResetCo
     $found = [regex]::Matches($body, '(?ms)^        private [^\r\n]*\b' + $name + '(?:\([^\{]*?\))?\r?\n        \{.*?^        \}')
     if ($found.Count -ne 1) { throw "Method/type extraction mismatch: $name" }
     $pieces.Add($found[0].Value)
+}
+if ($body.Contains('private void ResendGroundedCoinSpawns(')) {
+    $found = [regex]::Match($body, '(?ms)^        private void ResendGroundedCoinSpawns\([^\r\n]*\)\r?\n        \{.*?^        \}')
+    $pieces.Add($found.Value)
+    foreach ($name in @('coinSpawnResendAfter', 'coinSpawnResendIds')) {
+        $field = [regex]::Match($body, '(?m)^        private [^\r\n]*\b' + $name + '\b[^\r\n]*;')
+        if (-not $field.Success) { throw "Field extraction mismatch: $name" }
+        $pieces.Add($field.Value)
+    }
+}
+if ($body.Contains('private sealed class PendingPersonalCoinCredit')) {
+    foreach ($pattern in @('(?ms)^        private sealed class PendingPersonalCoinCredit\r?\n        \{.*?^        \}',
+        '(?ms)^        private readonly Dictionary<uint, PendingPersonalCoinCredit> pendingPersonalCoinCredits =.*?;')) {
+        $found = [regex]::Matches($body, $pattern)
+        if ($found.Count -ne 1) { throw 'Personal credit projection mismatch' }
+        $pieces.Add($found[0].Value)
+    }
 }
 foreach ($name in @('CoinPhaseGrounded','CoinPhaseCollected','CoinClaimRetrySeconds','CoinRejectedTouchRetrySeconds',
     'CoinClaimPacketSize','CoinResultPacketSize','CoinClaimMaxDistanceSq','CoinClaimPoseFreshSeconds',
@@ -94,6 +112,11 @@ if ($Mutations) {
         @('no-namespace-check', 'CoinClaimIdNamespace.SlotOf(claimId) != connection.assignedSlot', 'false'),
         @('retry-at-coin', 'BuildCoinClaim(txn.CoinId, txn.ClaimId, claimer.CenterPosition)', 'BuildCoinClaim(txn.CoinId, txn.ClaimId, worldCoins[txn.CoinId].position)'),
         @('no-duplicate-retirement', 'if (known)', 'if (false)'),
+        @('r1-ignore-live-radius', 'bool withinRange = (claimerPos - livePos).sqrMagnitude <= CoinClaimMaxDistanceSq', 'bool withinRange = false', 'R1 inclusive live radius accepts while registration and request are far'),
+        @('r1-ignore-registered-radius', '|| (claimerPos - registeredPos).sqrMagnitude <= CoinClaimMaxDistanceSq', '|| false', 'R1 registered radius independently admits a displaced coin'),
+        @('r1-widen-radius', 'CoinClaimMaxDistanceSq = 16f;', 'CoinClaimMaxDistanceSq = 25f;', 'R1 fresh pose outside both radii rejects even when request says near live coin'),
+        @('r1-trust-claimed-pose', 'claimerPos = player.lastPos;', 'claimerPos = at;', 'R1 fresh pose outside both radii rejects even when request says near live coin'),
+        @('r1-no-stale-fallback', 'if (poseAge > CoinClaimPoseFreshSeconds', 'if (false && poseAge > CoinClaimPoseFreshSeconds', 'R1 stale pose admits a request near the live coin'),
         # #239 A: the attract strategy is the code under test; each surviving mutation below must
         # be rejected by the fixture's strategy checks (target selection, hysteresis, no fabrication).
         @('attract-ignore-local', 'if (hasLocalPlayer && localSlot >= 0)', 'if (false && hasLocalPlayer && localSlot >= 0)'),
@@ -113,6 +136,9 @@ if ($Mutations) {
         if ($LASTEXITCODE -ne 0) { throw "Mutant must compile: $($case[0])" }
         & $mutantExe *> (Join-Path $run ($case[0] + '-result.log'))
         if ($LASTEXITCODE -eq 0) { throw "Surviving mutation: $($case[0])" }
+        if ($case.Count -gt 3 -and (Get-Content -LiteralPath (Join-Path $run ($case[0] + '-result.log'))) -cnotcontains "FAIL $($case[3])") {
+            throw "Mutation did not hit expected assertion: $($case[0])"
+        }
         $mutants += $case[0]
     }
 }

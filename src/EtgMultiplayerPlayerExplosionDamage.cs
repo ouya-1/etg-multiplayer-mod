@@ -27,21 +27,39 @@ namespace EtgMultiplayer
 
         private void InstallPlayerExplosionDamageHooks(Harmony harmony)
         {
-            HarmonyMethod source = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionSourceTranspiler");
-            harmony.Patch(AccessTools.Method(typeof(ExplosiveModifier), "Explode"), transpiler: source);
-            MethodInfo antimatter = AccessTools.Method(typeof(MatterAntimatterProjectileModifier), "OnPreCollision",
-                new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
-                    typeof(SpeculativeRigidbody), typeof(PixelCollider) });
-            harmony.Patch(antimatter, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MatterAntimatterCapturePrefix"),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MatterAntimatterCapturePostfix"));
-            harmony.Patch(antimatter, transpiler: source);
-            harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "HandleBoring"), transpiler: source);
-            harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "OnDestroy"), transpiler: source);
-            MethodInfo iterator = AccessTools.Method(typeof(Exploder), "HandleExplosion");
-            harmony.Patch(iterator, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionIteratorPostfix"));
-            harmony.Patch(AccessTools.EnumeratorMoveNext(iterator),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionDamageTranspiler"),
-                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionMoveNextFinalizer"));
+            PatchPlayerExplosionSource(harmony, typeof(ExplosiveModifier), "Explode");
+            PatchPlayerExplosionSource(harmony, typeof(MatterAntimatterProjectileModifier), "OnPreCollision");
+            PatchPlayerExplosionSource(harmony, typeof(CerebralBoreProjectile), "HandleBoring");
+            PatchPlayerExplosionSource(harmony, typeof(CerebralBoreProjectile), "OnDestroy");
+            try
+            {
+                MethodInfo iterator = AccessTools.Method(typeof(Exploder), "HandleExplosion");
+                MethodInfo moveNext = (iterator == null ? null : AccessTools.EnumeratorMoveNext(iterator))
+                    ?? AccessTools.Method(AccessTools.Inner(typeof(Exploder), "<HandleExplosion>c__Iterator4"), "MoveNext");
+                if (iterator == null || moveNext == null) throw new MissingMethodException("Exploder.HandleExplosion.MoveNext");
+                harmony.Patch(moveNext,
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionDamageTranspiler"),
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionMoveNextFinalizer"));
+                harmony.Patch(iterator, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionIteratorPostfix"));
+            }
+            catch (Exception error) { LogBoth("Player explosion iterator hook failed: " + error.Message); }
+        }
+
+        private void PatchPlayerExplosionSource(Harmony harmony, Type owner, string name)
+        {
+            try
+            {
+                bool antimatter = owner == typeof(MatterAntimatterProjectileModifier);
+                MethodInfo target = antimatter ? AccessTools.Method(owner, name,
+                    new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
+                        typeof(SpeculativeRigidbody), typeof(PixelCollider) }) : AccessTools.Method(owner, name);
+                if (target == null) throw new MissingMethodException(owner.Name, name);
+                harmony.Patch(target,
+                    prefix: antimatter ? new HarmonyMethod(typeof(MatterAntimatterScope), "Prefix") : null,
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionSourceTranspiler"),
+                    finalizer: antimatter ? new HarmonyMethod(typeof(MatterAntimatterScope), "Finalizer") : null);
+            }
+            catch (Exception error) { LogBoth("Player explosion source hook failed: " + owner.Name + "." + name + " " + error.Message); }
         }
 
         public static IEnumerable<CodeInstruction> PlayerExplosionSourceTranspiler(IEnumerable<CodeInstruction> original,
@@ -69,14 +87,25 @@ namespace EtgMultiplayer
             }
         }
 
-        public static void MatterAntimatterCapturePrefix(MatterAntimatterProjectileModifier __instance)
+        private static class MatterAntimatterScope
         {
-            pendingPlayerExplosionSource = CapturePlayerExplosionSource(__instance != null ? __instance.projectile : null);
-        }
+            public struct State
+            {
+                internal bool entered;
+                internal PlayerExplosionSource previous;
+            }
 
-        public static void MatterAntimatterCapturePostfix()
-        {
-            pendingPlayerExplosionSource = null;
+            public static void Prefix(MatterAntimatterProjectileModifier __instance, out State __state)
+            {
+                __state = new State { entered = true, previous = pendingPlayerExplosionSource };
+                pendingPlayerExplosionSource = CapturePlayerExplosionSource(__instance != null ? __instance.projectile : null);
+            }
+
+            public static Exception Finalizer(State __state, Exception __exception)
+            {
+                if (__state.entered) pendingPlayerExplosionSource = __state.previous;
+                return __exception;
+            }
         }
 
         public static void ExplodeLocalPlayerProjectile(Vector3 position, ExplosionData data, Vector2 sourceNormal,
@@ -199,19 +228,25 @@ namespace EtgMultiplayer
             return true;
         }
 
-        public static void PlayerExplosionMoveNextFinalizer()
+        public static Exception PlayerExplosionMoveNextFinalizer(Exception __exception)
         {
             PlayerExplosionSource source = activePlayerExplosionSource;
-            if (source == null || source.hits == null) return;
+            if (source == null || source.hits == null) return __exception;
             List<DevolverHit> hits = source.hits;
             source.hits = null;
             EtgMultiplayerPlugin plugin = Instance;
-            foreach (DevolverHit hit in hits)
+            if (plugin == null) return __exception;
+            try
             {
-                if (hit.effects != null)
-                    hit.pending.packet = plugin.WrapWorldPacket(BuildFreezeHitPacket(hit, EnemyHitNativePlayerExplosion));
-                plugin.SendTo(hit.pending.packet, plugin.manualPeer);
+                foreach (DevolverHit hit in hits)
+                {
+                    if (hit.effects != null)
+                        hit.pending.packet = plugin.WrapWorldPacket(BuildFreezeHitPacket(hit, EnemyHitNativePlayerExplosion));
+                    plugin.SendTo(hit.pending.packet, plugin.manualPeer);
+                }
             }
+            catch (Exception) { if (__exception == null) throw; }
+            return __exception;
         }
 
         public static void ApplyPlayerExplosionFreeze(GameActor actor, GameActorEffect effect,

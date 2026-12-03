@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
@@ -221,6 +222,39 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class FlippableCover { }
+        private sealed class DraGunRoomPlaceable { }
+        private sealed class ShrineChestResult
+        {
+            public byte prefab, lootKind, chestType, identifier;
+            public ushort flags;
+            public float x, y, z;
+        }
+        private sealed class Chest { }
+        private sealed class HealthHaver { public bool IsDead; }
+        private sealed class PlayerController
+        {
+            public HealthHaver healthHaver;
+            public void StopCoroutine(IEnumerator routine) { throw new NotSupportedException(); }
+            public void StartCoroutine(IEnumerator routine) { throw new NotSupportedException(); }
+        }
+        private sealed class CoopChestTransform { public IEnumerator routine; public PlayerController owner; }
+        private readonly Dictionary<Chest,CoopChestTransform> coopChestTransforms = new Dictionary<Chest,CoopChestTransform>();
+        private PlayerController bossRevivingPlayer, chestRevivingPlayer;
+        private IEnumerator bossRevival, chestRevival;
+        private bool coopChestMode;
+        private static FieldInfo NativeCoopChestMode;
+        private static MethodInfo NativeChestTransform;
+        private void RestoreCoopPlayer(bool dead) { throw new NotSupportedException(); }
+        private readonly Dictionary<int,int> cursePotStates = new Dictionary<int,int>(), cursePotReportLedgers = new Dictionary<int,int>(),
+            torchStates = new Dictionary<int,int>(), tableFlipOrigins = new Dictionary<int,int>(), invisibleBridgeGeneration = new Dictionary<int,int>();
+        private readonly List<Component> environmentSceneObjects = new List<Component>();
+        private readonly Dictionary<int,float> mineCartSwitchRequestAt = new Dictionary<int,float>(), flamePipeRequestAt = new Dictionary<int,float>(),
+            alarmMushroomRequestAt = new Dictionary<int,float>(), invisibleBridgeRequestAt = new Dictionary<int,float>();
+        private readonly HashSet<int> hostBabyDragunEatenPublished = new HashSet<int>();
+        private object tableChainOrigin, tableRageSource, playerTableFlipSource;
+        private bool replayingChestFuse, verboseLogs, clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering, gunSoulWorldRecoveryReady;
+        private int environmentMaintenanceStage;
         private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
         private void HandleNpcBlocknerState(byte[] packet)
         { throw new NotSupportedException("Blockner state is outside the column fixture."); }
@@ -229,15 +263,15 @@ namespace EtgMultiplayer
         private const uint Magic=0x4D475445;
         private const byte ProtocolRevision=/*REVISION*/99;
         // Mirror product constants used by the spliced real code.
-        private const int EnvironmentPacketSize=40;
+        private const int EnvironmentPacketSize=40, BossRewardChestPacketSize=50;
         private const byte EnvironmentMinor=1,EnvironmentMajor=2,EnvironmentObject=3,EnvironmentTableSpawn=4,
             EnvironmentChest=5,EnvironmentTrap=6,EnvironmentDragunBridge=7;
         // COLUMN_CONSTANTS_SOURCE
         private const byte EnvironmentAlive=0,EnvironmentBroken=1,EnvironmentSpawned=2,EnvironmentOpened=3,
             EnvironmentDamaged=4,EnvironmentTriggered=5;
         private bool IsClient,sessionStarted=true,replayingEnvironment;
-        private sealed class EnvironmentState { public int id;public byte kind;public uint revision;public Vector2 position;public float hitPoints;public bool destroyed;public byte lastStatus;public float lastPublished;public bool terminalTrigger;public byte chestCarrySlot;public uint chestCarryToken;public bool chestCarryApplied; }
-        private const byte EnvironmentChestCarried=7;
+        // ENVIRONMENT_STATE_SOURCE
+        private const byte EnvironmentChestCarried=7, EnvironmentTruthChestUnsealed=8, EnvironmentSellPit=16, EnvironmentCursePot=13;
         private const int MaxPeers=3;
         private readonly Dictionary<int,EnvironmentState> environmentStates=new Dictionary<int,EnvironmentState>();
         private readonly List<byte[]> broadcasts=new List<byte[]>();
@@ -245,6 +279,7 @@ namespace EtgMultiplayer
         private static bool IsFinite(float v) { return !float.IsNaN(v)&&!float.IsInfinity(v); }
         private static int ComputeEnvironmentId(byte kind,Component item) { return 123+(int)item.transform.position.x*100; }
         private static int EnvironmentId(byte kind,Component item) { return ComputeEnvironmentId(kind,item); }
+        private static T[] HiddenFloorCandidates<T>() where T : class { return Object.FindObjectsOfType<T>(); }
         private void LogBoth(string message) { }
         private void BroadcastWorldPacket(byte[] packet) { broadcasts.Add(packet); }
         // ==== REAL product regions, spliced verbatim from EtgMultiplayerEnvironment.cs ====
@@ -307,6 +342,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
         private readonly Dictionary<int,int> pendingTableFlipAttempts=new Dictionary<int,int>();
         private readonly Dictionary<int,float> pendingTableFlipFirstAt=new Dictionary<int,float>();
+        private readonly Dictionary<int,float> pendingTableFlipRetryAt=new Dictionary<int,float>();
+        private readonly List<KeyValuePair<int,byte[]>> pendingEnvironmentScratch=new List<KeyValuePair<int,byte[]>>(), pendingTableFlipScratch=new List<KeyValuePair<int,byte[]>>();
+        private readonly List<EnvironmentState> environmentBroadcastScratch=new List<EnvironmentState>();
+        private readonly List<KeyValuePair<int,Vector2>> environmentFlipBroadcastScratch=new List<KeyValuePair<int,Vector2>>();
+        private readonly Dictionary<int,float> environmentFlipConvergenceUntil=new Dictionary<int,float>();
+        private readonly Dictionary<int,uint> environmentFlipConvergenceRevision=new Dictionary<int,uint>();
+        private int pendingEnvironmentCursor, pendingTableFlipCursor, environmentBroadcastCursor, environmentFlipBroadcastCursor, environmentPushCursor;
         private bool environmentIdsDumped,environmentIdsWarmPending=true,environmentProbeDumped;
         private byte environmentKindsRebuiltMask;
         private readonly List<int> environmentIdsDumpScratch=new List<int>();
@@ -336,12 +378,35 @@ namespace EtgMultiplayer
         private void ClearFireplaces(){}
         private void ClearKickables(){}
         private void ClearCrestDoorStates(){}
+        private void ClearCustomChestVisuals(){}
+        private void ClearCompatChestReconnectState(){}
+        private void ClearRatMaze(){}
+        private void ClearRatBossRooms(){}
+        private void ClearRatTrapdoors(){}
+        private void ClearBigShotgun(){}
+        private void ClearNpcTutorial(){}
+        private void ClearSellPresentation(){}
+        private void ClearTrapLookupCaches(){}
+        private void ClearExtraTrapLookupCaches(){}
         private void ClearChestCarrySources(){}
         private void PerfDeferredWork(double ms,string channel){}
         private double ProfileSeconds(long ticks){ return ticks*0.0001; }
         private void EnvironmentLogThrottled(string channel,string message){}
-        private void ClearPendingEnvironmentRequestsForObject(int id){}
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte except = 0){}
         private void TryReplayDragunBridge(EnvironmentState state){}
+        private bool TryReplayBossRewardChestBirth(int id) { throw OutsideColumn("boss chest"); }
+        private bool TryReplayChestFuse(int id, Vector2 position, byte status) { throw OutsideColumn("chest fuse"); }
+        private void SendSellPitSnapshot(EnvironmentState state, byte[] packet) { throw OutsideColumn("sell pit snapshot"); }
+        private static Exception OutsideColumn(string lane) { return new NotSupportedException(lane + " is outside the column fixture."); }
+        private void HandleRatTrapdoorState(object value) { throw OutsideColumn("rat trapdoor"); }
+        private void HandleCustomChestVisualState(byte[] packet) { throw OutsideColumn("custom chest"); }
+        private void HandleCompatChestReconnectSnapshot(byte[] packet) { throw OutsideColumn("compat chest"); }
+        private void HandleRatMazeState(byte[] packet) { throw OutsideColumn("rat maze"); }
+        private void HandleRatBossRoomPacket(byte[] packet) { throw OutsideColumn("rat boss room"); }
+        private void HandleSellPitState(byte[] packet) { throw OutsideColumn("sell pit"); }
+        private void HandleCursePotState(byte[] packet) { throw OutsideColumn("curse pot"); }
+        private void HandleDemonFaceWaterState(object value) { throw OutsideColumn("demon face water"); }
+        private void HandleTorchState(object value) { throw OutsideColumn("torch"); }
         private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
         private bool TrySpawnFoldingTable(object spawn){ return false; }
         private bool TryReplayChestOpen(int id,Vector2 position){ return false; }
@@ -358,13 +423,6 @@ namespace EtgMultiplayer
         private void HandleKickableState(byte[] packet){SpecializedKind=KickableWire.EnvironmentKind;}
         private void HandleFireplaceState(byte[] packet){SpecializedKind=FireplaceWire.EnvironmentKind;}
         private void HandlePressureDoorState(byte[] packet){SpecializedKind=PressureDoorWire.EnvironmentKind;}
-        private bool EnvironmentReplayAllowed()
-        {
-            if(!EnvironmentSceneReady()) return false;
-            if(environmentReplaysThisFrame>=EnvironmentReplaysPerFrame) return false;
-            environmentReplaysThisFrame++;
-            return true;
-        }
         private sealed class ProfileClock { public long ElapsedTicks; }
         private ProfileClock profileClock=new ProfileClock();
         public void SetSceneReady(bool ready) { sceneReady=ready; }
@@ -498,7 +556,7 @@ namespace EtgMultiplayer
             // Suppressed before native ran: no local sprite change, no explosion, no publish.
             Check(c.sprite.spriteId==3&&Exploder.Calls==0,"client suppresses native transition");
             Check(p.Broadcasts.Count==0,"client never publishes");
-            Check(!c.specRigidbody.enabled==false||true,"client keeps collision until replay");
+            Check(c.specRigidbody.enabled,"client keeps collision until replay");
             // Client publish path is gated even when invoked directly with a non-Default state.
             p.PublishForTest(c);
             Check(p.Broadcasts.Count==0,"client publish is gated");
@@ -720,7 +778,7 @@ namespace EtgMultiplayer
             Check(!p.HasState(123),"receiver rejects wrong length");
             // Kind out of range rejected (above column, below minor).
             p=FreshReceiver();
-            p.RunReceiver(ColumnPacket(123,1,EtgMultiplayerPlugin.BrokenStatus,(byte)(EtgMultiplayerPlugin.ColumnKind+1),4,2));
+            p.RunReceiver(ColumnPacket(123,1,EtgMultiplayerPlugin.BrokenStatus,byte.MaxValue,4,2));
             p.RunReceiver(ColumnPacket(123,1,EtgMultiplayerPlugin.BrokenStatus,0,4,2));
             Check(!p.HasState(123),"receiver rejects out-of-range kind");
             // Wrong column status rejected (cracked/broken only).
@@ -900,7 +958,7 @@ namespace EtgMultiplayer
             p.SetSceneReady(true);
             p.RunReceiver(ObjectPacket(321,1,EtgMultiplayerPlugin.TriggeredStatus,EtgMultiplayerPlugin.TrapKind,4,2));
             Check(p.HasPending(321),"non-terminal trap replay is parked while unresolved");
-            for(int i=0;i<10;i++) { p.ForceDue(321,Time.unscaledTime-0.01f); p.ResetReplayFrame(); p.DrainForTest(1); }
+            for(int i=0;i<10 && p.HasPending(321);i++) { Time.unscaledTime+=.30f; p.ForceDue(321,Time.unscaledTime-0.01f); p.ResetReplayFrame(); p.DrainForTest(1); }
             Check(!p.HasPending(321),"non-terminal hot loop is capped and dropped");
             Check(p.GaveUpCount>=1,"hot-loop give-up counted");
         }
@@ -934,7 +992,7 @@ namespace EtgMultiplayer
                 ColumnTerminalLatchTests();HotLoopCapTests();ReceiverResetTests();
                 Console.WriteLine("PASS column checks="+checks);return 0;
             }
-            catch(Exception e) { Console.WriteLine(e.Message);return 1; }
+            catch(Exception e) { Console.WriteLine(e.Message);Console.WriteLine("Column checks="+checks+" failures=1");return 1; }
         }
     }
 }

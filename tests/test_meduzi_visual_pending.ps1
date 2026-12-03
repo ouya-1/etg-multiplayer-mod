@@ -37,12 +37,15 @@ $members = Members $visual 'EtgMultiplayerPlugin' @(
     'meduziVisualSequences','meduziGunApplied','meduziLastCapturedFlags','meduziProbeLogged',
     'meduziNormalMaterials','meduziTransparentApplied','MeduziPendingVisual','meduziPendingVisuals',
     'meduziPendingExpired','meduziVisualFrames','meduziShadowFrames','meduziBodyTraceAt',
-    'MeduziPendingEvent','meduziPendingEvents','meduziEventSeen',
+    'MeduziPendingEvent','meduziPendingEvents','meduziEventSeen','ClientMeduziStoneWave','clientMeduziStoneWaves',
     'HandleMeduziVisual','TryApplyMeduziVisual','TickMeduziVisuals','ApplyMeduziVisual',
     'ApplyMeduziTransparency','EnsureMeduziShooterVisual','idForLog','actorForTrace','ClearMeduziVisuals')
 $members += Members (Product 'EtgMultiplayerMeduziMuzzle.cs') 'EtgMultiplayerPlugin' @('MeduziMuzzleGuid')
+$members += Members (Product 'EtgMultiplayerSpecialBosses.cs') 'EtgMultiplayerPlugin' @('TickClientMeduziStoneWaves','ShouldMeduziStoneWaveHit')
+$members += Members (Product 'EtgMultiplayerMeduziCorpse.cs') 'EtgMultiplayerPlugin' @(
+    'meduziCorpseOwners','meduziCorpseOutbound','meduziCorpseTerminals','ClearMeduziCorpses')
 $members += Members (Product 'EtgMultiplayerMeduziBodyAnimation.cs') 'EtgMultiplayerPlugin' @(
-    'MeduziBodyCommand','meduziPendingBody','MeduziPendingBodyMax','HandleMeduziBodyAnimation')
+    'MeduziBodyCommand','meduziPendingBody','MeduziPendingBodyMax','MeduziPendingBodyOwners','MeduziPendingBodyLifetime','HandleMeduziBodyAnimation')
 $generated = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }'
 $generated += 'namespace EtgMultiplayer { public static class BossChildrenWire {' + ((Members (Product 'EtgMultiplayerBossChildrenWire.cs') 'BossChildrenWire' @('IsNewer')) -join "`n") + '} }'
 $paths = @()

@@ -27,6 +27,7 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+        public static Vector3 zero { get { return new Vector3(); } }
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
         public static implicit operator Vector3(Vector2 a) { return new Vector3(a.x, a.y, 0); }
@@ -48,7 +49,11 @@ namespace UnityEngine
     }
     public sealed class GameObject { public bool activeInHierarchy = true; }
     public static class Object { public static void Destroy(GameObject value) { value.activeInHierarchy = false; } }
-    public static class Time { public static float unscaledTime; public static float timeScale = 1f; }
+    public static class Time
+    {
+        public static float unscaledTime, unscaledDeltaTime = 1f / 60f, timeScale = 1f;
+        public static int frameCount;
+    }
     public static class Mathf
     {
         public static float Abs(float a) { return Math.Abs(a); }
@@ -85,7 +90,7 @@ public sealed class CustomTrailRenderer
 }
 public sealed class ProjectileTrailRendererController
 {
-    private bool isStopping;
+    internal bool isStopping;
     public CustomTrailRenderer customTrailRenderer;
 }
 public sealed class Projectile
@@ -283,6 +288,8 @@ namespace EtgMultiplayer
         {
             Time.unscaledTime = now;
             BraveTime.DeltaTime = dt * timeScale;
+            Time.unscaledDeltaTime = dt;
+            Time.frameCount++;
             TickProjectileSync(dt);
             foreach (NetworkProjectile state in remoteProjectiles.Values)
             {
@@ -349,7 +356,7 @@ namespace EtgMultiplayer
                 source.projectile.TrailRendererController = new ProjectileTrailRendererController {
                     customTrailRenderer = new CustomTrailRenderer { lifeTime = .125f, emit = true }
                 };
-                projectileTrailStoppingField.SetValue(source.projectile.TrailRendererController, true);
+                source.projectile.TrailRendererController.isStopping = true;
                 host.ReadHostProjectile(source);
                 Require((source.flags & 0x30) == 0x30 && source.stoppingTrailLifetime == .125f,
                     "Host did not sample the active native stopping phase.");
@@ -363,7 +370,7 @@ namespace EtgMultiplayer
                 };
                 client.HandleProjectileSnapshot(host.published);
                 client.ApplyProjectileVisual(replica);
-                Require((bool)projectileTrailStoppingField.GetValue(replica.projectile.TrailRendererController)
+                Require(replica.projectile.TrailRendererController.isStopping
                     && replica.projectile.TrailRendererController.customTrailRenderer.lifeTime == .125f
                     && replica.projectile.TrailRendererController.customTrailRenderer.emit,
                     "Client did not apply the sampled stopping phase.");

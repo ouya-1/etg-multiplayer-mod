@@ -25,12 +25,18 @@ namespace HarmonyLib
             return type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic
                 | BindingFlags.Instance | BindingFlags.Static);
         }
+        public static MethodInfo Method(Type type, string name, Type[] arguments)
+        {
+            return type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic
+                | BindingFlags.Instance | BindingFlags.Static, null, arguments, null);
+        }
     }
     public sealed class Harmony
     {
         public static Harmony Current;
         public readonly Dictionary<MethodInfo, HarmonyMethod> prefixes = new Dictionary<MethodInfo, HarmonyMethod>();
-        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null)
+        public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod postfix = null,
+            HarmonyMethod transpiler = null)
         {
             if (original == null) throw new ArgumentNullException("original");
             if (prefix != null) prefixes.Add(original, prefix);
@@ -55,8 +61,12 @@ public sealed class PixelCollider { }
 public sealed class DraGunRoomPlaceable
 {
     private void Start() { }
+    private void Update() { }
     public void ExtendDeathBridge() { }
 }
+public sealed class DraGunController { private void PlayerMovementRestrictor() { } }
+public sealed class DemonWallController { private void Update() { } private void PlayerEnteredRoom() { } }
+public sealed class HelicopterSeekTargetBehavior { private void Update() { } }
 public sealed class RoomHandler { public void PlayerEnter() { } }
 public sealed class PlayerController { public RoomHandler CurrentRoom; }
 public sealed class GameManager
@@ -66,7 +76,7 @@ public sealed class GameManager
     public PlayerController PrimaryPlayer;
 }
 public sealed class GenericIntroDoer { public void TriggerSequence() { } }
-public sealed class GatlingGullIntroDoer { public void TriggerSequence() { } }
+public sealed class GatlingGullIntroDoer { public void TriggerSequence() { } private void InvariantUpdate() { } }
 public sealed class BehaviorSpeculator { private void Update() { } }
 public sealed class HealthHaver
 {
@@ -137,10 +147,16 @@ public partial class EtgMultiplayerPlugin
     private readonly Dictionary<int, BossAssembly> bossAssemblies = new Dictionary<int, BossAssembly>();
     private static void LogBoth(string text) { }
     public static void ClientDraGunRoomStart() { }
+    public static void ClientDraGunRoomUpdatePrefix() { }
+    public static void DragunMovementRestrictorPrefix() { }
     public static void DragunDeathBridgePostfix() { }
+    public static void DemonWallUpdatePrefix() { }
+    public static void DemonWallPlayerEnteredPrefix() { }
     public static void BossRoomEntryPrefix() { }
     public static void BossAssemblyIntroPrefix() { }
+    public static void GullDispatchedPhaseTranspiler() { }
     public static void BossAssemblyBehaviorPrefix() { }
+    public static void HelicopterSeekTargetUpdatePrefix() { }
     public static void BossAssemblyDamagePrefix() { }
     private static int checks, failures;
     private static void Check(bool value, string name)

@@ -23,12 +23,18 @@ namespace EtgMultiplayer
             host.RemoteKickablePreCollision(remote,null,item.specRigidbody,null);
             Check(!PhysicsEngine.SkipCollision,"remote body permits live barrel collision");
             item.specRigidbody.Velocity=new Vector2(5,0);
+            KickableMotionPostfix(item);
+            KickableEvent rolling;
+            Check(host.broadcasts.Count==1 && KickableWire.TryRead(host.broadcasts[0],Magic,ProtocolRevision,false,out rolling)
+                && rolling.Flags==KickableWire.Rolling,"native motion publishes rolling before collision");
             Check(!KickablePlayerCollisionPrefix(item,collision),"standing remote is resolved without native PlayerController");
             Check(!item.minor.IsBroken,"standing remote does not shatter barrel");
             typeof(KickableObject).GetMethod("OnCollision",BindingFlags.Instance|BindingFlags.NonPublic)
                 .Invoke(item,new object[]{collision});
             Check(item.specRigidbody.Velocity.sqrMagnitude==0,"native barrel collision stops at remote body");
-            Check(host.broadcasts.Count>0,"native stop publishes barrel motion");
+            KickableEvent stopped;
+            Check(host.broadcasts.Count==2 && KickableWire.TryRead(host.broadcasts[1],Magic,ProtocolRevision,false,out stopped)
+                && stopped.Flags==0,"native stop publishes barrel motion");
             peer.remoteGunState=8;
             KickablePlayerCollisionPrefix(item,collision);
             Check(item.minor.IsBroken && item.minor.BrokenAnimation==item.RollingBreakAnim

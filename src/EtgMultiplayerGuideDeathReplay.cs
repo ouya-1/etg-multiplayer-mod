@@ -253,15 +253,15 @@ namespace EtgMultiplayer
                 clipSeen = true;
                 yield return null;
             }
-            if (actor != null && actor.gameObject != null)
+            if (!clientEndingReplayAborted && actor != null && actor.gameObject != null)
             {
                 float holdUntil = Time.unscaledTime + 1f;
-                while (Time.unscaledTime < holdUntil && actor != null && actor.gameObject != null)
+                while (!clientEndingReplayAborted && Time.unscaledTime < holdUntil && actor != null && actor.gameObject != null)
                     yield return null;
-                try { Pixelator.Instance.FadeToColor(2f, Color.white); }
+                try { if (!clientEndingReplayAborted) Pixelator.Instance.FadeToColor(2f, Color.white); }
                 catch (Exception error) { LogBoth("guide client death: white fade failed: " + error.Message); }
                 float fadeUntil = Time.unscaledTime + 2f;
-                while (Time.unscaledTime < fadeUntil && actor != null && actor.gameObject != null)
+                while (!clientEndingReplayAborted && Time.unscaledTime < fadeUntil && actor != null && actor.gameObject != null)
                     yield return null;
             }
             guideReplayCompletions++;
@@ -276,7 +276,8 @@ namespace EtgMultiplayer
 
         private void StartGuideEndingReplay(GuidePastController controller)
         {
-            if (!IsClient || controller == null || guideEndingReplay != null) return;
+            if (!IsClient || clientEndingReplayAborted || victorySettlementRequested
+                || controller == null || guideEndingReplay != null) return;
             if (GuideEndingRoutine == null) throw new MissingMethodException("GuidePastController.HandleBossKilled");
             GuideEndingReplayLease lease = new GuideEndingReplayLease { Controller = controller };
             GameManager gm = GameManager.Instance;

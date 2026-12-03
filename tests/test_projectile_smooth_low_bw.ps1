@@ -40,7 +40,6 @@ try {
         'hostProjectiles', 'remoteProjectiles', 'hostProjectileIds', 'remoteProjectileIds', 'pendingProjectiles',
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
         'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected',
-        'projectileTrailStoppingField',
         'HostProjectileNeedsSend', 'MarkHostProjectileSent', 'ReadHostProjectile', 'TickProjectileSync',
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
         'DestroyRemoteProjectile', 'RememberLateCreateProjectile', 'PruneLateCreateProjectiles',
@@ -55,8 +54,14 @@ try {
         'scratchRemoteProjectileStates', 'remoteProjectileTickActive',
         'pendingProjectileOrder', 'ComparePendingProjectiles'
     )
+    $optional = @('projectileTrailStoppingField',
+        'HostProjectileKeepaliveSeconds', 'HostProjectileMinCorrectionInterval',
+        'HostProjectileDensityHighThreshold', 'HostProjectileHighDensityInterval', 'HostProjectileDensityMidThreshold',
+        'HostProjectileMidDensityInterval', 'HostProjectileBaseMinInterval',
+        'MaxPooledNetworkProjectiles', 'clientProjectileStatePool', 'RentClientNetworkProjectile', 'ReturnClientNetworkProjectile'
+    )
     $generated = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
-    foreach ($name in $names) {
+    foreach ($name in $names + $optional) {
         $nodes = @($root.DescendantNodes() | Where-Object {
             if ($_.Parent.Identifier.ValueText -ne 'EtgMultiplayerPlugin') { return $false }
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
@@ -64,6 +69,7 @@ try {
             }
             return $_.Identifier.ValueText -ceq $name
         })
+        if ($nodes.Count -eq 0 -and $name -in $optional) { continue }
         if ($nodes.Count -ne 1) { throw "Expected one member: $name (found $($nodes.Count))" }
         $node = $nodes[0]
         $null = $generated.Append($text.Substring($node.Span.Start, $node.Span.Length)).Append("`n")

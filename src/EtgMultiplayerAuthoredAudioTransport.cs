@@ -10,6 +10,7 @@ namespace EtgMultiplayer
         // 死亡当帧租约的宽限秒数。与 #368 死亡表同量级（8 s）取 1 s：只需要覆盖
         // 「同一帧捕获、同一帧或下一帧发出」这一小段，不需要跟着死亡演出走。
         private const float AuthoredAudioDyingGraceSeconds = 1f;
+        private const float AuthoredAudioLeasePruneInterval = 0.2f;
         private struct AuthoredAudioPositionTracker
         {
             private float nextPositionAt, nextActivityAt;
@@ -133,6 +134,7 @@ namespace EtgMultiplayer
             = new Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity>();
         private readonly AuthoredAudioDeliveryInbox authoredAudioInbox = new AuthoredAudioDeliveryInbox();
         private ulong authoredAudioNextStream, authoredAudioNextLease;
+        private float authoredAudioLeasePruneAt;
         private bool authoredAudioDeliveryScopeSet, authoredAudioDeliveryClient, authoredAudioDeliveryNeedsBaseline;
         private bool authoredAudioHostDeliveryBusy;
         private Guid authoredAudioDeliveryWire;
@@ -172,6 +174,7 @@ namespace EtgMultiplayer
         {
             authoredAudioPeers.Clear(); authoredAudioOwnerIds.Clear(); authoredAudioEmitterIds.Clear();
             authoredAudioGunOwnerIds.Clear(); authoredAudioGunEmitterIds.Clear();
+            authoredAudioLeasePruneAt = 0f;
             ClearAuthoredAudioUplinks();
             ClearAuthoredAudioUplinkSend();
             authoredAudioInbox.Clear();
@@ -468,7 +471,18 @@ namespace EtgMultiplayer
                         throw new InvalidOperationException("Authored audio lifecycle handoff invariant");
                     tracked.frame = frame;
                 }
-                if (ended) peer.emitters.Remove(id);
+                if (ended)
+                {
+                    peer.emitters.Remove(id);
+                    if (tracked.sourceKind == AuthoredAudioSourceEnemy)
+                    {
+                        AuthoredAudioEmitterKey key = new AuthoredAudioEmitterKey {
+                            owner = tracked.owner.lease, emitter = tracked.emitter.lease };
+                        AuthoredAudioLeaseIdentity identity;
+                        if (authoredAudioEmitterIds.TryGetValue(key, out identity) && identity.id == id)
+                            authoredAudioEmitterIds.Remove(key);
+                    }
+                }
                 else peer.lifecycle.Enqueue(id);
             }
         }
@@ -490,7 +504,17 @@ namespace EtgMultiplayer
                 }
                 AuthoredAudioEmitterKey emitterKey = new AuthoredAudioEmitterKey {
                     owner = observation.owner.lease, emitter = observation.emitterOwner.lease };
-                if (!authoredAudioEmitterIds.TryGetValue(emitterKey, out emitter))
+                if (authoredAudioEmitterIds.TryGetValue(emitterKey, out emitter)
+                    && (!object.ReferenceEquals(emitter.owner.source, observation.owner.source)
+                        || emitter.owner.site != observation.owner.site
+                        || !object.ReferenceEquals(emitter.owner.sourceParent, observation.owner.sourceParent)
+                        || emitter.owner.childSlot != observation.owner.childSlot)
+                    && !AuthoredAudioEnemyOwnerCurrent(emitter.owner, emitter.owner.source, emitter.owner.site))
+                {
+                    authoredAudioEmitterIds.Remove(emitterKey);
+                    emitter = null;
+                }
+                if (emitter == null)
                 {
                     if (authoredAudioEmitterIds.Count >= AuthoredAudioLeaseLimit || authoredAudioNextLease == ulong.MaxValue) return false;
                     emitter = new AuthoredAudioLeaseIdentity { id = ++authoredAudioNextLease,
@@ -528,6 +552,10 @@ namespace EtgMultiplayer
         }
         private void PruneAuthoredAudioLeaseIdentities()
         {
+            float now = Time.realtimeSinceStartup;
+            if (now < authoredAudioLeasePruneAt) return;
+            authoredAudioLeasePruneAt = now + AuthoredAudioLeasePruneInterval;
+            float unscaledNow = Time.unscaledTime;
             List<object> expired = authoredAudioExpiredOwners;
             expired.Clear();
             foreach (KeyValuePair<object, AuthoredAudioLeaseIdentity> pair in authoredAudioOwnerIds)
@@ -543,8 +571,8 @@ namespace EtgMultiplayer
                     && owner.actor.healthHaver != null && owner.actor.healthHaver.IsDead
                     && !enemyStates.ContainsKey(owner.id))
                 {
-                    if (pair.Value.dyingUntil <= 0f) pair.Value.dyingUntil = Time.unscaledTime + AuthoredAudioDyingGraceSeconds;
-                    if (Time.unscaledTime <= pair.Value.dyingUntil) continue;
+                    if (pair.Value.dyingUntil <= 0f) pair.Value.dyingUntil = unscaledNow + AuthoredAudioDyingGraceSeconds;
+                    if (unscaledNow <= pair.Value.dyingUntil) continue;
                     expired.Add(pair.Key);
                     continue;
                 }

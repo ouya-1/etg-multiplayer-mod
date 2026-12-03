@@ -179,6 +179,7 @@ namespace EtgMultiplayer
         private readonly Func<string, Texture> resolve;
         private Material[] materials = new Material[0];
         private string[] shaders = new string[0];
+        private static readonly SceneAssetCache<string, Shader> pastSceneShaders = new SceneAssetCache<string, Shader>();
         // #619：`ShaderCache.Acquire` 返回 `Shader.Find(name)`，找不到就是 null，
         // `new Material(null)` 不抛但材质是坏的，此后每帧 `ApplyMaterial` 都 NRE
         // （w25 实测 22,857 次、间隔恒定 14 行）。这里只记录"哪些 shader 名在客机取不到"，
@@ -211,12 +212,25 @@ namespace EtgMultiplayer
         // 建出来的材质缺 shader，Unity 画成洋红（用户截图 2026-11-08）。
         // 这里在 `Shader.Find` 失败后到全量已加载资源里按名字捞一次——已加载但未被
         // `Shader.Find` 索引到的情况能救回来；确实没加载的仍然返回 null，行为不变。
-        private static Shader FindLoadedShader(string name)
+        internal static Shader FindLoadedShader(string name)
         {
             if (string.IsNullOrEmpty(name)) return null;
-            foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
-                if (candidate != null && candidate.name == name) return candidate;
-            return null;
+            float now = Time.unscaledTime;
+            Shader shader;
+            if (pastSceneShaders.TryGet(name, now, out shader)) return shader;
+            shader = ShaderCache.Acquire(name);
+            if (shader == null)
+                foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
+                    if (candidate != null && candidate.name == name) { shader = candidate; break; }
+            pastSceneShaders.Record(name, shader, now);
+            return shader;
+        }
+
+        internal static void ClearShaderCache()
+        {
+            pastSceneShaders.Clear();
+            missingShaders.Clear();
+            missingShaderOwners.Clear();
         }
 
         // #619：客机被主机推进 Past 楼层时会再加载一次自己的场景，Unity 随即销毁这些
@@ -293,23 +307,20 @@ namespace EtgMultiplayer
                 foreach (Material material in materials) UnityEngine.Object.Destroy(material);
                 materials = new Material[frame.Materials.Length];
                 shaders = new string[materials.Length];
-                for (int index = 0; index < materials.Length; index++)
-                {
-                    shaders[index] = frame.Materials[index].Shader;
-                    // `ShaderCache.Acquire` 是 `Shader.Find(name)`，客机没有该 shader 时返回 null，
-                    // 而 `new Material(null)` 会抛 NRE（`Internal_CreateWithShader`）。w25/w26 实测：
-                    // 崩在建材质这一句，`materials` 停在半填状态，之后 `replace` 不再为真，
-                    // 每一帧都用那些 null 槽位调 `ApplyMaterial`（w25 单窗 37,495 次）。
-                    // 取不到就留空槽，后面跳过该槽——不是新造防护，是让这条已实测的路径不再崩。
-                    Shader shader = ShaderCache.Acquire(shaders[index]);
-                    if (shader == null) shader = FindLoadedShader(shaders[index]);
-                    if (shader == null) { missingShaders.Add(shaders[index]); missingShaderOwners.Add(Source + ":" + shaders[index]); }
-                    else materials[index] = new Material(shader);
-                }
-                renderer.sharedMaterials = materials;
+                for (int index = 0; index < materials.Length; index++) shaders[index] = frame.Materials[index].Shader;
             }
+            bool materialChanged = replace;
             for (int index = 0; index < materials.Length; index++)
+            {
+                if (materials[index] == null)
+                {
+                    Shader shader = FindLoadedShader(shaders[index]);
+                    if (shader != null) { materials[index] = new Material(shader); materialChanged = true; }
+                    else if (replace) { missingShaders.Add(shaders[index]); missingShaderOwners.Add(Source + ":" + shaders[index]); }
+                }
                 if (materials[index] != null) PastSceneCapture.ApplyMaterial(materials[index], frame.Materials[index], resolve);
+            }
+            if (materialChanged) renderer.sharedMaterials = materials;
             if (system != null)
             {
                 int count = frame.Vertices.Length / 10;

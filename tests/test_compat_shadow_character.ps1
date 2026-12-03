@@ -33,8 +33,6 @@ $members = @(
         'creatingShadowPlayer',
         'shadowActionDepth',
         'shadowEffectDepth',
-        'ShadowBodyPositionField',
-        'ShadowStatValuesField',
         'ShadowPeerRig',
         'shadowPeers',
         'IsShadowPlayer',
@@ -51,6 +49,9 @@ $members = @(
     Get-Members 'EtgMultiplayerMod.cs' @('MakeGhost', 'MakeFallbackGhost', 'PrefabBodyAnimator', 'DriveGhostAnimation', 'ApplyRemoteCostume', 'GhostCostume', 'ghostCostumes', 'costumeSwaps', 'ghostShips', 'shipShaders', 'shipPalettes', 'loggedPlayerStructure', 'ghostPokeLogAt', 'ghostShipLogAt', 'ghostFrameNudgeAt', 'GhostFrameNudgeSeconds', 'ghostFrameNudges', 'ApplyRemoteOverrideColor', 'remoteOverrideColorApplied', 'remoteFlatColorApplied', 'RestoreRemoteGhostFormMaterial')
     Get-Members 'EtgMultiplayerPlayerPresentation.cs' @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'FindBodySprite', 'FindBodyAnimator')
 )
+if ((Get-Source 'EtgMultiplayerMod.cs').Contains('int RemoteSpecialFlagsId =')) {
+    $members += Get-Members 'EtgMultiplayerMod.cs' @('RemoteOverrideColorId','RemoteFlatColorId','RemoteSpecialFlagsId')
+}
 
 # Run the first sendable position sample as a whole, including defaults, native-body lookup,
 # missing animation state, and frame sampling. Only transport scheduling and footers are outside it.
@@ -59,6 +60,9 @@ $sample = @($send.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnaly
 if ($sample.Count -ne 1) { throw 'Expected one local position/animation sample in TickSend.' }
 if ($sample[0].ToString().Contains('PilotPoseLibrary')) {
     $members += Get-Members 'EtgMultiplayerMod.cs' @('pilotPoseLibrary','PilotPoseLibrary')
+}
+if ($sample[0].ToString().Contains('localPoseSprite')) {
+    $members += Get-Members 'EtgMultiplayerMod.cs' @('localPoseSprite','localPoseAnimator','localPoseClip','localPoseClips','localPosePilot','localPoseClipIndex')
 }
 $statements = $sample[0].Parent.Statements
 $end = $statements.IndexOf($sample[0]); $begin = @($statements | Where-Object { $_.ToString() -ceq 'Vector3 pos = Vector3.zero;' })
@@ -122,6 +126,9 @@ try {
     }
     if ($NegativeControls) {
         if (-not $hasCompatChar) { throw 'NegativeControls requires candidate with EtgMultiplayerCompatShadowCharacter.cs' }
+        $clipLookup = if ($sample[0].ToString().Contains('localPoseClipIndex')) {
+            @('library.GetClipIdByName(localPoseClip.name)', 'Array.IndexOf(pa.Library.clips, localPoseClip)')
+        } else { @('common.GetClipIdByName(pa.CurrentClip.name)', 'Array.IndexOf(pa.Library.clips, pa.CurrentClip)') }
         foreach ($control in @(
             @('if (!ShadowPlayerGunsEnabled || GhostWantsShip() || p == null || ghost == null)', 'if (!ShadowPlayerGunsEnabled || GhostWantsShip() || p == null || ghost == null || p.charIdentity > 10)', 'custom-unregistered-falls-back-to-vanilla-shell'),
             @('rig.charIdentity = p.charIdentity;', 'rig.charIdentity = (byte)PlayableCharacters.Pilot;', 'custom-unregistered-tick-no-thrash'),
@@ -129,7 +136,7 @@ try {
             @('custom && !shipForm && CompatApi.TryGetShadowCharacterPrefab', '!custom && !shipForm && CompatApi.TryGetShadowCharacterPrefab', 'custom-visible-registered-body-and-costumes'),
             @('costume.altLibrary = sourcePlayer.AlternateCostumeLibrary;', '/* incorrectly retained Pilot alt library */', 'custom-visible-registered-body-and-costumes'),
             @('IsShadowPlayer(health.gameActor)', 'IsShadowPlayer(health.aiActor)', 'shadow-neutralization-fallback-custom'),
-            @('common.GetClipIdByName(pa.CurrentClip.name)', 'Array.IndexOf(pa.Library.clips, pa.CurrentClip)', 'custom-convict-idle-is-not-pilot-death'),
+            @($clipLookup[0], $clipLookup[1], 'custom-convict-idle-is-not-pilot-death'),
             @('named != null && common != anim.Library ? anim.GetClipByName(named.name) : named', 'p.presClip < clips.Length ? clips[p.presClip] : null', 'custom-distinct-registered-library-order'),
             @('p.presClipFlags = shown.flags;', 'p.presClipFlags = p.clipFlags;', 'order-identity-first-history'),
             @('player.clipFlags = data[6];', 'player.clipFlags = 0;', 'order-pose-first-latest'),

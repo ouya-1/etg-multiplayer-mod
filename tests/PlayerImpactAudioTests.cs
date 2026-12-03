@@ -59,10 +59,10 @@ namespace UnityEngine
         {
             return AddComponent((T)Activator.CreateInstance(typeof(T), true));
         }
-        public Component GetComponent(Type type)
+        public T GetComponent<T>() where T : Component
         {
             foreach (Component component in components)
-                if (component != null && type.IsInstanceOfType(component)) return component;
+                if (component != null && component is T) return (T)component;
             return null;
         }
     }
@@ -79,6 +79,7 @@ public class PlayerController { }
 public class GameManager
 {
     public static GameManager Instance { get; set; }
+    public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer { get; set; }
 }
 
@@ -128,6 +129,7 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient, hosting = true;
+        private bool verboseLogs;
         private uint sessionEpoch = 7;
         private byte mySlot;
         private int myFloor = 2;
@@ -285,14 +287,16 @@ namespace PlayerImpactAudioFixture
                     || manager.GetField("PrimaryPlayer", BindingFlags.Public | BindingFlags.Instance) != null,
                     "preflight/GameManager.PrimaryPlayer", "instance PrimaryPlayer missing");
             }
-            Check(typeof(UnityEngine.GameObject).GetMethod("GetComponent", new Type[] { typeof(Type) }) != null,
-                "preflight/GetComponent(Type)", "GameObject.GetComponent(Type) missing");
+            MethodInfo getComponent = typeof(UnityEngine.GameObject).GetMethod("GetComponent", Type.EmptyTypes);
+            Check(getComponent != null && getComponent.IsGenericMethodDefinition,
+                "preflight/GetComponent<T>()", "GameObject.GetComponent<T>() missing");
             Check(AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
                 new Type[] { typeof(string), typeof(UnityEngine.GameObject) }) != null,
                 "preflight/PostEvent(string,GameObject)", "AkSoundEngine.PostEvent signature missing");
             Check(typeof(EtgMultiplayer.EtgMultiplayerPlugin).GetMethod("PlayerImpactAudioPostPrefix",
-                BindingFlags.Static | BindingFlags.NonPublic) != null,
-                "preflight/prefix-method", "PlayerImpactAudioPostPrefix missing");
+                BindingFlags.Static | BindingFlags.NonPublic, null,
+                new Type[] { typeof(string), typeof(UnityEngine.GameObject) }, null) != null,
+                "preflight/prefix-method", "typed PlayerImpactAudioPostPrefix missing");
             try
             {
                 MethodInfo post = AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
@@ -426,8 +430,16 @@ namespace PlayerImpactAudioFixture
             Check(Long(host, "playerImpactOwnerRejected") == 1, "capture/owner-rejected", string.Empty);
             AkSoundEngine.PostEvent("Play_WPN_ak47_impact_01", new UnityEngine.GameObject("plain"));
             Check(Long(host, "playerImpactCaptured") == 1, "capture/non-projectile-ignored", string.Empty);
+            GameManager.Instance = null;
+            AkSoundEngine.PostEvent("Play_WPN_ak47_impact_01", go);
+            Check(Long(host, "playerImpactCaptured") == 1 && Long(host, "playerImpactOwnerRejected") == 2,
+                "capture/no-manager-rejected", string.Empty);
+            GameManager.Instance = manager;
 
             Tick(host, 0.016f);
+            Check(host.ImpactLines.Count == 0, "diag/quiet-mode-does-not-log", string.Empty);
+            WriteField(host, "verboseLogs", true);
+            Invoke(host, "PlayerImpactTickDiagnostics");
             Check(host.StubBroadcast.Count == 1, "host/broadcast-once", host.StubBroadcast.Count.ToString());
             Check(Long(host, "playerImpactSent") == 1 && Long(host, "playerImpactPackets") == 1, "host/sent-count", string.Empty);
             byte[] packet = host.StubBroadcast[0];

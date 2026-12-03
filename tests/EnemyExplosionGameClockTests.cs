@@ -46,6 +46,7 @@ namespace EtgMultiplayer
             var frame = ClockFrame(kind, 10);
             byte[] packet = EnemyExplosionWire.Encode(frame, client.ProtocolRevision);
             client.HandleEnemyExplosionVisual(packet);
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             var view = client.explosionViews[frame.Sequence];
             float duration = kind == EnemyExplosionWire.Warning ? .65f : 6f;
             ClockCheck(!view.go.destroyed, "accepted live effect " + kind);
@@ -71,6 +72,7 @@ namespace EtgMultiplayer
             var client = ClockClient();
             var frame = ClockFrame(EnemyExplosionWire.Warning, 20);
             client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(frame, client.ProtocolRevision));
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             var view = client.explosionViews[frame.Sequence];
             var ending = ClockFrame(EnemyExplosionWire.End, 21);
             ending.Target = frame.Sequence;
@@ -80,11 +82,13 @@ namespace EtgMultiplayer
             ClockCheck(client.explosionViews.Count == 0, "End prevents duplicate resurrection");
             frame.Sequence = 22;
             client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(frame, client.ProtocolRevision));
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             view = client.explosionViews[frame.Sequence];
             client.ClearEnemyExplosionVisuals();
             ClockCheck(view.go.destroyed && client.explosionViews.Count == 0, "clear retires paused view");
             frame.Sequence = 23;
             client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(frame, client.ProtocolRevision));
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             view = client.explosionViews[frame.Sequence];
             SetClientRoom(9, 9);
             AdvanceClock(client, 0f, 0f);
@@ -132,6 +136,7 @@ namespace EtgMultiplayer
             var client = ClockClient();
             BraveTime.ScaledTimeSinceStartup = 1234f;
             client.HandleEnemyExplosionVisual(packet);
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             var view = client.explosionViews[frame.Sequence];
             var animator = AnimatorOf(view.owned[0]);
             ClockCheck(Near(animator.playedStart, expectedPhase),
@@ -147,6 +152,7 @@ namespace EtgMultiplayer
                 "duplicate does not rewind accepted phase " + kind);
             client.ClearEnemyExplosionVisuals();
             client.HandleEnemyExplosionVisual(packet);
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
             animator = AnimatorOf(client.explosionViews[frame.Sequence].owned[0]);
             ClockCheck(Near(animator.playedStart, expectedPhase), "recovery reuses host phase after local clear " + kind);
             client.ClearEnemyExplosionVisuals();
@@ -188,6 +194,54 @@ namespace EtgMultiplayer
             ClockCheck(!replay.Accept(frame, end.SentMs, out age), "ended phase cannot revive from retry");
         }
 
+        private static void PendingFences()
+        {
+            var client = ClockClient();
+            var warning = ClockFrame(EnemyExplosionWire.Warning, 60);
+            var end = ClockFrame(EnemyExplosionWire.End, 61);
+            end.Target = warning.Sequence;
+            byte[] packet = EnemyExplosionWire.Encode(warning, client.ProtocolRevision);
+            client.HandleEnemyExplosionVisual(packet);
+            client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(end, client.ProtocolRevision));
+            client.HandleEnemyExplosionVisual(packet);
+            AdvanceClock(client, 0f, 0f);
+            ClockCheck(client.explosionRendered == 0, "End cancels a queued warning before it can flash or revive");
+
+            warning.Sequence = 62;
+            client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(warning, client.ProtocolRevision));
+            SetClientRoom(4, 5);
+            AdvanceClock(client, 0f, 0f);
+            ClockCheck(client.explosionRendered == 0, "queued warning cannot cross into another room object with the same coordinates");
+
+            warning.Sequence = 63;
+            client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(warning, client.ProtocolRevision));
+            AdvanceClock(client, 1f, 0f);
+            ClockCheck(client.explosionRendered == 0, "wall-clock expiry also applies after queue admission");
+
+            warning.Sequence = 64;
+            client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(warning, client.ProtocolRevision));
+            client.dummiesAllowed = false;
+            AdvanceClock(client, 0f, 0f);
+            ClockCheck(client.explosionRendered == 0, "presentation requires readiness at drain");
+
+            client.dummiesAllowed = true;
+            warning.Sequence = 65;
+            client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(warning, client.ProtocolRevision));
+            client.ClearEnemyExplosionVisuals();
+            AdvanceClock(client, 0f, 0f);
+            ClockCheck(client.explosionRendered == 0 && client.pendingExplosionVisuals.Count == 0, "floor clear discards queued presentation");
+
+            var first = ClockFrame(EnemyExplosionWire.Blast, 67);
+            var second = ClockFrame(EnemyExplosionWire.Blast, 66);
+            client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(first, client.ProtocolRevision));
+            client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(second, client.ProtocolRevision));
+            AdvanceClock(client, 0f, 0f);
+            ClockCheck(client.explosionRendered == 2 && client.explosionSoundPlayed == 2,
+                "tick presents both approved blasts and plays the sound once per view");
+            ClockCheck(client.explosionViews[67].go.GetInstanceID() < client.explosionViews[66].go.GetInstanceID(),
+                "presentation follows arrival order rather than sorting sequences");
+        }
+
         public static int RunIssue1293()
         {
             Main();
@@ -203,6 +257,7 @@ namespace EtgMultiplayer
             RetryPhase(EnemyExplosionWire.Blast, new float[] { .30f }, new float[] { .01f }, .003f);
             RetryPhase(EnemyExplosionWire.ChainBlast, new float[] { .30f }, new float[] { 0f }, 0f);
             PhaseWire();
+            PendingFences();
             Console.WriteLine("EXPLOSION1293 checks={0} failures={1}", clockChecks, clockFailures);
             return clockFailures == 0 ? 0 : 1;
         }

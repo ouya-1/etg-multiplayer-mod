@@ -53,6 +53,9 @@ namespace EtgMultiplayer
         private BabyDragunCapture babyDragunCapture;
         private BabyDragunHost babyDragunHost;
         private BabyDragunView babyDragunView;
+        private BabyDragunController existingNativeBabyDragun;
+        private readonly SceneAssetCache<GameObject, BabyDragunController> babyDragunPrefabChecks =
+            new SceneAssetCache<GameObject, BabyDragunController>();
         private uint babyDragunNextInstance;
         private int babyDragunMissingIdentity;
         private int babyDragunBuildRejected;
@@ -217,11 +220,12 @@ namespace EtgMultiplayer
                         { needsBaby = true; break; }
                     }
                     if (!needsBaby) continue;
-                    // 原生已有幼龙时沿用它；一场枪龙战只转换一具。
-                    if (UnityEngine.Object.FindObjectOfType<BabyDragunController>() != null) return;
                     GameObject prefab;
                     if (!TryResolveCompanionPrefab(proxy.kind, proxy.guid, proxy.itemId, proxy.variant, out prefab)
-                        || prefab.GetComponent<BabyDragunController>() == null) continue;
+                        || !IsBabyDragunPrefab(prefab)) continue;
+                    if (existingNativeBabyDragun == null || !existingNativeBabyDragun.gameObject.activeInHierarchy)
+                        existingNativeBabyDragun = UnityEngine.Object.FindObjectOfType<BabyDragunController>();
+                    if (existingNativeBabyDragun != null) return;
                     GameObject previous = proxy.go;
                     // 与 BuildCompanionProxy 同语义：本 mod 自己实例化出来、代表远端玩家物品的对象，
                     // 不能借 AIActor.OnEnable 被主机登记成场上敌人（它若带 AIActor 会变成第四份敌兵）。
@@ -512,8 +516,22 @@ namespace EtgMultiplayer
         private void ClearBabyDragun()
         {
             babyDragunCapture = null;
+            existingNativeBabyDragun = null;
+            babyDragunPrefabChecks.Clear();
             RetireBabyDragunHost("clear");
             RetireBabyDragunView("clear");
+        }
+
+        private bool IsBabyDragunPrefab(GameObject prefab)
+        {
+            float now = Time.unscaledTime;
+            BabyDragunController controller;
+            if (!babyDragunPrefabChecks.TryGet(prefab, now, out controller))
+            {
+                controller = prefab.GetComponent<BabyDragunController>();
+                babyDragunPrefabChecks.Record(prefab, controller, now);
+            }
+            return controller != null;
         }
     }
 }

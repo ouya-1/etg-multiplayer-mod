@@ -106,8 +106,9 @@ namespace EtgMultiplayer
             {
                 if (target == null) continue;
                 harmony.Patch(target,
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DebrisLauncherPrefix"),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DebrisLauncherPostfix"));
+                    prefix: new HarmonyMethod(typeof(DeathDropScope), "LauncherPrefix"),
+                    postfix: new HarmonyMethod(typeof(DeathDropScope), "LauncherPostfix"),
+                    finalizer: new HarmonyMethod(typeof(DeathDropScope), "Finalizer"));
             }
             // #318/dragun-spawnbones-debris：Dragun 的骨屑**不经过** ExplosionDebrisLauncher，
             // `DraGunDeathController.SpawnBones`（decompiled/DraGunDeathController.cs:183-213）自己
@@ -119,8 +120,9 @@ namespace EtgMultiplayer
                 MethodInfo bones = AccessTools.Method(deathController, "SpawnBones");
                 if (bones == null) continue;
                 harmony.Patch(bones,
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SpawnBonesPrefix"),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SpawnBonesPostfix"));
+                    prefix: new HarmonyMethod(typeof(DeathDropScope), "BonesPrefix"),
+                    postfix: new HarmonyMethod(typeof(DeathDropScope), "BonesPostfix"),
+                    finalizer: new HarmonyMethod(typeof(DeathDropScope), "Finalizer"));
             }
             if (helmet == null && launchNormal == null && launchBurst == null)
                 throw new MissingMemberException("Enemy death drop targets");
@@ -184,37 +186,49 @@ namespace EtgMultiplayer
         }
 
         // ExplosionDebrisLauncher.Launch 的前缀只记差集基线，后缀把这两次调用真的产生的 debris 取出来。
-        public static void DebrisLauncherPrefix(ExplosionDebrisLauncher __instance)
+        private static class DeathDropScope
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
-            if (plugin.CanTraceDeathDrop())
-                plugin.DeathDropTrace("launch-enter component=" + __instance.gameObject.name
-                    + " hframe=" + Time.frameCount + " tc=" + DeathDropClock());
-            plugin.BeginDebrisCapture();
-        }
+            public static void LauncherPrefix(ExplosionDebrisLauncher __instance, out EtgMultiplayerPlugin __state)
+            {
+                __state = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
+                if (plugin.CanTraceDeathDrop())
+                    plugin.DeathDropTrace("launch-enter component=" + __instance.gameObject.name
+                        + " hframe=" + Time.frameCount + " tc=" + DeathDropClock());
+                __state = plugin;
+                plugin.BeginDebrisCapture();
+            }
 
-        public static void DebrisLauncherPostfix(ExplosionDebrisLauncher __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
-            plugin.EndDebrisCapture(__instance);
-        }
+            public static void LauncherPostfix(ExplosionDebrisLauncher __instance, ref EtgMultiplayerPlugin __state)
+            {
+                EtgMultiplayerPlugin plugin = __state;
+                __state = null;
+                if (plugin != null) plugin.EndDebrisCapture(__instance);
+            }
 
-        // #318: the Dragun bone coroutine is not a launcher, so it needs its own two hooks; they share
-        // the launcher's before/after diff so both paths can never double-count one debris.
-        public static void SpawnBonesPrefix(BraveBehaviour __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
-            plugin.BeginDebrisCapture();
-        }
+            public static void BonesPrefix(BraveBehaviour __instance, out EtgMultiplayerPlugin __state)
+            {
+                __state = null;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
+                __state = plugin;
+                plugin.BeginDebrisCapture();
+            }
 
-        public static void SpawnBonesPostfix(BraveBehaviour __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
-            plugin.EndSpawnBonesCapture(__instance);
+            public static void BonesPostfix(BraveBehaviour __instance, ref EtgMultiplayerPlugin __state)
+            {
+                EtgMultiplayerPlugin plugin = __state;
+                __state = null;
+                if (plugin != null) plugin.EndSpawnBonesCapture(__instance);
+            }
+
+            public static Exception Finalizer(EtgMultiplayerPlugin __state, Exception __exception)
+            {
+                if (__state != null && __state.deathDropCaptureDepth > 0 && --__state.deathDropCaptureDepth == 0)
+                    __state.deathDropBeforeIds.Clear();
+                return __exception;
+            }
         }
 
         private void BeginDebrisCapture()

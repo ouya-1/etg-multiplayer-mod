@@ -31,6 +31,7 @@ public sealed class GameObject {
     public T GetComponent<T>() where T : class { return null; }
 }
 public sealed class Renderer { public bool enabled; }
+public struct ScopedPresentationTint { }
 public sealed class tk2dBaseSprite { public Transform transform = new Transform(); public Renderer renderer = new Renderer(); public void UpdateZDepth() { } }
 public sealed class GameActorEffect { public bool PlaysVFXOnActor; }
 public sealed class PixelCollider { public Vector2 UnitBottomCenter, UnitTopCenter; }
@@ -71,7 +72,7 @@ public partial class EtgMultiplayerPlugin {
     private readonly List<int> enemyStatusPendingScratch = new List<int>();
     private readonly List<byte[]> sent = new List<byte[]>();
     private int applied;
-    private void BroadcastWorldPacket(byte[] data) { sent.Add(data); }
+    private void BroadcastWorldPacket(byte[] data) { sent.Add((byte[])data.Clone()); }
     private void ResetEnemyStatusState() { throw new Exception("unexpected session reset"); }
     private void TickBurningSparks(float dt) { }
     private static GameActorEffect StatusEffectFor(string identifier) { return null; }
@@ -117,6 +118,8 @@ public partial class EtgMultiplayerPlugin {
         Check(host.sent.Count==4 && host.sent[3][15]==0, "host emits wrap from 255 to zero");
         host.enemyStates[1].actor.flags=1; host.TickEnemyStatus(0.1f);
         Check(host.sent.Count==5 && host.sent[4][10]==1, "ordinary flags remain independently observable");
+        Check(host.sent.Count >= 3 && host.sent[1].Length == 8 + EnemyStatusRecordSize && host.sent[1][15] == 1
+            && host.sent[2][15] == 255, "reusing a one-record packet preserves sent sequences and exact length");
 
         EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
         AIActor actor = new AIActor(); client.enemyStates[1]=new EnemyState { actor=actor };

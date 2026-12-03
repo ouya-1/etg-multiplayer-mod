@@ -61,6 +61,7 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         private bool hosting, sessionStarted = true;
+        private bool verboseLogs = false;
         private bool IsClient { get { return !hosting; } }
         private const byte ProtocolRevision = 255;
         private readonly List<byte[]> packets = new List<byte[]>();
@@ -187,6 +188,7 @@ namespace EtgMultiplayer
         private void CaseTraceBudget(bool host)
         {
             hosting = host;
+            verboseLogs = true;
             AIActor actor = Actor(11, "OriginalShader", 0.3f);
             actor.behaviorSpeculator.MovementBehaviors.Add(new KeybulletFleeBehavior { m_state = 3 });
             Register(actor);
@@ -194,12 +196,13 @@ namespace EtgMultiplayer
             enemyFormTraceLines = 511;
             UnityEngine.Time.unscaledTime = 10f;
             if (host) TickEnemyForm(); else Deliver(FormRecord(11, 1, 3, 6));
-            Check(logs.Count == 1 && actor.GuidReads > 0 && enemyFormTraceLines == 512, "last default trace is still emitted: host=" + host);
+            Check(logs.Count == 1 && actor.GuidReads > 0 && enemyFormTraceLines == 512, "last verbose trace is still emitted: host=" + host);
             actor.GuidReads = 0;
             UnityEngine.Time.unscaledTime = 11f;
             if (host) TickEnemyForm(); else Deliver(FormRecord(11, 1, 3, 6));
             Check(actor.GuidReads == 0 && logs.Count == 1, "exhausted trace budget skips formatting: host=" + host);
             Check(host ? packets.Count == 2 : enemyFormApplied == 2, "exhausted trace budget preserves form traffic: host=" + host);
+            verboseLogs = false;
             enemyFormTraceMode = 1;
             UnityEngine.Time.unscaledTime = 12f;
             if (host) TickEnemyForm(); else Deliver(FormRecord(11, 1, 3, 6));

@@ -166,7 +166,7 @@ public class PlayerController
     public HealthHaver healthHaver=new HealthHaver();
     public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
     public Vector2 CenterPosition;
-    public bool IsGhost,IsInputOverridden,IsFalling,IsEthereal;
+    public bool IsGhost,IsInputOverridden,IsFalling,IsEthereal,IsDodgeRolling;
 }
 public class GameManager
 {
@@ -414,8 +414,10 @@ namespace EtgMultiplayer
             p=Setup(true,out item);
             Check(!p.ReplayMinorForTest(item.minor,new Vector2(31,2))&&item.minor.BreakCalls==0,
                 "generic break waits for the authored terminal sprite");
-            p.HandleKickableState(State(1,31,2));p.TickKickables(0.1f);
-            Check(item.minor.BrokenAt.x==31,"generic break arriving first uses authoritative final position");
+            p.HandleKickableState(State(1,31,2));
+            Check(p.ReplayMinorForTest(item.minor,new Vector2(31,2))&&item.minor.BrokenAt.x==31&&item.minor.BrokenAt.z==7,
+                "generic break arriving first uses authoritative final position");
+            p.TickKickables(0.1f);
             p.HandleKickableState(State(2,4,1));p.TickKickables(0.1f);
             Check(item.transform.position.x==31&&item.minor.BreakCalls==1,
                 "late rolling snapshot cannot move generic broken replica");
@@ -628,7 +630,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
-            try { RemoteCollisionTests();FuseTests();WireTests();RuntimeTests();BreakAnimationTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
+            try { RemoteCollisionTests();WireTests();RuntimeTests();FuseTests();BreakAnimationTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
             catch(Exception e) { Console.WriteLine(e.Message);return 1; }
         }
     }

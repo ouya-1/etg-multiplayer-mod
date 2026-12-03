@@ -291,7 +291,8 @@ namespace EtgMultiplayer
             st.guid = newGuid;
             st.floor = myFloor;
             st.wireId = (ushort)newEntityId;
-            st.hittable = !sessionStarted;
+            st.clientTerminal = pendingDeathDescriptors.ContainsKey(newEntityId);
+            st.hittable = !st.clientTerminal && !sessionStarted;
             st.prev = st.net = position;
             st.createdAt = Time.unscaledTime;
             st.visible = true;
@@ -324,6 +325,7 @@ namespace EtgMultiplayer
                 spawnGuid = EnemyGuidFromSpawnPacket(deferred);
             RememberDeadEnemyGuid(oldId, spawnGuid);
             pendingEnemySpawns.Remove(oldId);
+            NoteClientRoomClearTerminal(oldId, true);
             pendingToadieEvents.Remove(oldId);
             pendingEnemySpawnAt.Remove(oldId);
             pendingEnemyPoses.Remove(oldId);

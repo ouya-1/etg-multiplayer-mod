@@ -70,6 +70,7 @@ namespace EtgMultiplayer
         private long corpseClaimsBound;
         private readonly List<string> logs = new List<string>();
         private bool CanCreateEnemyDummies() { return canCreate; }
+        private bool RegisterGullOutroSource(int id, GameObject corpse) { return corpse.GetComponent<GatlingGullOutroDoer>() != null; }
         private void LogBoth(string s) { logs.Add(s); }
         private static int checks, failures;
         private static void Check(bool ok, string label)

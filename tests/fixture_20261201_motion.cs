@@ -92,7 +92,7 @@ public class ProjectileData { public float damage, speed; }
 public class tk2dBaseSprite : Component { }
 public class tk2dSprite : tk2dBaseSprite { public int spriteId; public Vector3 scale; public bool FlipX, FlipY; }
 public class CustomTrailRenderer { public float lifeTime; public bool emit; }
-public class ProjectileTrailRendererController { private bool isStopping; public CustomTrailRenderer customTrailRenderer; }
+public class ProjectileTrailRendererController { internal bool isStopping; public CustomTrailRenderer customTrailRenderer; }
 public class SpeculativeRigidbody
 {
     public bool CollideWithTileMap;
@@ -147,7 +147,10 @@ namespace EtgMultiplayer
         private int projectileSnapshotShapeRejected, projectileSnapshotsReceived, projectileTombstoneSkips, projectileLateCreateAttempted;
         private int shotHeaderRejected, shotFrameRejected, playerShotSnapshotsReceived, shotEndedLatchDrops;
         private int shotStaleSequenceDrops, shotDescriptionDrops, shotCapacityDrops, casingCalls;
-        private long playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotions;
+        private long playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotions, playerShotModelBounceReanchors;
+        private NetworkProjectile RentClientNetworkProjectile() { return new NetworkProjectile(); }
+        private PlayerShot AcquireTeammateShot(PlayerShotOwnerLease lease, int clockCalibration)
+        { return new PlayerShot { ownerLease = lease, frame = new NetworkProjectile() }; }
         private sealed class PlayerShotOwnerLease { public int slot, floor; public uint binding; }
         private PlayerShotOwnerLease localPlayerShotOwner;
         private uint playerShotSequence;
@@ -163,6 +166,9 @@ namespace EtgMultiplayer
             public PlayerShotProductionContext context;
             public bool ended;
             public bool modelLinear, modelCorrectionVisual, modelCorrectionAngle, modelCorrectionPosition;
+            public bool modelAllowsBounceReanchor;
+            public int modelBounceReanchorCount, modelWarmupsLeft;
+            public float modelLastReanchorAt;
             public float modelAnchorVx, modelAnchorVy;
             public PlayerShotSendDecision sendDecision;
             public float replayUntil;

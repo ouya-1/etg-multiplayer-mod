@@ -257,6 +257,7 @@ namespace EtgMultiplayer
             foreach (ShrineReplayEntry replay in pendingShrineReplays) replay.queued = false;
             pendingShrineReplays.Clear();
             shrineIndex.Clear();
+            shrineScanAgainAt = 0f;
             spentShrineRepeatAt.Clear();
             if (newRun || clearLedger)
             {
@@ -826,7 +827,7 @@ namespace EtgMultiplayer
 
         private ShrineReplayEntry RenewShrineReplay(ShrineReplayEntry entry)
         {
-            if (entry == null || entry.attempted || entry.done || entry.failed) return entry;
+            if (!ShrineReplayDue(entry)) return entry;
             if (ShrineLeaseCurrent(entry.lease)) return entry;
             ShrineLease renewed = CaptureShrineLease(entry.lease.owner);
             if (!ShrineSettlementIdentityCurrent(entry.lease, renewed)) return entry;
@@ -837,11 +838,27 @@ namespace EtgMultiplayer
 
         private void QueueShrineReplay(ShrineReplayEntry entry)
         {
-            if (entry == null || entry.queued || entry.attempted || entry.done || entry.failed
+            if (!ShrineReplayDue(entry) || entry.queued
                 || !ShrineLeaseCurrent(entry.lease) || pendingShrineReplays.Count >= ShrineReplayCapacity) return;
             entry.queued = true;
             pendingShrineReplays.Add(entry);
             shrineReplaysDeferred++;
+        }
+
+        private static bool ShrineReplayDue(ShrineReplayEntry entry)
+        {
+            return entry != null && !entry.attempted && !entry.done && !entry.failed
+                && Time.unscaledTime >= entry.nextAttemptAt && Time.unscaledTime - entry.queuedAt < ShrineReplayLifetime;
+        }
+
+        private static ShrineReplayEntry ReopenShrineReplay(ShrineReplayEntry entry)
+        {
+            if (!entry.attempted && !entry.done && !entry.failed && Time.unscaledTime - entry.queuedAt >= ShrineReplayLifetime)
+            {
+                entry.queuedAt = Time.unscaledTime;
+                entry.nextAttemptAt = entry.retryDelay = 0f;
+            }
+            return entry;
         }
 
         private void RefillShrineReplays()

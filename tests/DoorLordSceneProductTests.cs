@@ -61,7 +61,7 @@ namespace UnityEngine
             return GetComponentsInChildren<T>(true);
         }
     }
-    public class MonoBehaviour : Component { }
+    public class MonoBehaviour : Component { public bool enabled = true; }
     public class Renderer : Component { public bool enabled = true; }
     public class Transform : Component
     {
@@ -450,6 +450,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin : UnityEngine.MonoBehaviour
     {
+        private bool verboseLogs;
+        private void LogBoth(string text) { Console.WriteLine(text); }
         internal sealed class EnemyState
         {
             public AIActor actor;

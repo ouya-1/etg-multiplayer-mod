@@ -101,7 +101,8 @@ public class BraveBehaviour : UnityEngine.Object
 }
 public partial class DebrisObject : BraveBehaviour
 {
-    protected Vector3 m_currentPosition, m_startPosition, m_velocity, m_frameVelocity;
+    internal Vector3 m_currentPosition;
+    protected Vector3 m_startPosition, m_velocity, m_frameVelocity;
     protected float m_startingHeightOffGround;
     protected Transform m_transform;
     protected bool m_hasBeenTriggered = true, isStatic, isPitFalling, onGround, isFalling, doesDecay;
@@ -156,10 +157,11 @@ namespace EtgMultiplayer
         private void ResetNativeCorpseCapture() { nativeCorpseOwners.Clear(); }
         private void PruneNativeCorpseOwners() { }
         private void RegisterGullOutroReplica(int entity, GameObject corpse) { }
+        private void RegisterGullOutroSource(int entity, GameObject corpse) { }
         private void ClearGullOutro() { }
         private void LogBoth(string message) { }
-        private bool BroadcastWorldPacket(byte[] data) { packets.Add(data); return true; }
-        private byte[] WrapWorldPacket(byte[] data) { return data; }
+        private bool BroadcastWorldPacket(byte[] data) { packets.Add((byte[])data.Clone()); return true; }
+        private byte[] WrapWorldPacket(byte[] data) { return (byte[])data.Clone(); }
         private void SendTo(byte[] data, object peer) { packets.Add(data); }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private AIActor EnemyVfxDyingBodyFor(ushort entity)
@@ -183,12 +185,12 @@ namespace EtgMultiplayer
         }
         private void Deliver(ushort entity, float horizontal, float vertical)
         {
-            byte[] packet = NewCorpseStatePacket();
+            byte[] packet = new byte[8 + CorpseRecordSize];
             packet[6] = 1;
             Array.Copy(BitConverter.GetBytes(entity), 0, packet, 8, 2);
             Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(horizontal)), 0, packet, 10, 2);
             Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(vertical)), 0, packet, 12, 2);
-            HandleCorpseState(ResizeCorpsePacket(packet, 1));
+            HandleCorpseState(packet);
         }
         private static void ReceiveAndContinue(bool stationary, bool bodyMotion, bool collider)
         {
@@ -296,11 +298,14 @@ namespace EtgMultiplayer
                 }
                 GameObject.IdentityReads = 0;
                 plugin.TickCorpseSync(0f);
+                Check(GameObject.IdentityReads == 0 && plugin.packets.Count == 0,
+                    "registry stays idle before send deadline for " + count + " bound corpses");
+                plugin.TickCorpseSync(CorpseSendInterval);
                 long identityReads = GameObject.IdentityReads;
                 Console.WriteLine("SCAN count=" + count + " identityReads=" + identityReads + " oldTriangular=" + (count * (count + 1) / 2));
-                Check(identityReads <= 2 * count, "registry identity query cost is linear for " + count + " bound corpses");
-                Check(plugin.corpseBoundObjects.Count == count && plugin.corpseRemovals.Count == 0 && plugin.packets.Count == 0,
-                    "scan keeps all live bindings before send deadline");
+                Check(identityReads > 0 && identityReads <= 2 * count, "registry identity query cost is linear for " + count + " bound corpses");
+                Check(plugin.corpseBoundObjects.Count == count && plugin.corpseRemovals.Count == 0,
+                    "send tick keeps all live bindings");
             }
         }
         private static void RemovalAndReset()
@@ -311,22 +316,26 @@ namespace EtgMultiplayer
             GameObject unregistered = Corpse(0f, true, false, false);
             GameObject destroyed = Corpse(0f, true, false, false);
             plugin.Bind(0, live); plugin.Bind(1, unregistered); plugin.Bind(2, destroyed);
+            plugin.corpseLastSample[live.GetInstanceID()] = live.transform.position;
             StaticReferenceManager.AllCorpses.Add(live);
             StaticReferenceManager.AllCorpses.Add(live);
             StaticReferenceManager.AllCorpses.Add(null);
             StaticReferenceManager.AllCorpses.Add(destroyed);
             UnityEngine.Object.Destroy(destroyed);
             plugin.TickCorpseSync(0f);
+            Check(plugin.corpseBoundObjects.Count == 3 && plugin.packets.Count == 0, "retirement waits for the send tick");
+            plugin.TickCorpseSync(CorpseSendInterval);
             Check(plugin.corpseBoundObjects.Count == 1 && plugin.corpseObjectByEntity.ContainsKey(0), "duplicate and null registry rows preserve sole live binding");
-            Check(plugin.corpseRemovals.Count == 2 && plugin.corpseRemovals.Contains(1) && plugin.corpseRemovals.Contains(2),
-                "unregistered and destroyed corpses retire in the same tick before send deadline");
-            Check(plugin.corpseRemovalJournal.Count == 2 && plugin.packets.Count == 0, "removal queues retain original send timing and tombstones");
+            Check(plugin.corpseRemovalJournal.Count == 2 && !plugin.corpseObjectByEntity.ContainsKey(1)
+                && !plugin.corpseObjectByEntity.ContainsKey(2), "unregistered and destroyed corpses retire together");
+            Check(plugin.packets.Count == 1 && plugin.packets[0][4] == MsgCorpseRemove && plugin.packets[0][6] == 2,
+                "retirement sends both removals on the send tick");
             StaticReferenceManager.AllCorpses.Clear();
             plugin.TickCorpseSync(0f);
-            Check(plugin.corpseBoundObjects.Count == 0 && plugin.corpseRemovals.Count == 3, "next tick refreshes membership without stale live IDs");
             plugin.TickCorpseSync(CorpseSendInterval);
-            Check(plugin.packets.Count == 1 && plugin.packets[0][4] == MsgCorpseRemove && plugin.packets[0][6] == 3,
-                "existing removal batch emits at original cadence");
+            Check(plugin.corpseBoundObjects.Count == 0 && plugin.packets.Count == 2
+                && plugin.packets[1][4] == MsgCorpseRemove && plugin.packets[1][6] == 1,
+                "next send tick refreshes membership and removes the last corpse");
             Check(plugin.corpseRemovals.Count == 0 && plugin.corpseRemovalJournal.Count == 3, "sent removals retain replay journal");
             var replacement = Corpse(0f, true, false, false);
             StaticReferenceManager.AllCorpses.Add(replacement);
@@ -340,7 +349,7 @@ namespace EtgMultiplayer
                     membershipCleared &= ((HashSet<int>)field.GetValue(plugin)).Count == 0;
             Check(membershipCleared, "reset releases retained instance membership cache");
         }
-        private static void ClaimAndImmediateRemoval()
+        private static void ClaimAndRemovalCadence()
         {
             StaticReferenceManager.AllCorpses.Clear();
             var plugin = new EtgMultiplayerPlugin();
@@ -348,10 +357,13 @@ namespace EtgMultiplayer
             StaticReferenceManager.AllCorpses.Add(corpse);
             plugin.NoteCorpseClaim(9, corpse.transform.position);
             plugin.TickCorpseSync(0f);
-            Check(plugin.corpseClaimsBound == 1 && plugin.corpseObjectByEntity[9] == corpse, "claim and retirement scans coexist in one tick");
+            Check(plugin.corpseClaimsBound == 0, "fallback claim waits for the send tick");
+            plugin.TickCorpseSync(CorpseSendInterval);
+            Check(plugin.corpseClaimsBound == 1 && plugin.corpseObjectByEntity[9] == corpse, "fallback claim binds on the send tick");
             StaticReferenceManager.AllCorpses.Clear();
-            plugin.TickCorpseSync(0f);
-            Check(!plugin.corpseObjectByEntity.ContainsKey(9) && plugin.corpseRemovals.Contains(9), "newly bound corpse can retire on the very next tick");
+            plugin.TickCorpseSync(CorpseSendInterval);
+            Check(!plugin.corpseObjectByEntity.ContainsKey(9) && plugin.packets.Count == 2
+                && plugin.packets[1][4] == MsgCorpseRemove, "newly bound corpse can retire on the next send tick");
         }
         private static void AccumulateSmallMotion(bool dyingBody)
         {
@@ -457,6 +469,18 @@ namespace EtgMultiplayer
                 && ValidReceiverCorpsePacket(removeHost.packets[1])
                 && ValidReceiverCorpsePacket(removeHost.packets[2]),
                 "300 corpse removals split into 120+120+60 valid packets without byte truncation");
+            ushort expected = 1;
+            foreach (byte[] packet in removeHost.packets)
+                for (int index = 0; index < packet[6]; index++)
+                    Check(BitConverter.ToUInt16(packet, 8 + 2 * index) == expected++, "removal id retained until consumption");
+            Check(removeHost.SendCorpseKick(72, new Vector2(-4.3f, 6.7f))
+                && removeHost.SendCorpseKick(73, new Vector2(2.2f, -7.9f)), "both kicks are sent");
+            byte[] firstKick = removeHost.packets[3], secondKick = removeHost.packets[4];
+            Check(firstKick.Length == 14 && secondKick.Length == 14 && firstKick[4] == MsgCorpseKick
+                && BitConverter.ToUInt16(firstKick, 8) == 72 && BitConverter.ToInt16(firstKick, 10) == -43
+                && BitConverter.ToInt16(firstKick, 12) == 67 && BitConverter.ToUInt16(secondKick, 8) == 73
+                && BitConverter.ToInt16(secondKick, 10) == 22 && BitConverter.ToInt16(secondKick, 12) == -79,
+                "kick writer preserves signed velocity and previously sent bytes");
             Console.WriteLine("CORPSE_CAPS stateMax=" + CorpseMaxRecordsPerPacket + " removeMax=" + CorpseRemovalMaxPerPacket);
         }
         private static void Run(string name, Action action)
@@ -480,7 +504,7 @@ namespace EtgMultiplayer
             Run("plain and dying body", OtherReceivePaths);
             Run("scan cost", ScanCost);
             Run("retirement and reset", RemovalAndReset);
-            Run("claim and immediate removal", ClaimAndImmediateRemoval);
+            Run("claim and removal cadence", ClaimAndRemovalCadence);
             Run("slow dying body position stream", delegate { AccumulateSmallMotion(true); });
             Run("slow corpse position stream", delegate { AccumulateSmallMotion(false); });
             Run("packet record caps", PacketRecordCaps);

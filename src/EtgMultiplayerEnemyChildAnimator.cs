@@ -25,6 +25,7 @@ namespace EtgMultiplayer
         private const float EnemyChildPendingSeconds = 1.5f;
         private const int EnemyChildPendingMax = 256;
         private const float EnemyChildSummarySeconds = 10f;
+        private static readonly int EnemyChildEmissivePowerId = Shader.PropertyToID("_EmissivePower");
         private static int enemyChildObserveFrames;
 
         // 已有专用子动画通道的 GUID：保留原通道，不进通用表。
@@ -60,6 +61,11 @@ namespace EtgMultiplayer
             public int sentFrame;
             public uint clipHash;
             public ushort clipIndex;
+            public tk2dSpriteAnimationClip lastClip;
+            public tk2dSpriteAnimationClip[] lastClips;
+            public string lastClipName;
+            public uint lastClipHash;
+            public ushort lastClipIndex;
             public float clipFps;
             public float height, emissivePower;
             public Material emissiveMaterial, emissiveBaseline;
@@ -101,6 +107,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<string, EnemyChildSlotTable> enemyChildTables =
             new Dictionary<string, EnemyChildSlotTable>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<ushort, EnemyChildEntity> enemyChildEntities = new Dictionary<ushort, EnemyChildEntity>();
+        private readonly HashSet<ushort> hostEnemyChildAnimatorCandidates = new HashSet<ushort>();
         private readonly List<ushort> enemyChildStale = new List<ushort>();
         private readonly Dictionary<int, EnemyChildPending> enemyChildPending = new Dictionary<int, EnemyChildPending>();
         private readonly List<int> enemyChildPendingKeys = new List<int>();
@@ -352,6 +359,14 @@ namespace EtgMultiplayer
 
         // ---- 主机：采样与发送 ----------------------------------------------------------------------
 
+        private void TrackHostEnemyChildAnimator(ushort id, string guid)
+        {
+            EnemyChildSlotTable table;
+            if (!String.IsNullOrEmpty(guid) && (!enemyChildTables.TryGetValue(guid, out table)
+                || table.paths.Length > 0 || EnemyChildTableRetry(table)))
+                hostEnemyChildAnimatorCandidates.Add(id);
+        }
+
         private void TickEnemyChildAnimator()
         {
             if (!hosting || !sessionStarted)
@@ -360,20 +375,24 @@ namespace EtgMultiplayer
                 return;
             }
             int frame = Time.frameCount;
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            enemyChildStale.Clear();
+            foreach (ushort id in hostEnemyChildAnimatorCandidates)
             {
-                EnemyState state = pair.Value;
-                if (state == null || state.actor == null || pair.Key < 0 || pair.Key > ushort.MaxValue) continue;
-                if (state.floor != hostFloorCounter) continue;
-                SampleEnemyChild((ushort)pair.Key, state.actor, state.guid, false, frame);
+                EnemyState state;
+                if (enemyStates.TryGetValue(id, out state))
+                {
+                    if (state == null || state.floor != hostFloorCounter) continue;
+                    if (state.actor == null || !SampleEnemyChild(id, state.actor, state.guid, false, frame))
+                        enemyChildStale.Add(id);
+                }
+                else
+                {
+                    AIActor actor = EnemyVfxDyingBodyFor(id);
+                    if (actor == null || !SampleEnemyChild(id, actor, actor.EnemyGuid, true, frame))
+                        enemyChildStale.Add(id);
+                }
             }
-            float now = BraveTime.ScaledTimeSinceStartup;
-            foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
-            {
-                if (pair.Value == null || pair.Value.actor == null || now > pair.Value.until) continue;
-                if (enemyStates.ContainsKey(pair.Key)) continue;
-                SampleEnemyChild(pair.Key, pair.Value.actor, pair.Value.actor.EnemyGuid, true, frame);
-            }
+            for (int i = 0; i < enemyChildStale.Count; i++) hostEnemyChildAnimatorCandidates.Remove(enemyChildStale[i]);
             FlushEnemyChildAnimator(frame);
             enemyChildStale.Clear();
             foreach (KeyValuePair<ushort, EnemyChildEntity> pair in enemyChildEntities)
@@ -383,12 +402,12 @@ namespace EtgMultiplayer
             LogEnemyChildSummary();
         }
 
-        private void SampleEnemyChild(ushort id, AIActor actor, string guid, bool dying, int frame)
+        private bool SampleEnemyChild(ushort id, AIActor actor, string guid, bool dying, int frame)
         {
             EnemyChildEntity entity = EnemyChildEntityFor(id, actor, guid);
-            if (entity == null) return;
+            if (entity == null) return false;
             entity.seenFrame = frame;
-            if (entity.table.excluded != null || entity.slots.Length == 0) return;
+            if (entity.slots.Length == 0) return EnemyChildTableRetry(entity.table);
             for (int i = 0; i < entity.slots.Length; i++)
             {
                 if (!BindEnemyChildSlot(entity, i)) continue;
@@ -433,7 +452,7 @@ namespace EtgMultiplayer
                 if (!key && !(moved && since >= EnemyChildTransformFrames) && since < EnemyChildHeartbeatFrames)
                     continue;
                 if (enemyChildQueued >= EnemyChildAnimatorWire.MaxRecords) FlushEnemyChildAnimator(frame);
-                if (enemyChildQueued >= EnemyChildAnimatorWire.MaxRecords) return;
+                if (enemyChildQueued >= EnemyChildAnimatorWire.MaxRecords) return true;
                 enemyChildSeq++;
                 if (enemyChildSeq == 0u) enemyChildSeq = 1u;
                 record.id = id;
@@ -446,6 +465,7 @@ namespace EtgMultiplayer
                 enemyChildBatchClip[enemyChildQueued] = clipName;
                 enemyChildQueued++;
             }
+            return true;
         }
 
         private static void ReadEnemyChildSlot(EnemyChildSlot slot, bool dying,
@@ -459,11 +479,21 @@ namespace EtgMultiplayer
             {
                 flags |= EnemyChildAnimatorWire.HasClip;
                 clipName = clip.name;
-                record.clipHash = EnemyChildAnimatorWire.HashText(clip.name);
+                var library = animator.Library;
+                tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
+                if (!ReferenceEquals(slot.lastClip, clip) || !ReferenceEquals(slot.lastClips, clips)
+                    || slot.lastClipName != clipName)
+                {
+                    int index = clips != null ? Array.IndexOf(clips, clip) : -1;
+                    slot.lastClip = clip;
+                    slot.lastClips = clips;
+                    slot.lastClipName = clipName;
+                    slot.lastClipHash = EnemyChildAnimatorWire.HashText(clipName);
+                    slot.lastClipIndex = (ushort)Mathf.Clamp(index, 0, ushort.MaxValue);
+                }
+                record.clipHash = slot.lastClipHash;
+                record.clipIndex = slot.lastClipIndex;
                 record.clipFps = animator.ClipFps;
-                int index = animator.Library != null && animator.Library.clips != null
-                    ? Array.IndexOf(animator.Library.clips, clip) : -1;
-                record.clipIndex = (ushort)Mathf.Clamp(index, 0, ushort.MaxValue);
                 record.frame = (byte)Mathf.Clamp(EnemyChildPlayback.ReadFrame(animator), 0, Mathf.Min(clip.frames.Length - 1, 255));
                 if (animator.enabled && animator.gameObject.activeInHierarchy && animator.Playing && !animator.Paused
                     && !(clip.frames.Length == 1 && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once))
@@ -474,9 +504,9 @@ namespace EtgMultiplayer
             Renderer renderer = sprite.renderer;
             record.height = sprite.HeightOffGround;
             Material material = renderer != null ? renderer.sharedMaterial : null;
-            if (material != null && material.HasProperty("_EmissivePower"))
+            if (material != null && material.HasProperty(EnemyChildEmissivePowerId))
             {
-                record.emissivePower = material.GetFloat("_EmissivePower");
+                record.emissivePower = material.GetFloat(EnemyChildEmissivePowerId);
                 if (sprite.usesOverrideMaterial) flags |= EnemyChildAnimatorWire.EmissiveOverride;
             }
             if (renderer != null && renderer.enabled && sprite.gameObject.activeInHierarchy)
@@ -652,8 +682,8 @@ namespace EtgMultiplayer
                     ReleaseEnemyChildMaterial(slot);
                 Material material = sprite.renderer != null ? sprite.renderer.sharedMaterial : null;
                 bool emissiveOverride = (record.flags & EnemyChildAnimatorWire.EmissiveOverride) != 0;
-                if (material != null && material.HasProperty("_EmissivePower")
-                    && (material.GetFloat("_EmissivePower") != record.emissivePower
+                if (material != null && material.HasProperty(EnemyChildEmissivePowerId)
+                    && (material.GetFloat(EnemyChildEmissivePowerId) != record.emissivePower
                         || (emissiveOverride && !sprite.usesOverrideMaterial)))
                 {
                     if (slot.emissiveMaterial == null)
@@ -664,7 +694,7 @@ namespace EtgMultiplayer
                         sprite.renderer.sharedMaterial = slot.emissiveMaterial;
                     }
                     if (emissiveOverride) sprite.usesOverrideMaterial = true;
-                    slot.emissiveMaterial.SetFloat("_EmissivePower", record.emissivePower);
+                    slot.emissiveMaterial.SetFloat(EnemyChildEmissivePowerId, record.emissivePower);
                 }
                 bool visible = (record.flags & EnemyChildAnimatorWire.Visible) != 0;
                 ApplyEnemyChildVisibility(record.id, actor, sprite.renderer, visible);
@@ -818,6 +848,7 @@ namespace EtgMultiplayer
         {
             foreach (EnemyChildEntity entity in enemyChildEntities.Values) ForgetEnemyChildEntity(entity);
             enemyChildEntities.Clear();
+            hostEnemyChildAnimatorCandidates.Clear();
             enemyChildReplicaAnimators.Clear();
             enemyChildPresentedSprites.Clear();
             enemyChildTables.Clear();

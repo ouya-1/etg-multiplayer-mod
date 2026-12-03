@@ -56,7 +56,9 @@ $exe = Join-Path $run 'CorpseMotionTests.exe'
 $compileArgs = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', ('/out:' + $exe),
     ('/reference:' + (Join-Path (Split-Path -Parent $compiler) 'System.dll')),
     ('/reference:' + (Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')),
-    (Join-Path $SourceDirectory 'EtgMultiplayerCorpses.cs'), $nativeSlice, (Join-Path $PSScriptRoot 'CorpseMotionTests.cs'))
+    (Join-Path $SourceDirectory 'EtgMultiplayerCorpses.cs'),
+    (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs'), $nativeSlice,
+    (Join-Path $PSScriptRoot 'CorpseMotionTests.cs'))
 $compileOutput = @(& $compiler @compileArgs 2>&1 | ForEach-Object { [string]$_ })
 $compileExit = $LASTEXITCODE
 $compileOutput | Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM

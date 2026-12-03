@@ -17,6 +17,9 @@ namespace HarmonyLib
 
     public static class AccessTools
     {
+        public static FieldInfo Field(Type type, string name)
+        { return type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static); }
+
         public static MethodInfo Method(Type type, string name, Type[] types = null)
         {
             BindingFlags search = BindingFlags.Public | BindingFlags.NonPublic
@@ -77,17 +80,20 @@ public class GoopDefinition
     }
 }
 
-public class GoopCell
-{
-    public float remainingLifespan;
-}
+public class GoopCell : DeadlyDeadlyGoopManager.GoopPositionData { }
 
 public class DeadlyDeadlyGoopManager
 {
+    public class GoopPositionData : GoopObservedAddFixtureCell { }
     public const float GOOP_GRID_SIZE = 1f;
     public static DeadlyDeadlyGoopManager Current;
     public GoopDefinition goopDefinition = new GoopDefinition();
-    public readonly Dictionary<IntVector2, GoopCell> cells = new Dictionary<IntVector2, GoopCell>();
+    private static int nextId;
+    private readonly int id = ++nextId;
+    private readonly Dictionary<IntVector2, GoopCell> m_goopedCells = new Dictionary<IntVector2, GoopCell>();
+    public Dictionary<IntVector2, GoopCell> cells { get { return m_goopedCells; } }
+    public bool rejectAdds;
+    public int GetInstanceID() { return id; }
 
     public void TimedAddGoopRect(Vector2 min, Vector2 max, float duration)
     {
@@ -151,15 +157,45 @@ public class DeadlyDeadlyGoopManager
 
     public void AddGoopedPosition(IntVector2 cell, float fraction, bool suppress, int source, int frame)
     {
+#if GOOP_OBSERVED_ADD
+        EtgMultiplayerPlugin.GoopAddObservation observation;
+        EtgMultiplayerPlugin.GoopAddPositionPrefix(this, out observation);
+#elif GOOP_ADD_STATE
+        bool existed;
+        EtgMultiplayerPlugin.GoopAddPositionPrefix(this, cell, out existed);
+#else
         EtgMultiplayerPlugin.GoopAddPositionPrefix();
+#endif
         try
         {
-            cells[cell] = new GoopCell {
-                remainingLifespan = goopDefinition.GetLifespan(fraction) };
+            if (rejectAdds) return;
+            GoopCell existing;
+            if (cells.TryGetValue(cell, out existing))
+            {
+#if GOOP_OBSERVED_ADD
+                EtgMultiplayerPlugin.GoopObserveAddRefresh(existing);
+#endif
+                existing.remainingLifespan = Math.Max(existing.remainingLifespan, goopDefinition.GetLifespan(fraction));
+                existing.lifespanOverridden = true;
+                existing.lastSourceID = source;
+            }
+            else
+            {
+                cells[cell] = new GoopCell { remainingLifespan = goopDefinition.GetLifespan(fraction), lastSourceID = source };
+#if GOOP_OBSERVED_ADD
+                EtgMultiplayerPlugin.GoopObserveAddCreation();
+#endif
+            }
         }
         finally
         {
+#if GOOP_OBSERVED_ADD
+            EtgMultiplayerPlugin.GoopAddPositionPostfix(this, cell, fraction, suppress, source, frame, observation);
+#elif GOOP_ADD_STATE
+            EtgMultiplayerPlugin.GoopAddPositionPostfix(this, cell, fraction, suppress, source, frame, existed);
+#else
             EtgMultiplayerPlugin.GoopAddPositionPostfix(this, cell, fraction, suppress, source, frame);
+#endif
         }
     }
 }
@@ -194,6 +230,7 @@ internal class GoopTimedRectTests
         EtgMultiplayerPlugin.TimedRectCases();
         EtgMultiplayerPlugin.AuthorityCases();
         EtgMultiplayerPlugin.ScopeCases();
+        EtgMultiplayerPlugin.RefreshAndRefusalCases();
         Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
             + " nativeUnityExecution=false");
         return failures == 0 ? 0 : 1;
@@ -222,6 +259,16 @@ namespace EtgMultiplayer
             goopNativeCellAdds, goopNativeCellAddPointsCalls;
         private int goopCellReplayGuard;
         private bool goopAddPointsAuthority;
+#if GOOP_PRIMITIVE_MUTATION && !GOOP_OBSERVED_ADD
+        private sealed class FixtureLens { public bool supported = true; }
+        private static readonly FixtureLens goopLens = new FixtureLens();
+        private bool GoopNativeCellState(DeadlyDeadlyGoopManager manager, IntVector2 cell, out bool exists, out bool onFire)
+        {
+            exists = manager != null && manager.cells.ContainsKey(cell);
+            onFire = false;
+            return goopLens.supported && manager != null;
+        }
+#endif
         private readonly List<string> log = new List<string>();
         private void LogBoth(string text) { log.Add(text); }
 
@@ -257,19 +304,13 @@ namespace EtgMultiplayer
             if (op == GoopWire.OpAddCell) plugin.goopCellPublishedAdd++;
         }
 
-        public static void GoopRectPostfix(DeadlyDeadlyGoopManager __instance, Vector2 min, Vector2 max)
-        {
-            GoopPrimitiveExit();
-            EtgMultiplayerPlugin plugin = Instance;
-            if (!GoopPublishAllowed(plugin, __instance)) return;
-            GoopRecord(plugin, __instance, GoopWire.OpRect, min.x, min.y, max.x, max.y, 0f,
-                GoopWire.SourceCauseNone, false);
-        }
-
         private static EtgMultiplayerPlugin Host(bool hosting)
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             Instance = plugin;
+#if GOOP_OBSERVED_ADD
+            EnableFixtureGoopObservation();
+#endif
             plugin.sessionStarted = true;
             plugin.hosting = hosting;
             Time.unscaledTime = 10f;
@@ -507,6 +548,42 @@ namespace EtgMultiplayer
             manager.AddGoopedPosition(new IntVector2(21, 20));
             Check(Instance.goopCellPublishedAdd == 1 && Instance.goopCellNestedAddPos == 1,
                 "out-of-scope-add-is-not-published");
+        }
+
+        internal static void RefreshAndRefusalCases()
+        {
+#if GOOP_ADD_STATE || GOOP_OBSERVED_ADD
+            EtgMultiplayerPlugin plugin = Host(true);
+            DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Current;
+            var points = new List<Vector2> { new Vector2(9f, 9f) };
+            manager.AddGoopPoints(points);
+            manager.AddGoopPoints(points);
+            manager.cells[new IntVector2(9, 9)].remainingLifespan = 2f;
+            manager.AddGoopPoints(points);
+            Check(Count(GoopWire.OpAddCell) == 2, "first repeat is published but subsequent same-frame refresh is throttled");
+            Time.unscaledTime += 0.10f;
+            manager.cells[new IntVector2(9, 9)].remainingLifespan = 2f;
+            manager.AddGoopPoints(points);
+            Check(Count(GoopWire.OpAddCell) == 2, "refresh remains throttled before the cooldown");
+            new DeadlyDeadlyGoopManager().AddGoopPoints(points);
+            Check(Count(GoopWire.OpAddCell) == 3, "refresh identity is scoped by manager");
+            Time.unscaledTime += 0.10f;
+            manager.cells[new IntVector2(9, 9)].remainingLifespan = 2f;
+            manager.AddGoopPoints(points);
+            Check(Count(GoopWire.OpAddCell) == 4, "expired refresh time allows the next native refresh");
+#if GOOP_PRIMITIVE_MUTATION
+            plugin.goopBatch.Clear();
+            manager.rejectAdds = true;
+            manager.AddGoopPoints(new List<Vector2> { new Vector2(20f, 20f) });
+            manager.AddGoopRect(new Vector2(20f, 20f), new Vector2(22f, 22f));
+            Check(plugin.goopBatch.Count == 0 && plugin.goopPrimitiveDepth == 0 && plugin.goopAddPositionDepth == 0,
+                "refused empty beam and rectangle produce no wire operations and balance depth");
+            manager.rejectAdds = false;
+            manager.AddGoopRect(new Vector2(20f, 20f), new Vector2(22f, 22f));
+            Check(Count(GoopWire.OpRect) == 1 && Count(GoopWire.OpAddCell) == 0,
+                "valid rectangle after refusal is not swallowed or double-stamped");
+#endif
+#endif
         }
 
     }

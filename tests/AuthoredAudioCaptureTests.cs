@@ -259,9 +259,6 @@ public class ZeldaChargeBehavior : BasicAttackBehavior
     }
 }
 public partial class DashBehavior : BasicAttackBehavior { }
-// #257 lane 257-a1: reflection-only shapes the #220 gun/duck installer resolves at install
-// time. CurrentOwner/PickupObjectId/CurrentGun/PrimaryPlayer/Instance mirror the real members;
-// no Unity behaviour is simulated beyond what the capture/playback partials read.
 public class Gun : UnityEngine.MonoBehaviour
 {
     public int PickupObjectId;
@@ -269,11 +266,12 @@ public class Gun : UnityEngine.MonoBehaviour
 }
 public class PlayerController : UnityEngine.MonoBehaviour
 {
-    public UnityEngine.Object CurrentGun;
+    public Gun CurrentGun;
 }
 public class GameManager : UnityEngine.MonoBehaviour
 {
     public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
 }
 public static partial class AkSoundEngine
@@ -301,6 +299,8 @@ namespace EtgMultiplayer
         private bool sessionStarted = true, IsClient, hosting = true;
         private uint sessionEpoch = 7;
         private int hostFloorCounter = 2;
+        private int myFloor = 2;
+        private byte mySlot;
         private Guid wireSessionId = Guid.NewGuid();
         public int enableCalls;
         public Action duringEnable;
@@ -318,7 +318,23 @@ namespace EtgMultiplayer
             public string guid;
             public object authoredAudioLease = new object();
         }
-        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private sealed class FixtureEnemyRoster : Dictionary<int, EnemyState>
+        {
+            public int lookups, enumerations;
+
+            public new bool TryGetValue(int id, out EnemyState state)
+            {
+                lookups++;
+                return base.TryGetValue(id, out state);
+            }
+
+            public new Dictionary<int, EnemyState>.Enumerator GetEnumerator()
+            {
+                enumerations++;
+                return base.GetEnumerator();
+            }
+        }
+        private readonly FixtureEnemyRoster enemyStates = new FixtureEnemyRoster();
         private sealed class EnemyChildSlotTable { public string[] paths; }
         private EnemyChildSlotTable EnemyChildTableFor(string guid)
         {
@@ -330,9 +346,9 @@ namespace EtgMultiplayer
         {
             return child.parent == root ? child.gameObject.name + "#0" : null;
         }
-        public void FixtureEnemy(int id, AIActor actor, int floor)
+        public void FixtureEnemy(int id, AIActor actor, int floor, string guid = null)
         {
-            enemyStates[id] = new EnemyState { actor = actor, floor = floor, guid = "resource_" + id };
+            enemyStates[id] = new EnemyState { actor = actor, floor = floor, guid = guid ?? "resource_" + id };
         }
         public void FixtureRemoveEnemy(int id) { enemyStates.Remove(id); }
     }

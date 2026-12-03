@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -Path "$PSHOME/Microsoft.CodeAnalysis.dll"
 Add-Type -Path "$PSHOME/Microsoft.CodeAnalysis.CSharp.dll"
 $wanted = [ordered]@{
-    'EtgMultiplayerEnemyViews.cs' = @('MsgPlayerViewport','PlayerViewportSize','BuildPlayerViewport','IsCompletePlayerViewport')
+    'EtgMultiplayerEnemyViews.cs' = @('MsgPlayerViewport','PlayerViewportSize','BuildPlayerViewport','IsCompletePlayerViewport',
+        'PlayerViewport','HandlePlayerViewport')
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId','ProtocolRevision')
     'EtgMultiplayerMod.cs' = @('Magic','MaxPeers')
 }
@@ -34,8 +35,24 @@ if ($parts -match 'IsCompletePlayerViewportSlice\(') {
 }
 $fixture = @'
 namespace EtgMultiplayer {
-public static class ViewportReportChecks {
-    struct Rect { public float xMin,yMin,xMax,yMax; }
+public sealed class ViewportReportChecks {
+    struct Rect {
+        public float xMin,yMin,xMax,yMax;
+        public static Rect MinMaxRect(float x0,float y0,float x1,float y1) {
+            return new Rect {xMin=x0,yMin=y0,xMax=x1,yMax=y1};
+        }
+    }
+    static class Time { public static float unscaledTime; }
+    sealed class Peer {
+        public bool recoveryRequired, hostResumeRequired;
+        public byte assignedSlot;
+        public Guid processIdentity;
+        public PlayerViewport viewport;
+    }
+    int hostFloorCounter = 1, rejections;
+    uint sessionEpoch = 1;
+    long playerViewportAccepted;
+    void ViewportRejected(string reason, Peer peer, byte[] packet) { rejections++; }
     /*PRODUCT*/
     static void Check(bool condition,string name) { if(!condition) throw new Exception(name); }
     static readonly Guid process=new Guid("d79c5103-12ff-89aa-83ab-541029ef06d4");
@@ -48,6 +65,37 @@ public static class ViewportReportChecks {
         float[] expected={x0,y0,x1,y1};
         for(int i=0;i<4;i++) Check(BitConverter.ToInt32(packet,28+4*i)==BitConverter.SingleToInt32Bits(expected[i]),"coordinate field "+i);
         Check(IsCompletePlayerViewport(packet)==valid,"rectangle "+x0+","+y0+","+x1+","+y1);
+    }
+    static void Receive(Rect bounds) {
+        var receiver = new ViewportReportChecks();
+        var peer = new Peer { assignedSlot=1, processIdentity=process };
+        Time.unscaledTime=2f;
+        receiver.HandlePlayerViewport(BuildPlayerViewport(1,process,5,bounds),peer);
+        PlayerViewport prior=peer.viewport;
+        Time.unscaledTime=3f;
+        var moved=Rect.MinMaxRect(2,3,20,30);
+        byte[] next=BuildPlayerViewport(1,process,6,moved);
+        receiver.HandlePlayerViewport(next,peer);
+        Array.Clear(next,0,next.Length);
+        Check(prior.sequence==5 && prior.receivedAt==2f && prior.bounds.xMin==1f
+            && peer.viewport.sequence==6 && peer.viewport.receivedAt==3f && peer.viewport.bounds.xMin==2f,
+            "accepted view owns a value independent of prior snapshots and receive bytes");
+        receiver.HandlePlayerViewport(BuildPlayerViewport(1,process,5,bounds),peer);
+        peer.recoveryRequired=true;
+        receiver.HandlePlayerViewport(BuildPlayerViewport(1,process,7,bounds),peer);
+        peer.recoveryRequired=false; peer.hostResumeRequired=true;
+        receiver.HandlePlayerViewport(BuildPlayerViewport(1,process,7,bounds),peer);
+        peer.hostResumeRequired=false;
+        receiver.HandlePlayerViewport(BuildPlayerViewport(2,process,7,bounds),peer);
+        receiver.HandlePlayerViewport(BuildPlayerViewport(1,Guid.NewGuid(),7,bounds),peer);
+        Check(receiver.playerViewportAccepted==2 && peer.viewport.sequence==6 && receiver.rejections==4,
+            "stale, recovery, slot and process gates preserve the accepted view");
+        receiver.hostFloorCounter++;
+        receiver.HandlePlayerViewport(BuildPlayerViewport(1,process,1,bounds),peer);
+        Check(peer.viewport.sequence==1 && peer.viewport.floor==2,"new floor accepts a fresh sequence");
+        receiver.sessionEpoch++;
+        receiver.HandlePlayerViewport(BuildPlayerViewport(1,process,0,bounds),peer);
+        Check(peer.viewport.sequence==0 && peer.viewport.epoch==2,"new epoch accepts a fresh sequence");
     }
     public static void Run() {
         Shape(-11.125f,-6.5f,12.875f,5.5f,true);
@@ -71,6 +119,7 @@ public static class ViewportReportChecks {
         byte[] truncated=new byte[43], extended=new byte[45];
         Array.Copy(packet,truncated,truncated.Length); Array.Copy(packet,extended,packet.Length);
         Check(!IsCompletePlayerViewport(truncated) && !IsCompletePlayerViewport(extended),"exact size");
+        Receive(bounds);
         const int n=2048;
         for(int i=0;i<512;i++) {packetSink=BuildPlayerViewport(1,process,(uint)i,bounds);IsCompletePlayerViewport(packet);}
         long start=GC.GetAllocatedBytesForCurrentThread();
@@ -87,6 +136,6 @@ public static class ViewportReportChecks {
     }
 }}
 '@
-Add-Type -TypeDefinition ($wire + "`n" + $fixture.Replace('/*PRODUCT*/',($parts -join "`n")))
+Add-Type -TypeDefinition ($wire + "`n" + $fixture.Replace('/*PRODUCT*/',($parts -join "`n"))) -CompilerOptions '/langversion:5'
 [EtgMultiplayer.ViewportReportChecks]::Run()
-'VIEWPORT_REPORT PASS (wire only; no Unity camera, network, or frame-time measurement)'
+'VIEWPORT_REPORT PASS (wire and receive state; no Unity camera, network, or frame-time measurement)'

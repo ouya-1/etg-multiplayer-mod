@@ -146,8 +146,7 @@ namespace EtgMultiplayer
         private void InstallLifecycleHooks(Harmony harmony)
         {
             InstallGhostEquipmentHooks(harmony);
-            harmony.Patch(AccessTools.EnumeratorMoveNext(NativeHeroSacrifice),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HeroSacrificeTranspiler"));
+            PatchCoopIterator(harmony, NativeHeroSacrifice, "<HandleDeath_CR>c__IteratorE", "HeroSacrificeTranspiler");
             InstallGunSoulResetHooks(harmony);
             InstallGunSoulRecoveryHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamageDirectional"),
@@ -171,8 +170,7 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopQuickRestartPrefix")));
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandleCloneItem"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NetworkClonePrefix"));
-            harmony.Patch(AccessTools.EnumeratorMoveNext(NativeCloneEffect),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NetworkCloneTranspiler"));
+            PatchCoopIterator(harmony, NativeCloneEffect, "<HandleCloneEffect>c__Iterator6", "NetworkCloneTranspiler");
             MethodInfo victory = AccessTools.Method(typeof(AmmonomiconController), "OpenAmmonomicon",
                 new Type[] { typeof(bool), typeof(bool) });
             if (victory == null) throw new MissingMethodException("AmmonomiconController.OpenAmmonomicon(bool,bool)");
@@ -219,9 +217,21 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostCameraTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(PlayerSpaceshipController), "FireProjectiles"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostShipFirePrefix"));
-            harmony.Patch(AccessTools.Method(AccessTools.Inner(typeof(PlayerController), "<PitRespawn>c__Iterator13"), "MoveNext"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostPitRespawnTranspiler"));
+            PatchCoopIterator(harmony, AccessTools.Method(typeof(PlayerController), "PitRespawn", new[] { typeof(Vector2) }),
+                "<PitRespawn>c__Iterator13", "GhostPitRespawnTranspiler");
             LogBoth("Cooperative downing, rescue, victory settlement and native restart hooks applied.");
+        }
+
+        private void PatchCoopIterator(Harmony harmony, MethodInfo iterator, string legacyType, string transpiler)
+        {
+            try
+            {
+                MethodInfo moveNext = (iterator == null ? null : AccessTools.EnumeratorMoveNext(iterator))
+                    ?? AccessTools.Method(AccessTools.Inner(typeof(PlayerController), legacyType), "MoveNext");
+                if (moveNext == null) throw new MissingMethodException(legacyType, "MoveNext");
+                harmony.Patch(moveNext, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), transpiler));
+            }
+            catch (Exception error) { LogBoth("Coop iterator hook failed: " + transpiler + " " + error.Message); }
         }
 
         public static void CoopBossHealthSanityPostfix(HealthHaver __instance, ref bool __result)

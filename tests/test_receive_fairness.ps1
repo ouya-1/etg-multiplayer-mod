@@ -8,7 +8,7 @@ $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $out = Join-Path $project ('build/receive-fairness-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
 $members = @{
-    'EtgMultiplayerMod.cs' = @('PumpReceive','InnerTypeOf','IsBudgetExemptDatagram',
+    'EtgMultiplayerMod.cs' = @('PumpReceive','?CountReceiveHardStop','InnerTypeOf','IsBudgetExemptDatagram',
         'SteamInboundStillAuthorized','PacketReceivedTicks','DropDeferredPacketsFrom',
         'DeferredDatagram','deferredDatagrams',
         'AuthorizeReceivedDatagram','ClearDeferredDatagrams',

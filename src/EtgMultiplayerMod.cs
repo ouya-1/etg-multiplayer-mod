@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.388.3";
+        public const string PluginVersion = "0.388.7";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -874,10 +874,6 @@ namespace EtgMultiplayer
         private readonly List<int> scratchRemoveIds = new List<int>();
         private readonly List<int> scratchBossDeathIds = new List<int>();
         private readonly List<int> scratchDisplacerImageIds = new List<int>();
-        // TickEnemySync's deferred-spawn pass runs every frame on the client; it
-        // used to copy the whole pending-spawn map before looking at its first
-        // four entries.
-        private readonly List<int> scratchPendingEnemySpawnIds = new List<int>();
         // R81：主机把"已经变成同伴的存量登记"静默退役的次数（无死亡描述符/掉落/统计）。
         private long companionReplicaRetired;
         // R81：客户端收到 0x04 静默退役后收掉复制体的次数。
@@ -1035,10 +1031,15 @@ namespace EtgMultiplayer
             public byte wizardSpinPhase;
             public bool wizardSpinCharmed;
             public AIBeamShooter[] hostBeamHoldShooters;
+            public bool hasCapturedBeam;
             public AIActor actor;
+            public AIActor formActor;
+            public byte formAdapter;
+            public object formSource;
             public NetworkEnemyReplica replica;
             public object authoredAudioLease = new object();
             public bool deathObserved;
+            public bool clientTerminal;
             public bool displacerImage;
             public Guid deathParticipant;
             public bool roomDeathRecorded;
@@ -1085,6 +1086,7 @@ namespace EtgMultiplayer
             public int visibilityHierarchyCount;
             public float visibilityRefreshAt;
             public bool visibilityHasShooter;
+            public bool visibilityHasGunHandController;
             public bool visibilityPrimed;
             public bool visibilityApplied;
             public Vector3 visibilityDepthPosition;
@@ -1136,9 +1138,16 @@ namespace EtgMultiplayer
             // seq wrap-safe）。Transform/Animator/Sprite 是两端的解析缓存；x/y/z/rot/scale 是线上
             // 量化后的 last-sent/last-applied 值，也是证据里子相位行的真源。
             public uint childAnimPathHash;
+            public string hostChildAnimPath;
+            public AIActor childAnimActor;
             public Transform childAnimTransform;
             public tk2dSpriteAnimator childAnimAnimator;
             public tk2dBaseSprite childAnimSprite;
+            public tk2dSpriteAnimationClip childAnimLastClip;
+            public tk2dSpriteAnimationClip[] childAnimLastClips;
+            public string childAnimLastClipName;
+            public uint childAnimLastClipHash;
+            public byte childAnimLastClipIndex;
             public uint childAnimSeq;
             public uint childAnimHostUtcMs;
             public uint childAnimAppliedUtcMs;
@@ -1318,7 +1327,7 @@ namespace EtgMultiplayer
         private static readonly bool replicaStrictOff =
             Environment.GetEnvironmentVariable("ETGM_REPLICA_STRICT_OFF") == "1";
         private int replicaStrictOffCount;
-        private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
+        private readonly PendingCreationQueue<int, byte[]> pendingEnemySpawns = new PendingCreationQueue<int, byte[]>();
 
         private bool IsClient
         {
@@ -1359,21 +1368,29 @@ namespace EtgMultiplayer
         private static extern bool IsWindowVisible(IntPtr hWnd);
         [DllImport("user32.dll")]
         private static extern int GetWindowTextLength(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder text, int maxCount);
 
         // Mono's Process.MainWindowHandle stays IntPtr.Zero in this player
-        // build (measured: -etgm-pos never moved a window), so the visible
-        // top-level window owned by this process is located directly.  The
-        // delegate is cached in a field so it cannot be collected while
-        // EnumWindows is running.
+        // build (measured: -etgm-pos never moved a window), so the top-level
+        // game window owned by this process is located directly.  Prefer
+        // UnityWndClass (even while still hidden under -WindowStyle Hidden) so
+        // auxiliary titled/overlay windows cannot hijack placement or show.
+        // The delegate and buffer are cached in fields so EnumWindows is zero-alloc.
         private EnumWindowsProc windowLookupProc;
+        private IntPtr windowLookupUnity;
         private IntPtr windowLookupResult;
         private IntPtr windowLookupHiddenFallback;
+        private System.Text.StringBuilder windowLookupClassBuf;
         private IntPtr FindOwnWindowHandle()
         {
+            windowLookupUnity = IntPtr.Zero;
             windowLookupResult = IntPtr.Zero;
             windowLookupHiddenFallback = IntPtr.Zero;
             if (windowLookupProc == null) windowLookupProc = WindowLookup;
+            if (windowLookupClassBuf == null) windowLookupClassBuf = new System.Text.StringBuilder(128);
             EnumWindows(windowLookupProc, (IntPtr)(long)Process.GetCurrentProcess().Id);
+            if (windowLookupUnity != IntPtr.Zero) return windowLookupUnity;
             if (windowLookupResult != IntPtr.Zero) return windowLookupResult;
             if (windowLookupHiddenFallback != IntPtr.Zero) return windowLookupHiddenFallback;
             return Process.GetCurrentProcess().MainWindowHandle;
@@ -1384,14 +1401,27 @@ namespace EtgMultiplayer
             uint owner;
             GetWindowThreadProcessId(hWnd, out owner);
             if (owner != (uint)lParam.ToInt64()) return true;
+            windowLookupClassBuf.Length = 0;
+            int classLen = GetClassName(hWnd, windowLookupClassBuf, windowLookupClassBuf.Capacity);
+            if (classLen > 0 && string.Equals(windowLookupClassBuf.ToString(), "UnityWndClass", StringComparison.OrdinalIgnoreCase))
+            {
+                windowLookupUnity = hWnd;
+                return false;
+            }
             if (GetWindowTextLength(hWnd) == 0) return true;
             if (!IsWindowVisible(hWnd))
             {
                 if (windowLookupHiddenFallback == IntPtr.Zero) windowLookupHiddenFallback = hWnd;
                 return true;
             }
-            windowLookupResult = hWnd;
-            return false;
+            if (windowLookupResult == IntPtr.Zero) windowLookupResult = hWnd;
+            return true;
+        }
+
+        private bool TryInstallStartupHook(string name, Action install)
+        {
+            try { install(); return true; }
+            catch (Exception error) { LogCritical("Harmony hook " + name + " failed: " + error); return false; }
         }
 
         private void Awake()
@@ -1399,8 +1429,9 @@ namespace EtgMultiplayer
             Log = Logger;
             Instance = this;
             OpenFileLog();
-            new Harmony(PluginGuid).Patch(AccessTools.PropertyGetter(typeof(PickupObjectDatabase), "Instance"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveStockPickupLoad"));
+            TryInstallStartupHook("PickupObjectDatabase.Instance", () => new Harmony(PluginGuid).Patch(
+                AccessTools.PropertyGetter(typeof(PickupObjectDatabase), "Instance"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveStockPickupLoad")));
             // #82: the native two-process run never emitted BeholsterChildBootstrap's log.
             // Install the additive boss-child hooks from the actual plugin lifecycle instead of
             // relying on that standalone Unity runtime attribute; both methods are idempotent.
@@ -1492,18 +1523,19 @@ namespace EtgMultiplayer
             try
             {
                 Harmony h = new Harmony(PluginGuid);
-                h.Patch(AccessTools.Method(typeof(Gun), "HandleSpriteFlip"),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunFlipPrefix")));
-                h.Patch(AccessTools.Method(typeof(Gun), "OnDestroy"),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunDestroyed")));
+                TryInstallStartupHook("EnemyGunFlipPrefix", () => h.Patch(AccessTools.Method(typeof(Gun), "HandleSpriteFlip"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunFlipPrefix"))));
+                TryInstallStartupHook("EnemyGunDestroyed", () => h.Patch(AccessTools.Method(typeof(Gun), "OnDestroy"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunDestroyed"))));
                 // patch one by one: a single broken target must not abort the rest
-                h.Patch(typeof(GameManager).GetMethod("OnApplicationFocus", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FocusSkip")));
+                TryInstallStartupHook("FocusSkip", () => h.Patch(typeof(GameManager).GetMethod("OnApplicationFocus", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FocusSkip"))));
                 try
                 {
-                    h.Patch(typeof(GameManager).GetMethod("LoadNextLevel", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+                    TryInstallStartupHook("NativeFloorLoadFinalizer", () => h.Patch(typeof(GameManager).GetMethod("LoadNextLevel", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
                         prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelHook")),
-                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelPostfix")));
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelPostfix")),
+                        finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NativeFloorLoadFinalizer")));
                 }
                 catch (Exception e) { LogCritical("LoadNextLevel patch failed: " + e); }
                 try
@@ -1511,16 +1543,16 @@ namespace EtgMultiplayer
                     // client-side: frozen dummies must not count as live enemies,
                     // otherwise rooms stay locked forever. HasActiveEnemies=false
                     // keeps doors/seals open on the client (host drives pacing).
-                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("HasActiveEnemies"),
-                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientHasNoActiveEnemies")));
+                    TryInstallStartupHook("ClientHasNoActiveEnemies", () => h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("HasActiveEnemies"),
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ClientHasNoActiveEnemies"))));
                 }
                 catch (Exception e) { LogCritical("HasActiveEnemies patch failed: " + e); }
                 try
                 {
-                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("SealRoom"),
-                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SealRoomPostfix")));
-                    h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("UnsealRoom"),
-                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("UnsealRoomPostfix")));
+                    TryInstallStartupHook("SealRoomPostfix", () => h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("SealRoom"),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("SealRoomPostfix"))));
+                    TryInstallStartupHook("UnsealRoomPostfix", () => h.Patch(typeof(Dungeonator.RoomHandler).GetMethod("UnsealRoom"),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("UnsealRoomPostfix"))));
                 }
                 catch (Exception e) { LogCritical("Seal patches failed: " + e); }
                 try
@@ -1528,8 +1560,8 @@ namespace EtgMultiplayer
                     MethodInfo onEnable = typeof(AIActor).GetMethod("OnEnable", BindingFlags.NonPublic | BindingFlags.Instance);
                     if (onEnable != null)
                     {
-                        h.Patch(onEnable, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyEnableHook")));
-                        Log.LogInfo("AIActor.OnEnable patched.");
+                        if (TryInstallStartupHook("EnemyEnableHook", () => h.Patch(onEnable, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyEnableHook")))))
+                            Log.LogInfo("AIActor.OnEnable patched.");
                         EnsureOldKingPresentationHooks(h);
                     }
                     else LogCritical("AIActor.OnEnable not found!");
@@ -1545,9 +1577,9 @@ namespace EtgMultiplayer
                         new Type[] { typeof(Vector2) });
                     if (dieHook != null)
                     {
-                        h.Patch(dieHook, prefix: new HarmonyMethod(
-                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDieHook")));
-                        Log.LogInfo("HealthHaver.Die patched.");
+                        if (TryInstallStartupHook("HealthHaverDieHook", () => h.Patch(dieHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDieHook")))))
+                            Log.LogInfo("HealthHaver.Die patched.");
                     }
                     else LogCritical("HealthHaver.Die not found!");
                     // #205/#212：`Die` 在**没有死亡剪辑**时同步调私有 `FinalizeDeath`（decompiled
@@ -1556,9 +1588,9 @@ namespace EtgMultiplayer
                     MethodInfo finalizeHook = AccessTools.Method(typeof(HealthHaver), "FinalizeDeath");
                     if (finalizeHook != null)
                     {
-                        h.Patch(finalizeHook, postfix: new HarmonyMethod(
-                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverFinalizeDeathPostfix")));
-                        Log.LogInfo("HealthHaver.FinalizeDeath patched for the finalized-death descriptor.");
+                        if (TryInstallStartupHook("HealthHaverFinalizeDeathPostfix", () => h.Patch(finalizeHook, postfix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverFinalizeDeathPostfix")))))
+                            Log.LogInfo("HealthHaver.FinalizeDeath patched for the finalized-death descriptor.");
                     }
                     else LogCritical("HealthHaver.FinalizeDeath not found!");
                     MethodInfo damageHook = AccessTools.Method(typeof(HealthHaver), "ApplyDamage",
@@ -1567,9 +1599,9 @@ namespace EtgMultiplayer
                             typeof(PixelCollider), typeof(bool) });
                     if (damageHook != null)
                     {
-                        h.Patch(damageHook, prefix: new HarmonyMethod(
-                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDamageHook")));
-                        Log.LogInfo("HealthHaver.ApplyDamage patched for the death cause.");
+                        if (TryInstallStartupHook("HealthHaverDamageHook", () => h.Patch(damageHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("HealthHaverDamageHook")))))
+                            Log.LogInfo("HealthHaver.ApplyDamage patched for the death cause.");
                     }
                     else LogCritical("HealthHaver.ApplyDamage not found!");
                     // R10.3 (plan 13.4.6): the one native call that means "this body is deliberately
@@ -1579,9 +1611,9 @@ namespace EtgMultiplayer
                         new Type[] { typeof(bool) });
                     if (eraseHook != null)
                     {
-                        h.Patch(eraseHook, prefix: new HarmonyMethod(
-                            typeof(EtgMultiplayerPlugin).GetMethod("EnemyErasePrefix")));
-                        Log.LogInfo("AIActor.EraseFromExistence patched for the corpse policy.");
+                        if (TryInstallStartupHook("EnemyErasePrefix", () => h.Patch(eraseHook, prefix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("EnemyErasePrefix")))))
+                            Log.LogInfo("AIActor.EraseFromExistence patched for the corpse policy.");
                     }
                     else LogCritical("AIActor.EraseFromExistence not found!");
                     // #205：SpawnShardsOnDeath 的碎片簇事实（主机 → 全体，Event/ReliableNoNagle 加法型 0x1B）。
@@ -1589,10 +1621,10 @@ namespace EtgMultiplayer
                     MethodInfo shardHook = AccessTools.Method(typeof(SpawnShardsOnDeath), "HandleShardSpawns");
                     if (shardHook != null)
                     {
-                        h.Patch(shardHook,
+                        if (TryInstallStartupHook("ShardSpawnPostfix", () => h.Patch(shardHook,
                             prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPrefix")),
-                            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPostfix")));
-                        Log.LogInfo("SpawnShardsOnDeath.HandleShardSpawns patched for the shard-fx facts.");
+                            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ShardSpawnPostfix")))))
+                            Log.LogInfo("SpawnShardsOnDeath.HandleShardSpawns patched for the shard-fx facts.");
                     }
                     else LogCritical("SpawnShardsOnDeath.HandleShardSpawns not found!");
                 }
@@ -1613,17 +1645,17 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Player cheese hooks failed: " + e); }
                 try { InstallPlayerCardboardHooks(h); }
                 catch (Exception e) { LogBoth("Player cardboard hooks failed: " + e); }
-                InstallPlayerCigaretteHooks(h);
-                InstallPlayerDownwellAfterImageHooks(h);
-                InstallCompanionPetHooks(h);
-                InstallPlayerBattleStandardHooks(h);
-                InstallPlayerRageFaceHooks(h);
-                InstallPlayerJetpackHooks(h);
-                InstallGunLightHooks(h);
-                InstallTalkingGunHooks(h);
-                InstallBlackHolePresentationHooks(h);
-                InstallInstantSingleHooks(h);
-                InstallInstantSingleVisualHooks(h);
+                TryInstallStartupHook("InstallPlayerCigaretteHooks", () => InstallPlayerCigaretteHooks(h));
+                TryInstallStartupHook("InstallPlayerDownwellAfterImageHooks", () => InstallPlayerDownwellAfterImageHooks(h));
+                TryInstallStartupHook("InstallCompanionPetHooks", () => InstallCompanionPetHooks(h));
+                TryInstallStartupHook("InstallPlayerBattleStandardHooks", () => InstallPlayerBattleStandardHooks(h));
+                TryInstallStartupHook("InstallPlayerRageFaceHooks", () => InstallPlayerRageFaceHooks(h));
+                TryInstallStartupHook("InstallPlayerJetpackHooks", () => InstallPlayerJetpackHooks(h));
+                TryInstallStartupHook("InstallGunLightHooks", () => InstallGunLightHooks(h));
+                TryInstallStartupHook("InstallTalkingGunHooks", () => InstallTalkingGunHooks(h));
+                TryInstallStartupHook("InstallBlackHolePresentationHooks", () => InstallBlackHolePresentationHooks(h));
+                TryInstallStartupHook("InstallInstantSingleHooks", () => InstallInstantSingleHooks(h));
+                TryInstallStartupHook("InstallInstantSingleVisualHooks", () => InstallInstantSingleVisualHooks(h));
                 try { InstallCompatProjectileImpactVfxHooks(h); }
                 catch (Exception ex) { LogBoth("CompatProjectileImpactVfx hooks failed: " + ex.Message); }
                 try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
@@ -1640,13 +1672,13 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Blue Guon orbital hooks failed: " + e); }
                 try
                 {
-                    InstallPlayerExplosionDamageHooks(h);
-                    InstallPlayerChainLightningDamageHooks(h);
-                    InstallPlayerLifeOrbBurstHooks(h);
-                    InstallPlayerInstantEffectDamageHooks(h);
-                    InstallKnifeDamageHooks(h);
-                    InstallSwordDamageHooks(h);
-                    InstallBigShotgunHooks(h);
+                    TryInstallStartupHook("InstallPlayerExplosionDamageHooks", () => InstallPlayerExplosionDamageHooks(h));
+                    TryInstallStartupHook("InstallPlayerChainLightningDamageHooks", () => InstallPlayerChainLightningDamageHooks(h));
+                    TryInstallStartupHook("InstallPlayerLifeOrbBurstHooks", () => InstallPlayerLifeOrbBurstHooks(h));
+                    TryInstallStartupHook("InstallPlayerInstantEffectDamageHooks", () => InstallPlayerInstantEffectDamageHooks(h));
+                    TryInstallStartupHook("InstallKnifeDamageHooks", () => InstallKnifeDamageHooks(h));
+                    TryInstallStartupHook("InstallSwordDamageHooks", () => InstallSwordDamageHooks(h));
+                    TryInstallStartupHook("InstallBigShotgunHooks", () => InstallBigShotgunHooks(h));
                 }
                 catch (Exception e) { LogBoth("Player native damage hooks failed: " + e); }
                 try { InstallRocketHooks(h); }
@@ -1683,7 +1715,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Foyer gate hooks failed: " + e); }
                 try { InstallEnvironmentHooks(h); }
                 catch (Exception e) { LogBoth("Environment hooks failed: " + e); }
-                InstallRatTrapdoorHooks(h);
+                TryInstallStartupHook("InstallRatTrapdoorHooks", () => InstallRatTrapdoorHooks(h));
                 try { InstallRatBossRoomHooks(h); }
                 catch (Exception e) { LogBoth("Rat boss room hooks failed: " + e); }
                 try { InstallNativeEnemyObstacleHooks(h); }
@@ -1724,7 +1756,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Native explosion hooks failed: " + e); }
                 try { InstallCompatExploderVfxHooks(h); }
                 catch (Exception e) { LogBoth("Compat exploder VFX hooks failed: " + e); }
-                InstallFuselierTrapHooks(h);
+                TryInstallStartupHook("InstallFuselierTrapHooks", () => InstallFuselierTrapHooks(h));
                 try { InstallBashelliskDeathCapture(h); }
                 catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
                 try { InstallHelicopterDeathCapture(h); }
@@ -1733,8 +1765,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Boss dialogue hook failed: " + e); }
                 try
                 {
-                    InstallNativeCorpseHooks(h);
-                    InstallCorpsePresentationHooks(h);
+                    TryInstallStartupHook("InstallNativeCorpseHooks", () => InstallNativeCorpseHooks(h));
+                    TryInstallStartupHook("InstallCorpsePresentationHooks", () => InstallCorpsePresentationHooks(h));
                 }
                 catch (Exception e) { LogBoth("Native corpse hooks failed: " + e); }
                 try { InstallTreadnaughtPresentationHooks(h); }
@@ -1766,7 +1798,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
                 try { InstallReinforcementVfx(h); }
                 catch (Exception e) { LogBoth("Reinforcement VFX observation hook failed: " + e); }
-                InstallStatusCrystalHooks(h);
+                TryInstallStartupHook("InstallStatusCrystalHooks", () => InstallStatusCrystalHooks(h));
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
                 // #370：通用死亡附属物（头盔脱落 + 死亡 debris launcher）的主机捕获事实通道。
@@ -1775,7 +1807,7 @@ namespace EtgMultiplayer
                 // #220：本机玩家枪/duck 的原生 PostEvent/SetSwitch 观察（只读参数，不替换调用）。
                 try { InstallAuthoredAudioGunCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio gun capture hooks failed: " + e); }
-                PlayerImpactAudioInstall(LogBoth);
+                TryInstallStartupHook("PlayerImpactAudioInstall", () => PlayerImpactAudioInstall(LogBoth));
                 // #639：玩家火烧满时原生那一次 12 粒红径向爆点（本机 PlayerController.LateUpdate 作用域）。
                 try { InstallPlayerBurnBurstHooks(h); }
                 catch (Exception e) { LogBoth("Player burn burst hooks failed: " + e); }
@@ -1785,8 +1817,8 @@ namespace EtgMultiplayer
                 // PR17：固定世界坐标的一次性物品特效（LootEngine.DoDefaultItemPoof，临时号 0x3E）。
                 try { InstallCompatWorldPointVfxHooks(h); }
                 catch (Exception e) { LogBoth("Compat world-point VFX hooks failed: " + e); }
-                InstallPlayerDustHooks(h);
-                InstallConsumablePickupVfxHooks(h);
+                TryInstallStartupHook("InstallPlayerDustHooks", () => InstallPlayerDustHooks(h));
+                TryInstallStartupHook("InstallConsumablePickupVfxHooks", () => InstallConsumablePickupVfxHooks(h));
                 try { InstallCompatAttachedVfxHooks(h); }
                 catch (Exception e) { LogBoth("Compat attached VFX hooks failed: " + e); }
                 // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
@@ -1822,61 +1854,61 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Minigame authority hooks failed: " + e); }
                 try { InstallPickupHooks(h); }
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
-                h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix"));
-                h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessStatuesKill"),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StatueHuntProgressPostfix"));
-                h.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyKillStatTranspiler"));
-                h.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(BulletBroDeathController), "OnDeath"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(BossStatuesController), "OnStatueDeath"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                TryInstallStartupHook("HuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix")));
+                TryInstallStartupHook("StatueHuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessStatuesKill"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StatueHuntProgressPostfix")));
+                TryInstallStartupHook("EnemyKillStatTranspiler", () => h.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyKillStatTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(BulletBroDeathController), "OnDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(BossStatuesController), "OnStatueDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
                 foreach (Type controller in new[] { typeof(DraGunDeathController), typeof(AdvancedDraGunDeathController) })
-                    h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(controller, "OnDeathExplosionsCR")),
-                        transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(Dungeonator.Dungeon), "FloorCleared"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(AIActor), "PreDeath"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "JammedBossAchievementTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SuperRushMetaProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "LichParadoxProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess"),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneStartPrefix"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RobotPastController), "OnBossKilled_CR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
-                h.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerBulletmanEnding"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(CoopPastController), "HandleIntro")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
-                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(LichDeathController), "HandleDoubleLichPostDeathCR")),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                    TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(controller, "OnDeathExplosionsCR")),
+                        transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(Dungeonator.Dungeon), "FloorCleared"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("JammedBossAchievementTranspiler", () => h.Patch(AccessTools.Method(typeof(AIActor), "PreDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "JammedBossAchievementTranspiler")));
+                TryInstallStartupHook("PersonalCharacterProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("SuperRushMetaProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SuperRushMetaProgressTranspiler")));
+                TryInstallStartupHook("LichParadoxProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "LichParadoxProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("PastSceneStartPrefix", () => h.Patch(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneStartPrefix")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("StoryPastProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RobotPastController), "OnBossKilled_CR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler")));
+                TryInstallStartupHook("PersonalCharacterProgressTranspiler", () => h.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerBulletmanEnding"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(CoopPastController), "HandleIntro")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
+                TryInstallStartupHook("BossFlagProgressTranspiler", () => h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(LichDeathController), "HandleDoubleLichPostDeathCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler")));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallTeleportOverlapGhostPatches(h); }
@@ -1887,7 +1919,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Guide replay hooks failed: " + e); }
                 try { InstallConvictReplayHooks(h); }
                 catch (Exception e) { LogBoth("Convict replay hooks failed: " + e); }
-                InstallPastSceneHooks(h);
+                TryInstallStartupHook("InstallPastSceneHooks", () => InstallPastSceneHooks(h));
                 try { InstallGunonReplayHooks(h); }
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
@@ -1900,7 +1932,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Mastery and hidden floor hooks failed: " + e); }
                 try { InstallShadowPlayerHooks(h); }
                 catch (Exception e) { LogBoth("Shadow player hooks failed: " + e); }
-                InstallSuperhotHooks(h);
+                TryInstallStartupHook("InstallSuperhotHooks", () => InstallSuperhotHooks(h));
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
             }
             catch (Exception e)
@@ -2760,7 +2792,6 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin inst = Instance;
             if (inst != null)
             {
-                if (__state) inst.nativeFloorLoadDepth = Math.Max(0, inst.nativeFloorLoadDepth - 1);
                 if (__state || inst.followingHostLoad) inst.OnAfterLoadNextLevel();
             }
         }
@@ -3194,6 +3225,9 @@ namespace EtgMultiplayer
                     if (existing.Value.actor == actor && existing.Value.floor == hostFloorCounter)
                     {
                         TrackHostBossCandidate(existing.Key, existing.Value);
+                        RegisterMimicBeamOwner(existing.Key, existing.Value);
+                        RegisterChargeCandidate(existing.Key, existing.Value);
+                        RegisterEnemyLaserCandidate(existing.Key, existing.Value);
                         BroadcastWorldPacket(BuildEnemyDefinition(existing.Key, existing.Value));
                         return;
                     }
@@ -3219,7 +3253,11 @@ namespace EtgMultiplayer
                 int id = wireId;
                 st.wireId = wireId;
                 enemyStates[id] = st;
+                TrackHostEnemyChild(id, st);
                 TrackHostBossCandidate(id, st);
+                RegisterMimicBeamOwner(id, st);
+                RegisterChargeCandidate(id, st);
+                RegisterEnemyLaserCandidate(id, st);
                 NoteTransmogrifySpawnedEnemy(id, guid);
                 ObserveEnemyShooter(actor);
                 BroadcastWorldPacket(BuildEnemyDefinition(id, st));
@@ -3227,21 +3265,14 @@ namespace EtgMultiplayer
             catch (Exception e) { LogBoth("OnEnemyEnabled failed: " + e.Message); }
         }
 
+        private readonly List<MonoBehaviour> enemySpawnBehaviours = new List<MonoBehaviour>();
+        private readonly List<Collider> enemySpawnColliders = new List<Collider>();
+
         private void HandleEnemySpawn(byte[] data)
         {
             int id = BitConverter.ToUInt16(data, 6);
-            byte[] queuedDefinition;
-            if (pendingEnemySpawns.TryGetValue(id, out queuedDefinition))
-            {
-                uint queuedSequence, incomingSequence;
-                if (TryReadEnemyDefinitionSampleSequence(queuedDefinition, 9 + queuedDefinition[8], out queuedSequence)
-                    && (!TryReadEnemyDefinitionSampleSequence(data, 9 + data[8], out incomingSequence)
-                        || !IsEnemySampleNewer(incomingSequence, queuedSequence)))
-                    data = queuedDefinition;
-            }
             int guidLen = data[8];
             if (guidLen == 0 || 9 + guidLen > data.Length) return;
-            string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
             // #81：客机到底有没有收到主机的敌人出生包。主机侧实测 crawler 进了 `enemyStates`
             // （`inEnemyStates=1`），客机却始终没有那个对象；此前只有 dummy 条目会打日志，
             // 普通 guid 一律静默，无法区分「没收到包」与「收到了但被某道闸门挡掉」。
@@ -3249,64 +3280,129 @@ namespace EtgMultiplayer
             if (spawnReceiveDiag < 8)
             {
                 spawnReceiveDiag++;
-                LogBoth("SPAWN-RX id=" + id + " guid=" + guid + " len=" + data.Length
+                LogBoth("SPAWN-RX id=" + id + " guid=" + EnemyGuidFromSpawnPacket(data) + " len=" + data.Length
                     + " tombstoned=" + (IsEnemyTombstoned(id) ? 1 : 0)
                     + " existing=" + (enemyStates.ContainsKey(id) ? 1 : 0)
                     + " canCreate=" + (CanCreateEnemyDummies() ? 1 : 0));
             }
             int positionOffset = 9 + guidLen;
-            bool haveSpawnPosition = data.Length >= positionOffset + 12;
             uint spawnSampleSequence;
             bool haveSpawnSampleSequence = TryReadEnemyDefinitionSampleSequence(data, positionOffset,
                 out spawnSampleSequence);
-            Vector3 spawnPosition = Vector3.zero;
-            if (haveSpawnPosition)
+            if (IsEnemyTombstoned(id))
             {
-                spawnPosition = new Vector3(
-                    BitConverter.ToSingle(data, positionOffset),
-                    BitConverter.ToSingle(data, positionOffset + 4),
-                    BitConverter.ToSingle(data, positionOffset + 8));
+                pendingEnemySpawns.Remove(id);
+                if (pendingEnemySpawnAt.Remove(id)) NoteClientRoomClearTerminal(id, true);
+                return;
             }
-            if (IsEnemyTombstoned(id)) return;
             EnemyState existing;
             if (enemyStates.TryGetValue(id, out existing) && existing.actor != null)
             {
-                if (haveSpawnPosition && haveSpawnSampleSequence)
+                pendingEnemySpawns.Remove(id);
+                pendingEnemySpawnAt.Remove(id);
+                pendingClientRoomClearBirths.Remove(id);
+                if (haveSpawnSampleSequence)
+                {
+                    Vector3 spawnPosition = new Vector3(BitConverter.ToSingle(data, positionOffset),
+                        BitConverter.ToSingle(data, positionOffset + 4), BitConverter.ToSingle(data, positionOffset + 8));
                     ApplyEnemySpawnDefinitionPosition(existing, spawnPosition, spawnSampleSequence);
+                }
                 return;
             }
-            // Position refreshes keep this birth's events; a different prefab does not own them.
-            if (queuedDefinition != null && data != queuedDefinition && pendingToadieEvents.ContainsKey(id)
-                && EnemyGuidFromSpawnPacket(queuedDefinition) != guid) pendingToadieEvents.Remove(id);
-            if (!CanCreateEnemyDummies())
+            byte[] queuedDefinition;
+            if (pendingEnemySpawns.TryGetValue(id, out queuedDefinition))
             {
-                pendingEnemySpawns[id] = data;
-                if (!pendingEnemySpawnAt.ContainsKey(id)) pendingEnemySpawnAt[id] = Time.unscaledTime;
-                return;
+                uint queuedSequence;
+                if (TryReadEnemyDefinitionSampleSequence(queuedDefinition, 9 + queuedDefinition[8], out queuedSequence)
+                    && (!haveSpawnSampleSequence || !IsEnemySampleNewer(spawnSampleSequence, queuedSequence)))
+                {
+                    RegisterRoomEnemyArrival(id, queuedDefinition, 9 + queuedDefinition[8]);
+                    return;
+                }
+                // Position refreshes keep this birth's events; a different prefab does not own them.
+                if (pendingToadieEvents.ContainsKey(id)
+                    && EnemyGuidFromSpawnPacket(queuedDefinition) != EnemyGuidFromSpawnPacket(data)) pendingToadieEvents.Remove(id);
             }
+            if (pendingEnemySpawns.Set(id, data)) pendingEnemySpawnAt[id] = Time.unscaledTime;
+            RegisterRoomEnemyArrival(id, data, positionOffset);
+        }
+
+        private void RegisterRoomEnemyArrival(int id, byte[] data, int positionOffset)
+        {
+            Vector3 position;
+            if (!sessionStarted || clientRoomClearEnemyRooms.ContainsKey(id) || pendingClientRoomClearBirths.ContainsKey(id)
+                || !TryReadRoomClearSpawnPosition(data, positionOffset, out position)) return;
+            ClientRoomClearBirthStamp stamp = CaptureClientRoomClearBirth(position);
+            pendingClientRoomClearBirths.Add(id, stamp);
+            if (stamp.hasRoom && CanCreateEnemyDummies())
+            {
+                AIActor prefab = FindLoadedEnemyRoomClearPrefab(EnemyGuidFromSpawnPacket(data));
+                AIActorDummy dummy = prefab as AIActorDummy;
+                if (dummy != null && data.Length > positionOffset + 12 && (data[positionOffset + 12] & 1) != 0)
+                {
+                    AIActor realBody = FindEnemyDummyRealBody(dummy);
+                    if (realBody != null) prefab = realBody;
+                }
+                NoteClientRoomClearBirth(id, prefab, position);
+            }
+        }
+
+        private void DrainPendingEnemySpawns()
+        {
+            KeyValuePair<int, byte[]> spawn;
+            bool haveRoomClearTerminal = pendingClientRoomClearTerminals.Count != 0;
+            if ((!haveRoomClearTerminal && pendingEnemySpawns.Count == 0) || !CanCreateEnemyDummies()) return;
+            while (pendingEnemySpawns.TryPeek(out spawn) && IsEnemyTombstoned(spawn.Key))
+            {
+                pendingEnemySpawns.Remove(spawn.Key);
+                pendingEnemySpawnAt.Remove(spawn.Key);
+                pendingToadieEvents.Remove(spawn.Key);
+                NoteClientRoomClearTerminal(spawn.Key, true);
+            }
+            if (!haveRoomClearTerminal && pendingEnemySpawns.Count == 0) return;
             if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassEnemy))
             {
-                // R6 (plan 9.3 Materialization, 9.4 step 5): this frame's replica
-                // creation quota is spent.  The packet stays queued with its ORIGINAL
-                // arrival time, so the spawn->ready metric reports the real deferral
-                // (the old drain path re-stamped the arrival every frame, which
-                // reset the metric the R5 plan defined).
-                pendingEnemySpawns[id] = data;
-                if (!pendingEnemySpawnAt.ContainsKey(id)) pendingEnemySpawnAt[id] = Time.unscaledTime;
                 workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassEnemy);
                 return;
             }
-            // The arrival the ready-latency is measured from: a deferred spawn keeps
-            // its original arrival time (the packet was received earlier), an
-            // immediate one arrived now.  Read before the pending map is cleared.
-            float spawnReceivedAt;
-            if (!pendingEnemySpawnAt.TryGetValue(id, out spawnReceivedAt))
-                spawnReceivedAt = Time.unscaledTime;
-            List<BulletKingToadieWire.Record> toadieEvents = null;
-            if (queuedDefinition != null && pendingToadieEvents.TryGetValue(id, out toadieEvents))
-                pendingToadieEvents.Remove(id);
-            pendingEnemySpawns.Remove(id);
-            pendingEnemySpawnAt.Remove(id);
+            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            try
+            {
+                if (haveRoomClearTerminal)
+                {
+                    ApplyPendingClientRoomClearTerminal();
+                    return;
+                }
+                int id = spawn.Key;
+                float spawnReceivedAt = pendingEnemySpawnAt[id];
+                List<BulletKingToadieWire.Record> toadieEvents;
+                if (pendingToadieEvents.TryGetValue(id, out toadieEvents)) pendingToadieEvents.Remove(id);
+                pendingEnemySpawns.Remove(id);
+                pendingEnemySpawnAt.Remove(id);
+                MaterializeEnemySpawn(id, spawn.Value, spawnReceivedAt, toadieEvents);
+            }
+            finally
+            {
+                if (!haveRoomClearTerminal)
+                {
+                    if (enemyStates.ContainsKey(spawn.Key)) pendingClientRoomClearBirths.Remove(spawn.Key);
+                    else NoteClientRoomClearTerminal(spawn.Key, true);
+                }
+                workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            }
+        }
+
+        private void MaterializeEnemySpawn(int id, byte[] data, float spawnReceivedAt, List<BulletKingToadieWire.Record> toadieEvents)
+        {
+            int guidLen = data[8];
+            string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
+            int positionOffset = 9 + guidLen;
+            bool haveSpawnPosition = data.Length >= positionOffset + 12;
+            Vector3 spawnPosition = haveSpawnPosition ? new Vector3(BitConverter.ToSingle(data, positionOffset),
+                BitConverter.ToSingle(data, positionOffset + 4), BitConverter.ToSingle(data, positionOffset + 8)) : Vector3.zero;
+            uint spawnSampleSequence;
+            bool haveSpawnSampleSequence = TryReadEnemyDefinitionSampleSequence(data, positionOffset,
+                out spawnSampleSequence);
 
             AIActor prefab = null;
             try { prefab = ResolveEnemyResourcePrefab(guid); } catch { }
@@ -3328,26 +3424,23 @@ namespace EtgMultiplayer
             }
             if (hostRealBody && prefab is AIActorDummy)
             {
-                GameObject realPrefabObject = (prefab as AIActorDummy).realPrefab;
-                AIActor realActor = realPrefabObject != null ? realPrefabObject.GetComponent<AIActor>() : null;
+                AIActorDummy dummy = (AIActorDummy)prefab;
                 // 本体的 `AIActor` 可能在**子节点**上（夹具生成同一条路径就是这么兜的：先 `GetComponent`
                 // 再 `GetComponentInChildren`）。少了这一步：`realActor` 为 null ⇒ 换体失败 ⇒ 客户端仍然
                 // 实例化**雕像** ⇒ 雕像没有 `HealthHaver` ⇒ 原生 `GameActor.Awake → RegisterOverrideColor
                 // → OnOverrideColorsChanged` 空引用（`healthHaver.bodySprites`）⇒ 复制体半初始化
                 // （`active=0 / sprite=-`）⇒ 客户端看不到 Boss。实测 `run=20260923-032219-760` B 端栈：
                 // `GameActor.OnOverrideColorsChanged ← GameActor.RegisterOverrideColor ← GameActor.Awake ← AIActor.Awake ← Instantiate`。
-                if (realActor == null && realPrefabObject != null)
-                    realActor = realPrefabObject.GetComponentInChildren<AIActor>(true);
+                AIActor realActor = FindEnemyDummyRealBody(dummy);
                 if (realActor != null)
                 {
                     prefab = realActor;
                     replicaDummyPrefabsResolved++;
                     if (replicaDummyPrefabsResolved <= 3)
-                        LogBoth("replica dummy resolved guid=" + guid + " -> " + realPrefabObject.name);
+                        LogBoth("replica dummy resolved guid=" + guid + " -> " + dummy.realPrefab.name);
                 }
             }
 
-            workGovernor.Enter(FrameWorkGovernor.PhaseCreate, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             spawningDummy = true;
             GameObject go = null;
             try
@@ -3372,7 +3465,6 @@ namespace EtgMultiplayer
             finally { spawningDummy = false; }
             ProfileSpawn();
             PerfEnemyReplicaSpawn();
-            workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             if (go == null) return;
             go.name = "EtgmEnemy_" + id;
             // P3-2：D 端残留的最后一处分岔 —— 这具复制体是**何时**被创建的（在移除之后创建 ⇒ id 复用/重建）。
@@ -3386,8 +3478,9 @@ namespace EtgMultiplayer
             if (haveSpawnPosition) go.transform.position = spawnPosition;
 
             // Keep sprite geometry, but never replay native AI or animation events.
-            MonoBehaviour[] comps = go.GetComponentsInChildren<MonoBehaviour>(true);
-            for (int i = 0; i < comps.Length; i++)
+            List<MonoBehaviour> comps = enemySpawnBehaviours;
+            go.GetComponentsInChildren(true, comps);
+            for (int i = 0; i < comps.Count; i++)
             {
                 MonoBehaviour mb = comps[i];
                 // 诊断开关（#23 分配归因）：ALLOC-ATTR 实测插件 Update 只占客机总分配的 0.1%~5%，
@@ -3429,8 +3522,10 @@ namespace EtgMultiplayer
             // 放在组件循环**之后**：计数在循环里累加，放在前面永远是 0（本轮踩过一次）。
             if (replicaStrictOff && replicaStrictOffCount > 0 && replicaStrictOffCount <= 3)
                 LogBoth("replica strict-off applied count=" + replicaStrictOffCount + " name=" + go.name);
-            Collider[] cols = go.GetComponentsInChildren<Collider>(true);
-            for (int i = 0; i < cols.Length; i++) cols[i].enabled = false;
+            comps.Clear();
+            go.GetComponentsInChildren(true, enemySpawnColliders);
+            for (int i = 0; i < enemySpawnColliders.Count; i++) enemySpawnColliders[i].enabled = false;
+            enemySpawnColliders.Clear();
 
             EnemyState st = new EnemyState();
             st.replica = go.GetComponent<NetworkEnemyReplica>();
@@ -3470,6 +3565,12 @@ namespace EtgMultiplayer
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
             enemyStates[id] = st;
+            if (pendingDeathDescriptors.ContainsKey(id))
+            {
+                st.replica.wireId = st.wireId;
+                ApplyEnemyTerminal(st, 0L);
+            }
+            NoteClientRoomClearBirth(id, st.actor, haveSpawnPosition ? spawnPosition : go.transform.position);
             if (pendingTransmogrifiedIds.Remove(id) && st.actor != null)
                 st.actor.IsTransmogrified = true;
             missingEnemyIds.Remove(id);
@@ -3494,7 +3595,7 @@ namespace EtgMultiplayer
                 st.visible = false;
                 ApplyEnemyVisibility(st);
             }
-            ConfigureEnemyHitCollider(st);
+            if (!st.clientTerminal) ConfigureEnemyHitCollider(st);
             if (st.actor != null && st.actor.IsMimicEnemy)
                 RemoveClientMimicChestAt(st.actor, id);
             RestoreReplicaNativeVisuals(st);
@@ -3583,6 +3684,7 @@ namespace EtgMultiplayer
         private void RestoreReplicaNativeVisuals(EnemyState state)
         {
             if (state == null || state.actor == null) return;
+            if (IsClient) TrackClientBossPlayCandidate(state);
             AIActor actor = state.actor;
             try
             {
@@ -3689,7 +3791,7 @@ namespace EtgMultiplayer
 
         private void ApplyEnemyPresence(EnemyState state)
         {
-            if (!IsClient || state == null || state.actor == null
+            if (!IsClient || state == null || state.clientTerminal || state.actor == null
                 || state.floor != myFloor || state.lastPacket < -50f) return;
             GameObject body = state.actor.gameObject;
             if (body != null && body.activeSelf == state.inactive)
@@ -3758,11 +3860,14 @@ namespace EtgMultiplayer
                         cacheChanged = renderers[index] != state.visibilityRenderers[index];
                 }
                 if (cacheChanged) state.visibilityRenderers = renderers.ToArray();
+                state.visibilityHasGunHandController = state.actor.GetComponentInChildren<GunHandController>(true) != null
+                    || state.actor.GetComponentInParent<GunHandController>() != null;
                 int kept = 0;
                 for (int index = 0; index < renderers.Count; index++)
                 {
                     Renderer renderer = renderers[index];
                     if (renderer == null || renderer is ParticleSystemRenderer) continue;
+                    if (!state.visibilityHasGunHandController) { renderers[kept++] = renderer; continue; }
                     Transform ancestor = renderer.transform;
                     while (ancestor != null && ancestor.GetComponent<GunHandController>() == null)
                         ancestor = ancestor.parent;
@@ -4003,35 +4108,43 @@ namespace EtgMultiplayer
                 TickEnemyFormClient();
                 // #371/#202：钥匙子弹离场时的 alpha 淡出是连续量，按本端帧推进。
                 TickKeybulletFades();
-                if (CanCreateEnemyDummies())
-                {
-                    scratchPendingEnemySpawnIds.Clear();
-                    foreach (int queuedSpawnId in pendingEnemySpawns.Keys) scratchPendingEnemySpawnIds.Add(queuedSpawnId);
-                    List<int> pending = scratchPendingEnemySpawnIds;
-                    for (int i = 0; i < pending.Count && i < 4; i++)
-                    {
-                        // The quota is enforced inside HandleEnemySpawn, which also owns
-                        // removing the queued packet: pre-removing here would either lose
-                        // a deferred spawn or re-stamp its arrival time.
-                        HandleEnemySpawn(pendingEnemySpawns[pending[i]]);
-                    }
-                }
+                DrainPendingEnemySpawns();
                 GameManager gm = GameManager.Instance;
                 if (gm != null && !gm.IsLoadingLevel && !pendingStartSeen && followLoadTimer < 0f)
+                {
+                    if (!corpseShadersPrewarmed && sessionStarted && !gm.IsFoyer
+                        && gm.Dungeon != null && !Dungeonator.Dungeon.IsGenerating) PrewarmCorpseShaders();
                     TickEnemyGhosts(dt);
+                    TickEnemyDeathPresentations();
+                }
             }
         }
+
+        private int enemyDummiesFrame = -1;
+        private RoomHandler enemyDummiesRoom;
+        private List<RoomHandler> enemyDummiesRooms;
+        private bool canCreateEnemyDummiesThisFrame;
 
         private bool CanCreateEnemyDummies()
         {
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsLoadingLevel || Dungeonator.Dungeon.IsGenerating) return false;
+            if (gm.IsFoyer && enemyDummiesRooms != null) ClearEnemyDummiesRoomCache();
             if (!sessionStarted) return true;
             if (pendingStartSeen || followLoadTimer >= 0f || gm.IsFoyer || gm.Dungeon == null
                 || gm.Dungeon.data == null || gm.PrimaryPlayer == null) return false;
             PlayerController player = gm.PrimaryPlayer;
-            return !player.IsFalling && player.CurrentRoom != null
-                && gm.Dungeon.data.rooms.Contains(player.CurrentRoom);
+            RoomHandler room = player.CurrentRoom;
+            if (player.IsFalling || room == null) return false;
+            List<RoomHandler> rooms = gm.Dungeon.data.rooms;
+            if (enemyDummiesFrame != Time.frameCount || room != enemyDummiesRoom || rooms != enemyDummiesRooms)
+            {
+                enemyDummiesFrame = Time.frameCount;
+                enemyDummiesRoom = room;
+                enemyDummiesRooms = rooms;
+                canCreateEnemyDummiesThisFrame = rooms.Contains(room);
+            }
+            return canCreateEnemyDummiesThisFrame;
         }
 
         private void InitializeSeed(int seed)
@@ -4401,6 +4514,7 @@ namespace EtgMultiplayer
             scratchPrunedDeadIds.Clear();
             scratchDeaths.Clear();
             List<EnemyDeathDescriptor> deaths = scratchDeaths;
+            int viewportCount = sessionStarted ? CollectEnemyScopeViewports() : 0;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
                 if (TryRetireCompanionEnemy(kv.Key, kv.Value))
@@ -4503,7 +4617,7 @@ namespace EtgMultiplayer
                         scratchPrunedDeadIds.Add(kv.Key);
                         continue;
                     }
-                    if (ShouldSyncEnemy(kv.Value)) alive.Add(kv);
+                    if (ShouldSyncEnemy(kv.Value, viewportCount)) alive.Add(kv);
                 }
             }
             for (int i = 0; i < scratchPrunedDeadIds.Count; i++)
@@ -4527,6 +4641,7 @@ namespace EtgMultiplayer
                 if (enemyStates.TryGetValue(removeIds[i], out removed) && !string.IsNullOrEmpty(removed.guid))
                     RememberDeadEnemyGuid(removeIds[i], removed.guid);
                 enemyStates.Remove(removeIds[i]);
+                hostEnemyChildAnimCandidates.Remove(removeIds[i]);
                 RemoveHostBossCandidate(removeIds[i]);
             }
 
@@ -4820,6 +4935,7 @@ namespace EtgMultiplayer
             if (deathInstance != 0) NoteDeathDropDeathId(deathInstance, id);
             // #368：同一处登记这具身体（含 id 0），死亡剪辑帧事件与死亡控制器的具名 VFX 继续按它转发。
             NoteEnemyVfxDying(id, a);
+            if (a != null) TrackHostEnemyChildAnimator((ushort)id, a.EnemyGuid);
             if (deathInstance != 0)
             {
                 byte angle;
@@ -4904,6 +5020,8 @@ namespace EtgMultiplayer
             return death;
         }
 
+        private readonly byte[][] enemySnapshotBuffers = new byte[WireProtocol.MaxInnerPayload + 1][];
+
         private void BroadcastEnemySnapshotChunk(List<KeyValuePair<int, EnemyState>> alive, int start, int n)
         {
             int totalBytes = EnemySnapWire.HeaderSize;
@@ -4913,7 +5031,8 @@ namespace EtgMultiplayer
                 totalBytes += EnemySnapWire.RecordSizeFor(state.hostSnapShadow, state.hostSnapHeight,
                     state.hostSnapGunPose, state.hostSnapBeamHold, state.hostSnapClipFps, state.hostSnapTimeScale);
             }
-            byte[] pkt = new byte[totalBytes];
+            byte[] pkt = enemySnapshotBuffers[totalBytes];
+            if (pkt == null) enemySnapshotBuffers[totalBytes] = pkt = new byte[totalBytes];
             uint batchSeq = NextEnemySnapSeq();
             ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgEnemySnap;
@@ -5003,11 +5122,11 @@ namespace EtgMultiplayer
             state.bodyHeight = sample.height;
             state.gunPose = sample.gunPose;
             state.beamHoldActive = sample.beamHoldActive;
-            state.hittable = sample.hittable;
+            state.hittable = !state.clientTerminal && sample.hittable;
             state.visible = sample.visible;
-            state.gone = sample.gone;
+            state.gone = state.clientTerminal || sample.gone;
             state.inactive = sample.inactive;
-            state.engaged = sample.engaged;
+            state.engaged = !state.clientTerminal && sample.engaged;
             state.replica.engaged = state.engaged;
             state.gunHidden = sample.gunHidden;
             state.handHidden = sample.handHidden;
@@ -5033,11 +5152,11 @@ namespace EtgMultiplayer
                 state.beamHoldActive = pose.beamHoldActive;
                 state.gunHidden = pose.gunHidden;
                 state.handHidden = pose.handHidden;
-                state.hittable = pose.hittable;
+                state.hittable = !state.clientTerminal && pose.hittable;
                 state.visible = pose.visible;
-                state.gone = pose.gone;
+                state.gone = state.clientTerminal || pose.gone;
                 state.inactive = pose.inactive;
-                state.engaged = pose.engaged;
+                state.engaged = !state.clientTerminal && pose.engaged;
                 state.replica.engaged = state.engaged;
                 state.sampleSeq = pose.seq;
                 state.hasSampleSeq = true;
@@ -5224,11 +5343,42 @@ namespace EtgMultiplayer
             }
         }
 
+        private void ApplyEnemyTerminal(EnemyState state, long terminalStarted)
+        {
+            if (state == null) return;
+            bool firstTerminal = !state.clientTerminal;
+            state.clientTerminal = true;
+            state.hittable = false;
+            state.gone = true;
+            state.engaged = false;
+            if (state.replica != null) state.replica.engaged = false;
+            AIActor actor = state.actor;
+            if (actor == null) return;
+            actor.IsGone = true;
+            SpeculativeRigidbody body = actor.specRigidbody;
+            if (body == null) return;
+            body.CollideWithOthers = false;
+            body.CollideWithTileMap = false;
+            body.Velocity = Vector2.zero;
+            body.enabled = false;
+            if (!firstTerminal || terminalStarted == 0L) return;
+            terminalToCollisionOffMs = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - terminalStarted)
+                * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            if (terminalToCollisionOffMs > terminalToCollisionOffMaxMs)
+                terminalToCollisionOffMaxMs = terminalToCollisionOffMs;
+        }
+
         private void HandleEnemyRemove(byte[] data)
         {
-            float terminalStarted = Time.unscaledTime;
+            long terminalStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             int n = data[6];
             ProfileEntityRecords(n);
+            for (int i = 0, terminalOffset = 8; i < n && terminalOffset + 3 <= data.Length; i++, terminalOffset += 3)
+            {
+                EnemyState state;
+                if (enemyStates.TryGetValue(BitConverter.ToUInt16(data, terminalOffset), out state))
+                    ApplyEnemyTerminal(state, terminalStarted);
+            }
             int off = 8;
             for (int i = 0; i < n && off + 3 <= data.Length; i++, off += 3)
             {
@@ -5254,9 +5404,12 @@ namespace EtgMultiplayer
                 // late projectile for this owner resolves its template from the guid,
                 // never from the (now dead) actor.
                 string spawnGuid = hadState ? st.guid : null;
-                byte[] deferred;
+                byte[] deferred = null;
                 if (string.IsNullOrEmpty(spawnGuid) && pendingEnemySpawns.TryGetValue(id, out deferred))
                     spawnGuid = EnemyGuidFromSpawnPacket(deferred);
+                if (!hadState && deferred != null && (flags & CompanionAdmission.DeathFlagsSilentRetire) == 0)
+                    QueuePendingClientRoomClearTerminal(id, deferred, spawnGuid);
+                NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 RememberDeadEnemyGuid(id, spawnGuid);
                 pendingEnemySpawns.Remove(id);
                 pendingToadieEvents.Remove(id);
@@ -5325,7 +5478,7 @@ namespace EtgMultiplayer
                         // destroys the body exactly as before.
                         BeginCorpseGrace(id, st);
                     }
-                    else if (!streamedDeath) ReplayEnemyDeathVisuals(st, (EnemyDeathDescriptor?)descriptor);
+                    else if (!streamedDeath) QueueEnemyDeathVisuals(st, descriptor);
                     // #19: Stop looping boss/enemy movement/idle audio on BOTH the replica, GameManager,
                     // AND all authored-audio synthetic emitter GameObjects (0xBF) when boss dies so
                     // Ammoconda / Treadnaught / Helicopter / Door Lord / Beholster / Kill Pillars audio never leaks.
@@ -5333,31 +5486,35 @@ namespace EtgMultiplayer
                     {
                         string stopEvent = null;
                         string stopEvent2 = null;
-                        if (st.actor.GetComponent<BashelliskHeadController>() != null)
+                        bool boss = st.actor.healthHaver != null && st.actor.healthHaver.IsBoss;
+                        if (boss)
                         {
-                            stopEvent = "Stop_BOSS_bashellisk_move_02";
-                            stopEvent2 = "Stop_BOSS_bashellisk_move_01";
+                            if (st.actor.GetComponent<BashelliskHeadController>() != null)
+                            {
+                                stopEvent = "Stop_BOSS_bashellisk_move_02";
+                                stopEvent2 = "Stop_BOSS_bashellisk_move_01";
+                            }
+                            else if (st.actor.GetComponent<TankTreaderController>() != null)
+                            {
+                                stopEvent = "Stop_BOSS_tank_move_01";
+                                stopEvent2 = "Stop_BOSS_tank_idle_01";
+                            }
+                            else if (st.actor.GetComponent<HelicopterIntroDoer>() != null)
+                            {
+                                stopEvent = "Stop_boss_helicopter_loop_01";
+                                stopEvent2 = "Stop_State_Volume_Lower_01";
+                            }
+                            else if (st.actor.GetComponent<MetalGearRatController>() != null)
+                            {
+                                stopEvent = "Stop_BOSS_RatMech_Wizard_Spell_01";
+                                stopEvent2 = "Stop_BOSS_RatMech_Ambience_01";
+                            }
+                            else if (st.actor.GetComponent<BeholsterController>() != null)
+                                stopEvent = "Stop_ENM_deathray_loop_01";
+                            else if (st.actor.GetComponent<BossStatueController>() != null)
+                                stopEvent = "Stop_ENM_statue_ring_01";
                         }
-                        else if (st.actor.GetComponent<TankTreaderController>() != null)
-                        {
-                            stopEvent = "Stop_BOSS_tank_move_01";
-                            stopEvent2 = "Stop_BOSS_tank_idle_01";
-                        }
-                        else if (st.actor.GetComponent<HelicopterIntroDoer>() != null)
-                        {
-                            stopEvent = "Stop_boss_helicopter_loop_01";
-                            stopEvent2 = "Stop_State_Volume_Lower_01";
-                        }
-                        else if (st.actor.GetComponent<MetalGearRatController>() != null)
-                        {
-                            stopEvent = "Stop_BOSS_RatMech_Wizard_Spell_01";
-                            stopEvent2 = "Stop_BOSS_RatMech_Ambience_01";
-                        }
-                        else if (st.actor.GetComponent<BeholsterController>() != null)
-                            stopEvent = "Stop_ENM_deathray_loop_01";
-                        else if (st.actor.GetComponent<BossStatueController>() != null)
-                            stopEvent = "Stop_ENM_statue_ring_01";
-                        else if (st.actor.EnemyGuid == "9189f46c47564ed588b9108965f975c9") // Door Lord
+                        if (stopEvent == null && st.actor.EnemyGuid == "9189f46c47564ed588b9108965f975c9") // Door Lord
                             stopEvent = "Stop_BOSS_doormimic_turn_01";
                         try
                         {
@@ -5371,7 +5528,7 @@ namespace EtgMultiplayer
                                     if (stopEvent2 != null) AkSoundEngine.PostEvent(stopEvent2, GameManager.Instance.gameObject);
                                 }
                             }
-                            if (st.actor.healthHaver != null && st.actor.healthHaver.IsBoss)
+                            if (boss)
                                 AkSoundEngine.StopAll(st.actor.gameObject);
                             StopClientAuthoredAudioForEnemy((ushort)id, stopEvent, stopEvent2);
                         }
@@ -5384,16 +5541,10 @@ namespace EtgMultiplayer
                     // P3-2：无论走了哪条可视化分支，都登记一次**兜底复核**（3s 后仍在且存活 ⇒ 强制销毁）。
                     if (!streamedDeath && !HasCorpseGrace(id))
                         replicaDiscardDeadlines[id] = Time.unscaledTime + 3f;
+                    DropClientSpecialEnemyReplica(id);
                     enemyStates.Remove(id);
                 }
             }
-            // R5 (plan 8.6): terminalReceived -> collisionOff.  The gameplay kill is
-            // synchronous with the terminal's handling, so this is the whole cost of
-            // the terminal on the receiving frame - the "within two frames" target
-            // is asserted live against this number.
-            terminalToCollisionOffMs = (Time.unscaledTime - terminalStarted) * 1000f;
-            if (terminalToCollisionOffMs > terminalToCollisionOffMaxMs)
-                terminalToCollisionOffMaxMs = terminalToCollisionOffMs;
         }
 
         private void SilentRetireCompanionReplica(int id, EnemyState st, bool hadState)
@@ -5417,6 +5568,7 @@ namespace EtgMultiplayer
                 // 没有活体（已销毁/未落地）：仍执行关卡内其余按 id 记账的清理。
                 DropReplicaBodyParts(id);
             }
+            DropClientSpecialEnemyReplica(id);
             if (hadState && enemyStates.Remove(id)) companionReplicaRetiredClient++;
         }
 
@@ -5471,6 +5623,8 @@ namespace EtgMultiplayer
             float interval = EnemySnapInterval;
             scratchGoneIds.Clear();
             List<int> gone = scratchGoneIds;
+            Rect localViewport;
+            bool hasViewport = LocalGameplayViewport(out localViewport);
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
                 EnemyState st = kv.Value;
@@ -5481,7 +5635,7 @@ namespace EtgMultiplayer
                 {
                     // 规格 A（用户已裁定采纳）：已收敛出"已唤醒房间 ∪ 任一玩家视口"的活体副本停在原地，
                     // 不销毁也不回收——它只是不再收姿态；一有姿态回来（lastPoseAt 刷新）就自动解除停放。
-                    if (EnemyReplicaParked(st)) continue;
+                    if (EnemyReplicaParked(st, localViewport, hasViewport)) continue;
                     // 2026-10-27（客机体验）：整条下行都停了说明是断流，不是这只敌人没了 —— 冻在原地等链路恢复，
                     // 不把屏幕里的敌人删掉再靠 0x14 一只只补回来。链路活着却单独收不到它，才按原规则销毁。
                     // 判定见 EnemyReplicaHeldByOutage（#366：按「断流能解释它的静默」判，不与同一时限比；
@@ -5600,6 +5754,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < gone.Count; i++)
             {
                 DropReplicaBodyParts(gone[i]);
+                DropClientSpecialEnemyReplica(gone[i]);
                 enemyStates.Remove(gone[i]);
             }
         }
@@ -5821,6 +5976,7 @@ namespace EtgMultiplayer
 
         private readonly List<EnemyChildAnimWire.Record> enemyChildAnimBatch =
             new List<EnemyChildAnimWire.Record>();
+        private readonly Dictionary<int, EnemyState> hostEnemyChildAnimCandidates = new Dictionary<int, EnemyState>();
         private readonly EnemyChildAnimWire.Record enemyChildAnimScratchRecord = new EnemyChildAnimWire.Record();
         private readonly Dictionary<int, PendingEnemyChildAnim> enemyChildAnimPending =
             new Dictionary<int, PendingEnemyChildAnim>();
@@ -5849,8 +6005,9 @@ namespace EtgMultiplayer
         private bool BindEnemyChildAnimState(EnemyState state, string path)
         {
             if (state == null || state.actor == null) return false;
-            state.childAnimPathHash = EnemyChildAnimWire.HashText(path);
-            if (state.childAnimTransform != null && state.childAnimAnimator != null && state.childAnimSprite != null)
+            if (ReferenceEquals(state.childAnimActor, state.actor) && state.childAnimTransform != null
+                && state.childAnimAnimator != null && state.childAnimSprite != null
+                && state.childAnimTransform.IsChildOf(state.actor.transform))
                 return true;
             Transform child = null;
             try { child = state.actor.transform.Find(path); }
@@ -5896,42 +6053,56 @@ namespace EtgMultiplayer
                 enemyChildAnimResolveFailed++;
                 return false;
             }
+            state.childAnimActor = state.actor;
+            state.childAnimPathHash = EnemyChildAnimWire.HashText(path);
             state.childAnimTransform = child;
             state.childAnimAnimator = animator;
             state.childAnimSprite = sprite;
+            if (hosting) state.childAnimPrimed = false;
             return true;
+        }
+
+        private void TrackHostEnemyChild(int id, EnemyState state)
+        {
+            if (EnemyChildAnimWire.TryGetChildPath(state.guid, out state.hostChildAnimPath))
+                hostEnemyChildAnimCandidates[id] = state;
+            else
+                TrackHostEnemyChildAnimator((ushort)id, state.guid);
         }
 
         // 主机：只采样注册表里的 enemy，变化或心跳才排队；组包成功才记账（会话未开时下一帧重试）。
         private void TickEnemyChildAnim()
         {
-            if (enemyStates.Count == 0) { enemyChildAnimQueued = 0; return; }
+            if (hostEnemyChildAnimCandidates.Count == 0) { enemyChildAnimQueued = 0; return; }
             // 会话未开时单机不该为这一票的怪反复组包：没有接收方，广播必然失败，
             // 记账也不会前进（childAnimSentFrame 不动 → 每帧都“变化”）。直接跳过，
             // 会话一旦开始 childAnimPrimed 仍是 false，第一条变化记录会把当前相位补齐。
             if (!sessionStarted) { enemyChildAnimQueued = 0; return; }
             int frame = Time.frameCount;
-            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+            foreach (KeyValuePair<int, EnemyState> kv in hostEnemyChildAnimCandidates)
             {
                 EnemyState state = kv.Value;
-                if (state == null || state.actor == null) continue;
-                string path;
-                if (!EnemyChildAnimWire.TryGetChildPath(state.guid, out path)) continue;
-                if (sessionStarted && state.floor != hostFloorCounter) continue;
-                if (!BindEnemyChildAnimState(state, path)) continue;
+                if (state.floor != hostFloorCounter || !BindEnemyChildAnimState(state, state.hostChildAnimPath)) continue;
                 tk2dSpriteAnimator animator = state.childAnimAnimator;
                 Transform child = state.childAnimTransform;
                 if (animator == null || child == null) continue;
                 tk2dSpriteAnimationClip clip = animator.CurrentClip;
                 if (clip == null || clip.frames == null || clip.frames.Length == 0) continue;
                 if (clip.name == null) continue;
-                uint clipHash = EnemyChildAnimWire.HashText(clip.name);
-                byte clipIndex = 0;
-                if (animator.Library != null && animator.Library.clips != null)
+                tk2dSpriteAnimation library = animator.Library;
+                tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
+                if (!ReferenceEquals(state.childAnimLastClip, clip) || !ReferenceEquals(state.childAnimLastClips, clips)
+                    || state.childAnimLastClipName != clip.name)
                 {
-                    int index = Array.IndexOf(animator.Library.clips, clip);
-                    if (index >= 0 && index <= 255) clipIndex = (byte)index;
+                    int index = clips != null ? Array.IndexOf(clips, clip) : -1;
+                    state.childAnimLastClip = clip;
+                    state.childAnimLastClips = clips;
+                    state.childAnimLastClipName = clip.name;
+                    state.childAnimLastClipHash = EnemyChildAnimWire.HashText(clip.name);
+                    state.childAnimLastClipIndex = index >= 0 && index <= byte.MaxValue ? (byte)index : (byte)0;
                 }
+                uint clipHash = state.childAnimLastClipHash;
+                byte clipIndex = state.childAnimLastClipIndex;
                 int frameIndex = Mathf.Clamp(animator.CurrentFrame, 0, clip.frames.Length - 1);
                 bool visible = false;
                 tk2dBaseSprite sprite = state.childAnimSprite;
@@ -6223,6 +6394,7 @@ namespace EtgMultiplayer
         private void ResetEnemyChildAnimState()
         {
             enemyChildAnimQueued = 0;
+            hostEnemyChildAnimCandidates.Clear();
             enemyChildAnimPending.Clear();
             enemyChildAnimScratch.Clear();
             enemyChildAnimLogAt.Clear();
@@ -6244,8 +6416,20 @@ namespace EtgMultiplayer
                 + ":pend" + enemyChildAnimPending.Count
                 + ":log" + enemyChildAnimLogLines + "]";
         }
+        private void ClearEnemyDummiesRoomCache()
+        {
+            enemyDummiesFrame = -1;
+            enemyDummiesRoom = null;
+            enemyDummiesRooms = null;
+        }
+
         private void ClearEnemies()
         {
+            ClearEnemyDummiesRoomCache();
+            localPoseSprite = null;
+            localPoseAnimator = null;
+            localPoseClip = null;
+            localPoseClips = null;
             DrawSmoothing.ClearAll();
             reconnectWait.Clear(this);
             shooterContactCue.Clear();
@@ -6330,6 +6514,9 @@ namespace EtgMultiplayer
             ClearEnemyChildPoseState();
             pendingEnemySpawns.Clear();
             pendingEnemySpawnAt.Clear();
+            pendingClientRoomClearBirths.Clear();
+            pendingClientRoomClearTerminals.Clear();
+            latestClientRoomSequence = clientRoomClearCycle = 0;
             pendingEnemyPoses.Clear();
             missingEnemyIds.Clear();
             removedEnemyIds.Clear();
@@ -6387,6 +6574,20 @@ namespace EtgMultiplayer
             ClearGoopState();
             // P3-1: queued death-descriptor retransmissions name the floor's enemies.
             ClearDeathDescriptorResends();
+            playerProjectileTargets.Clear();
+            playerMeleeTargets.Clear();
+            companionTargets.Clear();
+            clientItemReplicaTargets.Clear();
+            occDiagRoomBlack.Clear();
+            occDiagRoomMapped.Clear();
+            occDiagRooms.Clear();
+            roomEventsLogged.Clear();
+            enemyBodyDiagReported.Clear();
+            viewportRejectLogAt.Clear();
+            viewportGateLogAt.Clear();
+            environmentLogLast.Clear();
+            chestCarryLogLast.Clear();
+            environmentLogSuppressed = chestCarryLogSuppressed = 0;
         }
 
         // 两端层号不一致持续了多久（迟滞用；层号一致时清零）。键 = `Peer.assignedSlot`。
@@ -7039,7 +7240,8 @@ namespace EtgMultiplayer
                 // fall back to the animator with the most clips.
                 // Resolved once per ghost (the cache also keeps the presentation tick free of this
                 // search): scanning the children every frame allocated an array per frame.
-                tk2dSpriteAnimator anim = GhostBodyFor(key, go).animator;
+                GhostBody ghostBody = GhostBodyFor(key, go);
+                tk2dSpriteAnimator anim = ghostBody.animator;
                 if (anim == null || anim.Library == null || anim.Library.clips == null) return;
                 ApplyRemoteCostume(p, anim);
 
@@ -7072,7 +7274,7 @@ namespace EtgMultiplayer
                     }
                     if (want != null && anim.CurrentClip != want) anim.Play(want);
                     bool firing = want != null && want.name != null && want.name.StartsWith("fire");
-                    tk2dBaseSprite shipSpr = anim.GetComponent<tk2dBaseSprite>();
+                    tk2dBaseSprite shipSpr = ghostBody.animatorSprite;
                     if (shipSpr != null)
                     {
                         ApplyRemoteOverrideColor(p, shipSpr);
@@ -7212,7 +7414,7 @@ namespace EtgMultiplayer
                     ghostFrameNudges++;
                     anim.SetFrame(Mathf.Clamp((int)p.presFrame, 0, c.frames.Length - 1), false);
                 }
-                tk2dBaseSprite bodySpr = anim.GetComponent<tk2dBaseSprite>();
+                tk2dBaseSprite bodySpr = ghostBody.animatorSprite;
                 if (bodySpr != null)
                 {
                     // R10.3 (protocol 46): 射手身上那份覆盖色（燃烧等效果的颜色）落到同一具身体的材质上——
@@ -7230,6 +7432,9 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
+        private static readonly int RemoteOverrideColorId = Shader.PropertyToID("_OverrideColor");
+        private static readonly int RemoteFlatColorId = Shader.PropertyToID("_FlatColor");
+        private static readonly int RemoteSpecialFlagsId = Shader.PropertyToID("_SpecialFlags");
         private long remoteOverrideColorApplied, remoteOverrideColorMissing, remoteOverrideColorChanges;
         private long remoteFlatColorApplied, remoteFlatColorMissing, remoteFlatColorChanges;
         // 幽灵动画相位纠正的**限流**与计数（见 `DriveGhostAnimation`）：抖动下"漂移就重启 clip"
@@ -7261,15 +7466,15 @@ namespace EtgMultiplayer
                 if (presentation.ghostMaterial != null && (!downed || presentation.ghostMaterial != material))
                     RestoreRemoteGhostFormMaterial(presentation);
                 if (downed && presentation.ghostMaterial == null && material != null
-                    && material.HasProperty("_SpecialFlags"))
+                    && material.HasProperty(RemoteSpecialFlagsId))
                 {
-                    Vector4 flags = material.GetVector("_SpecialFlags");
+                    Vector4 flags = material.GetVector(RemoteSpecialFlagsId);
                     presentation.ghostMaterial = material;
                     presentation.ghostShaderFlag = flags.x;
                     flags.x = 1f;
-                    material.SetVector("_SpecialFlags", flags);
+                    material.SetVector(RemoteSpecialFlagsId, flags);
                 }
-                if (material == null || !material.HasProperty("_OverrideColor"))
+                if (material == null || !material.HasProperty(RemoteOverrideColorId))
                 {
                     remoteOverrideColorMissing++;
                 }
@@ -7277,7 +7482,7 @@ namespace EtgMultiplayer
                 {
                     Color want = downed ? Color.clear
                         : p.hasRemoteOverrideColor ? p.remoteOverrideColor : new Color(1f, 1f, 1f, 0f);
-                    material.SetColor("_OverrideColor", want);
+                    if (material.GetColor(RemoteOverrideColorId) != want) material.SetColor(RemoteOverrideColorId, want);
                     remoteOverrideColorApplied++;
                     p.remoteOverrideColorShown = true;
                     if (p.remoteOverrideColorShownValue != want)
@@ -7286,14 +7491,14 @@ namespace EtgMultiplayer
                         remoteOverrideColorChanges++;
                     }
                 }
-                if (material == null || !material.HasProperty("_FlatColor"))
+                if (material == null || !material.HasProperty(RemoteFlatColorId))
                 {
                     remoteFlatColorMissing++;
                     return;
                 }
                 Color wantFlat = downed ? GhostFormColor
                     : p.hasRemoteFlatColor ? p.remoteFlatColor : new Color(0f, 0f, 0f, 0f);
-                material.SetColor("_FlatColor", wantFlat);
+                if (material.GetColor(RemoteFlatColorId) != wantFlat) material.SetColor(RemoteFlatColorId, wantFlat);
                 remoteFlatColorApplied++;
                 p.remoteFlatColorShown = true;
                 if (p.remoteFlatColorShownValue != wantFlat)
@@ -7307,9 +7512,9 @@ namespace EtgMultiplayer
 
         private static void RestoreRemoteGhostFormMaterial(RemotePresentation presentation)
         {
-            Vector4 flags = presentation.ghostMaterial.GetVector("_SpecialFlags");
+            Vector4 flags = presentation.ghostMaterial.GetVector(RemoteSpecialFlagsId);
             flags.x = presentation.ghostShaderFlag;
-            presentation.ghostMaterial.SetVector("_SpecialFlags", flags);
+            presentation.ghostMaterial.SetVector(RemoteSpecialFlagsId, flags);
             presentation.ghostMaterial = null;
         }
 
@@ -7733,6 +7938,12 @@ namespace EtgMultiplayer
             return (long)(Math.Min(value, now) * System.Diagnostics.Stopwatch.Frequency);
         }
 
+        private void CountReceiveHardStop()
+        {
+            IReceiveBacklogProbe probe = activeTransport as IReceiveBacklogProbe;
+            if (deferredDatagrams.Count != 0 || (probe != null && probe.HasPendingReceive)) pumpHardStop++;
+        }
+
         private void PumpReceive()
         {
             if (!TransportReady) { ClearDeferredDatagrams(); return; }
@@ -7770,7 +7981,7 @@ namespace EtgMultiplayer
                         received.Release();
                         received = null;
                     }
-                    if (profileClock.Elapsed.TotalSeconds > hardDeadline) { pumpHardStop++; break; }
+                    if (profileClock.Elapsed.TotalSeconds > hardDeadline) { CountReceiveHardStop(); break; }
                     bool nativeReady = !nativeUnavailable && activeTransport != null
                         && activeTransport.State != TransportState.Closed
                         && activeTransport.State != TransportState.Failed;
@@ -7833,7 +8044,7 @@ namespace EtgMultiplayer
                     }
                     if (!nativeReady || !nativeRoom)
                     {
-                        if (nativeReady) pumpHardStop++;
+                        if (nativeReady) CountReceiveHardStop();
                         break;
                     }
                     receivePreferDeferred = true;
@@ -7848,7 +8059,7 @@ namespace EtgMultiplayer
                         // Budget spent: leave the rest in the OS socket buffer.
                         // Reading on (even just to defer) would keep spending
                         // main-thread time we have already decided not to.
-                        pumpHardStop++;
+                        CountReceiveHardStop();
                         break;
                     }
                     bool pastSoft = now > softDeadline;
@@ -7898,7 +8109,7 @@ namespace EtgMultiplayer
                         // adapter 自己已经不可继续（UDP：句柄已关/已 Dispose；Steam：adapter 已 Failed）。
                         // 这里明确计数后停泵，**不**把"不能继续"静默当成"这一帧没包"。
                         receiveFatal++;
-                        pumpHardStop++;
+                        CountReceiveHardStop();
                         break;
                     }
                     if (receivedResult == ReceiveResult.Rejected)
@@ -7984,7 +8195,7 @@ namespace EtgMultiplayer
                                 peers.TryGetValue(from, out overflowPeer);
                                 NoteUntoleratedDrop(overflowPeer, droppedType, "receive-backlog-overflow");
                             }
-                            pumpHardStop++;
+                            CountReceiveHardStop();
                             break;
                         }
                         pumpDeferred++;
@@ -8230,6 +8441,7 @@ namespace EtgMultiplayer
             else if (type == MsgCoinLedger) { if (IsClient) HandleCoinLedger(data); }
             else if (type == MsgCoinResult) { if (IsClient) HandleCoinResult(data); }
             else if (type == MsgCoinBaseline) { if (IsClient) HandleCoinBaselineChunk(data); }
+            else if (type == PersonalCoinRules.MsgCoinPersonalCredit) { if (IsClient) HandleCoinPersonalCredit(data, null); }
             else if (type == MsgPickupRemove) { if (IsClient) HandlePickupRemove(data); }
             else if (type == MsgPickupDropAck) { if (IsClient) HandlePickupDropAck(data); }
             else if (type == MsgNpcTradeReply) { if (IsClient) HandleNpcTradeReply(data); }
@@ -8755,6 +8967,8 @@ namespace EtgMultiplayer
                     return IsCompleteCoinPacket(data, CoinResultPacketSize);
                 case MsgCoinBaseline:
                     return CoinBaselineWire.Validate(data);
+                case PersonalCoinRules.MsgCoinPersonalCredit:
+                    return PersonalCoinRules.IsValidSlice(data, 0, data.Length, ProtocolRevision);
                 case MsgGoopOps:
                 case MsgGoopRequest:
                 case MsgGoopDefinitions:
@@ -9061,6 +9275,14 @@ namespace EtgMultiplayer
             return 0; // session full
         }
 
+        private readonly byte[] localPoseScratch = new byte[PlayerStatePacketSize];
+        private tk2dBaseSprite localPoseSprite;
+        private tk2dSpriteAnimator localPoseAnimator;
+        private tk2dSpriteAnimationClip localPoseClip;
+        private tk2dSpriteAnimationClip[] localPoseClips;
+        private bool localPosePilot;
+        private int localPoseClipIndex;
+
         private void TickSend(float dt)
         {
             // 规格 B：本端按原生"保存并退出"离开会话之后**不再发任何东西**（姿态、心跳、身份、包裹）。
@@ -9143,16 +9365,25 @@ namespace EtgMultiplayer
                         // #646：身体此刻是否处在金属皮 shader 下。
                         if (LocalMetalSkinActive(pc)) flags |= FlagMetalSkin;
                         if (pc.IsPetting) flags |= FlagPetting;
-                        tk2dSpriteAnimator pa = (ps != null) ? ps.GetComponent<tk2dSpriteAnimator>() : null;
+                        if (ps != null && (localPoseSprite != ps || localPoseAnimator == null))
+                        {
+                            localPoseSprite = ps;
+                            localPoseAnimator = ps.GetComponent<tk2dSpriteAnimator>();
+                        }
+                        tk2dSpriteAnimator pa = ps != null ? localPoseAnimator : null;
                         if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                         {
-                            int idx;
-                            if (pilotPose)
+                            tk2dSpriteAnimation library = pilotPose ? PilotPoseLibrary : pa.Library;
+                            tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
+                            if (localPoseClip != pa.CurrentClip || localPosePilot != pilotPose || localPoseClips != clips)
                             {
-                                tk2dSpriteAnimation common = PilotPoseLibrary;
-                                idx = common != null ? common.GetClipIdByName(pa.CurrentClip.name) : -1;
+                                localPoseClip = pa.CurrentClip;
+                                localPoseClips = clips;
+                                localPosePilot = pilotPose;
+                                localPoseClipIndex = clips == null ? -1 : pilotPose
+                                    ? library.GetClipIdByName(localPoseClip.name) : Array.IndexOf(clips, localPoseClip);
                             }
-                            else idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
+                            int idx = localPoseClipIndex;
                             if ((uint)idx <= (pilotPose ? 254u : 255u)) clipIdx = (byte)idx;
                         }
                         if (!pilotPose || (pa != null && pa.CurrentClip != null))
@@ -9183,7 +9414,7 @@ namespace EtgMultiplayer
                     ushort poseFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
                     poseTx++;
                     byte[] inner = BuildPlayerStatePacket(mySlot, pos, flags, clipIdx, frameIdx, sprX,
-                        poseFloor, playerStateSendSeq, playerStateSourceTick);
+                        poseFloor, playerStateSendSeq, playerStateSourceTick, localPoseScratch);
                     // R8.2: the weapon footer is written from the live local gun state at this
                     // same sample, so the receiver never infers a gun from the body pose.
                     WriteWeaponFooter(inner);
@@ -10010,6 +10241,7 @@ namespace EtgMultiplayer
 
         private void DispatchStateCoalescedBatch(byte[] data, PeerHandle source, bool clientReceiving, int count)
         {
+            bool profileChildren = profileEnabled;
             for (int i = 0; i < count; i++)
             {
                 StateFrameCoalesceWire.CoalescedSubPacket slice = coalescedUnpackScratch[i];
@@ -10025,8 +10257,10 @@ namespace EtgMultiplayer
                 }
                 Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
                 if (!validated && !IsCompletePacket(sub)) continue;
+                long childStart = profileChildren ? profileClock.ElapsedTicks : 0L;
                 if (clientReceiving) HandleWorldPacket(sub, source);
                 else HandleClientWorldPacket(sub, source);
+                if (profileChildren) ProfileCoalescedChild(slice.Opcode, profileClock.ElapsedTicks - childStart);
             }
         }
 
@@ -10191,12 +10425,13 @@ namespace EtgMultiplayer
         // the render timeline follows the real sampling interval instead of the
         // local arrival frame or a fixed 50ms assumption.
         private static byte[] BuildPlayerStatePacket(byte slot, Vector3 pos, byte flags, byte clipIdx,
-            byte frameIdx, byte sprX, ushort floor, uint seq, uint sourceTick)
+            byte frameIdx, byte sprX, ushort floor, uint seq, uint sourceTick, byte[] buffer = null)
         {
             // The buffer is the wire size itself: a hand-typed length here is how the pose packet
             // and its validator drift apart, and the failure lands in the send path as an
             // IndexOutOfRange from the footer writer instead of as a packet.
-            byte[] pkt = new byte[PlayerStatePacketSize];
+            byte[] pkt = buffer ?? new byte[PlayerStatePacketSize];
+            if (buffer != null) Array.Clear(pkt, 32, PlayerStatePacketSize - 32);
             ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgPlayerState;
             pkt[5] = slot;
@@ -10416,6 +10651,7 @@ namespace EtgMultiplayer
                     else
                     {
                         GUILayout.Label(MenuText("Current Floor: ", "当前楼层: ") + (HasManualPeer ? myFloor : hostFloorCounter));
+                        if (HostResumeRosterPending) DrawDepartedSeatReleaseControls();
                     }
                 }
             }

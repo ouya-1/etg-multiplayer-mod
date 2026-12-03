@@ -22,8 +22,8 @@ $mutations = @(
        After = 'if (digits && positive) return false;'; Expected = 'FAIL pooled animated bullet 1' },
     @{ Name = 'prefix-only'; Before = 'if (digits && positive) return true;'
        After = 'return true;'; Expected = 'FAIL reject suffix 000' },
-    @{ Name = 'accept-short-suffix'; Before = 'cloneName.Length + 3'
-       After = 'cloneName.Length + 1'; Expected = 'FAIL reject suffix 1' },
+    @{ Name = 'accept-short-suffix'; Before = 'cloneLength + 3'
+       After = 'cloneLength + 1'; Expected = 'FAIL reject suffix 1' },
     @{ Name = 'accept-nondigits'; Before = "if (digit < '0' || digit > '9') { digits = false; break; }"
        After = ';'; Expected = 'FAIL reject suffix -001' },
     @{ Name = 'ignore-name-only'; Before = 'return !nameOnly && prefab.sprite != null'

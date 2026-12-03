@@ -45,6 +45,8 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, ChargeOwner> chargeOwners = new Dictionary<int, ChargeOwner>();
         private readonly Dictionary<int, ChargeView> chargeViews = new Dictionary<int, ChargeView>();
+        private readonly HashSet<int> chargeCandidates = new HashSet<int>();
+        private readonly List<int> chargeIds = new List<int>();
         private readonly BeholsterChargeWire.Replay chargeReplay = new BeholsterChargeWire.Replay();
         private uint chargeSequence;
         private float chargeTimer;
@@ -329,10 +331,7 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || !CanCreateEnemyDummies())
             {
-                foreach (int id in new List<int>(chargeViews.Keys))
-                {
-                    HideChargeView(id);
-                }
+                foreach (int id in chargeViews.Keys) HideChargeView(id);
                 return;
             }
             if (!IsClient)
@@ -341,15 +340,18 @@ namespace EtgMultiplayer
                 chargeTimer += dt;
                 if (chargeTimer < BeholsterChargeWire.SampleInterval) return;
                 chargeTimer = 0f;
-                TrackCannonbalrogEyeOwners();
-                TrackMimicIntroOwners();
-                foreach (int id in new List<int>(chargeOwners.Keys))
+                if (chargeCandidates.Count != 0) TrackChargeCandidates();
+                if (chargeOwners.Count == 0) return;
+                chargeIds.Clear();
+                chargeIds.AddRange(chargeOwners.Keys);
+                foreach (int id in chargeIds)
                 {
                     EnemyState state;
-                    if (!enemyStates.TryGetValue(id, out state) || state.actor != chargeOwners[id].actor
+                    ChargeOwner owner = chargeOwners[id];
+                    if (!enemyStates.TryGetValue(id, out state) || state.actor != owner.actor
                         || state.floor != hostFloorCounter || IsEnemyTombstoned(id))
                     { DropBeholsterCharge(id); continue; }
-                    try { SampleBeholsterCharge(id, chargeOwners[id], false); }
+                    try { SampleBeholsterCharge(id, owner, false); }
                     catch (Exception e) { ChargeObservationFailed(e); }
                 }
                 return;
@@ -373,8 +375,10 @@ namespace EtgMultiplayer
         }
         private void ClearBeholsterCharge()
         {
-            foreach (int id in new List<int>(chargeViews.Keys)) DestroyChargeView(id);
-            chargeOwners.Clear(); chargeReplay.Clear();
+            chargeIds.Clear();
+            chargeIds.AddRange(chargeViews.Keys);
+            foreach (int id in chargeIds) DestroyChargeView(id);
+            chargeCandidates.Clear(); chargeOwners.Clear(); chargeReplay.Clear();
             chargeSequence = 0; chargeTimer = 0f;
         }
     }

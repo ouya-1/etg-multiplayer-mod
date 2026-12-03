@@ -129,6 +129,12 @@ namespace EtgMultiplayer
         private void InstallGunSoulRecoveryHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(PileOfDarkSoulsPickup), "Start"),
+                postfix: new HarmonyMethod(hooks, "GunSoulRecoveryPileSeen"));
+            harmony.Patch(AccessTools.Method(typeof(PileOfDarkSoulsPickup), "ToggleItems"),
+                postfix: new HarmonyMethod(hooks, "GunSoulRecoveryPileSeen"));
+            harmony.Patch(AccessTools.Method(typeof(PileOfDarkSoulsPickup), "OnDestroy"),
+                prefix: new HarmonyMethod(hooks, "GunSoulRecoveryPileRemoved"));
             harmony.Patch(AccessTools.Method(typeof(PileOfDarkSoulsPickup), "Pickup"),
                 prefix: new HarmonyMethod(hooks, "GunSoulRecoveryPickupPrefix"),
                 postfix: new HarmonyMethod(hooks, "GunSoulRecoveryPickupPostfix"),
@@ -140,6 +146,17 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(hooks, "GunSoulRecoveryBonfireFinished"));
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "CoopResurrectInternal"),
                 postfix: new HarmonyMethod(hooks, "GunSoulRecoveryResurrectionPostfix"));
+        }
+
+        public static void GunSoulRecoveryPileSeen(PileOfDarkSoulsPickup __instance)
+        {
+            if (__instance.gameObject.scene.IsValid() && !GunSoulRecoveryPile.LiveInstances.Contains(__instance))
+                GunSoulRecoveryPile.LiveInstances.Add(__instance);
+        }
+
+        public static void GunSoulRecoveryPileRemoved(PileOfDarkSoulsPickup __instance)
+        {
+            GunSoulRecoveryPile.LiveInstances.Remove(__instance);
         }
 
         public static void GunSoulRecoveryResurrectionPostfix(PlayerController __instance, ref IEnumerator __result)
@@ -203,16 +220,14 @@ namespace EtgMultiplayer
             PendingGunSoulRecoveryWorld pending = CurrentGunSoulRecoveryWorld();
             var scene = GameManager.Instance.Dungeon.gameObject.scene;
             HashSet<int> livePiles = new HashSet<int>();
-            // #2003: avoid scanning the entire Unity object table twice per second via
-            // Resources.FindObjectsOfTypeAll when Gun Soul is neither held nor active.
             bool mayHavePiles = player.IsDarkSoulsHollow || localGunSoulWaiting || pending != null
                 || localBonfireSequence > 0 || gunSoulCompletedSequence > 0
                 || PlayerHasDarkSoulsExtraLife(player);
             if (mayHavePiles)
             {
-                foreach (PileOfDarkSoulsPickup pile in Resources.FindObjectsOfTypeAll<PileOfDarkSoulsPickup>())
+                foreach (PileOfDarkSoulsPickup pile in GunSoulRecoveryPile.LiveInstances)
                 {
-                    if (pile.gameObject.scene != scene || pile.TargetPlayerID != player.PlayerIDX) continue;
+                    if (pile == null || pile.gameObject.scene != scene || pile.TargetPlayerID != player.PlayerIDX) continue;
                     GunSoulRecoveryPile binding = pile.GetComponent<GunSoulRecoveryPile>();
                     if (binding != null) livePiles.Add(binding.id);
                     if ((bool)GunSoulPilePickedUp.GetValue(pile)) continue;
@@ -502,10 +517,12 @@ namespace EtgMultiplayer
             foreach (GunSoulPileRecovery contents in pending.piles)
                 nextGunSoulPileRecoveryId = Math.Max(nextGunSoulPileRecoveryId, contents.id);
             var scene = GameManager.Instance.Dungeon.gameObject.scene;
-            foreach (GunSoulRecoveryPile binding in Resources.FindObjectsOfTypeAll<GunSoulRecoveryPile>())
-                if (binding.gameObject.scene == scene
-                    && binding.GetComponent<PileOfDarkSoulsPickup>().TargetPlayerID == player.PlayerIDX)
-                    pending.piles.RemoveAll(contents => contents.id == binding.id);
+            foreach (PileOfDarkSoulsPickup pile in GunSoulRecoveryPile.LiveInstances)
+            {
+                if (pile == null || pile.gameObject.scene != scene || pile.TargetPlayerID != player.PlayerIDX) continue;
+                GunSoulRecoveryPile binding = pile.GetComponent<GunSoulRecoveryPile>();
+                if (binding != null) pending.piles.RemoveAll(contents => contents.id == binding.id);
+            }
             if (unchecked((int)(saved.bonfireSequence - localBonfireSequence)) >= 0)
             {
                 localBonfireSequence = saved.bonfireSequence;
@@ -532,13 +549,6 @@ namespace EtgMultiplayer
             PlayerController player = pending.player;
             DungeonData data = pending.data;
             var scene = GameManager.Instance.Dungeon.gameObject.scene;
-            Dictionary<int, PileOfDarkSoulsPickup> existing = new Dictionary<int, PileOfDarkSoulsPickup>();
-            foreach (GunSoulRecoveryPile binding in Resources.FindObjectsOfTypeAll<GunSoulRecoveryPile>())
-            {
-                PileOfDarkSoulsPickup pile = binding.GetComponent<PileOfDarkSoulsPickup>();
-                if (binding.gameObject.scene == scene && pile.TargetPlayerID == player.PlayerIDX)
-                    existing[binding.id] = pile;
-            }
             Dictionary<IntVector2, GameObject> fires = new Dictionary<IntVector2, GameObject>();
             List<GunSoulRecoveryBonfire> activeBonfires = GunSoulRecoveryBonfire.LiveInstances;
             for (int bi = activeBonfires.Count - 1; bi >= 0; bi--)
@@ -556,7 +566,7 @@ namespace EtgMultiplayer
                 for (int index = pending.piles.Count - 1; index >= 0; index--)
                 {
                     GunSoulPileRecovery contents = pending.piles[index];
-                    if (!existing.ContainsKey(contents.id))
+                    if (!HasLiveGunSoulRecoveryPile(contents.id, player))
                     {
                         IntVector2 cell = new IntVector2(Mathf.FloorToInt(contents.position.x), Mathf.FloorToInt(contents.position.y));
                         if (!data.CheckInBoundsAndValid(cell) || data.GetAbsoluteRoomFromPosition(cell) == null) continue;
@@ -581,6 +591,7 @@ namespace EtgMultiplayer
                         pile.ToggleItems(false);
                         root.AddComponent<GunSoulRecoveryPile>().id = contents.id;
                         pile.TargetPlayerID = player.PlayerIDX;
+                        GunSoulRecoveryPileSeen(pile);
                         RoomHandler.unassignedInteractableObjects.Add(pile);
                         created.Clear();
                     }
@@ -641,6 +652,19 @@ namespace EtgMultiplayer
         {
             ClearGunSoulRecoveryRevival();
             pendingGunSoulRecoveryWorld = null;
+            ClearNpcJailFsmIndex();
+        }
+
+        private static bool HasLiveGunSoulRecoveryPile(int id, PlayerController player)
+        {
+            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            foreach (PileOfDarkSoulsPickup pile in GunSoulRecoveryPile.LiveInstances)
+            {
+                if (pile == null || pile.gameObject.scene != scene || pile.TargetPlayerID != player.PlayerIDX) continue;
+                GunSoulRecoveryPile binding = pile.GetComponent<GunSoulRecoveryPile>();
+                if (binding != null && binding.id == id) return true;
+            }
+            return false;
         }
 
         private static bool PlayerHasDarkSoulsExtraLife(PlayerController player)
@@ -658,6 +682,7 @@ namespace EtgMultiplayer
 
     internal sealed class GunSoulRecoveryPile : MonoBehaviour
     {
+        internal static readonly List<PileOfDarkSoulsPickup> LiveInstances = new List<PileOfDarkSoulsPickup>();
         public int id;
 
         private void OnDestroy()

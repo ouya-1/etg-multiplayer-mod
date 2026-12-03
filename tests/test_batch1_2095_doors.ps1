@@ -33,7 +33,7 @@ function Compile-Doors([bool]$baseline) {
     $doors = Read-Product 'EtgMultiplayerDoorLock.cs' $baseline
     $wire = Read-Product 'EtgMultiplayerDoorLockWire.cs' $baseline
     $mastery = Read-Product 'EtgMultiplayerMasteryHiddenFloor.cs' $baseline
-    $fieldNames = 'DoorLockIndexLimit|doorControllers|doorObjectById|doorObjectOrder|doorIndex\w*|placedDoorLocks|doorReplayTargets'
+    $fieldNames = 'DoorLockIndexLimit|DoorIndexRefreshSeconds|doorControllers|doorObjectById|doorObjectOrder|doorIndex\w*|placedDoorLocks|doorReplayTargets'
     $fields = [regex]::Matches($doors, '(?m)^        private [^;\r\n]*?\b(?:' + $fieldNames + ')\b(?: = [^;]+|, doorIndexRoomCount)?;') |
         ForEach-Object { $_.Value }
     $names = @('DescribeDoor', 'DoorIdFor', 'CollectDoorSnapshotTargetsInto', 'ReplayDoorLockSnapshotsTo',
@@ -52,7 +52,7 @@ function Compile-Doors([bool]$baseline) {
         $resolve = 'TryResolveSleepingDoorObjectPostfix(this, kind, mode, id, position, ref result, ref found);'
     } else {
         if ($mastery.Contains('"CollectDoorSnapshotTargetsInto"')) { throw 'Candidate still patches the indexed collector' }
-        $names += 'DoorControllerStartPostfix', 'DoorControllerDestroyPostfix', 'RebuildDoorIndex', 'DoorIndexIsCurrent',
+        $names += 'DoorControllerStartPostfix', 'DoorControllerDestroyPostfix', 'DoorLockAwakePostfix', 'RebuildDoorIndex', 'DoorIndexIsCurrent',
             'IndexDoorLock', 'DoorInIndexScene', 'IsIndexedDoorMatch'
         $resolve = 'TryResolveSleepingDoorObjectPostfix(this, result, found);'
     }
@@ -79,6 +79,8 @@ $doorsBefore = Compile-Doors $true
 $doorsAfter = Compile-Doors $false
 $null = $readyAfter.GetMethod('VerifyRetention').Invoke($null, [object[]]@())
 $null = $doorsAfter.GetMethod('VerifyChanges').Invoke($null, [object[]]@())
+$null = $doorsAfter.GetMethod('VerifyMissCooldown').Invoke($null, [object[]]@())
+'PASS 64 door misses share one rebuild; late active lock resolves now, late dormant door after cooldown'
 'PASS 0x0C admission/retention/ACK, combined snapshot/resolve and indexed never-started sleepers'
 foreach ($inputLocks in @($false, $true)) {
     $before = $readyBefore.GetMethod('Measure').Invoke($null, [object[]]@(2048, $inputLocks))

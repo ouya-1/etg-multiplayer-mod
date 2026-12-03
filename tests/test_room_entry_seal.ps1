@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$ProductRoot, [string]$NativeRoomSource, [string]$ProductRevision)
+param([Parameter(Mandatory)][string]$ProductRoot, [string]$NativeRoomSource, [string]$ProductRevision, [switch]$RoomStateScratchOnly)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $src = (Resolve-Path -LiteralPath (Join-Path $ProductRoot 'src')).Path
@@ -45,6 +45,9 @@ $parts = @(
     Get-Region $rooms '        private const byte MsgRoomState' '        private static readonly MethodInfo NativeRoomEntered'
     Get-Region $rooms '        private readonly Dictionary<int, NetworkRoom> networkRooms' '        private void InstallNetworkRoomHooks'
     foreach ($n in 'LiveRoomClearEnemies','BuildRoomStatePacket','PublishNetworkRoom','HandleRoomState','NetworkRoomKey','RemoteEntrySealGuard','ClientRoomMutationGuard','ClientWillSealOnEntry','ClientRoomEnteredPostfix','TickRemoteRoomEvents','TickNetworkRooms') { Get-Method $rooms $n }
+    foreach ($n in 'GetClientRoomClearWitness','ConsumeClientRoomClear') {
+        if ($rooms -match ('private [^\r\n]*\b' + $n + '\(')) { Get-Method $rooms $n }
+    }
     if ($rooms -match 'private void SetRemoteEntryDoorSealed\(') { Get-Method $rooms 'SetRemoteEntryDoorSealed' }
     $mod = Get-Product 'EtgMultiplayerMod.cs'
     foreach ($n in 'SealRoomPostfix','UnsealRoomPostfix') { Get-Method $mod $n }
@@ -62,5 +65,10 @@ $parts = @(
 $code = "using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using Dungeonator; using UnityEngine;`n" + (($parts -replace '(?m)^using [^;\r\n]+;', '') -join "`n")
 Write-Output "ROOM-ENTRY-SEAL product=$src revision=$ProductRevision native=$NativeRoomSource output=in-memory"
 $defines = if ((Get-Method $mod 'UnsealRoomPostfix') -match 'bool __runOriginal') { 'ROOM_ENTRY_SEAL;DOOR_ACTION_POSTFIX' } else { 'ROOM_ENTRY_SEAL' }
+if ($rooms.Contains('bool reuseBuffer = false')) { $defines += ';ROOM_STATE_SCRATCH' }
 Add-Type -TypeDefinition $code -CompilerOptions '/warn:0',"/define:$defines"
+if ($RoomStateScratchOnly) {
+    if ([EtgMultiplayer.EtgMultiplayerPlugin]::RunRoomStateScratchCases() -ne 0) { throw 'Room state scratch regression failed.' }
+    return
+}
 if ([EtgMultiplayer.EtgMultiplayerPlugin]::RunSealCases() -ne 0) { throw 'Room entry seal regression failed.' }

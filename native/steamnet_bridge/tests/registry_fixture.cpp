@@ -740,8 +740,81 @@ static void Case03(StubSockets* sockets)
 #endif
 }
 
-/* 04: CloseConnection refuses.  The registration must survive so the object is not leaked,
- * and a later context close must be able to finish the job. */
+#if EGMT_BUILD_ID >= 2026120301u
+struct CleanupSockets : public StubSockets
+{
+    int pollCloses = 0, listenCloses = 0;
+    bool CloseConnection(HSteamNetConnection peer, int reason, const char* debug, bool linger) override
+    {
+        return peer != 100 && StubSockets::CloseConnection(peer, reason, debug, linger);
+    }
+    bool DestroyPollGroup(HSteamNetPollGroup) override { ++pollCloses; return false; }
+    bool CloseListenSocket(HSteamListenSocket) override { ++listenCloses; return true; }
+};
+
+static void Case04(StubSockets*)
+{
+    CleanupSockets sockets;
+    ClearRegistry();
+    OpenFakeContext(&sockets, kCtxToken);
+    g_context.sink.Attach(&g_context, kCtxToken);
+    uint64_t first = 0, second = 0;
+    EgmAllocateConnectionTokenValue(&first);
+    EgmAllocateConnectionTokenValue(&second);
+    CheckEq("faulting connection registered", RegisterViaConnectP2P(&sockets, first, 100), 100);
+    CheckEq("healthy connection registered", RegisterViaConnectP2P(&sockets, second, 101), 101);
+    EgmTrackPollGroup(5);
+    EgmTrackListenSocket(6);
+    CheckEq("failed native connection reports error", EgmNet_CloseContext(kCtxToken), EGMT_ERR_INTERNAL);
+    CheckEq("later healthy connection closes", sockets.closeCalls, 1);
+    CheckEq("failing poll group still attempted", sockets.pollCloses, 1);
+    CheckEq("listener attempted despite previous errors", sockets.listenCloses, 1);
+    CheckEq("old connection registrations retired", TrackedCount(), 0);
+    uint32_t handles[2];
+    CheckEq("failed poll group cannot contaminate next context", EgmSnapshotPollGroups(handles, 2), 0);
+    CheckEq("listener registration retired", EgmSnapshotListenSockets(handles, 2), 0);
+    Check("failed close still ends the context", !g_context.open && !g_context.opening && !g_context.token);
+    CheckEq("old token cannot repeat teardown", EgmNet_CloseContext(kCtxToken), EGMT_ERR_CONTEXT_NOT_OPEN);
+
+    EgmNetContextInfo info = {};
+    info.structSize = sizeof(info);
+    g_context.opening = 1;
+    CheckEq("contender cannot steal a reserved context", EgmNet_OpenContext(NULL, &info), EGMT_ERR_CONTEXT_ALREADY_OPEN);
+    CheckEq("contender preserves owner's opening reservation", g_context.opening, 1);
+    g_context.opening = 0;
+    info.structSize = sizeof(info);
+    Check("fresh open reaches runtime instead of busy", EgmNet_OpenContext(NULL, &info) != EGMT_ERR_CONTEXT_ALREADY_OPEN);
+    Check("the owner releases its own failed open reservation", !g_context.opening);
+
+    StubUtils utils;
+    OpenFakeContext(&sockets, kCtxToken, &utils);
+    EgmNetSendEntry entries[2] = {};
+    uint8_t payload = 1;
+    entries[0].size = 1;
+    entries[0].data = &payload;
+    entries[1].size = 1;
+    EgmNetSendRequest request = {};
+    request.structSize = sizeof(request);
+    request.abiVersion = EGMT_ABI_VERSION;
+    request.contextToken = kCtxToken;
+    request.entries = entries;
+    request.entryCount = 2;
+    int32_t allocations = g_utilsAllocations;
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        EgmNetSendResultEntry slots[2] = {};
+        EgmNetSendResult result = {};
+        result.structSize = sizeof(result);
+        result.entries = slots;
+        result.entriesCapacity = 2;
+        request.allocateMode = mode;
+        CheckEq("empty data with a positive size rejects the entire batch", EgmNet_SendMessages(&request, &result), EGMT_ERR_INVALID_ARGUMENT);
+        CheckEq("invalid input does not allocate any native messages", g_utilsAllocations, allocations);
+    }
+    CheckEq("invalid batch cannot reach the SDK", sockets.sendCalls, 0);
+    CheckEq("fresh context can be closed", EgmNet_CloseContext(kCtxToken), EGMT_OK);
+}
+#else
 static void Case04(StubSockets* sockets)
 {
     printf("  case 04 CloseConnection fails -> registration kept, retryable\n");
@@ -784,6 +857,7 @@ static void Case04(StubSockets* sockets)
     CheckEq("connectionsClosedByContext after retry", (long long)(c3.closed - c2.closed), 1);
 #endif
 }
+#endif
 
 /* 05: EgmNet_CloseConnectionChecked with the wrong token reports a mismatch, closes nothing,
  * and retires our stale registration; with the right token it closes exactly once. */

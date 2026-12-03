@@ -18,9 +18,22 @@ namespace UnityEngine
     }
     public struct Vector4 { public float x; }
     public class Texture : Object { }
-    public class Shader : Object { }
+    public class Shader : Object
+    {
+        private static readonly List<string> properties = new List<string>();
+        public static int PropertyToID(string property)
+        {
+            int index = properties.IndexOf(property);
+            if (index >= 0) return index;
+            properties.Add(property);
+            return properties.Count - 1;
+        }
+        internal static string PropertyName(int id) { return properties[id]; }
+    }
     public class Material : Object
     {
+        private readonly Dictionary<int, Color> colors = new Dictionary<int, Color>();
+        private readonly Dictionary<int, Vector4> vectors = new Dictionary<int, Vector4>();
         public Shader shader = new Shader();
         public Texture mainTexture = new Texture();
         public Color appliedColor;
@@ -32,7 +45,16 @@ namespace UnityEngine
         public void SetFloat(string property, float value) { }
         public Vector4 GetVector(string property) { return new Vector4(); }
         public void SetVector(string property, Vector4 value) { }
-        public void SetColor(string property, Color value) { if (property == "_OverrideColor") appliedColor = value; }
+        public void SetColor(string property, Color value) { SetColor(Shader.PropertyToID(property), value); }
+        public bool HasProperty(int property) { return HasProperty(Shader.PropertyName(property)); }
+        public Color GetColor(int property) { Color value; return colors.TryGetValue(property, out value) ? value : new Color(); }
+        public void SetColor(int property, Color value)
+        {
+            colors[property] = value;
+            if (Shader.PropertyName(property) == "_OverrideColor") appliedColor = value;
+        }
+        public Vector4 GetVector(int property) { Vector4 value; return vectors.TryGetValue(property, out value) ? value : new Vector4(); }
+        public void SetVector(int property, Vector4 value) { vectors[property] = value; }
         public int GetInstanceID() { return GetHashCode(); }
     }
     public partial class Renderer

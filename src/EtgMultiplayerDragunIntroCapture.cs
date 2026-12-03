@@ -52,6 +52,7 @@ namespace EtgMultiplayer
         private void TickDragunIntroCaptures()
         {
             if (IsClient || !hosting || !sessionStarted) return;
+            if (!HasLiveBosses && dragunIntroCaptures.Count == 0) return;
             float now = Time.unscaledTime;
             foreach (DragunIntroCapture old in dragunIntroCaptures.Values)
             {
@@ -68,7 +69,7 @@ namespace EtgMultiplayer
                 }
             }
             if (!CanCreateEnemyDummies()) return;
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value.actor;
                 if (pair.Key < 0 || pair.Key > ushort.MaxValue || actor == null

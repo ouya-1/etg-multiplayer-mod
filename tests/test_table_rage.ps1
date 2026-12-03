@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [Parameter(Mandatory)][string]$NativeSourceDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$EnvironmentSourcePath,
     [string]$AssemblyPath = 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\EtG_Data\Managed\Assembly-CSharp.dll',
     [switch]$CompileOnly
 )
@@ -62,27 +63,45 @@ $itemMembers = @(
     (Get-Method $decompiledRage 'TableFlipItem' 'HandleRageCooldown'),
     (Rename-Declaration (Get-Method $decompiledRage 'TableFlipItem' 'HandleTableFlocking') 'HandleTableFlocking' 'NativeHandleTableFlocking')
 ) -join "`r`n"
-$environmentPath = Join-Path $sourceRoot 'EtgMultiplayerEnvironment.cs'
+$environmentPath = if ($EnvironmentSourcePath) { (Resolve-Path -LiteralPath $EnvironmentSourcePath).Path }
+    else { Join-Path $sourceRoot 'EtgMultiplayerEnvironment.cs' }
 $environmentNames = @(
     'TablePlayerFlipPrefix', 'TablePlayerFlipFinalizer', 'TableFlipPrefix', 'TableFlipPostfix',
     'PublishTableFlip', 'HandleTableFlip', 'TryApplyTableFlip', 'ApplyEnvironmentFlipRequest',
     'SendEnvironmentFlipRequest', 'BuildEnvironmentFlipRequestPacket', 'TableId', 'IsEnvironmentDirection',
-    'SendTablePushReport', 'HandleClientTablePush', 'TableWorldPosition', 'MoveTableToWorldPosition', 'TablePushInReach'
+    'SendTablePushReport', 'HandleClientTablePush', 'TableWorldPosition', 'MoveTableToWorldPosition', 'TablePushInReach',
+    'TickEnvironmentConvergence', 'DrainPendingTableFlips', 'EnvironmentTableFlipEpisodeStart',
+    'EnvironmentTableFlipEpisodeExhausted', 'EnvironmentTableFlipEpisodeClear',
+    'PublishFoldingTable', 'PublishEnvironmentState', 'BuildEnvironmentStatePacket'
 )
 $environmentMembers = [Collections.Generic.List[string]]::new()
 foreach ($name in $environmentNames) { $environmentMembers.Add((Get-Method $environmentPath 'EtgMultiplayerPlugin' $name)) }
 $environmentTree = Get-Tree $environmentPath
-$methods = @($environmentTree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })
-$tick = @($methods | Where-Object { $_.Identifier.ValueText -eq 'TickEnvironment' })
-$resend = @($tick[0].Body.Statements | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForEachStatementSyntax] -and $_.Expression.ToString() -eq 'tableFlipPositions'
-})
-if ($tick.Count -ne 1 -or $resend.Count -ne 1) { throw 'Periodic table loop not uniquely found.' }
-$environmentMembers.Add('private void FixtureRepublishTables() { ' + $resend[0].ToFullString() + ' }')
-$clear = @($methods | Where-Object { $_.Identifier.ValueText -eq 'ClearEnvironmentState' })
+$plugin = $environmentTree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -eq 'EtgMultiplayerPlugin' }
+$stateType = @($plugin.Members | Where-Object { $_.Identifier.ValueText -eq 'EnvironmentState' })
+if ($stateType.Count -ne 1) { throw 'EnvironmentState not uniquely found.' }
+$environmentMembers.Add($stateType[0].ToFullString())
+$fields = @('EnvironmentMinor','EnvironmentTrap','EnvironmentIndexCapacity','EnvironmentTableFlipMaxAttempts',
+    'EnvironmentReplayAttemptWindowSeconds','EnvironmentTerminalReplayRetrySeconds','EnvironmentReplayGiveUpLogCap',
+    'EnvironmentStatesPerTick','EnvironmentChest','EnvironmentBroken','EnvironmentSpawned','EnvironmentOpened','EnvironmentTriggered',
+    'environmentStates','environmentBroadcastScratch','environmentFlipBroadcastScratch','environmentFlipConvergenceUntil',
+    'environmentFlipConvergenceRevision','environmentBroadcastCursor','pendingTableFlipRetryAt','pendingTableFlipScratch',
+    'pendingTableFlipCursor','pendingTableFlipAttempts','pendingTableFlipFirstAt','tableFlipsGaveUp','environmentTableFlipsGiveUpLogged')
+$declarations = @($plugin.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
+foreach ($field in $fields) {
+    if (@($declarations | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains $field }).Count -ne 1) {
+        throw "Environment projection field not uniquely found: $field"
+    }
+}
+foreach ($declaration in $declarations) {
+    if (@($declaration.Declaration.Variables.Identifier.ValueText | Where-Object { $_ -cin $fields }).Count) {
+        $environmentMembers.Add($declaration.ToFullString())
+    }
+}
+$clear = @($plugin.Members | Where-Object { $_.Identifier.ValueText -eq 'ClearEnvironmentState' })
 if ($clear.Count -ne 1) { throw 'ClearEnvironmentState not uniquely found.' }
 $clearStatements = @($clear[0].Body.Statements | Where-Object {
-    $_.ToString() -match '^(table(Revisions|Directions|FlipPositions|PushAuthors|FlipOrigins|ChainOrigin|RageSource|PendingPushRevisions|FlipSentAt)|pendingTableFlips)(\.|\s*=)'
+    $_.ToString() -match '^(table(Revisions|Directions|FlipPositions|PushAuthors|FlipOrigins|ChainOrigin|RageSource|PendingPushRevisions|FlipSentAt)|pendingTableFlip\w*|pendingEnvironmentCursor|environment(States|Broadcast\w*|FlipBroadcast\w*|FlipConvergence\w*))(\.|\s*=)'
 })
 $environmentMembers.Add('private void FixtureClearTables() { ' + ($clearStatements -join "`n") + ' }')
 $modPath = Join-Path $sourceRoot 'EtgMultiplayerMod.cs'
@@ -167,27 +186,48 @@ $exe = Join-Path $scratch 'TableRageTests.exe'
 [IO.File]::WriteAllText($fixturePath, $fixture)
 $rageSource = Join-Path $sourceRoot 'EtgMultiplayerTableRage.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$variants = [ordered]@{ candidate = @{ source = $rageSource; check = '' } }
+$variants = [ordered]@{ candidate = @{ check = '' } }
 if (-not $CompileOnly) {
     $rageText = [IO.File]::ReadAllText($rageSource)
     $rageGate = Get-Method $rageSource 'EtgMultiplayerPlugin' 'TableRageEffectPrefix'
     $variants['unconditional-rage'] = @{
-        text = $rageText.Replace($rageGate, 'public static bool TableRageEffectPrefix(TableFlipItem __instance) { return true; }')
+        rage = $rageText.Replace($rageGate, 'public static bool TableRageEffectPrefix(TableFlipItem __instance) { return true; }')
         check = 'nonflipping-host399-not-buffed-by-client-request'
     }
     $variants['pusher-as-first-author'] = @{
-        text = $rageText.Replace('packet[27] = origin.slot;', 'packet[27] = origin.slot == 255 ? origin.slot : packet[26];')
+        rage = $rageText.Replace('packet[27] = origin.slot;', 'packet[27] = origin.slot == 255 ? origin.slot : packet[26];')
         check = 'dropped-first-flip-other-push-keeps-first-source'
+    }
+    $handler = Get-Method $environmentPath 'EtgMultiplayerPlugin' 'HandleTableFlip'
+    $origin = 'tableFlipOrigins[id] = new TableFlipOrigin { slot = packet[27], binding = BitConverter.ToUInt32(packet, 28) };'
+    $advance = 'tablePendingPushRevisions.Remove(id);'
+    $capacity = 'if (target == null && !pendingTableFlips.ContainsKey(id) && pendingTableFlips.Count >= EnvironmentIndexCapacity) return;'
+    $variants['late-callback-origin'] = @{
+        fixture = $fixture.Replace($handler, $handler.Replace($origin, '').Replace($advance, "$origin $advance"))
+        check = 'true-client-owner-executes-native-rage'
+    }
+    $variants['full-queue-stamps-revision'] = @{
+        fixture = $fixture.Replace($handler, $handler.Replace($capacity, $capacity.Replace('return;', '{ tableRevisions[id] = revision; return; }')))
+        check = 'full-table-queue-does-not-stamp-revision'
+    }
+    $variants['omit-folding-birth'] = @{
+        fixture = $fixture.Replace('|| (state.kind == EnvironmentTableSpawn && state.lastStatus == EnvironmentSpawned)', '')
+        check = 'late-join-folding-birth-keeps-authoritative-id-source-position-and-revision'
     }
 }
 foreach ($entry in $variants.GetEnumerator()) {
-    $source = $entry.Value.source
+    $source = $rageSource
+    $projected = $fixturePath
     if ($entry.Value.check) {
-        if ($entry.Value.text -ceq $rageText) { throw "Negative control did not change source: $($entry.Key)" }
-        $source = Join-Path $scratch ($entry.Key + '.cs')
-        [IO.File]::WriteAllText($source, $entry.Value.text)
+        if ($entry.Value.rage -and $entry.Value.rage -cne $rageText) {
+            $source = Join-Path $scratch ($entry.Key + '.cs')
+            [IO.File]::WriteAllText($source, $entry.Value.rage)
+        } elseif ($entry.Value.fixture -and $entry.Value.fixture -cne $fixture) {
+            $projected = Join-Path $scratch ($entry.Key + '.cs')
+            [IO.File]::WriteAllText($projected, $entry.Value.fixture)
+        } else { throw "Negative control did not change source: $($entry.Key)" }
     }
-    $compile = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo', '-codepage:65001', '-langversion:5', "-out:$exe", $fixturePath, $source) + $shapeInputs) ($entry.Key + '-compile')
+    $compile = Invoke-OfflineFixtureProcess $run $compiler (@('-nologo', '-codepage:65001', '-langversion:5', "-out:$exe", $projected, $source) + $shapeInputs) ($entry.Key + '-compile')
     if ($compile.ExitCode -ne 0) { throw "Compilation failed: $($entry.Key)" }
     if ($CompileOnly) { continue }
     $execution = Invoke-OfflineFixtureProcess $run $exe @() ($entry.Key + '-behavior')
@@ -208,6 +248,7 @@ finally {
 [ordered]@{
     runs = $run.Runs.ToArray()
     metadata = $metadata.ToArray()
+    environmentSourcePath = $environmentPath
     source = 'Roslyn-extracted production environment methods, rage hooks, TableFlipItem methods, and FlippableCover Flip overloads'
     boundaries = 'No Unity/game/Steam/Wwise execution; Unity physics, transport delivery, coroutine scheduling, and serialized resources are fixture stubs.'
     result = if ($failure) { 'FAILED' } elseif ($CompileOnly) { 'COMPILE_ONLY; behavior NOT_RUN' } else { 'COMPLETED' }

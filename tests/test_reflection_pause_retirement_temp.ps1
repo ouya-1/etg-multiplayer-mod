@@ -257,6 +257,7 @@ function Read-Members([string]$Control, [string]$Relative, [string]$Text, [strin
         })
         if ($nodes.Count -eq 0 -and $Relative -ceq 'src/EtgMultiplayerProjectileReflectionCallers.cs' -and
             $name -cin @('clientReflectionDeferredCalls', 'RememberDeferredClientEntry')) { continue }
+        if ($nodes.Count -eq 0 -and $name -eq 'projectileTrailStoppingField') { continue }
         $expected = if ($name -ceq 'CaptureNativeReflectionFrame') { 2 } else { 1 }
         if ($nodes.Count -ne $expected) { throw "Expected $expected member(s): $Control/$Relative/$name" }
         foreach ($node in $nodes) {

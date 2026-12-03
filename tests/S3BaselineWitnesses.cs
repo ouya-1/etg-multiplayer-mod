@@ -30,10 +30,19 @@ namespace EtgMultiplayer
         internal IntVector2(int x, int y) { this.x = x; this.y = y; }
     }
     internal sealed class GoopDefinition { internal string name; }
+    internal sealed class CompatCustomGoopRegistry
+    {
+        internal static bool IsWireKey(string name) { return false; }
+        internal bool MatchesWireIdentity(GoopDefinition definition, string name, ulong hash) { return false; }
+    }
     internal sealed class GameObjectStub { internal bool activeInHierarchy = true; }
     internal sealed class DeadlyDeadlyGoopManager
     {
-        internal readonly Hashtable Cells = new Hashtable();
+        internal sealed class FixtureCells : Dictionary<IntVector2, object>
+        {
+            internal bool Contains(IntVector2 cell) { return ContainsKey(cell); }
+        }
+        internal readonly FixtureCells Cells = new FixtureCells();
         internal readonly GameObjectStub gameObject = new GameObjectStub();
         internal GoopDefinition goopDefinition;
         // S3-01 boundary: the next restore answers "I wrote one cell fewer than you
@@ -54,6 +63,9 @@ namespace EtgMultiplayer
     {
         private const byte ProtocolRevision = WireProtocol.Revision;
         private readonly HashSet<int> goopCellCreations = new HashSet<int>();
+#if TYPED_GOOP_ADAPTER
+        private static readonly IEqualityComparer<IntVector2> GoopCellComparer = EqualityComparer<IntVector2>.Default;
+#endif
         // H2 (#252b): the budgeted manifest sweep keeps the legacy authoritative batch's native
         // install-flag semantics (effects during removals attributed to the install); this is the
         // adapter boundary flag the extracted Baseline code now toggles around its removes.
@@ -68,6 +80,8 @@ namespace EtgMultiplayer
         private object clientLoadingFloor;
         private readonly List<GoopDefinition> goopDefinitions = new List<GoopDefinition>();
         private long goopUnknownDefinitions, goopBaselineUnknownLogged;
+        private long goopDefinitionOverflow;
+        private bool verboseLogs, perfReportAlways;
         private bool goopBaselineRequested, goopRepairPending, goopRepairExhausted;
         private int goopRepairStalls, goopRepairAttempts;
         private float goopBaselineRequestedAt;
@@ -98,6 +112,7 @@ namespace EtgMultiplayer
         private int goopNativeSweepBatches;
 
         private void LogBoth(string text) { }
+        private CompatCustomGoopRegistry ActiveCustomGoops() { return new CompatCustomGoopRegistry(); }
         // R1 (A3): counts per-cell fingerprint work; the per-claim definition cache must keep
         // this at the number of distinct definitionIndex values, not the number of cells.
         private static int goopDefinitionFingerprintCalls;
@@ -141,9 +156,10 @@ namespace EtgMultiplayer
             for (int i = 0; i < cells.Count; i++) manager.Cells[positions[i]] = cells[i];
             return unique.Count;
         }
-        private IDictionary GoopNativeCells(DeadlyDeadlyGoopManager manager)
+        private Dictionary<IntVector2, object> GoopNativeCells(DeadlyDeadlyGoopManager manager)
         {
             goopNativeMapCalls++;
+            if (hosting) goopCutMapCalls++;
             return manager.Cells;
         }
         // R2 (A4): the sliceable sweep the product's Sweep stage uses; keys once per manager,
@@ -152,7 +168,7 @@ namespace EtgMultiplayer
         {
             goopNativeCollectCalls++;
             if (target == null) return manager.Cells.Count;
-            foreach (object key in manager.Cells.Keys) target.Add((IntVector2)key);
+            target.AddRange(manager.Cells.Keys);
             return target.Count;
         }
         private bool GoopNativeRemoveCell(DeadlyDeadlyGoopManager manager, IntVector2 cell)
@@ -171,8 +187,8 @@ namespace EtgMultiplayer
         {
             record = new GoopNativeCell();
             if (manager == null) return false;
-            object data = manager.Cells[cell];
-            if (data == null) return false;
+            object data;
+            if (!manager.Cells.TryGetValue(cell, out data) || data == null) return false;
             record = (GoopNativeCell)data;
             return true;
         }
@@ -186,6 +202,9 @@ namespace EtgMultiplayer
         {
             Time.unscaledTime = Time.realtimeSinceStartup = 0;
             DeadlyDeadlyGoopManager.Managers.Clear();
+#if GOOP_REGISTRY_CUT
+            StaticReferenceManager.AllGoops.Clear();
+#endif
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
             for (int i = 0; i < (bothDefinitions ? 2 : 1); i++)
             {
@@ -196,6 +215,9 @@ namespace EtgMultiplayer
 #endif
                 DeadlyDeadlyGoopManager.Managers[definition] =
                     new DeadlyDeadlyGoopManager { goopDefinition = definition };
+#if GOOP_REGISTRY_CUT
+                StaticReferenceManager.AllGoops.Add(DeadlyDeadlyGoopManager.Managers[definition]);
+#endif
             }
             return p;
         }
@@ -1142,13 +1164,17 @@ namespace EtgMultiplayer
             int cellsBefore = 0;
             foreach (DeadlyDeadlyGoopManager manager in DeadlyDeadlyGoopManager.Managers.Values)
                 cellsBefore += manager.Cells.Count;
+#if !TYPED_GOOP_ADAPTER
             int mapCallsBefore = cold.goopNativeMapCalls;
+#endif
             int restoreBefore = cold.goopNativeRestoreBatches;
             int sweepBefore = cold.goopNativeSweepBatches;
             int removeBefore = cold.goopNativeRemoveCalls;
             cold.TickGoopBaselineInstall();
             bool warmed = cold.goopBaselineWarmupDone && cold.goopBaselineWarmupConversionsDone
+#if !TYPED_GOOP_ADAPTER
                 && cold.goopNativeMapCalls > mapCallsBefore
+#endif
                 && cold.goopNativeRestoreBatches == restoreBefore + 1;
             int cellsAfter = 0;
             foreach (DeadlyDeadlyGoopManager manager in DeadlyDeadlyGoopManager.Managers.Values)
@@ -1267,6 +1293,7 @@ namespace EtgMultiplayer
             int find0 = UnityEngine.Object.FindObjectsOfTypeCalls;
             int map0 = p.goopCutMapCalls, index0 = p.goopCutIndexCalls;
             p.SendGoopBaseline(null, true);
+            List<DeadlyDeadlyGoopManager> firstManagers = p.goopBaselineCutManagers;
             int findFirst = UnityEngine.Object.FindObjectsOfTypeCalls - find0;
             int mapFirst = p.goopCutMapCalls - map0;
             int indexFirst = p.goopCutIndexCalls - index0;
@@ -1279,7 +1306,12 @@ namespace EtgMultiplayer
             int lightSecond = p.goopCutLightReadCalls - lightFirst;
             // A9: the second cut reuses the cached manager list (0 scene enumerations) and still
             // resolves map/index once per manager; A8: every cell is read through the light API.
-            bool cachedHit = findFirst == 1 && findSecond == 0
+            bool cachedHit = ReferenceEquals(firstManagers, p.goopBaselineCutManagers) && findSecond == 0
+#if GOOP_REGISTRY_CUT
+                && findFirst == 0
+#else
+                && findFirst == 1
+#endif
                 && mapFirst >= 1 && mapSecond == mapFirst
                 && indexFirst >= 1 && indexSecond == indexFirst
                 && lightFirst > 0 && lightSecond == lightFirst
@@ -1288,12 +1320,51 @@ namespace EtgMultiplayer
             Time.unscaledTime += 30f;
             p.SendGoopBaseline(null, true);
             int findThird = UnityEngine.Object.FindObjectsOfTypeCalls - find0 - findFirst - findSecond;
-            bool rebuilt = findThird == 1;
+            bool rebuilt = !ReferenceEquals(firstManagers, p.goopBaselineCutManagers)
+#if GOOP_REGISTRY_CUT
+                && findThird == 0;
+#else
+                && findThird == 1;
+#endif
             Console.WriteLine("A8_cut_cache find={0}/{1}/{2} map={3}/{4} index={5}/{6} light={7}/{8} cuts={9} contract={10}",
                 findFirst, findSecond, findThird, mapFirst, mapSecond, indexFirst, indexSecond,
                 lightFirst, lightSecond, p.goopBaselineCutFresh, (cachedHit && rebuilt) ? "PASS" : "FAIL");
             return cachedHit && rebuilt;
         }
+
+#if TYPED_GOOP_ADAPTER
+        internal static bool TypedCutCursorContract()
+        {
+            EtgMultiplayerPlugin host = Client(false);
+            host.hosting = true;
+            host.IsClient = false;
+            host.nextGoopOpId = 80;
+            DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Managers[host.goopDefinitions[0]];
+            for (int index = 0; index < GoopCutCollectBatchCells + 2; index++)
+                manager.Cells[new IntVector2(index, 0)] = new GoopNativeCell { occupied = true, remainingLifespan = 10f };
+            host.StartGoopCutJob(0, null, true);
+            host.GoopBaselineCutCollectStep();
+            Check(host.goopCutManagerKeys.Count == GoopCutCollectBatchCells + 2 && host.goopCutManagerKeyIndex == 0
+                && host.goopCutManagerWmStart[0] == 79, "typed cut snapshots keys and watermark");
+            host.GoopBaselineCutCollectStep();
+            Check(host.goopCutManagerKeyIndex == GoopCutCollectBatchCells && host.goopCutTotalCells == GoopCutCollectBatchCells,
+                "typed cut yields and preserves its exact cursor");
+            IntVector2 removed = host.goopCutManagerKeys[GoopCutCollectBatchCells], added = new IntVector2(-1, 1);
+            manager.Cells.Remove(removed);
+            manager.Cells[added] = new GoopNativeCell { occupied = true, remainingLifespan = 10f };
+            host.NoteGoopCutManagerOp(manager, host.nextGoopOpId++);
+            host.GoopBaselineCutCollectStep();
+            Check(host.goopCutManagerRetries[0] == 1 && host.goopCutTotalCells == 0 && host.goopCutManagerKeys == null,
+                "typed cut drops staging when a newer op invalidates the watermark");
+            host.GoopBaselineCutCollectStep();
+            Check(host.goopCutManagerWmStart[0] == 80 && host.goopCutManagerKeys.Contains(added)
+                && !host.goopCutManagerKeys.Contains(removed), "typed cut retries with a fresh key snapshot");
+            host.GoopBaselineCutCollectStep();
+            host.GoopBaselineCutCollectStep();
+            return host.goopCutManagerReadDone[0] && host.goopCutTotalCells == manager.Cells.Count
+                && new HashSet<IntVector2>(host.goopCutManagerPositions[0]).SetEquals(manager.Cells.Keys);
+        }
+#endif
 
 
         internal static bool SweepBudgetContract(bool hard)
@@ -1459,6 +1530,9 @@ namespace EtgMultiplayer
             Run("A1_manifest_sweep_stepwise", true, delegate { return EtgMultiplayerPlugin.ManifestSweepStepwiseContract(); });
             // R3 (plan 4.4/A8/A9): cut manager cache + light-read contract.
             Run("R3_cut_cache", true, delegate { return EtgMultiplayerPlugin.CutCacheContract(); });
+#if TYPED_GOOP_ADAPTER
+            Run("D_typed_cut_cursor", true, delegate { return EtgMultiplayerPlugin.TypedCutCursorContract(); });
+#endif
             // R4 (V3): accepted-removed within the cap publishes; over the cap still refuses.
             Run("R4_accepted_removed", true, delegate { return EtgMultiplayerPlugin.RemovalCapContract(true); });
             Run("R4_removal_cap", true, delegate { return EtgMultiplayerPlugin.RemovalCapContract(false); });
