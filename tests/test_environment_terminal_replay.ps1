@@ -29,7 +29,8 @@ if ($handlerStart -lt 0 -or $handlerEnd -le $handlerStart) { throw 'Handler sour
 $methods += $source.Substring($handlerStart, $handlerEnd - $handlerStart)
 $dependencies = Join-Path $inputs 'ColumnReplayDependencies.cs'
 & $extractor -Source $inputs -Out $dependencies -Members @{
-    'EtgMultiplayerEnvironment.cs' = @('EnvironmentColumn', 'EnvironmentColumnCracked', 'environmentColumnRegressions')
+    'EtgMultiplayerEnvironment.cs' = @('EnvironmentColumn', 'EnvironmentColumnCracked', 'environmentColumnRegressions',
+        'EnvironmentReplaysPerFrame', 'EnvironmentReplayDrainPerFrame', 'ResetEnvironmentScanBudget')
     'EtgMultiplayerEnvironmentColumns.cs' = @('IsColumnTerminalStatus')
 }
 $dependencyTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
@@ -40,7 +41,7 @@ $dependencyClass = @($dependencyTree.GetRoot().DescendantNodes() | Where-Object 
 })
 if ($dependencyClass.Count -ne 1) { throw 'Missing unique column replay dependency class' }
 $methods += ($dependencyClass[0].Members | ForEach-Object { $_.ToFullString() }) -join "`r`n"
-$expectedFailure = 'FAIL: superseded queued HP cannot overwrite newer HP'
+$expectedFailure = 'FAIL: new HP replaces the earlier replay episode'
 if ($Mutation -eq 'Supersession') {
     $needle = 'ClearPendingEnvironmentReplay(id);'
     if (-not $methods.Contains($needle)) { throw 'Supersession mutation target missing' }

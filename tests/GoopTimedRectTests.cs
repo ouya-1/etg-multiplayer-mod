@@ -80,10 +80,11 @@ public class GoopDefinition
     }
 }
 
-public class GoopCell : GoopObservedAddFixtureCell { }
+public class GoopCell : DeadlyDeadlyGoopManager.GoopPositionData { }
 
 public class DeadlyDeadlyGoopManager
 {
+    public class GoopPositionData : GoopObservedAddFixtureCell { }
     public const float GOOP_GRID_SIZE = 1f;
     public static DeadlyDeadlyGoopManager Current;
     public GoopDefinition goopDefinition = new GoopDefinition();

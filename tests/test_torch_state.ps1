@@ -78,16 +78,30 @@ $queue = 'using System; using System.Collections.Generic; using UnityEngine; usi
 $product = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerTorch.cs'))
 $variants = @(
     @{ name = 'none'; target = ''; anchor = ''; replacement = ''; expected = '' },
-    @{ name = 'client-native'; target = 'product'; anchor = '!plugin.sessionStarted || !plugin.IsClient';
-        replacement = '!plugin.sessionStarted || plugin.IsClient'; expected = '^FAIL client-' },
+    @{ name = 'client-native'; target = 'product'; anchor = 'if (!plugin.IsClient) return !IsShadowProjectile(projectile);';
+        replacement = 'if (plugin.IsClient) return true;'; expected = '^FAIL client-' },
     @{ name = 'drop-dispatch'; target = 'queue'; anchor = 'byte answer = ApplyTorchRequest(request.torch);';
         replacement = 'byte answer = EnvironmentAckApplied;'; expected = '^FAIL host-' },
     @{ name = 'drop-cell'; target = 'product'; anchor = 'torch.Cell.cellVisualData.lightObject.SetActive(lit);';
         replacement = ';'; expected = '^FAIL visual-cell-' },
-    @{ name = 'allow-relight'; target = 'product'; anchor = '!lit && binding.Torch.canBeRelit && fire';
+    @{ name = 'allow-relight'; target = 'product'; anchor = '!lit && torch.canBeRelit && fire';
         replacement = '!lit && fire'; expected = '^FAIL sconce-' },
     @{ name = 'drop-order'; target = 'product'; anchor = 'if (torchStates.TryGetValue(value.Id, out previous) && unchecked((int)(value.Revision - previous.Revision)) <= 0) return;';
-        replacement = ''; expected = '^FAIL downlink-old-state' }
+        replacement = ''; expected = '^FAIL downlink-old-state' },
+    @{ name = 'drop-deploy'; target = 'product'; anchor = 'if (torch.deployGoop)';
+        replacement = 'if (false)'; expected = '^FAIL e1-host-deploy-' },
+    @{ name = 'drop-ignite'; target = 'product'; anchor = 'if (torch.igniteGoop)';
+        replacement = 'if (false)'; expected = '^FAIL e1-host-ignite-' },
+    @{ name = 'drop-goop-only-hit'; target = 'product'; anchor = ' && !(triggerHit && torch.m_isLit && (torch.deployGoop || torch.igniteGoop))';
+        replacement = ''; expected = '^FAIL e1-client-ordinary-lit-hit-' },
+    @{ name = 'drop-beam-flag'; target = 'product'; anchor = ' | (triggerHit ? 0 : TorchWire.BeamHitFlag)';
+        replacement = ''; expected = '^FAIL beam-water-request-flag$' },
+    @{ name = 'beam-trigger-effects'; target = 'product'; anchor = 'if (lit && !beamHit)';
+        replacement = 'if (lit)'; expected = '^FAIL beam-water-host-no-trigger-effects$' },
+    @{ name = 'drop-beam-lit-state'; target = 'product'; anchor = 'return torch.m_isLit ? douses : relights;';
+        replacement = 'return douses || relights;'; expected = '^FAIL beam-fire-lit-does-not-dispatch$' },
+    @{ name = 'accept-nonlocal'; target = 'product'; anchor = 'if (projectile.Owner && projectile.Owner == GameManager.Instance.PrimaryPlayer)';
+        replacement = ''; expected = '^FAIL e1-client-invalid-and-nonlocal-hits-' }
 )
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $framework = Split-Path -Parent $compiler
@@ -133,7 +147,7 @@ try {
     }
 }
 catch { $fatal = $_.Exception.Message }
-$passed = !$fatal -and $runs.Count -eq 6 -and $runs[0].runtimeExit -eq 0 -and $runs[0].checks -gt 0 `
+$passed = !$fatal -and $runs.Count -eq $variants.Count -and $runs[0].runtimeExit -eq 0 -and $runs[0].checks -gt 0 `
     -and $runs[0].failures -eq 0 -and $runs[0].unexpected -eq 0 `
     -and @($runs | Select-Object -Skip 1 | Where-Object { !$_.killed }).Count -eq 0
 $result = [ordered]@{ issue = 560; status = if ($passed) { 'PASS' } else { 'FAIL' }; fatalError = $fatal;

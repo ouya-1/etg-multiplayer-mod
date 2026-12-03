@@ -39,9 +39,30 @@ public class BossStatueDeathController : BraveBehaviour
     public int baseCleanups;
     public void BaseCleanup() { baseCleanups++; }
 }
-public class DraGunController : MonoBehaviour { }
+public class DraGunController : MonoBehaviour { public AIActor aiActor; }
+public class MegalichIntroDoer : MonoBehaviour { public AIActor aiActor; }
+public class tk2dSpriteAnimator : MonoBehaviour { }
+public class Room { public RoomArea area; }
+public class RoomArea { public object basePosition; }
+public class Dungeon { public object data; }
+public class GameManager { public static bool HasInstance; public static GameManager Instance; public Dungeon Dungeon; }
+namespace EtgMultiplayer
+{
+    internal class ReplicaRootPlayback
+    {
+        public void Restore() { }
+        public static bool TryGetDeltaTime(tk2dSpriteAnimator animator, out float time) { time = 0f; return false; }
+    }
+    public partial class EtgMultiplayerPlugin
+    {
+        private static EtgMultiplayerPlugin Instance;
+        private bool sessionStarted, hosting, IsClient, hostBossPitTilesBlocked;
+        private object hostBossPitTilesRoom;
+    }
+}
 public class AIActor : BraveBehaviour
 {
+    public Room ParentRoom;
     public int rewards, clears, showSteps, finalizations;
     public void Rewards()
     {

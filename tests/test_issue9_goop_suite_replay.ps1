@@ -55,7 +55,7 @@ $dependencies = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll',
 $extractor = Join-Path $project 'tools/extract_product_members.ps1'
 $roslynRoot = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
 $roslynAssemblies = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')
-$goopSources = @('EtgMultiplayerGoop.cs', 'EtgMultiplayerGoopWire.cs', 'EtgMultiplayerGoopBaseline.cs',
+$goopSources = @('EtgMultiplayerGoop.cs', 'EtgMultiplayerGoopWire.cs', 'EtgMultiplayerGoopBaseline.cs', 'EtgMultiplayerRatMaze.cs',
     'EtgMultiplayerCompatCustomGoop.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerRecoveryReadiness.cs', 'EtgMultiplayerReliableStream.cs')
 $common = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRecoveryReadiness.cs', 'EtgMultiplayerReliableStream.cs')
@@ -77,10 +77,11 @@ foreach ($required in @($runnerSelf, $helperRunner, $extractor, $hostImage) +
 # Three suites, each compiled against the frozen tree with the switches the sync implementation uses.
 $plans = @(
     @{ name = 'goop-ops'
-       members = @{ 'EtgMultiplayerGoop.cs' = @('GoopOp', 'GoopRecord', 'TickGoop', 'BuildGoopOps', 'RemainingTicks',
-                        'HandleGoopOps', 'ApplyGoopOp', 'GoopAgeReplayedOp', 'IsGoopOpApplied', 'MarkGoopOpApplied',
+       members = @{ 'EtgMultiplayerGoop.cs' = @('GoopOp', 'GoopRecord', 'GoopAppend', 'TickGoop', 'BuildGoopOps', 'RemainingTicks',
+                        'HandleGoopOps', 'DrainReceivedGoopOps', 'PendingGoopOp', 'pendingGoopOps', 'receivedGoopOps', 'GoopReceiveOpsPerFrame',
+                        'ApplyGoopOp', 'GoopAgeReplayedOp', 'IsGoopOpApplied', 'MarkGoopOpApplied',
                         'SettleGoopOp', 'GoopRepairSettled', 'NoteGoopUnresolved', 'MinGoopUnresolved',
-                        'RequestGoopReplay', 'GoopCut', '?hasAppliedGoopSequence', '?goopSnapshotRequired',
+                        'RequestGoopReplay', 'RequestGoopBaseline', 'GoopCut', '?hasAppliedGoopSequence', '?goopSnapshotRequired',
                         'GoopJournalCapacity', 'GoopLiveDatagramsPerFrame', 'GoopJournalPruneSlack',
                         'GoopUnresolvedCapacity', 'GoopReplayAgeFloorSeconds', 'GoopBaselineProactiveSeconds')
                     'EtgMultiplayerGoopBaseline.cs' = @('clientGoopBaselinePhase', 'GoopBaselinePhaseIdle') }
@@ -96,11 +97,16 @@ $plans = @(
                         'goopDefinitions', 'goopDefinitionIndex', 'goopDefinitionByName', 'goopDefinitionsDirty',
                         'goopDefinitionTablesSent', 'GoopDefinitionFingerprint', 'MixBits', 'GoopDefinitionIndexFor',
                         'GoopDefinitionByIndex', 'BuildGoopDefinitionTable', 'HandleGoopDefinitions',
+                        'GoopNamedDefinitionCache', 'goopDefinitionCatalogLoaded',
+                        'goopDefinitionCatalogScene', 'goopDefinitionCatalogRetryAt', 'IndexGoopCatalogEntry',
+                        'RefreshGoopDefinitionCatalog', 'TickGoopDefinitionCatalog', 'goopDefinitionPath',
+                        'GoopVerifiedDefinitions', 'goopDefinitionVerifiedFrame', 'VerifyGoopDefinitionForFrame',
                         '?GoopDefinitionKey', '?goopReceivedDefinitionKeys', '?goopRegisteredDefinitionKeys',
                         '?MixGoopString', '?MixGoopDefinition', '?MixGoopEffect', '?GoopFingerprintMixer', '?GoopFloatBits',
                         '?goopCustomRegistry', '?ActiveCustomGoops')
-                    'EtgMultiplayerGoopBaseline.cs' = @('GoopDefinitionTableFingerprint') }
-       usings = @(); fixture = 'GoopDefinitionTests.cs'
+                    'EtgMultiplayerGoopBaseline.cs' = @('GoopDefinitionTableFingerprint')
+                    'EtgMultiplayerRatMaze.cs' = @('ReferenceComparer') }
+       usings = @('System.Runtime.CompilerServices'); fixture = 'GoopDefinitionTests.cs'
        extra = @('EtgMultiplayerGoopWire.cs', 'EtgMultiplayerCompatCustomGoop.cs'); extraRefs = @() }
 )
 

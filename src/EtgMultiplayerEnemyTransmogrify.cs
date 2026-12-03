@@ -325,6 +325,7 @@ namespace EtgMultiplayer
                 spawnGuid = EnemyGuidFromSpawnPacket(deferred);
             RememberDeadEnemyGuid(oldId, spawnGuid);
             pendingEnemySpawns.Remove(oldId);
+            NoteClientRoomClearTerminal(oldId, true);
             pendingToadieEvents.Remove(oldId);
             pendingEnemySpawnAt.Remove(oldId);
             pendingEnemyPoses.Remove(oldId);

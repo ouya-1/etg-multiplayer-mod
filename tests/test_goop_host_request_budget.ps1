@@ -102,6 +102,7 @@ $outbox = Get-MemberBody $baseline '(?ms)^        private void TickGoopBaselineO
 $cutTick = Get-MemberBody $baseline '(?ms)^        private void TickGoopBaselineCutImpl\(bool force\).*?^        \}' 'cut-tick'
 $startJob = Get-MemberBody $baseline '(?ms)^        private void StartGoopCutJob\(int slot, Peer peer, bool fresh\).*?^        \}' 'cut-start-job'
 $cutSelect = Get-MemberBody $baseline '(?ms)^        private bool GoopBaselineCutSelect\(\).*?^        \}' 'cut-select'
+$cutManagerList = Get-MemberBody $baseline '(?ms)^        private List<DeadlyDeadlyGoopManager> GoopBaselineCutManagerList\(\).*?^        \}' 'cut-manager-list'
 $cutCollect = Get-MemberBody $baseline '(?ms)^        private bool GoopBaselineCutCollectStep\(\).*?^        \}' 'cut-collect'
 $cutPrepare = Get-MemberBody $baseline '(?ms)^        private bool GoopBaselineCutPrepareStep\(\).*?^        \}' 'cut-prepare'
 $cutEncode = Get-MemberBody $baseline '(?ms)^        private bool GoopBaselineCutEncodeStep\(\).*?^        \}' 'cut-encode'
@@ -112,6 +113,8 @@ $tickDefinitions = Get-MemberBody $goop '(?ms)^        private void TickGoopDefi
 $tickResend = Get-MemberBody $goop '(?ms)^        private void TickGoopResend\(\).*?^        \}' 'tick-resend'
 $tickGoop = Get-MemberBody $goop '(?ms)^        private void TickGoop\(\).*?^        \}' 'tick-goop'
 $goopRecord = Get-MemberBody $goop '(?ms)^        private static void GoopRecord\(.*?^        \}' 'goop-record'
+$goopRecordCell = Get-MemberBody $goop '(?ms)^        private static void GoopRecordCell\(.*?^        \}' 'goop-record-cell'
+$goopAppend = Get-MemberBody $goop '(?ms)^        private static void GoopAppend\(.*?^        \}' 'goop-append'
 $clearSender = Get-MemberBody $baseline '(?ms)^        private void ClearGoopBaselineSender\(\).*?^        \}' 'clear-sender'
 $clearState = Get-MemberBody $goop '(?ms)^        private void ClearGoopState\(\).*?^        \}' 'clear-state'
 $startReplay = Get-MemberBody $goop '(?ms)^        private bool StartGoopReplayJob\(\).*?^        \}' 'start-replay'
@@ -182,7 +185,9 @@ Check ([bool]$cutCollect) 'cut-collect-found'
 Check-Body $cutCollect 'goopCutManagerKeys' 'cut-collect-keys-snapshot'
 Check-Body $cutCollect 'goopCutManagerWmStart' 'cut-collect-watermark'
 Check (([regex]::Matches($baseline, [regex]::Escape('int roomId = GoopBaselineRoomId(cell);'))).Count -eq 1) 'source-roomid-single'
-Check (([regex]::Matches($baseline, 'FindObjectsOfType<DeadlyDeadlyGoopManager>')).Count -eq 1) 'source-findobjects-single'
+Check (-not [regex]::IsMatch($baseline, 'FindObjectsOfType\s*<\s*DeadlyDeadlyGoopManager\s*>')) 'source-no-manager-scene-scan'
+Check-Body $startJob 'goopCutManagers = new List<DeadlyDeadlyGoopManager>(GoopBaselineCutManagerList());' 'cut-start-snapshots-managers'
+Check-Body $cutManagerList 'StaticReferenceManager.AllGoops' 'cut-manager-list-uses-registry'
 Check-Body $cutCollect 'GoopNativeTryReadLight(' 'cut-collect-light-read'
 
 # ---- F. S2 Prepare (all-manager recheck then merge then pin) ----
@@ -225,10 +230,12 @@ Check-Body $tickDefinitions 'GoopDefinitionTableBytesOrBuild()' 'defs-tick-cache
 Check-Body $tickDefinitions 'goopDefinitionResendPending' 'defs-tick-pending'
 Check (([regex]::Matches($goop, [regex]::Escape('BuildGoopDefinitionTable()'))).Count -le 3) 'defs-build-sites-bounded'
 
-# ---- J. GoopRecord watermark hook ----
+# ---- J. shared append watermark hook ----
 Check ([bool]$goopRecord) 'goop-record-found'
-Check-Body $goopRecord 'goopCutCollecting' 'gooprecord-cut-flag'
-Check-Body $goopRecord 'NoteGoopCutManagerOp(' 'gooprecord-watermark-call'
+Check-Body $goopRecord 'GoopAppend(plugin, manager, record);' 'gooprecord-appends'
+Check-Body $goopRecordCell 'GoopAppend(plugin, manager, record);' 'gooprecord-cell-appends'
+Check-Body $goopAppend 'if (plugin.goopCutCollecting && manager != null)' 'goopappend-cut-flag'
+Check-Body $goopAppend 'NoteGoopCutManagerOp(manager, record.opId);' 'goopappend-watermark-call'
 
 # ---- K. replay/settle staged build at the unchanged 2/frame send rate ----
 Check ([bool]$tickResend) 'resend-found'

@@ -233,7 +233,10 @@ $methodPattern = '(?ms)^        private [^\r\n]*\b{0}\b.*?^        \{{.*?^      
 $fieldPattern = '(?m)^        private [^\r\n]*\b{0}\b[^\r\n]*'
 $definitionIdentity = $goop.Contains('private readonly List<GoopDefinitionKey> goopRegisteredDefinitionKeys')
 [void]$builder.AppendLine((Get-One 'goopSnapshotRequired' $goop ([string]::Format($fieldPattern, 'goopSnapshotRequired')) -Optional))
+[void]$builder.AppendLine((Get-One 'goopBaselineTailPending' $goop ([string]::Format($fieldPattern, 'goopBaselineTailPending')) -Optional))
 [void]$builder.AppendLine((Get-One 'PublishGoopBaselineCut' $goop ([string]::Format($methodPattern, 'PublishGoopBaselineCut')) -Optional))
+[void]$builder.AppendLine((Get-One 'pendingGoopOps' $goop ([string]::Format($fieldPattern, 'pendingGoopOps')) -Optional))
+[void]$builder.AppendLine((Get-One 'PendingGoopOp' $goop '(?ms)^        private struct PendingGoopOp\r?\n        \{.*?^        \}' -Optional))
 if ($definitionIdentity) {
     [void]$builder.AppendLine((Get-One 'GoopDefinitionKey' $goop '(?ms)^        private struct GoopDefinitionKey[^\r\n]*\r?\n        \{.*?^        \}'))
     foreach ($name in @('goopReceivedDefinitionKeys', 'goopRegisteredDefinitionKeys')) {

@@ -30,7 +30,7 @@ function Slice([string]$Text, [string]$Start, [string]$End) {
     $Text.Substring($begin, $finish - $begin)
 }
 
-$spawn = Slice (Method $mod 'HandleEnemySpawn') '// Keep sprite geometry' 'EnemyState st = new EnemyState();'
+$spawn = Slice (Method $mod 'MaterializeEnemySpawn') '// Keep sprite geometry' 'EnemyState st = new EnemyState();'
 $boss = Slice (Method $bosses 'TickBossSync') 'AIActor actor = state.actor;' 'if (actor.sprite != null)'
 $clear = Slice (Method $mod 'ClearEnemies') '{' 'DrawSmoothing.ClearAll();'
 $pose = Slice (Method $mod 'TickSend') 'Vector3 pos = Vector3.zero;' 'if (type == MsgPlayerState)'

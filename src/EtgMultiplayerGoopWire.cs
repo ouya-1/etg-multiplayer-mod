@@ -607,8 +607,15 @@ namespace EtgMultiplayer
         public static bool TryReadOps(byte[] data, byte expectedRevision, int? definitionCount,
             out uint sequence, out List<GoopOpWire> ops, out GoopWireError error)
         {
-            sequence = 0u;
             ops = new List<GoopOpWire>();
+            return TryReadOpsInto(data, expectedRevision, definitionCount, ops, out sequence, out error);
+        }
+
+        public static bool TryReadOpsInto(byte[] data, byte expectedRevision, int? definitionCount,
+            List<GoopOpWire> ops, out uint sequence, out GoopWireError error)
+        {
+            sequence = 0u;
+            ops.Clear();
             if (!ValidateOps(data, expectedRevision, definitionCount, out error)) return false;
             sequence = ReadUInt32(data, 6);
             int count = data[OpsCountOffset];

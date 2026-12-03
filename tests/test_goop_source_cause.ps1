@@ -506,7 +506,14 @@ try {
     $headMax = ($headOffsets.Values | Measure-Object -Maximum).Maximum
     $nowOffsets = [ordered]@{}
     $wireText = [IO.File]::ReadAllText((Join-Path $frozenSrc 'EtgMultiplayerGoopWire.cs'))
-    foreach ($method in $walkerMethods) { $nowOffsets[$method] = Get-RecordByteOffset $wireText $method }
+    foreach ($method in $walkerMethods) {
+        $currentMethod = switch ($method) {
+            'public static bool ValidateOps' { 'internal static bool ValidateOpsRange' }
+            'public static bool TryReadOps' { 'public static bool TryReadOpsInto' }
+            default { $method }
+        }
+        $nowOffsets[$method] = Get-RecordByteOffset $wireText $currentMethod
+    }
     $nowMax = ($nowOffsets.Values | Measure-Object -Maximum).Maximum
     # The last field starts at byte 39 and is a 4-byte float, so the pre-fix record uses 0..42 of its 44
     # bytes.  Whatever is left over is written by the CLR's zero fill, not by the walker.
@@ -558,7 +565,7 @@ try {
         $work = $scratch
         $members = Join-Path $work ($Name + '.ProductMembers.cs')
         & $frozenExtractor -Source $Tree -Out $members -Usings @('System.Reflection') -Members @{
-            'EtgMultiplayerGoop.cs' = @('GoopPublishAllowed', 'GoopRecord',
+            'EtgMultiplayerGoop.cs' = @('GoopPublishAllowed', 'GoopRecord', 'GoopAppend', 'GoopPrimitiveExit',
                 'GoopCirclePostfix', 'GoopRingPostfix', 'GoopLinePostfix', 'GoopRectPostfix',
                 'GoopRemoveCirclePostfix', 'BuildGoopOps', 'RemainingTicks', 'ApplyGoopOp')
         }
@@ -661,7 +668,7 @@ try {
 
     $positiveControls = @()
     $mutants = @()
-    $positiveControls += Invoke-SourceCauseCase -Name 'current' -Tree $frozenSrc -Kind 'positive-control' `
+    $cases += Invoke-SourceCauseCase -Name 'current' -Tree $frozenSrc -Kind 'positive-control' `
         -Expectation $(if ($ExpectCurrentFailure) { 'product-fail' } else { 'product-pass' })
     if (-not $ExpectCurrentFailure) {
         # Each mutation restores one link of the chain to its pre-fix form or breaks it outright.  A suite
@@ -731,7 +738,7 @@ try {
             $count = ([regex]::Matches($text, [regex]::Escape($mutation.old))).Count
             if ($count -ne 1) { throw "Mutation target is not unique: $($mutation.name) found=$count" }
             [IO.File]::WriteAllText($target, $text.Replace($mutation.old, $mutation.new))
-            $mutants += Invoke-SourceCauseCase -Name ('mut-' + $mutation.name) -Tree $tree -Kind 'mutant' `
+            $cases += Invoke-SourceCauseCase -Name ('mut-' + $mutation.name) -Tree $tree -Kind 'mutant' `
                 -Expectation 'product-fail' -Mutation ([ordered]@{ file = $mutation.file; old = $mutation.old
                     new = $mutation.new; matches = $count; treeDerivedFrom = $frozenSrc; treeSha256 = (Get-FileHash -LiteralPath $target).Hash })
         }

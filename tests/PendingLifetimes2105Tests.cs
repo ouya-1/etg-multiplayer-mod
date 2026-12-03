@@ -36,13 +36,6 @@ namespace EtgMultiplayer
     }
     internal static class HeartDispenser { internal static int CurrentHalfHeartsStored; internal static bool DispenserOnFloor = true; }
     internal static class BulletKingToadieWire { internal sealed class Record { } }
-    internal sealed class FrameWorkGovernor
-    {
-        internal const int CreateClassEnemy = 1;
-        internal bool Permit = true;
-        internal bool TryConsumeCreate(int kind) { return Permit; }
-        internal void NoteCreateDeferred(int kind) { }
-    }
 
     internal partial class EtgMultiplayerPlugin
     {
@@ -128,10 +121,9 @@ namespace EtgMultiplayer
         private sealed class EnemyState { internal object actor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly HashSet<int> buried = new HashSet<int>();
-        private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
+        private readonly PendingCreationQueue<int, byte[]> pendingEnemySpawns = new PendingCreationQueue<int, byte[]>();
         private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>();
         private readonly Dictionary<int, List<BulletKingToadieWire.Record>> pendingToadieEvents = new Dictionary<int, List<BulletKingToadieWire.Record>>();
-        private readonly List<int> scratchPendingEnemySpawnIds = new List<int>();
         private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
         private bool create = true;
         private int spawnReceiveDiag = 8, lastBirth;
@@ -332,27 +324,26 @@ namespace EtgMultiplayer
 
         private void EnemyQueue()
         {
-            for (ushort id = 1; id <= 5; id++)
-            {
-                pendingEnemySpawns[id] = Spawn(id, id == 1 ? (byte)0 : (byte)1, id * 2f);
-                pendingEnemySpawnAt[id] = 1f;
-            }
-            buried.Add(2); buried.Add(4);
+            Time.unscaledTime = 1f;
+            buried.Add(2);
             enemyStates[3] = new EnemyState { actor = new object() };
-            TickPendingBirths();
-            Check(pendingEnemySpawns.Count == 1 && pendingEnemySpawnAt.Count == 1 && lastBirth == 0 && lastPosition == 6f,
-                "guidLen=0, tombstone and existing actor all retire head entries while preserving position correction");
-            TickPendingBirths();
-            Check(pendingEnemySpawns.Count == 0 && pendingEnemySpawnAt.Count == 0 && lastBirth == 5 && arrival == 1f, "bounded tick serves later valid birth with original arrival");
-            pendingEnemySpawns[6] = Spawn(6, 0, 0f);
-            pendingEnemySpawnAt[6] = 1f;
+            for (ushort id = 1; id <= 5; id++) HandleEnemySpawn(Spawn(id, id == 1 ? (byte)0 : (byte)1, id * 2f));
+            buried.Add(4);
+            Check(pendingEnemySpawns.Count == 2 && pendingEnemySpawnAt.Count == 2 && lastBirth == 0 && lastPosition == 6f,
+                "receive rejects malformed and tombstoned definitions but still refreshes an existing replica");
+            workGovernor.BeginFrame(0);
+            DrainPendingEnemySpawns();
+            Check(pendingEnemySpawns.Count == 0 && pendingEnemySpawnAt.Count == 0 && lastBirth == 5 && arrival == 1f,
+                "drain skips a newly buried head and serves the next valid birth with original arrival");
+            HandleEnemySpawn(Spawn(6, 0, 0f));
             Time.unscaledTime = 10f;
             HandleEnemySpawn(Spawn(6, 1, 6f));
+            workGovernor.BeginFrame(16);
+            DrainPendingEnemySpawns();
             Check(lastBirth == 6 && arrival == 10f, "stale malformed definition cannot shadow a valid same-sequence packet");
-            pendingEnemySpawns[7] = Spawn(7, 1, 7f);
-            pendingEnemySpawnAt[7] = 9f;
+            HandleEnemySpawn(Spawn(7, 1, 7f));
             HandleEnemySpawn(Spawn(7, 0, 0f));
-            Check(pendingEnemySpawns.ContainsKey(7) && pendingEnemySpawnAt[7] == 9f, "malformed incoming definition cannot discard valid deferred work");
+            Check(pendingEnemySpawns.ContainsKey(7) && pendingEnemySpawnAt[7] == 10f, "malformed incoming definition cannot discard valid deferred work");
         }
 
         public static int Main()

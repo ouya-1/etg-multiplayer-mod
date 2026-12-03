@@ -25,8 +25,9 @@ $exe = Join-Path $out 'GoopStepAuthorityTests.exe'
 $native = Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll'
 $arguments = @('-nologo','-noconfig','-utf8output','-langversion:5','-optimize+',
     "-out:$exe","-r:$(Join-Path $out '0Harmony.dll')","-r:$(Join-Path $out 'Mono.Cecil.dll')",
+    "-r:$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.dll",
     "-r:$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.Core.dll",
-    $members,(Join-Path $inputs.FullName 'GoopStepAuthorityTests.cs'))
+    $members,(Join-Path $inputs.FullName 'GoopStepAuthorityTests.cs'),(Join-Path $sourceRoot 'EtgMultiplayerGoopWire.cs'))
 $log = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
 $compileExit = $LASTEXITCODE
 Set-Content -LiteralPath (Join-Path $out 'compile.log') -Value $log -Encoding utf8

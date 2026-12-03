@@ -133,6 +133,17 @@ namespace EtgMultiplayer
             GoopAddPositionPostfix(replacement, cell, 0f, false, -1, -1, outer);
             GoopCirclePostfix(replacement, new Vector2(0f, 0f), 1f, -1, false);
             Check(plugin.goopPackets == 3 && plugin.goopAddPositionDepth == 0, "nested refused add restores outer creation");
+            plugin.hosting = false;
+            plugin.applyingNetworkGoop = true;
+            plugin.goopAddObservation = new GoopAddObservation { created = true };
+            GoopAddObservation guestState;
+            GoopAddPositionPrefix(replacement, out guestState);
+            Check(plugin.goopAddPositionDepth == 1 && plugin.goopAddObservation.created && !guestState.created,
+                "guest replay enters depth without replacing or copying the observation");
+            GoopAddPositionPostfix(replacement, cell, 0f, false, -1, -1, guestState);
+            Check(plugin.goopAddPositionDepth == 0 && plugin.goopAddObservation.created && plugin.goopPackets == 3,
+                "guest replay exits depth without restoring an observation or publishing");
+            plugin.goopAddObservation = default(GoopAddObservation);
             int before = fixtureRefreshReads;
             foreach (int scope in new[] { 0, 1, 2 })
             {

@@ -23,7 +23,7 @@ namespace Dungeonator
     public sealed class RoomArea { public IntVector2 basePosition; }
     public sealed class RoomHandler { public RoomArea area = new RoomArea(); public bool RevealedOnMap; }
     public sealed class RoomData { public readonly List<RoomHandler> rooms = new List<RoomHandler>(); }
-    public sealed class Dungeon { public RoomData data = new RoomData(); }
+    public sealed class Dungeon { public static bool IsGenerating; public RoomData data = new RoomData(); }
     public static class RoomLookup
     {
         public static RoomHandler GetAbsoluteRoom(this Vector3 position)
@@ -33,6 +33,7 @@ namespace Dungeonator
 
 public sealed class GameManager
 {
+    public bool IsLoadingLevel, IsFoyer;
     public static GameManager Instance = new GameManager();
     public static bool HasInstance { get { return Instance != null; } }
     public readonly Dungeon Dungeon = new Dungeon();
@@ -220,6 +221,9 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes((ushort)enemies), 0, packet, 18, 2);
             return packet;
         }
+
+        private bool pendingStartSeen;
+        private float followLoadTimer = -1f;
 
         private static void Rooms()
         {

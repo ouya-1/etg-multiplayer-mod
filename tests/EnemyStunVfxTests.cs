@@ -405,6 +405,7 @@ namespace EtgMultiplayer
         private void NoteEnemyVfxDying(int id, AIActor actor) { }
         private void ApplyEnemyTerminal(EnemyState state, long terminalStarted) { }
         private void NoteClientRoomClearTerminal(int id, bool silentRetire) { }
+        private void QueuePendingClientRoomClearTerminal(int id, byte[] definition, string guid) { }
         private void QueueEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor) { modeledDeathReplays++; }
         private void StopClientAuthoredAudioForEnemy(ushort id, string first, string second) { }
         private void HandleClientMimicDeathCleanup(EnemyState state) { }

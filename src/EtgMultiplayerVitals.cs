@@ -612,12 +612,12 @@ namespace EtgMultiplayer
                 : CardItemsText(RecoveryInventoryItems(inventory));
         }
 
-        private static PlayerVitals ReadVitalsNetworkRecord(byte[] packet, int offset)
+        private static PlayerVitals ReadVitalsNetworkRecord(byte[] packet, int offset, PlayerVitals reuse = null)
         {
             if (packet == null || offset < 0 || offset + VitalsRecordSize > packet.Length) return null;
             VitalsEquipmentWire.Page page = VitalsEquipmentWire.Read(packet, offset + VitalsCoreSize);
             if (page == null) return null;
-            PlayerVitals vitals = ReadVitalsCore(packet, offset, "");
+            PlayerVitals vitals = ReadVitalsCore(packet, offset, "", reuse);
             if (vitals == null) return null;
             vitals.equipmentRevision = page.revision;
             vitals.equipmentPage = page;
@@ -637,9 +637,9 @@ namespace EtgMultiplayer
             if (complete == null) incoming.equipmentRevision = previous == null ? 0 : previous.equipmentRevision;
         }
 
-        private static PlayerVitals ReadVitalsCore(byte[] packet, int offset, string equipText)
+        private static PlayerVitals ReadVitalsCore(byte[] packet, int offset, string equipText, PlayerVitals reuse = null)
         {
-            PlayerVitals vitals = new PlayerVitals();
+            PlayerVitals vitals = reuse ?? new PlayerVitals();
             vitals.equipText = equipText;
             vitals.flags = packet[offset + 1];
             // P5-1：偏移 2 是本端玩家的 Curse（见 WriteVitalsCore）。旧格式该字节为 0，
@@ -848,31 +848,50 @@ namespace EtgMultiplayer
             uint revision = BitConverter.ToUInt32(packet, 8);
             if (hasReceivedVitals && unchecked((int)(revision - receivedVitalsRevision)) < 0) return;
             Dictionary<int, PlayerVitals> incoming = vitalsSnapshotIncoming;
-            incoming.Clear();
+            int seenSlots = 0;
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = 12 + i * VitalsRecordSize;
                 int slot = packet[offset];
-                PlayerVitals vitals = ReadVitalsNetworkRecord(packet, offset);
-                if (slot > MaxPeers || vitals == null || incoming.ContainsKey(slot))
-                {
-                    incoming.Clear();
-                    return;
-                }
+                if (slot > MaxPeers || (seenSlots & (1 << slot)) != 0) return;
+                PlayerVitals scratch;
+                incoming.TryGetValue(slot, out scratch);
+                PlayerVitals vitals = ReadVitalsNetworkRecord(packet, offset, scratch);
+                if (vitals == null) return;
+                seenSlots |= 1 << slot;
                 incoming[slot] = vitals;
             }
             hasReceivedVitals = true;
             receivedVitalsRevision = revision;
-            foreach (KeyValuePair<int, PlayerVitals> entry in incoming)
+            for (int i = 0; i < packet[6]; i++)
             {
-                AssembleVitalsEquipment(entry.Key, entry.Value);
-                RecordPersonalSlotEquipmentText(entry.Key, entry.Value.equipText);
-                playerVitals[entry.Key] = entry.Value;
+                int slot = packet[12 + i * VitalsRecordSize];
+                PlayerVitals snapshot = incoming[slot];
+                AssembleVitalsEquipment(slot, snapshot);
+                RecordPersonalSlotEquipmentText(slot, snapshot.equipText);
+                PlayerVitals vitals;
+                if (!playerVitals.TryGetValue(slot, out vitals)) playerVitals[slot] = vitals = new PlayerVitals();
+                vitals.sequence = snapshot.sequence;
+                vitals.flags = snapshot.flags;
+                vitals.health = snapshot.health;
+                vitals.maximum = snapshot.maximum;
+                vitals.armor = snapshot.armor;
+                vitals.damageTaken = snapshot.damageTaken;
+                vitals.armorLost = snapshot.armorLost;
+                vitals.deaths = snapshot.deaths;
+                vitals.hitboxOffset = snapshot.hitboxOffset;
+                vitals.hitboxSize = snapshot.hitboxSize;
+                vitals.equipText = snapshot.equipText;
+                vitals.equipmentRevision = snapshot.equipmentRevision;
+                vitals.equipmentPage = snapshot.equipmentPage;
+                vitals.equipmentComplete = snapshot.equipmentComplete;
+                vitals.curse = snapshot.curse;
+                vitals.statusBits = snapshot.statusBits;
+                vitals.lastPacket = snapshot.lastPacket;
                 // P5-25②：快照里的 meter 位与上报同源（同一条 `ReadVitalsCore`），所以客户端
                 // 每槽位镜像也在这儿更新一次——他人视图的表现 tick 读的就是这张表。
-                NotePlayerMeters(entry.Key, entry.Value.statusBits);
+                NotePlayerMeters(slot, vitals.statusBits);
             }
-            incoming.Clear();
         }
 
         private void ResetVitalsSession()

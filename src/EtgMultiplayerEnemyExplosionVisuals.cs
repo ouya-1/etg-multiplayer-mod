@@ -35,6 +35,20 @@ namespace EtgMultiplayer
         private readonly List<ExplosionSend> explosionSends = new List<ExplosionSend>();
         private readonly Dictionary<uint, ExplosionView> explosionViews = new Dictionary<uint, ExplosionView>();
         private readonly EnemyExplosionWire.Replay explosionReplay = new EnemyExplosionWire.Replay();
+        private struct PendingExplosionVisual
+        {
+            public EnemyExplosionWire.Frame frame;
+            public Dungeonator.RoomHandler room;
+            public float receivedAt, age;
+        }
+        private struct ExplosionPrefabSafety
+        {
+            public GameObject prefab;
+            public string rejection;
+        }
+        private readonly PendingCreationQueue<uint, PendingExplosionVisual> pendingExplosionVisuals =
+            new PendingCreationQueue<uint, PendingExplosionVisual>();
+        private readonly Dictionary<int, ExplosionPrefabSafety> explosionPrefabSafety = new Dictionary<int, ExplosionPrefabSafety>();
         private float explosionPulseAt, explosionDiagAt;
         private long explosionReceived, explosionRendered, explosionExpired, explosionResourceMissing, explosionSendOverflow;
         // Deliberately placed OUTSIDE the offline lifecycle fixture's field Span (its span
@@ -85,6 +99,7 @@ namespace EtgMultiplayer
                     + " soundErrors=" + explosionSoundErrors + " soundTicks=" + explosionSoundTicks
                     + " soundTicksMax=" + explosionSoundTicksMax);
             }
+            DrainPendingEnemyExplosionVisuals(now);
             if (explosionViews.Count == 0) return;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             Dungeonator.RoomHandler room = player == null ? null : player.CurrentRoom;
@@ -165,7 +180,12 @@ namespace EtgMultiplayer
             if (!EnemyExplosionWire.TryRead(packet, ProtocolRevision, out frame)
                 || !explosionReplay.Accept(frame, unchecked((uint)Environment.TickCount), out age)) return;
             explosionReceived++;
-            if (frame.Kind == EnemyExplosionWire.End) { DestroyExplosionView(frame.Target); return; }
+            if (frame.Kind == EnemyExplosionWire.End)
+            {
+                pendingExplosionVisuals.Remove(frame.Target);
+                DestroyExplosionView(frame.Target);
+                return;
+            }
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             Dungeonator.RoomHandler room = player == null ? null : player.CurrentRoom;
             // Consumption happens BEFORE the visibility gate. Returning to this room
@@ -173,11 +193,29 @@ namespace EtgMultiplayer
             if (!sessionStarted || !CanCreateEnemyDummies() || room == null
                 || room.area.basePosition.x != frame.RoomX || room.area.basePosition.y != frame.RoomY)
             { explosionExpired++; return; }
-            try { PresentNativeExplosionVisual(frame, age * 0.001f); }
-            catch (Exception error)
+            pendingExplosionVisuals.Set(frame.Sequence, new PendingExplosionVisual { frame = frame,
+                room = room, receivedAt = Time.unscaledTime, age = age * 0.001f });
+        }
+        private void DrainPendingEnemyExplosionVisuals(float now)
+        {
+            if (pendingExplosionVisuals.Count == 0) return;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            Dungeonator.RoomHandler room = IsClient && sessionStarted && CanCreateEnemyDummies() && player != null
+                ? player.CurrentRoom : null;
+            KeyValuePair<uint, PendingExplosionVisual> queued;
+            while (pendingExplosionVisuals.TryPeek(out queued))
             {
-                explosionResourceMissing++;
-                if (explosionResourceMissing <= 8) LogBoth("native explosion visual failed: " + error);
+                pendingExplosionVisuals.Remove(queued.Key);
+                PendingExplosionVisual visual = queued.Value;
+                float age = visual.age + (now - visual.receivedAt);
+                if (room != visual.room || age > EnemyExplosionWire.MaxAgeMs * 0.001f)
+                { explosionExpired++; continue; }
+                try { PresentNativeExplosionVisual(visual.frame, age); }
+                catch (Exception error)
+                {
+                    explosionResourceMissing++;
+                    if (explosionResourceMissing <= 8) LogBoth("native explosion visual failed: " + error);
+                }
             }
         }
         private static bool ExplosionVisualPrefabSafe(GameObject prefab, int depth)
@@ -213,9 +251,27 @@ namespace EtgMultiplayer
             }
             return prefab.GetComponentInChildren<SpeculativeRigidbody>(true) == null;
         }
+        private string ExplosionVisualPrefabRejection(GameObject prefab)
+        {
+            if (prefab == null) return "null";
+            int id = prefab.GetInstanceID();
+            ExplosionPrefabSafety entry;
+            if (explosionPrefabSafety.TryGetValue(id, out entry) && ReferenceEquals(entry.prefab, prefab))
+                return entry.rejection;
+            string rejection = null;
+            if (!ExplosionVisualPrefabSafe(prefab, 0))
+            {
+                List<string> types = new List<string>();
+                foreach (MonoBehaviour component in prefab.GetComponentsInChildren<MonoBehaviour>(true))
+                    types.Add(component == null ? "missing-script" : component.GetType().Name);
+                rejection = prefab.name + " components=" + string.Join(",", types.ToArray());
+            }
+            explosionPrefabSafety[id] = new ExplosionPrefabSafety { prefab = prefab, rejection = rejection };
+            return rejection;
+        }
         private void PresentNativeExplosionVisual(EnemyExplosionWire.Frame frame, float age)
         {
-            AIActor prefabActor = EnemyDatabase.GetOrLoadByGuid(frame.Enemy.ToString("N"));
+            AIActor prefabActor = ResolveEnemyResourcePrefab(frame.Enemy.ToString("N"));
             if (prefabActor == null) throw new InvalidOperationException("missing enemy " + frame.Enemy);
             ExplosionData data = null;
             GameObject prefab;
@@ -235,14 +291,10 @@ namespace EtgMultiplayer
                 if (frame.DefaultEffect) data = GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData;
                 prefab = frame.Kind == EnemyExplosionWire.Warning ? source.ChainTargetSprite : data == null ? null : data.effect;
             }
-            if (!ExplosionVisualPrefabSafe(prefab, 0))
-            {
-                List<string> types = new List<string>();
-                if (prefab != null) foreach (MonoBehaviour b in prefab.GetComponentsInChildren<MonoBehaviour>(true))
-                    types.Add(b == null ? "missing-script" : b.GetType().Name);
+            string rejection = ExplosionVisualPrefabRejection(prefab);
+            if (rejection != null)
                 throw new InvalidOperationException("unreviewed explosion resource " + frame.Enemy + " kind=" + frame.Kind
-                    + " prefab=" + (prefab == null ? "null" : prefab.name) + " components=" + string.Join(",", types.ToArray()));
-            }
+                    + " prefab=" + rejection);
             // Instantiate under an inactive owned root: capture ALL child ownership
             // before ParticleKiller.Awake can deparent particles into SpawnManager.VFX.
             // This also avoids touching the native pool. Audited components below only
@@ -325,6 +377,8 @@ namespace EtgMultiplayer
         {
             explosionGeneration++;
             foreach (uint id in new List<uint>(explosionViews.Keys)) DestroyExplosionView(id);
+            pendingExplosionVisuals.Clear();
+            explosionPrefabSafety.Clear();
             explosionReplay.Clear(); explosionSends.Clear(); nativeExplosionWarnings.Clear(); nativeMechDeathEffects.Clear();
             // Keep event identity monotonic even across asymmetric recovery clears.
             explosionPulseAt = 0;

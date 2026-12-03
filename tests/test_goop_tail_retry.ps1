@@ -51,8 +51,8 @@ function Get-Method([string]$Source, [string]$Signature) {
     throw "Unclosed method: $Signature"
 }
 function Get-Field([string]$Source, [string]$Name) {
-    $boundary = '(?m)^[ \t]*private[ \t]+(?:const[ \t]+|readonly[ \t]+)?(?:[\w.]+(?:<[^\r\n>]+>)?(?:\[\])?)[ \t]+[^\r\n]*\b' +
-        [regex]::Escape($Name) + '\b[^;]*;[ \t]*\r?$'
+    $boundary = '(?m)^[ \t]*private[ \t]+(?:const[ \t]+|readonly[ \t]+)?(?:[\w.]+(?:<[^\r\n>]+>)?(?:\[\])?)[ \t]+[^=;\r\n]*\b' +
+        [regex]::Escape($Name) + '(?=[ \t]*[,;=])[^;]*;[ \t]*\r?$'
     $matches = [regex]::Matches($Source, $boundary)
     if ($matches.Count -ne 1) { throw "Missing/ambiguous field: $Name ($($matches.Count))" }
     return $matches[0].Value
@@ -83,7 +83,7 @@ try {
     $fullInputs = @('EtgMultiplayerGoopWire.cs', 'EtgMultiplayerProtocol.cs',
         'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransport.cs', 'EtgMultiplayerTransportPolicy.cs')
     $names = @('EtgMultiplayerGoop.cs', 'EtgMultiplayerWorld.cs', 'EtgMultiplayerMod.cs') + $fullInputs
-    $fields = @('GoopReplayRequestSeconds', 'GoopRepairNoProgressLimit', 'GoopRepairSnapshotWaitCap',
+    $fields = @('GoopJournalCapacity', 'GoopReplayRequestSeconds', 'GoopRepairNoProgressLimit', 'GoopRepairSnapshotWaitCap',
         'GoopRepairAskPerIdCap', 'GoopUnresolvedCapacity', 'appliedGoopOpIds', 'appliedGoopOpOrder',
         'appliedGoopOpPrefix', 'goopRequestedFloor', 'goopNextExpectedOpId', 'goopCutApplied',
         'goopUnresolvedOpIds', 'goopUnresolvedDropped', 'goopRepairPending', 'goopRepairNextAt',
@@ -99,6 +99,7 @@ try {
     $goopMethods = @('private void NoteGoopDefinitionNeed()', 'private byte GoopDefinitionWant()',
         'private void TickGoopRequest()', 'private bool GoopBaselineWantAllowed(float now)',
         'private void RequestGoopBaseline(string reason)', 'private void GoopRepairSettled()',
+        'private void MarkGoopOpApplied(ulong opId)', 'private void SettleGoopOp(ulong opId)',
         'private void PublishGoopBaselineCut(ulong opCut)',
         'private void NoteGoopUnresolved(ulong opId, bool stamped)', 'private ulong MinGoopUnresolved()',
         'private void RequestGoopReplay(string reason)', 'private void TickGoopRepair()', 'private uint GoopCut()')
@@ -127,8 +128,21 @@ try {
             $declaration = Get-Field $source['EtgMultiplayerGoop.cs'] $field
             if (-not $members.Contains($declaration)) { $members.Add($declaration) }
         }
-        if ($mode -eq 'current') {
-            $causality = [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))
+        if ($source['EtgMultiplayerGoop.cs'].Contains('private struct PendingGoopOp')) {
+            $members.Add((Get-Method $source['EtgMultiplayerGoop.cs'] 'private struct PendingGoopOp'))
+            $members.Add((Get-Field $source['EtgMultiplayerGoop.cs'] 'pendingGoopOps'))
+        }
+        if ($source['EtgMultiplayerGoop.cs'].Contains('private bool goopBaselineTailPending;')) {
+            $members.Add((Get-Field $source['EtgMultiplayerGoop.cs'] 'goopBaselineTailPending'))
+        }
+        if ($source['EtgMultiplayerGoop.cs'].Contains('goopCellCreations.Clear();')) {
+            $causality = if ($mode -eq 'current') {
+                [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))
+            } else {
+                $lines = & git -C $SourceRoot show ($resolvedOriginal + ':src/EtgMultiplayerGoopCausality.cs')
+                if ($LASTEXITCODE -ne 0) { throw 'git show failed: EtgMultiplayerGoopCausality.cs' }
+                $lines -join "`n"
+            }
             $members.Add((Get-Method $causality 'private struct GoopCellCreation'))
             $members.Add((Get-Field $causality 'goopCellCreations'))
         }
