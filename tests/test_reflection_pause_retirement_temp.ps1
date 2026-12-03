@@ -248,6 +248,17 @@ function Read-Members([string]$Control, [string]$Relative, [string]$Text, [strin
         @($members | Where-Object { $_.Identifier.ValueText -ceq 'TrySendPendingProjectileReflectionGrant' }).Count -eq 1) {
         $Names += 'TrySendPendingProjectileReflectionGrant'
     }
+    if ($Relative -ceq 'src/EtgMultiplayerProjectiles.cs' -and $Text.Contains('private byte[] ProjectileChunkScratch')) {
+        $Names = @($Names | Where-Object { $_ -notin @('perfArmsProjectileChunks','perfArmsProjectileRemove','PerfArmsProjectileChunkScratch') })
+        $Names += @('projectileChunks','packedProjectileChunks','projectileRemovePacket','projectileImpactPacket','projectileExplosionPacket',
+            'ProjectileChunkScratch','BroadcastProjectilePacket','RentHostNetworkProjectile','ReturnHostNetworkProjectile','RecycleHostProjectileStates',
+            'MaxPooledNetworkProjectiles','hostProjectileStatePool','retiredHostProjectileStates','hostProjectileRetirementFrame',
+            'HostProjectileDensityMidThreshold','HostProjectileDensityHighThreshold','HostProjectileBaseMinInterval',
+            'HostProjectileMidDensityInterval','HostProjectileHighDensityInterval','HostProjectileMinCorrectionInterval',
+            'HostProjectileNeedsSend','MarkHostProjectileSent','scratchSingleHostProjectile','HostProjectileKeepaliveSeconds','HostProjectileDriftUnits',
+            'PendingProjectileExpirySeconds','RemoteProjectileExpirySeconds','RemoteProjectileExtrapolationLimit',
+            'RentClientNetworkProjectile','ReturnClientNetworkProjectile','clientProjectileStatePool')
+    }
     foreach ($name in $Names) {
         $nodes = @($members | Where-Object {
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
@@ -258,7 +269,8 @@ function Read-Members([string]$Control, [string]$Relative, [string]$Text, [strin
         if ($nodes.Count -eq 0 -and $Relative -ceq 'src/EtgMultiplayerProjectileReflectionCallers.cs' -and
             $name -cin @('clientReflectionDeferredCalls', 'RememberDeferredClientEntry')) { continue }
         if ($nodes.Count -eq 0 -and $name -eq 'projectileTrailStoppingField') { continue }
-        $expected = if ($name -ceq 'CaptureNativeReflectionFrame') { 2 } else { 1 }
+        $expected = if ($name -ceq 'CaptureNativeReflectionFrame' -or
+            ($name -ceq 'RetireHostProjectileReflection' -and $Text.Contains('bool destroyUnsettled'))) { 2 } else { 1 }
         if ($nodes.Count -ne $expected) { throw "Expected $expected member(s): $Control/$Relative/$name" }
         foreach ($node in $nodes) {
             if (-not $selectedSpans.Add($node.Span.Start)) { continue }

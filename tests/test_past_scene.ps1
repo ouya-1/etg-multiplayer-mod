@@ -50,8 +50,12 @@ $methods = @('BeginArkScene', 'RegisterPastSceneController', 'CollectPastSceneCo
     'PublishPastScenePlayer', 'ApplyPastScenePlayer', 'HandlePastScene', 'ApplyPastSceneView', 'ClearPastScene',
     'PastSceneClockStartPrefix', 'PastSceneCreditsPrefix', 'PastSceneNoLocalDirector', 'ApplyArkSceneFollowers',
     'ArkSceneNebulaInactivePostfix', 'PastSceneWorldPostfix', 'PastSceneCompletePanelPostfix', 'PublishPastSceneUi',
-    'PublishPastSceneLabel', 'ApplyPastSceneLabel', 'ApplyPastSceneCredits', 'PastSceneOutcomePrefix')
+    'PublishPastSceneLabel', 'ApplyPastSceneLabel', 'ApplyPastSceneCredits', 'PublishPastSceneSample', 'ApplyPastSceneControl',
+    'PastSceneField', 'RefreshPastSceneRoots', 'ReadPastSceneRenderer', 'PublishPastSceneRenderer')
 foreach ($name in $methods) { $pieces.Add((Find-Method $tree $name).ToFullString()) }
+$lifecycle = Parse-Source 'EtgMultiplayerLifecycle.cs'
+$pieces.Add((Find-Method $lifecycle 'CoopVictoryPagePrefix').ToFullString())
+$pieces.Add((Find-Method (Parse-Source 'EtgMultiplayerTerminalCoordination.cs') 'PublishHostVictoryOutcome').ToFullString())
 $children = Parse-Source 'EtgMultiplayerBossChildren.cs'
 $pieces.Add((Find-Method $children 'BossChildPath').ToFullString())
 $tick = Find-Method $tree 'TickPastScene'
@@ -60,7 +64,7 @@ $omitted = [Collections.Generic.List[string]]::new()
 foreach ($statement in $tick.Body.Statements) {
     $text = $statement.ToString()
     $omit = $text.StartsWith('if (Time.unscaledTime >= pastSceneDiagAt)') -or
-        $text.Contains('FindObjectsOfType<DimensionFogController>()') -or $text.StartsWith('foreach (TitleDioramaController ') -or
+        $text.StartsWith('foreach (TitleDioramaController ') -or
         $text.StartsWith('foreach (TunnelThatCanKillThePast ') -or $text.StartsWith('foreach (tk2dSpriteFromTexture ') -or
         $text.StartsWith('foreach (BulletPastRoomController ') -or $text.StartsWith('foreach (Transform parent ') -or
         $text.StartsWith('foreach (int id ') -or $text.StartsWith('foreach (KeyValuePair<string, Component> target ')
@@ -181,7 +185,7 @@ $result = [ordered]@{
 }
 try {
     $files = @{'ArkSceneProduct.cs' = $product; 'EtgMultiplayerPastSceneWire.cs' = $wire}
-    foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
+    foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSceneAssetCache.cs')) {
         $files[$name] = [IO.File]::ReadAllText((Join-Path $source $name))
     }
     foreach ($name in $files.Keys) {

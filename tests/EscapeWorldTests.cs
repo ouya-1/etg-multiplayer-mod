@@ -136,15 +136,35 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3;
         public bool sessionStarted = true, IsClient;
+        public int activeItemAnswerGeneration;
+        public uint sessionEpoch = 1;
         public readonly bool[] present = new bool[4], down = new bool[4];
         public readonly Vector2[] positions = new Vector2[4];
         private long activeItemEscapeWorldHalves, activeItemEscapeProjectilesCleared, activeItemRopeWorldHalves;
         private bool IsCoopDown(int slot) { return down[slot]; }
-        private bool TryCoopPosition(int slot, out Vector2 position) { position = positions[slot]; return present[slot]; }
+        private sealed class Peer { public Guid incarnationId = Guid.NewGuid(); }
+        private sealed class ActiveItemAnswer { public bool ownerAcked = true, escapeWorldPending = true; }
+        private readonly Peer fixturePeer = new Peer();
+        private readonly Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>> activeItemAnswers =
+            new Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>>();
+        private bool TryPeerBySlot(int slot, out Peer peer) { peer = fixturePeer; return present[slot]; }
+        private bool IsRoomOccupiedForReset(RoomHandler room, bool dependencies)
+        { return EscapeRoomOccupied(room, dependencies); }
+        public int gripDeferrals;
+        private void DeferGripMasterRoomReset(RoomHandler room, bool force) { gripDeferrals++; }
+        public Action positionObserved;
+        private bool TryCoopPosition(int slot, out Vector2 position)
+        {
+            position = positions[slot];
+            if (positionObserved != null) positionObserved();
+            return present[slot];
+        }
         private static string RoomName(RoomHandler room) { return room == null ? "none" : room.name; }
         private void LogBoth(string value) { }
         public IEnumerator Run(bool rope, RoomHandler from, RoomHandler to, int slot)
         {
+            activeItemAnswers[fixturePeer.incarnationId] = new Dictionary<uint, ActiveItemAnswer> {
+                { 1, new ActiveItemAnswer() } };
             return rope ? HostRopeWorldHalf(from, to, slot, 1) : HostEscapeWorldHalf(from, to, slot, 1);
         }
         public long Halves { get { return activeItemEscapeWorldHalves + activeItemRopeWorldHalves; } }
@@ -168,6 +188,7 @@ public static class World
         dependency = new RoomHandler { name = "dependency" };
         grandchild = new RoomHandler { name = "grandchild" };
         events.Clear(); StaticReferenceManager.live.Clear(); Time.unscaledTime = 0;
+        GameManager.Instance = new GameManager();
         GameManager.Instance.Dungeon.data.Entrance = destination;
         var plugin = new EtgMultiplayer.EtgMultiplayerPlugin();
         EtgMultiplayer.EtgMultiplayerPlugin.Instance = plugin;
@@ -223,8 +244,7 @@ public static class EscapeWorldTests
         Check("offline-original-reset", World.source.resets == 1);
         host.sessionStarted = true;
         foreach (PlayerController.EscapeSealedRoomStyle style in new[] {
-            PlayerController.EscapeSealedRoomStyle.NONE, PlayerController.EscapeSealedRoomStyle.DEATH_SEQUENCE,
-            PlayerController.EscapeSealedRoomStyle.GRIP_MASTER })
+            PlayerController.EscapeSealedRoomStyle.NONE, PlayerController.EscapeSealedRoomStyle.DEATH_SEQUENCE })
         {
             int before = World.source.resets;
             EtgMultiplayer.EtgMultiplayerPlugin.EscapeWorldReset(World.source, style);
@@ -233,6 +253,10 @@ public static class EscapeWorldTests
                 ReferenceEquals(StaticReferenceManager.AllProjectiles,
                     EtgMultiplayer.EtgMultiplayerPlugin.EscapeWorldProjectiles(World.source, style)));
         }
+        host = World.Reset();
+        World.Place(host, 1, 5);
+        EtgMultiplayer.EtgMultiplayerPlugin.EscapeWorldReset(World.source, PlayerController.EscapeSealedRoomStyle.GRIP_MASTER);
+        Check("occupied-grip-master-defers", World.source.resets == 0 && host.gripDeferrals == 1);
         host = World.Reset();
         World.source.DarkSoulsRoomResetDependencies = new List<RoomHandler> { World.dependency };
         World.dependency.DarkSoulsRoomResetDependencies = new List<RoomHandler> { World.grandchild };
@@ -363,10 +387,36 @@ public static class EscapeWorldTests
                 : patched[2].opcode == OpCodes.Ldarg_0 && Equals(patched[3].operand, type.GetField("escapeStyle")));
         }
     }
+    private static void RopeLifetime()
+    {
+        for (int invalidation = 0; invalidation < 6; invalidation++)
+        {
+            var plugin = World.Reset();
+            World.Place(plugin, 1, 5);
+            Projectile shot = World.Shot(5);
+            IEnumerator routine = plugin.Run(true, World.source, World.destination, 1);
+            Check("rope-lifetime-start-" + invalidation, routine.MoveNext());
+            if (invalidation == 0) plugin.activeItemAnswerGeneration++;
+            if (invalidation == 1) plugin.sessionEpoch++;
+            if (invalidation == 2) plugin.sessionStarted = false;
+            if (invalidation == 3) GameManager.Instance = null;
+            if (invalidation == 4) GameManager.Instance.Dungeon = null;
+            if (invalidation == 5) GameManager.Instance.Dungeon.data = null;
+            World.Place(plugin, 1, 15);
+            Check("rope-invalidated-never-resets-" + invalidation, !routine.MoveNext()
+                && plugin.Halves == 0 && World.source.resets == 0 && shot.deaths == 0);
+        }
+        var landing = World.Reset();
+        World.Place(landing, 1, 15);
+        landing.positionObserved = delegate { landing.activeItemAnswerGeneration++; };
+        Check("rope-generation-changed-at-arrival", !landing.Run(true, World.source, World.destination, 1).MoveNext()
+            && landing.Halves == 0 && World.source.resets == 0);
+        World.Reset();
+    }
     public static int Main()
     {
         Console.OutputEncoding = new System.Text.UTF8Encoding(false);
-        foreach (Action scenario in new Action[] { Ownership, Projectiles, Arrival, Transpiler })
+        foreach (Action scenario in new Action[] { Ownership, Projectiles, Arrival, Transpiler, RopeLifetime })
             try { scenario(); }
             catch (Exception error) { failures++; Console.WriteLine("FAIL " + scenario.Method.Name + " " + error.GetType().Name + ":" + error.Message); }
         Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");

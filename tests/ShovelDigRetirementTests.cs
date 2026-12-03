@@ -76,6 +76,8 @@ namespace EtgMultiplayer
         private uint sessionEpoch = 2;
         private Guid wireSessionId = new Guid("00000000-0000-0000-0000-000000000001");
         private int hostFloorCounter = 4;
+        private bool IsClient;
+        private int myFloor = 4;
         private sealed class Peer { public int assignedSlot; public uint originBinding; }
         private sealed class RemoteWeaponDescriptor { }
         private sealed class RemoteGunVfxLease { }

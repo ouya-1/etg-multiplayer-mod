@@ -129,6 +129,7 @@ namespace UnityEngine
         public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; }
     }
     public class Renderer : Component { }
+    public class MeshRenderer : Renderer { }
     public class MeshFilter : Component { }
     public class ParticleSystem : Component { }
     public class Texture : Object { }
@@ -166,7 +167,14 @@ namespace HarmonyLib
         { return type.GetField(name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic); }
     }
 }
-namespace Dungeonator { public class Dungeon : MonoBehaviour { public bool IsEndTimes; } }
+namespace Dungeonator
+{
+    public class CellData { public bool fallingPrevented; }
+    public class DungeonData { public CellData this[IntVector2 point] { get { throw new NotSupportedException("Floor break is outside Ark tests."); } } }
+    public class Dungeon : MonoBehaviour { public bool IsEndTimes; public DungeonData data = new DungeonData(); }
+}
+public struct IntVector2 { public int x, y; public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; } }
+public static class AkSoundEngine { public static void PostEvent(string name, GameObject target) { } }
 namespace Kvant { public class Tunnel : Component { } }
 
 public class tk2dSpriteCollectionData : UnityEngine.Object { }
@@ -190,6 +198,7 @@ public class tk2dSpriteAnimator : Behaviour
 }
 public class SpeculativeRigidbody : Component
 {
+    public Action OnTriggerCollision;
     public int Reinitializations;
     public void Reinitialize() { Reinitializations++; }
 }
@@ -199,6 +208,8 @@ public class Gun : Component { }
 public class PlayerHandController : Component { }
 public class PlayerController : MonoBehaviour
 {
+    public void WarpToPoint(Vector2 position, bool first, bool second) { transform.position = new Vector3(position.x, position.y, 0f); specRigidbody.Reinitialize(); }
+    public void DoSpinfallSpawn(float duration) { }
     private bool visible = true;
     public readonly HashSet<string> Input = new HashSet<string>();
     public readonly HashSet<string> GunHide = new HashSet<string>();
@@ -272,6 +283,9 @@ public class Pixelator : Component
 }
 public class GameManager
 {
+    public GameObject gameObject = new GameObject("manager");
+    public void FlushMusicAudio() { }
+    public void ForceUnpause() { IsPaused = false; }
     public enum LevelOverrideState { NONE, END_TIMES, CHARACTER_PAST }
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
     public static GameManager Instance;
@@ -342,6 +356,7 @@ public class EndTimesNebulaController : MonoBehaviour
 }
 public class dfControl : MonoBehaviour
 {
+    public dfGUIManager GetManager() { return GameUIRoot.Instance.Manager; }
     public bool IsVisible = true, IsInteractive;
     public float Width = 40f, Height = 20f, Opacity = 1f;
     public Vector3 RelativePosition;
@@ -382,6 +397,7 @@ public class GameUIRoot
 {
     public static GameUIRoot Instance;
     public dfGUIManager Manager;
+    public readonly List<dfLabel> gunNameLabels = new List<dfLabel> { new dfLabel() };
     public readonly HashSet<string> Hidden = new HashSet<string>();
     public bool LowerPanels = true;
     public void ToggleLowerPanels(bool value, bool permanent, string reason) { LowerPanels = value; }
@@ -405,8 +421,19 @@ public class PilotPastController : MonoBehaviour
     public PlayerController m_pilot, m_coop;
 }
 public class PastLabMarineController : MonoBehaviour { }
-public class RobotPastController : MonoBehaviour { }
-public class BulletPastRoomController : MonoBehaviour { public string RoomIdentifier; }
+public class TitleDioramaController : MonoBehaviour { }
+public class TunnelThatCanKillThePast : MonoBehaviour { }
+public class RobotPastController : MonoBehaviour { public IDictionary m_extantRobots = new Hashtable(); }
+public class DimensionFogController : Component { public float radius, targetRadius; public enum State { Idle } public State m_state; }
+public class BulletPastRoomController : MonoBehaviour
+{
+    public enum BulletRoomCategory { ROOM_D }
+    public BulletRoomCategory RoomIdentifier;
+    public GameObject BulletmanEndingQuad;
+    public SpeculativeRigidbody AgunimFlightCollider;
+    public void TriggerAgumimFloorBreak() { throw new NotSupportedException("Floor break is outside Ark tests."); }
+    public void HandleFlightCollider() { }
+}
 public class TalkDoerLite : MonoBehaviour { }
 public class ClockhairController : MonoBehaviour { }
 public class TerminatorPanelController : Component { public dfLabel leftLabel, rightLabel, bottomLabel; }
@@ -446,6 +473,8 @@ namespace EtgMultiplayer
     }
     public sealed class PastSceneVisual
     {
+        public static void ClearShaderCache() { }
+        public static Shader FindLoadedShader(string name) { return new Shader(); }
         public bool Disposed, Visible;
         public readonly string Source;
         public PastSceneVisual(PastSceneWire.Frame frame, ParticleSystem particles, Func<string, Texture> resolve) { Source = frame.Source; }
@@ -465,7 +494,26 @@ namespace EtgMultiplayer
         private int clockPublishes, resultsFreezes;
         private bool pauseAtFreeze;
         private bool ghostPrimaryGun = true, ghostSecondaryGun = true;
-        private class Peer { public int assignedSlot; }
+        private class Peer { public int assignedSlot; public bool remotePetting; }
+        private float sinceLastRx;
+        private const float PeerTimeout = 8f;
+        private uint sessionEpoch = 1;
+        private bool bossMusicPlaying, bossMusicVictoryEnding, clientBossMusicPlaying, clientVictoryPageOpening;
+        private string bossMusicTrack;
+        private int bossMusicStops, guideEndingMoveNextDepth, convictEndingMoveNextDepth;
+        private float bossMusicNextSendAt;
+        private sealed class EndingEndpoint { public bool NativeVictoryReached; }
+        private EndingEndpoint guideEndingReplay, convictEndingReplay;
+        private void ClearClientPilotPastPlay() { }
+        private void LogBoth(string text) { }
+        private void StartCoroutine(IEnumerator routine) { }
+        private IEnumerator HostEndingSettlementWatchdogCR(int floor, uint epoch) { throw new NotSupportedException("Ending timing is covered by terminal coordination tests."); }
+        private bool TryAdvanceToNextQueuedPast() { return false; }
+        private byte[][] hostVictoryOutcomePackets;
+        private void RequestVictorySettlement(bool nativeVictoryPage) { }
+        private void ReceiveHostVictoryOutcome() { throw new NotSupportedException("Victory outcome is covered by past outcome tests."); }
+        private static void StampRogueBeamDamageFlag(Renderer renderer, string identity, PastSceneWire.Frame frame)
+        { if (identity.IndexOf("rogue-", StringComparison.Ordinal) >= 0) throw new NotSupportedException("Pilot damage is outside Ark tests."); }
         private class CompanionProxy { public GameObject go; }
         private readonly Dictionary<int, Dictionary<uint, CompanionProxy>> companionProxies = new Dictionary<int, Dictionary<uint, CompanionProxy>>();
         private bool BroadcastWorldPacket(byte[] packet) { emitted.Add((byte[])packet.Clone()); return true; }
@@ -651,40 +699,40 @@ namespace EtgMultiplayer
             gunBody.AddComponent<tk2dSpriteAnimator>();
             GameObject burst = Drawable("GTCKTP_Burst"); burst.transform.parent = floating.transform; burst.SetActive(false);
             GameObject other = Drawable("UnrelatedGun(Clone)"); other.AddComponent<tk2dSpriteAnimator>();
-            host.TickPastScene();
+            for (int frame = 0; frame < 5; frame++) { Use(hostWorld, frame * 0.06f); host.TickPastScene(); }
             PastSceneTests.Check(host.hostPastSceneSources.ContainsKey(gunBody.GetComponent<Renderer>())
                 && host.hostPastSceneSources.ContainsKey(burst.GetComponent<Renderer>()), "floating gun and inactive burst discovered");
             PastSceneTests.Check(!host.hostPastSceneSources.ContainsKey(other.GetComponent<Renderer>()), "unrelated animator excluded");
             World clientWorld = NewWorld(); Ark(); EtgMultiplayerPlugin client = Plugin(true);
-            Use(hostWorld, 0f); host.SendPastSceneStates();
-            Use(clientWorld, 0f); Transfer(host, client); client.TickPastScene();
+            Use(hostWorld, 0.24f); host.SendPastSceneStates();
+            Use(clientWorld, 0.24f); Transfer(host, client); client.TickPastScene();
             PastSceneTests.Check(client.pastSceneViews.Values.Any(view => view.Source.Contains("/gun/")), "floating gun builds remote view");
-            Use(hostWorld, 0.001f);
+            Use(hostWorld, 0.241f);
             GameObject held = Drawable("HeldPastGun(Clone)"); held.transform.parent = hostWorld.Manager.PrimaryPlayer.transform;
             ark.SetHeld(held.transform); burst.SetActive(true);
             host.TickPastScene();
             PastSceneTests.Check(!host.hostPastSceneSources.ContainsKey(held.GetComponent<Renderer>()), "sampling gate does not claim immediate discovery");
-            Use(hostWorld, 0.06f); host.TickPastScene(); host.SendPastSceneStates();
+            Use(hostWorld, 0.51f); host.TickPastScene(); host.SendPastSceneStates();
             PastSceneTests.Check(host.hostPastSceneSources.ContainsKey(held.GetComponent<Renderer>()), "held gun discovered outside Ark root");
-            Use(clientWorld, 0.06f); Transfer(host, client);
+            Use(clientWorld, 0.51f); Transfer(host, client);
             PastSceneTests.Check(client.pastSceneViews.Values.Any(view => view.Source.Contains("/held-gun/")), "held gun builds remote view");
             PastSceneTests.Check(client.pastSceneViews.Values.Any(view => view.Source.Contains("GTCKTP_Burst") && view.Visible), "burst activation updates existing view");
             List<PastSceneVisual> gunViews = client.pastSceneViews.Values.Where(view => view.Source.Contains("/gun/") || view.Source.Contains("/held-gun/")).ToList();
-            Use(hostWorld, 0.12f); UnityEngine.Object.Destroy(floating); UnityEngine.Object.Destroy(held);
+            Use(hostWorld, 0.57f); UnityEngine.Object.Destroy(floating); UnityEngine.Object.Destroy(held);
             host.TickPastScene(); host.SendPastSceneStates();
             PastSceneTests.Check(!host.hostPastSceneSources.Keys.Any(renderer => renderer == null), "destroyed gun renderers retire from host");
-            Use(clientWorld, 0.12f); Transfer(host, client);
+            Use(clientWorld, 0.57f); Transfer(host, client);
             PastSceneTests.Check(gunViews.Count >= 3 && gunViews.All(view => view.Disposed)
                 && !client.pastSceneViews.Values.Any(view => view.Source.Contains("/held-gun/") || view.Source.Contains("/gun/")),
                 "gun destruction End disposes remote views");
-            Use(hostWorld, 0.2f); Instance = host;
+            Use(hostWorld, 0.6f); Instance = host;
             ClockhairController clock = Drawable("Clockhair").AddComponent<ClockhairController>();
             PastSceneClockStartPrefix(clock);
             PastSceneTests.Check(host.hostPastClockhair == clock && host.hostPastSceneSources.ContainsKey(clock.renderer), "Clockhair uses existing registration");
             List<PastSceneVisual> remaining = client.pastSceneViews.Values.ToList();
-            Use(clientWorld, 0.2f); client.ClearPastScene();
+            Use(clientWorld, 0.6f); client.ClearPastScene();
             PastSceneTests.Check(remaining.All(view => view.Disposed) && client.pastSceneViews.Count == 0, "Clear disposes remaining scene views");
-            Use(hostWorld, 0.2f); host.ClearPastScene();
+            Use(hostWorld, 0.6f); host.ClearPastScene();
             PastSceneTests.Check(host.hostPastSceneSources.Count == 0 && host.hostPastClockhair == null
                 && host.pastSceneControls.Count == 0 && host.pastSceneLatestStates.Count == 0 && host.pastSceneSends.Count == 0,
                 "Clear drains scene state and transport queues");
@@ -785,7 +833,7 @@ namespace EtgMultiplayer
             PastSceneTests.Check(!client.pastSceneApplyingControl,
                 "Warp discarded during loading does not leave the control allowance");
             Instance = client;
-            PastSceneTests.Check(!PastSceneOutcomePrefix(true, true) && client.emitted.Count == 0,
+            PastSceneTests.Check(!CoopVictoryPagePrefix(true, true) && client.emitted.Count == 0,
                 "Warp discarded during loading cannot admit a later local native result");
             client.ClearPastScene();
             PastSceneTests.Check(player.IsVisible && !player.Input.Contains(PastSceneInput),
@@ -969,13 +1017,13 @@ namespace EtgMultiplayer
                     else plugin.BeginArkScene(ark);
                     Instance = plugin;
                     int before = plugin.emitted.Count;
-                    bool ordinary = PastSceneOutcomePrefix(false, false);
+                    bool ordinary = CoopVictoryPagePrefix(false, false);
                     plugin.TickPastScene();
                     PastSceneTests.Check(ordinary && plugin.pastSceneActive && plugin.resultsFreezes == 0,
                         "ordinary bestiary keeps active scene " + clientRole + finalized);
                     if (!clientRole)
                     {
-                        PastSceneOutcomePrefix(true, true);
+                        CoopVictoryPagePrefix(true, true);
                         PastSceneTests.Check(plugin.emitted.Skip(before).Any(packet => packet[4] == PastSceneWire.MsgPastSceneControl
                             && packet[5] == PastSceneWire.Outcome), "true result already broadcast before cleanup");
                     }

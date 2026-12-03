@@ -1,17 +1,14 @@
+param([string]$GameRoot = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required.' }
 $project = Split-Path $PSScriptRoot -Parent
-$game = Split-Path $project -Parent
+$game = (Resolve-Path -LiteralPath $GameRoot).Path
 $out = Join-Path $project ('build/boss-intro-native-il-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $out
 $inputs = @((Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll'),
     (Join-Path $project 'build/EtgMultiplayerMod.dll'), (Join-Path $game 'BepInEx/core/Mono.Cecil.dll'),
     (Join-Path $PSScriptRoot 'BossIntroNativeIlTests.cs'), $PSCommandPath)
 foreach ($input in $inputs) { Copy-Item -LiteralPath $input -Destination $out }
-$inputs | ForEach-Object {
-    $snapshot = Get-Item -LiteralPath (Join-Path $out (Split-Path $_ -Leaf))
-    [ordered]@{ source=$_; name=$snapshot.Name; bytes=$snapshot.Length; sha256=(Get-FileHash -LiteralPath $snapshot.FullName).Hash }
-} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'source-manifest.json') -Encoding utf8NoBOM
 $exe = Join-Path $out 'tests.exe'
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /utf8output /langversion:5 "/out:$exe" `
     ("/reference:" + (Join-Path $out 'Mono.Cecil.dll')) (Join-Path $out 'BossIntroNativeIlTests.cs') 2>&1 |

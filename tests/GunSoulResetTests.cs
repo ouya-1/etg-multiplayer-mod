@@ -84,6 +84,8 @@ public class PlayerController
         GameManager.Instance.Dungeon.DarkSoulsReset(this, false, 1);
     }
     public void DoInitialFallSpawn(float delay) { fallSpawns++; CurrentInputState = PlayerInputState.NoInput; }
+    private IEnumerator HandleFallSpawn(float delay) { DoInitialFallSpawn(delay); yield break; }
+    public void StartCoroutine(IEnumerator routine) { while (routine.MoveNext()) { } ((IDisposable)routine).Dispose(); }
 }
 public static class AkSoundEngine { public static uint PostEvent(string name, GameObject target) { return 0; } }
 public class GameManager
@@ -274,6 +276,52 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int MaxPeers = 3;
+        private sealed class Peer { }
+        private Peer FindPeerBySlot(int slot) { return null; }
+        private bool DrillRoomRecoveryActive(Peer peer) { return false; }
+        private void ReleaseGhostCorpse(int slot) { }
+        private bool TryCoalesceWorldBroadcast(byte[] packet) { return false; }
+        private bool TryCoalesceWorldSend(byte[] packet, PeerHandle peer) { return false; }
+        private bool clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering;
+        private bool gunSoulWorldOnlineResultApplied, gunSoulWorldRecoveryReady;
+        private float clientRecoveryTimer;
+        private uint gunSoulPersonalSequence, gunSoulWorldHistoryApplied;
+        private readonly HashSet<uint> gunSoulWorldAppliedPlans = new HashSet<uint>();
+        private sealed class GunSoulWorldTransfer { public GunSoulResetWire.Frame frame; }
+        private GunSoulWorldTransfer gunSoulWorldPendingLive;
+        private sealed class GunSoulRecoveryRevival
+        {
+            public PlayerController player;
+            public DungeonData data;
+            public int deaths, floor;
+            public uint epoch, sequence;
+            public IEnumerator landing;
+        }
+        private sealed class GunSoulRecoveryNativeIterator : IEnumerator, IDisposable
+        {
+            private readonly IEnumerator native;
+            public GunSoulRecoveryNativeIterator(EtgMultiplayerPlugin plugin, GunSoulRecoveryRevival revival, IEnumerator inner) { native = inner; }
+            public object Current { get { return native.Current; } }
+            public bool MoveNext() { return native.MoveNext(); }
+            public void Reset() { throw new NotSupportedException(); }
+            public void Dispose() { ((IDisposable)native).Dispose(); }
+        }
+        private GunSoulRecoveryRevival gunSoulRecoveryRevival, startingGunSoulRecoveryRevival;
+        private void ClearGunSoulRecoveryRevival() { gunSoulRecoveryRevival = null; }
+        private void CaptureGunSoulWorldRetirements() { }
+        private uint nextWorldObject;
+        private void TrackGunSoulWorldObject(GunSoulResetWire.Step step, GameObject target, RoomHandler room)
+        { if (step.objectId == 0) step.objectId = ++nextWorldObject; }
+        private void RememberGunSoulWorldPlan(GunSoulResetPlan plan) { }
+        private void BeginGunSoulWorldRecovery() { throw new NotSupportedException("Online recovery is covered by its dedicated fixture."); }
+        private void ReceiveGunSoulWorldFrame(GunSoulResetWire.Frame frame) { throw new NotSupportedException("Online recovery is outside live reset tests."); }
+        private void HandleGunSoulWorldRequest(byte[] packet, int slot) { throw new NotSupportedException("Online recovery request is outside live reset tests."); }
+        private bool GunSoulLivePlayerReady() { return true; }
+        private void TickGunSoulOnlineRecovery() { }
+        private void ClearGunSoulWorldRecovery() { ClearGunSoulRecoveryRevival(); }
+        private void CompleteGunSoulWorldRecovery() { throw new NotSupportedException(); }
+        private void ReleaseRecoveryProtection() { throw new NotSupportedException(); }
+        private void MarkClientRecoveryDirty() { throw new NotSupportedException(); }
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = 255;
         private const byte LifePhaseAlive = 0, LifePhaseRecovering = 5, LifePhaseReviveCommitted = 4;
@@ -472,6 +520,7 @@ namespace EtgMultiplayer
             Check(GunSoulRoomShouldReset(room), "client applies host reset despite own primary visibility");
             node.plugin.ClearGunSoulReset();
             GunSoulResetWire.Frame value = new GunSoulResetWire.Frame { sequence = 3, phase = 2, selected = 1, members = 15,
+                participant = node.plugin.ParticipantForSlot(1), deaths = 1,
                 targetX = 10, targetY = 10, cellX = 11, cellY = 11 };
             value.steps.Add(new GunSoulResetWire.Step { x = 20, y = 10, reset = true, rewarded = true });
             byte[] encoded = GunSoulResetWire.Encode(value, ProtocolRevision); GunSoulResetWire.Frame decoded;

@@ -211,6 +211,14 @@ namespace EtgMultiplayer
             try
             {
                 ReleaseRecoveryProtection();
+                ClearHostChestCarries();
+                CloseCrestConversation(crestConversation);
+                TickNpcResponses(true);
+                TickNpcConversationLocks(true);
+                ResetNpcContributions();
+                ResetNpcGunActions();
+                ResetNpcShopRecovery();
+                ResetNpcWinchesterGames();
                 ResetCombatSession();
                 ClearEnemies();
                 ResetFloorDescriptors();

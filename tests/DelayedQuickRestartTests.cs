@@ -291,6 +291,7 @@ internal static class DelayedQuickRestartTests
         Check(GameManager.Instance.CoordinatedAtQuick && !plugin.Coordinated &&
             !plugin.SessionStarted && GameManager.Instance.TargetQuickRestartLevel == -1,
             "real foyer entry scopes coordinated bypass and restores target");
+        Check(plugin.SubsystemResets == 255, "foyer resets all eight subsystem owners");
 
         plugin = Reset(true, true, false, false);
         GameManager.Instance.SetLoading(true);
@@ -486,7 +487,18 @@ namespace EtgMultiplayer
         private void BroadcastPacket(byte[] packet) { Broadcasts++; }
         private bool NormalLichParadoxReached { get { return false; } }
         private void ReleaseRecoveryProtection() { }
+        public int SubsystemResets;
+        private object crestConversation;
+        private void ClearHostChestCarries() { SubsystemResets |= 1; }
+        private void CloseCrestConversation(object conversation) { SubsystemResets |= 2; }
+        private void TickNpcResponses(bool force) { if (force) SubsystemResets |= 4; }
+        private void TickNpcConversationLocks(bool force) { if (force) SubsystemResets |= 8; }
+        private void ResetNpcContributions() { SubsystemResets |= 16; }
+        private void ResetNpcGunActions() { SubsystemResets |= 32; }
+        private void ResetNpcShopRecovery() { SubsystemResets |= 64; }
+        private void ResetNpcWinchesterGames() { SubsystemResets |= 128; }
         private void ResetCoopSession() { }
+        private void ResetSequentialPastQueue() { }
         private void ResetCombatSession() { }
         private void ClearEnemies() { }
         private void ResetFloorDescriptors() { }

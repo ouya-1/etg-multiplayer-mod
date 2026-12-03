@@ -18,6 +18,7 @@ namespace EtgMultiplayer
             public float damageRadius;
             public float forceMultiplier = 1f;
             public float stunTime;
+            public bool reflectsEnemyBullets;
             public string itemNames = "none";
 
             public string Describe()
@@ -47,6 +48,7 @@ namespace EtgMultiplayer
                 if (item == null) { rejected++; continue; }
                 spec.itemCount++;
                 spec.items.Add(item);
+                spec.reflectsEnemyBullets |= item.BlankReflectsEnemyBullets;
                 if (item.MakeBlankDealDamage)
                 {
                     spec.damage += item.BlankDamage;

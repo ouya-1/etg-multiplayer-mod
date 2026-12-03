@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [ValidateSet('none','missing-destroy')][string]$NegativeControl = 'none',
     [switch]$CompileOnly,
     [string]$ParserDirectory = $PSHOME,
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core'
@@ -34,6 +35,7 @@ $spans = [Collections.Generic.List[object]]::new()
 $cases = @('queue-full-tick-recovery', 'duplicate-full-request', 'duplicate-recovery-no-promote',
     'reliable-grant-retry', 'ordinary-one-round', 'retired-no-old-grant', 'floor-change-no-old-grant',
     'clear-no-old-grant', 'new-channel-no-old-grant')
+if ($Control -eq 'Current') { $cases += 'H3-retirement-preserves-pooled-stable' }
 $expectedFailures = @(
     'FAIL queue-full-tick-recovery | grant missing after capacity recovery',
     'FAIL duplicate-full-request | in-flight request was not recognized before stale lease check',
@@ -117,7 +119,13 @@ try {
     }
     $sources = @()
     foreach ($name in $complete) { $sources += Generated $name (Product $name) 'Complete actual product file' }
-    $parts = Members (Product 'EtgMultiplayerProjectileReflectionNative.cs') 'src/EtgMultiplayerProjectileReflectionNative.cs' $nativeMembers
+    $nativeText = Product 'EtgMultiplayerProjectileReflectionNative.cs'
+    if ($NegativeControl -eq 'missing-destroy') {
+        $anchor = 'if (destroy) DestroyUnsettledHostReflection(p);'
+        if (-not $nativeText.Contains($anchor)) { throw 'Missing retirement mutation anchor.' }
+        $nativeText = $nativeText.Replace($anchor, '')
+    }
+    $parts = Members $nativeText 'src/EtgMultiplayerProjectileReflectionNative.cs' $nativeMembers
     $sources += Generated 'HostReflection.cs' ('using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.CompilerServices; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($parts -join "`n") + '} }') 'Verbatim host product members'
     foreach ($name in @('ProjectileReflectionGrantQueueStubs.cs', 'ProjectileReflectionGrantQueueTests.cs')) {
         $sources += Generated $name ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))) 'Explicit dedicated fixture'
@@ -135,6 +143,7 @@ try {
     foreach ($path in $referencePaths) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path)) }
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
     $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp7_2)
+    if ($Control -eq 'Current') { $options = $options.WithPreprocessorSymbols([string[]]@('H3_COMBAT')) }
     foreach ($path in $sources) {
         $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $options, $path, [Text.Encoding]::UTF8))
     }
@@ -180,7 +189,13 @@ try {
             $counts[1] -ne $result.failures.Count -or $counts[2] -ne $result.errors.Count -or $counts[2] -ne 0) {
             throw 'Incomplete cases or unexpected runtime error; not a negative control.'
         }
-        if ($Control -eq 'Baseline') {
+        if ($NegativeControl -eq 'missing-destroy') {
+            if ($result.testExit -ne 1 -or $result.failures.Count -ne 1 -or
+                $result.failures[0] -ne 'FAIL retired-no-old-grant | H3 unsettled reflection survived retirement') {
+                throw 'Retirement mutation did not reach its intended assertion.'
+            }
+            $result.status = 'EXPECTED_PRODUCT_REGRESSION'
+        } elseif ($Control -eq 'Baseline') {
             if ($result.testExit -ne 1 -or @(Compare-Object ($expectedFailures | Sort-Object) ($result.failures | Sort-Object) -CaseSensitive).Count -ne 0) {
                 throw 'Baseline did not produce exact expected failures and passing controls.'
             }

@@ -1109,7 +1109,7 @@ namespace EtgMultiplayer
             }
             else if (floor.generation > myFloor)
             {
-                if (floor.cloneSlot != 0) StartCoroutine(PrepareLocalClone(floor.generation, floor.cloneSlot));
+                if (floor.cloneSlot != 0) BeginLocalClone(floor.generation, floor.cloneSlot);
                 PrepareCoopFloorLoad(floor.generation);
             }
             if (floor.resume)

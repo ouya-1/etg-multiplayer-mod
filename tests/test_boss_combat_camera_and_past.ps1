@@ -192,7 +192,7 @@ Assert-Source $trapRulesText.Contains('ComputeInvisibleBridgeSeed') 'TrapAndFuse
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
     'PublishPastScene', 'PublishPastSceneView', 'PublishPastScenePlayer',
-    'ApplyPastSceneView', 'ApplyPastSceneFrame'
+    'ApplyPastSceneView', 'ApplyPastSceneFrame', 'ApplyPastSceneControl'
 )
 $bossMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerBosses.cs') @(
     'HasActiveBossFrameInRoom', 'TickBossCombatViewLease', 'ReleaseBossCombatViewLease', 'ApplyBossRoomPitTiles'

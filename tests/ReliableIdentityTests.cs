@@ -154,7 +154,9 @@ public static class ReliableIdentityTests
         registry.DropAll();
         Check("reconnect-namespace-independent", registry.ReceiverFor(floor1).Receive(1UL, Key(2UL), 0x12u, 3f)
             .Outcome == ReceiveOutcome.AcceptedInOrder);
-#if RELIABLE_PROTOCOL_131
+#if RELIABLE_PROTOCOL_255
+        Check("protocol-expected", WireProtocol.Revision == 255);
+#elif RELIABLE_PROTOCOL_131
         Check("protocol-expected", WireProtocol.Revision == 131);
 #elif RELIABLE_PROTOCOL_130
         Check("protocol-expected", WireProtocol.Revision == 130);

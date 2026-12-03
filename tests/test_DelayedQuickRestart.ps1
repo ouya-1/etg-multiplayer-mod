@@ -5,7 +5,7 @@ param(
     [string]$DecompiledDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none', 'no-delayed-hook', 'no-menu-hook', 'allow-loading', 'no-result-hook',
-        'no-pause-options', 'no-result-options', 'no-label-hooks', 'suppress-native-options')]
+        'no-pause-options', 'no-result-options', 'no-label-hooks', 'suppress-native-options', 'missing-subsystem-reset')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -131,6 +131,10 @@ foreach ($name in @('InstallResultExitHooks', 'ResultPageExitLabelsPostfix', 'Re
 foreach ($name in @('MsgRestartFoyer', 'coordinatedRestart', 'enteringFoyerRestart', 'foyerRestartSequence',
     'foyerRestartPacket', 'foyerRestartRemaining', 'foyerRestartRetryAt', 'RestartToFoyer', 'EnterFoyerRestart')) {
     $member = (Read-Member $restart $name).ToString()
+    if ($NegativeControl -eq 'missing-subsystem-reset' -and $name -eq 'EnterFoyerRestart') {
+        if (-not $member.Contains('ResetNpcGunActions();')) { throw 'Subsystem mutation target missing.' }
+        $member = $member.Replace('ResetNpcGunActions();', '')
+    }
     if ($NegativeControl -eq 'allow-loading' -and $name -eq 'RestartToFoyer') {
         $needle = ' || gm.IsLoadingLevel'
         if ([regex]::Matches($member, [regex]::Escape($needle)).Count -ne 1) { throw 'Loading mutation target missing.' }
@@ -180,6 +184,7 @@ $null = New-Item -ItemType Directory -Path $output
 $owner = (Get-Acl -LiteralPath $output).Owner
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')
 $expectedFailures = @{
+    'missing-subsystem-reset' = 'foyer resets all eight subsystem owners'
     'no-delayed-hook' = 'host delayed entry reaches coordinated restart before loading'
     'no-menu-hook' = 'client menu stops before native confirmation and menu hiding'
     'allow-loading' = 'real loading gate refuses both host restart entries without clearing loading'

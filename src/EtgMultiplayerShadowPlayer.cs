@@ -233,6 +233,13 @@ namespace EtgMultiplayer
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
             for (int i = 0; i < kbMethods.Length; i++)
             {
+                if (kbMethods[i].Name == "ApplySourcedKnockback"
+                    && kbMethods[i].ReturnType == typeof(ActiveKnockbackData))
+                {
+                    harmony.Patch(kbMethods[i], prefix: new HarmonyMethod(
+                        typeof(EtgMultiplayerPlugin).GetMethod("ShadowSourcedKnockbackPrefix")));
+                    count++;
+                }
                 if (kbMethods[i].Name == "ApplyKnockback" && kbMethods[i].ReturnType == typeof(void))
                 {
                     harmony.Patch(kbMethods[i], prefix: new HarmonyMethod(voidPrefix));
@@ -783,7 +790,9 @@ namespace EtgMultiplayer
             if (p.baseData != null)
             {
                 p.baseData.damage = 0f;
-                p.baseData.force = 0f;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (discard || plugin == null || !plugin.hosting || plugin.IsClient)
+                    p.baseData.force = 0f;
                 if (discard)
                 {
                     p.baseData.speed = 0f;

@@ -46,7 +46,7 @@ $members = @{
         'ClientInventoryPreparation', 'ClearClientInventoryPreparation', 'ReleaseRecoveryProtection',
         'RecoveryHandshakeOwnerReady', 'ClientRecoveryHandshakeCurrent', 'SendClientRecoveryHandshake',
         'ClientRecoveryHandshakeMatches', 'BuildRecoveryHandshake', 'HandleRecoveryHandshake',
-        'TickClientRecovery', 'ResetCurrentClientForReconnect')
+        'TickClientRecovery', 'ResetCurrentClientForReconnect', 'TickPendingRecoveryHandshake')
     'EtgMultiplayerHostContinuation.cs' = @('TickClientHostContinuation', 'ResetClientHostContinuation')
     'EtgMultiplayerLifecycle.cs' = @('CoopDownInput', 'CoopResultsInput', 'LifePhaseAlive', 'LifePhaseDowned',
         'LifePhaseRecovering', 'LifeReasonNone', 'LifeReasonFloorLoad', 'LifeProfileNone', 'CoopLife', 'ProtectCoopPlayer',
@@ -65,7 +65,7 @@ if ($CloneRecovery) {
         'CaptureClientJournal', 'EncodeClientJournal', 'DecodeClientJournal')
     $members['EtgMultiplayerRecoveryState.cs'] = @('MaxRecoveryBytes')
     $members['EtgMultiplayerWorld.cs'] = @('WorldEnvelopeSize', 'MsgWorldEnvelope')
-    $members['EtgMultiplayerPickups.cs'] = @('MsgPickupDrop', 'PickupSpawnLength', 'PickupHeaderSize')
+    $members['EtgMultiplayerPickups.cs'] = @('MsgPickupDrop', 'PickupSpawnLength', 'PickupHeaderSize', 'PickupGrantJournalCapacity', 'PickupDropJournalCapacity')
     $members['EtgMultiplayerPickupState.cs'] = @('PickupStateMinimum')
     $members['EtgMultiplayerRecoveryCommit.cs'] += @('ClientJournalRestore', 'CaptureClientJournalRestore',
         'CopyRecoveryWallet', 'InstallRecoveryWallet', 'RecoveryBytesSame', 'ClientJournalRestoreIdentified',
@@ -73,7 +73,10 @@ if ($CloneRecovery) {
         'ClientJournalRestoreRenewable', 'RenewClientJournalRestore')
     $members['EtgMultiplayerVitals.cs'] += @('VitalsEquipBytes', 'VitalsRecordSize', 'MsgVitalsReport',
         'PendingProjectileContact', 'pendingProjectileContacts', 'WriteVitalsRecord', 'ReadVitalsRecord',
-        'LocalVitalsReady', 'TickPlayerVitals', 'BuildVitalsReportPacket', 'AcceptVitalsReport', 'AcceptPlayerVitals')
+        'LocalVitalsReady', 'TickPlayerVitals', 'BuildVitalsReportPacket', 'AcceptVitalsReport', 'AcceptPlayerVitals',
+        'WriteVitalsNetworkRecord', 'ReadVitalsNetworkRecord', 'AssembleVitalsEquipment', 'vitalsEquipment',
+        'vitalsSendEquipment', 'vitalsReportPage', 'VitalsPagesPerTick')
+    $members['EtgMultiplayerRecoveryRecordRefs.cs'] = @('ReadRecoveryVitalsRecord', 'ReadRecoveryEquipmentText')
     $members['EtgMultiplayerClone.cs'] = @('TryBeginTeamClone')
 }
 $expected = @{
@@ -187,7 +190,9 @@ try {
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $compiled = @($generated, $completionPath, (Join-Path $PSScriptRoot 'RecoveryCompletionTests.cs')) +
-        @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerReliableStream.cs' | ForEach-Object { Join-Path $source $_ })
+        @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerReliableStream.cs',
+            'EtgMultiplayerVitalsEquipmentWire.cs', 'EtgMultiplayerPacketSlice.cs',
+            'EtgMultiplayerCompatEquipmentRefs.cs' | ForEach-Object { Join-Path $source $_ })
     $define = 'RECOVERY_COMPLETION'
     $main = 'RecoveryCompletionMain'
     if ($CloneRecovery) {

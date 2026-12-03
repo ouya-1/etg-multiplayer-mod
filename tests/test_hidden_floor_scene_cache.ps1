@@ -25,6 +25,17 @@ if (($entryInputs -join ',') -ne 'CrestDoors,HellDragZones,SecretInteractables,S
 }
 $methods = 'TickMasteryAndHiddenFloor', 'TryLivingRemotePos', 'AnyLivingRemoteInRoom', 'WakeOccupiedHiddenFloorRooms', 'WakeSellCellBeforePickupDropPrefix', 'ClearMasteryAndHiddenFloorState'
 $members = ($methods | ForEach-Object { Get-Method $_ }) -join "`n"
+if (!$revision) {
+    $floorFields = [regex]::Match($src, '(?ms)^        private int remoteMimicPassiveTrackedFloor\b.*?(?=^        private void InstallMasteryAndHiddenFloorHooks)').Value
+    $clearState = Get-Method ClearMasteryAndHiddenFloorState
+    $members += "`n" + (([regex]::Matches($floorFields, '(?m)^        private [^\r\n]+;') |
+        Where-Object {
+            $field = [regex]::Match($_.Value, '\s(\w+)\s*(?:=|;)').Groups[1].Value
+            $_.Value -notmatch '\bremoteYellowChamber(?:Floor|Charmed|SlotsScratch)\b' -and
+                $clearState -match ('\b' + $field + '\b')
+        } |
+        ForEach-Object Value) -join "`n")
+}
 if ($Baseline) {
     $cache = "#define BASELINE`n"
     $members += "`n" + ([regex]::Matches($src, '(?m)^        private (?:\w+\[\] cached\w+ = new \w+\[0\]|int hiddenFloorCacheFloor = int.MinValue|float nextHiddenFloorCacheAt);') -join "`n")
@@ -48,7 +59,7 @@ if ($Baseline) {
 $binding = "namespace EtgMultiplayer { using System; using System.Collections.Generic; using UnityEngine; public partial class EtgMultiplayerPlugin { $members } }"
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'HiddenFloorSceneCacheTests.cs'))
 $rules = Get-Product 'src/EtgMultiplayerMasteryHiddenFloorRules.cs'
-Add-Type -TypeDefinition "$cache`n$fixture`n$binding`n$rules" -WarningAction SilentlyContinue
+Add-Type -TypeDefinition "$cache`n$fixture`n$binding`n$rules" -CompilerOptions '/nowarn:0414' -WarningAction SilentlyContinue
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunCacheFixture([bool]$Baseline, [bool]$FirstStaggered)
 if (!$Baseline -and !$FirstStaggered) {
     [EtgMultiplayer.EtgMultiplayerPlugin]::RunHotPathsFixture([bool]$Previous)

@@ -66,6 +66,8 @@ $specifications = [ordered]@{
     EtgMultiplayerMod = @('StartSession')
     EtgMultiplayerFloors = @('FloorDescriptor', 'FloorWindowState', 'PastSceneNames', 'IsPastScene', 'ValidPastRoute',
         'ValidShortcutRoute', 'DescribeNativeDestination', 'BeginHostFloor', 'BuildFloorDescriptor', 'AcceptFloorDescriptor',
+        'QueueRecoveryFloor', 'TickRecoveryFloor', 'ApplyRecoveryFloor', 'ClientFloorEstablished',
+        'ResourcefulRatScene', 'RatSolutionBytes', 'RequireRatSolution', 'ValidRatSolution',
         'NativeFloorDestinationMatches', 'TickExplicitFloor', 'LobbySeatReservationMask')
     EtgMultiplayerBossRushFloors = @('FloorDestinationAvailable', 'NativeBossRushFloorMatches', 'InvokeNativeFloorDestination')
     EtgMultiplayerRestart = @('ResetFoyerRestartSession', 'RestartToFoyer', 'TickFoyerRestartRelay', 'TickFoyerRestart', 'EnterFoyerRestart', 'InvokeNativeCoopRestart')
@@ -118,9 +120,9 @@ $mutations = @{
     'start-mode' = @('StartSession', 'gm != null && !nativeRestart', 'gm != null')
     'host-run' = @('StartSession', 'runId = Guid.NewGuid();', ';')
     'host-income' = @('StartSession', 'ResetIncomeState();', ';')
-    'client-run' = @('AcceptFloorDescriptor', 'runId = Guid.NewGuid();', ';')
-    'client-branch' = @('AcceptFloorDescriptor', 'runBranchId = Guid.Empty;', ';')
-    'client-income' = @('AcceptFloorDescriptor', 'ResetIncomeState();', ';')
+    'client-run' = @('ApplyRecoveryFloor', 'runId = Guid.NewGuid();', ';')
+    'client-branch' = @('ApplyRecoveryFloor', 'runBranchId = Guid.Empty;', ';')
+    'client-income' = @('ApplyRecoveryFloor', 'ResetIncomeState();', ';')
     'client-mode' = @('InvokeNativeCoopRestart', 'gm.CurrentGameMode = destination.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT;', ';')
     'client-start' = @('InvokeNativeCoopRestart', 'gm.LastShortcutFloorLoaded = destination.shortcutFloor;', ';')
     'client-first' = @('InvokeNativeCoopRestart', 'gm.IsLoadingFirstShortcutFloor = destination.firstShortcutFloor;', ';')
@@ -199,6 +201,7 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false; realHarmony = $true
+    extractionBoundary = 'AcceptFloorDescriptor queues the descriptor; tests explicitly run the extracted TickRecoveryFloor and ApplyRecoveryFloor before asserting the new epoch. Recovery flushing succeeds through an external stub. Custom-floor wire/catalog execute from product source. Rat capture throws outside the covered routes; heart resets, sequential-Past reset, shader prewarm and supporting-platform cleanup are explicit dependencies.'
     recoveryBoundary = 'Ordinary relay/restart scenarios seed no old recovery journal, continuation checkpoint or pending peer recovery. RetireFoyerRecovery is a no-op dependency stub; recovery retirement and no-player recovery selection are not tested here. The separate #1072 FoyerRecoveryRestartTests fixture exercises actual retirement. Existing locked-Gunslinger-to-Eevee prefab checks retain their original scope.'
     boundary = 'Named native projection: entire top-level PrimaryPlayer if containing QuickRestart from Infinilich.OnDeathExplosionsCR, including real Eevee/unlock condition, clear-Hell flag, prefab selection, options, waits, and restart; clockhair/death before and normal-ending branches after it are omitted. Real Harmony patches the projected iterator MoveNext. Full native QuickRestart, ClearPlayers, ClearActiveGameData, PostQuickStartCR and GameStats BeginNewSession/EndSession execute; known named arguments normalize to positional arguments in declaration order for C#5. Full product relay, StartSession, reservation mask/participant reset, restart/Foyer methods, descriptor codec/Accept/Tick and route helpers execute. Named ResetCombatSession statistics projection executes its actual runStats/participantHistory/owner/revision/send-state statements; other combat resets are omitted. Main relay uses two online seats. A separate offline slot3 case verifies only capture before ResetParticipantRun removes the seat; lobby barrier and its later mask shrink do not execute. Engine loading instantiates fixture characters from selected prefabs and a fixture onLoad calls real DescribeNativeDestination/BeginHostFloor, without native load hooks. Direct host RestartToFoyer and client pendingFoyerRestart/Tick exercise prefab policy; UI buttons and packet reception are outside this fixture. Resource loading, equipment, GameStats storage, lifecycle reset services, NPC/income reset endpoints, ACK collection, transport and readiness outside route matching are stand-ins. Client recovery selection, full statistics services, real ACK transport, actual assets/equipment, native scene generation, Unity timing/rendering, save IO, Steam and pixels are not accepted.'
 }
@@ -211,6 +214,7 @@ try {
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
         "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable", $generatedPath,
         (Join-Path $SourceDirectory 'BossRushRoutes.cs'), (Join-Path $SourceDirectory 'EtgMultiplayerLobbyRules.cs'),
+        (Join-Path $SourceDirectory 'EtgMultiplayerCompatCustomFloor.cs'),
         (Join-Path $PSScriptRoot 'GunslingerRelayTests.cs'), (Join-Path $PSScriptRoot 'GunslingerRelayNativeStubs.cs'))
     $compile = @(& $compiler @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
@@ -221,7 +225,7 @@ try {
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
     $result.checks = @($testOutput | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
-    $result.failures = @($testOutput | Where-Object { $_ -match '^FAIL ' })
+    $result.failures = @($testOutput | Where-Object { $_ -match '^FAIL ' } | ForEach-Object { $_.ToString() })
     if ($NegativeControl -eq 'none') {
         if ($result.testExit -ne 0 -or $result.checks -eq 0 -or $result.failures.Count -ne 0) { throw 'Relay baseline failed; see test.log.' }
         $result.status = 'PASS_OFFLINE_ONLY'

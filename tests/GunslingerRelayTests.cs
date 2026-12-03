@@ -80,6 +80,28 @@ namespace EtgMultiplayer
         private void EndHostCheckpoint() { events.Add("start-session"); }
         private void EnsureHostDeathHooks() { }
         private void ClearHostChestCarries() { }
+        private object crestConversation;
+        private void CloseCrestConversation(object conversation) { }
+        private void TickNpcResponses(bool force) { }
+        private void TickNpcConversationLocks(bool force) { }
+        private void ResetNpcGunActions() { }
+        private void ResetNpcShopRecovery() { }
+        private void ResetNpcWinchesterGames() { }
+        private void ResetSequentialPastQueue() { }
+        private void ResetHeartStorageSession() { }
+        private void ResetHeartStorageFloor() { }
+        private bool FlushRecoveryWrites(bool client = false, bool host = false) { return true; }
+        private static void RequireRecovery(bool condition, string reason)
+        { if (!condition) throw new InvalidOperationException(reason); }
+        private static byte[] CaptureRatSolution() { throw new NotSupportedException("Rat maze is outside the relay fixture."); }
+        private FloorDescriptor pendingRecoveryFloor;
+        private Guid pendingRecoveryFloorWire;
+        private object pendingRecoveryFloorPeer;
+        private bool clientHotJoinWarpPending, corpseShadersPrewarmed;
+        private int clientHotJoinWarpFloor;
+        private void PrewarmCorpseShaders() { corpseShadersPrewarmed = true; }
+        private void CapturePreArkLoadoutSnapshot() { }
+        private static void ClearStalePlayerSupportingPlatforms(GameManager manager, object removed, bool clearAll) { }
         private void EnsureWireSession() { if (wireSessionId == Guid.Empty) wireSessionId = Guid.NewGuid(); }
         private void BeginRecoveryBarrier(string reason, int floor) { }
         private void TickRecoveryBarrier() { }
@@ -111,6 +133,7 @@ namespace EtgMultiplayer
         private void ResetClientRecoveryForEpoch(uint epoch) { ResetNpcContributions(); clientRecoveryRequired = false; }
         private void ResetRemotePoseState(string reason) { }
         private object PrepareLocalClone(int floor, byte slot) { return null; }
+        private void BeginLocalClone(int floor, byte slot) { StartCoroutine(PrepareLocalClone(floor, slot)); }
         private void StartCoroutine(object routine) { }
         private void HoldLobbyLoadInput() { }
         private void ReleaseLobbyLoadInput() { }
@@ -260,6 +283,7 @@ namespace EtgMultiplayer
                     manager.CurrentGameType = GameManager.GameType.COOP_2_PLAYER;
                     PlayerController oldSecondary = manager.SecondaryPlayer;
                     Instance.AcceptFloorDescriptor(packet);
+                    Instance.TickRecoveryFloor();
                     Check(Instance.sessionEpoch == relayEpoch && Instance.runId != oldRun && Instance.runBranchId == Guid.Empty
                         && Instance.fixtureWallet == 0 && Instance.fixtureNpcRecords == 0 && manager.loads == 0
                         && Instance.currentFloorDescriptor.restart, "client new epoch resets run and income before loading " + shortcut + "/" + character);
@@ -276,7 +300,7 @@ namespace EtgMultiplayer
                     Instance.nativeReady = true; Instance.TickExplicitFloor(0.1f);
                     Check(Instance.readySends == 1 && Instance.lastFollowedFloor == 1, "client publishes ready after native route match " + character);
                     oldRun = Instance.runId; Instance.fixtureWallet = 19;
-                    Instance.AcceptFloorDescriptor(packet); Instance.TickExplicitFloor(0.1f);
+                    Instance.AcceptFloorDescriptor(packet); Instance.TickRecoveryFloor(); Instance.TickExplicitFloor(0.1f);
                     Check(manager.loads == 1 && Instance.runId == oldRun && Instance.fixtureWallet == 19 && Instance.incomeResets == 1,
                         "duplicate restart descriptor does not clear new wallet or reload " + character);
                 }

@@ -4313,7 +4313,7 @@ namespace EtgMultiplayer
             entry.gunId = (ushort)template.PickupObjectId;
             entry.wireSession = wireSessionId;
             entry.epoch = sessionEpoch;
-            entry.floor = hostFloorCounter;
+            entry.floor = IsClient ? myFloor : hostFloorCounter;
             Peer placedOwner = WeaponOwnerForSlot(slot);
             entry.originBinding = placedOwner != null ? placedOwner.originBinding : 0u;
             entry.introClip = introClip;
@@ -4375,7 +4375,7 @@ namespace EtgMultiplayer
         {
             uint startEpoch = sessionEpoch;
             Guid startWire = wireSessionId;
-            int startFloor = hostFloorCounter;
+            int startFloor = IsClient ? myFloor : hostFloorCounter;
             Peer startOwner = WeaponOwnerForSlot(slot);
             uint startBinding = startOwner != null ? startOwner.originBinding : 0u;
             // R2/native timebase: decompiled/SpawnObjectOnReloadPressed.cs:100-108 counts the
@@ -4466,7 +4466,7 @@ namespace EtgMultiplayer
         {
             uint startEpoch = sessionEpoch;
             Guid startWire = wireSessionId;
-            int startFloor = hostFloorCounter;
+            int startFloor = IsClient ? myFloor : hostFloorCounter;
             Peer startOwner = WeaponOwnerForSlot(slot);
             uint startBinding = startOwner != null ? startOwner.originBinding : 0u;
             // Same clock as the native dig coroutine: BraveTime.DeltaTime
@@ -4597,7 +4597,7 @@ namespace EtgMultiplayer
             uint originBinding)
         {
             if (!sessionStarted || sessionEpoch != epoch || wireSessionId != wire
-                || hostFloorCounter != floor) return false;
+                || (IsClient ? myFloor : hostFloorCounter) != floor) return false;
             // The scheduled spawn/hole may arrive after the slot's body was replaced: a changed
             // origin binding means a different peer body, so the stale coroutine is discarded
             // and counted (RF-9: only a session/epoch change discards a scheduled trigger).
@@ -4612,7 +4612,7 @@ namespace EtgMultiplayer
             if (entry == null) return false;
             if (!sessionStarted || sessionEpoch != entry.epoch || wireSessionId != entry.wireSession)
                 return false;
-            if (hostFloorCounter != entry.floor) return false;
+            if ((IsClient ? myFloor : hostFloorCounter) != entry.floor) return false;
             if (entry.ghost == null) return false;
             // Peer exit / body replacement retires the slot's placed copies too: the same slot
             // with a new origin binding is a different body, not the one that spawned the object.

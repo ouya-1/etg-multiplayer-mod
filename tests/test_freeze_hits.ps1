@@ -685,6 +685,7 @@ try {
     }
     if ($Suite -eq 'Blank') {
         $boundary = $boundary.Replace('public class MonoBehaviour', 'public partial class MonoBehaviour')
+        $boundary = $boundary.Replace('public SpeculativeRigidbody specRigidbody;', 'public SpeculativeRigidbody specRigidbody { get; set; }')
         $boundary = $boundary.Replace('private sealed class Peer', 'private sealed partial class Peer')
         $boundary = Mutate $boundary 'public sealed class DamageCall' 'public sealed partial class DamageCall'
         $boundary = Mutate $boundary 'new DamageCall { damage = damage, source = sourceName, category = damageCategory }' 'new DamageCall { damage = damage, source = sourceName, category = damageCategory, ignoreFrames = ignoreInvulnerabilityFrames, ignoreCaps = ignoreDamageCaps }'

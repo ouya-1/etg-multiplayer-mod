@@ -1187,6 +1187,7 @@ namespace EtgMultiplayer
             ClearChestRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
+            CancelLocalClone();
             admissionAttemptId = Guid.NewGuid();
             pendingDrillRoomEvents.Clear();
             clientRecoveryHandshake = null;
@@ -1233,6 +1234,7 @@ namespace EtgMultiplayer
             }
             else
             {
+                CancelLocalClone();
                 peers.Clear();
                 mySlot = 0;
                 hasRosterRevision = false;

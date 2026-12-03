@@ -292,6 +292,10 @@ namespace EtgMultiplayer
         private Color pastSceneSavedFadeColor;
         private Material pastSceneSavedCorePass;
         private Camera pastSceneSavedPreCamera;
+        private bool pastSceneSavedGBuffer, pastSceneSavedFinalLayer, pastSceneSavedOcclusion, pastSceneSavedMinimap;
+        private bool pastSceneSavedUICamera, pastSceneSavedLockToRoom, pastSceneSavedTransitioning;
+        private float pastSceneSavedTubiness, pastSceneSavedBloom, pastSceneSavedSaturation, pastSceneSavedGamma;
+        private SENaturalBloomAndDirtyLens pastSceneBloom;
         private PlayerController pastScenePlayer;
         private CameraController pastSceneCamera;
         private uint pastSceneNextId = 32;
@@ -1985,6 +1989,18 @@ namespace EtgMultiplayer
                 pastSceneSavedPause = manager.PreventPausing; pastSceneSavedVisible = player.IsVisible;
                 pastSceneSavedCorePass = pixelator.AdditionalCoreStackRenderPass;
                 pastSceneSavedPreCamera = pixelator.AdditionalPreBGCamera;
+                pastSceneSavedGBuffer = pixelator.DoRenderGBuffer;
+                pastSceneSavedFinalLayer = pixelator.DoFinalNonFadedLayer;
+                pastSceneSavedOcclusion = pixelator.DoOcclusionLayer;
+                pastSceneSavedMinimap = pixelator.DoMinimap;
+                pastSceneSavedTubiness = Shader.GetGlobalFloat("_Tubiness");
+                pastSceneBloom = pixelator.GetComponent<SENaturalBloomAndDirtyLens>();
+                if (pastSceneBloom != null) pastSceneSavedBloom = pastSceneBloom.bloomIntensity;
+                pastSceneSavedSaturation = pixelator.saturation;
+                pastSceneSavedGamma = pixelator.m_gammaAdjustment;
+                pastSceneSavedUICamera = GameUIRoot.Instance.gunNameLabels[0].GetManager().RenderCamera.enabled;
+                pastSceneSavedLockToRoom = camera.LockToRoom;
+                pastSceneSavedTransitioning = camera.controllerCamera.isTransitioning;
             }
             bool manual = frame.Values[10] != 0f;
             camera.SetManualControl(manual, false);
@@ -2327,10 +2343,13 @@ namespace EtgMultiplayer
                 if (Pixelator.HasInstance) Pixelator.Instance.AdditionalBGCamera = arkSceneSavedBackgroundCamera;
             }
             arkSceneDungeon = null; arkSceneNebula = null; arkSceneSavedBackgroundCamera = null; pastSceneWorldFrame = null;
-            if (pastSceneViewAcquired && pastScenePlayer != null)
+            if (pastSceneViewAcquired)
             {
-                pastScenePlayer.ClearInputOverride(PastSceneInput);
-                pastScenePlayer.IsVisible = pastSceneSavedVisible;
+                if (pastScenePlayer != null)
+                {
+                    pastScenePlayer.ClearInputOverride(PastSceneInput);
+                    pastScenePlayer.IsVisible = pastSceneSavedVisible;
+                }
                 if (GameManager.HasInstance) GameManager.Instance.PreventPausing = pastSceneSavedPause;
                 if (pastSceneCamera != null)
                 {
@@ -2338,19 +2357,31 @@ namespace EtgMultiplayer
                     pastSceneCamera.OverridePosition = pastSceneSavedPosition;
                     pastSceneCamera.OverrideZoomScale = pastSceneSavedZoom;
                     pastSceneCamera.CurrentZoomScale = pastSceneSavedCurrentZoom;
+                    pastSceneCamera.LockToRoom = pastSceneSavedLockToRoom;
+                    pastSceneCamera.controllerCamera.isTransitioning = pastSceneSavedTransitioning;
                 }
+                Shader.SetGlobalFloat("_Tubiness", pastSceneSavedTubiness);
+                if (pastSceneBloom != null) pastSceneBloom.bloomIntensity = pastSceneSavedBloom;
                 if (Pixelator.HasInstance)
                 {
                     Pixelator.Instance.fade = pastSceneSavedFade; Pixelator.Instance.FadeColor = pastSceneSavedFadeColor;
                     Pixelator.Instance.AdditionalCoreStackRenderPass = pastSceneSavedCorePass;
                     Pixelator.Instance.AdditionalPreBGCamera = pastSceneSavedPreCamera;
+                    Pixelator.Instance.DoRenderGBuffer = pastSceneSavedGBuffer;
+                    Pixelator.Instance.DoFinalNonFadedLayer = pastSceneSavedFinalLayer;
+                    Pixelator.Instance.DoOcclusionLayer = pastSceneSavedOcclusion;
+                    Pixelator.Instance.DoMinimap = pastSceneSavedMinimap;
+                    Pixelator.Instance.saturation = pastSceneSavedSaturation;
+                    Pixelator.Instance.m_gammaAdjustment = pastSceneSavedGamma;
                 }
                 if (GameUIRoot.Instance != null)
                 {
                     GameUIRoot.Instance.ShowCoreUI(PastSceneInput);
                     GameUIRoot.Instance.ToggleLowerPanels(true, false, PastSceneInput);
+                    GameUIRoot.Instance.ToggleUICamera(pastSceneSavedUICamera);
                 }
             }
+            pastSceneBloom = null;
             foreach (PastSceneVisual visual in pastSceneViews.Values) visual.Dispose();
             foreach (Transform anchor in pastSceneTextAnchors.Values)
                 if (anchor != null) { TextBoxManager.ClearTextBoxImmediate(anchor); UnityEngine.Object.Destroy(anchor.gameObject); }

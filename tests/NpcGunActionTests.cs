@@ -178,6 +178,7 @@ namespace EtgMultiplayer
             a.OnEnter(); m.IsProcessing = false; m.ShouldGiveReward = true; a.OnUpdate();
             Check(a.Fsm.events.Count == 1 && a.Fsm.events[0] == a.rewardGivenEvent,
                 "a new offline OnEnter restores native caller behavior");
+            Check(Instance.retiredNpcGunActions.Count == 0, "new offline activation consumes its weak tombstone");
             Fresh(); p = Player(new Gun(77)); Instance.sessionStarted = false;
             b = GunAction<TossCurrentGunInPot>(p, new WitchCauldronController()); b.OnEnter();
             Check(b.Fsm.events.Count == 1 && b.finishes == 1, "offline Witch retains native success and Finish");
@@ -196,9 +197,51 @@ namespace EtgMultiplayer
 
             Fresh(); p = Player(new Gun(78));
             a = GunAction<MunchCurrentGun>(p, new GunberMuncherController());
-            for (int i = 0; i < 256; i++) Instance.npcGunActions.Add(new MunchCurrentGun(), new NpcGunAction());
+            for (int index = 0; index < 256; index++) Instance.npcGunActions.Add(new MunchCurrentGun(), new NpcGunAction {
+                epoch = Instance.sessionEpoch, floor = Instance.myFloor, dungeon = GameManager.Instance.Dungeon });
             a.OnEnter();
             Check(p.inventory.AllGuns.Count == 1 && Instance.errors == 1, "bounded live action capacity refuses before debit");
+
+            for (int kind = 0; kind < 5; kind++)
+            {
+                Fresh(); p = Player(new Gun(81)); m = new GunberMuncherController();
+                a = GunAction<MunchCurrentGun>(p, m); a.OnEnter();
+                NpcGunAction held = Instance.npcGunActions[a];
+                if (kind == 0) { m.IsProcessing = false; a.OnUpdate(); }
+                if (kind == 1) Instance.sessionEpoch++;
+                if (kind == 2) Instance.myFloor++;
+                if (kind == 3) GameManager.Instance.Dungeon = new object();
+                if (kind == 4) Instance.ResetNpcGunActions();
+                Instance.PruneNpcGunActions();
+                Check(Instance.npcGunActions.Count == 0 && held.closed && held.dungeon == null
+                    && held.owner == null && held.player == null && held.payment == null,
+                    "pruning releases closed or stale action references " + kind);
+            }
+            Fresh(); p = Player(new Gun(82)); m = new GunberMuncherController();
+            a = GunAction<MunchCurrentGun>(p, m); a.OnEnter();
+            Instance.PruneNpcGunActions();
+            Check(Instance.npcGunActions.Count == 1 && !Instance.npcGunActions[a].closed,
+                "pruning preserves the current pending action");
+            Fresh();
+            for (int index = 0; index < 300; index++)
+            {
+                p = Player(new Gun(83));
+                m = new GunberMuncherController();
+                a = GunAction<MunchCurrentGun>(p, m);
+                a.OnEnter(); m.IsProcessing = false; a.OnUpdate();
+            }
+            Check(Instance.errors == 0 && Instance.npcGunActions.Count == 1,
+                "closed actions never exhaust the next enqueue capacity");
+
+            Fresh();
+            WeakReference[] retired = RetireCollectibleNpcGunAction();
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            bool released = true;
+            for (int index = 0; index < retired.Length; index++) released &= !retired[index].IsAlive;
+            Check(released, "retired tombstones do not strongly retain action dungeon owner player or entry");
+            Instance.PruneNpcGunActions();
+            Check(Instance.retiredNpcGunActions.Count == 0 && Instance.npcGunActionPruneScratch.Count == 0,
+                "pruning removes collected weak tombstones and releases scratch keys");
 
             MethodInfo enter = AccessTools.Method(typeof(MunchCurrentGun), "OnEnter");
             MethodInfo toss = AccessTools.Method(typeof(GunberMuncherController), "TossPlayerEquippedGun");
@@ -217,6 +260,22 @@ namespace EtgMultiplayer
                 && il[1].blocks[0].blockType == ExceptionBlockType.EndExceptionBlock
                 && instruction.labels.Count == 1 && instruction.blocks.Count == 2,
                 "caller replacement preserves branch and exception boundaries without mutating input");
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference[] RetireCollectibleNpcGunAction()
+        {
+            var action = new MunchCurrentGun();
+            var dungeon = new object();
+            var owner = new GunberMuncherController();
+            var player = new PlayerController();
+            var entry = new NpcGunAction { plugin = Instance, action = action, fsm = action.Fsm,
+                state = action.Fsm.ActiveState, dungeon = dungeon, owner = owner, player = player,
+                epoch = Instance.sessionEpoch, floor = Instance.myFloor };
+            Instance.npcGunActions.Add(action, entry);
+            Instance.ResetNpcGunActions();
+            return new[] { new WeakReference(action), new WeakReference(dungeon), new WeakReference(owner),
+                new WeakReference(player), new WeakReference(entry) };
         }
     }
 }

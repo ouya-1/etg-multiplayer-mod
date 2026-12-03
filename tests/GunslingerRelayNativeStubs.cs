@@ -185,7 +185,7 @@ public partial class GameManager : NativeBehaviour
 {
     public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
-    public enum LevelOverrideState { NONE, FOYER, TUTORIAL }
+    public enum LevelOverrideState { NONE, FOYER, TUTORIAL, END_TIMES }
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public static bool IsCoopPast, IsGunslingerPast, SKIP_FOYER, PVP_ENABLED;

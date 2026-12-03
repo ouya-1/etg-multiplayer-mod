@@ -1,5 +1,37 @@
 # 联机项目审查
 
+## Batch H3（#2127，2026-12-04）
+
+基于 `c1f0a475` 独立修复 BUG-04～10、12～18、27～29（按编号 17 项）。保留 H1/H2 两张开放 PR，不改消息号、包长或 ABI。C# 5 BuildOnly：0 错误、48 项既有警告，发行 18/18。未部署、未实机，未用 WINDOW。
+
+| 专项 | 离线证据与契约 |
+|---|---|
+| 权威（04/05/06/07/09） | `test_h3_authority` 五种回归各自检出；原 `GoopEffectAllowed`、Goop `void` Prefix、Freeze 未映射直射放行保持不变。Goop 稳态 4096 次 0 B，Cecil 核查权威入口。 |
+| 生命周期（08/10/12/13/14） | QuickRestart 218、逃生绳 64、传送眼 333、H3Lifecycle 42；NPC 枪械 Actions 84、Cycles 125（9/11 个负控）。返厅恢复 159/17 个负控，枪手转发 243/41 个负控，吞枪恢复 296 项。 |
+| 战斗（15/16/17） | Cecil 核对原生三种 sourced knockback 重载；空响弹 wire 27、profile 28 及反射位负控，物品由主机推导，协同复用 `packet[6]` 的 `0x20`；反射退休 10 项与销毁/复用负控。Mine Flayer 集成 724 项、247 个变异，真实 API 编译通过；单参退休调用仍为必选。客机反射仲裁 47 项。 |
+| 死亡流（18） | 新流从 1 开始，空洞独立宽限 3 秒；只保留一个窗口外最小包，进入窗口后按序重投，超时同步不依赖主机环内仍有该包。两项变异均命中。旧 identity/reconnect 测试明确设置已建立基线 10，不能以新流首包 10 立即消费代替；集成 legacy ACK 97、identity（Lifecycle）245、reconnect 19。 |
+| 场景（27/28/29） | Clone 383 项，覆盖同代快速重连、断线和无日志 Sockets 换绑；枪魂重置 496、复活完成 216、世界恢复 91；过去场景 470、Boss 相机 126+77、克隆恢复 25。`test_h3_scene_lifetime` 的失联复活、体征槽位、视图恢复与销毁玩家负控均命中。P2-27 与 BUG-27 在本分支处理，H4 不重复提交。 |
+
+### 候选 vs 父基线 `c1f0a475` 同夹具对照表
+
+两侧使用本批同一套断言和抽取边界，分别选择候选和父提交的产品源码。表内失败不计为通过；编译阻塞不代表产品行为已验证。按人工确认的交付口径，历史差异另案登记，不在本 PR 修复。
+
+| 历史套件 / 模式 | H3 候选 | 父基线 | 相同失败及归属 |
+|---|---|---|---|
+| `test_recovery_completion` 默认模式 | FAIL 320/323 | FAIL 320/323 | `completion-retire-vitals-{equipmentRevision,equipmentPage,equipmentComplete}`。`CopyRecoveryVitals` / `RecoveryVitalsSame` 漏保存或比较三项，已失效的恢复仍继续。#2129；`-CloneRecovery` 的通过不能代替此结果。 |
+| `test_projectile_reflection_native` | FAIL 219/225 | FAIL 219/225 | 主机缓存更新、接收序号回绕、更新世界状态不倒退、创建前的更新、运动水位回绕、恢复组件状态共六项，两侧断言标识完全相同。#2130 跟踪产品行为；离线诊断发现夹具混用 10000/0 ms 时间戳且前例留下暂停帧，不据此宣称原生表现通过。 |
+| `test_gun_soul_online_recovery` | 编译退出 1，未运行 | 编译退出 1，未运行 | `HandleGunSoulAck` 的 `MarkClientRecoveryDirty`、`clientRecoveryTimer` 均报 CS0103。#2132。 |
+| `test_gun_soul_pile` | 编译退出 1，未运行 | 编译退出 1，未运行 | `PileOfDarkSoulsPickup` 报 CS0246，显式指定同一 Harmony 和 Roslyn 输入后仍一致。#2132。 |
+| `test_npc_gun_payment -Contributions` | 编译阻塞 | 编译阻塞 | 缺 `CrestRecoverySnapshot`、`GunSoulRecovery`、`NpcWinchesterGame`、`RecoveryPickupRefs`（CS0246 / CS1750）。#2132；默认、`-Actions`、`-Cycles` 专项不受影响。 |
+| `test_first_floor_seat_lifecycle`；`test_floor_readiness_product` | 分别退出 6、1；各 5 个 CS0103 | 分别退出 6、1；各 5 个 CS0103 | 同一 `GameManager.cs` 和楼层夹具，两侧都缺 `corpseShadersPrewarmed`、`PrewarmCorpseShaders`、`ClearStalePlayerSupportingPlatforms`；未执行行为断言。#2132。 |
+| `test_rat_maze_authority`、`test_cancel_join_recovery`、`test_replace_stop_session` | 成员选择失败 | 成员选择失败 | `HandlePacket` 匹配不唯一，两侧均未编译。#2132。 |
+| `test_reconnect_identity_retirement` | 编译阻塞 | 编译阻塞 | 同缺 `ClearCompatPersistentVisualSlot`、`ClearCompatProjectileImpactVfxSlot`、`FlushRecoveryWrites`、`ClearActiveItemSlotReceipts`、`RetireActiveItemAnswersForRebind`、`Peer.incarnationId`。#2132。 |
+| `test_player_life_state`、`test_friendship_cookie`、`test_cross_session_coin_reset` | 编译阻塞 | 编译阻塞 | 前两者均缺 `LifeReasonMidRunWait`、`terminalSettlementPhase` 等；金币夹具缺 `coinSpawnResendAfter`。#2132。 |
+| `test_player_event_retirement`、`test_player_shot_production_temp -Recovery`、`test_recovery_handshake`、`test_lich_paradox_progress`、`test_ark_route` | 编译或夹具阻塞 | 编译或夹具阻塞 | 两侧均未得到通过结果，未见 H3 新增诊断；不据此判断对应产品行为。#2132。 |
+| `test_compat_custom_floor`、`test_floor_slot_assignment`、`test_player_shot_lease`、`test_npc_rainbow_mode`、`test_settlement_correction` | 编译或夹具阻塞 | 编译或夹具阻塞 | 两侧均未得到通过结果，未见 H3 新增诊断。#2132。 |
+
+`test_bossrush_floors` 单独复跑候选为 300/300、退出 0；共用运行器曾在两侧均报临时目录清理失败，与断言结果分列。战斗 Cecil 检查的 6 个方法无分配；提前退休未结算弹体时，销毁 helper 解绑会产生一次委托，不是每帧路径。
+
 2026-11-26，第十九轮已交付。#1706 Goop恢复的传播与退场状态已随PR1708合入`137c1915`；全项目目标仍未完成，不能把局部修复、离线断言或行政关闭当全产品完成率。
 
 ## 2026-11-26 并行审查：图鉴与 Boss 集结

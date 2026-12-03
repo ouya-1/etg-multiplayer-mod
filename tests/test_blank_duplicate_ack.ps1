@@ -49,7 +49,7 @@ function Read-Member($Type, [string]$Name) {
     return $found[0]
 }
 $blankCommon = @('BlankDatagramSize', 'BlankCapabilityRevisionOffset', 'BlankCapabilityCountOffset', 'BlankCapabilityIdsOffset',
-    'BlankFlagSilent', 'BlankFlagBreaksWalls', 'BlankFlagBreaksObjects', 'BlankFlagRelay',
+    'BlankFlagSilent', 'BlankFlagBreaksWalls', 'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankFlagReflectsBullets',
     'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted', 'BlankReasonNone', 'BlankReasonBusy', 'BlankReasonStale',
     'BlankReasonInvalid', 'PendingBlankCapacity', 'BlankRequestsPerConnection', 'PendingBlankReplay', 'pendingBlankReplays',
     'blankStreams', 'BlankNamespace', 'BlankReceiverFor', 'BlankRelayReceiver', 'NormalizedBlankFloor', 'BlankPayloadHash', 'HandleBlankUsed')
@@ -74,7 +74,7 @@ if ($Suite -eq 'ack') {
 } else {
     $specifications['EtgMultiplayerBlanks.cs'] += 'HandleBlankRelay'
     $specifications['EtgMultiplayerDeathStream.cs'] = @('DeathStreamHoldCapacity', 'DeathStreamGapGrace', 'nextDeathConsume',
-        'deathStreamHold', 'deathStreamGapSince', 'deathAckDirty', 'deathStreamAccepted', 'deathStreamHeld',
+        'deathStreamHold', 'deathStreamGapSince', 'deathStreamBaselineSince', 'deathStreamMinObservedSeq', 'deathStreamBaselinePacket', 'deathAckDirty', 'deathStreamAccepted', 'deathStreamHeld',
         'DeathStreamNamespace', 'NormalizedDeathFloor', 'DeathStreamReceiver', 'OfferDeathPacketToStream',
         'ConsumeDeathHoldInOrder', 'TickDeathStreamGap')
 }

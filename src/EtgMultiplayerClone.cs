@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -12,6 +13,7 @@ namespace EtgMultiplayer
         private bool localCloneWaiting, clonePreparationPending;
         private int preparedCloneFloor = -1;
         private byte teamCloneSlot, localCloneSlot;
+        private IEnumerator clonePreparationRoutine;
 
         public static bool NetworkClonePrefix(PlayerController __instance)
         {
@@ -31,25 +33,73 @@ namespace EtgMultiplayer
                     : playerVitals.TryGetValue(slot, out vitals) && (vitals.flags & 4) != 0;
                 if (!waiting) continue;
                 teamCloneSlot = (byte)(slot + 1);
-                StartCoroutine(PrepareLocalClone(hostFloorCounter + 1, teamCloneSlot));
+                BeginLocalClone(hostFloorCounter + 1, teamCloneSlot);
                 return true;
             }
             return false;
         }
 
+        private void BeginLocalClone(int floor, byte selected)
+        {
+            if (!sessionStarted || IsClient && link != LinkState.Connected
+                || preparedCloneFloor == floor || clonePreparationRoutine != null) return;
+            clonePreparationRoutine = PrepareLocalClone(floor, selected);
+            StartCoroutine(clonePreparationRoutine);
+        }
+
+        private void CancelLocalClone()
+        {
+            IEnumerator routine = clonePreparationRoutine;
+            if (routine == null) return;
+            StopCoroutine(routine);
+            ((IDisposable)routine).Dispose();
+        }
+
         private IEnumerator PrepareLocalClone(int floor, byte selected)
         {
-            if (preparedCloneFloor == floor) yield break;
-            preparedCloneFloor = floor;
-            localCloneSlot = selected;
-            localCloneWaiting = false;
-            if (localDowned) RestoreCoopPlayer(false);
-            clonePreparationPending = true;
-            PlayerController player = GameManager.Instance.PrimaryPlayer;
-            player.healthHaver.IsVulnerable = true;
-            IEnumerator effect = (IEnumerator)NativeCloneEffect.Invoke(player, null);
-            while (effect.MoveNext()) yield return effect.Current;
-            clonePreparationPending = false;
+            if (!sessionStarted || preparedCloneFloor == floor) yield break;
+            uint epoch = sessionEpoch;
+            IEnumerator effect = null;
+            bool completed = false;
+            try
+            {
+                preparedCloneFloor = floor;
+                localCloneSlot = selected;
+                localCloneWaiting = false;
+                clonePreparationPending = true;
+                if (localDowned) RestoreCoopPlayer(false);
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                player.healthHaver.IsVulnerable = true;
+                effect = (IEnumerator)NativeCloneEffect.Invoke(player, null);
+                while (true)
+                {
+                    if (!sessionStarted || sessionEpoch != epoch || IsClient && link != LinkState.Connected) yield break;
+                    if (!effect.MoveNext()) break;
+                    yield return effect.Current;
+                }
+                completed = true;
+            }
+            finally
+            {
+                bool disposed = false;
+                try
+                {
+                    IDisposable disposable = effect as IDisposable;
+                    if (disposable != null) disposable.Dispose();
+                    disposed = true;
+                }
+                finally
+                {
+                    clonePreparationPending = false;
+                    clonePreparationRoutine = null;
+                    if (!completed || !disposed)
+                    {
+                        teamCloneSlot = localCloneSlot = 0;
+                        preparedCloneFloor = -1;
+                        if (GameUIRoot.Instance != null) GameUIRoot.Instance.ToggleUICamera(true);
+                    }
+                }
+            }
         }
 
         public static IEnumerable<CodeInstruction> NetworkCloneTranspiler(IEnumerable<CodeInstruction> instructions)

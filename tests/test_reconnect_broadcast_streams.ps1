@@ -51,12 +51,12 @@ function Read-Member($Type, [string]$Name) {
 $specifications = [ordered]@{
     'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'RebindSteamClientForReconnect')
     'EtgMultiplayerMenu.cs' = @('BeginClientConnection')
-    'EtgMultiplayerMod.cs' = @('IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer', 'DropDeferredPacketsFrom',
+    'EtgMultiplayerMod.cs' = @('IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer', 'DropDeferredPacketsFrom', 'DeferredDatagram',
         'ClearDeathDescriptorResends', 'MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader')
     'EtgMultiplayerSession.cs' = @('DiscardConnectionWork')
     'EtgMultiplayerBlanks.cs' = @('MsgBlankUsed', 'BlankDatagramSize', 'BlankCapabilityRevisionOffset',
         'BlankCapabilityCountOffset', 'BlankCapabilityIdsOffset', 'BlankFlagSilent', 'BlankFlagBreaksWalls',
-        'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted', 'BlankReasonNone',
+        'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankFlagReflectsBullets', 'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted', 'BlankReasonNone',
         'BlankReasonBusy', 'BlankReasonStale', 'BlankReasonInvalid', 'PendingBlankCapacity', 'BlankRequestsPerConnection',
         'BlankReplayExpiry', 'BlankRelayRetransmits', 'BlankRelayRetransmitInterval', 'PendingBlankRequest',
         'blankPendingRequests', 'PendingBlankReplay', 'pendingBlankReplays', 'blankStreams', 'BlankNamespace',
@@ -68,7 +68,7 @@ $specifications = [ordered]@{
         'ClearBlankTransactions')
     'EtgMultiplayerDeathStream.cs' = @('DeathAckMinInterval', 'DeathAckKeepalive', 'DeathStreamGapGrace',
         'DeathStreamHoldCapacity', 'deathStreamSeq', 'deathAckBySlot', 'deathRedeliverNextAt', 'nextDeathConsume',
-        'deathStreamHold', 'deathStreamGapSince', 'deathAckDirty', 'deathAckNextSendAt', 'deathAckLastSent',
+        'deathStreamHold', 'deathStreamGapSince', 'deathStreamBaselineSince', 'deathStreamMinObservedSeq', 'deathStreamBaselinePacket', 'deathAckDirty', 'deathAckNextSendAt', 'deathAckLastSent',
         'deathStreamAccepted', 'deathStreamHeld', 'deathStreamAcksSent', 'DeathStreamNamespace', 'NormalizedDeathFloor',
         'DeathStreamReceiver', 'NextDeathStreamSeq', 'OfferDeathPacketToStream', 'ConsumeDeathHoldInOrder',
         'TickDeathStreamGap', 'SendDeathAckIfDue', 'HandleDeathAckPacket', 'ForgetDeathAckForSlot', 'ClearDeathStreamState')

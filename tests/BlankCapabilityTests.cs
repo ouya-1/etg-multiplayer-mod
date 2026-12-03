@@ -53,8 +53,16 @@ public static class ShaderCache { public static object Acquire(string name) { re
 public static class BraveResources { public static object Load(string name) { return new GameObject(name); } }
 public partial class SilencerInstance : MonoBehaviour
 {
+    public static readonly List<bool> reflections = new List<bool>();
     private IEnumerator BackupDistortionCleanup() { yield break; }
-    private IEnumerator HandleSilence(Vector2 center, float speed, float radius, float duration, PlayerController user, bool reflect) { yield break; }
+    private IEnumerator HandleSilence(Vector2 center, float speed, float radius, float duration, PlayerController user, bool shouldReflectInstead)
+    { reflections.Add(shouldReflectInstead); return null; }
+}
+public static class PassiveReflectItem
+{
+    public static void ReflectBullet(Projectile projectile, bool retargetReflectedBullet, GameActor newOwner,
+        float minimumSpeed, float scaleModifier = 1f, float damageModifier = 1f, float spread = 0f)
+    { projectile.Owner = newOwner; projectile.reflectionShooter = newOwner.specRigidbody; }
 }
 public enum CustomSynergyType { ELDER_BLANK_BULLETS }
 public static class Vibration
@@ -68,7 +76,8 @@ public partial class PlayerController
     public GameObject BlankVFXPrefab;
     public readonly Inventory inventory = new Inventory();
     public bool IsEthereal;
-    public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return false; }
+    public bool elderBlank;
+    public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return elderBlank; }
     public void DoVibration(Vibration.Time time, Vibration.Strength strength) { }
 }
 public sealed partial class Gun
@@ -93,6 +102,7 @@ public sealed class Bullet { public bool EndOnBlank; }
 public sealed class BraveBulletScript : UnityEngine.Object { public Bullet bullet; }
 public partial class Projectile
 {
+    public SpeculativeRigidbody reflectionShooter;
     public BraveBulletScript braveBulletScript;
     public void DieInAir(bool suppressInAirEffects, bool allowActorSpawns, bool allowProjectileSpawns, bool killedEarly) { UnityEngine.Object.Destroy(gameObject); }
 }
@@ -196,6 +206,7 @@ namespace EtgMultiplayer
         private static readonly List<BlankEffectCall> blankEffectCalls = new List<BlankEffectCall>();
         private static readonly List<PlayerController> blankNativeUsers = new List<PlayerController>();
         private static readonly List<PlayerController> blankAdditionalUsers = new List<PlayerController>();
+        private static SilencerInstance lastBlankSilencer;
         private sealed class GoldRadialCall
         {
             public float damage, radius;
@@ -228,6 +239,7 @@ namespace EtgMultiplayer
         { __instance.gameActor.nativeEvents.Add("damage:" + sourceName); }
         public static void ObserveBlankTrigger(SilencerInstance __instance, PlayerController user)
         {
+            lastBlankSilencer = __instance;
             blankNativeUsers.Add(user);
             if (goldForceNoDamage) __instance.ForceNoDamage = true;
         }
@@ -746,6 +758,7 @@ namespace EtgMultiplayer
             Check(blankDamageSilencer == null && blankDamageCapability == null && pair.host.applyingEffectAttributionSlot == -1 &&
                 pair.host.applyingFreezeHitSlot == -1 && !pair.host.replayingBlank,
                 "Gold Trigger exception restores new and existing scopes");
+            Check(lastBlankSilencer.gameObject.destroyRequested, "H3 failed native trigger destroys silencer object");
         }
         private static void BlankClientLocalRoom()
         {
@@ -802,11 +815,11 @@ namespace EtgMultiplayer
                     else ExecuteRequestedBlank(pair, packet);
                 }
                 catch (InvalidOperationException error) { threw = error.Message == "native interruption boundary failure"; }
-                bool recorded = pair.host.blankLogs.Exists(delegate(string message) { return message.Contains("Blank effect failed: native interruption boundary failure"); });
+                bool recorded = pair.host.blankLogs.Exists(delegate(string message) { return message.Contains("Blank modifier failed: native interruption boundary failure"); });
                 Check(hostLocal ? threw : recorded, "native interruption reaches existing exception boundary " + hostLocal);
                 Check(pair.host.applyingEffectAttributionSlot == 2 && pair.host.applyingFreezeHitSlot == 3 && !pair.host.replayingBlank,
                     "native exception restores both blank attribution scopes " + hostLocal);
-                Check(pair.authority.healthHaver.calls.Count == 0, "native interruption exception stops later base damage " + hostLocal);
+                Check(pair.authority.healthHaver.calls.Count == (hostLocal ? 0 : 1), "native interruption preserves remote base damage " + hostLocal);
             }
         }
         public static int RunBlankTests()
@@ -823,6 +836,59 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "ProcessBlankModificationItemAdditionalEffects"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBlankAdditional"));
             harmony.Patch(AccessTools.Method(typeof(Exploder), "DoRadialDamage"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveGoldRadial"));
             harmony.Patch(AccessTools.Method(typeof(Exploder), "DoRadialKnockback"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveGoldKnockback"));
+            Case("H3 remote reflection and ammo", delegate {
+                Pair pair = BlankPair(322);
+                BlankModificationItem item = (BlankModificationItem)PickupObjectDatabase.GetById(322);
+                item.RegainAmmoFraction = 0.5f;
+                item.BlankReflectsEnemyBullets = true;
+                byte[] packet = RequestBlank(pair);
+                HostBlankWorld(pair);
+                SilencerInstance.reflections.Clear();
+                ExecuteRequestedBlank(pair, packet);
+                Check(pair.authority.behaviorSpeculator.nativeStunCalls == 1 && goldRadialCalls.Count == 1,
+                    "H3 ammo modifier with null user retains world effects");
+                Check(SilencerInstance.reflections.Count == 1 && SilencerInstance.reflections[0],
+                    "H3 remote item reflects enemy bullets");
+                Projectile bullet = new Projectile();
+                PassiveReflectItem.ReflectBullet(bullet, true, null, 10f);
+                Check(bullet.Owner == null && bullet.reflectionShooter == null, "H3 null reflection owner retains neutral ownership");
+            });
+            Case("H3 synergy without capability items", delegate {
+                Pair pair = BlankPair();
+                GameManager.Instance.PrimaryPlayer.elderBlank = true;
+                byte[] packet = RequestBlank(pair);
+                Check((packet[6] & 0x20) != 0 && packet[32] == 0, "H3 synergy uses flags without synthetic item");
+                HostBlankWorld(pair);
+                SilencerInstance.reflections.Clear();
+                ExecuteRequestedBlank(pair, packet);
+                Check(SilencerInstance.reflections.Count == 1 && SilencerInstance.reflections[0], "H3 remote synergy reflects enemy bullets");
+            });
+            Case("H3 modifier failure isolation", delegate {
+                Pair pair = BlankPair(322, 344);
+                byte[] packet = RequestBlank(pair);
+                HostBlankWorld(pair);
+                Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController> original = blankAdditionalEffects;
+                int visited = 0;
+                blankAdditionalEffects = delegate(SilencerInstance silencer, BlankModificationItem item, Vector2 center, PlayerController user) {
+                    visited++;
+                    if (visited == 1) throw new InvalidOperationException("one bad modifier");
+                    original(silencer, item, center, user);
+                };
+                try { ExecuteRequestedBlank(pair, packet); }
+                finally { blankAdditionalEffects = original; }
+                Check(visited == 2 && goldRadialCalls.Count == 1, "H3 bad modifier preserves later item and native clear");
+            });
+            Case("H3 corridor null room", delegate {
+                Pair pair = BlankPair(322);
+                byte[] packet = RequestBlank(pair);
+                HostBlankWorld(pair);
+                GameManager.Instance.Dungeon.data.room = null;
+                SilencerInstance.reflections.Clear();
+                ExecuteRequestedBlank(pair, packet);
+                Check(SilencerInstance.reflections.Count == 1 && !SilencerInstance.reflections[0],
+                    "H3 null room still starts ordinary native clear");
+                Check(blankAdditionalUsers.Count == 1, "H3 null room skips remote additional effects");
+            });
             Case("Gold host native minimum", delegate { GoldNativeDamage(true); });
             Case("Gold remote native minimum", delegate { GoldNativeDamage(false); });
             foreach (bool hostLocal in new[] { false, true })

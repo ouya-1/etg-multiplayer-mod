@@ -1,4 +1,6 @@
-param([string]$Source = '')
+param([string]$Source = '',
+    [string]$GameRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
+    [string]$ParserDirectory = $PSHOME)
 # In-memory diagnostics for the client-arbitration compilation unit.
 #
 # This script reproduces the exact assembly the real runner
@@ -36,10 +38,10 @@ $fixtures = @(foreach ($name in @('ProjectileReflectionNativeTests.cs', 'Project
     'ProjectileReflectionRetirementReviewTests.cs', 'ProjectileReflectionClientAuthorityTests.cs')) {
     Join-Path $PSScriptRoot $name
 })
-$core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
+$core = Join-Path $GameRoot 'BepInEx/core'
 $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll',
     'Mono.Cecil.dll')) { Join-Path $core $name })
-$parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$parser = $ParserDirectory
 foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Add-Type -Path (Join-Path $parser "$name.dll")
 }
@@ -94,6 +96,8 @@ foreach ($name in @('InstallProjectileHooks', 'NetworkProjectileUpdate', 'Networ
     'IsProjectileSampleNewer', 'HandleProjectileSnapshot', 'ApplyProjectileVisual',
     'TickProjectileSync', 'HandleProjectileRemove', 'DestroyRemoteProjectile',
     'TickRemoteProjectiles', 'WriteProjectileRecord')) { & $appendMember $name 'method' }
+. (Join-Path $PSScriptRoot 'ReflectionWorldMembers.ps1')
+$null = $generated.Append((Get-ReflectionWorldMembers $Source) -join "`n")
 $null = $generated.Append("} }`n")
 $generatedText = $generated.ToString()
 

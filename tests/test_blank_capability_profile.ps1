@@ -2,7 +2,7 @@
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'max-four', 'force-max', 'deduplicate', 'resolve-first-only', 'damage-positive-only')]
+    [ValidateSet('none', 'max-four', 'force-max', 'deduplicate', 'resolve-first-only', 'damage-positive-only', 'missing-reflection')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -38,6 +38,11 @@ try {
     $profile = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerEffectProfiles.cs') -Raw
     $target = ''; $replacement = ''; $expected = ''
     switch ($NegativeControl) {
+        'missing-reflection' {
+            $target = 'spec.reflectsEnemyBullets |= item.BlankReflectsEnemyBullets;'
+            $replacement = ';'
+            $expected = 'FAIL reflection derives from named items'
+        }
         'max-four' {
             $target = 'internal const int BlankCapabilitySlots = byte.MaxValue;'
             $replacement = 'internal const int BlankCapabilitySlots = 4;'

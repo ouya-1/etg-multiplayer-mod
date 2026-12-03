@@ -2,7 +2,7 @@
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'max4hash', 'oldfixedshape', 'duplicate', 'shortretry')]
+    [ValidateSet('none', 'max4hash', 'oldfixedshape', 'duplicate', 'shortretry', 'missing-reflection')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -70,7 +70,7 @@ try {
         'EtgMultiplayerBlanks.cs' = @(
             'MsgBlankUsed', 'MsgBlankAck', 'BlankDatagramSize', 'BlankCapabilityRevisionOffset', 'BlankCapabilityCountOffset',
             'BlankCapabilityIdsOffset', 'BlankAckDatagramSize', 'BlankFlagSilent', 'BlankFlagBreaksWalls',
-            'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted',
+            'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankFlagReflectsBullets', 'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted',
             'BlankReasonNone', 'BlankReasonBusy', 'BlankReasonStale', 'BlankReasonInvalid', 'PendingBlankCapacity',
             'BlankRequestsPerConnection', 'BlankRequestRetryInterval', 'BlankRequestDeadline', 'BlankReplayExpiry',
             'BlankRelayRetransmits', 'BlankRelayRetransmitInterval', 'PendingBlankRequest', 'blankPendingRequests',
@@ -100,6 +100,10 @@ try {
             $member = Read-Member $type $name
             if (-not $seen.Add($member.SpanStart)) { continue }
             $text = $member.ToFullString()
+            if ($NegativeControl -eq 'missing-reflection' -and $name -eq 'BuildBlankDatagram') {
+                $text = Mutate $text 'if (reflectsBullets) flags |= BlankFlagReflectsBullets;' ''
+                $result.mutations += "${file}::$name"
+            }
             if ($NegativeControl -eq 'max4hash' -and $name -eq 'BlankPayloadHash') {
                 $text = Mutate $text '(packet.Length - BlankCapabilityIdsOffset) / 4' '(BlankDatagramSize - BlankCapabilityIdsOffset) / 4'
                 $result.mutations += "${file}::$name"
@@ -176,7 +180,7 @@ try {
     $summary = @($testLog | Where-Object { $_ -match '^BLANK-CAPABILITY-WIRE cases=(\d+) failures=(\d+) errors=(\d+)$' })
     if ($summary.Count -ne 1 -or $result.executionErrors.Count) { throw 'Missing complete summary or unexpected fixture exception.' }
     $null = $summary[0] -match 'cases=(\d+) failures=(\d+) errors=(\d+)'
-    if ([int]$Matches[1] -ne 26 -or $result.cases -ne 26 -or [int]$Matches[2] -ne $result.failures.Count -or [int]$Matches[3] -ne 0) {
+    if ([int]$Matches[1] -ne 27 -or $result.cases -ne 27 -or [int]$Matches[2] -ne $result.failures.Count -or [int]$Matches[3] -ne 0) {
         throw 'Summary/count mismatch.'
     }
     if ($NegativeControl -eq 'none') {
@@ -184,6 +188,7 @@ try {
         $result.status = 'PASS_OFFLINE_ONLY'
     } else {
         $expected = switch ($NegativeControl) {
+            'missing-reflection' { @('reflection-flag-roundtrip') }
             'max4hash' { @('fifth-id-conflict-accepted', 'sixth-id-conflict-accepted', 'fifth-id-conflict-executed', 'sixth-id-conflict-executed') }
             'oldfixedshape' { @('six-id-roundtrip', 'maximum-255-roundtrip', 'declared-count-mismatch') }
             'duplicate' { @('repeated-id-roundtrip') }
