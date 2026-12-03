@@ -2806,7 +2806,9 @@ namespace EtgMultiplayer
             try
             {
                 GameManager gm = GameManager.Instance;
-                if (gm == null || !gm.IsFoyer) return;
+                if (gm == null) return;
+                ClearStalePlayerSupportingPlatforms(gm, null, true);
+                if (!gm.IsFoyer) return;
                 gm.IsFoyer = false;
                 for (int i = 0; i < gm.AllPlayers.Length; i++)
                 {
