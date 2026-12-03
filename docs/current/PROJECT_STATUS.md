@@ -1,6 +1,6 @@
 # 当前项目状态
 
-[`v0.388.7`](RELEASE-v0.388.7.md) 已发布，C388/wire255/ABI5 `2026120301`。Batch A–D 已验第一层双端各 3,120 帧。五层实战后 E #2120 已按 Review 补修油灯光束、清敌见证和 Goop 重放，F #2119 底座探针源码已通过用户评审。两张 PR 保持开放，未实机、未部署；E 复审及双端复测通过前不开 G。[性能与边界](steam-stutter-audit-20261120.md)
+[`v0.388.8`](RELEASE-v0.388.8.md) 已发布，C388/wire255/ABI5 `2026120301`。在 [`v0.388.7`](RELEASE-v0.388.7.md) 基础上已合入并发布 Batch E（PR #2121 / #2120）、Batch F（PR #2122 / #2119）、增量 `_Rooms` 锁索引与 Abbey 下水道实机通（`d13d689d`）、第 6 层客户端 `MovingPlatform.OnDestroy` / `SupportingPlatforms` 清理（`30d1f1d8`）与 Batch G 6 层探针（`2ca264f3`）。`build/real-play-floorprog6-g-r11` 完成同机双开 1–6 层（至 `tt_bullethell`）全通且 0 异常、0 `DOOR: unresolved=1`、Goop 检查点全一致。未永久部署，公网跨机 Steam 与四人满编长局待测。[性能与边界](steam-stutter-audit-20261120.md)
 
 
 ## 检查点与发行

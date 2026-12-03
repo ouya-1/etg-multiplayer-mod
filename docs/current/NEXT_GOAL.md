@@ -1,6 +1,6 @@
 # 当前开发顺序
 
-[`v0.388.7`](RELEASE-v0.388.7.md) 已发布，C388/wire255/ABI5 `2026120301`。当前等用户复审 E（PR #2121）；F（PR #2122）只含底座探针。复审后双端复测矿洞油灯实体弹/水光束、Boss 死亡帧耗、Abbey 首房底座；实机通过再开 G。[性能台账](steam-stutter-audit-20261120.md)
+[`v0.388.8`](RELEASE-v0.388.8.md) 已发布，C388/wire255/ABI5 `2026120301`。已包含 PR #2121（Batch E #2120）、PR #2122（Batch F #2119）、增量 `_Rooms` 锁索引（`d13d689d`）、第 6 层客户端 `MovingPlatform` 清理修复（`30d1f1d8`）与 Batch G 6 层 `tt_bullethell` 全流程探针（`2ca264f3`，`build/real-play-floorprog6-g-r11` 1–6 层双端 0 异常通过）。后续按需补充公网跨机 Steam 长局、四人满编、独立第 5 层 Boss 死亡帧耗与 Abbey Old Crest 全程复测。[性能台账](steam-stutter-audit-20261120.md)
 
 #2095 → #2096 → #2097 三批性能收口：C388/wire255/ABI5，均有本机同房战斗双端各 3,120 帧，异常为零。#2099 原生封送与 #2101 下代批量 ACK 留待后续；跨机 Steam 长局仍缺复测。[性能专题](steam-stutter-audit-20261120.md)
 
