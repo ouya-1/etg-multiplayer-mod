@@ -2,7 +2,7 @@
 param(
     [string]$GameRoot = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
     [ValidateSet('none', 'remote-mine-detonates', 'remote-mine-skip-reset', 'mine-null-start', 'mine-no-retirement',
-        'mastery-retries-denials', 'mastery-keeps-host-base')][string]$NegativeControl = 'none'
+        'mine-missing-update-hook', 'decoy-missing-break-hook', 'mastery-retries-denials', 'mastery-keeps-host-base')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -22,6 +22,11 @@ foreach ($name in 'ClientRemoteMineDetonatePrefix', 'EmptyItemRoutine', 'ClientM
     $methods[$name] = Get-Block $source "private (?:static )?[\w.]+ $name\([^)]*\)"
 }
 $methods['BackfillPersonalLootForLateJoins'] = Get-Block $loot 'private void BackfillPersonalLootForLateJoins\(\)'
+$installer = Get-Block $source 'private void InstallMasteryAndHiddenFloorHooks\(Harmony harmony\)'
+$hookType = [regex]::Match($installer, '(?m)^            Type hooks = [^;]+;').Value
+$trapHooks = [regex]::Match($installer, '(?ms)^            MethodInfo spawnDoSpawn\b.*?(?=^            MethodInfo remoteMineDetonate\b)').Value
+if (!$hookType -or !$trapHooks) { throw 'Cannot bind mine/decoy installer region' }
+$methods['InstallClientTrapFixtureHooks'] = "private static void InstallClientTrapFixtureHooks(Harmony harmony) { $hookType`n$trapHooks }"
 $members = @(Get-Block $loot 'private sealed class PersonalLootTemplate')
 $members += [regex]::Matches($source, '(?m)^        private (?:readonly |static readonly )?[^;\r\n]+\b(?:RemoteMineExtantEffectField|ProximityMineSpawnTrapAction|RemoteMineDetonateTrapAction|DecoySpawnTrapAction|bossFlawlessEligibilityByRoom|masteryTemplateEligibility|masteryTemplateTokens)\s*=[^;]+;') | ForEach-Object Value
 
@@ -30,6 +35,8 @@ $mutation = switch ($NegativeControl) {
     'remote-mine-skip-reset' { 'ClientRemoteMineDetonatePrefix', 'RemoteMineExtantEffectField.SetValue(__instance, null);', 'RemoteMineExtantEffectField.SetValue(__instance, null); return false;', 'remote mine must run native reset tail' }
     'mine-null-start' { 'ClientMineOrDecoyStartPrefix', '__result = EmptyItemRoutine();', '', 'suppressed Start supplies an empty enumerator' }
     'mine-no-retirement' { 'SendClientMineWhenLandedRoutine', 'UnityEngine.Object.Destroy(spawned);', '', 'tossed mine is retired after landing or session loss' }
+    'mine-missing-update-hook' { 'InstallClientTrapFixtureHooks', 'harmony.Patch(proximityMineUpdate, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyAuthorityPrefix"));', '', 'ProximityMine.Update is registered with ClientMineOrDecoyAuthorityPrefix' }
+    'decoy-missing-break-hook' { 'InstallClientTrapFixtureHooks', 'harmony.Patch(decoyOnBreak, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyAuthorityPrefix"));', '', 'Decoy.OnBreak is registered with ClientMineOrDecoyAuthorityPrefix' }
     'mastery-retries-denials' { 'MaterializePersonalLootMasteryPrefix', ' || !template.materializedOwners.Add(owner)', ' || (slot == 0 && !template.materializedOwners.Add(owner))', 'backfill grants eligible owner once and never retries settled denials' }
     'mastery-keeps-host-base' { 'MaterializePersonalLootMasteryPrefix', 'UnityEngine.Object.Destroy(template.pedestal.gameObject);', '', 'denied host deregisters and destroys the native pedestal' }
 }
@@ -78,6 +85,11 @@ namespace EtgMultiplayer
     internal static class AccessTools
     {
         internal static FieldInfo Field(Type type, string name) { return type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); }
+        internal static MethodInfo Method(Type type, string name, Type[] argumentTypes)
+        {
+            return type.GetMethod(name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                null, argumentTypes, null);
+        }
     }
     public partial class EtgMultiplayerPlugin
     {

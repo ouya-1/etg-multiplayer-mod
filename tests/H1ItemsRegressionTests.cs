@@ -27,8 +27,27 @@ namespace EtgMultiplayer
     using System;
     using System.Collections;
     using System.Collections.Generic;
+    using System.Reflection;
     using UnityEngine;
 
+    internal sealed class HarmonyMethod
+    {
+        internal readonly MethodInfo Method;
+        internal HarmonyMethod(Type type, string name)
+        {
+            Method = type.GetMethod(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        }
+    }
+    internal sealed class Harmony
+    {
+        internal readonly Dictionary<MethodInfo, MethodInfo> Prefixes = new Dictionary<MethodInfo, MethodInfo>();
+        internal readonly Dictionary<MethodInfo, MethodInfo> Postfixes = new Dictionary<MethodInfo, MethodInfo>();
+        internal void Patch(MethodInfo target, HarmonyMethod prefix = null, HarmonyMethod postfix = null)
+        {
+            if (prefix != null) Prefixes.Add(target, prefix.Method);
+            if (postfix != null) Postfixes.Add(target, postfix.Method);
+        }
+    }
     internal class Transform { public Vector2 position; }
     internal class GameObject
     {
@@ -37,8 +56,16 @@ namespace EtgMultiplayer
         public int DestroyCount;
         public T GetComponent<T>() where T : class { return component as T; }
     }
-    internal class ProximityMine { }
-    internal class Decoy { }
+    internal class ProximityMine
+    {
+        private IEnumerator Start() { yield break; }
+        private void Update() { }
+    }
+    internal class Decoy
+    {
+        private IEnumerator Start() { yield break; }
+        private void OnBreak() { }
+    }
     internal class PlayerController { }
     internal class GameManager
     {
@@ -98,6 +125,7 @@ namespace EtgMultiplayer
         public GameObject spawnedPlayerObject;
         public float tossForce;
         public int PickupObjectId = 13;
+        private void DoSpawn(PlayerController player, float force) { }
     }
 
     public partial class EtgMultiplayerPlugin
@@ -145,6 +173,29 @@ namespace EtgMultiplayer
         private static void Check(bool condition, string failure)
         {
             if (!condition) throw new Exception(failure);
+        }
+
+        private static void CheckTrapBinding(Dictionary<MethodInfo, MethodInfo> bindings,
+            Type targetType, string targetName, Type[] argumentTypes, string patchName)
+        {
+            MethodInfo target = AccessTools.Method(targetType, targetName, argumentTypes);
+            MethodInfo patch;
+            Check(target != null && bindings.TryGetValue(target, out patch) && patch != null
+                && patch.DeclaringType == typeof(EtgMultiplayerPlugin) && patch.Name == patchName,
+                targetType.Name + "." + targetName + " is registered with " + patchName);
+        }
+
+        private static void TestMineAndDecoyHooks()
+        {
+            var harmony = new Harmony();
+            InstallClientTrapFixtureHooks(harmony);
+            CheckTrapBinding(harmony.Postfixes, typeof(SpawnObjectPlayerItem), "DoSpawn",
+                new[] { typeof(PlayerController), typeof(float) }, "ClientSpawnObjectMineOrDecoyPostfix");
+            CheckTrapBinding(harmony.Prefixes, typeof(ProximityMine), "Start", Type.EmptyTypes, "ClientMineOrDecoyStartPrefix");
+            CheckTrapBinding(harmony.Prefixes, typeof(ProximityMine), "Update", Type.EmptyTypes, "ClientMineOrDecoyAuthorityPrefix");
+            CheckTrapBinding(harmony.Prefixes, typeof(Decoy), "Start", Type.EmptyTypes, "ClientMineOrDecoyStartPrefix");
+            CheckTrapBinding(harmony.Prefixes, typeof(Decoy), "OnBreak", Type.EmptyTypes, "ClientMineOrDecoyAuthorityPrefix");
+            Console.WriteLine("PASS BUG-02 product installer registers the spawn postfix and all four mine/decoy prefixes");
         }
 
         private void TestRemoteMine()
@@ -255,6 +306,7 @@ namespace EtgMultiplayer
 
         public static void RunH1ItemsFixture()
         {
+            TestMineAndDecoyHooks();
             (Instance = new EtgMultiplayerPlugin()).TestRemoteMine();
             (Instance = new EtgMultiplayerPlugin()).TestMineAndDecoy();
             (Instance = new EtgMultiplayerPlugin { IsClient = false }).TestMasteryPedestal();
