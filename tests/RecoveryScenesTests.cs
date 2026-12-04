@@ -22,8 +22,12 @@ namespace UnityEngine.SceneManagement
     public struct Scene
     {
         public int Id;
+        public List<GameObject> RootObjects;
         public bool IsValid() { return Id > 0; }
-        public void GetRootGameObjects(List<GameObject> roots) { roots.Clear(); }
+        public void GetRootGameObjects(List<GameObject> roots)
+        {
+            if (RootObjects != null) roots.AddRange(RootObjects);
+        }
         public static bool operator ==(Scene left, Scene right) { return left.Id == right.Id; }
         public static bool operator !=(Scene left, Scene right) { return left.Id != right.Id; }
         public override bool Equals(object value) { return value is Scene && this == (Scene)value; }
@@ -261,6 +265,17 @@ namespace EtgMultiplayer
             for (int index = 0; index < 100000; index++) accepted &= CurrentRecoveryScenes().Contains(target);
             long bytes = allocated() - bytesBefore;
             Check(accepted && GameObject.Finds == findsBefore && bytes == 0, "steady cache has no Find or allocation");
+            // M5: FloorScenes.ReadRoots must clear the caller's list before populating each pass.
+            GameObject r1 = new GameObject { name = "dungeon-root" };
+            GameObject r2 = new GameObject { name = "rooms-root" };
+            GameObject garbage = new GameObject { name = "stale-garbage" };
+            Dungeon d = new Dungeon { gameObject = new GameObject { scene = new Scene { Id = 101, RootObjects = new List<GameObject> { r1 } } } };
+            GameObject.Rooms = new GameObject { scene = new Scene { Id = 102, RootObjects = new List<GameObject> { r2 } } };
+            FloorScenes fs = new FloorScenes(d);
+            List<GameObject> roots = new List<GameObject> { garbage };
+            Check(fs.ReadRoots(0, roots) && roots.Count == 1 && ReferenceEquals(roots[0], r1), "read-roots-pass0-clears-prior-items");
+            Check(fs.ReadRoots(1, roots) && roots.Count == 1 && ReferenceEquals(roots[0], r2), "read-roots-pass1-clears-pass0-items");
+            Check(!fs.ReadRoots(2, roots) && roots.Count == 0, "read-roots-pass2-clears-and-ends");
             Console.WriteLine("RECOVERY_SCENES checks={0} filters={1} baselineFailures={1} steadyFinds=0 steadyBytes={2}", checks, CurrentFilters.Length, bytes);
         }
     }

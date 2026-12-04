@@ -25,6 +25,7 @@ namespace EtgMultiplayer
 
         internal bool ReadRoots(int pass, List<GameObject> roots)
         {
+            roots.Clear();
             if (pass == 0) dungeon.gameObject.scene.GetRootGameObjects(roots);
             else if (pass == 1 && roomsHost != null) roomsHost.scene.GetRootGameObjects(roots);
             else return false;

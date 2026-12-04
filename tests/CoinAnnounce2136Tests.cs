@@ -162,25 +162,76 @@ namespace EtgMultiplayer
             host.coinTerminals.InstallTerminal(firstCoin, CoinTerminalState.Collected, 2);
             host.worldCoins.Clear();
             host.coinTerminals.CompactBehindCut(2);
+            // Verify token 513 is accepted on the same floor after expanding dedup history to 4096.
             host.template = null;
-            for (uint token = 2; token <= CoinAnnounceKeyHistory; token++) host.HandleCoinAnnounce(host.Request(token), peer);
+            for (uint token = 2; token <= 512u; token++) host.HandleCoinAnnounce(host.Request(token), peer);
             host.template = new CurrencyPickup();
-            Check(!host.PruneAnnounceKeys() && host.announcedByKey.Count == 512, "same-floor-keeps-all-decisions");
+            host.HandleCoinAnnounce(host.Request(513u), peer);
+            uint coin513 = host.LastCoin();
+            Check(coin513 != 0 && host.worldCoins.ContainsKey(coin513) && host.announcedByKey.Count == 513,
+                "token-513-accepted-after-expansion");
+            host.worldCoins.Clear();
+            // Duplicate retry for token 513 never double-mints.
+            uint beforeDup = host.nextCoinId;
+            host.HandleCoinAnnounce(host.Request(513u), peer);
+            Check(host.nextCoinId == beforeDup && host.LastCoin() == coin513,
+                "token-513-retry-does-not-remint");
+
+            // Saturate remaining capacity up to CoinAnnounceKeyHistory (4096).
+            host.template = null;
+            for (uint token = 514u; token <= (uint)CoinAnnounceKeyHistory; token++)
+                host.HandleCoinAnnounce(host.Request(token), peer);
+            host.template = new CurrencyPickup();
+            Check(CoinAnnounceKeyHistory >= 4096 && !host.PruneAnnounceKeys()
+                && host.announcedByKey.Count == CoinAnnounceKeyHistory, "same-floor-keeps-all-decisions");
             host.HandleCoinAnnounce(host.Request(1), peer);
-            Check(host.worldCoins.Count == 0 && host.LastCoin() == firstCoin && host.nextCoinId == 2, "old-accepted-token-never-remints");
+            Check(host.worldCoins.Count == 0 && host.LastCoin() == firstCoin && host.nextCoinId == coin513 + 1,
+                "old-accepted-token-never-remints");
             host.HandleCoinAnnounce(host.Request(2), peer);
             Check(host.worldCoins.Count == 0 && host.LastCoin() == 0, "old-rejected-token-never-remints");
-            host.HandleCoinAnnounce(host.Request(513), peer);
-            Check(host.worldCoins.Count == 0 && host.LastCoin() == 0 && host.announcedByKey.Count == 512,
+
+            uint overflowToken = (uint)CoinAnnounceKeyHistory + 1u;
+            host.HandleCoinAnnounce(host.Request(overflowToken), peer);
+            byte[] overflowAdopt = host.sent[host.sent.Count - 1];
+            uint overflowCoinId = BitConverter.ToUInt32(overflowAdopt, 10);
+            uint overflowRevision = BitConverter.ToUInt32(overflowAdopt, 14);
+            Check(host.worldCoins.Count == 0 && overflowCoinId == 0u && overflowRevision == 1u
+                && host.announcedByKey.Count == CoinAnnounceKeyHistory,
                 "capacity-still-constrained-no-fifo");
+
+            // Recoverable capacity deferral sent by host must NOT destroy the client's valid coin.
+            EtgMultiplayerPlugin deferClient = new EtgMultiplayerPlugin();
+            CurrencyPickup deferredPickup = new CurrencyPickup();
+            deferClient.ObserveWorldCoin(deferredPickup);
+            Time.unscaledTime = 10f;
+            byte[] clientDeferAdopt = deferClient.BuildCoinAdopt(1u, 0u, overflowRevision);
+            deferClient.HandleCoinAdopt(clientDeferAdopt);
+            Check(!deferredPickup.gameObject.destroyed && deferredPickup.PreventPickup
+                && !deferClient.rejectedCoinObjects.Contains(deferredPickup.GetInstanceID())
+                && deferClient.announcedCoins.ContainsKey(1u)
+                && deferClient.announcedCoins[1u].nextAttemptAt >= 10f + CoinAnnounceRetrySeconds * 2.5f - 0.001f,
+                "capacity-defer-preserves-coin-and-backs-off");
+
+            // Recoverable live-world cap (>= 1024) also defers without burning the token, then succeeds on retry.
+            EtgMultiplayerPlugin liveCapHost = new EtgMultiplayerPlugin { hosting = true };
+            for (uint w = 1u; w <= 1024u; w++) liveCapHost.worldCoins[w] = new WorldCoin { coinId = w };
+            liveCapHost.HandleCoinAnnounce(liveCapHost.Request(77u), peer);
+            byte[] liveDeferAdopt = liveCapHost.sent[liveCapHost.sent.Count - 1];
+            Check(BitConverter.ToUInt32(liveDeferAdopt, 10) == 0u && BitConverter.ToUInt32(liveDeferAdopt, 14) == 1u,
+                "live-capacity-sends-recoverable-defer");
+            liveCapHost.worldCoins.Clear();
+            liveCapHost.HandleCoinAnnounce(liveCapHost.Request(77u), peer);
+            Check(liveCapHost.worldCoins.Count == 1 && liveCapHost.LastCoin() != 0u,
+                "live-capacity-defer-recovers-without-loss");
+
             host.hostFloorCounter++;
             Check(host.PruneAnnounceKeys(), "retired-floor-releases-capacity");
-            host.HandleCoinAnnounce(host.Request(514), peer);
+            host.HandleCoinAnnounce(host.Request(overflowToken), peer);
             Check(host.worldCoins.Count == 1, "new-floor-admits-new-token");
             Peer other = new Peer();
-            host.HandleCoinAnnounce(host.Request(514), other);
+            host.HandleCoinAnnounce(host.Request(overflowToken), other);
             other.incarnationId = Guid.NewGuid();
-            host.HandleCoinAnnounce(host.Request(514), other);
+            host.HandleCoinAnnounce(host.Request(overflowToken), other);
             Check(host.worldCoins.Count == 3, "participant-and-incarnation-isolate-token");
         }
         private static void Rejection()

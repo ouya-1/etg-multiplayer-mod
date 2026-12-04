@@ -451,9 +451,22 @@ namespace EtgMultiplayer
             spawningSharedPickup = true;
             try
             {
+                TalkDoerLite talk = task.king == null ? null : task.king.GetComponent<TalkDoerLite>();
+                RoomHandler room = talk == null ? null : talk.GetAbsoluteParentRoom();
                 Vector2 position;
-                RequireRecovery(GroundDropPosition.TryResolve(task.king.GetComponent<TalkDoerLite>().GetAbsoluteParentRoom(),
-                    task.groundPosition, true, out position), "Gunsling ground reward has no floor cell.");
+                if (!GroundDropPosition.TryResolve(room, task.groundPosition, true, out position))
+                {
+                    Vector2 fallback = task.groundPosition;
+                    RoomHandler playerRoom = restore.player == null ? null : restore.player.CurrentRoom;
+                    if (restore.player != null) fallback = (Vector2)restore.player.transform.position;
+                    else if (room != null && room.area != null)
+                        fallback = new Vector2(room.area.basePosition.x + room.area.dimensions.x * 0.5f,
+                            room.area.basePosition.y + room.area.dimensions.y * 0.5f);
+                    if (!GroundDropPosition.TryResolve(playerRoom != null ? playerRoom : room, fallback, true, out position))
+                        position = fallback;
+                    LogBoth("NPC-GUNSLING-RECOVERY-DROP-FALLBACK: no floor cell for gunsling ground reward; falling back to ("
+                        + position.x + "," + position.y + ")");
+                }
                 GameObject prefab = PickupObjectDatabase.GetById(task.groundState.pickupId).gameObject;
                 DebrisObject debris = LootEngine.SpawnItem(prefab, position, Vector2.zero, 0f, false, false, true);
                 restore.created.Add(debris.gameObject);

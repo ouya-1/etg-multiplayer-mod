@@ -148,8 +148,17 @@ public sealed partial class Projectile
     public ProjectileTrailRendererController TrailRendererController;
     public tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();
     public AgunimReflectProjectile[] agunimComponents = new AgunimReflectProjectile[0];
+    public int getComponentsCalls;
     public T[] GetComponents<T>() where T : class
-    { return typeof(T) == typeof(AgunimReflectProjectile) ? (T[])(object)agunimComponents : new T[0]; }
+    {
+        getComponentsCalls++;
+        return typeof(T) == typeof(AgunimReflectProjectile) ? (T[])(object)agunimComponents : new T[0];
+    }
+    public T GetComponent<T>() where T : class
+    {
+        return typeof(T) == typeof(AgunimReflectProjectile) && agunimComponents != null && agunimComponents.Length > 0
+            ? agunimComponents[0] as T : null;
+    }
     private GameActor owner;
     public GameActor Owner
     {

@@ -92,6 +92,7 @@ public class BehaviorSpeculator {
 public class EtgMultiplayerPlugin {
     static EtgMultiplayerPlugin Instance;
     readonly HashSet<int> hostTriggeredBossIntros = new HashSet<int>();
+    int heliWalkInPendingId, heliWalkInPendingFrames;
     static int checks, failures;
     bool sessionStarted = true, IsClient;
     class BossAssembly { public int phase; public RoomHandler room = new RoomHandler(); }
@@ -200,6 +201,23 @@ public class EtgMultiplayerPlugin {
         p.gate.phase = 1;
         Frame("damaged helicopter still obeys boarding", actor, false);
         p.gate.phase = 2;
+        // B4: Remote-triggered full-health Agunim with m_hasTriggeredWalkIn = true and m_isRunning = false
+        // holds during the 2-frame delayed startup window, then releases so it does not freeze forever.
+        var stuckHeli = new HelicopterIntroDoer();
+        var stuckActor = new AIActor { ParentRoom = p.gate.room, healthHaver = new HealthHaver { IsBoss = true }, specific = stuckHeli };
+        stuckActor.generic = new GenericIntroDoer(stuckHeli) { m_hasTriggeredWalkIn = true, m_isRunning = false };
+        p.hostTriggeredBossIntros.Clear();
+        p.heliWalkInPendingId = 0; p.heliWalkInPendingFrames = 0;
+        for (int f = 0; f < 5; f++) Frame("host-only walk-in without EndSequence stays held #" + f, stuckActor, false);
+        p.hostTriggeredBossIntros.Add(stuckActor.GetInstanceID());
+        for (int f = 1; f <= 3; f++) Frame("remote walk-in startup window holds frame " + f, stuckActor, false);
+        Frame("remote walked-in full-health helicopter fallback releases after delayed window", stuckActor, true);
+        p.gate.phase = 1;
+        Frame("remote walked-in fallback still obeys boarding", stuckActor, false);
+        p.gate.phase = 2;
+        stuckActor.generic.m_isRunning = true;
+        Frame("remote walk-in resets once m_isRunning starts", stuckActor, false);
+        Check(p.heliWalkInPendingId == 0 && p.heliWalkInPendingFrames == 0, "remote walk-in counter cleared when running");
         new GenericIntroDoer(null).EndSequence();
         Console.WriteLine("BehaviorSpeculator.GetComponent calls during Update: " + BehaviorSpeculator.lookups);
         Check(BehaviorSpeculator.lookups == 0, "Update uses cached actor");
@@ -261,6 +279,12 @@ public class EtgMultiplayerPlugin {
             Before = 'if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;'
             After = 'if (plugin == null || !plugin.sessionStarted) return;'
             Expected = 'FAIL HelicopterIntroDoer inactive mode 1 preserves native finish flag'
+        }
+        @{
+            Name = 'missing-walkin-fallback'
+            Before = 'return plugin.heliWalkInPendingFrames >= 4;'
+            After = 'return false;'
+            Expected = 'FAIL remote walked-in full-health helicopter fallback releases after delayed window'
         }
     )
     foreach ($mutation in $mutations) {

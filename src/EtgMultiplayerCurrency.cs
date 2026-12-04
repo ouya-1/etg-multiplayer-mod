@@ -122,7 +122,7 @@ namespace EtgMultiplayer
         private const float CoinDeliverySlowRetrySeconds = 3f;
         private const float IncomePersistRetrySeconds = 1.5f;
         private const int IncomePersistMaxAttempts = 40;
-        private const int CoinAnnounceKeyHistory = 512;
+        private const int CoinAnnounceKeyHistory = 4096;
         // Recovery file kind for the income journal (R3 format 3): a tiny
         // crash-safe record that carries only the durable watermark, so the
         // journal is not confused with the inventory journal or the checkpoint.
@@ -2540,13 +2540,19 @@ namespace EtgMultiplayer
             if (announcedByKey.Count >= CoinAnnounceKeyHistory && !PruneAnnounceKeys())
             {
                 // The dedup memory is full and no record is provably obsolete, so
-                // the announce is refused instead of risking a second mint for
-                // the same token (plan 6.4: bounded memory may only shrink behind
-                // a proven cut).
+                // the announce is deferred (recoverable) instead of risking a second
+                // mint for the same token or destroying a valid coin.
                 coinAnnounceCapacityRejects++;
-                SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
-                LogBoth("Coin announce refused: announce dedup memory full ("
-                    + announcedByKey.Count + " keys).");
+                SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
+                if (coinAnnounceCapacityRejects <= 3 || (coinAnnounceCapacityRejects % 64) == 0)
+                    LogBoth("Coin announce deferred: announce dedup memory full ("
+                        + announcedByKey.Count + " keys, count=" + coinAnnounceCapacityRejects + ").");
+                return;
+            }
+            if (worldCoins.Count >= 1024)
+            {
+                coinSourceMisses++;
+                SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
             }
             AnnounceReceipt receipt = new AnnounceReceipt { PickupObjectId = pickupObjectId,
@@ -2554,7 +2560,7 @@ namespace EtgMultiplayer
                 Floor = hostFloorCounter };
             announcedByKey[key] = receipt;
             announcedKeyOrder.Add(key);
-            if (worldCoins.Count >= 1024 || nextCoinId == 0u)
+            if (nextCoinId == 0u)
             {
                 coinSourceMisses++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
@@ -2599,8 +2605,10 @@ namespace EtgMultiplayer
             }
             if (!coinTerminals.MarkGrounded(world.coinId, 0u))
             {
+                announcedByKey.Remove(key);
+                announcedKeyOrder.RemoveAt(announcedKeyOrder.Count - 1);
                 coinTerminalCapacityHolds++;
-                SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
+                SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
             }
             nextCoinId++;
@@ -2660,6 +2668,14 @@ namespace EtgMultiplayer
             if (!announcedCoins.TryGetValue(token, out announced)) return;
             if (coinId == 0u)
             {
+                if (revision == 1u && announced.adoptedCoinId == 0u)
+                {
+                    // Recoverable capacity/rate-limit deferral: keep coin alive and held,
+                    // do not add to rejectedCoinObjects or destroy, and back off retries.
+                    float retryAt = Time.unscaledTime + CoinAnnounceRetrySeconds * 2.5f;
+                    if (announced.nextAttemptAt < retryAt) announced.nextAttemptAt = retryAt;
+                    return;
+                }
                 if (revision != 0u || announced.adoptedCoinId != 0u) return;
                 announcedCoins.Remove(token);
                 if (announced.pickup != null)

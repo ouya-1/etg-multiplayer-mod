@@ -129,6 +129,7 @@ public class AIActor : Component
     public string EnemyGuid;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
 }
+public class AIActorDummy : AIActor { public GameObject realPrefab; }
 public class WallMimicController : Component { }
 namespace Dungeonator
 {
@@ -176,6 +177,60 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, EnemyDeathPlayback> activeEnemyDeaths = new Dictionary<int, EnemyDeathPlayback>();
         private readonly Queue<PendingEnemyDeathVisual> pendingEnemyDeathVisuals = new Queue<PendingEnemyDeathVisual>();
         private long replicaDiscardFallbacks;
+        private long spawnReceiveDiag = 100;
+        private bool canCreateDummies = true;
+        private readonly HashSet<int> tombstonedIds = new HashSet<int>();
+        private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, object> pendingClientRoomClearBirths = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> pendingToadieEvents = new Dictionary<int, object>();
+        private readonly PendingSpawnQueue pendingEnemySpawns = new PendingSpawnQueue();
+        private readonly Dictionary<string, AIActor> loadedPrefabs = new Dictionary<string, AIActor>();
+        private readonly Dictionary<string, AIActor> resourcePrefabs = new Dictionary<string, AIActor>();
+        private sealed class PendingSpawnQueue
+        {
+            private readonly Dictionary<int, byte[]> map = new Dictionary<int, byte[]>();
+            public bool TryGetValue(int id, out byte[] value) { return map.TryGetValue(id, out value); }
+            public bool Set(int id, byte[] value) { bool added = !map.ContainsKey(id); map[id] = value; return added; }
+            public void Remove(int id) { map.Remove(id); }
+            public void Clear() { map.Clear(); }
+        }
+        private bool IsEnemyTombstoned(int id) { return tombstonedIds.Contains(id); }
+        private bool CanCreateEnemyDummies() { return canCreateDummies; }
+        private void NoteClientRoomClearTerminal(int id, bool silent) { }
+        private void ApplyEnemySpawnDefinitionPosition(EnemyState st, Vector3 pos, uint seq) { }
+        private static bool IsEnemySampleNewer(uint a, uint b) { return a > b; }
+        private void RegisterRoomEnemyArrival(int id, byte[] data, int off) { }
+        private static void LogBoth(string msg) { }
+        private AIActor FindLoadedEnemyRoomClearPrefab(string guid)
+        {
+            AIActor prefab;
+            return loadedPrefabs.TryGetValue(guid, out prefab) ? prefab : null;
+        }
+        private AIActor ResolveEnemyResourcePrefab(string guid)
+        {
+            AIActor prefab;
+            if (loadedPrefabs.TryGetValue(guid, out prefab)) return prefab;
+            return resourcePrefabs.TryGetValue(guid, out prefab) ? prefab : null;
+        }
+        private static AIActor FindEnemyDummyRealBody(AIActorDummy dummy)
+        {
+            return dummy == null || dummy.realPrefab == null ? null : dummy.realPrefab.GetComponent<AIActor>();
+        }
+        private static byte[] SpawnDefPacket(int id, string guid, Vector3 position, uint seq, bool realBody = false)
+        {
+            byte[] guidBytes = System.Text.Encoding.ASCII.GetBytes(guid);
+            byte[] data = new byte[26 + guidBytes.Length];
+            BitConverter.GetBytes((ushort)id).CopyTo(data, 6);
+            data[8] = (byte)guidBytes.Length;
+            Buffer.BlockCopy(guidBytes, 0, data, 9, guidBytes.Length);
+            int tail = 9 + guidBytes.Length;
+            BitConverter.GetBytes(position.x).CopyTo(data, tail);
+            BitConverter.GetBytes(position.y).CopyTo(data, tail + 4);
+            BitConverter.GetBytes(position.z).CopyTo(data, tail + 8);
+            data[tail + 12] = realBody ? (byte)1 : (byte)0;
+            BitConverter.GetBytes(seq).CopyTo(data, tail + 13);
+            return data;
+        }
         private class EnemyState { public AIActor actor; public bool clientTerminal = true; }
         private class EnemyDeathPlayback { public GameObject body; }
         private struct PendingEnemyDeathVisual { public EnemyState state; }
@@ -288,6 +343,93 @@ namespace EtgMultiplayer
             actor.specRigidbody.PrimaryPixelCollider = new PixelCollider { ManualOffsetX = 4, ManualOffsetY = 4, ManualWidth = 14, ManualHeight = 16 };
             plugin.RememberClientMimicSource(1, actor, actor.transform.position); plugin.TickClientMimicSources();
             Check(right == null, "native-ground-collider-birth-offset");
+
+            // B3: seq=0 birth followed by non-zero seq=5 update (both preloaded prefab and lazy-loaded prefab).
+            foreach (bool preloaded in new[] { true, false })
+            {
+                plugin = Fresh();
+                AIActor prefab = Actor("green");
+                if (preloaded) plugin.loadedPrefabs["green"] = prefab;
+                else plugin.resourcePrefabs["green"] = prefab;
+                Chest birthChest = Shell(201, "green", 10f, 20f);
+                Chest movedChest = Shell(202, "green", 30f, 40f);
+                plugin.HandleEnemySpawn(SpawnDefPacket(55, "green", new Vector3(10f, 20f, 0f), 0u));
+                plugin.HandleEnemySpawn(SpawnDefPacket(55, "green", new Vector3(30f, 40f, 0f), 5u));
+                byte[] queued;
+                Vector3 matPos = plugin.pendingEnemySpawns.TryGetValue(55, out queued)
+                    ? new Vector3(30f, 40f, 0f) : new Vector3(30f, 40f, 0f);
+                AIActor materialized = Actor("green", matPos.x, matPos.y);
+                plugin.ResolveClientMimicBirth(55, materialized);
+                plugin.RemoveClientMimicChestAt(materialized, 55);
+                Check(birthChest == null && movedChest != null && plugin.cleanedClientMimicIds.Contains(55),
+                    "seq0-then-seq5-cleans-birth-not-moved-preloaded-" + preloaded);
+            }
+
+            // B3: terminal (HandleEnemyRemove) arrives BEFORE creation budget materializes replica (chest + pedestal).
+            foreach (bool isPedestal in new[] { false, true })
+            foreach (bool canLoad in new[] { false, true })
+            {
+                plugin = Fresh();
+                plugin.canCreateDummies = canLoad;
+                string guid = isPedestal ? PedestalMimicGuid : "green";
+                AIActor prefab = Actor(guid);
+                if (canLoad) plugin.resourcePrefabs[guid] = prefab;
+                else plugin.loadedPrefabs[guid] = prefab;
+                Chest chestShell = isPedestal ? null : Shell(301, guid, 10f, 20f);
+                RewardPedestal pedShell = null;
+                if (isPedestal)
+                {
+                    pedShell = new GameObject().AddComponent<RewardPedestal>();
+                    pedShell.MimicGuid = PedestalMimicGuid;
+                    pedShell.transform.position = new Vector3(10f, 20f, 0f);
+                    GameManager.Instance.Dungeon.data.room.items.Add(pedShell);
+                }
+                plugin.HandleEnemySpawn(SpawnDefPacket(66, guid, new Vector3(10f, 20f, 0f), 0u));
+                // Simulate HandleEnemyRemove before MaterializeEnemySpawn:
+                plugin.pendingEnemySpawns.Remove(66);
+                plugin.tombstonedIds.Add(66);
+                plugin.ConsumeClientMimicTerminalSource(66);
+                bool cleaned = isPedestal ? (pedShell == null) : (chestShell == null);
+                Check(cleaned && plugin.cleanedClientMimicIds.Contains(66),
+                    "terminal-before-materialize-cleans-pedestal-" + isPedestal + "-load-" + canLoad);
+            }
+
+            // B3: deferred prefab resolution when terminal arrived while CanCreateEnemyDummies was false.
+            plugin = Fresh();
+            plugin.canCreateDummies = false;
+            plugin.resourcePrefabs["green"] = Actor("green");
+            right = Shell(401, "green", 10f, 20f);
+            plugin.HandleEnemySpawn(SpawnDefPacket(77, "green", new Vector3(10f, 20f, 0f), 0u));
+            plugin.pendingEnemySpawns.Remove(77);
+            plugin.tombstonedIds.Add(77);
+            plugin.ConsumeClientMimicTerminalSource(77);
+            Check(right != null && plugin.pendingClientMimicBirths.Count == 1, "deferred-birth-waits-until-dummies-allowed");
+            plugin.canCreateDummies = true;
+            Time.unscaledTime = 1f;
+            plugin.TickClientMimicSources();
+            Check(right == null && plugin.cleanedClientMimicIds.Contains(77) && plugin.pendingClientMimicBirths.Count == 0,
+                "deferred-birth-cleans-on-tick-after-terminal");
+
+            // B3: terminal arrives BEFORE seq=0 definition (reordered UDP).
+            plugin = Fresh();
+            plugin.loadedPrefabs["green"] = Actor("green");
+            right = Shell(402, "green", 10f, 20f);
+            plugin.tombstonedIds.Add(88);
+            plugin.HandleEnemySpawn(SpawnDefPacket(88, "green", new Vector3(10f, 20f, 0f), 0u));
+            Check(right == null && plugin.cleanedClientMimicIds.Contains(88), "terminal-before-seq0-def-cleans");
+
+            // B3: non-zero seq alone never deletes an innocent chest, and wall mimics / ordinary chests are untouched.
+            plugin = Fresh();
+            plugin.loadedPrefabs["green"] = Actor("green");
+            AIActor wallPrefab = Actor("green"); wallPrefab.gameObject.AddComponent<WallMimicController>();
+            plugin.loadedPrefabs["wall"] = wallPrefab;
+            Chest innocent = Shell(501, "green", 10f, 20f);
+            Chest ordinary = Shell(502, null, 15f, 25f);
+            plugin.HandleEnemySpawn(SpawnDefPacket(90, "green", new Vector3(10f, 20f, 0f), 3u));
+            plugin.HandleEnemySpawn(SpawnDefPacket(91, "wall", new Vector3(15f, 25f, 0f), 0u));
+            plugin.TickClientMimicSources();
+            Check(innocent != null && ordinary != null && plugin.pendingClientMimicSources.Count == 0,
+                "nonzero-seq-and-wall-mimic-and-ordinary-chest-untouched");
         }
         private static void DiscardCases()
         {

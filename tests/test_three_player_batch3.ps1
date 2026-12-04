@@ -2,16 +2,38 @@
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$OutputDirectory,
-    [ValidateSet('All','None','SkipAtlasSync','AllowPitWhenRecorded','AllowPitInScan','SkipFallbackFalse','ReintroduceDefaultFontOverride')]
+    [ValidateSet('All','None','SkipAtlasSync','AllowPitWhenRecorded','AllowPitInScan','SkipFallbackFalse','ReintroduceDefaultFontOverride','BlockSettleOnLootFail','SkipPunchoutRetryThrottle','OxAdvanceState3OnFail','GunslingThrowOnNoFloor')]
     [string]$NegativeControl = 'All'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 
 $controls = if ($NegativeControl -eq 'All') {
-    @('None','SkipAtlasSync','AllowPitWhenRecorded','AllowPitInScan','SkipFallbackFalse','ReintroduceDefaultFontOverride')
+    @('None','SkipAtlasSync','AllowPitWhenRecorded','AllowPitInScan','SkipFallbackFalse','ReintroduceDefaultFontOverride','BlockSettleOnLootFail','SkipPunchoutRetryThrottle','OxAdvanceState3OnFail','GunslingThrowOnNoFloor')
 } else {
     @($NegativeControl)
+}
+
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+
+function Get-Members([string]$Path, [string]$TypeName, [string[]]$Names) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($Path))
+    $errors = @($tree.GetDiagnostics() | Where-Object Severity -eq 'Error')
+    if ($errors.Count) { throw "Parse error in ${Path}: $($errors[0])" }
+    $emitted = [Collections.Generic.HashSet[int]]::new()
+    foreach ($name in $Names) {
+        $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
+            $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq $TypeName -and
+            (($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
+                ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+                    $_.Declaration.Variables.Identifier.ValueText -ccontains $name))
+        })
+        if ($nodes.Count -ne 1) { throw "Expected one $TypeName.$name in $Path; found $($nodes.Count)" }
+        if ($emitted.Add($nodes[0].SpanStart)) { $nodes[0].ToFullString() }
+    }
 }
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -27,12 +49,19 @@ try {
         $files = @(
             'EtgMultiplayerLabelFont.cs',
             'EtgMultiplayerGroundDropPosition.cs',
+            'EtgMultiplayerPacketSlice.cs',
+            'EtgMultiplayerMinigameAuthorityWire.cs',
+            'EtgMultiplayerMinigameAuthorityState.cs',
+            'EtgMultiplayerParallelPunchoutState.cs',
+            'EtgMultiplayerNpcOxSourceWire.cs',
+            'EtgMultiplayerProtocol.cs',
             'EtgMultiplayerMinigameAuthority.cs',
             'EtgMultiplayerMenu.cs',
             'EtgMultiplayerPersonalPause.cs',
             'EtgMultiplayerMidRunJoin.cs',
             'EtgMultiplayerNpcOxSources.cs',
-            'EtgMultiplayerNpcGunslingTaskRecovery.cs'
+            'EtgMultiplayerNpcGunslingTaskRecovery.cs',
+            'EtgMultiplayerRecoveryState.cs'
         )
         foreach ($file in $files) {
             Copy-Item -LiteralPath (Join-Path $SourceDirectory $file) -Destination (Join-Path $caseSrc $file) -Force
@@ -78,17 +107,109 @@ try {
                 $old = 'label.name = "EtgmPunchoutResult";'
                 if (!$content.Contains($old)) { throw "MUTATION_TARGET_MISSING: $control" }
                 [IO.File]::WriteAllText($target, $content.Replace($old, $old + "`n            label.Font = manager.DefaultFont;"))
-                $expectedFail = 'FAIL punchout_hud_no_default_font_override'
+                $expectedFail = 'FAIL punchout_hud_font_atlas_paired'
+            }
+            'BlockSettleOnLootFail' {
+                $target = Join-Path $caseSrc 'EtgMultiplayerMinigameAuthority.cs'
+                $content = [IO.File]::ReadAllText($target)
+                $old = 'if (SpawnParallelPunchoutLoot(terminal.TeamKeys, terminal.Rewards))'
+                if (!$content.Contains($old)) { throw "MUTATION_TARGET_MISSING: $control" }
+                $mutated = $content.Replace(
+                    'ParallelPunchoutTerminal terminal = parallelPunchoutState.ComputeTerminal();',
+                    'ParallelPunchoutTerminal terminal = parallelPunchoutState.ComputeTerminal(); if (!SpawnParallelPunchoutLoot(terminal.TeamKeys, terminal.Rewards)) return;'
+                )
+                [IO.File]::WriteAllText($target, $mutated)
+                $expectedFail = 'FAIL punchout_settle_missing_anchor_settles_once_and_throttles_retry'
+            }
+            'SkipPunchoutRetryThrottle' {
+                $target = Join-Path $caseSrc 'EtgMultiplayerMinigameAuthority.cs'
+                $content = [IO.File]::ReadAllText($target)
+                $old = 'if (now < parallelPunchoutLootRetryAt) return;'
+                if (!$content.Contains($old)) { throw "MUTATION_TARGET_MISSING: $control" }
+                [IO.File]::WriteAllText($target, $content.Replace($old, ''))
+                $expectedFail = 'FAIL punchout_settle_missing_anchor_settles_once_and_throttles_retry'
+            }
+            'OxAdvanceState3OnFail' {
+                $target = Join-Path $caseSrc 'EtgMultiplayerNpcOxSources.cs'
+                $content = [IO.File]::ReadAllText($target)
+                $old = 'source.State = 1;'
+                if (!$content.Contains($old)) { throw "MUTATION_TARGET_MISSING: $control" }
+                [IO.File]::WriteAllText($target, $content.Replace($old, 'source.State = 3;'))
+                $expectedFail = 'FAIL ox_death_unresolved_holds_pending_not_state3'
+            }
+            'GunslingThrowOnNoFloor' {
+                $target = Join-Path $caseSrc 'EtgMultiplayerNpcGunslingTaskRecovery.cs'
+                $content = [IO.File]::ReadAllText($target)
+                $old = 'if (!GroundDropPosition.TryResolve(room, task.groundPosition, true, out position))'
+                if (!$content.Contains($old)) { throw "MUTATION_TARGET_MISSING: $control" }
+                [IO.File]::WriteAllText($target, $content.Replace($old, 'RequireRecovery(GroundDropPosition.TryResolve(room, task.groundPosition, true, out position), "Gunsling ground reward has no floor cell."); if (false)'))
+                $expectedFail = 'FAIL gunsling_recovery_no_floor_degrades_without_throwing'
             }
         }
+
+        $minigameMembers = Get-Members (Join-Path $caseSrc 'EtgMultiplayerMinigameAuthority.cs') 'EtgMultiplayerPlugin' @(
+            'PunchoutPart', 'PunchoutView',
+            'ParallelPunchoutLootRetrySeconds', 'parallelPunchoutLootPositions', 'parallelPunchoutLootPending',
+            'parallelPunchoutLootTerminal', 'parallelPunchoutLootRetryAt', 'parallelPunchoutCachedRoom',
+            'parallelPunchoutCachedBasePos', 'parallelPunchoutHasCachedAnchor',
+            'parallelPunchoutMode', 'parallelPunchoutState', 'parallelPunchoutLocal', 'parallelPunchoutPendingOutcome',
+            'parallelPunchoutActiveSessionId', 'parallelPunchoutStartFlags', 'parallelPunchoutStartResendTimer',
+            'parallelPunchoutSyncTimer', 'parallelPunchoutPitfallHeld', 'parallelPunchoutSpawningOutcome',
+            'parallelPunchoutPostFightSpawned', 'parallelPunchoutClientFinished', 'parallelPunchoutClientFinalReport',
+            'parallelPunchoutSettledSessionId', 'parallelPunchoutHasLastTerminal', 'parallelPunchoutLastTerminal',
+            'parallelPunchoutTerminalRetryAt', 'parallelPunchoutLastStatus', 'parallelWaitingLabel',
+            'minigameView', 'minigameResultLabel', 'minigameResultTimer', 'minigameTerminalOutcome',
+            'minigameTerminalWinner', 'minigameTerminalKeys', 'minigameTerminalRewards', 'minigameSequence',
+            'minigameAuthority', 'minigameSourcePrefab', 'ParallelPunchoutMaxTotalSeconds', 'ParallelPunchoutMaxWaitAfterFirstSeconds',
+            'TickParallelPunchout', 'TickPendingParallelPunchoutLoot', 'SettleHostParallelPunchout',
+            'SpawnParallelPunchoutLoot', 'TryResolveParallelPunchoutAnchor', 'ResolveParallelPunchoutDrop',
+            'ClearParallelPunchoutRuntime', 'ApplyPunchoutHud', 'CreatePunchoutHudLabel',
+            'UpdateParallelPunchoutWaitingHud', 'ShowParallelMinigameResult', 'HideParallelWaitingHud',
+            'HideMinigameHud', 'ClearMinigameResult', 'FindPunchoutHudSprite', 'FindPunchoutHudLabel',
+            'HidePunchoutHudExtras', 'PathFrom', 'ClampPhase', 'ClampHealthPct', 'CopyPunchoutRewards',
+            'SetParallelPunchoutPitfallHeld', 'BroadcastParallelPunchoutStatus',
+            'SampleLocalParallelProgress', 'SendClientParallelProgress'
+        )
+        $oxMembers = Get-Members (Join-Path $caseSrc 'EtgMultiplayerNpcOxSources.cs') 'EtgMultiplayerPlugin' @(
+            'PendingNpcOxDrop', 'NpcOxOwner',
+            'npcOxOwners', 'npcOxLocal', 'npcOxArmDrop', 'npcOxBalloonDrop',
+            'npcOxCarrierBalloon', 'npcOxShownCarrier', 'npcOxSendTimer', 'npcOxAwaitingSnapshot', 'npcOxAllocating',
+            'NpcOxDeathPostfix', 'ResolvePendingNpcOxDrops', 'AssignNpcOxCarriers',
+            'ShowNpcOxSources', 'ObserveNpcOxSourceLoss', 'AcceptNpcOxReport', 'NpcOxTileset'
+        )
+        $gunslingMembers = Get-Members (Join-Path $caseSrc 'EtgMultiplayerNpcGunslingTaskRecovery.cs') 'EtgMultiplayerPlugin' @(
+            'NpcGunslingPhase', 'NpcGunslingTask', 'RestoreNpcGunslingGround'
+        )
+        $recoveryMembers = Get-Members (Join-Path $caseSrc 'EtgMultiplayerRecoveryState.cs') 'EtgMultiplayerPlugin' @(
+            'RequireRecovery'
+        )
+        $wireMembers = Get-Members (Join-Path $caseSrc 'EtgMultiplayerProtocol.cs') 'WireProtocol' @(
+            'Magic', 'DatagramBudget', 'EnvelopeSize', 'MaxInnerPayload'
+        )
+
+        $generatedPath = Join-Path $caseDir 'ExtractedBatch3Members.cs'
+        $generatedSource = "using System;`nusing System.Collections.Generic;`nusing System.IO;`nusing Dungeonator;`nusing UnityEngine;`nnamespace EtgMultiplayer { public static class WireProtocol {`n" +
+            ($wireMembers -join "`n") + "`n} public partial class EtgMultiplayerPlugin {`n" +
+            ($minigameMembers -join "`n") + "`n" +
+            ($oxMembers -join "`n") + "`n" +
+            ($gunslingMembers -join "`n") + "`n" +
+            ($recoveryMembers -join "`n") + "`n} }`n"
+        [IO.File]::WriteAllText($generatedPath, $generatedSource, [Text.UTF8Encoding]::new($false))
 
         $exePath = Join-Path $caseDir 'ThreePlayerBatch3Tests.exe'
         $compile = Invoke-OfflineFixtureProcess $run $compiler @(
             '/nologo',
             '/langversion:5',
+            '/nowarn:0169,0414,0649',
             "/out:$exePath",
             (Join-Path $caseSrc 'EtgMultiplayerLabelFont.cs'),
             (Join-Path $caseSrc 'EtgMultiplayerGroundDropPosition.cs'),
+            (Join-Path $caseSrc 'EtgMultiplayerPacketSlice.cs'),
+            (Join-Path $caseSrc 'EtgMultiplayerMinigameAuthorityWire.cs'),
+            (Join-Path $caseSrc 'EtgMultiplayerMinigameAuthorityState.cs'),
+            (Join-Path $caseSrc 'EtgMultiplayerParallelPunchoutState.cs'),
+            (Join-Path $caseSrc 'EtgMultiplayerNpcOxSourceWire.cs'),
+            $generatedPath,
             (Join-Path $PSScriptRoot 'ThreePlayerBatch3Tests.cs')
         ) ("compile_$control")
         if ($compile.ExitCode -ne 0) { throw "COMPILE_FAILED ($control):`n$($compile.Text)" }

@@ -18,7 +18,10 @@ function Member([string]$File, [string]$Name) {
     $found[0].ToFullString()
 }
 $methods = (Member 'src/EtgMultiplayerMasteryHiddenFloor.cs' 'RemoveClientMimicChestAt') +
-    (Member 'src/EtgMultiplayerEnvironment.cs' 'TryReplayChestMimicTransformed')
+    (Member 'src/EtgMultiplayerEnvironment.cs' 'TryReplayChestMimicTransformed') +
+    (Member 'src/EtgMultiplayerMod.cs' 'HandleEnemySpawn') +
+    (Member 'src/EtgMultiplayerMod.cs' 'EnemyGuidFromSpawnPacket') +
+    (Member 'src/EtgMultiplayerWorld.cs' 'TryReadEnemyDefinitionSampleSequence')
 $generated = "using System; using System.Collections.Generic; using UnityEngine; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $methods } }"
 $sources = @('src/EtgMultiplayerMimicSources.cs','src/EtgMultiplayerReplicaDiscard.cs') | ForEach-Object { [IO.File]::ReadAllText((Join-Path $project $_)) }
 $tick = Member 'src/EtgMultiplayerMod.cs' 'TickEnemyGhosts'
@@ -28,8 +31,10 @@ $clear = Member 'src/EtgMultiplayerMod.cs' 'ClearEnemies'
 if ($tick.IndexOf('TickReplicaDiscards();') -lt 0 -or $tick.IndexOf('TickReplicaDiscards();') -gt $tick.IndexOf('if (enemyStates.Count == 0)') -or
     $tick.IndexOf('TickClientMimicSources();') -lt 0 -or $tick.IndexOf('TickClientMimicSources();') -gt $tick.IndexOf('if (enemyStates.Count == 0)')) { throw 'Last-enemy maintenance wiring' }
 if ($remove -notmatch 'if \(!streamedDeath && !HasCorpseGrace\(id\)\)\s+ScheduleReplicaDiscard\(st\);' -or
-    $remove.IndexOf('ScheduleReplicaDiscard(st);') -gt $remove.LastIndexOf('enemyStates.Remove(id);')) { throw 'Retirement admission wiring' }
-if ($spawn -notmatch 'if \(haveSpawnPosition && haveSpawnSampleSequence && spawnSampleSequence == 0\)\s+RememberClientMimicSource\(id, st.actor, spawnPosition\);' -or
+    $remove.IndexOf('ScheduleReplicaDiscard(st);') -gt $remove.LastIndexOf('enemyStates.Remove(id);') -or
+    $remove.IndexOf('ConsumeClientMimicTerminalSource(id);') -lt 0) { throw 'Retirement admission wiring' }
+if ($spawn -notmatch 'ResolveClientMimicBirth\(id, st\.actor\)' -or
+    $spawn -notmatch 'RememberClientMimicSource\(id, st\.actor, spawnPosition\);' -or
     $clear -notmatch 'ClearClientMimicSources\(\);' -or $clear -notmatch 'ClearReplicaDiscards\(\);') { throw 'Birth/reset wiring' }
 $cases = @(@{ name='current'; before=''; after=''; expected='' })
 if ($Mutations) {
@@ -46,7 +51,11 @@ if ($Mutations) {
         @{ name='pool-token-survives'; before='ownsBody = false;'; after='ownsBody = true;'; expected='pool-reuse-kept-without-enemy-table' },
         @{ name='interrupt-show'; before='&& !presenting)'; after=')'; expected='active-show-kept' },
         @{ name='extend-duplicate'; before='if (pending != null && pending.ownsBody && ReferenceEquals(pending.actor, state.actor)) return;'; after='if (pending != null && pending.ownsBody && ReferenceEquals(pending.actor, state.actor)) { pending.deadline = Time.unscaledTime + 3f; return; }'; expected='duplicate-does-not-extend' },
-        @{ name='pool-blocks-next-lifetime'; before='pending.ownsBody && ReferenceEquals(pending.actor, state.actor)'; after='ReferenceEquals(pending.actor, state.actor)'; expected='pooled-next-lifetime-retires' }
+        @{ name='pool-blocks-next-lifetime'; before='pending.ownsBody && ReferenceEquals(pending.actor, state.actor)'; after='ReferenceEquals(pending.actor, state.actor)'; expected='pooled-next-lifetime-retires' },
+        @{ name='drop-seq0-before-seq5'; before='RememberClientMimicDefinition(id, data, positionOffset, haveSpawnSampleSequence, spawnSampleSequence);'; after=''; expected='seq0-then-seq5-cleans-birth-not-moved-preloaded-True' },
+        @{ name='terminal-skips-consume'; before='if (pendingClientMimicSources.ContainsKey(id))'; after='if (false)'; expected='terminal-before-materialize-cleans-pedestal-False-load-False' },
+        @{ name='tombstoned-skips-consume'; before='ConsumeClientMimicTerminalSource(id);'; after=''; expected='terminal-before-seq0-def-cleans' },
+        @{ name='allow-nonzero-seq-birth'; before='if (!IsClient || !haveSpawnSampleSequence || spawnSampleSequence != 0'; after='if (!IsClient || !haveSpawnSampleSequence'; expected='nonzero-seq-and-wall-mimic-and-ordinary-chest-untouched' }
     )
 }
 $scratch = [Collections.Generic.List[string]]::new()
