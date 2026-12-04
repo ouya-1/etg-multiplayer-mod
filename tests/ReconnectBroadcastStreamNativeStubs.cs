@@ -182,6 +182,7 @@ namespace EtgMultiplayer
         private void BeginGunSoulWorldRecovery() { throw new NotSupportedException("Gun Soul recovery is outside the broadcast stream fixture."); }
         private void ResetRatMazeRecoveryBaseline() { reconnectServices.Add("rat-maze-baseline"); }
         private void ClearBossRevival() { reconnectServices.Add("boss"); }
+        private void CancelLocalClone() { }
         private void ClearChestRevival() { reconnectServices.Add("chest"); }
         private void SetCoopChestMode(bool enabled) { reconnectServices.Add("chest-mode"); }
         private void ClearHeroSacrifice() { reconnectServices.Add("hero"); }

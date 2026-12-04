@@ -1,4 +1,5 @@
-param([string]$SourceDirectory = '', [string]$OutputDirectory = '', [string]$ParserDirectory = '')
+param([string]$SourceDirectory = '', [string]$OutputDirectory = '', [string]$ParserDirectory = '',
+    [ValidateSet('none','abort-guard','abort-cleanup','retry-floor','normal-ui','cancel-stop')][string]$NegativeControl = 'none')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -22,7 +23,10 @@ $methods = @(
     @('EtgMultiplayerFloors.cs', 'DescribeNativeDestination'),
     @('EtgMultiplayerFloors.cs', 'BuildFloorDescriptor'),
     @('EtgMultiplayerCheckpointTransfer.cs', 'BuildCheckpointPacket'),
-    @('EtgMultiplayerCheckpointTransfer.cs', 'IsCompleteCheckpointPacket')
+    @('EtgMultiplayerCheckpointTransfer.cs', 'IsCompleteCheckpointPacket'),
+    @('EtgMultiplayerSession.cs', 'DropConnection'),
+    @('EtgMultiplayerReconnect.cs', 'ResetCurrentClientForReconnect'),
+    @('EtgMultiplayerReconnect.cs', 'RebindSteamClientForReconnect')
 )
 $projection = [Text.StringBuilder]::new("using System; using System.Collections.Generic; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
 foreach ($entry in $methods) {
@@ -67,12 +71,25 @@ try {
     $null = New-Item -ItemType Directory -Path $root
     $owned = $true
     $createdOwner = (Get-Acl -LiteralPath $root).Owner
+    $clone = [IO.File]::ReadAllText((Join-Path $sourceRoot 'src\EtgMultiplayerClone.cs'))
+    if ($NegativeControl -ne 'none') {
+        $change = switch ($NegativeControl) {
+            'abort-guard' { @('if (!sessionStarted || sessionEpoch != epoch || IsClient && link != LinkState.Connected) yield break;', 'if (false) yield break;', 'Clone abort does not consume or load') }
+            'abort-cleanup' { @('clonePreparationPending = false;', ';', 'Clone abort releases ownership and retry floor') }
+            'retry-floor' { @('preparedCloneFloor = -1;', ';', 'Clone same-floor retry after abort') }
+            'normal-ui' { @('if (!completed || !disposed)', 'if (true)', 'normal Clone transition retains hidden UI and prepared floor') }
+            'cancel-stop' { @('StopCoroutine(routine);', ';', 'Clone reset stops scheduled routine') }
+        }
+        $needle = $change[0]
+        if ($NegativeControl -eq 'retry-floor') { $needle = '                        preparedCloneFloor = -1;' }
+        if ([regex]::Matches($clone, [regex]::Escape($needle)).Count -ne 1) { throw 'MUTATION_TARGET_NOT_UNIQUE' }
+        $clone = $clone.Replace($needle, $change[1])
+    }
     foreach ($entry in @(
         @('projection.cs', $projection.ToString()),
         @('fixture.cs', [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CloneTests.cs'))),
-        @('clone.cs', [IO.File]::ReadAllText((Join-Path $sourceRoot 'src\EtgMultiplayerClone.cs'))),
-        @('routes.cs', [IO.File]::ReadAllText((Join-Path $sourceRoot 'src\BossRushRoutes.cs'))),
-        @('custom-floors.cs', [IO.File]::ReadAllText((Join-Path $sourceRoot 'src/EtgMultiplayerCompatCustomFloor.cs')))
+        @('clone.cs', $clone),
+        @('routes.cs', [IO.File]::ReadAllText((Join-Path $sourceRoot 'src\BossRushRoutes.cs')))
     )) {
         $path = Join-Path $root $entry[0]
         [IO.File]::WriteAllText($path, $entry[1], [Text.UTF8Encoding]::new($false))
@@ -81,6 +98,7 @@ try {
     $exe = Join-Path $root 'CloneTests.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/target:exe', "/out:$exe") + $generatedPaths
     $deflate = Join-Path $sourceRoot 'src\EtgMultiplayerCheckpointDeflate.cs'
+    $arguments += @('/reference:System.dll', (Join-Path $sourceRoot 'src\EtgMultiplayerCompatCustomFloor.cs'))
     if (Test-Path -LiteralPath $deflate) { $arguments += @('/reference:System.dll', $deflate) } # DeflateStream with /noconfig
     $output = @(& $csc @arguments 2>&1 | ForEach-Object { "$_" })
     $result.compileExit = $LASTEXITCODE
@@ -93,6 +111,10 @@ try {
     $output
     $result.summary = $output | Where-Object { $_ -match '^SUMMARY ' } | Select-Object -Last 1
     $result.status = if ($result.testExit -eq 0) { 'PASS' } else { 'FAILED' }
+    if ($NegativeControl -ne 'none') {
+        if ($result.testExit -ne 1 -or -not (($output -join "`n").Contains('FAIL ' + $change[2]))) { throw 'MUTATION_NOT_DETECTED' }
+        $result.status = 'PASS'; $result.negativeControl = $NegativeControl
+    }
 } catch { $result.error = $_.Exception.Message; Write-Output "INCOMPLETE=$($result.error)" }
 finally {
     if ($owned) {
@@ -138,3 +160,4 @@ finally {
     }
 }
 if ($result.status -ne 'PASS' -or $result.cleanup.state -eq 'BLOCKED') { exit 1 }
+exit 0

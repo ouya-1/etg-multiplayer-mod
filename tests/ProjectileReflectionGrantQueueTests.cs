@@ -7,6 +7,15 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static void DestroyUnsettledHostReflection(Projectile projectile)
+        {
+#if H3_COMBAT
+            if (Instance.hostProjectileReflections.ContainsKey(projectile))
+                throw new InvalidOperationException("Retirement destroyed before removing reflection entry");
+            projectile.gameObject.activeInHierarchy = false;
+            Instance.RetireHostProjectileReflection(projectile, false);
+#endif
+        }
         private sealed class QueueAssertion : Exception { public QueueAssertion(string message) : base(message) { } }
         private static int cases, failures, errors;
         private static void Require(bool condition, string message) { if (!condition) throw new QueueAssertion(message); }
@@ -246,7 +255,24 @@ namespace EtgMultiplayer
                 for (int step = 0; step < 5; step++) pair.Tick();
                 Require(pair.Find(ProjectileReflectionMessageKind.Grant) == null && pair.bodies == 0
                     && pair.entry.authority.Phase == ProjectileReflectionPhase.Retired, "retired grant was retried");
+#if H3_COMBAT
+                Require(!pair.projectile.gameObject.activeInHierarchy, "H3 unsettled reflection survived retirement");
+#endif
             });
+#if H3_COMBAT
+            Case("H3-retirement-preserves-pooled-stable", delegate {
+                QueuePair stable = new QueuePair(false);
+                stable.host.RetireHostProjectileReflection(stable.projectile);
+                Require(stable.projectile.gameObject.activeInHierarchy, "Stable projectile destroyed");
+                QueuePair pooled = new QueuePair(); pooled.Request();
+                pooled.host.RetireHostProjectileReflection(pooled.projectile, false);
+                Require(pooled.projectile.gameObject.activeInHierarchy, "Pooled projectile destroyed");
+                QueuePair stale = new QueuePair(); stale.Request();
+                stale.host.hostProjectileIds[stale.projectile] = 2;
+                stale.host.RetireHostProjectileReflection(stale.projectile);
+                Require(stale.projectile.gameObject.activeInHierarchy, "New projectile incarnation destroyed");
+            });
+#endif
             Case("floor-change-no-old-grant", delegate {
                 QueuePair pair = new QueuePair(); pair.Request(); pair.host.hostFloorCounter++;
                 for (int step = 0; step < 5; step++) pair.Tick();

@@ -20,6 +20,7 @@ while ($null -ne $ancestor) {
 }
 $null = New-Item -ItemType Directory -Path $out
 $owner = (Get-Acl -LiteralPath $out).Owner
+foreach ($assembly in @('Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll')) { Add-Type -Path (Join-Path $PSHOME $assembly) }
 $generated = [Collections.Generic.List[string]]::new()
 $resultLog = Join-Path $out 'result.log'
 $exit = 1
@@ -92,12 +93,15 @@ function Write-Slice([hashtable]$texts, [string]$path) {
     $regions = @(
         (Get-Region $projectiles '        private sealed class NetworkProjectile' '        private void InstallProjectileHooks('),
         (Get-Region $projectiles '        private static void ObserveRemoteProjectileAirDeath(' '        private void RetireHostProjectileAfterNativeDeath('),
-        (Get-Region $projectiles '        private void RemoveHostProjectile(' '        private void ReadHostProjectile('),
+        (Get-ExplosionMember $projectiles 'RemoveHostProjectile'),
         (Get-Region $projectiles '        private void HandleProjectileRemove(' '        private void RememberLateCreateProjectile('),
         (Get-Region $presentation '        private sealed class RemoteProjectilePresentation' '        private void StartRemoteProjectilePresentation('),
         (Get-Region $presentation '        private void StopRemoteProjectilePresentation(' '        private void ClearRemoteProjectilePresentation('),
         (Get-Constant $mod 'PluginVersion')
     )
+    if ($texts.ContainsKey('EtgMultiplayerPacketValidation.cs')) {
+        $regions += Get-ExplosionMember $texts['EtgMultiplayerPacketValidation.cs'] 'IsCompleteProjectileRemoveRange'
+    }
     $admission = Get-Region $mod '        private static bool IsCompletePacket(byte[] data)' '            switch (data[4])'
     $removeCase = Get-Region $mod '                case MsgProjectileRemove:' '                case MsgPlayerShots:'
     $regions += $admission + "switch (data[4]) {`n" + $removeCase + "default: return false; }`n}`n"
@@ -108,6 +112,12 @@ function Write-Slice([hashtable]$texts, [string]$path) {
         "using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
         ($regions -join "`n") + "`n} public static class WireProtocol {`n$revision`n$compatibility`n} }`n",
         [Text.UTF8Encoding]::new($false))
+}
+function Get-ExplosionMember([string]$text, [string]$name) {
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    $nodes = @($root.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
+    if ($nodes.Count -ne 1) { throw "Missing explosion member $name" }
+    $nodes[0].ToFullString()
 }
 try {
     Write-Result "EXPLOSION1007 source=$source output=$out negative=$NegativeRevision"
@@ -124,6 +134,7 @@ try {
         $negativeTexts[$file] = [IO.File]::ReadAllText($original.stdout)
     }
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+    $candidateTexts['EtgMultiplayerPacketValidation.cs'] = [IO.File]::ReadAllText((Join-Path $source 'src/EtgMultiplayerPacketValidation.cs'))
     $compiler = Join-Path $framework 'csc.exe'
     $common = @('-nologo', '-noconfig', '-langversion:5', '-codepage:65001', '-utf8output', '-target:exe',
         '-main:EtgMultiplayer.ExplosionTerminalGeometryTests', "-r:$(Join-Path $framework 'System.dll')", "-r:$(Join-Path $framework 'System.Core.dll')")

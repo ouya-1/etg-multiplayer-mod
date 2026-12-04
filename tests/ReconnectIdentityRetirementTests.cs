@@ -116,6 +116,7 @@ namespace EtgMultiplayer
         private void ClearChestRevival() { }
         private void SetCoopChestMode(bool value) { }
         private void ClearHeroSacrifice() { }
+        private void CancelLocalClone() { }
         private void RemoveBelloParticipant(int slot) { }
         private void RemoveDoctorParticipant(int slot) { }
         private void ClearGhostShots(int slot) { }

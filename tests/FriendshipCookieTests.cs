@@ -278,6 +278,7 @@ namespace EtgMultiplayer
         private IEnumerator RunHeroSacrifice(PlayerController player) { yield break; }
         private void ApplyHeroSacrificePause() { }
         private void ClearHeroSacrifice() { }
+        private void CancelLocalClone() { }
 
         private bool LocalVitalsReady() { return vitalsReady; }
         private void StartCoroutine(IEnumerator routine) { started.Add(routine); }

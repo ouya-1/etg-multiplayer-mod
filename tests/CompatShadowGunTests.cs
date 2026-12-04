@@ -230,7 +230,7 @@ namespace EtgMultiplayer {
         static void PruneDeadShadowObjects() {} static void SyncShadowBodyPosition(PlayerController pc, Vector3 position) {}
         static void NeutralizeShadowProjectile(Projectile p) { throw new Exception("unexpected shadow projectile"); }
         static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return p != null && p.beam == null && p.requiresAuthoritativeRelay; }
-        static void ForgetShadowProjectile(Projectile p) {} void RetireProjectileReflectionLease(Projectile p) {} void RetireHostProjectileReflection(Projectile p) {}
+        static void ForgetShadowProjectile(Projectile p) {} void RetireProjectileReflectionLease(Projectile p) {} void RetireHostProjectileReflection(Projectile p, bool destroyUnsettled = true) {}
         readonly Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>(); void RemoveHostProjectile(uint id) {}
         void ForgetLocalPlayerShot(Projectile p,bool end) { localPlayerShots.Remove(p); } void ForgetReusedPlayerMeshes(Projectile p) {}
 

@@ -1,5 +1,6 @@
 #requires -Version 7.0
-param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot))
+param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
+    [ValidateSet('none','host-force','client-knockback')][string]$NegativeControl = 'none')
 $ErrorActionPreference = 'Stop'
 
 $rootPath = (Resolve-Path -LiteralPath $SourceRoot).Path
@@ -16,7 +17,7 @@ function Assert-Static([bool]$cond, [string]$name) {
 
 # 1. Static checks on CompatibilityRevision, 0x78 non-explosion, Harmony __state, and reserved opcodes
 $protoText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerProtocol.cs'))
-Assert-Static ($protoText -match 'CompatibilityRevision\s*=\s*386\b') 'protocol.compat_revision_386_preserved'
+Assert-Static ($protoText -match 'CompatibilityRevision\s*=\s*388\b') 'protocol.compat_revision_388_preserved'
 
 $shotsText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerPlayerShots.cs'))
 $shotsTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($shotsText).GetRoot()
@@ -80,6 +81,18 @@ $fixture = Join-Path $PSScriptRoot 'HotfixB1958Tests.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 $projection = "using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib;`nnamespace EtgMultiplayer {`npublic partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n}`n}"
+$combatMember = Get-Members 'EtgMultiplayerCombat.cs' @('ShadowSourcedKnockbackPrefix')
+$projection += "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $combatMember }}"
+if ($NegativeControl -eq 'host-force') {
+    $anchor = 'if (discard || plugin == null || !plugin.hosting || plugin.IsClient)'
+    if (-not $projection.Contains($anchor)) { throw 'Missing host-force mutation anchor.' }
+    $projection = $projection.Replace($anchor, 'if (true)')
+}
+if ($NegativeControl -eq 'client-knockback') {
+    $anchor = 'plugin.hosting && !plugin.IsClient && shadowEffectDepth > 0'
+    if (-not $projection.Contains($anchor)) { throw 'Missing client-knockback mutation anchor.' }
+    $projection = $projection.Replace($anchor, 'plugin.hosting && shadowEffectDepth > 0')
+}
 [IO.File]::WriteAllText($slice, $projection)
 
 $clrPassed = 0
@@ -105,5 +118,14 @@ try {
 $totalPassed = $staticPassed + $clrPassed
 $totalFailed = $staticFailed + $clrFailed
 Write-Host "HOTFIX_B_1958_TOTAL static_passed=$staticPassed static_failed=$staticFailed clr_passed=$clrPassed clr_failed=$clrFailed total_passed=$totalPassed total_failed=$totalFailed"
+if ($NegativeControl -ne 'none') {
+    $expected = if ($NegativeControl -eq 'host-force') { 'FAIL: host-shadow-retains-knockback-only' }
+        else { 'FAIL: client-shadow-knockback-result-null' }
+    if ($staticFailed -ne 0 -or $clrFailed -ne 1 -or $runOut -notcontains $expected) {
+        throw 'Mutation did not reach its intended assertion.'
+    }
+    Write-Host 'MUTATION_DETECTED'
+    exit 0
+}
 if ($totalFailed -gt 0) { exit 1 }
 exit 0

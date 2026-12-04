@@ -104,6 +104,7 @@ $result = [ordered]@{
         'Native TossPlayerEquippedGun, TossObjectIntoPot, HandleObjectPotToss, DoReward, GetItemForPlayer, GetRecipeItem and inventory removal bodies are extracted unchanged from DecompiledRoot. No installed game assembly executes.'
         'Unity objects, coroutine clock, visual/audio/physics effects, inventory ChangeGun/stat recalculation, resource database, recipe data and LootEngine allocation/grounding are fixtures.'
         'Service identity/lookup and host reservation replies are controlled fixtures. Actual CanUseLocalNpc, service geometry, network transport, host journal durability and process restart are not covered.'
+        'Stock gun receipt mapping validates installed fixture guns and preserves their IDs; external/merged gun mapping and non-null recovery catalog adapters throw if reached. Full pickup codec core/size validation executes. No external-ID or Metronome behavior is claimed.'
         'Restart means new plugin/player/controller plus serialized ledger and contribution restore in the same test process. Storage is an in-memory serialized snapshot, not a real recovery save.'
         'Fixed recipes distinguish 101+202 => 501, 103+202 => 502 and reversed inputs; a fallback gun 599 cannot satisfy the expected result.'
         'No test condition is relaxed for SourceRevision. A baseline assertion failure exits nonzero; compilation/setup failure is reported separately.'
@@ -143,7 +144,9 @@ try {
         )
         'EtgMultiplayerNpcCheckpoint.cs' = @('private static bool HarmlessUnreservedNpcTrade(')
         'EtgMultiplayerPickupState.cs' = @(
-            'private sealed class PickupState', 'private static byte[] EncodePickupState(', 'private static PickupState DecodePickupState('
+            'private sealed class PickupState', 'private static byte[] EncodePickupState(', 'private static PickupState DecodePickupState(',
+            'private static byte[] EncodePickupStateCore(', 'private static PickupState DecodePickupStateCore(',
+            'private static bool TryMetronomeLayout(', 'private static bool TryMetronomeGun(', 'private static int PickupStateEncodedSize('
         )
         'EtgMultiplayerRecoveryState.cs' = @(
             'private sealed class RecoveryEquipment', 'private static void WriteRecoveryEquipment(', 'private static void ReadRecoveryEquipment('
@@ -206,7 +209,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $core $name) -Destination $scratch
     }
     $executable = Join-Path $scratch 'NpcMuncherRecoveryTests.exe'
-    $arguments = @('/nologo', '/langversion:5', '/target:exe', '/optimize-', ('/out:"{0}"' -f $executable),
+    $arguments = @('/nologo', '/utf8output', '/langversion:5', '/target:exe', '/optimize-', ('/out:"{0}"' -f $executable),
         ('/reference:"{0}"' -f (Join-Path $scratch '0Harmony.dll')))
     $arguments += @($files | ForEach-Object { '"{0}"' -f $_ })
     $compile = Start-Process -FilePath $compiler -ArgumentList $arguments -WorkingDirectory $scratch -WindowStyle Hidden -PassThru `

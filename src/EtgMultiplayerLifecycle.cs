@@ -1814,6 +1814,7 @@ namespace EtgMultiplayer
 
         private void ResetCoopSession()
         {
+            CancelLocalClone();
             ResetSequentialPastQueue();
             coopSignals.Clear();
             ClearBossRevival();

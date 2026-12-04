@@ -31,6 +31,17 @@ if (($entryInputs -join ',') -ne 'CrestDoors,HellDragZones,SecretInteractables,S
 }
 $methods = 'TickMasteryAndHiddenFloor', 'TryLivingRemotePos', 'AnyLivingRemoteInRoom', 'WakeOccupiedHiddenFloorRooms', 'WakeSellCellBeforePickupDropPrefix', 'ClearMasteryAndHiddenFloorState'
 $members = ($methods | ForEach-Object { Get-Method $_ }) -join "`n"
+if (!$revision) {
+    $floorFields = [regex]::Match($src, '(?ms)^        private int remoteMimicPassiveTrackedFloor\b.*?(?=^        private void InstallMasteryAndHiddenFloorHooks)').Value
+    $clearState = Get-Method ClearMasteryAndHiddenFloorState
+    $members += "`n" + (([regex]::Matches($floorFields, '(?m)^        private [^\r\n]+;') |
+        Where-Object {
+            $field = [regex]::Match($_.Value, '\s(\w+)\s*(?:=|;)').Groups[1].Value
+            $_.Value -notmatch '\bremoteYellowChamber(?:Floor|Charmed|SlotsScratch)\b' -and
+                $clearState -match ('\b' + $field + '\b')
+        } |
+        ForEach-Object Value) -join "`n")
+}
 if ($Baseline) {
     $cache = "#define BASELINE`n"
     $members += "`n" + ([regex]::Matches($src, '(?m)^        private (?:\w+\[\] cached\w+ = new \w+\[0\]|int hiddenFloorCacheFloor = int.MinValue|float nextHiddenFloorCacheAt);') -join "`n")
@@ -83,7 +94,7 @@ if ($GameRoot -and !$revision) {
     Add-Type -LiteralPath (Join-Path $GameRoot 'BepInEx/core/Mono.Cecil.dll')
     $output = Join-Path $root ('H1ItemsHotPaths-' + [guid]::NewGuid().ToString('N') + '.dll')
     try {
-        Add-Type -TypeDefinition $typeDefinition -CompilerOptions '/langversion:5' -OutputAssembly $output -WarningAction SilentlyContinue
+        Add-Type -TypeDefinition $typeDefinition -CompilerOptions '/langversion:5 /nowarn:0414' -OutputAssembly $output -WarningAction SilentlyContinue
         $module = [Mono.Cecil.ModuleDefinition]::ReadModule($output)
         try {
             $tick = $module.GetType('EtgMultiplayer.EtgMultiplayerPlugin').Methods | Where-Object Name -eq 'TickBossFlawlessTracking'
@@ -105,7 +116,7 @@ if ($GameRoot -and !$revision) {
         if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output }
     }
 } else {
-    Add-Type -TypeDefinition $typeDefinition -CompilerOptions '/langversion:5' -WarningAction SilentlyContinue
+    Add-Type -TypeDefinition $typeDefinition -CompilerOptions '/langversion:5 /nowarn:0414' -WarningAction SilentlyContinue
     $fixtureType = [EtgMultiplayer.EtgMultiplayerPlugin]
 }
 $fixtureType::RunCacheFixture([bool]$Baseline, [bool]$FirstStaggered)

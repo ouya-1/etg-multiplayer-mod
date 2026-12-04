@@ -1143,6 +1143,7 @@ namespace EtgMultiplayer
                 pendingDrillRoomEvents.Clear();
                 ClearBossAssemblies();
                 ClearPastScene();
+                CancelLocalClone();
                 ClearPingSnapshot();
                 ClearPlayerShotState();
                 ClearCoopPastDuel();

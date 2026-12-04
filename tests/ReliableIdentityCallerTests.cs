@@ -37,6 +37,7 @@ namespace EtgMultiplayer
         private static readonly Guid Branch = new Guid("55555555-5555-5555-5555-555555555555");
         private const byte ProtocolRevision = WireProtocol.Revision;
         private Guid CurrentBranchId() { return Branch; }
+        private bool IsCoopDown(int slot) { return false; }
         private uint BindPeerOrigin(Peer peer) { return peer.originBinding = 17; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private static string DescribeBlank(bool a, bool b, bool c) { return "fixture"; }
@@ -116,6 +117,8 @@ namespace EtgMultiplayer
                 && relay.pendingBlankReplays[0].radius == 10f);
 
             EtgMultiplayerPlugin death = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            death.DeathStreamReceiver().SetBase(10);
+            death.nextDeathConsume = 10;
             original = DeathStreamWire.DeathPacketForTest(10, 1);
             conflict = (byte[])original.Clone(); conflict[8] = 1;
             death.OfferDeathPacketToStream(original);

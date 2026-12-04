@@ -964,6 +964,9 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(chaffHit, postfix: new HarmonyMethod(hooks, "ClientChaffGrenadeHitGroundPostfix"));
             }
+            harmony.Patch(AccessTools.Method(typeof(BaseShopController), "SetCapableOfBeingStolenFrom",
+                new Type[] { typeof(bool), typeof(string), typeof(float?) }),
+                prefix: new HarmonyMethod(hooks, "ClientChaffShopStealingPrefix"));
             MethodInfo bottleCanBeUsed = AccessTools.Method(typeof(EmptyBottleItem), "CanBeUsed",
                 new Type[] { typeof(PlayerController) });
             if (bottleCanBeUsed != null)
@@ -992,7 +995,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController) });
             if (bracketKeyEffect != null)
             {
-                harmony.Patch(bracketKeyEffect, postfix: new HarmonyMethod(hooks, "ClientBracketKeyDoEffectPostfix"));
+                harmony.Patch(bracketKeyEffect, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientBracketKeyDoEffectPostfix"));
             }
             MethodInfo radialCharmEffect = AccessTools.Method(typeof(AffectEnemiesInRadiusItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
@@ -1069,7 +1073,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(DebrisObject) });
             if (thrownGoopBounce != null)
             {
-                harmony.Patch(thrownGoopBounce, postfix: new HarmonyMethod(hooks, "ClientThrownGoopBouncedPostfix"));
+                harmony.Patch(thrownGoopBounce, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientThrownGoopBouncedPostfix"));
             }
             MethodInfo passiveGoop = AccessTools.Method(typeof(PassiveGooperItem), "DoGoop", Type.EmptyTypes);
             if (passiveGoop != null)
@@ -1146,7 +1151,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(Vector2), typeof(RoomHandler) });
             if (radialSlowInterfaceDo != null)
             {
-                harmony.Patch(radialSlowInterfaceDo, postfix: new HarmonyMethod(hooks, "ClientRadialSlowInterfacePostfix"));
+                harmony.Patch(radialSlowInterfaceDo, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientRadialSlowInterfacePostfix"));
             }
             MethodInfo relodestoneDoEffect = AccessTools.Method(typeof(RelodestoneItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
@@ -1338,7 +1344,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController), typeof(float) });
             if (spawnOnReloadDo != null)
             {
-                harmony.Patch(spawnOnReloadDo, postfix: new HarmonyMethod(hooks, "ClientSpawnOnReloadDoSpawnPostfix"));
+                harmony.Patch(spawnOnReloadDo, prefix: new HarmonyMethod(hooks, "ClientSpawnOnReloadPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientSpawnOnReloadDoSpawnPostfix"));
             }
             MethodInfo beamHandleGoop = AccessTools.Method(typeof(BasicBeamController), "HandleIgnitionAndFreezing",
                 Type.EmptyTypes);
@@ -1386,7 +1393,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
             if (appliesGoopHit != null)
             {
-                harmony.Patch(appliesGoopHit, postfix: new HarmonyMethod(hooks, "ClientAppliesGoopDoerPostfix"));
+                harmony.Patch(appliesGoopHit, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientAppliesGoopDoerPostfix"));
             }
             MethodInfo blackRevolverRedirect = AccessTools.Method(
                 typeof(BlackRevolverModifier),
@@ -1408,7 +1416,7 @@ namespace EtgMultiplayer
                 new Type[] { typeof(GameActorEffect), typeof(float), typeof(Projectile) });
             if (gameActorApplyEffect != null)
             {
-                harmony.Patch(gameActorApplyEffect, postfix: new HarmonyMethod(hooks, "ClientEnemyStatusEffectPostfix"));
+                harmony.Patch(gameActorApplyEffect, prefix: new HarmonyMethod(hooks, "ClientEnemyStatusEffectPrefix"));
             }
             MethodInfo bulletStatusBeamTick = AccessTools.Method(
                 typeof(BulletStatusEffectItem),
@@ -3040,6 +3048,52 @@ namespace EtgMultiplayer
             fireplaceExtinguishRequestAt.Clear();
             clientChestFuseTimedOut.Clear();
             gungeonEggRequestAt.Clear();
+            remoteMimicPassiveTrackedFloor = int.MinValue;
+            remoteMimicRingHeldOnFloor = false;
+            remoteMimicToothHeldOnFloor = false;
+            clientMimicChestBrokenFloor = int.MinValue;
+            clientMimicChestBrokenIds.Clear();
+            localMagazineRackIds.Clear();
+            replayedMagazineRackFloor = int.MinValue;
+            replayedMagazineRackIds.Clear();
+            remoteYellowChamberFloor = int.MinValue;
+            remoteYellowChamberCharmed.Clear();
+            remoteYellowChamberSlotsScratch.Clear();
+            clientAuraFloor = int.MinValue;
+            clientAuraPendingDamage.Clear();
+            clientAuraLastFlushAt.Clear();
+            clientItemReplicaTargets.Clear();
+            hostRelodestoneTokens.Clear();
+            hostFortuneFavorTokens.Clear();
+            clientLocalGunDepletionChestFloor = int.MinValue;
+            clientLocalGunDepletionChestIds.Clear();
+            clientReloadAuraFloor = int.MinValue;
+            clientReloadAuraPendingDamage.Clear();
+            clientReloadAuraLastFlushAt.Clear();
+            clientHammerAuraFloor = int.MinValue;
+            clientHammerPendingDamage.Clear();
+            clientHammerLastFlushAt.Clear();
+            clientBloodthirstFloor = int.MinValue;
+            clientBloodthirstPendingDamage.Clear();
+            clientBloodthirstLastFlushAt.Clear();
+            clientBloodthirstHitAt.Clear();
+            clientDirectStunFloor = int.MinValue;
+            clientDirectStunLastSentAt.Clear();
+            clientBeamGoopFloor = int.MinValue;
+            clientBeamGoopLastSentAt.Clear();
+            clientBeamGoopScratchBones.Clear();
+            clientGoopDoerFloor = int.MinValue;
+            clientGoopDoerSentEnemies.Clear();
+            clientBlackRevolverFloor = int.MinValue;
+            clientBlackRevolverRedirectedIds.Clear();
+            clientStatusEffectFloor = int.MinValue;
+            clientCharmStatusLastSentAt.Clear();
+            clientSpeedStatusLastSentAt.Clear();
+            clientBeamTransmogFloor = int.MinValue;
+            clientBeamTransmogSentEnemies.Clear();
+            clientOnKillSynergyFloor = int.MinValue;
+            clientOnKillSynergyGunByEnemy.Clear();
+            clientOnKillSynergyAtByEnemy.Clear();
         }
 
         private static void WakeRatTrapdoorBeforeRequestPrefix(EtgMultiplayerPlugin __instance, RatTrapdoorMessage value)
@@ -6075,6 +6129,17 @@ namespace EtgMultiplayer
                 yield return null;
             }
             if (indicator != null) indicator.EndEffect();
+        }
+
+        private static bool ClientItemAuthorityPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || !plugin.sessionStarted;
+        }
+
+        private static bool ClientChaffShopStealingPrefix(bool __0, string __1)
+        {
+            return !__0 || __1 != "StunEnemiesInRoomItem" || ClientItemAuthorityPrefix();
         }
 
         private static void ClientChaffGrenadeHitGroundPostfix(StunEnemiesInRoomItem __instance)
@@ -10218,6 +10283,26 @@ namespace EtgMultiplayer
             }
         }
 
+        [HarmonyPriority(Priority.Last)]
+        private static bool ClientSpawnOnReloadPrefix(
+            SpawnObjectOnReloadPressed __instance,
+            ref System.Collections.IEnumerator __result)
+        {
+            if (ClientItemAuthorityPrefix() || __instance == null) return true;
+            Gun gun = __instance.GetComponent<Gun>();
+            if (gun != null && gun.PickupObjectId == 550) return true;
+            GameObject spawnObject = __instance.SpawnObject;
+            if (spawnObject == null || spawnObject.GetComponent<Projectile>() != null) return true;
+            bool isGoopOrManaged = (gun != null && gun.PickupObjectId == 196)
+                || spawnObject.GetComponent<GoopDoer>() != null
+                || spawnObject.GetComponent<DeadlyDeadlyGoopManager>() != null
+                || spawnObject.GetComponent<GoopPlaceable>() != null
+                || spawnObject.GetComponent<TemporaryRadialIgniter>() != null;
+            if (!isGoopOrManaged) return true;
+            __result = EmptyItemRoutine();
+            return false;
+        }
+
         private static void ClientSpawnOnReloadDoSpawnPostfix(
             SpawnObjectOnReloadPressed __instance,
             PlayerController __0)
@@ -10969,6 +11054,21 @@ namespace EtgMultiplayer
                 }
             }
             return null;
+        }
+
+        [HarmonyPriority(Priority.Last)]
+        private static bool ClientEnemyStatusEffectPrefix(GameActor __instance, GameActorEffect __0, Projectile __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            AIActor actor = __instance as AIActor;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || actor == null || actor.CompanionOwner != null) return true;
+            int enemyId;
+            EnemyState enemy;
+            if (!plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) || enemy.floor != plugin.myFloor)
+                return true;
+            ClientEnemyStatusEffectPostfix(__instance, __0, __2);
+            return false;
         }
 
         private static void ClientEnemyStatusEffectPostfix(

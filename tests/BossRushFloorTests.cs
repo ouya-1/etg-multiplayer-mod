@@ -155,6 +155,7 @@ namespace EtgMultiplayer
         private void ClearHeroSacrifice() { }
         private void StartCoroutine(IEnumerator routine) { while (routine.MoveNext()) { } }
         private IEnumerator PrepareLocalClone(int generation, byte slot) { yield break; }
+        private void BeginLocalClone(int floor, byte selected) { }
         private const int MaxPeers = 3;
         private const string ResourcefulRatScene = "ss_resourcefulrat";
         private const int RatSolutionBytes = 6;

@@ -160,7 +160,7 @@ namespace EtgMultiplayer
             bool ignore, PixelCollider collider, bool caps, byte flags, float force) { queuedDamage = damage; }
         private void LogBoth(string text) { }
         private void ForgetShadowProjectile(Projectile projectile) { }
-        private void RetireHostProjectileReflection(Projectile projectile) { }
+        private void RetireHostProjectileReflection(Projectile projectile, bool destroyUnsettled = true) { }
         private void ForgetLocalPlayerShot(Projectile projectile) { }
         private void QueueProjectileContact(uint id, bool early) { }
         private void RetireMineFlayerTrail(uint id) { }

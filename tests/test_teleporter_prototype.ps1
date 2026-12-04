@@ -94,7 +94,8 @@ foreach ($member in $prototype.Members) {
 }
 $methodNames = @('ActiveItemEscapePrefix', 'LocalOwnerForActiveItem', 'HandleActiveItemUse', 'ExecuteAuthoritativeActiveProfile',
     'HandleActiveItemUsed', 'RememberActiveItemAnswer', 'AnswerActiveItemUse', 'BuildActiveItemUsedPacket',
-    'ActiveItemAnswerTable', 'SendActiveItemAnswerToConsumers', 'EnsureActiveItemAnswerRoom', 'ResendUnconfirmedActiveItemAnswers',
+    'ActiveItemAnswerTable', 'RetireActiveItemAnswersForRebind', 'ClearActiveItemSlotReceipts',
+    'SendActiveItemAnswerToConsumers', 'EnsureActiveItemAnswerRoom', 'ResendUnconfirmedActiveItemAnswers',
     'ActiveProfileHasSharedHalf', 'ParticipantStillHoldsSlot', 'TryPeerBySlot', 'IsActiveItemAnswerSettled',
     'HandleActiveItemAnswerConfirmation', 'MarkActiveItemRetired', 'ActiveItemRateKey', 'ActiveItemReach',
     'RejectActiveItemUse', 'ReportActiveItemUnknown', 'AnswerActiveItemDeferred', 'AnswerActiveItemIndeterminate',

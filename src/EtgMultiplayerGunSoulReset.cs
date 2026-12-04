@@ -197,9 +197,11 @@ namespace EtgMultiplayer
                 else if (complete && plan.frame.phase == 2)
                 {
                     plan.frame.phase = 3;
-                    if (plan.frame.selected != 0) playerVitals[plan.frame.selected].flags =
-                        (byte)(playerVitals[plan.frame.selected].flags & ~32);
-                    CommitCoopRevival(plan.frame.selected, GetCoopLife(plan.frame.selected).deaths, -1, hostFloorCounter);
+                    PlayerVitals selectedVitals;
+                    if (plan.frame.selected != 0 && playerVitals.TryGetValue(plan.frame.selected, out selectedVitals))
+                        selectedVitals.flags = (byte)(selectedVitals.flags & ~32);
+                    if (CoopSlotConnected(plan.frame.selected))
+                        CommitCoopRevival(plan.frame.selected, GetCoopLife(plan.frame.selected).deaths, -1, hostFloorCounter);
                     RememberGunSoulWorldPlan(plan);
                     plan.released = FinishGunSoulReset();
                     if (plan.released) plan.receipts[0] = 3;

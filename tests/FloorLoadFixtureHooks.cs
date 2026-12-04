@@ -102,6 +102,8 @@ namespace EtgMultiplayer
         private void ClearHeroSacrifice() { }
         private void StartCoroutine(System.Collections.IEnumerator routine) { while (routine.MoveNext()) { } }
         private System.Collections.IEnumerator PrepareLocalClone(int floor, byte slot) { yield break; }
+        private void BeginLocalClone(int floor, byte selected) { }
+        private void CancelLocalClone() { }
     }
 }
 #endif

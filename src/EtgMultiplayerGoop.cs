@@ -851,6 +851,7 @@ namespace EtgMultiplayer
 
         private void InstallGoopCellHooks(Harmony harmony, MethodInfo igniteCell)
         {
+            InstallGoopAuthorityHooks(harmony);
             Type manager = typeof(DeadlyDeadlyGoopManager);
             int expected = 0, installed = 0;
             // The five primitives and the six transformations already publish an area op; their
@@ -915,6 +916,29 @@ namespace EtgMultiplayer
             goopCellCaptureUnsupported = installed != expected;
             LogBoth("Goop cell capture hooks: " + installed + "/" + expected + " group(s) installed, failures="
                 + goopCellHookFailures + (goopCellCaptureUnsupported ? " (UNCOVERED)" : ""));
+        }
+
+        private void InstallGoopAuthorityHooks(Harmony harmony)
+        {
+            Type manager = typeof(DeadlyDeadlyGoopManager);
+            foreach (string name in new string[] { "AddGoopCircle", "AddGoopRing", "AddGoopLine",
+                "AddGoopRect", "RemoveGoopCircle", "IgniteGoopCircle", "FreezeGoopCircle",
+                "ElectrifyGoopCircle", "IgniteGoopLine", "FreezeGoopLine", "ElectrifyGoopLine",
+                "AddGoopPoints", "DelayedClearGoopsInRadius", "ForceClearGoopsInCell", "IgniteCell" })
+                PatchGoopCellHook(harmony, AccessTools.Method(manager, name), "GoopClientWritePrefix", null);
+            PatchGoopCellHook(harmony, AccessTools.Method(manager, "AddGoopedPosition",
+                new Type[] { typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int) }),
+                "GoopClientWritePrefix", null);
+            PatchGoopCellHook(harmony, AccessTools.Method(manager, "RemoveGoopedPosition",
+                new Type[] { typeof(IntVector2) }), "GoopClientWritePrefix", null);
+        }
+
+        [HarmonyPriority(Priority.First)]
+        public static bool GoopClientWritePrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || plugin.applyingNetworkGoop || plugin.goopNativeInstalling;
         }
 
         private bool PatchGoopCellHook(Harmony harmony, MethodBase target, string prefixName,

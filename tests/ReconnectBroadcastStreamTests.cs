@@ -32,6 +32,8 @@ namespace EtgMultiplayer
             plugin.peers.Add(peer.handle, peer);
             plugin.remotePlayers.Add(peer.assignedSlot, peer);
             plugin.pendingDrillRoomEvents.Add(new object());
+            plugin.DeathStreamReceiver().SetBase(10);
+            plugin.nextDeathConsume = 10;
             return plugin;
         }
         private byte[] Relay(uint sequence)

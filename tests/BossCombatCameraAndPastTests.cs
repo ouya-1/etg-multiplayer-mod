@@ -176,7 +176,7 @@ public sealed class HealthHaver
         LastDamageCategory = damageCategory;
     }
 }
-public sealed class PixelCollider { }
+public sealed class PixelCollider { public int MinY; }
 public sealed class Gun : Component { }
 public sealed class PlayerHandController : Component { }
 public sealed class tk2dBaseSprite : Component { public float HeightOffGround; public void UpdateZDepth() { } }
@@ -190,6 +190,7 @@ public sealed class tk2dSpriteAnimator : Component
 }
 public sealed class SpeculativeRigidbody : Component
 {
+    public readonly List<PixelCollider> PixelColliders = new List<PixelCollider>();
     public bool enabled = true;
     public bool CollideWithOthers = true;
     public bool CollideWithTileMap = true;
@@ -212,6 +213,7 @@ public sealed class BulletPastRoomController : Component
     public WarpPointHandler ExitWarp;
     public SpeculativeRigidbody AgunimFlightCollider;
     public void TriggerAgumimFloorBreak() { }
+    public void HandleFlightCollider() { }
 }
 public sealed class AIActor : Component { public RoomHandler ParentRoom; public bool IsBlackPhantom; }
 public sealed class DraGunController : Component
@@ -221,11 +223,12 @@ public sealed class DraGunController : Component
 }
 public sealed class DraGunRoomPlaceable : Component
 {
+    public const int HallHeight = 16;
     public bool DraGunKilled;
     public RoomHandler m_room;
     public DraGunController m_dragunController;
 }
-public sealed class DimensionFogController : Component { public bool enabled; public float radius, targetRadius; }
+public sealed class DimensionFogController : Component { public bool enabled; public float radius, targetRadius; public enum State { Idle } public State m_state; }
 public sealed class EndTimesNebulaController : Component
 {
     public bool m_isActive;
@@ -255,10 +258,12 @@ public sealed class Pixelator : Component
     public void FadeToBlack(float time, bool reverse) { FadeCalls++; LastFadeTime = time; LastFadeReverse = reverse; }
 }
 public sealed class dfGUIManager { public Camera RenderCamera = new Camera(); }
+public sealed class dfLabel { public dfGUIManager GetManager() { return GameUIRoot.Instance.Manager; } }
 public sealed class GameUIRoot
 {
     public static GameUIRoot Instance = new GameUIRoot();
     public dfGUIManager Manager = new dfGUIManager();
+    public readonly List<dfLabel> gunNameLabels = new List<dfLabel> { new dfLabel() };
     public readonly HashSet<string> Hidden = new HashSet<string>();
     public bool LowerPanels = true;
     public void ToggleLowerPanels(bool v, bool perm, string r) { LowerPanels = v; }
@@ -316,6 +321,7 @@ namespace EtgMultiplayer
     }
     public sealed class PastSceneVisual
     {
+        public static Shader FindLoadedShader(string name) { return new Shader(); }
         public PastSceneVisual(PastSceneWire.Frame f, ParticleSystem p, Func<string, Texture> r) { }
         public bool IsAlive() { return true; }
         public void Apply(PastSceneWire.Frame f) { }
@@ -332,12 +338,19 @@ namespace EtgMultiplayer
         private bool sessionStarted = true, hosting = true, IsClient;
         private int hostFloorCounter = 6;
         private bool pastSceneActive, pastSceneApplyingControl, pastSceneLocked, pastSceneViewAcquired;
+        private float pastSceneLastViewAt, pastSceneClientFogAt;
+        private int pastSceneDiscoverStage;
+        private Component[] pastSceneCachedFog = new Component[0];
         private bool pastSceneSavedManual, pastSceneSavedPause, pastSceneSavedVisible;
         private Vector3 pastSceneSavedPosition;
         private float pastSceneSavedZoom, pastSceneSavedCurrentZoom, pastSceneSavedFade;
         private Color pastSceneSavedFadeColor;
         private Material pastSceneSavedCorePass;
         private Camera pastSceneSavedPreCamera;
+        private bool pastSceneSavedGBuffer, pastSceneSavedFinalLayer, pastSceneSavedOcclusion, pastSceneSavedMinimap;
+        private bool pastSceneSavedUICamera, pastSceneSavedLockToRoom, pastSceneSavedTransitioning;
+        private float pastSceneSavedTubiness, pastSceneSavedBloom, pastSceneSavedSaturation, pastSceneSavedGamma;
+        private SENaturalBloomAndDirtyLens pastSceneBloom;
         private PlayerController pastScenePlayer;
         private CameraController pastSceneCamera;
         private Dungeon arkSceneDungeon;
@@ -392,6 +405,7 @@ namespace EtgMultiplayer
 
         public bool IsParallelPunchoutActive() { return false; }
         private bool BroadcastWorldPacket(byte[] packet) { publishedPackets.Add((byte[])packet.Clone()); return true; }
+        private void PublishPastSceneSample(PastSceneWire.Frame frame, bool control) { PublishPastScene(frame, control); }
         private static string BossChildPath(Transform t, Transform r) { return ""; }
         private void ReleasePastSceneBody(int id, RetiringVisualReason reason) { }
         private void ReceiveHostVictoryOutcome() { }
@@ -821,6 +835,7 @@ namespace EtgMultiplayer
             DraGunController clientDragun = new DraGunController { HasDoneIntro = false };
             dragunRoom.Draguns.Add(clientDragun);
             DraGunRoomPlaceable placeable = new DraGunRoomPlaceable { m_room = dragunRoom };
+            gm.PrimaryPlayer.specRigidbody.PixelColliders.Add(new PixelCollider { MinY = (20 + DraGunRoomPlaceable.HallHeight) * 16 + 8 });
             ClientDraGunRoomUpdatePrefix(placeable);
             Check(clientDragun.HasDoneIntro, "DraGunRoomPlaceable.Update prefix marks HasDoneIntro on client");
 

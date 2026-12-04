@@ -1,8 +1,8 @@
 # 当前项目状态
 
-当前 #2123 / Batch H1（[H1台账](review-h1-20261203.md)）与 #2124 / Batch H2（[H2台账](review-h2-20261203.md)）均从 main `c1f0a475` 独立分叉并通过复审，正合入 main（随后继续合入 H3/H4）；compat388 / wire255 / ABI5 `2026120301` 不变，待双端实机复测，未永久部署。
+当前 #2123 / H1（PR #2125）、#2124 / H2（PR #2126）、#2127 / H3（PR #2134）均已通过复审并合入 main（随后继续合入 H4）；compat388 / wire255 / ABI5 `2026120301` 不变，待双端实机复测，未永久部署。
 
-[`v0.388.8`](RELEASE-v0.388.8.md) 已发布，C388/wire255/ABI5 `2026120301`。E/F、增量 `_Rooms`、六层 MovingPlatform 与 G 已包含。`build/real-play-floorprog6-g-r11` 同机双开1–6层已有0异常/0未解门/Goop一致记录，公网和四人长局待测，未永久部署。[性能与边界](steam-stutter-audit-20261120.md)
+[`v0.388.8`](RELEASE-v0.388.8.md) 已发布，C388/wire255/ABI5 `2026120301`。E/F、增量 `_Rooms`、六层 MovingPlatform 与 G 已包含。`build/real-play-floorprog6-g-r11` 同机双开1–6层已有0异常/0未解门/Goop一致记录，公网和四人长局待测，未永久部署。[性能与边界](steam-stutter-audit-20261120.md) · [专项与基线对照](project-review-20261125.md)
 
 
 ## 检查点与发行

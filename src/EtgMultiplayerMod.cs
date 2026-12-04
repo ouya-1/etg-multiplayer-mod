@@ -6492,6 +6492,7 @@ namespace EtgMultiplayer
             ClearPlayerNames();
             ClearPickupState();
             ClearBlankTransactions();
+            ResetNpcGunActions();
             ClearActiveItemState();
             ClearBigShotgunPresentation();
             ClearInstantSlow();

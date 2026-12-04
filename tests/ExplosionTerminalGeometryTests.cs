@@ -67,7 +67,7 @@ namespace UnityEngine
         public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
         public static float Abs(float value) { return Math.Abs(value); }
     }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static int frameCount; }
     public static class Random { public static float value { get { return 0.5f; } } }
     public static class LayerMask { public static int NameToLayer(string name) { return 12; } }
 }
@@ -75,9 +75,12 @@ namespace UnityEngine
 public enum CoreDamageTypes { None }
 public class SourceSampleClock { }
 public class ProjectileReflectionReplicaState { }
+public class ProjectileReflectionObservation { }
+public class ProjectileReflectionAgunimState { }
 public class ProjectileReflectionLeaseLookup { }
 public class ProjectileReflectionMessageDelivery { }
 public class ProjectileMotionHistory { }
+public static class DrawSmoothing { public static void Clear(Projectile projectile) { } }
 public class SpeculativeRigidbody { public Vector2 UnitCenter, Velocity; }
 public class CollisionData { public Vector2 Contact, Normal; }
 public class tk2dBaseSprite { public bool FlipX, FlipY; public float HeightOffGround; }
@@ -93,7 +96,7 @@ public class ProjectileImpactVFXPool
     public bool alwaysUseMidair, suppressHitEffectsIfOffscreen, HasProjectileDeathVFX, suppressMidairDeathVfx;
     public bool midairInheritsRotation, midairInheritsFlip, midairInheritsVelocity;
     public int overrideMidairZHeight = -1;
-    public GameObject overrideMidairDeathVFX;
+    public GameObject overrideMidairDeathVFX, overrideEarlyDeathVfx;
     public readonly List<Vector3> contacts = new List<Vector3>();
     public readonly List<Vector2> normals = new List<Vector2>();
     public int deathCalls;
@@ -198,6 +201,8 @@ namespace EtgMultiplayer
         private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly byte[] perfArmsProjectileRemove = new byte[12];
+        private readonly byte[] projectileRemovePacket = new byte[12], projectileImpactPacket = new byte[28], projectileExplosionPacket = new byte[44];
+        private void BroadcastProjectilePacket(byte[] packet) { BroadcastWorldPacket(packet); }
         private long projectileUnknownRemovals;
         private int abandoned, restores, returns;
         private readonly Ledger birthGroupLedger = new Ledger();
@@ -281,9 +286,12 @@ namespace EtgMultiplayer
                 client.remoteProjectiles[id] = state;
                 client.remoteProjectileIds[projectile] = id;
                 client.remoteProjectilePresentationIds[projectile] = id;
-                client.remoteProjectilePresentation[projectile] = new RemoteProjectilePresentation {
-                    projectile = projectile, spawned = new ProjectileSpawnedTrailModifier[0],
-                    trailControllers = new ProjectileTrailRendererController[0], tiledTrails = new TrailController[0] };
+                RemoteProjectilePresentation presentation = new RemoteProjectilePresentation { projectile = projectile };
+                FieldInfo[] presFields = typeof(RemoteProjectilePresentation).GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                for (int i = 0; i < presFields.Length; i++)
+                    if (presFields[i].FieldType.IsArray && presFields[i].GetValue(presentation) == null)
+                        presFields[i].SetValue(presentation, Array.CreateInstance(presFields[i].FieldType.GetElementType(), 0));
+                client.remoteProjectilePresentation[projectile] = presentation;
             }
             else if (mode == "prepared") client.preparedProjectiles[id] = state;
             else if (mode == "pending") { state.projectile = null; client.pendingProjectiles[id] = state; }
@@ -341,7 +349,10 @@ namespace EtgMultiplayer
             else
             {
                 ObserveExplosion(projectile.explosive, Vector2.zero, null);
-                ObserveRemoteProjectileAirDeath(projectile, mode == "suppressed-air");
+                MethodInfo death = typeof(EtgMultiplayerPlugin).GetMethod("ObserveRemoteProjectileAirDeath", BindingFlags.Static | BindingFlags.NonPublic);
+                death.Invoke(null, death.GetParameters().Length == 3
+                    ? new object[] { projectile, mode == "suppressed-air", false }
+                    : new object[] { projectile, mode == "suppressed-air" });
             }
             collision.Contact = new Vector2(90, 90);
             projectile.specRigidbody.UnitCenter = new Vector2(80, 80);
@@ -547,7 +558,7 @@ namespace EtgMultiplayer
             Case("gates", Gates);
             Case("arm-b", ArmB);
             Case("compat", delegate { Check(WireProtocol.Revision == 255
-                && PluginVersion == "0." + WireProtocol.CompatibilityRevision + ".0",
+                && PluginVersion.StartsWith("0." + WireProtocol.CompatibilityRevision + "."),
                 "compatibility generation matches wire255"); });
             Console.WriteLine("EXPLOSION1007 SUMMARY cases=" + cases + " checks=" + checks + " failures=" + failures + " errors=" + crashed);
             return failures == 0 ? 0 : 1;

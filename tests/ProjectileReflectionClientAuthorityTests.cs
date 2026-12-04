@@ -1808,7 +1808,7 @@ namespace EtgMultiplayer
                 MethodInfo teardown = typeof(EtgMultiplayerPlugin).GetMethod("DestroyRemoteProjectile",
                     BindingFlags.Instance | BindingFlags.NonPublic);
                 Require(teardown != null, "The product's teardown boundary was not in this compilation.");
-                teardown.Invoke(pair.C, new object[] { replicaId, true });
+                teardown.Invoke(pair.C, new object[] { replicaId, true, (byte)0 });
                 Require(!pair.C.remoteProjectileIds.ContainsKey(replica),
                     "The product teardown did not remove the world mapping.");
                 Require(remembered.Contains(replica),

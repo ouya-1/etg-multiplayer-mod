@@ -13,6 +13,19 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        public static bool ShadowSourcedKnockbackPrefix(KnockbackDoer __instance,
+            ref ActiveKnockbackData __result)
+        {
+            if (shadowActionDepth == 0 && shadowEffectDepth == 0) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            AIActor actor = __instance != null ? __instance.aiActor : null;
+            if (plugin != null && plugin.hosting && !plugin.IsClient && shadowEffectDepth > 0
+                && actor != null && actor.healthHaver != null && !actor.healthHaver.IsDead)
+                return true;
+            __result = null;
+            return false;
+        }
+
         private const byte MsgEnemyHit = 0x20;
         private const byte MsgEnemyHitAck = 0x21;
         private const byte MsgRunStats = 0x22;

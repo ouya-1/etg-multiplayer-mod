@@ -2368,16 +2368,33 @@ namespace EtgMultiplayer
 
         private void RetireHostProjectileReflection(Projectile p)
         {
+            RetireHostProjectileReflection(p, true);
+        }
+
+        private void RetireHostProjectileReflection(Projectile p, bool destroyUnsettled)
+        {
             if (ReferenceEquals(p, null)) return;
             HostProjectileReflection entry;
             if (!hostProjectileReflections.TryGetValue(p, out entry)) return;
+            bool destroy = destroyUnsettled && HostReflectionObjectCurrent(entry)
+                && (entry.authority.Phase != ProjectileReflectionPhase.Stable
+                    || !entry.endpoint.CanSimulate || entry.endpoint.ExecutionState == TxnState.Executing);
             QuarantineUnsettledNativeReflection(entry);
+            hostProjectileReflections.Remove(p);
             entry.endpoint.Close();
             entry.authority.Retire(5u);
             entry.pendingGrant = null;
             entry.pendingGrantInvocation = null;
             entry.pendingGrantChannel = null;
-            hostProjectileReflections.Remove(p);
+            if (destroy) DestroyUnsettledHostReflection(p);
+        }
+
+        private void DestroyUnsettledHostReflection(Projectile projectile)
+        {
+            projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+            watchedProjectiles.Remove(projectile);
+            hostProjectileIds.Remove(projectile);
+            projectile.DieInAir(false, false, false, true);
         }
 
         private void ClearHostProjectileReflections()

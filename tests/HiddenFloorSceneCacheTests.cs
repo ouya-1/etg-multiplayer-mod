@@ -5,6 +5,7 @@ namespace UnityEngine
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    public struct Vector2 { }
     internal static class Time { public static float unscaledTime; }
     internal static class Resources
     {

@@ -93,6 +93,9 @@ namespace EtgMultiplayer
             Projectile sourceProjectile, AIActor wolf)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && plugin.sessionStarted && wolf != null
+                && wolf.CompanionOwner != null && wolf.CompanionOwner == GameManager.Instance.PrimaryPlayer
+                && plugin.wolfHitScope == null) return;
             if (plugin != null && plugin.IsClient && plugin.wolfHitScope != null
                 && ReferenceEquals(plugin.wolfHitScope.actor, wolf)
                 && wolf.CompanionOwner != null && wolf.CompanionOwner == GameManager.Instance.PrimaryPlayer)

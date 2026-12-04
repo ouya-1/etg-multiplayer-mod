@@ -1105,7 +1105,7 @@ namespace EtgMultiplayer
             if (Instance == null) return;
             Instance.firedShotSources.Remove(__instance);
             Instance.RetireProjectileReflectionLease(__instance);
-            Instance.RetireHostProjectileReflection(__instance);
+            Instance.RetireHostProjectileReflection(__instance, false);
             // The pool may already have moved this object to its next spawn.
             Instance.ForgetLocalPlayerShot(__instance, false);
             Instance.ForgetReusedPlayerMeshes(__instance);
@@ -1252,7 +1252,7 @@ namespace EtgMultiplayer
             if (!watchedProjectiles.Remove(projectile)) return;
             projectile.OnDestruction -= OnNetworkProjectileDestroyed;
             ForgetShadowProjectile(projectile);
-            RetireHostProjectileReflection(projectile);
+            RetireHostProjectileReflection(projectile, false);
             ForgetLocalPlayerShot(projectile);
             uint preparedId;
             if (preparedProjectileIds.TryGetValue(projectile, out preparedId))

@@ -20,6 +20,7 @@ public class PassiveItem : PickupObject { }
 public class BlankModificationItem : PassiveItem
 {
     public bool MakeBlankDealDamage;
+    public bool BlankReflectsEnemyBullets;
     public float BlankDamage;
     public float BlankDamageRadius;
     public float BlankForceMultiplier = 1f;
@@ -134,7 +135,11 @@ namespace EtgMultiplayer
             Check(revision == RevisionFor(expected), "revision reflects ordered duplicate ids");
 
             int rejected;
+            freeze.BlankReflectsEnemyBullets = true;
             BlankEffectSpec spec = ResolveBlankCapability(revision, collected, 2, out rejected);
+            Check(spec.reflectsEnemyBullets, "reflection derives from named items");
+            Check(!ResolveBlankCapability(revision, new[] { 322 }, 2, out rejected).reflectsEnemyBullets,
+                "ordinary modifier does not reflect");
             Check(spec != null && rejected == 0 && spec.itemCount == expected.Length,
                 "resolve preserves each repeated item entry");
             Check(spec != null && spec.items.Count == expected.Length

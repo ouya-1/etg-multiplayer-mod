@@ -24,7 +24,18 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private void DestroyUnsettledHostReflection(Projectile projectile)
+        {
+            projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+            watchedProjectiles.Remove(projectile);
+            hostProjectileIds.Remove(projectile);
+            projectile.Die();
+        }
         private static EtgMultiplayerPlugin Instance;
+        private sealed class GunSoulFrame { public int phase; }
+        private sealed class GunSoulPlan { public bool worldStarted; public GunSoulFrame frame = new GunSoulFrame(); }
+        private GunSoulPlan gunSoulReset;
+        private static void ForgetShadowProjectile(Projectile projectile) { }
         private bool hosting = true, IsClient, sessionStarted = true, TransportReady = true;
         private bool localSessionLeftNatively, gameOverRequested, settlementFinalized, ClientRecoveryBlocked;
         private uint sessionEpoch = 1, binding = 7;
@@ -462,8 +473,12 @@ namespace EtgMultiplayer
             Case("no-packets-still-expires", delegate {
                 Pair pair = new Pair();
                 pair.Pause();
-                Time.unscaledTime = 10.80f;
-                pair.client.TickProjectileSync(0.80f);
+                for (int i = 0; i < 205; i++)
+                {
+                    Time.unscaledTime += 0.05f;
+                    Time.frameCount++;
+                    pair.client.TickProjectileSync(0.05f);
+                }
                 Require(!pair.client.remoteProjectiles.ContainsKey(pair.id), "packet loss incorrectly bypassed TTL");
                 Require(pair.host.hostProjectiles.ContainsKey(pair.id), "fixture unexpectedly ticked host");
             });

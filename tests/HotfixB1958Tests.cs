@@ -90,7 +90,10 @@ namespace HarmonyLib
 public static class BraveTime { public static float DeltaTime = 0.05f; }
 public struct IntVector2 { public int x, y; }
 public class GameActor : Component { public string ActorName; }
-public class AIActor : GameActor { }
+public class AIActor : GameActor { public HealthHaver healthHaver = new HealthHaver(); }
+public class HealthHaver { public bool IsDead; }
+public class ActiveKnockbackData { }
+public class KnockbackDoer { public AIActor aiActor; }
 public class PlayerController : GameActor { public Vector3 unadjustedAimPoint; }
 public class Gun : Behaviour { public int PickupObjectId; }
 public class ProjectileData { public float damage = 15f, force = 10f, speed = 20f, range = 50f; }
@@ -261,6 +264,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static EtgMultiplayerPlugin Instance;
+        private bool hosting, IsClient;
+        private static int shadowActionDepth;
         private const ushort NoRemoteGun = 0xFFFF;
         private bool ShadowPlayerGunsEnabled = true;
 
@@ -297,6 +303,34 @@ namespace EtgMultiplayer
         public static int Main()
         {
             var plugin = new EtgMultiplayerPlugin();
+            Instance = plugin;
+            plugin.hosting = true;
+            Projectile hostBullet = new Projectile();
+            hostBullet.baseData.force = 12f;
+            NeutralizeShadowProjectile(hostBullet);
+            Check(hostBullet.baseData.force == 12f && hostBullet.baseData.damage == 0f, "host-shadow-retains-knockback-only");
+            plugin.IsClient = true;
+            Projectile clientBullet = new Projectile();
+            clientBullet.baseData.force = 12f;
+            NeutralizeShadowProjectile(clientBullet);
+            Check(clientBullet.baseData.force == 0f, "client-shadow-cannot-knockback");
+            plugin.IsClient = false;
+            KnockbackDoer knockback = new KnockbackDoer { aiActor = new AIActor() };
+            ActiveKnockbackData result = new ActiveKnockbackData();
+            shadowEffectDepth = 1;
+            Check(ShadowSourcedKnockbackPrefix(knockback, ref result), "host-shadow-live-enemy-knockback");
+            plugin.IsClient = true;
+            Check(!ShadowSourcedKnockbackPrefix(knockback, ref result) && result == null, "client-shadow-knockback-result-null");
+            plugin.IsClient = false;
+            knockback.aiActor.healthHaver.IsDead = true;
+            Check(!ShadowSourcedKnockbackPrefix(knockback, ref result), "dead-enemy-knockback-blocked");
+            knockback.aiActor = null;
+            Check(!ShadowSourcedKnockbackPrefix(knockback, ref result), "non-enemy-knockback-blocked");
+            shadowEffectDepth = 0;
+            shadowActionDepth = 1;
+            Check(!ShadowSourcedKnockbackPrefix(knockback, ref result), "shadow-action-without-projectile-blocked");
+            shadowActionDepth = 0;
+            Check(ShadowSourcedKnockbackPrefix(knockback, ref result), "ordinary-knockback-preserved");
 
             // 1. Cerebral Bore observer destruction isolation
             UnityEngine.Object.DestroyedObjects.Clear();

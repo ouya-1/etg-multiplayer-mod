@@ -65,6 +65,7 @@ namespace EtgMultiplayer
         private const byte BlankFlagBreaksWalls = 0x02;
         private const byte BlankFlagBreaksObjects = 0x04;
         private const byte BlankFlagRelay = 0x08;
+        private const byte BlankFlagReflectsBullets = 0x20;
         private const byte BlankAckRejected = 0;
         private const byte BlankAckAccepted = 1;
         private const byte BlankAckExecuted = 2;
@@ -380,12 +381,25 @@ namespace EtgMultiplayer
         }
 
         private readonly List<BlankRelay> blankRelays = new List<BlankRelay>();
+        private static readonly HashSet<Projectile> remoteBlankReflections = new HashSet<Projectile>();
 
         private void InstallBlankHooks(Harmony harmony)
         {
             MethodInfo additional = AccessTools.Method(typeof(SilencerInstance), "ProcessBlankModificationItemAdditionalEffects");
+            harmony.Patch(additional, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
+                "BlankAdditionalAmmoTranspiler"));
             blankAdditionalEffects = (Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>)Delegate.CreateDelegate(
                 typeof(Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>), additional);
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "HandleSilence"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionOwnerTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "DestroyBulletsInRange"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankRangeTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(StaticReferenceManager), "RemoveProjectile"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ForgetBlankReflection"));
+            harmony.Patch(AccessTools.Method(typeof(StaticReferenceManager), "ForceClearAllStaticMemory"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClearBlankReflections"));
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "TriggerSilencer"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeAttributionPrefix"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeDamageTranspiler"),
@@ -425,6 +439,98 @@ namespace EtgMultiplayer
                 yield return new CodeInstruction(OpCodes.Call,
                     AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyBlankRadialDamage"));
             }
+        }
+
+        public static IEnumerable<CodeInstruction> BlankAdditionalAmmoTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            FieldInfo ammo = AccessTools.Field(typeof(BlankModificationItem), "RegainAmmoFraction");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, ammo))
+                {
+                    CodeInstruction user = new CodeInstruction(OpCodes.Ldarg_3);
+                    user.labels.AddRange(instruction.labels);
+                    user.blocks.AddRange(instruction.blocks);
+                    yield return user;
+                    yield return new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "BlankAmmoFraction"));
+                }
+                else yield return instruction;
+            }
+        }
+
+        private static float BlankAmmoFraction(BlankModificationItem item, PlayerController user)
+        {
+            return user != null ? item.RegainAmmoFraction : 0f;
+        }
+
+        public static void BlankReflectionPrefix(SilencerInstance __instance, ref bool shouldReflectInstead)
+        {
+            if (ReferenceEquals(__instance, blankDamageSilencer) && blankDamageCapability != null)
+                shouldReflectInstead = blankDamageCapability.reflectsEnemyBullets;
+        }
+
+        public static IEnumerable<CodeInstruction> BlankReflectionOwnerTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo body = AccessTools.PropertyGetter(typeof(BraveBehaviour), "specRigidbody");
+            bool ownerLoaded = false;
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (ownerLoaded && instruction.Calls(body))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BlankReflectionShooter");
+                }
+                ownerLoaded = instruction.IsLdarg(2);
+                yield return instruction;
+            }
+        }
+
+        private static IEnumerable<CodeInstruction> BlankRangeTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo immunity = AccessTools.PropertyGetter(typeof(Projectile), "ImmuneToBlanks");
+            MethodInfo reflect = AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.Calls(immunity))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BlankSkipsProjectile");
+                }
+                else if (instruction.Calls(reflect))
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ReflectBlankProjectile");
+                yield return instruction;
+            }
+        }
+
+        private static void ReflectBlankProjectile(Projectile projectile, bool retarget, GameActor owner,
+            float speed, float scale, float damage, float spread)
+        {
+            PassiveReflectItem.ReflectBullet(projectile, retarget, owner, speed, scale, damage, spread);
+            if (owner == null && Instance != null && Instance.hosting && Instance.sessionStarted
+                && projectile.Owner == null && !projectile.collidesWithPlayer && projectile.collidesWithEnemies)
+                remoteBlankReflections.Add(projectile);
+        }
+
+        private static bool BlankSkipsProjectile(Projectile projectile)
+        {
+            return projectile.ImmuneToBlanks || (remoteBlankReflections.Count != 0 && !projectile.collidesWithPlayer && projectile.collidesWithEnemies
+                && projectile.Owner == null && remoteBlankReflections.Contains(projectile));
+        }
+
+        private static void ForgetBlankReflection(Projectile __0)
+        {
+            if (remoteBlankReflections.Count != 0) remoteBlankReflections.Remove(__0);
+        }
+
+        private static void ClearBlankReflections()
+        {
+            remoteBlankReflections.Clear();
+        }
+
+        private static SpeculativeRigidbody BlankReflectionShooter(BraveBehaviour newOwner)
+        {
+            return newOwner != null ? newOwner.specRigidbody : null;
         }
 
         private static void ApplyBlankRadialDamage(float damage, Vector3 position, float radius,
@@ -540,7 +646,8 @@ namespace EtgMultiplayer
             }
             if (IsClient)
             {
-                BeginBlankRequest(center, radius, timeAtMaxRadius, silent, breaksWalls, breaksObjects);
+                BeginBlankRequest(center, radius, timeAtMaxRadius, silent, breaksWalls, breaksObjects,
+                    localPrimary != null && localPrimary.HasActiveBonusSynergy(CustomSynergyType.ELDER_BLANK_BULLETS));
             }
             else
             {
@@ -558,7 +665,7 @@ namespace EtgMultiplayer
         // ---- client request side ----
 
         private void BeginBlankRequest(Vector2 center, float radius, float timeAtMaxRadius, bool silent,
-            bool breaksWalls, bool breaksObjects)
+            bool breaksWalls, bool breaksObjects, bool reflectsBullets = false)
         {
             uint txn = ++blankTransactionCounter;
             if (txn == 0) txn = ++blankTransactionCounter;
@@ -570,7 +677,7 @@ namespace EtgMultiplayer
             int[] capabilityIds = CollectBlankCapabilityIds(
                 capabilityGame != null ? capabilityGame.PrimaryPlayer : null, out capabilityRevision);
             byte[] packet = BuildBlankDatagram(center, radius, timeAtMaxRadius, silent, breaksWalls,
-                breaksObjects, txn, false, capabilityIds == null ? 0 : capabilityIds.Length);
+                breaksObjects, txn, false, capabilityIds == null ? 0 : capabilityIds.Length, reflectsBullets);
             WriteBlankCapability(packet, capabilityRevision, capabilityIds);
             if (capabilityIds != null && capabilityIds.Length > 0)
             {
@@ -928,7 +1035,8 @@ namespace EtgMultiplayer
         }
 
         private byte[] BuildBlankDatagram(Vector2 center, float radius, float timeAtMaxRadius, bool silent,
-            bool breaksWalls, bool breaksObjects, uint txn, bool relay, int capabilityCount = 0)
+            bool breaksWalls, bool breaksObjects, uint txn, bool relay, int capabilityCount = 0,
+            bool reflectsBullets = false)
         {
             byte[] packet = new byte[Math.Max(BlankDatagramSize, BlankCapabilityIdsOffset + capabilityCount * 4)];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
@@ -939,6 +1047,7 @@ namespace EtgMultiplayer
             if (breaksWalls) flags |= BlankFlagBreaksWalls;
             if (breaksObjects) flags |= BlankFlagBreaksObjects;
             if (relay) flags |= BlankFlagRelay;
+            if (reflectsBullets) flags |= BlankFlagReflectsBullets;
             packet[6] = flags;
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(center.x), 0, packet, 8, 4);
@@ -969,7 +1078,9 @@ namespace EtgMultiplayer
         {
             if (packet.Length < BlankCapabilityIdsOffset) return null;
             int count = packet[BlankCapabilityCountOffset];
-            if (count <= 0) return null;
+            bool reflectsBullets = (packet[6] & BlankFlagReflectsBullets) != 0;
+            if (count <= 0) return reflectsBullets
+                ? new BlankEffectSpec { sourceSlot = sourceSlot, reflectsEnemyBullets = true } : null;
             if (count > BlankCapabilitySlots)
             {
                 blankCapabilityRejected++;
@@ -987,7 +1098,9 @@ namespace EtgMultiplayer
                 blankCapabilityRejected += rejected;
                 blankCapabilityLastRefusal = "rejected=" + rejected + " of " + count;
             }
+            if (spec == null && reflectsBullets) spec = new BlankEffectSpec { sourceSlot = sourceSlot };
             if (spec == null) return null;
+            spec.reflectsEnemyBullets |= reflectsBullets;
             blankCapabilityAccepted++;
             blankCapabilityItems += spec.itemCount;
             blankCapabilityLast = spec.Describe();
@@ -1196,9 +1309,10 @@ namespace EtgMultiplayer
         internal static void ExecuteBlankEffect(Vector2 center, float radius, float timeAtMaxRadius,
             bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectSpec capability = null)
         {
+            GameObject silencerObject = null;
             try
             {
-                GameObject silencerObject = new GameObject("silencer");
+                silencerObject = new GameObject("silencer");
                 SilencerInstance silencer = silencerObject.AddComponent<SilencerInstance>();
                 GameObject vfx = null;
                 if (!silent)
@@ -1214,9 +1328,18 @@ namespace EtgMultiplayer
                 bool breakProps = authoritative && breaksObjects;
                 bool breakWalls = authoritative && breaksWalls;
                 if (!authoritative) silencer.ForceNoDamage = true;
-                if (authoritative && capability != null)
+                if (authoritative && capability != null && GameManager.HasInstance
+                    && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null
+                    && GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(center.ToIntVector2()) != null)
                     foreach (BlankModificationItem item in capability.items)
-                        blankAdditionalEffects(silencer, item, center, null);
+                    {
+                        try { blankAdditionalEffects(silencer, item, center, null); }
+                        catch (Exception exception)
+                        {
+                            EtgMultiplayerPlugin plugin = Instance;
+                            if (plugin != null) plugin.LogBoth("Blank modifier failed: " + exception.Message);
+                        }
+                    }
                 SilencerInstance previousSilencer = blankDamageSilencer;
                 BlankEffectSpec previousCapability = blankDamageCapability;
                 blankDamageSilencer = silencer;
@@ -1237,6 +1360,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
+                if (silencerObject != null) UnityEngine.Object.Destroy(silencerObject);
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin != null) plugin.LogBoth("Blank effect failed: " + e.Message);
             }
