@@ -5073,72 +5073,51 @@ namespace EtgMultiplayer
 
         private void RemoveClientMimicChestAt(AIActor mimic, int wireId = -1)
         {
-            if (mimic == null || !GameManager.HasInstance || GameManager.Instance.Dungeon == null) return;
-            if (wireId >= 0 && !cleanedClientMimicIds.Add(wireId)) return;
-            if (mimic.GetComponent<WallMimicController>() != null) return;
-            RoomHandler room = mimic.ParentRoom ?? mimic.GetAbsoluteParentRoom();
+            if (!GameManager.HasInstance || GameManager.Instance.Dungeon == null || cleanedClientMimicIds.Contains(wireId)) return;
+            if (mimic != null && mimic.GetComponent<WallMimicController>() != null) return;
+            ClientMimicSource source;
+            if (!pendingClientMimicSources.TryGetValue(wireId, out source)) return;
+            if (ClientMimicSourceCompleted(source))
+            {
+                cleanedClientMimicIds.Add(wireId);
+                pendingClientMimicSources.Remove(wireId);
+                return;
+            }
+            RoomHandler room = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(source.cell);
             if (room == null) return;
             System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> interactables = room.GetRoomInteractables();
             if (interactables == null) return;
-            bool isPedestalMimic = mimic.EnemyGuid == PedestalMimicGuid;
-            Vector2 pos = mimic.specRigidbody != null && mimic.specRigidbody.HitboxPixelCollider != null
-                ? mimic.CenterPosition
-                : (mimic.sprite != null ? mimic.sprite.WorldCenter : (Vector2)mimic.transform.position);
-            if (!isPedestalMimic)
+            if (!source.pedestal)
             {
-                Chest bestMimic = null;
-                float bestMimicDistSq = float.MaxValue;
-                Chest bestNearby = null;
-                float bestNearbyDistSq = 2.25f; // <= 1.5 tiles around spawn position
+                Chest best = null;
                 for (int i = 0; i < interactables.Count; i++)
                 {
                     Chest c = interactables[i] as Chest;
                     if (c == null || c.pickedUp || c.IsOpen || c.IsBroken) continue;
-                    float d2 = (c.sprite != null ? (c.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)c.transform.position - pos).sqrMagnitude);
-                    if (c.IsMimic && d2 < bestMimicDistSq) { bestMimicDistSq = d2; bestMimic = c; }
-                    else if (d2 < bestNearbyDistSq) { bestNearbyDistSq = d2; bestNearby = c; }
+                    if (c.MimicGuid != source.guid || ((Vector2)c.transform.position).ToIntVector2(VectorConversions.Floor) != source.cell) continue;
+                    if (best != null) return;
+                    best = c;
                 }
-                Chest best = bestMimic ?? bestNearby;
                 if (best != null)
                 {
-                    try
+                    int sourceId = EnvironmentId(EnvironmentChest, best);
+                    if (TryReplayChestMimicTransformed(sourceId, best.transform.position))
                     {
-                        if (best.specRigidbody != null && best.specRigidbody.PrimaryPixelCollider != null
-                            && GameManager.Instance.Dungeon.data != null)
-                        {
-                            IntVector2 bl = best.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
-                            IntVector2 tr = best.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
-                            for (int x = bl.x; x <= tr.x; x++)
-                                for (int y = bl.y; y <= tr.y; y++)
-                                    if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
-                                        GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
-                        }
+                        cleanedClientMimicIds.Add(wireId);
+                        pendingClientMimicSources.Remove(wireId);
                     }
-                    catch (Exception) { }
-                    try
-                    {
-                        best.pickedUp = true;
-                        room.DeregisterInteractable(best);
-                        best.DeregisterChestOnMinimap();
-                        UnityEngine.Object.Destroy(best.gameObject);
-                    }
-                    catch (Exception) { }
-                    return;
                 }
+                return;
             }
-            RewardPedestal bestPedMimic = null;
-            float bestPedDistSq = float.MaxValue;
-            RewardPedestal bestPedNearby = null;
-            float bestPedNearbySq = 2.25f;
+            RewardPedestal bestPedestal = null;
             for (int i = 0; i < interactables.Count; i++)
             {
                 RewardPedestal p = interactables[i] as RewardPedestal;
                 if (p == null || p.pickedUp) continue;
-                float d2 = (p.sprite != null ? (p.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)p.transform.position - pos).sqrMagnitude);
-                if (p.IsMimic && d2 < bestPedDistSq) { bestPedDistSq = d2; bestPedMimic = p; }
-                else if (d2 < bestPedNearbySq) { bestPedNearbySq = d2; bestPedNearby = p; }
+                if (p.MimicGuid != source.guid || ((Vector2)p.transform.position).ToIntVector2(VectorConversions.Floor) != source.cell) continue;
+                if (bestPedestal != null) return;
+                bestPedestal = p;
             }
-            RewardPedestal bestPedestal = bestPedMimic ?? bestPedNearby;
             if (bestPedestal == null) return;
             try
             {
@@ -5159,6 +5138,9 @@ namespace EtgMultiplayer
                 bestPedestal.pickedUp = true;
                 room.DeregisterInteractable(bestPedestal);
                 UnityEngine.Object.Destroy(bestPedestal.gameObject);
+                completedMimicPedestalCells.Add(source.cell);
+                cleanedClientMimicIds.Add(wireId);
+                pendingClientMimicSources.Remove(wireId);
             }
             catch (Exception) { }
         }

@@ -3565,6 +3565,8 @@ namespace EtgMultiplayer
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
             enemyStates[id] = st;
+            if (haveSpawnPosition && haveSpawnSampleSequence && spawnSampleSequence == 0)
+                RememberClientMimicSource(id, st.actor, spawnPosition);
             if (pendingDeathDescriptors.ContainsKey(id))
             {
                 st.replica.wireId = st.wireId;
@@ -5541,7 +5543,7 @@ namespace EtgMultiplayer
                         HandleClientMimicDeathCleanup(st);
                     // P3-2：无论走了哪条可视化分支，都登记一次**兜底复核**（3s 后仍在且存活 ⇒ 强制销毁）。
                     if (!streamedDeath && !HasCorpseGrace(id))
-                        replicaDiscardDeadlines[id] = Time.unscaledTime + 3f;
+                        ScheduleReplicaDiscard(st);
                     DropClientSpecialEnemyReplica(id);
                     enemyStates.Remove(id);
                 }
@@ -5613,10 +5615,9 @@ namespace EtgMultiplayer
 
         private void TickEnemyGhosts(float dt)
         {
-            // A held body's own deadline (a terminal whose descriptor never arrived inside the
-            // grace) is separate from the 3s fallback below: that one only sees states still in
-            // `enemyStates`, which a terminal no longer is, so it never fires for one.
             if (IsClient && corpseGraces.Count > 0) ExpireCorpseGraces();
+            TickReplicaDiscards();
+            TickClientMimicSources();
             if (enemyStates.Count == 0) { TickReplicaBodyParts(); return; }
             enemyTickLog++;
             if (verboseLogs && enemyTickLog % 300 == 1)
@@ -5727,31 +5728,6 @@ namespace EtgMultiplayer
             }
             // 多部件 Boss 的补件跟随（纯视觉，见 `EtgMultiplayerReplicaParts.cs`）。
             TickReplicaBodyParts();
-            // P3-2：兜底复核（只跑客户端，且只在还有到期项时遍历，分摊成本）。
-            if (IsClient && replicaDiscardDeadlines.Count > 0)
-            {
-                scratchEnemyIds.Clear();
-                foreach (KeyValuePair<int, float> pair in replicaDiscardDeadlines)
-                    if (Time.unscaledTime >= pair.Value) scratchEnemyIds.Add(pair.Key);
-                for (int i = 0; i < scratchEnemyIds.Count; i++)
-                {
-                    int doomedId = scratchEnemyIds[i];
-                    replicaDiscardDeadlines.Remove(doomedId);
-                    EnemyState doomedState;
-                    if (!enemyStates.TryGetValue(doomedId, out doomedState) || doomedState == null) continue;
-                    AIActor doomedActor = doomedState.actor;
-                    if (doomedActor == null || doomedActor.gameObject == null) continue;
-                    DropReplicaBodyPartsFor(doomedActor);
-                    DrawSmoothing.Clear(doomedActor);
-                    try
-                    {
-                        if (!SpawnManager.Despawn(doomedActor.gameObject))
-                            UnityEngine.Object.Destroy(doomedActor.gameObject);
-                    }
-                    catch (Exception) { UnityEngine.Object.Destroy(doomedActor.gameObject); }
-                    replicaDiscardFallbacks++;
-                }
-            }
             for (int i = 0; i < gone.Count; i++)
             {
                 DropReplicaBodyParts(gone[i]);
@@ -6444,7 +6420,7 @@ namespace EtgMultiplayer
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
-            cleanedClientMimicIds.Clear();
+            ClearClientMimicSources();
             ClearExitState();
             ClearMasteryAndHiddenFloorState();
             ClearRemoteTargets();
@@ -6523,7 +6499,7 @@ namespace EtgMultiplayer
             pendingEnemyPoses.Clear();
             missingEnemyIds.Clear();
             removedEnemyIds.Clear();
-            replicaDiscardDeadlines.Clear();
+            ClearReplicaDiscards();
             ClearCorpseGraces();
             // The evicted-tombstone memory is floor/session scoped as well;
             // a new floor's ids start over, so keeping the filter would reject
