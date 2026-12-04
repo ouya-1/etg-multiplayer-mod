@@ -216,6 +216,22 @@ namespace EtgMultiplayer
         public static int RunTrapIndexTests()
         {
             TestEnvironmentTrapIndex();
+#if !ENV_TRAP_BASELINE
+            NewTrapFloor();
+            var extra = new Scene();
+            var root = new GameObject { scene = extra };
+            extra.Roots.Add(root);
+            GameObject.Rooms = root;
+            var trap = SpawnTrap<BasicTrapController>(root, 720, 40f);
+            Check(FindTrap(720, new Vector2(40f, 0f)) == trap, "additional scene supplies trap");
+            var late = SpawnTrap<BasicTrapController>(root, 721, 40f);
+            FloorTrapStartedPostfix(late);
+            Check(FindTrap(721, new Vector2(40f, 0f)) == late, "new trap registered without refresh");
+            var unrelated = SpawnTrap<BasicTrapController>(new GameObject { scene = new Scene() }, 722, 40f);
+            FloorTrapStartedPostfix(unrelated);
+            Check(FindTrap(722, new Vector2(40f, 0f)) == null, "ignore unrelated scene start");
+            GameObject.Rooms = null;
+#endif
             Console.WriteLine("ENVIRONMENT-TRAP-INDEX checks=" + checks + " failures=" + failures);
             return failures;
         }

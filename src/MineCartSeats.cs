@@ -268,7 +268,7 @@ namespace EtgMultiplayer
                 if (!IsRoomPrototypePath(room, mover.Path)) continue;
                 int key = MineCartKey(cart);
                 if (key <= 0) continue;
-                if (FindMineCartHandle(key, cart.transform.position) == null) continue;   // 建索引（已核实那一条）
+                RegisterKeyedCart(cart, key);
                 int roomKey = MineCartRoomKey(room);
                 if (roomKey == 0) continue;
                 List<int> keys;

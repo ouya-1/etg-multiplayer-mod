@@ -63,13 +63,15 @@ namespace EtgMultiplayer
             refreshAt = now + RefreshSeconds;
             typed.Clear();
             components.Clear();
-            scene.GetRootGameObjects(roots);
-            for (int index = 0; index < roots.Count; index++)
+            FloorScenes scenes = new FloorScenes(current);
+            for (int pass = 0; scenes.ReadRoots(pass, roots); pass++)
             {
-                GameObject root = roots[index];
-                if (root == null) continue;
-                root.GetComponentsInChildren(true, rootComponents);
-                components.AddRange(rootComponents);
+                foreach (GameObject root in roots)
+                {
+                    if (root == null) continue;
+                    root.GetComponentsInChildren(true, rootComponents);
+                    components.AddRange(rootComponents);
+                }
             }
             rootComponents.Clear();
             roots.Clear();

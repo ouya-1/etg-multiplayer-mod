@@ -38,7 +38,7 @@ function Get-Members([string]$FilePath, [string]$ClassName, [string[]]$Names) {
 
 $envMembers = Get-Members (Join-Path $source 'EtgMultiplayerEnvironment.cs') 'EtgMultiplayerPlugin' @(
     'IsRoomOrAdjacent',
-    'FloorTrapTargets', 'TrapIndexRefreshSeconds', 'trapIndexDungeon', 'trapIndexRefreshAt', 'trapIndexRoots', 'trapIndexScratch',
+    'FloorTrapTargets', 'TrapIndexRefreshSeconds', 'trapIndexDungeon', 'trapIndexScenes', 'trapIndexRefreshAt', 'trapIndexRoots', 'trapIndexScratch',
     'cachedHangingTraps', 'cachedBasicTraps', 'cachedCrushDoors', 'cachedFlamePipes', 'cachedBraziers',
     'cachedMineCartSwitches', 'cachedAlarmMushrooms', 'RebuildTrapLookupCaches', 'FindFloorTrap', 'ApplyEnvironmentTrapRequest',
     'FloorTrapStartedPostfix', 'IndexFloorTrap', 'IsFloorTrapIdIndexed',
@@ -59,6 +59,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $exe = Join-Path $output 'Floor5PastPerfCacheTests.exe'
 $compileSources = @(
     $slicePath,
+    (Join-Path $source 'EtgMultiplayerFloorScenes.cs'),
     (Join-Path $source 'EtgMultiplayerTrapLookupCache.cs'),
     (Join-Path $source 'EtgMultiplayerPastSceneWire.cs'),
     (Join-Path $source 'EtgMultiplayerProtocol.cs'),

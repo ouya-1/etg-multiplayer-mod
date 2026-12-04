@@ -3220,6 +3220,7 @@ namespace EtgMultiplayer
 
         private const float TrapIndexRefreshSeconds = 0.5f;
         private static Dungeon trapIndexDungeon;
+        private static FloorScenes trapIndexScenes;
         private static float trapIndexRefreshAt;
         private static readonly List<GameObject> trapIndexRoots = new List<GameObject>();
         private static readonly List<BraveBehaviour> trapIndexScratch = new List<BraveBehaviour>();
@@ -3241,6 +3242,7 @@ namespace EtgMultiplayer
         private static void ClearTrapLookupCaches()
         {
             trapIndexDungeon = null;
+            trapIndexScenes = default(FloorScenes);
             trapIndexRefreshAt = 0f;
             cachedHangingTraps.Clear();
             cachedBasicTraps.Clear();
@@ -3256,11 +3258,14 @@ namespace EtgMultiplayer
             ClearTrapLookupCaches();
             trapIndexDungeon = dungeon;
             trapIndexRefreshAt = now + TrapIndexRefreshSeconds;
-            dungeon.gameObject.scene.GetRootGameObjects(trapIndexRoots);
-            foreach (GameObject root in trapIndexRoots)
+            trapIndexScenes = new FloorScenes(dungeon);
+            for (int pass = 0; trapIndexScenes.ReadRoots(pass, trapIndexRoots); pass++)
             {
-                root.GetComponentsInChildren(true, trapIndexScratch);
-                foreach (BraveBehaviour item in trapIndexScratch) IndexFloorTrap(item);
+                foreach (GameObject root in trapIndexRoots)
+                {
+                    root.GetComponentsInChildren(true, trapIndexScratch);
+                    foreach (BraveBehaviour item in trapIndexScratch) IndexFloorTrap(item);
+                }
             }
             trapIndexScratch.Clear();
             trapIndexRoots.Clear();
@@ -3269,7 +3274,7 @@ namespace EtgMultiplayer
         public static void FloorTrapStartedPostfix(BraveBehaviour __instance)
         {
             if (trapIndexDungeon != null && GameManager.HasInstance && GameManager.Instance.Dungeon == trapIndexDungeon
-                && __instance.gameObject.scene == trapIndexDungeon.gameObject.scene) IndexFloorTrap(__instance);
+                && trapIndexScenes.Contains(__instance.gameObject)) IndexFloorTrap(__instance);
         }
 
         private static void IndexFloorTrap(BraveBehaviour item)

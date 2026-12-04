@@ -23,6 +23,7 @@ namespace EtgMultiplayer
             GungeonFlags.VAMPIRE_RELEASED, GungeonFlags.SYNERGRACE_UNLOCKED
         };
         private Dungeon npcJailFsmDungeon;
+        private FloorScenes npcJailScenes;
         private readonly List<PlayMakerFSM> npcJailFsms = new List<PlayMakerFSM>();
         private readonly List<GameObject> npcJailRoots = new List<GameObject>();
         private readonly List<PlayMakerFSM> npcJailFsmScratch = new List<PlayMakerFSM>();
@@ -81,12 +82,15 @@ namespace EtgMultiplayer
             if (!refresh && npcJailFsmDungeon == dungeon) return;
             npcJailFsmDungeon = dungeon;
             npcJailFsms.Clear();
-            dungeon.gameObject.scene.GetRootGameObjects(npcJailRoots);
-            foreach (GameObject root in npcJailRoots)
+            npcJailScenes = new FloorScenes(dungeon);
+            for (int pass = 0; npcJailScenes.ReadRoots(pass, npcJailRoots); pass++)
             {
-                root.GetComponentsInChildren(true, npcJailFsmScratch);
-                foreach (PlayMakerFSM fsm in npcJailFsmScratch)
-                    if (fsm != null && IsNpcJailFsm(fsm)) npcJailFsms.Add(fsm);
+                foreach (GameObject root in npcJailRoots)
+                {
+                    root.GetComponentsInChildren(true, npcJailFsmScratch);
+                    foreach (PlayMakerFSM fsm in npcJailFsmScratch)
+                        if (fsm != null && IsNpcJailFsm(fsm)) npcJailFsms.Add(fsm);
+                }
             }
             npcJailRoots.Clear();
             npcJailFsmScratch.Clear();
@@ -95,6 +99,7 @@ namespace EtgMultiplayer
         private void ClearNpcJailFsmIndex()
         {
             npcJailFsmDungeon = null;
+            npcJailScenes = default(FloorScenes);
             npcJailFsms.Clear();
         }
 
@@ -107,7 +112,7 @@ namespace EtgMultiplayer
 
         private void TrackNpcJailFsm(PlayMakerFSM fsm)
         {
-            if (npcJailFsmDungeon != null && fsm.gameObject.scene == npcJailFsmDungeon.gameObject.scene
+            if (npcJailFsmDungeon != null && npcJailScenes.Contains(fsm.gameObject)
                 && IsNpcJailFsm(fsm) && !npcJailFsms.Contains(fsm)) npcJailFsms.Add(fsm);
         }
 

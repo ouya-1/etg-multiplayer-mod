@@ -43,6 +43,7 @@ namespace UnityEngine
     }
     public class GameObject : Object
     {
+        public static GameObject Find(string name) { return null; }
         public static int ComponentQueries;
         public Scene scene = new Scene();
         public bool activeInHierarchy = true;

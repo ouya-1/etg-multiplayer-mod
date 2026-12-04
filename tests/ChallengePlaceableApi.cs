@@ -153,14 +153,6 @@ public struct IntVector2
     }
 }
 
-public enum TrapState
-{
-    Idle,
-    Armed,
-    Active,
-    Disabled
-}
-
 public class SpriteAnimator
 {
     public bool Grounded;
@@ -206,6 +198,7 @@ public class MinorBreakable : UnityEngine.FakeComponent
 public class ProjectileTrapController : BasicTrapController { }
 public class BasicTrapController : UnityEngine.FakeComponent
 {
+    public enum State { Ready, Triggered, Active, Resetting }
     public enum TriggerMethod
     {
         Native, Timer,
@@ -217,7 +210,7 @@ public class BasicTrapController : UnityEngine.FakeComponent
         PlaceableFootprint
     }
 
-    public TrapState m_state;
+    public State m_state;
     public float m_stateTimer;
     public float m_triggerTimer;
     public float m_disabledTimer;
@@ -229,7 +222,7 @@ public class BasicTrapController : UnityEngine.FakeComponent
     public int DamageCalls;
     public SpeculativeRigidbody LastDamageBody;
 
-    public TrapState state
+    public State state
     {
         get { return m_state; }
         set { m_state = value; }
