@@ -92,6 +92,11 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(hooks, "GullDispatchedPhaseTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(BehaviorSpeculator), "Update"),
                 prefix: new HarmonyMethod(hooks.GetMethod("BossAssemblyBehaviorPrefix")));
+            foreach (Type type in new Type[] { typeof(MetalGearRatIntroDoer), typeof(MegalichIntroDoer), typeof(InfinilichIntroDoer) })
+                harmony.Patch(AccessTools.Method(type, "EndIntro"),
+                    postfix: new HarmonyMethod(hooks, "HostSpecificIntroEndPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(GenericIntroDoer), "EndSequence"),
+                postfix: new HarmonyMethod(hooks, "HostHelicopterIntroEndPostfix"));
             System.Reflection.MethodInfo heliSeekUpdate = AccessTools.Method(typeof(HelicopterSeekTargetBehavior), "Update", Type.EmptyTypes);
             if (heliSeekUpdate != null)
                 harmony.Patch(heliSeekUpdate,
@@ -342,6 +347,21 @@ namespace EtgMultiplayer
             return false;
         }
 
+        public static void HostSpecificIntroEndPostfix(ref bool ___m_isFinished)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            ___m_isFinished = true;
+        }
+
+        public static void HostHelicopterIntroEndPostfix(SpecificIntroDoer ___m_specificIntroDoer)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            HelicopterIntroDoer intro = ___m_specificIntroDoer as HelicopterIntroDoer;
+            if (intro != null) intro.m_isFinished = true;
+        }
+
         public static bool BossAssemblyBehaviorPrefix(AIActor ___m_aiActor)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -365,14 +385,7 @@ namespace EtgMultiplayer
             {
                 // #9: If a client already engaged/damaged Agunim on R&G Dept (4.5 floor)
                 // before the host walked in, do not keep the boss frozen indefinitely.
-                GenericIntroDoer genIntro = ___m_aiActor.GetComponent<GenericIntroDoer>();
-                bool genRunning = genIntro != null && genIntro.m_isRunning;
-                bool walkedIn = genIntro != null && GenericIntroWalkInField != null
-                    && (bool)GenericIntroWalkInField.GetValue(genIntro);
-                if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth()
-                    || (walkedIn && !genRunning && plugin.hostTriggeredBossIntros.Contains(___m_aiActor.GetInstanceID())))
-                    return true;
-                return false;
+                return ___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth();
             }
             return true;
         }
