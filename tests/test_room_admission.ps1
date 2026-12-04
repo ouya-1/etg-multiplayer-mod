@@ -18,12 +18,11 @@ $names = @('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs
 if (Test-Path -LiteralPath (Join-Path $project 'src/EtgMultiplayerRoomEntryScope.cs')) {
     $names += 'EtgMultiplayerRoomEntryScope.cs'
 }
-$manifest = foreach ($path in @($names | ForEach-Object { Join-Path $project "src\$_" }) +
+foreach ($path in @($names | ForEach-Object { Join-Path $project "src\$_" }) +
     @((Join-Path $PSScriptRoot 'RoomAdmissionTests.cs'), (Join-Path $PSScriptRoot 'RoomAdmissionIntegrationTests.cs'),
         (Join-Path $PSScriptRoot 'RoomEntryScopeTests.cs'), $PSCommandPath)) {
     $snapshot = Join-Path $inputDirectory (Split-Path -Leaf $path)
     Copy-Item -LiteralPath $path -Destination $snapshot
-    [pscustomobject]@{ source = $path; snapshot = $snapshot; sha256 = (Get-FileHash -LiteralPath $snapshot).Hash }
 }
 function Read-Input([string]$name) { [IO.File]::ReadAllText((Join-Path $inputDirectory $name)) }
 function Extract-Method([string]$body, [string]$name) {
@@ -62,15 +61,16 @@ if ([regex]::IsMatch((Read-Input 'EtgMultiplayerSession.cs'), '(?m)^        priv
 $pieces.Add('} }')
 $extracted = Join-Path $run 'RoomMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
-@($manifest) + @([pscustomobject]@{ source = 'extracted product methods'; snapshot = $extracted;
-    sha256 = (Get-FileHash -LiteralPath $extracted).Hash }) |
-    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $sources = @($extracted) + @(@('EtgMultiplayerRoomAdmission.cs', 'EtgMultiplayerRoomFootprintWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerRoomMusic.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerPlayout.cs', 'CoopSignalState.cs',
     'RoomAdmissionTests.cs', 'RoomAdmissionIntegrationTests.cs', 'RoomEntryScopeTests.cs') | ForEach-Object { Join-Path $inputDirectory $_ })
 if ($names -contains 'EtgMultiplayerRoomEntryScope.cs') { $sources += Join-Path $inputDirectory 'EtgMultiplayerRoomEntryScope.cs' }
 if (Test-Path -LiteralPath (Join-Path $project 'src/RoomEntrySealRules.cs')) { $sources += Join-Path $project 'src/RoomEntrySealRules.cs' }
-if (!$GameRoot) { $GameRoot = Split-Path -Parent $project }
+if (!$GameRoot) {
+    $parentGame = Split-Path -Parent $project
+    if (Test-Path -LiteralPath (Join-Path $parentGame 'BepInEx/core')) { $GameRoot = $parentGame }
+    else { $GameRoot = 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' }
+}
 $core = Join-Path $GameRoot 'BepInEx/core'
 Get-ChildItem -LiteralPath $core -Filter '*.dll' -File | Copy-Item -Destination $run
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -154,9 +154,9 @@ $mutations = @(
        Before = 'for (int i = RoomFootprintWire.Offset; i < data.Length; i++)';
        After = 'for (int i = data.Length; i < data.Length; i++)';
        Expected = 'FAIL same sample corner revision refreshes arrival freshness only' },
-    @{ Name = 'wire-accepts-tail'; File = 'EtgMultiplayerRoomFootprintWire.cs';
-       Before = 'packet.Length != Offset + Size'; After = 'packet.Length < Offset + Size';
-       Expected = 'FAIL exact wire length 88' },
+    @{ Name = 'wire-rejects-tail'; File = 'EtgMultiplayerRoomFootprintWire.cs';
+       Before = 'if (length < Offset + Size) return false;'; After = 'if (length != Offset + Size) return false;';
+       Expected = 'FAIL footprint ignores later payload 92' },
     @{ Name = 'wire-ignores-bounds'; File = 'EtgMultiplayerRoomFootprintWire.cs';
        Before = 'if (!Valid(candidate)) return false;'; After = '';
        Expected = 'FAIL malformed received bounds rejected' },
@@ -164,8 +164,8 @@ $mutations = @(
        Before = 'SealClientEnteredRoom(room, state);'; After = '';
        Expected = 'FAIL unknown delayed authoritative enemies seal own entered room once' },
     @{ Name = 'corpse-counted-as-occupied'; File = 'RoomMethods.cs';
-       Before = 'RoomHandler local = IsLivingLocalRoomOccupant(gm.PrimaryPlayer) ? visibleLocal : null;';
-       After = 'RoomHandler local = visibleLocal;';
+       Before = '? ResolveFootprintRoom(SampleRoomFootprint(gm.PrimaryPlayer), visibleLocal) : null;';
+       After = '? visibleLocal : visibleLocal;';
        Expected = 'FAIL dead local body does not retain living occupancy after survivor leaves' },
     @{ Name = 'corpse-not-prewarmed'; File = 'RoomMethods.cs';
        Before = 'awakeNetworkRooms.Add(visibleLocal);'; After = '';
@@ -301,3 +301,4 @@ foreach ($case in $wiring) { if (-not $case[0]) { throw "Wiring check failed: $(
     nativeUnityExecution = $false; passed = $true } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Write-Output "ROOM-ADMISSION-EVIDENCE $run"
+$global:LASTEXITCODE = 0

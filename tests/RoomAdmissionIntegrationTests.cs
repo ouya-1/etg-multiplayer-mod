@@ -217,12 +217,20 @@ namespace EtgMultiplayer
             Check(p.SelectNetworkEnemyTarget(actor, null) == null, "ordinary selection excludes stealthed remote");
             Four(room); peer.remoteStealthed = false; p.UpdateNetworkEnemyTarget(actor);
             Check(actor.OverrideTarget == body, "visible remote becomes authoritative target");
+            actor.specRigidbody.m_initialized = false; p.UpdateNetworkEnemyTarget(actor);
+            Check(actor.OverrideTarget == null && !p.networkEnemyTargets.ContainsKey(actor),
+                "uninitialized actor releases owned override in admitted room");
+            actor.specRigidbody.m_initialized = true; p.UpdateNetworkEnemyTarget(actor);
+            Check(actor.OverrideTarget == body, "initialized actor resumes admitted room selection");
             peer.remoteStealthed = true; p.UpdateNetworkEnemyTarget(actor);
             Check(actor.OverrideTarget == null && !p.networkEnemyTargets.ContainsKey(actor),
                 "stealth releases existing enemy override without releasing room");
             peer.remoteStealthed = false; p.UpdateNetworkEnemyTarget(actor); actor.IsGone = true;
             peer.remoteStealthed = true; p.UpdateNetworkEnemyTarget(actor);
             Check(actor.OverrideTarget == null, "temporarily gone actor cannot retain newly stealthed target");
+            peer.remoteStealthed = false; p.UpdateNetworkEnemyTarget(actor);
+            Check(actor.OverrideTarget == null && !p.networkEnemyTargets.ContainsKey(actor),
+                "temporarily gone actor cannot acquire a new visible target");
             peer.remoteStealthed = false; actor.IsGone = false;
             Fill(9, 9, room, false, false);
             body.transform.position = new Vector3(9, 9, 0); Four(other);
