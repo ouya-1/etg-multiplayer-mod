@@ -16,10 +16,14 @@ $status = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerEnemyStatus.c
 $form = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerEnemyForm.cs'))
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
+$pieces.Add([regex]::Match($status, '(?m)^        private float enemyStatusErrorLogAt;').Value)
+foreach ($name in 'EnemyStatusSendLimit', 'enemyStatusPacketScratch', 'enemyStatusRecordScratch', 'localPredictedFlashAt') {
+    $pieces.Add([regex]::Match($status, '(?m)^        private (?:static )?readonly [^;\r\n]+\b' + $name + ' = [^;]+;').Value)
+}
 foreach ($spec in @(
     @{ Body=$status; Methods=@('TickEnemyStatus', 'SendEnemyStatusPacket', 'ResetEnemyStatusState', 'ValidEnemyStatusPacket') +
         @(if ($status.Contains('ValidEnemyStatusPacketSlice(')) { 'ValidEnemyStatusPacketSlice' }) },
-    @{ Body=$form; Methods=@('FieldOf', 'ReadEnemyForm', 'ReadDisplacerVisual', 'FindBehavior', 'Scan', 'ScanGroup', 'IntOf', 'BoolOf',
+    @{ Body=$form; Methods=@('FieldOf', 'ReadEnemyForm', 'ResolveEnemyForm', 'ReadDisplacerVisual', 'FindBehavior', 'Scan', 'ScanGroup', 'IntOf', 'BoolOf',
         'go_IsGone', 'go_Collides', 'TickEnemyForm', 'FlushEnemyForm',
         'HandleEnemyForm', 'ApplyEnemyForm', 'ApplyDisplacerVisual', 'ClearEnemyForm') }
 )) {

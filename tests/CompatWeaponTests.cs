@@ -64,6 +64,8 @@ namespace EtgMultiplayer {
         GunVisualResource ResolveGunVisualByHash(ushort h,ushort s) { return null; }
         GunVisualResource ResolveProvenFormGunVisual(ushort id,ushort h,ushort s) { return null; }
         uint LocalOriginBinding() {return 3;}
+        void LogBoth(string message) { }
+        static int EffectiveGunPickupId(Gun gun) { return gun.PickupObjectId; }
         void WriteDeathPresentation(byte[] pkt,PlayerController p) { } void IngestDeathPresentation(Peer peer,byte[] pkt) { }
         byte GunStateFlags(Gun g,PlayerController p,bool secondary=false) {return 0;} byte GunPhase(Gun g,PlayerController p,bool secondary=false) {return 0;}
         byte SlashPhase(byte ph,Gun g) {return ph;} byte UpdateOperation(byte ph,Gun g,ref ushort id,ref byte last,ref float at) {return 0;}

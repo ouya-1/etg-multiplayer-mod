@@ -253,8 +253,8 @@ namespace EtgMultiplayer
             environmentIndex = new List<int>(), environmentTableIdByInstance = new List<int>(), environmentFrozenIdByInstance = new List<int>(),
             environmentMissLoggedIds = new List<int>(), environmentIndexMissingUntil = new List<int>(), minorList = new List<int>(), majorList = new List<int>(),
             breakableList = new List<int>(), tableList = new List<int>(), pendingTableFlips = new List<int>();
-        private object bossRevival, chestRevival;
-        private PlayerController bossRevivingPlayer, chestRevivingPlayer;
+        private object bossRevival, chestRevival, cookieRevival;
+        private PlayerController bossRevivingPlayer, chestRevivingPlayer, cookieRevivingPlayer;
         private static FieldInfo NativeCoopChestMode;
         private static MethodInfo NativeChestTransform;
         private readonly GameManager game = new GameManager();

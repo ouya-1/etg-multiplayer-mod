@@ -87,6 +87,10 @@ namespace UnityEngine
     }
     public class Mesh : Object
     {
+        public void GetTriangles(List<int> values, int submesh) { values.Clear(); values.AddRange(indices); }
+        public void GetVertices(List<Vector3> values) { values.Clear(); values.AddRange(positions); }
+        public void GetUVs(int channel, List<Vector2> values) { values.Clear(); values.AddRange(texcoords); }
+        public void GetColors(List<Color32> values) { values.Clear(); values.AddRange(colors); }
         public Vector3[] positions;
         public Vector2[] texcoords;
         public Color32[] colors;
@@ -119,10 +123,17 @@ public class tk2dBaseSprite : Component
     public Color color = Color.white;
 }
 public class tk2dTiledSprite : tk2dBaseSprite { }
-public class BeamController { }
+public class BeamController {
+#if MESH_STOCK_COMPAT
+    public Gun Gun;
+#endif
+}
 public partial class PlayerController { }
 public class Projectile : Component
 {
+#if MESH_STOCK_COMPAT
+    public Gun PossibleSourceGun;
+#endif
     public PlayerController Owner;
     public tk2dBaseSprite sprite;
     public BeamController beam = new BeamController();
@@ -145,6 +156,9 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const uint Magic = 0x4D475445;
+#if MESH_STOCK_COMPAT
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
+#endif
         private const byte ProtocolRevision = 231;
         private const int MaxPeers = 3;
         private const float ProjectileSnapshotInterval = 0.05f;

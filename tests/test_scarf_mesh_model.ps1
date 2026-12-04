@@ -46,7 +46,7 @@ $presentation = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerPlayerP
 $lifecycle = (Read-ProductMethod $session 'private void RemoveRemotePlayer(') + "`n" +
     (Read-ProductMethod $presentation 'private void ReleasePresentation(')
 $lifecyclePath = Join-Path $run 'ScarfLifecycleBindings.cs'
-('using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
+('using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
     "`n" + $lifecycle + "`n} }") | Set-Content -LiteralPath $lifecyclePath -Encoding utf8
 $inputs += $lifecyclePath
 

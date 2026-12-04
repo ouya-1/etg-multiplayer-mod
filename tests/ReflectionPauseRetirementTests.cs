@@ -15,8 +15,32 @@ public static class StaticReferenceManager
 #endif
 }
 
+namespace UnityEngine
+{
+    public partial struct Vector2
+    {
+        public static Vector2 Lerp(Vector2 first, Vector2 second, float amount) { return first + (second - first) * amount; }
+    }
+    public static partial class Mathf
+    {
+        public static float Abs(float value) { return Math.Abs(value); }
+#if !SWORD_ENTRY
+        public static float DeltaAngle(float current, float target)
+        {
+            float delta = Repeat(target - current, 360f);
+            return delta > 180f ? delta - 360f : delta;
+        }
+#endif
+    }
+}
+
 namespace EtgMultiplayer
 {
+    public static class DrawSmoothing
+    {
+        public static void Clear(Projectile projectile) { }
+        public static void Corrected(Projectile projectile, Vector2 expected, Vector2 target) { }
+    }
     internal static class PerfArms
     {
         internal static bool Candidate(string arm) { return false; }
@@ -473,11 +497,12 @@ namespace EtgMultiplayer
             Case("no-packets-still-expires", delegate {
                 Pair pair = new Pair();
                 pair.Pause();
-                for (int i = 0; i < 205; i++)
+                for (int frame = 0; frame < 661; frame++)
                 {
-                    Time.unscaledTime += 0.05f;
+                    Time.unscaledTime += 1f / 60f;
                     Time.frameCount++;
-                    pair.client.TickProjectileSync(0.05f);
+                    BraveTime.DeltaTime = 1f / 60f;
+                    pair.client.TickProjectileSync(1f / 60f);
                 }
                 Require(!pair.client.remoteProjectiles.ContainsKey(pair.id), "packet loss incorrectly bypassed TTL");
                 Require(pair.host.hostProjectiles.ContainsKey(pair.id), "fixture unexpectedly ticked host");

@@ -1,7 +1,8 @@
 #requires -Version 7.0
-param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [switch]$NegativeControls)
+param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [switch]$NegativeControls, [string]$SourceDirectory = '')
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (Resolve-Path -LiteralPath $SourceRoot).Path 'src'
+$src = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else {
+    Join-Path (Resolve-Path -LiteralPath $SourceRoot).Path 'src' }
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
@@ -12,6 +13,7 @@ function Get-Members([string]$file, [string[]]$names, [string]$parent = 'EtgMult
     $type = @($tree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $parent })
     foreach ($name in $names) {
         $nodes = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name) })
+        if ($nodes.Count -eq 0 -and $name -eq 'playerMeshIndices') { continue }
         if ($nodes.Count -ne 1) { throw "Expected one $parent.$name in $file" }
         $nodes[0].ToString()
     }
@@ -33,7 +35,7 @@ $members = @(
     'void Fix7Sample(Gun gunInHand,Gun secondaryInHand,ref int localPrimaryShotLatch,ref int localSecondaryShotLatch,ref bool localPrimaryShotNewEdge,ref bool localSecondaryShotNewEdge,ref ushort localOperationId,ref ushort localSecondaryOperationId,out byte state,out byte secondaryState,out byte phase,out byte secondaryPhase){Gun localPrimaryShotGun=gunInHand,localSecondaryShotGun=secondaryInHand;bool secondaryPresent=true;ushort primaryOpBefore=localOperationId,secondaryOpBefore=localSecondaryOperationId;phase=secondaryPhase=PhaseIdle;state=secondaryState=0;'+(($latches | ForEach-Object ToString) -join "`n")+'}'
     Get-Members 'EtgMultiplayerProjectiles.cs' @('NetworkProjectileReused','ProjectileMatches')
     Get-Members 'EtgMultiplayerPlayerShots.cs' @('CapturePlayerShotNative','PlayerShotSprite','DescribePlayerShot','DescribeGunShot','PlayerShotFrameMatches','TryGunShotModule','GunShotProjectileAt','ResolvePlayerShotPrefab','PlayerShotKey')
-    Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('PlayerTrailStarted','PlayerChainLightningLinkUpdated','PlayerTrailSource','DiscoverLocalPlayerMeshes','DiscoverLocalPlayerMeshesArmListReuse','CaptureLocalPlayerMesh','ResolveLocalBeamGunId','genericBeamEncodeScratch','MaxPlayerMeshVertices','ReadQuadPattern','ValidQuadPattern','PlayerMeshFrame','LocalPlayerMesh','BuildPlayerMeshPacket','WriteMeshShort','MsgPlayerMesh','PlayerMeshHeaderSize','PlayerMeshVertexSize')
+    Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('PlayerTrailStarted','PlayerChainLightningLinkUpdated','PlayerTrailSource','DiscoverLocalPlayerMeshes','playerMeshSpriteScratch','playerMeshIndices','CaptureLocalPlayerMesh','ResolveLocalBeamGunId','genericBeamEncodeScratch','MaxPlayerMeshVertices','ReadQuadPattern','ValidQuadPattern','PlayerMeshFrame','LocalPlayerMesh','BuildPlayerMeshPacket','WriteMeshShort','MsgPlayerMesh','PlayerMeshHeaderSize','PlayerMeshVertexSize')
     Get-Members 'EtgMultiplayerPerfSwitches.cs' @('DiscoverLocalPlayerMeshesListReuse')
 )
 $manifest = Get-Members 'EtgMultiplayerProjectileDescriptor.cs' @('Fingerprint','Mix','HelloSize') 'ContentManifest'
@@ -58,10 +60,12 @@ function Build-Fixture([string]$body, [string]$rules) {
 }
 try {
     Build-Fixture $projection $policy
+    $failedCases = [Collections.Generic.List[string]]::new()
     foreach ($case in 'stock','warm','replaced','mixed','compat','equip','routes','modules','reuse','isolate','c384-isolate','drive','c384-drive') {
         & $exe $case $slots
-        if ($LASTEXITCODE) { throw "Shadow-gun fixture failed: $case" }
+        if ($LASTEXITCODE) { $failedCases.Add($case) }
     }
+    if ($failedCases.Count) { throw "Shadow-gun fixture failed: $($failedCases -join ', ')" }
     if ($NegativeControls) {
         foreach ($control in @(
             @('Members','equip','pickupWireMap.ShadowGun(gunId)','PickupObjectDatabase.GetById(gunId) as Gun','equip-uses-frozen-prefab'),

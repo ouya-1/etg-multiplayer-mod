@@ -203,11 +203,12 @@ public class MinorBreakable : UnityEngine.FakeComponent
     }
 }
 
+public class ProjectileTrapController : BasicTrapController { }
 public class BasicTrapController : UnityEngine.FakeComponent
 {
     public enum TriggerMethod
     {
-        Native,
+        Native, Timer,
         Script
     }
 
@@ -216,10 +217,10 @@ public class BasicTrapController : UnityEngine.FakeComponent
         PlaceableFootprint
     }
 
-    private TrapState m_state;
-    private float m_stateTimer;
-    private float m_triggerTimer;
-    private float m_disabledTimer;
+    public TrapState m_state;
+    public float m_stateTimer;
+    public float m_triggerTimer;
+    public float m_disabledTimer;
 
     public TriggerMethod triggerMethod;
     public DamageMethod damageMethod;

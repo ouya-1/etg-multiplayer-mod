@@ -184,6 +184,7 @@ namespace EtgMultiplayer
         private void ClearBossRevival() { reconnectServices.Add("boss"); }
         private void CancelLocalClone() { }
         private void ClearChestRevival() { reconnectServices.Add("chest"); }
+        private void ClearCookieRevival() { reconnectServices.Add("cookie"); }
         private void SetCoopChestMode(bool enabled) { reconnectServices.Add("chest-mode"); }
         private void ClearHeroSacrifice() { reconnectServices.Add("hero"); }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }

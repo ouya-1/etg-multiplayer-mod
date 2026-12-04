@@ -136,7 +136,12 @@ try {
         'SeedReplicaSubclassState', 'ApplyProjectileVisual', 'IsTrapOwner', 'HandleProjectileRemove',
         'DestroyRemoteProjectile', 'WatchProjectile', 'OnNetworkProjectileDestroyed', 'NetworkProjectileReused',
         'RemoveHostProjectile', 'AbandonPreparedProjectile', 'AbandonPreparedHideState',
-        'RestorePreparedHideColliders', 'RestorePreparedHideRenderers')
+        'RestorePreparedHideColliders', 'RestorePreparedHideRenderers', 'RemoteProjectileExtrapolationLimit',
+        'InitialRemoteProjectileVelocity', 'projectileExplosionPacket', 'projectileRemovePacket', 'projectileImpactPacket')
+    if ($product.Contains('private void ReturnPreparedHideState(')) {
+        $names += 'ReturnPreparedHideState', 'preparedHidePool', 'scratchProjectileBehaviours',
+            'scratchProjectileRenderers', 'scratchProjectileColliders', 'scratchProjectileRigidbodies'
+    }
     if ($product.Contains('FieldInfo projectileTrailStoppingField')) { $names += 'projectileTrailStoppingField' }
     if ($product.Contains('private sealed class RemoteProjectileExplosion')) {
         $names += 'RemoteProjectileExplosion'
@@ -159,6 +164,11 @@ try {
         $sources[$file] = Read-Source ('src/' + $file) $BaselineRevision
     }
     $boundary = Read-Source 'tests/ProjectileCreationTests.cs' 'a638272f'
+    $boundary = $boundary.Replace('public static float unscaledTime;', 'public static float unscaledTime; public static float timeScale = 1f, unscaledDeltaTime = 1f / 60f; public static int frameCount;')
+    $boundary = $boundary.Replace('public GameObject overrideMidairDeathVFX;', 'public GameObject overrideMidairDeathVFX, overrideEarlyDeathVfx;')
+    $boundary = $boundary.Replace('private bool isStopping;', 'internal bool isStopping;')
+    $boundary = $boundary.Replace('public T GetComponent<T>() where T : class { return explosive as T; }', 'public bool IsReflectedBySword; public void GetComponentsInChildren<T>(bool inactive, List<T> result) where T : class { gameObject.GetComponentsInChildren<T>(inactive, result); } public T GetComponent<T>() where T : class { return explosive as T; }')
+    $boundary += ' namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private readonly HashSet<Projectile> firedShotSources = new HashSet<Projectile>(); private static void ForgetShadowProjectile(Projectile projectile) {} private bool BroadcastProjectilePacket(byte[] packet) { return BroadcastWorldPacket(packet); } } }'
     foreach ($name in @('Main', 'Receive', 'WatchProjectile', 'FixtureNativeDeath', 'LogBoth', 'Check', 'Require')) {
         $boundary = Replace-Member $boundary 'EtgMultiplayerPlugin' $name ''
     }
@@ -202,6 +212,11 @@ public T[] GetComponentsInChildren<T>(bool inactive = false) where T : class
     foreach (MonoBehaviour component in components)
         if (component is T) matches.Add(component as T);
     return matches.ToArray();
+}
+public void GetComponentsInChildren<T>(bool inactive, List<T> result) where T : class
+{
+    result.Clear();
+    result.AddRange(GetComponentsInChildren<T>(inactive));
 }
 '@
     $boundary = Replace-Once $boundary 'public class tk2dSpriteAnimator : MonoBehaviour { }' @'
@@ -264,7 +279,7 @@ public static bool Despawn(GameObject instance)
     }
     $spans | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'spans.json') -Encoding utf8NoBOM
     $exe = Join-Path $Out 'native-projectile-retirement.exe'
-    $compileSources = @($generatedPaths.ToArray()) + (Join-Path $PSScriptRoot 'NativeProjectileRetirementTests.cs')
+    $compileSources = @($generatedPaths.ToArray()) + (Join-Path $PSScriptRoot 'NativeProjectileRetirementTests.cs') + (Join-Path $PSScriptRoot 'H4ProjectileExternalSeams.cs')
     $generatedPaths.Add($exe)
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     & $compiler /nologo /utf8output /codepage:65001 /langversion:5 /main:NativeProjectileRetirementTests "/out:$exe" @compileSources 2>&1 |

@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'nearest-tie', 'fullrevive-drop', 'ordinary-heal-tail')][string]$NegativeControl = 'none',
+    [ValidateSet('none', 'nearest-tie', 'fullrevive-drop', 'ordinary-heal-tail', 'waiting-target', 'vulnerability')][string]$NegativeControl = 'none',
     [string]$ParserDirectory = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'multiplayer_mod\tools\sync_audit\bin\Debug\net8.0')
 )
 $ErrorActionPreference = 'Stop'
@@ -40,11 +40,15 @@ try {
             nearest-tie { 'if (distance >= nearest) continue;' }
             fullrevive-drop { 'packet[offset + 51] = (byte)life.revival;' }
             ordinary-heal-tail { 'RestoreCoopPlayer(false);' }
+            waiting-target { 'if (life.reason == LifeReasonMidRunWait || life.deaths <= 0) continue;' }
+            vulnerability { 'if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;' }
         }
         $replacement = switch ($NegativeControl) {
             nearest-tie { 'if (distance > nearest) continue;' }
             fullrevive-drop { 'packet[offset + 51] = 0;' }
             ordinary-heal-tail { 'RestoreCoopPlayer(true);' }
+            waiting-target { '' }
+            vulnerability { '' }
         }
         $text = if ($NegativeControl -eq 'fullrevive-drop') { $lifeText } else { [IO.File]::ReadAllText($cookiePath) }
         $result.mutations = ([regex]::Matches($text, [regex]::Escape($needle))).Count
@@ -127,6 +131,8 @@ try {
                     nearest-tie { 'FAIL nearest and lower-slot tie' }
                     fullrevive-drop { 'FAIL full revival survives codec' }
                     ordinary-heal-tail { 'FAIL full native tail not one-HP overwrite' }
+                    waiting-target { 'FAIL midrun waiting target excluded' }
+                    vulnerability { 'FAIL direct cookie retirement restores vulnerability' }
                 }
                 if ($child.ExitCode -ne 1 -or $result.failures -eq 0 -or -not $text.Contains($expected)) { throw 'NEGATIVE_CONTROL_NOT_BEHAVIOR_FAILURE' }
             }

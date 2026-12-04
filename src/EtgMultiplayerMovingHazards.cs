@@ -185,7 +185,7 @@ namespace EtgMultiplayer
                 MovingPathHazardEntry entry = movingPathHazards[i];
                 if (entry.mover == null || entry.body == null) continue;
                 if (!IsOccupiedMovingHazardRoom(entry.room, localRoom, data, remotePlayers)) continue;
-                int delta = PathMoverDeltaField != null ? (int)PathMoverDeltaField.GetValue(entry.mover) : 1;
+                int delta = entry.mover.m_currentIndexDelta;
                 MovingHazardNodeWait nodeWait = null;
                 bool nodeDelayed = !entry.body.PathMode && entry.mover.IsInvoking("PathToNextNode")
                     && movingHazardNodeWaits.TryGetValue(entry.mover, out nodeWait);
@@ -212,9 +212,7 @@ namespace EtgMultiplayer
                 MovingSpinHazardEntry entry = movingSpinHazards[i];
                 if (entry.spin == null || entry.spin.spinningObject == null) continue;
                 if (!IsOccupiedMovingHazardRoom(entry.room, localRoom, data, remotePlayers)) continue;
-                float rot = SpinningTrapRotationField != null
-                    ? (float)SpinningTrapRotationField.GetValue(entry.spin)
-                    : entry.spin.spinningObject.transform.eulerAngles.z;
+                float rot = entry.spin.m_rotation;
                 Vector3 pos = entry.spin.transform.position;
                 movingHazardScratch.Add(new MovingHazardWire.Record {
                     Id = entry.id,

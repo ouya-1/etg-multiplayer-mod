@@ -269,6 +269,7 @@ namespace EtgMultiplayer
         // Unprojected revival subsystems do not run in this Clone fixture.
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private bool TryBeginHeroSacrifice() { return heroEntryPending; }
         private void StopCoroutine(IEnumerator routine) { routines.Remove(routine); }
         private void Advance()

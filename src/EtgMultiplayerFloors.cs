@@ -1255,6 +1255,7 @@ namespace EtgMultiplayer
         {
             ClearBossRevival();
             ClearChestRevival();
+            ClearCookieRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             clientFloorWait = floor;

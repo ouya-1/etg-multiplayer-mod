@@ -256,7 +256,7 @@ function Read-Members([string]$Control, [string]$Relative, [string]$Text, [strin
             'HostProjectileDensityMidThreshold','HostProjectileDensityHighThreshold','HostProjectileBaseMinInterval',
             'HostProjectileMidDensityInterval','HostProjectileHighDensityInterval','HostProjectileMinCorrectionInterval',
             'HostProjectileNeedsSend','MarkHostProjectileSent','scratchSingleHostProjectile','HostProjectileKeepaliveSeconds','HostProjectileDriftUnits',
-            'PendingProjectileExpirySeconds','RemoteProjectileExpirySeconds','RemoteProjectileExtrapolationLimit',
+            'PendingProjectileExpirySeconds','RemoteProjectileExpirySeconds','RemoteProjectileExtrapolationLimit','InitialRemoteProjectileVelocity',
             'RentClientNetworkProjectile','ReturnClientNetworkProjectile','clientProjectileStatePool')
     }
     foreach ($name in $Names) {
@@ -329,6 +329,7 @@ function Write-ScalarStubs {
             if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $node.Identifier.ValueText -ceq 'ReflectionNativeTestEntry') { continue }
             $piece = $text.Substring($node.Span.Start, $node.Span.Length)
+            $piece = $piece.Replace('public static class Time {', 'public static class Time { public static float timeScale = 1f, unscaledDeltaTime = 1f / 60f; public static int frameCount;')
             if ($MeleeBlank) {
                 $piece = $piece.Replace('public struct Vector3', 'public partial struct Vector3').Replace(
                     'public sealed class tk2dSpriteAnimator', 'public sealed partial class tk2dSpriteAnimator')

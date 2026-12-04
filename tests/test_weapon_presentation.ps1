@@ -39,6 +39,7 @@ $members = @{
         'AcceptWeaponDescriptorPacket','HandleClientWeaponDescriptor','PeerForSlot',
         '?remoteWeaponDescriptorHeads','?WeaponDescriptorOriginCurrent','?SameWeaponIdentity','?SameWeaponSample',
         'BuildWeaponDescriptor','SendWeaponDescriptor','DescriptorResendSeconds','descriptorResendAt',
+        '?LogWeaponFailure','?weaponFailureLogAt',
         'WriteWeaponFooter','LocalFlatColor','GunContentHash','GunPhase','GunInHand','GunStateFlags','UpdateOperation',
         'lastLocalGunId','lastLocalGunCollection','localGunSwitches','localOperationId','?localSecondaryOperationId','lastLocalPhase',
         '?ShadowShotBit','?ShadowShotPulse','?primaryShot','gunSwitchedThisSample','localPhaseStartedAt','?lastBuiltWeaponDescriptor',

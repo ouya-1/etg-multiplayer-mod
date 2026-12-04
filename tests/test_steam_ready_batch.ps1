@@ -38,13 +38,16 @@ $methods = @(
     Members EtgMultiplayerPlayerMeshes @('ServiceLocalPlayerMesh','LocalPlayerMesh','PlayerMeshFrame','MeshWireSignature','BuildPlayerMeshPacket','WriteMeshShort',
         'MsgPlayerMesh','PlayerMeshHeaderSize','PlayerMeshVertexSize','PlayerMeshChunkVertices','MaxPlayerMeshVertices','MeshSendFramesPerTick','MaxQueuedMeshSendBytes','PendingMeshReassemblySeconds',
         'meshFramesStartedThisTick','meshQueuedSendBytes','meshChunksSent','meshQueuedFrames','meshFrameSendMsMax','meshFrameBytesMax','meshDirtyLatencyMsMax','playerMeshBytesSent')
+    Members EtgMultiplayerPlayerMeshes 'genericBeamEncodeScratch'
     Members EtgMultiplayerSession 'PeerTimeout'
 )
 # Check the real snapshot producer edges without recreating actor/projectile serialization.
 $enemy = Members EtgMultiplayerMod 'BroadcastEnemySnapshotChunk'
 $shot = Members EtgMultiplayerProjectiles 'BroadcastProjectileChunk'
-foreach ($m in $enemy,$shot) {
-    $calls = @($m.Body.Statements | Where-Object { $_.Expression.Expression.Identifier.ValueText -ceq 'BroadcastWorldPacket' })
+$shotSend = Members EtgMultiplayerProjectiles 'BroadcastProjectilePacket'
+if ($shot.ToString() -notmatch 'BroadcastProjectilePacket\(packet\)') { throw 'Missing projectile broadcast wrapper' }
+foreach ($m in $enemy,$shotSend) {
+    $calls = @($m.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.Identifier.ValueText -ceq 'BroadcastWorldPacket' })
     if ($calls.Count -ne 1) { throw "Missing broadcast from $($m.Identifier)" }
 }
 $slices = 'using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($methods -join "`n") + '}}'
@@ -62,9 +65,20 @@ $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 function Tree([string]$text) { $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)) }
 Tree $slices
 if ($Control -ne 'Baseline') { Tree (Source 'EtgMultiplayerEnemyTransmogrifyWire') }
-foreach ($name in 'Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream','WorkScheduler','ProjectileWire','GunSoulResetWire') {
+foreach ($name in 'Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream','WorkScheduler','ProjectileWire','GunSoulResetWire','PacketSlice') {
     Tree (Source "EtgMultiplayer$name")
 }
+$beamSyntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source 'EtgMultiplayerCompatBeamRelay')).GetRoot()
+$beamParts = foreach ($node in $beamSyntax.DescendantNodes()) {
+    if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax] -and
+        $node.Identifier.ValueText -in @('CompatBeamVertex','CompatBeamMeshHeader','CompatBeamMeshWire')) { $node.ToFullString() }
+    if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $node.Identifier.ValueText -ceq 'CompatBeamMeshCodec') {
+        'internal static class CompatBeamMeshCodec {'
+        $node.Members | Where-Object { $_.Identifier.ValueText -cne 'TryDecodeHeader' } | ForEach-Object ToFullString
+        '}'
+    }
+}
+Tree ('using System; using System.Runtime.InteropServices; namespace EtgMultiplayer {' + ($beamParts -join "`n") + '}')
 Tree ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'steam-sockets/FakeBridgeExports.cs')))
 Tree ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SendBoundaryTests.cs')).Replace('internal sealed class Peer','internal sealed partial class Peer'))
 $prefix = if ($Control -eq 'Baseline') { "#define BEFORE_BATCH`n" } else { '' }

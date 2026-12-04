@@ -52,6 +52,15 @@ try {
         $revision = if ($control -eq 'baseline') { $BaselineRevision } else { '' }
         $members = [Collections.Generic.List[string]]::new()
         $protocol = [Collections.Generic.List[string]]::new()
+        $meshText = Read-Source 'src/EtgMultiplayerPlayerMeshes.cs' $revision
+        $requests['src/EtgMultiplayerPlayerMeshes.cs'] = @('CaptureLocalPlayerMesh', 'ResolvePlayerMeshSprite',
+            'ReadQuadPattern', 'ValidQuadPattern', 'MaxPlayerMeshVertices')
+        if ($meshText.Contains('playerMeshIndices')) { $requests['src/EtgMultiplayerPlayerMeshes.cs'] += 'playerMeshIndices' }
+        $mapped = $meshText.Contains('ResolveLocalBeamGunId')
+        if ($mapped) {
+            $requests['src/EtgMultiplayerPlayerMeshes.cs'] += 'ResolveLocalBeamGunId'
+            $requests['src/EtgMultiplayerWeapons.cs'] = @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun')
+        } else { $requests.Remove('src/EtgMultiplayerWeapons.cs') }
         foreach ($relative in $requests.Keys) {
             $source = Read-Source $relative $revision
             $syntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot()
@@ -79,6 +88,9 @@ try {
             ($members -join "`n") + "`n} public static class WireProtocol {`n" + ($protocol -join "`n") + "`n} }",
             [Text.UTF8Encoding]::new($false))
         $sources = @($slice, (Join-Path $PSScriptRoot 'PlayerShotVariantCatalogTests.cs'))
+        if ($mapped) {
+            $sources += (Join-Path $PSScriptRoot 'MeshStockCatalogBoundary.cs'), (Join-Path $project 'src/EtgMultiplayerCompatBeamRelay.cs')
+        }
         foreach ($name in @('EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerProjectileTemplateKey.cs',
             'EtgMultiplayerProjectileTemplateCache.cs')) {
             $path = Join-Path $run "$control-$name"
@@ -92,6 +104,7 @@ try {
         $compilerArguments = @('/noconfig', '/nologo', '/utf8output', '/langversion:5',
             '/r:System.dll', '/r:System.Core.dll', "/out:$executable")
         if ($control -eq 'candidate' -or $ownerlessControl) { $compilerArguments += '/define:LINK_MESH_1131' }
+        if ($mapped) { $compilerArguments += '/define:MAPPED_GUNS' }
         $compilerArguments += $sources
         & $compiler @compilerArguments 2>&1 |
             Set-Content -LiteralPath (Join-Path $run "$control-compile.log") -Encoding utf8

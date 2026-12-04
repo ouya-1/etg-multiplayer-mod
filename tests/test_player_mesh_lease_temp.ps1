@@ -92,7 +92,10 @@ function Write-MeshSlice([string]$text, [string]$path, [bool]$ownerLease) {
     $regions = @(
         (Get-Region $text '        private const byte MsgPlayerMesh = ' '        private void InstallPlayerMeshHooks('),
         (Get-Region $text '        private static void WriteMeshShort(' '        private tk2dBaseSprite ResolvePlayerMeshSprite('),
-        (Get-Region $text '        private static bool ValidQuadPattern(' '        private void ApplyPlayerMeshVisual('),
+        $(if ($text.Contains('private sealed class UnityGenericBeamRenderSink')) {
+            (Get-Region $text '        private static bool ValidQuadPattern(' '        private sealed class GenericBeamVisualHandle') + "`n" +
+            (Get-Region $text '        private CompatBeamMeshReceiver EnsureGenericBeamReceiver(' '        private void ApplyPlayerMeshVisual(')
+        } else { Get-Region $text '        private static bool ValidQuadPattern(' '        private void ApplyPlayerMeshVisual(' }),
         (Get-Region $text '        private void ForgetLocalPlayerMesh(' '        private void ForgetReusedPlayerMeshes('),
         (Get-Region $text $endMarker '        private void ClearPlayerMeshState(')
     )
@@ -153,6 +156,10 @@ try {
         $slice = if ($control -eq 'candidate') { $candidateSlice } else { $negativeSlice }
         $ownerLease = if ($control -eq 'candidate') { $candidateOwnerLease } else { $negativeOwnerLease }
         $sources = @($slice, $result.fixture, (Join-Path $PSScriptRoot 'NonBatchMeshTransport.cs'))
+        if ($control -eq 'candidate') {
+            $sources += @((Join-Path $source 'src/EtgMultiplayerPacketSlice.cs'), (Join-Path $source 'src/EtgMultiplayerCompatBeamRelay.cs'),
+                (Join-Path $PSScriptRoot 'MeshStockCatalogBoundary.cs'), (Join-Path $PSScriptRoot 'MeshLeaseCompatBoundary.cs'))
+        }
         if ($ownerLease) {
             if ($control -eq 'candidate') { $leaseText = [IO.File]::ReadAllText((Join-Path $source 'src/EtgMultiplayerPlayerShotLease.cs')) }
             else {
@@ -165,7 +172,8 @@ try {
             Write-OwnerSlice $leaseText $leaseSlice
             $sources += @($leaseSlice, (Join-Path $PSScriptRoot 'PlayerMeshLeaseOwnerBoundary.cs'))
         }
-        $compile = Invoke-Captured "$control-compile" $compiler ($common + @("-out:$exe") + $sources)
+        $defines = @(if ($control -eq 'candidate') { '/define:MESH_STOCK_COMPAT' })
+        $compile = Invoke-Captured "$control-compile" $compiler ($common + $defines + @("-out:$exe") + $sources)
         if ($compile.timedOut -or $compile.exitCode -ne 0) { throw "$control COMPILE_BLOCKED (not valid negative behavior evidence)" }
         $test = Invoke-Captured "$control-test" $exe @()
         $result[$control] = $test

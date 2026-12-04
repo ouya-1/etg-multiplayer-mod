@@ -9,12 +9,11 @@ if (Test-Path -LiteralPath $reviewOutput) { throw 'Output directory must be fres
 $null = New-Item -ItemType Directory -Path $reviewOutput
 $reviewApiPath = Join-Path $reviewOutput 'Review6ChallengePlaceableApi.cs'
 $reviewApi = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ChallengePlaceableApi.cs') -Raw
-$reviewApi = $reviewApi.Replace('Native,', 'Native, Timer,')
-$reviewApi += "`npublic class ProjectileTrapController : BasicTrapController { }`n"
 Set-Content -LiteralPath $reviewApiPath -Value $reviewApi -Encoding utf8
 $reviewSources = @(
     (Join-Path $ProductRoot 'src/EtgMultiplayerChallengePlaceables.cs'),
     (Join-Path $ProductRoot 'src/EtgMultiplayerChallengePlaceableWire.cs'),
+    (Join-Path $ProductRoot 'src/EtgMultiplayerPacketSlice.cs'),
     $reviewApiPath,
     (Join-Path $PSScriptRoot 'ChallengePlaceableTests.cs'),
     (Join-Path $PSScriptRoot 'Review6WorldPlaceableTickTests.cs')

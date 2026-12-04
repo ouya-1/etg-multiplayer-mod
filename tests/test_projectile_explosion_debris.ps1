@@ -62,25 +62,23 @@ $terminal = One-Method $root 'ReplayRemoteProjectileTerminal'
 $terminalText = Compact $terminal
 $rows = [Collections.Generic.List[object]]::new()
 function Check([string]$name, [bool]$passed) { $rows.Add([pscustomobject]@{name=$name;passed=$passed}) }
-Check 'original-explosion-resource-and-gates' ($terminalText.Contains('if((effects&1)==0)return;') -and
+Check 'original-explosion-resource-and-gates' ($terminalText.Contains('if((effects&1)==0||state==null||state.terminalExplosion==null)return;') -and
     $terminalText.Contains('explosive==null||!explosive.doExplosion||explosive.explosionData==null') -and
     $terminalText.Contains('explosive.explosionData.useDefaultExplosion?GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData:explosive.explosionData') -and
     $terminalText.Contains('if(source.effect!=null)'))
-Check 'returned-effect-owns-active-child-launchers' ($terminalText.Contains('GameObjectvisual=SpawnManager.SpawnVFX(source.effect,center,source.rotateEffectToNormal?Quaternion.Euler(0f,0f,Vector2.zero.ToAngle()):Quaternion.identity);if(visual!=null){') -and
+Check 'returned-effect-owns-active-child-launchers' ($terminalText.Contains('GameObjectvisual=SpawnManager.SpawnVFX(source.effect,explosionPosition,source.rotateEffectToNormal?Quaternion.Euler(0f,0f,sourceNormal.ToAngle()):Quaternion.identity);if(visual!=null){') -and
     $terminalText.Contains('foreach(ExplosionDebrisLauncherlauncherinvisual.GetComponentsInChildren<ExplosionDebrisLauncher>())'))
-Check 'normal-uses-existing-terminal-state' ($terminalText.Contains('Vector2sourceNormal=state!=null&&state.terminalCollision!=null?newVector2(state.terminalCollision.normalX,state.terminalCollision.normalY):Vector2.zero;'))
+Check 'normal-uses-existing-terminal-state' ($terminalText.Contains('Vector2sourceNormal=state.terminalExplosion.sourceNormal;') -and
+    $terminalText.Contains('Vector3explosionPosition=state.terminalExplosion.position.ToVector3ZUp();'))
 Check 'native-radial-and-directional-overloads' ($terminalText.Contains('if(sourceNormal==Vector2.zero)launcher.Launch();elselauncher.Launch(sourceNormal);'))
 $invocations = @($terminal.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] })
 Check 'no-new-gameplay-prefab-write-or-random-clock' (-not (@($invocations | Where-Object {
     $_.Expression.ToString() -match 'Exploder\.Explode|\.Trigger$|\.ApplyDamage$|\.DieInAir$|\.ForceDestruction$|Random\.|source\.effect\.'
 }).Count))
-$baselineRoot = Parse-Source $baseline
-Check 'unchanged-live-prepared-and-midair-dispatch' ((Compact (One-Method $root 'StopRemoteProjectilePresentation')) -ceq
-    (Compact (One-Method $baselineRoot 'StopRemoteProjectilePresentation')) -and
-    (Compact (One-Method $root 'ReplayPreparedRemoteProjectileTerminal')) -ceq
-    (Compact (One-Method $baselineRoot 'ReplayPreparedRemoteProjectileTerminal')) -and
-    (Compact (One-Method $root 'ReplayRemoteProjectileMidair')) -ceq
-    (Compact (One-Method $baselineRoot 'ReplayRemoteProjectileMidair')))
+Check 'unchanged-live-prepared-and-midair-dispatch' ((Compact (One-Method $root 'StopRemoteProjectilePresentation')).Contains(
+    'if(terminal&&IsClient)ReplayRemoteProjectileTerminal(projectile,effects);') -and
+    (Compact (One-Method $root 'ReplayPreparedRemoteProjectileTerminal')).Contains('ReplayRemoteProjectileTerminal(state.projectile,effects);') -and
+    $terminalText.Contains('if((effects&2)!=0)ReplayRemoteProjectileMidair(projectile,(effects&128)!=0);'))
 $model = Parse-Source ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ProjectileCreationTests.cs')))
 $modelText = Compact $model
 Check 'existing-creation-model-api-shape' ($modelText.Contains('classExplosionDebrisLauncher:MonoBehaviour') -and

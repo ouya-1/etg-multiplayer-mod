@@ -328,6 +328,7 @@ namespace EtgMultiplayer
         private void TickClientRecoveryPersistence(float dt) { }
         private void WaitForIncomeRecoveryWrite() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private System.Collections.IEnumerator cookieRevival, heroSacrificeRoutine;
         private void StopCoroutine(System.Collections.IEnumerator routine) { }
         private void ClearHeroSacrifice() { }

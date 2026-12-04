@@ -120,14 +120,14 @@ try {
     $writer = Member $weapons 'EtgMultiplayerPlugin' 'WriteWeaponFooter'
     $reader = Member $weapons 'EtgMultiplayerPlugin' 'IngestWeaponFooter'
     $pieces.Add('private void WriteLifeOrbFooterFixture(byte[] pkt, Gun gunInHand, byte phase, ref byte lastPhase, ref float started) { ushort gunId = (ushort)gunInHand.PickupObjectId; int spriteId = 0; ushort angle = 0; byte state = 0; byte phaseFlags = UpdateOperation(phase, gunInHand, ref localOperationId, ref lastPhase, ref started);')
-    foreach ($prefix in @('phaseFlags |= DrainGunVfxEvents(', 'Array.Copy(BitConverter.GetBytes(gunId),',
-        'Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(spriteId,', 'Array.Copy(BitConverter.GetBytes(angle),',
+    foreach ($prefix in @('phaseFlags |= DrainGunVfxEvents(', 'ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 1, gunId);',
+        'ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 3, (ushort)Mathf.Clamp(spriteId,', 'ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 5, angle);',
         'pkt[WeaponFooterOffset + 7] =', 'pkt[WeaponPhaseOffset] =',
-        'Array.Copy(BitConverter.GetBytes(localOperationId), 0, pkt, WeaponPhaseOffset + 1,',
+        'ProjectileWire.WriteUInt16(pkt, WeaponPhaseOffset + 1, localOperationId);',
         'pkt[WeaponPhaseOffset + 3] =')) { $pieces.Add((Statement $writer $prefix)) }
     $pieces.Add('}')
     $pieces.Add('private void ReadLifeOrbFooterFixture(Peer peer, byte[] data) {')
-    foreach ($prefix in @('peer.remoteGunId = BitConverter.', 'peer.remoteGunSprite =', 'peer.remoteGunAngle =',
+    foreach ($prefix in @('peer.remoteGunId = FromWireGunId(BitConverter.', 'peer.remoteGunSprite =', 'peer.remoteGunAngle =',
         'peer.remoteGunState =', 'peer.remotePhase =', 'peer.remoteOperationId =', 'peer.remoteOperationFlags =')) {
         $pieces.Add((Statement $reader $prefix))
     }
@@ -148,6 +148,7 @@ try {
     $copies = [ordered]@{
         'LifeOrbGunModifier.cs' = $result.nativeSource
         'LifeOrbReleaseTests.cs' = Join-Path $PSScriptRoot 'LifeOrbReleaseTests.cs'
+        'EtgMultiplayerProjectileWire.cs' = Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'
     }
     foreach ($name in @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll')) {
         $copies[$name] = Join-Path $CoreDirectory $name
@@ -164,7 +165,7 @@ try {
     $compilerArguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize+',
         '/main:LifeOrbReleaseTests', "/out:$exe", "/r:$(Join-Path $frameworkDirectory 'System.dll')",
         "/r:$(Join-Path $frameworkDirectory 'System.Core.dll')", "/r:$(Join-Path $Out '0Harmony.dll')",
-        $generated, (Join-Path $Out 'LifeOrbGunModifier.cs'), (Join-Path $Out 'LifeOrbReleaseTests.cs'))
+        $generated, (Join-Path $Out 'LifeOrbGunModifier.cs'), (Join-Path $Out 'LifeOrbReleaseTests.cs'), (Join-Path $Out 'EtgMultiplayerProjectileWire.cs'))
     & $compiler @compilerArguments 2>&1 |
         Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compileExit = $LASTEXITCODE

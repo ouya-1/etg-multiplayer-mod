@@ -74,11 +74,12 @@ namespace EtgMultiplayer
         private void CloseFileLog(string message) { }
         private long packetsIn, packetsOut;
         private static class Log { public static void LogInfo(string message) { } }
-        private static class Application { public static event Action logMessageReceived; }
+        private static class Application { public static event Action logMessageReceived; public static event Action onBeforeRender; }
         private static class OwnedAudioEmitter { public static void DestroyPools(object first, object second) { } }
         private static class DrawSmoothing { public static void ClearAll() { } }
         private void RecoveryChallengeSceneLoaded() { }
         private void CaptureNativeFloorError() { }
+        private void AllocBeforeRenderProbe() { }
         private void AllocRecorderFlush(string reason) { }
         private void CloseCrestConversation(object conversation) { }
         private void TickNpcResponses(bool ending) { }

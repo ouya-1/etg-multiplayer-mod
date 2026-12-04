@@ -29,6 +29,7 @@ namespace UnityEngine
     }
     public class Component
     {
+        public GameObject gameObject = new GameObject();
         public Transform transform;
         public T GetComponent<T>() where T : class
         { return transform == null ? null : transform.GetComponent<T>(); }
@@ -36,9 +37,12 @@ namespace UnityEngine
     public class MonoBehaviour : Component
     {
         public bool enabled = true;
+        public int GetInstanceID() { return 1; }
+        public void GetComponentsInChildren<T>(bool includeInactive, List<T> result) where T : class { result.Clear(); }
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class { return new T[0]; }
     }
     public class Renderer : MonoBehaviour { }
+    public class GameObject { public bool activeInHierarchy = true; }
     public static class Time { public static float unscaledTime; }
 }
 namespace Dungeonator
@@ -83,6 +87,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        public bool sessionStarted;
+        public void OnEnemyEnabled(AIActor actor) { }
         private void InstallBossLightHooks(HarmonyLib.Harmony harmony) { }
         private void InstallHelicopterSnowHooks(HarmonyLib.Harmony harmony) { }
         internal static void ReleaseNativeQuarantineObstacles(NativeEnemyQuarantine quarantine) { }

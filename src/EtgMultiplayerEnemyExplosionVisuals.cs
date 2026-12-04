@@ -193,6 +193,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || !CanCreateEnemyDummies() || room == null
                 || room.area.basePosition.x != frame.RoomX || room.area.basePosition.y != frame.RoomY)
             { explosionExpired++; return; }
+            if (pendingExplosionVisuals.Count >= 256) { explosionExpired++; return; }
             pendingExplosionVisuals.Set(frame.Sequence, new PendingExplosionVisual { frame = frame,
                 room = room, receivedAt = Time.unscaledTime, age = age * 0.001f });
         }
@@ -203,7 +204,8 @@ namespace EtgMultiplayer
             Dungeonator.RoomHandler room = IsClient && sessionStarted && CanCreateEnemyDummies() && player != null
                 ? player.CurrentRoom : null;
             KeyValuePair<uint, PendingExplosionVisual> queued;
-            while (pendingExplosionVisuals.TryPeek(out queued))
+            int remaining = 16;
+            while (remaining-- > 0 && pendingExplosionVisuals.TryPeek(out queued))
             {
                 pendingExplosionVisuals.Remove(queued.Key);
                 PendingExplosionVisual visual = queued.Value;

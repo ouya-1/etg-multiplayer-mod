@@ -28,8 +28,20 @@ namespace UnityEngine
     {
         public Transform transform;
         public bool enabled = true;
+        private static int nextId;
+        private readonly int instanceId = ++nextId;
+        public int rendererScans, blockerScans, arrayScans;
+        public int GetInstanceID() { return instanceId; }
+        public void GetComponentsInChildren<T>(bool includeInactive, List<T> result) where T : class
+        {
+            if (!includeInactive) throw new Exception("inactive quarantine children omitted");
+            if (typeof(T) == typeof(Renderer)) rendererScans++;
+            if (typeof(T) == typeof(PlacedBlockerConfigurable)) blockerScans++;
+            result.Clear(); transform.Collect(result);
+        }
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
         {
+            arrayScans++;
             if (!includeInactive) throw new Exception("inactive quarantine children omitted");
             List<T> result = new List<T>(); transform.Collect(result); return result.ToArray();
         }
@@ -98,8 +110,50 @@ public static class NativeEnemyObstacleTests
     { if (EtgMultiplayerPlugin.NativeQuarantineBlockerPrefix(blocker)) blocker.ConfigureOnPlacement(room); }
     private static PlacedBlockerConfigurable Blocker(Transform root)
     { PlacedBlockerConfigurable blocker = new PlacedBlockerConfigurable(); root.Add(blocker); return blocker; }
+    private static void Tick(NativeEnemyQuarantine quarantine)
+    { typeof(NativeEnemyQuarantine).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(quarantine, null); }
+    private static void ScanSchedule()
+    {
+        Time.unscaledTime = 20f;
+        Transform root = new Transform();
+        NativeEnemyQuarantine first = new NativeEnemyQuarantine(); root.Add(first);
+        Renderer renderer = new Renderer(); root.Add(renderer);
+        first.Suppress();
+        Check(!renderer.enabled && first.rendererScans == 1 && first.blockerScans == 1, "first suppression scans immediately");
+        for (int frame = 0; frame < 4; frame++) { renderer.enabled = true; Tick(first); }
+        Check(!renderer.enabled && first.rendererScans == 1 && first.blockerScans == 1, "warmup hides without repeated subtree scans");
+        NativeEnemyQuarantine second = new NativeEnemyQuarantine(); new Transform().Add(second); second.Suppress();
+        float firstAt = (float)typeof(NativeEnemyQuarantine).GetField("refreshAt", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(first);
+        float secondAt = (float)typeof(NativeEnemyQuarantine).GetField("refreshAt", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(second);
+        Check(firstAt != secondAt && firstAt >= 20.5f && secondAt < 21f, "recurring scans stagger by instance identity");
+        Time.unscaledTime = Math.Min(firstAt, secondAt); Tick(first); Tick(second);
+        Check(first.rendererScans + second.rendererScans == 3, "only one phase scans on first recurring deadline");
+        Time.unscaledTime = 22f; Tick(first); Tick(second);
+        Check(first.blockerScans == 1 && second.blockerScans == 1, "recurring renderer refresh never rescans obstacles");
+        firstAt = (float)typeof(NativeEnemyQuarantine).GetField("refreshAt", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(first);
+        secondAt = (float)typeof(NativeEnemyQuarantine).GetField("refreshAt", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(second);
+        Check(firstAt != secondAt, "stalled frames preserve recurring scan phases");
+        Renderer added = new Renderer(); root.Child().Add(added);
+        PlacedBlockerConfigurable blocker = Blocker(root.Child());
+        RoomHandler room = new RoomHandler(); blocker.Cells = new List<OccupiedCells> { new OccupiedCells(room) };
+        typeof(NativeEnemyQuarantine).GetMethod("OnTransformChildrenChanged", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(first, null);
+        Tick(first);
+        Check(!added.enabled && blocker.Cells == null && first.blockerScans == 2, "hierarchy change immediately suppresses new renderers and obstacles");
+        Check(first.arrayScans == 0 && second.arrayScans == 0, "quarantine scans use reusable buffers");
+        Action lateUpdate = (Action)Delegate.CreateDelegate(typeof(Action), first,
+            typeof(NativeEnemyQuarantine).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic));
+        Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+            typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+        for (int iteration = 0; iteration < 64; iteration++) { Time.unscaledTime += 1f; lateUpdate(); }
+        long before = allocated();
+        for (int iteration = 0; iteration < 4096; iteration++) { Time.unscaledTime += 1f; lateUpdate(); }
+        long bytes = allocated() - before;
+        Check(bytes == 0, "recurring quarantine scan allocates zero bytes");
+        Console.WriteLine("ALLOC quarantine iterations=4096 bytes=" + bytes);
+    }
     public static int Main()
     {
+        ScanSchedule();
         RoomHandler original = new RoomHandler(), moved = new RoomHandler();
         Transform root = new Transform();
         NativeEnemyQuarantine quarantine = new NativeEnemyQuarantine();

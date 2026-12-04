@@ -24,6 +24,7 @@ function Get-ProductPath($file) {
     [IO.File]::WriteAllText($path,($old -join "`n"))
  }; return $path
 }
+if (!$Pr05Baseline) { $requests['EtgMultiplayerWeapons.cs'] += ' LogWeaponFailure weaponFailureLogAt' }
 $members=foreach($file in $requests.Keys){
  $wanted=$requests[$file].Split(' '); $root=Read-Syntax (Get-ProductPath $file)
  $plugin=$root.DescendantNodes()|Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'}
@@ -39,8 +40,12 @@ if ($pulse) {
     $protocol=$syntax | Where-Object {$_.Identifier.ValueText -ceq 'WireProtocol' -and $_.Members}
     $fields=$protocol.Members | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and ($_.Declaration.Variables.Identifier.ValueText -match '^(Offset\w+|EnvelopeSize|Magic|MsgWorldEnvelope|ScopeFloor|ReservedMustBeZero)$')}
     $write=($syntax | Where-Object {$_.Identifier.ValueText -ceq 'WriteInto' -and $_.Parent.Identifier.ValueText -ceq 'EnvelopeCodec'}).ToString()
+    $cache = $syntax | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Parent.Identifier.ValueText -ceq 'EnvelopeCodec' -and
+        ($_.Declaration.Variables.Identifier.ValueText -ccontains 'cachedWireSessionId' -or
+            $_.Declaration.Variables.Identifier.ValueText -ccontains 'wireSessionIdBytes') }
     $envelope=Join-Path $out 'PoseEnvelope.cs'
-    [IO.File]::WriteAllText($envelope,"using System; namespace EtgMultiplayer {static class WireProtocol {"+(($fields|ForEach-Object ToString) -join "`n")+"} static class EnvelopeCodec {$write}}")
+    [IO.File]::WriteAllText($envelope,"using System; namespace EtgMultiplayer {static class WireProtocol {"+(($fields|ForEach-Object ToString) -join "`n")+"} static class EnvelopeCodec {"+(($cache|ForEach-Object ToString) -join "`n")+"$write}}")
 }
 $projection=Join-Path $out 'WeaponPackets.cs'
 [IO.File]::WriteAllText($projection,"using System; using System.Collections.Generic; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"+($members -join "`n")+'} }')

@@ -338,6 +338,7 @@ namespace EtgMultiplayer
         private PlayerController chestRevivingPlayer, bossRevivingPlayer;
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private IEnumerator cookieRevival;
         private int coopProtectedPlayerId = 1;
         private bool coopSavedPreventDamage, coopSavedCollisions, settlementPending, settlementFinalized;

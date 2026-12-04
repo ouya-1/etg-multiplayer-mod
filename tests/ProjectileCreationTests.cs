@@ -20,6 +20,8 @@ namespace UnityEngine
 {
     public struct Vector2
     {
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 Lerp(Vector2 start, Vector2 end, float amount) { return start + (end - start) * amount; }
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public static Vector2 zero { get { return new Vector2(); } }
@@ -89,6 +91,15 @@ namespace UnityEngine
         public readonly MonoBehaviour preDisabled = new MonoBehaviour { enabled = false };
         public GameObject() { transform.gameObject = this; }
         public T GetComponent<T>() where T : class { return (projectile as T) ?? (braveBehaviour as T); }
+        public void GetComponentsInChildren<T>(bool inactive, List<T> result) where T : class
+        {
+            result.Clear();
+            if (typeof(T) == typeof(MonoBehaviour))
+            {
+                result.Add(projectile as T); result.Add(projectile.specRigidbody as T);
+                result.Add(projectile.sprite as T); result.Add(other as T); result.Add(preDisabled as T);
+            }
+        }
         public T[] GetComponentsInChildren<T>(bool inactive = false) where T : class
         {
             if (typeof(T) == typeof(ExplosionDebrisLauncher)) return (T[])(object)debrisLaunchers;
@@ -115,7 +126,7 @@ namespace UnityEngine
             foreach (Transform child in value.transform.children.Values) child.gameObject.SetLayerRecursively(layer);
         }
     }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static float unscaledDeltaTime = 1f / 60f, timeScale = 1f; public static int frameCount; }
     public static class Mathf
     {
         public const float Deg2Rad = 0.0174532924f;
@@ -198,7 +209,7 @@ public static class BraveUtility
 }
 public sealed class ProjectileImpactVFXPool
 {
-    public GameObject overrideMidairDeathVFX;
+    public GameObject overrideMidairDeathVFX, overrideEarlyDeathVfx;
     public bool suppressHitEffectsIfOffscreen, alwaysUseMidair, suppressMidairDeathVfx, midairInheritsRotation, midairInheritsFlip, midairInheritsVelocity, HasProjectileDeathVFX;
     public int overrideMidairZHeight = -1;
     public int midairCalls, deathCalls;
@@ -254,6 +265,7 @@ public sealed class ProjectileData { public float damage, range, speed; }
 public sealed class BulletScriptSettings { public bool preventPooling; }
 public class Projectile : MonoBehaviour
 {
+    public bool IsReflectedBySword;
     public bool SuppressHitEffects;
     public readonly Transform transform = new Transform();
     public readonly GameObject gameObject;
@@ -312,6 +324,14 @@ public class Projectile : MonoBehaviour
         if (typeof(T) == typeof(TrailController))
             return tiledTrail == null ? new T[0] : new[] { tiledTrail as T };
         return gameObject.GetComponentsInChildren<T>(inactive);
+    }
+    public void GetComponentsInChildren<T>(bool inactive, List<T> result) where T : class
+    {
+        result.Clear();
+        if (typeof(T) == typeof(ProjectileSpawnedTrailModifier)) { if (spawnedTrail != null) result.Add(spawnedTrail as T); }
+        else if (typeof(T) == typeof(ProjectileTrailRendererController)) { if (trailController != null) result.Add(trailController as T); }
+        else if (typeof(T) == typeof(TrailController)) { if (tiledTrail != null) result.Add(tiledTrail as T); }
+        else gameObject.GetComponentsInChildren<T>(inactive, result);
     }
     public T GetComponent<T>() where T : class { return explosive as T; }
     public void BecomeBlackBullet() { IsBlackBullet = true; }
@@ -591,13 +611,14 @@ namespace EtgMultiplayer
         // 观察器是产品私有成员；夹具桩在类外，用这个同一 partial 类内的缝隙按原生顺序调用。
         public static void FixtureNativeDeath(Projectile projectile, bool suppressInAirEffects)
         {
-            ObserveRemoteProjectileAirDeath(projectile, suppressInAirEffects);
+            ObserveRemoteProjectileAirDeath(projectile, suppressInAirEffects, false);
             ObserveRemoteProjectileDestruction(projectile);
         }
 
         private bool BroadcastWorldPacket(byte[] packet)
         { Projectile.retireOrder.Add("send"); sent.Add(packet); return true; }
         private void RetireHostProjectileReflection(Projectile projectile) { }
+        private bool BroadcastProjectilePacket(byte[] packet) { return BroadcastWorldPacket(packet); }
         private const uint Magic = 0x4554474du;
         private const byte MsgProjectileRemove = 0x31;
         private static class PerfArms { public static bool Candidate(string name) { return false; } }
@@ -662,6 +683,12 @@ namespace EtgMultiplayer
         {
             return (int)typeof(FrameWorkGovernor).GetField("depth",
                 BindingFlags.Instance | BindingFlags.NonPublic).GetValue(workGovernor);
+        }
+        private void SpendProjectileMinimum()
+        {
+            for (int index = 0; index < FrameWorkGovernor.ProjectileCreateMinimumPerFrame; index++)
+                Require(workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile, System.Diagnostics.Stopwatch.Milliseconds),
+                    "minimum creation allowance unavailable in a fresh frame");
         }
         private NetworkProjectile State(uint id, ushort template = 1)
         {
@@ -767,6 +794,7 @@ namespace EtgMultiplayer
             Check("shared-budget-exhausted-before-create", delegate {
                 EtgMultiplayerPlugin p = Fresh();
                 p.Begin();
+                p.SpendProjectileMinimum();
                 System.Diagnostics.Stopwatch.Advance(5);
                 Require(!p.CreateRemoteProjectile(p.State(1)) && SpawnManager.spawned.Count == 0,
                     "creation started after the shared burst budget was spent");
@@ -775,6 +803,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin p = Fresh();
                 p.enemyStates.Clear();
                 p.Begin();
+                p.SpendProjectileMinimum();
                 System.Diagnostics.Stopwatch.Advance(5);
                 Require(!p.CreateRemoteProjectile(p.State(1)) && p.deadOwnerBulletSpawns == 0,
                     "budget deferral inflated the ownerless spawn counter");
@@ -786,6 +815,7 @@ namespace EtgMultiplayer
                 p.remoteProjectiles[1] = old;
                 p.remoteProjectileIds[old.projectile] = 1;
                 p.Begin();
+                p.SpendProjectileMinimum();
                 System.Diagnostics.Stopwatch.Advance(5);
                 Require(!p.CreateRemoteProjectile(p.State(1)) && ReferenceEquals(p.remoteProjectiles[1], old) &&
                     UnityEngine.Object.destroyed == 0, "refused replacement destroyed the existing replica");
@@ -793,6 +823,7 @@ namespace EtgMultiplayer
             Check("next-frame-rearms-but-closed-frame-refuses", delegate {
                 EtgMultiplayerPlugin p = Fresh();
                 p.Begin();
+                p.SpendProjectileMinimum();
                 System.Diagnostics.Stopwatch.Advance(5);
                 Require(!p.CreateRemoteProjectile(p.State(1)), "spent frame granted creation");
                 p.End();
@@ -817,6 +848,9 @@ namespace EtgMultiplayer
                 SpawnManager.costMs = 6;
                 for (uint id = 1; id <= 12; id++) p.pendingProjectiles[id] = p.State(id);
                 p.Begin();
+                for (int index = 1; index < FrameWorkGovernor.ProjectileCreateMinimumPerFrame; index++)
+                    Require(p.workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile, System.Diagnostics.Stopwatch.Milliseconds),
+                        "minimum creation allowance unavailable before final native operation");
                 p.TickRemoteProjectiles();
                 Require(SpawnManager.spawned.Count == 1 && p.pendingProjectiles.Count == 11,
                     "more native work started after one indivisible overrun");
@@ -878,6 +912,7 @@ namespace EtgMultiplayer
                     "native replica trail did not spawn exact prefab smoke");
                 p.TickRemoteProjectilePresentation(projectile, 1f);
                 Require(SpawnManager.vfx.Count == 1, "product tick invented a second smoke");
+                state.terminalExplosion = new RemoteProjectileExplosion { position = projectile.transform.position };
                 p.StopRemoteProjectilePresentation(projectile, true, 7);
                 Require(SpawnManager.vfx.Count == 2 && ReferenceEquals(SpawnManager.vfx[1], blast),
                     "terminal explosion VFX not replayed exactly once without an override midair prefab");
@@ -909,6 +944,7 @@ namespace EtgMultiplayer
                 p.Begin(); NetworkProjectile state = p.State(1);
                 Require(p.CreateRemoteProjectile(state), "explosion replica not created");
                 state.terminalCollision = new RemoteProjectileCollision { x = 2, y = 3, normalX = 0, normalY = -1 };
+                state.terminalExplosion = new RemoteProjectileExplosion { position = new Vector2(2, 3), sourceNormal = new Vector2(0, -1) };
                 p.StopRemoteProjectilePresentation(state.projectile, true, 1);
                 Require(SpawnManager.vfx.Count == 1 && ReferenceEquals(SpawnManager.vfx[0], visual), "explosion visual duplicated");
                 Require(launcher.directedCalls == 1 && launcher.radialCalls == 0 && launcher.normal == new Vector2(0, -1)
@@ -928,6 +964,7 @@ namespace EtgMultiplayer
                 var launcher = new ExplosionDebrisLauncher(); visual.debrisLaunchers = new[] { launcher };
                 p.prefab.explosive = new ExplosiveModifier { explosionData = new ExplosionData { effect = visual } };
                 p.Begin(); NetworkProjectile state = p.State(1); Require(p.CreateRemoteProjectile(state), "radial replica not created");
+                state.terminalExplosion = new RemoteProjectileExplosion { position = state.position };
                 p.StopRemoteProjectilePresentation(state.projectile, true, 1);
                 Require(launcher.radialCalls == 1 && launcher.directedCalls == 0 && AkSoundEngine.calls == 0
                     && SpawnManager.vfx.Count == 1, "radial or default sound gate incorrect");
@@ -938,6 +975,7 @@ namespace EtgMultiplayer
                 SpawnManager.vfxFactory = delegate(GameObject source) { return null; };
                 p.prefab.explosive = new ExplosiveModifier { explosionData = new ExplosionData { effect = authored, playDefaultSFX = true } };
                 p.Begin(); NetworkProjectile state = p.State(1); Require(p.CreateRemoteProjectile(state), "null visual replica not created");
+                state.terminalExplosion = new RemoteProjectileExplosion { position = state.position };
                 p.StopRemoteProjectilePresentation(state.projectile, true, 1);
                 Require(AkSoundEngine.calls == 0 && launcher.radialCalls == 0 && launcher.directedCalls == 0
                     && Exploder.calls == 0, "missing visual created tail effects");
@@ -996,7 +1034,7 @@ namespace EtgMultiplayer
                 Projectile host = new Projectile();
                 host.hitEffects = new ProjectileImpactVFXPool { overrideMidairDeathVFX = new GameObject() };
                 p.hostProjectiles[93] = p.State(93); p.hostProjectiles[93].projectile = host; p.hostProjectileIds[host] = 93;
-                EtgMultiplayerPlugin.ObserveRemoteProjectileAirDeath(host, false);
+                EtgMultiplayerPlugin.ObserveRemoteProjectileAirDeath(host, false, false);
                 p.RemoveHostProjectile(93);
                 byte[] wire = p.sent[p.sent.Count - 1];
                 Require(wire.Length == 12 && wire[7] == 2, "air death did not reach the remove packet before destruction");

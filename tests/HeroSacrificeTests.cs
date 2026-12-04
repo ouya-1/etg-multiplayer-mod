@@ -363,6 +363,7 @@ namespace EtgMultiplayer
         private PlayerController bossRevivingPlayer;
         private IEnumerator bossRevival;
         private void ClearBossRevival() { }
+        private void ClearCookieRevival() { }
         private IEnumerator RunBossRevival(PlayerController player) { yield break; }
         private void SetCoopChestMode(bool enabled) { coopChestMode = enabled; }
         private void UpdateCoopChestMode() { }

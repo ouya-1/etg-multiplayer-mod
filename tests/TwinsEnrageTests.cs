@@ -9,6 +9,8 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = 255;
         private sealed class EnemyState { public AIActor actor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private bool HasLiveBosses { get { return enemyStates.Count != 0; } }
+        private Dictionary<int, EnemyState> hostBossCandidates { get { return enemyStates; } }
         private readonly HashSet<int> tombstones = new HashSet<int>();
         private readonly List<byte[]> packets = new List<byte[]>();
         private bool IsClient;

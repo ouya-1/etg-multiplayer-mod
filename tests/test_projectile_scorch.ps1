@@ -71,7 +71,7 @@ $midair = One-Method $root 'ReplayRemoteProjectileMidair'
 $prepared = One-Method $root 'ReplayPreparedRemoteProjectileTerminal'
 $rows = [Collections.Generic.List[object]]::new()
 function Check([string]$name, [bool]$passed) { $rows.Add([pscustomobject]@{name=$name;passed=$passed}) }
-Check 'original-explosion-resource-and-gates' ($terminalText.Contains('if((effects&1)==0)return;') -and
+Check 'original-explosion-resource-and-gates' ($terminalText.Contains('if((effects&1)==0||state==null||state.terminalExplosion==null)return;') -and
     $terminalText.Contains('explosive==null||!explosive.doExplosion||explosive.explosionData==null') -and
     $terminalText.Contains('explosive.explosionData.useDefaultExplosion?GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData:explosive.explosionData') -and
     $terminalText.Contains('if(source.effect!=null)'))
@@ -82,7 +82,7 @@ $visualScopes = @($effectScopes | ForEach-Object { $_.Statement.Statements } | W
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and (Compact $_.Condition) -ceq 'visual!=null'
 })
 $visualDeclarations = @($effectScopes | ForEach-Object { $_.Statement.Statements } | Where-Object {
-    (Compact $_) -ceq 'GameObjectvisual=SpawnManager.SpawnVFX(source.effect,center,source.rotateEffectToNormal?Quaternion.Euler(0f,0f,Vector2.zero.ToAngle()):Quaternion.identity);'
+    (Compact $_) -ceq 'GameObjectvisual=SpawnManager.SpawnVFX(source.effect,explosionPosition,source.rotateEffectToNormal?Quaternion.Euler(0f,0f,sourceNormal.ToAngle()):Quaternion.identity);'
 })
 $scorchDeclarations = @($visualScopes | ForEach-Object { $_.Statement.Statements } | Where-Object {
     (Compact $_) -ceq 'Transformscorch=visual.transform.Find("scorch");'

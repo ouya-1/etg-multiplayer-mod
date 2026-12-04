@@ -7,8 +7,6 @@ foreach ($file in @('src/EtgMultiplayerNativeEnemyObstacles.cs','src/EtgMultipla
     'src/EtgMultiplayerMod.cs','tests/NativeEnemyObstacleTests.cs','tests/test_native_enemy_obstacles.ps1','tests/RealPlayProbe.cs')) {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $inputs
 }
-Get-ChildItem -LiteralPath $inputs -File | Get-FileHash | ConvertTo-Json |
-    Set-Content -LiteralPath (Join-Path $run 'inputs.json') -Encoding utf8
 $source = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerNativeEnemyObstacles.cs'))
 $quarantine = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerNativeEnemyQuarantine.cs'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -45,12 +43,23 @@ foreach ($m in $mutants) {
 $call = 'EtgMultiplayerPlugin.ReleaseNativeQuarantineObstacles(this);'
 if (-not $quarantine.Contains($call)) { throw 'Missing cleanup anchor' }
 Invoke-Case cleanup-unwired $source $quarantine.Replace($call, '') 'FAIL preexisting entries removed from original registered rooms'
+$scheduleMutants = @(
+    @('same-phase', '(GetInstanceID() & 15)', '0', 'FAIL recurring scans stagger by instance identity'),
+    @('repeat-obstacles', 'else if (Time.unscaledTime >= refreshAt)', 'else if (true)', 'FAIL warmup hides without repeated subtree scans'),
+    @('array-scans', 'GetComponentsInChildren<Renderer>(true, renderers);', 'renderers.Clear(); renderers.AddRange(GetComponentsInChildren<Renderer>(true));', 'FAIL quarantine scans use reusable buffers'),
+    @('miss-hierarchy', 'scanRequired = true; }', 'scanRequired = false; }', 'FAIL hierarchy change immediately suppresses new renderers and obstacles')
+)
+foreach ($mutation in $scheduleMutants) {
+    if (-not $quarantine.Contains($mutation[1])) { throw "Missing mutation anchor $($mutation[0])" }
+    Invoke-Case $mutation[0] $source $quarantine.Replace($mutation[1], $mutation[2]) $mutation[3]
+    Write-Host "MUTATION-REJECTED $($mutation[0])"
+}
 $mod = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerMod.cs'))
 $probe = [IO.File]::ReadAllText((Join-Path $inputs 'RealPlayProbe.cs'))
 if (-not $mod.Contains('InstallNativeEnemyObstacleHooks(h);') -or -not $probe.Contains('"NativeQuarantineBlockerPrefix", true)')) {
     throw 'Missing installation/audit wiring'
 }
-@{ passed=$true; checks=15; mutationCount=7; nativeUnityExecution=$false;
+@{ passed=$true; checks=24; mutationCount=11; nativeUnityExecution=$false;
     experience='Offline lifecycle only; FPS, network, stutter and stability not measured.' } | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Get-Content -LiteralPath (Join-Path $run 'baseline.log')

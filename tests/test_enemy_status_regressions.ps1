@@ -18,6 +18,7 @@ function Read-Product([string]$name) {
     [IO.File]::ReadAllText((Join-Path $SourceDirectory $name))
 }
 $status = Read-Product 'EtgMultiplayerEnemyStatus.cs'
+$pluginStatus = $status.Substring($status.IndexOf('    public partial class EtgMultiplayerPlugin'))
 $visual = Read-Product 'EtgMultiplayerEnemyVisuals.cs'
 if (!$BaselineRevision -and $status.Contains('private void DropEnemyFlash(')) {
     $mod = Read-Product 'EtgMultiplayerMod.cs'
@@ -30,7 +31,8 @@ if (!$BaselineRevision -and $status.Contains('private void DropEnemyFlash(')) {
 }
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
-foreach ($match in [regex]::Matches($status, '(?ms)^        private (?:static readonly|readonly|const) [^;]+;|^        private (?:float|bool|long|int|uint) [^;\r\n(]+;|^        private sealed class \w+\s*\{.*?^        \}')) { $pieces.Add($match.Value) }
+foreach ($match in [regex]::Matches($pluginStatus, '(?ms)^        private (?:static readonly|readonly|const) [^;]+;|^        private (?:float|bool|long|int|uint) [^;\r\n(]+;|^        private (?:sealed class|struct) \w+\s*\{.*?^        \}')) { $pieces.Add($match.Value) }
+$pieces.Add([regex]::Match($status, '(?ms)^        private static bool AddEnemyFlashSurface\([^)]*\).*?^        \}').Value)
 if ($status.Contains('ValidEnemyStatusPacketSlice(')) {
     $pieces.Add([regex]::Match($status, '(?ms)^        private static bool ValidEnemyStatusPacketSlice\([^)]*\).*?^        \}').Value)
 }
@@ -49,6 +51,9 @@ $registration = [regex]::Matches($visual, '(?ms)^                if \(actor.heal
 if ($registration.Count -gt 1) { throw 'BODY_REGISTRATION_NOT_UNIQUE' }
 $pieces.Add('private void RegisterStatusBodiesForTest(AIActor actor) {' + $(if ($registration.Count) { $registration[0].Value } else { '' }) + '}')
 $pieces.Add('} ')
+foreach ($helper in 'OwnedPresentationMaterial', 'ScopedPresentationTint') {
+    $pieces.Add([regex]::Match($status, '(?ms)^    internal sealed class ' + $helper + '\b.*?^    \}').Value)
+}
 if ($IndependentFlashChecks) {
     $capture = @()
     foreach ($name in @('NoteEnemyFlash', 'EnemyIdOfInstance', 'EnemyFlashPrefix', 'ApplyEnemyFlashToBossChild')) {
@@ -107,6 +112,7 @@ $executable = Join-Path $run 'Status1288.exe'
 $entry = if ($IndependentFlashChecks) { 'EtgMultiplayer.EnemyIndependentFlashEntry' } elseif ($AllocationChecks) { 'EtgMultiplayer.EnemyStatusAllocationEntry' } else { 'EtgMultiplayer.EnemyStatusRegressionEntry' }
 [string[]]$extraSources = if ($IndependentFlashChecks) { @(Join-Path $PSScriptRoot 'EnemyIndependentFlashTests.cs') } elseif ($AllocationChecks) { @(Join-Path $PSScriptRoot 'EnemyStatusAllocationTests.cs') } else { @() }
 if ($status.Contains('ValidEnemyStatusPacketSlice(')) { $extraSources += Join-Path $SourceDirectory 'EtgMultiplayerPacketSlice.cs' }
+$extraSources += Join-Path $PSScriptRoot 'fixtures/PresentationPropertyBlockStub.cs'
 $fixturePath = Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs'
 if ($IndependentFlashChecks) {
     if (!$NativeRoot) { throw 'NATIVE_ROOT_REQUIRED_FOR_REGISTRATION_METHOD' }

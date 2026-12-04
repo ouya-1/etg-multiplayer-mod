@@ -57,6 +57,7 @@ $playerMeshes = Get-SourceText 'EtgMultiplayerPlayerMeshes.cs'
 $usePacketSlice = $playerMeshes.Contains('IsCompletePlayerMeshSlice(')
 if ($playerMeshes.Contains('playerMeshSpriteScratch')) { $meshMembers += 'playerMeshSpriteScratch' }
 else { $meshMembers += @('perfArmsSpriteScratch','DiscoverLocalPlayerMeshesArmListReuse') }
+if ($playerMeshes.Contains('playerMeshIndices')) { $meshMembers += 'playerMeshIndices' }
 if ($usePacketSlice) { $meshMembers += 'IsCompletePlayerMeshSlice' }
 if (-not $isBaseline) {
     $meshMembers += @(

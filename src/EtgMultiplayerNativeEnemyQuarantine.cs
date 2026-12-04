@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -8,34 +9,35 @@ namespace EtgMultiplayer
     {
         // Displacement OnEnemyEnabled applied; placement configuration undoes it (#343).
         public Vector3 ExileOffset;
-        private Renderer[] renderers;
+        private readonly List<Renderer> renderers = new List<Renderer>();
         private float refreshAt;
-        private int warmupFrames = 4;
+        private bool scanRequired = true;
 
         public void Suppress()
         {
             EtgMultiplayerPlugin.ReleaseNativeQuarantineObstacles(this);
-            renderers = GetComponentsInChildren<Renderer>(true);
-            refreshAt = Time.unscaledTime + 0.5f;
+            GetComponentsInChildren<Renderer>(true, renderers);
+            scanRequired = false;
+            refreshAt = Time.unscaledTime + 0.5f + (GetInstanceID() & 15) * (0.5f / 16f);
             HideRenderers();
         }
 
-        private void OnTransformChildrenChanged() { renderers = null; }
+        private void OnTransformChildrenChanged() { scanRequired = true; }
 
         private void LateUpdate()
         {
-            if (warmupFrames > 0 || renderers == null || Time.unscaledTime >= refreshAt)
+            if (scanRequired) Suppress();
+            else if (Time.unscaledTime >= refreshAt)
             {
-                if (warmupFrames > 0) warmupFrames--;
-                Suppress();
+                GetComponentsInChildren<Renderer>(true, renderers);
+                refreshAt = Time.unscaledTime + 0.5f + (GetInstanceID() & 15) * (0.5f / 16f);
             }
-            else HideRenderers();
+            HideRenderers();
         }
 
         private void HideRenderers()
         {
-            if (renderers == null) return;
-            for (int i = 0; i < renderers.Length; i++)
+            for (int i = 0; i < renderers.Count; i++)
                 if (renderers[i] != null && renderers[i].enabled) renderers[i].enabled = false;
         }
     }

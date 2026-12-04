@@ -285,6 +285,7 @@ namespace EtgMultiplayer
         private float enemyStatusPendingTimer;
         private float enemyStatusRefreshTimer;
         private float enemyStatusTimer;
+        private float enemyStatusErrorLogAt;
         // 上一拍是否还有敌人带着状态在身：决定这一拍用 10 Hz 还是 30 Hz（见 `TickEnemyStatus`）。
         private bool enemyStatusActive;
         private long enemyStatusSent, enemyStatusReceived, enemyStatusApplied, enemyStatusCleared;
@@ -440,9 +441,9 @@ namespace EtgMultiplayer
             byte[] packet = enemyStatusRecordScratch;
             int count = 0;
             bool sawStatus = false;
-            try
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
-                foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+                try
                 {
                     AIActor actor = kv.Value.actor;
                     if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
@@ -491,15 +492,22 @@ namespace EtgMultiplayer
                     ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusSequence);
                     ProjectileWire.WriteUInt32(packet, off + 12, unchecked((uint)flashCollider));
                     count++;
-                    if (count >= EnemyStatusSendLimit)
+                }
+                catch (Exception error)
+                {
+                    if (Time.unscaledTime >= enemyStatusErrorLogAt)
                     {
-                        SendEnemyStatusPacket(packet, count);
-                        count = 0;
+                        enemyStatusErrorLogAt = Time.unscaledTime + 5f;
+                        LogBoth("enemy status sample failed id=" + kv.Key.ToString() + ": " + error.Message);
                     }
                 }
-                if (count > 0) SendEnemyStatusPacket(packet, count);
+                if (count >= EnemyStatusSendLimit)
+                {
+                    SendEnemyStatusPacket(packet, count);
+                    count = 0;
+                }
             }
-            catch (Exception) { }
+            if (count > 0) SendEnemyStatusPacket(packet, count);
             // 下一拍用哪个间隔：这一拍只要还有敌人带着状态（或正在闪），就继续快采。
             enemyStatusActive = sawStatus;
         }
@@ -1310,6 +1318,7 @@ namespace EtgMultiplayer
         // 楼层/会话级清理：待定记录和"上次发过的样本"都不该跟着进新楼层。
         private void ResetEnemyStatusState()
         {
+            enemyStatusErrorLogAt = 0f;
             enemyStatusPending.Clear();
             enemyStatusPendingTimer = 0f;
             enemyStatusLastSent.Clear();

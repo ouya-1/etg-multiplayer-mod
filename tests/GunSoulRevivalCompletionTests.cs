@@ -312,6 +312,7 @@ namespace EtgMultiplayer
         private FixtureHybridTransport hybridHostTransport;
         private object activeTransport;
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ResetLobbyReadiness() { }
