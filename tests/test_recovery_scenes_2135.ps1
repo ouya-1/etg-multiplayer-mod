@@ -3,7 +3,7 @@ param(
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$FloorScenesSource = (Join-Path $SourceDirectory 'src/EtgMultiplayerFloorScenes.cs'),
     [string]$Baseline = 'f7915040',
-    [ValidateSet('none', 'main-only', 'stale-scenes', 'per-target-find')][string]$NegativeControl = 'none',
+    [ValidateSet('none', 'main-only', 'stale-scenes', 'per-target-find', 'read-roots-no-clear')][string]$NegativeControl = 'none',
     [string]$OutputDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -90,6 +90,10 @@ switch ($NegativeControl) {
     'per-target-find' {
         $cache = $cache.Replace('if (recoverySceneDungeon != dungeon)', 'if (true)')
         $expectedFailure = 'FAIL steady cache has no Find or allocation'
+    }
+    'read-roots-no-clear' {
+        $shared = $shared.Replace('roots.Clear();', '')
+        $expectedFailure = 'FAIL read-roots-pass0-clears-prior-items'
     }
 }
 $cachePath = Join-Path $output 'RecoveryScenes.cs'

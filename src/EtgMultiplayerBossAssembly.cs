@@ -355,6 +355,9 @@ namespace EtgMultiplayer
             ___m_isFinished = true;
         }
 
+        private int heliWalkInPendingId;
+        private int heliWalkInPendingFrames;
+
         public static void HostHelicopterIntroEndPostfix(SpecificIntroDoer ___m_specificIntroDoer)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -386,7 +389,31 @@ namespace EtgMultiplayer
             {
                 // #9: If a client already engaged/damaged Agunim on R&G Dept (4.5 floor)
                 // before the host walked in, do not keep the boss frozen indefinitely.
-                return ___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth();
+                if (___m_aiActor.healthHaver.GetCurrentHealth() < ___m_aiActor.healthHaver.GetMaxHealth())
+                    return true;
+                GenericIntroDoer genIntro = ___m_aiActor.GetComponent<GenericIntroDoer>();
+                int actorId = ___m_aiActor.GetInstanceID();
+                if (genIntro != null && genIntro.m_hasTriggeredWalkIn && !genIntro.m_isRunning
+                    && plugin.hostTriggeredBossIntros.Contains(actorId))
+                {
+                    // GenericIntroDoer.FrameDelayedTriggerSequence yields 2 frames before setting
+                    // m_isRunning = true. Hold during that startup window so Agunim does not act
+                    // before its intro begins, then release if m_isRunning never started or ended
+                    // without EndSequence firing.
+                    if (plugin.heliWalkInPendingId != actorId)
+                    {
+                        plugin.heliWalkInPendingId = actorId;
+                        plugin.heliWalkInPendingFrames = 0;
+                    }
+                    plugin.heliWalkInPendingFrames++;
+                    return plugin.heliWalkInPendingFrames >= 4;
+                }
+                if (plugin.heliWalkInPendingId == actorId)
+                {
+                    plugin.heliWalkInPendingId = 0;
+                    plugin.heliWalkInPendingFrames = 0;
+                }
+                return false;
             }
             return true;
         }
@@ -898,6 +925,8 @@ namespace EtgMultiplayer
             bossAssemblySequence = nextBossBoardingToken = 0;
             bossAssemblyTimer = 0f;
             localBossBoardingKey = 0;
+            heliWalkInPendingId = 0;
+            heliWalkInPendingFrames = 0;
         }
     }
 }

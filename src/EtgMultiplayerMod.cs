@@ -3291,8 +3291,11 @@ namespace EtgMultiplayer
             uint spawnSampleSequence;
             bool haveSpawnSampleSequence = TryReadEnemyDefinitionSampleSequence(data, positionOffset,
                 out spawnSampleSequence);
+            RememberClientMimicDefinition(id, data, positionOffset, haveSpawnSampleSequence, spawnSampleSequence);
             if (IsEnemyTombstoned(id))
             {
+                if (haveSpawnSampleSequence && spawnSampleSequence == 0)
+                    ConsumeClientMimicTerminalSource(id);
                 pendingEnemySpawns.Remove(id);
                 if (pendingEnemySpawnAt.Remove(id)) NoteClientRoomClearTerminal(id, true);
                 return;
@@ -3300,6 +3303,11 @@ namespace EtgMultiplayer
             EnemyState existing;
             if (enemyStates.TryGetValue(id, out existing) && existing.actor != null)
             {
+                if (haveSpawnSampleSequence && spawnSampleSequence == 0)
+                {
+                    ResolveClientMimicBirth(id, existing.actor);
+                    if (existing.actor.IsMimicEnemy) RemoveClientMimicChestAt(existing.actor, id);
+                }
                 pendingEnemySpawns.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
                 pendingClientRoomClearBirths.Remove(id);
@@ -3565,7 +3573,9 @@ namespace EtgMultiplayer
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
             enemyStates[id] = st;
-            if (haveSpawnPosition && haveSpawnSampleSequence && spawnSampleSequence == 0)
+            if (pendingClientMimicBirths.ContainsKey(id))
+                ResolveClientMimicBirth(id, st.actor);
+            else if (haveSpawnPosition && haveSpawnSampleSequence && spawnSampleSequence == 0)
                 RememberClientMimicSource(id, st.actor, spawnPosition);
             if (pendingDeathDescriptors.ContainsKey(id))
             {
@@ -5415,6 +5425,7 @@ namespace EtgMultiplayer
                 NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 RememberDeadEnemyGuid(id, spawnGuid);
                 pendingEnemySpawns.Remove(id);
+                ConsumeClientMimicTerminalSource(id);
                 pendingToadieEvents.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
                 pendingEnemyPoses.Remove(id);

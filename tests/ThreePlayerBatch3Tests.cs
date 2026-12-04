@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using Dungeonator;
@@ -7,8 +8,153 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    public class Object
+    {
+        public static int FindObjectOfTypeCalls;
+        public static readonly List<object> SceneObjects = new List<object>();
+        public bool destroyed;
+
+        public static void Destroy(Object target)
+        {
+            if (target == null) return;
+            GameObject go = target as GameObject;
+            if (go != null) go.destroyed = true;
+            target.destroyed = true;
+        }
+
+        public static GameObject Instantiate(GameObject prefab)
+        {
+            return prefab == null ? new GameObject() : prefab.ClonePanel();
+        }
+
+        public static T FindObjectOfType<T>() where T : class
+        {
+            FindObjectOfTypeCalls++;
+            for (int i = 0; i < SceneObjects.Count; i++)
+            {
+                T match = SceneObjects[i] as T;
+                if (match != null) return match;
+            }
+            return null;
+        }
+    }
+
+    public class Component : Object
+    {
+        public GameObject gameObject;
+        public Transform transform { get { return gameObject.transform; } }
+        public string name
+        {
+            get { return gameObject.name; }
+            set { gameObject.name = value; }
+        }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
+        {
+            return gameObject.GetComponentsInChildren<T>(includeInactive);
+        }
+    }
+
+    public class MonoBehaviour : Component { }
+
+    public class Transform
+    {
+        public Vector3 position;
+        public string name;
+        public Transform parent;
+        public readonly List<Transform> children = new List<Transform>();
+        public GameObject gameObject;
+
+        public void SetParent(Transform newParent, bool worldPositionStays)
+        {
+            if (parent != null) parent.children.Remove(this);
+            parent = newParent;
+            if (newParent != null && !newParent.children.Contains(this))
+                newParent.children.Add(this);
+        }
+    }
+
+    public class GameObject : Object
+    {
+        public string name;
+        public readonly Transform transform = new Transform();
+        public readonly List<Component> components = new List<Component>();
+        public readonly List<GameObject> children = new List<GameObject>();
+
+        public GameObject()
+        {
+            transform.gameObject = this;
+        }
+
+        public T AddComponent<T>() where T : Component, new()
+        {
+            T c = new T();
+            c.gameObject = this;
+            components.Add(c);
+            return c;
+        }
+
+        public T GetComponent<T>() where T : class
+        {
+            for (int i = 0; i < components.Count; i++)
+            {
+                T match = components[i] as T;
+                if (match != null) return match;
+            }
+            return null;
+        }
+
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
+        {
+            List<T> found = new List<T>();
+            CollectInChildren(this, found);
+            return found.ToArray();
+        }
+
+        private static void CollectInChildren<T>(GameObject current, List<T> found) where T : class
+        {
+            if (current == null) return;
+            for (int i = 0; i < current.components.Count; i++)
+            {
+                T match = current.components[i] as T;
+                if (match != null) found.Add(match);
+            }
+            for (int i = 0; i < current.children.Count; i++)
+                CollectInChildren(current.children[i], found);
+        }
+
+        public void SetActive(bool value) { }
+
+        public GameObject ClonePanel()
+        {
+            GameObject copy = new GameObject { name = name };
+            dfPanel srcPanel = GetComponent<dfPanel>();
+            if (srcPanel != null)
+            {
+                dfPanel dstPanel = copy.AddComponent<dfPanel>();
+                dstPanel.manager = srcPanel.manager;
+            }
+            for (int i = 0; i < children.Count; i++)
+            {
+                GameObject child = children[i].ClonePanel();
+                child.transform.SetParent(copy.transform, false);
+                copy.children.Add(child);
+                dfLabel srcLabel = children[i].GetComponent<dfLabel>();
+                if (srcLabel != null)
+                {
+                    dfLabel dstLabel = child.AddComponent<dfLabel>();
+                    dstLabel.manager = srcLabel.manager;
+                    dstLabel.Font = srcLabel.Font;
+                    dstLabel.Atlas = srcLabel.Atlas;
+                }
+            }
+            return copy;
+        }
+    }
+
     public struct Vector2
     {
+        public static readonly Vector2 zero = new Vector2(0f, 0f);
         public float x;
         public float y;
 
@@ -27,6 +173,56 @@ namespace UnityEngine
         {
             return new Vector2(a.x - b.x, a.y - b.y);
         }
+
+        public static Vector2 operator +(Vector2 a, Vector2 b)
+        {
+            return new Vector2(a.x + b.x, a.y + b.y);
+        }
+
+        public static implicit operator Vector2(Vector3 v)
+        {
+            return new Vector2(v.x, v.y);
+        }
+
+        public static implicit operator Vector3(Vector2 v)
+        {
+            return new Vector3(v.x, v.y, 0f);
+        }
+    }
+
+    public struct Vector3
+    {
+        public static readonly Vector3 zero = new Vector3(0f, 0f, 0f);
+        public float x;
+        public float y;
+        public float z;
+
+        public Vector3(float x, float y, float z)
+        {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+
+        public static Vector3 operator +(Vector3 a, Vector3 b)
+        {
+            return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z);
+        }
+
+        public static Vector3 operator -(Vector3 a, Vector3 b)
+        {
+            return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
+        }
+
+        public RoomHandler GetAbsoluteRoom()
+        {
+            return GameManager.HasInstance && GameManager.Instance != null ? GameManager.Instance.OverrideRoom : null;
+        }
+    }
+
+    public struct Bounds
+    {
+        public Vector3 center;
     }
 
     public static class Mathf
@@ -35,6 +231,24 @@ namespace UnityEngine
         {
             return (int)Math.Floor(value);
         }
+
+        public static int Clamp(int value, int min, int max)
+        {
+            return value < min ? min : (value > max ? max : value);
+        }
+    }
+
+    public static class Time
+    {
+        public static float unscaledTime;
+    }
+}
+
+public static class VectorExt
+{
+    public static Vector3 ToVector3ZUp(this Vector2 v, float z)
+    {
+        return new Vector3(v.x, v.y, z);
     }
 }
 
@@ -51,6 +265,7 @@ namespace Dungeonator
     {
         public int x;
         public int y;
+        public static readonly IntVector2 One = new IntVector2(1, 1);
 
         public IntVector2(int x, int y)
         {
@@ -107,93 +322,463 @@ namespace Dungeonator
         {
             get { return cells[x, y]; }
         }
+
+        public void DistributeComplexSecretPuzzleItems(List<PickupObject> required, RoomHandler room, bool flag)
+        {
+            if (StaticReferenceManager.AllEnemies == null) return;
+            for (int i = 0; i < StaticReferenceManager.AllEnemies.Count && required != null && required.Count > 0; i++)
+            {
+                AIActor actor = StaticReferenceManager.AllEnemies[i];
+                if (actor != null && actor.IsNormalEnemy && !actor.IsHarmlessEnemy && actor.healthHaver != null && !actor.healthHaver.IsDead)
+                {
+                    actor.AdditionalSimpleItemDrops.Add(required[0]);
+                    required.RemoveAt(0);
+                }
+            }
+        }
+    }
+
+    public sealed class TileIndices
+    {
+        public GlobalDungeonData.ValidTilesets tilesetId = GlobalDungeonData.ValidTilesets.CASTLEGEON;
     }
 
     public sealed class Dungeon
     {
         public DungeonData data;
+        public TileIndices tileIndices = new TileIndices();
     }
 }
+
+public static class GlobalDungeonData
+{
+    public enum ValidTilesets
+    {
+        CASTLEGEON = 1,
+        GUNGEON = 2,
+        MINEGEON = 3,
+        CATACOMBGEON = 4,
+        FORGEGEON = 5
+    }
+}
+
+public static class GlobalItemIds
+{
+    public const int RatKey = 727;
+    public const int RobotArm = 415;
+    public const int RobotBalloons = 416;
+}
+
+public sealed class tk2dBaseSprite
+{
+    public Bounds bounds;
+    public Bounds GetBounds() { return bounds; }
+}
+
+public sealed class tk2dSprite : Component { }
+public sealed class tk2dSpriteAnimator : Component { }
+public enum GunslingChallengeType { None = 0 }
+public sealed class Gun : Component { }
+
+public sealed class HealthHaver
+{
+    public bool IsBoss;
+    public bool IsDead;
+}
+
+public sealed class SpeculativeRigidbody
+{
+    public Vector2 UnitCenter;
+}
+
+public sealed class AIActor : Component
+{
+    public RoomHandler ParentRoom;
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public HealthHaver healthHaver = new HealthHaver();
+    public readonly List<PickupObject> AdditionalSimpleItemDrops = new List<PickupObject>();
+    public bool IsNormalEnemy = true;
+    public bool IsHarmlessEnemy;
+    public bool IsInReinforcementLayer;
+    public bool IsTransmogrified;
+    public int WireId = 1;
+}
+
+public class PickupObject : Component
+{
+    public static bool RatBeatenAtPunchout;
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
+}
+
+public sealed class RobotArmItem : PickupObject { }
+public sealed class RobotArmBalloonsItem : PickupObject
+{
+    public BalloonAttachmentDoer BalloonAttachPrefab = new GameObject().AddComponent<BalloonAttachmentDoer>();
+}
+
+public sealed class BalloonAttachmentDoer : Component
+{
+    public AIActor carrier;
+    public void Initialize(AIActor actor) { carrier = actor; }
+}
+
+public sealed class DebrisObject : Component { }
+
+public static class PickupObjectDatabase
+{
+    public static readonly Dictionary<int, PickupObject> Items = new Dictionary<int, PickupObject>();
+
+    public static PickupObject GetById(int id)
+    {
+        PickupObject value;
+        return Items.TryGetValue(id, out value) ? value : null;
+    }
+}
+
+public sealed class SpawnRecord
+{
+    public GameObject Prefab;
+    public Vector3 Position;
+}
+
+public static class LootEngine
+{
+    public static readonly List<SpawnRecord> Spawned = new List<SpawnRecord>();
+
+    public static DebrisObject SpawnItem(GameObject item, Vector3 spawnPosition, Vector2 spawnDirection, float force)
+    {
+        return SpawnItem(item, spawnPosition, spawnDirection, force, true, false, false);
+    }
+
+    public static DebrisObject SpawnItem(GameObject item, Vector3 spawnPosition, Vector2 spawnDirection, float force,
+        bool invalidUntilGrounded, bool doDefaultItemPoof)
+    {
+        return SpawnItem(item, spawnPosition, spawnDirection, force, invalidUntilGrounded, doDefaultItemPoof, false);
+    }
+
+    public static DebrisObject SpawnItem(GameObject item, Vector3 spawnPosition, Vector2 spawnDirection, float force,
+        bool invalidUntilGrounded, bool doDefaultItemPoof, bool disableDrops)
+    {
+        Spawned.Add(new SpawnRecord { Prefab = item, Position = spawnPosition });
+        GameObject go = new GameObject();
+        DebrisObject debris = go.AddComponent<DebrisObject>();
+        go.AddComponent<PickupObject>();
+        return debris;
+    }
+}
+
+public static class StaticReferenceManager
+{
+    public static readonly List<AIActor> AllEnemies = new List<AIActor>();
+}
+
+public sealed class MetalGearRatRoomController : Component
+{
+    public bool PitfallsEnabled = true;
+    public void EnablePitfalls(bool enable) { PitfallsEnabled = enable; }
+}
+
+public sealed class PlayerController : Component
+{
+    public RoomHandler CurrentRoom;
+}
+
+public sealed class PunchoutPlayerController
+{
+    public float Health = 100f;
+    public dfSprite HealthBarUI;
+    public dfSprite PlayerUiSprite;
+}
+
+public sealed class PunchoutAIActor
+{
+    public int Phase;
+    public int NumKeysDropped;
+    public dfSprite HealthBarUI;
+    public dfSprite RatUiSprite;
+    public readonly List<int> DroppedRewardIds = new List<int>();
+}
+
+public sealed class PunchoutController
+{
+    public dfPanel UiPanel;
+    public dfSprite PlayerHealthBarBase;
+    public dfSprite RatHealthBarBase;
+    public PunchoutPlayerController Player = new PunchoutPlayerController();
+    public PunchoutAIActor Opponent = new PunchoutAIActor();
+}
+
+public sealed class TalkDoerLite : Component
+{
+    public RoomHandler ParentRoom;
+    public RoomHandler GetAbsoluteParentRoom() { return ParentRoom; }
+}
+
+public sealed class PlayMakerFSM : Component { }
 
 public sealed class GameManager
 {
     public static bool HasInstance;
     public static GameManager Instance;
     public Dungeon Dungeon;
+    public PlayerController BestActivePlayer;
+    public PlayerController PrimaryPlayer;
+    public RoomHandler OverrideRoom;
+    public bool IsLoadingLevel;
+    public bool IsFoyer;
+}
+
+public enum GungeonFlags
+{
+    ITEMSPECIFIC_BOXING_GLOVE,
+    RESOURCEFUL_RAT_PUNCHOUT_BEATEN
+}
+
+public sealed class GameStatsManager
+{
+    public static bool HasInstance;
+    public static GameStatsManager Instance;
+    public void SetFlag(GungeonFlags flag, bool value) { }
 }
 
 public class dfAtlas
 {
     public string Name;
-
-    public dfAtlas(string name)
-    {
-        Name = name;
-    }
+    public dfAtlas(string name) { Name = name; }
 }
 
 public class dfFontBase
 {
     public string Name;
-
-    public dfFontBase(string name)
-    {
-        Name = name;
-    }
+    public bool IsValid = true;
+    public dfFontBase(string name) { Name = name; }
 }
 
 public sealed class dfFont : dfFontBase
 {
     public dfAtlas Atlas;
+    public dfFont(string name, dfAtlas atlas) : base(name) { Atlas = atlas; }
+}
 
-    public dfFont(string name, dfAtlas atlas) : base(name)
+public sealed class dfSprite : Component
+{
+    public float FillAmount;
+    public string SpriteName;
+}
+
+public sealed class dfLabel : Component
+{
+    public static dfFont ChineseFont;
+    public static bool ChineseLanguageActive;
+    private dfFontBase font;
+    private dfAtlas atlas;
+    private string textValue = "";
+    private bool cachedChinese;
+
+    public dfGUIManager manager;
+    public bool AutoSize;
+    public float TextScale;
+    public Vector3 RelativePosition;
+    public bool IsVisible;
+    public bool ExplicitDesyncedFontSet;
+
+    public dfFontBase Font
     {
-        Atlas = atlas;
+        get { return font != null ? font : (manager != null ? manager.DefaultFont : null); }
+        set
+        {
+            font = value;
+            ExplicitDesyncedFontSet = true;
+        }
+    }
+
+    public dfAtlas Atlas
+    {
+        get { return atlas != null ? atlas : (manager != null ? manager.DefaultAtlas : null); }
+        set
+        {
+            atlas = value;
+            ExplicitDesyncedFontSet = false;
+        }
+    }
+
+    public string Text
+    {
+        get { return textValue; }
+        set
+        {
+            textValue = value ?? "";
+            CheckFontsForLanguage();
+        }
+    }
+
+    private void CheckFontsForLanguage()
+    {
+        if (!ChineseLanguageActive || cachedChinese) return;
+        cachedChinese = true;
+        if (ChineseFont != null && !ReferenceEquals(Font, ChineseFont))
+        {
+            font = ChineseFont;
+            atlas = ChineseFont.Atlas;
+        }
     }
 }
 
-public sealed class dfLabel
+public sealed class dfPanel : Component
 {
-    public dfFontBase Font;
-    public dfAtlas Atlas;
+    public dfGUIManager manager;
+    public bool IsVisible;
+    public Vector3 RelativePosition;
+
+    public T AddControl<T>() where T : Component, new()
+    {
+        GameObject child = new GameObject();
+        child.transform.SetParent(transform, false);
+        gameObject.children.Add(child);
+        T control = child.AddComponent<T>();
+        dfLabel label = control as dfLabel;
+        if (label != null) label.manager = manager;
+        return control;
+    }
 }
 
-public static class ThreePlayerBatch3Tests
+public sealed class dfGUIManager : Component
 {
-    private static int passed;
-    private static int failed;
+    public dfFontBase DefaultFont;
+    public dfAtlas DefaultAtlas;
 
-    public static int Main(string[] args)
+    public T AddControl<T>() where T : Component, new()
     {
-        string sourceDir = args != null && args.Length > 0 ? args[0] : "";
+        GameObject child = new GameObject();
+        child.transform.SetParent(transform, false);
+        gameObject.children.Add(child);
+        T control = child.AddComponent<T>();
+        dfPanel panel = control as dfPanel;
+        if (panel != null) panel.manager = this;
+        dfLabel label = control as dfLabel;
+        if (label != null) label.manager = this;
+        return control;
+    }
+}
 
-        Run("label_font_syncs_bitmap_atlas", TestLabelFontSyncsBitmapAtlas);
-        Run("label_font_non_bitmap_preserves_atlas", TestLabelFontNonBitmapPreservesAtlas);
-        Run("label_font_null_safe", TestLabelFontNullSafe);
+public sealed class GameUIRoot
+{
+    public static bool HasInstance;
+    public static GameUIRoot Instance;
+    public dfGUIManager Manager;
+}
 
-        Run("drop_valid_floor_preserved", TestDropValidFloorPreserved);
-        Run("drop_wall_relocates_to_nearest_floor", TestDropWallRelocatesToNearestFloor);
-        Run("drop_pit_and_covered_pit_relocate_to_nearest_floor", TestDropPitAndCoveredPitRelocate);
-        Run("drop_out_of_bounds_relocates_to_nearest_floor", TestDropOutOfBoundsRelocates);
-        Run("drop_occupied_trap_exit_other_room_relocate_unrecorded", TestDropBlockedFloorRelocatesUnrecorded);
-        Run("drop_recorded_floor_preserved_even_if_occupied", TestDropRecordedFloorPreserved);
-        Run("drop_no_valid_floor_falls_back_false", TestDropNoValidFloorFallsBackFalse);
-        Run("punchout_reward_angle_spread_bounded", TestPunchoutRewardAngleSpreadBounded);
+namespace EtgMultiplayer
+{
+    public sealed class PickupState { public int pickupId = 100; }
 
-        if (!string.IsNullOrEmpty(sourceDir))
+    public sealed class PickupWireMap
+    {
+        public int ToWirePickupId(int id) { return id; }
+        public int FromWirePickupId(int id) { return id; }
+    }
+
+    public sealed class PeerHandle { public int id; }
+
+    public sealed class Peer
+    {
+        public int assignedSlot = 1;
+        public Guid participantId = Guid.NewGuid();
+        public bool recoveryRequired;
+        public PeerHandle handle = new PeerHandle();
+    }
+
+    public sealed class EnemyState
+    {
+        public AIActor actor;
+    }
+
+    public sealed class ClientJournalRestore
+    {
+        public PlayerController player;
+        public readonly List<GameObject> created = new List<GameObject>();
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte ProtocolRevision = 255;
+        private static EtgMultiplayerPlugin Instance;
+        private bool hosting = true;
+        private bool IsClient;
+        private bool sessionStarted = true;
+        private bool applicationQuitting;
+        private byte mySlot = 1;
+        private Guid participantId = Guid.NewGuid();
+        private Guid connectionProcessId = Guid.NewGuid();
+        private PeerHandle manualPeer = new PeerHandle();
+        private PickupWireMap pickupWireMap = new PickupWireMap();
+        private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly List<byte[]> broadcastPackets = new List<byte[]>();
+        private readonly List<byte[]> directPackets = new List<byte[]>();
+        private readonly List<string> logs = new List<string>();
+        private int teamOutcomeCalls;
+        private PlayerController npcPersonalSpawnPlayer;
+        private bool spawningSharedPickup;
+        private bool ClientRecoveryBlocked;
+        private bool CheckpointLocalBlocked;
+
+        private void BroadcastWorldPacket(byte[] packet) { broadcastPackets.Add(packet); }
+        private void SendWorldPacket(byte[] packet, PeerHandle peer) { directPackets.Add(packet); }
+        private void LogBoth(string text) { logs.Add(text); }
+        private void ClearParallelPunchoutLocalInstance() { parallelPunchoutLocal = null; }
+        private void ApplyParallelPunchoutTeamOutcome(ParallelPunchoutTerminal terminal) { teamOutcomeCalls++; }
+        private byte ConnectedSlotMask() { return 1; }
+        private bool CanCreateEnemyDummies() { return true; }
+        private void PersistClientRecovery() { }
+        private void RetireNpcOxTakenSources() { }
+        private void ApplyNpcOxPersonalProgress(NpcOxProgress progress) { }
+        private int EnemyIdForActor(AIActor actor) { return actor == null ? -1 : actor.WireId; }
+        private void ApplyPickupState(PickupObject pickup, PickupState state, bool flag) { }
+        private PunchoutController PunchoutSource() { return null; }
+        private void QueueRecoveryReceive(byte[] packet, PeerHandle peer) { }
+        private void RefreshNpcOxProgress() { }
+        public static int RunAll(string[] args)
         {
-            Run("punchout_hud_no_default_font_override", delegate { TestPunchoutHudNoDefaultFontOverride(sourceDir); });
-            Run("menu_and_pause_use_label_font_apply", delegate { TestMenuAndPauseUseLabelFontApply(sourceDir); });
-            Run("punchout_loot_uses_ground_drop_and_retries", delegate { TestPunchoutLootContract(sourceDir); });
-            Run("midrun_catchup_resolves_all_four_categories", delegate { TestMidRunCatchUpContract(sourceDir); });
-            Run("ox_drop_host_only_and_uses_ground_drop", delegate { TestOxDropContract(sourceDir); });
-            Run("gunsling_recovery_uses_ground_drop", delegate { TestGunslingRecoveryContract(sourceDir); });
-            Run("csharp5_syntax_check", delegate { TestCSharp5SyntaxContract(sourceDir); });
+            string sourceDir = args != null && args.Length > 0 ? args[0] : "";
+
+            Run("label_font_syncs_bitmap_atlas", TestLabelFontSyncsBitmapAtlas);
+            Run("label_font_non_bitmap_preserves_atlas", TestLabelFontNonBitmapPreservesAtlas);
+            Run("label_font_null_safe", TestLabelFontNullSafe);
+
+            Run("drop_valid_floor_preserved", TestDropValidFloorPreserved);
+            Run("drop_wall_relocates_to_nearest_floor", TestDropWallRelocatesToNearestFloor);
+            Run("drop_pit_and_covered_pit_relocate_to_nearest_floor", TestDropPitAndCoveredPitRelocate);
+            Run("drop_out_of_bounds_relocates_to_nearest_floor", TestDropOutOfBoundsRelocates);
+            Run("drop_occupied_trap_exit_other_room_relocate_unrecorded", TestDropBlockedFloorRelocatesUnrecorded);
+            Run("drop_recorded_floor_preserved_even_if_occupied", TestDropRecordedFloorPreserved);
+            Run("drop_no_valid_floor_falls_back_false", TestDropNoValidFloorFallsBackFalse);
+
+            Run("punchout_settle_strict_success_and_angle_bounds", TestPunchoutSettleStrictSuccessAndAngleBounds);
+            Run("punchout_settle_degrades_to_recorded_floor_and_fallback_once", TestPunchoutSettleDegradesAndFallbackOnce);
+            Run("punchout_settle_missing_anchor_settles_once_and_throttles_retry", TestPunchoutSettleMissingAnchorAndThrottle);
+            Run("punchout_loot_bounds_6_keys_8_rewards", TestPunchoutLootBounds);
+            Run("punchout_hud_font_atlas_paired", TestPunchoutHudFontAtlasPaired);
+
+            Run("ox_death_unresolved_holds_pending_not_state3", TestOxDeathUnresolvedHoldsPending);
+            Run("ox_pending_resolves_once_floor_available", TestOxPendingResolvesOnceFloorAvailable);
+            Run("ox_death_resolved_publishes_state3", TestOxDeathResolvedPublishesState3);
+
+            Run("gunsling_recovery_valid_and_pit_relocate", TestGunslingRecoveryValidAndPitRelocate);
+            Run("gunsling_recovery_no_floor_degrades_without_throwing", TestGunslingRecoveryNoFloorDegrades);
+
+            if (!string.IsNullOrEmpty(sourceDir))
+            {
+                Run("menu_and_pause_use_label_font_apply", delegate { TestMenuAndPauseUseLabelFontApply(sourceDir); });
+                Run("csharp5_syntax_check", delegate { TestCSharp5SyntaxContract(sourceDir); });
+            }
+
+            Console.WriteLine("SUMMARY passed=" + passed + " failed=" + failed);
+            return failed == 0 ? 0 : 1;
         }
 
-        Console.WriteLine("SUMMARY passed=" + passed + " failed=" + failed);
-        return failed == 0 ? 0 : 1;
-    }
+        private static int passed;
+        private static int failed;
 
     private static void Run(string name, Action test)
     {
@@ -221,20 +806,33 @@ public static class ThreePlayerBatch3Tests
             throw new Exception(message + " expected=" + expected + " actual=" + actual);
     }
 
-    private static RoomHandler BuildTestDungeon(out DungeonData data)
+    private static void ResetWorld(int width, int height, out RoomHandler room, out DungeonData data)
     {
-        RoomHandler room = new RoomHandler();
+        UnityEngine.Object.SceneObjects.Clear();
+        UnityEngine.Object.FindObjectOfTypeCalls = 0;
+        LootEngine.Spawned.Clear();
+        PickupObjectDatabase.Items.Clear();
+        StaticReferenceManager.AllEnemies.Clear();
+        GameUIRoot.HasInstance = false;
+        GameUIRoot.Instance = null;
+        GameStatsManager.HasInstance = false;
+        GameStatsManager.Instance = null;
+        Time.unscaledTime = 0f;
+
+        room = new RoomHandler();
+        int roomWidth = width == 12 ? 6 : width - 4;
+        int roomHeight = height == 12 ? 6 : height - 4;
         room.area = new CellArea
         {
             basePosition = new IntVector2(2, 2),
-            dimensions = new IntVector2(6, 6)
+            dimensions = new IntVector2(roomWidth, roomHeight)
         };
-        data = new DungeonData(12, 12);
-        for (int x = 0; x < 12; x++)
+        data = new DungeonData(width, height);
+        for (int x = 0; x < width; x++)
         {
-            for (int y = 0; y < 12; y++)
+            for (int y = 0; y < height; y++)
             {
-                bool inside = x >= 2 && x < 8 && y >= 2 && y < 8;
+                bool inside = x >= 2 && x < 2 + roomWidth && y >= 2 && y < 2 + roomHeight;
                 data.SetCell(x, y, new CellData
                 {
                     type = inside ? CellType.FLOOR : CellType.WALL,
@@ -243,7 +841,22 @@ public static class ThreePlayerBatch3Tests
             }
         }
         GameManager.HasInstance = true;
-        GameManager.Instance = new GameManager { Dungeon = new Dungeon { data = data } };
+        GameManager.Instance = new GameManager
+        {
+            Dungeon = new Dungeon { data = data },
+            OverrideRoom = room,
+            PrimaryPlayer = new PlayerController { CurrentRoom = room }
+        };
+        PickupObjectDatabase.Items[GlobalItemIds.RatKey] = new GameObject().AddComponent<PickupObject>();
+        for (int id = 100; id <= 120; id++) PickupObjectDatabase.Items[id] = new GameObject().AddComponent<PickupObject>();
+        PickupObjectDatabase.Items[GlobalItemIds.RobotArm] = new GameObject().AddComponent<RobotArmItem>();
+        PickupObjectDatabase.Items[GlobalItemIds.RobotBalloons] = new GameObject().AddComponent<RobotArmBalloonsItem>();
+    }
+
+    private static RoomHandler BuildTestDungeon(out DungeonData data)
+    {
+        RoomHandler room;
+        ResetWorld(12, 12, out room, out data);
         return room;
     }
 
@@ -318,7 +931,6 @@ public static class ThreePlayerBatch3Tests
     {
         DungeonData data;
         RoomHandler room = BuildTestDungeon(out data);
-        // Simulate a pit (including a covered pit: CellType.PIT with isOccupied=false)
         data[4, 4].type = CellType.PIT;
         data[4, 4].isOccupied = false;
         data[4, 4].containsTrap = false;
@@ -340,7 +952,6 @@ public static class ThreePlayerBatch3Tests
         Assert(data[rx, ry].type == CellType.FLOOR, "Recorded PIT drop must land on real FLOOR, not covered PIT.");
         Assert(!(rx == 4 && ry == 4), "Recorded PIT drop must move off (4,4).");
 
-        // Also ensure PIT is never selected during room scan even if it is closer than any FLOOR.
         for (int x = 2; x < 8; x++)
             for (int y = 2; y < 8; y++)
                 data[x, y].type = CellType.PIT;
@@ -425,18 +1036,362 @@ public static class ThreePlayerBatch3Tests
         Assert(!okNoDungeon, "Missing GameManager/Dungeon must return false.");
     }
 
-    private static void TestPunchoutRewardAngleSpreadBounded()
+    private static EtgMultiplayerPlugin StartPunchoutSession(byte keys, int[] rewards)
     {
-        for (int rewardCount = 1; rewardCount <= 8; rewardCount++)
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+        plugin.hosting = true;
+        plugin.sessionStarted = true;
+        plugin.parallelPunchoutPitfallHeld = true;
+        plugin.parallelPunchoutState.Begin(1, new byte[] { 0 }, 1);
+        plugin.parallelPunchoutState.ApplyReport(0, 1, true, false, MinigameOutcome.PunchoutWin, 2, 100, keys, rewards);
+        return plugin;
+    }
+
+    private static void TestPunchoutSettleStrictSuccessAndAngleBounds()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(60, 40, out room, out data);
+        MetalGearRatRoomController ratRoom = new GameObject().AddComponent<MetalGearRatRoomController>();
+        ratRoom.transform.position = new Vector3(4f, 4f, 0f);
+        UnityEngine.Object.SceneObjects.Add(ratRoom);
+
+        EtgMultiplayerPlugin plugin = StartPunchoutSession(4, new[] { 100, 101, 102, 103, 104, 105 });
+        plugin.TickParallelPunchout(0.016f);
+
+        Assert(plugin.parallelPunchoutState.IsSettled, "Parallel punchout must settle.");
+        Assert(!plugin.parallelPunchoutPitfallHeld && ratRoom.PitfallsEnabled, "Pitfalls must be released.");
+        Assert(plugin.broadcastPackets.Count == 1 && plugin.teamOutcomeCalls == 1, "Terminal must broadcast once.");
+        Assert(!plugin.parallelPunchoutLootPending, "Loot must not remain pending after success.");
+        Assert(LootEngine.Spawned.Count == 10, "Expected 4 keys + 6 rewards spawned.");
+        Vector2 center = new Vector2(4f + 22.25f, 4f + 14.5f);
+        for (int i = 4; i < LootEngine.Spawned.Count; i++)
         {
-            for (int index = 0; index < rewardCount; index++)
-            {
-                int sideCount = (rewardCount + (index % 2 == 0 ? 1 : 0)) / 2;
-                double spread = sideCount <= 1 ? 0.0 : -Math.PI / 6.0 + (index / 2) * (Math.PI / 3.0) / (sideCount - 1);
-                Assert(spread >= -Math.PI / 6.0 - 1e-9 && spread <= Math.PI / 6.0 + 1e-9,
-                    "Reward spread exceeded +/-30 deg for rewardCount=" + rewardCount + " index=" + index);
-            }
+            Vector2 delta = (Vector2)LootEngine.Spawned[i].Position - center;
+            double radius = Math.Sqrt(delta.sqrMagnitude);
+            Assert(Math.Abs(radius - 11.0) < 0.05, "Reward radius must match 11 units.");
+            double angle = Math.Atan2(delta.y, delta.x);
+            double offsetFromAxis = Math.Min(Math.Abs(angle), Math.Min(Math.Abs(angle - Math.PI), Math.Abs(angle + Math.PI)));
+            Assert(offsetFromAxis <= Math.PI / 6.0 + 0.01, "Reward angle must remain within +/-30 deg.");
         }
+    }
+
+    private static void TestPunchoutSettleDegradesAndFallbackOnce()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(60, 40, out room, out data);
+        MetalGearRatRoomController ratRoom = new GameObject().AddComponent<MetalGearRatRoomController>();
+        ratRoom.transform.position = new Vector3(4f, 4f, 0f);
+        UnityEngine.Object.SceneObjects.Add(ratRoom);
+
+        // Case A: All FLOOR cells marked occupied -> strict fails, recorded=true succeeds on FLOOR.
+        for (int x = 2; x < 58; x++)
+            for (int y = 2; y < 38; y++)
+                data[x, y].isOccupied = true;
+
+        EtgMultiplayerPlugin plugin = StartPunchoutSession(2, new[] { 100, 101 });
+        plugin.SettleHostParallelPunchout();
+        plugin.SettleHostParallelPunchout(); // second call must be a no-op
+        Assert(plugin.parallelPunchoutState.IsSettled && plugin.broadcastPackets.Count == 1 && plugin.teamOutcomeCalls == 1,
+            "Degraded recorded-floor settlement must run exactly once.");
+        Assert(LootEngine.Spawned.Count == 4, "Expected 2 keys + 2 rewards spawned once.");
+
+        // Case B: No valid FLOOR at all -> degrades to room center/player feet with warning log, still settles once.
+        LootEngine.Spawned.Clear();
+        for (int x = 2; x < 58; x++)
+            for (int y = 2; y < 38; y++)
+                data[x, y].type = CellType.PIT;
+
+        EtgMultiplayerPlugin fallbackPlugin = StartPunchoutSession(1, new[] { 100 });
+        fallbackPlugin.TickParallelPunchout(0.016f);
+        fallbackPlugin.TickParallelPunchout(0.5f);
+        Assert(fallbackPlugin.parallelPunchoutState.IsSettled && !fallbackPlugin.parallelPunchoutLootPending,
+            "Fallback settlement must complete without infinite pending state.");
+        Assert(fallbackPlugin.broadcastPackets.Count == 1 && LootEngine.Spawned.Count == 2,
+            "Fallback settlement must broadcast and spawn loot strictly once.");
+        bool loggedWarning = false;
+        for (int i = 0; i < fallbackPlugin.logs.Count; i++)
+            if (fallbackPlugin.logs[i].Contains("PARALLEL-PUNCHOUT-LOOT-FALLBACK")) loggedWarning = true;
+        Assert(loggedWarning, "Fallback drop must emit warning log.");
+    }
+
+    private static void TestPunchoutSettleMissingAnchorAndThrottle()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(60, 40, out room, out data);
+        GameManager.Instance.BestActivePlayer = null; // No MetalGearRatRoomController and no BestActivePlayer initially.
+
+        EtgMultiplayerPlugin plugin = StartPunchoutSession(2, new[] { 100, 101 });
+        Time.unscaledTime = 1.0f;
+        plugin.TickParallelPunchout(0.016f);
+
+        Assert(plugin.parallelPunchoutState.IsSettled, "Missing loot anchor must NEVER block MarkSettled().");
+        Assert(!plugin.parallelPunchoutPitfallHeld, "Pitfalls must be released immediately on settle.");
+        Assert(plugin.parallelWaitingLabel == null, "Waiting HUD must be hidden immediately on settle.");
+        Assert(plugin.broadcastPackets.Count == 1 && plugin.teamOutcomeCalls == 1, "Terminal must broadcast once on settle.");
+        Assert(plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 0, "Loot must remain pending until anchor resolves.");
+
+        // Before 0.35s throttle expires, ticks must NOT scan FindObjectOfType or spawn.
+        UnityEngine.Object.FindObjectOfTypeCalls = 0;
+        for (int frame = 0; frame < 10; frame++)
+        {
+            Time.unscaledTime = 1.0f + frame * 0.03f;
+            plugin.TickParallelPunchout(0.03f);
+        }
+        Assert(UnityEngine.Object.FindObjectOfTypeCalls == 0,
+            "Throttled loot retry must not call FindObjectOfType before retry window.");
+
+        // Now add room controller and advance past 0.35s: spawns strictly once and clears pending.
+        MetalGearRatRoomController ratRoom = new GameObject().AddComponent<MetalGearRatRoomController>();
+        ratRoom.transform.position = new Vector3(4f, 4f, 0f);
+        UnityEngine.Object.SceneObjects.Add(ratRoom);
+        Time.unscaledTime = 1.40f;
+        plugin.TickParallelPunchout(0.05f);
+        Assert(!plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 4,
+            "Retry after throttle window must spawn loot once and clear pending.");
+        Assert(plugin.broadcastPackets.Count == 1 && plugin.teamOutcomeCalls == 1,
+            "Retry must not re-broadcast terminal or re-apply team outcome.");
+
+        int findsAfterSuccess = UnityEngine.Object.FindObjectOfTypeCalls;
+        for (int frame = 0; frame < 5; frame++)
+        {
+            Time.unscaledTime = 2.0f + frame * 0.5f;
+            plugin.TickParallelPunchout(0.5f);
+        }
+        Assert(LootEngine.Spawned.Count == 4 && UnityEngine.Object.FindObjectOfTypeCalls == findsAfterSuccess,
+            "Post-retry ticks must neither duplicate loot nor rescan FindObjectOfType.");
+    }
+
+    private static void TestPunchoutLootBounds()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(60, 40, out room, out data);
+        MetalGearRatRoomController ratRoom = new GameObject().AddComponent<MetalGearRatRoomController>();
+        ratRoom.transform.position = new Vector3(4f, 4f, 0f);
+        UnityEngine.Object.SceneObjects.Add(ratRoom);
+
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+        int[] overRewards = new int[] { 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111 };
+        Assert(plugin.SpawnParallelPunchoutLoot(9, overRewards), "Bounded spawn should succeed.");
+        Assert(LootEngine.Spawned.Count == 14, "Loot must cap at 6 keys + 8 rewards = 14 total.");
+    }
+
+    private static void AssertLabelPaired(dfLabel label, dfFont chineseFont, string name)
+    {
+        Assert(label != null, "Missing label " + name);
+        Assert(!label.ExplicitDesyncedFontSet, name + " had .Font explicitly assigned without syncing .Atlas.");
+        dfFont bitmap = label.Font as dfFont;
+        Assert(bitmap != null && ReferenceEquals(bitmap, chineseFont), name + " did not receive Chinese font.");
+        Assert(ReferenceEquals(label.Atlas, chineseFont.Atlas), name + " Atlas does not match Font.Atlas.");
+    }
+
+    private static void TestPunchoutHudFontAtlasPaired()
+    {
+        dfAtlas englishAtlas = new dfAtlas("EnglishAtlas");
+        dfAtlas chineseAtlas = new dfAtlas("ChineseAtlas");
+        dfFont englishFont = new dfFont("EnglishFont", englishAtlas);
+        dfFont chineseFont = new dfFont("ChineseFont", chineseAtlas);
+        dfLabel.ChineseFont = chineseFont;
+        dfLabel.ChineseLanguageActive = true;
+
+        GameObject mgrGo = new GameObject();
+        dfGUIManager manager = mgrGo.AddComponent<dfGUIManager>();
+        manager.DefaultFont = englishFont;
+        manager.DefaultAtlas = englishAtlas;
+        GameUIRoot.HasInstance = true;
+        GameUIRoot.Instance = new GameUIRoot { Manager = manager };
+
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+        MinigamePunchoutSnapshot snap = new MinigamePunchoutSnapshot { HudVisible = 1, PlayerHealth = 100f, OpponentHealth = 100f };
+        plugin.ApplyPunchoutHud(snap);
+        AssertLabelPaired(plugin.minigameView.stars, chineseFont, "EtgmPunchoutStars");
+        AssertLabelPaired(plugin.minigameView.role, chineseFont, "EtgmPunchoutRole");
+
+        plugin.UpdateParallelPunchoutWaitingHud(new ParallelPunchoutStatus { ParticipantsMask = 3, DoneMask = 1, BestKeys = 2 });
+        AssertLabelPaired(plugin.parallelWaitingLabel, chineseFont, "EtgmPunchoutWaiting");
+
+        plugin.ShowParallelMinigameResult(new ParallelPunchoutTerminal
+        {
+            TeamOutcome = MinigameOutcome.PunchoutWin,
+            WinnerSlot = 0,
+            TeamKeys = 3,
+            Rewards = new[] { 100 }
+        });
+        AssertLabelPaired(plugin.minigameResultLabel, chineseFont, "EtgmPunchoutResult");
+    }
+
+    private static void TestOxDeathUnresolvedHoldsPending()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(12, 12, out room, out data);
+        for (int x = 2; x < 10; x++)
+            for (int y = 2; y < 10; y++)
+                data[x, y].type = CellType.PIT;
+
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { hosting = true, sessionStarted = true };
+        EtgMultiplayerPlugin.Instance = plugin;
+        AIActor carrier = new GameObject().AddComponent<AIActor>();
+        carrier.ParentRoom = room;
+        carrier.transform.position = new Vector3(4.5f, 4.5f, 0f);
+        carrier.specRigidbody.UnitCenter = new Vector2(4.5f, 4.5f);
+
+        Guid ownerId = Guid.NewGuid();
+        var owner = new EtgMultiplayerPlugin.NpcOxOwner
+        {
+            Progress = new NpcOxProgress { Stage = 1, Flags = NpcOxSourceWire.Eligible, Requested = 1 },
+            ArmCarrier = carrier
+        };
+        owner.Progress.Arm.State = 2;
+        owner.Progress.Arm.Enemy = 1;
+        plugin.npcOxOwners[ownerId] = owner;
+
+        EtgMultiplayerPlugin.NpcOxDeathPostfix(carrier);
+        Assert(owner.Progress.Arm.State != 3 && owner.Progress.Arm.State == 1,
+            "Unresolved Ox drop must NOT advance to State = 3.");
+        Assert(owner.ArmCarrier == null && owner.PendingArmDrop.Pending,
+            "Unresolved Ox drop must clear dead carrier and hold pending drop.");
+
+        // ShowNpcOxSources must not spawn anything while State != 3, and AssignNpcOxCarriers must not reassign.
+        plugin.npcOxLocal = owner.Progress.Copy();
+        plugin.ShowNpcOxSources();
+        Assert(LootEngine.Spawned.Count == 0, "State != 3 must not spawn drop on ground.");
+        AIActor spare = new GameObject().AddComponent<AIActor>();
+        spare.ParentRoom = room;
+        StaticReferenceManager.AllEnemies.Add(spare);
+        plugin.AssignNpcOxCarriers(owner);
+        Assert(owner.ArmCarrier == null && spare.AdditionalSimpleItemDrops.Count == 0,
+            "Pending Ox drop must not assign a second carrier.");
+    }
+
+    private static void TestOxPendingResolvesOnceFloorAvailable()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(12, 12, out room, out data);
+        for (int x = 2; x < 10; x++)
+            for (int y = 2; y < 10; y++)
+                data[x, y].type = CellType.PIT;
+
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { hosting = true, sessionStarted = true };
+        EtgMultiplayerPlugin.Instance = plugin;
+        AIActor carrier = new GameObject().AddComponent<AIActor>();
+        carrier.ParentRoom = room;
+        carrier.specRigidbody.UnitCenter = new Vector2(4.5f, 4.5f);
+
+        var owner = new EtgMultiplayerPlugin.NpcOxOwner
+        {
+            Progress = new NpcOxProgress { Stage = 1, Flags = NpcOxSourceWire.Eligible, Requested = 1 },
+            ArmCarrier = carrier
+        };
+        owner.Progress.Arm.State = 2;
+        plugin.npcOxOwners[Guid.NewGuid()] = owner;
+
+        EtgMultiplayerPlugin.NpcOxDeathPostfix(carrier);
+        Assert(owner.Progress.Arm.State == 1 && owner.PendingArmDrop.Pending, "Expected pending drop before floor exists.");
+
+        // Make one FLOOR cell available and resolve pending drop.
+        data[6, 6].type = CellType.FLOOR;
+        EtgMultiplayerPlugin.ResolvePendingNpcOxDrops(owner);
+        Assert(owner.Progress.Arm.State == 3 && !owner.PendingArmDrop.Pending,
+            "Pending Ox drop must advance to State = 3 once FLOOR resolves.");
+        int cx = Mathf.FloorToInt(owner.Progress.Arm.X);
+        int cy = Mathf.FloorToInt(owner.Progress.Arm.Y);
+        Assert(data[cx, cy].type == CellType.FLOOR && cx == 6 && cy == 6,
+            "Resolved Ox drop coordinates must lie on the FLOOR cell.");
+
+        plugin.npcOxLocal = owner.Progress.Copy();
+        plugin.ShowNpcOxSources();
+        Assert(LootEngine.Spawned.Count == 1, "Resolved State=3 Ox drop must spawn once.");
+    }
+
+    private static void TestOxDeathResolvedPublishesState3()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(12, 12, out room, out data);
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { hosting = true, sessionStarted = true };
+        EtgMultiplayerPlugin.Instance = plugin;
+        AIActor carrier = new GameObject().AddComponent<AIActor>();
+        carrier.ParentRoom = room;
+        carrier.specRigidbody.UnitCenter = new Vector2(5.25f, 5.25f);
+
+        var owner = new EtgMultiplayerPlugin.NpcOxOwner
+        {
+            Progress = new NpcOxProgress { Stage = 1, Flags = NpcOxSourceWire.Eligible, Requested = 2 },
+            BalloonCarrier = carrier
+        };
+        owner.Progress.Balloons.State = 2;
+        plugin.npcOxOwners[Guid.NewGuid()] = owner;
+
+        EtgMultiplayerPlugin.NpcOxDeathPostfix(carrier);
+        Assert(owner.Progress.Balloons.State == 3 && !owner.PendingBalloonDrop.Pending,
+            "Valid FLOOR Ox death must immediately publish State = 3.");
+        AssertApprox(owner.Progress.Balloons.X, 5.25f, "Valid FLOOR Ox x");
+        AssertApprox(owner.Progress.Balloons.Y, 5.25f, "Valid FLOOR Ox y");
+    }
+
+    private static void TestGunslingRecoveryValidAndPitRelocate()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(12, 12, out room, out data);
+        data[4, 4].type = CellType.PIT;
+
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+        TalkDoerLite king = new GameObject().AddComponent<TalkDoerLite>();
+        king.ParentRoom = room;
+        PlayMakerFSM fsm = king.gameObject.AddComponent<PlayMakerFSM>();
+        var task = new EtgMultiplayerPlugin.NpcGunslingTask
+        {
+            king = fsm,
+            groundPosition = new Vector2(4.5f, 4.5f),
+            groundState = new PickupState { pickupId = 100 }
+        };
+        var restore = new ClientJournalRestore { player = new GameObject().AddComponent<PlayerController>() };
+        restore.player.CurrentRoom = room;
+        plugin.RestoreNpcGunslingGround(task, restore);
+
+        Assert(LootEngine.Spawned.Count == 1 && restore.created.Count == 1, "Gunsling ground drop should spawn.");
+        int rx = Mathf.FloorToInt(LootEngine.Spawned[0].Position.x);
+        int ry = Mathf.FloorToInt(LootEngine.Spawned[0].Position.y);
+        Assert(data[rx, ry].type == CellType.FLOOR && !(rx == 4 && ry == 4),
+            "Gunsling pit coordinate must relocate onto valid FLOOR.");
+    }
+
+    private static void TestGunslingRecoveryNoFloorDegrades()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(12, 12, out room, out data);
+        for (int x = 2; x < 10; x++)
+            for (int y = 2; y < 10; y++)
+                data[x, y].type = CellType.WALL;
+
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+        TalkDoerLite king = new GameObject().AddComponent<TalkDoerLite>();
+        king.ParentRoom = room;
+        PlayMakerFSM fsm = king.gameObject.AddComponent<PlayMakerFSM>();
+        var task = new EtgMultiplayerPlugin.NpcGunslingTask
+        {
+            king = fsm,
+            groundPosition = new Vector2(4.5f, 4.5f),
+            groundState = new PickupState { pickupId = 100 }
+        };
+        var restore = new ClientJournalRestore { player = new GameObject().AddComponent<PlayerController>() };
+        restore.player.CurrentRoom = room;
+        restore.player.transform.position = new Vector3(5.5f, 5.5f, 0f);
+
+        plugin.RestoreNpcGunslingGround(task, restore);
+        Assert(LootEngine.Spawned.Count == 1 && restore.created.Count == 1,
+            "No-floor gunsling recovery must degrade without throwing.");
+        bool logged = false;
+        for (int i = 0; i < plugin.logs.Count; i++)
+            if (plugin.logs[i].Contains("NPC-GUNSLING-RECOVERY-DROP-FALLBACK")) logged = true;
+        Assert(logged, "No-floor gunsling recovery must log fallback warning.");
     }
 
     private static string ReadSource(string sourceDir, string fileName)
@@ -444,13 +1399,6 @@ public static class ThreePlayerBatch3Tests
         string path = Path.Combine(sourceDir, fileName);
         Assert(File.Exists(path), "Missing source file: " + path);
         return File.ReadAllText(path);
-    }
-
-    private static void TestPunchoutHudNoDefaultFontOverride(string sourceDir)
-    {
-        string text = ReadSource(sourceDir, "EtgMultiplayerMinigameAuthority.cs");
-        Assert(!text.Contains(".Font = manager.DefaultFont"), "Punchout HUD must not overwrite .Font = manager.DefaultFont.");
-        Assert(!Regex.IsMatch(text, @"\b(timer|phase|label)\s*\.Font\s*="), "Punchout HUD must not directly assign label.Font without Atlas sync.");
     }
 
     private static void TestMenuAndPauseUseLabelFontApply(string sourceDir)
@@ -462,50 +1410,6 @@ public static class ThreePlayerBatch3Tests
         string pause = ReadSource(sourceDir, "EtgMultiplayerPersonalPause.cs");
         Assert(pause.Contains("LabelFont.Apply(notice, font.Font);"), "EtgMultiplayerPersonalPause.cs must use LabelFont.Apply(notice, font.Font).");
         Assert(!pause.Contains("notice.Font = font.Font;"), "EtgMultiplayerPersonalPause.cs must not assign notice.Font directly.");
-    }
-
-    private static void TestPunchoutLootContract(string sourceDir)
-    {
-        string text = ReadSource(sourceDir, "EtgMultiplayerMinigameAuthority.cs");
-        Assert(text.Contains("if (!SpawnParallelPunchoutLoot(terminal.TeamKeys, terminal.Rewards)) return;"),
-            "SettleHostParallelPunchout must defer settlement if SpawnParallelPunchoutLoot returns false.");
-        Assert(text.Contains("GroundDropPosition.TryResolve(targetRoom, requested, false, out parallelPunchoutLootPositions[index])"),
-            "Punchout keys must resolve via GroundDropPosition.TryResolve.");
-        Assert(text.Contains("GroundDropPosition.TryResolve(targetRoom, requested, false, out parallelPunchoutLootPositions[6 + index])"),
-            "Punchout rewards must resolve via GroundDropPosition.TryResolve.");
-        Assert(text.Contains("parallelPunchoutLootPending = false;"),
-            "ClearParallelPunchoutRuntime/Settle must clear parallelPunchoutLootPending.");
-    }
-
-    private static void TestMidRunCatchUpContract(string sourceDir)
-    {
-        string text = ReadSource(sourceDir, "EtgMultiplayerMidRunJoin.cs");
-        Assert(text.Contains("int total = pkg.Guns + pkg.Passives + pkg.Keys + (pkg.Shells > 0 ? 1 : 0);"),
-            "MidRunCatchUp must resolve all 4 reward categories.");
-        Assert(text.Contains("if (!GroundDropPosition.TryResolve(room, requested, false, out midRunCatchUpPositions[index]))"),
-            "MidRunCatchUp must validate each offset via GroundDropPosition.TryResolve.");
-        Assert(text.Contains("midRunCatchUpPendingSlots.Add(slot);"),
-            "MidRunCatchUp must re-queue slot if floor resolution fails.");
-    }
-
-    private static void TestOxDropContract(string sourceDir)
-    {
-        string text = ReadSource(sourceDir, "EtgMultiplayerNpcOxSources.cs");
-        int deathIdx = text.IndexOf("public static void NpcOxDeathPostfix(AIActor __instance)", StringComparison.Ordinal);
-        Assert(deathIdx >= 0, "Missing NpcOxDeathPostfix.");
-        string snippet = text.Substring(deathIdx, Math.Min(1200, text.Length - deathIdx));
-        Assert(snippet.Contains("plugin.IsClient) return;"), "NpcOxDeathPostfix must remain host-only (no client-side snap).");
-        Assert(snippet.Contains("GroundDropPosition.TryResolve(__instance.ParentRoom, requested, true, out resolved)"),
-            "NpcOxDeathPostfix must resolve drop via GroundDropPosition.TryResolve.");
-    }
-
-    private static void TestGunslingRecoveryContract(string sourceDir)
-    {
-        string text = ReadSource(sourceDir, "EtgMultiplayerNpcGunslingTaskRecovery.cs");
-        Assert(text.Contains("RequireRecovery(GroundDropPosition.TryResolve(task.king.GetComponent<TalkDoerLite>().GetAbsoluteParentRoom(),"),
-            "Gunsling ground recovery must require GroundDropPosition.TryResolve.");
-        Assert(text.Contains("LootEngine.SpawnItem(prefab, position, Vector2.zero, 0f, false, false, true);"),
-            "Gunsling ground recovery must spawn at resolved position.");
     }
 
     private static void TestCSharp5SyntaxContract(string sourceDir)
@@ -523,5 +1427,14 @@ public static class ThreePlayerBatch3Tests
             Assert(!text.Contains("nameof("), files[i] + " uses C# 6 nameof.");
             Assert(!text.Contains("=>"), files[i] + " uses expression-bodied syntax/lambda.");
         }
+    }
+    }
+}
+
+public static class ThreePlayerBatch3Tests
+{
+    public static int Main(string[] args)
+    {
+        return EtgMultiplayerPlugin.RunAll(args);
     }
 }

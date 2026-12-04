@@ -1411,7 +1411,9 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            if (!hosting || !parallelPunchoutState.IsActive) return;
+            if (!hosting) return;
+            if (parallelPunchoutLootPending) TickPendingParallelPunchoutLoot();
+            if (!parallelPunchoutState.IsActive) return;
             bool pruned = parallelPunchoutState.PruneDisconnected(ConnectedSlotMask());
             bool timedOut = parallelPunchoutState.ExpireTimedOut(dt,
                 ParallelPunchoutMaxTotalSeconds, ParallelPunchoutMaxWaitAfterFirstSeconds);
@@ -1478,17 +1480,26 @@ namespace EtgMultiplayer
                 ProtocolRevision, parallelPunchoutLastStatus));
         }
 
+        private void TickPendingParallelPunchoutLoot()
+        {
+            if (!parallelPunchoutLootPending) return;
+            float now = Time.unscaledTime;
+            if (now < parallelPunchoutLootRetryAt) return;
+            if (SpawnParallelPunchoutLoot(parallelPunchoutLootTerminal.TeamKeys, parallelPunchoutLootTerminal.Rewards))
+            {
+                parallelPunchoutLootPending = false;
+                parallelPunchoutLootRetryAt = 0f;
+                parallelPunchoutCachedRoom = null;
+                parallelPunchoutHasCachedAnchor = false;
+                return;
+            }
+            parallelPunchoutLootRetryAt = now + ParallelPunchoutLootRetrySeconds;
+        }
+
         private void SettleHostParallelPunchout()
         {
             if (!hosting || !parallelPunchoutState.IsActive || parallelPunchoutState.IsSettled) return;
-            if (!parallelPunchoutLootPending)
-            {
-                parallelPunchoutLootTerminal = parallelPunchoutState.ComputeTerminal();
-                parallelPunchoutLootPending = true;
-            }
-            ParallelPunchoutTerminal terminal = parallelPunchoutLootTerminal;
-            if (!SpawnParallelPunchoutLoot(terminal.TeamKeys, terminal.Rewards)) return;
-            parallelPunchoutLootPending = false;
+            ParallelPunchoutTerminal terminal = parallelPunchoutState.ComputeTerminal();
             parallelPunchoutState.MarkSettled();
             parallelPunchoutSettledSessionId = terminal.SessionId;
             parallelPunchoutActiveSessionId = 0;
@@ -1508,39 +1519,108 @@ namespace EtgMultiplayer
                 + " winner=" + terminal.WinnerSlot + " keys=" + terminal.TeamKeys
                 + " winMask=" + terminal.WinMask + " rewards="
                 + (terminal.Rewards == null ? 0 : terminal.Rewards.Length));
-        }
-
-        private readonly Vector2[] parallelPunchoutLootPositions = new Vector2[14];
-        private bool parallelPunchoutLootPending;
-        private ParallelPunchoutTerminal parallelPunchoutLootTerminal;
-
-        private bool SpawnParallelPunchoutLoot(byte teamKeys, int[] rewards)
-        {
-            MetalGearRatRoomController room = UnityEngine.Object.FindObjectOfType<MetalGearRatRoomController>();
-            RoomHandler targetRoom;
-            Vector3 basePos;
-            if (room != null)
+            parallelPunchoutLootTerminal = terminal;
+            parallelPunchoutCachedRoom = null;
+            parallelPunchoutHasCachedAnchor = false;
+            if (SpawnParallelPunchoutLoot(terminal.TeamKeys, terminal.Rewards))
             {
-                basePos = room.transform.position;
-                targetRoom = basePos.GetAbsoluteRoom();
+                parallelPunchoutLootPending = false;
+                parallelPunchoutLootRetryAt = 0f;
+                parallelPunchoutCachedRoom = null;
+                parallelPunchoutHasCachedAnchor = false;
             }
             else
             {
-                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-                PlayerController player = gm != null ? gm.BestActivePlayer : null;
-                if (player == null) return false;
-                basePos = player.transform.position - new Vector3(22.25f, 14.5f, 0f);
-                targetRoom = player.CurrentRoom;
+                parallelPunchoutLootPending = true;
+                parallelPunchoutLootRetryAt = Time.unscaledTime + ParallelPunchoutLootRetrySeconds;
+                LogBoth("PARALLEL-PUNCHOUT-LOOT-DEFERRED: room/player unavailable; retrying in "
+                    + ParallelPunchoutLootRetrySeconds + "s");
             }
+        }
+
+        private const float ParallelPunchoutLootRetrySeconds = 0.35f;
+        private readonly Vector2[] parallelPunchoutLootPositions = new Vector2[14];
+        private bool parallelPunchoutLootPending;
+        private ParallelPunchoutTerminal parallelPunchoutLootTerminal;
+        private float parallelPunchoutLootRetryAt;
+        private RoomHandler parallelPunchoutCachedRoom;
+        private Vector3 parallelPunchoutCachedBasePos;
+        private bool parallelPunchoutHasCachedAnchor;
+
+        private bool TryResolveParallelPunchoutAnchor(out RoomHandler targetRoom, out Vector3 basePos, out Vector2 fallbackPos)
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.BestActivePlayer : null;
+            if (parallelPunchoutHasCachedAnchor && parallelPunchoutCachedRoom != null)
+            {
+                targetRoom = parallelPunchoutCachedRoom;
+                basePos = parallelPunchoutCachedBasePos;
+            }
+            else
+            {
+                MetalGearRatRoomController room = UnityEngine.Object.FindObjectOfType<MetalGearRatRoomController>();
+                if (room != null)
+                {
+                    basePos = room.transform.position;
+                    targetRoom = basePos.GetAbsoluteRoom();
+                }
+                else
+                {
+                    if (player == null)
+                    {
+                        targetRoom = null;
+                        basePos = Vector3.zero;
+                        fallbackPos = Vector2.zero;
+                        return false;
+                    }
+                    basePos = player.transform.position - new Vector3(22.25f, 14.5f, 0f);
+                    targetRoom = player.CurrentRoom;
+                }
+                parallelPunchoutCachedRoom = targetRoom;
+                parallelPunchoutCachedBasePos = basePos;
+                parallelPunchoutHasCachedAnchor = true;
+            }
+            if (targetRoom != null && targetRoom.area != null)
+                fallbackPos = new Vector2(targetRoom.area.basePosition.x + targetRoom.area.dimensions.x * 0.5f,
+                    targetRoom.area.basePosition.y + targetRoom.area.dimensions.y * 0.5f);
+            else if (player != null)
+                fallbackPos = (Vector2)player.transform.position;
+            else
+                fallbackPos = (Vector2)basePos + new Vector2(22.25f, 14.5f);
+            return true;
+        }
+
+        private static void ResolveParallelPunchoutDrop(RoomHandler targetRoom, Vector2 requested,
+            Vector2 fallbackPos, out Vector2 resolved, ref int fallbackCount)
+        {
+            if (GroundDropPosition.TryResolve(targetRoom, requested, false, out resolved)) return;
+            if (GroundDropPosition.TryResolve(targetRoom, requested, true, out resolved)) return;
+            if (!GroundDropPosition.TryResolve(targetRoom, fallbackPos, true, out resolved))
+                resolved = fallbackPos;
+            fallbackCount++;
+        }
+
+        private bool SpawnParallelPunchoutLoot(byte teamKeys, int[] rewards)
+        {
             int keyCount = Math.Min((int)teamKeys, 6);
             int rewardCount = rewards == null ? 0 : Math.Min(rewards.Length, MinigameAuthorityWire.MaxParallelRewards);
+            if (keyCount == 0 && rewardCount == 0) return true;
+            RoomHandler targetRoom;
+            Vector3 basePos;
+            Vector2 fallbackPos;
+            if (!TryResolveParallelPunchoutAnchor(out targetRoom, out basePos, out fallbackPos))
+                return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+                return false;
+            int fallbackCount = 0;
             for (int index = 0; index < keyCount; index++)
             {
                 int row = index % 3;
                 float horizontal = index < 3 ? (row == 1 ? 13.25f : 14.25f) : (row == 1 ? 31.25f : 30.25f);
                 Vector2 requested = (Vector2)basePos + new Vector2(horizontal, 17f - row * 2.5f);
-                if (!GroundDropPosition.TryResolve(targetRoom, requested, false, out parallelPunchoutLootPositions[index]))
-                    return false;
+                ResolveParallelPunchoutDrop(targetRoom, requested, fallbackPos,
+                    out parallelPunchoutLootPositions[index], ref fallbackCount);
             }
             for (int index = 0; index < rewardCount; index++)
             {
@@ -1549,8 +1629,13 @@ namespace EtgMultiplayer
                 double angle = (index % 2 == 0 ? 0.0 : Math.PI) + spread;
                 Vector2 requested = (Vector2)basePos + new Vector2(22.25f + 11f * (float)Math.Cos(angle),
                     14.5f + 11f * (float)Math.Sin(angle));
-                if (!GroundDropPosition.TryResolve(targetRoom, requested, false, out parallelPunchoutLootPositions[6 + index]))
-                    return false;
+                ResolveParallelPunchoutDrop(targetRoom, requested, fallbackPos,
+                    out parallelPunchoutLootPositions[6 + index], ref fallbackCount);
+            }
+            if (fallbackCount > 0)
+            {
+                LogBoth("PARALLEL-PUNCHOUT-LOOT-FALLBACK: " + fallbackCount
+                    + " drop(s) fell back to room center/player feet at (" + fallbackPos.x + "," + fallbackPos.y + ")");
             }
             if (teamKeys > 0)
             {
@@ -1744,6 +1829,10 @@ namespace EtgMultiplayer
             parallelPunchoutPostFightSpawned = false;
             parallelPunchoutLootPending = false;
             parallelPunchoutLootTerminal = new ParallelPunchoutTerminal();
+            parallelPunchoutLootRetryAt = 0f;
+            parallelPunchoutCachedRoom = null;
+            parallelPunchoutCachedBasePos = Vector3.zero;
+            parallelPunchoutHasCachedAnchor = false;
             parallelPunchoutClientFinished = false;
             parallelPunchoutClientFinalReport = new ParallelPunchoutReport();
             parallelPunchoutLastStatus = new ParallelPunchoutStatus();

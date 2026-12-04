@@ -557,6 +557,22 @@ namespace EtgMultiplayer
                     "Client must never resolve a remote player identity via shadowPeers.");
             });
 
+            // 15. M1: IsReflectable must not allocate via GetComponents<T>() on hot path.
+            CheckAgunimCase("is-reflectable-zero-alloc-get-component", delegate
+            {
+                AIActor boss = new AIActor();
+                Projectile agunimShot = CreateAgunimShot(boss, 0);
+                Projectile normalShot = CreateAgunimShot(boss, 0);
+                normalShot.agunimComponents = new AgunimReflectProjectile[0];
+                agunimShot.getComponentsCalls = 0;
+                normalShot.getComponentsCalls = 0;
+                Require(ProjectileReflectionAgunimNative.IsReflectable(agunimShot), "Agunim shot should be reflectable.");
+                Require(!ProjectileReflectionAgunimNative.IsReflectable(normalShot), "Normal shot should not be reflectable.");
+                Require(!ProjectileReflectionAgunimNative.IsReflectable(null), "Null shot should not be reflectable.");
+                Require(agunimShot.getComponentsCalls == 0 && normalShot.getComponentsCalls == 0,
+                    "IsReflectable must use GetComponent<T>() instead of array-allocating GetComponents<T>().");
+            });
+
             Console.WriteLine("THREE_PLAYER_AGUNIM_REFLECT checks=" + agunimSuiteChecks + " failures=" + agunimSuiteFailures);
             return agunimSuiteFailures == 0 ? 0 : 1;
         }

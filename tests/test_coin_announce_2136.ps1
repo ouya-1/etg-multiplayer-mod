@@ -45,7 +45,10 @@ if ($Mutations) {
         @{ name = 'drop-rejection-receipt'; old = 'announcedByKey[key] = receipt;'; replacement = ''; failure = 'rejected-token-never-remints' },
         @{ name = 'token-high-watermark'; old = 'AnnounceReceipt existing;'; replacement = 'foreach (AnnounceKey seen in announcedByKey.Keys) if (seen.Participant == key.Participant && seen.Incarnation == key.Incarnation && seen.Token > token) return; AnnounceReceipt existing;'; failure = 'unseen-out-of-order-token-accepted' },
         @{ name = 'wrong-wallet-owner'; old = 'world.personalOwnerSlot = connection.assignedSlot;'; replacement = 'world.personalOwnerSlot = PersonalCoinRules.PersonalOwnerSlot(clientOrdinal);'; failure = 'wallet-owner-comes-from-connection' },
-        @{ name = 'ignore-namespace'; old = 'if (acknowledgement || generation == coinNamespace) return true;'; replacement = 'if (true) return true;'; failure = 'old-namespace-request-cannot-mint' }
+        @{ name = 'ignore-namespace'; old = 'if (acknowledgement || generation == coinNamespace) return true;'; replacement = 'if (true) return true;'; failure = 'old-namespace-request-cannot-mint' },
+        @{ name = 'small-history-512'; old = 'CoinAnnounceKeyHistory = 4096;'; replacement = 'CoinAnnounceKeyHistory = 512;'; failure = 'token-513-accepted-after-expansion' },
+        @{ name = 'capacity-destroys-coin'; old = 'coinAnnounceCapacityRejects++;'; replacement = 'coinAnnounceCapacityRejects++; SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle); return;'; failure = 'capacity-still-constrained-no-fifo' },
+        @{ name = 'ignore-defer-backoff'; old = 'if (revision == 1u && announced.adoptedCoinId == 0u)'; replacement = 'if (false)'; failure = 'capacity-defer-preserves-coin-and-backs-off' }
     )
 }
 $results = @()
