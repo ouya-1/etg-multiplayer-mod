@@ -284,6 +284,8 @@ shot.projectile.gameObject.SetActive(true);
     $shotSource.Add('}}')
     $null = Write-Scratch 'ProductWinchesterShots.cs' ($shotSource -join "`n")
     $report.productFiles = @($file, $shotFile, 'src/EtgMultiplayerNpcGunslingTaskRecovery.cs')
+    . (Join-Path $PSScriptRoot 'RecoveryScenesFixture.ps1')
+    $null = Write-Scratch 'RecoveryScenes.cs' (Read-RecoveryScenesFixture $project)
     $gunsling = Read-Product 'src/EtgMultiplayerNpcGunslingTaskRecovery.cs'
     if ($Mutation -eq 'payment-record-lost') {
         $gunsling = Mutate-Once $gunsling 'RecordNpcWinchesterDebit(action);' ''

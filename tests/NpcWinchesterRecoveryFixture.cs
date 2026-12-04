@@ -87,7 +87,7 @@ namespace UnityEngine
         public void StopCoroutine(Coroutine routine) { Fixture.StopRoutine(routine); }
         public void StopCoroutine(IEnumerator routine) { Fixture.StopRoutine(routine); }
     }
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         private static int nextId;
         public readonly int id = ++nextId;

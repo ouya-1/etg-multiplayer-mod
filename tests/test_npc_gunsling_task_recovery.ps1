@@ -275,6 +275,8 @@ try {
         }
     }
     $null = Write-Scratch 'GunslingTaskProduct.cs' $taskProduct
+    . (Join-Path $PSScriptRoot 'RecoveryScenesFixture.ps1')
+    $null = Write-Scratch 'RecoveryScenes.cs' (Read-RecoveryScenesFixture $project)
     $null = Write-Scratch 'NpcTradeLedger.cs' (Read-Product 'src/NpcTradeLedger.cs')
     $native = [Collections.Generic.List[string]]::new()
     $native.Add('using System; using System.Collections.Generic; using UnityEngine; using HutongGames.PlayMaker; using Dungeonator;')

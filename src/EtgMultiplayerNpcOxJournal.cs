@@ -81,7 +81,7 @@ namespace EtgMultiplayer
 
         private void RetireNpcOxTakenSources()
         {
-            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            FloorScenes scenes = CurrentRecoveryScenes();
             if ((npcOxLocal.Flags & (NpcOxSourceWire.Completed | NpcOxSourceWire.Delivered | NpcOxSourceWire.Rewarded)) != 0)
             {
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
@@ -100,7 +100,7 @@ namespace EtgMultiplayer
             {
                 byte bit = item is RobotArmItem ? (byte)1 : item is RobotArmBalloonsItem ? (byte)2 : (byte)0;
                 if ((npcOxLocal.Taken & bit) == 0 || held.Contains(item)
-                    || !item.gameObject.scene.IsValid() || item.gameObject.scene != scene) continue;
+                    || !item.gameObject.scene.IsValid() || !scenes.Contains(item.gameObject)) continue;
                 if (item is RobotArmItem) ((RobotArmItem)item).GetRidOfMinimapIcon();
                 else ((RobotArmBalloonsItem)item).GetRidOfMinimapIcon();
                 item.gameObject.SetActive(false);
@@ -109,7 +109,7 @@ namespace EtgMultiplayer
             foreach (BasicInteractItemGiver giver in Resources.FindObjectsOfTypeAll<BasicInteractItemGiver>())
             {
                 if ((npcOxLocal.Taken & 1) == 0 || giver.pickupIdToGive != GlobalItemIds.RobotArm
-                    || !giver.gameObject.scene.IsValid() || giver.gameObject.scene != scene) continue;
+                    || !giver.gameObject.scene.IsValid() || !scenes.Contains(giver.gameObject)) continue;
                 NpcGiverPicked.SetValue(giver, true);
                 RoomHandler room = NpcGiverRoom.GetValue(giver) as RoomHandler;
                 if (room != null) room.DeregisterInteractable(giver);

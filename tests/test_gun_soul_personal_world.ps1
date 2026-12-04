@@ -167,6 +167,8 @@ try {
         'NativeMembers.cs' = (Build-Native $decompiled)
         'GunSoulPersonalWorldTests.cs' = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GunSoulPersonalWorldTests.cs'))
     }
+    . (Join-Path $PSScriptRoot 'RecoveryScenesFixture.ps1')
+    $generated.Add('RecoveryScenes.cs', (Read-RecoveryScenesFixture $source -NeedsSceneType))
     foreach ($dependency in 'EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatPickups.cs','EtgMultiplayerCompatCatalogHello.cs') {
         $generated.Add($dependency, [IO.File]::ReadAllText((Join-Path $source ("src/$dependency"))))
     }

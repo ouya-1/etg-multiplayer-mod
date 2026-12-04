@@ -46,7 +46,7 @@ namespace UnityEngine
             value.destroyed = true;
         }
     }
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         public readonly List<Component> components = new List<Component>();
         public readonly Transform transform;

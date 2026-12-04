@@ -1,10 +1,10 @@
 # 当前项目状态
 
-[`v0.388.9`](RELEASE-v0.388.9.md) 已发布（`0ddb6212`，C388/wire255/ABI5）。H1–H4 已合，18/18、34/34 与六层双开通过，未永久部署；#2129–#2132 保持开放。
+12/03 三人[三审与票表](three-player-review-20261204.md)：#2135–#2146 已登记，本地候选未推、未实机。[场景](recovery-scenes-2135.md) · [金币与 512 缺口](coin-pickup-review-20261111.md)。
 
-#2136 本地 PARTIAL：入口/发放/拒绝重报已修，512 保留。39/39、32/32及负控通过；未实机/推送/写票。[缺口](coin-pickup-review-20261111.md)。
+[`v0.388.9`](RELEASE-v0.388.9.md) 已发布：Tag `0ddb6212`，C388/wire255/ABI5。H1–H4 已合，18/18 核心与34/34专项通过；[六层双端实机](../../build/real-play-h1h4-floorprog6-20261204-090920)通过，未永久部署。`#2129`–`#2132` 基线缺口保持开放；发行记录保完整细节。
 
-[`v0.388.8`](RELEASE-v0.388.8.md) 已有 E/F/G 与 `build/real-play-floorprog6-g-r11` 同机双开 1–6 层通过记录；公网和四人长局仍待测。[性能与边界](steam-stutter-audit-20261120.md) · [专项与基线对照](project-review-20261125.md)
+公网和四人长局仍待测。[性能边界](steam-stutter-audit-20261120.md) · [基线对照](project-review-20261125.md)
 
 
 ## 检查点与发行
