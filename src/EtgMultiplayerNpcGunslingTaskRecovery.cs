@@ -451,8 +451,11 @@ namespace EtgMultiplayer
             spawningSharedPickup = true;
             try
             {
+                Vector2 position;
+                RequireRecovery(GroundDropPosition.TryResolve(task.king.GetComponent<TalkDoerLite>().GetAbsoluteParentRoom(),
+                    task.groundPosition, true, out position), "Gunsling ground reward has no floor cell.");
                 GameObject prefab = PickupObjectDatabase.GetById(task.groundState.pickupId).gameObject;
-                DebrisObject debris = LootEngine.SpawnItem(prefab, task.groundPosition, Vector2.zero, 0f, false, false, true);
+                DebrisObject debris = LootEngine.SpawnItem(prefab, position, Vector2.zero, 0f, false, false, true);
                 restore.created.Add(debris.gameObject);
                 task.ground = debris.GetComponent<PickupObject>();
                 ApplyPickupState(task.ground, task.groundState, false);

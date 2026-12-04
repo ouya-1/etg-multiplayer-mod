@@ -542,7 +542,7 @@ namespace EtgMultiplayer
             dfButton source = networkMainMenu.NewGameButton;
             dfLabel label = networkMenu.AddControl<dfLabel>();
             label.name = name;
-            label.Font = source.Font;
+            LabelFont.Apply(label, source.Font);
             label.TextScale = ApplyNetworkMenuTextScale(source.TextScale * 0.65f);
             label.AutoSize = false;
             label.WordWrap = true;

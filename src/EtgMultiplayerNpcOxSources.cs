@@ -273,7 +273,11 @@ namespace EtgMultiplayer
                     NpcOxSource source = bit == 1 ? owner.Progress.Arm : owner.Progress.Balloons;
                     if (source.State != 2 || (bit == 1 ? owner.ArmCarrier : owner.BalloonCarrier) != __instance) continue;
                     PickupObject prefab = PickupObjectDatabase.GetById(bit == 1 ? GlobalItemIds.RobotArm : GlobalItemIds.RobotBalloons);
-                    source.State = 3; source.X = position.x - prefab.sprite.GetBounds().center.x; source.Y = position.y;
+                    Vector2 requested = new Vector2(position.x - prefab.sprite.GetBounds().center.x, position.y);
+                    Vector2 resolved;
+                    if (!GroundDropPosition.TryResolve(__instance.ParentRoom, requested, true, out resolved))
+                        plugin.LogBoth("NPC-OX-DROP-UNRESOLVED: no floor cell; preserving native death position");
+                    source.State = 3; source.X = resolved.x; source.Y = resolved.y;
                 }
             plugin.npcOxSendTimer = 0f;
         }
