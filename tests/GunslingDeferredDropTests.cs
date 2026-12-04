@@ -45,6 +45,7 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+        public static Vector3 zero { get { return new Vector3(); } }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
     }
     public static class Mathf { public static int FloorToInt(float value) { return (int)Math.Floor(value); } }
@@ -307,7 +308,7 @@ namespace EtgMultiplayer
         private void ValidCell(int horizontal, int vertical) { GameManager.Instance.Dungeon.data.cells[horizontal, vertical].type = CellType.FLOOR; }
         private void AssertGround()
         {
-            Assert(LootEngine.spawned.Count == 1 && Task.ground != null && Task.groundRestore == null, "one completed ground reward");
+            Assert(LootEngine.spawned.Count == 1 && Task.ground != null && Task.groundDeliveryState == DeferredRewardDeliveryState.Spawned, "one completed ground reward");
             Vector2 position = LootEngine.spawned[0].transform.position;
             CellData cell = GameManager.Instance.Dungeon.data[Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y)];
             Assert(cell.type == CellType.FLOOR && cell.parentRoom == fixtureRoom, "spawn cell FLOOR in source room");
@@ -320,7 +321,7 @@ namespace EtgMultiplayer
             {
                 EtgMultiplayerPlugin plugin = Fresh(type); plugin.Install();
                 Assert(LootEngine.spawned.Count == 0 && plugin.Restore.created.Count == 0, "no inaccessible spawn");
-                Assert(plugin.Task.groundRestore == plugin.Restore && plugin.Task.ground == null, "ground stays pending");
+                Assert(plugin.Task.groundDeliveryState == DeferredRewardDeliveryState.Pending && plugin.Task.ground == null, "ground stays pending");
                 Assert(plugin.Restore.completed && !plugin.Restore.failed && !plugin.clientJournalRestoreActive, "transaction committed");
                 Assert(GameManager.Instance.PrimaryPlayer.currency == 123 && GameManager.Instance.PrimaryPlayer.DeathsThisRun == 2
                     && plugin.nextDropId == 27 && plugin.nextHitSequence == 31 && plugin.installedOrdinal == 45
@@ -342,6 +343,7 @@ namespace EtgMultiplayer
         private static void Throttle()
         {
             EtgMultiplayerPlugin plugin = Fresh(CellType.WALL); plugin.Install();
+            plugin.npcGunslingLastWakeRoom = plugin.fixtureRoom;
             int reads = GameManager.Instance.Dungeon.data.reads;
             plugin.ValidCell(6, 6);
             for (int index = 0; index < 100; index++) plugin.TickDrops();
@@ -356,19 +358,28 @@ namespace EtgMultiplayer
             Assert(saved[0].groundState != null && saved[0].groundState.value == 83
                 && saved[0].groundPosition.x == 4.5f && saved[0].rewardSteps == 7, "pending survives journal recapture");
         }
+        private static void ThirtySecondsPreservesJournal()
+        {
+            EtgMultiplayerPlugin plugin = Fresh(CellType.WALL); plugin.Install();
+            Time.unscaledTime = 45f;
+            plugin.TickDrops();
+            Assert(plugin.Task.groundDeliveryState == DeferredRewardDeliveryState.Pending && LootEngine.spawned.Count == 0,
+                "B-5: gunsling ground reward must stay Pending after 30s on same floor");
+            List<NpcGunslingTask> saved = plugin.CaptureNpcGunslingTasks(GameManager.Instance.PrimaryPlayer);
+            Assert(saved[0].groundState != null && saved[0].groundState.pickupId == 600 && saved[0].groundState.value == 83,
+                "B-5: gunsling groundState must remain in journal after 30s");
+            plugin.ValidCell(6, 6);
+            Time.unscaledTime = 48f;
+            plugin.TickDrops();
+            plugin.AssertGround();
+        }
         private static void Abandon(string reason)
         {
             EtgMultiplayerPlugin plugin = Fresh(CellType.WALL); plugin.Install();
-            if (reason == "timeout")
-            {
-                Time.unscaledTime = 39f; plugin.TickDrops();
-                Assert(plugin.Task.groundRestore != null && plugin.Task.groundDeadline == 40f, "failed retries do not extend deadline");
-                Time.unscaledTime = 40f;
-            }
-            else if (reason == "floor-exit") plugin.myFloor++;
+            if (reason == "floor-exit") plugin.myFloor++;
             else GameManager.Instance.Dungeon = new Dungeon { data = GameManager.Instance.Dungeon.data };
             plugin.ValidCell(6, 6); plugin.TickDrops(); plugin.TickDrops();
-            Assert(plugin.Task.groundRestore == null && LootEngine.spawned.Count == 0 && plugin.Restore.completed,
+            Assert(plugin.Task.groundDeliveryState == DeferredRewardDeliveryState.Abandoned && LootEngine.spawned.Count == 0 && plugin.Restore.completed,
                 "abandoned without spawning or undoing recovery");
             Assert(plugin.AbandonedCount(reason == "dungeon-exit" ? "floor-exit" : reason) == 1, "one abandonment warning");
             Assert(plugin.CaptureNpcGunslingTasks(GameManager.Instance.PrimaryPlayer)[0].groundState == null, "abandonment retained on next save");
@@ -379,7 +390,7 @@ namespace EtgMultiplayer
             bool threw = false;
             try { plugin.Install(); } catch (InvalidOperationException) { threw = true; }
             Assert(threw && plugin.Restore.failed && !plugin.Restore.completed && !plugin.clientJournalRestoreActive, "existing failure rolls back");
-            Assert(plugin.npcGunslingTasks.Count == 0 && plugin.Task.groundRestore == null, "no pending task after rollback");
+            Assert(plugin.npcGunslingTasks.Count == 0 && plugin.Task.groundDeliveryState != DeferredRewardDeliveryState.Pending, "no pending task after rollback");
             if (immediate) Assert(LootEngine.spawned.Count == 1 && LootEngine.spawned[0].gameObject.destroyed
                 && GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0, "spawn tracked and destroyed by original rollback");
             else Assert(plugin.AbandonedCount("rollback") == 1, "rollback pending warning");
@@ -392,7 +403,7 @@ namespace EtgMultiplayer
             ClientJournalRestore restore = plugin.CaptureClientJournalRestore(plugin.fixtureJournal, GameManager.Instance.PrimaryPlayer);
             plugin.RestoreNpcGunslingTasks(restore); plugin.ValidCell(6, 6);
             Time.unscaledTime = 10.35f; plugin.TickDrops();
-            Assert(LootEngine.spawned.Count == 0 && plugin.Task.groundRestore == restore, "uncommitted pending cannot spawn");
+            Assert(LootEngine.spawned.Count == 0 && plugin.Task.groundDeliveryState == DeferredRewardDeliveryState.Pending, "uncommitted pending cannot spawn");
             restore.completed = true; restore.failed = true; plugin.TickDrops();
             Assert(LootEngine.spawned.Count == 0, "failed pending cannot spawn");
         }
@@ -402,14 +413,14 @@ namespace EtgMultiplayer
             Run("valid_floor_spawns_once", RetryOnce);
             Run("retry_uses_existing_throttle", Throttle);
             Run("pending_capture_preserves_reward", CapturePending);
-            Run("timeout_abandons", delegate { Abandon("timeout"); });
+            Run("thirty_seconds_preserves_journal_b5", ThirtySecondsPreservesJournal);
             Run("floor_exit_abandons", delegate { Abandon("floor-exit"); });
             Run("dungeon_exit_abandons", delegate { Abandon("dungeon-exit"); });
             Run("rollback_removes_pending", delegate { Rollback(false); });
             Run("rollback_destroys_immediate_spawn", delegate { Rollback(true); });
             Run("pending_waits_for_commit", WaitForCommit);
             Run("immediate_floor_restores_state", delegate { EtgMultiplayerPlugin plugin = Fresh(CellType.FLOOR); plugin.Install(); plugin.AssertGround(); Assert(plugin.Restore.created.Count == 1, "transaction tracks initial spawn"); });
-            Run("npc_destroy_warns_once", delegate { EtgMultiplayerPlugin plugin = Fresh(CellType.WALL); plugin.Install(); NpcGunslingFsmDestroyed(plugin.Task.king); NpcGunslingFsmDestroyed(plugin.Task.king); Assert(plugin.AbandonedCount("npc-removed") == 1 && plugin.Task.groundRestore == null, "NPC exit warning"); });
+            Run("npc_destroy_warns_once", delegate { EtgMultiplayerPlugin plugin = Fresh(CellType.WALL); plugin.Install(); NpcGunslingFsmDestroyed(plugin.Task.king); NpcGunslingFsmDestroyed(plugin.Task.king); Assert(plugin.AbandonedCount("npc-removed") == 1 && plugin.Task.groundDeliveryState == DeferredRewardDeliveryState.Abandoned, "NPC exit warning"); });
             Run("initial_apply_failure_preserves_transaction", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(CellType.FLOOR); plugin.failPickup = true;
                 bool threw = false;
@@ -422,11 +433,10 @@ namespace EtgMultiplayer
             Run("deferred_apply_failure_retires_and_cleans_spawn", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(CellType.WALL); plugin.Install();
                 plugin.ValidCell(6, 6); plugin.failPickup = true; Time.unscaledTime = 10.35f;
-                bool threw = false;
-                try { plugin.TickDrops(); } catch (InvalidOperationException) { threw = true; }
-                Assert(threw && plugin.Restore.completed && !plugin.Restore.failed,
-                    "deferred apply reports failure without undoing completed recovery");
-                Assert(plugin.Task.groundRestore == null && plugin.Task.ground == null
+                plugin.TickDrops();
+                Assert(plugin.Restore.completed && !plugin.Restore.failed,
+                    "deferred apply isolates exception without undoing completed recovery");
+                Assert(plugin.Task.groundDeliveryState == DeferredRewardDeliveryState.Abandoned && plugin.Task.ground == null
                     && LootEngine.spawned.Count == 1 && LootEngine.spawned[0].gameObject.destroyed
                     && GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0,
                     "failed deferred reward must leave no live spawn or pending retry");

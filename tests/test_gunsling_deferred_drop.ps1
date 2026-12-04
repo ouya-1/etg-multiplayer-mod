@@ -3,7 +3,7 @@ param(
     [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$OutputDirectory,
     [ValidateSet('All', 'None', 'UnsafeFallback', 'ThrowOnNoFloor', 'DropPending', 'DuplicateSpawn',
-        'SkipFloorCheck', 'SkipDungeonCheck', 'SkipTimeout', 'SkipAbandonLog', 'SkipRollback',
+        'SkipFloorCheck', 'SkipDungeonCheck', 'SkipAbandonLog', 'SkipRollback',
         'SkipCapture', 'SkipThrottle', 'SkipCommitCheck', 'SkipDeferredRollback')]
     [string]$NegativeControl = 'All'
 )
@@ -31,9 +31,11 @@ function Get-Members([string]$Text, [string[]]$Names) {
 }
 
 $members = @(
-    'NpcGunslingPhase', 'NpcGunslingGroundRetrySeconds', 'NpcGunslingGroundTimeoutSeconds', 'NpcGunslingTask', 'npcGunslingTasks',
+    'NpcGunslingPhase', 'NpcGunslingTask', 'NpcGunslingGroundContext', 'npcGunslingRewardLedger',
+    'npcGunslingLastWakeRoom', 'npcGunslingDeliverDelegate', 'npcGunslingLogDelegate', 'npcGunslingTasks',
     'NpcGunslingAction', 'CaptureNpcGunslingTasks', 'FindNpcGunslingMachine', 'RestoreNpcGunslingTasks',
-    'NpcGunslingFsmEnabled', 'NpcGunslingFsmDestroyed', 'TickNpcGunslingGroundRecovery',
+    'NpcGunslingFsmEnabled', 'NpcGunslingFsmDestroyed', 'LogNpcGunslingDeferred', 'DeliverNpcGunslingEntry',
+    'TickNpcGunslingGroundRecovery', 'FindNpcGunslingPendingEntry',
     'AbandonNpcGunslingGround', 'RestoreNpcGunslingGround', 'CleanupNpcGunslingRestore'
 )
 $product = Get-Members ([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerNpcGunslingTaskRecovery.cs'))) $members
@@ -59,7 +61,7 @@ $text = 'using System; using System.Collections.Generic; using System.IO; using 
     ($product -join "`n") + '} }'
 $controls = if ($NegativeControl -eq 'All') {
     @('None', 'UnsafeFallback', 'ThrowOnNoFloor', 'DropPending', 'DuplicateSpawn', 'SkipFloorCheck',
-        'SkipDungeonCheck', 'SkipTimeout', 'SkipAbandonLog', 'SkipRollback', 'SkipCapture',
+        'SkipDungeonCheck', 'SkipAbandonLog', 'SkipRollback', 'SkipCapture',
         'SkipThrottle', 'SkipCommitCheck', 'SkipDeferredRollback')
 } else { @($NegativeControl) }
 $run = New-OfflineFixture $OutputDirectory 'etgm-gunsling-deferred-'
@@ -83,29 +85,25 @@ try {
                 $expected = 'FAIL no_floor_commits_other_state'
             }
             'DropPending' {
-                $old = 'task.groundRestore = restore;'; $replacement = ''
+                $old = 'task.groundDeliveryState = DeferredRewardDeliveryState.Pending;'; $replacement = ''
                 $expected = 'FAIL no_floor_commits_other_state'
             }
             'DuplicateSpawn' {
-                $old = "ApplyPickupState(task.ground, task.groundState, false);`r`n                task.groundRestore = null;"
+                $old = "ApplyPickupState(task.ground, task.groundState, false);`r`n                task.groundDeliveryState = DeferredRewardDeliveryState.Spawned;"
                 $replacement = 'ApplyPickupState(task.ground, task.groundState, false);'
                 $expected = 'FAIL valid_floor_spawns_once'
             }
             'SkipFloorCheck' {
-                $old = 'restore.floor != myFloor'; $replacement = 'false'
+                $old = 'ctx.restore.floor != myFloor'; $replacement = 'false'
                 $expected = 'FAIL floor_exit_abandons'
             }
             'SkipDungeonCheck' {
-                $old = '!ReferenceEquals(restore.dungeon, GameManager.Instance.Dungeon)'; $replacement = 'false'
+                $old = '!ReferenceEquals(ctx.restore.dungeon, gm.Dungeon)'; $replacement = 'false'
                 $expected = 'FAIL dungeon_exit_abandons'
-            }
-            'SkipTimeout' {
-                $old = 'Time.unscaledTime >= task.groundDeadline'; $replacement = 'false'
-                $expected = 'FAIL timeout_abandons'
             }
             'SkipAbandonLog' {
                 $old = 'NPC-GUNSLING-RECOVERY-DROP-ABANDONED:'; $replacement = 'silenced:'
-                $expected = 'FAIL timeout_abandons'
+                $expected = 'FAIL floor_exit_abandons'
             }
             'SkipRollback' {
                 $old = 'AbandonNpcGunslingGround(task, "rollback");'
@@ -113,15 +111,15 @@ try {
                 $expected = 'FAIL rollback_removes_pending'
             }
             'SkipCapture' {
-                $old = 'else if (task.groundRestore != null)'; $replacement = 'else if (false)'
+                $old = 'else if (task.groundDeliveryState == DeferredRewardDeliveryState.Pending)'; $replacement = 'else if (false)'
                 $expected = 'FAIL pending_capture_preserves_reward'
             }
             'SkipThrottle' {
-                $old = 'else if (Time.unscaledTime >= task.groundRetryAt)'; $replacement = 'else if (true)'
+                $old = 'entry.retryAt = Time.unscaledTime + DeferredRewardLedger.FastRetrySeconds;'; $replacement = 'entry.retryAt = 0f;'
                 $expected = 'FAIL retry_uses_existing_throttle'
             }
             'SkipCommitCheck' {
-                $old = ' || !restore.completed || restore.failed'; $replacement = ''
+                $old = 'if (!restore.completed || restore.failed) return false;'; $replacement = ''
                 $expected = 'FAIL pending_waits_for_commit'
             }
             'SkipDeferredRollback' {
@@ -141,7 +139,9 @@ try {
         [IO.File]::WriteAllText($generated, $source)
         $exe = Join-Path $caseDirectory 'GunslingDeferredDropTests.exe'
         $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo', '/langversion:5', '/nowarn:0169,0414,0649,0162',
-            "/out:$exe", $generated, (Join-Path $SourceDirectory 'EtgMultiplayerGroundDropPosition.cs'),
+            "/out:$exe", $generated,
+            (Join-Path $SourceDirectory 'EtgMultiplayerDeferredRewardLedger.cs'),
+            (Join-Path $SourceDirectory 'EtgMultiplayerGroundDropPosition.cs'),
             (Join-Path $PSScriptRoot 'GunslingDeferredDropTests.cs')) "compile_$control"
         if ($compile.ExitCode -ne 0) { throw "COMPILE_FAILED ${control}: $($compile.Text)" }
         $test = Invoke-OfflineFixtureProcess $run $exe @() "test_$control"

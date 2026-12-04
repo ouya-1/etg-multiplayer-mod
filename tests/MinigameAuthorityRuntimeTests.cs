@@ -660,6 +660,7 @@ namespace EtgMultiplayer
 {
 public partial class EtgMultiplayerPlugin
 {
+    public int hostFloorCounter = 1;
     public static EtgMultiplayerPlugin Instance;
     public bool IsClient, hosting, localDowned, sessionStarted = true;
     private bool applicationQuitting;
