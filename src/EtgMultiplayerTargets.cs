@@ -129,7 +129,8 @@ namespace EtgMultiplayer
 
         private bool IsRemoteEnemyTargetInRoom(SpeculativeRigidbody body, RoomHandler room)
         {
-            if (body == null || room == null) return false;
+            if (body == null || !body.enabled || !body.gameObject.activeInHierarchy
+                || !body.m_initialized || room == null) return false;
             foreach (KeyValuePair<int, SpeculativeRigidbody> pair in remoteTargetBodies)
             {
                 if (pair.Value != body) continue;
@@ -245,6 +246,14 @@ namespace EtgMultiplayer
         {
             SpeculativeRigidbody previous;
             networkEnemyTargets.TryGetValue(actor, out previous);
+            if (!actor.enabled || !actor.gameObject.activeInHierarchy
+                || (actor.behaviorSpeculator != null && !actor.behaviorSpeculator.enabled)
+                || actor.specRigidbody == null || !actor.specRigidbody.enabled || !actor.specRigidbody.m_initialized)
+            {
+                if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
+                networkEnemyTargets.Remove(actor);
+                return;
+            }
             if (!actor.CanTargetPlayers || actor.CanTargetEnemies || actor.CompanionOwner != null
                 || actor.healthHaver == null || actor.healthHaver.IsDead)
             {
@@ -263,10 +272,15 @@ namespace EtgMultiplayer
                 networkEnemyTargets.Remove(actor);
                 return;
             }
-            if (actor.IsGone && previous != null
-                && IsRemoteEnemyTargetInRoom(previous, actor.GetAbsoluteParentRoom()))
+            if (actor.IsGone)
             {
-                actor.OverrideTarget = previous;
+                if (previous != null && IsRemoteEnemyTargetInRoom(previous, actor.GetAbsoluteParentRoom()))
+                    actor.OverrideTarget = previous;
+                else
+                {
+                    if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
+                    networkEnemyTargets.Remove(actor);
+                }
                 return;
             }
             SpeculativeRigidbody next = SelectNetworkEnemyTarget(actor, previous);
@@ -333,7 +347,8 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, SpeculativeRigidbody> pair in remoteTargetBodies)
             {
                 Peer peer;
-                if (pair.Value == null || !remotePlayers.TryGetValue(pair.Key, out peer)
+                if (pair.Value == null || !pair.Value.enabled || !pair.Value.gameObject.activeInHierarchy
+                    || !pair.Value.m_initialized || !remotePlayers.TryGetValue(pair.Key, out peer)
                     || peer.remoteStealthed || !IsRemoteTargetEligible(pair.Key, peer)
                     || ResolveRemoteRoom(peer) != room) continue;
                 SpeculativeRigidbody body = pair.Value;

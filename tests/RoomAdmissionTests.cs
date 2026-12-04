@@ -65,6 +65,8 @@ public class PixelCollider { public IntVector2 LowerLeft, UpperRight; }
 public enum ColliderType { HitBox }
 public class SpeculativeRigidbody
 {
+    public bool enabled = true, m_initialized = true;
+    public GameObject gameObject = new GameObject();
     public PixelCollider PrimaryPixelCollider, HitboxPixelCollider;
     public Transform transform = new Transform();
     public Vector2 UnitCenter;
@@ -86,7 +88,7 @@ public class PlayerController
 }
 public class TargetBehaviorBase { }
 public class TargetPlayerBehavior : TargetBehaviorBase { public bool ObjectPermanence = true; }
-public class BehaviorSpeculator { public List<TargetBehaviorBase> TargetBehaviors = new List<TargetBehaviorBase>(); }
+public class BehaviorSpeculator { public bool enabled = true; public List<TargetBehaviorBase> TargetBehaviors = new List<TargetBehaviorBase>(); }
 public class AIActor : Component
 {
     public BehaviorSpeculator behaviorSpeculator;
