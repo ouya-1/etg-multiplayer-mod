@@ -908,11 +908,6 @@ namespace EtgMultiplayer
                     minigameView.phase = FindPunchoutHudLabel(minigameView.hud, "Phase");
                     minigameView.stars = CreatePunchoutHudLabel(minigameView.hud, manager, "EtgmPunchoutStars", 32f);
                     minigameView.role = CreatePunchoutHudLabel(minigameView.hud, manager, "EtgmPunchoutRole", 52f);
-                    if (manager.DefaultFont != null && manager.DefaultFont.IsValid)
-                    {
-                        if (minigameView.timer != null) minigameView.timer.Font = manager.DefaultFont;
-                        if (minigameView.phase != null) minigameView.phase.Font = manager.DefaultFont;
-                    }
                 }
             }
             if (minigameView.hud == null) return;
@@ -982,8 +977,6 @@ namespace EtgMultiplayer
             label.AutoSize = true;
             label.RelativePosition = new Vector3(16f, yOffset, 0f);
             label.IsVisible = true;
-            if (manager != null && manager.DefaultFont != null && manager.DefaultFont.IsValid)
-                label.Font = manager.DefaultFont;
             return label;
         }
 
@@ -1075,7 +1068,6 @@ namespace EtgMultiplayer
             if (manager == null) return;
             dfLabel label = manager.AddControl<dfLabel>();
             label.name = "EtgmPunchoutResult";
-            label.Font = manager.DefaultFont;
             label.AutoSize = true;
             label.TextScale = 1.2f;
             label.RelativePosition = new Vector3(0f, 80f, 0f);
@@ -1489,7 +1481,14 @@ namespace EtgMultiplayer
         private void SettleHostParallelPunchout()
         {
             if (!hosting || !parallelPunchoutState.IsActive || parallelPunchoutState.IsSettled) return;
-            ParallelPunchoutTerminal terminal = parallelPunchoutState.ComputeTerminal();
+            if (!parallelPunchoutLootPending)
+            {
+                parallelPunchoutLootTerminal = parallelPunchoutState.ComputeTerminal();
+                parallelPunchoutLootPending = true;
+            }
+            ParallelPunchoutTerminal terminal = parallelPunchoutLootTerminal;
+            if (!SpawnParallelPunchoutLoot(terminal.TeamKeys, terminal.Rewards)) return;
+            parallelPunchoutLootPending = false;
             parallelPunchoutState.MarkSettled();
             parallelPunchoutSettledSessionId = terminal.SessionId;
             parallelPunchoutActiveSessionId = 0;
@@ -1501,7 +1500,6 @@ namespace EtgMultiplayer
             ClearParallelPunchoutLocalInstance();
             SetParallelPunchoutPitfallHeld(false);
             HideParallelWaitingHud();
-            SpawnParallelPunchoutLoot(terminal.TeamKeys, terminal.Rewards);
             ApplyParallelPunchoutTeamOutcome(terminal);
             BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameSequence,
                 ProtocolRevision, parallelPunchoutLastTerminal));
@@ -1512,18 +1510,47 @@ namespace EtgMultiplayer
                 + (terminal.Rewards == null ? 0 : terminal.Rewards.Length));
         }
 
-        private void SpawnParallelPunchoutLoot(byte teamKeys, int[] rewards)
+        private readonly Vector2[] parallelPunchoutLootPositions = new Vector2[14];
+        private bool parallelPunchoutLootPending;
+        private ParallelPunchoutTerminal parallelPunchoutLootTerminal;
+
+        private bool SpawnParallelPunchoutLoot(byte teamKeys, int[] rewards)
         {
             MetalGearRatRoomController room = UnityEngine.Object.FindObjectOfType<MetalGearRatRoomController>();
+            RoomHandler targetRoom;
             Vector3 basePos;
             if (room != null)
+            {
                 basePos = room.transform.position;
+                targetRoom = basePos.GetAbsoluteRoom();
+            }
             else
             {
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 PlayerController player = gm != null ? gm.BestActivePlayer : null;
-                if (player == null) return;
+                if (player == null) return false;
                 basePos = player.transform.position - new Vector3(22.25f, 14.5f, 0f);
+                targetRoom = player.CurrentRoom;
+            }
+            int keyCount = Math.Min((int)teamKeys, 6);
+            int rewardCount = rewards == null ? 0 : Math.Min(rewards.Length, MinigameAuthorityWire.MaxParallelRewards);
+            for (int index = 0; index < keyCount; index++)
+            {
+                int row = index % 3;
+                float horizontal = index < 3 ? (row == 1 ? 13.25f : 14.25f) : (row == 1 ? 31.25f : 30.25f);
+                Vector2 requested = (Vector2)basePos + new Vector2(horizontal, 17f - row * 2.5f);
+                if (!GroundDropPosition.TryResolve(targetRoom, requested, false, out parallelPunchoutLootPositions[index]))
+                    return false;
+            }
+            for (int index = 0; index < rewardCount; index++)
+            {
+                int sideCount = (rewardCount + (index % 2 == 0 ? 1 : 0)) / 2;
+                double spread = sideCount <= 1 ? 0.0 : -Math.PI / 6.0 + (index / 2) * (Math.PI / 3.0) / (sideCount - 1);
+                double angle = (index % 2 == 0 ? 0.0 : Math.PI) + spread;
+                Vector2 requested = (Vector2)basePos + new Vector2(22.25f + 11f * (float)Math.Cos(angle),
+                    14.5f + 11f * (float)Math.Sin(angle));
+                if (!GroundDropPosition.TryResolve(targetRoom, requested, false, out parallelPunchoutLootPositions[6 + index]))
+                    return false;
             }
             if (teamKeys > 0)
             {
@@ -1531,33 +1558,21 @@ namespace EtgMultiplayer
                 GameObject keyPrefab = keyObj == null ? null : keyObj.gameObject;
                 if (keyPrefab != null)
                 {
-                    Vector3[] keyOffsets = new[]
-                    {
-                        new Vector3(14.25f, 17f, 0f),
-                        new Vector3(13.25f, 14.5f, 0f),
-                        new Vector3(14.25f, 12f, 0f),
-                        new Vector3(30.25f, 17f, 0f),
-                        new Vector3(31.25f, 14.5f, 0f),
-                        new Vector3(30.25f, 12f, 0f),
-                    };
-                    int count = Math.Min((int)teamKeys, keyOffsets.Length);
-                    for (int index = 0; index < count; index++)
-                        LootEngine.SpawnItem(keyPrefab, basePos + keyOffsets[index], Vector2.zero, 0f);
+                    for (int index = 0; index < keyCount; index++)
+                        LootEngine.SpawnItem(keyPrefab, parallelPunchoutLootPositions[index], Vector2.zero, 0f);
                 }
             }
-            if (rewards != null && rewards.Length > 0)
+            if (rewards != null && rewardCount > 0)
             {
-                Vector3 center = basePos + new Vector3(22.25f, 14.5f, 0f);
-                for (int index = 0; index < rewards.Length; index++)
+                for (int index = 0; index < rewardCount; index++)
                 {
                     PickupObject rewardObj = PickupObjectDatabase.GetById(rewards[index]);
                     GameObject rewardPrefab = rewardObj == null ? null : rewardObj.gameObject;
                     if (rewardPrefab == null) continue;
-                    double angle = (index % 2 == 0 ? 0.0 : Math.PI) + (index * 0.35 - 0.5);
-                    Vector3 offset = new Vector3(11f * (float)Math.Cos(angle), 11f * (float)Math.Sin(angle), 0f);
-                    LootEngine.SpawnItem(rewardPrefab, center + offset, Vector2.zero, 0f);
+                    LootEngine.SpawnItem(rewardPrefab, parallelPunchoutLootPositions[6 + index], Vector2.zero, 0f);
                 }
             }
+            return true;
         }
 
         private void ApplyParallelPunchoutTeamOutcome(ParallelPunchoutTerminal terminal)
@@ -1636,8 +1651,6 @@ namespace EtgMultiplayer
             {
                 dfLabel label = manager.AddControl<dfLabel>();
                 label.name = "EtgmPunchoutWaiting";
-                if (manager.DefaultFont != null && manager.DefaultFont.IsValid)
-                    label.Font = manager.DefaultFont;
                 label.AutoSize = true;
                 label.TextScale = 1.0f;
                 label.RelativePosition = new Vector3(16f, 80f, 0f);
@@ -1682,7 +1695,6 @@ namespace EtgMultiplayer
             if (manager == null) return;
             dfLabel label = manager.AddControl<dfLabel>();
             label.name = "EtgmPunchoutResult";
-            label.Font = manager.DefaultFont;
             label.AutoSize = true;
             label.TextScale = 1.2f;
             label.RelativePosition = new Vector3(0f, 80f, 0f);
@@ -1730,6 +1742,8 @@ namespace EtgMultiplayer
             parallelPunchoutPitfallHeld = false;
             parallelPunchoutSpawningOutcome = false;
             parallelPunchoutPostFightSpawned = false;
+            parallelPunchoutLootPending = false;
+            parallelPunchoutLootTerminal = new ParallelPunchoutTerminal();
             parallelPunchoutClientFinished = false;
             parallelPunchoutClientFinalReport = new ParallelPunchoutReport();
             parallelPunchoutLastStatus = new ParallelPunchoutStatus();
