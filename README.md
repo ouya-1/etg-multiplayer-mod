@@ -4,13 +4,13 @@
 
 ## 最新下载
 
-[v0.388.8 正式发布 · 2026-12-03](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.388.8)。**联机的所有玩家都要用 0.388.8**（兼容代 **`388`**、玩法内包字节 **`255`**）；兼容代仍为 `388`，原生网络桥接为 **ABI 5（`2026120301`）**（与 `0.388.5`/`0.388.6`/`0.388.7` 相同）。
+[v0.388.9 正式发布 · 2026-12-04](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.388.9)。**联机的所有玩家都要用 0.388.9**（兼容代 **`388`**、玩法内包字节 **`255`**）；兼容代仍为 `388`，原生网络桥接为 **ABI 5（`2026120301`）**（与 `0.388.5`/`0.388.6`/`0.388.7`/`0.388.8` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.8/EtG-Multiplayer-v0.388.8-full-20261203.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.8/EtG-Multiplayer-v0.388.8.zip)。退出游戏，如从 **`v0.388.4` 或更早版本升级**，**务必把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起替换到 `BepInEx/plugins/`**——千万不要只换 DLL（原生桥已于 `v0.388.5` 升级至 **`2026120301`**，不换 `etgm_native/` 会被旧桥检查拦住，无需替换外部加载器）；从 `v0.388.5`/`v0.388.6`/`v0.388.7` 升级可同样覆盖更新。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.9/EtG-Multiplayer-v0.388.9-full-20261204.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.388.9/EtG-Multiplayer-v0.388.9.zip)。退出游戏，如从 **`v0.388.4` 或更早版本升级**，**务必把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起替换到 `BepInEx/plugins/`**——千万不要只换 DLL（原生桥已于 `v0.388.5` 升级至 **`2026120301`**，不换 `etgm_native/` 会被旧桥检查拦住，无需替换外部加载器）；从 `v0.388.5`～`v0.388.8` 升级可同样覆盖更新。
 
-[本版大白话说明](docs/current/RELEASE-v0.388.8.md)（[上一版 v0.388.7 说明](docs/current/RELEASE-v0.388.7.md)）介绍了 **`v0.388.8`** 的稳定性、收包帧预算与全 6 层实机修复：
-- **Batch E 收包预算与矿洞油灯 + `_Rooms` 隐藏房锁索引 + 第 6 层 Bullet Hell 通关与移动平台清理**：把敌怪副本生成/冷却、Boss 灯光、死亡与爆炸表现移出收包热点并控制单帧预算；区分矿洞油灯的水光束熄灯与实体弹行为，补全冷原型清敌见证与 Goop 重放队列收敛（Mono.Cecil 对照 23 个 Goop 方法无新增反射与装箱）。修复增量 `_Rooms` 隐藏房场景 `InteractableLock` 漏编索引问题（双开 Abbey 实机通过 Oubliette 23 房与 Blobulord，下水道双锁 0 `unresolved=1`）。修复主客机切换进第 6 层（`tt_bullethell`）时客户端玩家 `SupportingPlatforms` 残留已销毁移动平台触发 `HandlePitChecks` `NullReferenceException` 的问题；同机双开完成 1–6 层（`Castle -> Forge -> EndTimes -> Bullet Hell`）实机全通（双端指纹、布局哈希与 Goop 检查点完全一致，0 异常，0 `unresolved=1`）。
+[本版大白话说明](docs/current/RELEASE-v0.388.9.md)（[上一版 v0.388.8 说明](docs/current/RELEASE-v0.388.8.md)）介绍了 **`v0.388.9`** 对全面审校（Batch H1–H4）共 36 项 P0/P1 及高价值 P2 缺陷的零协议升级修复：
+- **Batch H1–H4 全量审校缺陷修复 + 1–6 层实战全通**：修复客机遥控地雷与诱饵/感应雷软锁残留、Boss 集结等待倒地/中途玩家软锁及跨房复活、无伤跟踪与个人胜者底座；修复 `CustomChest` 零分配校验、主机退席/客机心跳超时/半开握手句柄泄漏、道具过早标记 `attempted` 卡 20 秒切层、心仓冷回退解冻、客机开箱钥匙托管退还与主机环境账本；收敛 Goop/Charm/Speed/冰冻/击退客户端权威、修复远端空响弹反弹敌弹重复反转销毁、主机未结算反射弹残留、死亡流首包宽限与 `NeedBaseline`、Clone/Gun Soul/过去场景/逃生绳/传送眼/NPC 枪械清理；完成弹幕扫描、隔离体障碍、武器与敌怪状态容错与零分配收口。离线 18/18 与 34 项跨批回归全通，同机双开完成 1–6 层（`Castle -> Forge -> EndTimes -> Bullet Hell`）`-CombatCapture` 实机全通（双端指纹、布局哈希、Boss 集结与 Goop 检查点完全一致，0 NRE / 0 异常 / 0 `unresolved=1`）。
 
 ## 默认 Steam Sockets 使用说明（v0.383.0 起）
 
