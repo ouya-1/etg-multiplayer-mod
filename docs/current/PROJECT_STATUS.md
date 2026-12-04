@@ -1,8 +1,8 @@
 # 当前项目状态
 
-当前 **Batch H1（PR #2125）、H2（PR #2126）、H3（PR #2134）、H4（PR #2133）** 已全部通过独立复审并合入 `main`；保持 compat388 / wire255 / ABI5 (`2026120301`) 不变，现进入合后回归与双端实机复测阶段，未永久部署。基线历史票 #2129–#2132 保持开放另案跟进。
+[`v0.388.9`](RELEASE-v0.388.9.md) 已正式发布（Tag `0ddb6212` / Release `id=35`），C388 / wire255 / ABI5 (`2026120301`)。已合入 **Batch H1（PR #2125）、H2（PR #2126）、H3（PR #2134）、H4（PR #2133）** 共 36 项 P0/P1 及高价值 P2 收口；18/18 核心门禁、34/34 跨批专项回归与 1–6 层带战斗双端实机（[real-play-h1h4-floorprog6-20261204-090920](../../build/real-play-h1h4-floorprog6-20261204-090920)）全绿通过，0 NRE / 0 异常 / 0 `unresolved=1`，未永久部署。基线历史票 `#2129`–`#2132` 保持开放另案跟踪。
 
-[`v0.388.8`](RELEASE-v0.388.8.md) 已发布，C388/wire255/ABI5 `2026120301`。E/F、增量 `_Rooms`、六层 MovingPlatform 与 G 已包含。`build/real-play-floorprog6-g-r11` 同机双开1–6层已有0异常/0未解门/Goop一致记录，公网和四人长局待测，未永久部署。[性能与边界](steam-stutter-audit-20261120.md) · [专项与基线对照](project-review-20261125.md)
+[`v0.388.8`](RELEASE-v0.388.8.md) 已有 E/F/G 与 `build/real-play-floorprog6-g-r11` 同机双开 1–6 层通过记录；公网和四人长局仍待测。[性能与边界](steam-stutter-audit-20261120.md) · [专项与基线对照](project-review-20261125.md)
 
 
 ## 检查点与发行

@@ -4,6 +4,12 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
+## 2026-12-04 v0.388.9正式发行
+
+- 覆盖自 `v0.388.8` 起合入的 **PR #2125**（`#2123` Batch H1）、**PR #2126**（`#2124` Batch H2）、**PR #2134**（`#2127` Batch H3）、**PR #2133**（`#2128` Batch H4）与 `fcd751c2`（跨批测试桩对齐），兼容代 **388 / wire255**，tag `v0.388.9` 固定 `0ddb62120e56a67c8ce59ebc34c928a689cb5709`。[发布说明（大白话版）](RELEASE-v0.388.9.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.388.8/EtG-Multiplayer-v0.388.8-full-20261203.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`）；打 tag 前 18 套离线回归 **18/18** 与 `test_version_badge.ps1`（42/0）通过；合后 **34/34** 跨批回归全绿（基线 `#2129`–`#2132` 保持开放）；1–6 层带战斗双开实机 `build/real-play-h1h4-floorprog6-20261204-090920`（`native/result.json` `status: PASS`，双端 6 层指纹/布局/Goop 检查点一致，0 NRE / 0 异常 / 0 `DOOR: unresolved=1`，0 残留 `EtG.exe`）及 `Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=35` 先以 `draft=true`、`prerelease=false` 创建并上传 asset 80（`EtG-Multiplayer-v0.388.9.zip`，`3,026,290` B）与 asset 81（`EtG-Multiplayer-v0.388.9-full-20261204.zip`，`3,622,064` B），下载复验 SHA256 一致后再公开并核对 `README.md` 首页三条链接完全一致。
+
 ## 2026-12-03 v0.388.8正式发行
 
 - 覆盖自 `v0.388.7` 起合入的 **PR #2121**（`#2120` Batch E）、**PR #2122**（`#2119` Batch F）、`d13d689d`（Phase 1 增量 `_Rooms` 场景 `InteractableLock` 索引与 Abbey 下水道实机通）、`30d1f1d8`（第 6 层切层客户端 `MovingPlatform.OnDestroy` + `SupportingPlatforms` 清理）与 `2ca264f3`（Batch G 6 层 Bullet Hell 实机探针增强），兼容代 **388 / wire255**，tag `v0.388.8` 固定 `f85b2a5f644d8f3ef560643ebe3ad54e56892405`。[发布说明（大白话版）](RELEASE-v0.388.8.md)。
