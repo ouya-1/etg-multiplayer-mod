@@ -25,7 +25,7 @@ namespace EtgMultiplayer
         {
             if (reflectionLeasePrefetch || now < state.reflectionLeaseDemandUntil) return true;
             if (!state.reflectionLeaseNativeSource.HasValue)
-                state.reflectionLeaseNativeSource = state.projectile.GetComponents<AgunimReflectProjectile>().Length != 0;
+                state.reflectionLeaseNativeSource = ProjectileReflectionAgunimNative.IsReflectable(state.projectile);
             return state.reflectionLeaseNativeSource.Value;
         }
 
@@ -121,20 +121,27 @@ namespace EtgMultiplayer
             if (worlds.Count == 0) { peer.leaseQueryCursor = 0; return; }
             int start = peer.leaseQueryCursor % worlds.Count;
             int queued = 0;
+            for (int priority = 0; priority < 2; priority++)
             for (int visited = 0; visited < worlds.Count; visited++)
             {
-                if (queued >= 4 || peer.leaseQueries.Count >= ProjectileReflectionDeliveryChannel.Window
-                    || peer.nextLeaseQuery >= ulong.MaxValue - 1) break;
+                if (peer.leaseQueries.Count >= ProjectileReflectionDeliveryChannel.Window
+                    || peer.nextLeaseQuery >= ulong.MaxValue - 1) return;
                 int index = (start + visited) % worlds.Count;
                 NetworkProjectile state = worlds[index];
-                peer.leaseQueryCursor = (index + 1) % worlds.Count;
+                if (!ReflectionLeaseObjectCurrent(state, state.projectile)) continue;
+                if (!state.reflectionLeaseNativeSource.HasValue)
+                    state.reflectionLeaseNativeSource = ProjectileReflectionAgunimNative.IsReflectable(state.projectile);
+                bool urgent = state.reflectionLeaseNativeSource.Value;
+                if (urgent != (priority == 0)) continue;
+                if (!urgent && queued >= 4) break;
+                if (!urgent) peer.leaseQueryCursor = (index + 1) % worlds.Count;
                 ProjectileReflectionLeaseLookup known;
-                if (!ReflectionLeaseObjectCurrent(state, state.projectile) || peer.leaseQueries.ContainsKey(state.id)
+                if (peer.leaseQueries.ContainsKey(state.id)
                     || TryGetProjectileReflectionLease(peer, state, out known)
                     || !WantsProjectileReflectionLease(state, now)
                     || (ReferenceEquals(state.reflectionLeaseChannel, peer.delivery)
                         // First discovery must not wait behind another object's retry clock.
-                        && (!retryDue || (now >= state.reflectionLeaseAttemptAt
+                        && ((!urgent && !retryDue) || (now >= state.reflectionLeaseAttemptAt
                             && now - state.reflectionLeaseAttemptAt < ProjectileReflectionDeliveryChannel.RetrySeconds))))
                     continue;
                 ProjectileReflectionMessage message = ProjectileReflectionMessageCodec.CreateLeaseQuery(
@@ -149,7 +156,7 @@ namespace EtgMultiplayer
                 state.reflectionLease = null;
                 state.reflectionLeaseAttemptAt = now;
                 reflectionLeaseQueries++;
-                queued++;
+                if (!urgent) queued++;
             }
         }
 

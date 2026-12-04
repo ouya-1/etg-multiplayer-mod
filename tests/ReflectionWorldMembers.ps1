@@ -19,4 +19,13 @@ function Get-ReflectionWorldMembers([string]$Source) {
         if ($nodes.Count -ne 1) { throw "Missing reflection world dependency $name" }
         $nodes[0].ToFullString()
     }
+    $shadowText = [IO.File]::ReadAllText((Join-Path $Source 'EtgMultiplayerShadowPlayer.cs'))
+    $shadowRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($shadowText).GetRoot()
+    foreach ($name in @('SyncShadowBodyPosition', 'IsShadowPlayer', 'ShadowProjectileOwnerSet')) {
+        $nodes = @($shadowRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+        })
+        if ($nodes.Count -ne 1) { throw "Missing reflection shadow dependency $name" }
+        $nodes[0].ToFullString()
+    }
 }

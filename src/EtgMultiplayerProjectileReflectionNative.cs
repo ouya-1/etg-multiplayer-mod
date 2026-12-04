@@ -54,9 +54,6 @@ namespace EtgMultiplayer
             public ProjectileReflectionGrant pendingGrant;
             public byte[] pendingGrantInvocation;
             public ProjectileReflectionMessageDelivery pendingGrantChannel;
-            // The identity the projection now carries, as reported by the
-            // granted client. The reflecting player is remote on this end, so
-            // the live object cannot be re-described into that identity.
             public bool adoptedIdentity;
             public ProjectileReflectionActor adoptedOwner, adoptedShooter;
             public bool projectileEnabled, bodyEnabled;
@@ -460,6 +457,19 @@ namespace EtgMultiplayer
                     new ProjectileReflectionParticipant(mySlot, EnsureLocalIncarnation(), LocalOriginBinding()));
                 return identity.IsValid;
             }
+            if (!IsClient && actor is PlayerController)
+            {
+                foreach (KeyValuePair<int, ShadowPeerRig> pair in shadowPeers)
+                {
+                    if (pair.Value == null || !ReferenceEquals(pair.Value.pc, actor)) continue;
+                    Peer peer = FindPeerBySlot(pair.Key);
+                    if (peer == null || pair.Key < 0 || pair.Key > byte.MaxValue) return false;
+                    identity = new ProjectileReflectionActor(ProjectileReflectionActorKind.Player, 0,
+                        new ProjectileReflectionParticipant((byte)pair.Key, peer.incarnationId, peer.originBinding));
+                    GameActor resolved;
+                    return TryResolveReflectionActor(identity, out resolved) && ReferenceEquals(actor, resolved);
+                }
+            }
             AIActor enemy = actor as AIActor;
             int id;
             if (enemy == null || !TryFindEnemyActor(enemy, out id)) return false;
@@ -504,21 +514,31 @@ namespace EtgMultiplayer
             {
                 PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
                 if (player == null || !identity.Player.IsValid) return false;
-                // This process can only materialize the participant it is itself.
-                // A remote participant has no actor object here, and silently
-                // substituting the local player would make the reflection belong
-                // to the wrong end.
                 ProjectileReflectionParticipant local =
                     new ProjectileReflectionParticipant(mySlot, EnsureLocalIncarnation(), LocalOriginBinding());
-                if (!identity.Player.Equals(local)) return false;
-                actor = player;
+                if (identity.Player.Equals(local))
+                {
+                    actor = player;
+                    return true;
+                }
+                if (IsClient) return false;
+                Peer peer = FindPeerBySlot(identity.Player.Slot);
+                ShadowPeerRig rig;
+                if (peer == null || peer.incarnationId != identity.Player.Incarnation
+                    || peer.originBinding != identity.Player.ConnectionGeneration
+                    || peer.loadedFloor != hostFloorCounter || !peer.hasPos
+                    || !shadowPeers.TryGetValue(identity.Player.Slot, out rig) || rig == null
+                    || rig.pc == null || rig.pc.specRigidbody == null) return false;
+                rig.pc.transform.position = new Vector3(peer.netPos.x, peer.netPos.y, rig.pc.transform.position.z);
+                SyncShadowBodyPosition(rig.pc, rig.pc.transform.position);
+                actor = rig.pc;
                 return true;
             }
             if (identity.Kind == ProjectileReflectionActorKind.Enemy)
             {
                 EnemyState state;
                 if (!enemyStates.TryGetValue(identity.EnemyId, out state) || state == null
-                    || state.actor == null || state.floor != myFloor) return false;
+                    || state.actor == null || state.floor != (IsClient ? myFloor : hostFloorCounter)) return false;
                 actor = state.actor;
                 return true;
             }
@@ -1621,17 +1641,22 @@ namespace EtgMultiplayer
                 return false;
             Projectile projectile = entry.projectile;
             if (projectile == null || projectile.specRigidbody == null) return false;
-            // The whole adopted block is written back, not just the motion. The
-            // client reflected against the owner, damage, position, scale and
-            // collision bits the host released, and every player has to end up
-            // seeing that same state. The identity is recorded rather than
-            // re-derived, because the reflecting player does not exist as an
-            // actor object on this end.
-            entry.adoptedIdentity = true;
+            GameActor owner;
+            SpeculativeRigidbody shooter;
+            if (!TryResolveReflectionActor(observation.Owner, out owner)
+                || !TryResolveReflectionShooter(observation.Shooter, out shooter)) return false;
+            entry.adoptedIdentity = false;
             entry.adoptedOwner = observation.Owner;
             entry.adoptedShooter = observation.Shooter;
             ApplyReflectionObservation(projectile, observation);
             if (!ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim)) return false;
+            projectile.RemoveBulletScriptControl();
+            if (projectile.Owner != null && projectile.Owner.specRigidbody != null)
+                projectile.specRigidbody.DeregisterSpecificCollisionException(projectile.Owner.specRigidbody);
+            projectile.Owner = owner;
+            projectile.allowSelfShooting = false;
+            projectile.SetNewShooter(shooter);
+            projectile.UpdateCollisionMask();
             entry.applied = CaptureNativeReflection(entry);
             if (entry.applied == null) return false;
             // The post-state the authority now holds must be the very state the

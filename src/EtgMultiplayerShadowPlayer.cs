@@ -674,6 +674,8 @@ namespace EtgMultiplayer
         public static void ShadowProjectileOwnerSet(Projectile __instance, GameActor __0)
         {
             if (__instance == null) return;
+            if (Instance != null && Instance.hosting && !Instance.IsClient
+                && Instance.hostProjectileIds.ContainsKey(__instance)) return;
             if (shadowActionDepth > 0 || IsShadowPlayer(__0))
                 NeutralizeShadowProjectile(__instance);
             else if (Instance != null && Instance.firedShotSources.Count != 0 &&

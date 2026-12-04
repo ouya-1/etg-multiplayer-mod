@@ -18,6 +18,8 @@ namespace EtgMultiplayer
             internal int assignedSlot, loadedFloor;
             internal float lastRx;
             internal bool contentVerified, recoveryRequired, transportRecoveryPending;
+            internal bool hasPos;
+            internal Vector2 netPos;
         }
         private sealed class Readiness
         {
@@ -77,7 +79,12 @@ namespace EtgMultiplayer
                     incarnation = Guid.NewGuid(), manualPeer = Host };
                 H.peers[Client] = new Peer { handle = Client, participantId = C.participantId,
                     incarnationId = C.incarnation, originBinding = C.binding, connectionGeneration = 4,
-                    assignedSlot = 1, loadedFloor = H.hostFloorCounter, contentVerified = true };
+                    assignedSlot = 1, loadedFloor = H.hostFloorCounter, contentVerified = true,
+                    hasPos = true, netPos = new Vector2(12f, 8f) };
+                PlayerController shadow = new PlayerController();
+                shadow.specRigidbody.enabled = false;
+                H.shadowPeers[1] = new ShadowPeerRig { pc = shadow };
+                shadowPlayerSet.Add(shadow);
                 C.peers[Host] = new Peer { handle = Host, participantId = H.participantId,
                     incarnationId = H.incarnation, connectionGeneration = 6, assignedSlot = 0 };
                 C.remotePlayers[0] = new Peer { handle = Host, participantId = H.participantId,

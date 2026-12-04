@@ -1215,6 +1215,7 @@ namespace EtgMultiplayer
             state.template = template;
             state.module = module;
             state.variant = variant;
+            if (ProjectileReflectionAgunimNative.IsReflectable(projectile)) projectile.IsReflectedBySword = true;
             hostProjectiles[state.id] = state;
             hostProjectileIds[projectile] = state.id;
             WatchProjectile(projectile);
@@ -2747,7 +2748,8 @@ namespace EtgMultiplayer
             if (projectile == null) return;
             bool primed = state.visualPrimed;
             if (!primed || ((state.flags ^ state.appliedFlags) & 0x40) != 0)
-                projectile.IsReflectedBySword = (state.flags & 0x40) != 0;
+                projectile.IsReflectedBySword = (state.flags & 0x40) != 0
+                    || ProjectileReflectionAgunimNative.IsReflectable(projectile);
             if (!primed || state.appliedDamage != state.damage)
             {
                 projectile.baseData.damage = state.damage;
