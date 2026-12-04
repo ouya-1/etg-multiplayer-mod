@@ -469,7 +469,7 @@ namespace EtgMultiplayer
         }
         private static void PacketValidation()
         {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 388, "compat388-wire255");
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 389, "compat389-wire255");
             byte[] packet = new byte[32];
             BitConverter.GetBytes(Magic).CopyTo(packet, 0);
             packet[4] = MsgTableFlip;
