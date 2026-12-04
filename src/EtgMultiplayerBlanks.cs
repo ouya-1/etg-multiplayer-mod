@@ -381,6 +381,7 @@ namespace EtgMultiplayer
         }
 
         private readonly List<BlankRelay> blankRelays = new List<BlankRelay>();
+        private static readonly HashSet<Projectile> remoteBlankReflections = new HashSet<Projectile>();
 
         private void InstallBlankHooks(Harmony harmony)
         {
@@ -393,6 +394,12 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionPrefix"));
             harmony.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionOwnerTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "DestroyBulletsInRange"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankRangeTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(StaticReferenceManager), "RemoveProjectile"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ForgetBlankReflection"));
+            harmony.Patch(AccessTools.Method(typeof(StaticReferenceManager), "ForceClearAllStaticMemory"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClearBlankReflections"));
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "TriggerSilencer"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeAttributionPrefix"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeDamageTranspiler"),
@@ -477,6 +484,48 @@ namespace EtgMultiplayer
                 ownerLoaded = instruction.IsLdarg(2);
                 yield return instruction;
             }
+        }
+
+        private static IEnumerable<CodeInstruction> BlankRangeTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo immunity = AccessTools.PropertyGetter(typeof(Projectile), "ImmuneToBlanks");
+            MethodInfo reflect = AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.Calls(immunity))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BlankSkipsProjectile");
+                }
+                else if (instruction.Calls(reflect))
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ReflectBlankProjectile");
+                yield return instruction;
+            }
+        }
+
+        private static void ReflectBlankProjectile(Projectile projectile, bool retarget, GameActor owner,
+            float speed, float scale, float damage, float spread)
+        {
+            PassiveReflectItem.ReflectBullet(projectile, retarget, owner, speed, scale, damage, spread);
+            if (owner == null && Instance != null && Instance.hosting && Instance.sessionStarted
+                && projectile.Owner == null && !projectile.collidesWithPlayer && projectile.collidesWithEnemies)
+                remoteBlankReflections.Add(projectile);
+        }
+
+        private static bool BlankSkipsProjectile(Projectile projectile)
+        {
+            return projectile.ImmuneToBlanks || (remoteBlankReflections.Count != 0 && !projectile.collidesWithPlayer && projectile.collidesWithEnemies
+                && projectile.Owner == null && remoteBlankReflections.Contains(projectile));
+        }
+
+        private static void ForgetBlankReflection(Projectile __0)
+        {
+            if (remoteBlankReflections.Count != 0) remoteBlankReflections.Remove(__0);
+        }
+
+        private static void ClearBlankReflections()
+        {
+            remoteBlankReflections.Clear();
         }
 
         private static SpeculativeRigidbody BlankReflectionShooter(BraveBehaviour newOwner)

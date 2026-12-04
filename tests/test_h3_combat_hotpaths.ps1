@@ -19,8 +19,27 @@ try {
             $nativeReflect.Body.Instructions[$index - 1].OpCode.Name -eq 'ldarg.2') { $ownerReads++ }
     }
     if ($ownerReads -ne 1) { throw 'Native null-owner getter edge missing or ambiguous.' }
+    $silencer = $game.MainModule.Types | Where-Object Name -eq 'SilencerInstance'
+    $range = $silencer.Methods | Where-Object Name -eq 'DestroyBulletsInRange'
+    foreach ($edge in 'get_ImmuneToBlanks','ReflectBullet','DieInAir') {
+        if (@($range.Body.Instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -eq $edge }).Count -ne 1) {
+            throw "Unexpected native blank selection or effect edge: $edge"
+        }
+    }
+    $iterator = $silencer.NestedTypes | Where-Object Name -like '<HandleSilence>*'
+    $move = $iterator.Methods | Where-Object Name -eq 'MoveNext'
+    if (@($move.Body.Instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.FullName -eq $range.FullName }).Count -ne 2) {
+        throw 'Expected expansion and sustained native blank sweeps.'
+    }
+    $projectile = $game.MainModule.Types | Where-Object Name -eq 'Projectile'
+    foreach ($methodName in 'OnDestroy','Cleanup') {
+        $exitPath = $projectile.Methods | Where-Object Name -eq $methodName
+        if (@($exitPath.Body.Instructions | Where-Object { $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.DeclaringType.Name -eq 'StaticReferenceManager' -and $_.Operand.Name -eq 'RemoveProjectile' }).Count -ne 1) {
+            throw "Missing native projectile deregistration: $methodName"
+        }
+    }
     $plugin = @($product.MainModule.Types | Where-Object Name -eq 'EtgMultiplayerPlugin')[0]
-    foreach ($name in @('ShadowSourcedKnockbackPrefix','BlankAmmoFraction','BlankReflectionShooter','BlankReflectionPrefix','RetireHostProjectileReflection')) {
+    foreach ($name in @('ShadowSourcedKnockbackPrefix','BlankAmmoFraction','BlankReflectionShooter','BlankReflectionPrefix','RetireHostProjectileReflection','BlankSkipsProjectile','ReflectBlankProjectile','ForgetBlankReflection')) {
         $methods = @($plugin.Methods | Where-Object Name -eq $name)
         if (-not $methods.Count) { throw "Missing method $name" }
         foreach ($method in $methods) {
@@ -33,5 +52,5 @@ try {
             }
         }
     }
-    Write-Output 'H3_COMBAT_CECIL PASS native-overloads=3 owner-getter=1 allocation-free-methods=6; destruction helper unsubscription creates one delegate per unsettled retirement'
+    Write-Output 'H3_COMBAT_CECIL PASS native-overloads=3 owner-getter=1 blank-sweeps=2 deregistration-paths=2 no-newobj-box-LINQ-reflection-methods=9; first registration can grow the set; destruction helper unsubscription creates one delegate per unsettled retirement'
 } finally { $product.Dispose(); $game.Dispose() }

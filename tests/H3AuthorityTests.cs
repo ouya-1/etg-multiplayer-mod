@@ -40,6 +40,34 @@ public class GameManager
 }
 public class Gun { public int PickupObjectId; }
 public class Projectile { public Gun PossibleSourceGun; }
+public class GoopDoer { }
+public class GoopPlaceable { }
+public class TemporaryRadialIgniter { }
+public class GameObject
+{
+    private readonly List<object> components = new List<object>();
+    public GameObject(params object[] items) { if (items != null) components.AddRange(items); }
+    public T GetComponent<T>() where T : class
+    {
+        for (int i = 0; i < components.Count; i++)
+        {
+            T match = components[i] as T;
+            if (match != null) return match;
+        }
+        return null;
+    }
+}
+public class SpawnObjectOnReloadPressed
+{
+    public GameObject SpawnObject;
+    public float tossForce;
+    private Gun gun;
+    public int writes;
+    public void SetGun(Gun value) { gun = value; }
+    public T GetComponent<T>() where T : class { return gun as T; }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public IEnumerator DoSpawn(PlayerController user, float angleFromAim) { writes++; yield break; }
+}
 public enum CoreDamageTypes { None }
 public enum DamageCategory { Normal }
 public class DeadlyDeadlyGoopManager
@@ -78,7 +106,7 @@ namespace EtgMultiplayer
         private const int MaxPeers = 3;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient, sessionStarted, applyingNetworkGoop, goopNativeInstalling;
-        private int myFloor = 1, goopCellHookFailures, sent, earlyCaptured;
+        private int myFloor = 1, goopCellHookFailures, sent, earlyCaptured, reloadCaptured;
         private byte lastAction;
         private const byte ClientCharmStatusTrapAction = 0xC3, ClientSpeedStatusTrapAction = 0xC2, EnemyHitWolf = 0x30;
         private static GameActorCharmEffect cachedStandardCharmEffect;
@@ -116,6 +144,8 @@ namespace EtgMultiplayer
             wolfHitScope.hits.Add(new DevolverHit { id = id });
         }
         private static void ObserveItemPostfix() { Instance.sent++; }
+        [HarmonyPriority(Priority.Low)]
+        private static void EarlierReloadCapturePrefix() { Instance.reloadCaptured++; }
         private static bool EarlierStatusPrefix(GameActorEffect effect)
         {
             if (Instance.IsClient && effect is CapturedEffect) { Instance.earlyCaptured++; return false; }
@@ -159,15 +189,11 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(ItemBoundary), "Apply"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientItemAuthorityPrefix"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveItemPostfix"));
-            harmony.Patch(AccessTools.Method(typeof(ItemBoundary), "Spawn"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSpawnOnReloadPrefix"),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveItemPostfix"));
             harmony.Patch(AccessTools.Method(typeof(ItemBoundary), "Shop"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientChaffShopStealingPrefix"));
             ItemBoundary item = new ItemBoundary();
             item.Apply();
-            IEnumerator iterator = item.Spawn();
-            Check(iterator != null && !iterator.MoveNext() && item.writes == 0 && Instance.sent == 2,
+            Check(item.writes == 0 && Instance.sent == 1,
                 "BUG04 item side effects blocked and postfix forwarding survives");
             item.Shop(true, "StunEnemiesInRoomItem");
             Check(item.writes == 0, "BUG06 chaff cannot enable client shop stealing");
@@ -175,11 +201,91 @@ namespace EtgMultiplayer
             item.Shop(true, "OtherItem");
             Check(item.writes == 2, "BUG06 other shop transitions remain native");
             Instance.IsClient = false;
-            item.Apply(); item.Shop(true, "StunEnemiesInRoomItem"); item.Spawn().MoveNext();
-            Check(item.writes == 5, "BUG04 host item effects remain native");
+            item.Apply(); item.Shop(true, "StunEnemiesInRoomItem");
+            Check(item.writes == 4, "BUG04 host item effects remain native");
             Instance.IsClient = true; Instance.sessionStarted = false;
             item.Apply();
-            Check(item.writes == 6, "BUG06 offline item effects remain native");
+            Check(item.writes == 5, "BUG06 offline item effects remain native");
+
+            Instance.IsClient = true; Instance.sessionStarted = true;
+            Instance.sent = 0; Instance.reloadCaptured = 0;
+            harmony.Patch(AccessTools.Method(typeof(SpawnObjectOnReloadPressed), "DoSpawn",
+                new Type[] { typeof(PlayerController), typeof(float) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ClientSpawnOnReloadPrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveItemPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(SpawnObjectOnReloadPressed), "DoSpawn",
+                new Type[] { typeof(PlayerController), typeof(float) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EarlierReloadCapturePrefix"));
+            Patches doSpawnPatches = Harmony.GetPatchInfo(AccessTools.Method(typeof(SpawnObjectOnReloadPressed), "DoSpawn",
+                new Type[] { typeof(PlayerController), typeof(float) }));
+            int clientSpawnPriority = -1;
+            foreach (Patch p in doSpawnPatches.Prefixes)
+                if (p.PatchMethod.Name == "ClientSpawnOnReloadPrefix") clientSpawnPriority = p.priority;
+            Check(clientSpawnPriority == Priority.Last, "BUG04 reload prefix has Last priority");
+
+            SpawnObjectOnReloadPressed fossil196Reload = new SpawnObjectOnReloadPressed
+            {
+                SpawnObject = new GameObject(),
+                tossForce = 0f
+            };
+            fossil196Reload.SetGun(new Gun { PickupObjectId = 196 });
+            IEnumerator fossilIter = fossil196Reload.DoSpawn(GameManager.Instance.PrimaryPlayer, 0f);
+            Check(fossilIter != null && !fossilIter.MoveNext() && fossil196Reload.writes == 0
+                && Instance.reloadCaptured == 1 && Instance.sent == 1,
+                "BUG04 reload 196 zero-force blocked and earlier capture plus postfix survive");
+
+            object[] goopComponents = { new GoopDoer(), new DeadlyDeadlyGoopManager(), new GoopPlaceable(), new TemporaryRadialIgniter() };
+            for (int i = 0; i < goopComponents.Length; i++)
+            {
+                SpawnObjectOnReloadPressed goopReload = new SpawnObjectOnReloadPressed
+                {
+                    SpawnObject = new GameObject(goopComponents[i]),
+                    tossForce = 0f
+                };
+                goopReload.SetGun(new Gun { PickupObjectId = 999 });
+                IEnumerator goopIter = goopReload.DoSpawn(GameManager.Instance.PrimaryPlayer, 0f);
+                Check(goopIter != null && !goopIter.MoveNext() && goopReload.writes == 0,
+                    "BUG04 reload goop component blocked " + goopComponents[i].GetType().Name);
+            }
+
+            SpawnObjectOnReloadPressed projReload = new SpawnObjectOnReloadPressed
+            {
+                SpawnObject = new GameObject(new Projectile()),
+                tossForce = 5f
+            };
+            projReload.SetGun(new Gun { PickupObjectId = 196 });
+            projReload.DoSpawn(GameManager.Instance.PrimaryPlayer, 0f).MoveNext();
+            Check(projReload.writes == 1, "BUG04 reload projectile passes");
+
+            SpawnObjectOnReloadPressed nonGoopTossedReload = new SpawnObjectOnReloadPressed
+            {
+                SpawnObject = new GameObject(),
+                tossForce = 5f
+            };
+            nonGoopTossedReload.SetGun(new Gun { PickupObjectId = 999 });
+            nonGoopTossedReload.DoSpawn(GameManager.Instance.PrimaryPlayer, 0f).MoveNext();
+            Check(nonGoopTossedReload.writes == 1, "BUG04 reload non-goop tossed passes");
+
+            SpawnObjectOnReloadPressed gun550Reload = new SpawnObjectOnReloadPressed
+            {
+                SpawnObject = new GameObject(new GoopDoer()),
+                tossForce = 5f
+            };
+            gun550Reload.SetGun(new Gun { PickupObjectId = 550 });
+            gun550Reload.DoSpawn(GameManager.Instance.PrimaryPlayer, 0f).MoveNext();
+            Check(gun550Reload.writes == 1, "BUG04 reload gun 550 passes");
+
+            SpawnObjectOnReloadPressed nullObjReload = new SpawnObjectOnReloadPressed { SpawnObject = null, tossForce = 5f };
+            nullObjReload.DoSpawn(GameManager.Instance.PrimaryPlayer, 0f).MoveNext();
+            IEnumerator nullResult = null;
+            Check(nullObjReload.writes == 1 && ClientSpawnOnReloadPrefix(null, ref nullResult),
+                "BUG04 reload null passes");
+
+            Instance.IsClient = false;
+            fossil196Reload.DoSpawn(GameManager.Instance.PrimaryPlayer, 0f).MoveNext();
+            Instance.IsClient = true; Instance.sessionStarted = false;
+            fossil196Reload.DoSpawn(GameManager.Instance.PrimaryPlayer, 0f).MoveNext();
+            Check(fossil196Reload.writes == 2, "BUG04 reload host and offline pass");
         }
         private static void RunWolf()
         {

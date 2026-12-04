@@ -10226,9 +10226,22 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool ClientSpawnOnReloadPrefix(ref System.Collections.IEnumerator __result)
+        [HarmonyPriority(Priority.Last)]
+        private static bool ClientSpawnOnReloadPrefix(
+            SpawnObjectOnReloadPressed __instance,
+            ref System.Collections.IEnumerator __result)
         {
-            if (ClientItemAuthorityPrefix()) return true;
+            if (ClientItemAuthorityPrefix() || __instance == null) return true;
+            Gun gun = __instance.GetComponent<Gun>();
+            if (gun != null && gun.PickupObjectId == 550) return true;
+            GameObject spawnObject = __instance.SpawnObject;
+            if (spawnObject == null || spawnObject.GetComponent<Projectile>() != null) return true;
+            bool isGoopOrManaged = (gun != null && gun.PickupObjectId == 196)
+                || spawnObject.GetComponent<GoopDoer>() != null
+                || spawnObject.GetComponent<DeadlyDeadlyGoopManager>() != null
+                || spawnObject.GetComponent<GoopPlaceable>() != null
+                || spawnObject.GetComponent<TemporaryRadialIgniter>() != null;
+            if (!isGoopOrManaged) return true;
             __result = EmptyItemRoutine();
             return false;
         }

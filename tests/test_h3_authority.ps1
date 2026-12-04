@@ -3,7 +3,7 @@ param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$OutputDirectory = '',
-    [ValidateSet('none', 'BUG04', 'BUG05', 'BUG06', 'BUG07', 'BUG09')][string]$NegativeControl = 'none'
+    [ValidateSet('none', 'BUG04', 'BUG04_RELOAD_PRIORITY', 'BUG04_RELOAD_PASS_550', 'BUG04_RELOAD_PROJECTILE', 'BUG04_RELOAD_BLOCK_GOOP', 'BUG05', 'BUG06', 'BUG07', 'BUG09')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
@@ -43,6 +43,26 @@ try {
             $anchor = '|| plugin.applyingNetworkGoop || plugin.goopNativeInstalling;'
             $replacement = '|| plugin.IsClient || plugin.applyingNetworkGoop || plugin.goopNativeInstalling;'
             $expected = 'FAIL BUG04 writes mode 0'
+        }
+        'BUG04_RELOAD_PRIORITY' {
+            $anchor = "[HarmonyPriority(Priority.Last)]`n        private static bool ClientSpawnOnReloadPrefix("
+            $replacement = "private static bool ClientSpawnOnReloadPrefix("
+            $expected = 'FAIL BUG04 reload prefix has Last priority'
+        }
+        'BUG04_RELOAD_PASS_550' {
+            $anchor = 'if (gun != null && gun.PickupObjectId == 550) return true;'
+            $replacement = ''
+            $expected = 'FAIL BUG04 reload gun 550 passes'
+        }
+        'BUG04_RELOAD_PROJECTILE' {
+            $anchor = 'if (spawnObject == null || spawnObject.GetComponent<Projectile>() != null) return true;'
+            $replacement = 'if (spawnObject == null) return true;'
+            $expected = 'FAIL BUG04 reload projectile passes'
+        }
+        'BUG04_RELOAD_BLOCK_GOOP' {
+            $anchor = 'if (!isGoopOrManaged) return true;'
+            $replacement = 'return true;'
+            $expected = 'FAIL BUG04 reload 196 zero-force blocked and earlier capture plus postfix survive'
         }
         'BUG05' {
             $anchor = '&& plugin.wolfHitScope == null) return;'
