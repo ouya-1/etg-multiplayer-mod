@@ -1098,6 +1098,26 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(spawnDoSpawn, postfix: new HarmonyMethod(hooks, "ClientSpawnObjectMineOrDecoyPostfix"));
             }
+            MethodInfo proximityMineStart = AccessTools.Method(typeof(ProximityMine), "Start", Type.EmptyTypes);
+            if (proximityMineStart != null)
+            {
+                harmony.Patch(proximityMineStart, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyStartPrefix"));
+            }
+            MethodInfo proximityMineUpdate = AccessTools.Method(typeof(ProximityMine), "Update", Type.EmptyTypes);
+            if (proximityMineUpdate != null)
+            {
+                harmony.Patch(proximityMineUpdate, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyAuthorityPrefix"));
+            }
+            MethodInfo decoyStart = AccessTools.Method(typeof(Decoy), "Start", Type.EmptyTypes);
+            if (decoyStart != null)
+            {
+                harmony.Patch(decoyStart, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyStartPrefix"));
+            }
+            MethodInfo decoyOnBreak = AccessTools.Method(typeof(Decoy), "OnBreak", Type.EmptyTypes);
+            if (decoyOnBreak != null)
+            {
+                harmony.Patch(decoyOnBreak, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyAuthorityPrefix"));
+            }
             MethodInfo remoteMineDetonate = AccessTools.Method(typeof(RemoteMineItem), "DoActiveEffect",
                 new Type[] { typeof(PlayerController) });
             if (remoteMineDetonate != null)
@@ -2002,7 +2022,20 @@ namespace EtgMultiplayer
             if (__instance == null || template == null) return true;
             bool eligible = true;
             __instance.CheckMasterySlotEligibility(template, slot, ref eligible);
-            return eligible;
+            if (eligible) return true;
+
+            Guid owner = __instance.ParticipantForSlot(slot);
+            if (owner == Guid.Empty || !template.materializedOwners.Add(owner)) return false;
+            if (slot == 0 && template.pedestal != null)
+            {
+                RoomHandler room = template.position.GetAbsoluteRoom();
+                if (room != null)
+                {
+                    room.DeregisterInteractable(template.pedestal);
+                    UnityEngine.Object.Destroy(template.pedestal.gameObject);
+                }
+            }
+            return false;
         }
 
         public static void ClearWorldLootMasteryPostfix(EtgMultiplayerPlugin __instance)
@@ -2342,7 +2375,10 @@ namespace EtgMultiplayer
             for (int i = 0; i < dungeon.data.rooms.Count; i++)
             {
                 RoomHandler room = dungeon.data.rooms[i];
-                if (room == null || !room.IsSealed) continue;
+                if (room == null) continue;
+                byte remoteDoorRevision;
+                if (!room.IsSealed && (!remoteEntryDoorRevisions.TryGetValue(room, out remoteDoorRevision)
+                    || (remoteDoorRevision & 1) == 0)) continue;
                 room.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear, ref bossFlawlessEnemiesScratch);
                 bool hasBoss = false;
                 for (int enemyIndex = 0; enemyIndex < bossFlawlessEnemiesScratch.Count; enemyIndex++)
@@ -7617,11 +7653,26 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static bool ClientMineOrDecoyAuthorityPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || !plugin.sessionStarted;
+        }
+
+        private static bool ClientMineOrDecoyStartPrefix(ref System.Collections.IEnumerator __result)
+        {
+            if (ClientMineOrDecoyAuthorityPrefix()) return true;
+            __result = EmptyItemRoutine();
+            return false;
+        }
+
         private System.Collections.IEnumerator SendClientMineWhenLandedRoutine(GameObject spawned, int pickupId)
         {
             yield return new WaitForSeconds(0.25f);
-            if (spawned == null || !IsClient || !sessionStarted) yield break;
-            SendCustomEnvironmentTrapRequest(pickupId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+            if (spawned == null) yield break;
+            if (IsClient && sessionStarted)
+                SendCustomEnvironmentTrapRequest(pickupId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+            UnityEngine.Object.Destroy(spawned);
         }
 
         private static void ClientSpawnObjectMineOrDecoyPostfix(SpawnObjectPlayerItem __instance, PlayerController __0)
@@ -7641,8 +7692,11 @@ namespace EtgMultiplayer
                     if (__instance.tossForce > 0f)
                         plugin.StartCoroutine(plugin.SendClientMineWhenLandedRoutine(spawned, __instance.PickupObjectId));
                     else
+                    {
                         plugin.SendCustomEnvironmentTrapRequest(
                             __instance.PickupObjectId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+                        UnityEngine.Object.Destroy(spawned);
+                    }
                 }
             }
             else if (spawned.GetComponent<Decoy>() != null)
@@ -7652,6 +7706,7 @@ namespace EtgMultiplayer
                 {
                     plugin.SendCustomEnvironmentTrapRequest(
                         __instance.PickupObjectId, spawned.transform.position.XY(), DecoySpawnTrapAction);
+                    UnityEngine.Object.Destroy(spawned);
                 }
             }
         }
@@ -7749,6 +7804,8 @@ namespace EtgMultiplayer
             {
                 Vector2 pos = mine.sprite != null ? mine.sprite.WorldCenter : mine.transform.position.XY();
                 plugin.SendCustomEnvironmentTrapRequest(__instance.PickupObjectId, pos, RemoteMineDetonateTrapAction);
+                UnityEngine.Object.Destroy(mine.gameObject);
+                RemoteMineExtantEffectField.SetValue(__instance, null);
             }
             return true;
         }

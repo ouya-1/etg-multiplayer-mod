@@ -67,7 +67,7 @@ try {
     $wantedLife = @('MsgCoopLife', 'CoopLifeRecordSize', 'RecoverySeconds', 'CoopDownInput', 'CoopResultsInput',
         'LifePhaseAlive', 'LifePhaseDowned', 'LifePhaseReviving', 'LifePhaseCancelled', 'LifePhaseReviveCommitted', 'LifePhaseRecovering',
         'LifeReasonNone', 'LifeReasonLethal', 'LifeReasonProgress', 'LifeReasonRescuerMoved', 'LifeReasonRescuerDamaged', 'LifeReasonRescuerLost',
-        'LifeReasonCommitted', 'LifeReasonRecovered', 'LifeReasonFloorLoad', 'LifeProfileNone', 'LifeProfileDowned', 'LifeProfileReviving', 'LifeProfileRecovering',
+        'LifeReasonCommitted', 'LifeReasonRecovered', 'LifeReasonFloorLoad', 'LifeReasonMidRunWait', 'LifeProfileNone', 'LifeProfileDowned', 'LifeProfileReviving', 'LifeProfileRecovering',
         'RescueDuration', 'CoopLife', 'coopLives', 'coopLifeRevision', 'receivedCoopLifeRevision', 'hasCoopLifeRevision',
         'GetCoopLife', 'SetLifePhase', 'LifeIsDown', 'CoopSlotConnected', 'TryCoopPosition', 'IsCoopDown', 'CoopTeamWiped', 'CoopSlotSummary',
         'ObserveCoopVitals', 'OwnsCoopPlayerDeath', 'CoopPlayerDeathPrefix', 'DownLocalPlayer', 'ApplyLocalDowning', 'ProtectCoopPlayer', 'ApplyCoopDowningNative',
@@ -75,6 +75,7 @@ try {
         'CoopGameOverPrefix', 'RequestCoopGameOver', 'gameOverRequested',
         'gameOverRequestFailures', 'gameOverRequests')
     $wantedVitals = @('MsgVitalsReport', 'VitalsEquipBytes', 'VitalsRecordSize', 'VitalsCoreSize', 'PlayerVitals', 'localVitals', 'playerVitals',
+        'vitalsSendEquipment', 'vitalsEquipment', 'VitalsPagesPerTick', 'WriteVitalsNetworkRecord', 'ReadVitalsNetworkRecord', 'AssembleVitalsEquipment',
         'TickPlayerVitals', 'BuildVitalsReportPacket', 'WriteVitalsRecord', 'WriteVitalsCore', 'WriteVitalsCoreRecord',
         'ReadVitalsRecord', 'ReadVitalsCore', 'ReadVitalsCoreRecord', 'AcceptVitalsReport', 'AcceptPlayerVitals')
     $wantedGhost = @('GhostFormColor', 'GhostChargedColorField', 'GhostUnchargedColorField', 'GhostQueuedAnimationField',
@@ -112,7 +113,8 @@ try {
                 ('-r:' + (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.dll')),
                 ('-r:' + (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.Core.dll')),
                 ('-r:' + (Join-Path $output '0Harmony.dll')), ('-r:' + (Join-Path $output 'Mono.Cecil.dll')),
-                "-out:$executable", $fixture, $heroInput, $meterPath, $projectileWire, $membersPath)) { $start.ArgumentList.Add($argument) }
+                "-out:$executable", $fixture, $heroInput, $meterPath, $projectileWire, $membersPath,
+                (Join-Path $source 'EtgMultiplayerVitalsEquipmentWire.cs'))) { $start.ArgumentList.Add($argument) }
         } else { $start.ArgumentList.Add($GameAssembly) }
         $child = [Diagnostics.Process]::new(); $child.StartInfo = $start
         [void]$child.Start(); $children.Add($child)

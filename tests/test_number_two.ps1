@@ -38,6 +38,9 @@ $methods = @(
     Extract-Method '        private bool IsCoopDown(int slot)'
     Extract-Method '        private bool CoopTeamWiped(int fallingSlot)'
 ) -join "`r`n`r`n"
+$waitReason = [regex]::Match($source, '(?m)^        private const byte LifeReasonMidRunWait = [^;]+;')
+if ($methods.Contains('LifeReasonMidRunWait') -and -not $waitReason.Success) { throw 'MIDRUN_WAIT_REASON_MISSING' }
+$methods += "`r`n" + $waitReason.Value
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NumberTwoTests.cs'))
 $insertion = $fixture.IndexOf('        private static EtgMultiplayerPlugin Configure(', [StringComparison]::Ordinal)
 if ($insertion -lt 0) { throw 'Fixture insertion point missing' }
@@ -78,7 +81,7 @@ $executionError = $null
 $cleanupError = $null
 $cleanup = @()
 $consumerCount = $null
-$owner = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$owner = (Get-Acl -LiteralPath $run).Owner
 $outPrefix = $run + [IO.Path]::DirectorySeparatorChar
 try {
     [IO.File]::WriteAllText($generated, $combined, (New-Object Text.UTF8Encoding($false)))
@@ -106,6 +109,7 @@ try {
     $executionError = $_.Exception.Message
 } finally {
     try {
+        if ((Get-Acl -LiteralPath $run).Owner -ne $owner) { throw 'Output ownership changed' }
         $consumerCount = @((Get-CimInstance Win32_Process) | Where-Object {
             $_.ExecutablePath -eq $exe -or ($_.Name -eq 'csc.exe' -and $_.CommandLine -and
                 $_.CommandLine.IndexOf($run, [StringComparison]::OrdinalIgnoreCase) -ge 0)

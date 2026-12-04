@@ -14,6 +14,7 @@ namespace EtgMultiplayer
         private const byte MsgBossAssemblyAck = 0x76;
         private const int BossAssemblyPacketSize = 128;
         private const float BossBoardingTimeout = 7f;
+        private const float BossAssemblyPositionGrace = 7f;
         private readonly Dictionary<int, BossAssembly> bossAssemblies = new Dictionary<int, BossAssembly>();
         // `TickBossAssemblies` walks a snapshot of that map on every frame; the
         // snapshot is reused instead of being copied each tick.
@@ -46,8 +47,24 @@ namespace EtgMultiplayer
             public float nextAck;
             public float boardingDeadline;
             public bool introPending;
+            private float hostPositionDeadline, firstPositionDeadline, secondPositionDeadline, thirdPositionDeadline;
             public readonly Vector2[] landing = new Vector2[4];
             public readonly Guid[] identities = new Guid[4];
+
+            public float PositionDeadline(int slot)
+            {
+                if (slot == 0) return hostPositionDeadline;
+                if (slot == 1) return firstPositionDeadline;
+                return slot == 2 ? secondPositionDeadline : thirdPositionDeadline;
+            }
+
+            public void SetPositionDeadline(int slot, float deadline)
+            {
+                if (slot == 0) hostPositionDeadline = deadline;
+                else if (slot == 1) firstPositionDeadline = deadline;
+                else if (slot == 2) secondPositionDeadline = deadline;
+                else thirdPositionDeadline = deadline;
+            }
         }
 
         private void InstallBossAssemblyHooks(Harmony harmony)
@@ -212,6 +229,13 @@ namespace EtgMultiplayer
         {
             BossAssembly gate = GetBossAssembly(room);
             return gate != null && gate.phase < 2;
+        }
+
+        private bool IsBossIntroPending(RoomHandler room)
+        {
+            BossAssembly gate;
+            return room != null && room.area != null
+                && bossAssemblies.TryGetValue(NetworkRoomKey(room.area.basePosition), out gate) && gate.introPending;
         }
 
         private bool BossAssemblyOwnsArrival(RoomHandler room)
@@ -413,13 +437,29 @@ namespace EtgMultiplayer
         {
             int present = 0, required = 0;
             byte mask = 0;
+            float now = Time.unscaledTime;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
-                if (!CoopSlotConnected(slot)) continue;
-                required++; mask |= (byte)(1 << slot);
+                if (!CoopSlotConnected(slot) || IsCoopDown(slot))
+                {
+                    gate.SetPositionDeadline(slot, 0f);
+                    continue;
+                }
                 Vector2 point;
-                if (!IsCoopDown(slot) && TryCoopPosition(slot, out point)
-                    && (point - gate.meeting).sqrMagnitude <= ExitGateRadius * ExitGateRadius) present++;
+                bool hasPosition = TryCoopPosition(slot, out point);
+                if (hasPosition) gate.SetPositionDeadline(slot, 0f);
+                else
+                {
+                    float deadline = gate.PositionDeadline(slot);
+                    if (deadline == 0f)
+                    {
+                        deadline = now + BossAssemblyPositionGrace;
+                        gate.SetPositionDeadline(slot, deadline);
+                    }
+                    if (now >= deadline) continue;
+                }
+                required++; mask |= (byte)(1 << slot);
+                if (hasPosition && (point - gate.meeting).sqrMagnitude <= ExitGateRadius * ExitGateRadius) present++;
             }
             gate.present = (byte)present; gate.required = (byte)required;
             if (required == 0 || present != required) return false;
@@ -674,10 +714,13 @@ namespace EtgMultiplayer
             gate.selectedIntro = intro;
             gate.introPending = false;
             if (gate.phase == 1) CommitBossBoarding(gate);
-            GatlingGullIntroDoer gull = intro as GatlingGullIntroDoer;
-            if (gull != null) gull.TriggerSequence(GameManager.Instance.PrimaryPlayer);
-            else ((GenericIntroDoer)intro).TriggerSequence(GameManager.Instance.PrimaryPlayer);
             GenericIntroDoer zoneIntro = intro as GenericIntroDoer;
+            if (zoneIntro != null)
+            {
+                zoneIntro.SkipWalkIn();
+                zoneIntro.TriggerSequence(GameManager.Instance.PrimaryPlayer);
+            }
+            else ((GatlingGullIntroDoer)intro).TriggerSequence(GameManager.Instance.PrimaryPlayer);
             if (zoneIntro != null && zoneIntro.triggerType == GenericIntroDoer.TriggerType.BossTriggerZone
                 && gate.room.bossTriggerZones != null)
                 foreach (BossTriggerZone zone in gate.room.bossTriggerZones)
@@ -698,7 +741,7 @@ namespace EtgMultiplayer
         {
             if (gate.phase != 1) return;
             bool timedOut = Time.unscaledTime >= gate.boardingDeadline;
-            if (canStartIntro && BossBoardingSlotEligible(gate, 0))
+            if (canStartIntro)
             {
                 byte required = 0;
                 for (int slot = 0; slot <= MaxPeers; slot++)
@@ -708,6 +751,24 @@ namespace EtgMultiplayer
             if (!timedOut || gate.phase != 1) return;
             gate.introPending = true;
             CommitBossBoarding(gate);
+        }
+
+        private bool BossAssemblyHasLivingArrival(BossAssembly gate)
+        {
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (gate.phase == 1 ? !BossBoardingSlotEligible(gate, slot) : IsCoopDown(slot)) continue;
+                if (slot == 0)
+                {
+                    if (GameManager.Instance.PrimaryPlayer.CurrentRoom == gate.room) return true;
+                }
+                else
+                {
+                    Vector2 point;
+                    if (TryCoopPosition(slot, out point) && point.GetAbsoluteRoom() == gate.room) return true;
+                }
+            }
+            return false;
         }
 
         private static GenericIntroDoer FindRoomBossPresentationIntro(RoomHandler room)
@@ -760,7 +821,7 @@ namespace EtgMultiplayer
                     && !BossGateDoorSealed(gate.door)) gate.door.DoSeal(gate.room);
                 if (gate.phase == 0)
                 {
-                    if (gm.PrimaryPlayer.CurrentRoom == gate.room && !applyingBossBoarding)
+                    if (gm.PrimaryPlayer != null && gm.PrimaryPlayer.CurrentRoom == gate.room && !applyingBossBoarding)
                     {
                         applyingBossBoarding = true;
                         try { gm.PrimaryPlayer.WarpToPoint(gate.meeting, false, true); }
@@ -786,10 +847,10 @@ namespace EtgMultiplayer
                             + " at=" + boarded.transform.position.x.ToString("F2")
                             + "," + boarded.transform.position.y.ToString("F2"));
                 }
-                if (!IsClient)
+                if (!IsClient && (gate.phase == 1 || gate.introPending))
                 {
-                    bool canStartIntro = !gm.IsPaused && gm.PrimaryPlayer.CurrentRoom == gate.room;
-                    if (gate.introPending && canStartIntro && BossBoardingSlotEligible(gate, 0))
+                    bool canStartIntro = !gm.IsPaused && gm.PrimaryPlayer != null && BossAssemblyHasLivingArrival(gate);
+                    if (gate.introPending && canStartIntro)
                         StartAssembledBossIntro(gate);
                     TickBossBoardingCommit(gate, canStartIntro);
                 }

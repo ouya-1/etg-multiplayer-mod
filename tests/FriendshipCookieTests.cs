@@ -214,6 +214,10 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private bool IsClient, hosting = true, sessionStarted = true, localDowned, vitalsReady = true;
         private bool settlementPending, settlementFinalized, settlementVisible, panelOpen;
+        private byte terminalSettlementPhase;
+        private byte[] finalSettlementPacket;
+        private bool ClientEndingReplayRequired, nativeDeathPageOwnsSettlement;
+        private readonly CoopSignalState coopSignals = new CoopSignalState();
         private bool gameOverRequested, victorySettlementRequested, suppressWipeDeathAnimation;
         private byte mySlot;
         private int myFloor = 2, hostFloorCounter = 2, statsRevision, localRescueTarget = -1;
@@ -253,6 +257,10 @@ namespace EtgMultiplayer
         private WaitBoundary reconnectWait; // This revival fixture models a running world.
         private GunSoulResetPlan gunSoulReset;
         private void ClearGunSoulReset() { gunSoulReset = null; }
+        private void ClearGunSoulRecoveryWorld() { }
+        private void ResetSequentialPastQueue() { }
+        private void ApplyHostDirectedGhostWait() { }
+        private bool RosterAllDead() { return false; }
         private int preparedCloneFloor = -1;
         private byte teamCloneSlot, localCloneSlot;
         private bool coopChestMode;
@@ -313,6 +321,14 @@ namespace EtgMultiplayer
         private void ResetSettlement() { }
         private PlayerController LocalOwnerForActiveItem(PlayerItem item) { return null; }
         private bool IsManagedActiveProfile(PlayerItem item, byte profile) { return false; }
+        private const byte ActiveItemResultExecuted = 1, ActiveItemReasonNone = 0;
+        private uint activeItemUseOrdinal;
+        private sealed class ActiveItemAnswer { }
+        private Guid EnsureLocalIncarnation() { throw new InvalidOperationException("Managed host heal is outside the cookie fixture"); }
+        private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(int slot, Guid incarnation) { throw new InvalidOperationException(); }
+        private bool EnsureActiveItemAnswerRoom(Guid incarnation, Dictionary<uint, ActiveItemAnswer> table) { throw new InvalidOperationException(); }
+        private void AnswerActiveItemUse(int slot, Guid incarnation, int item, uint ordinal, byte profile, byte flags,
+            Vector2 request, Vector2 applied, byte result, byte reason) { throw new InvalidOperationException(); }
         private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replaced = true)
         { submissions++; submittedProfile = profile; return (uint)submissions; }
         private void MarkActiveItemHealApplied(int slot, uint ordinal) { }

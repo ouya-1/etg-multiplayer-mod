@@ -371,6 +371,9 @@ namespace EtgMultiplayer
         private int hostFloorCounter;
         private bool settlementPending;
         private bool settlementFinalized;
+        private byte terminalSettlementPhase;
+        private byte[] finalSettlementPacket;
+        private bool ClientEndingReplayRequired, victorySettlementRequested, nativeDeathPageOwnsSettlement;
         private bool settlementVisible;
         private bool panelOpen;
         private Guid participantId;
@@ -516,6 +519,14 @@ namespace EtgMultiplayer
             RoomExtensions.Bind(anchor, room);
         }
 
+        internal void FxMidRunWait(int slot, RoomHandler room, int death)
+        {
+            FxDown(slot, room, death);
+            CoopLife life = GetCoopLife(slot);
+            life.revivedDeaths = death;
+            SetLifePhase(life, LifePhaseDowned, LifeReasonMidRunWait);
+        }
+
         internal void FxStartLocalDown()
         {
             localDowned = true;
@@ -595,6 +606,8 @@ namespace EtgMultiplayer
         }
 
         private void ReleaseGhostCorpse(int slot) { }
+        private bool RosterAllDead() { return false; }
+        private void ApplyHostDirectedGhostWait() { }
         private IEnumerator RunHeroSacrifice(PlayerController player) { yield break; }
         private IEnumerator RunCookieRevival(PlayerController player) { yield break; }
         private IEnumerator RunChestRevival(PlayerController player, Vector2 anchor, bool delay) { yield break; }
@@ -681,10 +694,34 @@ namespace EtgMultiplayer
             Check(host.FxProcess(roomA, true), "actual boss landing commits multiple same-room players");
             Check(!host.FxLifeDowned(0) && !host.FxLifeDowned(1) && !host.FxLifeDowned(2),
                 "actual boss landing commits every same-room downed player");
-            Check(host.FxLifeDowned(3), "FAIL actual boss room filter leaves other room downed");
+            Check(!host.FxLifeDowned(3) && host.FxLifeRevival(3) == CoopRevivalKind.Boss,
+                "actual boss landing revives other-room same-floor downed player");
             uint revision = host.FxLifeRevision(1);
             Check(!host.FxProcess(roomA, true) && host.FxLifeRevision(1) == revision,
                 "actual duplicate boss landing does not recommit");
+
+            foreach (int deaths in new[] { 0, 2 })
+            {
+                EtgMultiplayerPlugin.FxResetWorld();
+                host = EtgMultiplayerPlugin.FxHost(false);
+                host.FxSeedPeer(1, 2);
+                host.FxMidRunWait(1, roomA, deaths);
+                RewardPedestal waiting = host.FxPedestal(roomA);
+                EtgMultiplayerPlugin.BossRevivalPedestalCreated(waiting, roomA);
+                Check(!waiting.ReturnCoopPlayerOnLand && !host.FxProcess(roomA, false),
+                    "actual boss selection excludes midrun wait from reward marker");
+                revision = host.FxLifeRevision(1);
+                Check(!host.FxProcess(roomA, true) && host.FxLifeDowned(1)
+                    && host.FxLifeRevision(1) == revision,
+                    "actual boss commit excludes midrun wait regardless of death count");
+            }
+
+            EtgMultiplayerPlugin.FxResetWorld();
+            host = EtgMultiplayerPlugin.FxHost(false);
+            host.FxSeedPeer(1, 2);
+            host.FxDown(1, roomA, 0);
+            Check(!host.FxProcess(roomA, false) && !host.FxProcess(roomA, true) && host.FxLifeDowned(1),
+                "actual boss selection excludes zero-death downed record");
 
             EtgMultiplayerPlugin.FxResetWorld();
             host = EtgMultiplayerPlugin.FxHost(false);
@@ -762,8 +799,8 @@ namespace EtgMultiplayer
                 "Harmony iterator retains pre-landing yield");
             Check(falling.MoveNext() && first.landed == 1 && !host.FxLifeDowned(1) && !host.FxLifeDowned(2),
                 "Harmony iterator landing revives all downed room occupants");
-            Check(host.FxLifeDowned(3) && first.nativeGiveBack == 0 && !first.ReturnCoopPlayerOnLand,
-                "Harmony landing leaves other room and bypasses native secondary body");
+            Check(!host.FxLifeDowned(3) && first.nativeGiveBack == 0 && !first.ReturnCoopPlayerOnLand,
+                "Harmony landing includes other room and bypasses native secondary body");
             uint revision = host.FxLifeRevision(1);
             Check(!falling.MoveNext() && host.FxLifeRevision(1) == revision,
                 "Harmony landing iterator tail does not recommit");
@@ -784,10 +821,13 @@ namespace EtgMultiplayer
             host = EtgMultiplayerPlugin.FxHost(false);
             room = new RoomHandler("hook-forge") { forge = true, mastery = true };
             host.FxSeedPeer(1, 2);
-            host.FxDown(1, room, 1);
+            host.FxDown(1, otherRoom, 1);
+            host.FxSeedPeer(2, 2);
+            host.FxMidRunWait(2, room, 0);
             room.HandleBossClearReward();
             Check(!host.FxLifeDowned(1) && host.FxLifeRevival(1) == CoopRevivalKind.Boss,
-                "Harmony Forge original branch commits typed revival without a landing");
+                "Harmony Forge original branch commits cross-room typed revival without a landing");
+            Check(host.FxLifeDowned(2), "Harmony Forge preserves midrun wait");
             Check(room.nativeForgeRestores == 0 && room.spawned.Count == 1
                 && !room.spawned[0].ReturnCoopPlayerOnLand,
                 "Harmony Forge preserves mastery and skips native secondary revival");

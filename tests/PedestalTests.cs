@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
+using System.Text;
 using UnityEngine;
 using Dungeonator;
 using HarmonyLib;
@@ -85,6 +87,7 @@ public interface IPlayerInteractable {}
 public static class NativeExtensions
 {
     public static IntVector2 ToIntVector2(this Vector2 v,VectorConversions mode) { return new IntVector2((int)Math.Floor(v.x),(int)Math.Floor(v.y)); }
+    public static IntVector2 IntXY(this Vector3 position) { return ((Vector2)position).ToIntVector2(VectorConversions.Floor); }
     public static RoomHandler GetAbsoluteRoom(this Vector2 v) { return GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(v.ToIntVector2(VectorConversions.Floor)); }
     public static RoomHandler GetAbsoluteParentRoom(this Component p) { return ((Vector2)p.transform.position).GetAbsoluteRoom(); }
 }
@@ -94,12 +97,13 @@ namespace Dungeonator
     public enum CellTypes { FLOOR }
     public class RoomHandler
     {
-        public bool noAvailableCells;
+        public bool noAvailableCells,openedSecret;
         public int searches;
         public IntVector2 lastFootprint;
         public IntVector2? onlyCandidate;
         public static List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>();
         public HashSet<IPlayerInteractable> registered = new HashSet<IPlayerInteractable>();
+        public readonly List<RoomHandler> connectedRooms = new List<RoomHandler>();
         public void RegisterInteractable(IPlayerInteractable p) { registered.Add(p); }
         public void DeregisterInteractable(IPlayerInteractable p) { registered.Remove(p); }
         public bool IsRegistered(IPlayerInteractable p) { return registered.Contains(p); }
@@ -150,6 +154,11 @@ public class GameManager
 public class HealthHaver { public bool IsDead; }
 public class PlayerController { public HealthHaver healthHaver=new HealthHaver(); public bool IsGhost,IsInputOverridden; }
 public class PickupObject : Component,IPlayerInteractable { public int PickupObjectId; }
+public class MetronomeItem : PickupObject
+{
+    public virtual void MidGameSerialize(List<object> data) {}
+    public virtual void MidGameDeserialize(List<object> data) {}
+}
 public class NPCCellKeyItem : PickupObject { }
 public class DebrisObject : Component { public bool Static; }
 public class PickupObjectDatabase
@@ -216,6 +225,15 @@ public class Minimap
 
 namespace EtgMultiplayer
 {
+    internal sealed class CompatPickupWireMap
+    {
+        internal const int FirstExternal=824;
+        internal const byte GroundExternalIdFlag=0x80,GroundExternalGunLinkFlag=0x40;
+        internal ulong CatalogStamp { get { return 0; } }
+        internal int ToWirePickupId(int id,bool requireGun=false) { return id >= 0 && id < FirstExternal ? id : -1; }
+        internal int FromWirePickupId(int id,bool requireGun=false) { return ToWirePickupId(id,requireGun); }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
@@ -230,36 +248,39 @@ namespace EtgMultiplayer
         private HashSet<int> retiredPickupObjects=new HashSet<int>();
         private int pickupUnregisterIndexed,pickupUnregisterEntriesAvoided,pickupUnregisterFallbacks,pickupUnregisterEntriesScanned;
         private Dictionary<int,Peer> peers=new Dictionary<int,Peer>();
+        private readonly Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>();
         private Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
         private Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
         private List<string> logs=new List<string>();
         private HashSet<int> publishedPickupIds=new HashSet<int>(),completedPickupGrants=new HashSet<int>(),pickupDefinitionsLogged=new HashSet<int>(),pickupSpawnFailuresLogged=new HashSet<int>();
         private Dictionary<int,byte[]> pendingPickupSpawns=new Dictionary<int,byte[]>();
-        private Dictionary<int,float> pickupSpawnRetryAt=new Dictionary<int,float>();
+        private readonly CompatPickupWireMap pickupWireMap=new CompatPickupWireMap();
         private Dictionary<int,LocalDrop> pendingLocalDrops=new Dictionary<int,LocalDrop>();
         private Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
         private readonly List<KeyValuePair<int, LocalDrop>> scratchLocalDropSnapshot = new List<KeyValuePair<int, LocalDrop>>();
         private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot = new List<KeyValuePair<int, PendingDrop>>();
         private Dictionary<int,PickupOutcome> pickupOutcomes=new Dictionary<int,PickupOutcome>();
+        private readonly Dictionary<PickupState,object> pickupAcquisitions=new Dictionary<PickupState,object>();
         private readonly Dictionary<int, object> sellPickupPresentations = new Dictionary<int, object>();
         private readonly Dictionary<int, byte[]> sellPickupRemovals = new Dictionary<int, byte[]>();
         private void SendPickupOutcomePacket(byte[] packet, Peer peer) { SendRunPacket(packet, peer.handle); }
-        private int pickupSpawnCursor,grants,claims,commits,groundSpawns;
+        private int pickupSpawnCursor,grants,claims,groundSpawns;
         private int nextPickupNetId=100,personalBossLootCreated,personalWorldLootCreated,personalLootBackfilled;
         private List<PersonalLootTemplate> personalLootTemplates=new List<PersonalLootTemplate>();
         private float pickupSnapshotTimer,pickupDiagAt;
         private List<byte[]> sent=new List<byte[]>();
-        private const float PickupRetryInterval=.5f,PeerTimeout=10;
-        private const int DeferredPickupOutcomesPerFrame=4,PickupHeaderSize=40,PickupSpawnLength=44,MaxPickupStateBytes=900,Magic=123;
-        private const byte MsgPickupSpawn=4,MsgPickupDrop=5,MsgPickupRemove=6,MsgPickupReject=7,ProtocolRevision=100;
+        private const float PeerTimeout=10;
+        private const int Magic=123,NpcJailKeyId=392;
+        private const byte ProtocolRevision=100;
         private const int MaxPeers=3;
+        private bool verboseLogs=false;
         private class Peer { public int assignedSlot=1,handle,floor;public float lastRx,lastPacketTime;public bool hasPos;public Guid participantId; }
         private class PlayerVitals { public Vector2 hitboxOffset; }
-        private class PickupState { public int pickupId;public byte kind=2; }
         private bool CanCreateEnemyDummies() { return ready; }
         private bool IsCoopDown(int slot) { return down; }
         private bool TryCoopPosition(int slot,out Vector2 p) { p=coopPosition;return fresh; }
         private static bool IsFinite(float v) { return !float.IsNaN(v) && !float.IsInfinity(v); }
+        private static bool IsOpenedSecretRoom(RoomHandler room) { return room!=null && room.openedSecret; }
         private static byte EquipmentKind(PickupObject p) { return 2; }
         private void LogBoth(string message) { logs.Add(message); }
         private void SendPickupClaim(NetPickup e) { claims++;e.claimSentAt=Time.unscaledTime; }
@@ -270,21 +291,19 @@ namespace EtgMultiplayer
         private void ApplySpreadAmmoToTeammate(PickupState s,byte slot) {}
         private void DestroyGroundPickup(PickupObject p,string reason) {}
         private static byte[] BuildPickupControl(byte type,int id) { byte[] b=new byte[16];b[4]=type;Array.Copy(BitConverter.GetBytes(id),0,b,8,4);return b; }
-        private void BroadcastRunPacket(byte[] packet) { commits++; }
         private void SendWorldPacket(byte[] packet,int handle) { sent.Add(packet); }
         private void SendRunPacket(byte[] packet,int handle) { sent.Add(packet); }
         private void AlignSharedPickup(NetPickup e) {}
         private void TickNpcRewardDelivery() {}
         private void DrainDeferredPickupOutcomes(int budget) {}
         private void TickPendingDropRetracts() {}
+        private void TickPendingDrops() {}
         private void SendPendingDrop(PendingDrop d) {}
         private bool LocalVitalsReady() { return true; }
         private void SendPickupShare(NetPickup e) {}
         private void FinishClientPickupOutcome(int id,PickupOutcome o) {}
         private NetPickup CreateOwnedSharedPickup(int id,PickupState state,Vector2 pos,Guid owner)
         { groundSpawns++;var e=new NetPickup {netId=id,state=state,pickupObjectId=state.pickupId,position=pos,owner=owner,pickup=new PickupObject()};netPickupsById[id]=e;return e; }
-        private static byte[] EncodePickupState(PickupState s) { return BitConverter.GetBytes(s.pickupId); }
-        private static PickupState DecodePickupState(byte[] b,int offset,int length) { return new PickupState { pickupId=BitConverter.ToInt32(b,offset) }; }
         private static Guid ReadParticipantId(byte[] b,int offset) { byte[] id=new byte[16];Array.Copy(b,offset,id,0,16);return new Guid(id); }
         private PickupState RollPersonalRewardState(PickupState state,int slot,string token) { return state; }
         private sealed class RainbowLootGroup { public readonly HashSet<Guid> selectedOwners = new HashSet<Guid>(); }
@@ -305,20 +324,20 @@ namespace EtgMultiplayer
             var p=new EtgMultiplayerPlugin {IsClient=client,hosting=!client};Instance=p;return p;
         }
         private NetPickup Reward(int id,Guid owner)
-        { return CreatePedestalPickup(id,new PickupState {pickupId=132},new Vector2(10,10),owner,1,null); }
+        { return CreatePedestalPickup(id,new PickupState {pickupId=132,kind=2},new Vector2(10,10),owner,1,null); }
         private byte[] Packet(int id,Guid owner,byte variant)
-        { byte[] b=BuildPickupMessage(MsgPickupSpawn,id,new PickupState{pickupId=132},new Vector2(10,10),owner,0);b[23]=variant;return b; }
+        { byte[] b=BuildPickupMessage(MsgPickupSpawn,id,new PickupState{pickupId=132,kind=2},new Vector2(10,10),owner,0);b[23]=variant;return b; }
         private static void Definitions()
         {
             var p=New(false);Guid other=Guid.NewGuid();p.peers[1]=new Peer{participantId=other};
             var e=p.Reward(27,other);
             p.TickSharedPickups(1);
-            Check(p.commits==0 && p.netPickupsById.ContainsKey(27),"foreign logical reward survives absent ground object");
+            Check(p.pickupOutcomes.Count==0 && p.netPickupsById.ContainsKey(27),"foreign logical reward survives absent ground object");
             Check(p.sent.Count==1 && p.sent[0][23]==1,"definition preserves native pedestal variant");
             Check(UnityEngine.Object.instantiated==0 && e.pickup==null,"host does not instantiate foreign ground reward");
-            p.netPickupsById[30]=new NetPickup {netId=30,pickup=null,state=new PickupState()};
+            p.netPickupsById[30]=new NetPickup {netId=30,pickup=null,state=new PickupState {pickupId=132,kind=2}};
             p.TickSharedPickups(1);
-            Check(p.commits==1 && !p.netPickupsById.ContainsKey(30),"missing ordinary ground object still retires");
+            Check(p.pickupOutcomes.ContainsKey(30) && p.pickupOutcomes.Count==1 && !p.netPickupsById.ContainsKey(30),"missing ordinary ground object still retires");
             var q=New(true);byte[] b=q.Packet(27,q.participantId,1);
             q.HandlePickupSpawn(b);q.HandlePickupSpawn(b);
             Check(q.pendingPickupSpawns.Count==1,"duplicate definition queued once");
@@ -357,9 +376,9 @@ namespace EtgMultiplayer
             GameManager.Instance.IsLoadingLevel=true;Check(!p.PedestalClaimInReach(1,e),"native loading rejects claim");GameManager.Instance.IsLoadingLevel=false;
             p.settlementPending=true;Check(!p.PedestalClaimInReach(1,e),"settlement rejects claim");p.settlementPending=false;
             p.coopPosition=new Vector2(10,10);p.grant=false;NetworkPedestalInteract(view,player);
-            Check(p.commits==0 && !view.pickedUp,"failed acquisition leaves reward intact");
+            Check(p.pickupOutcomes.Count==0 && !view.pickedUp,"failed acquisition leaves reward intact");
             p.grant=true;NetworkPedestalInteract(view,player);NetworkPedestalInteract(view,player);
-            Check(p.grants==1 && p.commits==1 && view.pickedUp,"host repeated interaction delegates one grant");
+            Check(p.grants==1 && p.pickupOutcomes.Count==1 && view.pickedUp,"host repeated interaction delegates one grant");
             Check(view.m_itemDisplaySprite==null && !view.GetAbsoluteParentRoom().IsRegistered(view),"retirement removes display and interaction");
             Check(view.gameObject.activeInHierarchy,"retirement keeps empty native base");
             Check(!NetworkPedestalPickup(view),"retired boss pedestal cannot grant natively");
@@ -406,7 +425,7 @@ namespace EtgMultiplayer
             var p=New(false);Guid owner=Guid.NewGuid(),wrong=Guid.NewGuid();
             p.peers[1]=new Peer {assignedSlot=1,participantId=owner};
             p.peers[2]=new Peer {assignedSlot=2,participantId=wrong};
-            var e=p.Reward(27,owner);byte[] claim=BuildPickupControl(8,27);
+            var e=p.Reward(27,owner);byte[] claim=BuildPickupControl(MsgPickupClaim,27);
             p.HandlePickupClaim(claim,2);
             Check(p.pickupOutcomes.Count==0 && p.sent[p.sent.Count-1][4]==MsgPickupReject,"host rejects foreign owner pedestal claim");
             p.fresh=false;p.HandlePickupClaim(claim,1);
@@ -416,7 +435,8 @@ namespace EtgMultiplayer
                 "host commits logical pedestal to actual peer");
             Check(!p.netPickupsById.ContainsKey(27) && p.grants==0,"remote commitment does not grant on host");
             var outcome=p.pickupOutcomes[27].packet;int sent=p.sent.Count;p.HandlePickupClaim(claim,1);
-            Check(p.pickupOutcomes.Count==1 && p.commits==1 && p.sent.Count==sent+1 && ReferenceEquals(outcome,p.sent[p.sent.Count-1]),
+            Check(p.pickupOutcomes.Count==1 && ReferenceEquals(outcome,p.pickupOutcomes[27].packet)
+                && p.sent.Count==sent+1 && ReferenceEquals(outcome,p.sent[p.sent.Count-1]),
                 "duplicate remote claim resends immutable outcome");
             int id;Vector2 position;
             Check(outcome[23]==0 && ReadPickupMessage(outcome,out id,out position).pickupId==132,
@@ -427,7 +447,7 @@ namespace EtgMultiplayer
         private static void LateJoin()
         {
             var p=New(false);var native=new RewardPedestal {name="BossReward(Clone)"};
-            var template=new PersonalLootTemplate {state=new PickupState{pickupId=471},position=new Vector2(10,10),
+            var template=new PersonalLootTemplate {state=new PickupState{pickupId=471,kind=2},position=new Vector2(10,10),
                 token="mastery",bossReward=true,pedestalVariant=1,pedestal=native};
             p.personalLootTemplates.Add(template);p.MaterializePersonalLoot(template,0);p.MaterializePersonalLoot(template,1);
             Check(template.materializedOwners.Contains(p.participantId) && !template.materializedOwners.Contains(Guid.Empty),"unregistered slot remains eligible for backfill");
@@ -446,7 +466,7 @@ namespace EtgMultiplayer
             var native=new RewardPedestal {name="BossReward(Clone)"};
             native.sprite.bounds=new Bounds {min=new Vector3(0,1.125f,0),max=new Vector3(1.625f,2.0625f,0)};
             GameManager.Instance.Dungeon.sharedSettingsPrefab.ChestsForBosses.elements[0].gameObject=native.gameObject;
-            var template=new PersonalLootTemplate {state=new PickupState {pickupId=132},position=new Vector2(5,10),
+            var template=new PersonalLootTemplate {state=new PickupState {pickupId=132,kind=2},position=new Vector2(5,10),
                 pedestalVariant=1,pedestal=native};
             p.personalLootTemplates.Add(template);
             p.MaterializePersonalLoot(template,0);
@@ -475,7 +495,7 @@ namespace EtgMultiplayer
                 Check((a.position-before).sqrMagnitude==0 && a.pedestal!=null,
                     "sharing does not move a previously published pedestal");
             }
-            Check(p.grants==0 && p.commits==0 && RewardPedestal.rolls==0,"placement and sharing never acquire or reroll rewards");
+            Check(p.grants==0 && p.pickupOutcomes.Count==0 && RewardPedestal.rolls==0,"placement and sharing never acquire or reroll rewards");
             var entry=p.netPickupsById[101];
             int id;Vector2 wirePosition;
             byte[] packet=p.sent.Find(b=>BitConverter.ToInt32(b,8)==entry.netId);
@@ -483,7 +503,7 @@ namespace EtgMultiplayer
             Check((wirePosition-entry.position).sqrMagnitude==0,"initial authority definition transmits assigned position");
             int searches=room.searches;p.BackfillPersonalLootForLateJoins();
             Check(room.searches==searches,"materialized rewards never reallocate on backfill");
-            p=New(false);template=new PersonalLootTemplate {state=new PickupState {pickupId=132},
+            p=New(false);template=new PersonalLootTemplate {state=new PickupState {pickupId=132,kind=2},
                 position=new Vector2(5,10),pedestalVariant=1,pedestal=new RewardPedestal()};
             p.peers[1]=new Peer {participantId=Guid.NewGuid()};
             room=template.position.GetAbsoluteRoom();room.noAvailableCells=true;
@@ -530,7 +550,7 @@ namespace EtgMultiplayer
                 && line.Contains("remoteFloor=2") && line.Contains("remoteAge=0.25")
                 && line.Contains("offsetX=0.125") && line.Contains("offsetY=0.375"),
                 "claim trace preserves position age and hitbox offset");
-            Check(p.grants==0 && p.commits==0 && p.claims==0 && !e.claimed && !e.pendingClaim
+            Check(p.grants==0 && p.pickupOutcomes.Count==0 && p.claims==0 && !e.claimed && !e.pendingClaim
                 && p.netPickupsById[27]==e && UnityEngine.Object.instantiated==1,
                 "claim trace is observational");
             e.pedestal=null;p.TracePedestalClaim(1,e,"reject");line=p.logs[p.logs.Count-1];
@@ -553,12 +573,12 @@ namespace EtgMultiplayer
                 && p.logs[p.logs.Count-1].Contains("error=InvalidOperationException"),
                 "native diagnostic failure cannot escape");
             p=New(false);Guid owner=Guid.NewGuid();p.peers[1]=new Peer {assignedSlot=1,participantId=owner};
-            e=p.Reward(28,owner);p.fresh=false;byte[] claim=BuildPickupControl(8,28);
+            e=p.Reward(28,owner);p.fresh=false;byte[] claim=BuildPickupControl(MsgPickupClaim,28);
             p.HandlePickupClaim(claim,1);p.HandlePickupClaim(claim,1);
             Check(p.logs.FindAll(x=>x.StartsWith("PEDESTAL-CLAIM-STATE ")).Count==1
                 && p.sent.Count==2 && p.pickupOutcomes.Count==0,"rejected claim diagnostic is bounded without suppressing replies");
             p.fresh=true;p.HandlePickupClaim(claim,1);
-            Check(p.commits==1 && p.pickupOutcomes[28].winner==owner,"diagnostic preserves later valid acquisition");
+            Check(p.pickupOutcomes.Count==1 && p.pickupOutcomes[28].winner==owner,"diagnostic preserves later valid acquisition");
         }
         public static int Main()
         {

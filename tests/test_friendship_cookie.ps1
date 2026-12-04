@@ -58,7 +58,7 @@ try {
     $wanted = @('MsgCoopLife', 'CoopLifeRecordSize', 'RescueDuration', 'RecoverySeconds', 'LifePhaseAlive', 'LifePhaseDowned'
         'LifePhaseReviving', 'LifePhaseCancelled', 'LifePhaseReviveCommitted', 'LifePhaseRecovering', 'LifeReasonNone', 'LifeReasonLethal'
         'LifeReasonProgress', 'LifeReasonRescuerMoved', 'LifeReasonRescuerDamaged', 'LifeReasonRescuerLost', 'LifeReasonCommitted'
-        'LifeReasonRecovered', 'LifeReasonFloorLoad', 'LifeProfileNone', 'LifeProfileDowned', 'LifeProfileReviving', 'LifeProfileRecovering'
+        'LifeReasonRecovered', 'LifeReasonFloorLoad', 'LifeReasonMidRunWait', 'LifeProfileNone', 'LifeProfileDowned', 'LifeProfileReviving', 'LifeProfileRecovering'
         'CoopLife', 'coopLives', 'coopLifeRevision', 'receivedCoopLifeRevision', 'hasCoopLifeRevision', 'localLifePhase', 'localRecoveryStart'
         'coopReviveCameraFeedback', 'coopReviveRetries', 'coopLifeStaleSlots', 'coopProtectedPlayer', 'coopProtectedPlayerId'
         'coopSavedPreventDamage', 'coopSavedCollisions', 'coopSavedColor', 'GetCoopLife', 'SetLifePhase', 'LifeIsDown', 'CoopSlotConnected'
@@ -99,7 +99,9 @@ try {
             foreach ($argument in @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
                 ('-r:' + (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.dll')),
                 ('-r:' + (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.Core.dll')),
-                "-out:$executable", $fixture, $cookieInput, $membersPath)) {
+                "-out:$executable", $fixture, $cookieInput, $membersPath,
+                (Join-Path $source 'CoopSignalState.cs'), (Join-Path $source 'EtgMultiplayerProtocol.cs'),
+                (Join-Path $source 'EtgMultiplayerReliableStream.cs'))) {
                 $start.ArgumentList.Add($argument)
             }
         }

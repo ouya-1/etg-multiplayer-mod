@@ -1,9 +1,10 @@
 #requires -Version 7.0
+param([string]$GameRoot = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$game = Split-Path -Parent $project
+$game = (Resolve-Path -LiteralPath $GameRoot).Path
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
-& $pwsh -NoProfile -NonInteractive -File (Join-Path $project 'build_and_run.ps1') -BuildOnly
+& $pwsh -NoProfile -NonInteractive -File (Join-Path $project 'build_and_run.ps1') -BuildOnly -BuildGameRoot $game
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $suites = @(
@@ -19,7 +20,8 @@ foreach ($suite in $suites) {
     if ($suite -in 'past_scene_outcome', 'past_scene_send_states', 'past_scene_bursts') {
         $arguments = @('-OutputDirectory', (Join-Path $env:TEMP ("etgm-$suite-" + [guid]::NewGuid().ToString('N'))))
     }
-    if ($suite -eq 'packet_range_2096') { $arguments = @('-GameRoot', $game) }
+    if ($suite -in 'packet_range_2096', 'sewer_perf_latency_fix', 'boss_intro_native_il') { $arguments += @('-GameRoot', $game) }
+    if ($suite -in 'boss_assembly_behavior', 'past_scene_bursts') { $arguments += @('-GameDirectory', $game) }
     Write-Output "RUN test_$suite"
     & $pwsh -NoProfile -NonInteractive -File (Join-Path $project "tests/test_$suite.ps1") @arguments
     if ($LASTEXITCODE -ne 0) { $failed += $suite }

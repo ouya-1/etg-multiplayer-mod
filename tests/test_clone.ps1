@@ -34,6 +34,10 @@ foreach ($entry in $methods) {
     if ($nodes.Count -ne 1) { throw "Expected one method $($entry[0])/$($entry[1]), got $($nodes.Count)" }
     $null = $projection.Append($nodes[0].ToFullString()).AppendLine()
 }
+$lifeText = [IO.File]::ReadAllText((Join-Path $sourceRoot 'src/EtgMultiplayerLifecycle.cs'))
+$waitReason = [regex]::Match($lifeText, '(?m)^        private const byte LifeReasonMidRunWait = [^;]+;')
+if (-not $waitReason.Success) { throw 'MIDRUN_WAIT_REASON_MISSING' }
+$null = $projection.AppendLine($waitReason.Value)
 $revisionText = [IO.File]::ReadAllText((Join-Path $sourceRoot 'src\EtgMultiplayerProtocol.cs'))
 $revision = [regex]::Match($revisionText, 'public const byte Revision = (\d+);').Groups[1].Value
 if (-not $revision) { throw 'REVISION_MISSING' }
@@ -67,7 +71,8 @@ try {
         @('projection.cs', $projection.ToString()),
         @('fixture.cs', [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CloneTests.cs'))),
         @('clone.cs', [IO.File]::ReadAllText((Join-Path $sourceRoot 'src\EtgMultiplayerClone.cs'))),
-        @('routes.cs', [IO.File]::ReadAllText((Join-Path $sourceRoot 'src\BossRushRoutes.cs')))
+        @('routes.cs', [IO.File]::ReadAllText((Join-Path $sourceRoot 'src\BossRushRoutes.cs'))),
+        @('custom-floors.cs', [IO.File]::ReadAllText((Join-Path $sourceRoot 'src/EtgMultiplayerCompatCustomFloor.cs')))
     )) {
         $path = Join-Path $root $entry[0]
         [IO.File]::WriteAllText($path, $entry[1], [Text.UTF8Encoding]::new($false))

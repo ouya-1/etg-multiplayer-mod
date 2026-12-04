@@ -1,13 +1,21 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$SourceDirectory = '',
-    [ValidateSet('none', 'drop-room-filter', 'drop-kind', 'restore-true', 'drop-installation')][string]$NegativeControl = 'none',
+    [ValidateSet('none', 'drop-room-filter', 'restore-room-filter', 'drop-death-filter', 'drop-kind', 'restore-true', 'drop-installation')][string]$NegativeControl = 'none',
     [string]$GameAssembly = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\EtG_Data\Managed\Assembly-CSharp.dll',
     [string]$ParserDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\tools\sync_audit\bin\Debug\net8.0',
-    [string]$HarmonyDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\BepInEx\core'
+    [string]$HarmonyDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\BepInEx\core',
+    [string]$GameRoot = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
+if ($GameRoot) {
+    $GameAssembly = Join-Path $GameRoot 'EtG_Data/Managed/Assembly-CSharp.dll'
+    $HarmonyDirectory = Join-Path $GameRoot 'BepInEx/core'
+    if (-not $PSBoundParameters.ContainsKey('ParserDirectory')) {
+        $ParserDirectory = Join-Path $GameRoot 'multiplayer_mod/tools/sync_audit/bin/Debug/net8.0'
+    }
+}
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'src' }
 $source = [IO.Path]::GetFullPath($SourceDirectory).TrimEnd('\', '/')
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\', '/')
@@ -115,7 +123,7 @@ try {
         'LifePhaseReviveCommitted', 'LifePhaseRecovering',
         'LifeReasonNone', 'LifeReasonLethal', 'LifeReasonProgress', 'LifeReasonRescuerMoved',
         'LifeReasonRescuerDamaged', 'LifeReasonRescuerLost', 'LifeReasonCommitted',
-        'LifeReasonRecovered', 'LifeReasonFloorLoad',
+        'LifeReasonRecovered', 'LifeReasonFloorLoad', 'LifeReasonMidRunWait',
         'LifeProfileNone', 'LifeProfileDowned', 'LifeProfileReviving', 'LifeProfileRecovering',
         'CoopLife', 'coopLives', 'coopLifeRevision', 'receivedCoopLifeRevision', 'hasCoopLifeRevision',
         'coopLifeStaleSlots', 'localDowned', 'localLifePhase', 'localRecoveryStart', 'coopReviveCameraFeedback',
@@ -208,12 +216,16 @@ try {
     $compileSource = $bossPath
     if ($NegativeControl -ne 'none' -and $NegativeControl -ne 'drop-installation') {
         $needle = switch ($NegativeControl) {
-            'drop-room-filter' { 'if (!life.downed || life.anchor.GetAbsoluteRoom() != room) continue;' }
+            'drop-room-filter' { 'if (!life.downed || life.deaths <= 0 || life.reason == LifeReasonMidRunWait) continue;' }
+            'restore-room-filter' { 'if (!life.downed || life.deaths <= 0 || life.reason == LifeReasonMidRunWait) continue;' }
+            'drop-death-filter' { 'if (!life.downed || life.deaths <= 0 || life.reason == LifeReasonMidRunWait) continue;' }
             'drop-kind' { 'if (commit) CommitCoopRevival(slot, life.deaths, -1, hostFloorCounter, CoopRevivalKind.Boss);' }
             'restore-true' { 'RestoreCoopPlayer(false);' }
         }
         $replacement = switch ($NegativeControl) {
-            'drop-room-filter' { 'if (!life.downed) continue;' }
+            'drop-room-filter' { 'if (!life.downed || life.deaths <= 0) continue;' }
+            'restore-room-filter' { 'if (!life.downed || life.deaths <= 0 || life.reason == LifeReasonMidRunWait || life.anchor.GetAbsoluteRoom() != room) continue;' }
+            'drop-death-filter' { 'if (!life.downed || life.reason == LifeReasonMidRunWait) continue;' }
             'drop-kind' { 'if (commit) CommitCoopRevival(slot, life.deaths, -1, hostFloorCounter, CoopRevivalKind.Ordinary);' }
             'restore-true' { 'RestoreCoopPlayer(true);' }
         }
@@ -292,7 +304,9 @@ try {
                 }
             } else {
                 $expected = switch ($NegativeControl) {
-                    'drop-room-filter' { 'FAIL actual boss room filter leaves other room downed' }
+                    'drop-room-filter' { 'FAIL actual boss selection excludes midrun wait from reward marker' }
+                    'restore-room-filter' { 'FAIL actual boss landing revives other-room same-floor downed player' }
+                    'drop-death-filter' { 'FAIL actual boss selection excludes zero-death downed record' }
                     'drop-kind' { 'FAIL actual 0x60 byte51 encodes Boss five' }
                     'restore-true' { 'FAIL actual boss tail keeps six health and robot armor' }
                     'drop-installation' { 'FAIL Harmony first reward pedestal is armed by product installer' }

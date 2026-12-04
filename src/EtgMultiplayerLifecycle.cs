@@ -648,7 +648,8 @@ namespace EtgMultiplayer
                 && GameManager.Instance.PrimaryPlayer != null && GameManager.Instance.PrimaryPlayer.IsGhost)
                 && cookieRevivingPlayer == null && heroSacrificePlayer == null) return true;
             CoopLife life;
-            if (coopLives.TryGetValue(slot, out life) && life.deaths > 0) return life.downed;
+            if (coopLives.TryGetValue(slot, out life) && (life.deaths > 0 || life.reason == LifeReasonMidRunWait))
+                return life.downed;
             PlayerVitals vitals;
             return playerVitals.TryGetValue(slot, out vitals) && (vitals.flags & 1) != 0;
         }

@@ -23,7 +23,7 @@ namespace EtgMultiplayer
             {
                 if (!CoopSlotConnected(slot)) continue;
                 CoopLife life = GetCoopLife(slot);
-                if (!life.downed || life.anchor.GetAbsoluteRoom() != room) continue;
+                if (!life.downed || life.deaths <= 0 || life.reason == LifeReasonMidRunWait) continue;
                 Peer remote;
                 if (slot != 0 && (!remotePlayers.TryGetValue(slot, out remote) || remote.floor != hostFloorCounter)) continue;
                 found = true;
