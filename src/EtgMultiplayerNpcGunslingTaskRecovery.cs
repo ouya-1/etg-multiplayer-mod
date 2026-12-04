@@ -14,6 +14,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private enum NpcGunslingPhase : byte { Paid = 1, Active, Failed, Succeeded }
+        private const float NpcGunslingGroundRetrySeconds = 0.35f;
+        private const float NpcGunslingGroundTimeoutSeconds = 30f;
 
         private sealed class NpcGunslingTask
         {
@@ -28,6 +30,8 @@ namespace EtgMultiplayer
             public Gun suppliedGun;
             public PickupObject ground;
             public bool kingInstalled, servantInstalled, recovered;
+            public ClientJournalRestore groundRestore;
+            public float groundRetryAt, groundDeadline;
         }
 
         private sealed class NpcGunslingRewardCall
@@ -261,6 +265,11 @@ namespace EtgMultiplayer
                     snapshot.groundState = CapturePickupState(task.ground);
                     snapshot.groundPosition = task.ground.transform.position;
                 }
+                else if (task.groundRestore != null)
+                {
+                    snapshot.groundState = task.groundState;
+                    snapshot.groundPosition = task.groundPosition;
+                }
                 saved.Add(snapshot);
             }
             return saved;
@@ -360,6 +369,7 @@ namespace EtgMultiplayer
                 NpcGunslingTask previous = npcGunslingTasks.Find(existing => existing.source == task.source);
                 if (previous != null)
                 {
+                    AbandonNpcGunslingGround(previous, "task-replaced");
                     if (previous.king != null && previous.kingInstalled) previous.king.Fsm.SetState("Idle");
                     npcGunslingTasks.Remove(previous);
                 }
@@ -439,47 +449,100 @@ namespace EtgMultiplayer
             if (plugin == null) return;
             NpcGunslingTask task = plugin.npcGunslingTasks.Find(record => record.king == __instance);
             if (task == null || !task.recovered) return;
+            plugin.AbandonNpcGunslingGround(task, "npc-removed");
             __instance.Fsm.RestartOnEnable = true;
             __instance.Fsm.Stop();
         }
 
+        private void TickNpcGunslingGroundRecovery()
+        {
+            foreach (NpcGunslingTask task in npcGunslingTasks)
+            {
+                ClientJournalRestore restore = task.groundRestore;
+                if (restore == null || !restore.completed || restore.failed) continue;
+                if (restore.floor != myFloor || !GameManager.HasInstance
+                    || !ReferenceEquals(restore.dungeon, GameManager.Instance.Dungeon))
+                    AbandonNpcGunslingGround(task, "floor-exit");
+                else if (Time.unscaledTime >= task.groundDeadline)
+                    AbandonNpcGunslingGround(task, "timeout");
+                else if (Time.unscaledTime >= task.groundRetryAt)
+                {
+                    task.groundRetryAt = Time.unscaledTime + NpcGunslingGroundRetrySeconds;
+                    RestoreNpcGunslingGround(task, restore);
+                }
+            }
+        }
+
+        private void AbandonNpcGunslingGround(NpcGunslingTask task, string reason)
+        {
+            if (task.groundRestore == null) return;
+            LogBoth("NPC-GUNSLING-RECOVERY-DROP-ABANDONED: source=" + task.source
+                + " pickup=" + task.groundState.pickupId + " floor=" + task.groundRestore.floor + " reason=" + reason);
+            task.groundRestore = null;
+        }
+
         private void RestoreNpcGunslingGround(NpcGunslingTask task, ClientJournalRestore restore)
         {
+            TalkDoerLite talk = task.king == null ? null : task.king.GetComponent<TalkDoerLite>();
+            RoomHandler room = talk == null ? null : talk.GetAbsoluteParentRoom();
+            Vector2 position;
+            if (!GroundDropPosition.TryResolve(room, task.groundPosition, true, out position))
+            {
+                Vector2 fallback = task.groundPosition;
+                RoomHandler playerRoom = restore.player == null ? null : restore.player.CurrentRoom;
+                if (restore.player != null) fallback = (Vector2)restore.player.transform.position;
+                else if (room != null && room.area != null)
+                    fallback = new Vector2(room.area.basePosition.x + room.area.dimensions.x * 0.5f,
+                        room.area.basePosition.y + room.area.dimensions.y * 0.5f);
+                if (!GroundDropPosition.TryResolve(playerRoom != null ? playerRoom : room, fallback, true, out position))
+                {
+                    if (task.groundRestore == null)
+                    {
+                        task.groundRestore = restore;
+                        task.groundDeadline = Time.unscaledTime + NpcGunslingGroundTimeoutSeconds;
+                        task.groundRetryAt = Time.unscaledTime + NpcGunslingGroundRetrySeconds;
+                    }
+                    return;
+                }
+            }
             PlayerController previousPlayer = npcPersonalSpawnPlayer;
             bool previousSpawning = spawningSharedPickup;
             npcPersonalSpawnPlayer = restore.player;
             spawningSharedPickup = true;
+            DebrisObject debris = null;
+            bool applied = false;
             try
             {
-                TalkDoerLite talk = task.king == null ? null : task.king.GetComponent<TalkDoerLite>();
-                RoomHandler room = talk == null ? null : talk.GetAbsoluteParentRoom();
-                Vector2 position;
-                if (!GroundDropPosition.TryResolve(room, task.groundPosition, true, out position))
-                {
-                    Vector2 fallback = task.groundPosition;
-                    RoomHandler playerRoom = restore.player == null ? null : restore.player.CurrentRoom;
-                    if (restore.player != null) fallback = (Vector2)restore.player.transform.position;
-                    else if (room != null && room.area != null)
-                        fallback = new Vector2(room.area.basePosition.x + room.area.dimensions.x * 0.5f,
-                            room.area.basePosition.y + room.area.dimensions.y * 0.5f);
-                    if (!GroundDropPosition.TryResolve(playerRoom != null ? playerRoom : room, fallback, true, out position))
-                        position = fallback;
-                    LogBoth("NPC-GUNSLING-RECOVERY-DROP-FALLBACK: no floor cell for gunsling ground reward; falling back to ("
-                        + position.x + "," + position.y + ")");
-                }
                 GameObject prefab = PickupObjectDatabase.GetById(task.groundState.pickupId).gameObject;
-                DebrisObject debris = LootEngine.SpawnItem(prefab, position, Vector2.zero, 0f, false, false, true);
-                restore.created.Add(debris.gameObject);
+                debris = LootEngine.SpawnItem(prefab, position, Vector2.zero, 0f, false, false, true);
+                if (!restore.completed) restore.created.Add(debris.gameObject);
                 task.ground = debris.GetComponent<PickupObject>();
                 ApplyPickupState(task.ground, task.groundState, false);
+                task.groundRestore = null;
+                applied = true;
             }
-            finally { npcPersonalSpawnPlayer = previousPlayer; spawningSharedPickup = previousSpawning; }
+            finally
+            {
+                npcPersonalSpawnPlayer = previousPlayer;
+                spawningSharedPickup = previousSpawning;
+                if (restore.completed && !applied)
+                {
+                    AbandonNpcGunslingGround(task, "apply-failed");
+                    if (debris != null)
+                    {
+                        restore.player.additionalItems.Remove(task.ground);
+                        UnityEngine.Object.Destroy(debris.gameObject);
+                    }
+                    task.ground = null;
+                }
+            }
         }
 
         private void CleanupNpcGunslingRestore(ClientJournalRestore restore)
         {
             foreach (NpcGunslingTask task in restore.snapshot.gunslingTasks)
             {
+                AbandonNpcGunslingGround(task, "rollback");
                 if (task.king != null && task.kingInstalled) task.king.Fsm.SetState("Idle");
                 npcGunslingTasks.Remove(task);
             }

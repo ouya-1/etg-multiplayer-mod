@@ -212,6 +212,9 @@ public class EtgMultiplayerPlugin {
         p.hostTriggeredBossIntros.Add(stuckActor.GetInstanceID());
         for (int f = 1; f <= 3; f++) Frame("remote walk-in startup window holds frame " + f, stuckActor, false);
         Frame("remote walked-in full-health helicopter fallback releases after delayed window", stuckActor, true);
+        for (int frame = 0; frame < 8; frame++)
+            Frame("remote walked-in fallback remains released frame " + frame, stuckActor, true);
+        Check(p.heliWalkInPendingFrames == 4, "remote walk-in counter saturates at release threshold");
         p.gate.phase = 1;
         Frame("remote walked-in fallback still obeys boarding", stuckActor, false);
         p.gate.phase = 2;
@@ -285,6 +288,18 @@ public class EtgMultiplayerPlugin {
             Before = 'return plugin.heliWalkInPendingFrames >= 4;'
             After = 'return false;'
             Expected = 'FAIL remote walked-in full-health helicopter fallback releases after delayed window'
+        }
+        @{
+            Name = 'unsaturated-walkin-counter'
+            Before = 'if (plugin.heliWalkInPendingFrames < 4) plugin.heliWalkInPendingFrames++;'
+            After = 'plugin.heliWalkInPendingFrames++;'
+            Expected = 'FAIL remote walk-in counter saturates at release threshold'
+        }
+        @{
+            Name = 'walkin-release-too-early'
+            Before = 'return plugin.heliWalkInPendingFrames >= 4;'
+            After = 'return plugin.heliWalkInPendingFrames >= 3;'
+            Expected = 'FAIL remote walk-in startup window holds frame 3'
         }
     )
     foreach ($mutation in $mutations) {

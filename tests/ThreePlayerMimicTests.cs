@@ -186,6 +186,9 @@ namespace EtgMultiplayer
         private readonly PendingSpawnQueue pendingEnemySpawns = new PendingSpawnQueue();
         private readonly Dictionary<string, AIActor> loadedPrefabs = new Dictionary<string, AIActor>();
         private readonly Dictionary<string, AIActor> resourcePrefabs = new Dictionary<string, AIActor>();
+        private int resourceResolveCalls;
+        private int loadedPrefabQueries;
+        private bool resourceResolveThrows;
         private sealed class PendingSpawnQueue
         {
             private readonly Dictionary<int, byte[]> map = new Dictionary<int, byte[]>();
@@ -203,11 +206,14 @@ namespace EtgMultiplayer
         private static void LogBoth(string msg) { }
         private AIActor FindLoadedEnemyRoomClearPrefab(string guid)
         {
+            loadedPrefabQueries++;
             AIActor prefab;
             return loadedPrefabs.TryGetValue(guid, out prefab) ? prefab : null;
         }
         private AIActor ResolveEnemyResourcePrefab(string guid)
         {
+            resourceResolveCalls++;
+            if (resourceResolveThrows) throw new InvalidOperationException("resource not ready");
             AIActor prefab;
             if (loadedPrefabs.TryGetValue(guid, out prefab)) return prefab;
             return resourcePrefabs.TryGetValue(guid, out prefab) ? prefab : null;
@@ -388,7 +394,10 @@ namespace EtgMultiplayer
                 // Simulate HandleEnemyRemove before MaterializeEnemySpawn:
                 plugin.pendingEnemySpawns.Remove(66);
                 plugin.tombstonedIds.Add(66);
-                plugin.ConsumeClientMimicTerminalSource(66);
+                bool consumed = plugin.ConsumeClientMimicTerminalSource(66);
+                Check(canLoad ? !consumed : consumed,
+                    "terminal-immediate-consumption-pedestal-" + isPedestal + "-load-" + canLoad);
+                plugin.TickClientMimicSources();
                 bool cleaned = isPedestal ? (pedShell == null) : (chestShell == null);
                 Check(cleaned && plugin.cleanedClientMimicIds.Contains(66),
                     "terminal-before-materialize-cleans-pedestal-" + isPedestal + "-load-" + canLoad);
@@ -430,6 +439,158 @@ namespace EtgMultiplayer
             plugin.TickClientMimicSources();
             Check(innocent != null && ordinary != null && plugin.pendingClientMimicSources.Count == 0,
                 "nonzero-seq-and-wall-mimic-and-ordinary-chest-untouched");
+
+            plugin = Fresh();
+            right = Shell(601, "green", 10f, 20f);
+            plugin.HandleEnemySpawn(SpawnDefPacket(601, "green", new Vector3(10f, 20f, 0f), 0u));
+            plugin.HandleEnemySpawn(SpawnDefPacket(601, "green", new Vector3(30f, 40f, 0f), 5u));
+            plugin.enemyStates[601] = new EnemyState();
+            plugin.ResolveClientMimicBirth(601, null);
+            Check(plugin.pendingClientMimicBirths.Count == 1 && right != null,
+                "birth-null-actor-retained-after-seq0-seq5");
+            int loadedQueries = plugin.loadedPrefabQueries;
+            plugin.TickClientMimicSources();
+            Check(plugin.pendingClientMimicBirths.Count == 1 && plugin.resourceResolveCalls == 0
+                && plugin.loadedPrefabQueries == loadedQueries,
+                "nonterminal-unknown-does-not-force-resource-load");
+            plugin.enemyStates[601] = new EnemyState { actor = Actor("green", 30f, 40f) };
+            Time.unscaledTime = 0.25f; plugin.TickClientMimicSources();
+            Check(plugin.pendingClientMimicBirths.Count == 0 && right == null
+                && plugin.cleanedClientMimicIds.Contains(601) && plugin.loadedPrefabQueries == loadedQueries,
+                "materialized-actor-tick-removes-real-shell");
+
+            plugin = Fresh();
+            right = Shell(602, "green", 10f, 20f);
+            Chest moved = Shell(603, "green", 30f, 40f);
+            plugin.HandleEnemySpawn(SpawnDefPacket(602, "green", new Vector3(10f, 20f, 0f), 0u));
+            plugin.HandleEnemySpawn(SpawnDefPacket(602, "green", new Vector3(30f, 40f, 0f), 5u));
+            Check(!plugin.ConsumeClientMimicTerminalSource(602) && plugin.resourceResolveCalls == 0,
+                "terminal-admission-does-not-force-load-or-report-consumed");
+            Time.unscaledTime = 1f; plugin.TickClientMimicSources();
+            Check(plugin.pendingClientMimicBirths.Count == 1 && right != null && plugin.resourceResolveCalls == 1,
+                "terminal-resource-null-retains-birth");
+            plugin.ConsumeClientMimicTerminalSource(602);
+            plugin.TickClientMimicSources();
+            Time.unscaledTime = 1.24f; plugin.TickClientMimicSources();
+            Check(plugin.pendingClientMimicBirths.Count == 1 && plugin.resourceResolveCalls == 1,
+                "terminal-resource-retry-is-throttled");
+            plugin.resourcePrefabs["green"] = Actor("green");
+            Time.unscaledTime = 1.25f; plugin.TickClientMimicSources();
+            Check(plugin.pendingClientMimicBirths.Count == 0 && right == null && moved != null
+                && plugin.ConsumeClientMimicTerminalSource(602), "terminal-resource-ready-removes-real-shell");
+
+            plugin = Fresh();
+            for (int birthId = 1000; birthId < 1512; birthId++)
+                plugin.HandleEnemySpawn(SpawnDefPacket(birthId, "ordinary-" + birthId,
+                    new Vector3(birthId, 20f, 0f), 0u));
+            right = Shell(1512, "late-mimic", 1512f, 20f);
+            plugin.resourcePrefabs["late-mimic"] = Actor("late-mimic");
+            plugin.HandleEnemySpawn(SpawnDefPacket(1512, "late-mimic", new Vector3(1512f, 20f, 0f), 0u));
+            Check(plugin.pendingClientMimicBirths.Count == 513 && plugin.pendingClientMimicBirths.ContainsKey(1512),
+                "512-ordinary-births-do-not-drop-later-mimic");
+            plugin.HandleEnemySpawn(SpawnDefPacket(1512, "late-mimic", new Vector3(99f, 20f, 0f), 5u));
+            plugin.ConsumeClientMimicTerminalSource(1512);
+            int loadsBeforeTick = plugin.resourceResolveCalls;
+            Time.unscaledTime = 1f; plugin.TickClientMimicSources();
+            Check(plugin.resourceResolveCalls - loadsBeforeTick <= 8 && right == null
+                && plugin.cleanedClientMimicIds.Contains(1512), "late-mimic-clears-shell-with-bounded-loads");
+
+            plugin = Fresh();
+            for (int birthId = 1600; birthId < 1620; birthId++)
+            {
+                string guid = "terminal-" + birthId;
+                plugin.resourcePrefabs[guid] = Actor(guid);
+                Shell(birthId, guid, birthId, 20f);
+                plugin.HandleEnemySpawn(SpawnDefPacket(birthId, guid, new Vector3(birthId, 20f, 0f), 0u));
+                plugin.ConsumeClientMimicTerminalSource(birthId);
+            }
+            plugin.resourceResolveThrows = true;
+            loadsBeforeTick = plugin.resourceResolveCalls;
+            Time.unscaledTime = 1f; plugin.TickClientMimicSources();
+            Check(plugin.resourceResolveCalls - loadsBeforeTick <= 8
+                && plugin.resourceResolveCalls - loadsBeforeTick > 0
+                && plugin.pendingClientMimicBirths.Count == 20 && GameManager.Instance.Dungeon.data.room.items.Count == 20,
+                "bounded-resource-loads-with-null-failures");
+            plugin.resourceResolveThrows = false;
+            loadsBeforeTick = plugin.resourceResolveCalls;
+            Time.unscaledTime = 1.25f; plugin.TickClientMimicSources();
+            Check(plugin.resourceResolveCalls - loadsBeforeTick <= 8
+                && plugin.pendingClientMimicBirths.Count == 12 && GameManager.Instance.Dungeon.data.room.items.Count == 12,
+                "retry-rotation-advances-past-failures");
+            loadsBeforeTick = plugin.resourceResolveCalls;
+            Time.unscaledTime = 1.5f; plugin.TickClientMimicSources();
+            Check(plugin.resourceResolveCalls - loadsBeforeTick <= 8 && plugin.pendingClientMimicBirths.Count == 4
+                && GameManager.Instance.Dungeon.data.room.items.Count == 4, "bounded-resource-loads-third-tick");
+            Time.unscaledTime = 1.75f; plugin.TickClientMimicSources();
+            Check(plugin.resourceResolveCalls == 28 && plugin.pendingClientMimicBirths.Count == 0
+                && GameManager.Instance.Dungeon.data.room.items.Count == 0, "terminal-backlog-eventually-clears-every-shell");
+
+            plugin = Fresh();
+            right = Shell(1709, "green");
+            for (int birthId = 1701; birthId <= 1709; birthId++)
+            {
+                string guid = birthId == 1709 ? "green" : "missing-" + birthId;
+                plugin.HandleEnemySpawn(SpawnDefPacket(birthId, guid, new Vector3(10f, 20f, 0f), 0u));
+                plugin.ConsumeClientMimicTerminalSource(birthId);
+            }
+            plugin.resourcePrefabs["green"] = Actor("green");
+            plugin.TickClientMimicSources();
+            Check(plugin.pendingClientMimicBirths.Count == 9 && right != null && plugin.resourceResolveCalls == 8,
+                "null-resources-use-bounded-first-tick");
+            Time.unscaledTime = 0.25f; plugin.TickClientMimicSources();
+            Check(right == null && plugin.pendingClientMimicBirths.Count == 8
+                && plugin.cleanedClientMimicIds.Contains(1709) && plugin.resourceResolveCalls <= 16,
+                "permanent-first-eight-misses-do-not-starve-ready-ninth");
+
+            plugin = Fresh();
+            actor = Actor("green"); actor.specRigidbody.PrimaryPixelCollider = null;
+            plugin.loadedPrefabs["green"] = actor;
+            right = Shell(1801, "green");
+            plugin.HandleEnemySpawn(SpawnDefPacket(1801, "green", new Vector3(10f, 20f, 0f), 0u));
+            plugin.ResolveClientMimicBirth(1801, actor);
+            Check(plugin.pendingClientMimicBirths.Count == 1 && plugin.pendingClientMimicSources.Count == 0,
+                "missing-collider-retains-birth");
+            Check(!plugin.ConsumeClientMimicTerminalSource(1801), "missing-collider-not-consumed");
+            plugin.TickClientMimicSources();
+            Check(plugin.pendingClientMimicBirths.Count == 1 && right != null,
+                "missing-collider-tick-retains-birth");
+            actor.specRigidbody.PrimaryPixelCollider = new PixelCollider();
+            Time.unscaledTime = 0.25f; plugin.TickClientMimicSources();
+            Check(right == null && plugin.pendingClientMimicBirths.Count == 0,
+                "collider-ready-clears-real-shell");
+
+            plugin = Fresh();
+            plugin.resourcePrefabs["green"] = Actor("green");
+            plugin.HandleEnemySpawn(SpawnDefPacket(1802, "green", new Vector3(10f, 20f, 0f), 0u));
+            plugin.ConsumeClientMimicTerminalSource(1802);
+            plugin.TickClientMimicSources();
+            Check(!plugin.ConsumeClientMimicTerminalSource(1802) && plugin.pendingClientMimicSources.Count == 1
+                && !plugin.cleanedClientMimicIds.Contains(1802), "registered-source-without-shell-not-consumed");
+            right = Shell(1802, "green");
+            Time.unscaledTime = 0.25f; plugin.TickClientMimicSources();
+            Check(right == null && plugin.ConsumeClientMimicTerminalSource(1802), "late-shell-terminal-consumed-once-removed");
+
+            foreach (bool wall in new[] { false, true })
+            {
+                plugin = Fresh();
+                plugin.HandleEnemySpawn(SpawnDefPacket(1803, "green", new Vector3(10f, 20f, 0f), 0u));
+                actor = Actor("green");
+                if (wall) actor.gameObject.AddComponent<WallMimicController>();
+                else actor.IsMimicEnemy = false;
+                right = Shell(1803, "green");
+                plugin.ResolveClientMimicBirth(1803, actor);
+                Check(plugin.pendingClientMimicBirths.Count == 0 && plugin.pendingClientMimicSources.Count == 0
+                    && right != null && !plugin.cleanedClientMimicIds.Contains(1803),
+                    "resolved-excluded-actor-retires-birth-without-clearing-shell-wall-" + wall);
+            }
+
+            plugin = Fresh();
+            plugin.HandleEnemySpawn(SpawnDefPacket(1804, "green", new Vector3(10f, 20f, 0f), 0u));
+            plugin.ConsumeClientMimicTerminalSource(1804);
+            plugin.TickClientMimicSources();
+            plugin.ClearClientMimicSources();
+            Check(plugin.pendingClientMimicBirths.Count == 0 && plugin.clientMimicBirthRetries.Count == 0,
+                "floor-reset-clears-birth-retries");
         }
         private static void DiscardCases()
         {

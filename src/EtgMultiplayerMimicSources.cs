@@ -19,11 +19,13 @@ namespace EtgMultiplayer
             public string guid;
             public Vector3 position;
             public bool hostRealBody;
+            public bool terminal;
         }
 
         private readonly Dictionary<int, ClientMimicSource> pendingClientMimicSources = new Dictionary<int, ClientMimicSource>();
         private readonly Dictionary<int, ClientMimicBirth> pendingClientMimicBirths = new Dictionary<int, ClientMimicBirth>();
-        private const int MaxPendingClientMimicBirths = 512;
+        private readonly Queue<int> clientMimicBirthRetries = new Queue<int>();
+        private const int MaxClientMimicResourceLoadsPerTick = 8;
         private readonly HashSet<int> completedMimicChestSources = new HashSet<int>();
         private readonly HashSet<IntVector2> completedMimicChestCells = new HashSet<IntVector2>();
         private readonly HashSet<IntVector2> completedMimicPedestalCells = new HashSet<IntVector2>();
@@ -71,47 +73,53 @@ namespace EtgMultiplayer
             {
                 if (!prefab.IsMimicEnemy || prefab.GetComponent<WallMimicController>() != null) return;
                 RememberClientMimicSource(id, prefab, birthPosition);
-                return;
+                if (pendingClientMimicSources.ContainsKey(id)) return;
             }
-            if (pendingClientMimicBirths.Count < MaxPendingClientMimicBirths)
+            pendingClientMimicBirths.Add(id, new ClientMimicBirth
             {
-                pendingClientMimicBirths[id] = new ClientMimicBirth
-                {
-                    guid = guid,
-                    position = birthPosition,
-                    hostRealBody = hostRealBody
-                };
-            }
+                guid = guid,
+                position = birthPosition,
+                hostRealBody = hostRealBody,
+                terminal = IsEnemyTombstoned(id)
+            });
+            clientMimicBirthRetries.Enqueue(id);
         }
 
         private void ResolveClientMimicBirth(int id, AIActor actor)
         {
             ClientMimicBirth birth;
             if (!pendingClientMimicBirths.TryGetValue(id, out birth)) return;
-            pendingClientMimicBirths.Remove(id);
+            if (actor == null) return;
+            if (!actor.IsMimicEnemy || actor.GetComponent<WallMimicController>() != null)
+            {
+                pendingClientMimicBirths.Remove(id);
+                return;
+            }
+            if (cleanedClientMimicIds.Contains(id) || pendingClientMimicSources.ContainsKey(id))
+            {
+                pendingClientMimicBirths.Remove(id);
+                return;
+            }
             RememberClientMimicSource(id, actor, birth.position);
+            if (pendingClientMimicSources.ContainsKey(id)) pendingClientMimicBirths.Remove(id);
         }
 
-        private void ConsumeClientMimicTerminalSource(int id)
+        private bool ConsumeClientMimicTerminalSource(int id)
         {
-            if (!IsClient || cleanedClientMimicIds.Contains(id)) return;
+            if (!IsClient) return false;
+            if (cleanedClientMimicIds.Contains(id)) return true;
             ClientMimicBirth birth;
             if (!pendingClientMimicSources.ContainsKey(id) && pendingClientMimicBirths.TryGetValue(id, out birth))
             {
-                bool canLoad = CanCreateEnemyDummies();
-                AIActor prefab = FindClientMimicPrefab(birth.guid, birth.hostRealBody, canLoad);
-                if (prefab != null)
-                {
-                    pendingClientMimicBirths.Remove(id);
-                    RememberClientMimicSource(id, prefab, birth.position);
-                }
-                else if (canLoad)
-                {
-                    pendingClientMimicBirths.Remove(id);
-                }
+                birth.terminal = true;
+                EnemyState state;
+                AIActor actor = enemyStates.TryGetValue(id, out state) ? state.actor : null;
+                if (actor == null) actor = FindClientMimicPrefab(birth.guid, birth.hostRealBody, false);
+                ResolveClientMimicBirth(id, actor);
             }
             if (pendingClientMimicSources.ContainsKey(id))
                 RemoveClientMimicChestAt(null, id);
+            return cleanedClientMimicIds.Contains(id);
         }
 
         private void RememberClientMimicSource(int id, AIActor actor, Vector3 birthPosition)
@@ -134,16 +142,31 @@ namespace EtgMultiplayer
             if (!IsClient || (pendingClientMimicSources.Count == 0 && pendingClientMimicBirths.Count == 0)
                 || Time.unscaledTime < clientMimicSourceRetryAt) return;
             clientMimicSourceRetryAt = Time.unscaledTime + 0.25f;
-            if (pendingClientMimicBirths.Count > 0 && CanCreateEnemyDummies())
+            if (pendingClientMimicBirths.Count > 0)
             {
-                clientMimicSourceScratch.Clear();
-                foreach (int id in pendingClientMimicBirths.Keys) clientMimicSourceScratch.Add(id);
-                foreach (int id in clientMimicSourceScratch)
+                bool canLoad = CanCreateEnemyDummies();
+                int retries = clientMimicBirthRetries.Count;
+                int resourceLoads = 0;
+                while (retries-- > 0 && resourceLoads < MaxClientMimicResourceLoadsPerTick)
                 {
-                    ClientMimicBirth birth = pendingClientMimicBirths[id];
-                    AIActor prefab = FindClientMimicPrefab(birth.guid, birth.hostRealBody, true);
-                    pendingClientMimicBirths.Remove(id);
-                    if (prefab != null) RememberClientMimicSource(id, prefab, birth.position);
+                    int id = clientMimicBirthRetries.Dequeue();
+                    ClientMimicBirth birth;
+                    if (!pendingClientMimicBirths.TryGetValue(id, out birth)) continue;
+                    EnemyState state;
+                    AIActor actor = enemyStates.TryGetValue(id, out state) ? state.actor : null;
+                    if (!birth.terminal && actor == null)
+                    {
+                        clientMimicBirthRetries.Enqueue(id);
+                        continue;
+                    }
+                    if (actor == null) actor = FindClientMimicPrefab(birth.guid, birth.hostRealBody, false);
+                    if (actor == null && birth.terminal && canLoad)
+                    {
+                        resourceLoads++;
+                        actor = FindClientMimicPrefab(birth.guid, birth.hostRealBody, true);
+                    }
+                    ResolveClientMimicBirth(id, actor);
+                    if (pendingClientMimicBirths.ContainsKey(id)) clientMimicBirthRetries.Enqueue(id);
                 }
             }
             if (pendingClientMimicSources.Count == 0) return;
@@ -167,6 +190,7 @@ namespace EtgMultiplayer
             cleanedClientMimicIds.Clear();
             pendingClientMimicSources.Clear();
             pendingClientMimicBirths.Clear();
+            clientMimicBirthRetries.Clear();
             completedMimicChestSources.Clear();
             completedMimicChestCells.Clear();
             completedMimicPedestalCells.Clear();

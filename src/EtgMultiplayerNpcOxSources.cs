@@ -10,11 +10,14 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const float NpcOxPendingDropTimeoutSeconds = 30f;
+
         private struct PendingNpcOxDrop
         {
             public bool Pending;
             public RoomHandler Room;
             public Vector2 Requested;
+            public float ExpiresAt;
         }
 
         private sealed class NpcOxOwner
@@ -297,12 +300,14 @@ namespace EtgMultiplayer
                         if (bit == 1)
                         {
                             owner.ArmCarrier = null;
-                            owner.PendingArmDrop = new PendingNpcOxDrop { Pending = true, Room = __instance.ParentRoom, Requested = requested };
+                            owner.PendingArmDrop = new PendingNpcOxDrop { Pending = true, Room = __instance.ParentRoom,
+                                Requested = requested, ExpiresAt = Time.unscaledTime + NpcOxPendingDropTimeoutSeconds };
                         }
                         else
                         {
                             owner.BalloonCarrier = null;
-                            owner.PendingBalloonDrop = new PendingNpcOxDrop { Pending = true, Room = __instance.ParentRoom, Requested = requested };
+                            owner.PendingBalloonDrop = new PendingNpcOxDrop { Pending = true, Room = __instance.ParentRoom,
+                                Requested = requested, ExpiresAt = Time.unscaledTime + NpcOxPendingDropTimeoutSeconds };
                         }
                         plugin.LogBoth("NPC-OX-DROP-UNRESOLVED: no floor cell; holding drop pending until floor resolves");
                     }
@@ -322,6 +327,12 @@ namespace EtgMultiplayer
                     owner.Progress.Arm.Y = resolved.y;
                     owner.PendingArmDrop = default(PendingNpcOxDrop);
                 }
+                else if (owner.PendingArmDrop.Room == null && Time.unscaledTime >= owner.PendingArmDrop.ExpiresAt)
+                {
+                    owner.Progress.Arm.State = NpcOxSourceWire.SourceGone;
+                    owner.PendingArmDrop = default(PendingNpcOxDrop);
+                    Instance.LogBoth("NPC-OX-DROP-ABANDONED: arm room-null timeout after 30s without floor cell");
+                }
             }
             if (owner.PendingBalloonDrop.Pending)
             {
@@ -332,6 +343,12 @@ namespace EtgMultiplayer
                     owner.Progress.Balloons.X = resolved.x;
                     owner.Progress.Balloons.Y = resolved.y;
                     owner.PendingBalloonDrop = default(PendingNpcOxDrop);
+                }
+                else if (owner.PendingBalloonDrop.Room == null && Time.unscaledTime >= owner.PendingBalloonDrop.ExpiresAt)
+                {
+                    owner.Progress.Balloons.State = NpcOxSourceWire.SourceGone;
+                    owner.PendingBalloonDrop = default(PendingNpcOxDrop);
+                    Instance.LogBoth("NPC-OX-DROP-ABANDONED: balloons room-null timeout after 30s without floor cell");
                 }
             }
         }

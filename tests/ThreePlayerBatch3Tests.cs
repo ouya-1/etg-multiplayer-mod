@@ -240,6 +240,7 @@ namespace UnityEngine
 
     public static class Time
     {
+        public static float timeScale = 1f;
         public static float unscaledTime;
     }
 }
@@ -481,6 +482,9 @@ public sealed class MetalGearRatRoomController : Component
 public sealed class PlayerController : Component
 {
     public RoomHandler CurrentRoom;
+    public readonly List<PickupObject> additionalItems = new List<PickupObject>();
+    public bool IsGhost;
+    public HealthHaver healthHaver = new HealthHaver();
 }
 
 public sealed class PunchoutPlayerController
@@ -501,6 +505,7 @@ public sealed class PunchoutAIActor
 
 public sealed class PunchoutController
 {
+    public PlayerController CoopCultist;
     public dfPanel UiPanel;
     public dfSprite PlayerHealthBarBase;
     public dfSprite RatHealthBarBase;
@@ -526,6 +531,7 @@ public sealed class GameManager
     public RoomHandler OverrideRoom;
     public bool IsLoadingLevel;
     public bool IsFoyer;
+    public bool IsPaused;
 }
 
 public enum GungeonFlags
@@ -696,6 +702,9 @@ namespace EtgMultiplayer
     public sealed class ClientJournalRestore
     {
         public PlayerController player;
+        public int floor;
+        public object dungeon;
+        public bool completed, failed;
         public readonly List<GameObject> created = new List<GameObject>();
     }
 
@@ -722,6 +731,8 @@ namespace EtgMultiplayer
         private bool spawningSharedPickup;
         private bool ClientRecoveryBlocked;
         private bool CheckpointLocalBlocked;
+        private bool localDowned;
+        private int myFloor;
 
         private void BroadcastWorldPacket(byte[] packet) { broadcastPackets.Add(packet); }
         private void SendWorldPacket(byte[] packet, PeerHandle peer) { directPackets.Add(packet); }
@@ -729,6 +740,7 @@ namespace EtgMultiplayer
         private void ClearParallelPunchoutLocalInstance() { parallelPunchoutLocal = null; }
         private void ApplyParallelPunchoutTeamOutcome(ParallelPunchoutTerminal terminal) { teamOutcomeCalls++; }
         private byte ConnectedSlotMask() { return 1; }
+        private byte[] ConnectedMinigameSlots() { return new byte[] { 0 }; }
         private bool CanCreateEnemyDummies() { return true; }
         private void PersistClientRecovery() { }
         private void RetireNpcOxTakenSources() { }
@@ -755,8 +767,13 @@ namespace EtgMultiplayer
             Run("drop_no_valid_floor_falls_back_false", TestDropNoValidFloorFallsBackFalse);
 
             Run("punchout_settle_strict_success_and_angle_bounds", TestPunchoutSettleStrictSuccessAndAngleBounds);
-            Run("punchout_settle_degrades_to_recorded_floor_and_fallback_once", TestPunchoutSettleDegradesAndFallbackOnce);
+            Run("punchout_no_floor_preserves_pending_then_spawns_once", TestPunchoutSettleDegradesAndFallbackOnce);
             Run("punchout_settle_missing_anchor_settles_once_and_throttles_retry", TestPunchoutSettleMissingAnchorAndThrottle);
+            Run("punchout_anchor_requires_data_and_room_before_caching", TestPunchoutAnchorRequiresDataAndRoom);
+            Run("punchout_other_room_floor_keeps_pending", TestPunchoutOtherRoomFloorKeepsPending);
+            Run("punchout_reset_warns_about_settled_unpaid_loot", TestPunchoutResetWarns);
+            Run("punchout_new_session_resolves_or_warns_previous_loot", TestPunchoutNewSessionHandlesPending);
+            Run("punchout_pending_retry_pauses", TestPunchoutRetryPauses);
             Run("punchout_loot_bounds_6_keys_8_rewards", TestPunchoutLootBounds);
             Run("punchout_hud_font_atlas_paired", TestPunchoutHudFontAtlasPaired);
 
@@ -765,7 +782,7 @@ namespace EtgMultiplayer
             Run("ox_death_resolved_publishes_state3", TestOxDeathResolvedPublishesState3);
 
             Run("gunsling_recovery_valid_and_pit_relocate", TestGunslingRecoveryValidAndPitRelocate);
-            Run("gunsling_recovery_no_floor_degrades_without_throwing", TestGunslingRecoveryNoFloorDegrades);
+            Run("gunsling_recovery_no_floor_retains_pending", TestGunslingRecoveryNoFloorDegrades);
 
             if (!string.IsNullOrEmpty(sourceDir))
             {
@@ -818,6 +835,7 @@ namespace EtgMultiplayer
         GameStatsManager.HasInstance = false;
         GameStatsManager.Instance = null;
         Time.unscaledTime = 0f;
+        Time.timeScale = 1f;
 
         room = new RoomHandler();
         int roomWidth = width == 12 ? 6 : width - 4;
@@ -845,8 +863,9 @@ namespace EtgMultiplayer
         {
             Dungeon = new Dungeon { data = data },
             OverrideRoom = room,
-            PrimaryPlayer = new PlayerController { CurrentRoom = room }
+            PrimaryPlayer = new GameObject().AddComponent<PlayerController>()
         };
+        GameManager.Instance.PrimaryPlayer.CurrentRoom = room;
         PickupObjectDatabase.Items[GlobalItemIds.RatKey] = new GameObject().AddComponent<PickupObject>();
         for (int id = 100; id <= 120; id++) PickupObjectDatabase.Items[id] = new GameObject().AddComponent<PickupObject>();
         PickupObjectDatabase.Items[GlobalItemIds.RobotArm] = new GameObject().AddComponent<RobotArmItem>();
@@ -1064,6 +1083,7 @@ namespace EtgMultiplayer
         Assert(plugin.broadcastPackets.Count == 1 && plugin.teamOutcomeCalls == 1, "Terminal must broadcast once.");
         Assert(!plugin.parallelPunchoutLootPending, "Loot must not remain pending after success.");
         Assert(LootEngine.Spawned.Count == 10, "Expected 4 keys + 6 rewards spawned.");
+        AssertPunchoutDropCells(data, room);
         Vector2 center = new Vector2(4f + 22.25f, 4f + 14.5f);
         for (int i = 4; i < LootEngine.Spawned.Count; i++)
         {
@@ -1096,8 +1116,8 @@ namespace EtgMultiplayer
         Assert(plugin.parallelPunchoutState.IsSettled && plugin.broadcastPackets.Count == 1 && plugin.teamOutcomeCalls == 1,
             "Degraded recorded-floor settlement must run exactly once.");
         Assert(LootEngine.Spawned.Count == 4, "Expected 2 keys + 2 rewards spawned once.");
+        AssertPunchoutDropCells(data, room);
 
-        // Case B: No valid FLOOR at all -> degrades to room center/player feet with warning log, still settles once.
         LootEngine.Spawned.Clear();
         for (int x = 2; x < 58; x++)
             for (int y = 2; y < 38; y++)
@@ -1105,15 +1125,169 @@ namespace EtgMultiplayer
 
         EtgMultiplayerPlugin fallbackPlugin = StartPunchoutSession(1, new[] { 100 });
         fallbackPlugin.TickParallelPunchout(0.016f);
+        Time.unscaledTime = 0.5f;
         fallbackPlugin.TickParallelPunchout(0.5f);
-        Assert(fallbackPlugin.parallelPunchoutState.IsSettled && !fallbackPlugin.parallelPunchoutLootPending,
-            "Fallback settlement must complete without infinite pending state.");
-        Assert(fallbackPlugin.broadcastPackets.Count == 1 && LootEngine.Spawned.Count == 2,
-            "Fallback settlement must broadcast and spawn loot strictly once.");
-        bool loggedWarning = false;
-        for (int i = 0; i < fallbackPlugin.logs.Count; i++)
-            if (fallbackPlugin.logs[i].Contains("PARALLEL-PUNCHOUT-LOOT-FALLBACK")) loggedWarning = true;
-        Assert(loggedWarning, "Fallback drop must emit warning log.");
+        Assert(fallbackPlugin.parallelPunchoutState.IsSettled && fallbackPlugin.parallelPunchoutLootPending,
+            "No FLOOR must settle while retaining pending loot.");
+        Assert(!fallbackPlugin.parallelPunchoutPitfallHeld && fallbackPlugin.parallelWaitingLabel == null,
+            "No FLOOR must release pitfalls and waiting HUD.");
+        Assert(fallbackPlugin.broadcastPackets.Count == 1 && LootEngine.Spawned.Count == 0,
+            "No FLOOR must broadcast once and never spawn in PIT.");
+        data[6, 6].type = CellType.FLOOR;
+        data[6, 6].isOccupied = false;
+        Time.unscaledTime = 0.7f;
+        fallbackPlugin.TickParallelPunchout(0.2f);
+        Assert(fallbackPlugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 0,
+            "Retry must wait the full 0.35 seconds after the failed attempt.");
+        Time.unscaledTime = 0.9f;
+        fallbackPlugin.TickParallelPunchout(0.2f);
+        Assert(!fallbackPlugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 2,
+            "Returning FLOOR must spawn the exact pending reward count.");
+        AssertPunchoutDropCells(data, room);
+        Time.unscaledTime = 2f;
+        fallbackPlugin.TickParallelPunchout(1f);
+        Assert(LootEngine.Spawned.Count == 2 && fallbackPlugin.broadcastPackets.Count == 1,
+            "Completed rewards and terminal must not duplicate.");
+    }
+
+    private static void AssertPunchoutDropCells(DungeonData data, RoomHandler room)
+    {
+        foreach (SpawnRecord drop in LootEngine.Spawned)
+        {
+            int column = Mathf.FloorToInt(drop.Position.x);
+            int row = Mathf.FloorToInt(drop.Position.y);
+            Assert(data.CheckInBoundsAndValid(column, row), "Spawned drop must be inside dungeon data.");
+            Assert(data[column, row].type == CellType.FLOOR && data[column, row].parentRoom == room,
+                "Every actual spawn cell must be FLOOR in the target room.");
+        }
+    }
+
+    private static void TestPunchoutAnchorRequiresDataAndRoom()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(60, 40, out room, out data);
+        GameManager gm = GameManager.Instance;
+        gm.BestActivePlayer = new GameObject().AddComponent<PlayerController>();
+        gm.BestActivePlayer.CurrentRoom = room;
+        EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+        RoomHandler resolvedRoom;
+        Vector3 basePosition;
+        Vector2 fallback;
+        gm.Dungeon.data = null;
+        Assert(!plugin.TryResolveParallelPunchoutAnchor(out resolvedRoom, out basePosition, out fallback)
+            && !plugin.parallelPunchoutHasCachedAnchor && plugin.parallelPunchoutCachedRoom == null,
+            "Missing data must not create an anchor cache.");
+        gm.Dungeon.data = data;
+        gm.BestActivePlayer.CurrentRoom = null;
+        Assert(!plugin.TryResolveParallelPunchoutAnchor(out resolvedRoom, out basePosition, out fallback)
+            && !plugin.parallelPunchoutHasCachedAnchor, "Missing player room must not cache success.");
+        MetalGearRatRoomController ratRoom = new GameObject().AddComponent<MetalGearRatRoomController>();
+        UnityEngine.Object.SceneObjects.Add(ratRoom);
+        gm.OverrideRoom = null;
+        Assert(!plugin.SpawnParallelPunchoutLoot(1, new[] { 100 })
+            && !plugin.parallelPunchoutHasCachedAnchor && LootEngine.Spawned.Count == 0,
+            "Unresolved rat room must not create cached anchor or loot.");
+        gm.OverrideRoom = room;
+        Assert(plugin.SpawnParallelPunchoutLoot(1, new[] { 100 }) && plugin.parallelPunchoutHasCachedAnchor,
+            "Valid data and room must recover without a poisoned anchor.");
+        Assert(LootEngine.Spawned.Count == 2, "Valid anchor must produce exact requested rewards.");
+        AssertPunchoutDropCells(data, room);
+    }
+
+    private static void TestPunchoutOtherRoomFloorKeepsPending()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(60, 40, out room, out data);
+        MetalGearRatRoomController ratRoom = new GameObject().AddComponent<MetalGearRatRoomController>();
+        ratRoom.transform.position = new Vector3(4f, 4f, 0f);
+        UnityEngine.Object.SceneObjects.Add(ratRoom);
+        RoomHandler other = new RoomHandler();
+        for (int column = 2; column < 58; column++)
+            for (int row = 2; row < 38; row++) data[column, row].parentRoom = other;
+        EtgMultiplayerPlugin plugin = StartPunchoutSession(1, new[] { 100 });
+        plugin.SettleHostParallelPunchout();
+        Assert(plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 0,
+            "Recorded fallback must not spawn in another room.");
+        data[6, 6].parentRoom = room;
+        Time.unscaledTime = 0.4f;
+        plugin.TickParallelPunchout(0.4f);
+        Assert(!plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 2,
+            "Target room FLOOR must resolve pending rewards.");
+        AssertPunchoutDropCells(data, room);
+    }
+
+    private static void TestPunchoutResetWarns()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(60, 40, out room, out data);
+        EtgMultiplayerPlugin plugin = StartPunchoutSession(1, new[] { 100 });
+        plugin.SettleHostParallelPunchout();
+        Assert(plugin.parallelPunchoutLootPending, "Setup requires settled unpaid loot.");
+        plugin.ClearParallelPunchoutRuntime(true);
+        Assert(!plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 0,
+            "Runtime reset explicitly retires unpaid loot.");
+        Assert(plugin.logs.Exists(delegate(string text) { return text.Contains("PARALLEL-PUNCHOUT-LOOT-ABANDONED")
+            && text.Contains("settled but unpaid") && text.Contains("session=1"); }),
+            "Reset must identify the settled unpaid session.");
+    }
+
+    private static void TestPunchoutNewSessionHandlesPending()
+    {
+        for (int available = 0; available <= 1; available++)
+        {
+            RoomHandler room;
+            DungeonData data;
+            ResetWorld(60, 40, out room, out data);
+            EtgMultiplayerPlugin plugin = StartPunchoutSession(1, new[] { 100 });
+            plugin.parallelPunchoutSessionCounter = 1;
+            plugin.SettleHostParallelPunchout();
+            if (available == 1)
+            {
+                GameManager.Instance.BestActivePlayer = GameManager.Instance.PrimaryPlayer;
+                GameManager.Instance.PrimaryPlayer.transform.position = new Vector3(25f, 20f, 0f);
+            }
+            plugin.StartHostParallelPunchout(new PunchoutController());
+            Assert(plugin.parallelPunchoutState.SessionId == 2 && plugin.parallelPunchoutState.IsActive,
+                "New session must begin after previous reward disposition.");
+            Assert(!plugin.parallelPunchoutLootPending && !plugin.parallelPunchoutHasCachedAnchor,
+                "New session must not retain previous reward or anchor.");
+            Assert(LootEngine.Spawned.Count == available * 2, "Only available previous rewards may spawn.");
+            Assert(plugin.logs.Exists(delegate(string text) { return text.Contains("PARALLEL-PUNCHOUT-LOOT-NEW-SESSION"); }),
+                "New-session handling must be explicit.");
+            bool abandoned = plugin.logs.Exists(delegate(string text) { return text.Contains("PARALLEL-PUNCHOUT-LOOT-ABANDONED"); });
+            Assert(abandoned == (available == 0), "Unavailable previous rewards require an abandonment warning.");
+            AssertPunchoutDropCells(data, room);
+        }
+    }
+
+    private static void TestPunchoutRetryPauses()
+    {
+        RoomHandler room;
+        DungeonData data;
+        ResetWorld(60, 40, out room, out data);
+        EtgMultiplayerPlugin plugin = StartPunchoutSession(1, new[] { 100 });
+        plugin.SettleHostParallelPunchout();
+        GameManager.Instance.BestActivePlayer = GameManager.Instance.PrimaryPlayer;
+        GameManager.Instance.PrimaryPlayer.transform.position = new Vector3(25f, 20f, 0f);
+        float retryAt = plugin.parallelPunchoutLootRetryAt;
+        Time.unscaledTime = 10f;
+        GameManager.Instance.IsPaused = true;
+        plugin.TickParallelPunchout(0f);
+        Assert(plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 0
+            && plugin.parallelPunchoutLootRetryAt == retryAt, "Paused retries must not advance or spawn.");
+        GameManager.Instance.IsPaused = false;
+        Time.timeScale = 0f;
+        plugin.TickParallelPunchout(0f);
+        Assert(plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 0,
+            "Zero time scale must suspend retries.");
+        Time.timeScale = 0.01f;
+        plugin.TickParallelPunchout(0.0001f);
+        Assert(!plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 2,
+            "Unscaled retry must work in slow motion once unpaused.");
+        AssertPunchoutDropCells(data, room);
     }
 
     private static void TestPunchoutSettleMissingAnchorAndThrottle()
@@ -1151,6 +1325,7 @@ namespace EtgMultiplayer
         plugin.TickParallelPunchout(0.05f);
         Assert(!plugin.parallelPunchoutLootPending && LootEngine.Spawned.Count == 4,
             "Retry after throttle window must spawn loot once and clear pending.");
+        AssertPunchoutDropCells(data, room);
         Assert(plugin.broadcastPackets.Count == 1 && plugin.teamOutcomeCalls == 1,
             "Retry must not re-broadcast terminal or re-apply team outcome.");
 
@@ -1386,12 +1561,20 @@ namespace EtgMultiplayer
         restore.player.transform.position = new Vector3(5.5f, 5.5f, 0f);
 
         plugin.RestoreNpcGunslingGround(task, restore);
-        Assert(LootEngine.Spawned.Count == 1 && restore.created.Count == 1,
-            "No-floor gunsling recovery must degrade without throwing.");
-        bool logged = false;
-        for (int i = 0; i < plugin.logs.Count; i++)
-            if (plugin.logs[i].Contains("NPC-GUNSLING-RECOVERY-DROP-FALLBACK")) logged = true;
-        Assert(logged, "No-floor gunsling recovery must log fallback warning.");
+        Assert(LootEngine.Spawned.Count == 0 && restore.created.Count == 0
+            && task.groundRestore == restore && task.ground == null,
+            "No-floor gunsling recovery must retain pending with no inaccessible drop.");
+        restore.completed = true;
+        restore.dungeon = GameManager.Instance.Dungeon;
+        plugin.npcGunslingTasks.Add(task);
+        data[6, 6].type = CellType.FLOOR;
+        Time.unscaledTime = 0.4f;
+        plugin.TickNpcGunslingGroundRecovery();
+        Assert(LootEngine.Spawned.Count == 1 && task.groundRestore == null && task.ground != null,
+            "Pending Gunsling reward must complete once FLOOR exists.");
+        AssertPunchoutDropCells(data, room);
+        plugin.TickNpcGunslingGroundRecovery();
+        Assert(LootEngine.Spawned.Count == 1, "Completed Gunsling reward must not spawn twice.");
     }
 
     private static string ReadSource(string sourceDir, string fileName)

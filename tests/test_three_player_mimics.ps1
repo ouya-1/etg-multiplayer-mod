@@ -53,9 +53,17 @@ if ($Mutations) {
         @{ name='extend-duplicate'; before='if (pending != null && pending.ownsBody && ReferenceEquals(pending.actor, state.actor)) return;'; after='if (pending != null && pending.ownsBody && ReferenceEquals(pending.actor, state.actor)) { pending.deadline = Time.unscaledTime + 3f; return; }'; expected='duplicate-does-not-extend' },
         @{ name='pool-blocks-next-lifetime'; before='pending.ownsBody && ReferenceEquals(pending.actor, state.actor)'; after='ReferenceEquals(pending.actor, state.actor)'; expected='pooled-next-lifetime-retires' },
         @{ name='drop-seq0-before-seq5'; before='RememberClientMimicDefinition(id, data, positionOffset, haveSpawnSampleSequence, spawnSampleSequence);'; after=''; expected='seq0-then-seq5-cleans-birth-not-moved-preloaded-True' },
-        @{ name='terminal-skips-consume'; before='if (pendingClientMimicSources.ContainsKey(id))'; after='if (false)'; expected='terminal-before-materialize-cleans-pedestal-False-load-False' },
+        @{ name='terminal-skips-consume'; before='if (pendingClientMimicSources.ContainsKey(id))'; after='if (false)'; expected='terminal-immediate-consumption-pedestal-False-load-False' },
         @{ name='tombstoned-skips-consume'; before='ConsumeClientMimicTerminalSource(id);'; after=''; expected='terminal-before-seq0-def-cleans' },
-        @{ name='allow-nonzero-seq-birth'; before='if (!IsClient || !haveSpawnSampleSequence || spawnSampleSequence != 0'; after='if (!IsClient || !haveSpawnSampleSequence'; expected='nonzero-seq-and-wall-mimic-and-ordinary-chest-untouched' }
+        @{ name='allow-nonzero-seq-birth'; before='if (!IsClient || !haveSpawnSampleSequence || spawnSampleSequence != 0'; after='if (!IsClient || !haveSpawnSampleSequence'; expected='nonzero-seq-and-wall-mimic-and-ordinary-chest-untouched' },
+        @{ name='drop-null-actor-birth'; before='if (actor == null) return;'; after='pendingClientMimicBirths.Remove(id); if (actor == null) return;'; expected='birth-null-actor-retained-after-seq0-seq5' },
+        @{ name='terminal-reports-false-success'; before='return cleanedClientMimicIds.Contains(id);'; after='return true;'; expected='terminal-admission-does-not-force-load-or-report-consumed' },
+        @{ name='unbounded-resource-loads'; before='private const int MaxClientMimicResourceLoadsPerTick = 8;'; after='private const int MaxClientMimicResourceLoadsPerTick = 512;'; expected='bounded-resource-loads-with-null-failures' },
+        @{ name='lost-birth-retry-rotation'; before='if (pendingClientMimicBirths.ContainsKey(id)) clientMimicBirthRetries.Enqueue(id);'; after='if (false) clientMimicBirthRetries.Enqueue(id);'; expected='bounded-resource-loads-third-tick' },
+        @{ name='drop-collider-miss'; before='RememberClientMimicSource(id, actor, birth.position);'; after='pendingClientMimicBirths.Remove(id); RememberClientMimicSource(id, actor, birth.position);'; expected='missing-collider-retains-birth' },
+        @{ name='restore-512-cap'; before='pendingClientMimicBirths.Add(id, new ClientMimicBirth'; after='if (pendingClientMimicBirths.Count >= 512) return; pendingClientMimicBirths.Add(id, new ClientMimicBirth'; expected='512-ordinary-births-do-not-drop-later-mimic' },
+        @{ name='nonterminal-loaded-probe'; before='if (!birth.terminal && actor == null)'; after='if (false)'; expected='nonterminal-unknown-does-not-force-resource-load' },
+        @{ name='resource-retry-without-throttle'; before='|| Time.unscaledTime < clientMimicSourceRetryAt'; after=''; expected='terminal-resource-retry-is-throttled' }
     )
 }
 $scratch = [Collections.Generic.List[string]]::new()

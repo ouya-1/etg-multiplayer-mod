@@ -19,6 +19,27 @@
 
 四项旧误报不建修复单：Scoreboard 只取字体信息；PastScene 两处只写文本；Soldier 走已接管的 Marine 导演；持枪/手部节点是副本子对象。不要把旧结论改写为新实机通过。
 
+## 2026-12-04 复检修复 R2 候选
+
+基线 `31da71f3`，分支 `fix/3p-review-followups-r2`。本轮按复检任务只处理 R1–R5 与 M-b/c/d/f/g；仅本地提交，不合并、不推送、不部署、不启动游戏。关联 #2136（协议注释）、#2137（入场帧计数）、#2140（mimic 来源）、#2143（拳击与 NPC 奖励）。旧勾选、失败与实机缺证保留，未用 WINDOW。
+
+- R1/R5：所有落点先解析完再生成；无合法 FLOOR 时结算、解坑、隐藏等待 HUD 与终态广播照常完成，发奖保持 pending，以 unscaledTime 每 0.35 秒重试，暂停不推进。缓存只在 Dungeon.data 与目标房间有效后写入；拳击 fallback 也必须属于目标房间。
+- R2：无 FLOOR 只延迟枪王地面奖品，恢复事务其余状态仍提交；pending 随原任务保存，恢复 tick 每 0.35 秒重试，30 秒或离层告警放弃。回滚、NPC销毁、任务替换及房间清理均显式处理待发项。独立复核发现提交后的 `ApplyPickupState` 异常会留下活物并重试复制，已用原 finally 清理该件奖品并告警终止，异常仍向原调用方报告；注入该失败的行为测试与负控验证无活物、无 pending、无重复。
+- R3/R4：actor/资源为空或 collider 未就绪保留 birth；终态只在真正清壳后完成。取消 512 截断，非终态且无实体时不查询 prefab；每 0.25 秒轮转维护，强制资源加载最多 8 项，持续失败不阻塞后续候选。墙 mimic 仍走原有墙体生命周期。
+- M-c/d：运行时清理记录已结算未发奖告警；新局开始前尝试发完上一局，仍不可用则明确告警放弃并清掉旧奖励与锚点。
+- M-b：仅补充 `coinId=0` 的 revision 0 永久拒收 / revision 1 可恢复退避及统计计数器语义。
+- M-f/g：Ox 无房间待发项超过 30 秒转 SourceGone 并告警；直升机等待计数封顶 4，保留前三次更新等待、第四次放行，依据原生启动协程的两次 yield。
+
+验证：`build_and_run.ps1 -BuildOnly` 为 C#5 全源码编译，结果 `BUILD-OK NOT-DEPLOYED`。`test_three_player_batch3.ps1` 为 27 项正例与 16 个负控；`test_gunsling_deferred_drop.ps1` 为 62 项行为断言与 13 个负控；`test_three_player_mimics.ps1 -Mutations` 为 71 项与 25 个负控；Ox 超时为 22 项与 6 个负控；Boss 行为为 291 项与 11 个负控；金币为 37 项与 10 个负控；协议常量 9 项通过，compat388 / wire255 / ABI5 与包长不变。
+
+旧拳击运行时夹具在基线缺少地板解析器及 Unity/地牢 API 模型而无法编译；补齐模型并接入实际 `GroundDropPosition` 后，协议 61、既有行为 113、运行时 137 项及 5 个负控通过。独立静态核验与离线模型不代替实机验收。
+
+旧 `test_npc_gunsling_task_recovery.ps1` 与 `test_npc_ox_sources.ps1` 用未改动的基线源码复跑，均因 `RecoveryPickupRefs` 等抽取依赖漂移 `COMPILE_FAILED`（Ox 58 个编译错误）；失败保留，不计通过。修复这两套需扩展无关恢复 codec/空状态适配，未纳入本次提交；本次新增枪王专项执行实际恢复事务、任务保存、落点与回滚，Ox 专项执行实际 death/resolve/report 路径。
+
+保留边界：未改 #2149 隐藏掉落、拳击 HUD 字体策略、#2154 距离逻辑、#2148/#2153 主修复及 M5 `roots.Clear()`。原首个 seq0 整包丢失后的来源恢复仍未解决；mimic 候选量随同层 wire ID 增长并在楼层清理时释放。未扩展本轮之外的金币容量与 Ox 换层语义。四张关联票原验收均保留 0/2（本轮 +0）。
+
+轻量结果保留于本轮 `build/third-mimics-*`、`build/minigame-authority-*` 及 TEMP 专属输出；通常脚本已清除生成的源码、exe 和依赖副本。旧拳击夹具输出清理和工作者摘要目录清理被自动审批以 `blocked by policy` 拒绝，未绕过，相关产物保留。完整编译产物作为当前候选保留，未触碰安装插件、资源、存档、local 或 .codegraph。
+
 ## 门禁与继续条件
 
 - 保持 compat388 / wire255 / ABI5。每批完整离线零失败才推分支，未推不建 PR。`tools/build_and_verify.ps1` 的 18 套是发行门禁，不是全仓全部离线用例。

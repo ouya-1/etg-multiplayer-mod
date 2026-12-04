@@ -396,16 +396,16 @@ namespace EtgMultiplayer
                 if (genIntro != null && genIntro.m_hasTriggeredWalkIn && !genIntro.m_isRunning
                     && plugin.hostTriggeredBossIntros.Contains(actorId))
                 {
-                    // GenericIntroDoer.FrameDelayedTriggerSequence yields 2 frames before setting
-                    // m_isRunning = true. Hold during that startup window so Agunim does not act
-                    // before its intro begins, then release if m_isRunning never started or ended
-                    // without EndSequence firing.
+                    // Native FrameDelayedTriggerSequence has exactly 2 yields before starting
+                    // (decompiled/GenericIntroDoer.cs:633-637). Hold 3 updates to cover their
+                    // startup ordering, then release on update 4 if m_isRunning never started
+                    // or ended without EndSequence firing.
                     if (plugin.heliWalkInPendingId != actorId)
                     {
                         plugin.heliWalkInPendingId = actorId;
                         plugin.heliWalkInPendingFrames = 0;
                     }
-                    plugin.heliWalkInPendingFrames++;
+                    if (plugin.heliWalkInPendingFrames < 4) plugin.heliWalkInPendingFrames++;
                     return plugin.heliWalkInPendingFrames >= 4;
                 }
                 if (plugin.heliWalkInPendingId == actorId)
