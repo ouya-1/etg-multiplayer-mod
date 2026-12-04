@@ -94,7 +94,7 @@ if ($GameRoot -and !$revision) {
     Add-Type -LiteralPath (Join-Path $GameRoot 'BepInEx/core/Mono.Cecil.dll')
     $output = Join-Path $root ('H1ItemsHotPaths-' + [guid]::NewGuid().ToString('N') + '.dll')
     try {
-        Add-Type -TypeDefinition $typeDefinition -CompilerOptions '/langversion:5 /nowarn:0414' -OutputAssembly $output -WarningAction SilentlyContinue
+        Add-Type -TypeDefinition $typeDefinition -CompilerOptions @('/langversion:5', '/nowarn:0414') -OutputAssembly $output -WarningAction SilentlyContinue
         $module = [Mono.Cecil.ModuleDefinition]::ReadModule($output)
         try {
             $tick = $module.GetType('EtgMultiplayer.EtgMultiplayerPlugin').Methods | Where-Object Name -eq 'TickBossFlawlessTracking'
@@ -116,7 +116,7 @@ if ($GameRoot -and !$revision) {
         if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output }
     }
 } else {
-    Add-Type -TypeDefinition $typeDefinition -CompilerOptions '/langversion:5 /nowarn:0414' -WarningAction SilentlyContinue
+    Add-Type -TypeDefinition $typeDefinition -CompilerOptions @('/langversion:5', '/nowarn:0414') -WarningAction SilentlyContinue
     $fixtureType = [EtgMultiplayer.EtgMultiplayerPlugin]
 }
 $fixtureType::RunCacheFixture([bool]$Baseline, [bool]$FirstStaggered)

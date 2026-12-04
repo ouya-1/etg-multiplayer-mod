@@ -15,25 +15,6 @@ public static class StaticReferenceManager
 #endif
 }
 
-namespace UnityEngine
-{
-    public partial struct Vector2
-    {
-        public static Vector2 Lerp(Vector2 first, Vector2 second, float amount) { return first + (second - first) * amount; }
-    }
-    public static partial class Mathf
-    {
-        public static float Abs(float value) { return Math.Abs(value); }
-#if !SWORD_ENTRY
-        public static float DeltaAngle(float current, float target)
-        {
-            float delta = Repeat(target - current, 360f);
-            return delta > 180f ? delta - 360f : delta;
-        }
-#endif
-    }
-}
-
 namespace EtgMultiplayer
 {
     public static class DrawSmoothing

@@ -257,22 +257,10 @@ namespace EtgMultiplayer
         private WaitBoundary reconnectWait; // This revival fixture models a running world.
         private GunSoulResetPlan gunSoulReset;
         private void ClearGunSoulReset() { gunSoulReset = null; }
-        private byte terminalSettlementPhase;
-        private byte[] finalSettlementPacket;
-        private bool nativeDeathPageOwnsSettlement;
-        private readonly List<int> coopSignals = new List<int>();
-        private bool ClientEndingReplayRequired { get { return false; } }
         private bool RosterAllDead() { return false; }
         private void ApplyHostDirectedGhostWait() { }
         private void ClearGunSoulRecoveryWorld() { }
         private void ResetSequentialPastQueue() { }
-        private Guid EnsureLocalIncarnation() { return Guid.Empty; }
-        private object ActiveItemAnswerTable(int slot, Guid incarnation) { return null; }
-        private bool EnsureActiveItemAnswerRoom(Guid incarnation, object table) { return true; }
-        private uint activeItemUseOrdinal;
-        private const byte ActiveItemResultExecuted = 1, ActiveItemReasonNone = 0;
-        private void AnswerActiveItemUse(int slot, Guid incarnation, int item, uint ordinal, byte profile,
-            byte flags, Vector2 origin, Vector2 point, byte result, byte reason) { }
         private int preparedCloneFloor = -1;
         private byte teamCloneSlot, localCloneSlot;
         private bool coopChestMode;

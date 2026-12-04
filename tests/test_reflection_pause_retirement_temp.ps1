@@ -329,7 +329,9 @@ function Write-ScalarStubs {
             if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $node.Identifier.ValueText -ceq 'ReflectionNativeTestEntry') { continue }
             $piece = $text.Substring($node.Span.Start, $node.Span.Length)
-            $piece = $piece.Replace('public static class Time {', 'public static class Time { public static float timeScale = 1f, unscaledDeltaTime = 1f / 60f; public static int frameCount;')
+            if ($piece.Contains('public static class Time {') -and !$piece.Contains('timeScale')) {
+                $piece = $piece.Replace('public static class Time {', 'public static class Time { public static float timeScale = 1f, unscaledDeltaTime = 1f / 60f; public static int frameCount;')
+            }
             if ($MeleeBlank) {
                 $piece = $piece.Replace('public struct Vector3', 'public partial struct Vector3').Replace(
                     'public sealed class tk2dSpriteAnimator', 'public sealed partial class tk2dSpriteAnimator')

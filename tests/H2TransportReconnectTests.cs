@@ -107,6 +107,8 @@ namespace EtgMultiplayer
         private void ResetRatMazeRecoveryBaseline() { }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
+        private void CancelLocalClone() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ProtectForRecovery() { protectedForRecovery = true; }
