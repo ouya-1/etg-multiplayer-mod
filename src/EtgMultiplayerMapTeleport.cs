@@ -97,6 +97,12 @@ namespace EtgMultiplayer
                 plugin.mapTeleportVisitedRefused++;
                 return false;
             }
+            if (!target.TeleportersActive && (GameManager.Instance == null || !GameManager.Instance.InTutorial))
+            {
+                plugin.LogBoth("Map teleport refused: revealed room has no active teleporter: " + target.GetRoomName());
+                plugin.mapTeleportVisitedRefused++;
+                return false;
+            }
             plugin.RequestMapTeleport(target);
             return false;
         }
@@ -195,8 +201,14 @@ namespace EtgMultiplayer
         // 放行后的原生执行（照原方法体：对本进程全部玩家传送；4P 拓扑 = 每进程 1 人）。
         private void ExecuteMapTeleport(RoomHandler target)
         {
-            if (target == null) return;
-            PlayerController[] players = GameManager.Instance != null ? GameManager.Instance.AllPlayers : null;
+            GameManager manager = GameManager.Instance;
+            if (target == null || manager == null) return;
+            if (!target.TeleportersActive && !manager.InTutorial)
+            {
+                LogBoth("Map teleport cancelled: target teleporter no longer active: " + target.GetRoomName());
+                return;
+            }
+            PlayerController[] players = manager.AllPlayers;
             if (players == null) return;
             for (int i = 0; i < players.Length; i++)
             {
