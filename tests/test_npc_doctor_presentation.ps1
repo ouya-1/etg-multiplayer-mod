@@ -115,7 +115,7 @@ if ($Mutation -ne 'None') {
         $presentation = $presentation.Replace($before, $after)
     }
 }
-$scratchNames = @('Presentation.cs', 'Wire.cs', 'SmashTentController.cs', 'Fairy.cs', 'Routing.cs',
+$scratchNames = @('Presentation.cs', 'Wire.cs', 'SmashTentController.cs', 'Fairy.cs', 'Routing.cs', 'RecoveryScenes.cs',
     'NpcDoctorPresentationTests.cs', 'NpcDoctorReconnectTests.cs', 'NpcDoctorEconomyTests.cs',
     'NpcDoctorPresentationTests.exe', '0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
 $processes = [Collections.Generic.List[System.Diagnostics.Process]]::new()
@@ -144,6 +144,8 @@ Write-Output "NPC_DOCTOR_OUTPUT=$output"
 $null = New-Item -ItemType Directory -Path $output
 $owner = (Get-Acl -LiteralPath $output).Owner
 try {
+    . (Join-Path $PSScriptRoot 'RecoveryScenesFixture.ps1')
+    [IO.File]::WriteAllText((Join-Path $output 'RecoveryScenes.cs'), (Read-RecoveryScenesFixture $project -NeedsSceneType))
     [IO.File]::WriteAllText((Join-Path $output 'Presentation.cs'), $presentation)
     [IO.File]::WriteAllText((Join-Path $output 'Wire.cs'), $wire)
     [IO.File]::WriteAllText((Join-Path $output 'SmashTentController.cs'), $nativeTent)

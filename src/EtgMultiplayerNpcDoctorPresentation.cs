@@ -73,9 +73,10 @@ namespace EtgMultiplayer
             Dungeon dungeon = GameManager.Instance.Dungeon;
             if (doctorDungeon == dungeon) return;
             doctorDungeon = dungeon;
+            FloorScenes scenes = CurrentRecoveryScenes();
             foreach (SmashTentController source in Resources.FindObjectsOfTypeAll<SmashTentController>())
             {
-                if (source.gameObject.scene != dungeon.gameObject.scene) continue;
+                if (!scenes.Contains(source.gameObject)) continue;
                 tk2dBaseSprite fairy = (ResourceCache.Acquire("Global VFX/VFX_Fairy_Fly") as GameObject).GetComponent<tk2dBaseSprite>();
                 List<Renderer> renderers = new List<Renderer>();
                 renderers.AddRange(source.DrGreet.GetComponentsInChildren<Renderer>(true));

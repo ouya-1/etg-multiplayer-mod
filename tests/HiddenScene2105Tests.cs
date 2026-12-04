@@ -30,6 +30,7 @@ namespace UnityEngine
 
     internal class GameObject
     {
+        public static GameObject Find(string name) { return null; }
         public Scene scene;
         public bool activeSelf;
         public readonly List<Component> Children = new List<Component>();
@@ -113,8 +114,15 @@ namespace EtgMultiplayer
     internal class GungeonEggItem : MonoBehaviour { }
     internal class Chest : MonoBehaviour { }
     internal class BreakableColumn : MonoBehaviour { }
-    internal class MineCartController : MonoBehaviour { public Transform attachTransform; }
-    internal class PathMover { public int Key; }
+    internal class MineCartController : MonoBehaviour
+    {
+        public enum CartOccupationState { EMPTY, ENEMY, CARGO }
+        public CartOccupationState occupation;
+        public Transform attachTransform;
+    }
+    internal class PathMover { public int Key; public object Path = new object(); }
+    internal class PlayerController { public MineCartController currentMineCart; }
+    internal static class SeatRoomLookup { internal static RoomHandler Room; public static RoomHandler GetAbsoluteRoom(this Vector2 pos) { return Room; } }
     internal class AppliesGoopDoerModifier : MonoBehaviour
     {
         public bool IsSynergyContingent;
@@ -168,7 +176,16 @@ namespace EtgMultiplayer
         private static object EnvironmentPickupPrefab(int sourceWire) { return sourceWire == 17 ? pickupGun : null; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private static int EnvironmentId(byte kind, Component item) { return item.id; }
-        private static bool EnvironmentScanAllowed() { return true; }
+        private static bool scanAllowed = true;
+        private static bool EnvironmentScanAllowed() { return scanAllowed; }
+        private byte mySlot = 1;
+        private readonly Dictionary<int, List<int>> cartSeatObserved = new Dictionary<int, List<int>>();
+        private static bool IsRoomPrototypePath(RoomHandler room, object path) { return true; }
+        private static bool RoomHasMineCartFactory(RoomHandler room) { return false; }
+        private static int MineCartRoomKey(RoomHandler room) { return 1; }
+        private int LocalCartKey() { return -1; }
+        private void SendOrApplyCartLeave(int key, MineCartController cart) { throw new Exception("unexpected leave"); }
+        private void SendOrApplyCartBoard(MineCartController cart, int key, PlayerController player) { }
         private static RoomHandler RemoteRoomAt(Peer peer, Dungeon dungeon) { return peer.Room; }
         private static RoomHandler ResolveHiddenFloorRoom(Component item, Dungeon dungeon) { return item.Room; }
         private static bool IsMineCartKeyed(MineCartController cart) { return cart.GetComponent<PathMover>() != null; }
@@ -296,6 +313,26 @@ namespace EtgMultiplayer
             FindSleepingMineCartHandlePostfix(plugin, 540, new Vector2(float.NaN, 0), ref handle);
             Check(handle != null && handle.cart == cart && handle.verified && cart.gameObject.activeSelf && Scene.Walks == beforeCart,
                 "sleeping keyed cart exact hit (including nonfinite fallback position) shares the snapshot");
+            var seen = Place<MineCartController>(scene, room, 541, 110f, true);
+            seen.Attachment = new PathMover { Key = 541 };
+            plugin.mineCartMissAt[541] = Time.unscaledTime;
+            scanAllowed = false;
+            Check(!plugin.TryLocalCartInteract(seen, new PlayerController()), "keyed cart uses network board");
+            var known = plugin.FindMineCartHandle(541, new Vector2());
+            plugin.RegisterKeyedCart(seen, 541);
+            Check(known != null && known.cart == seen && known.verified && !plugin.mineCartMissAt.ContainsKey(541)
+                && plugin.mineCartHandles[541] == known && Scene.Walks == beforeCart, "observed keyed cart replaces cooled miss once without scanning");
+            var seat = Place<MineCartController>(scene, room, 542, 130f, true);
+            seat.Attachment = new PathMover { Key = 542 };
+            SeatRoomLookup.Room = room;
+            plugin.ObserveSeatCandidates();
+            Check(UnityEngine.Object.ActiveScans == 1 && plugin.cartSeatObserved[1].Contains(542) && plugin.mineCartHandles[542].cart == seat,
+                "already observed cart supplies seat when no second scan budget remains");
+            UnityEngine.Object.ActiveScans = 0;
+            var unkeyed = Place<MineCartController>(scene, room, 543, 151f, true);
+            Check(plugin.TryLocalCartInteract(unkeyed, new PlayerController()) && !plugin.mineCartHandles.ContainsKey(543),
+                "unkeyed cart keeps native interaction");
+            scanAllowed = true;
             plugin.IsClient = true;
             WakeSleepingShrinePostfix(plugin, shrine);
             Check(!shrine.gameObject.activeSelf, "client shrine return does not wake");

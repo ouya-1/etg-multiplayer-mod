@@ -55,6 +55,8 @@ namespace EtgMultiplayer
         public bool active;
         public T GetComponent<T>() where T : class { return null; }
 #if SCENE_REQUEST_CACHE
+        public static GameObject Rooms, Doors;
+        public static GameObject Find(string name) { return name == "_Rooms" ? Rooms : Doors; }
         public void GetComponentsInChildren(bool includeInactive, List<MonoBehaviour> components)
         {
             components.Clear();
@@ -357,6 +359,25 @@ namespace EtgMultiplayer
             Check(p.HellInputs.Length == 0 && p.SecretInputs.Length == 0 && p.Drop(handle) == 1, "clear releases snapshots, cold drop rebuilds floor");
             Check(p.TickAt(109f) == 0 && p.TickAt(110f) == 0, "explicit reset has already been rebuilt by the drop");
             Console.WriteLine("PASS scene discovery: 1 cold, 0 steady/long gap/rejoin, 1 per room-count/floor/reset change; sell cold/hit/miss = 1/0/1");
+            var extraScene = new Scene { valid = true };
+            GameObject.Rooms = new GameObject { scene = extraScene };
+            var extraSell = new SellCellController();
+            extraSell.gameObject.scene = extraScene;
+            var foreignSell = new SellCellController();
+            Resources.Loaded.Add(extraSell);
+            Resources.Loaded.Add(foreignSell);
+            var cache = new HiddenFloorSceneCache();
+            cache.RefreshIfNeeded(gm.Dungeon, 1, 200f, true);
+            Check(cache.SellCells.Contains(extraSell) && !cache.SellCells.Contains(foreignSell), "include sleeping additive object but not unrelated scene");
+            GameObject.Doors = GameObject.Rooms;
+            GameObject.Rooms = gm.Dungeon.gameObject;
+            cache.RefreshIfNeeded(gm.Dungeon, 1, 203f, true);
+            Check(cache.SellCells.Contains(extraSell), "doors scene fallback");
+            int walks = Scene.Walks;
+            GameObject.Doors = GameObject.Rooms;
+            cache.RefreshIfNeeded(gm.Dungeon, 1, 206f, true);
+            Check(Scene.Walks == walks + 1 && !cache.SellCells.Contains(extraSell), "same scene once, retired additive scene gone");
+            GameObject.Rooms = GameObject.Doors = null;
 #else
             Check(p.TickAt(107f) == 9 && p.TickAt(108f) == 0, "floor change refreshes once even with unchanged room count");
             p.ClearMasteryAndHiddenFloorState();

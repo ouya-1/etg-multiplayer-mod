@@ -327,10 +327,10 @@ namespace EtgMultiplayer
 
         private static PlayMakerFSM FindNpcGunslingMachine(int source, string name)
         {
-            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            FloorScenes scenes = CurrentRecoveryScenes();
             foreach (PlayMakerFSM machine in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
             {
-                if (!machine.gameObject.scene.IsValid() || machine.gameObject.scene != scene
+                if (!machine.gameObject.scene.IsValid() || !scenes.Contains(machine.gameObject)
                     || machine.FsmName != "Dungeon FSM" || (machine.name != name && machine.name != name + "(Clone)")) continue;
                 TalkDoerLite npc = machine.GetComponent<TalkDoerLite>();
                 RoomHandler room = npc.GetAbsoluteParentRoom();

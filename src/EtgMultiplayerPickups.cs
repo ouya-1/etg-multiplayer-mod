@@ -676,6 +676,7 @@ namespace EtgMultiplayer
             bool npcHandled = false;
             FilterAuthorizedNpcPickup(pickup, player, ref npcHandled);
             if (npcHandled) return false;
+            if (pickup is CurrencyPickup) return true;
             NPCCellKeyItem jailKey = pickup as NPCCellKeyItem;
             if (jailKey != null && jailKey.IsBeingDestroyed) return false;
             int instanceId = pickup.GetInstanceID();

@@ -56,7 +56,7 @@ if ($Baseline) {
         $cache = "#define FLOOR_SNAPSHOT`n$cache"
         $members += "`n" + [regex]::Match($src, '(?m)^        private bool hiddenFloorHadLivingRemote;').Value
     }
-    if (!$revision) { $cache = "#define SCENE_REQUEST_CACHE`n$cache" }
+    if (!$revision) { $cache = "#define SCENE_REQUEST_CACHE`n$cache`n" + (Get-Product 'src/EtgMultiplayerFloorScenes.cs') }
     $cache = "#define HOT_PATHS`n$cache"
     $bossTick = Get-Method TickBossFlawlessTracking
     $anchor = $null

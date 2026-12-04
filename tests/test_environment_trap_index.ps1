@@ -9,7 +9,7 @@ $null = New-Item -ItemType Directory -Path $run
 $names = @('ClearTrapLookupCaches', 'FindTrap', 'FindHanging', 'FindCrushDoor', 'FindMineCartSwitch',
     'FindFlamePipe', 'FindBrazier', 'FindAlarmMushroom', 'cachedHangingTraps', 'cachedBasicTraps',
     'cachedCrushDoors', 'cachedFlamePipes', 'cachedBraziers')
-$candidateNames = @('FloorTrapTargets', 'TrapIndexRefreshSeconds', 'trapIndexDungeon', 'trapIndexRefreshAt',
+$candidateNames = @('FloorTrapTargets', 'TrapIndexRefreshSeconds', 'trapIndexDungeon', 'trapIndexScenes', 'trapIndexRefreshAt',
     'trapIndexRoots', 'trapIndexScratch', 'cachedMineCartSwitches', 'cachedAlarmMushrooms',
     'RebuildTrapLookupCaches', 'FindFloorTrap', 'TryApplyQueuedEnvironmentTrapRequest', 'ApplyEnvironmentTrapRequest', 'FloorTrapStartedPostfix',
     'IndexFloorTrap', 'IsFloorTrapIdIndexed', 'SendEnvironmentAck', 'resolvingEnvironmentTrap')
@@ -44,6 +44,7 @@ foreach ($mode in $modes) {
         (Join-Path $source 'EtgMultiplayerReliableStream.cs'), (Join-Path $source 'EtgMultiplayerTransactionLedger.cs'),
         (Join-Path $PSScriptRoot 'Floor5PastPerfCacheTests.cs'),
         (Join-Path $PSScriptRoot 'EnvironmentTrapIndexTests.cs'))
+    if ($mode -eq 'candidate') { $sources += Join-Path $source 'EtgMultiplayerFloorScenes.cs' }
     & $compiler -nologo -utf8output -codepage:65001 -optimize+ -target:library "-out:$dll" @defines @sources
     if ($LASTEXITCODE) { throw "Trap index fixture compilation failed ($mode)" }
     $fixture = [Reflection.Assembly]::LoadFile($dll).GetType('EtgMultiplayer.EtgMultiplayerPlugin')

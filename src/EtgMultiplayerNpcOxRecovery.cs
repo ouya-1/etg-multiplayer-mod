@@ -64,14 +64,14 @@ namespace EtgMultiplayer
                 }
             }
 
-            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            FloorScenes scenes = CurrentRecoveryScenes();
             HashSet<PickupObject> owned = new HashSet<PickupObject>();
             foreach (PlayerController holder in Resources.FindObjectsOfTypeAll<PlayerController>())
                 foreach (PickupObject item in holder.additionalItems) owned.Add(item);
             foreach (PickupObject item in Resources.FindObjectsOfTypeAll<PickupObject>())
             {
                 if ((NpcOxItemFlag(item) & flags) == 0 || owned.Contains(item)
-                    || !item.gameObject.scene.IsValid() || item.gameObject.scene != scene) continue;
+                    || !item.gameObject.scene.IsValid() || !scenes.Contains(item.gameObject)) continue;
                 RobotArmItem arm = item as RobotArmItem;
                 if (arm != null) arm.GetRidOfMinimapIcon();
                 else ((RobotArmBalloonsItem)item).GetRidOfMinimapIcon();
@@ -83,7 +83,7 @@ namespace EtgMultiplayer
             {
                 byte bit = giver.pickupIdToGive == GlobalItemIds.RobotArm ? NpcOxArmHeld
                     : giver.pickupIdToGive == GlobalItemIds.RobotBalloons ? NpcOxBalloonsHeld : (byte)0;
-                if ((bit & flags) == 0 || !giver.gameObject.scene.IsValid() || giver.gameObject.scene != scene) continue;
+                if ((bit & flags) == 0 || !giver.gameObject.scene.IsValid() || !scenes.Contains(giver.gameObject)) continue;
                 NpcGiverPicked.SetValue(giver, true);
                 giver.enabled = false;
                 RoomHandler room = NpcGiverRoom.GetValue(giver) as RoomHandler;
@@ -99,7 +99,7 @@ namespace EtgMultiplayer
             HashSet<GameActor> balloonCarriers = new HashSet<GameActor>();
             foreach (AIActor actor in Resources.FindObjectsOfTypeAll<AIActor>())
             {
-                if (!actor.gameObject.scene.IsValid() || actor.gameObject.scene != scene) continue;
+                if (!actor.gameObject.scene.IsValid() || !scenes.Contains(actor.gameObject)) continue;
                 for (int index = actor.AdditionalSimpleItemDrops.Count - 1; index >= 0; index--)
                 {
                     byte bit = NpcOxItemFlag(actor.AdditionalSimpleItemDrops[index]);

@@ -39,7 +39,7 @@ namespace UnityEngine
         public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
     }
     public class MonoBehaviour : Component { public bool enabled = true; }
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         public string name;
         public bool activeInHierarchy = true;

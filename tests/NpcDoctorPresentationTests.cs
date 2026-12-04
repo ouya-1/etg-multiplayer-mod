@@ -68,7 +68,7 @@ namespace UnityEngine
             done = !body.MoveNext();
         }
     }
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         public string name;
         public int layer = 22, scene = 1;

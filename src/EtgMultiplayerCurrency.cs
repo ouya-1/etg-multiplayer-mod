@@ -239,6 +239,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, WorldCoin> worldCoins = new Dictionary<uint, WorldCoin>();
         private readonly Dictionary<int, uint> coinIdByObject = new Dictionary<int, uint>();
         private readonly Dictionary<uint, AnnouncedCoin> announcedCoins = new Dictionary<uint, AnnouncedCoin>();
+        private readonly HashSet<int> rejectedCoinObjects = new HashSet<int>();
         private readonly Dictionary<AnnounceKey, AnnounceReceipt> announcedByKey = new Dictionary<AnnounceKey, AnnounceReceipt>();
         private readonly List<AnnounceKey> announcedKeyOrder = new List<AnnounceKey>();
         private readonly Dictionary<ulong, PendingIncomeCommit> pendingIncomeCommits =
@@ -637,6 +638,7 @@ namespace EtgMultiplayer
 
         private bool ContainsAnnouncedCoin(int instanceId)
         {
+            if (rejectedCoinObjects.Contains(instanceId)) return true;
             foreach (AnnouncedCoin announced in announcedCoins.Values)
                 if (announced.pickup != null && announced.pickup.GetInstanceID() == instanceId) return true;
             return false;
@@ -717,7 +719,9 @@ namespace EtgMultiplayer
             if (!__runOriginal) return false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            if (plugin.applyingPickupGrant) return true;
             if (__instance.IsMetaCurrency) return true;
+            if (plugin.rejectedCoinObjects.Contains(__instance.GetInstanceID())) return false;
             GameManager gm = GameManager.Instance;
             if (player == null || gm == null || gm.IsFoyer || gm.IsLoadingLevel
                 || (plugin.IsClient && (plugin.pendingStartSeen || plugin.followLoadTimer >= 0f
@@ -2545,8 +2549,6 @@ namespace EtgMultiplayer
                     + announcedByKey.Count + " keys).");
                 return;
             }
-            // Reserve the immutable rejection as well: a delayed retry must not mint
-            // after the client has already been released back to its native pickup.
             AnnounceReceipt receipt = new AnnounceReceipt { PickupObjectId = pickupObjectId,
                 ClientAmount = clientAmount, SourceEventId = clientSource, Ordinal = clientOrdinal,
                 Floor = hostFloorCounter };
@@ -2561,9 +2563,6 @@ namespace EtgMultiplayer
             CurrencyPickup template = CoinPickupFromWire(pickupObjectId);
             if (template == null)
             {
-                // The host cannot value this pickup, so it must not mint team
-                // income for it.  The client is told explicitly and its own
-                // native pickup stays allowed instead of being held forever.
                 coinAnnounceAssetMisses++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
                 LogBoth("Coin announce rejected: unknown pickupId=" + pickupObjectId
@@ -2665,11 +2664,17 @@ namespace EtgMultiplayer
                 announcedCoins.Remove(token);
                 if (announced.pickup != null)
                 {
-                    // An explicit rejection: the coin could not be verified or
-                    // valued, so it goes back to the native local path instead of
-                    // hanging latched forever (and it never becomes team income).
-                    announced.pickup.PreventPickup = false;
-                    ResetCoinPickupLatch(announced.pickup);
+                    rejectedCoinObjects.Add(announced.pickup.GetInstanceID());
+                    if (announced.pickup.IsMetaCurrency)
+                    {
+                        announced.pickup.PreventPickup = false;
+                        ResetCoinPickupLatch(announced.pickup);
+                    }
+                    else
+                    {
+                        announced.pickup.PreventPickup = true;
+                        UnityEngine.Object.Destroy(announced.pickup.gameObject);
+                    }
                     coinAnnounceRejects++;
                     LogBoth("Coin announce rejected by the host: token=" + token
                         + " pickupId=" + announced.pickupObjectId);
@@ -3384,6 +3389,7 @@ namespace EtgMultiplayer
         private void WorldCoinReset()
         {
             coinSpawnResendAfter = 0;
+            rejectedCoinObjects.Clear();
             foreach (WorldCoin coin in worldCoins.Values)
                 RetireCoinView(coin);
             foreach (CoinFlight flight in coinFlights) RetireCoinView(flight.coin);
@@ -3399,6 +3405,7 @@ namespace EtgMultiplayer
         private void ClearWorldCoins()
         {
             coinSpawnResendAfter = 0;
+            rejectedCoinObjects.Clear();
             // Floor-scoped world state: leaving the floor expires the live coins
             // but neither the income commits nor their terminal records.  The
             // floor-scoped coin channels are dropped with it, so no announce for

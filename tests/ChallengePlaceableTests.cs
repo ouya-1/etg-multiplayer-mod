@@ -391,7 +391,7 @@ namespace EtgMultiplayer
 
             RoomChallengeTrapStartPostfix(lateFlame.Trap);
             Check(lateFlame.NativeStarted, "explicit stub Start marks native initialization");
-            Check(lateFlame.Trap.state == TrapState.Active,
+            Check(lateFlame.Trap.state == BasicTrapController.State.Active,
                 "late stopped flame restores active phase");
             Check(lateFlame.Trap.triggerMethod == BasicTrapController.TriggerMethod.Script,
                 "late stopped flame cannot randomly trigger");
@@ -462,7 +462,7 @@ namespace EtgMultiplayer
             clientItem.Record.DisabledTimer = 6.25f;
             clientTrap.damageMethod = BasicTrapController.DamageMethod.PlaceableFootprint;
             client.ApplyRoomChallengePlaceable(clientItem);
-            Check(clientTrap.state == TrapState.Active,
+            Check(clientTrap.state == BasicTrapController.State.Active,
                 "active replication preserves native phase");
             Check(clientTrap.StateTimerValue == 4.125f
                 && clientTrap.TriggerTimerValue == -1.5f

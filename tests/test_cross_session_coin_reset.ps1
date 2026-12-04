@@ -23,9 +23,9 @@ $members = [ordered]@{
         'CoinWirePose','FollowCoinWirePose','CreateCoinReplica','DestroyCoinReplica','RetireCoinView','StartCoinFlight',
         'HandleCoinGrant','HandleCoinSpawn','BuildCoinGrant','ApplyIncomeCommit','HoldCoinGrant','WalletAckState','RequestIncomeBaseline',
         'WorldCoin','CoinFlight','AnnouncedCoin','AnnounceReceipt','AnnounceKey','PendingIncomeCommit','CoinRemoveResend',
-        'incomeWallets','worldCoins','coinIdByObject','coinFlights','clientClaims','announcedCoins',
+        'incomeWallets','worldCoins','coinIdByObject','coinFlights','clientClaims','announcedCoins','rejectedCoinObjects',
         'announcedByKey','announcedKeyOrder','pendingCoinExpirations','coinClaims','pendingIncomeCommits','coinRemoveResends',
-        'localCollectedMetaCoins','metaCoinClaimsSent',
+        'localCollectedMetaCoins','metaCoinClaimsSent','coinSpawnResendAfter',
         'MsgCoinBaseline','MsgCoinGrant','MsgCoinSpawn','CoinGrantPacketSize','CoinSpawnPacketSize','CoinBaselineCoinSize','CoinPhaseGrounded',
         'CoinBaselineRequestSeconds','CoinWirePoseDeadZone','CoinWirePoseDeadZoneSq','AckNeedBaseline'
     )
@@ -41,6 +41,7 @@ $extracted = foreach ($file in $members.Keys) {
             if ($_.Declaration) { return $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
             $_.Identifier.ValueText -ceq $name
         })
+        if ($name -eq 'rejectedCoinObjects' -and $node.Count -eq 0) { continue }
         if ($node.Count -ne 1) { throw "Expected one $file.$name, found $($node.Count)" }
         $node[0].ToString()
     }

@@ -101,10 +101,10 @@ namespace EtgMultiplayer
 
         private static PlayMakerFSM FindNpcWinchesterMachine(int source)
         {
-            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            FloorScenes scenes = CurrentRecoveryScenes();
             foreach (PlayMakerFSM machine in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
             {
-                if (!machine.gameObject.scene.IsValid() || machine.gameObject.scene != scene
+                if (!machine.gameObject.scene.IsValid() || !scenes.Contains(machine.gameObject)
                     || machine.FsmName != "DODGER Game of Skill FSM") continue;
                 TalkDoerLite npc = machine.GetComponent<TalkDoerLite>();
                 RoomHandler room = npc.GetAbsoluteParentRoom();
@@ -115,10 +115,10 @@ namespace EtgMultiplayer
 
         private static ArtfulDodgerRoomController FindNpcWinchesterController(int source)
         {
-            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            FloorScenes scenes = CurrentRecoveryScenes();
             foreach (ArtfulDodgerRoomController controller in Resources.FindObjectsOfTypeAll<ArtfulDodgerRoomController>())
             {
-                if (!controller.gameObject.scene.IsValid() || controller.gameObject.scene != scene) continue;
+                if (!controller.gameObject.scene.IsValid() || !scenes.Contains(controller.gameObject)) continue;
                 RoomHandler room = controller.GetAbsoluteParentRoom();
                 if (room != null && NetworkRoomKey(room.area.basePosition) == source) return controller;
             }
@@ -384,9 +384,10 @@ namespace EtgMultiplayer
         private List<NpcWinchesterGame> CaptureNpcWinchesterGames(PlayerController player)
         {
             List<NpcWinchesterGame> saved = new List<NpcWinchesterGame>();
+            FloorScenes scenes = CurrentRecoveryScenes();
             foreach (NpcWinchesterGame game in npcWinchesterGames)
             {
-                if (game.controller == null || game.controller.gameObject.scene != GameManager.Instance.Dungeon.gameObject.scene)
+                if (game.controller == null || !scenes.Contains(game.controller.gameObject))
                     continue;
                 List<ArtfulDodgerTargetController> targets = NpcWinchesterTargets(game.controller);
                 bool playing = game.phase == NpcWinchesterPhase.Playing || game.phase == NpcWinchesterPhase.Waiting;

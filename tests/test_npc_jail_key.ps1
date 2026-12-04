@@ -228,6 +228,8 @@ try {
         [IO.File]::WriteAllText((Join-Path $scratch $file), $partialText)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcJailKeyTests.cs') -Destination $scratch
+    $floorScenes = Join-Path $source 'src/EtgMultiplayerFloorScenes.cs'
+    if (Test-Path -LiteralPath $floorScenes) { Copy-Item -LiteralPath $floorScenes -Destination $scratch }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcEmptyRecoveryDependencies.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/NpcTradeLedger.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/EtgMultiplayerProjectileWire.cs') -Destination $scratch

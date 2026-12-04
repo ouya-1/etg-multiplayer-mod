@@ -86,14 +86,8 @@ namespace EtgMultiplayer
             old.FixtureTouch();
 #endif
             reject.HandleCoinAdopt(reject.BuildCoinAdopt(7, 0, 0));
-            Check(old != null && !old.PreventPickup
-#if COIN_PICKUP_TEST
-                && !old.FixtureLatched
-#else
-                && reject.fixtureLatchResets == 1
-#endif
-                && !reject.announcedCoins.ContainsKey(7),
-                "explicit-rejection-restores-native-path");
+            Check(old == null && !reject.announcedCoins.ContainsKey(7),
+                "explicit-rejection-retires-unaccepted-coin-without-income");
             var conflict = CoinClient(); old = Announced(conflict, 7);
             conflict.HandleCoinAdopt(conflict.BuildCoinAdopt(7, 12, 3));
             conflict.HandleCoinAdopt(conflict.BuildCoinAdopt(7, 0, 0));
