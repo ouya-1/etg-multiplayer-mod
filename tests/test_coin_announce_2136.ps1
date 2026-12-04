@@ -11,9 +11,16 @@ Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.dll)
 Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.CSharp.dll)
 $parts = [ordered]@{
     EtgMultiplayerCurrency = @(
-        'AnnouncedCoin','AnnounceReceipt','AnnounceKey','WorldCoin','announcedCoins','announcedByKey','announcedKeyOrder',
-        'worldCoins','coinIdByObject','coinTerminals','incomeLedger','localCollectedMetaCoins','rejectedCoinObjects',
-        'ObserveWorldCoin','ContainsAnnouncedCoin','HandleCoinAnnounce','PruneAnnounceKeys','HandleCoinAdopt','CurrencyPickupPrefix',
+        'AnnouncedCoin','RejectedCoinRef','AnnounceReceipt','AnnounceKey','WorldCoin','announcedCoins','pendingAnnounceSendQueue',
+        'coinAnnounceScratchKeys','coinAnnounceDeadKeys','rejectedCoinObjects','rejectedCoinRefs','minUnadoptedCoinToken',
+        'coinAnnounceRetryCursor','coinAnnounceLastWakeAt','rejectedCoinPruneAt','announcedByKey','announcedKeyOrder',
+        'worldCoins','coinIdByObject','coinTerminals','incomeLedger','localCollectedMetaCoins',
+        'CoinAnnounceRetryBudgetPerFrame','CoinAnnounceNewBudgetPerFrame','CoinAnnounceTotalBudgetPerFrame',
+        'CoinAnnounceWakeThrottleSeconds','CoinAnnounceInactiveGraceSeconds','RejectedCoinPruneSeconds',
+        'CoinTokenRingMod','CoinTokenRingHalf','IsValidCoinToken','IsCoinTokenBefore',
+        'ObserveWorldCoin','ContainsAnnouncedCoin','HandleCoinAnnounce','PruneAnnounceKeys','HandleCoinAdopt',
+        'TryCompleteAdoptedCoin','RecomputeMinUnadoptedCoinToken','TryWakeHeadOfLineAnnounce',
+        'PruneRejectedCoinObjects','TickClientAnnounces','CurrencyPickupPrefix',
         'BuildCoinAnnounce','BuildCoinAdopt','CoinAnnounceKeyHistory','CoinAnnouncePacketSize','CoinAdoptPacketSize',
         'CoinAnnounceRetrySeconds','CoinPhaseGrounded','MsgCoinAnnounce','MsgCoinAdopt','MsgCoinGrant','CoinGrantPacketSize',
         'WorldCoinReset','ClearWorldCoins','CoinFlight','coinFlights'
@@ -39,7 +46,7 @@ $product = $product.Replace("`r`n", "`n")
 $variants = @(@{ name = 'candidate'; old = ''; replacement = ''; failure = '' })
 if ($Mutations) {
     $variants += @(
-        @{ name = 'forget-rejection'; old = 'rejectedCoinObjects.Add(announced.pickup.GetInstanceID());'; replacement = ''; failure = 'rejected-object-not-reannounced' },
+        @{ name = 'forget-rejection'; old = 'if (rejectedCoinObjects.Add(rejectedId))'; replacement = 'if (false)'; failure = 'rejected-object-not-reannounced' },
         @{ name = 'keep-rejection-pending'; old = "if (revision != 0u || announced.adoptedCoinId != 0u) return;`n                announcedCoins.Remove(token);"; replacement = 'if (revision != 0u || announced.adoptedCoinId != 0u) return;'; failure = 'rejection-retires-object-and-pending-without-credit' },
         @{ name = 'fifo-eviction'; old = 'if (receipt.Floor == hostFloorCounter) continue;'; replacement = ''; failure = 'old-accepted-token-never-remints' },
         @{ name = 'drop-rejection-receipt'; old = 'announcedByKey[key] = receipt;'; replacement = ''; failure = 'rejected-token-never-remints' },

@@ -14,7 +14,7 @@ namespace EtgMultiplayer
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
     }
     public class Transform { public Vector2 position; }
-    public class GameObject { public bool destroyed; }
+    public class GameObject { public bool destroyed; public bool activeInHierarchy = true; }
     public class Sprite { public bool enabled = true; }
     public class DebrisObject { public bool Static = true, HasBeenTriggered = true; }
     public class PickupMover { public bool enabled = true; }
@@ -60,9 +60,12 @@ namespace EtgMultiplayer
         private ulong localCoinSourceEventId = 1;
         private int coinObserveEntryLog, groundLootTraceLines;
         private string groundLootTracePath;
+        private const int CoinClaimAttemptBudget = 40;
+        private const float CoinClaimSlowRetrySeconds = 3f;
         private long coinAnnounceDuplicates, coinAnnounceConflicts, coinAnnounceCapacityRejects,
             coinAnnounceAssetMisses, coinAnnounceValueMismatches, coinTerminalCapacityHolds,
-            coinSourceMisses, metaCoinsRegistered, personalCoinsRegistered, coinSpawnsObserved, coinAnnounceRejects;
+            coinSourceMisses, metaCoinsRegistered, personalCoinsRegistered, coinSpawnsObserved, coinAnnounceRejects,
+            coinAnnounceStarved, coinAnnounceRetries, coinAnnouncePersonalExpired, coinAnnounceVanished;
         private readonly Dictionary<int, object> netPickupsByObject = new Dictionary<int, object>();
         private readonly Dictionary<int, object> pendingLocalDrops = new Dictionary<int, object>();
         private readonly List<byte[]> sent = new List<byte[]>();
@@ -240,6 +243,7 @@ namespace EtgMultiplayer
             Instance = client;
             CurrencyPickup original = new CurrencyPickup();
             client.ObserveWorldCoin(original);
+            client.TickClientAnnounces(Time.unscaledTime);
             Check(client.sent.Count == 1 && original.PreventPickup, "client-announces-and-holds");
             client.HandleCoinAdopt(client.BuildCoinAdopt(1, 0, 0));
             for (int attempt = 0; attempt < 100; attempt++) client.ObserveWorldCoin(original);
@@ -258,6 +262,7 @@ namespace EtgMultiplayer
             client.HandleCoinAdopt(client.BuildCoinAdopt(1, 99, 1));
             Check(client.resetLatches == resetsAfterTouch && client.baselineRequests == 0, "duplicate-and-conflicting-adopt-cannot-reopen-rejection");
             client.ObserveWorldCoin(new CurrencyPickup());
+            client.TickClientAnnounces(Time.unscaledTime);
             Check(client.sent.Count == 2 && client.nextCoinAnnounceToken == 3, "different-object-still-announces");
             int rejectedId = original.GetInstanceID();
             PickupObject.identityReads = 0;
