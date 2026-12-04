@@ -53,7 +53,8 @@ $pile = Extra-Type 'EtgMultiplayerGunSoulRecovery.cs' 'GunSoulRecoveryPile' @()
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $dll = Join-Path $out 'SceneAssets2105.dll'
 & $compiler -nologo -codepage:65001 -utf8output -langversion:5 -optimize+ -target:library "-out:$dll" $projection $extra `
-    (Join-Path $src 'EtgMultiplayerSceneAssetCache.cs') (Join-Path $src 'EtgMultiplayerFloorScenes.cs') (Join-Path $PSScriptRoot 'SceneAssets2105Tests.cs')
+    (Join-Path $src 'EtgMultiplayerSceneAssetCache.cs') (Join-Path $src 'EtgMultiplayerFloorScenes.cs') `
+    (Join-Path $src 'EtgMultiplayerRecoveryScenes.cs') (Join-Path $PSScriptRoot 'SceneAssets2105Tests.cs')
 if ($LASTEXITCODE) { throw 'Scene asset fixture compilation failed' }
 $method = [Reflection.Assembly]::LoadFile($dll).GetType('EtgMultiplayer.EtgMultiplayerPlugin').GetMethod('RunSceneAssets2105')
 $result = $method.Invoke($null, $null)

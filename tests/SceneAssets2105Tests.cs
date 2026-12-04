@@ -6,6 +6,13 @@ using Dungeonator;
 using HutongGames.PlayMaker;
 using UnityEngine;
 
+namespace UnityEngine.SceneManagement
+{
+    public struct Scene { }
+    public enum LoadSceneMode { Single, Additive }
+    public static class SceneManager { public static event Action<Scene, LoadSceneMode> sceneLoaded; }
+}
+
 namespace UnityEngine
 {
     public class Object
