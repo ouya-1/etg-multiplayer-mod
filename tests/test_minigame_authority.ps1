@@ -35,6 +35,7 @@ $runtimeSources = $sources + (@(
     'src\EtgMultiplayerCompatPickups.cs',
     'src\EtgMultiplayerCompatCatalogHello.cs',
     'src\EtgMultiplayerCompatWireMap.cs',
+    'src\EtgMultiplayerDeferredRewardLedger.cs',
     'src\EtgMultiplayerGroundDropPosition.cs',
     'src\EtgMultiplayerMinigameAuthority.cs'
 ) | ForEach-Object { Join-Path $project $_ })
