@@ -346,6 +346,7 @@ namespace EtgMultiplayer
 
         private void InstallPastSceneHooks(Harmony harmony)
         {
+            InstallPastCombatDirectorHooks(harmony);
             foreach (string name in PastSceneDeathTypes)
                 harmony.Patch(AccessTools.Method(AccessTools.TypeByName(name), "OnBossDeath"),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneDeathPrefix"));
