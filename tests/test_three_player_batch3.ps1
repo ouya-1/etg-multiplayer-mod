@@ -2,14 +2,14 @@
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$OutputDirectory,
-    [ValidateSet('All','None','SkipAtlasSync','AllowPitWhenRecorded','AllowPitInScan','SkipFallbackFalse','ReintroduceDefaultFontOverride','BlockSettleOnLootFail','SkipPunchoutRetryThrottle','OxAdvanceState3OnFail','GunslingThrowOnNoFloor')]
+    [ValidateSet('All','None','SkipAtlasSync','AllowPitWhenRecorded','AllowPitInScan','SkipFallbackFalse','ReintroduceDefaultFontOverride','BlockSettleOnLootFail','SkipPunchoutRetryThrottle','OxAdvanceState3OnFail','GunslingThrowOnNoFloor','PunchoutRawFallback','PunchoutCacheWithoutData','PunchoutCacheNullRoom','PunchoutNoResetWarning','PunchoutOverwritePending','PunchoutRetryWhilePaused','PunchoutOtherRoomFloor')]
     [string]$NegativeControl = 'All'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 
 $controls = if ($NegativeControl -eq 'All') {
-    @('None','SkipAtlasSync','AllowPitWhenRecorded','AllowPitInScan','SkipFallbackFalse','ReintroduceDefaultFontOverride','BlockSettleOnLootFail','SkipPunchoutRetryThrottle','OxAdvanceState3OnFail','GunslingThrowOnNoFloor')
+    @('None','SkipAtlasSync','AllowPitWhenRecorded','AllowPitInScan','SkipFallbackFalse','ReintroduceDefaultFontOverride','BlockSettleOnLootFail','SkipPunchoutRetryThrottle','OxAdvanceState3OnFail','GunslingThrowOnNoFloor','PunchoutRawFallback','PunchoutCacheWithoutData','PunchoutCacheNullRoom','PunchoutNoResetWarning','PunchoutOverwritePending','PunchoutRetryWhilePaused','PunchoutOtherRoomFloor')
 } else {
     @($NegativeControl)
 }
@@ -68,6 +68,50 @@ try {
         }
 
         $expectedFail = $null
+        if ($control.StartsWith('Punchout')) {
+            $target = Join-Path $caseSrc 'EtgMultiplayerMinigameAuthority.cs'
+            $content = [IO.File]::ReadAllText($target)
+            $old = ''; $replacement = ''
+            switch ($control) {
+                'PunchoutRawFallback' {
+                    $old = 'out parallelPunchoutLootPositions[6 + index], ref fallbackCount)) return false;'
+                    $replacement = 'out parallelPunchoutLootPositions[6 + index], ref fallbackCount)) parallelPunchoutLootPositions[6 + index] = fallbackPos;'
+                    $content = $content.Replace('out parallelPunchoutLootPositions[index], ref fallbackCount)) return false;',
+                        'out parallelPunchoutLootPositions[index], ref fallbackCount)) parallelPunchoutLootPositions[index] = fallbackPos;')
+                    $expectedFail = 'FAIL punchout_no_floor_preserves_pending_then_spawns_once'
+                }
+                'PunchoutCacheWithoutData' {
+                    $old = 'if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;'
+                    $replacement = 'if (gm == null || gm.Dungeon == null) return false;'
+                    $expectedFail = 'FAIL punchout_anchor_requires_data_and_room_before_caching'
+                }
+                'PunchoutCacheNullRoom' {
+                    $old = 'if (targetRoom == null) return false;'
+                    $expectedFail = 'FAIL punchout_anchor_requires_data_and_room_before_caching'
+                }
+                'PunchoutNoResetWarning' {
+                    $old = 'PARALLEL-PUNCHOUT-LOOT-ABANDONED:'
+                    $replacement = 'MUTATED-RESET:'
+                    $expectedFail = 'FAIL punchout_reset_warns_about_settled_unpaid_loot'
+                }
+                'PunchoutOverwritePending' {
+                    $old = "if (parallelPunchoutLootPending)`r`n            {"
+                    if (!$content.Contains($old)) { $old = "if (parallelPunchoutLootPending)`n            {" }
+                    $replacement = 'if (false) {'
+                    $expectedFail = 'FAIL punchout_new_session_resolves_or_warns_previous_loot'
+                }
+                'PunchoutRetryWhilePaused' {
+                    $old = 'if ((gm != null && gm.IsPaused) || Time.timeScale <= 0f) return;'
+                    $expectedFail = 'FAIL punchout_pending_retry_pauses'
+                }
+                'PunchoutOtherRoomFloor' {
+                    $old = '&& data[Mathf.FloorToInt(resolved.x), Mathf.FloorToInt(resolved.y)].parentRoom == targetRoom'
+                    $expectedFail = 'FAIL punchout_other_room_floor_keeps_pending'
+                }
+            }
+            if (!$content.Contains($old)) { throw "MUTATION_TARGET_MISSING: $control" }
+            [IO.File]::WriteAllText($target, $content.Replace($old, $replacement))
+        }
         switch ($control) {
             'SkipAtlasSync' {
                 $target = Join-Path $caseSrc 'EtgMultiplayerLabelFont.cs'
@@ -143,7 +187,7 @@ try {
                 $old = 'if (!GroundDropPosition.TryResolve(room, task.groundPosition, true, out position))'
                 if (!$content.Contains($old)) { throw "MUTATION_TARGET_MISSING: $control" }
                 [IO.File]::WriteAllText($target, $content.Replace($old, 'RequireRecovery(GroundDropPosition.TryResolve(room, task.groundPosition, true, out position), "Gunsling ground reward has no floor cell."); if (false)'))
-                $expectedFail = 'FAIL gunsling_recovery_no_floor_degrades_without_throwing'
+                $expectedFail = 'FAIL gunsling_recovery_no_floor_retains_pending'
             }
         }
 
@@ -157,6 +201,7 @@ try {
             'parallelPunchoutSyncTimer', 'parallelPunchoutPitfallHeld', 'parallelPunchoutSpawningOutcome',
             'parallelPunchoutPostFightSpawned', 'parallelPunchoutClientFinished', 'parallelPunchoutClientFinalReport',
             'parallelPunchoutSettledSessionId', 'parallelPunchoutHasLastTerminal', 'parallelPunchoutLastTerminal',
+            'parallelPunchoutSessionCounter', 'StartHostParallelPunchout',
             'parallelPunchoutTerminalRetryAt', 'parallelPunchoutLastStatus', 'parallelWaitingLabel',
             'minigameView', 'minigameResultLabel', 'minigameResultTimer', 'minigameTerminalOutcome',
             'minigameTerminalWinner', 'minigameTerminalKeys', 'minigameTerminalRewards', 'minigameSequence',
@@ -171,14 +216,15 @@ try {
             'SampleLocalParallelProgress', 'SendClientParallelProgress'
         )
         $oxMembers = Get-Members (Join-Path $caseSrc 'EtgMultiplayerNpcOxSources.cs') 'EtgMultiplayerPlugin' @(
-            'PendingNpcOxDrop', 'NpcOxOwner',
+            'NpcOxPendingDropTimeoutSeconds', 'PendingNpcOxDrop', 'NpcOxOwner',
             'npcOxOwners', 'npcOxLocal', 'npcOxArmDrop', 'npcOxBalloonDrop',
             'npcOxCarrierBalloon', 'npcOxShownCarrier', 'npcOxSendTimer', 'npcOxAwaitingSnapshot', 'npcOxAllocating',
             'NpcOxDeathPostfix', 'ResolvePendingNpcOxDrops', 'AssignNpcOxCarriers',
             'ShowNpcOxSources', 'ObserveNpcOxSourceLoss', 'AcceptNpcOxReport', 'NpcOxTileset'
         )
         $gunslingMembers = Get-Members (Join-Path $caseSrc 'EtgMultiplayerNpcGunslingTaskRecovery.cs') 'EtgMultiplayerPlugin' @(
-            'NpcGunslingPhase', 'NpcGunslingTask', 'RestoreNpcGunslingGround'
+            'NpcGunslingPhase', 'NpcGunslingTask', 'RestoreNpcGunslingGround', 'NpcGunslingGroundTimeoutSeconds', 'NpcGunslingGroundRetrySeconds',
+            'npcGunslingTasks', 'TickNpcGunslingGroundRecovery', 'AbandonNpcGunslingGround'
         )
         $recoveryMembers = Get-Members (Join-Path $caseSrc 'EtgMultiplayerRecoveryState.cs') 'EtgMultiplayerPlugin' @(
             'RequireRecovery'

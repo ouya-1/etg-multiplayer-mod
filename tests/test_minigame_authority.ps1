@@ -35,6 +35,7 @@ $runtimeSources = $sources + (@(
     'src\EtgMultiplayerCompatPickups.cs',
     'src\EtgMultiplayerCompatCatalogHello.cs',
     'src\EtgMultiplayerCompatWireMap.cs',
+    'src\EtgMultiplayerGroundDropPosition.cs',
     'src\EtgMultiplayerMinigameAuthority.cs'
 ) | ForEach-Object { Join-Path $project $_ })
 # Bind the actual per-plugin field; the CLR fixture supplies native objects, not a lookup implementation.

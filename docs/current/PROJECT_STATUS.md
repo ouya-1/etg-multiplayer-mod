@@ -1,6 +1,6 @@
 # 当前项目状态
 
-12/03 三人[三审与票表](three-player-review-20261204.md)：#2135–#2146 已登记，本地候选未推、未实机。[场景](recovery-scenes-2135.md) · [金币与 512 缺口](coin-pickup-review-20261111.md)。
+12/04 [三人复检 R1–R5、Medium](three-player-review-20261204.md)：`31da71f3` → `fix/3p-review-followups-r2`；仅离线验证，未合并、推送、部署或实机。#2135–#2146 旧验收保留。
 
 [`v0.388.9`](RELEASE-v0.388.9.md) 已发布：Tag `0ddb6212`，C388/wire255/ABI5。H1–H4 已合，18/18 核心与34/34专项通过；[六层双端实机](../../build/real-play-h1h4-floorprog6-20261204-090920)通过，未永久部署。`#2129`–`#2132` 基线缺口保持开放；发行记录保完整细节。
 

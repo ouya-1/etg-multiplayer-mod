@@ -922,6 +922,7 @@ namespace EtgMultiplayer
             if (ClientRecoveryBlocked || CheckpointLocalBlocked) ProtectForRecovery();
             else ReleaseRecoveryProtection();
             if (clientHostResumeRequired) return;
+            TickNpcGunslingGroundRecovery();
             if (GunSoulWorldRecoveryReady) TickGunSoulRecoveryWorld();
             if (clientRecoveryRequired)
             {

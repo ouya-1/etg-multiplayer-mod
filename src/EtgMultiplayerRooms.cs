@@ -1213,7 +1213,10 @@ namespace EtgMultiplayer
         {
             ClearNpcOxSources();
             foreach (NpcGunslingTask task in npcGunslingTasks)
+            {
+                AbandonNpcGunslingGround(task, "floor-cleared");
                 if (task.king != null) NpcGunslingFsmDestroyed(task.king);
+            }
             npcGunslingTasks.Clear();
             localNpcGunslingTarget = null;
             challengeSnapshotSequence = receivedChallengeSnapshot = 0;

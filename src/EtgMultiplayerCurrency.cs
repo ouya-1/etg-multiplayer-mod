@@ -43,7 +43,7 @@ namespace EtgMultiplayer
     //                            5 RejectedGone (final: the host has no such coin; #239 R2)
     //   MsgCoinGrant    host->all    run  : branch 16B | commitSeq u64 | cumulative i64 | coinId u32 | contentHash u32 | amount u16 | collectorSlot u8 | sourceEventId u64 | ordinal u32 | terminalRevision u32 (65B)
     //   MsgCoinGrantAck client->host run  : branch 16B | commitSeq u64 | durableCommit u64 | durableEarned i64 | walletRevision u32 | state u8 (51B)
-    //   MsgCoinAdopt    host->client floor: token u32 | coinId u32 | revision u32 (22B; coinId 0 = explicit rejection)
+    //   MsgCoinAdopt    host->client floor: token u32 | coinId u32 | revision u32 (22B; coinId 0: revision=0 permanent rejection, revision=1 recoverable backoff)
     //   MsgCoinRemove   host->all    floor: coinId u32 | reason u8 | revision u32 (15B)
     //   MsgCoinLedger   host->all    run  : branch 16B | commitSeq u64 | cumulative i64 | contentHash u32 | coinId u32 | amount u16 | collectorSlot u8 | sourceEventId u64 | ordinal u32 (61B)
     //   MsgCoinBaseline host->all    run  : branch 16B | commitSeq u64 | cumulative i64 | cutRevision u32 | terminalCount u16 | [coinId u32, revision u32, state u8] | coinCount u16 | [coinId u32, pickupId u16, amount u16, x f32, y f32, revision u32, sourceEventId u64, ordinal u32, floor u16]
@@ -406,6 +406,8 @@ namespace EtgMultiplayer
         private long coinSpawnsObserved;
 
         private long coinObserveEntryLog;
+        // Counts replica creation failures, coin-id exhaustion, and worldCoins/terminal capacity holds;
+        // this includes recoverable announce backoff, not only missing coin sources.
         private long coinSourceMisses;
         private long coinCollectRejects;
         private long coinAnnounceDuplicates;
