@@ -552,10 +552,11 @@ namespace EtgMultiplayer
             // #8/#23: Never let Client locally run Chest.DoMimicTransformation (prevents spawning an
             // exiled phantom Mimic on Client when TryReplayMajorHitPoints replays damage).
             if (plugin.IsClient) return false;
-            // On Host, authoritatively publish EnvironmentBroken for this chest so Clients destroy the
-            // exact matching Chest + minimap icon instead of guessing by proximity.
+            // On Host, authoritatively publish EnvironmentChestMimicTransformed (12) for this chest so
+            // Clients destroy the exact matching Chest + minimap icon without borrowing EnvironmentBroken.
             if (__instance != null)
             {
+                plugin.FreezeEnvironmentId(EnvironmentChest, __instance);
                 int id = EnvironmentId(EnvironmentChest, __instance);
                 if (id > 0 && !plugin.IsChestCarrySourceTerminal(id))
                 {
@@ -570,7 +571,7 @@ namespace EtgMultiplayer
                     if (state.revision == 0) state.revision = 1;
                     state.destroyed = true;
                     state.truthChest = false;
-                    plugin.PublishEnvironmentState(state, EnvironmentBroken);
+                    plugin.PublishEnvironmentState(state, EnvironmentChestMimicTransformed);
                 }
             }
             return true;

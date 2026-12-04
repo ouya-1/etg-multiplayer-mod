@@ -53,9 +53,6 @@ namespace EtgMultiplayer
             foreach (Chest candidate in StaticReferenceManager.AllChests)
             {
                 if (candidate == null || EnvironmentId(EnvironmentChest, candidate) != id) continue;
-                Vector2 actual = candidate.transform.position;
-                if (Math.Abs(actual.x - position.x) > 1f / 32f
-                    || Math.Abs(actual.y - position.y) > 1f / 32f) continue;
                 if (found != null) return null;
                 found = candidate;
             }

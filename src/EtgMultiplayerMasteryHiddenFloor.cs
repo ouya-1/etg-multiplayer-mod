@@ -4366,10 +4366,36 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool ClientBlockPedestalMimicPrefix()
+        private static bool ClientBlockPedestalMimicPrefix(RewardPedestal __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return false;
+            if (__instance != null && !IsNpcPersonalReward(__instance) && !plugin.IsReplicaOrConvertedPedestal(__instance))
+            {
+                plugin.FreezeEnvironmentId(EnvironmentPedestal, __instance);
+                int id = EnvironmentId(EnvironmentPedestal, __instance);
+                if (id > 0)
+                {
+                    EnvironmentState state;
+                    if (!plugin.environmentStates.TryGetValue(id, out state))
+                    {
+                        state = new EnvironmentState { id = id, kind = EnvironmentPedestal,
+                            position = __instance.transform.position };
+                        plugin.environmentStates[id] = state;
+                    }
+                    state.kind = EnvironmentPedestal;
+                    state.revision++;
+                    if (state.revision == 0) state.revision = 1;
+                    state.destroyed = true;
+                    state.coopChest = false;
+                    state.chestRevival = false;
+                    state.truthChest = false;
+                    state.bossRewardChest = null;
+                    plugin.PublishEnvironmentState(state, EnvironmentBroken);
+                }
+            }
+            return true;
         }
 
         private static void HostPedestalMimicFlagPostfix()
@@ -5064,85 +5090,7 @@ namespace EtgMultiplayer
                         StaticReferenceManager.AllEnemies.Remove(st.actor);
                 }
                 catch (Exception) { }
-                RemoveClientMimicChestAt(st.actor, st.wireId);
             }
-        }
-
-        private readonly HashSet<int> cleanedClientMimicIds = new HashSet<int>();
-        private const string PedestalMimicGuid = "796a7ed4ad804984859088fc91672c7f";
-
-        private void RemoveClientMimicChestAt(AIActor mimic, int wireId = -1)
-        {
-            if (!GameManager.HasInstance || GameManager.Instance.Dungeon == null || cleanedClientMimicIds.Contains(wireId)) return;
-            if (mimic != null && mimic.GetComponent<WallMimicController>() != null) return;
-            ClientMimicSource source;
-            if (!pendingClientMimicSources.TryGetValue(wireId, out source)) return;
-            if (ClientMimicSourceCompleted(source))
-            {
-                cleanedClientMimicIds.Add(wireId);
-                pendingClientMimicSources.Remove(wireId);
-                return;
-            }
-            RoomHandler room = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(source.cell);
-            if (room == null) return;
-            System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> interactables = room.GetRoomInteractables();
-            if (interactables == null) return;
-            if (!source.pedestal)
-            {
-                Chest best = null;
-                for (int i = 0; i < interactables.Count; i++)
-                {
-                    Chest c = interactables[i] as Chest;
-                    if (c == null || c.pickedUp || c.IsOpen || c.IsBroken) continue;
-                    if (c.MimicGuid != source.guid || ((Vector2)c.transform.position).ToIntVector2(VectorConversions.Floor) != source.cell) continue;
-                    if (best != null) return;
-                    best = c;
-                }
-                if (best != null)
-                {
-                    int sourceId = EnvironmentId(EnvironmentChest, best);
-                    if (TryReplayChestMimicTransformed(sourceId, best.transform.position))
-                    {
-                        cleanedClientMimicIds.Add(wireId);
-                        pendingClientMimicSources.Remove(wireId);
-                    }
-                }
-                return;
-            }
-            RewardPedestal bestPedestal = null;
-            for (int i = 0; i < interactables.Count; i++)
-            {
-                RewardPedestal p = interactables[i] as RewardPedestal;
-                if (p == null || p.pickedUp) continue;
-                if (p.MimicGuid != source.guid || ((Vector2)p.transform.position).ToIntVector2(VectorConversions.Floor) != source.cell) continue;
-                if (bestPedestal != null) return;
-                bestPedestal = p;
-            }
-            if (bestPedestal == null) return;
-            try
-            {
-                if (bestPedestal.specRigidbody != null && bestPedestal.specRigidbody.PrimaryPixelCollider != null
-                    && GameManager.Instance.Dungeon.data != null)
-                {
-                    IntVector2 bl = bestPedestal.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
-                    IntVector2 tr = bestPedestal.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
-                    for (int x = bl.x; x <= tr.x; x++)
-                        for (int y = bl.y; y <= tr.y; y++)
-                            if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
-                                GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
-                }
-            }
-            catch (Exception) { }
-            try
-            {
-                bestPedestal.pickedUp = true;
-                room.DeregisterInteractable(bestPedestal);
-                UnityEngine.Object.Destroy(bestPedestal.gameObject);
-                completedMimicPedestalCells.Add(source.cell);
-                cleanedClientMimicIds.Add(wireId);
-                pendingClientMimicSources.Remove(wireId);
-            }
-            catch (Exception) { }
         }
 
         private bool ClientHitCallbackAckSeen(uint sequence)

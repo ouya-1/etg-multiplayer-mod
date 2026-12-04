@@ -47,6 +47,9 @@ namespace EtgMultiplayer
         // range, so columns resolve via a dedicated FindObjectsOfType scan (like
         // FindTrap). The cracked intermediate state uses its own status, below.
         private const byte EnvironmentColumn = 12;
+        private const byte EnvironmentPedestal = 24;
+        private readonly HashSet<int> completedMimicChestSources = new HashSet<int>();
+        private readonly HashSet<int> completedMimicPedestalSources = new HashSet<int>();
         // Host->client-only status for the "cracked but standing" state; it exceeds
         // EnvironmentTriggered, so HandleEnvironmentState explicitly admits
         // (kind==Column && status==ColumnCracked).
@@ -733,7 +736,9 @@ namespace EtgMultiplayer
                     int attempts;
                     if ((IsColumnTerminalStatus(kind, status)
                             || (status == EnvironmentBroken && kind == EnvironmentChest)
-                            || (kind == EnvironmentChest && (status == EnvironmentChestCarried || (packet[27] & 12) != 0)))
+                            || (kind == EnvironmentChest && (status == EnvironmentChestCarried
+                                || status == EnvironmentChestMimicTransformed || (packet[27] & 12) != 0))
+                            || (kind == EnvironmentPedestal && status == EnvironmentBroken))
                         && pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)
                         && attempts >= EnvironmentReplayMaxAttempts)
                     {
@@ -2222,7 +2227,8 @@ namespace EtgMultiplayer
                 if (kickable > 0) return kickable;
             }
             if (kind == EnvironmentTableSpawn) return TableId(component as FlippableCover);
-            if (kind == EnvironmentMinor || kind == EnvironmentMajor || kind == EnvironmentObject || kind == EnvironmentChest)
+            if (kind == EnvironmentMinor || kind == EnvironmentMajor || kind == EnvironmentObject
+                || kind == EnvironmentChest || kind == EnvironmentPedestal)
             {
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin != null)
@@ -2249,9 +2255,20 @@ namespace EtgMultiplayer
         }
 
         // 冻结（**只在列表重建时**调用）：已登记的不覆盖 —— 那才是"冻结"的意义。
+        private bool IsReplicaOrConvertedPedestal(RewardPedestal pedestal)
+        {
+            if (pedestal == null) return false;
+            if (convertedBossPedestals.Contains(pedestal.GetInstanceID())) return true;
+            for (int i = 0; i < replicaPedestals.Count; i++)
+                if (ReferenceEquals(replicaPedestals[i], pedestal)) return true;
+            return false;
+        }
+
         private void FreezeEnvironmentId(byte kind, Component component)
         {
             if (component == null || component.transform == null) return;
+            if (IsNpcPersonalReward(component)) return;
+            if (kind == EnvironmentPedestal && IsReplicaOrConvertedPedestal(component as RewardPedestal)) return;
             int instance = component.GetInstanceID();
             if (environmentFrozenIdByInstance.ContainsKey(instance)) return;
             if (environmentFrozenIdByInstance.Count >= EnvironmentFrozenIdCapacity)
@@ -4255,7 +4272,55 @@ namespace EtgMultiplayer
                 chest.DeregisterChestOnMinimap();
                 UnityEngine.Object.Destroy(chest.gameObject);
                 completedMimicChestSources.Add(id);
-                completedMimicChestCells.Add(position.ToIntVector2(VectorConversions.Floor));
+            }
+            catch (Exception) { return false; }
+            return true;
+        }
+
+        private RewardPedestal FindNativeRewardPedestal(int id)
+        {
+            if (id <= 0) return null;
+            RewardPedestal[] all = UnityEngine.Object.FindObjectsOfType<RewardPedestal>();
+            RewardPedestal found = null;
+            for (int i = 0; i < all.Length; i++)
+            {
+                RewardPedestal candidate = all[i];
+                if (candidate == null || candidate.pickedUp || IsNpcPersonalReward(candidate)
+                    || IsReplicaOrConvertedPedestal(candidate)) continue;
+                if (EnvironmentId(EnvironmentPedestal, candidate) != id) continue;
+                if (found != null) return null;
+                found = candidate;
+            }
+            return found;
+        }
+
+        private bool TryReplayPedestalMimicTransformed(int id, Vector2 position)
+        {
+            if (completedMimicPedestalSources.Contains(id)) return true;
+            RewardPedestal pedestal = FindNativeRewardPedestal(id);
+            if (pedestal == null) return false;
+            try
+            {
+                if (pedestal.specRigidbody != null && pedestal.specRigidbody.PrimaryPixelCollider != null
+                    && GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null)
+                {
+                    IntVector2 bl = pedestal.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                    IntVector2 tr = pedestal.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                    for (int x = bl.x; x <= tr.x; x++)
+                        for (int y = bl.y; y <= tr.y; y++)
+                            if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
+                                GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                pedestal.pickedUp = true;
+                RoomHandler room = pedestal.transform.position.GetAbsoluteRoom();
+                if (room != null && room.IsRegistered(pedestal)) room.DeregisterInteractable(pedestal);
+                UnityEngine.Object.Destroy(pedestal.gameObject);
+                completedMimicPedestalSources.Add(id);
             }
             catch (Exception) { return false; }
             return true;
@@ -5264,10 +5329,15 @@ namespace EtgMultiplayer
             if (id <= 0 || revision == 0 || packet[27] > (kind == EnvironmentChest ? 15 : 3)
                 || (status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked)
                     && !(kind == EnvironmentChest && (status == EnvironmentChestCarried
-                        || status == EnvironmentTruthChestUnsealed || IsChestFuseStatus(status))))
-                || kind < EnvironmentMinor || kind > EnvironmentColumn
+                        || status == EnvironmentTruthChestUnsealed || IsChestFuseStatus(status)
+                        || status == EnvironmentChestMimicTransformed)))
+                || (kind != EnvironmentPedestal && (kind < EnvironmentMinor || kind > EnvironmentColumn))
                 || (kind == EnvironmentColumn && status != EnvironmentColumnCracked && status != EnvironmentBroken)
                 || (kind == EnvironmentDragunBridge && status != EnvironmentTriggered)) return;
+            if (kind == EnvironmentChest && status == EnvironmentChestMimicTransformed
+                && (packet[EnvironmentFlipDirectionOffset] != 0 || (packet[27] & 4) != 0)) return;
+            if (kind == EnvironmentPedestal
+                && (status != EnvironmentBroken || packet[EnvironmentFlipDirectionOffset] != 0 || packet[27] != 0)) return;
             if (kind == EnvironmentChest && status == EnvironmentChestCarried
                 && (packet[EnvironmentFlipDirectionOffset] > MaxPeers || BitConverter.ToUInt32(packet, 32) == 0u)) return;
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
@@ -5283,16 +5353,19 @@ namespace EtgMultiplayer
             {
                 bool affected = kind == EnvironmentMajor || kind == EnvironmentMinor || kind == EnvironmentObject
                     || kind == EnvironmentColumn
+                    || (kind == EnvironmentPedestal && status == EnvironmentBroken)
                     || kind == EnvironmentChest && (hasBirth || status == EnvironmentOpened
                         || status == EnvironmentChestCarried || (packet[27] & 4) != 0
-                        || status == EnvironmentBroken || status == EnvironmentChestFuseExploded);
+                        || status == EnvironmentBroken || status == EnvironmentChestFuseExploded
+                        || status == EnvironmentChestMimicTransformed);
                 if (!affected) return;
                 if (old != null && (old.kind != kind || unchecked((int)(revision - old.revision)) <= 0)) return;
                 DeferEnvironmentReplay(id, packet);
                 environmentStates[id] = new EnvironmentState {
                     id = id, kind = kind, revision = revision, position = position,
                     hitPoints = hitPoints,
-                    destroyed = status == EnvironmentBroken || (kind == EnvironmentChest && status == EnvironmentChestFuseExploded),
+                    destroyed = status == EnvironmentBroken
+                        || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                     lastStatus = status,
                     terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
                     coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0,
@@ -5357,7 +5430,8 @@ namespace EtgMultiplayer
             }
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
                 position = position, hitPoints = hitPoints,
-                destroyed = status == EnvironmentBroken || (kind == EnvironmentChest && status == EnvironmentChestFuseExploded),
+                destroyed = status == EnvironmentBroken
+                    || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                 lastStatus = status,
                 terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
                 coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0,
@@ -5461,9 +5535,11 @@ namespace EtgMultiplayer
                 return TryReplayTruthChestUnseal(id);
             if (kind == EnvironmentChest && IsChestFuseStatus(packet[24]))
                 return TryReplayChestFuse(id, position, packet[24]);
-            if (kind == EnvironmentChest && packet[24] == EnvironmentBroken && (packet[27] & 4) != 0) return true;
-            if (kind == EnvironmentChest && packet[24] == EnvironmentBroken && (packet[27] & 4) == 0)
+            if (kind == EnvironmentChest && packet[24] == EnvironmentBroken) return true;
+            if (kind == EnvironmentChest && packet[24] == EnvironmentChestMimicTransformed)
                 return TryReplayChestMimicTransformed(id, position);
+            if (kind == EnvironmentPedestal && packet[24] == EnvironmentBroken)
+                return TryReplayPedestalMimicTransformed(id, position);
             if (kind == EnvironmentTrap)
             {
                 float lookupRefreshAt = trapIndexRefreshAt;
@@ -5810,6 +5886,14 @@ namespace EtgMultiplayer
             foreach (MajorBreakable item in majorList) FreezeEnvironmentId(EnvironmentMajor, item);
             foreach (BreakableObject item in breakableList) FreezeEnvironmentId(EnvironmentObject, item);
             foreach (FlippableCover item in tableList) TableId(item);
+            if (StaticReferenceManager.AllChests != null)
+            {
+                for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
+                    FreezeEnvironmentId(EnvironmentChest, StaticReferenceManager.AllChests[i]);
+            }
+            RewardPedestal[] pedestals = UnityEngine.Object.FindObjectsOfType<RewardPedestal>();
+            for (int i = 0; i < pedestals.Length; i++)
+                FreezeEnvironmentId(EnvironmentPedestal, pedestals[i]);
             environmentIndexMissingUntil.Clear();
             for (byte kind = EnvironmentMinor; kind <= EnvironmentTableSpawn; kind++)
             {
@@ -6584,6 +6668,8 @@ namespace EtgMultiplayer
             coopChestTransforms.Clear();
             // 冻结 id 属于"这一层那些对象"：换层后实例全换，冻结表必须跟着换（否则新对象会继承旧 id）。
             environmentFrozenIdByInstance.Clear();
+            completedMimicChestSources.Clear();
+            completedMimicPedestalSources.Clear();
             environmentMissLoggedIds.Clear();
             environmentIndexMissingUntil.Clear();
             minorList.Clear();
