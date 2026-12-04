@@ -4,6 +4,11 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
+## 2026-12-04 v0.389.0正式发行
+
+- 覆盖自 `v0.388.9` 起按依赖顺序以 merge commit 合入的 7 个 PR：**PR #2155**（第一轮审查修复 B1–B4/H2/H3/M1/M5 及 `boss_boarding_ownership` 夹具同步）、**PR #2156**（第二轮审查修复 R1–R5）、**PR #2157**（机制 B `DeferredRewardLedger`）、**PR #2158**（机制 C 阶段 1 金币通告队列/每帧预算/HOL 唤醒）、**PR #2159**（协议兼容代 **388 → 389** 与版本 `0.388.9 → 0.389.0`，不向后兼容旧客户端）、**PR #2160**（机制 A Channel A 拟态清壳）、**PR #2161**（机制 C 阶段 2 38B 滑动水位与 `RemovePeerAndRetire` 收口），兼容代 **389 / wire255**，tag `v0.389.0` 固定 `25596be66a0ce93d7ce5ade03be16cf041ae1d61`。[发布说明（大白话版）](RELEASE-v0.389.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.388.9/EtG-Multiplayer-v0.388.9-full-20261204.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,023,616` B，SHA256 `62E059B7E6332F271E57DB54B92480CD18A2850BEBD5C9BF1292E0BA55B67EE8`）；全部 7 个 PR 均通过 18 套核心离线回归 **18/18**，专项测试（`test_deferred_reward_ledger` 26/0、`test_minigame_authority` 113+137、`test_gunsling_deferred_drop` 13 controls、`test_coin_announce_c1` 14/0、`test_coin_announce_2136` 39/0、`test_cross_session_coin_reset` 11/0、`test_three_player_mimics` ALL PASSED、`test_version_badge` 42/0）全部通过；**未执行实机联机验证**；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=36` 上传 asset 82（`EtG-Multiplayer-v0.389.0.zip`，`3,035,700` B，SHA256 `D2A2AABB0D5D6E33772B4B18799C8C2B5DAE22A9EBEE88BF7D0A0D0DC3183D3B`）与 asset 83（`EtG-Multiplayer-v0.389.0-full-20261204.zip`，`3,631,474` B，SHA256 `C1ACC384BD0005F8412C749995A640F1F030B0AED87820A50845224F77F1CD8A`），下载回读复验 SHA256 逐字节一致且 `Verify` 460/460 通过，`draft=false`、`prerelease=false`，并已核对 `README.md` 首页三条链接与 Gitea 回读完全一致。
 ## 2026-12-04 v0.388.9正式发行
 
 - 覆盖自 `v0.388.8` 起合入的 **PR #2125**（`#2123` Batch H1）、**PR #2126**（`#2124` Batch H2）、**PR #2134**（`#2127` Batch H3）、**PR #2133**（`#2128` Batch H4）与 `fcd751c2`（跨批测试桩对齐），兼容代 **388 / wire255**，tag `v0.388.9` 固定 `0ddb62120e56a67c8ce59ebc34c928a689cb5709`。[发布说明（大白话版）](RELEASE-v0.388.9.md)。
