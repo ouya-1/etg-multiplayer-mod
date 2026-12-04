@@ -33,10 +33,12 @@ $members = [ordered]@{
     'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate', 'PersonalLootTemplateCapacity', 'personalLootTemplates',
         'personalRewardRolls', 'personalLootSequence', 'personalBossLootCreated', 'personalWorldLootCreated',
         'personalLootTemplateDrops', 'personalLootBackfilled', 'RollPersonalRewardState', 'RolledForAnySlot',
-        'RollRewardPickupId', 'RegisterPersonalWorldLoot', 'MaterializePersonalLoot', 'BackfillPersonalLootForLateJoins')
+        'RollRewardPickupId', 'RegisterPersonalWorldLoot', 'MaterializePersonalLoot', 'BackfillPersonalLootForLateJoins',
+        '?personalSlotSeenPickups', '?CollectPersonalSlotOwnedIds', '?IsPendingPersonalLoot')
     'EtgMultiplayerPickupState.cs' = @('PickupState', 'MaxPickupStateBytes', 'PickupStateMinimum', 'PassivePickedThisRun',
         'ActivePickedThisRun', 'applyingPickupState', 'EquipmentKind', 'CapturePickupState', 'CapturePickupStateCore',
-        'EncodePickupState', 'DecodePickupState', 'ReconstructMergedVolley', 'ApplyPickupState')
+        'EncodePickupState', 'DecodePickupState', 'ReconstructMergedVolley', 'ApplyPickupState',
+        '?PickupStateEncodedSize', '?TryMetronomeLayout', '?TryMetronomeGun', '?EncodePickupStateCore', '?DecodePickupStateCore')
     'EtgMultiplayerPickups.cs' = @('NetPickup', 'netPickupsById', 'netPickupsByObject', 'retiredPickupObjects',
         'RegisterOwnedHostPickup', 'TrackPickup', 'CreateOwnedSharedPickup')
     'EtgMultiplayerSharing.cs' = @('publishedPickupIds', 'pickupSharesCommitted', 'ShowPublishedPickup', 'CommitPickupSharing')
@@ -50,8 +52,10 @@ $extracted = @()
 foreach ($entry in $members.GetEnumerator()) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product $entry.Key))
     foreach ($name in $entry.Value) {
-        [void]$projection.AppendLine((Member $tree $name))
-        $extracted += $entry.Key + ':' + $name
+        $memberName = $name.TrimStart('?')
+        if ($name.StartsWith('?') -and $tree.ToString() -cnotmatch "\b$memberName\b") { continue }
+        [void]$projection.AppendLine((Member $tree $memberName))
+        $extracted += $entry.Key + ':' + $memberName
     }
 }
 [void]$projection.AppendLine('}}')
@@ -71,10 +75,13 @@ Write-Output "OUTPUT=$root"
 [void](New-Item -ItemType Directory -Path $root)
 $outputOwner = (Get-Acl -LiteralPath $root).Owner
 $generated = @((Join-Path $root 'product.cs'), (Join-Path $root 'native.cs'), (Join-Path $root 'PersonalLootAcquisitionTests.exe'))
+$rulesPath = Join-Path $root 'PersonalLootDedupRules.cs'
+if ($extracted -contains 'EtgMultiplayerWorldLoot.cs:personalSlotSeenPickups') { $generated += $rulesPath }
 $result = [ordered]@{status='INCOMPLETE'; source=$source; sourceRevision=$SourceRevision; productMembers=$extracted;
     nativeMethods=@('PassiveItem.Pickup', 'PlayerController.AcquirePassiveItem'); nativeUnityExecution=$false;
     boundaries=@('Unity objects and spawn factory', 'database and empty fallback loot table', 'publication transport',
-        'stats calculation and audiovisual effects', 'hook installation', 'claim/removal protocol', 'other rainbow menu options', 'pedestals');
+        'stats and encounter tracking', 'ground classification and available capacity', 'ordinary rooms',
+        'hook installation', 'claim/removal protocol', 'other rainbow menu options', 'pedestals');
     compileExit=$null; testExit=$null; summary=$null; failedChecks=@(); error=$null; cleanup='NOT_ATTEMPTED'}
 try {
     [IO.File]::WriteAllText($generated[0], $projection.ToString(), [Text.UTF8Encoding]::new($false))
@@ -82,7 +89,12 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/target:exe',
         "/out:$($generated[2])", '/reference:System.dll', '/reference:System.Core.dll',
-        $generated[0], $generated[1], (Join-Path $PSScriptRoot 'PersonalLootAcquisitionTests.cs'))
+        $generated[0], $generated[1], (Join-Path $PSScriptRoot 'PersonalLootAcquisitionTests.cs'),
+        (Join-Path $PSScriptRoot 'PersonalLootFixtureContent.cs'), (Join-Path $PSScriptRoot 'PickupFixtureWireMap.cs'))
+    if ($generated -contains $rulesPath) {
+        [IO.File]::WriteAllText($rulesPath, (Read-Product 'EtgMultiplayerPersonalLootDedupRules.cs'), [Text.UTF8Encoding]::new($false))
+        $arguments += $rulesPath
+    }
     $output = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
     $result.compileExit = $LASTEXITCODE
     $output | Set-Content -LiteralPath (Join-Path $root 'compile.log') -Encoding utf8NoBOM

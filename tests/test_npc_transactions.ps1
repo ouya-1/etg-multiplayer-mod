@@ -97,7 +97,7 @@ $paths = @('src/NpcTradeLedger.cs','src/NpcTradeWire.cs','src/EtgMultiplayerNpcT
     'src/EtgMultiplayerPickupAcquisition.cs','src/EtgMultiplayerPickups.cs','src/EtgMultiplayerPickupState.cs',
     'src/EtgMultiplayerNpcRewardOrigin.cs','src/EtgMultiplayerNpcHostJournal.cs','src/EtgMultiplayerNpcCheckpoint.cs',
     'src/EtgMultiplayerNpcGunPayment.cs',
-    'tests/NpcTradeLedgerTests.cs','tests/NpcTradeAdapterTests.cs','tests/test_npc_transactions.ps1')
+    'tests/NpcTradeLedgerTests.cs','tests/NpcTradeAdapterTests.cs','tests/PickupFixtureWireMap.cs','tests/test_npc_transactions.ps1')
 if ($Suite -eq 'ResultRegressions') { $paths += 'tests/NpcTransactionResultRegressions.cs' }
 
 function Input-Text([string]$name) { ([IO.File]::ReadAllText((Join-Path $fixture "inputs/$name"))).Replace("`r`n","`n") }
@@ -125,8 +125,9 @@ function Run-Case([string]$name,[string]$coreText,[string]$wireText,[string]$ada
     $adapterText|Set-Content -LiteralPath $sourcePath -Encoding utf8NoBOM
     $exe=Join-Path $dir 'test.exe'
     $test=Join-Path $fixture $(if($isAdapter){'inputs/NpcTradeAdapterTests.cs'}else{'inputs/NpcTradeLedgerTests.cs'})
-    $sources=@($corePath,$wirePath,$test);if($isAdapter){$sources+=$sourcePath}
+    $sources=@($corePath,$wirePath,$test);if($isAdapter){$sources+=@($sourcePath,(Join-Path $fixture 'inputs/PickupFixtureWireMap.cs'))}
     $cscArgs=@('-nologo','-noconfig','-utf8output','-codepage:65001','-r:System.dll','-r:System.Core.dll','-langversion:5','-target:exe','-optimize+',"-out:$exe")
+    if ($isAdapter -and $usesDeferredReceive) { $cscArgs += '-define:NPC_DEFERRED_RECEIVE_FIXTURE' }
     if ($name -eq 'regressions') {
         $sources += Join-Path $fixture 'inputs/NpcTransactionResultRegressions.cs'
         $cscArgs += '-main:NpcTransactionResultRegressionMain'
@@ -221,6 +222,10 @@ try {
             'private bool TryAcquireSharedEquipment(','private static void RecordPickupGun(','public static void PickupGunInserted(')
         'EtgMultiplayerPickupState.cs'=@('private static void ReconstructMergedVolley(')
         'EtgMultiplayerPickups.cs'=@('public static bool EquipmentPickupPrefix(')
+    }
+    $usesDeferredReceive = (Input-Text 'EtgMultiplayerNpcTradeNetwork.cs').Contains('private void ProcessReceivedNpcTradeRequest(')
+    if ($usesDeferredReceive) {
+        $members['EtgMultiplayerNpcTradeNetwork.cs'] += @('private void ProcessReceivedNpcTradeRequest(', 'private void ProcessReceivedNpcTradeReply(')
     }
     foreach($file in $members.Keys){foreach($signature in $members[$file]){$adapter+=Member $file $signature}}
     if ((Input-Text 'EtgMultiplayerNpcRewardOrigin.cs').Contains('private sealed class NpcRewardOrigin')) {

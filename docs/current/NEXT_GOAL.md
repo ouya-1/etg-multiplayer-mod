@@ -9,7 +9,7 @@
 - 每批必须记录 C#5 编译、发行 18/18、受影响抽取与逐缺陷负控、热路径分配/Cecil 结果、全部失败和契约变更。推送两张开放 PR 后暂停，等待用户 Review 确认。
 - H3/H4 保持未启动；之后仍需单批 Review 与双端实机复测。当前未用 WINDOW、未启动游戏。
 
-本分支结果见 [H1 修复台账](review-h1-20261203.md)。已接受结果和历史失败见 [PROJECT_STATUS](PROJECT_STATUS.md)，历史原件按 Git 提交查阅。
+两批结果分别见 [H1 修复台账](review-h1-20261203.md) 与 [H2 修复台账](review-h2-20261203.md)。已接受结果和历史失败见 [PROJECT_STATUS](PROJECT_STATUS.md)，历史原件按 Git 提交查阅。
 
 ## 既有后续队列
 

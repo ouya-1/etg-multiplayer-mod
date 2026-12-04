@@ -328,6 +328,11 @@ namespace EtgMultiplayer
             if (type == MsgHello)
             {
                 HandleParticipantHello(data, from);
+                if (pendingInboundHandshakeAt.Count != 0
+                    && (peers.ContainsKey(from) || HasPendingLobbyRemovalForHandle(from)))
+                {
+                    pendingInboundHandshakeAt.Remove(from);
+                }
                 return;
             }
             if (type == MsgLobbyReady) { AcceptLobbyReady(data, from); return; }
@@ -1151,11 +1156,11 @@ namespace EtgMultiplayer
                 hasRosterRevision = false;
                 link = LinkState.Connecting;
                 linkError = "Host timed out; reconnecting.";
+                if (reason == "expired") HandleSteamClientPeerTimeout();
             }
             else
             {
-                if (hybridHostTransport != null && activeTransport == hybridHostTransport)
-                    hybridHostTransport.ForgetPeer(handle);
+                if (reason != "removed") CloseHostPeer(handle, reason);
                 RemoveRemotePlayer(old.assignedSlot);
                 lobbyNames.Remove(old.assignedSlot);
                 if (!sessionStarted && old.participantId != Guid.Empty) participants.Remove(old.participantId);
@@ -1165,6 +1170,14 @@ namespace EtgMultiplayer
             // 清理会把 `peers` 里的记录摘掉，之后任何"它最后发来的是什么/我们还在不在发"都无从查起。
             if (reason == "expired") DumpLinkLedger(old, reason);
             LogBoth("Connection " + reason + ": " + handle + " slot=" + old.assignedSlot);
+        }
+
+        private void CloseHostPeer(PeerHandle handle, string reason)
+        {
+            if (activeTransport == null) return;
+            DisconnectReason close = reason == "left" ? DisconnectReason.LocalClose
+                : reason == "reliable-overflow" ? DisconnectReason.ProtocolError : DisconnectReason.Timeout;
+            activeTransport.Close(handle, close);
         }
 
         // 主机侧：客户端**显式**离开（暂停菜单的 LEAVE MULTIPLAYER，或规格 B 的原生"保存并退出"）。

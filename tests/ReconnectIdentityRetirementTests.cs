@@ -30,6 +30,7 @@ namespace EtgMultiplayer
         {
             public PeerHandle handle;
             public Guid participantId;
+            public Guid incarnationId;
             public uint originBinding;
             public int assignedSlot;
             public byte claimedSlot, charIdentity;
@@ -66,6 +67,15 @@ namespace EtgMultiplayer
         private readonly HashSet<int> ghostIdentity = new HashSet<int>();
         private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<int> pendingDrillRoomEvents = new List<int>();
+        private readonly List<int> pendingEnemyHits = new List<int>();
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearGhosts() { }
+        private void ResetMidRunJoinState() { }
         private readonly List<byte[]> sent = new List<byte[]>();
         private Guid wireSessionId, participantId, admissionAttemptId;
         private uint localOriginBinding;
@@ -93,6 +103,11 @@ namespace EtgMultiplayer
         private uint LocalOriginBinding() { return localOriginBinding; }
         private SteamBackendKind SelectedSteamBackendKind() { return SteamBackendKind.Sockets; }
         private bool PersistClientRecovery() { persisted++; return true; }
+        private bool FlushRecoveryWrites() { return PersistClientRecovery(); }
+        private void ClearActiveItemSlotReceipts(int slot) { }
+        private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation) { }
+        private void ClearCompatPersistentVisualSlot(int slot) { }
+        private void ClearCompatProjectileImpactVfxSlot(int slot) { }
         private void ProtectForRecovery() { protectedCount++; }
         private void DropDeferredPacketsFrom(PeerHandle peer) { droppedDeferred++; }
         private void ResetRatMazeRecoveryBaseline() { }

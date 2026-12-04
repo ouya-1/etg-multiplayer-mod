@@ -333,6 +333,15 @@ namespace EtgMultiplayer
         private Guid admissionAttemptId;
         private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<object> pendingDrillRoomEvents = new List<object>();
+        private readonly List<object> pendingEnemyHits = new List<object>();
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearGhosts() { }
+        private void ResetMidRunJoinState() { }
         private void BeginDrillRoomReplay(Peer peer) { }
         private void SetCoopChestMode(bool value) { }
         private void ClearGhostShots(int slot)

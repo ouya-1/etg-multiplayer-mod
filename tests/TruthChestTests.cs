@@ -249,7 +249,7 @@ namespace EtgMultiplayer
             int openId = EnvironmentId(EnvironmentChest, openChest);
             openHost.ChangeCoopChest(openChest, true);
             openHost.world.Dungeon.Drain();
-            Check(openHost.OpenChestForClient(openId, new Vector2(6, 7)),
+            Check(openHost.OpenChestForClient(openId, new Vector2(6, 7)) == EnvironmentAckApplied,
                 "host Open resolves frozen truth identity despite coop displacement");
             Check(Last(openHost.broadcasts)[24] == EnvironmentOpened && (Last(openHost.broadcasts)[27] & 4) != 0
                 && openChest.nativeOpens == 1, "existing Open postfix marks truth snapshot");
@@ -384,6 +384,134 @@ namespace EtgMultiplayer
                 "disposing incomplete native transform does not pretend restoration completed");
         }
 
+        private static void TestChestKeyEscrow()
+        {
+            Time.unscaledTime = 100f;
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            Chest chest = client.AddChest("normal_chest");
+            chest.IsSealed = false;
+            var player = new PlayerController();
+            PlayerConsumables keys = player.carriedConsumables;
+            keys.KeyBullets = keys.ResourcefulRatKeys = 4;
+            int id = EnvironmentId(EnvironmentChest, chest);
+            bool allowNative = ChestKeyInteractPrefix(chest, player);
+            if (allowNative) chest.Unlock();
+            Check(!allowNative && chest.IsLocked, "paid interaction cannot call native Unlock");
+            Check(keys.KeyBullets == 3 && client.pendingEnvironmentSends.Count == 1 && client.sends.Count == 0,
+                "successful enqueue precedes one normal debit");
+            Check(!ChestKeyInteractPrefix(chest, player) && keys.KeyBullets == 3
+                && client.pendingEnvironmentSends.Count == 1, "duplicate same chest cannot queue or debit twice");
+            client.ClearPendingEnvironmentRequestsForObject(id, EnvironmentDamaged);
+            Check(client.pendingEnvironmentSends.Count == 1, "object clear keeps queued escrow");
+            client.TickEnvironmentRequests();
+            uint txn = BitConverter.ToUInt32(Last(client.sends), 12);
+            client.Receive(client.State(id, EnvironmentOpened, 1, EnvironmentChest, false));
+            Check(client.pendingEnvironmentRequests.ContainsKey(txn) && keys.KeyBullets == 3,
+                "Opened before ACK keeps sent escrow");
+            DeliverChestAck(client, txn, EnvironmentAckBusy);
+            DeliverChestAck(client, txn, EnvironmentLedgerRetryable);
+            Check(client.pendingEnvironmentRequests.ContainsKey(txn) && keys.KeyBullets == 3,
+                "Busy and invalid wire status do not settle escrow");
+            DeliverChestAck(client, txn, EnvironmentAckTerminal);
+            DeliverChestAck(client, txn, EnvironmentAckTerminal);
+            Check(keys.KeyBullets == 4 && !client.HasChestKeyEscrow(txn), "Terminal restores exactly one normal key");
+
+            Chest rat = client.AddChest("rat_chest", 8);
+            rat.ChestIdentifier = Chest.SpecialChestIdentifier.RAT;
+            rat.IsSealed = false;
+            Check(!ChestKeyInteractPrefix(rat, player) && keys.ResourcefulRatKeys == 3 && keys.KeyBullets == 4,
+                "rat lock draws only from the rat key balance");
+            client.TickEnvironmentRequests();
+            txn = BitConverter.ToUInt32(Last(client.sends), 12);
+            DeliverChestAck(client, txn, EnvironmentAckApplied);
+            DeliverChestAck(client, txn, EnvironmentAckUnknown);
+            Check(keys.ResourcefulRatKeys == 3 && !client.HasChestKeyEscrow(txn), "Applied commits rat key once");
+            ChestKeyInteractPrefix(rat, player);
+            client.TickEnvironmentRequests();
+            txn = BitConverter.ToUInt32(Last(client.sends), 12);
+            DeliverChestAck(client, txn, EnvironmentAckUnknown);
+            Check(keys.ResourcefulRatKeys == 3 && !client.HasChestKeyEscrow(txn), "Unknown refunds rat key");
+
+            ChestKeyInteractPrefix(rat, player);
+            client.TickEnvironmentRequests();
+            Time.unscaledTime = 104.99f;
+            client.TickEnvironmentRequests();
+            Check(keys.ResourcefulRatKeys == 2 && client.chestKeyEscrows.Count == 1, "retries do not release escrow early");
+            Time.unscaledTime = 105f;
+            client.TickEnvironmentRequests();
+            Check(keys.ResourcefulRatKeys == 3 && client.chestKeyEscrows.Count == 0,
+                "5s from first send refunds despite retries");
+
+            ChestKeyInteractPrefix(rat, player);
+            client.link = LinkState.Connecting;
+            client.TickEnvironmentRequests();
+            Check(keys.ResourcefulRatKeys == 3 && client.pendingEnvironmentSends.Count == 0,
+                "disconnect cancels and refunds unsent keys before dequeue");
+            client.link = LinkState.Connected;
+            ChestKeyInteractPrefix(rat, player);
+            client.chestSendBlocked = true;
+            client.TickEnvironmentRequests();
+            Check(client.pendingEnvironmentSends.Count == 1 && client.pendingEnvironmentRequests.Count == 0,
+                "refused handoff remains queued, not sent");
+            Time.unscaledTime = 110f;
+            client.TickEnvironmentRequests();
+            Check(keys.ResourcefulRatKeys == 3 && client.pendingEnvironmentSends.Count == 0,
+                "5s unsent expiry refunds without sending the stale open");
+            client.chestSendBlocked = false;
+            ChestKeyInteractPrefix(rat, player);
+            client.FxResetChestRequests();
+            Check(keys.ResourcefulRatKeys == 3 && client.pendingEnvironmentSends.Count == 0,
+                "floor clear refunds unsent key and drops its packet");
+
+            chest = client.AddChest("another_normal", 10);
+            chest.IsSealed = false;
+            byte[] filler = client.BuildEnvironmentRequestPacket(1, EnvironmentMinor, 1f, Vector2.zero, 99);
+            for (int index = 0; index < PendingEnvironmentSendsCapacity; index++) client.pendingEnvironmentSends.Add(filler);
+            Check(!ChestKeyInteractPrefix(chest, player) && keys.KeyBullets == 4 && client.chestKeyEscrows.Count == 0,
+                "full queue cannot debit a key");
+            client.pendingEnvironmentSends.Clear();
+            drillOwnsChest = true;
+            Check(!ChestKeyInteractPrefix(chest, player) && keys.KeyBullets == 4, "drill lock refuses ordinary escrow");
+            drillOwnsChest = false;
+            keys.InfiniteKeys = true;
+            Check(ChestKeyInteractPrefix(chest, player), "infinite normal keys stay on native path");
+            keys.InfiniteKeys = false;
+            chest.LockAnimator.renderer.enabled = false;
+            Check(ChestKeyInteractPrefix(chest, player), "free lock stays on native path");
+            chest.LockAnimator.renderer.enabled = true;
+            chest.IsSealed = true;
+            Check(ChestKeyInteractPrefix(chest, player), "sealed chest stays on native path");
+            chest.IsSealed = false;
+            chest.IsLockBroken = true;
+            Check(ChestKeyInteractPrefix(chest, player), "broken lock stays on native path");
+            chest.IsLockBroken = false;
+            chest.IsLocked = false;
+            Check(ChestKeyInteractPrefix(chest, player) && keys.KeyBullets == 4 && client.chestKeyEscrows.Count == 0,
+                "unlocked chest does not reserve a key");
+            chest.IsLocked = true;
+            client.TransportReady = false;
+            Check(!ChestKeyInteractPrefix(chest, player) && keys.KeyBullets == 4 && client.chestKeyEscrows.Count == 0,
+                "unavailable transport does not reserve a key");
+            client.TransportReady = true;
+            float keyOpens = GameStatsManager.Instance.keyOpens;
+            ChestKeyInteractPrefix(chest, player);
+            client.TickEnvironmentRequests();
+            txn = BitConverter.ToUInt32(Last(client.sends), 12);
+            DeliverChestAck(client, txn, EnvironmentAckApplied);
+            DeliverChestAck(client, txn, EnvironmentAckApplied);
+            Check(keys.KeyBullets == 3 && GameStatsManager.Instance.keyOpens == keyOpens + 1f,
+                "Applied commits normal key and registers one native stat");
+        }
+
+        private static void DeliverChestAck(EtgMultiplayerPlugin client, uint txn, byte status)
+        {
+            byte[] ack = new byte[EnvironmentPacketSize];
+            ack[6] = status;
+            ack[7] = ProtocolRevision;
+            BitConverter.GetBytes(txn).CopyTo(ack, 8);
+            client.HandleEnvironmentAck(ack);
+        }
+
         public static int Main()
         {
             Harmony harmony = new Harmony("etgm.truth-chest.offline");
@@ -398,6 +526,7 @@ namespace EtgMultiplayer
                 TestOpenBreakCarry();
                 TestLateEntityAndScope();
                 TestCoop();
+                TestChestKeyEscrow();
             }
             catch (Exception error)
             {

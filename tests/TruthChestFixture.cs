@@ -121,7 +121,15 @@ namespace Dungeonator
         public RoomHandler GetRoomFromPosition(IntVector2 value) { return room; }
     }
 }
-public class PlayerController : MonoBehaviour { }
+public class PlayerConsumables { public bool InfiniteKeys; public int KeyBullets, ResourcefulRatKeys; }
+public class PlayerController : MonoBehaviour { public PlayerConsumables carriedConsumables = new PlayerConsumables(); }
+public enum TrackedStats { CHESTS_UNLOCKED_WITH_KEY_BULLETS }
+public sealed class GameStatsManager
+{
+    public static GameStatsManager Instance = new GameStatsManager();
+    public float keyOpens;
+    public void RegisterStatChange(TrackedStats stat, float amount) { keyOpens += amount; }
+}
 public class GameManager
 {
     public static GameManager Instance;
@@ -299,6 +307,17 @@ namespace EtgMultiplayer
         { throw new NotSupportedException("Personal NPC acknowledgement is outside the Truth fixture."); }
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, hosting = true, IsClient, TransportReady = true, HasManualPeer = true;
+        private enum LinkState { Connected, Connecting }
+        private LinkState link = LinkState.Connected;
+        private bool chestSendBlocked;
+        private bool TrySendChestKeyRequest(byte[] packet)
+        {
+            if (chestSendBlocked) return false;
+            SendWorldPacket(packet, manualPeer);
+            return true;
+        }
+        private static bool drillOwnsChest;
+        private static bool DrillChestInteractPrefix(Chest chest) { return !drillOwnsChest; }
         private bool replayingEnvironment, replayingTrap, replayingCoopChestBreak, coopChestMode;
         private uint sessionEpoch = 1;
         private int hostFloorCounter = 1, myFloor = 1;
@@ -333,8 +352,8 @@ namespace EtgMultiplayer
         private static int TableId(FlippableCover table) { throw new NotSupportedException(); }
         private bool IsEnvironmentDirection(byte value) { return value <= 3; }
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { return false; }
-        private void ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { throw new NotSupportedException(); }
-        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }
+        private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { throw new NotSupportedException(); }
+        private byte ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }
         private byte ApplyFireplaceRequest(byte[] packet, int slot, bool wait) { throw new NotSupportedException(); }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new NotSupportedException(); }
         private byte ApplyTorchRequest(TorchEvent value) { throw new NotSupportedException(); }

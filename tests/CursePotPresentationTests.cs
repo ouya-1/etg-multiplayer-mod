@@ -273,6 +273,9 @@ namespace EtgMultiplayer
         private void EnvironmentLogThrottled(string category, string message) { }
         private void CaptureKickableBreak(MinorBreakable minor) { modeledKickableBreakCalls++; }
         private void SendWorldPacket(byte[] packet, PeerHandle target) { modeledNetwork.Send(this, target, packet); }
+        private void SettleChestKey(uint txn, byte status) { }
+        private bool HasChestKeyEscrow(uint txn) { return false; }
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
         private void BroadcastWorldPacket(byte[] packet)
         {
             foreach (Peer peer in peers.Values) modeledNetwork.Send(this, peer.handle, packet);

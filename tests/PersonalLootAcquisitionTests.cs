@@ -83,10 +83,11 @@ namespace UnityEngine
 }
 namespace Dungeonator
 {
-    public class Dungeon { public static bool IsGenerating; public int BossMasteryTokenItemId = 501; }
+    public class Dungeon { public static bool IsGenerating; public int BossMasteryTokenItemId = 501; public object data; }
     public class RoomHandler
     {
         public static readonly List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>();
+        public readonly List<RoomHandler> connectedRooms = new List<RoomHandler>();
         public bool IsRegistered(IPlayerInteractable item) { return unassignedInteractableObjects.Contains(item); }
         public void RegisterInteractable(IPlayerInteractable item) { unassignedInteractableObjects.Add(item); }
         public void DeregisterInteractable(IPlayerInteractable item) { unassignedInteractableObjects.Remove(item); }
@@ -105,6 +106,7 @@ public class PickupObject : Component, IPlayerInteractable
     public enum ItemQuality { EXCLUDED = -100, SPECIAL = -50, COMMON = 0, D, C, B, A, S }
     public int PickupObjectId, nativePickupCalls;
     public ItemQuality quality;
+    public ContentSource contentSource;
     public bool HasBeenStatProcessed, HasProcessedStatMods, IgnoredByRat, ClearIgnoredByRatFlagOnPickup;
     public readonly List<object> primitives = new List<object>();
     public readonly Renderer renderer = new Renderer();
@@ -147,7 +149,6 @@ public class PlayerItem : PickupObject
 }
 public class MetronomeItem : PassiveItem { }
 public class SpiceItem : PassiveItem { }
-public static class GlobalItemIds { public const int Spice = 276; }
 public class HealthPickup : PickupObject { public float healAmount; public int armorAmount; }
 public class AmmoPickup : PickupObject { public enum AmmoPickupMode { Full, Spread, Other } public AmmoPickupMode mode; }
 public class KeyBulletPickup : PickupObject { public int numberKeyBullets; }
@@ -277,6 +278,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Guid> slots = new Dictionary<int, Guid>();
         private readonly Dictionary<int, object> pickupOutcomes = new Dictionary<int, object>();
         private readonly Dictionary<int, object> pendingLocalDrops = new Dictionary<int, object>();
+        private readonly CompatPickupWireMap pickupWireMap = null;
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private Guid ParticipantForSlot(int slot) { Guid owner; return slots.TryGetValue(slot, out owner) ? owner : Guid.Empty; }
         private string ParticipantSlots() { return "fixture slots"; }
@@ -284,6 +286,19 @@ namespace EtgMultiplayer
         private void PublishPickupDefinition(NetPickup entry) { definitions++; }
         private static void AlignSharedPickup(NetPickup entry) { }
         private static void DetachPickupInteraction(PickupObject pickup) { }
+        private static bool IsOwnedOrNonGroundPickup(PickupObject pickup)
+        {
+            return pickup == null || !pickup.gameObject.activeInHierarchy
+                || GameManager.Instance.PrimaryPlayer.passiveItems.Contains(pickup as PassiveItem);
+        }
+        private bool HasHostPickupCapacity() { return true; }
+        private static bool IsSecretRoom(RoomHandler room) { return false; }
+        private static bool IsOpenedSecretRoom(RoomHandler room) { return false; }
+        private void RecordClientSecretRoomSpawn(Vector2 position, int pickupId) { throw new NotSupportedException(); }
+        private void CleanupClientSecretRoomPrePlacedDuplicates(Vector2 position, int pickupId, PickupObject pickup)
+        { throw new NotSupportedException(); }
+        private void DestroyGroundPickup(PickupObject pickup, string reason) { UnityEngine.Object.Destroy(pickup.gameObject); }
+        private static void MarkAcquiredEquipmentEncountered(PickupObject pickup) { }
         private void EnsurePedestalView(NetPickup entry) { throw new NotSupportedException(); }
         private bool TryPersonalPedestalPosition(PersonalLootTemplate template, out Vector2 position) { throw new NotSupportedException(); }
         private NetPickup CreatePedestalPickup(int id, PickupState state, Vector2 position, Guid owner, byte variant, RewardPedestal pedestal)

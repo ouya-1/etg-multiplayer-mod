@@ -1323,6 +1323,7 @@ namespace EtgMultiplayer
                 if (mine && sourceFloor > myFloor) return;
                 if (sourceFloor < myFloor) mine = false;
             }
+            bool granted = false;
             if (mine)
             {
                 if (!LocalVitalsReady() || mySlot == 0 || localDowned || settlementPending || settlementFinalized)
@@ -1330,12 +1331,16 @@ namespace EtgMultiplayer
                     pickupOutcomeWaits++;
                     return;
                 }
-                if (!TryAcquireSharedPickup(outcome.state, outcome.localPickup, GameManager.Instance.PrimaryPlayer))
+                granted = TryAcquireSharedPickup(outcome.state, outcome.localPickup, GameManager.Instance.PrimaryPlayer);
+                if (!granted)
                 {
-                    // Retry admission or a proven receipt's state application. An unknown
-                    // native outcome stays pending without replaying native Pickup.
-                    pickupOutcomeWaits++;
-                    return;
+                    PickupAcquisition attempt;
+                    if (!pickupAcquisitions.TryGetValue(outcome.state, out attempt) || !attempt.rejected)
+                    {
+                        pickupOutcomeWaits++;
+                        return;
+                    }
+                    if (attempt.attempted) DestroyGroundPickup(outcome.localPickup, "outcome-teardown");
                 }
             }
             else
@@ -1347,7 +1352,7 @@ namespace EtgMultiplayer
             outcome.localPickup = null;
             completedPickupGrants.Add(id);
             pickupAcquisitions.Remove(outcome.state);
-            LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + mine + " floor=" + myFloor);
+            LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + granted + " floor=" + myFloor);
             pendingRecoveryPickupAcks.Add(id);
             MarkClientRecoveryDirty();
         }

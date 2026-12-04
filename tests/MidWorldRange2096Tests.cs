@@ -91,6 +91,23 @@ public static class MidWorldRange2096Tests
             .CreateDelegate<Func<byte[], bool>>();
     }
 
+    private static IEnumerable<byte[]> CustomChests(byte revision)
+    {
+        yield return Packet(0x7D, revision, 43, 8, 1, 12, 1, 24, 1, 25, 22, 26, 3,
+            40, 'a', 41, ':', 42, 'b');
+        yield return Packet(0x7D, revision, 51, 8, 1, 12, 1, 24, 1, 25, 23, 26, 3,
+            28, 1, 32, 1, 36, 1, 48, 'a', 49, ':', 50, 'b');
+    }
+
+    private static void CheckCustom(Func<byte[], bool> full, Range range, MethodInfo decode, byte revision,
+        byte[] packet, bool? known = null)
+    {
+        bool expected = (bool)decode.Invoke(null, new object[] { packet, revision, null });
+        bool handled = range(Pad(packet), Start, packet.Length, 0x7D, out bool valid);
+        if (!handled || valid != expected || full(packet) != expected || (known.HasValue && expected != known.Value))
+            throw new InvalidOperationException($"Custom chest length={packet.Length}: decoded={expected}, range={valid}, expected={known}");
+    }
+
     private static FieldInfo InstallOfflineNameGate(Type plugin)
     {
         object instance = RuntimeHelpers.GetUninitializedObject(plugin);
@@ -119,8 +136,6 @@ public static class MidWorldRange2096Tests
         var oldFull = Full(oldPlugin);
         var newFull = Full(plugin);
         var range = plugin.GetMethod("TryValidateMidWorldRange", Static).CreateDelegate<Range>();
-        var oldRange = oldPlugin.GetMethod("TryValidatePacketShape", Static).CreateDelegate<Range>();
-        var world = oldPlugin.GetMethod("IsWorldPayload", Static).CreateDelegate<Func<byte, bool>>();
         byte revision = (byte)baseline.GetType("EtgMultiplayer.WireProtocol", true).GetField("Revision", Static).GetRawConstantValue();
         byte[] name = Packet(0x82, revision, 8);
         Check(oldFull, newFull, range, name, 0x82, false);
@@ -129,6 +144,42 @@ public static class MidWorldRange2096Tests
         {
             var validOpcodes = new SortedSet<byte>();
             int count = 0, parity = 0;
+            int customChecks = 0;
+            foreach (byte[] sample in CustomChests(revision))
+            {
+                string wire = sample[25] == 22 ? "CompatCustomChestWire" : "CompatChestReconnectWire";
+                MethodInfo decode = candidate.GetType("EtgMultiplayer." + wire, true).GetMethod("TryDecodeHeader", Static);
+                CheckCustom(newFull, range, decode, revision, sample, true);
+                for (int length = 8; length < sample.Length; length++)
+                {
+                    CheckCustom(newFull, range, decode, revision, sample.AsSpan(0, length).ToArray(), false);
+                    customChecks++;
+                }
+                var extended = new byte[sample.Length + 1];
+                sample.CopyTo(extended, 0);
+                CheckCustom(newFull, range, decode, revision, extended, false);
+                foreach (byte value in new byte[] { 0, 1, 0x7F, 0x80, 0xFF })
+                {
+                    for (int index = 0; index < sample.Length; index++)
+                    {
+                        if (index == 25 || index == 4) continue;
+                        var changed = (byte[])sample.Clone();
+                        changed[index] = value;
+                        CheckCustom(newFull, range, decode, revision, changed);
+                        customChecks++;
+                    }
+                }
+                int header = sample[25] == 22 ? 40 : 48;
+                foreach (string invalidKey in new[] { ":ab", "ab:", "a::", "a b", "journal:a" })
+                {
+                    var changed = new byte[header + invalidKey.Length];
+                    Array.Copy(sample, changed, header);
+                    changed[26] = (byte)invalidKey.Length;
+                    for (int index = 0; index < invalidKey.Length; index++) changed[header + index] = (byte)invalidKey[index];
+                    CheckCustom(newFull, range, decode, revision, changed, false);
+                    customChecks++;
+                }
+            }
             foreach (byte[] sample in Samples(revision))
             {
                 byte opcode = sample[4];
@@ -160,8 +211,8 @@ public static class MidWorldRange2096Tests
             {
                 byte opcode = (byte)code;
                 var header = Packet(opcode, revision, 8);
-                bool expected = code >= 0x70 && code <= 0x9F && world(opcode)
-                    && !oldRange(header, 0, header.Length, opcode, out _);
+                bool expected = Array.IndexOf(new byte[] { 0x71, 0x72, 0x79, 0x7B, 0x7C, 0x7D, 0x7F, 0x82,
+                    0x86, 0x8B, 0x90, 0x91, 0x92, 0x93, 0x96, 0x97, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F }, opcode) >= 0;
                 bool handled = range(header, 0, header.Length, opcode, out bool valid);
                 if (expected != handled || expected != validOpcodes.Contains(opcode) || (!handled && valid))
                     throw new InvalidOperationException($"Opcode coverage mismatch: {opcode:X2}");
@@ -181,9 +232,20 @@ public static class MidWorldRange2096Tests
                 calls += iterations;
                 if (bytes != 0) throw new InvalidOperationException($"Unexpected allocation: {opcode:X2} {bytes} bytes");
             }
+            foreach (byte[] sample in CustomChests(revision))
+            {
+                byte[] backing = Pad(sample);
+                long start = GC.GetAllocatedBytesForCurrentThread();
+                for (int iteration = 0; iteration < iterations; iteration++)
+                    if (!range(backing, Start, sample.Length, 0x7D, out bool valid) || !valid)
+                        throw new InvalidOperationException("Custom chest allocation sample rejected");
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+                if (bytes != 0) throw new InvalidOperationException($"Custom chest allocated {bytes} bytes");
+                calls += iterations;
+            }
             var scratch = plugin.GetNestedType("CompletePacketScratch", BindingFlags.NonPublic)?.GetField("buffers", Static);
             if (scratch?.GetValue(null) != null) throw new InvalidOperationException("Legacy packet scratch touched");
-            Console.WriteLine($"MID-WORLD-RANGE opcodes={validOpcodes.Count} acceptedSamples={count} parity={parity} calls={calls} allocatedBytes=0 scratch=unused");
+            Console.WriteLine($"MID-WORLD-RANGE opcodes={validOpcodes.Count} acceptedSamples={count} parity={parity} customChecks={customChecks} calls={calls} allocatedBytes=0 scratch=unused");
         }
         finally
         {

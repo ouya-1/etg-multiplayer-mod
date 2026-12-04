@@ -130,6 +130,10 @@ namespace EtgMultiplayer
         private void BeginGunSoulWorldRecovery() { throw new NotSupportedException("This fixture has no Gun Soul recovery."); }
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ClearSuperhotClock() { }
         private void ClearGhosts() { }
         private void ClearRemotePlayers() { remotePlayers.Clear(); }

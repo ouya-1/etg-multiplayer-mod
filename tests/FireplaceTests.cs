@@ -11,14 +11,35 @@ namespace UnityEngine
     {
         public float x, y;
         public Vector2(float a, float b) { x = a; y = b; }
+        public static Vector2 zero { get { return new Vector2(); } }
         public static explicit operator Vector3(Vector2 p) { return new Vector3 { x = p.x, y = p.y }; }
+        public static explicit operator Vector2(Vector3 p) { return new Vector2(p.x, p.y); }
     }
     public struct Vector3 { public float x, y, z; }
     public class GameObject { public bool activeSelf = true, activeInHierarchy = true; }
     public class Transform { public Vector3 position; }
     public class Component { public GameObject gameObject = new GameObject(); public Transform transform = new Transform(); }
     public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static float Min(float first, float second) { return Math.Min(first, second); }
+        public static float Max(float first, float second) { return Math.Max(first, second); }
+    }
 }
+public sealed class MinorBreakable : Component
+{
+    public int breaks;
+    public bool IsBroken;
+    public void Break() { breaks++; IsBroken = true; }
+}
+public sealed class MajorBreakable : Component
+{
+    public float HitPoints;
+    public bool IsDestroyed;
+    public void ApplyDamage(float damage, Vector2 direction, bool enemy, bool explosion, bool force)
+    { throw new NotSupportedException(); }
+}
+public sealed class BreakableObject : Component { public void Break() { throw new NotSupportedException(); } }
 namespace Dungeonator
 {
     public sealed class Dungeon { public DungeonData data = new DungeonData(); }
@@ -122,7 +143,8 @@ namespace EtgMultiplayer
         private bool logThrows;
         private readonly System.Diagnostics.Stopwatch profileClock = System.Diagnostics.Stopwatch.StartNew();
         private uint sessionEpoch = 1;
-        private int hostFloorCounter = 1, genericApplies, positionReads;
+        private int hostFloorCounter = 1, genericApplies, positionReads, environmentActorSlot;
+        private float environmentActorExpiresAt;
         private struct PeerHandle { }
         private sealed class Peer
         {
@@ -147,10 +169,33 @@ namespace EtgMultiplayer
         private byte ApplyHangingInteractionRequest(byte[] packet, int slot) { throw OutsideFireplace("hanging"); }
         private bool TryApplyQueuedEnvironmentTrapRequest(PendingEnvironmentRequest request, EnvironmentTransactionLedger ledger)
         { throw OutsideFireplace("generic trap"); }
-        private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw new Exception("fireplace entered generic terminal lookup"); }
-        private void ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { throw new Exception("wrong terminal dispatcher"); }
         private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied) { acknowledgements.Add(status); }
-        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source) { genericApplies++; }
+        private sealed class EnvironmentState
+        {
+            public int id;
+            public byte kind, lastStatus;
+            public Vector2 position;
+            public bool destroyed;
+            public uint revision;
+        }
+        private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
+        private readonly Dictionary<int, Component> environmentIndex = new Dictionary<int, Component>();
+        private readonly Dictionary<int, float> environmentIndexMissingUntil = new Dictionary<int, float>();
+        private long environmentNoWorkMissingCache, environmentUnknownReplies, environmentTerminalReplies,
+            environmentResolveBusyReplies;
+        private MinorBreakable lateMinor;
+        private bool IsChestCarrySourceTerminal(int id) { throw OutsideFireplace("chest terminal"); }
+        private byte OpenChestForClient(int id, Vector2 position) { throw OutsideFireplace("chest open"); }
+        private byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source)
+        { throw OutsideFireplace("table flip"); }
+        private void PublishEnvironmentState(EnvironmentState state, byte status) { }
+        private void LogBoth(string text) { }
+        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source)
+        {
+            genericApplies++;
+            if (lateMinor == null) RecordEnvironmentMiss(id);
+            return lateMinor;
+        }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new Exception("wrong kickable dispatcher"); }
         private byte ApplyTruthChestRequest(int id)
         { throw new NotSupportedException("Truth chest requests are outside the fireplace fixture."); }
@@ -488,8 +533,71 @@ namespace EtgMultiplayer
             Time.unscaledTime = 0f;
         }
 
+        private static void GenericLedgerRetry()
+        {
+            Time.unscaledTime = 10f;
+            FireplaceController fire;
+            SecretRoomManager door;
+            var host = Setup(false, out fire, out door);
+            var peer = new Peer();
+            byte[] request = Request(1);
+            request[24] = EnvironmentDamaged;
+            request[25] = EnvironmentMinor;
+            BitConverter.GetBytes(1f).CopyTo(request, 28);
+            host.HandleEnvironmentRequest(request, peer);
+            host.HandleEnvironmentRequest(request, peer);
+            Check(host.pendingHostEnvironmentCount == 1 && peer.environmentInFlight == 1
+                && host.acknowledgements.Count == 1 && host.acknowledgements[0] == EnvironmentAckBusy,
+                "generic in-flight duplicate cannot requeue");
+            host.TickHostEnvironmentRequests();
+            Check(host.genericApplies == 1 && host.pendingHostEnvironmentCount == 0 && peer.environmentInFlight == 0
+                && host.acknowledgements.Count == 2 && host.acknowledgements[1] == EnvironmentAckBusy
+                && peer.environmentLedger.StatusOf(1) == EnvironmentLedgerRetryable,
+                "generic miss returns wire Busy and stores only internal Retryable");
+
+            int id = BitConverter.ToInt32(request, 8);
+            Check(host.environmentIndexMissingUntil[id] == 10.5f, "index miss is cached for exactly 0.5s");
+            host.lateMinor = new MinorBreakable();
+            Time.unscaledTime = 10.49f;
+            host.HandleEnvironmentRequest(request, peer);
+            Check(host.genericApplies == 1 && host.pendingHostEnvironmentCount == 0 && host.environmentNoWorkMissingCache == 1
+                && host.acknowledgements[2] == EnvironmentAckBusy && peer.environmentLedger.StatusOf(1) == EnvironmentLedgerRetryable,
+                "cached miss does not queue another lookup or settle the serial");
+            Time.unscaledTime = 10.5f;
+            host.HandleEnvironmentRequest(request, peer);
+            Check(host.pendingHostEnvironmentCount == 1 && peer.environmentInFlight == 1 && host.genericApplies == 1
+                && peer.environmentLedger.StatusOf(1) == EnvironmentAckBusy && host.acknowledgements.Count == 3,
+                "same retryable serial requeues after lookup can resolve it");
+            host.HandleEnvironmentRequest(request, peer);
+            Check(host.pendingHostEnvironmentCount == 1, "readmitted generic transaction is in flight again");
+            host.TickHostEnvironmentRequests();
+            host.HandleEnvironmentRequest(request, peer);
+            Check(host.genericApplies == 2 && host.lateMinor.breaks == 1
+                && host.pendingHostEnvironmentCount == 0 && peer.environmentInFlight == 0
+                && host.acknowledgements[host.acknowledgements.Count - 1] == EnvironmentAckApplied
+                && peer.environmentLedger.StatusOf(1) == EnvironmentAckApplied,
+                "actual success is committed and replayed without native re-execution");
+
+            request = Request(1);
+            BitConverter.GetBytes(2u).CopyTo(request, 12);
+            request[24] = EnvironmentDamaged;
+            request[25] = EnvironmentMinor;
+            BitConverter.GetBytes(1f).CopyTo(request, 28);
+            host.HandleEnvironmentRequest(request, peer);
+            host.TickHostEnvironmentRequests();
+            host.HandleEnvironmentRequest(request, peer);
+            Check(host.genericApplies == 3 && host.lateMinor.breaks == 1 && host.pendingHostEnvironmentCount == 0
+                && peer.environmentLedger.StatusOf(2) == EnvironmentAckTerminal
+                && host.acknowledgements[host.acknowledgements.Count - 1] == EnvironmentAckTerminal,
+                "actual terminal response remains Terminal on duplicate");
+            Check(host.acknowledgements.TrueForAll(status => status <= EnvironmentAckBusy),
+                "retryable marker never appears in ACKs");
+            Time.unscaledTime = 0f;
+        }
+
         private static void QueueTests()
         {
+            GenericLedgerRetry();
             FireplaceController fire;
             SecretRoomManager door;
             var p = Setup(false, out fire, out door);

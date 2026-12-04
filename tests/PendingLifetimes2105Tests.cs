@@ -278,6 +278,34 @@ namespace EtgMultiplayer
                 && heartHalfHearts[mySlot] == 0 && !NativeWithdrawForTest(), "floor clear removes debt, packets, and old credit together");
         }
 
+        private void HeartColdSlotRecovery()
+        {
+            Time.unscaledTime = 0f;
+            heartHalfHearts[mySlot] = 2;
+            heartSlotRevisions[mySlot] = 10;
+            RequestHeartWithdraw();
+            uint txn = heartLastNativeWithdrawTxn;
+            byte[] request = pendingHeartRequests[txn].packet;
+            Time.unscaledTime = HeartRequestTotalTimeout;
+            HeartStorageRetryPending();
+            int sent = heartRequestsSent.Count;
+            HandleHeartStoragePacket(EtgMultiplayerHeartStorageWire.BuildStorageSlot(ProtocolRevision, 11u, 2, 2));
+            HandleHeartStoragePacket(EtgMultiplayerHeartStorageWire.BuildStorageSlot(ProtocolRevision, 9u, mySlot, 2));
+            Check(heartRequestsSent.Count == sent && coldHeartWithdrawals.ContainsKey(txn)
+                && heartWithdrawalDebt[mySlot] == 1, "other-slot and stale state cannot thaw or settle cold withdrawal");
+            HandleHeartStoragePacket(EtgMultiplayerHeartStorageWire.BuildStorageSlot(ProtocolRevision, 10u, mySlot, 2));
+            Check(heartRequestsSent.Count == sent + 1 && ReferenceEquals(heartRequestsSent[sent], request)
+                && coldHeartWithdrawals.ContainsKey(txn) && heartWithdrawalDebt[mySlot] == 1,
+                "current own-slot update replays the exact cold transaction without releasing debt");
+            for (int index = 0; index < 40; index++)
+                HandleHeartStoragePacket(EtgMultiplayerHeartStorageWire.BuildStorageSlot(ProtocolRevision, 12u, mySlot, 2));
+            Check(heartRequestsSent.Count == sent + HeartColdRecoveryAttempts && heartWithdrawalDebt[mySlot] == 1,
+                "same-time slot updates have bounded attempts and never refund unresolved debt");
+            HandleHeartStoragePacket(EtgMultiplayerHeartStorageWire.BuildStorageSlot(ProtocolRevision, 12u, mySlot, 1, txn));
+            Check(coldHeartWithdrawals.Count == 0 && heartWithdrawalDebt[mySlot] == 0,
+                "matching transaction ACK settles own-slot cold recovery");
+        }
+
         private ClientReflectionPending Report(ProjectileReflectionDeliveryRoute route, float now, Projectile projectile = null)
         {
             PruneClientReflectionReports(now, true);
@@ -353,6 +381,7 @@ namespace EtgMultiplayer
             new EtgMultiplayerPlugin().ContactAndSettlement();
             new EtgMultiplayerPlugin().HeartExpiry(true);
             new EtgMultiplayerPlugin().HeartExpiry(false);
+            new EtgMultiplayerPlugin().HeartColdSlotRecovery();
             new EtgMultiplayerPlugin().ReflectionExpiry();
             new EtgMultiplayerPlugin().EnemyQueue();
             Console.WriteLine("PENDING_LIFETIMES_2105 PASS checks=" + checks + " groups=door,contact,heart,reflection,birth");

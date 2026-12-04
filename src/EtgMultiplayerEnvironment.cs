@@ -119,6 +119,20 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<uint, ClientEnvironmentRequest> pendingEnvironmentRequests =
             new Dictionary<uint, ClientEnvironmentRequest>();
+        private struct ChestKeyEscrow
+        {
+            public int id;
+            public PlayerConsumables payer;
+            public bool ratKey;
+            public float queuedAt;
+
+            public void Refund()
+            {
+                if (ratKey) payer.ResourcefulRatKeys++;
+                else payer.KeyBullets++;
+            }
+        }
+        private readonly Dictionary<uint, ChestKeyEscrow> chestKeyEscrows = new Dictionary<uint, ChestKeyEscrow>();
         private uint environmentRequestCounter;
         // The request deadline is anchored to the first send and never moves:
         // retries get their own schedule so a host that never answers still
@@ -359,6 +373,7 @@ namespace EtgMultiplayer
         private const byte EnvironmentAckTerminal = 2;
         private const byte EnvironmentAckUnknown = 3;
         private const byte EnvironmentAckBusy = 4;
+        private const byte EnvironmentLedgerRetryable = 5;
         private int environmentScansThisFrame;
         private int environmentMaintenanceStage = -1;
         private long environmentScanBudgetHits;
@@ -445,18 +460,7 @@ namespace EtgMultiplayer
                             RejectCrestOffering(transaction);
                         continue;
                     }
-                    if ((request.packet[25] == FireplaceWire.EnvironmentKind
-                        || request.packet[25] == KickableWire.EnvironmentKind
-                        || request.packet[25] == TorchWire.EnvironmentKind
-                        || request.packet[25] == DemonFaceWaterWire.EnvironmentKind
-                        || request.packet[25] == NpcBlocknerWire.EnvironmentKind
-                        || request.packet[25] == BigShotgunEnvironmentKind
-                        || request.packet[25] == CrestDoorWire.EnvironmentKind
-                        || request.packet[25] == RatTrapdoorWire.EnvironmentKind
-                        || request.packet[24] == EnvironmentHangingRequest
-                        || request.packet[24] == EnvironmentTrapRequest
-                        || request.personalVariant != null
-                        || request.packet[24] == EnvironmentTruthChestUnsealed) && queue.connection != null)
+                    if (queue.connection != null)
                         queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
                     SendEnvironmentAck(request.source, EnvironmentAckUnknown, request.txn,
                         BitConverter.ToInt32(request.packet, 8), 0f);
@@ -583,7 +587,12 @@ namespace EtgMultiplayer
                         continue;
                     }
                 }
-                else ApplyEnvironmentRequest(request.packet, request.slot, request.txn, request.source);
+                else
+                {
+                    byte answer = ApplyEnvironmentRequest(request.packet, request.slot, request.txn, request.source);
+                    queue.connection.environmentLedger.Update(request.txn,
+                        answer == EnvironmentAckBusy ? EnvironmentLedgerRetryable : answer);
+                }
                 // The native Break()/damage is 5-8ms and runs here, not in the pump:
                 // it belongs to the receive-path budget the gate reads.
                 PerfDeferredWork(ProfileSeconds(profileClock.ElapsedTicks - deferredStart) * 1000.0,
@@ -1135,6 +1144,8 @@ namespace EtgMultiplayer
                 harmony.Patch(tableFlocking, prefix: new HarmonyMethod(hooks.GetMethod("TableFlockingPrefix")),
                     finalizer: new HarmonyMethod(hooks.GetMethod("TableFlockingFinalizer")));
             InstallTableRageHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(Chest), "Interact", new Type[] { typeof(PlayerController) }),
+                prefix: new HarmonyMethod(hooks, "ChestKeyInteractPrefix"));
             MethodInfo chestOpen = AccessTools.Method(typeof(Chest), "Open",
                 new Type[] { typeof(PlayerController) });
             if (chestOpen != null)
@@ -2656,12 +2667,10 @@ namespace EtgMultiplayer
             // "busy" *without* registering the transaction, so the client's
             // retry can still be admitted later (review P1-05 / plan 7.2).
             EnvironmentTransactionLedger ledger = connection.environmentLedger;
-            // First deliveries may be reordered within 64 serials. Known retries
-            // and unknown ids outside that window keep the original ACK path.
-            if (!ledger.IsNew(txn) && (ledger.Contains(txn)
-                || unchecked(ledger.Highest - txn) >= EnvironmentTransactionLedger.RecentCapacity))
+            byte known = ledger.StatusOf(txn);
+            if (known != EnvironmentLedgerRetryable && (known != TransactionLedger.Unknown
+                || !ledger.IsNew(txn) && unchecked(ledger.Highest - txn) >= EnvironmentTransactionLedger.RecentCapacity))
             {
-                byte known = ledger.StatusOf(txn);
                 if (known != TransactionLedger.Unknown)
                 {
                     environmentRequestDuplicates++;
@@ -2688,7 +2697,8 @@ namespace EtgMultiplayer
                 && EnvironmentRequestAnswersWithoutWork(id, kind))
             {
                 environmentTerminalAtAdmission++;
-                ReplyEnvironmentTerminalState(id, txn, connection.handle);
+                byte answer = ReplyEnvironmentTerminalState(id, txn, connection.handle);
+                if (answer != EnvironmentAckBusy) ledger.Update(txn, answer);
                 return;
             }
             if (pendingHostEnvironmentCount >= PendingHostRequestCapacity
@@ -2700,9 +2710,7 @@ namespace EtgMultiplayer
             }
             environmentRequestsDeferred++;
             connection.environmentInFlight++;
-            ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest || blockner || bigShotgun || crest || ratTrapdoor || hanging
-                || status == EnvironmentTrapRequest
-                ? EnvironmentAckBusy : EnvironmentAckApplied);
+            ledger.Admit(txn, EnvironmentAckBusy);
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;
             pending.demonFaceWater = water;
@@ -2778,7 +2786,7 @@ namespace EtgMultiplayer
         // publishes the authoritative flip to every peer through the contract that already carries table
         // state.  No direction is invented: the requester's own trigger resolved it, and a requester that
         // is not at the table it names is refused instead of being trusted.
-        private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source)
+        private byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source)
         {
             byte direction = packet[EnvironmentFlipDirectionOffset];
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
@@ -2787,8 +2795,7 @@ namespace EtgMultiplayer
             {
                 // The object is not (or no longer) in this world: answer with the terminal state so the
                 // requester's retry loop stops instead of timing out.
-                ReplyEnvironmentTerminalState(id, txn, source);
-                return;
+                return ReplyEnvironmentTerminalState(id, txn, source);
             }
             Peer remote;
             if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
@@ -2796,14 +2803,14 @@ namespace EtgMultiplayer
             {
                 environmentFlipRejects++;
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
-                return;
+                return EnvironmentAckUnknown;
             }
             if (table.IsFlipped)
             {
                 // Already flipped here (a duplicate, or the authority decided it first): the requester is
                 // answered, never flipped twice.
                 SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
-                return;
+                return EnvironmentAckApplied;
             }
             try
             {
@@ -2818,8 +2825,14 @@ namespace EtgMultiplayer
                 LogBoth("Environment flip request applied: id=" + id + " slot=" + slot + " direction="
                     + direction + " at " + table.transform.position);
             }
-            catch (Exception error) { LogBoth("Environment flip request failed: " + error.Message); }
+            catch (Exception error)
+            {
+                LogBoth("Environment flip request failed: " + error.Message);
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return EnvironmentAckUnknown;
+            }
             SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return EnvironmentAckApplied;
         }
 
         private bool TryApplyQueuedEnvironmentTrapRequest(PendingEnvironmentRequest request, EnvironmentTransactionLedger ledger)
@@ -3838,7 +3851,7 @@ namespace EtgMultiplayer
         // through the native path.  The postfix hooks then publish the new
         // authoritative HP or destroyed state to everyone, and the transaction
         // ACK tells the requesting client exactly which request was answered.
-        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source)
+        private byte ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source)
         {
             int id = BitConverter.ToInt32(packet, 8);
             byte kind = packet[25];
@@ -3850,24 +3863,22 @@ namespace EtgMultiplayer
             environmentActorSlot = slot;
             environmentActorExpiresAt = Time.unscaledTime + 4f;
             if (packet[24] == EnvironmentFlipRequest)
-            {
-                ApplyEnvironmentFlipRequest(packet, id, slot, txn, source);
-                return;
-            }
+                return ApplyEnvironmentFlipRequest(packet, id, slot, txn, source);
             if (kind == EnvironmentChest)
             {
                 if (IsChestCarrySourceTerminal(id))
+                    return ReplyEnvironmentTerminalState(id, txn, source);
+                byte answer = OpenChestForClient(id, position);
+                EnvironmentState state;
+                if (answer == EnvironmentAckBusy || answer == EnvironmentAckTerminal
+                    && environmentStates.TryGetValue(id, out state)
+                    && (state.destroyed || state.lastStatus == EnvironmentOpened || state.lastStatus == EnvironmentChestCarried))
                 {
-                    ReplyEnvironmentTerminalState(id, txn, source);
-                    return;
+                    return ReplyEnvironmentTerminalState(id, txn, source);
                 }
-                if (OpenChestForClient(id, position))
-                {
-                    SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
-                    environmentRequestsApplied++;
-                }
-                else ReplyEnvironmentTerminalState(id, txn, source);
-                return;
+                SendEnvironmentAck(source, answer, txn, id, 0f);
+                if (answer == EnvironmentAckApplied) environmentRequestsApplied++;
+                return answer;
             }
             Component target = FindEnvironmentObject(id, kind, position, EnvironmentSourceHostRequest);
             if (target == null)
@@ -3876,8 +3887,7 @@ namespace EtgMultiplayer
                 // answer or the 5s deadline expires.  An already-terminal
                 // object must therefore answer immediately with its terminal
                 // state instead of leaving the requester to time out.
-                ReplyEnvironmentTerminalState(id, txn, source);
-                return;
+                return ReplyEnvironmentTerminalState(id, txn, source);
             }
             float applied = 0f;
             try
@@ -3888,7 +3898,7 @@ namespace EtgMultiplayer
                     if (major.IsDestroyed)
                     {
                         SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
-                        return;
+                        return EnvironmentAckTerminal;
                     }
                     float before = major.HitPoints;
                     Vector2 sourceDirection = new Vector2(BitConverter.ToSingle(packet, 32), BitConverter.ToSingle(packet, 36));
@@ -3903,7 +3913,7 @@ namespace EtgMultiplayer
                     if (minor.IsBroken)
                     {
                         SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
-                        return;
+                        return EnvironmentAckTerminal;
                     }
                     minor.Break();
                     applied = 1f;
@@ -3913,10 +3923,21 @@ namespace EtgMultiplayer
                     ((BreakableObject)target).Break();
                     applied = 1f;
                 }
+                else
+                {
+                    SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                    return EnvironmentAckUnknown;
+                }
             }
-            catch (Exception e) { LogBoth("Environment request failed: " + e.Message); }
+            catch (Exception e)
+            {
+                LogBoth("Environment request failed: " + e.Message);
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return EnvironmentAckUnknown;
+            }
             environmentRequestsApplied++;
             SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, applied);
+            return EnvironmentAckApplied;
         }
 
         // True when the apply path would answer this request without any native
@@ -4029,22 +4050,114 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private bool OpenChestForClient(int id, Vector2 position)
+        private byte OpenChestForClient(int id, Vector2 position)
         {
             Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
-            if (chest == null || chest.pickedUp) return false;
+            if (chest == null) return EnvironmentAckBusy;
+            if (chest.pickedUp || chest.IsOpen || chest.IsBroken || chest.IsSealed || chest.IsLockBroken)
+                return EnvironmentAckTerminal;
             GameManager gm = GameManager.Instance;
             PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
-            if (opener == null) return false;
+            if (opener == null) return EnvironmentAckUnknown;
             try
             {
-                if (chest.IsLocked && !chest.IsLockBroken)
-                    chest.Unlock();
+                if (chest.IsLocked) chest.Unlock();
                 chest.Open(opener);
+                if (!chest.pickedUp && !chest.IsGlitched) return EnvironmentAckTerminal;
                 LogBoth("Chest opened for remote participant id=" + id);
-                return chest.pickedUp || chest.IsGlitched;
+                return EnvironmentAckApplied;
             }
-            catch (Exception e) { LogBoth("Chest request failed: " + e.Message); return false; }
+            catch (Exception e) { LogBoth("Chest request failed: " + e.Message); return EnvironmentAckUnknown; }
+        }
+
+        public static bool ChestKeyInteractPrefix(Chest __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.replayingEnvironment
+                || __instance == null || NpcPersonalSource(__instance) != null) return true;
+            int id = EnvironmentId(EnvironmentChest, __instance);
+            if (plugin.IsChestCarrySourceTerminal(id)) return false;
+            foreach (ChestKeyEscrow escrow in plugin.chestKeyEscrows.Values)
+                if (escrow.id == id) return false;
+            if (!__instance.IsLocked || __instance.IsSealed || __instance.IsLockBroken) return true;
+            if (__instance.pickedUp || __instance.IsOpen || __instance.IsBroken || !DrillChestInteractPrefix(__instance))
+                return false;
+
+            PlayerConsumables payer = __0.carriedConsumables;
+            bool ratKey = __instance.ChestIdentifier == Chest.SpecialChestIdentifier.RAT;
+            if (ratKey)
+            {
+                if (payer.ResourcefulRatKeys <= 0) return true;
+            }
+            else if (payer.InfiniteKeys || __instance.LockAnimator == null || !__instance.LockAnimator.renderer.enabled
+                || payer.KeyBullets <= 0) return true;
+
+            if (id <= 0 || !plugin.ChestRequestConnectionReady
+                || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
+            Vector2 position = __instance.transform.position;
+            if (!IsFinite(position.x) || !IsFinite(position.y)) return false;
+            uint txn = ++plugin.environmentRequestCounter;
+            if (txn == 0) txn = ++plugin.environmentRequestCounter;
+            plugin.pendingEnvironmentSends.Add(plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, position, txn));
+            plugin.environmentSendsPaced++;
+            plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = payer, ratKey = ratKey,
+                queuedAt = Time.unscaledTime });
+            if (ratKey) payer.ResourcefulRatKeys--;
+            else payer.KeyBullets--;
+            return false;
+        }
+
+        private void SettleChestKey(uint txn, byte status)
+        {
+            ChestKeyEscrow escrow;
+            if (!chestKeyEscrows.TryGetValue(txn, out escrow)) return;
+            chestKeyEscrows.Remove(txn);
+            if (status != EnvironmentAckApplied) escrow.Refund();
+            else if (!escrow.ratKey) GameStatsManager.Instance.RegisterStatChange(TrackedStats.CHESTS_UNLOCKED_WITH_KEY_BULLETS, 1f);
+        }
+
+        private bool ChestRequestConnectionReady
+        {
+            get { return sessionStarted && TransportReady && HasManualPeer && link == LinkState.Connected && mySlot != 0; }
+        }
+
+        private bool HasChestKeyEscrow(uint txn)
+        {
+            return chestKeyEscrows.ContainsKey(txn);
+        }
+
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet)
+        {
+            if (packet[25] == EnvironmentChest && HasChestKeyEscrow(BitConverter.ToUInt32(packet, 12)))
+            {
+                SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+                return result == SendResult.Sent || result == SendResult.BufferConsumed;
+            }
+            SendWorldPacket(packet, manualPeer);
+            return true;
+        }
+
+        private void CancelUnsentChestKeys(float now)
+        {
+            if (chestKeyEscrows.Count == 0 || pendingEnvironmentSends.Count == 0) return;
+            bool connected = ChestRequestConnectionReady;
+            for (int index = pendingEnvironmentSends.Count - 1; index >= 0; index--)
+            {
+                byte[] packet = pendingEnvironmentSends[index];
+                if (packet[25] != EnvironmentChest) continue;
+                uint txn = BitConverter.ToUInt32(packet, 12);
+                ChestKeyEscrow escrow;
+                if (!chestKeyEscrows.TryGetValue(txn, out escrow)
+                    || connected && now < escrow.queuedAt + EnvironmentRequestTotalTimeout) continue;
+                pendingEnvironmentSends.RemoveAt(index);
+                SettleChestKey(txn, EnvironmentAckUnknown);
+            }
+        }
+
+        private void RefundChestKeyEscrows()
+        {
+            foreach (ChestKeyEscrow escrow in chestKeyEscrows.Values) escrow.Refund();
+            chestKeyEscrows.Clear();
         }
 
         public static bool ChestOpenPrefix(Chest __instance, PlayerController __0 = null)
@@ -4378,15 +4491,16 @@ namespace EtgMultiplayer
             {
                 byte[] packet = pendingEnvironmentSends[index];
                 if (onlyKind != 0 && packet[25] != onlyKind) { index++; continue; }
-                pendingEnvironmentSends.RemoveAt(index);
                 if (IsTerminalEnvironmentRequest(packet))
                 {
+                    pendingEnvironmentSends.RemoveAt(index);
                     EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dequeue id="
                         + BitConverter.ToInt32(packet, 8) + " txn=" + BitConverter.ToUInt32(packet, 12));
                     continue;
                 }
                 environmentSendTokens -= 1f;
-                SendWorldPacket(packet, manualPeer);
+                if (!TrySendQueuedEnvironmentRequest(packet)) { index++; continue; }
+                pendingEnvironmentSends.RemoveAt(index);
                 RegisterEnvironmentRequest(packet, BitConverter.ToInt32(packet, 8),
                     BitConverter.ToUInt32(packet, 12), now);
             }
@@ -4451,24 +4565,17 @@ namespace EtgMultiplayer
             pendingEnvironmentRequests[txn] = pending;
         }
 
-        // Host answer for one transaction.  Only the ACK for the transaction we
-        // sent clears it; a state update for the same object also clears any
-        // pending request for that object (an authoritative state is a stronger
-        // answer than the ACK), but a *neighbouring* object's state never does.
         private void HandleEnvironmentAck(byte[] packet)
         {
             if (!IsClient || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
             uint txn = BitConverter.ToUInt32(packet, 8);
             byte status = packet[6];
-            if (status > EnvironmentAckBusy) return;
+            if (status < EnvironmentAckApplied || status > EnvironmentAckBusy) return;
             ClientEnvironmentRequest pending;
-            if (status == EnvironmentAckBusy)
-            {
-                // Not admitted by the host: keep retrying until the deadline.
-                return;
-            }
+            if (status == EnvironmentAckBusy) return;
             if (!pendingEnvironmentRequests.TryGetValue(txn, out pending)) return;
             pendingEnvironmentRequests.Remove(txn);
+            SettleChestKey(txn, status);
             if (pending.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(txn, status);
             if (IsNpcPersonalVariantPacket(pending.packet)) CompleteNpcPersonalVariant(txn, status);
             if (status == EnvironmentAckApplied || status == EnvironmentAckTerminal)
@@ -4489,6 +4596,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
+                    && !HasChestKeyEscrow(request.Key)
                     && (status == 0 || request.Value.packet[24] == status))
                 {
                     if (answered == null) answered = new List<uint>();
@@ -4500,6 +4608,7 @@ namespace EtgMultiplayer
                 byte[] packet = pendingEnvironmentSends[i];
                 if (BitConverter.ToInt32(packet, 8) == id
                     && packet[25] != BigShotgunEnvironmentKind
+                    && !HasChestKeyEscrow(BitConverter.ToUInt32(packet, 12))
                     && (status != 0 ? packet[24] == status : IsTerminalEnvironmentRequest(packet)))
                 {
                     pendingEnvironmentSends.RemoveAt(i);
@@ -4928,9 +5037,10 @@ namespace EtgMultiplayer
         private void TickEnvironmentRequests(byte onlyKind = 0)
         {
             if (!IsClient) return;
+            float now = Time.unscaledTime;
+            if (onlyKind == 0) CancelUnsentChestKeys(now);
             TickEnvironmentSends(onlyKind);
             List<uint> expired = null;
-            float now = Time.unscaledTime;
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> entry in pendingEnvironmentRequests)
             {
                 ClientEnvironmentRequest request = entry.Value;
@@ -4961,6 +5071,7 @@ namespace EtgMultiplayer
             {
                 ClientEnvironmentRequest request = pendingEnvironmentRequests[expired[i]];
                 pendingEnvironmentRequests.Remove(expired[i]);
+                SettleChestKey(request.txn, 0);
                 if (request.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(request.txn, 0);
                 if (IsNpcPersonalVariantPacket(request.packet)) CompleteNpcPersonalVariant(request.txn, 0);
                 // A request that ran out of time is a failure, not a success:
@@ -6193,7 +6304,11 @@ namespace EtgMultiplayer
         {
             TickNpcBlockner();
             TickNpcTutorial();
-            if (!sessionStarted || !EnvironmentSceneReady()) return;
+            if (!sessionStarted || !EnvironmentSceneReady())
+            {
+                if (chestKeyEscrows.Count != 0) CancelUnsentChestKeys(Time.unscaledTime);
+                return;
+            }
             environmentReplaysThisFrame = 1;
             TickRatMaze(dt);
             TickRatBossRooms(dt);
@@ -6387,6 +6502,7 @@ namespace EtgMultiplayer
             tablePendingPushRevisions.Clear();
             tableFlipSentAt.Clear();
             ClearColumnState();
+            RefundChestKeyEscrows();
             pendingEnvironmentRequests.Clear();
             // Review P1-02: the deferred host queue and the queued client
             // replays are part of the world generation too; a request admitted

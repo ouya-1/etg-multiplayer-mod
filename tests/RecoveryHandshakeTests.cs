@@ -11,6 +11,13 @@ namespace UnityEngine
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public float sqrMagnitude { get { return x * x + y * y; } }
     }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 zero { get { return new Vector3(); } }
+        public object GetAbsoluteRoom() { return null; }
+    }
     public static class Time
     {
         public static float unscaledTime = 10f, unscaledDeltaTime = 0.02f;
@@ -24,27 +31,39 @@ public sealed class HealthHaver
     public bool IsDead { get { return health <= 0f; } }
     public void ForceSetCurrentHealth(float value) { writes++; health = value; }
 }
+public sealed class Transform { public Vector3 position; }
 public sealed class PlayerController
 {
+    public Transform transform = new Transform();
     public object inventory = new object(), carriedConsumables = new object();
     public HealthHaver healthHaver = new HealthHaver();
     public int DeathsThisRun;
+    public void Reinitialize() { }
+    public void ForceChangeRoom(object room) { }
 }
 public sealed class Dungeon
 {
     public object data = new object();
 }
+public sealed class CameraController { public void ForceToPlayerPosition(PlayerController player) { } }
 public sealed class GameManager
 {
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer = new PlayerController();
     public Dungeon Dungeon = new Dungeon();
+    public CameraController MainCameraController = new CameraController();
     public bool IsFoyer, IsLoadingLevel;
 }
 
 namespace EtgMultiplayer
 {
+    internal sealed class CompatPickupWireMap { }
+    internal static class CompatEquipmentRefs
+    {
+        internal static string MapText(CompatPickupWireMap map, string text, bool toWire) { return text; }
+    }
+
     public struct PeerHandle
     {
         public int value;
@@ -56,6 +75,53 @@ namespace EtgMultiplayer
     {
         private void ReplayDoctorPresentation(Peer peer) { }
         private void RepublishLocalDoctorPresentation() { }
+        private readonly List<int> pendingEnemyHits = new List<int>();
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearGhosts() { }
+        private void ResetMidRunJoinState() { }
+        private void ResetRatMazeRecoveryBaseline() { }
+        private bool ApplyRatMazeBaseline() { return true; }
+        private void SendHeartStorageFull() { }
+        private void ReplayMeduziCorpseTerminals(PeerHandle target) { }
+        private void TickRecoveryReceive() { }
+        private void TickRecoveryFloor() { }
+        private bool CompleteClientRecoveryWrite(bool wait) { return true; }
+        private void TryLoadBufferedHostCheckpoint() { }
+        private void TryLoadBufferedClientJournal() { }
+        private bool TryMatchCrossTransportClientJournal() { return false; }
+        private void TickClientRecoveryPersistence(float dt) { }
+        private void BeginDrillRoomReplay(Peer peer) { }
+        private void ClearBossRevival() { }
+        private void ClearChestRevival() { }
+        private void SetCoopChestMode(bool value) { }
+        private void ClearHeroSacrifice() { }
+        private Guid admissionAttemptId;
+        private readonly List<object> pendingDrillRoomEvents = new List<object>();
+        private object gunSoulReset, pendingTeleporterJournalPosition;
+        private uint clientGunSoulRecoverySequence, gunSoulWorldOnlineStartSequence, drillRoomAppliedSequence;
+        private sealed class GunSoulRecovery { public bool waiting; public uint personalSequence; }
+        private static class GunSoulResetWire
+        {
+            public sealed class Frame
+            { public uint sequence; public byte members; public Guid participant; public int deaths, cellX, cellY; }
+        }
+        private readonly List<GunSoulResetWire.Frame> gunSoulRecoveryResults = new List<GunSoulResetWire.Frame>();
+        private bool GunSoulPeerWorldRecoveryReady(Peer peer) { return true; }
+        private bool GunSoulWorldRecoveryReady { get { return true; } }
+        private uint? GunSoulWorldRecoveryTopologyCut { get { return null; } }
+        private void TickGunSoulRecoveryWorld() { }
+        private void TickGunSoulWorldRecovery(bool ready, bool topologyReady) { }
+        private void BeginGunSoulWorldRecovery() { }
+        private bool PrepareGunSoulRecoveryRevival(GunSoulRecovery saved, int deaths, int floor,
+            uint requested, Vector3 position, out uint sequence)
+        { sequence = 0; return true; }
+        private bool NpcShopRecoveryReady(ClientRecoveryJournal journal) { return true; }
+        private bool NpcWinchesterRecoveryReady(ClientRecoveryJournal journal) { return true; }
         private const float PeerTimeout = 10f;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, hosting, sessionStarted = true, recoveryRuntimeEnabled = true;
@@ -123,7 +189,12 @@ namespace EtgMultiplayer
             public Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
         }
         private sealed class ClientRecoveryJournal
-        { public uint epoch; public Guid identity, host; public int slot, floor; }
+        {
+            public uint epoch; public Guid identity, host; public int slot, floor;
+            public PlayerVitals vitals = Vitals(5);
+            public GunSoulRecovery gunSoul;
+            public uint? gunSoulWorldSequence;
+        }
 
         // Admission, restored inventory, lifecycle and transport are explicit fixture boundaries.
         private bool ClientRecoveryBlocked { get { return clientRecoveryRequired; } }
@@ -275,6 +346,7 @@ namespace EtgMultiplayer
         {
             string before = State(p);
             p.HandleRecoveryHandshake(ack, source);
+            p.TickPendingRecoveryHandshake();
             Check(State(p) == before, "Rejected acknowledgement mutated client state.");
         }
         private static void Completed(EtgMultiplayerPlugin p)
@@ -349,7 +421,7 @@ namespace EtgMultiplayer
                     byte[] request = Request(p);
                     Check(Nonce(request) != Guid.Empty && Nonce(Request(p)) == Nonce(request),
                         "An empty host-local run ID prevented a stable client attempt.");
-                    p.HandleRecoveryHandshake(Ack(p, request), p.manualPeer); Completed(p);
+                    p.HandleRecoveryHandshake(Ack(p, request), p.manualPeer); p.TickPendingRecoveryHandshake(); Completed(p);
                 });
             }
             foreach (bool resume in new[] { false, true })
@@ -357,7 +429,7 @@ namespace EtgMultiplayer
                 bool mode = resume;
                 Case("nonce-current-" + (mode ? "checkpoint" : "journal"), delegate {
                     EtgMultiplayerPlugin p = Scene(mode); byte[] ack = Ack(p, Request(p));
-                    p.HandleRecoveryHandshake(ack, p.manualPeer); Completed(p);
+                    p.HandleRecoveryHandshake(ack, p.manualPeer); p.TickPendingRecoveryHandshake(); Completed(p);
                     Check(GameManager.Instance.PrimaryPlayer.healthHaver.writes == 1, "Current vitals not applied once.");
                     Rejected(p, ack, p.manualPeer);
                 });
@@ -365,7 +437,7 @@ namespace EtgMultiplayer
                     EtgMultiplayerPlugin p = Scene(mode);
                     if (mode) p.TickClientHostContinuation(0.1f); else p.TickClientRecovery(0.1f);
                     Check(p.sent != null && Nonce(p.sent) != Guid.Empty, "Tick did not open a nonce-bound request.");
-                    p.HandleRecoveryHandshake(Ack(p, p.sent), p.manualPeer); Completed(p);
+                    p.HandleRecoveryHandshake(Ack(p, p.sent), p.manualPeer); p.TickPendingRecoveryHandshake(); Completed(p);
                 });
             }
             foreach (bool nativeRestore in new[] { false, true })
@@ -388,7 +460,7 @@ namespace EtgMultiplayer
                     p.TickClientHostContinuation(0.1f);
                     Check(p.sent != null && Nonce(p.sent) != Guid.Empty,
                         "The settled restore could not open its current nonce-bound request.");
-                    p.HandleRecoveryHandshake(Ack(p, p.sent), p.manualPeer); Completed(p);
+                    p.HandleRecoveryHandshake(Ack(p, p.sent), p.manualPeer); p.TickPendingRecoveryHandshake(); Completed(p);
                 });
             }
             Case("nonce-unsolicited", delegate {
@@ -398,7 +470,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin p = Scene(false); byte[] old = Ack(p, Request(p));
                 Guid prior = Nonce(old); p.ResetClientHostContinuation(); byte[] current = Request(p);
                 Check(Nonce(current) != Guid.Empty && Nonce(current) != prior, "Explicit reset reused an old attempt.");
-                Rejected(p, old, p.manualPeer); p.HandleRecoveryHandshake(Ack(p, current), p.manualPeer); Completed(p);
+                Rejected(p, old, p.manualPeer); p.HandleRecoveryHandshake(Ack(p, current), p.manualPeer); p.TickPendingRecoveryHandshake(); Completed(p);
             });
             Case("nonce-reconnect-same-handles", delegate {
                 EtgMultiplayerPlugin p = Scene(false); byte[] old = Ack(p, Request(p));
@@ -407,17 +479,17 @@ namespace EtgMultiplayer
                 p.mySlot = 1; p.peers.Add(p.manualPeer, transport); p.remotePlayers.Add(0, identity);
                 byte[] current = Request(p);
                 Check(Nonce(current) != Nonce(old), "Reconnect reused an old nonce with the same objects.");
-                Rejected(p, old, p.manualPeer); p.HandleRecoveryHandshake(Ack(p, current), p.manualPeer); Completed(p);
+                Rejected(p, old, p.manualPeer); p.HandleRecoveryHandshake(Ack(p, current), p.manualPeer); p.TickPendingRecoveryHandshake(); Completed(p);
             });
             Case("nonce-context-rotation", delegate {
                 EtgMultiplayerPlugin p = Scene(false); byte[] old = Ack(p, Request(p));
                 p.wireSessionId = Guid.NewGuid(); byte[] current = Request(p);
                 Check(Nonce(current) != Nonce(old), "Changed wire session reused an old attempt.");
-                Rejected(p, old, p.manualPeer); p.HandleRecoveryHandshake(Ack(p, current), p.manualPeer); Completed(p);
+                Rejected(p, old, p.manualPeer); p.HandleRecoveryHandshake(Ack(p, current), p.manualPeer); p.TickPendingRecoveryHandshake(); Completed(p);
             });
             Case("nonce-empty-vitals-control", delegate {
                 EtgMultiplayerPlugin p = Scene(false); byte[] ack = Ack(p, Request(p));
-                Array.Clear(ack, 40, 56); p.HandleRecoveryHandshake(ack, p.manualPeer); Completed(p);
+                Array.Clear(ack, 40, 56); p.HandleRecoveryHandshake(ack, p.manualPeer); p.TickPendingRecoveryHandshake(); Completed(p);
                 Check(GameManager.Instance.PrimaryPlayer.healthHaver.writes == 0, "Absent core fabricated a vitals update.");
             });
             Case("nonce-wrong-nonce", delegate {

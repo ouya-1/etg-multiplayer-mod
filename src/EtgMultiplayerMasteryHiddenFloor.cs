@@ -4525,7 +4525,7 @@ namespace EtgMultiplayer
         }
 
         private static bool RejectLockBrokenChestOpenPrefix(EtgMultiplayerPlugin __instance,
-            int id, Vector2 position, ref bool __result)
+            int id, Vector2 position, ref byte __result)
         {
             if (__instance == null) return true;
             Chest chest = FindTruthChest(id) ?? __instance.FindChestCarrySource(id, position);
@@ -4533,7 +4533,7 @@ namespace EtgMultiplayer
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
                 chest != null && chest.IsLockBroken))
             {
-                __result = false;
+                __result = EnvironmentAckTerminal;
                 return false;
             }
             return true;

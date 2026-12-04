@@ -261,9 +261,14 @@ namespace EtgMultiplayer
         private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent value) { throw new NotSupportedException("DemonFace water route is not tested by this fixture"); }
         private byte ApplyTruthChestRequest(int id)
         { throw new NotSupportedException("Truth chest requests are outside the torch fixture."); }
-        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic apply"); }
+        private byte ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic apply"); }
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw new InvalidOperationException("Wrong generic fast path"); }
-        private void ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic terminal"); }
+        private byte ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic terminal"); }
+        private const byte EnvironmentLedgerRetryable = 5;
+        private void SettleChestKey(uint txn, byte status) { }
+        private bool HasChestKeyEscrow(uint txn) { return false; }
+        private void CancelUnsentChestKeys(float now) { }
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
         private static int checks, failures;
         private static void Check(bool passed, string name)
         { checks++; if (!passed) failures++; Console.WriteLine((passed ? "PASS " : "FAIL ") + name); }

@@ -210,6 +210,8 @@ namespace EtgMultiplayer
         private void ResetFoyerLobby() { }
         private void ClearRemoteTargets() { }
         private void ClearPingSnapshot() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ResetLobbyReadiness() { }
         private void DiscardConnectionWork(Peer player) { }
         private void BeginGunSoulWorldRecovery() { }

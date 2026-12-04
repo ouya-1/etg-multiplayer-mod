@@ -115,6 +115,8 @@ namespace EtgMultiplayer
         private void DiscardConnectionWork(Peer peer) { }
         private void BeginGunSoulWorldRecovery() { }
         private void ClearPingSnapshot() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }

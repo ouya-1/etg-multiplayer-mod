@@ -344,7 +344,9 @@ namespace EtgMultiplayer
                 heartSlotRevisions[slot] = revision;
             }
             if (unchecked((int)(revision - heartStorageRevision)) > 0) heartStorageRevision = revision;
-            if (full && unchecked((int)(revision - heartSlotRevisions[mySlot])) >= 0)
+            if ((full || (data[EtgMultiplayerHeartStorageWire.StorageRecordsOffset] == mySlot
+                    && coldHeartWithdrawals.Count > 0))
+                && unchecked((int)(revision - heartSlotRevisions[mySlot])) >= 0)
             {
                 HeartStorageRetryPending(false);
                 RecoverColdHeartWithdrawals();

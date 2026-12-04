@@ -244,7 +244,12 @@ namespace EtgMultiplayer
         private byte ApplyHangingInteractionRequest(byte[] packet, int slot)
         { throw new InvalidOperationException("Hanging interaction is outside the Crest fixture scenarios."); }
         private byte ApplyNpcPersonalVariant(NpcPersonalVariant value, Guid owner) { return 1; }
-        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint request, PeerHandle source) { regularApplications++; }
+        private byte ApplyEnvironmentRequest(byte[] packet, int slot, uint request, PeerHandle source) { regularApplications++; return EnvironmentAckApplied; }
+        private const byte EnvironmentLedgerRetryable = 5;
+        private const byte EnvironmentTrapRequest = 6;
+        private bool TryApplyQueuedEnvironmentTrapRequest(PendingEnvironmentRequest request, EnvironmentTransactionLedger ledger)
+        { throw new NotSupportedException(); }
+        private void QueueRecoveryReceive(byte[] packet, PeerHandle source) { ProcessReceivedCrestOffering(packet, source); }
         private void SendEnvironmentAck(PeerHandle source, byte answer, uint request, int id, float applied) { }
         private void BroadcastWorldPacket(byte[] packet)
         {
