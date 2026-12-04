@@ -62,10 +62,14 @@ namespace EtgMultiplayer
         private string groundLootTracePath;
         private const int CoinClaimAttemptBudget = 40;
         private const float CoinClaimSlowRetrySeconds = 3f;
+        private const int MaxPeers = 3;
+        private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
         private long coinAnnounceDuplicates, coinAnnounceConflicts, coinAnnounceCapacityRejects,
             coinAnnounceAssetMisses, coinAnnounceValueMismatches, coinTerminalCapacityHolds,
             coinSourceMisses, metaCoinsRegistered, personalCoinsRegistered, coinSpawnsObserved, coinAnnounceRejects,
-            coinAnnounceStarved, coinAnnounceRetries, coinAnnouncePersonalExpired, coinAnnounceVanished;
+            coinAnnounceStarved, coinAnnounceRetries, coinAnnouncePersonalExpired, coinAnnounceVanished,
+            coinAnnounceInvalid, coinAnnounceBelowCut, coinAnnouncePressureWarnings;
+        private float coinAnnounceBelowCutLogAt = -10f;
         private readonly Dictionary<int, object> netPickupsByObject = new Dictionary<int, object>();
         private readonly Dictionary<int, object> pendingLocalDrops = new Dictionary<int, object>();
         private readonly List<byte[]> sent = new List<byte[]>();
@@ -112,25 +116,28 @@ namespace EtgMultiplayer
             if (!ok) failures++;
             Console.WriteLine((ok ? "PASS " : "FAIL ") + label);
         }
-        private byte[] Request(uint token, uint ordinal = 0, ushort pickup = 68)
+        private byte[] Request(uint token, uint ordinal = 0, ushort pickup = 68, uint minUnadopted = 0u)
         {
-            return BuildCoinAnnounce(new AnnouncedCoin { token = token, pickupObjectId = pickup,
+            byte[] packet = BuildCoinAnnounce(new AnnouncedCoin { token = token, pickupObjectId = pickup,
                 amount = 999, sourceEventId = token, ordinal = ordinal }, new CurrencyPickup());
+            uint minVal = minUnadopted == 0u ? token : minUnadopted;
+            Array.Copy(BitConverter.GetBytes(minVal), 0, packet, 34, 4);
+            return packet;
         }
         private uint LastCoin() { return BitConverter.ToUInt32(sent[sent.Count - 1], 10); }
         private static void Announcements()
         {
             EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting = true };
             Peer peer = new Peer();
-            host.HandleCoinAnnounce(host.Request(10), peer);
+            host.HandleCoinAnnounce(host.Request(10, 0, 68, 2u), peer);
             Check(host.worldCoins.Count == 1 && host.worldCoins[host.LastCoin()].amount == 5, "host-prices-coin");
-            host.HandleCoinAnnounce(host.Request(2), peer);
+            host.HandleCoinAnnounce(host.Request(2, 0, 68, 2u), peer);
             Check(host.worldCoins.Count == 2, "unseen-out-of-order-token-accepted");
             uint before = host.nextCoinId;
-            host.HandleCoinAnnounce(host.Request(10), peer);
+            host.HandleCoinAnnounce(host.Request(10, 0, 68, 2u), peer);
             Check(host.nextCoinId == before && host.LastCoin() == 1, "accepted-retry-replays-receipt");
             int replies = host.sent.Count;
-            host.HandleCoinAnnounce(host.Request(10, 1), peer);
+            host.HandleCoinAnnounce(host.Request(10, 1, 68, 2u), peer);
             Check(host.sent.Count == replies && host.nextCoinId == before, "conflicting-token-keeps-first-decision");
             host.HandleCoinAnnounce(host.Request(20, PersonalCoinRules.EncodePersonalOrdinal(3, 20)), peer);
             WorldCoin wallet = host.worldCoins[host.LastCoin()];
@@ -140,8 +147,8 @@ namespace EtgMultiplayer
             host.HandleCoinAnnounce(host.Request(20, PersonalCoinRules.EncodePersonalOrdinal(1, 20)), second);
             Check(host.worldCoins[host.LastCoin()].personalOwnerSlot == 2, "second-wallet-keeps-own-owner");
             Check(host.incomeLedger.CommitSeq == 0 && host.incomeLedger.TotalCommitted == 0, "announcements-never-credit-wallet");
-            host.HandleCoinAnnounce(host.Request(30, 0, 999), peer);
-            host.HandleCoinAnnounce(host.Request(30), peer);
+            host.HandleCoinAnnounce(host.Request(30, 0, 999, 30u), peer);
+            host.HandleCoinAnnounce(host.Request(30, 0, 68, 30u), peer);
             Check(host.LastCoin() == 0 && host.nextCoinId == 5, "rejected-token-cannot-change-identity");
 
             host = new EtgMultiplayerPlugin { hosting = true, template = null };
@@ -158,49 +165,127 @@ namespace EtgMultiplayer
         }
         private static void Capacity()
         {
-            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting = true };
-            Peer peer = new Peer();
-            host.HandleCoinAnnounce(host.Request(1), peer);
-            uint firstCoin = host.LastCoin();
-            host.coinTerminals.InstallTerminal(firstCoin, CoinTerminalState.Collected, 2);
-            host.worldCoins.Clear();
-            host.coinTerminals.CompactBehindCut(2);
-            // Verify token 513 is accepted on the same floor after expanding dedup history to 4096.
-            host.template = null;
-            for (uint token = 2; token <= 512u; token++) host.HandleCoinAnnounce(host.Request(token), peer);
-            host.template = new CurrencyPickup();
-            host.HandleCoinAnnounce(host.Request(513u), peer);
-            uint coin513 = host.LastCoin();
-            Check(coin513 != 0 && host.worldCoins.ContainsKey(coin513) && host.announcedByKey.Count == 513,
-                "token-513-accepted-after-expansion");
-            host.worldCoins.Clear();
-            // Duplicate retry for token 513 never double-mints.
-            uint beforeDup = host.nextCoinId;
-            host.HandleCoinAnnounce(host.Request(513u), peer);
-            Check(host.nextCoinId == beforeDup && host.LastCoin() == coin513,
-                "token-513-retry-does-not-remint");
+            // C2-1: Out-of-order (100, min=50) then (50, min=50) -> both mint normally
+            EtgMultiplayerPlugin c21 = new EtgMultiplayerPlugin { hosting = true };
+            Peer p21 = new Peer();
+            c21.HandleCoinAnnounce(c21.Request(100u, 0, 68, 50u), p21);
+            c21.HandleCoinAnnounce(c21.Request(50u, 0, 68, 50u), p21);
+            Check(c21.worldCoins.Count == 2, "C2-1-out-of-order-both-mint");
 
-            // Saturate remaining capacity up to CoinAnnounceKeyHistory (4096).
-            host.template = null;
-            for (uint token = 514u; token <= (uint)CoinAnnounceKeyHistory; token++)
-                host.HandleCoinAnnounce(host.Request(token), peer);
-            host.template = new CurrencyPickup();
-            Check(CoinAnnounceKeyHistory >= 4096 && !host.PruneAnnounceKeys()
-                && host.announcedByKey.Count == CoinAnnounceKeyHistory, "same-floor-keeps-all-decisions");
-            host.HandleCoinAnnounce(host.Request(1), peer);
-            Check(host.worldCoins.Count == 0 && host.LastCoin() == firstCoin && host.nextCoinId == coin513 + 1,
-                "old-accepted-token-never-remints");
-            host.HandleCoinAnnounce(host.Request(2), peer);
-            Check(host.worldCoins.Count == 0 && host.LastCoin() == 0, "old-rejected-token-never-remints");
+            // C2-2: UDP reorder + drop: Adopt(50) lost, client sends 51..200 with min=50, then retries 50 -> replays original coinId
+            EtgMultiplayerPlugin c22 = new EtgMultiplayerPlugin { hosting = true };
+            Peer p22 = new Peer();
+            c22.HandleCoinAnnounce(c22.Request(50u, 0, 68, 50u), p22);
+            uint coin50 = c22.LastCoin();
+            c22.worldCoins.Clear();
+            for (uint t = 51u; t <= 200u; t++)
+            {
+                c22.HandleCoinAnnounce(c22.Request(t, 0, 68, 50u), p22);
+                c22.worldCoins.Clear();
+            }
+            uint beforeRetry50 = c22.nextCoinId;
+            c22.HandleCoinAnnounce(c22.Request(50u, 0, 68, 50u), p22);
+            Check(c22.nextCoinId == beforeRetry50 && c22.LastCoin() == coin50, "C2-2-udp-drop-retry-replays-original");
 
-            uint overflowToken = (uint)CoinAnnounceKeyHistory + 1u;
-            host.HandleCoinAnnounce(host.Request(overflowToken), peer);
-            byte[] overflowAdopt = host.sent[host.sent.Count - 1];
+            // C2-3: After 50 settled & (201, min=201) advances ConfirmedCut and prunes 50, late ghost (50, min=50) never re-mints
+            c22.HandleCoinAnnounce(c22.Request(201u, 0, 68, 201u), p22);
+            c22.worldCoins.Clear();
+            uint beforeGhost = c22.nextCoinId;
+            int activeBeforeGhost = c22.announceWindows[p22.participantId].Active.Count;
+            c22.HandleCoinAnnounce(c22.Request(50u, 0, 68, 50u), p22);
+            Check(c22.worldCoins.Count == 0 && c22.nextCoinId == beforeGhost
+                && activeBeforeGhost <= 2 && c22.announceWindows[p22.participantId].Active.Count <= 2
+                && c22.coinAnnounceBelowCut == 1,
+                "C2-3-late-ghost-below-cut-never-remints");
+
+            // C2-4: Permanently rejected token 50 pruned behind ConfirmedCut=201 -> late ghost never re-mints
+            EtgMultiplayerPlugin c24 = new EtgMultiplayerPlugin { hosting = true, template = null };
+            Peer p24 = new Peer();
+            c24.HandleCoinAnnounce(c24.Request(50u, 0, 68, 50u), p24);
+            c24.template = new CurrencyPickup();
+            c24.HandleCoinAnnounce(c24.Request(201u, 0, 68, 201u), p24);
+            c24.worldCoins.Clear();
+            uint beforeRejGhost = c24.nextCoinId;
+            c24.HandleCoinAnnounce(c24.Request(50u, 0, 68, 50u), p24);
+            Check(c24.worldCoins.Count == 0 && c24.nextCoinId == beforeRejGhost,
+                "C2-4-rejected-below-cut-never-remints");
+
+            // C2-5: Invalid watermark (token=50, min=100) rejected by Step 1 without advancing ConfirmedCut
+            EtgMultiplayerPlugin c25 = new EtgMultiplayerPlugin { hosting = true };
+            Peer p25 = new Peer();
+            c25.HandleCoinAnnounce(c25.Request(10u, 0, 68, 10u), p25);
+            c25.HandleCoinAnnounce(c25.Request(50u, 0, 68, 100u), p25);
+            Check(c25.coinAnnounceInvalid == 1 && c25.announceWindows[p25.participantId].ConfirmedCut == 10u,
+                "C2-5-invalid-watermark-rejected");
+
+            // C2-6: 20,000 announces on same floor -> steady-state Active.Count <= 2
+            EtgMultiplayerPlugin c26 = new EtgMultiplayerPlugin { hosting = true };
+            Peer p26 = new Peer();
+            int maxActive20k = 0;
+            for (uint t = 1u; t <= 20000u; t++)
+            {
+                c26.HandleCoinAnnounce(c26.Request(t, 0, 68, t), p26);
+                int cur = c26.announceWindows[p26.participantId].Active.Count;
+                if (cur > maxActive20k) maxActive20k = cur;
+                c26.worldCoins.Clear();
+                c26.coinTerminals.Clear();
+            }
+            Check(maxActive20k <= 2 && c26.announceWindows[p26.participantId].Active.Count <= 2,
+                "C2-6-20k-announces-active-le-2");
+
+            // C2-7: 24-bit ring wraparound 0x00FFFFFC -> 0x00FFFFFE -> 1 -> 2
+            EtgMultiplayerPlugin c27 = new EtgMultiplayerPlugin { hosting = true };
+            Peer p27 = new Peer();
+            uint[] seq = new uint[] { 0x00FFFFFCu, 0x00FFFFFDu, 0x00FFFFFEu, 1u, 2u };
+            for (int i = 0; i < seq.Length; i++)
+            {
+                c27.HandleCoinAnnounce(c27.Request(seq[i], 0, 68, seq[i]), p27);
+                c27.worldCoins.Clear();
+            }
+            uint beforeWrapGhost = c27.nextCoinId;
+            c27.HandleCoinAnnounce(c27.Request(0x00FFFFFCu, 0, 68, 0x00FFFFFCu), p27);
+            Check(c27.nextCoinId == beforeWrapGhost && c27.announceWindows[p27.participantId].ConfirmedCut == 2u
+                && c27.announceWindows[p27.participantId].Active.Count == 1,
+                "C2-7-24bit-wraparound-cut-prune-dedup");
+
+            // C2-8: Bucket hard cap <= MaxPeers (3) across 50 disconnect/reconnects with changing participantIds
+            EtgMultiplayerPlugin c28 = new EtgMultiplayerPlugin { hosting = true };
+            int maxBuckets = 0;
+            for (int i = 0; i < 50; i++)
+            {
+                Peer np = new Peer { assignedSlot = (i % 3) + 1 };
+                c28.peers.Clear();
+                c28.peers[i] = np;
+                c28.HandleCoinAnnounce(c28.Request(1u, 0, 68, 1u), np);
+                if (c28.announceWindows.Count > maxBuckets) maxBuckets = c28.announceWindows.Count;
+                c28.worldCoins.Clear();
+            }
+            Check(maxBuckets <= MaxPeers && c28.announceWindows.Count <= MaxPeers,
+                "C2-8-bucket-count-capped-at-max-peers");
+
+            // C2-9: Starved token 1 holds window until Active == MaxActiveAnnounceWindow (16384), triggers defer (0,1), floor change recovers immediately
+            EtgMultiplayerPlugin c29 = new EtgMultiplayerPlugin { hosting = true, template = null };
+            Peer p29 = new Peer();
+            for (uint t = 1u; t <= (uint)MaxActiveAnnounceWindow; t++)
+                c29.HandleCoinAnnounce(c29.Request(t, 0, 68, 1u), p29);
+            c29.template = new CurrencyPickup();
+            uint overflowToken = (uint)MaxActiveAnnounceWindow + 1u;
+            c29.HandleCoinAnnounce(c29.Request(overflowToken, 0, 68, 1u), p29);
+            byte[] overflowAdopt = c29.sent[c29.sent.Count - 1];
             uint overflowCoinId = BitConverter.ToUInt32(overflowAdopt, 10);
             uint overflowRevision = BitConverter.ToUInt32(overflowAdopt, 14);
-            Check(host.worldCoins.Count == 0 && overflowCoinId == 0u && overflowRevision == 1u
-                && host.announcedByKey.Count == CoinAnnounceKeyHistory,
-                "capacity-still-constrained-no-fifo");
+            c29.hostFloorCounter++;
+            c29.HandleCoinAnnounce(c29.Request(1u, 0, 68, 1u), p29);
+            Check(overflowCoinId == 0u && overflowRevision == 1u && c29.worldCoins.Count == 1
+                && c29.announceWindows[p29.participantId].Active.Count == 1,
+                "C2-9-active-cap-16384-defers-and-floor-recovers");
+
+            // C2-10: Wire size 38B (plus 8B coinNamespace tail = 46B stamped)
+            byte[] c210Pkt = c29.Request(1u, 0, 68, 1u);
+            ulong c210Gen;
+            bool c210Unpacked = UnpackCoinPacket(ref c210Pkt, out c210Gen);
+            Check(CoinAnnouncePacketSize == 38 && c210Unpacked && c210Pkt.Length == 38 && c210Gen != 0,
+                "C2-10-announce-packet-38b");
 
             // Recoverable capacity deferral sent by host must NOT destroy the client's valid coin.
             EtgMultiplayerPlugin deferClient = new EtgMultiplayerPlugin();
@@ -218,24 +303,20 @@ namespace EtgMultiplayer
             // Recoverable live-world cap (>= 1024) also defers without burning the token, then succeeds on retry.
             EtgMultiplayerPlugin liveCapHost = new EtgMultiplayerPlugin { hosting = true };
             for (uint w = 1u; w <= 1024u; w++) liveCapHost.worldCoins[w] = new WorldCoin { coinId = w };
-            liveCapHost.HandleCoinAnnounce(liveCapHost.Request(77u), peer);
+            liveCapHost.HandleCoinAnnounce(liveCapHost.Request(77u), p29);
             byte[] liveDeferAdopt = liveCapHost.sent[liveCapHost.sent.Count - 1];
             Check(BitConverter.ToUInt32(liveDeferAdopt, 10) == 0u && BitConverter.ToUInt32(liveDeferAdopt, 14) == 1u,
                 "live-capacity-sends-recoverable-defer");
             liveCapHost.worldCoins.Clear();
-            liveCapHost.HandleCoinAnnounce(liveCapHost.Request(77u), peer);
+            liveCapHost.HandleCoinAnnounce(liveCapHost.Request(77u), p29);
             Check(liveCapHost.worldCoins.Count == 1 && liveCapHost.LastCoin() != 0u,
                 "live-capacity-defer-recovers-without-loss");
 
-            host.hostFloorCounter++;
-            Check(host.PruneAnnounceKeys(), "retired-floor-releases-capacity");
-            host.HandleCoinAnnounce(host.Request(overflowToken), peer);
-            Check(host.worldCoins.Count == 1, "new-floor-admits-new-token");
             Peer other = new Peer();
-            host.HandleCoinAnnounce(host.Request(overflowToken), other);
+            c29.HandleCoinAnnounce(c29.Request(1u, 0, 68, 1u), other);
             other.incarnationId = Guid.NewGuid();
-            host.HandleCoinAnnounce(host.Request(overflowToken), other);
-            Check(host.worldCoins.Count == 3, "participant-and-incarnation-isolate-token");
+            c29.HandleCoinAnnounce(c29.Request(1u, 0, 68, 1u), other);
+            Check(c29.worldCoins.Count == 3, "participant-and-incarnation-isolate-token");
         }
         private static void Rejection()
         {

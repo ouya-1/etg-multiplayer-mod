@@ -930,7 +930,7 @@ namespace EtgMultiplayer
             pendingInboundHandshakeAt.Remove(handle);
             Peer old;
             if (!peers.TryGetValue(handle, out old) || old == null) return;
-            peers.Remove(handle);
+            RemovePeerAndRetire(handle);
             DropDeferredPacketsFrom(handle);
             if (TryHoldLobbySeat(handle, old)) return;
             DropConnection(handle, old, "expired");

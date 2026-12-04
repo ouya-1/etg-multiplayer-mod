@@ -132,11 +132,20 @@ namespace EtgMultiplayer
             pendingCoinExpirations.Clear();
             coinRemoveResends.Clear();
             coinClaims.Clear();
-            foreach (AnnounceReceipt receipt in announcedByKey.Values)
+            foreach (AnnounceWindow window in announceWindows.Values)
             {
-                if (receipt.CoinId == 0) continue;
-                uint current = coinTerminals.RevisionOf(receipt.CoinId);
-                receipt.Revision = current == 0 ? 1u : current;
+                if (window == null || window.Active.Count == 0) continue;
+                announcePruneScratch.Clear();
+                foreach (uint k in window.Active.Keys) announcePruneScratch.Add(k);
+                for (int i = 0; i < announcePruneScratch.Count; i++)
+                {
+                    uint k = announcePruneScratch[i];
+                    AnnounceReceipt receipt = window.Active[k];
+                    if (receipt.CoinId == 0u) continue;
+                    uint current = coinTerminals.RevisionOf(receipt.CoinId);
+                    receipt.Revision = current == 0u ? 1u : current;
+                    window.Active[k] = receipt;
+                }
             }
             coinBaselineDeliveries.Clear();
             for (int slot = 1; slot <= 3; slot++)

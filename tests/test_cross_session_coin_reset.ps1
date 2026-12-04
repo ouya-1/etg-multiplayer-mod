@@ -19,12 +19,13 @@ $members = [ordered]@{
     EtgMultiplayerCurrency = @(
         'ResetIncomeState','WorldCoinReset','IncomeApplicationReady','IncomeDomainProvider','IncomeDomainReady','OnIncomeRecoveryCancelled',
         'HandleCoinBaseline','ValidateLiveCoinBaselineRows','InstallIncomeBaseline','TryPrepareBaselineCoinState','InstallBaselineCoinState',
-        'ApplyLiveCoinBaseline','BuildCoinBaseline','baselineIdFrom','SyntheticCommit','CommitContentHash',
+        'ApplyLiveCoinBaseline','BuildCoinBaseline','baselineIdFrom','SyntheticCommit','CommitContentHash','TryCompleteAllAdoptedCoins','TryCompleteAdoptedCoinsForId','TryCompleteAdoptedCoin','RecomputeMinUnadoptedCoinToken','IsCoinTokenBefore','coinAnnounceDeadKeys','CoinTokenRingMod','CoinTokenRingHalf',
         'CoinWirePose','FollowCoinWirePose','CreateCoinReplica','DestroyCoinReplica','RetireCoinView','StartCoinFlight',
         'HandleCoinGrant','HandleCoinSpawn','BuildCoinGrant','ApplyIncomeCommit','HoldCoinGrant','WalletAckState','RequestIncomeBaseline',
-        'WorldCoin','CoinFlight','AnnouncedCoin','AnnounceReceipt','AnnounceKey','PendingIncomeCommit','CoinRemoveResend',
-        'incomeWallets','worldCoins','coinIdByObject','coinFlights','clientClaims','announcedCoins','rejectedCoinObjects',
-        'announcedByKey','announcedKeyOrder','pendingCoinExpirations','coinClaims','pendingIncomeCommits','coinRemoveResends',
+        'WorldCoin','CoinFlight','AnnouncedCoin','RejectedCoinRef','AnnounceReceipt','AnnounceWindow','PendingIncomeCommit','CoinRemoveResend',
+        'incomeWallets','worldCoins','coinIdByObject','coinFlights','clientClaims','announcedCoins','pendingAnnounceSendQueue','minUnadoptedCoinToken',
+        'coinAnnounceRetryCursor','coinAnnounceLastWakeAt','rejectedCoinObjects','rejectedCoinRefs',
+        'announceWindows','pendingCoinExpirations','coinClaims','pendingIncomeCommits','coinRemoveResends',
         'localCollectedMetaCoins','metaCoinClaimsSent','coinSpawnResendAfter',
         'MsgCoinBaseline','MsgCoinGrant','MsgCoinSpawn','CoinGrantPacketSize','CoinSpawnPacketSize','CoinBaselineCoinSize','CoinPhaseGrounded',
         'CoinBaselineRequestSeconds','CoinWirePoseDeadZone','CoinWirePoseDeadZoneSq','AckNeedBaseline'
@@ -48,7 +49,7 @@ $extracted = foreach ($file in $members.Keys) {
 }
 
 $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerIncome','EtgMultiplayerRecoveryReadiness',
-    'EtgMultiplayerProtocol','EtgMultiplayerReliableStream','EtgMultiplayerMetaCoinRules','EtgMultiplayerTransport') |
+    'EtgMultiplayerProtocol','EtgMultiplayerReliableStream','EtgMultiplayerMetaCoinRules','EtgMultiplayerPersonalCoinRules','EtgMultiplayerTransport') |
     ForEach-Object { Read-Product $_ }
 if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
 $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($extracted -join "`n") + '}}'

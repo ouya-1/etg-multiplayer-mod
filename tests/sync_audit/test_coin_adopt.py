@@ -26,7 +26,7 @@ class CoinAdoptReviewTests(unittest.TestCase):
                 self.assertEqual(coin_adopt_state(marker + self.current.replace(marker, ""))["state"], "unrecognized")
 
     def test_predicates(self):
-        for old, new in (("receipt.Floor == hostFloorCounter", "false"),
+        for old, new in (("window.HasConfirmedCut && IsCoinTokenBefore(token, window.ConfirmedCut)", "false"),
                          ("!terminal && !installed", "!terminal || !installed"),
                          ("registeredId == coinId", "true"),
                          ("existing.CoinId, existing.Revision", "0u, 0u")):
@@ -34,7 +34,7 @@ class CoinAdoptReviewTests(unittest.TestCase):
                 self.assertEqual(coin_adopt_state(self.current.replace(old, new))["state"], "unrecognized")
 
     def test_rejection_must_be_recorded_before_valuation(self):
-        self.assertEqual(coin_adopt_state(self.current.replace("announcedByKey[key] = receipt;", ""))["state"], "unrecognized")
+        self.assertEqual(coin_adopt_state(self.current.replace("window.Active[token] = rejected;", ""))["state"], "unrecognized")
 
     def test_marker_bag(self):
         self.assertEqual(coin_adopt_state("\n".join(x[2] for x in COIN_ADOPT_SHAPES))["state"], "unrecognized")

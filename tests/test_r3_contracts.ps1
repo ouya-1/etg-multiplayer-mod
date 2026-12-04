@@ -172,12 +172,12 @@ try {
     # to the reflection binder wrapped in a PSObject it then refuses to convert,
     # so an uncast call throws "cannot convert PSObject to System.Byte[]" instead
     # of exercising the validator.
-    $announce += [pscustomobject]@{layer='validator'; check='accepts 34B announce'; detail=[bool]$complete.Invoke($null, (, ([byte[]]$wellFormed)))}
+    $announce += [pscustomobject]@{layer='validator'; check='accepts 38B announce'; detail=[bool]$complete.Invoke($null, (, ([byte[]]$wellFormed)))}
     $announce += [pscustomobject]@{layer='validator'; check='rejects 20B announce'; detail=-not [bool]$complete.Invoke($null, (, ([byte[]]$truncated)))}
 
     # Presence of the state and handlers the dispatch / permission / cleanup
     # layers act on.  A rename that silently drops a layer fails here.
-    foreach ($field in @('announcedCoins', 'announcedByKey', 'coinAnnounceValueMismatches',
+    foreach ($field in @('announcedCoins', 'announceWindows', 'coinAnnounceValueMismatches',
             'coinAnnounceRejects', 'coinAnnounceDuplicates', 'coinAnnounceConflicts', 'coinClaims')) {
         $announce += [pscustomobject]@{layer='state'; check=('field ' + $field); detail=[bool]$plugin.GetField($field, [Reflection.BindingFlags]'NonPublic,Instance')}
     }
@@ -200,8 +200,8 @@ $announceRequired = @(
     'whitelist|IsWorldPayload(announce)', 'whitelist|IsWorldPayload(adopt)',
     'registry|ScopeOf(announce)==floor', 'registry|ScopeOf(adopt)==floor',
     'registry|ScopeOf(spawn)==floor',
-    'validator|accepts 34B announce', 'validator|rejects 20B announce',
-    'state|field announcedCoins', 'state|field announcedByKey',
+    'validator|accepts 38B announce', 'validator|rejects 20B announce',
+    'state|field announcedCoins', 'state|field announceWindows',
     'state|field coinAnnounceValueMismatches', 'state|field coinAnnounceRejects',
     'state|field coinAnnounceDuplicates', 'state|field coinAnnounceConflicts',
     'state|field coinClaims',

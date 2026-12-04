@@ -9971,7 +9971,7 @@ namespace EtgMultiplayer
                 Peer current;
                 if (!peers.TryGetValue(handle, out current) || !ReferenceEquals(current, old)
                     || !old.handle.Equals(handle)) continue;
-                peers.Remove(handle);
+                RemovePeerAndRetire(handle);
                 DropDeferredPacketsFrom(handle);
                 if (activeTransport != null) activeTransport.Close(handle, DisconnectReason.ProtocolError);
                 if (IsClient)

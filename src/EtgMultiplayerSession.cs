@@ -399,14 +399,14 @@ namespace EtgMultiplayer
                     // R5 (plan 8.2.6): the join-time content gate cannot be
                     // bypassed by pinging before the handshake completes.
                     contentManifestRejections++;
-                    peers.Remove(from);
+                    RemovePeerAndRetire(from);
                     SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), from);
                     return;
                 }
                 peer.assignedSlot = NextFreeSlot();
                 if (peer.assignedSlot == 0)
                 {
-                    peers.Remove(from);
+                    RemovePeerAndRetire(from);
                     sessionFullRejections++;
                     SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), from);
                     return;
@@ -1020,6 +1020,16 @@ namespace EtgMultiplayer
             ReleasePeerPoseNamespace(connection);
         }
 
+        private bool RemovePeerAndRetire(PeerHandle handle)
+        {
+            Peer removed;
+            if (!peers.TryGetValue(handle, out removed)) return false;
+            peers.Remove(handle);
+            if (removed != null && removed.participantId != Guid.Empty)
+                RetireCoinAnnounceWindow(removed.participantId, removed.incarnationId);
+            return true;
+        }
+
         private void RemoveRemotePlayer(int slot)
         {
             coopSignals.Remove(slot);
@@ -1192,7 +1202,7 @@ namespace EtgMultiplayer
                 peerLeaveRequests++;
                 return;
             }
-            peers.Remove(from);
+            RemovePeerAndRetire(from);
             LogBoth("Peer left the session explicitly: " + from);
             DropConnection(from, connection, "left");
             // Q1 裁定（第 24 轮）：显式离开 = 离开会话 ⇒ 名单/座位与按槽位的权威读数一并释放。
@@ -1224,7 +1234,7 @@ namespace EtgMultiplayer
             for (int i = 0; expired != null && i < expired.Count; i++)
             {
                 Peer old = peers[expired[i]];
-                peers.Remove(expired[i]);
+                RemovePeerAndRetire(expired[i]);
                 // 设计 §8：大厅阶段掉线保留席位 30 秒（原身份可重连回原席位）；开局后走原清理。
                 if (TryHoldLobbySeat(expired[i], old)) continue;
                 DropConnection(expired[i], old, "expired");
