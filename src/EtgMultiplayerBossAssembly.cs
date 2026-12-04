@@ -190,7 +190,8 @@ namespace EtgMultiplayer
         private BossAssembly GetBossAssembly(RoomHandler room)
         {
             if (!sessionStarted || room == null || room.area == null
-                || room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS) return null;
+                || room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS
+                || room.area.PrototypeRoomBossSubcategory == PrototypeDungeonRoom.RoomBossSubCategory.MINI_BOSS) return null;
             if (room.GetRoomName() == "ManfredsRivalRoom01") return null;
             int key = NetworkRoomKey(room.area.basePosition);
             BossAssembly gate;
