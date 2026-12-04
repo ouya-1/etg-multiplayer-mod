@@ -10,10 +10,21 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const float NpcOxPendingDropTimeoutSeconds = 30f;
+
+        private struct PendingNpcOxDrop
+        {
+            public bool Pending;
+            public RoomHandler Room;
+            public Vector2 Requested;
+            public float ExpiresAt;
+        }
+
         private sealed class NpcOxOwner
         {
             public NpcOxProgress Progress;
             public AIActor ArmCarrier, BalloonCarrier;
+            public PendingNpcOxDrop PendingArmDrop, PendingBalloonDrop;
             public Guid Process;
             public uint LastReport;
         }
@@ -196,13 +207,15 @@ namespace EtgMultiplayer
                 if (source.State == NpcOxSourceWire.SourceGone || reportedSource.State == NpcOxSourceWire.SourceGone)
                 {
                     source.State = NpcOxSourceWire.SourceGone;
-                    if (bit == 1) entry.ArmCarrier = null; else entry.BalloonCarrier = null;
+                    if (bit == 1) { entry.ArmCarrier = null; entry.PendingArmDrop = default(PendingNpcOxDrop); }
+                    else { entry.BalloonCarrier = null; entry.PendingBalloonDrop = default(PendingNpcOxDrop); }
                     continue;
                 }
                 if (!active || (entry.Progress.Taken & bit) != 0)
                 {
                     source.State = 0;
-                    if (bit == 1) entry.ArmCarrier = null; else entry.BalloonCarrier = null;
+                    if (bit == 1) { entry.ArmCarrier = null; entry.PendingArmDrop = default(PendingNpcOxDrop); }
+                    else { entry.BalloonCarrier = null; entry.PendingBalloonDrop = default(PendingNpcOxDrop); }
                 }
                 else if ((entry.Progress.Requested & bit) != 0 && source.State == 0) source.State = 1;
             }
@@ -228,8 +241,8 @@ namespace EtgMultiplayer
             if (owner.Progress.Balloons.State == 2 && (owner.BalloonCarrier == null || owner.BalloonCarrier.IsTransmogrified))
                 owner.Progress.Balloons.State = 1;
             List<PickupObject> required = new List<PickupObject>();
-            if (owner.Progress.Arm.State == 1) required.Add(PickupObjectDatabase.GetById(GlobalItemIds.RobotArm));
-            if (owner.Progress.Balloons.State == 1) required.Add(PickupObjectDatabase.GetById(GlobalItemIds.RobotBalloons));
+            if (owner.Progress.Arm.State == 1 && !owner.PendingArmDrop.Pending) required.Add(PickupObjectDatabase.GetById(GlobalItemIds.RobotArm));
+            if (owner.Progress.Balloons.State == 1 && !owner.PendingBalloonDrop.Pending) required.Add(PickupObjectDatabase.GetById(GlobalItemIds.RobotBalloons));
             if (required.Count == 0) return;
             Dictionary<AIActor, int> counts = new Dictionary<AIActor, int>();
             foreach (AIActor actor in StaticReferenceManager.AllEnemies)
@@ -273,9 +286,71 @@ namespace EtgMultiplayer
                     NpcOxSource source = bit == 1 ? owner.Progress.Arm : owner.Progress.Balloons;
                     if (source.State != 2 || (bit == 1 ? owner.ArmCarrier : owner.BalloonCarrier) != __instance) continue;
                     PickupObject prefab = PickupObjectDatabase.GetById(bit == 1 ? GlobalItemIds.RobotArm : GlobalItemIds.RobotBalloons);
-                    source.State = 3; source.X = position.x - prefab.sprite.GetBounds().center.x; source.Y = position.y;
+                    Vector2 requested = new Vector2(position.x - prefab.sprite.GetBounds().center.x, position.y);
+                    Vector2 resolved;
+                    if (GroundDropPosition.TryResolve(__instance.ParentRoom, requested, true, out resolved))
+                    {
+                        source.State = 3; source.X = resolved.x; source.Y = resolved.y;
+                        if (bit == 1) owner.PendingArmDrop = default(PendingNpcOxDrop);
+                        else owner.PendingBalloonDrop = default(PendingNpcOxDrop);
+                    }
+                    else
+                    {
+                        source.State = 1;
+                        if (bit == 1)
+                        {
+                            owner.ArmCarrier = null;
+                            owner.PendingArmDrop = new PendingNpcOxDrop { Pending = true, Room = __instance.ParentRoom,
+                                Requested = requested, ExpiresAt = Time.unscaledTime + NpcOxPendingDropTimeoutSeconds };
+                        }
+                        else
+                        {
+                            owner.BalloonCarrier = null;
+                            owner.PendingBalloonDrop = new PendingNpcOxDrop { Pending = true, Room = __instance.ParentRoom,
+                                Requested = requested, ExpiresAt = Time.unscaledTime + NpcOxPendingDropTimeoutSeconds };
+                        }
+                        plugin.LogBoth("NPC-OX-DROP-UNRESOLVED: no floor cell; holding drop pending until floor resolves");
+                    }
                 }
             plugin.npcOxSendTimer = 0f;
+        }
+
+        private static void ResolvePendingNpcOxDrops(NpcOxOwner owner)
+        {
+            if (owner.PendingArmDrop.Pending)
+            {
+                Vector2 resolved;
+                if (GroundDropPosition.TryResolve(owner.PendingArmDrop.Room, owner.PendingArmDrop.Requested, true, out resolved))
+                {
+                    owner.Progress.Arm.State = 3;
+                    owner.Progress.Arm.X = resolved.x;
+                    owner.Progress.Arm.Y = resolved.y;
+                    owner.PendingArmDrop = default(PendingNpcOxDrop);
+                }
+                else if (owner.PendingArmDrop.Room == null && Time.unscaledTime >= owner.PendingArmDrop.ExpiresAt)
+                {
+                    owner.Progress.Arm.State = NpcOxSourceWire.SourceGone;
+                    owner.PendingArmDrop = default(PendingNpcOxDrop);
+                    Instance.LogBoth("NPC-OX-DROP-ABANDONED: arm room-null timeout after 30s without floor cell");
+                }
+            }
+            if (owner.PendingBalloonDrop.Pending)
+            {
+                Vector2 resolved;
+                if (GroundDropPosition.TryResolve(owner.PendingBalloonDrop.Room, owner.PendingBalloonDrop.Requested, true, out resolved))
+                {
+                    owner.Progress.Balloons.State = 3;
+                    owner.Progress.Balloons.X = resolved.x;
+                    owner.Progress.Balloons.Y = resolved.y;
+                    owner.PendingBalloonDrop = default(PendingNpcOxDrop);
+                }
+                else if (owner.PendingBalloonDrop.Room == null && Time.unscaledTime >= owner.PendingBalloonDrop.ExpiresAt)
+                {
+                    owner.Progress.Balloons.State = NpcOxSourceWire.SourceGone;
+                    owner.PendingBalloonDrop = default(PendingNpcOxDrop);
+                    Instance.LogBoth("NPC-OX-DROP-ABANDONED: balloons room-null timeout after 30s without floor cell");
+                }
+            }
         }
 
         private void HandleClientNpcOxSource(byte[] packet, Peer connection)
@@ -389,6 +464,7 @@ namespace EtgMultiplayer
             AcceptNpcOxReport(participantId, connectionProcessId, npcOxLocal);
             foreach (KeyValuePair<Guid, NpcOxOwner> pair in npcOxOwners)
             {
+                ResolvePendingNpcOxDrops(pair.Value);
                 AssignNpcOxCarriers(pair.Value);
                 if (pair.Key == participantId)
                 {

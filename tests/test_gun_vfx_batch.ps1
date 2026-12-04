@@ -189,8 +189,14 @@ try {
             $reader = Read-Member $source 'EtgMultiplayerPlugin' 'IngestWeaponFooter'
             $members.Add('private byte[] WriteMuzzleFooterFixture(Gun gunInHand, byte phase) { byte[] pkt = new byte[WeaponFooterOffset + WeaponFooterSize + RoomFootprintWire.Size]; byte phaseFlags = 0;')
             $members.Add((Read-Statement $writer 'phaseFlags |= DrainGunVfxEvents('))
-            $members.Add((Read-Statement $writer 'Array.Copy(BitConverter.GetBytes(gunVfxOverrideAddress),' -Optional))
-            foreach ($prefix in @('pkt[WeaponPhaseOffset] =', 'Array.Copy(BitConverter.GetBytes(localOperationId), 0, pkt, WeaponPhaseOffset + 1,', 'pkt[WeaponPhaseOffset + 3] =')) {
+            if ($writer.ToString().Contains('ProjectileWire.WriteUInt16(')) {
+                $members.Add((Read-Statement $writer 'ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset,'))
+                $operationWrite = 'ProjectileWire.WriteUInt16(pkt, WeaponPhaseOffset + 1,'
+            } else {
+                $members.Add((Read-Statement $writer 'Array.Copy(BitConverter.GetBytes(gunVfxOverrideAddress),' -Optional))
+                $operationWrite = 'Array.Copy(BitConverter.GetBytes(localOperationId), 0, pkt, WeaponPhaseOffset + 1,'
+            }
+            foreach ($prefix in @('pkt[WeaponPhaseOffset] =', $operationWrite, 'pkt[WeaponPhaseOffset + 3] =')) {
                 $members.Add((Read-Statement $writer $prefix))
             }
             $members.Add('return pkt; } private void ReadMuzzleFooterFixture(Peer peer, byte[] data) {')

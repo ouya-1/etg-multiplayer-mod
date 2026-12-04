@@ -299,12 +299,27 @@ namespace EtgMultiplayer
         private void RequireRecovery(bool condition, string message)
         { if (!condition) throw new InvalidDataException(message); }
         private void ClearBossRevival() { }
+        private void ResetRatMazeRecoveryBaseline() { }
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void CancelLocalClone() { }
+        private void ResetMidRunJoinState() { }
+        private void ClearRemotePlayers() { remotePlayers.Clear(); }
+        private sealed class FixtureHybridTransport
+        {
+            public void ForgetPeer(PeerHandle peer) { throw new NotSupportedException("Host transport is outside client revival tests."); }
+        }
+        private FixtureHybridTransport hybridHostTransport;
+        private object activeTransport;
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ResetLobbyReadiness() { }
         private void DiscardConnectionWork(Peer peer) { }
         private void ClearPingSnapshot() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }

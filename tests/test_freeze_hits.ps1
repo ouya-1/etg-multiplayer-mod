@@ -15,7 +15,7 @@ param(
         'wrong-radius','lost-amount','wrong-gone','wrong-lethal','lost-thaw-owner','after-only','lost-host-owner','zero-apply')]
     [string]$ExplosionNegativeControl = 'none',
     [ValidateSet('none','missing-additional','missing-force','lost-owner','missing-owner-scope','duplicate-effects',
-        'missing-gold-transpiler','gold-radius','gold-instance','gold-caps','gold-restore')]
+        'missing-gold-transpiler','gold-radius','gold-instance','gold-caps','gold-restore','blank-repeat','blank-overprotect','blank-pool-reuse','blank-registry-reset')]
     [string]$BlankNegativeControl = 'none',
     [ValidateSet('none','missing-capture','missing-owner-hook','missing-deferred','early-send','reverse-order',
         'probability','wrong-lethal','lost-partial','unknown-fallback','recheck-status-death','lost-finalizer')]
@@ -685,6 +685,7 @@ try {
     }
     if ($Suite -eq 'Blank') {
         $boundary = $boundary.Replace('public class MonoBehaviour', 'public partial class MonoBehaviour')
+        $boundary = $boundary.Replace('public SpeculativeRigidbody specRigidbody;', 'public SpeculativeRigidbody specRigidbody { get; set; }')
         $boundary = $boundary.Replace('private sealed class Peer', 'private sealed partial class Peer')
         $boundary = Mutate $boundary 'public sealed class DamageCall' 'public sealed partial class DamageCall'
         $boundary = Mutate $boundary 'new DamageCall { damage = damage, source = sourceName, category = damageCategory }' 'new DamageCall { damage = damage, source = sourceName, category = damageCategory, ignoreFrames = ignoreInvulnerabilityFrames, ignoreCaps = ignoreDamageCaps }'
@@ -723,6 +724,22 @@ try {
     if ($Suite -eq 'Blank') {
         $blank = Product 'EtgMultiplayerBlanks.cs'
         switch ($BlankNegativeControl) {
+            'blank-repeat' {
+                $blank = Mutate $blank 'remoteBlankReflections.Contains(projectile)' 'false'
+                $expected = 'FAIL H3 expansion reflects exactly once'
+            }
+            'blank-overprotect' {
+                $blank = Mutate $blank 'remoteBlankReflections.Contains(projectile)' 'true'
+                $expected = 'FAIL H3 unmarked ownerless shot remains blankable'
+            }
+            'blank-pool-reuse' {
+                $blank = Mutate $blank 'remoteBlankReflections.Remove(__0);' 'return;'
+                $expected = 'FAIL H3 pooled shot is blankable after deregistration'
+            }
+            'blank-registry-reset' {
+                $blank = Mutate $blank 'remoteBlankReflections.Clear();' ''
+                $expected = 'FAIL H3 registry reset releases reflected shot'
+            }
             'missing-gold-transpiler' {
                 $blank = Mutate $blank 'transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeDamageTranspiler"),' ''
                 $expected = 'FAIL Gold center receives one native60 False'
@@ -778,7 +795,7 @@ if (decision.State == TxnState.Executed)
         } | ForEach-Object ToFullString)
         $blankPieces += Members (Product 'EtgMultiplayerEnemyStatus.cs') 'EtgMultiplayerPlugin' @('EnemyStunPrefix')
         $blankPieces += Members (Product 'EtgMultiplayerIdentity.cs') 'EtgMultiplayerPlugin' @('ProtocolRevision')
-        $blankPieces += Members (Product 'EtgMultiplayerLifecycle.cs') 'EtgMultiplayerPlugin' @('localDowned','IsCoopDown','CoopLife','coopLives','LifePhaseAlive','LifeReasonNone','LifeProfileNone')
+        $blankPieces += Members (Product 'EtgMultiplayerLifecycle.cs') 'EtgMultiplayerPlugin' @('localDowned','IsCoopDown','CoopLife','coopLives','LifePhaseAlive','LifeReasonNone','LifeReasonMidRunWait','LifeProfileNone')
         $blankPieces += Members (Product 'EtgMultiplayerVitals.cs') 'EtgMultiplayerPlugin' @('PlayerVitals','playerVitals')
         $blankPieces += Members (Product 'EtgMultiplayerFriendshipCookie.cs') 'EtgMultiplayerPlugin' @('cookieRevivingPlayer')
         $hero = Product 'EtgMultiplayerHeroSacrifice.cs'
@@ -796,7 +813,8 @@ if (decision.State == TxnState.Executed)
         $vectorConversion = Members (Native 'Vector2Extensions') 'Vector2Extensions' @('ToIntVector2')
         $sources += Generated 'BlankNativeVectorConversion.cs' ('using UnityEngine; public static class Vector2Extensions {' + $vectorConversion + '}')
         foreach ($selection in @(
-            @('SilencerInstance','TriggerSilencer','ProcessBlankModificationItemAdditionalEffects','s_MaxRadiusLimiter','m_camera','m_distortionMaterial','dIntensity','dRadius','ForceNoDamage','UsesCustomProjectileCallback','OnCustomBlankedProjectile','GetCenterPointInScreenUV'),
+            @('SilencerInstance','TriggerSilencer','HandleSilence','DestroyBulletsInRange','CleanupDistortion','ProcessBlankModificationItemAdditionalEffects','s_MaxRadiusLimiter','m_camera','m_distortionMaterial','dIntensity','dRadius','ForceNoDamage','UsesCustomProjectileCallback','OnCustomBlankedProjectile','GetCenterPointInScreenUV'),
+            @('PassiveReflectItem','ReflectBullet'),
             @('PlayerController','ForceBlank','IsGhost'), @('Exploder','DoRadialDamage','DoRadialKnockback'),
             @('BraveMathCollege','ClosestPointOnLineSegment','ClosestPointOnRectangle','DistToRectangle'))) {
             $class = $selection[0]
@@ -818,7 +836,7 @@ if (decision.State == TxnState.Executed)
         } | ForEach-Object ToFullString)
         $sources += Generated 'BlankActorBoundary.cs' ('using System; using System.Collections.Generic; using UnityEngine;' + ($outside -join "`n"))
         $sources += Join-Path $PSScriptRoot 'BlankCapabilityTests.cs'
-        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback, geometry and Vector2.ToIntVector2; real Harmony Blank installer/private delegate/Gold call-edge transpiler, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. Shared native Freeze application/EffectTick/IsFinished/OnEffectRemoved, BehaviorSpeculator.Stun/Interrupt/EndContinuousBehavior, ExplodeInRadius.EndContinuousUpdate and production Combat damage/room attribution. Exact HealthHaver.ApplyDamageDirectional invulnerability and per-hit/boss-DPS cap branches run inside the shared health boundary; unrelated HealthHaver modifier/death internals remain outside scope. Gold ForceNoDamage case sets the native flag at Trigger entry. Nested/throwing calls are synthetic drivers injected by a test prefix on DoRadialKnockback, proving scope behavior only: native knockback has no such callback and no natural nested trigger or damage-callback blank is claimed. Gold negative controls are targeted mutations, not reconstruction of the old manual damage loop. Pickup DB values are configured resource boundaries; 325 fire/poison internals are sinks and their DOT attribution is not tested. Coordinate-to-room registry, health subtraction, physical knockback, empty FreezeCrystals, VFX and HandleSilence display coroutines are boundaries. Each target exposes one body rigidbody; multiple-body traversal is not tested. Health death does not deregister active-room/global lists, so live-list removal and skipped-enemy iteration are not validated. Native client room excludes network replicas but includes legitimate local actors. No Unity/Steam/game execution; no visual or scheduler acceptance.'
+        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback, geometry and Vector2.ToIntVector2; real Harmony Blank installer/private delegate/Gold call-edge transpiler, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. The reflection cases advance the actual HandleSilence iterator, DestroyBulletsInRange and PassiveReflectItem.ReflectBullet; physics contacts, audio, rendering and Unity scheduling are not executed. Shared native Freeze application/EffectTick/IsFinished/OnEffectRemoved, BehaviorSpeculator.Stun/Interrupt/EndContinuousBehavior, ExplodeInRadius.EndContinuousUpdate and production Combat damage/room attribution. Exact HealthHaver.ApplyDamageDirectional invulnerability and per-hit/boss-DPS cap branches run inside the shared health boundary; unrelated HealthHaver modifier/death internals remain outside scope. Gold ForceNoDamage case sets the native flag at Trigger entry. Nested/throwing calls are synthetic drivers injected by a test prefix on DoRadialKnockback, proving scope behavior only: native knockback has no such callback and no natural nested trigger or damage-callback blank is claimed. Gold negative controls are targeted mutations, not reconstruction of the old manual damage loop. Pickup DB values are configured resource boundaries; 325 fire/poison internals are sinks and their DOT attribution is not tested. Coordinate-to-room registry, health subtraction, physical knockback, empty FreezeCrystals and VFX are boundaries. Each target exposes one body rigidbody; multiple-body traversal is not tested. Health death does not deregister active-room/global lists, so live-list removal and skipped-enemy iteration are not validated. Native client room excludes network replicas but includes legitimate local actors. No Unity/Steam/game execution; no visual or scheduler acceptance.'
     }
     $references = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
     foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll')) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework $name))) }

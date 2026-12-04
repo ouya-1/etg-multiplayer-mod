@@ -42,12 +42,15 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> deathRedeliverNextAt = new Dictionary<int, float>();
 
         // ---- 客户端状态 ----
-        // 下一个要按序消费的 seq（重置为 1；收到 fresh 首包时对齐到该包的 seq，见 Offer）。
+        // 下一个要按序消费的 seq；新流从 1 开始，重连窗口外的基线单独计时。
         private ulong nextDeathConsume = 1UL;
         // 空洞之后整包挂起的载荷（Receive 已按 GapWindow 挡超前，本表天然有界）。
         private readonly Dictionary<ulong, byte[]> deathStreamHold = new Dictionary<ulong, byte[]>();
         // 前缀空洞的起始时刻（-1 = 无洞）。
         private float deathStreamGapSince = -1f;
+        private float deathStreamBaselineSince = -1f;
+        private ulong deathStreamMinObservedSeq;
+        private byte[] deathStreamBaselinePacket;
         // terminal 是否变过 / 下一次允许发 ACK 的时刻 / 上次真正发出的时刻。
         private bool deathAckDirty;
         private float deathAckNextSendAt;
@@ -94,13 +97,6 @@ namespace EtgMultiplayer
             uint seq = DeathStreamWire.ReadStreamSeq(data);
             if (seq == 0) { deathStreamRefused++; return; }
             ReliableTransactionReceiver stream = DeathStreamReceiver();
-            // 首包把前缀钉在它自己身上（同 `HandleBlankRelay` 的 `IsFresh ⇒ SetBase`），
-            // 消费游标同步对齐：base 之前的 seq 不可能再来（出环），等它们只会永久卡死。
-            if (stream.IsFresh)
-            {
-                stream.SetBase(seq);
-                nextDeathConsume = seq;
-            }
             TransactionReceiveResult result = stream.Receive(seq,
                 new TransactionKey(CurrentBranchId(), WireProtocol.OriginKey(0u),
                     TransactionDomains.Death, seq),
@@ -126,6 +122,15 @@ namespace EtgMultiplayer
                 ConsumeDeathHoldInOrder(stream);
                 return;
             }
+            if (result.Outcome == ReceiveOutcome.NeedBaseline)
+            {
+                if (deathStreamBaselineSince < 0f) deathStreamBaselineSince = Time.unscaledTime;
+                if (deathStreamMinObservedSeq == 0UL || seq < deathStreamMinObservedSeq)
+                {
+                    deathStreamMinObservedSeq = seq;
+                    deathStreamBaselinePacket = data;
+                }
+            }
             // NeedBaseline（超前前缀 ≥256）/ Busy / RejectInvalid / ProtocolError / Covered：拒收计数。
             // 超前只在"前缀卡死超过窗口"时出现，gap 超时把前缀推过去之后补发会重投。
             deathStreamRefused++;
@@ -143,14 +148,41 @@ namespace EtgMultiplayer
                 nextDeathConsume++;
                 deathStreamConsumed++;
                 deathAckDirty = true;
+                deathStreamGapSince = -1f;
+                if (deathStreamBaselineSince >= 0f) deathStreamBaselineSince = Time.unscaledTime;
             }
         }
 
         // 客户端每帧：有跟踪内容而游标处是洞 ⇒ 计时；超时显式放弃（前缀越过），继续消费。
         private void TickDeathStreamGap(float dt)
         {
-            if (!IsClient || !sessionStarted) { deathStreamGapSince = -1f; return; }
+            if (!IsClient || !sessionStarted)
+            {
+                deathStreamGapSince = -1f;
+                deathStreamBaselineSince = -1f;
+                deathStreamMinObservedSeq = 0UL;
+                deathStreamBaselinePacket = null;
+                return;
+            }
             ReliableTransactionReceiver stream = DeathStreamReceiver();
+            if (stream.TrackedCount == 0 && deathStreamBaselineSince >= 0f
+                && deathStreamMinObservedSeq >= stream.TerminalPrefix + ReliableTransactionReceiver.GapWindow
+                && Time.unscaledTime - deathStreamBaselineSince > DeathStreamGapGrace)
+            {
+                stream.SetBase(deathStreamMinObservedSeq);
+                nextDeathConsume = stream.TerminalPrefix;
+                deathAckDirty = true;
+            }
+            if (deathStreamBaselinePacket != null
+                && deathStreamMinObservedSeq < stream.TerminalPrefix + ReliableTransactionReceiver.GapWindow)
+            {
+                byte[] packet = deathStreamBaselinePacket;
+                bool covered = deathStreamMinObservedSeq < stream.TerminalPrefix;
+                deathStreamBaselinePacket = null;
+                deathStreamBaselineSince = -1f;
+                deathStreamMinObservedSeq = 0UL;
+                if (!covered) OfferDeathPacketToStream(packet);
+            }
             bool hole = stream.TrackedCount > 0
                 && stream.StateOfSequence(stream.TerminalPrefix) == TxnState.Unknown;
             if (!hole)
@@ -164,14 +196,17 @@ namespace EtgMultiplayer
                 return;
             }
             if (Time.unscaledTime - deathStreamGapSince <= DeathStreamGapGrace) return;
-            if (stream.AbandonMissingHead(stream.TerminalPrefix, 1u))
+            int remaining = ReliableTransactionReceiver.GapWindow;
+            while (remaining-- > 0 && stream.TrackedCount > 0
+                && stream.StateOfSequence(stream.TerminalPrefix) == TxnState.Unknown
+                && stream.AbandonMissingHead(stream.TerminalPrefix, 1u))
             {
                 deathStreamAbandons++;
                 // 游标与 Receiver 对齐（abandon 后 prefix = 旧 seq + 1），挂起表里越过的包继续按序消费。
                 nextDeathConsume = stream.TerminalPrefix;
-                ConsumeDeathHoldInOrder(stream);
                 deathAckDirty = true;
             }
+            ConsumeDeathHoldInOrder(stream);
             deathStreamGapSince = -1f;
         }
 
@@ -263,13 +298,16 @@ namespace EtgMultiplayer
         private void ClearDeathStreamState()
         {
             // Death 域的 receiver 命名空间整域丢弃（floor=0 通配）：旧层前缀/挂起记录不进新层，
-            // 新层首包重新 `IsFresh ⇒ SetBase`。
+            // 新层从序号 1 开始等待首包。
             int dropped = blankStreams.DropWhere(wireSessionId, Guid.Empty, 0, TransactionDomains.Death);
             if (dropped > 0) LogBoth("Death stream namespaces dropped on floor reset: " + dropped);
             deathStreamSeq = 0;
             nextDeathConsume = 1UL;
             deathStreamHold.Clear();
             deathStreamGapSince = -1f;
+            deathStreamBaselineSince = -1f;
+            deathStreamMinObservedSeq = 0UL;
+            deathStreamBaselinePacket = null;
             deathAckDirty = false;
             deathAckBySlot.Clear();
             deathRedeliverNextAt.Clear();

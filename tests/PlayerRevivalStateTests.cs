@@ -276,6 +276,7 @@ namespace EtgMultiplayer
         private bool LocalVitalsReady() { return vitalsReady; }
         private void ClearBossRevival() { endpoints.Add("clear-boss"); }
         private void ClearChestRevival() { endpoints.Add("clear-chest"); }
+        private void ClearCookieRevival() { endpoints.Add("clear-cookie"); }
         private void ClearGhostShots(int slot) { endpoints.Add("clear-shots:" + slot); }
         private void ClearGhostExploration(PlayerController player) { endpoints.Add("clear-exploration"); }
         private void ReleaseGhostCorpse(int slot) { endpoints.Add("release-corpse:" + slot); }

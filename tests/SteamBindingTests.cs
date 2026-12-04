@@ -88,6 +88,8 @@ namespace EtgMultiplayer
         private const float PeerTimeout = 8f;
 
         private SteamSocketsTransport steamSocketsTransport;
+        private sealed class CompositeHostTransport { public void ForgetPeer(PeerHandle peer) { } }
+        private CompositeHostTransport hybridHostTransport;
         private SteamConnectFlow steamSocketsFlow;
         private SteamLobbySession steamLobby;
         private string steamError = "";
@@ -103,6 +105,9 @@ namespace EtgMultiplayer
         private bool steamSocketsFaulted;
         private double steamLastFlowAt = -1d;
         private double steamTimeoutGraceUntil;
+        private readonly Dictionary<PeerHandle, double> pendingInboundHandshakeAt = new Dictionary<PeerHandle, double>();
+        private readonly List<PeerHandle> expiredInboundHandshakes = new List<PeerHandle>();
+        private void DropDeferredPacketsFrom(PeerHandle handle) { }
         private long steamCallbackGaps;
         private double steamWorstCallbackGapSeconds;
         private LinkState link;

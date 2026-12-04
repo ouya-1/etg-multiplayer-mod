@@ -72,7 +72,7 @@ try {
         # #248 F13 (a2)：产品把创建路径抽成 staged 核心；既有 23 条出生断言依赖真实创建行为，必须抽取
         # （不能空桩）。birthGroupLedger/preparedProjectiles/preparedProjectileIds/birthGroupLastCreateDeferred
         # 与其计数由产品原样抽取；其余新依赖在夹具内最小桩。
-        'CreateRemoteProjectileCore', 'HandleProjectileRemove', 'RemoteProjectileCollision', 'birthGroupLedger', 'preparedProjectiles', 'preparedProjectileIds',
+        'CreateRemoteProjectileCore', 'HandleProjectileRemove', 'RemoteProjectileCollision', 'RemoteProjectileExplosion', 'birthGroupLedger', 'preparedProjectiles', 'preparedProjectileIds',
         'birthGroupLastCreateDeferred', 'TrapBulletKindModule',
         'ApplyProjectileVisual', 'IsTrapOwner', 'ObserveRemoteProjectileAirDeath', 'ObserveRemoteProjectileDestruction', 'ObserveRemoteProjectileTileImpact',
         'ObserveRemoteProjectileEnemyImpact', 'ObserveRemoteProjectileObjectImpact', 'NoteRemoteProjectileImpact',
@@ -84,7 +84,10 @@ try {
         # #266 F2a：0x31 命中矩阵在 DestroyRemoteProjectile 内调用 AbandonPreparedProjectile，
         # 必须抽真实实现（含 PreparedHideState 与恢复函数），不能空桩。
         'AbandonPreparedProjectile', 'AbandonPreparedHideState', 'RestorePreparedHideColliders',
-        'RestorePreparedHideRenderers', 'PreparedHideState', 'preparedHideStates')
+        'RestorePreparedHideRenderers', 'PreparedHideState', 'preparedHideStates', 'ReturnPreparedHideState', 'preparedHidePool',
+        'scratchProjectileBehaviours', 'scratchProjectileRenderers', 'scratchProjectileColliders', 'scratchProjectileRigidbodies',
+        'RemoteProjectileExtrapolationLimit', 'RemoteProjectileExpirySeconds', 'PendingProjectileExpirySeconds',
+        'InitialRemoteProjectileVelocity', 'projectileExplosionPacket', 'projectileRemovePacket', 'projectileImpactPacket')
     $optional = @('pendingProjectileOrder', 'ComparePendingProjectiles', 'projectileTrailStoppingField')
     # Pulled from src/EtgMultiplayerProjectilePooling.cs: the borrow, the retired-identity
     # cleanup, the disabled-component tracking/restore and the pool return, compiled
@@ -119,7 +122,7 @@ try {
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
     $spans | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'spans.json') -Encoding utf8NoBOM
     $exe = Join-Path $Out 'projectile-creation.exe'
-    & $csc /nologo /utf8output /warn:0 /langversion:5 /optimize+ "/out:$exe" $generatedPath $fixture @fullSources 2>&1 |
+    & $csc /nologo /utf8output /warn:0 /langversion:5 /optimize+ "/out:$exe" $generatedPath $fixture (Join-Path $PSScriptRoot 'H4ProjectileExternalSeams.cs') @fullSources 2>&1 |
         Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compilerExit = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) { throw 'Creation fixture compilation failed.' }
@@ -134,7 +137,7 @@ try {
     # helper 内部，锁不住调用点：这里直接读这两个产品文件，顺序写反即失败。
     foreach ($caller in @('EtgMultiplayerVitals.cs', 'EtgMultiplayerActiveEffects.cs')) {
         $callerText = [IO.File]::ReadAllText((Join-Path $project "src/$caller"))
-        $helperCalls = ([regex]::Matches($callerText, 'RetireHostProjectileAfterNativeDeath\(id\)')).Count
+        $helperCalls = ([regex]::Matches($callerText, 'RetireHostProjectileAfterNativeDeath\(id(?:\)|,)')).Count
         $legacyOrder = ([regex]::Matches($callerText,
             'RemoveHostProjectile\(id\);\s*?
 \s*if \(projectile != null\)(\s*?

@@ -82,37 +82,37 @@ namespace EtgMultiplayer
             {
                 FlashRig host = MakeFlashRig(true), client = MakeFlashRig(false);
                 Baseline(host, client);
-                Color rootBefore = client.actor.sprite.renderer.material.tint;
-                Color outlineBefore = client.tailView.outlines[0].renderer.material.tint;
+                Color rootBefore = client.actor.sprite.renderer.VisibleColor;
+                Color outlineBefore = client.tailView.outlines[0].renderer.VisibleColor;
                 byte[] packet = SendHit(host, client, collider);
                 Check("wire-preserves-collider-" + collider, packet.Length == 24 && BitConverter.ToInt32(packet, 20) == (collider >= 5 ? collider : -1));
                 DrawFlash(client, .01f);
                 bool whole = collider < 5;
-                Check("root-only-flashes-for-whole-hit-" + collider, Same(client.actor.sprite.renderer.material.tint, whole ? Color.white : rootBefore));
-                Check("tail-view-selects-native-registration-" + collider, Same(client.tailView.renderer.material.tint, whole || collider == 5 ? Color.white : rootBefore));
-                Check("radar-view-selects-native-registration-" + collider, Same(client.radarView.renderer.material.tint, whole || collider == 6 ? Color.white : rootBefore));
-                Check("tail-outline-selects-native-registration-" + collider, Same(client.tailView.outlines[0].renderer.material.tint, whole || collider == 5 ? Color.white : outlineBefore));
-                Check("radar-outline-selects-native-registration-" + collider, Same(client.radarView.outlines[0].renderer.material.tint, whole || collider == 6 ? Color.white : outlineBefore));
-                Check("decorations-never-join-hit-" + collider, Same(client.decoration.renderer.material.tint, rootBefore)
-                    && Same(client.decoration.outlines[0].renderer.material.tint, outlineBefore));
+                Check("root-only-flashes-for-whole-hit-" + collider, Same(client.actor.sprite.renderer.VisibleColor, whole ? Color.white : rootBefore));
+                Check("tail-view-selects-native-registration-" + collider, Same(client.tailView.renderer.VisibleColor, whole || collider == 5 ? Color.white : rootBefore));
+                Check("radar-view-selects-native-registration-" + collider, Same(client.radarView.renderer.VisibleColor, whole || collider == 6 ? Color.white : rootBefore));
+                Check("tail-outline-selects-native-registration-" + collider, Same(client.tailView.outlines[0].renderer.VisibleColor, whole || collider == 5 ? Color.white : outlineBefore));
+                Check("radar-outline-selects-native-registration-" + collider, Same(client.radarView.outlines[0].renderer.VisibleColor, whole || collider == 6 ? Color.white : outlineBefore));
+                Check("decorations-never-join-hit-" + collider, Same(client.decoration.renderer.VisibleColor, rootBefore)
+                    && Same(client.decoration.outlines[0].renderer.VisibleColor, outlineBefore));
                 Check("root-clamp-is-untouched-by-independent-hit-" + collider, client.actor.sprite.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON") == !whole);
                 DrawFlash(client, .01f);
                 Color expected = Color.Lerp(rootBefore, Color.white, .75f);
                 tk2dBaseSprite selected = collider == 6 ? client.radarView : client.tailView;
-                Check("selected-visible-material-fades-" + collider, Same(selected.renderer.material.tint, expected));
+                Check("selected-visible-material-fades-" + collider, Same(selected.renderer.VisibleColor, expected));
                 selected.renderer.material.tint = rootBefore;
                 selected.outlines[0].renderer.material.tint = outlineBefore;
                 DrawBossFlash(client);
-                Check("boss-tick-material-write-cannot-erase-flash-" + collider, Same(selected.renderer.material.tint, expected)
-                    && Same(selected.outlines[0].renderer.material.tint, Color.Lerp(outlineBefore, Color.white, .75f)));
+                Check("boss-tick-material-write-cannot-erase-flash-" + collider, Same(selected.renderer.VisibleColor, expected)
+                    && Same(selected.outlines[0].renderer.VisibleColor, Color.Lerp(outlineBefore, Color.white, .75f)));
                 Color nextTint = new Color(.1f, .8f, .2f, 1f);
                 client.plugin.ApplyEnemyStatusToActor(10, client.actor, StatusOtherTintBit, nextTint);
                 DrawFlash(client, .05f);
-                Check("selected-visible-material-restores-current-status-" + collider, Same(selected.renderer.material.tint, nextTint));
-                Check("selected-outline-restores-original-and-clamp-" + collider, Same(selected.outlines[0].renderer.material.tint, outlineBefore)
+                Check("selected-visible-material-restores-current-status-" + collider, Same(selected.renderer.VisibleColor, nextTint));
+                Check("selected-outline-restores-original-and-clamp-" + collider, Same(selected.outlines[0].renderer.VisibleColor, outlineBefore)
                     && selected.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON") && !client.actor.OverrideColorOverridden);
                 if (!whole)
-                    Check("other-visible-part-is-not-restored-as-a-flash-target-" + collider, Same((collider == 5 ? client.radarView : client.tailView).renderer.material.tint, rootBefore));
+                    Check("other-visible-part-is-not-restored-as-a-flash-target-" + collider, Same((collider == 5 ? client.radarView : client.tailView).renderer.VisibleColor, rootBefore));
             }
         }
 
@@ -124,21 +124,21 @@ namespace EtgMultiplayer
             DrawFlash(client, .01f);
             byte[] radarPacket = SendHit(host, client, 6);
             DrawFlash(client, .01f);
-            Check("tail-to-radar-restores-previous-visible-part", Same(client.tailView.renderer.material.tint, client.actor.CurrentOverrideColor)
-                && Same(client.radarView.renderer.material.tint, Color.white));
-            Check("tail-to-radar-restores-previous-outline", Same(client.tailView.outlines[0].renderer.material.tint, new Color(.2f, .3f, .4f, 1f)));
+            Check("tail-to-radar-restores-previous-visible-part", Same(client.tailView.renderer.VisibleColor, client.actor.CurrentOverrideColor)
+                && Same(client.radarView.renderer.VisibleColor, Color.white));
+            Check("tail-to-radar-restores-previous-outline", Same(client.tailView.outlines[0].renderer.VisibleColor, new Color(.2f, .3f, .4f, 1f)));
             DrawFlash(client, .01f);
             client.plugin.HandleEnemyStatus(tailPacket);
             client.plugin.HandleEnemyStatus(radarPacket);
             DrawFlash(client, 0f);
-            Check("old-and-duplicate-state-cannot-switch-or-restart-target", Same(client.tailView.renderer.material.tint, client.actor.CurrentOverrideColor)
-                && Same(client.radarView.renderer.material.tint, Color.Lerp(client.actor.CurrentOverrideColor, Color.white, .75f)));
+            Check("old-and-duplicate-state-cannot-switch-or-restart-target", Same(client.tailView.renderer.VisibleColor, client.actor.CurrentOverrideColor)
+                && Same(client.radarView.renderer.VisibleColor, Color.Lerp(client.actor.CurrentOverrideColor, Color.white, .75f)));
             SendHit(host, client, 0); DrawFlash(client, .01f);
-            Check("independent-to-whole-flashes-both-copies-and-root", Same(client.actor.sprite.renderer.material.tint, Color.white)
-                && Same(client.tailView.renderer.material.tint, Color.white) && Same(client.radarView.renderer.material.tint, Color.white));
+            Check("independent-to-whole-flashes-both-copies-and-root", Same(client.actor.sprite.renderer.VisibleColor, Color.white)
+                && Same(client.tailView.renderer.VisibleColor, Color.white) && Same(client.radarView.renderer.VisibleColor, Color.white));
             SendHit(host, client, 5); DrawFlash(client, .01f);
-            Check("whole-to-independent-restores-other-copy-and-root", Same(client.actor.sprite.renderer.material.tint, client.actor.CurrentOverrideColor)
-                && Same(client.radarView.renderer.material.tint, client.actor.CurrentOverrideColor) && Same(client.tailView.renderer.material.tint, Color.white));
+            Check("whole-to-independent-restores-other-copy-and-root", Same(client.actor.sprite.renderer.VisibleColor, client.actor.CurrentOverrideColor)
+                && Same(client.radarView.renderer.VisibleColor, client.actor.CurrentOverrideColor) && Same(client.tailView.renderer.VisibleColor, Color.white));
             host.plugin.enemyFlashByEntity[10].seq = 255;
             host.plugin.enemyStatusSequence = uint.MaxValue;
             byte[] wrapped = SendHit(host, client, 6);
@@ -146,7 +146,7 @@ namespace EtgMultiplayer
             client.plugin.enemyFlashSeqSeen[10] = 255;
             client.plugin.HandleEnemyStatus(wrapped); DrawFlash(client, .01f);
             Check("byte-and-uint-wrap-preserve-selected-part", wrapped[15] == 0 && BitConverter.ToUInt32(wrapped, 16) == 1
-                && Same(client.radarView.renderer.material.tint, Color.white) && Same(client.actor.sprite.renderer.material.tint, client.actor.CurrentOverrideColor));
+                && Same(client.radarView.renderer.VisibleColor, Color.white) && Same(client.actor.sprite.renderer.VisibleColor, client.actor.CurrentOverrideColor));
         }
 
         private static void PendingAndLifetimeCases()
@@ -161,23 +161,23 @@ namespace EtgMultiplayer
             client.plugin.enemyStates[10] = new EnemyState { actor = client.actor };
             client.plugin.ApplyPendingEnemyStatus(10, client.actor); DrawFlash(client, .01f);
             Check("pending-first-snapshot-only-establishes-baseline", client.plugin.enemyStatusFlashStarted == 0
-                && Same(client.actor.sprite.renderer.material.tint, client.actor.CurrentOverrideColor));
+                && Same(client.actor.sprite.renderer.VisibleColor, client.actor.CurrentOverrideColor));
             SendHit(host, client, 5); DrawFlash(client, .01f);
-            Check("next-hit-after-spawn-preserves-identity", Same(client.tailView.renderer.material.tint, Color.white)
-                && Same(client.radarView.renderer.material.tint, client.actor.CurrentOverrideColor));
+            Check("next-hit-after-spawn-preserves-identity", Same(client.tailView.renderer.VisibleColor, Color.white)
+                && Same(client.radarView.renderer.VisibleColor, client.actor.CurrentOverrideColor));
             client.tailView = new GameObject("late created tail clone").sprite;
             foreach (string keyword in client.tail.renderer.material.keywords) client.tailView.renderer.material.EnableKeyword(keyword);
             SpriteOutlineManager.AddOutlineToSprite(client.tailView, Color.black, .1f);
             DrawBossFlash(client);
-            Check("late-visible-clone-joins-active-selected-flash", Same(client.tailView.renderer.material.tint, Color.white)
-                && Same(client.tailView.outlines[0].renderer.material.tint, Color.white));
+            Check("late-visible-clone-joins-active-selected-flash", Same(client.tailView.renderer.VisibleColor, Color.white)
+                && Same(client.tailView.outlines[0].renderer.VisibleColor, Color.white));
             tk2dBaseSprite lateOther = new GameObject("late unrelated body").sprite;
             client.actor.healthHaver.RegisterBodySprite(lateOther);
             client.plugin.SyncRegisteredEnemyStatusBodies(client.actor);
-            Check("late-registration-does-not-expand-independent-hit", !Same(lateOther.renderer.material.tint, Color.white));
+            Check("late-registration-does-not-expand-independent-hit", !Same(lateOther.renderer.VisibleColor, Color.white));
             client.plugin.ResetEnemyStatusState();
-            Check("reset-restores-selected-copy-and-outline", Same(client.tailView.renderer.material.tint, client.actor.CurrentOverrideColor)
-                && Same(client.tailView.outlines[0].renderer.material.tint, Color.black));
+            Check("reset-restores-selected-copy-and-outline", Same(client.tailView.renderer.VisibleColor, client.actor.CurrentOverrideColor)
+                && Same(client.tailView.outlines[0].renderer.VisibleColor, Color.black));
             Check("late-clone-restores-clamp-inherited-from-flashing-source", client.tailView.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON")
                 && !client.tailView.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_OFF"));
             Check("reset-clears-flash-and-sequence-state", client.plugin.enemyFlashByEntity.Count == 0 && client.plugin.enemyFlashSeqSeen.Count == 0
@@ -185,7 +185,7 @@ namespace EtgMultiplayer
             client.plugin.HandleEnemyStatus(pendingRadar);
             SendHit(host, client, 6); DrawFlash(client, .01f);
             client.plugin.DropEnemyFlash(10, client.actor);
-            Check("death-handoff-restores-radar-before-retirement", Same(client.radarView.renderer.material.tint, client.actor.CurrentOverrideColor)
+            Check("death-handoff-restores-radar-before-retirement", Same(client.radarView.renderer.VisibleColor, client.actor.CurrentOverrideColor)
                 && !client.actor.OverrideColorOverridden && client.plugin.enemyFlashByEntity.Count == 0);
 
             host = MakeFlashRig(true); client = MakeFlashRig(false);
@@ -194,8 +194,8 @@ namespace EtgMultiplayer
             SendHit(host, client, 6);
             client.plugin.enemyStates[10] = new EnemyState { actor = client.actor };
             client.plugin.ApplyPendingEnemyStatus(10, client.actor); DrawFlash(client, .01f);
-            Check("pending-with-existing-baseline-replays-only-new-selected-hit", Same(client.radarView.renderer.material.tint, Color.white)
-                && Same(client.tailView.renderer.material.tint, client.actor.CurrentOverrideColor) && Same(client.actor.sprite.renderer.material.tint, client.actor.CurrentOverrideColor));
+            Check("pending-with-existing-baseline-replays-only-new-selected-hit", Same(client.radarView.renderer.VisibleColor, Color.white)
+                && Same(client.tailView.renderer.VisibleColor, client.actor.CurrentOverrideColor) && Same(client.actor.sprite.renderer.VisibleColor, client.actor.CurrentOverrideColor));
 
             FlashRig second = MakeFlashRig(false);
             client.plugin.enemyStates[11] = new EnemyState { actor = second.actor };
@@ -205,9 +205,9 @@ namespace EtgMultiplayer
             DrawFlash(client, .01f);
             client.plugin.ReplayBossFlashForTest(11, second.actor, second.tail, second.tailView);
             client.plugin.ReplayBossFlashForTest(11, second.actor, second.radar, second.radarView);
-            Check("two-active-entities-select-their-own-registered-collider", Same(second.tailView.renderer.material.tint, Color.white)
-                && Same(second.radarView.renderer.material.tint, second.actor.CurrentOverrideColor)
-                && Same(client.radarView.renderer.material.tint, Color.Lerp(client.actor.CurrentOverrideColor, Color.white, .75f)));
+            Check("two-active-entities-select-their-own-registered-collider", Same(second.tailView.renderer.VisibleColor, Color.white)
+                && Same(second.radarView.renderer.VisibleColor, second.actor.CurrentOverrideColor)
+                && Same(client.radarView.renderer.VisibleColor, Color.Lerp(client.actor.CurrentOverrideColor, Color.white, .75f)));
         }
 
         private static void WireAndIdentityCases()
@@ -227,8 +227,8 @@ namespace EtgMultiplayer
                 Check("nonnegative-index-keeps-full-int-semantics", ValidEnemyStatusPacket(packet));
                 ProjectileWire.WriteUInt32(packet, 16, 100);
                 client.plugin.HandleEnemyStatus(packet); DrawFlash(client, .01f);
-                Check("unknown-collider-never-becomes-whole-body-hit", Same(client.actor.sprite.renderer.material.tint, client.actor.CurrentOverrideColor)
-                    && Same(client.tailView.renderer.material.tint, client.actor.CurrentOverrideColor));
+                Check("unknown-collider-never-becomes-whole-body-hit", Same(client.actor.sprite.renderer.VisibleColor, client.actor.CurrentOverrideColor)
+                    && Same(client.tailView.renderer.VisibleColor, client.actor.CurrentOverrideColor));
             }
             else
             {
@@ -248,10 +248,10 @@ namespace EtgMultiplayer
             client.plugin.HandleEnemyStatus(host.plugin.sent[host.plugin.sent.Count - 1]);
             byte[] wide = SendHit(host, client, 512); DrawFlash(client, .01f);
             Check("index-is-not-truncated-to-byte-or-guessed-from-name", wide.Length == 24 && BitConverter.ToInt32(wide, 20) == 512
-                && Same(client.tailView.renderer.material.tint, Color.white) && Same(client.actor.sprite.renderer.material.tint, client.actor.CurrentOverrideColor));
+                && Same(client.tailView.renderer.VisibleColor, Color.white) && Same(client.actor.sprite.renderer.VisibleColor, client.actor.CurrentOverrideColor));
             FlashRig other = MakeFlashRig(false);
             other.plugin.HandleEnemyStatus(wide); DrawFlash(other, .01f);
-            Check("independent-entities-do-not-share-flash-materials", Same(other.tailView.renderer.material.tint, other.actor.CurrentOverrideColor));
+            Check("independent-entities-do-not-share-flash-materials", Same(other.tailView.renderer.VisibleColor, other.actor.CurrentOverrideColor));
         }
 
         private static void FrozenBeholsterCases()
@@ -279,7 +279,7 @@ namespace EtgMultiplayer
                         OutlineGunSourceForTest(part.source);
                         part.outlines = SpriteOutlineManager.GetOutlineSprites(part.source);
                         CopyOutlineForTest(part);
-                        gunEdge.Add(part, part.sprite.outlines[0].renderer.material.tint);
+                        gunEdge.Add(part, part.sprite.outlines[0].renderer.VisibleColor);
                         Check("visible-gun-edge-from-material-" + i, Same(part.outlines[0].color, Color.white)
                             && Same(gunEdge[part], Color.black));
                     }
@@ -295,24 +295,24 @@ namespace EtgMultiplayer
                 foreach (BossChildView part in parts)
                 {
                     client.ReplayBossViewForTest(10, actor, part);
-                    if (bodies.Contains(part)) Check("whole-hit-" + part.path + delta, Same(part.sprite.renderer.material.tint, expected));
+                    if (bodies.Contains(part)) Check("whole-hit-" + part.path + delta, Same(part.sprite.renderer.VisibleColor, expected));
                     Color edge;
                     if (gunEdge.TryGetValue(part, out edge)) Check("gun-not-hit-" + part.path + delta,
-                        Same(part.sprite.renderer.material.tint, steady) && Same(part.sprite.outlines[0].renderer.material.tint, edge));
+                        Same(part.sprite.renderer.VisibleColor, steady) && Same(part.sprite.outlines[0].renderer.VisibleColor, edge));
                 }
             }
             Color nextTint = new Color(.77f, .2f, .4f, 1f), clear = new Color(1f, 1f, 1f, 0f);
             foreach (Color next in new[] { nextTint, clear })
             {
                 client.ApplyEnemyStatusToActor(10, actor, next.a == 0f ? (byte)0 : StatusOtherTintBit, next);
-                Check("no-new-hit-root-follows-status-" + next.a, Same(actor.sprite.renderer.material.tint, next));
+                Check("no-new-hit-root-follows-status-" + next.a, Same(actor.sprite.renderer.VisibleColor, next));
                 foreach (BossChildView part in parts)
                 {
                     client.ReplayBossViewForTest(10, actor, part);
                     if (bodies.Contains(part)) Check("no-new-hit-visible-status-" + part.path + next.a,
-                        Same(part.sprite.renderer.material.tint, next));
+                        Same(part.sprite.renderer.VisibleColor, next));
                     if (gunEdge.ContainsKey(part)) Check("no-new-hit-gun-not-status-body-" + part.path + next.a,
-                        Same(part.sprite.renderer.material.tint, steady));
+                        Same(part.sprite.renderer.VisibleColor, steady));
                 }
             }
             // An independent hit must not use the frozen whole-body fallback, even for these exact sources.
@@ -322,14 +322,14 @@ namespace EtgMultiplayer
             foreach (BossChildView part in bodies)
             {
                 client.ReplayBossViewForTest(10, actor, part);
-                Check("independent-hit-does-not-widen-" + part.path, Same(part.sprite.renderer.material.tint, steady));
+                Check("independent-hit-does-not-widen-" + part.path, Same(part.sprite.renderer.VisibleColor, steady));
             }
             // Distinguish the copied material property from a hard-coded black edge.
             foreach (BossChildView gun in gunEdge.Keys)
             {
                 gun.outlines[0].renderer.material.tint = steady;
                 CopyOutlineForTest(gun);
-                Check("gun-edge-follows-source-rgba-" + gun.path, Same(gun.sprite.outlines[0].renderer.material.tint, steady));
+                Check("gun-edge-follows-source-rgba-" + gun.path, Same(gun.sprite.outlines[0].renderer.VisibleColor, steady));
             }
         }
 
@@ -358,14 +358,14 @@ namespace EtgMultiplayer
                 Material phantom = part.sprite.renderer.material;
                 Check("first-phantom-inherits-source-not-active-clamp-" + clamped, phantom != normal && phantom.IsKeywordEnabled(keyword));
                 client.ReplayBossViewForTest(10, actor, part);
-                Check("new-phantom-participates-in-current-flash-" + clamped, Same(phantom.tint, Color.white)
-                    && !phantom.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"));
+                Check("new-phantom-participates-in-current-flash-" + clamped, Same(part.sprite.renderer.VisibleColor, Color.white)
+                    && !part.sprite.renderer.sharedMaterial.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"));
                 BraveTime.DeltaTime = .05f;
                 client.TickEnemyFlash(.05f);
                 Check("both-owned-materials-restore-source-keyword-" + clamped, normal.IsKeywordEnabled(keyword)
                     && phantom.IsKeywordEnabled(keyword) && !phantom.IsKeywordEnabled(clamped ? "BRIGHTNESS_CLAMP_OFF" : "BRIGHTNESS_CLAMP_ON"));
                 client.ApplyEnemyStatusToActor(10, actor, StatusOtherTintBit, second);
-                Check("jammed-status-reaches-current-drawable-" + clamped, Same(phantom.tint, second));
+                Check("jammed-status-reaches-current-drawable-" + clamped, Same(part.sprite.renderer.VisibleColor, second));
                 BindBossMaterialForTest(actor, part, false);
                 Check("unjam-uses-owned-normal-current-status-" + clamped, part.sprite.renderer.material == normal && Same(normal.tint, second));
                 client.ApplyEnemyStatusToActor(10, actor, 0, new Color(1f, 1f, 1f, 0f));

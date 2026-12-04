@@ -25,6 +25,7 @@ namespace UnityEngine
     public class Renderer { public bool enabled = true; }
     public class Mesh
     {
+        public void GetTriangles(List<int> values, int submesh) { values.Clear(); values.AddRange(triangles); }
         public int vertexCount = 4, subMeshCount = 1;
         public int[] triangles = { 0, 1, 2, 0, 2, 3 };
     }
@@ -43,7 +44,7 @@ public class tk2dBaseSprite
 }
 public class tk2dSprite : tk2dBaseSprite { }
 public class tk2dTiledSprite : tk2dBaseSprite { }
-public class BeamController { }
+public class BeamController { public Gun Gun; }
 public class ChainLightningModifier
 {
     public Projectile projectile;
@@ -156,6 +157,29 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+#if MAPPED_GUNS
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
+        private static int PlayerShotSourceId(Projectile shot) { return shot.PossibleSourceGun == null ? -1 : shot.PossibleSourceGun.PickupObjectId; }
+        private NetworkProjectile RentHostNetworkProjectile() { return new NetworkProjectile(); }
+        private readonly List<NetworkProjectile> scratchSingleHostProjectile = new List<NetworkProjectile>();
+        private static void MarkHostProjectileSent(NetworkProjectile shot, float now) { }
+#endif
+        private static Projectile FixtureResolveShot(EtgMultiplayerPlugin plugin, NetworkProjectile shot)
+        {
+#if MAPPED_GUNS
+            return plugin.ResolvePlayerShotPrefab(shot);
+#else
+            return ResolvePlayerShotPrefab(shot);
+#endif
+        }
+        private static bool FixtureCharged(EtgMultiplayerPlugin plugin, NetworkProjectile shot)
+        {
+#if MAPPED_GUNS
+            return plugin.PlayerShotModelModuleCharged(shot);
+#else
+            return PlayerShotModelModuleCharged(shot);
+#endif
+        }
         private class NetworkProjectile
         {
             public byte kind, module, variant;
@@ -314,7 +338,7 @@ namespace EtgMultiplayer
 
         private static bool Resolves(EtgMultiplayerPlugin plugin, NetworkProjectile description, Projectile expected)
         {
-            return description != null && ReferenceEquals(ResolvePlayerShotPrefab(description), expected)
+            return description != null && ReferenceEquals(FixtureResolveShot(plugin, description), expected)
                 && ReferenceEquals(plugin.ResolveProjectilePrefab(description, null), expected);
         }
 
@@ -481,7 +505,7 @@ namespace EtgMultiplayer
             result = plugin.DescribePlayerShot(Live(runtime, chargeHigh, "ChargeHigh(Clone)048", 242));
             Check(result != null && result.module == 1 && result.kind == 2 && result.variant == 1
                 && Resolves(plugin, result, chargeHigh), "charge-runtime-reorder-canonical-name");
-            Check(result != null && PlayerShotModelModuleCharged(result), "model-uses-canonical-charged-module");
+            Check(result != null && FixtureCharged(plugin, result), "model-uses-canonical-charged-module");
             charged.projectiles.Add(chargeLow);
             result = new EtgMultiplayerPlugin().DescribePlayerShot(Live(runtime, chargeLow, "ChargeLow(Clone)", 241));
             Check(result != null && result.kind == 2 && result.variant == 0, "charged-list-priority-preserved");
@@ -504,7 +528,11 @@ namespace EtgMultiplayer
             Check(result != null && result.module == 1 && Resolves(plugin, result, named), "990-later-module-name-before-frame");
             Check(PlayerShotRecordSize == 52, "77-record-size-unchanged");
             Check(WireProtocol.Revision == 255, "wire255-unchanged");
+#if MAPPED_GUNS
+            Check(WireProtocol.CompatibilityRevision == 389 && PluginVersion == "0.389.0", "compat-plugin-current");
+#else
             Check(PluginVersion == "0." + WireProtocol.CompatibilityRevision + ".0", "compat-plugin-current");
+#endif
         }
 
         private static AIActor AddEnemy(EtgMultiplayerPlugin plugin, Gun gun, int owner)
@@ -552,7 +580,7 @@ namespace EtgMultiplayer
             Check(keysMatch && sprite != null && ReferenceEquals(sprite, expected) && PickupObjectDatabase.reads == before,
                 label + "-30-to-79-cache");
             EtgMultiplayerPlugin receiver = new EtgMultiplayerPlugin();
-            receiver.RememberBulletTemplate(player, ResolvePlayerShotPrefab(player));
+            receiver.RememberBulletTemplate(player, FixtureResolveShot(receiver, player));
             before = PickupObjectDatabase.reads;
             Check(ReferenceEquals(receiver.ResolveProjectilePrefab(enemy, null), prefab) && PickupObjectDatabase.reads == before,
                 label + "-77-to-30-cache");
@@ -631,7 +659,7 @@ namespace EtgMultiplayer
                     label + "-registration");
                 NetworkProjectile description = plugin.DescribePlayerShot(Live(runtime, charge, charge.name + "(Clone)008", 242));
                 CacheRoundTrip(plugin, state, description, charge, new PlayerMeshFrame { shot = description }, label);
-                Check(state != null && PlayerShotModelModuleCharged(state), label + "-model-module");
+                Check(state != null && FixtureCharged(plugin, state), label + "-model-module");
             }
         }
 
@@ -807,7 +835,7 @@ namespace EtgMultiplayer
             foreach (byte index in new byte[] { 0, 2, 3, 5, 6, 8, 9, 11 })
             {
                 NetworkProjectile state = new NetworkProjectile { template = 420, kind = 1, module = index };
-                Check(ResolvePlayerShotPrefab(state) == null && plugin.ResolveProjectilePrefab(state, null) == null,
+                Check(FixtureResolveShot(plugin, state) == null && plugin.ResolveProjectilePrefab(state, null) == null,
                     "null-slot-or-end-unresolved-" + index);
             }
             Gun emptyMain = AddGun(421, main);

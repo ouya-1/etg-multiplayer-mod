@@ -89,7 +89,7 @@ namespace UnityEngine
         public static bool operator ==(Scene left, Scene right) { return left.Equals(right); }
         public static bool operator !=(Scene left, Scene right) { return !left.Equals(right); }
     }
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         internal static readonly List<GameObject> all = new List<GameObject>();
         internal readonly List<Component> components = new List<Component>();

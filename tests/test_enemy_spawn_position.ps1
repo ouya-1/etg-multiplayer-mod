@@ -1,7 +1,8 @@
 #requires -Version 7.0
 param(
     [string]$SourceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
-    [string]$SourceRevision
+    [string]$SourceRevision,
+    [ValidateSet('none','terminal-budget','terminal-capacity')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -20,6 +21,8 @@ function Get-ProductMethod([string]$source, [string]$name) {
 
 $world = Read-ProductSource 'EtgMultiplayerWorld.cs'
 $rooms = Read-ProductSource 'EtgMultiplayerRooms.cs'
+if ($NegativeControl -eq 'terminal-budget') { $rooms = $rooms.Replace('int remaining = 16;', 'int remaining = 1;') }
+if ($NegativeControl -eq 'terminal-capacity') { $rooms = $rooms.Replace('if (pendingClientRoomClearTerminals.Count >= 512) return;', '') }
 $mod = Read-ProductSource 'EtgMultiplayerMod.cs'
 $projectiles = Read-ProductSource 'EtgMultiplayerProjectiles.cs'
 $placement = Read-ProductSource 'EtgMultiplayerEnemySpawnPosition.cs'
@@ -31,7 +34,7 @@ $creationBoundary = $spawnMethod.IndexOf('            AIActor prefab = null;', [
 if ($creationBoundary -lt 0) { throw 'SPAWN_RESOURCE_BOUNDARY_NOT_FOUND' }
 $birthCallback = [regex]::Match($spawnMethod, '(?m)^            NoteClientRoomClearBirth\([^;]+;').Value
 $spawnMaterialization = $spawnMethod.Substring(0, $creationBoundary) +
-    "            RecordSpawnForTest(data, spawnPosition, spawnReceivedAt, toadieEvents);`n            if (roomClearMaterializedActor != null) { var st = new EnemyState { actor = roomClearMaterializedActor, guid = guid }; enemyStates[id] = st; var go = st.actor.gameObject; $birthCallback }`n        }"
+    "            RecordSpawnForTest(data, spawnPosition, spawnReceivedAt, toadieEvents);`n            if (roomClearMaterializedActor != null) { var st = new EnemyState { actor = roomClearMaterializedActor, guid = guid }; enemyStates[id] = st; var go = st.actor.gameObject; $birthCallback if (throwAfterRoomBirth) throw new InvalidOperationException(); }`n            return enemyStates.ContainsKey(id);`n        }"
 $transmog = Read-ProductSource 'EtgMultiplayerEnemyTransmogrify.cs'
 $transform = Get-ProductMethod $transmog 'SwapOrMaterializeTransmogrifiedReplica'
 # Exercise the new-ID admission and post-registration placement, excluding Unity object setup.
@@ -50,11 +53,12 @@ $resetSpawn = [regex]::Match((Get-ProductMethod $mod 'ClearEnemies'), '(?ms)pend
 $resetRoom = [regex]::Matches((Get-ProductMethod $rooms 'ClearNetworkRooms'), '(?m)\b(?:networkRooms|clientRoomClearEnemyRooms|clientRoomClearWitnesses)\.Clear\(\);')
 if (-not $resetSpawn.Success -or $resetRoom.Count -ne 3) { throw 'ROOM_CLEAR_RESET_BOUNDARY_NOT_FOUND' }
 $roomMembers = @()
+$roomMembers += [regex]::Match($rooms, '(?m)^        private readonly [^;]+ roomClearTerminalRoomsScratch = [^;]+;').Value
 if ($rooms.Contains('private struct ClientRoomClearBirthStamp')) {
-    $roomMembers += [regex]::Matches($rooms, '(?ms)^        private struct (?:ClientRoomClearBirthStamp|PendingClientRoomClearTerminal)\r?\n.*?^        \}').Value
-    $roomMembers += [regex]::Matches($rooms, '(?m)^        private readonly [^;]+ pendingClientRoomClear(?:Births|Terminals) = [^;]+;').Value
+    $roomMembers += [regex]::Matches($rooms, '(?ms)^        private struct (?:ClientRoomClearBirthStamp|PendingClientRoomClearTerminal)[^\r\n]*\r?\n.*?^        \}').Value
+    $roomMembers += [regex]::Matches($rooms, '(?m)^        private readonly [^;]+ pendingClientRoomClear(?:Births|Terminals|Keys) = [^;]+;').Value
     foreach ($name in 'TryReadRoomClearSpawnPosition','CaptureClientRoomClearBirth','ResolveClientRoomClearBirth',
-        'QueuePendingClientRoomClearTerminal','ApplyPendingClientRoomClearTerminal','AdvanceRoomClearBirthSequence') {
+        'QueuePendingClientRoomClearTerminal','ApplyPendingClientRoomClearTerminal','DrainPendingClientRoomClearTerminals','AdvanceRoomClearBirthSequence') {
         $roomMembers += Get-ProductMethod $rooms $name
     }
 }

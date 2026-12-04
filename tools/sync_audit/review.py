@@ -2269,12 +2269,12 @@ def coin_grant_state(sources):
 
 
 COIN_ADOPT_SHAPES = (
-    ("private void HandleCoinAnnounce(", "private bool PruneAnnounceKeys(",
+    ("private void HandleCoinAnnounce(", "private void HandleCoinAdopt(",
      "SendWorldPacket(BuildCoinAdopt(token, existing.CoinId, existing.Revision), connection.handle);"),
-    ("private void HandleCoinAnnounce(", "private bool PruneAnnounceKeys(",
+    ("private void HandleCoinAnnounce(", "private void HandleCoinAdopt(",
      "existing.SourceEventId == clientSource && existing.Ordinal == clientOrdinal"),
-    ("private bool PruneAnnounceKeys(", "private void HandleCoinAdopt(",
-     "if (receipt.Floor == hostFloorCounter) continue;"),
+    ("private void HandleCoinAnnounce(", "private void HandleCoinAdopt(",
+     "if (window.HasConfirmedCut && IsCoinTokenBefore(token, window.ConfirmedCut))"),
     ("private void HandleCoinAdopt(", "private byte[] BuildCoinAnnounce(",
      "if (revision != 0u || announced.adoptedCoinId != 0u) return;"),
     ("private void HandleCoinAdopt(", "private byte[] BuildCoinAnnounce(",
@@ -2282,7 +2282,7 @@ COIN_ADOPT_SHAPES = (
     ("private void HandleCoinAdopt(", "private byte[] BuildCoinAnnounce(",
      "registeredId == coinId && coinTerminals.TryGet(coinId, out state, out groundedRevision)"),
     ("private void HandleCoinAdopt(", "private byte[] BuildCoinAnnounce(",
-     'if (!terminal && !installed)\n            {\n                RequestIncomeBaseline("coin-adopt-pending");\n                return;\n            }'),
+     "if (!terminal && !installed) return;"),
     ("private void HandleCoinAdopt(", "private byte[] BuildCoinAnnounce(",
      "else if (announced.pickup != null && installed && !terminal)\n            {\n                announced.pickup.PreventPickup = false;\n                ResetCoinPickupLatch(announced.pickup);\n            }"),
 )
@@ -2290,16 +2290,15 @@ COIN_ADOPT_SHAPES = (
 
 def coin_adopt_state(currency):
     currency = currency.replace("\r\n", "\n")
-    host = currency.partition("private void HandleCoinAnnounce(")[2].partition("private bool PruneAnnounceKeys(")[0]
+    host = currency.partition("private void HandleCoinAnnounce(")[2].partition("private void HandleCoinAdopt(")[0]
     client = currency.partition("private void HandleCoinAdopt(")[2].partition("private byte[] BuildCoinAnnounce(")[0]
     matches = [marker in currency.partition(start)[2].partition(end)[0] for start, end, marker in COIN_ADOPT_SHAPES]
     state = "unrecognized"
     if ("announcedCoins.Remove(token);" in client and "coinTerminals.MarkGrounded(coinId, revision);" in client
             and "coinTerminals.RevisionOf(existingCoinId)" in host):
         state = "original_adopt_destroys_before_replica_and_forgets_receipt"
-    elif (all(matches) and "AnnounceReceipt receipt = new AnnounceReceipt" in host
-          and "announcedByKey[key] = receipt;" in host and "PickupObject native =" in host
-          and host.index("announcedByKey[key] = receipt;") < host.index("PickupObject native =")
+    elif (all(matches) and "window.Active[token] = rejected;" in host
+          and "window.Active[token] = accepted;" in host
           and client.index("if (!terminal && !installed)") < client.rindex("announcedCoins.Remove(token);")
           and "coinTerminals.MarkGrounded(" not in client):
         state = "immutable_floor_receipt_and_confirmed_handoff_only"

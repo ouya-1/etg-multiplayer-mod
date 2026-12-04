@@ -11,6 +11,7 @@ $source = Join-Path $SourceDirectory 'EtgMultiplayerEnemyStatus.cs'
 $body = [IO.File]::ReadAllText($source)
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
+$pieces.Add([regex]::Match($body, '(?m)^        private float enemyStatusErrorLogAt;').Value)
 $methods = @('TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus', 'ReceiveEnemyFlashSequence',
     'FlashSeqOf', 'DeferEnemyStatus', 'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ValidEnemyStatusPacket')
 $slice = @()
@@ -64,6 +65,8 @@ if ($LASTEXITCODE -ne 0) { throw "Sequence compilation failed: $run" }
 & $exe | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($LASTEXITCODE -ne 0) { throw "Sequence regression failed: $run" }
 $mutations = @(
+    @{ Name='abort-status-batch'; Old='if (Time.unscaledTime >= enemyStatusErrorLogAt)'; New='if (true) return; if (Time.unscaledTime >= enemyStatusErrorLogAt)'; Failure='one bad sample does not suppress healthy batch records' },
+    @{ Name='unlimited-error-log'; Old='if (Time.unscaledTime >= enemyStatusErrorLogAt)'; New='if (true)'; Failure='sampling error log is rate limited' },
     @{ Name='seq-not-in-change-gate'; Old='|| last.flashSeq != flashSeq'; New=''; Failure='sequence alone emits exact flash byte despite unchanged tint' },
     @{ Name='seq-not-remembered'; Old='sample.flashSeq = flashSeq;'; New=''; Failure='unchanged sequence does not resend forever' },
     @{ Name='seq-not-on-wire'; Old='packet[off + 7] = flashSeq;'; New='packet[off + 7] = 0;'; Failure='sequence alone emits exact flash byte despite unchanged tint' },

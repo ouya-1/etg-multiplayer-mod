@@ -27,7 +27,7 @@ An open-source (MIT) BepInEx multiplayer mod for *Enter the Gungeon* supporting 
 
 ## Current Status & Known Limitations
 
-Latest version: **`v0.388.8`** (`compat=388` / `wire=255` / native bridge `ABI 5`, `buildId=2026120301`).
+Latest version: **`v0.389.0`** (`compat=389` / `wire=255` / native bridge `ABI 5`, `buildId=2026120301`).
 
 | Feature | Status | Notes |
 | :--- | :---: | :--- |
@@ -44,7 +44,7 @@ Latest version: **`v0.388.8`** (`compat=388` / `wire=255` / native bridge `ABI 5
 
 ## Quick Installation
 
-> **Important**: Host and all clients must run the **exact same mod version** (latest: **`v0.388.8`**, `compat=388`).
+> **Important**: Host and all clients must run the **exact same mod version** (latest: **`v0.389.0`**, `compat=389`).
 
 ### First-Time Install (Full Package — Recommended)
 1. Close *Enter the Gungeon* completely.

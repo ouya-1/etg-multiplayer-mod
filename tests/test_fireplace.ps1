@@ -3,7 +3,7 @@ param(
         'PendingAck','LedgerCommit','QueueEpoch','QueueFloor','QueueGeneration','QueueDispatch','StaleLedger',
         'DiagnosticMissing','DiagnosticTxn','DiagnosticThrottle','DiagnosticThrow',
         'PositionWaitMissing','PositionWaitRadius','PositionWaitDeadline','PositionWaitCount',
-        'PositionWaitFlight','PositionWaitBudget')]
+        'PositionWaitFlight','PositionWaitBudget','RetryPretendApplied','RetryRequeueBusy','RetryRejectMissing','RetryNeverReadmit','RetryCacheLost')]
     [string]$Mutation = 'None',
     [switch]$ExpectStaleRegression
 )
@@ -38,11 +38,15 @@ foreach ($name in @('PendingEnvironmentRequest','HostEnvironmentQueue')) {
 $queueFields = [regex]::Match($envSource, '(?ms)^        private readonly List<HostEnvironmentQueue>.*?(?=^        private const byte MsgEnvironmentAck)')
 if (-not $queueFields.Success) { throw 'Missing product queue fields' }
 $queue.Add($queueFields.Value)
-foreach ($name in @('HandleEnvironmentRequest','TickHostEnvironmentRequests','HostEnvironmentQueueFor')) {
+foreach ($name in @('HandleEnvironmentRequest','TickHostEnvironmentRequests','HostEnvironmentQueueFor',
+    'ApplyEnvironmentRequest','EnvironmentRequestAnswersWithoutWork','ReplyEnvironmentTerminalState','EnvironmentIndexedTerminal')) {
     $method = [regex]::Match($envSource, "(?ms)^        private [^\r\n]*\b$name\([^\r\n]*\)\r?\n        \{.*?^        \}")
     if (-not $method.Success) { throw "Missing product queue method: $name" }
     $queue.Add($method.Value)
 }
+$miss = [regex]::Match($envSource, '(?m)^\s*environmentIndexMissingUntil\[id\] = Time\.unscaledTime \+ EnvironmentMissingCacheSeconds;')
+if (!$miss.Success) { throw 'Missing production negative cache deadline' }
+$queue.Add('private void RecordEnvironmentMiss(int id) { ' + $miss.Value + ' }')
 $queueSource = $queue -join "`r`n"
 foreach ($contract in @('InstallFireplaceHooks(harmony);','TickFireplaces(dt);','ClearFireplaces();',
     'HandleFireplaceState(packet);','byte answer = ApplyFireplaceRequest(request.packet, request.slot,',
@@ -51,20 +55,23 @@ foreach ($contract in @('InstallFireplaceHooks(harmony);','TickFireplaces(dt);',
     'EnvironmentRequestAnswersWithoutWork(id, kind)')) {
     if (-not $envSource.Contains($contract)) { throw "Missing fireplace integration: $contract" }
 }
-$pendingAck = [regex]::Match($queueSource, 'ledger\.Admit\(txn, (fireplace\s*\|\|[^?;]+\?\s*EnvironmentAckBusy\s*:\s*EnvironmentAckApplied)\);')
+$pendingAck = [regex]::Match($queueSource, 'ledger\.Admit\(txn, (EnvironmentAckBusy)\);')
 if (!$pendingAck.Success) { throw 'Missing busy ledger admission for queued fireplace work' }
 $fireplaceDispatch = [regex]::Match($queueSource, '(?ms)^                else if \(request\.packet\[25\] == FireplaceWire\.EnvironmentKind\)\n.*?^                \}').Value
 if (!$fireplaceDispatch) { throw 'Missing real fireplace queue dispatch' }
 $constants = @(
     foreach ($name in @('EnvironmentPacketSize','EnvironmentFlipDirectionOffset','EnvironmentMinor','EnvironmentMajor','EnvironmentTableSpawn',
         'EnvironmentTrap','EnvironmentChest','EnvironmentDamaged','EnvironmentFlipRequest','EnvironmentTrapRequest',
-        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentRequestTotalTimeout')) {
+        'EnvironmentAckApplied','EnvironmentAckTerminal','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable',
+        'EnvironmentRequestTotalTimeout','EnvironmentObject','EnvironmentBroken','EnvironmentOpened','EnvironmentMissingCacheSeconds',
+        'EnvironmentSourceHostRequest')) {
         $constant = [regex]::Match($envSource, "(?m)^        private const \w+ $name = [^;]+;").Value
         if (!$constant) { throw "Missing real $name" }
         $constant
     }
     foreach ($entry in @(@('BigShotgun','BigShotgunEnvironmentKind'), @('TruthChest','EnvironmentTruthChestUnsealed'),
-        @('CursePots','EnvironmentCursePot'), @('HangingInteraction','EnvironmentHangingRequest'))) {
+        @('CursePots','EnvironmentCursePot'), @('HangingInteraction','EnvironmentHangingRequest'),
+        @('ChestCarrySource','EnvironmentChestCarried'))) {
         $product = [IO.File]::ReadAllText((Join-Path $project "src/EtgMultiplayer$($entry[0]).cs"))
         $constant = [regex]::Match($product, "(?m)^        private const byte $($entry[1]) = [^;]+;").Value
         if (!$constant) { throw "Missing real $($entry[1])" }
@@ -88,7 +95,12 @@ switch ($Mutation) {
     World { $from='gm.Dungeon == binding.dungeon'; $to='true'; $expected='FAIL: old binding cannot execute in a new dungeon' }
     Duplicate { $from='terminal.value.Flags & ~FireplaceNativeFlags(binding)'; $to='terminal.value.Flags'; $expected='FAIL: duplicates never repeat native side effects' }
     Reserved { $from='for (int i = 27; i < Size; i++) if (packet[i] != 0) return false;'; $to=''; $expected='FAIL: invalid wire field 27' }
-    PendingAck { $from=$pendingAck.Groups[1].Value; $to='EnvironmentAckApplied'; $expected='FAIL: queued duplicate cannot acknowledge execution' }
+    PendingAck { $from=$pendingAck.Value; $to='ledger.Admit(txn, fireplace ? EnvironmentAckApplied : EnvironmentAckBusy);'; $expected='FAIL: queued duplicate cannot acknowledge execution' }
+    RetryPretendApplied { $from='answer == EnvironmentAckBusy ? EnvironmentLedgerRetryable : answer'; $to='EnvironmentAckApplied'; $expected='FAIL: generic miss returns wire Busy and stores only internal Retryable' }
+    RetryRequeueBusy { $from='known != EnvironmentLedgerRetryable &&'; $to='known != EnvironmentLedgerRetryable && known != EnvironmentAckBusy &&'; $expected='FAIL: generic in-flight duplicate cannot requeue' }
+    RetryRejectMissing { $from='known != EnvironmentLedgerRetryable &&'; $to=''; $expected='FAIL: cached miss does not queue another lookup or settle the serial' }
+    RetryNeverReadmit { $from='if (pendingHostEnvironmentCount >= PendingHostRequestCapacity'; $to='if (known == EnvironmentLedgerRetryable) return; if (pendingHostEnvironmentCount >= PendingHostRequestCapacity'; $expected='FAIL: same retryable serial requeues after lookup can resolve it' }
+    RetryCacheLost { $from='Time.unscaledTime + EnvironmentMissingCacheSeconds;'; $to='Time.unscaledTime;'; $expected='FAIL: index miss is cached for exactly 0.5s' }
     LedgerCommit { $from='queue.connection.environmentLedger.Update(request.txn, answer);'; $to=''; $expected='FAIL: completed duplicate returns committed ledger result' }
     QueueEpoch { $from='request.epoch != sessionEpoch'; $to='false'; $expected='FAIL: queued stale identity rejected epoch' }
     QueueFloor { $from='request.floor != hostFloorCounter'; $to='false'; $expected='FAIL: queued stale identity rejected floor' }

@@ -172,7 +172,18 @@ public sealed class SpeculativeRigidbody : UnityEngine.Object
     }
     public void Reinitialize() { CompletionNative.Run("body-reinitialize", delegate { reinitializations++; }); }
 }
-public sealed class Gun : UnityEngine.Object
+public class PickupObject : UnityEngine.Object { }
+public sealed class PassiveItem : PickupObject { }
+public sealed class PlayerItem : PickupObject { }
+public static class PickupObjectDatabase
+{
+    public static PickupObject GetById(int id)
+    {
+        if (id < 0 || id >= 824) throw new NotSupportedException("Only stock fixture equipment is available.");
+        return new PassiveItem();
+    }
+}
+public sealed class Gun : PickupObject
 {
     public int stopped;
     public void CeaseAttack(bool value) { CompletionNative.Run("gun-stop", delegate { stopped++; }); }
@@ -276,6 +287,12 @@ public sealed class GameManager : UnityEngine.Object
 
 namespace EtgMultiplayer
 {
+    internal sealed class CompatPickupWireMap
+    {
+        internal const int FirstExternal = 824;
+        internal int ToWirePickupId(int id) { if (id < 0 || id >= FirstExternal) throw new NotSupportedException("Only stock equipment is modeled."); return id; }
+        internal int FromWirePickupId(int id) { return ToWirePickupId(id); }
+    }
     public struct PeerHandle
     {
         public int value;
@@ -292,7 +309,26 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private bool localHeroEligible, localHeroFinished, localCloneWaiting, localGunSoulWaiting;
         private void ClearBossRevival() { }
+        private void CancelLocalClone() { }
+        private void ResetRatMazeRecoveryBaseline() { }
+        private bool ApplyRatMazeBaseline() { return true; }
+        private object recoveryFlagSearchFoyer;
+        private ClientRecoveryJournal recoveryFlagSearchJournal;
+        private float recoveryFlagSearchAt;
+        private byte[] pendingRecoveryHandshakePacket;
+        private PeerHandle pendingRecoveryHandshakePeer;
+        private void SendHeartStorageFull() { }
+        private void ReplayMeduziCorpseTerminals(PeerHandle peer) { }
+        private void TickRecoveryReceive() { }
+        private void TickRecoveryFloor() { }
+        private bool CompleteClientRecoveryWrite(bool wait) { return true; }
+        private void TryLoadBufferedHostCheckpoint() { }
+        private void TryLoadBufferedClientJournal() { }
+        private bool TryMatchCrossTransportClientJournal() { return false; }
+        private void TickClientRecoveryPersistence(float dt) { }
+        private void WaitForIncomeRecoveryWrite() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private System.Collections.IEnumerator cookieRevival, heroSacrificeRoutine;
         private void StopCoroutine(System.Collections.IEnumerator routine) { }
         private void ClearHeroSacrifice() { }
@@ -333,6 +369,15 @@ namespace EtgMultiplayer
         private Guid admissionAttemptId;
         private readonly HashSet<int> coopSignals = new HashSet<int>(); // No HUD signals in this fixture.
         private readonly List<object> pendingDrillRoomEvents = new List<object>();
+        private readonly List<object> pendingEnemyHits = new List<object>();
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void ClearGhosts() { }
+        private void ResetMidRunJoinState() { }
         private void BeginDrillRoomReplay(Peer peer) { }
         private void SetCoopChestMode(bool value) { }
         private void ClearGhostShots(int slot)
@@ -592,7 +637,7 @@ namespace EtgMultiplayer
         }
         private static void Deliver(EtgMultiplayerPlugin p, byte[] ack)
         {
-            try { p.HandleRecoveryHandshake(ack, p.manualPeer); }
+            try { p.HandleRecoveryHandshake(ack, p.manualPeer); p.TickPendingRecoveryHandshake(); }
             catch (Exception error) { p.escaped = error.GetType().Name + ": " + error.Message; }
         }
         private static void Completed(EtgMultiplayerPlugin p)

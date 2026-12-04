@@ -17,6 +17,11 @@ public static class StaticReferenceManager
 
 namespace EtgMultiplayer
 {
+    public static class DrawSmoothing
+    {
+        public static void Clear(Projectile projectile) { }
+        public static void Corrected(Projectile projectile, Vector2 expected, Vector2 target) { }
+    }
     internal static class PerfArms
     {
         internal static bool Candidate(string arm) { return false; }
@@ -24,7 +29,18 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private void DestroyUnsettledHostReflection(Projectile projectile)
+        {
+            projectile.OnDestruction -= OnNetworkProjectileDestroyed;
+            watchedProjectiles.Remove(projectile);
+            hostProjectileIds.Remove(projectile);
+            projectile.Die();
+        }
         private static EtgMultiplayerPlugin Instance;
+        private sealed class GunSoulFrame { public int phase; }
+        private sealed class GunSoulPlan { public bool worldStarted; public GunSoulFrame frame = new GunSoulFrame(); }
+        private GunSoulPlan gunSoulReset;
+        private static void ForgetShadowProjectile(Projectile projectile) { }
         private bool hosting = true, IsClient, sessionStarted = true, TransportReady = true;
         private bool localSessionLeftNatively, gameOverRequested, settlementFinalized, ClientRecoveryBlocked;
         private uint sessionEpoch = 1, binding = 7;
@@ -462,8 +478,13 @@ namespace EtgMultiplayer
             Case("no-packets-still-expires", delegate {
                 Pair pair = new Pair();
                 pair.Pause();
-                Time.unscaledTime = 10.80f;
-                pair.client.TickProjectileSync(0.80f);
+                for (int frame = 0; frame < 661; frame++)
+                {
+                    Time.unscaledTime += 1f / 60f;
+                    Time.frameCount++;
+                    BraveTime.DeltaTime = 1f / 60f;
+                    pair.client.TickProjectileSync(1f / 60f);
+                }
                 Require(!pair.client.remoteProjectiles.ContainsKey(pair.id), "packet loss incorrectly bypassed TTL");
                 Require(pair.host.hostProjectiles.ContainsKey(pair.id), "fixture unexpectedly ticked host");
             });

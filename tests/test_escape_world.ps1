@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm541-clr-' + [guid]::NewGuid().ToString('N'))),
     [string]$ParserDirectory = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'multiplayer_mod\tools\sync_audit\bin\Debug\net8.0'),
-    [ValidateSet('none', 'occupied', 'projectiles', 'arrival', 'beam')][string]$NegativeControl = 'none'
+    [ValidateSet('none', 'occupied', 'projectiles', 'arrival', 'beam', 'rope-generation')][string]$NegativeControl = 'none',
+    [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
@@ -11,7 +12,7 @@ $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if (-not $output.StartsWith($tempRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'OUTPUT_NOT_TEMP' }
 if (Test-Path -LiteralPath $output) { throw 'OUTPUT_NOT_FRESH' }
 $source = [IO.Path]::GetFullPath($SourceDirectory)
-$game = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$game = $GameDirectory
 $escapePath = Join-Path $source 'EtgMultiplayerEscapeWorld.cs'
 $effectsPath = Join-Path $source 'EtgMultiplayerActiveEffects.cs'
 $fixturePath = Join-Path $PSScriptRoot 'EscapeWorldTests.cs'
@@ -81,6 +82,12 @@ try {
         $result.mutations = ([regex]::Matches($memberText, [regex]::Escape($needle))).Count
         if ($result.mutations -ne 2) { throw 'ARRIVAL_MUTATION_SHAPE' }
         $memberText = $memberText.Replace($needle, '')
+    } elseif ($NegativeControl -eq 'rope-generation') {
+        $needle = 'generation != activeItemAnswerGeneration'
+        $result.mutations = ([regex]::Matches($memberText, [regex]::Escape($needle))).Count
+        if ($result.mutations -ne 1) { throw 'ROPE_GENERATION_MUTATION_SHAPE' }
+        $memberText = $memberText.Replace($needle, 'false')
+        $memberText = $memberText.Replace('generation == activeItemAnswerGeneration', 'true')
     } elseif ($NegativeControl -ne 'none') {
         $needle = switch ($NegativeControl) {
             occupied { '&& position.GetAbsoluteRoom() == room' }
@@ -126,6 +133,9 @@ try {
             $result.checks = [int]$summary.Groups[1].Value; $result.failures = [int]$summary.Groups[2].Value
             if ($NegativeControl -eq 'none' -and ($child.ExitCode -ne 0 -or $result.failures -ne 0)) { throw 'CLR_BEHAVIOR_FAILED' }
             if ($NegativeControl -ne 'none' -and ($child.ExitCode -ne 1 -or $result.failures -eq 0 -or $text -notmatch '(?m)^FAIL ')) { throw 'NEGATIVE_CONTROL_NOT_BEHAVIOR_FAILURE' }
+            if ($NegativeControl -eq 'rope-generation' -and $text -notmatch '(?m)^FAIL rope-invalidated-never-resets-0\r?$') {
+                throw 'ROPE_GENERATION_NAMED_ASSERTION_MISSING'
+            }
         }
     }
 } catch {

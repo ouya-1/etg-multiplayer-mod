@@ -1,11 +1,13 @@
-param([string]$SourceDirectory = '', [string]$Label = 'current')
+param([string]$SourceDirectory = '', [string]$Label = 'current', [string]$GameDirectory = '', [string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
-$game = Split-Path $project -Parent
+$game = if ($GameDirectory) { (Resolve-Path -LiteralPath $GameDirectory).Path } else { Split-Path $project -Parent }
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
-$out = Join-Path $project ('local/sync-implementation-20261009-084000/goop-step-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path $project ('local/sync-implementation-20261009-084000/goop-step-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
+if (Test-Path -LiteralPath $out) { throw 'Output directory already exists.' }
 $inputs = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
 $paths = @((Join-Path $sourceRoot 'EtgMultiplayerGoop.cs'), (Join-Path $PSScriptRoot 'GoopStepAuthorityTests.cs'),
     $PSCommandPath, (Join-Path $project 'tools/extract_product_members.ps1'))

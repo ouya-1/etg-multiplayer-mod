@@ -89,6 +89,8 @@ namespace EtgMultiplayer
 
         private static bool IsCompleteEnvironmentStateSlice(PacketSlice data)
         {
+            if (data.Length >= 26 && (data[25] == 22 || data[25] == 23))
+                return IsCompleteCustomChestSlice(data);
             if (data.Length >= RatTrapdoorWire.Header && data[25] == RatTrapdoorWire.EnvironmentKind)
                 return RatTrapdoorWire.ValidSlice(data, ProtocolRevision);
             if (data.Length == RatBossRoomWire.Size && data[25] == RatBossRoomWire.EnvironmentKind)
@@ -102,6 +104,42 @@ namespace EtgMultiplayer
                 && (data[25] != BigShotgunEnvironmentKind || ValidBigShotgunRequestSlice(data, ProtocolRevision))
                 && (data[25] != CrestDoorWire.EnvironmentKind
                     || CrestDoorWire.IsCompletePacketSlice(data, Magic, ProtocolRevision));
+        }
+
+        private static bool IsCompleteCustomChestSlice(PacketSlice data)
+        {
+            bool reconnect = data[25] == CompatChestReconnectWire.EnvironmentKind;
+            int header = reconnect ? CompatChestReconnectWire.Header : CompatCustomChestWire.Header;
+            if (data.Length < header + 3 || data.ReadUInt32(0) != Magic || data[4] != MsgEnvironmentState
+                || data[5] != 0 || data[6] != 0 || data[7] != ProtocolRevision || data[24] != 1)
+                return false;
+            int keyLength = data[26];
+            if (keyLength < 3 || keyLength > CompatCustomChestWire.MaxKeyBytes
+                || data.Length != header + keyLength || (data[27] & ~1) != 0)
+                return false;
+            for (int index = reconnect ? 40 : 28; index < header; index++)
+                if (data[index] != 0) return false;
+            float coordinateX = data.ReadSingle(16), coordinateY = data.ReadSingle(20);
+            if (data.ReadInt32(8) <= 0 || data.ReadUInt32(12) == 0
+                || float.IsNaN(coordinateX) || float.IsInfinity(coordinateX)
+                || float.IsNaN(coordinateY) || float.IsInfinity(coordinateY))
+                return false;
+            if (reconnect && (data.ReadUInt32(28) == 0 || data.ReadInt32(32) <= 0 || data.ReadInt32(36) == 0))
+                return false;
+            if (keyLength >= 8 && data[header] == 'j' && data[header + 1] == 'o'
+                && data[header + 2] == 'u' && data[header + 3] == 'r' && data[header + 4] == 'n'
+                && data[header + 5] == 'a' && data[header + 6] == 'l' && data[header + 7] == ':')
+                return false;
+            int colon = -1;
+            for (int index = 0; index < keyLength; index++)
+            {
+                byte value = data[header + index];
+                if (value == ':' && colon < 0) colon = index;
+                else if (!(value >= 'a' && value <= 'z') && !(value >= 'A' && value <= 'Z')
+                    && !(value >= '0' && value <= '9') && value != '.' && value != '-' && value != '_')
+                    return false;
+            }
+            return colon > 0 && colon < keyLength - 1;
         }
     }
 }

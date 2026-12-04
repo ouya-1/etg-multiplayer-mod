@@ -14,7 +14,7 @@ $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($output) -ne $temp -or (Test-Path -LiteralPath $output)) { throw 'OUTPUT_MUST_BE_FRESH_TEMP_CHILD' }
 $fixture = Join-Path $PSScriptRoot 'GunSoulResetTests.cs'
 $products = @('EtgMultiplayerGunSoulReset.cs', 'EtgMultiplayerGunSoulWorld.cs', 'EtgMultiplayerGunSoulResetWire.cs',
-    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')
+    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerPacketSlice.cs')
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 foreach ($path in (@($fixture, $compiler, $GameAssembly) + @($products | ForEach-Object { Join-Path $source $_ }) + @($dependencies | ForEach-Object { Join-Path $HarmonyDirectory $_ }))) {

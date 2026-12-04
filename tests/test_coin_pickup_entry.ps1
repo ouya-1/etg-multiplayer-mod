@@ -1,7 +1,8 @@
 param(
     [string]$SourceDirectory,
     [string]$GameDirectory,
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$SourceRevision
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
@@ -16,6 +17,15 @@ $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
 $null = New-Item -ItemType Directory -Path $out
 $pickups = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerPickups.cs'))
 $currency = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerCurrency.cs'))
+$worldLoot = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerWorldLoot.cs'))
+if ($SourceRevision) {
+    $pickups = (& git -C $project show "${SourceRevision}:src/EtgMultiplayerPickups.cs") -join "`n"
+    if ($LASTEXITCODE) { throw 'Cannot read pickup revision' }
+    $currency = (& git -C $project show "${SourceRevision}:src/EtgMultiplayerCurrency.cs") -join "`n"
+    if ($LASTEXITCODE) { throw 'Cannot read currency revision' }
+    $worldLoot = (& git -C $project show "${SourceRevision}:src/EtgMultiplayerWorldLoot.cs") -join "`n"
+    if ($LASTEXITCODE) { throw 'Cannot read world loot revision' }
+}
 $nativePath = Join-Path $GameDirectory 'multiplayer_mod/decompiled/CurrencyPickup.cs'
 $native = [IO.File]::ReadAllText($nativePath)
 function Member([string]$text, [string]$signature) {
@@ -38,6 +48,8 @@ $source += Member $pickups 'public static bool EquipmentPickupPrefix('
 $source += Member $pickups 'private bool FilterEquipmentPickup('
 $source += Member $currency 'public static bool CurrencyPickupPrefix('
 $source += Member $currency 'private void ResetCoinPickupLatch('
+$source += Member $worldLoot 'public static bool WorldConsumableCollisionPrefix('
+$source += Member $worldLoot 'private bool IsNetworkGroundPickup('
 $source += '} public partial class CurrencyPickup {'
 $source += Member $native 'private void OnPreCollision('
 $source += '}}'
@@ -50,7 +62,7 @@ foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'CoinPickupEntryTests.exe'
 $fixture = Join-Path $PSScriptRoot 'CoinPickupEntryTests.cs'
-& $compiler -nologo -noconfig -utf8output -langversion:5 -optimize- -r:System.dll -r:System.Core.dll "-r:$out/0Harmony.dll" "-out:$exe" $generated $fixture 2>&1 |
+& $compiler -nologo -noconfig -utf8output -langversion:5 -optimize- -r:System.dll -r:System.Core.dll "-r:$out/0Harmony.dll" "-out:$exe" $generated $fixture (Join-Path $SourceDirectory 'EtgMultiplayerMetaCoinRules.cs') 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'compile.log')
 $compileExit = $LASTEXITCODE
 $runExit = $null
@@ -64,8 +76,9 @@ if ($compileExit -eq 0) {
     runExit = $runExit
     realHarmony = $compileExit -eq 0 -and $null -ne $runExit
     nativeUnityExecution = $false
-    scope = 'Actual equipment/currency prefixes, admission filter and extracted native collision; Unity, transport, wallet and NPC dependencies are stubs.'
+    scope = 'Actual collision/equipment/currency prefixes, admission filter and extracted native collision; Unity, transport, wallet and NPC dependencies are stubs.'
     sourceDirectory = $SourceDirectory
+    sourceRevision = $SourceRevision
     nativeSource = $nativePath
     outputDirectory = $out
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8

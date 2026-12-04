@@ -247,7 +247,10 @@ if ($Actions) {
             after='returned && true && entry.payment != null'},
         @{name='ignore-epoch'; before='entry.epoch == plugin.sessionEpoch'; after='true'},
         @{name='ignore-state'; before='ReferenceEquals(entry.fsm.ActiveState, entry.state)'; after='true'},
-        @{name='repeat-event'; before='entry.closed = true;'; after='GC.KeepAlive(entry);'; occurrences=3},
+        @{name='repeat-event'; before='entry.closed = true;'; after='GC.KeepAlive(entry);'},
+        @{name='no-prune'; before='npcGunActions.Remove(npcGunActionPruneScratch[index]);';
+            after='GC.KeepAlive(npcGunActionPruneScratch[index]);'},
+        @{name='retain-dungeon'; before='entry.dungeon = null;'; after='GC.KeepAlive(entry.dungeon);'},
         @{name='ignore-scope-owner'; before='!ReferenceEquals(entry.owner, payment.owner)'; after='false'},
         @{name='ignore-exit'; before='plugin.npcGunActions.Remove(__instance);'; after='GC.KeepAlive(__instance);'; occurrences=2}
     )

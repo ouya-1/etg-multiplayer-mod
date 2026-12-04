@@ -44,6 +44,7 @@ public sealed class AIActor {
     public Sprite sprite = new Sprite();
     public HealthHaver healthHaver = new HealthHaver();
     public byte flags;
+    public bool failRead;
     public Color tint = new Color(1, 1, 1, 0);
 }
 // WireProtocol constants are copied from the candidate declarations by the runner.
@@ -71,14 +72,19 @@ public partial class EtgMultiplayerPlugin {
     private uint enemyStatusSequence;
     private readonly List<int> enemyStatusPendingScratch = new List<int>();
     private readonly List<byte[]> sent = new List<byte[]>();
+    private bool retainPacket;
     private int applied;
-    private void BroadcastWorldPacket(byte[] data) { sent.Add((byte[])data.Clone()); }
+    private void BroadcastWorldPacket(byte[] data) { sent.Add(retainPacket ? data : (byte[])data.Clone()); }
     private void ResetEnemyStatusState() { throw new Exception("unexpected session reset"); }
     private void TickBurningSparks(float dt) { }
     private static GameActorEffect StatusEffectFor(string identifier) { return null; }
     private void TickEnemyFlash(float dt) { } // Material timeline is intentionally outside this wire test.
-    private void LogBoth(string message) { }
-    private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint) { flags=actor.flags; tint=actor.tint; }
+    private int sampleErrors;
+    private void LogBoth(string message) { if (message.StartsWith("enemy status sample failed")) sampleErrors++; }
+    private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint) {
+        if (actor.failRead) throw new InvalidOperationException("broken actor");
+        flags=actor.flags; tint=actor.tint;
+    }
     private void ApplyEnemyStatusToActor(int id, AIActor actor, byte flags, Color tint) { applied++; actor.flags=flags; actor.tint=tint; }
     private static int checks, failures;
     private static void Check(bool value, string label) { checks++; if (!value) { failures++; Console.WriteLine("FAIL " + label); } }
@@ -102,6 +108,8 @@ public partial class EtgMultiplayerPlugin {
         Check(ids.Count==size, "all entities in status batch emitted " + size);
     }
     public static int Main() {
+        SampleFailureIsolation();
+        SteadySamplingAllocation();
         BatchCapacity(1); BatchCapacity(60); BatchCapacity(61); BatchCapacity(144); BatchCapacity(300);
         Time.unscaledTime = 10;
         EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true };
@@ -159,5 +167,35 @@ public partial class EtgMultiplayerPlugin {
         Check(client.enemyStatusPending.Count==64 && !client.enemyStatusPending.ContainsKey(164), "undefined entity cache remains bounded");
         Console.WriteLine("checks=" + checks + " failures=" + failures);
         return failures==0 ? 0 : 1;
+    }
+    private static void SampleFailureIsolation() {
+        Time.unscaledTime = 1f;
+        EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true };
+        for (int id = 1; id <= 63; id++) host.enemyStates[id] = new EnemyState { actor=new AIActor { failRead=id==2 || id==62 } };
+        host.TickEnemyStatus(.1f);
+        int received = 0;
+        foreach (byte[] packet in host.sent) received += packet[6];
+        Check(received == 61 && host.sent.Count == 2 && host.enemyStatusLastSent.Count == 61,
+            "one bad sample does not suppress healthy batch records");
+        Check(!host.enemyStatusLastSent.ContainsKey(2) && !host.enemyStatusLastSent.ContainsKey(62), "failed samples remain retryable");
+        host.TickEnemyStatus(.1f);
+        Check(host.sampleErrors == 1, "sampling error log is rate limited");
+        Time.unscaledTime = 6f; host.TickEnemyStatus(.1f);
+        Check(host.sampleErrors == 2, "sampling error log resumes after deadline");
+        host.sent.Clear(); host.enemyStates[2].actor.failRead = false; host.enemyStates[62].actor.failRead = false;
+        host.TickEnemyStatus(.1f);
+        Check(host.sent.Count == 1 && host.sent[0][6] == 2 && host.enemyStatusLastSent.Count == 63, "recovered samples transmit on next tick");
+    }
+    private static void SteadySamplingAllocation() {
+        Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+            typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+        EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true, retainPacket=true, enemyStatusLogged=4 };
+        for (int id = 1; id <= 61; id++) host.enemyStates[id] = new EnemyState { actor=new AIActor() };
+        for (int iteration = 0; iteration < 64; iteration++) { host.sent.Clear(); host.TickEnemyStatus(1f); }
+        long before = allocated();
+        for (int iteration = 0; iteration < 4096; iteration++) { host.sent.Clear(); host.TickEnemyStatus(1f); }
+        long bytes = allocated() - before;
+        Check(bytes == 0, "steady status sample and send allocate zero bytes");
+        Console.WriteLine("ALLOC status iterations=4096 bytes=" + bytes);
     }
 }

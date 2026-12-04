@@ -177,7 +177,7 @@ public class Chest : Component
     public SpecialChestIdentifier ChestIdentifier;
     public tk2dSpriteAnimator[] SubAnimators;
     public bool IsOpen, pickedUp, IsLocked, IsLockBroken, m_isGlitchChest;
-    public bool IsBroken;
+    public bool IsBroken, IsSealed;
     public bool IsTruthChest { get { return false; } }
     public bool IsGlitched { get { return m_isGlitchChest; } }
     public ChestLockAnimator LockAnimator;
@@ -491,7 +491,7 @@ namespace EtgMultiplayer
             bool forceDamageOverride = false) {}
         private void PublishBreakable(Component component, byte kind, bool destroyed, float hp)
         { throw new InvalidOperationException("Carried chest must not publish Break"); }
-        private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint token, PeerHandle source) {}
+        private byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint token, PeerHandle source) { return EnvironmentAckUnknown; }
         private void ApplyEnvironmentTrapRequest(int id, int slot, uint token, PeerHandle source, Vector2 position) {}
         private bool EnvironmentIndexedTerminal(Component component) { return false; }
         private void SendEnvironmentAck(PeerHandle source, byte status, uint token, int id, float applied) {}

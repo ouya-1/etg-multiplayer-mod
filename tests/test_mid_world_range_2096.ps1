@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$GameRoot,
     [Parameter(Mandatory)][string]$Product,
-    [Parameter(Mandatory)][string]$Baseline
+    [Parameter(Mandatory)][string]$Baseline,
+    [ValidateSet('', 'custom-reject')][string]$NegativeControl = ''
 )
 $ErrorActionPreference = 'Stop'
 foreach ($file in 'BepInEx/core/BepInEx.dll','BepInEx/core/0Harmony.dll','BepInEx/core/Mono.Cecil.dll') {
@@ -24,6 +25,13 @@ function Import-OfflineValidator([string]$Path, [string]$ContextName) {
         $initializer = $plugin.Methods | Where-Object Name -eq '.cctor'
         $initializer.Body = [Mono.Cecil.Cil.MethodBody]::new($initializer)
         $initializer.Body.GetILProcessor().Emit([Mono.Cecil.Cil.OpCodes]::Ret)
+        if ($NegativeControl -eq 'custom-reject' -and $ContextName -eq 'mid-world-candidate') {
+            $validator = $plugin.Methods | Where-Object Name -eq 'IsCompleteCustomChestSlice'
+            if ($null -eq $validator) { throw 'Custom chest mutation target missing' }
+            $validator.Body = [Mono.Cecil.Cil.MethodBody]::new($validator)
+            $validator.Body.GetILProcessor().Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0)
+            $validator.Body.GetILProcessor().Emit([Mono.Cecil.Cil.OpCodes]::Ret)
+        }
         $assembly.Write($stream)
         $stream.Position = 0
         $context = [Runtime.Loader.AssemblyLoadContext]::new($ContextName, $true)

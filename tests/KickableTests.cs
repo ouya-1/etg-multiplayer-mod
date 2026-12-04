@@ -295,9 +295,10 @@ namespace EtgMultiplayer
         private void HandleCursePotRequest(byte[] packet,Peer connection) { throw new Exception("wrong curse-pot dispatcher"); }
         private void ClearPendingEnvironmentReplay(int id) { clearedReplayId=id; }
         private bool EnvironmentRequestAnswersWithoutWork(int id,byte kind) { throw new Exception("kickable entered generic fast path"); }
-        private void ReplyEnvironmentTerminalState(int id,uint txn,PeerHandle source) { throw new Exception("wrong terminal dispatcher"); }
+        private byte ReplyEnvironmentTerminalState(int id,uint txn,PeerHandle source) { throw new Exception("wrong terminal dispatcher"); }
         private void SendEnvironmentAck(PeerHandle source,byte status,uint txn,int id,float applied) { acknowledgements.Add(status); }
-        private void ApplyEnvironmentRequest(byte[] packet,int slot,uint txn,PeerHandle source) { genericApplies++; }
+        private byte ApplyEnvironmentRequest(byte[] packet,int slot,uint txn,PeerHandle source) { genericApplies++; return EnvironmentAckApplied; }
+        private const byte EnvironmentLedgerRetryable = 5;
         private static bool IsEnvironmentDirection(byte value) { return value%2==0&&value<=6; }
         private static double ProfileSeconds(long ticks) { return 0; }
         private void PerfDeferredWork(double ms,string name) { }

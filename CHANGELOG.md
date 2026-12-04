@@ -1,5 +1,22 @@
 # Changelog
 
+## [v0.389.0](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.389.0) (2026-12-04)
+
+- **协议兼容代升级 388 → 389（PR #2159）**：`CompatibilityRevision` 升至 `389`、`PluginVersion` 升至 `0.389.0`（原生桥仍为 ABI 5 / `buildId=2026120301`），与 `v0.388.x` 及更早版本不兼容，联机全员需同步升级。
+- **机制 A — Channel A 主机权威拟态箱清壳（PR #2160）**：基于兼容代 `389` 引入 Channel A（`status 12 + kind 24`）拟态清壳状态机并移除旧 `EtgMultiplayerMimicSources.cs`。
+- **机制 B — 延迟奖励账本 `DeferredRewardLedger`（PR #2157）**：统一托管拳击队列化奖励发放与枪王（Gunsling）地面交付状态 `groundDeliveryState`。
+- **机制 C — 金币通告预算队列与 38B 滑动水位（PR #2158、#2161）**：先入表后入队、每帧发送预算与 HOL 唤醒，引入 38B 滑动水位窗口与 24-bit 环形序比较，并将残留 `peers.Remove` 统一收口至 `RemovePeerAndRetire`。
+- **三人联机审查修复（PR #2147–#2156）**：涵盖附加场景漏扫、矿车/小蛇/底座怪/拟态残影、`dfLabel` 字体与真实 FLOOR 校验、鼠层 LOS 周期卡顿、子弹人过去关 Agunim 挥剑反射及过去关本地导演隔离，以及两轮评审修复（B1–B4/H2/H3/M1/M5 与 R1–R5）。注：本版已完成全量离线编译、18/18 核心门禁与各机制专项离线测试，实机联机待验证。
+
+## [v0.388.9](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.9) (2026-12-04)
+
+- **Batch H1–H4 深度审计修复（PR #2125、#2126、#2133、#2134，36 项 P0/P1 + P2 收口）**：
+  - **Batch H1**：修复客机遥控地雷卡死道具槽、感应雷/诱饵残影泄漏、Boss 集结等待倒地/热加入软锁、战后跨房复活与无伤追踪零分配修复。
+  - **Batch H2**：`CustomChest` 零分配切片校验、主机退席与客机 Steam Sockets 超时自愈、消除 20 秒切层屏障卡死、客机开箱钥匙托管与竞争失败全额退钥匙、环境账本按实际结果落账。
+  - **Batch H3**：收敛客机 17 处 Goop/商店偷窃/敌人状态权威、补齐快速重开与 NPC 枪械弱引用回收、修复全部 3 个 `ApplySourcedKnockback` 重载与空响弹反弹敌弹、Clone/Gun Soul/Past 11 项视图状态恢复。
+  - **Batch H4**：弹幕/障碍/武器/人物/Boss/陷阱表现零分配与缓冲复用、敌怪终态合并队列、爆炸视觉上限队列与友谊饼干无敌兜底恢复。
+- **验证**：离线核心门禁 18/18、跨批专项回归 34/34 全绿；同机双开 1–6 层（至 `tt_bullethell`）实机全通（0 异常，0 `DOOR unresolved=1`）。
+
 ## [v0.388.8](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.388.8) (2026-12-03)
 
 - **矿洞油灯、收包帧预算与 Goop 重放收敛（Batch E，PR #2121 / #2120）**：区分实体弹与水/火光束对油灯的触发语义；将远端敌怪副本生成、冷却、Boss 灯、死亡与爆炸表现移出收包热点并控帧预算；Goop 重放设 512 上限、基线安装裁剪与尾部重试。

@@ -574,6 +574,20 @@ namespace EtgMultiplayer
             Check(client.ExplosionVisualPrefabRejection(replacement) == null && replacement.behaviourScans == 2,
                 "floor clear releases safety verdicts");
 
+            Switch(client);
+            SetClientRoom(4, 5);
+            for (uint index = 0; index < 300; index++)
+            {
+                EnemyExplosionWire.Frame queuedFrame = blastFrame;
+                queuedFrame.Sequence = 1000 + index;
+                queuedFrame.CreatedMs = queuedFrame.SentMs = unchecked((uint)Environment.TickCount);
+                client.HandleEnemyExplosionVisual(EnemyExplosionWire.Encode(queuedFrame, client.ProtocolRevision));
+            }
+            Check(client.pendingExplosionVisuals.Count == 256, "explosion pending queue bounded at 256");
+            client.DrainPendingEnemyExplosionVisuals(Time.unscaledTime);
+            Check(client.pendingExplosionVisuals.Count == 240, "explosion drain bounded at sixteen per frame");
+            client.ClearEnemyExplosionVisuals();
+
             Console.WriteLine("PASS checks=" + checks);
         }
     }

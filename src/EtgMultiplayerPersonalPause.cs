@@ -102,7 +102,7 @@ namespace EtgMultiplayer
                 dfLabel notice = source.Parent.AddControl<dfLabel>();
                 notice.transform.localScale = source.transform.localScale;
                 notice.name = "EtgmPersonalPauseNotice";
-                notice.Font = font.Font;
+                LabelFont.Apply(notice, font.Font);
                 notice.TextScale = ApplyNetworkMenuTextScale(source.TextScale * 0.65f);
                 notice.AutoSize = false;
                 notice.WordWrap = true;

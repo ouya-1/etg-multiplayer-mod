@@ -37,7 +37,10 @@ namespace EtgMultiplayer
         private long incomeJournalLagging;
         private readonly IncomeLedger incomeLedger = new IncomeLedger();
         private readonly List<int> coinTerminals = new List<int>(), coinClaims = new List<int>(), pendingIncomeCommits = new List<int>();
-        private readonly List<int> clientClaims = new List<int>(), announcedCoins = new List<int>(), announcedByKey = new List<int>(), announcedKeyOrder = new List<int>();
+        private readonly List<int> clientClaims = new List<int>(), announcedCoins = new List<int>(), pendingAnnounceSendQueue = new List<int>(), rejectedCoinRefs = new List<int>(), announceWindows = new List<int>();
+        private uint minUnadoptedCoinToken;
+        private int coinAnnounceRetryCursor;
+        private float coinAnnounceLastWakeAt;
         private void ResetCoinBaselineTransfers() { }
         private void WorldCoinReset() { }
         private void ResetClientHostContinuation() { }
@@ -48,6 +51,7 @@ namespace EtgMultiplayer
         private long incomeBaselineInstalls;
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private bool ConnectionMatches(PeerHandle target, string address) { return target.Equals(manualPeer); }

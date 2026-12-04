@@ -210,6 +210,18 @@ namespace EtgMultiplayer
         private bool listenFailed, localSessionLeftNatively, nativeSessionExitTeardownPending, leavingSession, reopenNetworkMenuAfterLeave;
         private string linkError;
         private object crestConversation;
+        private Foyer recoveryFlagSearchFoyer;
+        private ClientRecoveryJournal recoveryFlagSearchJournal;
+        private float recoveryFlagSearchAt;
+        private byte lobbySteamOriginMask, lastPublishedLobbyHoldMask;
+        private readonly List<int> statsEquipment = new List<int>(), settlementEquipment = new List<int>();
+        private readonly List<int> statsEquipmentPages = new List<int>(), settlementEquipmentPages = new List<int>();
+        private readonly List<int> statsLastSentEquipRevision = new List<int>(), coopSignals = new List<int>();
+        private readonly List<int> stateCoalescer = new List<int>();
+        private void ResetSequentialPastQueue() { }
+        private void ResetHeartStorageSession() { }
+        private bool FlushRecoveryWrites(bool client = false, bool host = false) { return true; }
+        private bool IsSteamPeerHandle(PeerHandle handle) { return activeTransportKind == TransportKind.Steam; }
         private int coopResets, combatResets, snapshots, starts, broadcasts, sentLeaves, floorResets, steamTeardowns;
         private readonly List<string> events = new List<string>(), logs = new List<string>();
         private byte[] lastBroadcast;
@@ -304,8 +316,10 @@ namespace EtgMultiplayer
         private void ResetVitalsSession() { }
         private void ClearNpcJailKeyFloorState() { }
         private void ResetConsumablesHudSession() { }
+        private void CancelLocalClone() { }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ClearGunSoulReset() { }

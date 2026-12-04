@@ -240,8 +240,8 @@ namespace EtgMultiplayer
         }
         private sealed class CoopChestTransform { public IEnumerator routine; public PlayerController owner; }
         private readonly Dictionary<Chest,CoopChestTransform> coopChestTransforms = new Dictionary<Chest,CoopChestTransform>();
-        private PlayerController bossRevivingPlayer, chestRevivingPlayer;
-        private IEnumerator bossRevival, chestRevival;
+        private PlayerController bossRevivingPlayer, chestRevivingPlayer, cookieRevivingPlayer;
+        private IEnumerator bossRevival, chestRevival, cookieRevival;
         private bool coopChestMode;
         private static FieldInfo NativeCoopChestMode;
         private static MethodInfo NativeChestTransform;

@@ -16,15 +16,8 @@ public class StatModifier { public float amount; }
 
 namespace EtgMultiplayer
 {
-    internal sealed class PlayerShotAfterImage { }
-
     public partial class EtgMultiplayerPlugin
     {
-        private sealed partial class Peer { public bool remoteHollow; }
-        private void ApplyRemoteHollowPresentation(RemotePresentation state, tk2dBaseSprite body, bool hollow, bool visible) { }
-        private void ReleaseRemoteHollowPresentation(RemotePresentation state) { }
-        private void WriteDeathPresentation(byte[] packet, PlayerController player) { }
-        private static void IngestDeathPresentation(Peer peer, byte[] packet) { }
         private static readonly System.Reflection.FieldInfo EnemyProjectileTurboModifier =
             typeof(PlayerController).GetField("m_turboEnemyBulletModifier");
 

@@ -27,6 +27,11 @@ namespace EtgMultiplayer
         private static readonly CompatPickupWireMap pickupWireMap = InstalledPickupFixture.Build(new TeleporterPrototypeItem { PickupObjectId = 449 });
         public static EtgMultiplayerPlugin Instance;
         public bool sessionStarted = true, IsClient, hosting, HasManualPeer = true;
+        public uint sessionEpoch = 1;
+        public int myFloor = 1, hostFloorCounter = 1;
+        private bool recoveryRuntimeEnabled;
+        private bool ClientRecoveryBlocked { get { return false; } }
+        private uint DurableActiveItemOrdinal() { return uint.MaxValue; }
         public byte mySlot;
         public PeerHandle manualPeer = new PeerHandle { Value = 0 };
         private const int MaxPeers = 3;
@@ -52,6 +57,9 @@ namespace EtgMultiplayer
         private Guid EnsureLocalIncarnation() { return Incarnation; }
         public void Activate() { Instance = this; GameManager.Instance = Manager; }
         private bool IsCoopDown(int slot) { return Down.Contains(slot); }
+        private bool IsRoomOccupiedForReset(RoomHandler room, bool dependencies)
+        { return EscapeRoomOccupied(room, dependencies); }
+        private void DeferGripMasterRoomReset(RoomHandler room, bool force) { }
         private bool TryCoopPosition(int slot, out Vector2 point)
         {
             if (slot == mySlot) { point = Manager.PrimaryPlayer.CenterPosition; return true; }

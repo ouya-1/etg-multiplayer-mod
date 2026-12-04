@@ -77,6 +77,8 @@ namespace UnityEngine
 
     public class GameObject
     {
+        public static GameObject Rooms;
+        public static GameObject Find(string name) { return name == "_Rooms" ? Rooms : null; }
         public Scene scene;
         public bool activeInHierarchy = true;
         public readonly List<BraveBehaviour> Children = new List<BraveBehaviour>();

@@ -26,6 +26,7 @@ namespace EtgMultiplayer
         private bool pendingStartSeen;
         private float followLoadTimer = -1f;
         private AIActor roomClearMaterializedActor;
+        private bool throwAfterRoomBirth;
         private void ProfileEntityRecords(int count) { }
         private void RememberDeadEnemyGuid(int id, string guid)
         {
@@ -101,6 +102,30 @@ namespace EtgMultiplayer
 
             CheckQueuedRoomClearCycles(key, postBirth);
 
+            var burst = NewRoomClearClient(key, 20);
+            for (int index = 0; index < 530; index++)
+            {
+                burst.QueueRoomClearSpawn(1000 + index, "cold");
+                burst.SendRoomClearRemoval(1000 + index);
+            }
+            burst.QueueRoomClearSpawn(2000, "cold", roomX: 8);
+            burst.SendRoomClearRemoval(2000);
+            burst.DrainRoomClearForTest();
+            Check(burst.pendingClientRoomClearTerminals.Count == 0 && burst.ConsumeClientRoomClear(key, postBirth)
+                && burst.ConsumeClientRoomClear(otherKey, postBirth), "equivalent room terminals share work without losing another room's witness");
+
+            var capped = NewRoomClearClient(key, 20);
+            for (int index = 0; index < 530; index++)
+            {
+                capped.QueueRoomClearSpawn(1000 + index, "cold", roomX: 100 + index);
+                capped.SendRoomClearRemoval(1000 + index);
+            }
+            Check(capped.pendingClientRoomClearTerminals.Count == 512, "terminal queue has bounded admission");
+            capped.QueueRoomClearSpawn(3000, "cold");
+            capped.DrainRoomClearForTest();
+            Check(capped.resolvedRoomClearPrefabs.Count == 16 && capped.pendingClientRoomClearTerminals.Count == 496
+                && capped.materializedDefinition != null, "terminal budget is sixteen and does not consume enemy creation quota");
+
             var ineligible = NewRoomClearClient(key, 20);
             ineligible.coldRoomClearPrefabs.Add("ignored", new AIActor { IgnoreForRoomClear = true });
             ineligible.coldRoomClearPrefabs.Add("harmless", new AIActor { IsHarmlessEnemy = true });
@@ -123,8 +148,8 @@ namespace EtgMultiplayer
             body.SendRoomClearRemoval(71);
             body.SendRoomClearRemoval(72);
             body.DrainRoomClearForTest();
-            Check(!body.ConsumeClientRoomClear(key, postBirth) && !body.ConsumeClientRoomClear(otherKey, postBirth)
-                && body.resolvedRoomClearPrefabs.Count == 1, "drain respects the creation budget and the dummy flag");
+            Check(!body.ConsumeClientRoomClear(key, postBirth) && body.resolvedRoomClearPrefabs.Count == 2,
+                "terminal batch preserves dummy eligibility without spending creation budget");
             body.DrainRoomClearForTest(16);
             Check(body.ConsumeClientRoomClear(otherKey, postBirth), "cold advanced body is qualified via its resource identity");
             body.QueueRoomClearSpawn(73, "dummy");
@@ -264,6 +289,14 @@ namespace EtgMultiplayer
             Check(!failed.enemyStates.ContainsKey(74) && failed.clientRoomClearWitnesses[key].live == 0
                 && !failed.ConsumeClientRoomClear(key, clear), "failed materialization releases the warm witness silently");
             admittedPrefabs.Remove("warm-failed");
+
+            var faulted = NewRoomClearClient(key, 20);
+            faulted.roomClearMaterializedActor = new AIActor();
+            faulted.throwAfterRoomBirth = true;
+            faulted.QueueRoomClearSpawn(75, "cold");
+            try { faulted.DrainRoomClearForTest(); } catch (InvalidOperationException) { }
+            Check(faulted.enemyStates.ContainsKey(75) && faulted.clientRoomClearEnemyRooms.ContainsKey(75)
+                && faulted.clientRoomClearWitnesses[key].live == 1, "late setup failure retains the registered live birth");
         }
 
         private static void CheckRoomClearRetirements()

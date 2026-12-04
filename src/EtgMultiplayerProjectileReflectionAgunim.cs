@@ -7,6 +7,11 @@ namespace EtgMultiplayer
 {
     internal static class ProjectileReflectionAgunimNative
     {
+        internal static bool IsReflectable(Projectile projectile)
+        {
+            return projectile != null && projectile.GetComponent<AgunimReflectProjectile>() != null;
+        }
+
         private static readonly FieldInfo PlayerReflectsField =
             AccessTools.Field(typeof(AgunimReflectProjectile), "m_playerReflects");
 

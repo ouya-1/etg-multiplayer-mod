@@ -27,7 +27,9 @@ namespace UnityEngine
 #if ACTIVE_DROP_PENDING
             Fixture.instantiateCalls++;
 #endif
-            PickupObject item = o.item is Gun ? (PickupObject)new Gun() : o.item is PlayerItem ? new PlayerItem() : (PickupObject)new PassiveItem();
+            if (o.item == null) return new GameObject { vfxSprite = new tk2dSprite() };
+            PickupObject item = o.item is GungeonMapItem ? (PickupObject)new GungeonMapItem()
+                : o.item is Gun ? (PickupObject)new Gun() : o.item is PlayerItem ? new PlayerItem() : (PickupObject)new PassiveItem();
             item.PickupObjectId = o.item.PickupObjectId;
             item.HasBeenStatProcessed = o.item.HasBeenStatProcessed;
             item.HasProcessedStatMods = o.item.HasProcessedStatMods;
@@ -42,6 +44,7 @@ namespace UnityEngine
                 clone.HasEverBeenAcquiredByPlayer = original.HasEverBeenAcquiredByPlayer;
                 clone.singleModule.numberOfShotsInClip = original.singleModule.numberOfShotsInClip;
             }
+            Fixture.lastClone = item.gameObject;
             return item.gameObject;
         }
         public static GameObject Instantiate(GameObject original) { return Instantiate(original, Vector3.zero, Quaternion.identity); }
@@ -49,9 +52,10 @@ namespace UnityEngine
     public class GameObject : Object
     {
         public PickupObject item;
+        public tk2dSprite vfxSprite;
         public string name;
         public readonly Transform transform = new Transform();
-        public T GetComponent<T>() where T : class { return item as T; }
+        public T GetComponent<T>() where T : class { return item as T ?? vfxSprite as T; }
         public T[] GetInterfaces<T>() { return new T[0]; }
         public void SetActive(bool value) { if (value && Fixture.activate != null) Fixture.activate(); }
     }
@@ -103,11 +107,12 @@ public static class Fixture
     public static Action stats, activate, beforePickup, afterPickup, gain, apply, count;
     public static bool suppressPickup, suppressAdd, suppressActive;
     public static Gun fakeReturn;
+    public static GameObject lastClone;
     public static int pickupCalls, addCalls;
 #if ACTIVE_DROP_PENDING
     public static int instantiateCalls;
 #endif
-    public static void Reset() { stats = activate = beforePickup = afterPickup = gain = apply = count = null; suppressPickup = suppressAdd = suppressActive = false; fakeReturn = null; pickupCalls = addCalls = 0;
+    public static void Reset() { stats = activate = beforePickup = afterPickup = gain = apply = count = null; suppressPickup = suppressAdd = suppressActive = false; fakeReturn = null; lastClone = null; pickupCalls = addCalls = 0;
 #if ACTIVE_DROP_PENDING
         instantiateCalls = 0;
 #endif
@@ -169,9 +174,33 @@ public partial class Gun : PickupObject
 }
 public class PassiveItem : PickupObject
 {
+    protected bool m_pickedUp;
     protected bool m_pickedUpThisRun;
+    public readonly tk2dSprite sprite = new tk2dSprite();
+    public int encounters;
+    protected void HandleEncounterable(PlayerController player) { encounters++; }
     public StatModifier[] passiveStatModifiers = new StatModifier[0];
     [MethodImpl(MethodImplOptions.NoInlining)] public override void Pickup(PlayerController p) { p.passiveItems.Add(this); p.stats.RecalculateStats(p); if (Fixture.afterPickup != null) Fixture.afterPickup(); }
+}
+public partial class GungeonMapItem : PassiveItem { }
+public partial class ItemBlueprintItem : PassiveItem { }
+public class tk2dBaseSprite { public enum Anchor { MiddleCenter } }
+public class tk2dSprite
+{
+    public Vector3 WorldCenter;
+    public void PlaceAtPositionByAnchor(Vector3 position, tk2dBaseSprite.Anchor anchor) { }
+    public void UpdateZDepth() { }
+}
+public static class BraveResources
+{
+    public static object Load(string path, Type type) { return new GameObject(); }
+}
+public class Minimap
+{
+    public static Minimap Instance;
+    public int reveals;
+    public bool revealedSecretRooms;
+    public void RevealAllRooms(bool revealSecretRooms) { reveals++; revealedSecretRooms = revealSecretRooms; }
 }
 public partial class PlayerItem : PickupObject
 {
@@ -277,6 +306,7 @@ public partial class GunInventory
 }
 public partial class PlayerController : GameActor
 {
+    public bool EverHadMap;
     public GunInventory inventory;
     public readonly List<PlayerItem> activeItems = new List<PlayerItem>();
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
@@ -408,6 +438,7 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Fresh()
         {
             Fixture.Reset(); pickupAcquisition = null; GameManager.Instance = new GameManager();
+            Minimap.Instance = new Minimap(); RoomHandler.unassignedInteractableObjects.Clear();
             return Instance = new EtgMultiplayerPlugin { pickupAcquisitionReady = true };
         }
         private static PickupState State(PickupObject p) { return new PickupState { kind = (byte)EquipmentKind(p), pickupId = p.PickupObjectId, flags = 1, ammo = 7, clip = 3, uses = p is PlayerItem ? ((PlayerItem)p).numberOfUses : 0 }; }
@@ -430,6 +461,10 @@ namespace EtgMultiplayer
 #else
                 Run();
                 RunAcquiredState();
+#if PICKUP_ATTEMPT_BOUNDARY
+                RunAttemptBoundary();
+                RunOneShotPassives(h);
+#endif
 #endif
             }
             catch (Exception e) { failures++; Console.WriteLine("UNHANDLED " + e); }
@@ -452,7 +487,7 @@ namespace EtgMultiplayer
             Check(p.TryAcquireSharedEquipment(s, input, player) && owned.ammo == 100, "full ammo native consume needs no delta");
             p = Fresh(); player = new PlayerController(); player.inventory.AllGuns.Add(Gun()); Fixture.suppressPickup = true; input = Gun(); s = State(input);
             Check(!p.TryAcquireSharedEquipment(s, input, player), "existing id is not successful pickup");
-            Check(!p.TryAcquireSharedEquipment(s, input, player) && Fixture.pickupCalls == 1, "unknown outcome not replayed");
+            Check(!p.TryAcquireSharedEquipment(s, input, player) && Fixture.pickupCalls == 1, "rejected outcome not replayed");
             p = Fresh(); player = new PlayerController(); owned = Gun(); player.inventory.AllGuns.Add(owned);
             Fixture.suppressAdd = true; Fixture.fakeReturn = owned; input = Gun();
             Check(!p.TryAcquireSharedEquipment(State(input), input, player), "suppressed add fabricated result rejected");
@@ -463,7 +498,8 @@ namespace EtgMultiplayer
             Check(p.TryAcquireSharedEquipment(s, input, player) && player.inventory.AllGuns.Count == 1, "insert before native callback throw retained");
             Check(p.TryAcquireSharedEquipment(s, null, player) && Fixture.addCalls == 1, "postinsert fault no second add");
             p = Fresh(); player = new PlayerController(); p.throwApply = true; input = Gun(); s = State(input);
-            Check(!p.TryAcquireSharedEquipment(s, input, player) && player.inventory.AllGuns.Count == 1, "state failure retains grant");
+            Check(!p.TryAcquireSharedEquipment(s, input, player) && player.inventory.AllGuns.Count == 1
+                && p.pickupAcquisitions[s].consumed && !p.pickupAcquisitions[s].completed, "state failure retains grant");
             p.throwApply = false;
             Check(p.TryAcquireSharedEquipment(s, null, player) && Fixture.pickupCalls == 1, "retry only state application");
             p = Fresh(); player = new PlayerController(); input = Gun(); s = State(input);
@@ -502,7 +538,7 @@ namespace EtgMultiplayer
             p = Fresh(); player = new PlayerController { CharacterUsesRandomGuns = true }; input = Gun(); Fixture.suppressAdd = true;
             Check(!p.TryAcquireSharedEquipment(State(input), input, player), "random suppressed add not success");
             p = Fresh(); player = new PlayerController { CharacterUsesRandomGuns = true }; input = Gun(); Fixture.suppressPickup = true;
-            Fixture.activate = delegate { player.ChangeToRandomGun(); };
+            Fixture.beforePickup = delegate { player.ChangeToRandomGun(); };
             Check(!p.TryAcquireSharedEquipment(State(input), input, player), "unrelated random callback not source branch");
             p = Fresh(); player = new PlayerController { CharacterUsesRandomGuns = true }; input = Gun();
             Fixture.stats = delegate { player.inventory.AllGuns.Clear(); };
@@ -541,7 +577,7 @@ namespace EtgMultiplayer
             Check(p.TryAcquireSharedEquipment(s, null, player) && player.inventory.AllGuns.Count == 1, "missing ground object reconstructed once");
             p = Fresh(); player = new PlayerController(); p.pickupAcquisitionReady = false; input = Gun();
             Check(!p.TryAcquireSharedEquipment(State(input), input, player) && Fixture.pickupCalls == 0, "unready hooks refuse grant");
-            p = Fresh(); player = new PlayerController(); Fixture.suppressPickup = true;
+            p = Fresh(); player = new PlayerController(); Fixture.beforePickup = delegate { throw new Exception("unknown"); };
             for (int i = 0; i < 512; i++) { input = Gun(); p.TryAcquireSharedEquipment(State(input), input, player); }
             input = Gun();
             Check(!p.TryAcquireSharedEquipment(State(input), input, player) && p.pickupAcquisitions.Count == 512 && Fixture.pickupCalls == 512, "capacity retains unknown receipts");
@@ -552,6 +588,109 @@ namespace EtgMultiplayer
             Check(player.inventory.AllGuns.Count == 1 && pickupAcquisition == null, "unscoped native behavior preserved");
             ShapeTests();
         }
+
+#if PICKUP_ATTEMPT_BOUNDARY
+        private static void RunOneShotPassives(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(GungeonMapItem), "Pickup"), prefix: new HarmonyMethod(typeof(Fixture), "PickupPrefix"));
+            var plugin = Fresh(); plugin.IsClient = true;
+            var player = new PlayerController();
+            var map = new GungeonMapItem { PickupObjectId = 137 };
+            var state = State(map);
+            RoomHandler.unassignedInteractableObjects.Add(map);
+            Check(plugin.TryAcquireSharedEquipment(state, map, player) && player.EverHadMap
+                && Minimap.Instance.reveals == 1 && Minimap.Instance.revealedSecretRooms
+                && player.passiveItems.Count == 0 && map.destroyed && map.encounters == 1
+                && !RoomHandler.unassignedInteractableObjects.Contains(map)
+                && plugin.pickupAcquisitions[state].consumed && !plugin.pickupAcquisitions[state].rejected,
+                "native map is consumed and granted without inventory insertion");
+            Check(plugin.TryAcquireSharedEquipment(state, null, player) && Minimap.Instance.reveals == 1 && Fixture.pickupCalls == 1,
+                "native map receipt prevents reapplying its reveal");
+
+            PickupObjectDatabase.source = new GungeonMapItem { PickupObjectId = 137 };
+            state = State(PickupObjectDatabase.source);
+            Check(plugin.TryAcquireSharedEquipment(state, null, player) && Minimap.Instance.reveals == 2
+                && Fixture.lastClone.destroyed && player.passiveItems.Count == 0,
+                "a distinct reconstructed map grants even when EverHadMap is already set");
+
+            var blueprint = new ItemBlueprintItem { PickupObjectId = 138 };
+            state = State(blueprint);
+            Check(plugin.TryAcquireSharedEquipment(state, blueprint, player) && blueprint.destroyed && blueprint.encounters == 1
+                && player.passiveItems.Count == 0 && plugin.pickupAcquisitions[state].consumed,
+                "native blueprint also consumes without inventory insertion");
+
+            Fixture.suppressPickup = true;
+            var refused = new GungeonMapItem { PickupObjectId = 137 };
+            state = State(refused);
+            Check(!plugin.TryAcquireSharedEquipment(state, refused, player) && !refused.destroyed
+                && Minimap.Instance.reveals == 2 && plugin.pickupAcquisitions[state].rejected && !plugin.pickupAcquisitions[state].consumed,
+                "suppressed map does not gain a consumption receipt from its type or EverHadMap");
+        }
+
+        private static void RunAttemptBoundary()
+        {
+            var plugin = Fresh();
+            var player = new PlayerController();
+            var state = State(Gun(2));
+            PickupObjectDatabase.source = Gun(3);
+            Check(!plugin.TryAcquireSharedEquipment(state, null, player) && Fixture.lastClone.destroyed
+                && !plugin.pickupAcquisitions[state].attempted && Fixture.pickupCalls == 0,
+                "invalid reconstructed object remains retryable and is destroyed");
+            PickupObjectDatabase.source = Gun(2);
+            Check(plugin.TryAcquireSharedEquipment(state, null, player) && Fixture.pickupCalls == 1,
+                "valid reconstruction retries the same state exactly once");
+
+            plugin = Fresh(); player = new PlayerController();
+            plugin.throwApply = true;
+            Check(!plugin.TryAcquireSharedEquipment(state, null, player) && Fixture.lastClone.destroyed
+                && !plugin.pickupAcquisitions[state].attempted && Fixture.pickupCalls == 0,
+                "pre-call state failure releases the staged object without attempting Pickup");
+            plugin.throwApply = false;
+            Check(plugin.TryAcquireSharedEquipment(state, null, player) && Fixture.pickupCalls == 1,
+                "pre-call state failure retries the same grant");
+
+            plugin = Fresh(); player = new PlayerController();
+            Gun input = Gun(2);
+            Fixture.activate = delegate { throw new Exception("activation"); };
+            Check(!plugin.TryAcquireSharedEquipment(state, input, player) && !input.destroyed
+                && !plugin.pickupAcquisitions[state].attempted && Fixture.pickupCalls == 0,
+                "activation fault does not attempt Pickup or destroy the supplied object");
+            Fixture.activate = null;
+            Check(plugin.TryAcquireSharedEquipment(state, input, player) && Fixture.pickupCalls == 1,
+                "activation fault retries the same object");
+
+            plugin = Fresh(); player = new PlayerController(); input = Gun(2);
+            Fixture.activate = delegate { player.inventory = new GunInventory { m_owner = player }; };
+            Check(!plugin.TryAcquireSharedEquipment(state, input, player) && !plugin.pickupAcquisitions.ContainsKey(state)
+                && Fixture.pickupCalls == 0, "inventory invalidation before Pickup discards the stale binding");
+            Fixture.activate = null;
+            Check(plugin.TryAcquireSharedEquipment(state, input, player) && Fixture.pickupCalls == 1,
+                "pre-call invalidation retries against the replacement inventory");
+
+            plugin = Fresh(); player = new PlayerController();
+            Fixture.suppressPickup = true;
+            bool acquired = plugin.TryAcquireSharedEquipment(state, null, player);
+            PickupAcquisition attempt = plugin.pickupAcquisitions[state];
+            Check(!acquired && attempt.attempted && attempt.rejected && !attempt.consumed && !attempt.completed
+                && Fixture.lastClone.destroyed && !plugin.TryAcquireSharedEquipment(state, null, player)
+                && Fixture.pickupCalls == 1, "native rejection is terminal without a consumption receipt");
+
+            plugin = Fresh(); player = new PlayerController(); input = Gun(2);
+            player.inventory.AllGuns.Add(input);
+            acquired = plugin.TryAcquireSharedEquipment(state, input, player);
+            attempt = plugin.pickupAcquisitions[state];
+            Check(!acquired && !attempt.attempted && attempt.rejected && !attempt.consumed && !input.destroyed
+                && Fixture.pickupCalls == 0, "already owned exact object settles without a pickup or consumption");
+
+            plugin = Fresh(); player = new PlayerController();
+            Fixture.beforePickup = delegate { throw new Exception("unknown"); };
+            acquired = plugin.TryAcquireSharedEquipment(state, Gun(2), player);
+            attempt = plugin.pickupAcquisitions[state];
+            Check(!acquired && attempt.attempted && !attempt.rejected && !attempt.consumed
+                && !plugin.TryAcquireSharedEquipment(state, null, player) && Fixture.pickupCalls == 1,
+                "native exception without proof is unresolved and never replayed");
+        }
+#endif
         private static PickupObject HealthItem(bool active, int id)
         {
             StatModifier modifier = new StatModifier { statToBoost = PlayerStats.StatType.Health,
@@ -701,11 +840,14 @@ namespace EtgMultiplayer
         private readonly object manualPeer = new object();
         private string clientRecoveryPath = "fixture-memory", recoveryError;
         private byte[] lastClientJournalBytes;
-        private long clientRecoveryWrites, dropRejectedByGateTotal, localDropsObserved;
+        private long clientRecoveryWrites, dropRejectedByGateTotal, localDropsObserved, localDropsGrounded;
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
         private int dropGateLogCount, localDropLogCount, writeCalls, sends;
         private readonly Dictionary<int, object> netPickupsByObject = new Dictionary<int, object>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
+#if HEART_DROP_FIXTURE
         private readonly HashSet<HeartStorageDropOrigin> pendingHeartStorageDropSpawns = new HashSet<HeartStorageDropOrigin>();
+#endif
         private sealed class Vitals { public uint sequence = 1; }
         private readonly Vitals localVitals = new Vitals();
         private sealed class ClientRecoveryJournal { public bool ended; public int[] activeIds; public int escrowCount; }
@@ -713,6 +855,12 @@ namespace EtgMultiplayer
         private static bool ReadShareKey(bool down) { return false; }
         private object PrivatePickupToShare() { return null; }
         private bool RegisterNpcPersonalMimicDrop(PickupObject pickup) { return false; }
+        private static bool IsOwnedOrNonGroundPickup(PickupObject pickup)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            return pickup == null || pickup.IsBeingSold || player.inventory.AllGuns.Contains(pickup as Gun)
+                || player.activeItems.Contains(pickup as PlayerItem) || player.passiveItems.Contains(pickup as PassiveItem);
+        }
         private void TraceNpcRewardOrigin(PickupObject pickup, string reason, DebrisObject debris) { }
         private void HandleNpcRewardGrounded(PickupObject pickup, DebrisObject debris, ref bool handled) { }
         private void FlushNpcRewardReceipt(PickupObject pickup) { }
@@ -747,6 +895,30 @@ namespace EtgMultiplayer
             }
         }
         private void WriteRecoveryFile(string path, byte kind, byte[] bytes) { writeCalls++; }
+#if ASYNC_PICKUP_RECOVERY_FIXTURE
+        private const float RecoveryPersistSeconds = 0.5f;
+        private bool hosting, clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering, clientRecoveryDirty;
+        private float sinceLastRx;
+        private byte[] clientRecoveryWrite, writingClientJournalBytes;
+        private ClientRecoveryJournal writingClientJournal;
+        private readonly Dictionary<string, byte[]> failedClientRecoveryWrites = new Dictionary<string, byte[]>();
+        private readonly FixtureRecoveryWriter recoveryFileWriter = new FixtureRecoveryWriter();
+        private sealed class FixtureRecoveryWriter
+        {
+            public byte[] Enqueue(string path, byte kind, byte[] payload) { return payload; }
+        }
+        private bool CompleteClientRecoveryWrite(bool wait)
+        {
+            if (clientRecoveryWrite == null) return true;
+            if (!wait) return false;
+            WriteRecoveryFile(clientRecoveryPath, 2, clientRecoveryWrite);
+            lastClientJournalBytes = writingClientJournalBytes;
+            availableClientJournal = writingClientJournal;
+            clientRecoveryWrite = null;
+            return true;
+        }
+        private void AcknowledgeDurablePickupGrants(ClientRecoveryJournal journal) { }
+#endif
         private sealed class BoundedActiveLoopStop : Exception { }
         private static int blockedBeforeOverflow, blockedDuringOverflow, successfulDrops, boundedStopCaught;
         private static int blockedOverflowCount;

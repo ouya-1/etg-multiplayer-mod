@@ -45,7 +45,7 @@ namespace UnityEngine
         public static void Destroy(Object target, float delay = 0) { if (target) ShopWorld.Current.pending.Add(target); }
         public static T[] FindObjectsOfType<T>() where T : Object { return Resources.FindObjectsOfTypeAll<T>().Where(value => !(value is Component) || ((Component)(Object)value).gameObject.activeInHierarchy).ToArray(); }
     }
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         public readonly List<Component> components = new List<Component>();
         public readonly Transform transform;

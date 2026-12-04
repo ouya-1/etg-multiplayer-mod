@@ -43,6 +43,12 @@ namespace UnityEngine
     }
     public class GameObject : Object
     {
+        public static GameObject Find(string name)
+        {
+            foreach (GameObject obj in FixtureWorld.objects)
+                if (obj != null && obj.activeInHierarchy && obj.name == name) return obj;
+            return null;
+        }
         public readonly List<Component> components = new List<Component>();
         public readonly Transform transform;
         public SceneManagement.Scene scene = new SceneManagement.Scene { handle = 1 };
@@ -1225,6 +1231,14 @@ namespace EtgMultiplayer
             Run("jail-fsm-selection", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); InteractableLock jail = FixtureWorld.Jail(new Vector2(4, 0)); jail.IsLocked = false;
                 PlayMakerFSM jailFsm = FixtureWorld.Fsm(new Vector2(5, 0), "Jail FSM");
+                var roomsHost = new GameObject { name = "_Rooms", scene = new UnityEngine.SceneManagement.Scene { handle = 2 } };
+                jailFsm.gameObject.scene = roomsHost.scene;
+                PlayMakerFSM foreign = FixtureWorld.Fsm(new Vector2(6, 0), "Jail FSM");
+                foreign.gameObject.scene = new UnityEngine.SceneManagement.Scene { handle = 3 };
+                plugin.CollectNpcJailFsms(GameManager.Instance.Dungeon, true);
+                Check(plugin.npcJailFsms.Contains(jailFsm) && !plugin.npcJailFsms.Contains(foreign), "index additional scene but not foreign FSM");
+                plugin.TrackNpcJailFsm(foreign);
+                Check(!plugin.npcJailFsms.Contains(foreign), "late foreign FSM not admitted");
                 jailFsm.FsmVariables.FindFsmBool("hasTalked").Value = true;
                 ClientRecoveryJournal journal = plugin.Journal();
                 jail.IsLocked = true; jailFsm.enabled = false;

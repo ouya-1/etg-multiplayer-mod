@@ -82,11 +82,17 @@ namespace UnityEngine
         public float x, y;
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
         public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 operator +(Vector2 first, Vector2 second) { return new Vector2(first.x + second.x, first.y + second.y); }
+        public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
     }
 
     public struct Vector3
     {
         public float x, y, z;
+        public static Vector3 zero { get { return new Vector3(); } }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public float sqrMagnitude { get { return x * x + y * y + z * z; } }
         public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z); }
@@ -104,7 +110,8 @@ namespace UnityEngine
         public static Color white { get { return new Color(); } }
     }
 
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static float timeScale = 1f; }
+    public static class Mathf { public static int FloorToInt(float value) { return (int)Math.Floor(value); } }
 
     public sealed class GameObject : Object
     {
@@ -206,6 +213,28 @@ namespace UnityEngine
 
 namespace Dungeonator
 {
+    public enum CellType { FLOOR, WALL, PIT }
+    public class CellData
+    {
+        public CellType type;
+        public bool isOccupied, containsTrap, isExitCell;
+        public RoomHandler parentRoom;
+    }
+    public class DungeonData
+    {
+        private readonly CellData[,] cells = new CellData[256, 256];
+        public DungeonData(RoomHandler room)
+        {
+            room.area.basePosition = new IntVector2(0, 0);
+            room.area.dimensions = new IntVector2(256, 256);
+            for (int column = 0; column < 256; column++)
+                for (int row = 0; row < 256; row++)
+                    cells[column, row] = new CellData { type = CellType.FLOOR, parentRoom = room };
+        }
+        public bool CheckInBoundsAndValid(int column, int row) { return column >= 0 && row >= 0 && column < 256 && row < 256; }
+        public CellData this[int column, int row] { get { return cells[column, row]; } }
+    }
+    public class Dungeon { public DungeonData data; }
     public class RoomHandler
     {
         public RoomArea area = new RoomArea();
@@ -235,7 +264,13 @@ public struct IntVector2
 
 public static class IntVector2Extensions
 {
-    public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return null; }
+    public static RoomHandler GetAbsoluteRoom(this Vector3 position)
+    {
+        GameManager manager = GameManager.Instance;
+        if (manager == null || manager.Dungeon == null || manager.Dungeon.data == null) return null;
+        int column = Mathf.FloorToInt(position.x), row = Mathf.FloorToInt(position.y);
+        return manager.Dungeon.data.CheckInBoundsAndValid(column, row) ? manager.Dungeon.data[column, row].parentRoom : null;
+    }
 }
 
 public interface IPlayerInteractable { }
@@ -533,10 +568,13 @@ public class GameManager : Component
     public PlayerController[] AllPlayers = new PlayerController[0];
     public CameraController MainCameraController = new CameraController();
     public bool IsLoadingLevel;
+    public bool IsPaused;
+    public Dungeon Dungeon;
 }
 
 public class PlayerController : Component
 {
+    public bool IsGhost;
     public HealthHaver healthHaver;
     public RoomHandler CurrentRoom;
     public Vector3 lastWarpedTo;
@@ -622,8 +660,9 @@ namespace EtgMultiplayer
 {
 public partial class EtgMultiplayerPlugin
 {
+    public int hostFloorCounter = 1;
     public static EtgMultiplayerPlugin Instance;
-    public bool IsClient, hosting, sessionStarted = true;
+    public bool IsClient, hosting, localDowned, sessionStarted = true;
     private bool applicationQuitting;
     public byte mySlot;
     public int sent;
@@ -698,6 +737,9 @@ public static class MinigameAuthorityRuntimeTests
         GameManager.Instance = new GameManager {
             PrimaryPlayer = new GameObject("local-player").AddComponent<PlayerController>()
         };
+        RoomHandler rewardRoom = new RoomHandler();
+        GameManager.Instance.PrimaryPlayer.CurrentRoom = rewardRoom;
+        GameManager.Instance.Dungeon = new Dungeon { data = new DungeonData(rewardRoom) };
         GameStatsManager.Instance = new GameStatsManager();
         GameManager.Instance.AllPlayers = new[] { GameManager.Instance.PrimaryPlayer };
         GameUIRoot.HasInstance = true;
@@ -1157,9 +1199,69 @@ public static class MinigameAuthorityRuntimeTests
         PickupObject rewardA = new GameObject("reward-101").AddComponent<PickupObject>();
         rewardA.PickupObjectId = 101;
         PickupObjectDatabase.Items[101] = rewardA;
-        GameManager.Instance.PrimaryPlayer.CurrentRoom = new RoomHandler();
         GameManager.Instance.PrimaryPlayer.healthHaver = new GameObject("hh").AddComponent<HealthHaver>();
         return sourcePrefab;
+    }
+
+    private static void ParallelIneligiblePlayersSkip()
+    {
+        foreach (string condition in new[] { "downed", "ghost", "dead", "missing" })
+        {
+            EtgMultiplayerPlugin host = Plugin();
+            host.connectedMask = 3;
+            MetalGearRatRoomController room = new GameObject("skip-room").AddComponent<MetalGearRatRoomController>();
+            AIActor rat;
+            PunchoutController fight = SetupParallelEnvironment(host, room, out rat);
+            host.localDowned = condition == "downed";
+            GameManager.Instance.PrimaryPlayer.IsGhost = condition == "ghost";
+            GameManager.Instance.PrimaryPlayer.healthHaver.IsDead = condition == "dead";
+            if (condition == "missing") GameManager.Instance.PrimaryPlayer = null;
+            Invoke(host, "HandlePunchoutInit", fight);
+            ParallelPunchoutState state = Field<ParallelPunchoutState>(host, "parallelPunchoutState");
+            Check(Field<PunchoutController>(host, "parallelPunchoutLocal") == null && fight.teardownCalls == 1,
+                "ineligible host tears down own fight: " + condition);
+            ParallelPunchoutStatus status = MinigameAuthorityWire.ReadParallelStatus(host.packets.Last());
+            ParallelPunchoutSlotRecord[] slots = Field<ParallelPunchoutSlotRecord[]>(state, "slots");
+            Check(status.DoneMask == 1 && slots[0].Skipped && slots[0].Finished
+                && !state.AllDone && state.ParticipantMask == 3,
+                "ineligible host reports finished while living client remains: " + condition);
+            byte[] start = host.packets[0];
+            Check(start[13] == (byte)MinigameFrame.ParallelStart && host.IsParallelPunchoutPitfallHeld(),
+                "ineligible host still broadcasts start and holds pitfall: " + condition);
+
+            EtgMultiplayerPlugin client = Plugin();
+            client.IsClient = true; client.hosting = false; client.mySlot = 1;
+            SetupParallelEnvironment(client, room, out rat);
+            client.HandleMinigameAuthority(start);
+            Check(Field<PunchoutController>(client, "parallelPunchoutLocal") != null,
+                "living client starts despite host ineligibility: " + condition);
+            host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(10, WireProtocol.Revision,
+                new ParallelPunchoutReport { SessionId = state.SessionId, Slot = 1,
+                    Flags = MinigameAuthorityWire.ReportFlagFinished, Outcome = MinigameOutcome.PunchoutWin,
+                    Phase = 3, HealthPct = 100, KeysDropped = 0 }), 1);
+            Check(!host.IsParallelPunchoutActive(), "skipped host does not block settlement: " + condition);
+
+            client = Plugin(); client.IsClient = true; client.hosting = false; client.mySlot = 1;
+            SetupParallelEnvironment(client, room, out rat);
+            client.localDowned = condition == "downed";
+            GameManager.Instance.PrimaryPlayer.IsGhost = condition == "ghost";
+            GameManager.Instance.PrimaryPlayer.healthHaver.IsDead = condition == "dead";
+            if (condition == "missing") GameManager.Instance.PrimaryPlayer = null;
+            int initialized = PunchoutController.nativeInitializations;
+            client.HandleMinigameAuthority(start);
+            ParallelPunchoutReport report = MinigameAuthorityWire.ReadParallelReport(client.packets.Last());
+            Check(Field<PunchoutController>(client, "parallelPunchoutLocal") == null
+                && PunchoutController.nativeInitializations == initialized
+                && report.Flags == (MinigameAuthorityWire.ReportFlagFinished | MinigameAuthorityWire.ReportFlagSkipped)
+                && report.Outcome == MinigameOutcome.Aborted,
+                "ineligible client skips native fight and reports finished: " + condition);
+            int count = client.packets.Count;
+            client.HandleMinigameAuthority(start);
+            Check(client.packets.Count == count, "duplicate start does not reenter skipped client: " + condition);
+            client.TickMinigameAuthority(1.1f);
+            Check(client.packets.Count > count && MinigameAuthorityWire.ReadParallelReport(client.packets.Last()).Flags == report.Flags,
+                "skipped client retries terminal report: " + condition);
+        }
     }
 
     private static void ParallelTwoPlayerBestKeyWinsAndSpawnsOnce()
@@ -1621,6 +1723,7 @@ public static class MinigameAuthorityRuntimeTests
             HudBindingArenaCameraAndResultAutoDismiss();
             HostSkipsZeroCollectionTicksAndBroadcasts30Hz();
             ParallelTwoPlayerBestKeyWinsAndSpawnsOnce();
+            ParallelIneligiblePlayersSkip();
             ParallelHostFinishesLastTeardownOnce();
             ParallelLocalInputIsZeroLatencyPassthrough();
             ParallelDeadClientSkipsAndNeverBlocksTeam();

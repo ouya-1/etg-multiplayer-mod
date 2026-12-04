@@ -3131,10 +3131,15 @@ namespace EtgMultiplayer
 
         private IEnumerator HostRopeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
         {
+            int generation = activeItemAnswerGeneration;
+            uint epoch = sessionEpoch;
             float deadline = Time.unscaledTime + 6f;
             bool arrived = false;
             while (Time.unscaledTime < deadline)
             {
+                GameManager manager = GameManager.Instance;
+                if (!sessionStarted || generation != activeItemAnswerGeneration || epoch != sessionEpoch
+                    || manager == null || manager.Dungeon == null || manager.Dungeon.data == null) yield break;
                 Vector2 at;
                 if (TryCoopPosition(slot, out at) && at != Vector2.zero)
                 {
@@ -3144,6 +3149,10 @@ namespace EtgMultiplayer
                 }
                 yield return null;
             }
+            if (!arrived) yield break;
+            GameManager landedManager = GameManager.Instance;
+            arrived = sessionStarted && generation == activeItemAnswerGeneration && epoch == sessionEpoch
+                && landedManager != null && landedManager.Dungeon != null && landedManager.Dungeon.data != null;
             if (!arrived) yield break;
             bool eligible = from != null
                 && from != GameManager.Instance.Dungeon.data.Entrance

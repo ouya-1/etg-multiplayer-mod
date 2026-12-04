@@ -38,6 +38,8 @@ function Get-Const([string]$Text, [string]$Name) {
 
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+$pieces.Add([regex]::Match($currency, '(?m)^        private readonly HashSet<int> rejectedCoinObjects = [^\r\n]*;').Value)
+$pieces.Add([regex]::Match($currency, '(?m)^        private uint coinSpawnResendAfter;').Value)
 foreach ($header in @(
     'private sealed class WorldCoin',
     'private sealed class CoinFlight',

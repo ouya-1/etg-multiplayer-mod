@@ -161,6 +161,8 @@ try {
         Copy-Item -LiteralPath (Join-Path $nativeRoot $file) -Destination $scratch
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcOxSourceTests.cs') -Destination $scratch
+    . (Join-Path $PSScriptRoot 'RecoveryScenesFixture.ps1')
+    [IO.File]::WriteAllText((Join-Path $scratch 'RecoveryScenes.cs'), (Read-RecoveryScenesFixture $source))
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcEmptyRecoveryDependencies.cs') -Destination $scratch
     $result.productMembers = $members
     $result.nativeMembers = $nativeMembers

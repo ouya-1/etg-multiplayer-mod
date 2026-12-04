@@ -75,13 +75,15 @@ namespace EtgMultiplayer
                         && host.blankRequestsDuplicate == 0 && ledger.StateOfSequence(1) == state);
                 }
                 host.HandleBlankUsed(original, handle);
+                byte expectedAck = state == TxnState.Aborted ? BlankAckRejected
+                    : state == TxnState.Executed ? BlankAckExecuted : BlankAckAccepted;
                 ReliableIdentityTests.Check("blank-host-" + TxnState.Name(state) + "-exact-retry",
-                    host.acks[host.acks.Count - 1].state == state
+                    host.acks[host.acks.Count - 1].state == expectedAck
                     && host.blankRequestsDuplicate == 1 && host.pendingBlankReplays.Count == pending);
                 byte[] reserved = PayloadChange(original, 33);
                 host.HandleBlankUsed(reserved, handle);
                 ReliableIdentityTests.Check("blank-host-" + TxnState.Name(state) + "-reserved-retry",
-                    host.acks[host.acks.Count - 1].state == state
+                    host.acks[host.acks.Count - 1].state == expectedAck
                     && host.blankRequestsDuplicate == 2 && host.pendingBlankReplays.Count == pending);
             }
 

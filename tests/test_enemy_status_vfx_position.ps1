@@ -56,12 +56,14 @@ foreach ($constants in @(
 $pieces.Add('public partial class EtgMultiplayerPlugin {')
 foreach ($member in $plugin[0].Members) {
     if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
+        $member -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -or
         $member -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) { $pieces.Add($member.ToString()) }
 }
 foreach ($name in @('ReadEnemyStatus', 'TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus',
     'ReceiveEnemyFlashSequence', 'FlashSeqOf', 'TickEnemyFlash', 'ApplyEnemyStatusToActor', 'SyncMirrorOverrideMaterial',
     'StatusEffectFor', 'SyncEnemyStatusVfx', 'TickBurningSparks', 'DropEnemyStatusVfx', 'DeferEnemyStatus',
-    'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState', 'RestoreEnemyFlash', 'AddEnemyFlashSprite')) {
+    'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState', 'RestoreEnemyFlash', 'AddEnemyFlashSprite',
+    'AddEnemyFlashSurface', 'SyncRegisteredEnemyStatusBodies')) {
     $method = @($plugin[0].Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
     })
@@ -69,13 +71,19 @@ foreach ($name in @('ReadEnemyStatus', 'TickEnemyStatus', 'SendEnemyStatusPacket
     if ($method.Count -ne 1) { throw "METHOD_NOT_UNIQUE: $name" }
     $pieces.Add($method[0].ToString())
 }
-$pieces.Add('} }')
+$pieces.Add('}')
+foreach ($helper in 'OwnedPresentationMaterial', 'ScopedPresentationTint') {
+    $pieces.Add(($statusRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $helper
+    }).ToString())
+}
+$pieces.Add('}')
 $source = Join-Path $run 'EnemyStatusVfxPositionProduct.cs'
 [IO.File]::WriteAllText($source, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $run 'EnemyStatusVfxPositionTests.exe'
 Write-Output 'BOUNDARY: Active effect lists remain empty; Wolf resource access throws. No Wolf status coverage.'
-& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 "-out:$executable" $source (Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs') (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') 2>&1 |
+& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 "-out:$executable" $source (Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs') (Join-Path $PSScriptRoot 'fixtures/PresentationPropertyBlockStub.cs') (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') 2>&1 |
     Tee-Object -FilePath (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'STATUS_VFX_POSITION_COMPILE_FAILED' }
 & $executable 2>&1 | Tee-Object -FilePath (Join-Path $run 'result.log')

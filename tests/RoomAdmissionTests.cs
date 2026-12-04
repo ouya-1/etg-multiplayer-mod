@@ -65,6 +65,8 @@ public class PixelCollider { public IntVector2 LowerLeft, UpperRight; }
 public enum ColliderType { HitBox }
 public class SpeculativeRigidbody
 {
+    public bool enabled = true, m_initialized = true;
+    public GameObject gameObject = new GameObject();
     public PixelCollider PrimaryPixelCollider, HitboxPixelCollider;
     public Transform transform = new Transform();
     public Vector2 UnitCenter;
@@ -86,7 +88,7 @@ public class PlayerController
 }
 public class TargetBehaviorBase { }
 public class TargetPlayerBehavior : TargetBehaviorBase { public bool ObjectPermanence = true; }
-public class BehaviorSpeculator { public List<TargetBehaviorBase> TargetBehaviors = new List<TargetBehaviorBase>(); }
+public class BehaviorSpeculator { public bool enabled = true; public List<TargetBehaviorBase> TargetBehaviors = new List<TargetBehaviorBase>(); }
 public class AIActor : Component
 {
     public BehaviorSpeculator behaviorSpeculator;
@@ -140,6 +142,7 @@ namespace Dungeonator
         public string GetRoomName() { return name; }
         public bool HasActiveEnemies(ActiveEnemyType type) { return GetActiveEnemiesCount(type) > 0; }
 #if !ROOM_ENTRY_SEAL
+        public bool RevealedOnMap;
         public int GetActiveEnemiesCount(ActiveEnemyType unused) { return 0; }
         public void SealRoom() { IsSealed = true; seals++; }
         public void UnsealRoom() { IsSealed = false; unseals++; }
@@ -232,6 +235,32 @@ namespace EtgMultiplayer
         private void ClearBelloReactions() { }
         private void ClearNpcOxSources() { }
         private void ClearDoctorPresentation() { }
+        private object localNpcGunslingTarget;
+        private uint challengeSnapshotSequence, receivedChallengeSnapshot;
+        private void ClearNetworkChallengeRooms() { }
+        private void ClearRoomChallengePlaceables() { }
+        private void ClearDrillRooms() { }
+        private void TickDrillRooms() { }
+        private readonly HashSet<int> hostTriggeredBossIntros = new HashSet<int>();
+        private readonly Dictionary<HealthHaver, Guid> nativeCombatDeathOwners = new Dictionary<HealthHaver, Guid>();
+        private readonly CoopSignalState coopSignals = new CoopSignalState();
+        private void ClearCompanionPetting() { }
+        private void ClearPlayerBurnBurst() { }
+        private void ClearPlayerCosmic() { }
+        private void ClearCompatPersistentVisuals() { }
+        private void ClearPlayerBattleStandard() { }
+        private void ClearPlayerRageFace() { }
+        private void ClearPlayerJetpack() { }
+        private void ClearGunLight() { }
+        private void ClearTalkingGun() { }
+        private void ClearBlackHolePresentation() { }
+        private void ClearInstantSingleVisual() { }
+        private void ClearCompatProjectileImpactVfx() { }
+        private void ResetCompatWorldPointVfxState(bool keepConsumers) { }
+        private readonly HashSet<int> playerItemPoofSeen = new HashSet<int>();
+        private readonly Dictionary<int, uint> kickableKickAudioSeen = new Dictionary<int, uint>();
+        private readonly Queue<int> playerItemPoofQueue = new Queue<int>();
+        private long playerItemPoofSendNotConnected;
         private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
         // Exact GunSoulReset product collection type; no Gun Soul gameplay is exercised here.
         private readonly HashSet<RoomHandler> gunSoulVisitedRooms = new HashSet<RoomHandler>();
@@ -239,8 +268,13 @@ namespace EtgMultiplayer
         private void ClearGhostExploration() { }
         private void PublishNetworkRoom(RoomHandler room) { }
         private static void ReconcileClearedRoomDarkness(RoomHandler room, byte flags, int enemies) { }
-        private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence)
-        { throw new InvalidOperationException("Host publishing is outside this fixture"); }
+        private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence, bool reuseBuffer = false)
+        {
+            if (IsClient) return new byte[0];
+            throw new InvalidOperationException("Host publishing is outside this fixture");
+        }
+        private PeerHandle manualPeer;
+        private void SendWorldPacket(byte[] packet, PeerHandle peer) { }
         private void BroadcastWorldPacket(byte[] packet) { throw new InvalidOperationException("Unexpected broadcast"); }
         private int myFloor = 2, hostFloorCounter = 2;
         private Guid wireSessionId = Guid.NewGuid();
@@ -268,7 +302,7 @@ namespace EtgMultiplayer
             public uint originBinding = 1, poseSourceTick;
             public bool hasPos = true, hasPoseSourceTick, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume;
             public bool hasLifeOrbReleasePose;
-            public bool remoteMetalSkin;
+            public bool remoteMetalSkin, remotePetting;
             public byte clipIndex, clipFrame, clipFlags;
             public float sprLocalX, lastPacketTime, lastRx, poseUpdatedAt, lastPoseRenderTime = -99f;
             public Vector2 velocity;
@@ -600,11 +634,19 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
+            try
+            {
             InstallEntryScopeTestHooks();
             WireCases(); GeometryCases(); EngagementCases();
             ObservationCases(false); ObservationCases(true); NamespaceCases(); IntegrationCases(); RoomEntryScopeCases();
             Console.WriteLine("ROOM-ADMISSION checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
+            }
+            catch (Exception error)
+            {
+                Console.WriteLine("ROOM-ADMISSION ERROR " + error.GetType().FullName + ": " + error.Message);
+                return 1;
+            }
         }
     }
 }

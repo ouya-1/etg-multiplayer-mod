@@ -340,6 +340,7 @@ namespace EtgMultiplayer
             WaitForIncomeRecoveryWrite();
             ClearBossRevival();
             ClearChestRevival();
+            ClearCookieRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ResetClientHostContinuation();
@@ -921,6 +922,7 @@ namespace EtgMultiplayer
             if (ClientRecoveryBlocked || CheckpointLocalBlocked) ProtectForRecovery();
             else ReleaseRecoveryProtection();
             if (clientHostResumeRequired) return;
+            TickNpcGunslingGroundRecovery();
             if (GunSoulWorldRecoveryReady) TickGunSoulRecoveryWorld();
             if (clientRecoveryRequired)
             {
@@ -1185,14 +1187,25 @@ namespace EtgMultiplayer
             if (gunSoulReset != null) BeginGunSoulWorldRecovery();
             ClearBossRevival();
             ClearChestRevival();
+            ClearCookieRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
+            CancelLocalClone();
             admissionAttemptId = Guid.NewGuid();
             pendingDrillRoomEvents.Clear();
+            ClearBossAssemblies();
+            ClearPastScene();
+            ClearPingSnapshot();
+            ClearPlayerShotState();
+            ClearCoopPastDuel();
+            ClearSuperhotClock();
             clientRecoveryHandshake = null;
             peers.Clear();
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
+            ClearGhosts();
+            ResetMidRunJoinState();
             mySlot = 0;
+            pendingEnemyHits.Clear();
             hasRosterRevision = false;
             sinceLastRx = PeerTimeout;
             helloTimer = 0f;
@@ -1233,6 +1246,7 @@ namespace EtgMultiplayer
             }
             else
             {
+                CancelLocalClone();
                 peers.Clear();
                 mySlot = 0;
                 hasRosterRevision = false;

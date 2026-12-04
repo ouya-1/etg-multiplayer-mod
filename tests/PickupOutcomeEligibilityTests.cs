@@ -105,7 +105,7 @@ namespace EtgMultiplayer
         private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
         private readonly HashSet<int> durableFixtureGrants = new HashSet<int>();
         private sealed class ClientRecoveryJournal { public readonly List<int> grants = new List<int>(); }
-        private sealed class PickupAcquisition { public bool attempted, completed; }
+        private sealed class PickupAcquisition { public bool attempted, completed, rejected; }
         private uint pickupAcquisitionGeneration;
         private readonly Dictionary<PickupState, PickupAcquisition> pickupAcquisitions = new Dictionary<PickupState, PickupAcquisition>();
         private int PendingOutcomeWork { get { return deferredPickupOutcomes.Count + pickupOutcomeRecovery.Count; } }

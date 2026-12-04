@@ -75,7 +75,10 @@ public sealed class GameManager
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
 }
-public sealed class GenericIntroDoer { public void TriggerSequence() { } }
+public sealed class GenericIntroDoer { public void TriggerSequence() { } private void EndSequence() { } }
+public sealed class MetalGearRatIntroDoer { public void EndIntro() { } }
+public sealed class MegalichIntroDoer { public void EndIntro() { } }
+public sealed class InfinilichIntroDoer { public void EndIntro() { } }
 public sealed class GatlingGullIntroDoer { public void TriggerSequence() { } private void InvariantUpdate() { } }
 public sealed class BehaviorSpeculator { private void Update() { } }
 public sealed class HealthHaver
@@ -156,6 +159,8 @@ public partial class EtgMultiplayerPlugin
     public static void BossAssemblyIntroPrefix() { }
     public static void GullDispatchedPhaseTranspiler() { }
     public static void BossAssemblyBehaviorPrefix() { }
+    public static void HostSpecificIntroEndPostfix() { }
+    public static void HostHelicopterIntroEndPostfix() { }
     public static void HelicopterSeekTargetUpdatePrefix() { }
     public static void BossAssemblyDamagePrefix() { }
     private static int checks, failures;

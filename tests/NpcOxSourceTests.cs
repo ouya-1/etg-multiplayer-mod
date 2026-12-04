@@ -47,7 +47,7 @@ namespace UnityEngine
         { return Resources.FindObjectsOfTypeAll<T>().Where(value => !(value is Component) || ((Component)(Object)value).gameObject.scene.IsValid()).ToArray(); }
         public static T FindObjectOfType<T>() where T : Object { return FindObjectsOfType<T>().FirstOrDefault(); }
     }
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         public readonly List<Component> components = new List<Component>();
         public readonly Transform transform;

@@ -120,11 +120,11 @@ public static partial class MineFlayerTrailTests
         sender = TrailSender(1);
         sender.Queue(TrailFrame(64), WireProtocol.Revision, 1, 1);
         PumpTrail(sender, 1, 1, TrailSent);
-        Check(sender.Pump(1.01f, (byte)(WireProtocol.Revision+1), 32, 32*WireProtocol.MaxInnerPayload, TrailSent) == 0,
+        Check(sender.Pump(1.01f, (byte)(WireProtocol.Revision-1), 32, 32*WireProtocol.MaxInnerPayload, TrailSent) == 0,
             "sender revision change aborts old flight");
         sender = TrailSender(1);
         sender.Queue(TrailFrame(64), WireProtocol.Revision, 1, 1);
-        Check(sender.Pump(1, (byte)(WireProtocol.Revision+1), 32, 32*WireProtocol.MaxInnerPayload, TrailSent) == 0,
+        Check(sender.Pump(1, (byte)(WireProtocol.Revision-1), 32, 32*WireProtocol.MaxInnerPayload, TrailSent) == 0,
             "sender revision change rejects unstarted encoding");
         replay = new MineFlayerTrailReplay();
         complete = null;

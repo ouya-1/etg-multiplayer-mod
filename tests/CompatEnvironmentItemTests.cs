@@ -81,6 +81,7 @@ partial class EtgMultiplayerPlugin {
     CompatPickupWireMap pickupWireMap; List<PickupObject> db; byte[] last; static FieldInfo DirectionalIsDoingBarrageField; static FieldInfo OrbitalSynergyUpgradeActiveField=typeof(IounStoneOrbitalItem).GetField("m_synergyUpgradeActive"), GrappleModuleLastUserField=typeof(GrappleModule).GetField("m_lastUser"); static bool IsFinite(float f){return !float.IsNaN(f)&&!float.IsInfinity(f);} bool IsCoopDown(int slot){return false;}
     static GameActorCharmEffect ResolveMonsterBallCharmEffect(object sample){return null;} void SendWorldPacket(byte[] p,PeerHandle source){last=p;}
     void DispatchEnvironmentRequest(byte[] p,int id,uint txn){SendWorldPacket(p,manualPeer);RegisterEnvironmentRequest(p,id,txn,Time.unscaledTime);} void TickEnvironmentSends(byte kind){} void ProfileRetry(){} void CompleteBigShotgun(uint t,byte s){} bool IsNpcPersonalVariantPacket(byte[] p){return false;} void CompleteNpcPersonalVariant(uint t,byte s){} void EnvironmentLogThrottled(string a,string b){}
+    void SettleChestKey(uint txn,byte status){} void CancelUnsentChestKeys(float now){}
     int nextEnemy; bool TryFindEnemy(HealthHaver h,out int id,out EnemyState e){id=nextEnemy;e=new EnemyState{actor=h.aiActor};return true;}
     int pulls; object HostRelodestonePullRoutine(int slot,int token,float duration,float radius,float force){++pulls;return null;}
     int barrageMarker,katanaId; float interval,angle; object HostDirectionalBarrageRoutine(List<Vector2> pts,ExplosionData d,float step){barrageMarker=d.marker;interval=step;return null;}

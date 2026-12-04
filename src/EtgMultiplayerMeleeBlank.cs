@@ -44,7 +44,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             PlayerController player = gun.CurrentOwner as PlayerController;
-            if (plugin == null || !plugin.IsClient || player == null || player != GameManager.Instance.PrimaryPlayer)
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || player == null || player != GameManager.Instance.PrimaryPlayer)
             {
                 SilencerInstance.DestroyBulletsInRange(centerPoint, radius, destroysEnemyBullets,
                     destroysPlayerBullets, user, reflectsBullets, previousRadius, useCallback, callback);
@@ -83,7 +84,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             uint id = 0;
-            bool remote = plugin != null && plugin.IsClient
+            bool remote = plugin != null && plugin.IsClient && plugin.sessionStarted
                 && plugin.remoteProjectileIds.TryGetValue(projectile, out id);
             projectile.DieInAir(suppressInAirEffects, allowActorSpawns, allowProjectileSpawns, killedEarly);
             if (remote && !plugin.remoteProjectileIds.ContainsKey(projectile)) plugin.QueueProjectileContact(id, killedEarly);

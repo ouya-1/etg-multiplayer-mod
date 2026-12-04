@@ -193,7 +193,7 @@ namespace EtgMultiplayer
         private bool TryAcquireSharedEquipment(PickupState state, PickupObject pickup, PlayerController player)
         {
             PickupAcquisition previous;
-            if (pickupAcquisitions.TryGetValue(state, out previous) && previous.attempted)
+            if (pickupAcquisitions.TryGetValue(state, out previous) && (previous.attempted || previous.rejected))
             {
                 stateRetries++;
                 return PickupAcquisitionCurrent(previous) && previous.consumed && PickupAcquisitionOwned(previous);
@@ -307,6 +307,49 @@ namespace EtgMultiplayer
             Check(!client.completedPickupGrants.Contains(2) && client.pickupOutcomeRecovery.Count == 1
                 && client.pickupAcquisitions.Count == 1 && client.pickupAcquisitions.ContainsKey(client.pickupOutcomes[2].state),
                 "unknown attempted native result is not replayed or acknowledged");
+        }
+
+        private static void RejectedOutcomes()
+        {
+            var host = New(false);
+            var client = New();
+            var peer = new Peer { handle = 9, participantId = client.participantId };
+            host.peers.Add(peer.handle, peer);
+            var rejected = client.CreateOwnedSharedPickup(1, Item(), new Vector2(), client.participantId).pickup;
+            var owned = (Gun)client.CreateOwnedSharedPickup(2, Item(), new Vector2(), client.participantId).pickup;
+            client.manager.PrimaryPlayer.inventory.AllGuns.Add(owned);
+            for (int id = 1; id <= 2; id++)
+            {
+                host.Activate();
+                HasCapacityAndCommit(host, peer);
+                client.Activate();
+                client.HandlePickupRemove(host.outbound[id - 1]);
+                var state = client.pickupOutcomes[id].state;
+                client.pickupAcquisitions.Add(state, new PickupAcquisition { state = state,
+                    attempted = id == 1, rejected = true });
+            }
+            Time.unscaledTime = 1f;
+            client.DrainDeferredPickupOutcomes(2);
+            Check(client.completedPickupGrants.Count == 2 && client.deferredPickupOutcomes.Count == 0
+                && client.pickupOutcomeRecovery.Count == 0 && client.pickupAcquisitions.Count == 0,
+                "known rejections settle instead of blocking the client checkpoint");
+            Check(rejected.destroyed && !owned.destroyed && client.nativeGrants == 0,
+                "rejected ground copy retires while already owned equipment is untouched");
+            Check(client.pendingRecoveryPickupAcks.Count == 2 && client.outbound.Count == 0 && client.dirty == 2,
+                "terminal rejection queues ACK without bypassing recovery durability");
+            var journal = new ClientRecoveryJournal();
+            journal.grants.AddRange(client.completedPickupGrants);
+            client.AcknowledgeDurablePickupGrants(journal);
+            host.Activate();
+            foreach (byte[] packet in client.outbound) host.HandlePickupAck(packet, peer.handle);
+            Check(client.pickupOutcomes.Count == 0 && client.outbound.Count == 2
+                && host.pickupOutcomes[1].acknowledged.Contains(client.participantId)
+                && host.pickupOutcomes[2].acknowledged.Contains(client.participantId),
+                "durable rejection ACK releases the host outcome wait");
+            client.Activate(); client.ClearPickupState(); client.myFloor++;
+            client.HandlePickupRemove(host.outbound[0]); client.DrainDeferredPickupOutcomes(2);
+            Check(client.outbound.Count == 3 && client.pickupOutcomes.Count == 0 && client.nativeGrants == 0,
+                "settled rejection across floors resends ACK without a grant");
         }
 
         private static void DropWaitAndReconnect()
@@ -544,7 +587,7 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
-            SpawnWait(); OutcomeWaitAndFloor(); SettlingReceipt(); DropWaitAndReconnect(); RetractDuplicates(); Allocation();
+            SpawnWait(); OutcomeWaitAndFloor(); SettlingReceipt(); RejectedOutcomes(); DropWaitAndReconnect(); RetractDuplicates(); Allocation();
             ReceiptFlood(); OutcomeCapacity(); EscrowCapacity();
 #if NATIVE_DROP_ORDER
             NativeDropOrder();

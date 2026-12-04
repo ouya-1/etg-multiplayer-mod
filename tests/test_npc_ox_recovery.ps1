@@ -145,6 +145,8 @@ try {
     $result.mutatedStatements = $mutations
     [IO.File]::WriteAllText((Join-Path $scratch 'ProductMembers.cs'), $productText)
     Copy-Item -LiteralPath (Join-Path $source 'src/EtgMultiplayerNpcOxRecovery.cs') -Destination $scratch
+    . (Join-Path $PSScriptRoot 'RecoveryScenesFixture.ps1')
+    [IO.File]::WriteAllText((Join-Path $scratch 'RecoveryScenes.cs'), (Read-RecoveryScenesFixture $source))
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcOxRecoveryTests.cs') -Destination $scratch
     foreach ($file in @('RobotArmItem.cs', 'RobotArmBalloonsItem.cs')) {
         Copy-Item -LiteralPath (Join-Path $decompiled $file) -Destination $scratch

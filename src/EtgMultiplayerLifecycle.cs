@@ -648,7 +648,8 @@ namespace EtgMultiplayer
                 && GameManager.Instance.PrimaryPlayer != null && GameManager.Instance.PrimaryPlayer.IsGhost)
                 && cookieRevivingPlayer == null && heroSacrificePlayer == null) return true;
             CoopLife life;
-            if (coopLives.TryGetValue(slot, out life) && life.deaths > 0) return life.downed;
+            if (coopLives.TryGetValue(slot, out life) && (life.deaths > 0 || life.reason == LifeReasonMidRunWait))
+                return life.downed;
             PlayerVitals vitals;
             return playerVitals.TryGetValue(slot, out vitals) && (vitals.flags & 1) != 0;
         }
@@ -968,12 +969,7 @@ namespace EtgMultiplayer
                 ((IDisposable)revival).Dispose();
             }
             localGunSoulWaiting = false;
-            if (cookieRevival != null)
-            {
-                System.Collections.IEnumerator revival = cookieRevival;
-                StopCoroutine(revival);
-                ((IDisposable)revival).Dispose();
-            }
+            ClearCookieRevival();
             PlayerController player = coopProtectedPlayer;
             // 实机反馈（用户 2026-09-20）：倒地时按 ESC 开菜单，再被队友救起 ⇒ 进度条走完却**不复活**、
             // 而且以后再也救不起来。根因是这里一旦 `coopProtectedPlayer` 丢了引用（菜单/场景切换都可能丢），
@@ -1765,6 +1761,7 @@ namespace EtgMultiplayer
             coopSignals.Clear();
             ClearBossRevival();
             ClearChestRevival();
+            ClearCookieRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearGunSoulReset();
@@ -1813,10 +1810,12 @@ namespace EtgMultiplayer
 
         private void ResetCoopSession()
         {
+            CancelLocalClone();
             ResetSequentialPastQueue();
             coopSignals.Clear();
             ClearBossRevival();
             ClearChestRevival();
+            ClearCookieRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearGunSoulReset();

@@ -180,6 +180,7 @@ if ($PrepareOnly) {
     $pieces.Add('public partial class EtgMultiplayerPlugin {')
     foreach ($member in $plugin[0].Members) {
         if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
+            $member -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -or
             ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $member.Identifier.ValueText -cin @('EnemyStatusSample','PendingEnemyStatus','EnemyFlashState','EnemyStatusVfx'))) {
             $pieces.Add($member.ToString())
@@ -191,10 +192,18 @@ if ($PrepareOnly) {
         'ApplyPendingEnemyStatus','TickPendingEnemyStatus','ResetEnemyStatusState')) {
         $pieces.Add((One-Method $root $name).ToString())
     }
-    foreach ($name in @('RestoreEnemyFlash', 'AddEnemyFlashSprite')) {
+    foreach ($name in @('RestoreEnemyFlash', 'AddEnemyFlashSprite', 'AddEnemyFlashSurface', 'SyncRegisteredEnemyStatusBodies')) {
         if ($status -match ('\b' + $name + '\(')) { $pieces.Add((One-Method $root $name).ToString()) }
     }
-    $pieces.Add('} }')
+    $pieces.Add('}')
+    foreach ($helper in 'OwnedPresentationMaterial', 'ScopedPresentationTint') {
+        $pieces.Add(($root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $helper
+        }).ToString())
+    }
+    $pieces.Add('}')
+    $propertyBlockRoot = Parse-Source ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures/PresentationPropertyBlockStub.cs')))
+    foreach ($member in $propertyBlockRoot.Members) { $pieces.Add($member.ToString()) }
     if ($status.Contains('ProjectileWire.WriteUInt32(packet, off + 8')) {
         $wireRoot = Parse-Source ([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs')))
         foreach ($using in $wireRoot.Usings) { $pieces.Insert(0, $using.ToString()) }

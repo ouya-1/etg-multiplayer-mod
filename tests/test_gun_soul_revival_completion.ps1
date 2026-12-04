@@ -309,6 +309,7 @@ try {
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
         "/out:$executable", $productPath, $scopedPath, $wirePath, $fixturePath,
+        (Join-Path $sourceRoot 'src/EtgMultiplayerPacketSlice.cs'),
         (Join-Path $sourceRoot 'src/EtgMultiplayerProjectileWire.cs'), (Join-Path $sourceRoot 'src/EtgMultiplayerCompatCatalogHello.cs'),
         (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs'))
     $compiled = Invoke-Child $compiler $arguments 'compile'

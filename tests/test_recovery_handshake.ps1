@@ -20,6 +20,10 @@ New-Item -ItemType Directory -Path $inputRoot | Out-Null
 $sources = @('EtgMultiplayerReconnect.cs', 'EtgMultiplayerHostContinuation.cs',
     'EtgMultiplayerVitals.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerProjectileWire.cs',
     'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerIdentity.cs')
+$wireDependencies = @('EtgMultiplayerVitalsEquipmentWire.cs', 'EtgMultiplayerPacketSlice.cs' | Where-Object {
+    Test-Path -LiteralPath (Join-Path $SourceDirectory $_)
+})
+$sources += $wireDependencies
 $manifest = @()
 foreach ($name in $sources + @('RecoveryHandshakeTests.cs', 'test_recovery_handshake.ps1')) {
     $original = if ($name -in $sources) { Join-Path $SourceDirectory $name } else { Join-Path $PSScriptRoot $name }
@@ -38,8 +42,9 @@ $projected = Join-Path $inputRoot 'HandshakeProductMembers.cs'
     'EtgMultiplayerIdentity.cs' = @('ProtocolRevision')
     'EtgMultiplayerReconnect.cs' = @('MsgRecoveryHandshake', 'RecoveryHandshakeSize',
         '?RecoveryHandshakeNonceOffset', '?ClientRecoveryHandshake', '?clientRecoveryHandshake',
+        '?pendingRecoveryHandshakePacket', '?pendingRecoveryHandshakePeer',
         '?RecoveryHandshakeOwnerReady', '?ClientRecoveryHandshakeCurrent', '?SendClientRecoveryHandshake',
-        '?ClientRecoveryHandshakeMatches', 'BuildRecoveryHandshake', 'HandleRecoveryHandshake',
+        '?ClientRecoveryHandshakeMatches', 'BuildRecoveryHandshake', 'HandleRecoveryHandshake', '?TickPendingRecoveryHandshake',
         'TickClientRecovery', 'ResetCurrentClientForReconnect')
     'EtgMultiplayerHostContinuation.cs' = @('TickClientHostContinuation', 'ResetClientHostContinuation')
     'EtgMultiplayerVitals.cs' = @('VitalsCoreSize', 'RecoveryHandshakeVitalsOffset', 'RecoveryHandshakeTailOffset',
@@ -48,8 +53,8 @@ $projected = Join-Path $inputRoot 'HandshakeProductMembers.cs'
 $hasNonce = [IO.File]::ReadAllText((Join-Path $inputRoot 'EtgMultiplayerReconnect.cs')).Contains('class ClientRecoveryHandshake')
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'RecoveryHandshakeTests.exe'
-$compiled = @($projected) + @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerProjectileWire.cs',
-    'EtgMultiplayerReliableStream.cs', 'RecoveryHandshakeTests.cs' |
+$compiled = @($projected) + @((@('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerProjectileWire.cs',
+    'EtgMultiplayerReliableStream.cs', 'RecoveryHandshakeTests.cs') + $wireDependencies) |
     ForEach-Object { Join-Path $inputRoot $_ })
 $arguments = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $compiled
 if ($hasNonce) { $arguments += '/define:RECOVERY_NONCE' }

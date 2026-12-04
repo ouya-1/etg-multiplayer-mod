@@ -259,7 +259,8 @@ public class PathMover : FixtureBodyComponent
     public Action<Vector2, Vector2, bool> OnNodeReached;
     public RoomHandler RoomHandler = new RoomHandler();
     public SerializedPath Path = new SerializedPath();
-    private int m_currentIndex, m_currentIndexDelta = 1;
+    private int m_currentIndex;
+    public int m_currentIndexDelta = 1;
     public int CurrentIndex { get { return m_currentIndex; } }
     public int Delta { get { return m_currentIndexDelta; } }
     public List<SerializedPathNode> nodes { get { return Path.nodes; } }

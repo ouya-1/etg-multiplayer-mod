@@ -43,6 +43,7 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private bool IsCoopDown(int slot) { return false; }
         private sealed class Peer
         {
             public int assignedSlot = 1;

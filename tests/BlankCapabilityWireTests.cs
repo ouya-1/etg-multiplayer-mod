@@ -20,6 +20,7 @@ public sealed class BlankModificationItem : PassiveItem
 {
     public string name;
     public bool MakeBlankDealDamage;
+    public bool BlankReflectsEnemyBullets;
     public float BlankDamage, BlankDamageRadius, BlankStunTime;
     public float BlankForceMultiplier = 1f;
 }
@@ -336,6 +337,17 @@ namespace EtgMultiplayer
         }
         public static int RunBlankCapabilityWireCases(string stock)
         {
+            Case("reflection-flag-roundtrip", delegate {
+                EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin();
+                byte[] ordinary = sender.BuildBlankDatagram(new Vector2(), 25f, 0.5f, false, true, true, 1, false);
+                byte[] reflecting = sender.BuildBlankDatagram(new Vector2(), 25f, 0.5f, false, true, true, 1, false, 0, true);
+                Require(reflecting.Length == 52 && IsCompletePacket(reflecting), "Reflection changed shape");
+                Require((reflecting[6] ^ ordinary[6]) == 0x20, "Reflection flag missing");
+                Require(reflecting[33] == 0 && reflecting[34] == 0 && reflecting[35] == 0, "Reserved bytes changed");
+                Require(BlankPayloadHash(reflecting) != BlankPayloadHash(ordinary), "Reflection is absent from payload digest");
+                Require(sender.ReadBlankCapability(reflecting, 1).reflectsEnemyBullets, "Synergy without items was lost");
+                Require(sender.ReadBlankCapability(ordinary, 1) == null, "Ordinary blank gained a capability");
+            });
             foreach (string id in stock.Split(',')) stockIds.Add(int.Parse(id));
             Case("cross-layout-a-to-b", delegate { CrossLayout(false); });
             Case("cross-layout-b-to-a", delegate { CrossLayout(true); });

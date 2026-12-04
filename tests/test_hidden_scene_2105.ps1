@@ -37,7 +37,12 @@ if (!$Baseline) {
     $meduzi = Get-Product 'MeduziVisuals'
     $members += Get-ProjectedMethod $meduzi 'MeduziStoneEyeEventPostfix'
     $members += Get-ProjectedMethod $meduzi 'MeduziDistortionExecutionPostfix'
-    $extra = Get-Product 'EnvironmentExtraTrapCache'
+    $members += Get-ProjectedMethod $mine 'RegisterKeyedCart'
+    $members += Get-ProjectedMethod $mine 'TryLocalCartInteract'
+    $seats = [IO.File]::ReadAllText((Join-Path $root 'src/MineCartSeats.cs'))
+    $members += Get-ProjectedMethod $seats 'ObserveSeatCandidates'
+    $members += Get-ProjectedMethod $seats 'InsertSorted'
+    $extra = (Get-Product 'EnvironmentExtraTrapCache') + "`n" + (Get-Product 'FloorScenes')
 }
 $binding = "namespace EtgMultiplayer { using System; using System.Collections.Generic; using System.Reflection; using Dungeonator; using UnityEngine; public partial class EtgMultiplayerPlugin { $($members -join "`n") } }"
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'HiddenScene2105Tests.cs'))

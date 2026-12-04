@@ -5,7 +5,9 @@ param(
     [switch]$InstallOnly,
     [switch]$TraceEntry,
     [switch]$KnifeReflectionTail,
-    [switch]$CompileOnly
+    [switch]$CompileOnly,
+    [string]$GameRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
+    [string]$ParserDirectory = $PSHOME
 )
 if ($KnifeReflectionTail) {
     if ($Source -or $InstallOnly -or $TraceEntry) { throw 'KnifeReflectionTail uses the worktree source and its own diagnostic mode.' }
@@ -96,11 +98,11 @@ $replicaFixture = Join-Path $PSScriptRoot 'ProjectileReflectionReplicaTests.cs'
 $leaseFixture = Join-Path $PSScriptRoot 'ProjectileReflectionLeaseDiscoveryTests.cs'
 $reviewFixture = Join-Path $PSScriptRoot 'ProjectileReflectionRetirementReviewTests.cs'
 $clientFixture = Join-Path $PSScriptRoot 'ProjectileReflectionClientAuthorityTests.cs'
-$core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
+$core = Join-Path $GameRoot 'BepInEx/core'
 $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
     Join-Path $core $name
 })
-$parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$parser = $ParserDirectory
 $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Join-Path $parser "$name.dll"
 })
@@ -406,6 +408,8 @@ try {
         # #248 F13 (a2)：产品把收端逐 tick 从 TickProjectileSync 抽出（#246），且 #248 抽取了记录编码。
         # 夹具的"收包→物化→逐帧更新"链路依赖这两个真实成员；其余新依赖在夹具内最小桩。
         'TickRemoteProjectiles', 'WriteProjectileRecord')) { Append-Member $name 'method' }
+    . (Join-Path $PSScriptRoot 'ReflectionWorldMembers.ps1')
+    $null = $generated.Append((Get-ReflectionWorldMembers $Source) -join "`n")
     $null = $generated.Append("} }`n")
     $generatedPath = Join-Path $work 'ReflectionNativeProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))

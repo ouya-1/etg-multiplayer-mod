@@ -38,6 +38,8 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, sessionStarted = true;
         private static bool visualOnlyReplicas;
+        private long projectileUnknownRemovals;
+        private readonly List<Rigidbody2D> scratchProjectileRigidbodies = new List<Rigidbody2D>();
         private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
         private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
@@ -87,7 +89,8 @@ namespace EtgMultiplayer
             arc.OnSpawned();
             NetworkProjectile frame = new NetworkProjectile {
                 id = id, projectile = arc, birthGroupKey = prepared ? 50u : 0u,
-                createdAt = 9f, damage = 3f
+                createdAt = 9f, damage = 3f,
+                terminalExplosion = new RemoteProjectileExplosion { position = arc.transform.position }
             };
             if (prepared)
             {
@@ -95,9 +98,7 @@ namespace EtgMultiplayer
                 preparedProjectileIds[arc] = id;
                 arc.specRigidbody.enabled = false;
                 preparedHideStates[id] = new PreparedHideState {
-                    projectile = arc, renderers = new Renderer[0], rendererEnabled = new bool[0],
-                    colliders = new Collider[0], colliderEnabled = new bool[0],
-                    bodies = new Rigidbody2D[0], bodySimulated = new bool[0],
+                    projectile = arc,
                     projectileEnabled = true, rigidbodyEnabled = true
                 };
             }

@@ -164,14 +164,15 @@ namespace EtgMultiplayer
             return created;
         }
         private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source) { return target; }
-        private void ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { }
+        private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { return EnvironmentAckUnknown; }
         private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied) { }
         private void OpenChestForClient(Vector2 position) { }
         // This model has no carried chest and never executes the chest branch.
         private bool IsChestCarrySourceTerminal(int id) { return false; }
-        private bool OpenChestForClient(int id, Vector2 position)
+        private byte OpenChestForClient(int id, Vector2 position)
         { throw new NotSupportedException("Chest open is outside the major damage model"); }
-        private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source) { }
+        private byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source) { return EnvironmentAckApplied; }
+        private const byte EnvironmentLedgerRetryable = 5;
         private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position) { }
         private void LogBoth(string value) { }
         private static bool Near(float left, float right) { return Math.Abs(left - right) < 0.0001f; }

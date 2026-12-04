@@ -253,8 +253,8 @@ namespace EtgMultiplayer
             environmentIndex = new List<int>(), environmentTableIdByInstance = new List<int>(), environmentFrozenIdByInstance = new List<int>(),
             environmentMissLoggedIds = new List<int>(), environmentIndexMissingUntil = new List<int>(), minorList = new List<int>(), majorList = new List<int>(),
             breakableList = new List<int>(), tableList = new List<int>(), pendingTableFlips = new List<int>();
-        private object bossRevival, chestRevival;
-        private PlayerController bossRevivingPlayer, chestRevivingPlayer;
+        private object bossRevival, chestRevival, cookieRevival;
+        private PlayerController bossRevivingPlayer, chestRevivingPlayer, cookieRevivingPlayer;
         private static FieldInfo NativeCoopChestMode;
         private static MethodInfo NativeChestTransform;
         private readonly GameManager game = new GameManager();
@@ -290,8 +290,13 @@ namespace EtgMultiplayer
         private void CompleteNpcPersonalVariant(uint transaction, byte status) { throw Outside(); }
         private void CompleteBigShotgun(uint transaction, byte status) { throw Outside(); }
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw Outside(); }
-        private void ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw Outside(); }
-        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw Outside(); }
+        private byte ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw Outside(); }
+        private byte ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw Outside(); }
+        private void SettleChestKey(uint txn, byte status) { }
+        private bool HasChestKeyEscrow(uint txn) { return false; }
+        private void CancelUnsentChestKeys(float now) { }
+        private void RefundChestKeyEscrows() { }
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
         private byte ApplyTruthChestRequest(int id) { throw Outside(); }
         private byte ApplyBigShotgunRequest(byte[] packet, int slot) { throw Outside(); }
         private byte ApplyNpcBlocknerRequest(byte[] packet, int slot) { throw Outside(); }

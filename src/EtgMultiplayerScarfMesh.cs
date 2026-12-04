@@ -43,6 +43,8 @@ namespace EtgMultiplayer
         private uint scarfMeshNextSeq;
         private float scarfMeshAt;
         private IdleBroadcastCadence scarfMeshBroadcast;
+        private readonly List<Vector3> scarfMeshPoints = new List<Vector3>(ScarfMeshWire.VertexCount);
+        private readonly float[] scarfMeshVertices = new float[ScarfMeshWire.VertexCount * 3];
         private static readonly FieldInfo scarfMeshScarfField = typeof(BlinkPassiveItem).GetField("m_scarf",
             BindingFlags.NonPublic | BindingFlags.Instance);
         private static readonly FieldInfo scarfMeshMeshField = typeof(ScarfAttachmentDoer).GetField("m_mesh",
@@ -104,16 +106,17 @@ namespace EtgMultiplayer
             float[] vertices = null;
             if (item != null)
             {
-                ScarfAttachmentDoer scarf = scarfMeshScarfField.GetValue(item) as ScarfAttachmentDoer;
+                ScarfAttachmentDoer scarf = item.m_scarf;
                 if (scarf != null)
                 {
-                    Mesh mesh = scarfMeshMeshField.GetValue(scarf) as Mesh;
-                    MeshRenderer renderer = scarfMeshRendererField.GetValue(scarf) as MeshRenderer;
+                    Mesh mesh = scarf.m_mesh;
+                    MeshRenderer renderer = scarf.m_mr;
                     if (mesh != null && mesh.vertexCount == ScarfMeshWire.VertexCount)
                     {
-                        Vector3[] points = mesh.vertices;
-                        vertices = new float[ScarfMeshWire.VertexCount * 3];
-                        for (int i = 0; i < points.Length; i++)
+                        mesh.GetVertices(scarfMeshPoints);
+                        List<Vector3> points = scarfMeshPoints;
+                        vertices = scarfMeshVertices;
+                        for (int i = 0; i < points.Count; i++)
                         {
                             vertices[i * 3] = points[i].x;
                             vertices[i * 3 + 1] = points[i].y;

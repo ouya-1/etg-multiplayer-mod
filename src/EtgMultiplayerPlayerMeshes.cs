@@ -111,6 +111,10 @@ namespace EtgMultiplayer
         private uint nextPlayerMeshId, playerMeshSequence;
         private float playerMeshTimer;
         private long playerMeshFramesReceived, playerMeshBytesSent;
+        private static readonly List<int> playerMeshIndices = new List<int>();
+        private static readonly List<Vector3> playerMeshVertices = new List<Vector3>();
+        private static readonly List<Vector2> playerMeshUvs = new List<Vector2>();
+        private static readonly List<Color32> playerMeshColors = new List<Color32>();
 
         private sealed class PlayerMeshFrame
         {
@@ -280,9 +284,10 @@ namespace EtgMultiplayer
         {
             pattern = 0;
             activeVertices = 0;
-            int[] indices = mesh.triangles;
-            if (indices.Length < 6 || indices.Length % 6 != 0) return false;
-            int used = indices.Length;
+            List<int> indices = playerMeshIndices;
+            mesh.GetTriangles(indices, 0);
+            if (indices.Count < 6 || indices.Count % 6 != 0) return false;
+            int used = indices.Count;
             // Native vertex/index buffers grow independently; only the nonzero quad prefix is drawn.
             while (used >= 6)
             {
@@ -424,18 +429,20 @@ namespace EtgMultiplayer
             PlayerMeshFrame frame = local.frame;
             int activeVertices;
             if (!ReadQuadPattern(mesh, out frame.pattern, out activeVertices) || activeVertices > MaxPlayerMeshVertices) return false;
-            frame.vertices = mesh.vertices;
-            frame.uv = mesh.uv;
-            frame.colors = mesh.colors32;
-            if (frame.uv.Length < activeVertices) return false;
-            Array.Resize(ref frame.vertices, activeVertices);
-            Array.Resize(ref frame.uv, activeVertices);
-            if (frame.colors.Length >= activeVertices) Array.Resize(ref frame.colors, activeVertices);
-            else
+            mesh.GetVertices(playerMeshVertices);
+            mesh.GetUVs(0, playerMeshUvs);
+            mesh.GetColors(playerMeshColors);
+            if (playerMeshUvs.Count < activeVertices) return false;
+            if (frame.vertices == null || frame.vertices.Length != activeVertices)
             {
-                frame.colors = new Color32[frame.vertices.Length];
-                for (int i = 0; i < frame.colors.Length; i++) frame.colors[i] = sprite.color;
+                frame.vertices = new Vector3[activeVertices];
+                frame.uv = new Vector2[activeVertices];
+                frame.colors = new Color32[activeVertices];
             }
+            playerMeshVertices.CopyTo(0, frame.vertices, 0, activeVertices);
+            playerMeshUvs.CopyTo(0, frame.uv, 0, activeVertices);
+            if (playerMeshColors.Count >= activeVertices) playerMeshColors.CopyTo(0, frame.colors, 0, activeVertices);
+            else for (int index = 0; index < activeVertices; index++) frame.colors[index] = sprite.color;
             frame.shot.position = filter.transform.position;
             for (int i = 0; i < frame.vertices.Length; i++)
             {

@@ -19,7 +19,7 @@ foreach ($inputPath in @($product, $wire, $api, $tests)) {
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $output 'ChallengePlaceableTests.exe'
 & $compiler -nologo -codepage:65001 -utf8output -langversion:5 "-out:$executable" `
-    $product $wire $api $tests
+    $product $wire (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs') $api $tests
 if ($LASTEXITCODE -ne 0) { throw 'Challenge placeable full-file compile failed' }
 
 $result = @(& $executable)

@@ -36,6 +36,7 @@ public class SpeculativeRigidbody { public object gameActor; }
 public class MinorBreakable : Component { public bool IsBroken; }
 public class MajorBreakable : Component { public bool IsDestroyed; }
 public class Chest : Component { }
+public class DraGunRoomPlaceable : Component { }
 public class ShrineChestResult { }
 public class DungeonData { public enum Direction { NORTH, NORTHEAST, EAST, SOUTHEAST, SOUTH, SOUTHWEST, WEST, NORTHWEST } }
 public class GameManager
@@ -114,8 +115,13 @@ namespace EtgMultiplayer
         private bool IsChestCarrySourceTerminal(int id) { throw new NotSupportedException("Unrelated chest admission NOT_RUN"); }
         private FlippableCover FindTable(int id, Vector2 position, byte source)
         { FlippableCover table; return tables.TryGetValue(id, out table) ? table : null; }
-        private void ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source)
-        { SendEnvironmentAck(source, EnvironmentAckUnknown, transaction, id, 0f); }
+        private byte ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source)
+        { SendEnvironmentAck(source, EnvironmentAckUnknown, transaction, id, 0f); return EnvironmentAckUnknown; }
+        private void SettleChestKey(uint txn, byte status) { }
+        private void CancelUnsentChestKeys(float now) { }
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
+        private const byte EnvironmentLedgerRetryable = 5;
+        private PendingEnvironmentRequest resolvingEnvironmentTrap;
         private void SendWorldPacket(byte[] packet, PeerHandle destination) { wire.Add((byte[])packet.Clone()); }
         private void LogBoth(string text) { }
         private void EnvironmentLogThrottled(string key, string text) { }
@@ -160,6 +166,8 @@ namespace EtgMultiplayer
                     queue.connection.environmentInFlight--;
                     if (pending.packet[24] != EnvironmentFlipRequest) throw new InvalidOperationException("Only flip consumer is modeled");
                     ApplyEnvironmentFlipRequest(pending.packet, BitConverter.ToInt32(pending.packet, 8), pending.slot, pending.txn, pending.source);
+                    byte answer = wire[wire.Count - 1][6];
+                    queue.connection.environmentLedger.Update(pending.txn, answer == EnvironmentAckBusy ? EnvironmentLedgerRetryable : answer);
                 }
         }
         private static byte[] Send(EtgMultiplayerPlugin client, FlippableCover table, object actor, bool wrapper)

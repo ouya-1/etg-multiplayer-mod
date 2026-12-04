@@ -98,10 +98,13 @@ namespace EtgMultiplayer
         private void ReplayCompatChestReconnectSnapshotsTo(PeerHandle peer) { }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void StartCoroutine(System.Collections.IEnumerator routine) { while (routine.MoveNext()) { } }
         private System.Collections.IEnumerator PrepareLocalClone(int floor, byte slot) { yield break; }
+        private void BeginLocalClone(int floor, byte selected) { }
+        private void CancelLocalClone() { }
     }
 }
 #endif

@@ -31,15 +31,18 @@ namespace UnityEngine
         public GameObject gameObject;
         public T GetComponent<T>() where T : Component { return gameObject.GetComponent<T>(); }
     }
+    public class MonoBehaviour : Component { }
     public class GameObject : Object
     {
         private static int nextId;
         private readonly int instanceId = ++nextId;
         public bool activeSelf = true;
+        public bool activeInHierarchy { get { return activeSelf; } }
         public readonly List<Component> components = new List<Component>();
         public int GetInstanceID() { return instanceId; }
         public T Add<T>() where T : Component, new()
         { T value = new T { gameObject = this }; components.Add(value); return value; }
+        public T AddComponent<T>() where T : Component, new() { return Add<T>(); }
         public T GetComponent<T>() where T : Component
         { foreach (Component value in components) if (value is T && value != null) return (T)value; return null; }
     }
@@ -118,6 +121,7 @@ public static class SpawnManager
 {
     public static bool Despawn(GameObject body) { UnityEngine.Object.Destroy(body); return true; }
 }
+public static class DrawSmoothing { public static void Clear(AIActor actor) { } }
 
 namespace EtgMultiplayer
 {
@@ -133,10 +137,11 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = 255;
         private const float BossShowDeadlineSeconds = 6f;
         private int hostFloorCounter;
-        private class EnemyState { public AIActor actor; public int floor; }
+        private class EnemyState { public AIActor actor; public int floor; public bool clientTerminal; }
+        private struct PendingEnemyDeathVisual { public EnemyState state; }
+        private readonly Queue<PendingEnemyDeathVisual> pendingEnemyDeathVisuals = new Queue<PendingEnemyDeathVisual>();
         private class EnemyDeathPlayback { public GameObject body; public IEnumerator routine; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
-        private readonly Dictionary<int, float> replicaDiscardDeadlines = new Dictionary<int, float>();
         private readonly List<int> scratchEnemyIds = new List<int>();
         private int replicaDiscardFallbacks;
         private readonly Dictionary<int, EnemyDeathPlayback> activeEnemyDeaths = new Dictionary<int, EnemyDeathPlayback>();
@@ -241,7 +246,7 @@ namespace EtgMultiplayer
             HealthHaver replicaHealth = replica.healthHaver;
             SpeculativeRigidbody replicaBody = replica.specRigidbody;
             client.BeginMeduziForTest(replica, replicaController, id);
-            client.replicaDiscardDeadlines[id] = Time.unscaledTime + 3f;
+            client.ScheduleReplicaDiscard(new EnemyState { actor = replica, clientTerminal = true });
             client.Frames(1, .05f);
             replica.aiAnimator.playing = false;
             replicaSprite.Complete();
@@ -250,7 +255,7 @@ namespace EtgMultiplayer
                 "client holds intact corpse well beyond old clock without endpoint");
             Check(client.activeEnemyDeaths.Count == 1 && client.retiringVisuals.Active == 1
                 && client.retiringVisuals.Disposed == 0 && client.replicaDiscardFallbacks == 0
-                && client.replicaDiscardDeadlines.Count == 0,
+                && client.replicaDiscardBodies.Count == 0,
                 "corpse remains owned until real endpoint");
 
             Instance = host;
@@ -362,11 +367,13 @@ namespace EtgMultiplayer
                 "endpoint applies only to its corpse identity");
             MeduziDeathController liveController;
             AIActor live = Body(out liveController);
-            client.enemyStates[65] = new EnemyState { actor = live };
-            client.replicaDiscardDeadlines[65] = Time.unscaledTime;
+            client.enemyStates[65] = new EnemyState { actor = live, clientTerminal = true };
+            client.ScheduleReplicaDiscard(client.enemyStates[65]);
+            client.enemyStates.Remove(65);
+            Time.unscaledTime += 3f;
             client.TickReplicaDiscardForTest();
             Check(live == null && client.replicaDiscardFallbacks == 1,
-                "actual three second watchdog still reclaims a live state control");
+                "actual three second watchdog reclaims an unowned terminal body");
             Check(first != null && second != null && client.activeEnemyDeaths.Count == 2
                 && client.retiringVisuals.Active == 2,
                 "actual watchdog leaves both retiring corpse bodies and tokens owned");

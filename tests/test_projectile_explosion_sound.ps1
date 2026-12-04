@@ -59,11 +59,13 @@ $terminal = One-Method $root 'ReplayRemoteProjectileTerminal'
 $terminalText = Compact $terminal
 $rows = [Collections.Generic.List[object]]::new()
 function Check([string]$name, [bool]$passed) { $rows.Add([pscustomobject]@{name=$name;passed=$passed}) }
-Check 'original-explosion-gates-and-vfx-call' ($terminalText.Contains('if((effects&1)==0)return;') -and
+Check 'original-explosion-gates-and-vfx-call' ($terminalText.Contains('if((effects&1)==0||state==null||state.terminalExplosion==null)return;') -and
     $terminalText.Contains('explosive==null||!explosive.doExplosion||explosive.explosionData==null') -and
     $terminalText.Contains('explosive.explosionData.useDefaultExplosion?GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData:explosive.explosionData') -and
     $terminalText.Contains('if(source.effect!=null)') -and
-    $terminalText.Contains('SpawnManager.SpawnVFX(source.effect,center,source.rotateEffectToNormal?Quaternion.Euler(0f,0f,Vector2.zero.ToAngle()):Quaternion.identity);'))
+    $terminalText.Contains('Vector3explosionPosition=state.terminalExplosion.position.ToVector3ZUp();') -and
+    $terminalText.Contains('Vector2sourceNormal=state.terminalExplosion.sourceNormal;') -and
+    $terminalText.Contains('SpawnManager.SpawnVFX(source.effect,explosionPosition,source.rotateEffectToNormal?Quaternion.Euler(0f,0f,sourceNormal.ToAngle()):Quaternion.identity);'))
 Check 'returned-visual-and-default-sound-gate' ($terminalText.Contains('GameObjectvisual=SpawnManager.SpawnVFX(') -and
     $terminalText.Contains('if(visual!=null){if(source.playDefaultSFX){'))
 Check 'returned-vfx-position-z-is-y' ($terminalText.Contains('Vector3position=visual.transform.position;') -and

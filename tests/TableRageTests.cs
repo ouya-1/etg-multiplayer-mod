@@ -398,8 +398,8 @@ namespace EtgMultiplayer
         { FlippableCover table; return tables.TryGetValue(id, out table) ? table : null; }
         private void BroadcastWorldPacket(byte[] packet) { wire.Add((byte[])packet.Clone()); }
         private void SendWorldPacket(byte[] packet, PeerHandle destination) { wire.Add((byte[])packet.Clone()); }
-        private void ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source)
-        { SendEnvironmentAck(source, EnvironmentAckUnknown, transaction, id, 0f); }
+        private byte ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source)
+        { SendEnvironmentAck(source, EnvironmentAckUnknown, transaction, id, 0f); return EnvironmentAckUnknown; }
         private void MarkRemoteTableFlip() { }
         private void ReindexTableAfterMove(FlippableCover table) { }
         private static void OnTeleportedObstacleReinitialized(SpeculativeRigidbody body) { }
@@ -469,7 +469,7 @@ namespace EtgMultiplayer
         }
         private static void PacketValidation()
         {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 388, "compat388-wire255");
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 389, "compat389-wire255");
             byte[] packet = new byte[32];
             BitConverter.GetBytes(Magic).CopyTo(packet, 0);
             packet[4] = MsgTableFlip;

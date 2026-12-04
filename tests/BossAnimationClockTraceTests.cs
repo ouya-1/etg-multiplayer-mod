@@ -271,6 +271,11 @@ namespace EtgMultiplayer
         private sealed class BossChildView { public string path; public tk2dBaseSprite sprite; }
         private sealed class BossChildren { public AIActor actor; public Dictionary<uint, BossChildView> parts = new Dictionary<uint, BossChildView>(); }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private bool HasLiveBosses { get { return enemyStates.Count != 0; } }
+        private Dictionary<int, EnemyState> hostBossCandidates { get { return enemyStates; } }
+        private bool clientMeduziIntroStarted;
+        private int clientMeduziIntroId;
+        private void EndClientMeduziIntro() { clientMeduziIntroStarted = false; }
         private readonly Dictionary<int, BossChildren> bossChildren = new Dictionary<int, BossChildren>();
         private readonly List<string> logs = new List<string>();
         private bool hosting, IsClient = true;

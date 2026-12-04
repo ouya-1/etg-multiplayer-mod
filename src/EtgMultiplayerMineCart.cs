@@ -238,6 +238,7 @@ namespace EtgMultiplayer
             if (!IsMineCartKeyed(cart)) return true;
             int key = MineCartKey(cart);
             if (key <= 0) return true;
+            RegisterKeyedCart(cart, key);
             if (player.currentMineCart == cart) return true;  // 本端已是原生驾驶者：转向/下车走原生
             if (LocalCartKey() == key)
             {
@@ -289,6 +290,16 @@ namespace EtgMultiplayer
                 && mover.PathStartNode >= 0 && mover.PathStartNode < mover.Path.nodes.Count;
         }
 
+        private void RegisterKeyedCart(MineCartController cart, int key)
+        {
+            MineCartHandle known;
+            if (mineCartHandles.TryGetValue(key, out known) && known.verified && known.cart != null) return;
+            if (mineCartHandles.Count >= MineCartKeyLimit) mineCartHandles.Clear();
+            mineCartHandles[key] = new MineCartHandle { key = key, cart = cart, mover = cart.GetComponent<PathMover>(),
+                seat = cart.attachTransform, verified = true };
+            mineCartMissAt.Remove(key);
+        }
+
         // 按 key 找本端这辆车：先查索引；索引里没有（或只有上一轮的"位置兜底绑定"）才重建。
         private MineCartHandle FindMineCartHandle(int key, Vector2 position)
         {
@@ -329,14 +340,7 @@ namespace EtgMultiplayer
                 }
                 if (!IsMineCartKeyed(cart)) continue;
                 int cartKey = MineCartKey(cart);
-                if (cartKey <= 0 || mineCartHandles.ContainsKey(cartKey)) continue;
-                MineCartHandle found = new MineCartHandle();
-                found.key = cartKey;
-                found.cart = cart;
-                found.mover = cart.GetComponent<PathMover>();
-                found.seat = cart.attachTransform;
-                found.verified = true;
-                mineCartHandles[cartKey] = found;
+                if (cartKey > 0) RegisterKeyedCart(cart, cartKey);
             }
             if (mineCartHandles.TryGetValue(key, out handle) && handle.cart != null)
             {

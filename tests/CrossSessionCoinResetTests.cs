@@ -75,6 +75,7 @@ public sealed class CurrencyPickup : PickupObject
 {
     public int currencyValue = 1;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public DebrisObject debris;
     public bool IsMetaCurrency, PreventPickup;
 }
 public static class PickupObjectDatabase
@@ -124,6 +125,7 @@ namespace EtgMultiplayer
         private sealed class Peer { internal int assignedSlot = 1; internal PeerHandle handle = new PeerHandle { id = 1 }; internal Guid incarnationId = Guid.NewGuid(); }
         private sealed class RecoveryJournalStub { public bool ended; }
         private sealed class FakeStateCoalescer { public void Clear() { } }
+        private static void ResetCoinPickupLatch(CurrencyPickup pickup) { }
 
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision;
@@ -225,6 +227,7 @@ namespace EtgMultiplayer
         private void ResetSequentialPastQueue() { }
         private void PrepareCoopFloorLoad(int floor) { }
         private System.Collections.IEnumerator PrepareLocalClone(int floor, byte cloneSlot) { return null; }
+        private void BeginLocalClone(int floor, byte selected) { }
         private void StartCoroutine(object routine) { }
         private void ClearEnemies() { }
         private void BeginClientFloorTiming(FloorDescriptor floor) { }

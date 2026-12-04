@@ -168,6 +168,11 @@ public class Gun : PickupObject
     public tk2dBaseSprite GetSprite() { return sprite; }
     public void OnEnable() { }
 }
+public class MetronomeItem : PickupObject
+{
+    public void MidGameSerialize(List<object> values) { throw new NotSupportedException("Metronome is outside the gun-trade fixture."); }
+    public void MidGameDeserialize(List<object> values) { throw new NotSupportedException("Metronome is outside the gun-trade fixture."); }
+}
 public class PlayerController : UnityEngine.Object
 {
     public GunInventory inventory;
@@ -344,9 +349,31 @@ namespace HutongGames.PlayMaker.Actions
 
 namespace EtgMultiplayer
 {
+    internal sealed class CompatPickupWireMap
+    {
+        internal const int FirstExternal = 824;
+        internal const byte GroundExternalIdFlag = 0x80, GroundExternalGunLinkFlag = 0x40;
+        internal int ToWirePickupId(int id, bool gun = false) { throw new NotSupportedException("Ground pickup mapping is outside this fixture."); }
+        internal int FromWirePickupId(int id, bool gun = false) { throw new NotSupportedException("Ground pickup mapping is outside this fixture."); }
+    }
     public partial class EtgMultiplayerPlugin
     {
         private const int NpcJailKeyId = 392;
+        private sealed class RecoveryPickupRefs
+        {
+            public int WriteId(int id, byte kind = 0) { throw new NotSupportedException("External pickup remapping is outside this fixture."); }
+            public int ReadId(int id, byte kind = 0) { throw new NotSupportedException("External pickup remapping is outside this fixture."); }
+        }
+        private static byte[] EncodeRecoveryPickupState(PickupState state, RecoveryPickupRefs refs)
+        {
+            if (refs != null) throw new NotSupportedException("Recovery pickup remapping is outside this fixture.");
+            return EncodePickupState(state);
+        }
+        private static PickupState DecodeRecoveryPickupState(byte[] bytes, RecoveryPickupRefs refs)
+        {
+            if (refs != null) throw new NotSupportedException("Recovery pickup remapping is outside this fixture.");
+            return DecodePickupState(bytes, 0, bytes.Length);
+        }
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient = true, recoveryRuntimeEnabled = true;
         private uint sessionEpoch = 9;
@@ -429,6 +456,15 @@ namespace EtgMultiplayer
         {
             Gun gun = (Gun)pickup;
             return new RecoveryEquipment { state = new PickupState { pickupId = gun.PickupObjectId, kind = 1, flags = 1, ammo = gun.ammo } };
+        }
+        private byte[] TryMapNpcTradeEquipment(byte[] bytes, bool writing)
+        {
+            RecoveryEquipment equipment = DecodeNpcTradeEquipment(bytes);
+            int id = equipment.state.pickupId;
+            if (id >= CompatPickupWireMap.FirstExternal || equipment.mergedGuns.Count != 0)
+                throw new NotSupportedException("External or merged gun mapping is outside this fixture.");
+            RequireRecovery(PickupObjectDatabase.GetById(id) is Gun, "Fixture gun is not installed.");
+            return bytes;
         }
         private bool PersistLocalNpcTrades() { return PersistNpcContributionState(); }
         private bool PersistNpcContributionState()

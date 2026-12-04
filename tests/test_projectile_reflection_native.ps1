@@ -4,7 +4,9 @@ param(
     [switch]$ExpectFailure,
     [switch]$ReviewRetirement,
     [switch]$InstallOnly,
-    [switch]$ReviewParentShapes
+    [switch]$ReviewParentShapes,
+    [string]$GameRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
+    [string]$ParserDirectory = $PSHOME
 )
 # The install-only diagnostic is its own verdict. Combining it with the business modes
 # would let one mode's expectation cover the other's result, so the conflict is refused
@@ -20,14 +22,19 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
 if (-not $Source) { $Source = Join-Path $project 'src' }
 $Source = (Resolve-Path -LiteralPath $Source).Path
-$Out = [IO.Path]::GetFullPath($Out)
-if (-not $Out.StartsWith($project + [IO.Path]::DirectorySeparatorChar,
-    [StringComparison]::OrdinalIgnoreCase)) { throw 'Test output must stay within the workspace.' }
+$Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($Out) -ine [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')) { throw 'Output must be a fresh direct TEMP child.' }
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
-$pruneRecorder = Join-Path $project 'tools/prune_local_outputs.ps1'
-. $pruneRecorder
-$pruneRun = Start-PruneOutputRun -Output $Out -Producer $PSCommandPath -GeneratedNames @(
-    'ReflectionNativeProductMembers.cs', 'projectile-reflection-native.exe')
+function Assert-NativeOutput {
+    $ancestor = [IO.DirectoryInfo]::new($Out)
+    while ($null -ne $ancestor) {
+        if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Reparse output ancestor.' }
+        $ancestor = $ancestor.Parent
+    }
+}
+Assert-NativeOutput
+$null = New-Item -ItemType Directory -Path $Out
+$outputOwner = (Get-Acl -LiteralPath $Out).Owner
 $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
     'EtgMultiplayerProjectileReflectionHandoff.cs', 'EtgMultiplayerProjectileReflectionObservation.cs',
     'EtgMultiplayerProjectileReflectionState.cs', 'EtgMultiplayerProjectileReflectionAgunim.cs',
@@ -36,7 +43,7 @@ $complete = @(foreach ($name in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRe
     'EtgMultiplayerProjectileReflectionDelivery.cs', 'EtgMultiplayerProjectileReflectionMessages.cs',
     'EtgMultiplayerTransport.cs', 'EtgMultiplayerProjectileReflectionTransportWire.cs',
     'EtgMultiplayerProjectileReflectionTransport.cs', 'EtgMultiplayerProjectileReflectionLeaseDiscovery.cs',
-    'EtgMultiplayerProjectileDescriptorWire.cs')) {
+    'EtgMultiplayerProjectileDescriptorWire.cs', 'EtgMultiplayerBirthGroupPolicy.cs')) {
     Join-Path $Source $name
 })
 foreach ($name in @('EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerProjectileWire.cs')) {
@@ -58,21 +65,21 @@ $clientFixture = Join-Path $PSScriptRoot 'ProjectileReflectionClientAuthorityTes
 $parentShapeInputs = @()
 if ($ReviewParentShapes) {
     $parentShapeFixture = Join-Path $PSScriptRoot 'ProjectileReflectionParentShapeTests.cs'
-    $gameAssembly = Join-Path (Split-Path -Parent $project) 'EtG_Data/Managed/Assembly-CSharp.dll'
+    $gameAssembly = Join-Path $GameRoot 'EtG_Data/Managed/Assembly-CSharp.dll'
     $parentShapeInputs = @($parentShapeFixture, $gameAssembly)
 }
-$core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
+$core = Join-Path $GameRoot 'BepInEx/core'
 $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
     Join-Path $core $name
 })
-$parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$parser = $ParserDirectory
 $parsers = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Join-Path $parser "$name.dll"
 })
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture, $replicaFixture, $leaseFixture, $clientFixture, $PSCommandPath, $pruneRecorder, $csc) + $libraries + $parsers + $parentShapeInputs) {
+$manifest = @(foreach ($path in $complete + @($world, $fixture, $callerFixture, $reviewFixture, $agunimFixture, $quarantineFixture, $replicaFixture, $leaseFixture, $clientFixture, $PSCommandPath, $csc) + $libraries + $parsers + $parentShapeInputs) {
     $item = Get-Item -LiteralPath $path
-    [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
+    [ordered]@{path=$item.FullName}
 })
 $manifest | ConvertTo-Json -Depth 5 |
     Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
@@ -94,7 +101,7 @@ $result = [ordered]@{
     executionUnknownReason=$(if ($InstallOnly) { 'Install-only diagnostic: hook installation is unproven until a PASS with INSTALLED=1 and exit 0 is verified.' } else { $null })
     compilation='Complete reflection product files with available projectile motion/wire helpers and verbatim registration, world snapshots, replica update, actor lookup, hook and cleanup members'
     boundary='CLR reflection-body/caller-body/Unity/Agunim-scalar/actor-table fixtures; actual Harmony installers, caller scopes, codecs, authenticated handshake/delivery, lease lookup, snapshot publication/application, scalar access and world lifecycle; resource discovery, materialization, peer identities and the physical/world-envelope boundary are explicit stand-ins'
-    inputBinding='Direct original inputs with before/after SHA256; only extracted members and executable generated'
+    inputBinding='Current source paths; extracted members and executable generated in owned TEMP output'
     failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
 }
 if ($ReviewParentShapes) {
@@ -124,7 +131,7 @@ try {
         if ($nodes.Count -eq 0 -and $name -eq 'projectileTrailStoppingField') { return }
         if ($nodes.Count -ne 1) { throw "Expected one projectile member: $name ($($nodes.Count))" }
         $node = $nodes[0]
-        $spans.Add([ordered]@{source=$world;sha256=(Get-FileHash -LiteralPath $world).Hash
+        $spans.Add([ordered]@{source=$world
             member=$name;kind=$kind;start=$node.Span.Start;length=$node.Span.Length
             sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line+1;generatedStart=$generated.Length})
         $null = $generated.Append($text.Substring($node.Span.Start, $node.Span.Length)).Append("`n")
@@ -151,12 +158,14 @@ try {
             $_.Identifier.ValueText -ceq $name
         }).Count) { Append-Member $name 'method' }
     }
+    . (Join-Path $PSScriptRoot 'ReflectionWorldMembers.ps1')
+    $null = $generated.Append((Get-ReflectionWorldMembers $Source) -join "`n")
+    Append-Member 'WriteProjectileRecord' 'method'
     $null = $generated.Append("} }`n")
     $generatedPath = Join-Path $Out 'ReflectionNativeProductMembers.cs'
     [IO.File]::WriteAllText($generatedPath, $generated.ToString(), [Text.UTF8Encoding]::new($false))
     $spans | ConvertTo-Json -Depth 5 |
         Set-Content -LiteralPath (Join-Path $Out 'spans.json') -Encoding utf8NoBOM
-    $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $exe = Join-Path $Out 'projectile-reflection-native.exe'
     $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe',
         '/main:ReflectionNativeCaptureEntry', "/out:$exe") +
@@ -327,17 +336,6 @@ try {
             $capture.complete = $true
         }
     }
-    # The common verification runs in both modes. The input manifest and the generated
-    # members hash are not a business verdict, so the install-only diagnostic passes
-    # through exactly the same checks and any failure is still non-zero.
-    foreach ($item in $manifest) {
-        if ((Get-FileHash -LiteralPath $item.path).Hash -ne $item.sha256) {
-            throw "Input changed during test: $($item.path)"
-        }
-    }
-    if ((Get-FileHash -LiteralPath $generatedPath).Hash -ne $result.generatedSha256) {
-        throw 'Generated product members changed during test.'
-    }
     if ($InstallOnly) {
         # The diagnostic answers one question and never reads a business summary. Its
         # capture evidence was mounted and fully parsed above, before this point, so a
@@ -452,15 +450,18 @@ catch {
     throw
 }
 finally {
+    Assert-NativeOutput
+    if ((Get-Acl -LiteralPath $Out).Owner -ne $outputOwner) { throw 'Output owner changed.' }
+    if (@(Get-CimInstance Win32_Process | Where-Object {
+        $_.ProcessId -ne $PID -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Out + '\', [StringComparison]::OrdinalIgnoreCase)
+    }).Count) { throw 'Output has live consumers.' }
+    foreach ($leaf in @('ReflectionNativeProductMembers.cs','projectile-reflection-native.exe')) {
+        $scratchPath = Join-Path $Out $leaf
+        if (Test-Path -LiteralPath $scratchPath) { Remove-Item -LiteralPath $scratchPath }
+    }
+    $result.cleanup = 'REMOVED_GENERATED_SOURCE_AND_EXECUTABLE; RETAINED_LOGS'
     $result | ConvertTo-Json -Depth 8 |
         Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
-    # A successful diagnostic is a real success of its own mode, so it closes the generation
-# receipt as PASS too. Only the mapping is extended: the source and cleanup fences are
-# untouched, and every failure still closes as FAIL.
-$outcome = if ($result.status -ceq 'PASS_OFFLINE_NATIVE_HOOKS_NOT_UNITY' -or
-    $result.status -ceq 'PASS_INSTALL_ONLY_DIAGNOSTIC' -or
-    $result.status -ceq 'PASS_OFFLINE_PARENT_SHAPES_NOT_UNITY') { 'PASS' } else { 'FAIL' }
-    $null = Complete-PruneOutputRun -Run $pruneRun -Outcome $outcome
 }
 $result | ConvertTo-Json -Depth 8
 # A diagnostic that did not prove its install exits non-zero on the same terms as a

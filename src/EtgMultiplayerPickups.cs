@@ -74,6 +74,8 @@ namespace EtgMultiplayer
             public byte pedestalVariant;
             public RewardPedestal pedestal;
             public RainbowLootGroup rainbowGroup;
+            public bool pendingGroundAlignment;
+            public List<Renderer> hiddenDropRenderers;
         }
 
         private sealed class LocalDrop
@@ -676,6 +678,7 @@ namespace EtgMultiplayer
             bool npcHandled = false;
             FilterAuthorizedNpcPickup(pickup, player, ref npcHandled);
             if (npcHandled) return false;
+            if (pickup is CurrencyPickup) return true;
             NPCCellKeyItem jailKey = pickup as NPCCellKeyItem;
             if (jailKey != null && jailKey.IsBeingDestroyed) return false;
             int instanceId = pickup.GetInstanceID();
@@ -1089,7 +1092,15 @@ namespace EtgMultiplayer
             entry.state = state;
             entry.owner = owner;
             entry.position = position;
-            debris.OnGrounded += delegate { AlignSharedPickup(entry); };
+            entry.pendingGroundAlignment = !debris.Static;
+            debris.OnGrounded += delegate
+            {
+                if (IsClient || entry.pendingGroundAlignment) AlignSharedPickup(entry);
+                else if (entry.pickup != null && !entry.pickup.IsBeingSold)
+                    entry.position = entry.pickup.transform.position;
+                entry.pendingGroundAlignment = false;
+                if (entry.hiddenDropRenderers != null) DetachPickupInteraction(entry.pickup);
+            };
             TrackPickup(entry);
             if (IsClient && GameManager.HasInstance && GameManager.Instance.Dungeon != null
                 && GameManager.Instance.Dungeon.data != null)
@@ -1323,6 +1334,7 @@ namespace EtgMultiplayer
                 if (mine && sourceFloor > myFloor) return;
                 if (sourceFloor < myFloor) mine = false;
             }
+            bool granted = false;
             if (mine)
             {
                 if (!LocalVitalsReady() || mySlot == 0 || localDowned || settlementPending || settlementFinalized)
@@ -1330,12 +1342,16 @@ namespace EtgMultiplayer
                     pickupOutcomeWaits++;
                     return;
                 }
-                if (!TryAcquireSharedPickup(outcome.state, outcome.localPickup, GameManager.Instance.PrimaryPlayer))
+                granted = TryAcquireSharedPickup(outcome.state, outcome.localPickup, GameManager.Instance.PrimaryPlayer);
+                if (!granted)
                 {
-                    // Retry admission or a proven receipt's state application. An unknown
-                    // native outcome stays pending without replaying native Pickup.
-                    pickupOutcomeWaits++;
-                    return;
+                    PickupAcquisition attempt;
+                    if (!pickupAcquisitions.TryGetValue(outcome.state, out attempt) || !attempt.rejected)
+                    {
+                        pickupOutcomeWaits++;
+                        return;
+                    }
+                    if (attempt.attempted) DestroyGroundPickup(outcome.localPickup, "outcome-teardown");
                 }
             }
             else
@@ -1347,7 +1363,7 @@ namespace EtgMultiplayer
             outcome.localPickup = null;
             completedPickupGrants.Add(id);
             pickupAcquisitions.Remove(outcome.state);
-            LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + mine + " floor=" + myFloor);
+            LogBoth("PICKUP-FINISH net=" + id + " item=" + outcome.state.pickupId + " granted=" + granted + " floor=" + myFloor);
             pendingRecoveryPickupAcks.Add(id);
             MarkClientRecoveryDirty();
         }
@@ -1461,6 +1477,21 @@ namespace EtgMultiplayer
             connection.lastDropOperation = Math.Max(connection.lastDropOperation, window.highest);
             if (created != null)
             {
+                if (!heartDrop && created.pickup.CanBeSold && state.kind >= 1 && state.kind <= 3)
+                {
+                    GameObject root = created.debris != null ? created.debris.gameObject : created.pickup.gameObject;
+                    created.pickup.enabled = false;
+                    Gun droppedGun = created.pickup as Gun;
+                    if (droppedGun != null) droppedGun.GetRidOfMinimapIcon();
+                    created.hiddenDropRenderers = new List<Renderer>();
+                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (!renderer.enabled) continue;
+                        created.hiddenDropRenderers.Add(renderer);
+                        renderer.enabled = false;
+                    }
+                    root.SetActive(true);
+                }
                 GameObject sellObject = GameObject.FindGameObjectWithTag("SellCellController");
                 SellCellController sellCell = sellObject != null ? sellObject.GetComponent<SellCellController>() : null;
                 if (sellCell != null) sellCell.AttemptSellItem(created.pickup);
@@ -1620,7 +1651,7 @@ namespace EtgMultiplayer
                     if (entry.pedestalVariant == 0)
                     {
                         if (entry.pickup == null) { CommitHostPickup(entry, 255); continue; }
-                        entry.position = entry.pickup.transform.position;
+                        if (!entry.pendingGroundAlignment) entry.position = entry.pickup.transform.position;
                     }
                     PublishPickupDefinition(entry);
                 }

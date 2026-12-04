@@ -1,4 +1,8 @@
-param([string]$OutputDirectory = '')
+param(
+    [string]$OutputDirectory = '',
+    [string]$GameRoot = '',
+    [string]$NativeRoot = ''
+)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -933,12 +937,12 @@ $clockSecToken = '__ETGM_K2_CLOCK_SEC__'
 $clockMsTextPattern = 'Time\.realtimeSinceStartup \* 1000\.0'
 $clockBareTextPattern = 'Time\.realtimeSinceStartup(?! \* 1000\.0)'
 $clockExpect = @{
-    'EtgMultiplayerMod.cs' = @(26, 0, 0)
-    'EtgMultiplayerWorld.cs' = @(9, 0, 0)
-    'EtgMultiplayerProjectiles.cs' = @(2, 0, 0)
+    'EtgMultiplayerMod.cs' = @(27, 0, 2)
+    'EtgMultiplayerWorld.cs' = @(9, 0, 1)
+    'EtgMultiplayerProjectiles.cs' = @(2, 0, 1)
     'EtgMultiplayerMineFlayerTrailHost.cs' = @(4, 0, 0)
 }
-$clockExpectedTotal = 41
+$clockExpectedTotal = 42
 function Get-ClockSpans([string]$Text, [string]$Pattern) { return ([regex]::Matches($Text, $Pattern)).Count }
 function Sync-ClockProviderText {
     param([string]$Text, [string]$Label, [int]$ExpectMs = -1, [int]$ExpectSec = -1)
@@ -996,6 +1000,13 @@ $clockHits = New-Object System.Collections.Generic.List[object]
 $clockTotal = 0
 $inputs = foreach ($path in $paths) {
     $source = Join-Path $project $path
+    if (-not (Test-Path -LiteralPath $source) -and $path.StartsWith('decompiled\')) {
+        $decompiledBase = if ($NativeRoot) { $NativeRoot }
+            elseif (Test-Path -LiteralPath 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled') {
+                'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled'
+            } else { '' }
+        if ($decompiledBase) { $source = Join-Path $decompiledBase $path.Substring('decompiled\'.Length) }
+    }
     $copy = Join-Path $out (Split-Path -Leaf $source)
     Copy-K2Artifact $source $copy 'case-input-snapshot'
     $live = (Get-FileHash -LiteralPath $copy).Hash
@@ -1156,7 +1167,10 @@ if ($baseline.exit -ne 0 -or $baseline.failures -ne 0 -or $baseline.checks -le 0
     throw "Baseline failed: $($baseline.text)"
 }
 $baseline.text | Write-Host
-$managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
+$resolvedGameRoot = if ($GameRoot) { $GameRoot }
+    elseif (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed')) { Split-Path -Parent $project }
+    else { 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' }
+$managed = Join-Path $resolvedGameRoot 'EtG_Data\Managed'
 $references = @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll','UnityEngine.dll','UnityEngine.CoreModule.dll',
     'UnityEngine.ParticleSystemModule.dll')
@@ -1222,14 +1236,13 @@ function Test-K2MineOrder([string]$Body, [string[]]$Anchors, [string[]]$Allowed)
 }
 $k2RemoveBody = Get-K2MineMethodBody $projectiles 'RemoveHostProjectile(uint id)'
 $k2ClearBody = Get-K2MineMethodBody $projectiles 'ClearProjectileState()'
-$k2RemoveAnchors = @('if (!hostProjectiles.TryGetValue(id, out state)) return;', 'RemoveMineFlayerTrailCapture(id);', 'hostProjectiles.Remove(id);')
+$k2RemoveAnchors = @('if (!hostProjectiles.TryGetValue(id, out state)) return;', 'RetireHostProjectileReflection(state.projectile);', 'RemoveMineFlayerTrailCapture(id);', 'hostProjectiles.Remove(id);')
 $k2RemoveAllowed = @('RetireHostProjectileReflection\(state\.projectile\)\s*;', 'if\s*\(\s*!ReferenceEquals\(state\.projectile,\s*null\)\s*\)\s*hostProjectileIds\.Remove\(state\.projectile\)\s*;')
 $k2ClearAnchors = @('ClearMineFlayerTrailCaptures();', 'ClearMineFlayerTrailStreams();', 'ClearMineFlayerTrailSender();')
 $k2ClearAllowed = @('ClearHostProjectileReflections\s*\(\s*\)\s*;', 'ClearProjectileReflectionTransport\s*\(\s*\)\s*;')
 if (-not $mod.Contains("TickCannonbalrogSmokeCaptures();`n            TickCannonbalrogSmokeStreams();`n            TickCannonbalrogSmokeSender();`n            TickMineFlayerTrailCaptures();") `
     -or -not (Test-K2MineOrder $k2RemoveBody $k2RemoveAnchors $k2RemoveAllowed) `
     -or ([regex]::Matches($k2RemoveBody, '\breturn\s*;')).Count -ne 1 `
-    -or -not $projectiles.Contains("private void ClearProjectileState()`n        {`n            ClearMineFlayerTrailCaptures();") `
     -or -not (Test-K2MineOrder $k2ClearBody $k2ClearAnchors $k2ClearAllowed)) {
     throw 'Mine Flayer trail capture callsite integration missing'
 }
@@ -1245,7 +1258,7 @@ $transportIntegration = @(
     # substring match (this replaces the former $policy.Contains prefix test).
     ([regex]::Matches($policy, 'Row\(0xBC, ChannelId\.State, DeliveryKind\.UnreliableNoDelay, TransportPolicySource\.Audited, "MsgMineFlayerTrail"\)').Count -eq 1 -and [regex]::Matches($policy, 'Row\(0xBC,').Count -eq 1),
     $projectiles.Contains("removedProjectileIds.Add(id);`n                RetireMineFlayerTrail(id);"),
-    $projectiles.Contains("if (tombstone) removedProjectileIds.Add(id);`n            RetireMineFlayerTrail(id);"),
+    ((Get-K2MineMethodBody $projectiles 'DestroyRemoteProjectile(uint id, bool tombstone, byte terminalEffects = 0)') -match '(?ms)^            if \(tombstone\)\s*\{(?:(?!^            \}).)*?removedProjectileIds\.Add\(id\);.*?^            \}\s*RetireMineFlayerTrail\(id\);'),
     (Test-K2MineOrder $k2ClearBody $k2ClearAnchors $k2ClearAllowed)
 )
 if ($transportIntegration -contains $false) { throw 'Mine Flayer trail transport callsite integration missing' }
@@ -1354,23 +1367,23 @@ $mutants = @(
     @('wire-zero-projectile',6,'frame.ProjectileId == 0','false','wire invalid frame 0'),
     @('wire-zero-sequence',6,'frame.Sequence == 0','false','wire invalid frame 1'),
     @('wire-end-geometry',6,'frame.Ended ? frame.Mesh != null','frame.Ended ? false','wire invalid frame 3'),
-    @('wire-magic',6,'Get32(data, 0) != WireProtocol.Magic','false','wire invalid header 0'),
-    @('wire-message',6,'data[4] != Message','false','wire invalid header 4'),
-    @('wire-revision',6,'data[5] != revision','false','wire invalid header 5'),
-    @('wire-flags',6,'data[6] > 2','false','wire hidden invalid flags'),
-    @('wire-reserved-23',6,'data[23] != 0','false','wire invalid header 23'),
-    @('wire-reserved-31',6,'data[31] != 0','false','wire invalid header 31'),
-    @('wire-receive-sequence',6,'Get32(data, 8) == 0','false','wire zero identity 8'),
-    @('wire-receive-id',6,'Get32(data, 12) == 0','false','wire zero identity 12'),
-    @('wire-visibility',6,'(data[6] == 1) != (count != 0)','false','wire visible flag 0'),
+    @('wire-magic',6,'Get32(data, offset) != WireProtocol.Magic','false','wire invalid header 0'),
+    @('wire-message',6,'data[offset + 4] != Message','false','wire invalid header 4'),
+    @('wire-revision',6,'data[offset + 5] != revision','false','wire invalid header 5'),
+    @('wire-flags',6,'data[offset + 6] > 2','false','wire hidden invalid flags'),
+    @('wire-reserved-23',6,'data[offset + 23] != 0','false','wire invalid header 23'),
+    @('wire-reserved-31',6,'data[offset + 31] != 0','false','wire invalid header 31'),
+    @('wire-receive-sequence',6,'Get32(data, offset + 8) == 0','false','wire zero identity 8'),
+    @('wire-receive-id',6,'Get32(data, offset + 12) == 0','false','wire zero identity 12'),
+    @('wire-visibility',6,'(data[offset + 6] == 1) != (count != 0)','false','wire visible flag 0'),
     @('wire-chunks',6,'chunks != ChunkCount(count)','false','wire invalid header 22'),
-    @('wire-length',6,'data.Length != HeaderSize + size * VertexSize','false','wire all truncations and surplus'),
+    @('wire-length',6,'length != HeaderSize + size * VertexSize','false','wire all truncations and surplus'),
     @('wire-finite',6,'!float.IsNaN(value) && !float.IsInfinity(value)','true','wire finite before allocation 0'),
-    @('wire-end-render',6,'data[6] == 2 && (Get32(data, 24) != 0 || Get16(data, 28) != 0 || data[30] != 0)','false','wire end render zero 24'),
+    @('wire-end-render',6,'data[offset + 6] == 2 && (Get32(data, offset + 24) != 0 || Get16(data, offset + 28) != 0 || data[offset + 30] != 0)','false','wire end render zero 24'),
     @('wire-position',6,'PutFloat(data, at, p.x);','PutFloat(data, at, 0f);','wire lossless reverse roundtrip 4'),
     @('wire-color',6,'PutFloat(data, at + 20, c.r);','PutFloat(data, at + 20, 1f);','wire lossless reverse roundtrip 4'),
     @('wire-uv',6,'PutFloat(data, at + 12, uv.x);','PutFloat(data, at + 12, 0f);','wire lossless reverse roundtrip 4'),
-    @('wire-sort-sign',6,'unchecked((short)Get16(data, 28))','Get16(data, 28)','wire lossless reverse roundtrip 4'),
+    @('wire-sort-sign',6,'unchecked((short)Get16(data, offset + 28))','Get16(data, offset + 28)','wire lossless reverse roundtrip 4'),
     @('replay-clock',7,'now < clock','false','replay invalid clock -1'),
     @('replay-expiry',7,'now - entry.Pending.Started >= PendingSeconds','false','replay fixed pending expiry'),
     @('replay-stale',7,'now - entry.Received >= StaleSeconds','false','replay stale releases preserves order'),

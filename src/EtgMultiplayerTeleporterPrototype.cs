@@ -196,7 +196,16 @@ namespace EtgMultiplayer
 
         private IEnumerator EnterRemoteTeleporterEye(PlayerController local, RoomHandler room)
         {
+            GameManager manager = GameManager.Instance;
+            if (!sessionStarted || manager == null || manager.Dungeon == null || local == null || room == null) yield break;
+            uint epoch = sessionEpoch;
+            int floor = IsClient ? myFloor : hostFloorCounter;
+            Dungeon dungeon = manager.Dungeon;
             yield return new WaitForSeconds(0.25f);
+            manager = GameManager.Instance;
+            if (!sessionStarted || epoch != sessionEpoch || floor != (IsClient ? myFloor : hostFloorCounter)
+                || manager == null || manager.IsLoadingLevel || manager.Dungeon == null || !ReferenceEquals(dungeon, manager.Dungeon)
+                || local == null) yield break;
             local.WarpToPoint((room.area.basePosition + new IntVector2(12, 4)).ToVector2());
             if (GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER)
                 GameManager.Instance.GetOtherPlayer(local).ReuniteWithOtherPlayer(local);

@@ -12,7 +12,6 @@ namespace EtgMultiplayer
     {
         private static readonly Func<long> StatusAllocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
             typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
-        private static byte[] statusPacketSink;
 
         private static long MeasureStatusAllocation(Action action)
         {
@@ -39,12 +38,9 @@ namespace EtgMultiplayer
             long receive = MeasureStatusAllocation(delegate { client.ApplyEnemyStatusToActor(10, receiver, 0, clear); });
             Check("steady-status-receive-allocates-no-temporary-arrays", receive == 0);
 
-            long required = MeasureStatusAllocation(delegate {
-                statusPacketSink = new byte[8 + 60 * EnemyStatusRecordSize];
-                statusPacketSink = new byte[8 + EnemyStatusRecordSize];
-            });
+            host.retainStatusPackets = true;
             long send = MeasureStatusAllocation(delegate { host.sent.Clear(); host.TickEnemyStatus(1f); });
-            Check("steady-status-send-allocates-only-existing-packet-buffers", send == required);
+            Check("steady-status-send-reuses-existing-packet-buffers", send == 0);
             byte[] packet = host.sent[0];
             Check("status-packet-keeps-magic-id-and-record-length", BitConverter.ToUInt32(packet, 0) == WireProtocol.Magic
                 && BitConverter.ToUInt16(packet, 8) == 10 && packet.Length == 8 + EnemyStatusRecordSize);
@@ -62,7 +58,7 @@ namespace EtgMultiplayer
                 client.TickBurningSparks(1f);
                 Check("cleared-fire-stops-emission-" + flags, GlobalSparksDoer.calls == before);
             }
-            Console.WriteLine("ALLOC status-send iterations=4096 actual=" + send + " packetBuffers=" + required);
+            Console.WriteLine("ALLOC status-send iterations=4096 actual=" + send + " fixtureTransport=retained-buffer");
             Console.WriteLine("ALLOC status-receive iterations=4096 actual=" + receive);
             Console.WriteLine("STATUS1311 checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;

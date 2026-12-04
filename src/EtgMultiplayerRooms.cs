@@ -40,17 +40,33 @@ namespace EtgMultiplayer
             public bool hasRoom;
             public uint roomBirthSeq, cycle;
         }
-        private struct PendingClientRoomClearTerminal
+        private struct PendingClientRoomClearTerminal : IEquatable<PendingClientRoomClearTerminal>
         {
             public ClientRoomClearBirthStamp stamp;
             public string guid;
             public Vector3 position;
             public bool hostRealBody;
+
+            public bool Equals(PendingClientRoomClearTerminal other)
+            {
+                return guid == other.guid && hostRealBody == other.hostRealBody && stamp.cycle == other.stamp.cycle
+                    && stamp.roomBirthSeq == other.stamp.roomBirthSeq && stamp.hasRoom == other.stamp.hasRoom
+                    && (stamp.hasRoom ? stamp.roomKey == other.stamp.roomKey
+                        : position.x == other.position.x && position.y == other.position.y);
+            }
+
+            public override int GetHashCode()
+            {
+                int location = stamp.hasRoom ? stamp.roomKey : position.x.GetHashCode() ^ position.y.GetHashCode();
+                return location ^ (int)stamp.roomBirthSeq ^ (guid == null ? 0 : guid.GetHashCode());
+            }
         }
         private readonly Dictionary<int, ClientRoomClearWitness> clientRoomClearWitnesses = new Dictionary<int, ClientRoomClearWitness>();
         private readonly Dictionary<int, KeyValuePair<int, uint>> clientRoomClearEnemyRooms = new Dictionary<int, KeyValuePair<int, uint>>();
         private readonly Dictionary<int, ClientRoomClearBirthStamp> pendingClientRoomClearBirths = new Dictionary<int, ClientRoomClearBirthStamp>();
         private readonly Queue<PendingClientRoomClearTerminal> pendingClientRoomClearTerminals = new Queue<PendingClientRoomClearTerminal>();
+        private readonly HashSet<PendingClientRoomClearTerminal> pendingClientRoomClearKeys = new HashSet<PendingClientRoomClearTerminal>();
+        private readonly Dictionary<int, uint> roomClearTerminalRoomsScratch = new Dictionary<int, uint>();
         private uint latestClientRoomSequence, clientRoomClearCycle;
         // Reusable per-frame scratch (ObserveNetworkRooms runs every frame and
         // used to allocate four collections each time).
@@ -663,7 +679,8 @@ namespace EtgMultiplayer
 
         private void ActivateRemoteBossZone(int slot, RoomHandler room)
         {
-            if (room == null || GameManager.Instance.PreventPausing || BossAssemblyHolding(room)) return;
+            if (room == null || GameManager.Instance.PreventPausing || BossAssemblyHolding(room)
+                || IsBossIntroPending(room)) return;
             SpeculativeRigidbody target;
             if (!remoteTargetBodies.TryGetValue(slot, out target) || target == null) return;
             Vector2 position = target.UnitCenter;
@@ -937,23 +954,46 @@ namespace EtgMultiplayer
         private void QueuePendingClientRoomClearTerminal(int id, byte[] data, string guid)
         {
             if (!sessionStarted || clientRoomClearEnemyRooms.ContainsKey(id)) return;
+            if (pendingClientRoomClearTerminals.Count >= 512) return;
             Vector3 position;
             int offset = 9 + data[8];
             if (!TryReadRoomClearSpawnPosition(data, offset, out position)) return;
             ClientRoomClearBirthStamp stamp;
             pendingClientRoomClearBirths.TryGetValue(id, out stamp);
-            pendingClientRoomClearTerminals.Enqueue(new PendingClientRoomClearTerminal
+            PendingClientRoomClearTerminal terminal = new PendingClientRoomClearTerminal
             {
                 stamp = stamp,
                 guid = guid,
                 position = position,
                 hostRealBody = data.Length > offset + 12 && (data[offset + 12] & 1) != 0
-            });
+            };
+            if (pendingClientRoomClearKeys.Add(terminal)) pendingClientRoomClearTerminals.Enqueue(terminal);
+        }
+
+        private void DrainPendingClientRoomClearTerminals()
+        {
+            roomClearTerminalRoomsScratch.Clear();
+            int remaining = 16;
+            while (pendingClientRoomClearTerminals.Count != 0 && remaining-- > 0)
+            {
+                PendingClientRoomClearTerminal terminal = pendingClientRoomClearTerminals.Peek();
+                ClientRoomClearBirthStamp stamp = terminal.stamp;
+                if (!stamp.hasRoom)
+                {
+                    RoomHandler room = terminal.position.GetAbsoluteRoom();
+                    if (room != null) stamp.roomKey = NetworkRoomKey(room.area.basePosition);
+                }
+                uint sequence;
+                if (roomClearTerminalRoomsScratch.TryGetValue(stamp.roomKey, out sequence) && sequence != stamp.roomBirthSeq) break;
+                roomClearTerminalRoomsScratch[stamp.roomKey] = stamp.roomBirthSeq;
+                ApplyPendingClientRoomClearTerminal();
+            }
         }
 
         private void ApplyPendingClientRoomClearTerminal()
         {
             PendingClientRoomClearTerminal birth = pendingClientRoomClearTerminals.Dequeue();
+            pendingClientRoomClearKeys.Remove(birth);
             ClientRoomClearWitness witness = ResolveClientRoomClearBirth(ref birth.stamp, birth.position);
             if (witness == null) return;
             AIActor prefab;
@@ -1173,7 +1213,10 @@ namespace EtgMultiplayer
         {
             ClearNpcOxSources();
             foreach (NpcGunslingTask task in npcGunslingTasks)
+            {
+                AbandonNpcGunslingGround(task, "floor-cleared");
                 if (task.king != null) NpcGunslingFsmDestroyed(task.king);
+            }
             npcGunslingTasks.Clear();
             localNpcGunslingTarget = null;
             challengeSnapshotSequence = receivedChallengeSnapshot = 0;

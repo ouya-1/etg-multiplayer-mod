@@ -135,6 +135,7 @@ try {
             'EnvironmentObject', 'EnvironmentTableSpawn', 'EnvironmentChest', 'EnvironmentTrap',
             'EnvironmentAlive', 'EnvironmentBroken', 'EnvironmentSpawned', 'EnvironmentOpened',
             'EnvironmentDamaged', 'EnvironmentTriggered', 'EnvironmentFlipDirectionOffset',
+            'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy',
             'EnvironmentColumn', 'EnvironmentColumnCracked', 'EnvironmentFrozenIdCapacity',
             'EnvironmentSourceState', 'EnvironmentState', 'environmentStates', 'pendingEnvironmentStates',
             'environmentFrozenIdByInstance', 'environmentFrozenIdHits', 'environmentFrozenIdOverflows',

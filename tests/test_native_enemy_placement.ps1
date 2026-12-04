@@ -8,8 +8,6 @@ foreach ($file in @('src/EtgMultiplayerNativeEnemyPlacement.cs','src/EtgMultipla
     'src/EtgMultiplayerMod.cs','tests/NativeEnemyPlacementTests.cs','tests/test_native_enemy_placement.ps1','tests/RealPlayProbe.cs')) {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $inputs
 }
-Get-ChildItem -LiteralPath $inputs -File | Get-FileHash | ConvertTo-Json |
-    Set-Content -LiteralPath (Join-Path $run 'inputs.json') -Encoding utf8
 $source = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerNativeEnemyPlacement.cs'))
 $quarantine = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerNativeEnemyQuarantine.cs'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

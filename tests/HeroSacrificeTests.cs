@@ -293,6 +293,11 @@ public static class PlayerStats { public static int GetTotalCurse() { return 0; 
 
 namespace EtgMultiplayer
 {
+    internal sealed class CompatPickupWireMap { }
+    internal static class CompatEquipmentRefs
+    {
+        internal static string MapText(CompatPickupWireMap map, string text, bool toWire) { return text; }
+    }
     public partial class EtgMultiplayerPlugin : MonoBehaviour
     {
         private const int MaxPeers = 3;
@@ -302,12 +307,24 @@ namespace EtgMultiplayer
         private byte mySlot;
         private int myFloor = 2, hostFloorCounter = 2, statsRevision;
         private uint vitalsRevision;
+        private int vitalsReportPage;
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
         private float vitalsSendTimer, vitalsBroadcastTimer, coopLifeSendTimer, statsTimer;
         private bool IsClient, hosting = true, sessionStarted = true, localDowned, settlementPending, settlementFinalized;
         private bool settlementVisible, panelOpen, suppressWipeDeathAnimation;
         private PlayerController recoveryProtectedPlayer;
         private bool recoverySavedPreventDamage;
         private bool nativeDeathPageOwnsSettlement;
+        private byte terminalSettlementPhase;
+        private byte[] finalSettlementPacket;
+        private bool ClientEndingReplayRequired, victorySettlementRequested;
+        private bool RosterAllDead() { return false; }
+        private void ApplyHostDirectedGhostWait() { }
+        private void RecordPersonalSlotEquipmentText(int slot, string text) { }
+        private void PruneClientReflectionReports(float now, bool force) { }
+        private void TickProjectileContactRetries() { }
+        private void MarkStatsBroadcastDirty() { statsTimer = 0f; }
+        partial void ObserveBossFlawlessVitals(int slot, PlayerVitals previous, PlayerVitals incoming);
         private void BeginSettlement(byte reason) { settlementPending = true; }
         private void CaptureSettlementPortraits() { }
         private void CaptureRuntimeWeaponIcons() { }
@@ -346,6 +363,7 @@ namespace EtgMultiplayer
         private PlayerController bossRevivingPlayer;
         private IEnumerator bossRevival;
         private void ClearBossRevival() { }
+        private void ClearCookieRevival() { }
         private IEnumerator RunBossRevival(PlayerController player) { yield break; }
         private void SetCoopChestMode(bool enabled) { coopChestMode = enabled; }
         private void UpdateCoopChestMode() { }

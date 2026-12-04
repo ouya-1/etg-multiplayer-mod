@@ -964,6 +964,9 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(chaffHit, postfix: new HarmonyMethod(hooks, "ClientChaffGrenadeHitGroundPostfix"));
             }
+            harmony.Patch(AccessTools.Method(typeof(BaseShopController), "SetCapableOfBeingStolenFrom",
+                new Type[] { typeof(bool), typeof(string), typeof(float?) }),
+                prefix: new HarmonyMethod(hooks, "ClientChaffShopStealingPrefix"));
             MethodInfo bottleCanBeUsed = AccessTools.Method(typeof(EmptyBottleItem), "CanBeUsed",
                 new Type[] { typeof(PlayerController) });
             if (bottleCanBeUsed != null)
@@ -992,7 +995,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController) });
             if (bracketKeyEffect != null)
             {
-                harmony.Patch(bracketKeyEffect, postfix: new HarmonyMethod(hooks, "ClientBracketKeyDoEffectPostfix"));
+                harmony.Patch(bracketKeyEffect, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientBracketKeyDoEffectPostfix"));
             }
             MethodInfo radialCharmEffect = AccessTools.Method(typeof(AffectEnemiesInRadiusItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
@@ -1069,7 +1073,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(DebrisObject) });
             if (thrownGoopBounce != null)
             {
-                harmony.Patch(thrownGoopBounce, postfix: new HarmonyMethod(hooks, "ClientThrownGoopBouncedPostfix"));
+                harmony.Patch(thrownGoopBounce, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientThrownGoopBouncedPostfix"));
             }
             MethodInfo passiveGoop = AccessTools.Method(typeof(PassiveGooperItem), "DoGoop", Type.EmptyTypes);
             if (passiveGoop != null)
@@ -1097,6 +1102,26 @@ namespace EtgMultiplayer
             if (spawnDoSpawn != null)
             {
                 harmony.Patch(spawnDoSpawn, postfix: new HarmonyMethod(hooks, "ClientSpawnObjectMineOrDecoyPostfix"));
+            }
+            MethodInfo proximityMineStart = AccessTools.Method(typeof(ProximityMine), "Start", Type.EmptyTypes);
+            if (proximityMineStart != null)
+            {
+                harmony.Patch(proximityMineStart, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyStartPrefix"));
+            }
+            MethodInfo proximityMineUpdate = AccessTools.Method(typeof(ProximityMine), "Update", Type.EmptyTypes);
+            if (proximityMineUpdate != null)
+            {
+                harmony.Patch(proximityMineUpdate, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyAuthorityPrefix"));
+            }
+            MethodInfo decoyStart = AccessTools.Method(typeof(Decoy), "Start", Type.EmptyTypes);
+            if (decoyStart != null)
+            {
+                harmony.Patch(decoyStart, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyStartPrefix"));
+            }
+            MethodInfo decoyOnBreak = AccessTools.Method(typeof(Decoy), "OnBreak", Type.EmptyTypes);
+            if (decoyOnBreak != null)
+            {
+                harmony.Patch(decoyOnBreak, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyAuthorityPrefix"));
             }
             MethodInfo remoteMineDetonate = AccessTools.Method(typeof(RemoteMineItem), "DoActiveEffect",
                 new Type[] { typeof(PlayerController) });
@@ -1126,7 +1151,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(Vector2), typeof(RoomHandler) });
             if (radialSlowInterfaceDo != null)
             {
-                harmony.Patch(radialSlowInterfaceDo, postfix: new HarmonyMethod(hooks, "ClientRadialSlowInterfacePostfix"));
+                harmony.Patch(radialSlowInterfaceDo, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientRadialSlowInterfacePostfix"));
             }
             MethodInfo relodestoneDoEffect = AccessTools.Method(typeof(RelodestoneItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
@@ -1318,7 +1344,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController), typeof(float) });
             if (spawnOnReloadDo != null)
             {
-                harmony.Patch(spawnOnReloadDo, postfix: new HarmonyMethod(hooks, "ClientSpawnOnReloadDoSpawnPostfix"));
+                harmony.Patch(spawnOnReloadDo, prefix: new HarmonyMethod(hooks, "ClientSpawnOnReloadPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientSpawnOnReloadDoSpawnPostfix"));
             }
             MethodInfo beamHandleGoop = AccessTools.Method(typeof(BasicBeamController), "HandleIgnitionAndFreezing",
                 Type.EmptyTypes);
@@ -1366,7 +1393,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
             if (appliesGoopHit != null)
             {
-                harmony.Patch(appliesGoopHit, postfix: new HarmonyMethod(hooks, "ClientAppliesGoopDoerPostfix"));
+                harmony.Patch(appliesGoopHit, prefix: new HarmonyMethod(hooks, "ClientItemAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientAppliesGoopDoerPostfix"));
             }
             MethodInfo blackRevolverRedirect = AccessTools.Method(
                 typeof(BlackRevolverModifier),
@@ -1388,7 +1416,7 @@ namespace EtgMultiplayer
                 new Type[] { typeof(GameActorEffect), typeof(float), typeof(Projectile) });
             if (gameActorApplyEffect != null)
             {
-                harmony.Patch(gameActorApplyEffect, postfix: new HarmonyMethod(hooks, "ClientEnemyStatusEffectPostfix"));
+                harmony.Patch(gameActorApplyEffect, prefix: new HarmonyMethod(hooks, "ClientEnemyStatusEffectPrefix"));
             }
             MethodInfo bulletStatusBeamTick = AccessTools.Method(
                 typeof(BulletStatusEffectItem),
@@ -2002,7 +2030,20 @@ namespace EtgMultiplayer
             if (__instance == null || template == null) return true;
             bool eligible = true;
             __instance.CheckMasterySlotEligibility(template, slot, ref eligible);
-            return eligible;
+            if (eligible) return true;
+
+            Guid owner = __instance.ParticipantForSlot(slot);
+            if (owner == Guid.Empty || !template.materializedOwners.Add(owner)) return false;
+            if (slot == 0 && template.pedestal != null)
+            {
+                RoomHandler room = template.position.GetAbsoluteRoom();
+                if (room != null)
+                {
+                    room.DeregisterInteractable(template.pedestal);
+                    UnityEngine.Object.Destroy(template.pedestal.gameObject);
+                }
+            }
+            return false;
         }
 
         public static void ClearWorldLootMasteryPostfix(EtgMultiplayerPlugin __instance)
@@ -2342,7 +2383,10 @@ namespace EtgMultiplayer
             for (int i = 0; i < dungeon.data.rooms.Count; i++)
             {
                 RoomHandler room = dungeon.data.rooms[i];
-                if (room == null || !room.IsSealed) continue;
+                if (room == null) continue;
+                byte remoteDoorRevision;
+                if (!room.IsSealed && (!remoteEntryDoorRevisions.TryGetValue(room, out remoteDoorRevision)
+                    || (remoteDoorRevision & 1) == 0)) continue;
                 room.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear, ref bossFlawlessEnemiesScratch);
                 bool hasBoss = false;
                 for (int enemyIndex = 0; enemyIndex < bossFlawlessEnemiesScratch.Count; enemyIndex++)
@@ -3004,6 +3048,52 @@ namespace EtgMultiplayer
             fireplaceExtinguishRequestAt.Clear();
             clientChestFuseTimedOut.Clear();
             gungeonEggRequestAt.Clear();
+            remoteMimicPassiveTrackedFloor = int.MinValue;
+            remoteMimicRingHeldOnFloor = false;
+            remoteMimicToothHeldOnFloor = false;
+            clientMimicChestBrokenFloor = int.MinValue;
+            clientMimicChestBrokenIds.Clear();
+            localMagazineRackIds.Clear();
+            replayedMagazineRackFloor = int.MinValue;
+            replayedMagazineRackIds.Clear();
+            remoteYellowChamberFloor = int.MinValue;
+            remoteYellowChamberCharmed.Clear();
+            remoteYellowChamberSlotsScratch.Clear();
+            clientAuraFloor = int.MinValue;
+            clientAuraPendingDamage.Clear();
+            clientAuraLastFlushAt.Clear();
+            clientItemReplicaTargets.Clear();
+            hostRelodestoneTokens.Clear();
+            hostFortuneFavorTokens.Clear();
+            clientLocalGunDepletionChestFloor = int.MinValue;
+            clientLocalGunDepletionChestIds.Clear();
+            clientReloadAuraFloor = int.MinValue;
+            clientReloadAuraPendingDamage.Clear();
+            clientReloadAuraLastFlushAt.Clear();
+            clientHammerAuraFloor = int.MinValue;
+            clientHammerPendingDamage.Clear();
+            clientHammerLastFlushAt.Clear();
+            clientBloodthirstFloor = int.MinValue;
+            clientBloodthirstPendingDamage.Clear();
+            clientBloodthirstLastFlushAt.Clear();
+            clientBloodthirstHitAt.Clear();
+            clientDirectStunFloor = int.MinValue;
+            clientDirectStunLastSentAt.Clear();
+            clientBeamGoopFloor = int.MinValue;
+            clientBeamGoopLastSentAt.Clear();
+            clientBeamGoopScratchBones.Clear();
+            clientGoopDoerFloor = int.MinValue;
+            clientGoopDoerSentEnemies.Clear();
+            clientBlackRevolverFloor = int.MinValue;
+            clientBlackRevolverRedirectedIds.Clear();
+            clientStatusEffectFloor = int.MinValue;
+            clientCharmStatusLastSentAt.Clear();
+            clientSpeedStatusLastSentAt.Clear();
+            clientBeamTransmogFloor = int.MinValue;
+            clientBeamTransmogSentEnemies.Clear();
+            clientOnKillSynergyFloor = int.MinValue;
+            clientOnKillSynergyGunByEnemy.Clear();
+            clientOnKillSynergyAtByEnemy.Clear();
         }
 
         private static void WakeRatTrapdoorBeforeRequestPrefix(EtgMultiplayerPlugin __instance, RatTrapdoorMessage value)
@@ -4276,10 +4366,36 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool ClientBlockPedestalMimicPrefix()
+        private static bool ClientBlockPedestalMimicPrefix(RewardPedestal __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return false;
+            if (__instance != null && !IsNpcPersonalReward(__instance) && !plugin.IsReplicaOrConvertedPedestal(__instance))
+            {
+                plugin.FreezeEnvironmentId(EnvironmentPedestal, __instance);
+                int id = EnvironmentId(EnvironmentPedestal, __instance);
+                if (id > 0)
+                {
+                    EnvironmentState state;
+                    if (!plugin.environmentStates.TryGetValue(id, out state))
+                    {
+                        state = new EnvironmentState { id = id, kind = EnvironmentPedestal,
+                            position = __instance.transform.position };
+                        plugin.environmentStates[id] = state;
+                    }
+                    state.kind = EnvironmentPedestal;
+                    state.revision++;
+                    if (state.revision == 0) state.revision = 1;
+                    state.destroyed = true;
+                    state.coopChest = false;
+                    state.chestRevival = false;
+                    state.truthChest = false;
+                    state.bossRewardChest = null;
+                    plugin.PublishEnvironmentState(state, EnvironmentBroken);
+                }
+            }
+            return true;
         }
 
         private static void HostPedestalMimicFlagPostfix()
@@ -4489,7 +4605,7 @@ namespace EtgMultiplayer
         }
 
         private static bool RejectLockBrokenChestOpenPrefix(EtgMultiplayerPlugin __instance,
-            int id, Vector2 position, ref bool __result)
+            int id, Vector2 position, ref byte __result)
         {
             if (__instance == null) return true;
             Chest chest = FindTruthChest(id) ?? __instance.FindChestCarrySource(id, position);
@@ -4497,7 +4613,7 @@ namespace EtgMultiplayer
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
                 chest != null && chest.IsLockBroken))
             {
-                __result = false;
+                __result = EnvironmentAckTerminal;
                 return false;
             }
             return true;
@@ -4974,103 +5090,7 @@ namespace EtgMultiplayer
                         StaticReferenceManager.AllEnemies.Remove(st.actor);
                 }
                 catch (Exception) { }
-                RemoveClientMimicChestAt(st.actor, st.wireId);
             }
-        }
-
-        private readonly HashSet<int> cleanedClientMimicIds = new HashSet<int>();
-        private const string PedestalMimicGuid = "796a7ed4ad804984859088fc91672c7f";
-
-        private void RemoveClientMimicChestAt(AIActor mimic, int wireId = -1)
-        {
-            if (mimic == null || !GameManager.HasInstance || GameManager.Instance.Dungeon == null) return;
-            if (wireId >= 0 && !cleanedClientMimicIds.Add(wireId)) return;
-            if (mimic.GetComponent<WallMimicController>() != null) return;
-            RoomHandler room = mimic.ParentRoom ?? mimic.GetAbsoluteParentRoom();
-            if (room == null) return;
-            System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> interactables = room.GetRoomInteractables();
-            if (interactables == null) return;
-            bool isPedestalMimic = mimic.EnemyGuid == PedestalMimicGuid;
-            Vector2 pos = mimic.specRigidbody != null && mimic.specRigidbody.HitboxPixelCollider != null
-                ? mimic.CenterPosition
-                : (mimic.sprite != null ? mimic.sprite.WorldCenter : (Vector2)mimic.transform.position);
-            if (!isPedestalMimic)
-            {
-                Chest bestMimic = null;
-                float bestMimicDistSq = float.MaxValue;
-                Chest bestNearby = null;
-                float bestNearbyDistSq = 2.25f; // <= 1.5 tiles around spawn position
-                for (int i = 0; i < interactables.Count; i++)
-                {
-                    Chest c = interactables[i] as Chest;
-                    if (c == null || c.pickedUp || c.IsOpen || c.IsBroken) continue;
-                    float d2 = (c.sprite != null ? (c.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)c.transform.position - pos).sqrMagnitude);
-                    if (c.IsMimic && d2 < bestMimicDistSq) { bestMimicDistSq = d2; bestMimic = c; }
-                    else if (d2 < bestNearbyDistSq) { bestNearbyDistSq = d2; bestNearby = c; }
-                }
-                Chest best = bestMimic ?? bestNearby;
-                if (best != null)
-                {
-                    try
-                    {
-                        if (best.specRigidbody != null && best.specRigidbody.PrimaryPixelCollider != null
-                            && GameManager.Instance.Dungeon.data != null)
-                        {
-                            IntVector2 bl = best.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
-                            IntVector2 tr = best.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
-                            for (int x = bl.x; x <= tr.x; x++)
-                                for (int y = bl.y; y <= tr.y; y++)
-                                    if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
-                                        GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
-                        }
-                    }
-                    catch (Exception) { }
-                    try
-                    {
-                        best.pickedUp = true;
-                        room.DeregisterInteractable(best);
-                        best.DeregisterChestOnMinimap();
-                        UnityEngine.Object.Destroy(best.gameObject);
-                    }
-                    catch (Exception) { }
-                    return;
-                }
-            }
-            RewardPedestal bestPedMimic = null;
-            float bestPedDistSq = float.MaxValue;
-            RewardPedestal bestPedNearby = null;
-            float bestPedNearbySq = 2.25f;
-            for (int i = 0; i < interactables.Count; i++)
-            {
-                RewardPedestal p = interactables[i] as RewardPedestal;
-                if (p == null || p.pickedUp) continue;
-                float d2 = (p.sprite != null ? (p.sprite.WorldCenter - pos).sqrMagnitude : ((Vector2)p.transform.position - pos).sqrMagnitude);
-                if (p.IsMimic && d2 < bestPedDistSq) { bestPedDistSq = d2; bestPedMimic = p; }
-                else if (d2 < bestPedNearbySq) { bestPedNearbySq = d2; bestPedNearby = p; }
-            }
-            RewardPedestal bestPedestal = bestPedMimic ?? bestPedNearby;
-            if (bestPedestal == null) return;
-            try
-            {
-                if (bestPedestal.specRigidbody != null && bestPedestal.specRigidbody.PrimaryPixelCollider != null
-                    && GameManager.Instance.Dungeon.data != null)
-                {
-                    IntVector2 bl = bestPedestal.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
-                    IntVector2 tr = bestPedestal.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
-                    for (int x = bl.x; x <= tr.x; x++)
-                        for (int y = bl.y; y <= tr.y; y++)
-                            if (GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(x, y))
-                                GameManager.Instance.Dungeon.data[x, y].isOccupied = false;
-                }
-            }
-            catch (Exception) { }
-            try
-            {
-                bestPedestal.pickedUp = true;
-                room.DeregisterInteractable(bestPedestal);
-                UnityEngine.Object.Destroy(bestPedestal.gameObject);
-            }
-            catch (Exception) { }
         }
 
         private bool ClientHitCallbackAckSeen(uint sequence)
@@ -6039,6 +6059,17 @@ namespace EtgMultiplayer
                 yield return null;
             }
             if (indicator != null) indicator.EndEffect();
+        }
+
+        private static bool ClientItemAuthorityPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || !plugin.sessionStarted;
+        }
+
+        private static bool ClientChaffShopStealingPrefix(bool __0, string __1)
+        {
+            return !__0 || __1 != "StunEnemiesInRoomItem" || ClientItemAuthorityPrefix();
         }
 
         private static void ClientChaffGrenadeHitGroundPostfix(StunEnemiesInRoomItem __instance)
@@ -7617,11 +7648,26 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static bool ClientMineOrDecoyAuthorityPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || !plugin.sessionStarted;
+        }
+
+        private static bool ClientMineOrDecoyStartPrefix(ref System.Collections.IEnumerator __result)
+        {
+            if (ClientMineOrDecoyAuthorityPrefix()) return true;
+            __result = EmptyItemRoutine();
+            return false;
+        }
+
         private System.Collections.IEnumerator SendClientMineWhenLandedRoutine(GameObject spawned, int pickupId)
         {
             yield return new WaitForSeconds(0.25f);
-            if (spawned == null || !IsClient || !sessionStarted) yield break;
-            SendCustomEnvironmentTrapRequest(pickupId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+            if (spawned == null) yield break;
+            if (IsClient && sessionStarted)
+                SendCustomEnvironmentTrapRequest(pickupId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+            UnityEngine.Object.Destroy(spawned);
         }
 
         private static void ClientSpawnObjectMineOrDecoyPostfix(SpawnObjectPlayerItem __instance, PlayerController __0)
@@ -7641,8 +7687,11 @@ namespace EtgMultiplayer
                     if (__instance.tossForce > 0f)
                         plugin.StartCoroutine(plugin.SendClientMineWhenLandedRoutine(spawned, __instance.PickupObjectId));
                     else
+                    {
                         plugin.SendCustomEnvironmentTrapRequest(
                             __instance.PickupObjectId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+                        UnityEngine.Object.Destroy(spawned);
+                    }
                 }
             }
             else if (spawned.GetComponent<Decoy>() != null)
@@ -7652,6 +7701,7 @@ namespace EtgMultiplayer
                 {
                     plugin.SendCustomEnvironmentTrapRequest(
                         __instance.PickupObjectId, spawned.transform.position.XY(), DecoySpawnTrapAction);
+                    UnityEngine.Object.Destroy(spawned);
                 }
             }
         }
@@ -7749,6 +7799,8 @@ namespace EtgMultiplayer
             {
                 Vector2 pos = mine.sprite != null ? mine.sprite.WorldCenter : mine.transform.position.XY();
                 plugin.SendCustomEnvironmentTrapRequest(__instance.PickupObjectId, pos, RemoteMineDetonateTrapAction);
+                UnityEngine.Object.Destroy(mine.gameObject);
+                RemoteMineExtantEffectField.SetValue(__instance, null);
             }
             return true;
         }
@@ -10161,6 +10213,26 @@ namespace EtgMultiplayer
             }
         }
 
+        [HarmonyPriority(Priority.Last)]
+        private static bool ClientSpawnOnReloadPrefix(
+            SpawnObjectOnReloadPressed __instance,
+            ref System.Collections.IEnumerator __result)
+        {
+            if (ClientItemAuthorityPrefix() || __instance == null) return true;
+            Gun gun = __instance.GetComponent<Gun>();
+            if (gun != null && gun.PickupObjectId == 550) return true;
+            GameObject spawnObject = __instance.SpawnObject;
+            if (spawnObject == null || spawnObject.GetComponent<Projectile>() != null) return true;
+            bool isGoopOrManaged = (gun != null && gun.PickupObjectId == 196)
+                || spawnObject.GetComponent<GoopDoer>() != null
+                || spawnObject.GetComponent<DeadlyDeadlyGoopManager>() != null
+                || spawnObject.GetComponent<GoopPlaceable>() != null
+                || spawnObject.GetComponent<TemporaryRadialIgniter>() != null;
+            if (!isGoopOrManaged) return true;
+            __result = EmptyItemRoutine();
+            return false;
+        }
+
         private static void ClientSpawnOnReloadDoSpawnPostfix(
             SpawnObjectOnReloadPressed __instance,
             PlayerController __0)
@@ -10912,6 +10984,21 @@ namespace EtgMultiplayer
                 }
             }
             return null;
+        }
+
+        [HarmonyPriority(Priority.Last)]
+        private static bool ClientEnemyStatusEffectPrefix(GameActor __instance, GameActorEffect __0, Projectile __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            AIActor actor = __instance as AIActor;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || actor == null || actor.CompanionOwner != null) return true;
+            int enemyId;
+            EnemyState enemy;
+            if (!plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) || enemy.floor != plugin.myFloor)
+                return true;
+            ClientEnemyStatusEffectPostfix(__instance, __0, __2);
+            return false;
         }
 
         private static void ClientEnemyStatusEffectPostfix(

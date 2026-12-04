@@ -374,6 +374,7 @@ namespace EtgMultiplayer
         private bool NativePlayerInputReady(PlayerController player) { return true; }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { applications++; }

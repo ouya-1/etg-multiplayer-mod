@@ -28,7 +28,19 @@ namespace EtgMultiplayer
             public Gun suppliedGun;
             public PickupObject ground;
             public bool kingInstalled, servantInstalled, recovered;
+            public DeferredRewardDeliveryState groundDeliveryState;
         }
+
+        private sealed class NpcGunslingGroundContext
+        {
+            public NpcGunslingTask task;
+            public ClientJournalRestore restore;
+        }
+
+        private readonly DeferredRewardLedger npcGunslingRewardLedger = new DeferredRewardLedger();
+        private RoomHandler npcGunslingLastWakeRoom;
+        private Func<DeferredRewardEntry, bool> npcGunslingDeliverDelegate;
+        private Action<string> npcGunslingLogDelegate;
 
         private sealed class NpcGunslingRewardCall
         {
@@ -261,6 +273,11 @@ namespace EtgMultiplayer
                     snapshot.groundState = CapturePickupState(task.ground);
                     snapshot.groundPosition = task.ground.transform.position;
                 }
+                else if (task.groundDeliveryState == DeferredRewardDeliveryState.Pending)
+                {
+                    snapshot.groundState = task.groundState;
+                    snapshot.groundPosition = task.groundPosition;
+                }
                 saved.Add(snapshot);
             }
             return saved;
@@ -327,10 +344,10 @@ namespace EtgMultiplayer
 
         private static PlayMakerFSM FindNpcGunslingMachine(int source, string name)
         {
-            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            FloorScenes scenes = CurrentRecoveryScenes();
             foreach (PlayMakerFSM machine in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
             {
-                if (!machine.gameObject.scene.IsValid() || machine.gameObject.scene != scene
+                if (!machine.gameObject.scene.IsValid() || !scenes.Contains(machine.gameObject)
                     || machine.FsmName != "Dungeon FSM" || (machine.name != name && machine.name != name + "(Clone)")) continue;
                 TalkDoerLite npc = machine.GetComponent<TalkDoerLite>();
                 RoomHandler room = npc.GetAbsoluteParentRoom();
@@ -360,6 +377,7 @@ namespace EtgMultiplayer
                 NpcGunslingTask previous = npcGunslingTasks.Find(existing => existing.source == task.source);
                 if (previous != null)
                 {
+                    AbandonNpcGunslingGround(previous, "task-replaced");
                     if (previous.king != null && previous.kingInstalled) previous.king.Fsm.SetState("Idle");
                     npcGunslingTasks.Remove(previous);
                 }
@@ -439,31 +457,161 @@ namespace EtgMultiplayer
             if (plugin == null) return;
             NpcGunslingTask task = plugin.npcGunslingTasks.Find(record => record.king == __instance);
             if (task == null || !task.recovered) return;
+            plugin.AbandonNpcGunslingGround(task, "npc-removed");
             __instance.Fsm.RestartOnEnable = true;
             __instance.Fsm.Stop();
         }
 
-        private void RestoreNpcGunslingGround(NpcGunslingTask task, ClientJournalRestore restore)
+        private void LogNpcGunslingDeferred(string message)
         {
+            LogBoth(message);
+        }
+
+        private bool DeliverNpcGunslingEntry(DeferredRewardEntry entry)
+        {
+            NpcGunslingGroundContext ctx = entry == null ? null : entry.context as NpcGunslingGroundContext;
+            if (ctx == null || ctx.task == null || ctx.restore == null) return true;
+            NpcGunslingTask task = ctx.task;
+            ClientJournalRestore restore = ctx.restore;
+            if (task.groundDeliveryState != DeferredRewardDeliveryState.Pending) return true;
+            if (!restore.completed || restore.failed) return false;
+            if (restore.floor != myFloor || !GameManager.HasInstance
+                || !ReferenceEquals(restore.dungeon, GameManager.Instance.Dungeon))
+            {
+                AbandonNpcGunslingGround(task, "floor-exit");
+                return false;
+            }
+            return RestoreNpcGunslingGround(task, restore);
+        }
+
+        private void TickNpcGunslingGroundRecovery()
+        {
+            if (npcGunslingRewardLedger.PendingCount == 0) return;
+            if (npcGunslingLogDelegate == null)
+                npcGunslingLogDelegate = LogNpcGunslingDeferred;
+            if (npcGunslingDeliverDelegate == null)
+                npcGunslingDeliverDelegate = DeliverNpcGunslingEntry;
+            float now = Time.unscaledTime;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm == null ? null : gm.PrimaryPlayer;
+            RoomHandler currentRoom = player == null ? null : player.CurrentRoom;
+            if (currentRoom != null && !ReferenceEquals(currentRoom, npcGunslingLastWakeRoom))
+            {
+                bool changed = npcGunslingLastWakeRoom != null;
+                npcGunslingLastWakeRoom = currentRoom;
+                if (changed) npcGunslingRewardLedger.WakeAll(now);
+            }
+            // Check floor/dungeon exit even before retryAt expires so abandoned entries retire promptly.
+            for (int index = 0; index < npcGunslingTasks.Count; index++)
+            {
+                NpcGunslingTask task = npcGunslingTasks[index];
+                if (task.groundDeliveryState != DeferredRewardDeliveryState.Pending) continue;
+                DeferredRewardEntry pending = FindNpcGunslingPendingEntry(task);
+                NpcGunslingGroundContext ctx = pending == null ? null : pending.context as NpcGunslingGroundContext;
+                if (ctx == null || ctx.restore == null) continue;
+                if (!ctx.restore.completed || ctx.restore.failed) continue;
+                if (ctx.restore.floor != myFloor || gm == null || !ReferenceEquals(ctx.restore.dungeon, gm.Dungeon))
+                    AbandonNpcGunslingGround(task, "floor-exit");
+            }
+            npcGunslingRewardLedger.Tick(myFloor, now, npcGunslingDeliverDelegate, npcGunslingLogDelegate);
+        }
+
+        private DeferredRewardEntry FindNpcGunslingPendingEntry(NpcGunslingTask task)
+        {
+            if (task == null) return null;
+            return npcGunslingRewardLedger.FindPendingBySource(
+                DeferredRewardSourceKind.GunslingGround, task.source);
+        }
+
+        private void AbandonNpcGunslingGround(NpcGunslingTask task, string reason)
+        {
+            if (task == null || task.groundDeliveryState != DeferredRewardDeliveryState.Pending) return;
+            int floor = myFloor;
+            DeferredRewardEntry entry = FindNpcGunslingPendingEntry(task);
+            if (entry != null)
+            {
+                NpcGunslingGroundContext ctx = entry.context as NpcGunslingGroundContext;
+                if (ctx != null && ctx.restore != null) floor = ctx.restore.floor;
+            }
+            int pickupId = task.groundState == null ? -1 : task.groundState.pickupId;
+            LogBoth("NPC-GUNSLING-RECOVERY-DROP-ABANDONED: source=" + task.source
+                + " pickup=" + pickupId + " floor=" + floor + " reason=" + reason);
+            task.groundDeliveryState = DeferredRewardDeliveryState.Abandoned;
+            if (entry != null)
+                npcGunslingRewardLedger.AbandonEntry(entry, reason, null);
+        }
+
+        private bool RestoreNpcGunslingGround(NpcGunslingTask task, ClientJournalRestore restore)
+        {
+            TalkDoerLite talk = task.king == null ? null : task.king.GetComponent<TalkDoerLite>();
+            RoomHandler room = talk == null ? null : talk.GetAbsoluteParentRoom();
+            Vector2 position;
+            if (!GroundDropPosition.TryResolve(room, task.groundPosition, true, out position))
+            {
+                Vector2 fallback = task.groundPosition;
+                RoomHandler playerRoom = restore.player == null ? null : restore.player.CurrentRoom;
+                if (restore.player != null) fallback = (Vector2)restore.player.transform.position;
+                else if (room != null && room.area != null)
+                    fallback = new Vector2(room.area.basePosition.x + room.area.dimensions.x * 0.5f,
+                        room.area.basePosition.y + room.area.dimensions.y * 0.5f);
+                if (!GroundDropPosition.TryResolve(playerRoom != null ? playerRoom : room, fallback, true, out position))
+                {
+                    if (task.groundDeliveryState != DeferredRewardDeliveryState.Pending)
+                    {
+                        task.groundDeliveryState = DeferredRewardDeliveryState.Pending;
+                        if (npcGunslingLogDelegate == null)
+                            npcGunslingLogDelegate = LogNpcGunslingDeferred;
+                        NpcGunslingGroundContext ctx = new NpcGunslingGroundContext { task = task, restore = restore };
+                        DeferredRewardEntry entry = npcGunslingRewardLedger.Enqueue(
+                            restore.floor, DeferredRewardSourceKind.GunslingGround, task.source, 0u,
+                            0, null, Time.unscaledTime + DeferredRewardLedger.FastRetrySeconds,
+                            ctx, npcGunslingLogDelegate);
+                        entry.retryAt = Time.unscaledTime + DeferredRewardLedger.FastRetrySeconds;
+                    }
+                    return false;
+                }
+            }
             PlayerController previousPlayer = npcPersonalSpawnPlayer;
             bool previousSpawning = spawningSharedPickup;
             npcPersonalSpawnPlayer = restore.player;
             spawningSharedPickup = true;
+            DebrisObject debris = null;
+            bool applied = false;
             try
             {
                 GameObject prefab = PickupObjectDatabase.GetById(task.groundState.pickupId).gameObject;
-                DebrisObject debris = LootEngine.SpawnItem(prefab, task.groundPosition, Vector2.zero, 0f, false, false, true);
-                restore.created.Add(debris.gameObject);
+                debris = LootEngine.SpawnItem(prefab, position, Vector2.zero, 0f, false, false, true);
+                if (!restore.completed) restore.created.Add(debris.gameObject);
                 task.ground = debris.GetComponent<PickupObject>();
                 ApplyPickupState(task.ground, task.groundState, false);
+                task.groundDeliveryState = DeferredRewardDeliveryState.Spawned;
+                DeferredRewardEntry existing = FindNpcGunslingPendingEntry(task);
+                if (existing != null) npcGunslingRewardLedger.MarkSpawned(existing);
+                applied = true;
+                return true;
             }
-            finally { npcPersonalSpawnPlayer = previousPlayer; spawningSharedPickup = previousSpawning; }
+            finally
+            {
+                npcPersonalSpawnPlayer = previousPlayer;
+                spawningSharedPickup = previousSpawning;
+                if (restore.completed && !applied)
+                {
+                    AbandonNpcGunslingGround(task, "apply-failed");
+                    if (debris != null)
+                    {
+                        restore.player.additionalItems.Remove(task.ground);
+                        UnityEngine.Object.Destroy(debris.gameObject);
+                    }
+                    task.ground = null;
+                }
+            }
         }
 
         private void CleanupNpcGunslingRestore(ClientJournalRestore restore)
         {
             foreach (NpcGunslingTask task in restore.snapshot.gunslingTasks)
             {
+                AbandonNpcGunslingGround(task, "rollback");
                 if (task.king != null && task.kingInstalled) task.king.Fsm.SetState("Idle");
                 npcGunslingTasks.Remove(task);
             }

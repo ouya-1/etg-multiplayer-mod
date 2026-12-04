@@ -104,7 +104,6 @@ namespace EtgMultiplayer
         // P3-2：无描述符的补偿移除直接销毁复制体的次数。
         private long enemyReplicasDiscarded;
         // P3-2：终结后兜底复核（3s 后仍在的复制体强制销毁）与其次数。
-        private readonly Dictionary<int, float> replicaDiscardDeadlines = new Dictionary<int, float>();
         private long replicaDiscardFallbacks;
         // A terminal that arrives before its death descriptor must not cost this end its corpse:
         // the removal handler buries the id (`BuryEnemyId`), so a descriptor arriving a frame or two
@@ -147,7 +146,6 @@ namespace EtgMultiplayer
             PendingCorpseGrace grace;
             if (!corpseGraces.TryGetValue(id, out grace) || grace == null) return null;
             corpseGraces.Remove(id);
-            replicaDiscardDeadlines.Remove(id);
             EnemyState state = grace.state;
             if (state == null || state.actor == null) { corpseGraceExpired++; return null; }
             corpseGraceResolved++;
@@ -177,7 +175,6 @@ namespace EtgMultiplayer
                 PendingCorpseGrace grace;
                 if (!corpseGraces.TryGetValue(id, out grace)) continue;
                 corpseGraces.Remove(id);
-                replicaDiscardDeadlines.Remove(id);
                 corpseGraceExpired++;
                 // 第 27 轮续⑭（2026-09-21）：宽限过期以前是**直接销毁复制体**（"和终端路径原来一样"），
                 // 结果是"战斗越密死得越难看"（台账 W-1 原话）。现在改成走**无描述符的死亡表现**：

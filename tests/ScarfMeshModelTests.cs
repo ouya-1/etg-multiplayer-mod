@@ -42,6 +42,7 @@ namespace UnityEngine
 
     public class Mesh : Object
     {
+        public void GetVertices(List<Vector3> values) { values.Clear(); values.AddRange(vertexArray); }
         private Vector3[] vertexArray = new Vector3[0];
         private int[] indexArray = new int[0];
         private Vector2[] uvArray = new Vector2[0];
@@ -141,8 +142,8 @@ public class ScarfAttachmentDoer
 {
     public Material ScarfMaterial;
     // 产品必须按这两个**私有**字段名读原生对象（decompiled/ScarfAttachmentDoer.cs:34,40）。
-    private Mesh m_mesh;
-    private MeshRenderer m_mr;
+    public Mesh m_mesh;
+    public MeshRenderer m_mr;
     public void Fixture(Mesh mesh, MeshRenderer renderer) { m_mesh = mesh; m_mr = renderer; }
 }
 
@@ -150,7 +151,7 @@ public class BlinkPassiveItem : PassiveItem
 {
     public ScarfAttachmentDoer ScarfPrefab;
     // 产品必须按这个**私有**字段名读原生实例（decompiled/BlinkPassiveItem.cs:23）。
-    private ScarfAttachmentDoer m_scarf;
+    public ScarfAttachmentDoer m_scarf;
     public void FixtureScarf(ScarfAttachmentDoer scarf) { m_scarf = scarf; }
 }
 
@@ -178,7 +179,38 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer;
         private bool IsClient { get { return HasManualPeer; } }
         private sealed class Peer { public PeerHandle handle; public int assignedSlot; }
-        private sealed class RemotePresentation { public bool visible; }
+        private sealed class RemotePresentation { public bool visible; public Material ghostMaterial; }
+        private readonly Dictionary<int, object> coopSignals = new Dictionary<int, object>(),
+            playerVitals = new Dictionary<int, object>(), vitalsEquipment = new Dictionary<int, object>(),
+            challengeOwnerProfiles = new Dictionary<int, object>();
+        private sealed class ChallengeRoomGroup { public readonly Dictionary<int, object> OwnerEvents = new Dictionary<int, object>(); }
+        private readonly Dictionary<int, ChallengeRoomGroup> challengeRoomGroups = new Dictionary<int, ChallengeRoomGroup>();
+        private sealed class RescueChannel { public int target; }
+        private readonly Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
+        private int localRescueTarget = -1;
+        private const byte LifeReasonRescuerLost = 0;
+        private void CancelRescueChannel(int slot, byte reason) { rescueChannels.Remove(slot); }
+        private void ClearPlayerCigaretteSlot(int slot) { }
+        private void ClearPlayerDownwellAfterImageSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearCompatPersistentVisualSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearPlayerRageFaceSlot(int slot) { }
+        private void ClearPlayerJetpackSlot(int slot) { }
+        private void ClearGunLightSlot(int slot) { }
+        private void ClearTalkingGunSlot(int slot) { }
+        private void ClearBlackHolePresentationSlot(int slot) { }
+        private void ClearInstantSingleVisualSlot(int slot) { }
+        private void ClearCompatProjectileImpactVfxSlot(int slot) { }
+        private void ClearCompanionPetSlot(int slot) { }
+        private void RemoveBelloParticipant(int slot) { }
+        private void ClearGhostShots(int slot) { }
+        private void ReleaseGhostCorpse(int slot) { }
+        private void ReleaseMinimapMarker(int slot) { }
+        private void ReleasePlayerCosmicBody(int slot) { }
+        private void RestoreRemoteGhostFormMaterial(RemotePresentation state) { }
+        private void ReleaseRemoteHollowPresentation(RemotePresentation state) { }
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, RemotePresentation> remotePresentations =
             new Dictionary<int, RemotePresentation>();
@@ -424,6 +456,14 @@ public static class ScarfMeshModelTests
             Check(packet != null && BitConverter.ToSingle(packet, 16) == 1.5f
                 && BitConverter.ToSingle(packet, 16 + 8) == -2.75f,
                 "captured vertex is the native world-space value (z from ToVector3ZisY)");
+            object captureBuffer = Field(host, "scarfMeshVertices");
+            Vector3[] changed = item.m_scarf.m_mesh.vertices;
+            changed[0].x = 4.5f;
+            item.m_scarf.m_mesh.vertices = changed;
+            Tick(host);
+            Check(ReferenceEquals(captureBuffer, Field(host, "scarfMeshVertices")) && BitConverter.ToSingle(LastPacket(host), 16) == 4.5f,
+                "stable scarf reuses capture storage while observing current native vertices");
+            Check(BitConverter.ToSingle(packet, 16) == 1.5f, "reused scarf scratch cannot mutate an earlier packet");
 
             // 源 renderer 自己关掉 → 这一拍必须报不可见（客户端不得自行点亮）。
             renderer.enabled = false;

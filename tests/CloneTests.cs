@@ -26,6 +26,13 @@ namespace UnityEngine
 public enum PlayerInputState { AllInput, NoInput }
 public enum PlayableCharacters { Pilot, Robot }
 
+public sealed class GameUIRoot
+{
+    public static GameUIRoot Instance = new GameUIRoot();
+    public bool cameraEnabled = true;
+    public void ToggleUICamera(bool enabled) { cameraEnabled = enabled; }
+}
+
 public sealed class HealthHaver
 {
     public float current, maximum = 10f, armor;
@@ -41,7 +48,8 @@ public sealed class PlayerController
     public PlayerInputState CurrentInputState = PlayerInputState.NoInput;
     public PlayableCharacters characterIdentity;
     public bool IsGhost;
-    public int removals, effects;
+    public int removals, effects, disposedEffects;
+    public bool throwEffect, throwDispose;
     public int GetInstanceID() { return 1; }
     public void RemovePassiveItem(int id)
     {
@@ -50,10 +58,14 @@ public sealed class PlayerController
     }
     private IEnumerator HandleCloneEffect()
     {
+        try
+        {
         effects++;
+        GameUIRoot.Instance.ToggleUICamera(false);
         healthHaver.FullHeal();
         if (characterIdentity == PlayableCharacters.Robot) healthHaver.armor = 6f;
         yield return "fake-native-first-wait";
+        if (throwEffect) throw new InvalidOperationException("clone effect failed");
         GameManager manager = GameManager.Instance;
         int target = manager.CurrentGameMode == GameManager.GameMode.SHORTCUT ? 1 + manager.LastShortcutFloorLoaded : 1;
         EtgMultiplayerPlugin.CloneSetNextLevelIndex(manager, target);
@@ -65,6 +77,12 @@ public sealed class PlayerController
         healthHaver.armor = 1f;
         healthHaver.FullHeal();
         if (characterIdentity == PlayableCharacters.Robot) healthHaver.armor = 6f;
+        }
+        finally
+        {
+            disposedEffects++;
+            if (throwDispose) throw new InvalidOperationException("clone dispose failed");
+        }
     }
 }
 
@@ -138,6 +156,8 @@ namespace EtgMultiplayer
         private int gameOverRequests, gameOverRequestFailures, hostFloorCounter = 3, hostSeed = 123;
         private string deathSummaryOpenReport;
         private uint sessionEpoch = 17;
+        private enum LinkState { Connecting, Connected }
+        private LinkState link = LinkState.Connected;
         private byte mySlot;
         private PlayerController coopProtectedPlayer, cookieRevivingPlayer, heroSacrificePlayer;
         private bool localHeroEligible, heroEntryPending, localGunSoulWaiting;
@@ -157,9 +177,67 @@ namespace EtgMultiplayer
         private FloorDescriptor checkpointFloor;
         private bool restoreHeal;
         private int restores;
+        private struct PeerHandle
+        {
+            public int id;
+            public bool IsValid { get { return id > 0; } }
+        }
+        private enum TransportKind { Udp, Steam }
+        private enum SteamBackendKind { LegacyP2P, Sockets }
+        private sealed class SteamSocketsTransportStub
+        {
+            public bool connected = true;
+            public ulong steamId = 9001UL;
+            public bool IsPeerConnected(PeerHandle peer) { return connected; }
+            public bool TryGetSteamId(PeerHandle peer, out ulong host) { host = steamId; return true; }
+            public void ForgetPeer(PeerHandle peer) { }
+        }
+        private byte lobbyFoyerMask;
+        private readonly Dictionary<Peer, object> hitHistories = new Dictionary<Peer, object>();
+        private object gunSoulReset, clientRecoveryHandshake;
+        private readonly List<object> pendingDrillRoomEvents = new List<object>();
+        private readonly List<object> pendingEnemyHits = new List<object>();
+        private readonly List<object> coopSignals = new List<object>();
+        private bool hasRosterRevision, recoveryRuntimeEnabled = true, hasManualPeer = true;
+        private bool HasManualPeer { get { return hasManualPeer; } }
+        private string linkError = "";
+        private SteamSocketsTransportStub hybridHostTransport, activeTransport, steamSocketsTransport;
+        private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
+        private uint rosterRevision;
+        private Guid admissionAttemptId;
+        private float sinceLastRx, helloTimer;
+        private TransportKind activeTransportKind = TransportKind.Udp;
+        private SteamBackendKind steamBackendKind = SteamBackendKind.Sockets;
+        private ulong steamSocketsBoundHost;
+        private PeerHandle manualPeer, steamSocketsBoundPeer;
+        private void ResetLobbyReadiness() { }
+        private void DiscardConnectionWork(Peer old) { }
+        private void BeginGunSoulWorldRecovery() { }
+        private void ClearBossAssemblies() { }
+        private void ClearPastScene() { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void RemoveDoctorParticipant(int slot) { }
+        private void ClearRemotePlayers() { remotePlayers.Clear(); }
+        private void ResetMidRunJoinState() { }
+        private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
+        private void DumpLinkLedger(Peer old, string reason) { }
+        private void ResetRatMazeRecoveryBaseline() { }
+        private void SetCoopChestMode(bool active) { }
+        private void ClearHeroSacrifice() { }
+        private void ProtectForRecovery() { }
+        private SteamBackendKind SelectedSteamBackendKind() { return steamBackendKind; }
+        private void FlushRecoveryWrites() { }
+        private void SetManualPeer(PeerHandle target) { manualPeer = target; }
+        private void DropDeferredPacketsFrom(PeerHandle old) { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
 
-        private sealed class Peer { public int assignedSlot; public float lastRx; public bool recoveryRequired; }
-        private sealed class CoopLife { public int deaths = 1; public bool downed = true; public CoopRevivalKind revival; }
+        private sealed class Peer { public int assignedSlot; public float lastRx; public bool recoveryRequired; public Guid participantId; }
+        private sealed class CoopLife { public int deaths = 1; public bool downed = true; public byte reason; public CoopRevivalKind revival; }
         private sealed class PlayerVitals
         {
             public uint sequence;
@@ -175,7 +253,7 @@ namespace EtgMultiplayer
             public byte[] ratSolution;
             public uint epoch;
             public int generation, seed, nextIndex;
-            public string scene;
+            public string scene, customFloorKey;
             public bool restart, resume, rainbow, firstShortcutFloor;
             public byte lobbyMembers, bossRushMode, cloneSlot, pastMode, arkReset, shortcutFloor;
         }
@@ -192,6 +270,7 @@ namespace EtgMultiplayer
         // Unprojected revival subsystems do not run in this Clone fixture.
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
+        private void ClearCookieRevival() { }
         private bool TryBeginHeroSacrifice() { return heroEntryPending; }
         private void StopCoroutine(IEnumerator routine) { routines.Remove(routine); }
         private void Advance()
@@ -249,6 +328,7 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Setup(int slot, byte waitingMask)
         {
             GameManager.Instance = new GameManager();
+            GameUIRoot.Instance = new GameUIRoot();
             string[] scenes = { "Foyer", "tt_castle", "tt5", "tt_mines", "tt_catacombs", "tt_forge" };
             foreach (string scene in scenes)
                 GameManager.Instance.dungeonFloors.Add(new GameLevelDefinition { dungeonSceneName = scene, dungeonPrefabPath = "Base" });
@@ -277,6 +357,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
+            CloneAbortCases();
             EtgMultiplayerPlugin plugin = Setup(0, 0);
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             plugin.sessionStarted = false;
@@ -309,6 +390,9 @@ namespace EtgMultiplayer
             Check(GameManager.Instance.PrimaryPlayer.removals == 0, "nonselected host keeps both local Clones");
             plugin.Advance();
             Check(!plugin.clonePreparationPending, "complete native tail releases capture wait");
+            Check(!GameUIRoot.Instance.cameraEnabled && plugin.preparedCloneFloor == 4
+                && plugin.teamCloneSlot == 2 && plugin.clonePreparationRoutine == null,
+                "normal Clone transition retains hidden UI and prepared floor");
 
             for (int selected = 0; selected <= MaxPeers; selected++)
             {
@@ -330,8 +414,8 @@ namespace EtgMultiplayer
             player.characterIdentity = PlayableCharacters.Robot;
             plugin.RequestCoopGameOver();
             Check(!plugin.gameOverRequested && player.effects == 0, "client waits for explicit host decision");
-            plugin.StartCoroutine(plugin.PrepareLocalClone(4, 3));
-            plugin.StartCoroutine(plugin.PrepareLocalClone(4, 3));
+            plugin.BeginLocalClone(4, 3);
+            plugin.BeginLocalClone(4, 3);
             Check(player.effects == 1, "duplicate prepare generation starts one native effect");
             plugin.Advance();
             Check(player.removals == 1 && player.passiveItems.Count == 2 && player.passiveItems.Contains(311), "selected player consumes one of two Clones");
@@ -339,7 +423,7 @@ namespace EtgMultiplayer
             Check(plugin.clonePreparationPending && player.CurrentInputState == PlayerInputState.NoInput, "client preserves authored input and tail wait");
             plugin.Advance();
             Check(player.healthHaver.fullHeals == 2 && player.healthHaver.armor == 6f, "fake native consumer final full heal and Robot six armor");
-            plugin.StartCoroutine(plugin.PrepareLocalClone(4, 3));
+            plugin.BeginLocalClone(4, 3);
             Check(player.effects == 1 && player.removals == 1, "descriptor duplicate after tail cannot consume again");
             plugin.localCloneWaiting = true;
             plugin.coopProtectedPlayer = player;
@@ -428,6 +512,94 @@ namespace EtgMultiplayer
                 Check(rewritten[index].opcode == OpCodes.Call && ((MethodInfo)rewritten[index].operand).Name == expected[index], "synthetic IL replaces only " + expected[index]);
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void CloneAbortCases()
+        {
+            foreach (GameManager.GameMode mode in new[] { GameManager.GameMode.BOSSRUSH, GameManager.GameMode.SUPERBOSSRUSH })
+            {
+                EtgMultiplayerPlugin plugin = Setup(1, 2);
+                GameManager manager = GameManager.Instance;
+                manager.CurrentGameMode = mode;
+                plugin.BeginLocalClone(4, 2);
+                plugin.link = LinkState.Connecting;
+                plugin.Advance();
+                Check(manager.rushCalls == 0 && manager.nextCalls == 0 && manager.indexCalls == 0
+                    && manager.PrimaryPlayer.removals == 0 && manager.PrimaryPlayer.disposedEffects == 1
+                    && !plugin.clonePreparationPending && GameUIRoot.Instance.cameraEnabled,
+                    "disconnected Clone never resumes nested bossrush route " + mode);
+            }
+            foreach (string cause in new[] { "disconnect", "epoch", "link", "cancel", "exception", "dispose" })
+            {
+                EtgMultiplayerPlugin plugin = Setup(1, 2);
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                plugin.teamCloneSlot = 2;
+                plugin.BeginLocalClone(4, 2);
+                Check(plugin.clonePreparationRoutine != null && plugin.clonePreparationPending,
+                    "Clone stores owned coroutine " + cause);
+                if (cause == "disconnect") plugin.sessionStarted = false;
+                if (cause == "epoch") plugin.sessionEpoch++;
+                if (cause == "link") plugin.link = LinkState.Connecting;
+                if (cause == "exception") player.throwEffect = true;
+                if (cause == "dispose") player.throwDispose = true;
+                bool threw = false;
+                try
+                {
+                    if (cause == "cancel" || cause == "dispose") plugin.CancelLocalClone();
+                    else plugin.Advance();
+                }
+                catch (InvalidOperationException) { threw = true; }
+                Check(threw == (cause == "exception" || cause == "dispose"), "Clone exception surface " + cause);
+                Check(!plugin.clonePreparationPending && plugin.clonePreparationRoutine == null
+                    && plugin.teamCloneSlot == 0 && plugin.localCloneSlot == 0 && plugin.preparedCloneFloor == -1,
+                    "Clone abort releases ownership and retry floor " + cause);
+                Check(GameUIRoot.Instance.cameraEnabled && player.disposedEffects == 1,
+                    "Clone abort restores UI and disposes native effect " + cause);
+                Check(player.removals == 0 && GameManager.Instance.nextCalls == 0 && GameManager.Instance.rushCalls == 0,
+                    "Clone abort does not consume or load " + cause);
+                if (cause == "cancel") Check(plugin.routines.Count == 0, "Clone reset stops scheduled routine");
+                plugin.routines.Clear();
+                plugin.sessionStarted = true; plugin.link = LinkState.Connected;
+                player.throwEffect = player.throwDispose = false;
+                plugin.BeginLocalClone(4, 2);
+                Check(player.effects == 2 && plugin.clonePreparationPending, "Clone same-floor retry after abort " + cause);
+                plugin.CancelLocalClone();
+            }
+            foreach (string path in new[] { "drop", "reconnect-reset", "sockets-rebind-no-recovery" })
+            {
+                EtgMultiplayerPlugin plugin = Setup(1, 2);
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                plugin.teamCloneSlot = 2;
+                plugin.BeginLocalClone(4, 2);
+                Check(plugin.clonePreparationRoutine != null && plugin.clonePreparationPending && player.effects == 1,
+                    "Clone active before fast reconnect " + path);
+                if (path == "drop") plugin.DropConnection(new PeerHandle { id = 1 }, new Peer(), "expired");
+                else if (path == "reconnect-reset") plugin.ResetCurrentClientForReconnect();
+                else
+                {
+                    plugin.recoveryRuntimeEnabled = false;
+                    plugin.activeTransportKind = TransportKind.Steam;
+                    plugin.steamSocketsBoundHost = 9001UL;
+                    plugin.steamSocketsTransport = new SteamSocketsTransportStub();
+                    plugin.manualPeer = new PeerHandle { id = 1 };
+                    Check(plugin.RebindSteamClientForReconnect(new PeerHandle { id = 2 }, 9001UL),
+                        "Sockets recovery-disabled rebind accepted");
+                }
+                Check(!plugin.clonePreparationPending && plugin.clonePreparationRoutine == null
+                    && plugin.teamCloneSlot == 0 && plugin.localCloneSlot == 0 && plugin.preparedCloneFloor == -1,
+                    "Clone canceled immediately on " + path);
+                Check(GameUIRoot.Instance.cameraEnabled && player.disposedEffects == 1 && plugin.routines.Count == 0,
+                    "Clone UI and native effect disposed on " + path);
+                // Simulate fast same-epoch reconnect before next coroutine MoveNext.
+                plugin.link = LinkState.Connected;
+                plugin.Advance();
+                Check(player.removals == 0 && GameManager.Instance.nextCalls == 0 && GameManager.Instance.rushCalls == 0 && player.effects == 1,
+                    "fast same-epoch reconnect does not resume stale Clone " + path);
+                plugin.BeginLocalClone(4, 2);
+                Check(player.effects == 2 && plugin.clonePreparationPending,
+                    "Clone same-floor retry succeeds after fast reconnect " + path);
+                plugin.CancelLocalClone();
+            }
         }
     }
 }

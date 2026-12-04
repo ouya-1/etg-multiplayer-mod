@@ -198,7 +198,7 @@ public class GameManager
     public Dungeon Dungeon = new Dungeon();
     public PlayerController PrimaryPlayer, SecondaryPlayer;
     public GameType CurrentGameType;
-    public bool InTutorial;
+    public bool InTutorial, IsLoadingLevel;
     public GameLevelDefinition Definition = new GameLevelDefinition();
     public int NextLoads, CustomLoads;
     public string CustomScene;

@@ -28,7 +28,7 @@ namespace EtgMultiplayer
         private void ResetCoinPickupLatch(CurrencyPickup pickup) { fixtureLatchResets++; }
 #endif
         private int fixtureLatchResets;
-        private static byte[] Announce(uint token)
+        private static byte[] Announce(uint token, uint minUnadopted = 0u)
         {
             byte[] packet = new byte[CoinAnnouncePacketSize];
             Array.Copy(BitConverter.GetBytes(token), 0, packet, 6, 4);
@@ -36,6 +36,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes((ushort)5), 0, packet, 12, 2);
             Array.Copy(BitConverter.GetBytes(9UL), 0, packet, 22, 8);
             Array.Copy(BitConverter.GetBytes(2u), 0, packet, 30, 4);
+            Array.Copy(BitConverter.GetBytes(minUnadopted == 0u ? token : minUnadopted), 0, packet, 34, 4);
 #if COIN_NAMESPACE_WIRE
             packet[4] = MsgCoinAnnounce; packet[5] = ProtocolRevision;
             return new EtgMultiplayerPlugin().StampCoinPacket(packet);
@@ -86,14 +87,8 @@ namespace EtgMultiplayer
             old.FixtureTouch();
 #endif
             reject.HandleCoinAdopt(reject.BuildCoinAdopt(7, 0, 0));
-            Check(old != null && !old.PreventPickup
-#if COIN_PICKUP_TEST
-                && !old.FixtureLatched
-#else
-                && reject.fixtureLatchResets == 1
-#endif
-                && !reject.announcedCoins.ContainsKey(7),
-                "explicit-rejection-restores-native-path");
+            Check(old == null && !reject.announcedCoins.ContainsKey(7),
+                "explicit-rejection-retires-unaccepted-coin-without-income");
             var conflict = CoinClient(); old = Announced(conflict, 7);
             conflict.HandleCoinAdopt(conflict.BuildCoinAdopt(7, 12, 3));
             conflict.HandleCoinAdopt(conflict.BuildCoinAdopt(7, 0, 0));
@@ -121,7 +116,7 @@ namespace EtgMultiplayer
             byte[] duplicate = host.sentAdoptions[host.sentAdoptions.Count - 1];
             Check(BitConverter.ToUInt32(duplicate, 10) == id && BitConverter.ToUInt32(duplicate, 14) == revision,
                 "terminal-retry-replays-original-acceptance");
-            host.PruneAnnounceKeys(); host.HandleCoinAnnounce(request, peer);
+            host.HandleCoinAnnounce(request, peer);
             Check(host.worldCoins.Count == 0 && host.nextCoinId == id + 1,
                 "terminal-key-not-pruned-or-reminted");
             foreach (int field in new[] { 10, 12, 22, 30 }) {
@@ -143,8 +138,9 @@ namespace EtgMultiplayer
             Check(missing.worldCoins.Count == 0 && BitConverter.ToUInt32(missing.sentAdoptions[missing.sentAdoptions.Count - 1], 10) == 0,
                 "rejected-receipt-cannot-later-mint-same-token");
             host.hostFloorCounter++;
-            host.PruneAnnounceKeys();
-            Check(host.announcedByKey.Count == 0, "only-obsolete-floor-receipts-can-prune");
+            host.HandleCoinAnnounce(Announce(1u), peer);
+            Check(host.announceWindows[peer.participantId].Floor == host.hostFloorCounter
+                && host.announceWindows[peer.participantId].Active.Count == 1, "only-obsolete-floor-receipts-can-prune");
         }
         private static void CrossEndCases()
         {
@@ -192,22 +188,22 @@ namespace EtgMultiplayer
 
             var full = CoinClient(); full.hosting = true; var participant = new Peer();
             PickupObjectDatabase.source = null;
-            for (uint i = 1; i <= CoinAnnounceKeyHistory; i++) full.HandleCoinAnnounce(Announce(i), participant);
-            Check(full.announcedByKey.Count == CoinAnnounceKeyHistory && !full.PruneAnnounceKeys(),
+            for (uint i = 1; i <= MaxActiveAnnounceWindow; i++) full.HandleCoinAnnounce(Announce(i, 1u), participant);
+            Check(full.announceWindows[participant.participantId].Active.Count == MaxActiveAnnounceWindow,
                 "receipt-budget-retains-all-current-floor-decisions");
             PickupObjectDatabase.source = new GameObject().AddCurrency();
-            full.HandleCoinAnnounce(Announce(1), participant);
-            full.HandleCoinAnnounce(Announce(CoinAnnounceKeyHistory + 1), participant);
-            Check(full.worldCoins.Count == 0 && full.announcedByKey.Count == CoinAnnounceKeyHistory,
+            full.HandleCoinAnnounce(Announce(1, 1u), participant);
+            full.HandleCoinAnnounce(Announce((uint)MaxActiveAnnounceWindow + 1u, 1u), participant);
+            Check(full.worldCoins.Count == 0 && full.announceWindows[participant.participantId].Active.Count == MaxActiveAnnounceWindow,
                 "receipt-budget-retry-and-overflow-never-remint");
-            full.hostFloorCounter++; full.PruneAnnounceKeys();
-            full.HandleCoinAnnounce(Announce(CoinAnnounceKeyHistory + 1), participant);
-            Check(full.worldCoins.Count == 1 && full.announcedByKey.Count == 1, "new-floor-reclaims-receipt-budget");
+            full.hostFloorCounter++;
+            full.HandleCoinAnnounce(Announce((uint)MaxActiveAnnounceWindow + 1u), participant);
+            Check(full.worldCoins.Count == 1 && full.announceWindows[participant.participantId].Active.Count == 1, "new-floor-reclaims-receipt-budget");
             var other = new Peer();
-            full.HandleCoinAnnounce(Announce(CoinAnnounceKeyHistory + 1), other);
+            full.HandleCoinAnnounce(Announce((uint)MaxActiveAnnounceWindow + 1u), other);
             Check(full.worldCoins.Count == 2, "participant-token-is-not-global");
             other.incarnationId = Guid.NewGuid();
-            full.HandleCoinAnnounce(Announce(CoinAnnounceKeyHistory + 1), other);
+            full.HandleCoinAnnounce(Announce((uint)MaxActiveAnnounceWindow + 1u), other);
             Check(full.worldCoins.Count == 3, "replacement-incarnation-has-separate-token");
         }
         internal static int RunAdoptCases()

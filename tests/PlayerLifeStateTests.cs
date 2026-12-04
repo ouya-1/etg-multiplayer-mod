@@ -115,10 +115,13 @@ namespace EtgMultiplayer
         private void DiscardConnectionWork(Peer peer) { }
         private void BeginGunSoulWorldRecovery() { }
         private void ClearPingSnapshot() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }
         private void ClearSuperhotClock() { }
         private void ClearGhosts() { }
+        private void CancelLocalClone() { }
         private void DumpLinkLedger(Peer peer, string reason) { }
         private void TickLobbyRemovals() { }
         private bool TryHoldLobbySeat(PeerHandle handle, Peer peer) { return false; }

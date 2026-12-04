@@ -32,6 +32,8 @@ namespace EtgMultiplayer
             plugin.peers.Add(peer.handle, peer);
             plugin.remotePlayers.Add(peer.assignedSlot, peer);
             plugin.pendingDrillRoomEvents.Add(new object());
+            plugin.DeathStreamReceiver().SetBase(10);
+            plugin.nextDeathConsume = 10;
             return plugin;
         }
         private byte[] Relay(uint sequence)
@@ -313,8 +315,8 @@ namespace EtgMultiplayer
                 object handshake = plugin.clientRecoveryHandshake, drill = plugin.pendingDrillRoomEvents[0];
                 float gap = plugin.deathStreamGapSince, nextAck = plugin.deathAckNextSendAt, lastAck = plugin.deathAckLastSent;
                 byte[] deferred = new byte[4];
-                plugin.deferredDatagrams.Enqueue(deferred); plugin.deferredSources.Enqueue(manual);
-                plugin.deferredReceivedTicks.Enqueue(12); plugin.deferredQueueBytes = 4;
+                plugin.deferredDatagrams.Enqueue(new DeferredDatagram(new ReceivedPacket { buffer = deferred, peer = manual, count = 4 }, 12));
+                plugin.deferredQueueBytes = 4;
                 bool rebound = plugin.RebindSteamClientForReconnect(new PeerHandle(2), 9001);
                 Require(plugin.steamSocketsTransport.identityReads == 1 && !rebound,
                     "Sockets accepted the adapter's wrong reported host.");
@@ -344,9 +346,9 @@ namespace EtgMultiplayer
                     && ReferenceEquals(plugin.deathStreamHold[12], held) && plugin.deathStreamGapSince == gap
                     && !plugin.deathAckDirty && plugin.deathAckNextSendAt == nextAck && plugin.deathAckLastSent == lastAck
                     && plugin.sent.Count == 1 && plugin.deathStreamAcksSent == 1
-                    && plugin.deferredDatagrams.Count == 1 && ReferenceEquals(plugin.deferredDatagrams.Peek(), deferred)
-                    && plugin.deferredSources.Count == 1 && plugin.deferredSources.Peek().Equals(manual)
-                    && plugin.deferredReceivedTicks.Count == 1 && plugin.deferredReceivedTicks.Peek() == 12
+                    && plugin.deferredDatagrams.Count == 1 && ReferenceEquals(plugin.deferredDatagrams.Peek().Packet.buffer, deferred)
+                    && plugin.deferredDatagrams.Peek().Packet.peer.Equals(manual) && !plugin.deferredDatagrams.Peek().Packet.released
+                    && plugin.deferredDatagrams.Peek().ReceivedTicks == 12
                     && plugin.deferredQueueBytes == 4,
                     "Adapter host refusal changed stream ledgers, pending work or ACK state.");
                 ExpectDeaths(plugin, 10);
@@ -360,11 +362,11 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = Scene();
                 foreach (int peer in new[] { 1, 3 })
                 {
-                    plugin.deferredDatagrams.Enqueue(new byte[4]); plugin.deferredSources.Enqueue(new PeerHandle(peer));
-                    plugin.deferredReceivedTicks.Enqueue(12); plugin.deferredQueueBytes += 4;
+                    plugin.deferredDatagrams.Enqueue(new DeferredDatagram(new ReceivedPacket { buffer = new byte[4], peer = new PeerHandle(peer), count = 4 }, 12));
+                    plugin.deferredQueueBytes += 4;
                 }
                 plugin.Reconnect("sockets");
-                Require(plugin.deferredDatagrams.Count == 1 && plugin.deferredSources.Peek().Equals(new PeerHandle(3))
+                Require(plugin.deferredDatagrams.Count == 1 && plugin.deferredDatagrams.Peek().Packet.peer.Equals(new PeerHandle(3))
                     && plugin.deferredQueueBytes == 4, "Sockets changed the wrong deferred transport queue.");
             });
             Console.WriteLine("RECONNECT-STREAMS checks=" + checks + " failures=" + failures + " errors=" + errors + " native=0");

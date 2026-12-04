@@ -10,6 +10,7 @@ namespace UnityEngine
 {
     public partial struct Vector2
     {
+        public static Vector2 Lerp(Vector2 from, Vector2 to, float amount) { return from + (to - from) * Math.Max(0f, Math.Min(1f, amount)); }
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public static Vector2 zero { get { return new Vector2(); } }
@@ -41,9 +42,11 @@ namespace UnityEngine
         public Vector3 position, eulerAngles;
         public Quaternion rotation { set { eulerAngles.z = value.z; } }
     }
-    public static class Time { public static float unscaledTime = 10f; }
+    public static class Time { public static float unscaledTime = 10f, timeScale = 1f, unscaledDeltaTime = 0.05f; public static int frameCount; }
     public static partial class Mathf
     {
+        public static float Abs(float value) { return Math.Abs(value); }
+        public static float DeltaAngle(float from, float to) { float delta = (to - from) % 360f; return delta > 180f ? delta - 360f : delta < -180f ? delta + 360f : delta; }
         public static int Clamp(int x, int a, int b) { return Math.Max(a, Math.Min(b, x)); }
         public static float Clamp(float x, float a, float b) { return Math.Max(a, Math.Min(b, x)); }
         public static float Repeat(float value, float length) { return value - (float)Math.Floor(value / length) * length; }
@@ -54,7 +57,20 @@ namespace UnityEngine
     }
 }
 public static class BraveTime { public static float DeltaTime = 1f / 60f; }
-public class GameActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
+public static class DrawSmoothing
+{
+    public static void Clear(Projectile projectile) { }
+    public static void Corrected(Projectile projectile, Vector2 expected, Vector2 target) { }
+}
+public sealed class BulletScriptSource { public void Initialize() { } public void Update() { } public void OnDestroy() { } }
+public sealed class ExplosiveModifier { public void Explode(Vector2 normal) { } }
+public class GameActor
+{
+    public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public readonly Transform transform = new Transform();
+}
+public struct Position { public float UnitX, UnitY; }
+public enum ColliderType { HitBox }
 public sealed partial class PlayerController : GameActor
 {
     // Legacy helper for the compatibility profile, not the shipped two-argument API.
@@ -71,6 +87,14 @@ public sealed class GameManager
 public sealed class AIShooter { public Action<Projectile> PostProcessProjectile; }
 public sealed partial class SpeculativeRigidbody
 {
+    public Position m_position;
+    public Position Position { get { return m_position; } }
+    public Vector2 UnitCenter;
+    public void UpdateColliderPositions() { UnitCenter = new Vector2(m_position.UnitX, m_position.UnitY); }
+    public Vector2 GetUnitCenter(ColliderType type) { return UnitCenter; }
+    public readonly HashSet<SpeculativeRigidbody> exceptions = new HashSet<SpeculativeRigidbody>();
+    public void DeregisterSpecificCollisionException(SpeculativeRigidbody body) { exceptions.Remove(body); }
+    public void RegisterSpecificCollisionException(SpeculativeRigidbody body) { exceptions.Add(body); }
     public bool enabled = true;
     public Vector2 Velocity = new Vector2(10f, 0f);
     public int reinitialized;
@@ -124,10 +148,33 @@ public sealed partial class Projectile
     public ProjectileTrailRendererController TrailRendererController;
     public tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();
     public AgunimReflectProjectile[] agunimComponents = new AgunimReflectProjectile[0];
+    public int getComponentsCalls;
     public T[] GetComponents<T>() where T : class
-    { return typeof(T) == typeof(AgunimReflectProjectile) ? (T[])(object)agunimComponents : new T[0]; }
-    public GameActor Owner;
+    {
+        getComponentsCalls++;
+        return typeof(T) == typeof(AgunimReflectProjectile) ? (T[])(object)agunimComponents : new T[0];
+    }
+    public T GetComponent<T>() where T : class
+    {
+        return typeof(T) == typeof(AgunimReflectProjectile) && agunimComponents != null && agunimComponents.Length > 0
+            ? agunimComponents[0] as T : null;
+    }
+    private GameActor owner;
+    public GameActor Owner
+    {
+        get { return owner; }
+        set { owner = value; EtgMultiplayer.EtgMultiplayerPlugin.ShadowProjectileOwnerSet(this, value); }
+    }
     public SpeculativeRigidbody Shooter;
+    public bool allowSelfShooting = true;
+    public int bulletScriptRemovals;
+    public void RemoveBulletScriptControl() { bulletScriptRemovals++; }
+    public void SetNewShooter(SpeculativeRigidbody shooter)
+    {
+        specRigidbody.DeregisterSpecificCollisionException(Shooter);
+        if (!allowSelfShooting) specRigidbody.RegisterSpecificCollisionException(shooter);
+        Shooter = shooter;
+    }
     public CoreDamageTypes damageTypes;
     public bool enabled = true, collidesWithPlayer = true, collidesWithEnemies, collidesWithProjectiles;
     public bool IsBlackBullet;
@@ -171,7 +218,13 @@ public sealed partial class Projectile
     public bool receivedRetarget;
     public float receivedMinimum, receivedScale, receivedDamage, receivedSpread;
     public int collisionMaskUpdates;
-    public void UpdateCollisionMask() { collisionMaskUpdates++; }
+    public bool maskHitsPlayers, maskHitsEnemies;
+    public void UpdateCollisionMask()
+    {
+        collisionMaskUpdates++;
+        maskHitsPlayers = collidesWithPlayer;
+        maskHitsEnemies = collidesWithEnemies;
+    }
     public void BecomeBlackBullet() { IsBlackBullet = true; }
     public void ReturnFromBlackBullet() { IsBlackBullet = false; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Update() { updates++; }
@@ -187,6 +240,14 @@ public sealed partial class Projectile
     }
     [MethodImpl(MethodImplOptions.NoInlining)] public void OnDespawned() { despawned++; }
     public void Die() { if (OnDestruction != null) OnDestruction(this); gameObject.activeInHierarchy = false; }
+#if !SWORD_ENTRY
+    public void DieInAir(bool suppressInAirEffects, bool allowActorSpawns, bool allowProjectileSpawns, bool killedEarly) { Die(); }
+    public void HandleDestruction() { Die(); }
+    public void HandleHitEffectsTileMap() { }
+    public void HandleHitEffectsEnemy() { }
+    public void HandleHitEffectsObject() { }
+    public void OnDestroy() { }
+#endif
 }
 public partial class PassiveReflectItem
 {
@@ -215,6 +276,12 @@ public sealed class AIBulletBank
     // 形参名要与产品 postfix 的命名注入一致（Harmony 按名字绑定 "bulletName"；#248 F13 a2）。
     public GameObject CreateProjectileFromBank(Vector2 a, float b, string bulletName, string d, bool e, bool f, bool g)
     { return new GameObject(); }
+    public void BulletSpawnedHandler(object bullet) { }
+}
+public partial class Gun
+{
+    public void ShootSingleProjectile() { }
+    public void BeginFiringBeam() { }
 }
 public sealed class CartTurretController
 {
@@ -225,6 +292,30 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const byte RoomChallengeProjectileKind = 16;
+        private readonly Dictionary<Projectile, object> firedShotSources = new Dictionary<Projectile, object>();
+        private readonly Dictionary<BulletScriptSource, object> enemyScriptOwners = new Dictionary<BulletScriptSource, object>();
+        private readonly HashSet<int> meduziBankCaptureLogs = new HashSet<int>();
+        private sealed class GunSoulFrame { public int phase; }
+        private sealed class GunSoulPlan { public bool worldStarted; public GunSoulFrame frame = new GunSoulFrame(); }
+        private GunSoulPlan gunSoulReset;
+        private void InstallProjectileDestroyAudioHooks(Harmony harmony) { }
+        private void InstallMeleeBlankHooks(Harmony harmony) { }
+        private void InstallNativeCombatOwnerHooks(Harmony harmony) { }
+        private void InstallMeduziProjectileHooks(Harmony harmony) { }
+        private static void ForgetShadowProjectile(Projectile projectile) { }
+        private void ClearProjectileDestroyAudio() { }
+        private void ClearRemoteProjectilePresentation() { }
+        private void ClearMeduziProjectileVisuals() { }
+        private void RetireMeduziArc(uint id, Projectile projectile) { }
+        private void ForgetMeduziProjectileVisual(uint id) { }
+        private void ApplyMeduziProjectileVisual(uint id, Projectile projectile) { }
+        private void CaptureMeduziProjectileVisual(uint id, Projectile projectile) { }
+        private void TickMeduziProjectileVisuals() { }
+        private void TickRemoteProjectilePresentation(Projectile projectile, float delta) { }
+        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects, bool nativeDestruction = false) { }
+        private void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile state, byte effects) { }
+        private void AbandonPreparedProjectile(NetworkProjectile state, bool terminal) { }
         private static EtgMultiplayerPlugin Instance;
         private bool hosting = true, IsClient, sessionStarted = true;
         private uint sessionEpoch = 1, binding = 7;
@@ -245,7 +336,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks =
             new Dictionary<AIShooter, Action<Projectile>>();
         private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
-        private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>(), localProjectileContacts = new HashSet<uint>();
+        private sealed class ShadowPeerRig { public PlayerController pc; }
+        private readonly Dictionary<int, ShadowPeerRig> shadowPeers = new Dictionary<int, ShadowPeerRig>();
+        private static readonly HashSet<PlayerController> shadowPlayerSet = new HashSet<PlayerController>();
+        private static int shadowActionDepth;
+        private static void NeutralizeShadowProjectile(Projectile projectile) { projectile.baseData.damage = 0f; }
+        private HashSet<uint> removedProjectileIds = new HashSet<uint>();
+        private readonly HashSet<uint> localProjectileContacts = new HashSet<uint>();
         private readonly Dictionary<uint, object> pendingProjectileContacts = new Dictionary<uint, object>();
         private readonly Dictionary<int, object> enemyBulletTemplates = new Dictionary<int, object>();
         private readonly Dictionary<int, object> enemyBulletTemplateUse = new Dictionary<int, object>();
@@ -276,6 +373,7 @@ namespace EtgMultiplayer
         }
         private bool BroadcastWorldPacket(byte[] bytes)
         {
+            bytes = (byte[])bytes.Clone();
             if (bytes[4] == MsgProjectileRemove) removedPackets.Add(bytes);
             else
             {
@@ -299,6 +397,17 @@ namespace EtgMultiplayer
         // 名字必须唯一且签名与产品当前一致，否则 GetMethod 抛 AmbiguousMatch/null（Hook 安装即失败）。
         public static void CartTurretUpdatePostfix(CartTurretController __instance) { }
         public static void EnemyBankProjectileCreated(AIBulletBank __instance, string bulletName, GameObject __result) { }
+        public static void MeduziBulletSpawned() { }
+        public static void EnemyBulletScriptInitializing() { }
+        public static void EnemyBulletScriptDestroyed() { }
+        public static void ObserveRemoteProjectileAirDeath() { }
+        public static void ObserveRemoteProjectileDestruction() { }
+        public static void ObserveRemoteProjectileExplosion() { }
+        public static void ObserveRemoteProjectileTileImpact() { }
+        public static void ObserveRemoteProjectileEnemyImpact() { }
+        public static void ObserveRemoteProjectileObjectImpact() { }
+        public static IEnumerable<CodeInstruction> ObserveGunShotModule(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        public static void OnWatchedProjectileDestroying() { }
         public static void ProjectileTrapFirePrefix(out bool __state) { __state = false; }
         public static void ProjectileTrapFirePostfix(bool __state) { }
         public static void SpawnProjectileCapturePostfix(GameObject __0, GameObject __result) { }

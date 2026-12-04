@@ -63,6 +63,12 @@ namespace EtgMultiplayer
             if (!plugin.PublishSellPickup(sale)) return;
             plugin.sellPickupPresentations.Add(sale.id, sale);
             DetachPickupInteraction(targetItem);
+            if (entry.hiddenDropRenderers != null)
+            {
+                foreach (Renderer renderer in entry.hiddenDropRenderers)
+                    if (renderer != null) renderer.enabled = true;
+                entry.hiddenDropRenderers = null;
+            }
             (entry.debris != null ? entry.debris.gameObject : targetItem.gameObject).SetActive(true);
         }
 

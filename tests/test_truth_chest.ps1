@@ -199,7 +199,7 @@ try {
         'PendingHostRequestCapacity', 'PendingHostRequestPerConnection', 'HostEnvironmentRequestsPerFrame',
         'environmentRequestsDeferred', 'environmentRequestDuplicates', 'environmentAcksSent', 'environmentQueueRejects',
         'environmentTerminalAtAdmission', 'environmentRequestsStale', 'MsgEnvironmentAck',
-        'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy',
+        'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy', 'EnvironmentLedgerRetryable',
         'environmentReplaysThisFrame', 'environmentReplaysDeferred', 'pendingEnvironmentReplays',
         'pendingEnvironmentReplayAt', 'pendingEnvironmentReplayEpoch', 'pendingEnvironmentReplayFloor',
         'pendingEnvironmentReplayDeferredAt', 'environmentReplaysStale', 'EnvironmentReplayRetrySeconds',
@@ -212,7 +212,8 @@ try {
         'ClearPendingEnvironmentRequestsForObject', 'EnvironmentRequestWait', 'EnvironmentRequestResend',
         'EnvironmentRequestExpire', 'ClassifyEnvironmentRequest', 'TickEnvironmentRequests',
         'PublishEnvironmentState', 'HandleEnvironmentState', 'TryReplayEnvironmentState', 'TryReplayChestOpen',
-        'ChestOpenPostfix', 'OpenChestForClient',
+        'ChestOpenPostfix', 'OpenChestForClient', 'ChestKeyInteractPrefix', 'ChestKeyEscrow', 'chestKeyEscrows',
+        'ChestRequestConnectionReady', 'SettleChestKey', 'HasChestKeyEscrow', 'CancelUnsentChestKeys', 'RefundChestKeyEscrows',
         'TryReplayMajorHitPoints', 'EnvironmentReplayAllowed', 'DeferEnvironmentReplay', 'EnvironmentReplayEpisodeExhausted',
         'EnvironmentReplayEpisodeClear', 'ClearPendingEnvironmentReplay', 'DrainEnvironmentReplays'
     )
@@ -226,21 +227,25 @@ try {
     $constants = Extract-Members 'src/EtgMultiplayerMod.cs' @('Magic', 'MaxPeers')
     $environmentTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product $environmentPath))
     $tick = @($environmentTree.GetRoot().DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickEnvironment'
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickEnvironmentConvergence'
     })
     if ($tick.Count -ne 1) { throw 'TICK_NOT_UNIQUE' }
-    $repeat = @($tick[0].Body.Statements | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForEachStatementSyntax] -and
-        $_.Expression.ToString() -ceq 'environmentStates.Values'
+    $repeat = @($tick[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        $_.Condition.ToString().Contains('state.lastStatus == EnvironmentTruthChestUnsealed')
     })
     if ($repeat.Count -ne 1) { throw 'REPEAT_STATEMENT_NOT_UNIQUE' }
-    $report.members.Add([pscustomobject]@{file=$environmentPath; member='TickEnvironment terminal foreach only';
+    $report.members.Add([pscustomobject]@{file=$environmentPath; member='TickEnvironmentConvergence terminal predicate only';
         line=$environmentTree.GetLineSpan($repeat[0].Span).StartLinePosition.Line + 1})
     $imports = 'using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using Dungeonator; using HarmonyLib; using UnityEngine;'
     $environment += "`n" + (Extract-Members $environmentPath @('ClientRecoveryEnvironmentHeld'))
+    $clear = Extract-Members $environmentPath @('ClearEnvironmentState')
+    $clearStatements = [regex]::Matches($clear, '(?m)^\s*(?:RefundChestKeyEscrows\(\)|pendingEnvironment(?:Requests|Sends)\.Clear\(\));')
+    if ($clearStatements.Count -ne 3) { throw 'Missing chest-key world cleanup statements' }
+    $environment += "`nprivate void FxResetChestRequests() { $($clearStatements.Value -join "`n") }"
     $product = $imports + "`nnamespace EtgMultiplayer { public static class WireProtocol { $wire } public partial class EtgMultiplayerPlugin {`n" +
         ($environment, $revival, $carry, $column, $identity, $constants -join "`n") +
-        "`nprivate void FxRepeatEnvironmentStates() { $($repeat[0].ToString()) } } }"
+        "`nprivate void FxRepeatEnvironmentStates() { foreach (EnvironmentState state in environmentStates.Values) { float interval = 5f; bool activeFuseRepublish = false; $($repeat[0].ToString()) } } } }"
     $truth = Read-Product 'src/EtgMultiplayerTruthChest.cs'
     $attribute = '[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]'
     $action = Native-Node $nativeFiles[0] 'OpenTruthChest' -Class
@@ -265,7 +270,15 @@ try {
             @{name='no-repeat'; unit='product'; before='|| state.lastStatus == EnvironmentTruthChestUnsealed';
                 after=''; expected='periodic snapshot retains unseal after lost state'},
             @{name='opened-with-lock'; unit='product'; before='ApplyTruthChestUnseal(chest);';
-                after='GC.KeepAlive(chest);'; expected='Opened arriving first clears truth lock without native loot'}
+                after='GC.KeepAlive(chest);'; expected='Opened arriving first clears truth lock without native loot'},
+            @{name='chest-native-unlock'; unit='product'; before="else payer.KeyBullets--;`n            return false;";
+                after="else payer.KeyBullets--;`n            return true;"; expected='paid interaction cannot call native Unlock'},
+            @{name='chest-clear-on-open'; unit='product'; before='&& !HasChestKeyEscrow(request.Key)';
+                after=''; expected='Opened before ACK keeps sent escrow'},
+            @{name='chest-no-refund'; unit='product'; before='if (status != EnvironmentAckApplied) escrow.Refund();';
+                after='if (status != EnvironmentAckApplied) GC.KeepAlive(status);'; expected='Terminal restores exactly one normal key'},
+            @{name='chest-oversubscribe'; unit='product'; before='plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity';
+                after='false'; expected='full queue cannot debit a key'}
         )
         if ($PositiveOnly) { $mutations = @() }
         foreach ($mutation in $mutations) {

@@ -5,6 +5,7 @@ namespace UnityEngine
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    public struct Vector2 { }
     internal static class Time { public static float unscaledTime; }
     internal static class Resources
     {
@@ -54,6 +55,8 @@ namespace EtgMultiplayer
         public bool active;
         public T GetComponent<T>() where T : class { return null; }
 #if SCENE_REQUEST_CACHE
+        public static GameObject Rooms, Doors;
+        public static GameObject Find(string name) { return name == "_Rooms" ? Rooms : Doors; }
         public void GetComponentsInChildren(bool includeInactive, List<MonoBehaviour> components)
         {
             components.Clear();
@@ -205,6 +208,7 @@ namespace EtgMultiplayer
         private static RoomHandler RemoteRoomAt(Peer peer, Dungeon dungeon) { return peer.hasPos ? peer.room : null; }
         private static RoomHandler ResolveHiddenFloorRoom(Component obj, Dungeon dungeon) { return obj.room; }
 #if HOT_PATHS
+        private readonly Dictionary<RoomHandler, byte> remoteEntryDoorRevisions = new Dictionary<RoomHandler, byte>();
         private bool IsSlotConnectedInRoom(int slot, RoomHandler room, Dungeon dungeon)
         {
             Peer peer;
@@ -355,6 +359,25 @@ namespace EtgMultiplayer
             Check(p.HellInputs.Length == 0 && p.SecretInputs.Length == 0 && p.Drop(handle) == 1, "clear releases snapshots, cold drop rebuilds floor");
             Check(p.TickAt(109f) == 0 && p.TickAt(110f) == 0, "explicit reset has already been rebuilt by the drop");
             Console.WriteLine("PASS scene discovery: 1 cold, 0 steady/long gap/rejoin, 1 per room-count/floor/reset change; sell cold/hit/miss = 1/0/1");
+            var extraScene = new Scene { valid = true };
+            GameObject.Rooms = new GameObject { scene = extraScene };
+            var extraSell = new SellCellController();
+            extraSell.gameObject.scene = extraScene;
+            var foreignSell = new SellCellController();
+            Resources.Loaded.Add(extraSell);
+            Resources.Loaded.Add(foreignSell);
+            var cache = new HiddenFloorSceneCache();
+            cache.RefreshIfNeeded(gm.Dungeon, 1, 200f, true);
+            Check(cache.SellCells.Contains(extraSell) && !cache.SellCells.Contains(foreignSell), "include sleeping additive object but not unrelated scene");
+            GameObject.Doors = GameObject.Rooms;
+            GameObject.Rooms = gm.Dungeon.gameObject;
+            cache.RefreshIfNeeded(gm.Dungeon, 1, 203f, true);
+            Check(cache.SellCells.Contains(extraSell), "doors scene fallback");
+            int walks = Scene.Walks;
+            GameObject.Doors = GameObject.Rooms;
+            cache.RefreshIfNeeded(gm.Dungeon, 1, 206f, true);
+            Check(Scene.Walks == walks + 1 && !cache.SellCells.Contains(extraSell), "same scene once, retired additive scene gone");
+            GameObject.Rooms = GameObject.Doors = null;
 #else
             Check(p.TickAt(107f) == 9 && p.TickAt(108f) == 0, "floor change refreshes once even with unchanged room count");
             p.ClearMasteryAndHiddenFloorState();
@@ -436,7 +459,7 @@ namespace EtgMultiplayer
         }
 
 #if HOT_PATHS
-        public static void RunHotPathsFixture(bool previous)
+        public static void RunHotPathsFixture(bool previous, bool remoteSeals)
         {
             var plugin = new EtgMultiplayerPlugin();
             var dungeon = new Dungeon();
@@ -501,6 +524,28 @@ namespace EtgMultiplayer
             Check(plugin.remoteYellowChamberCharmed.Count == 0 && !oldFloor.Erased, "floor change drops yellow tracking without consume");
 
             bossRoom.Enemies.Add(boss);
+            if (remoteSeals)
+            {
+                remote.room = unsealedRoom;
+                plugin.remoteEntryDoorRevisions[unsealedRoom] = 2;
+                plugin.TickBossFlawlessTracking(dungeon);
+                Check(!plugin.bossFlawlessRooms.ContainsKey(unsealedRoom), "even remote revision does not start boss tracking");
+                plugin.remoteEntryDoorRevisions[unsealedRoom] = 3;
+                plugin.TickBossFlawlessTracking(dungeon);
+                BossFlawlessRoomState remoteState;
+                Check(plugin.bossFlawlessRooms.TryGetValue(unsealedRoom, out remoteState)
+                    && remoteState.participated[1] && remoteState.baseArmor[1] == remote.armor && !remoteState.damaged[1],
+                    "odd remote seal tracks client-only boss participation");
+                remote.armor++;
+                plugin.TickBossFlawlessTracking(dungeon);
+                Check(remoteState.damaged[1], "damage in client-only boss fight loses mastery eligibility");
+                int queries = unsealedRoom.ReusedQueries;
+                plugin.remoteEntryDoorRevisions[unsealedRoom] = 4;
+                plugin.TickBossFlawlessTracking(dungeon);
+                Check(unsealedRoom.ReusedQueries == queries, "even release stops remote-only boss scanning");
+                plugin.remoteEntryDoorRevisions[unsealedRoom] = 5;
+                Console.WriteLine("PASS odd remote seal tracks mastery damage and even revision releases it");
+            }
             plugin.remoteYellowChamberCharmed.Add(1, new AIActor { ParentRoom = bossRoom });
             const int ticks = 4096;
             for (int tick = 0; tick < ticks; tick++)

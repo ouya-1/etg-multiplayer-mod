@@ -103,14 +103,19 @@ namespace EtgMultiplayer
         private void CompleteNpcPersonalVariant(uint transaction, byte status) { throw Outside(); }
         private void HandleCursePotRequest(byte[] packet, Peer peer) { throw Outside(); }
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw Outside(); }
-        private void ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw Outside(); }
+        private byte ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw Outside(); }
         private static bool IsEnvironmentDirection(byte direction) { return direction < 4; }
         private byte ApplyTruthChestRequest(int id) { throw Outside(); }
         private byte ApplyFireplaceRequest(byte[] packet, int slot, bool wait) { throw Outside(); }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw Outside(); }
         private byte ApplyTorchRequest(TorchEvent value) { throw Outside(); }
         private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent value) { throw Outside(); }
-        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw Outside(); }
+        private byte ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw Outside(); }
+        private const byte EnvironmentLedgerRetryable = 5;
+        private void SettleChestKey(uint txn, byte status) { }
+        private void CancelUnsentChestKeys(float now) { }
+        private readonly Dictionary<uint, int> chestKeyEscrows = new Dictionary<uint, int>();
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
         private static Exception Outside() { return new NotSupportedException("Unrelated Environment branch entered"); }
         private void EnvironmentLogThrottled(string key, string message) { }
         private void ProfileRetry() { }

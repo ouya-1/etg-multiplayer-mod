@@ -121,6 +121,8 @@ try {
     foreach ($file in @('EtgMultiplayerNpcShopRecovery.cs','NpcTradeLedger.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerBelloReactionWire.cs')) {
         Copy-Item -LiteralPath (Join-Path $source "src/$file") -Destination $scratch
     }
+    . (Join-Path $PSScriptRoot 'RecoveryScenesFixture.ps1')
+    [IO.File]::WriteAllText((Join-Path $scratch 'RecoveryScenes.cs'), (Read-RecoveryScenesFixture $source))
     $nativeMembers = [ordered]@{
         'BaseShopController' = @('@shape','Start','HandleDelayedFoyerInitialization','Update','OnDestroy','NotifyFailedPurchase','PurchaseItem',
             'NotifyStealSucceeded','NotifyStealFailed','AttemptToSteal','ConfigureOnPlacement','GetRandomLockedPaydayItem','HandleEnter',

@@ -61,8 +61,10 @@ $continuationText = [IO.File]::ReadAllText((Join-Path $srcDir 'EtgMultiplayerHos
 if ($continuationText -notmatch 'RecordPersonalSlotEquipmentText\(pair\.Key') { throw 'MISSING_CONTINUATION_SEEN_SEED' }
 Write-Output 'PASS source-wiring-contracts'
 
-$tempOut = Join-Path ([IO.Path]::GetTempPath()) ('etgm-dedup-' + [guid]::NewGuid().ToString('N'))
+$tempRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path.TrimEnd('\')
+$tempOut = Join-Path $tempRoot ('etgm-dedup-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $tempOut
+$owner = (Get-Acl -LiteralPath $tempOut).Owner
 try {
     $sb = [Text.StringBuilder]::new("using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
     foreach ($name in @('personalRewardRolls', 'personalSlotSeenPickups', 'CollectPersonalSlotOwnedIds', 'RollPersonalRewardState', 'RollPersonalRewardIdForTest', 'RolledForAnySlot', 'RollRewardPickupId')) {
@@ -77,7 +79,7 @@ try {
     [IO.File]::WriteAllText($projPath, $sb.ToString(), [Text.UTF8Encoding]::new($false))
 
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    $out = @(& $compiler /nologo /noconfig /utf8output /langversion:5 /debug- /target:exe "/out:$exePath" /reference:System.dll /reference:System.Core.dll $projPath $rulesPath $fixturePath 2>&1 | ForEach-Object { "$_" })
+    $out = @(& $compiler /nologo /noconfig /utf8output /langversion:5 /debug- /target:exe "/out:$exePath" /reference:System.dll /reference:System.Core.dll $projPath $rulesPath $fixturePath (Join-Path $PSScriptRoot 'PersonalLootFixtureContent.cs') 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) {
         $out | ForEach-Object { Write-Output $_ }
         throw 'DEDUP_TEST_COMPILE_FAILED'
@@ -88,5 +90,21 @@ try {
         throw 'DEDUP_TESTS_FAILED'
     }
 } finally {
-    if (Test-Path -LiteralPath $tempOut) { Remove-Item -LiteralPath $tempOut -Recurse -Force }
+    $resolved = (Resolve-Path -LiteralPath $tempOut).Path
+    if ($resolved -ne $tempOut -or [IO.Path]::GetDirectoryName($resolved) -ne $tempRoot) { throw 'OUTPUT_ESCAPES_TEMP' }
+    $cursor = $resolved
+    while ($cursor) {
+        if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'OUTPUT_REPARSE_ANCESTOR' }
+        $cursor = [IO.Path]::GetDirectoryName($cursor)
+    }
+    if ((Get-Acl -LiteralPath $resolved).Owner -cne $owner) { throw 'OUTPUT_OWNER_CHANGED' }
+    if (@(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and
+        $_.CommandLine.IndexOf($resolved, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
+    foreach ($file in @('projection.cs', 'PersonalLootDedupTests.exe')) {
+        $path = Join-Path $resolved $file
+        if (Test-Path -LiteralPath $path) {
+            if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'GENERATED_REPARSE' }
+            Remove-Item -LiteralPath $path -Force
+        }
+    }
 }

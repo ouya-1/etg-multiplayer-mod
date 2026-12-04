@@ -94,6 +94,10 @@ namespace EtgMultiplayer
         private readonly List<NetworkProjectile> scratchRemoteProjectileStates = new List<NetworkProjectile>();
         private readonly List<NetworkProjectile> scratchSingleHostProjectile = new List<NetworkProjectile>(1);
         private readonly List<Rigidbody2D> scratchProjectileRigidbodies = new List<Rigidbody2D>();
+        private readonly List<MonoBehaviour> scratchProjectileBehaviours = new List<MonoBehaviour>();
+        private readonly List<Renderer> scratchProjectileRenderers = new List<Renderer>();
+        private readonly List<Collider> scratchProjectileColliders = new List<Collider>();
+        private readonly Stack<PreparedHideState> preparedHidePool = new Stack<PreparedHideState>();
         private readonly byte[][] projectileChunks = new byte[MaxProjectileSnapshotRecords + 1][];
         private readonly byte[][] packedProjectileChunks = new byte[(ProjectileHeaderSize + MaxProjectileSnapshotRecords * ProjectileRecordSize) / 4 + 1][];
         private readonly byte[] projectileRemovePacket = new byte[12];
@@ -194,12 +198,9 @@ namespace EtgMultiplayer
         private sealed class PreparedHideState
         {
             public Projectile projectile;
-            public Renderer[] renderers;
-            public bool[] rendererEnabled;
-            public Collider[] colliders;
-            public bool[] colliderEnabled;
-            public Rigidbody2D[] bodies;
-            public bool[] bodySimulated;
+            public readonly List<Renderer> renderers = new List<Renderer>();
+            public readonly List<Collider> colliders = new List<Collider>();
+            public readonly List<Rigidbody2D> bodies = new List<Rigidbody2D>();
             public bool projectileEnabled;
             public bool rigidbodyEnabled;
         }
@@ -1105,7 +1106,7 @@ namespace EtgMultiplayer
             if (Instance == null) return;
             Instance.firedShotSources.Remove(__instance);
             Instance.RetireProjectileReflectionLease(__instance);
-            Instance.RetireHostProjectileReflection(__instance);
+            Instance.RetireHostProjectileReflection(__instance, false);
             // The pool may already have moved this object to its next spawn.
             Instance.ForgetLocalPlayerShot(__instance, false);
             Instance.ForgetReusedPlayerMeshes(__instance);
@@ -1214,6 +1215,7 @@ namespace EtgMultiplayer
             state.template = template;
             state.module = module;
             state.variant = variant;
+            if (ProjectileReflectionAgunimNative.IsReflectable(projectile)) projectile.IsReflectedBySword = true;
             hostProjectiles[state.id] = state;
             hostProjectileIds[projectile] = state.id;
             WatchProjectile(projectile);
@@ -1252,7 +1254,7 @@ namespace EtgMultiplayer
             if (!watchedProjectiles.Remove(projectile)) return;
             projectile.OnDestruction -= OnNetworkProjectileDestroyed;
             ForgetShadowProjectile(projectile);
-            RetireHostProjectileReflection(projectile);
+            RetireHostProjectileReflection(projectile, false);
             ForgetLocalPlayerShot(projectile);
             uint preparedId;
             if (preparedProjectileIds.TryGetValue(projectile, out preparedId))
@@ -2573,8 +2575,9 @@ namespace EtgMultiplayer
                 if (auditNoReplicaProjectile) projectile.enabled = false;
                 if (auditNoReplicaRender)
                 {
-                    Renderer[] replicaRenderers = go.GetComponentsInChildren<Renderer>(true);
-                    for (int i = 0; i < replicaRenderers.Length; i++) replicaRenderers[i].enabled = false;
+                    go.GetComponentsInChildren<Renderer>(true, scratchProjectileRenderers);
+                    for (int i = 0; i < scratchProjectileRenderers.Count; i++) scratchProjectileRenderers[i].enabled = false;
+                    scratchProjectileRenderers.Clear();
                 }
                 if ((auditNoReplicaProjectile || auditNoReplicaAnimator || auditNoReplicaRender
                     || auditNoReplicaRigidbody) && !auditLogged)
@@ -2588,19 +2591,23 @@ namespace EtgMultiplayer
                 // g179: record exactly the components this replica turns off, so the retire
                 // path can restore only those.  A component the prefab ships disabled is
                 // skipped and never listed, so a parked object keeps the shape it was
-                // borrowed in instead of having every disabled component switched on.  The
-                // enumeration array from GetComponentsInChildren is reused, not re-allocated.
+                // borrowed in instead of having every disabled component switched on.
                 List<MonoBehaviour> disabled = BeginDisabledComponentTracking(projectile);
-                foreach (MonoBehaviour behavior in go.GetComponentsInChildren<MonoBehaviour>(true))
+                go.GetComponentsInChildren<MonoBehaviour>(true, scratchProjectileBehaviours);
+                for (int index = 0; index < scratchProjectileBehaviours.Count; index++)
+                {
+                    MonoBehaviour behavior = scratchProjectileBehaviours[index];
                     if (!(behavior is Projectile) && !(behavior is SpeculativeRigidbody)
                         && !(behavior is tk2dBaseSprite) && behavior.enabled)
                     {
                         behavior.enabled = false;
                         if (disabled != null) disabled.Add(behavior);
                     }
+                }
                 if (auditNoReplicaAnimator)
-                    foreach (MonoBehaviour behavior in go.GetComponentsInChildren<MonoBehaviour>(true))
-                        if (behavior is tk2dSpriteAnimator) behavior.enabled = false;
+                    for (int index = 0; index < scratchProjectileBehaviours.Count; index++)
+                        if (scratchProjectileBehaviours[index] is tk2dSpriteAnimator) scratchProjectileBehaviours[index].enabled = false;
+                scratchProjectileBehaviours.Clear();
                 if (!staged) StartRemoteProjectilePresentation(projectile);
                 if (staged)
                 {
@@ -2619,8 +2626,9 @@ namespace EtgMultiplayer
                 if (auditNoReplicaRigidbody)
                 {
                     projectile.specRigidbody.enabled = false;
-                    Collider[] replicaColliders = go.GetComponentsInChildren<Collider>(true);
-                    for (int i = 0; i < replicaColliders.Length; i++) replicaColliders[i].enabled = false;
+                    go.GetComponentsInChildren<Collider>(true, scratchProjectileColliders);
+                    for (int i = 0; i < scratchProjectileColliders.Count; i++) scratchProjectileColliders[i].enabled = false;
+                    scratchProjectileColliders.Clear();
                 }
                 projectile.specRigidbody.Velocity = visualOnlyReplicas ? Vector2.zero : initialVelocity;
                 state.committedFrame = Time.frameCount;
@@ -2740,7 +2748,8 @@ namespace EtgMultiplayer
             if (projectile == null) return;
             bool primed = state.visualPrimed;
             if (!primed || ((state.flags ^ state.appliedFlags) & 0x40) != 0)
-                projectile.IsReflectedBySword = (state.flags & 0x40) != 0;
+                projectile.IsReflectedBySword = (state.flags & 0x40) != 0
+                    || ProjectileReflectionAgunimNative.IsReflectable(projectile);
             if (!primed || state.appliedDamage != state.damage)
             {
                 projectile.baseData.damage = state.damage;
@@ -3557,6 +3566,7 @@ namespace EtgMultiplayer
             if (hide != null) projectile.enabled = hide.projectileEnabled;
             else projectile.enabled = true;
             preparedHideStates.Remove(id);
+            ReturnPreparedHideState(hide);
             preparedProjectiles.Remove(id);
             preparedProjectileIds.Remove(projectile);
             // #266 F1：提交成功必须记账；漏调 NoteCommitted ⇒ group.Committed 恒 0 ⇒ 组永不 finish。
@@ -3579,81 +3589,74 @@ namespace EtgMultiplayer
         // F4：准备期额外隐藏（只记录本端关掉的项）；g179 tracked 列表保持独立。
         private void ApplyPreparedHide(NetworkProjectile state, Projectile projectile, GameObject go)
         {
-            PreparedHideState hide = new PreparedHideState();
+            PreparedHideState hide = preparedHidePool.Count > 0 ? preparedHidePool.Pop() : new PreparedHideState();
             hide.projectile = projectile;
             hide.projectileEnabled = projectile.enabled;
-            Renderer[] allRenderers = go.GetComponentsInChildren<Renderer>(true);
-            int rendererCount = 0;
-            for (int i = 0; i < allRenderers.Length; i++) if (allRenderers[i].enabled) rendererCount++;
-            hide.renderers = new Renderer[rendererCount];
-            hide.rendererEnabled = new bool[rendererCount];
-            int rendererIndex = 0;
-            for (int i = 0; i < allRenderers.Length; i++)
+            hide.rigidbodyEnabled = projectile.specRigidbody != null && projectile.specRigidbody.enabled;
+            preparedHideStates[state.id] = hide;
+            go.GetComponentsInChildren<Renderer>(true, scratchProjectileRenderers);
+            for (int i = 0; i < scratchProjectileRenderers.Count; i++)
             {
-                if (!allRenderers[i].enabled) continue;
-                hide.renderers[rendererIndex] = allRenderers[i];
-                hide.rendererEnabled[rendererIndex] = true;
-                allRenderers[i].enabled = false;
-                rendererIndex++;
+                Renderer renderer = scratchProjectileRenderers[i];
+                if (!renderer.enabled) continue;
+                hide.renderers.Add(renderer);
+                renderer.enabled = false;
             }
-            Collider[] allColliders = go.GetComponentsInChildren<Collider>(true);
-            int colliderCount = 0;
-            for (int i = 0; i < allColliders.Length; i++) if (allColliders[i].enabled) colliderCount++;
-            hide.colliders = new Collider[colliderCount];
-            hide.colliderEnabled = new bool[colliderCount];
-            int colliderIndex = 0;
-            for (int i = 0; i < allColliders.Length; i++)
+            scratchProjectileRenderers.Clear();
+            go.GetComponentsInChildren<Collider>(true, scratchProjectileColliders);
+            for (int i = 0; i < scratchProjectileColliders.Count; i++)
             {
-                if (!allColliders[i].enabled) continue;
-                hide.colliders[colliderIndex] = allColliders[i];
-                hide.colliderEnabled[colliderIndex] = true;
-                allColliders[i].enabled = false;
-                colliderIndex++;
+                Collider collider = scratchProjectileColliders[i];
+                if (!collider.enabled) continue;
+                hide.colliders.Add(collider);
+                collider.enabled = false;
             }
-            Rigidbody2D[] allBodies = go.GetComponentsInChildren<Rigidbody2D>(true);
-            int bodyCount = 0;
-            for (int i = 0; i < allBodies.Length; i++) if (allBodies[i].simulated) bodyCount++;
-            hide.bodies = new Rigidbody2D[bodyCount];
-            hide.bodySimulated = new bool[bodyCount];
-            int bodyIndex = 0;
-            for (int i = 0; i < allBodies.Length; i++)
+            scratchProjectileColliders.Clear();
+            go.GetComponentsInChildren<Rigidbody2D>(true, scratchProjectileRigidbodies);
+            for (int i = 0; i < scratchProjectileRigidbodies.Count; i++)
             {
-                if (!allBodies[i].simulated) continue;
-                hide.bodies[bodyIndex] = allBodies[i];
-                hide.bodySimulated[bodyIndex] = true;
-                allBodies[i].simulated = false;
-                bodyIndex++;
+                Rigidbody2D body = scratchProjectileRigidbodies[i];
+                if (!body.simulated) continue;
+                hide.bodies.Add(body);
+                body.simulated = false;
             }
+            scratchProjectileRigidbodies.Clear();
             if (projectile.specRigidbody != null)
             {
-                hide.rigidbodyEnabled = projectile.specRigidbody.enabled;
                 projectile.specRigidbody.enabled = false;
                 projectile.specRigidbody.Velocity = Vector2.zero;
             }
             projectile.collidesWithPlayer = false;
             projectile.UpdateCollisionMask();
             projectile.enabled = false;
-            preparedHideStates[state.id] = hide;
         }
 
         private void RestorePreparedHideColliders(PreparedHideState hide)
         {
             if (hide == null) return;
-            if (hide.colliders != null)
-                for (int i = 0; i < hide.colliders.Length; i++)
-                    if (hide.colliderEnabled[i] && hide.colliders[i] != null) hide.colliders[i].enabled = true;
-            if (hide.bodies != null)
-                for (int i = 0; i < hide.bodies.Length; i++)
-                    if (hide.bodySimulated[i] && hide.bodies[i] != null) hide.bodies[i].simulated = true;
+            for (int i = 0; i < hide.colliders.Count; i++)
+                if (hide.colliders[i] != null) hide.colliders[i].enabled = true;
+            for (int i = 0; i < hide.bodies.Count; i++)
+                if (hide.bodies[i] != null) hide.bodies[i].simulated = true;
             if (hide.projectile != null && hide.projectile.specRigidbody != null)
                 hide.projectile.specRigidbody.enabled = hide.rigidbodyEnabled;
         }
 
         private void RestorePreparedHideRenderers(PreparedHideState hide)
         {
-            if (hide == null || hide.renderers == null) return;
-            for (int i = 0; i < hide.renderers.Length; i++)
-                if (hide.rendererEnabled[i] && hide.renderers[i] != null) hide.renderers[i].enabled = true;
+            if (hide == null) return;
+            for (int i = 0; i < hide.renderers.Count; i++)
+                if (hide.renderers[i] != null) hide.renderers[i].enabled = true;
+        }
+
+        private void ReturnPreparedHideState(PreparedHideState hide)
+        {
+            if (hide == null) return;
+            hide.projectile = null;
+            hide.renderers.Clear();
+            hide.colliders.Clear();
+            hide.bodies.Clear();
+            preparedHidePool.Push(hide);
         }
 
         // abort/abandon：先恢复 F4 隐藏项，再 RestoreReusedComponentState（tracked 列表），最后归还池/销毁。
@@ -3666,6 +3669,7 @@ namespace EtgMultiplayer
             RestorePreparedHideColliders(hide);
             RestorePreparedHideRenderers(hide);
             hide.projectile.enabled = hide.projectileEnabled;
+            ReturnPreparedHideState(hide);
         }
 
         private void AbandonPreparedProjectile(NetworkProjectile state, bool destroy)

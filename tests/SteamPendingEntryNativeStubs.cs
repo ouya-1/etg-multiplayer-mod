@@ -78,6 +78,7 @@ namespace EtgMultiplayer
         private ulong steamSocketsAttemptHost, steamSocketsBoundHost;
         private PeerHandle steamSocketsBoundPeer;
         private double steamTimeoutGraceUntil;
+        private readonly Dictionary<PeerHandle, double> pendingInboundHandshakeAt = new Dictionary<PeerHandle, double>();
         private int steamOperation = -1;
         private float steamOperationDeadline;
         private CSteamID steamLobbyId;

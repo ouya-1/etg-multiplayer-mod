@@ -14,6 +14,7 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(PlacedBlockerConfigurable), "m_allOccupiedCells");
         private static readonly FieldInfo quarantineCellRoom =
             AccessTools.Field(typeof(OccupiedCells), "m_cachedRoom");
+        private static readonly List<PlacedBlockerConfigurable> quarantineBlockers = new List<PlacedBlockerConfigurable>();
 
         private void InstallNativeEnemyObstacleHooks(Harmony harmony)
         {
@@ -35,11 +36,10 @@ namespace EtgMultiplayer
         internal static void ReleaseNativeQuarantineObstacles(NativeEnemyQuarantine quarantine)
         {
             if (quarantine == null) return;
-            PlacedBlockerConfigurable[] blockers =
-                quarantine.GetComponentsInChildren<PlacedBlockerConfigurable>(true);
-            for (int i = 0; i < blockers.Length; i++)
+            quarantine.GetComponentsInChildren<PlacedBlockerConfigurable>(true, quarantineBlockers);
+            for (int i = 0; i < quarantineBlockers.Count; i++)
             {
-                PlacedBlockerConfigurable blocker = blockers[i];
+                PlacedBlockerConfigurable blocker = quarantineBlockers[i];
                 if (blocker == null) continue;
                 List<OccupiedCells> cells = (List<OccupiedCells>)quarantineBlockerCells.GetValue(blocker);
                 if (cells == null) continue;
@@ -54,6 +54,7 @@ namespace EtgMultiplayer
                 cells.Clear();
                 quarantineBlockerCells.SetValue(blocker, null);
             }
+            quarantineBlockers.Clear();
         }
     }
 }

@@ -53,6 +53,7 @@ $routes = Join-Path $OutputDirectory 'SpawnRoutes.cs'
     private readonly Queue<int> pendingClientRoomClearTerminals = new Queue<int>();
     private void NoteClientRoomClearTerminal(int id, bool silent) { }
     private void ApplyPendingClientRoomClearTerminal() { }
+    private void DrainPendingClientRoomClearTerminals() { pendingClientRoomClearTerminals.Clear(); }
 } }")
 $fullPaths = $fullFiles | ForEach-Object { Join-Path $source $_ }
 $out = Join-Path $OutputDirectory 'BulletKingPresentationTests.exe'

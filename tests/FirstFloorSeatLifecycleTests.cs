@@ -308,6 +308,8 @@ namespace EtgMultiplayer
         private void ResetLobbyReadiness() { lobbyReadinessResets++; }
         private void ClearPlayerShotState() { shotStateClears++; }
         private void ClearBossAssemblies() { }
+        private void HandleSteamClientPeerTimeout() { }
+        private void CloseHostPeer(PeerHandle handle, string reason) { }
         private void ClearPastScene() { }
         private void RetireActiveItemAnswersForRebind(int slot, Guid identity) { }
         private object gunSoulReset;

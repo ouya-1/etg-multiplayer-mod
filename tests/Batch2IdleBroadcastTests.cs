@@ -81,7 +81,12 @@ internal sealed class ProjectileModule
     internal sealed class ChargeProjectile { internal bool ReflectsIncomingBullets, MegaReflection; }
     internal List<ChargeProjectile> chargeProjectiles;
 }
-internal sealed class Mesh { internal int vertexCount = 20; internal Vector3[] vertices = new Vector3[20]; }
+internal sealed class Mesh
+{
+    internal int vertexCount = 20;
+    internal Vector3[] vertices = new Vector3[20];
+    internal void GetVertices(List<Vector3> values) { values.Clear(); values.AddRange(vertices); }
+}
 internal sealed class MeshRenderer { internal bool enabled = true; internal GameObject gameObject = new GameObject(); }
 internal sealed class ScarfAttachmentDoer { internal Mesh m_mesh = new Mesh(); internal MeshRenderer m_mr = new MeshRenderer(); }
 internal sealed class BlinkPassiveItem : PassiveItem { internal int PickupObjectId = 436; internal ScarfAttachmentDoer m_scarf = new ScarfAttachmentDoer(); }
