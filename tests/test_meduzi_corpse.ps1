@@ -44,12 +44,6 @@ if ($BaselineReplayRevision) {
 $death = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerDeathFx.cs') -Raw
 $projectiles = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerProjectiles.cs') -Raw
 $mod = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerMod.cs') -Raw
-$modTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mod)
-$discard = @($modTree.GetRoot().DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
-    $_.Condition.ToString() -ceq 'IsClient && replicaDiscardDeadlines.Count > 0'
-})
-if ($discard.Count -ne 1) { throw "REPLICA_DISCARD_BLOCK_COUNT: $($discard.Count)" }
 $members = @(Read-Members $boss 'EtgMultiplayerPlugin' @('ReplayMeduziDeathShow', 'ReplayMeduziDeathShowRoutine', 'RetireBossBody'))
 $members += Read-Members $death 'EtgMultiplayerPlugin' @('ClearDeathFx')
 $members += Read-Members $projectiles 'EtgMultiplayerPlugin' @('TryFindEnemyActor')
@@ -60,7 +54,7 @@ $arguments = if ($BaselineReplayRevision) { 'actor, controller, actor.gameObject
 $generated = "using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using System.Net; using UnityEngine; namespace EtgMultiplayer {" +
     "`npublic partial class EtgMultiplayerPlugin {`n" +
     ($members -join "`n") + "`nprivate void BeginMeduziForTest(AIActor actor, Component controller, ushort id) { retiringVisuals.Begin(actor.gameObject.GetInstanceID(), Time.unscaledTime); ReplayMeduziDeathShow($arguments); }" +
-    "`nprivate void TickReplicaDiscardForTest() {" + $discard[0].ToFullString() + "`n} } }"
+    "`nprivate void TickReplicaDiscardForTest() { TickReplicaDiscards(); } } }"
 $pedestal = Get-Content -LiteralPath (Join-Path $NativeRoot 'RewardPedestal.cs') -Raw
 $start = $pedestal.IndexOf('List<CollisionData> overlappingRigidbodies')
 $end = $pedestal.IndexOf('PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions', $start)
@@ -94,6 +88,7 @@ try {
         "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable") +
         @($scratch | Where-Object { $_.EndsWith('.cs') }) + @(
         (Join-Path $project 'src/EtgMultiplayerTransport.cs'),
+        (Join-Path $project 'src/EtgMultiplayerReplicaDiscard.cs'),
         (Join-Path $project 'src/EtgMultiplayerMeduziCorpse.cs'),
         (Join-Path $project 'src/EtgMultiplayerMeduziCorpseWire.cs'),
         (Join-Path $project 'src/EtgMultiplayerRetiring.cs'),

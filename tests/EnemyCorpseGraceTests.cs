@@ -94,6 +94,8 @@ namespace EtgMultiplayer
             replicaBodyResyncs, replicaDiscardFallbacks, enemyReplicasDiscarded;
         private EnemyState replayedState;
         private void TickReplicaBodyParts() { bodyPartTicks++; }
+        private void TickReplicaDiscards() { }
+        private void TickClientMimicSources() { }
         private void QueueEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor)
         {
             replayCalls++;

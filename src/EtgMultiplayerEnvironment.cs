@@ -4223,9 +4223,10 @@ namespace EtgMultiplayer
 
         private bool TryReplayChestMimicTransformed(int id, Vector2 position)
         {
+            if (completedMimicChestSources.Contains(id)) return true;
             if (IsChestCarrySourceTerminal(id)) return true;
             Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
-            if (chest == null) return true;
+            if (chest == null) return false;
             try
             {
                 if (chest.specRigidbody != null && chest.specRigidbody.PrimaryPixelCollider != null
@@ -4248,8 +4249,10 @@ namespace EtgMultiplayer
                 if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
                 chest.DeregisterChestOnMinimap();
                 UnityEngine.Object.Destroy(chest.gameObject);
+                completedMimicChestSources.Add(id);
+                completedMimicChestCells.Add(position.ToIntVector2(VectorConversions.Floor));
             }
-            catch (Exception) { }
+            catch (Exception) { return false; }
             return true;
         }
 
