@@ -176,6 +176,16 @@ namespace EtgMultiplayer
             publishedPickupIds.Add(entry.netId);
             if (entry.pedestalVariant != 0) { EnsurePedestalView(entry); return; }
             if (entry.pickup == null) return;
+            if (entry.hiddenDropRenderers != null)
+            {
+                entry.pickup.enabled = true;
+                Gun droppedGun = entry.pickup as Gun;
+                if (droppedGun != null) droppedGun.RegisterMinimapIcon();
+                foreach (Renderer renderer in entry.hiddenDropRenderers)
+                    if (renderer != null) renderer.enabled = true;
+                entry.hiddenDropRenderers = null;
+                entry.position = entry.pickup.transform.position;
+            }
             GameObject root = entry.debris != null ? entry.debris.gameObject : entry.pickup.gameObject;
             root.SetActive(true);
             AlignSharedPickup(entry);
