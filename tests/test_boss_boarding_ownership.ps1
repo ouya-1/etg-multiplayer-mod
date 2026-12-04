@@ -33,6 +33,13 @@ function Extract([string]$text) {
         if($matches.Count -ne 1){throw "Extraction mismatch: $name"}
         $parts+=$matches[0].Value
     }
+    if(($parts -join "`r`n") -match '\bheliWalkInPending') {
+        foreach($field in 'heliWalkInPendingId','heliWalkInPendingFrames') {
+            $value=[regex]::Match($text,"(?m)^        private int $field;")
+            if(-not $value.Success){throw "Missing field: $field"}
+            $parts+=$value.Value
+        }
+    }
     $gate=[regex]::Match($text,'(?ms)^        private sealed class BossAssembly\s*\{.*?^        \}')
     if(-not $gate.Success){throw 'Missing product BossAssembly'}
     $parts+=$gate.Value
