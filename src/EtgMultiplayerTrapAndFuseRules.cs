@@ -7,6 +7,7 @@ namespace EtgMultiplayer
         private const byte EnvironmentChestFuseLit = 9;
         private const byte EnvironmentChestFuseKilled = 10;
         private const byte EnvironmentChestFuseExploded = 11;
+        private const byte EnvironmentChestMimicTransformed = 12;
         internal const byte BrazierActionFlipNorth = 11;
         internal const byte BrazierActionFlipEast = 12;
         internal const byte BrazierActionFlipSouth = 13;

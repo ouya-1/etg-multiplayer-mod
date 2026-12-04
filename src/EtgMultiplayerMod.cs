@@ -3291,11 +3291,8 @@ namespace EtgMultiplayer
             uint spawnSampleSequence;
             bool haveSpawnSampleSequence = TryReadEnemyDefinitionSampleSequence(data, positionOffset,
                 out spawnSampleSequence);
-            RememberClientMimicDefinition(id, data, positionOffset, haveSpawnSampleSequence, spawnSampleSequence);
             if (IsEnemyTombstoned(id))
             {
-                if (haveSpawnSampleSequence && spawnSampleSequence == 0)
-                    ConsumeClientMimicTerminalSource(id);
                 pendingEnemySpawns.Remove(id);
                 if (pendingEnemySpawnAt.Remove(id)) NoteClientRoomClearTerminal(id, true);
                 return;
@@ -3303,11 +3300,6 @@ namespace EtgMultiplayer
             EnemyState existing;
             if (enemyStates.TryGetValue(id, out existing) && existing.actor != null)
             {
-                if (haveSpawnSampleSequence && spawnSampleSequence == 0)
-                {
-                    ResolveClientMimicBirth(id, existing.actor);
-                    if (existing.actor.IsMimicEnemy) RemoveClientMimicChestAt(existing.actor, id);
-                }
                 pendingEnemySpawns.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
                 pendingClientRoomClearBirths.Remove(id);
@@ -3573,10 +3565,6 @@ namespace EtgMultiplayer
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
             enemyStates[id] = st;
-            if (pendingClientMimicBirths.ContainsKey(id))
-                ResolveClientMimicBirth(id, st.actor);
-            else if (haveSpawnPosition && haveSpawnSampleSequence && spawnSampleSequence == 0)
-                RememberClientMimicSource(id, st.actor, spawnPosition);
             if (pendingDeathDescriptors.ContainsKey(id))
             {
                 st.replica.wireId = st.wireId;
@@ -3608,8 +3596,6 @@ namespace EtgMultiplayer
                 ApplyEnemyVisibility(st);
             }
             if (!st.clientTerminal) ConfigureEnemyHitCollider(st);
-            if (st.actor != null && st.actor.IsMimicEnemy)
-                RemoveClientMimicChestAt(st.actor, id);
             RestoreReplicaNativeVisuals(st);
             RestoreReplicaGlitchBeholsterVisuals(st);
             // #1: Always re-assert visibility after RestoreReplicaNativeVisuals (even when
@@ -5425,7 +5411,6 @@ namespace EtgMultiplayer
                 NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 RememberDeadEnemyGuid(id, spawnGuid);
                 pendingEnemySpawns.Remove(id);
-                ConsumeClientMimicTerminalSource(id);
                 pendingToadieEvents.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
                 pendingEnemyPoses.Remove(id);
@@ -5628,7 +5613,6 @@ namespace EtgMultiplayer
         {
             if (IsClient && corpseGraces.Count > 0) ExpireCorpseGraces();
             TickReplicaDiscards();
-            TickClientMimicSources();
             if (enemyStates.Count == 0) { TickReplicaBodyParts(); return; }
             enemyTickLog++;
             if (verboseLogs && enemyTickLog % 300 == 1)
@@ -6431,7 +6415,6 @@ namespace EtgMultiplayer
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
-            ClearClientMimicSources();
             ClearExitState();
             ClearMasteryAndHiddenFloorState();
             ClearRemoteTargets();
