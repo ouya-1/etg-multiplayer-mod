@@ -1410,6 +1410,7 @@ namespace EtgMultiplayer
                 }
                 return true;
             }
+            if (metaCoin != null) return true;
             if (!plugin.IsNetworkGroundPickup(__instance))
             {
                 if (plugin.IsClient && !__instance.IsBeingSold && __instance.transform != null

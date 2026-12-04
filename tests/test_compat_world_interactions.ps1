@@ -31,6 +31,7 @@ $parts = [ordered]@{
     'EtgMultiplayerCoinNamespace.cs' = 'coinNamespace installingCoinNamespace replacingCoinNamespace StampCoinPacket UnpackCoinPacket AcceptCoinPacket'
     'EtgMultiplayerCoinBaselineTransfer.cs' = 'coinSnapshotApplying coinSnapshotRevisionBoundary'
 }
+$parts['EtgMultiplayerCurrency.cs'] += ' rejectedCoinObjects'
 if ($TradeAdmission) {
     $parts['EtgMultiplayerNpcTradeAdmission.cs'] = 'NpcTradeAction npcTradeActions NpcTradeActionCurrent AdmitAuthorizedNpcAction SubmitNpcTradeAction SetNpcTradeAdmission'
     $parts['EtgMultiplayerNpcTradeStorage.cs'] += ' CaptureLocalNpcTrades AssertNpcTradeInventoryCapture PersistLocalNpcTrades npcTradePersistedGeneration npcTradeNativePayments npcTradeGrantActive npcTradeHostCandidate'
