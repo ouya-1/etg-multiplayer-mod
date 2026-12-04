@@ -29,9 +29,9 @@ def mutations(result, out):
          "exception-native-is-already-registered-replica"),
         ("receipt-new-revision", "existing.CoinId, existing.Revision", "existing.CoinId, coinTerminals.RevisionOf(existing.CoinId)",
          "terminal-retry-replays-original-acceptance"),
-        ("prune-terminal", "if (receipt.Floor == hostFloorCounter) continue;",
-         "if (!coinTerminals.IsTerminal(receipt.CoinId)) continue;", "terminal-key-not-pruned-or-reminted"),
-        ("rejected-receipt-not-stored", "announcedByKey[key] = receipt;", "", "rejected-receipt-cannot-later-mint-same-token"),
+        ("prune-terminal", "if (window.HasConfirmedCut && IsCoinTokenBefore(token, window.ConfirmedCut))",
+         "if (false)", "terminal-key-not-pruned-or-reminted"),
+        ("rejected-receipt-not-stored", "window.Active[token] = rejected;", "", "rejected-receipt-cannot-later-mint-same-token"),
         ("conflict-rejects-original", "coinAnnounceConflicts++;",
          "coinAnnounceConflicts++; SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);",
          "conflicting-retry-never-rejects-accepted-token-10"),
@@ -41,8 +41,7 @@ def mutations(result, out):
         assert text.count(old) == 1, (label, text.count(old))
         changed_text = text.replace(old, new)
         if label == "rejected-receipt-not-stored":
-            changed_text = changed_text.replace("receipt.CoinId = world.coinId;",
-                                                "announcedByKey[key] = receipt;\nreceipt.CoinId = world.coinId;")
+            changed_text = changed_text.replace("window.Active[token] = rejected;", "")
         directory = out / label
         directory.mkdir()
         changed = directory / source.name

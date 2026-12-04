@@ -151,6 +151,8 @@ namespace EtgMultiplayer
             peer.spiceSequence = 0;
             peer.hasClover = peer.hasChestFriendship = peer.hasBankBag = false;
             peer.cloverSequence = 0;
+            if (peer.participantId != Guid.Empty)
+                RetireCoinAnnounceWindow(peer.participantId, peer.incarnationId);
             peer.incarnationId = Guid.Empty;
             peer.superhot = new SuperhotSample();
             peer.superhotSequence = 0;
@@ -557,7 +559,7 @@ namespace EtgMultiplayer
             {
                 if (hybridHostTransport != null && activeTransport == hybridHostTransport)
                     hybridHostTransport.ForgetPeer(returning.handle);
-                peers.Remove(returning.handle);
+                RemovePeerAndRetire(returning.handle);
             }
             if (peer.admissionAttempt != attempt)
             {

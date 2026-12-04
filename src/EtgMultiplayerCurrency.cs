@@ -72,7 +72,7 @@ namespace EtgMultiplayer
         private const int CoinRemovePacketSize = 15;
         private const int CoinGrantAckPacketSize = 51;
         private const int CoinLedgerPacketSize = 65;
-        private const int CoinAnnouncePacketSize = 34;
+        private const int CoinAnnouncePacketSize = 38;
         private const int CoinAdoptPacketSize = 22;
         private const int CoinResultPacketSize = 37;
         private const int CoinBaselineTerminalSize = 9;
@@ -122,14 +122,14 @@ namespace EtgMultiplayer
         private const float CoinDeliverySlowRetrySeconds = 3f;
         private const float IncomePersistRetrySeconds = 1.5f;
         private const int IncomePersistMaxAttempts = 40;
-        private const int CoinAnnounceKeyHistory = 4096;
+        private const int MaxActiveAnnounceWindow = 16384;
         private const int CoinAnnounceRetryBudgetPerFrame = 16;
         private const int CoinAnnounceNewBudgetPerFrame = 24;
         private const int CoinAnnounceTotalBudgetPerFrame = 24;
         private const float CoinAnnounceWakeThrottleSeconds = 0.5f;
         private const float CoinAnnounceInactiveGraceSeconds = 3.0f;
         private const float RejectedCoinPruneSeconds = 1.0f;
-        private const uint CoinTokenRingMod = PersonalCoinRules.SequenceMask - 1u; // 0x00FFFFFE
+        private const uint CoinTokenRingMod = 0x00FFFFFEu; // PersonalCoinRules.SequenceMask - 1u
         private const uint CoinTokenRingHalf = CoinTokenRingMod >> 1;             // 0x007FFFFF
 
         private static bool IsValidCoinToken(uint token)
@@ -238,31 +238,36 @@ namespace EtgMultiplayer
             public CurrencyPickup pickup;
         }
 
-        private sealed class AnnounceReceipt
+        private struct AnnounceReceipt
         {
-            public uint CoinId, Revision, Ordinal;
-            public ushort PickupObjectId;
-            public int ClientAmount, Floor;
+            public uint CoinId;          // 0 = permanently rejected
+            public uint Revision;
             public ulong SourceEventId;
+            public uint Ordinal;
+            public ushort PickupObjectId;
+            public ushort ClientAmount;
+            public byte State;           // 1 = Accepted, 2 = Rejected
         }
 
-        private struct AnnounceKey : IEquatable<AnnounceKey>
+        private sealed class AnnounceWindow
         {
-            public Guid Participant;
             public Guid Incarnation;
-            public uint Token;
+            public int Floor;
+            public uint ConfirmedCut;
+            public bool HasConfirmedCut;
+            public int LastPressureThreshold;
+            public readonly Dictionary<uint, AnnounceReceipt> Active = new Dictionary<uint, AnnounceReceipt>();
+            public readonly Queue<uint> InsertOrder = new Queue<uint>();
 
-            public bool Equals(AnnounceKey other)
+            public void ResetFor(Guid incarnation, int floor)
             {
-                return Participant.Equals(other.Participant) && Incarnation.Equals(other.Incarnation)
-                    && Token == other.Token;
-            }
-
-            public override bool Equals(object other) { return other is AnnounceKey && Equals((AnnounceKey)other); }
-
-            public override int GetHashCode()
-            {
-                return Participant.GetHashCode() ^ Incarnation.GetHashCode() ^ (int)Token;
+                Incarnation = incarnation;
+                Floor = floor;
+                ConfirmedCut = 0u;
+                HasConfirmedCut = false;
+                LastPressureThreshold = 0;
+                Active.Clear();
+                InsertOrder.Clear();
             }
         }
 
@@ -278,8 +283,9 @@ namespace EtgMultiplayer
         private int coinAnnounceRetryCursor;
         private float coinAnnounceLastWakeAt = -10f;
         private float rejectedCoinPruneAt;
-        private readonly Dictionary<AnnounceKey, AnnounceReceipt> announcedByKey = new Dictionary<AnnounceKey, AnnounceReceipt>();
-        private readonly List<AnnounceKey> announcedKeyOrder = new List<AnnounceKey>();
+        private readonly Dictionary<Guid, AnnounceWindow> announceWindows = new Dictionary<Guid, AnnounceWindow>();
+        private readonly List<uint> announcePruneScratch = new List<uint>();
+        private readonly List<Guid> announceBucketPruneScratch = new List<Guid>();
         private readonly Dictionary<ulong, PendingIncomeCommit> pendingIncomeCommits =
             new Dictionary<ulong, PendingIncomeCommit>();
         private readonly Dictionary<uint, CoinClaimTransaction> clientClaims =
@@ -458,6 +464,10 @@ namespace EtgMultiplayer
         private long coinAnnounceCapacityRejects;
         private long coinAnnouncePersonalExpired;
         private long coinAnnounceVanished;
+        private long coinAnnounceInvalid;
+        private long coinAnnounceBelowCut;
+        private float coinAnnounceBelowCutLogAt = -10f;
+        private long coinAnnouncePressureWarnings;
         private long coinTerminalStaleRejects;
         private long coinTerminalCapacityHolds;
         private long coinClaimRetries;
@@ -2551,28 +2561,125 @@ namespace EtgMultiplayer
         // its own value of that pickup (never the client's number), attributed to
         // a host-allocated source, deduplicated by (participant, incarnation,
         // token) so one client's retry cannot mint twice.
+        private void RetireCoinAnnounceWindow(Guid participantId, Guid incarnationId)
+        {
+            AnnounceWindow window;
+            if (!announceWindows.TryGetValue(participantId, out window)) return;
+            if (incarnationId == Guid.Empty || window.Incarnation.Equals(incarnationId))
+                announceWindows.Remove(participantId);
+        }
+
+        private void PruneInactiveAnnounceWindows()
+        {
+            if (announceWindows.Count < MaxPeers) return;
+            announceBucketPruneScratch.Clear();
+            foreach (KeyValuePair<Guid, AnnounceWindow> pair in announceWindows)
+            {
+                bool active = false;
+                foreach (Peer p in peers.Values)
+                {
+                    if (p != null && p.participantId.Equals(pair.Key))
+                    {
+                        active = true;
+                        break;
+                    }
+                }
+                if (!active) announceBucketPruneScratch.Add(pair.Key);
+            }
+            for (int i = 0; i < announceBucketPruneScratch.Count; i++)
+                announceWindows.Remove(announceBucketPruneScratch[i]);
+        }
+
+        private void CheckAnnounceWindowPressure(AnnounceWindow window, int slot)
+        {
+            int count = window.Active.Count;
+            int threshold = 0;
+            if (count >= 16384) threshold = 16384;
+            else if (count >= 8192) threshold = 8192;
+            else if (count >= 4096) threshold = 4096;
+            else if (count >= 1024) threshold = 1024;
+            if (threshold > window.LastPressureThreshold)
+            {
+                window.LastPressureThreshold = threshold;
+                coinAnnouncePressureWarnings++;
+                LogBoth("COIN-ANNOUNCE-WINDOW-PRESSURE slot=" + slot + " active=" + count
+                    + " cut=" + window.ConfirmedCut + " max=" + MaxActiveAnnounceWindow);
+            }
+        }
+
         private void HandleCoinAnnounce(byte[] packet, Peer connection)
         {
             if (!hosting || !AcceptCoinPacket(ref packet, connection)) return;
             if (!hosting || packet.Length != CoinAnnouncePacketSize || connection == null) return;
             uint token = BitConverter.ToUInt32(packet, 6);
             ushort pickupObjectId = BitConverter.ToUInt16(packet, 10);
-            int clientAmount = Mathf.Clamp(BitConverter.ToUInt16(packet, 12), 0, 10000);
+            ushort clientAmount = (ushort)Mathf.Clamp(BitConverter.ToUInt16(packet, 12), 0, 10000);
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 14), BitConverter.ToSingle(packet, 18));
             ulong clientSource = BitConverter.ToUInt64(packet, 22);
             uint clientOrdinal = BitConverter.ToUInt32(packet, 30);
-            if (connection.assignedSlot <= 0 || token == 0u) return;
-            AnnounceKey key = new AnnounceKey();
-            key.Participant = connection.participantId;
-            key.Incarnation = connection.incarnationId;
-            key.Token = token;
+            uint minUnadoptedToken = BitConverter.ToUInt32(packet, 34);
+            if (connection.assignedSlot <= 0) return;
+
+            // Step 1: validity gate — never let an invalid packet corrupt ConfirmedCut.
+            if (!IsValidCoinToken(token) || !IsValidCoinToken(minUnadoptedToken)
+                || !(minUnadoptedToken == token || IsCoinTokenBefore(minUnadoptedToken, token)))
+            {
+                coinAnnounceInvalid++;
+                return;
+            }
+
+            // Step 2: floor & incarnation switch (bucket keyed by Participant, capped at MaxPeers).
+            AnnounceWindow window;
+            if (!announceWindows.TryGetValue(connection.participantId, out window))
+            {
+                PruneInactiveAnnounceWindows();
+                window = new AnnounceWindow();
+                window.ResetFor(connection.incarnationId, hostFloorCounter);
+                announceWindows[connection.participantId] = window;
+            }
+            else if (window.Floor != hostFloorCounter || !window.Incarnation.Equals(connection.incarnationId))
+            {
+                window.ResetFor(connection.incarnationId, hostFloorCounter);
+            }
+
+            // Step 3: advance sliding ConfirmedCut + amortized O(1) prune + out-of-order scratch fallback.
+            if (!window.HasConfirmedCut || IsCoinTokenBefore(window.ConfirmedCut, minUnadoptedToken))
+            {
+                window.ConfirmedCut = minUnadoptedToken;
+                window.HasConfirmedCut = true;
+                while (window.InsertOrder.Count > 0 && IsCoinTokenBefore(window.InsertOrder.Peek(), window.ConfirmedCut))
+                    window.Active.Remove(window.InsertOrder.Dequeue());
+                if (window.Active.Count > 256)
+                {
+                    announcePruneScratch.Clear();
+                    foreach (uint k in window.Active.Keys)
+                        if (IsCoinTokenBefore(k, window.ConfirmedCut)) announcePruneScratch.Add(k);
+                    for (int i = 0; i < announcePruneScratch.Count; i++)
+                        window.Active.Remove(announcePruneScratch[i]);
+                }
+            }
+
+            // Step 4: below-cut late/duplicate ghost packet interception — never re-mint, never reject.
+            if (window.HasConfirmedCut && IsCoinTokenBefore(token, window.ConfirmedCut))
+            {
+                coinAnnounceBelowCut++;
+                float now = Time.unscaledTime;
+                if (now - coinAnnounceBelowCutLogAt >= 1.0f || coinAnnounceBelowCut <= 3)
+                {
+                    coinAnnounceBelowCutLogAt = now;
+                    LogBoth("COIN-ANNOUNCE-BELOW-CUT slot=" + connection.assignedSlot + " token=" + token
+                        + " cut=" + window.ConfirmedCut + " steam=" + connection.handle + " count=" + coinAnnounceBelowCut);
+                }
+                return;
+            }
+
+            // Step 5: active window dedup & conflict check.
             AnnounceReceipt existing;
-            if (announcedByKey.TryGetValue(key, out existing) && existing.Floor == hostFloorCounter)
+            if (window.Active.TryGetValue(token, out existing))
             {
                 if (existing.PickupObjectId == pickupObjectId && existing.ClientAmount == clientAmount
                     && existing.SourceEventId == clientSource && existing.Ordinal == clientOrdinal)
                 {
-                    // The original decision survives replica removal and terminal compaction.
                     coinAnnounceDuplicates++;
                     SendWorldPacket(BuildCoinAdopt(token, existing.CoinId, existing.Revision), connection.handle);
                 }
@@ -2583,32 +2690,34 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            if (existing != null) { announcedByKey.Remove(key); announcedKeyOrder.Remove(key); }
-            if (announcedByKey.Count >= CoinAnnounceKeyHistory && !PruneAnnounceKeys())
+
+            // Step 6: in-flight anti-OOM cap.
+            if (window.Active.Count >= MaxActiveAnnounceWindow)
             {
-                // The dedup memory is full and no record is provably obsolete, so
-                // the announce is deferred (recoverable) instead of risking a second
-                // mint for the same token or destroying a valid coin.
                 coinAnnounceCapacityRejects++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 if (coinAnnounceCapacityRejects <= 3 || (coinAnnounceCapacityRejects % 64) == 0)
-                    LogBoth("Coin announce deferred: announce dedup memory full ("
-                        + announcedByKey.Count + " keys, count=" + coinAnnounceCapacityRejects + ").");
+                    LogBoth("Coin announce deferred: active announce window full ("
+                        + window.Active.Count + " keys, count=" + coinAnnounceCapacityRejects + ").");
                 return;
             }
+
+            // Step 7: normal admission.
             if (worldCoins.Count >= 1024)
             {
                 coinSourceMisses++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
             }
-            AnnounceReceipt receipt = new AnnounceReceipt { PickupObjectId = pickupObjectId,
-                ClientAmount = clientAmount, SourceEventId = clientSource, Ordinal = clientOrdinal,
-                Floor = hostFloorCounter };
-            announcedByKey[key] = receipt;
-            announcedKeyOrder.Add(key);
             if (nextCoinId == 0u)
             {
+                AnnounceReceipt rejected = new AnnounceReceipt {
+                    CoinId = 0u, Revision = 0u, SourceEventId = clientSource, Ordinal = clientOrdinal,
+                    PickupObjectId = pickupObjectId, ClientAmount = clientAmount, State = 2
+                };
+                window.Active[token] = rejected;
+                window.InsertOrder.Enqueue(token);
+                CheckAnnounceWindowPressure(window, connection.assignedSlot);
                 coinSourceMisses++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
                 return;
@@ -2616,6 +2725,13 @@ namespace EtgMultiplayer
             CurrencyPickup template = CoinPickupFromWire(pickupObjectId);
             if (template == null)
             {
+                AnnounceReceipt rejected = new AnnounceReceipt {
+                    CoinId = 0u, Revision = 0u, SourceEventId = clientSource, Ordinal = clientOrdinal,
+                    PickupObjectId = pickupObjectId, ClientAmount = clientAmount, State = 2
+                };
+                window.Active[token] = rejected;
+                window.InsertOrder.Enqueue(token);
+                CheckAnnounceWindowPressure(window, connection.assignedSlot);
                 coinAnnounceAssetMisses++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
                 LogBoth("Coin announce rejected: unknown pickupId=" + pickupObjectId
@@ -2652,8 +2768,6 @@ namespace EtgMultiplayer
             }
             if (!coinTerminals.MarkGrounded(world.coinId, 0u))
             {
-                announcedByKey.Remove(key);
-                announcedKeyOrder.RemoveAt(announcedKeyOrder.Count - 1);
                 coinTerminalCapacityHolds++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
@@ -2663,8 +2777,13 @@ namespace EtgMultiplayer
             world.revision = coinTerminals.RevisionOf(world.coinId);
             world.phase = CoinPhaseGrounded;
             worldCoins[world.coinId] = world;
-            receipt.CoinId = world.coinId;
-            receipt.Revision = world.revision;
+            AnnounceReceipt accepted = new AnnounceReceipt {
+                CoinId = world.coinId, Revision = world.revision, SourceEventId = clientSource,
+                Ordinal = clientOrdinal, PickupObjectId = pickupObjectId, ClientAmount = clientAmount, State = 1
+            };
+            window.Active[token] = accepted;
+            window.InsertOrder.Enqueue(token);
+            CheckAnnounceWindowPressure(window, connection.assignedSlot);
             // The host holds no native pickup for an announced coin, and a ledger
             // record whose pickup is null is exactly what the expiry scan reads as
             // "the native world destroyed it" - without this the replica would
@@ -2681,27 +2800,6 @@ namespace EtgMultiplayer
             LogBoth("Coin announce accepted: slot " + connection.assignedSlot + " token=" + token
                 + " -> coin=" + world.coinId + " amount=" + world.amount + " (client said "
                 + clientAmount + ")");
-        }
-
-        // Only a floor namespace retirement makes a token unobservable. A terminal
-        // coin can still have an unanswered announcement on the current floor.
-        private bool PruneAnnounceKeys()
-        {
-            int removed = 0;
-            for (int i = announcedKeyOrder.Count - 1; i >= 0; i--)
-            {
-                AnnounceReceipt receipt;
-                if (!announcedByKey.TryGetValue(announcedKeyOrder[i], out receipt))
-                {
-                    announcedKeyOrder.RemoveAt(i);
-                    continue;
-                }
-                if (receipt.Floor == hostFloorCounter) continue;
-                announcedByKey.Remove(announcedKeyOrder[i]);
-                announcedKeyOrder.RemoveAt(i);
-                removed++;
-            }
-            return removed > 0;
         }
 
         private void HandleCoinAdopt(byte[] packet)
@@ -3046,6 +3144,17 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(at.y), 0, packet, 18, 4);
             Array.Copy(BitConverter.GetBytes(announced.sourceEventId), 0, packet, 22, 8);
             Array.Copy(BitConverter.GetBytes(announced.ordinal), 0, packet, 30, 4);
+            uint minUnadopted = minUnadoptedCoinToken;
+            if (!IsValidCoinToken(minUnadopted))
+            {
+                RecomputeMinUnadoptedCoinToken();
+                minUnadopted = minUnadoptedCoinToken;
+            }
+            if (!IsValidCoinToken(minUnadopted))
+                minUnadopted = IsValidCoinToken(nextCoinAnnounceToken) ? nextCoinAnnounceToken : announced.token;
+            if (minUnadopted != announced.token && !IsCoinTokenBefore(minUnadopted, announced.token))
+                minUnadopted = announced.token;
+            Array.Copy(BitConverter.GetBytes(minUnadopted), 0, packet, 34, 4);
             return StampCoinPacket(packet);
         }
 
@@ -3636,8 +3745,7 @@ namespace EtgMultiplayer
             coinAnnounceRetryCursor = 0;
             coinAnnounceLastWakeAt = -10f;
             rejectedCoinRefs.Clear();
-            announcedByKey.Clear();
-            announcedKeyOrder.Clear();
+            announceWindows.Clear();
             incomeBaselineInstalled = false;
             incomeBaselineId = Guid.Empty;
             incomeBranchAuthority = Guid.Empty;
@@ -3722,6 +3830,9 @@ namespace EtgMultiplayer
                 if (pair.Value.pickup != null) pair.Value.pickup.PreventPickup = false;
             announcedCoins.Clear();
             pendingAnnounceSendQueue.Clear();
+            // 本归零依赖 WorldEnvelope 的 Floor 作用域拦截旧层滞后包（EtgMultiplayerWorld.cs:805），
+            // 严禁在未移除本归零前将 MsgCoinAnnounce 改为 runScoped。
+            nextCoinAnnounceToken = 1u;
             minUnadoptedCoinToken = 0u;
             coinAnnounceRetryCursor = 0;
             coinAnnounceLastWakeAt = -10f;
@@ -3767,8 +3878,7 @@ namespace EtgMultiplayer
             incomeWallets.Clear();
             coinClaims.Clear();
             pendingIncomeCommits.Clear();
-            announcedByKey.Clear();
-            announcedKeyOrder.Clear();
+            announceWindows.Clear();
             LocalWallet();
             InstallLocalIncomeBaseline(commitSeq, cumulative);
             incomeBaselineInstalls++;
@@ -3862,6 +3972,7 @@ namespace EtgMultiplayer
                 + "/an" + coinAnnounceDuplicates + ":cf" + coinAnnounceConflicts + ":miss" + coinAnnounceAssetMisses
                 + ":val" + coinAnnounceValueMismatches + ":rj" + coinAnnounceRejects + ":st" + coinAnnounceStarved
                 + ":rt" + coinAnnounceRetries + ":pe" + coinAnnouncePersonalExpired + ":vn" + coinAnnounceVanished
+                + ":inv" + coinAnnounceInvalid + ":bc" + coinAnnounceBelowCut + ":pw" + coinAnnouncePressureWarnings
                 + "/tm" + coinTerminalStaleRejects + ":cap" + coinTerminalCapacityHolds
                 + "/cc" + coinCollectRejects
                 + "/rs" + coinSpawnResends + ":sp" + coinClaimStalePoseAccepts

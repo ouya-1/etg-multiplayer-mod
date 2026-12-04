@@ -11,17 +11,18 @@ Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.dll)
 Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.CSharp.dll)
 $parts = [ordered]@{
     EtgMultiplayerCurrency = @(
-        'AnnouncedCoin','RejectedCoinRef','AnnounceReceipt','AnnounceKey','WorldCoin','announcedCoins','pendingAnnounceSendQueue',
+        'AnnouncedCoin','RejectedCoinRef','AnnounceReceipt','AnnounceWindow','WorldCoin','announcedCoins','pendingAnnounceSendQueue',
         'coinAnnounceScratchKeys','coinAnnounceDeadKeys','rejectedCoinObjects','rejectedCoinRefs','minUnadoptedCoinToken',
-        'coinAnnounceRetryCursor','coinAnnounceLastWakeAt','rejectedCoinPruneAt','announcedByKey','announcedKeyOrder',
+        'coinAnnounceRetryCursor','coinAnnounceLastWakeAt','rejectedCoinPruneAt','announceWindows','announcePruneScratch','announceBucketPruneScratch',
         'worldCoins','coinIdByObject','coinTerminals','incomeLedger','localCollectedMetaCoins',
         'CoinAnnounceRetryBudgetPerFrame','CoinAnnounceNewBudgetPerFrame','CoinAnnounceTotalBudgetPerFrame',
         'CoinAnnounceWakeThrottleSeconds','CoinAnnounceInactiveGraceSeconds','RejectedCoinPruneSeconds',
         'CoinTokenRingMod','CoinTokenRingHalf','IsValidCoinToken','IsCoinTokenBefore',
-        'ObserveWorldCoin','ContainsAnnouncedCoin','HandleCoinAnnounce','PruneAnnounceKeys','HandleCoinAdopt',
+        'RetireCoinAnnounceWindow','PruneInactiveAnnounceWindows','CheckAnnounceWindowPressure',
+        'ObserveWorldCoin','ContainsAnnouncedCoin','HandleCoinAnnounce','HandleCoinAdopt',
         'TryCompleteAdoptedCoin','RecomputeMinUnadoptedCoinToken','TryWakeHeadOfLineAnnounce',
         'PruneRejectedCoinObjects','TickClientAnnounces','CurrencyPickupPrefix',
-        'BuildCoinAnnounce','BuildCoinAdopt','CoinAnnounceKeyHistory','CoinAnnouncePacketSize','CoinAdoptPacketSize',
+        'BuildCoinAnnounce','BuildCoinAdopt','MaxActiveAnnounceWindow','CoinAnnouncePacketSize','CoinAdoptPacketSize',
         'CoinAnnounceRetrySeconds','CoinPhaseGrounded','MsgCoinAnnounce','MsgCoinAdopt','MsgCoinGrant','CoinGrantPacketSize',
         'WorldCoinReset','ClearWorldCoins','CoinFlight','coinFlights'
     )
@@ -48,13 +49,13 @@ if ($Mutations) {
     $variants += @(
         @{ name = 'forget-rejection'; old = 'if (rejectedCoinObjects.Add(rejectedId))'; replacement = 'if (false)'; failure = 'rejected-object-not-reannounced' },
         @{ name = 'keep-rejection-pending'; old = "if (revision != 0u || announced.adoptedCoinId != 0u) return;`n                announcedCoins.Remove(token);"; replacement = 'if (revision != 0u || announced.adoptedCoinId != 0u) return;'; failure = 'rejection-retires-object-and-pending-without-credit' },
-        @{ name = 'fifo-eviction'; old = 'if (receipt.Floor == hostFloorCounter) continue;'; replacement = ''; failure = 'old-accepted-token-never-remints' },
-        @{ name = 'drop-rejection-receipt'; old = 'announcedByKey[key] = receipt;'; replacement = ''; failure = 'rejected-token-never-remints' },
-        @{ name = 'token-high-watermark'; old = 'AnnounceReceipt existing;'; replacement = 'foreach (AnnounceKey seen in announcedByKey.Keys) if (seen.Participant == key.Participant && seen.Incarnation == key.Incarnation && seen.Token > token) return; AnnounceReceipt existing;'; failure = 'unseen-out-of-order-token-accepted' },
+        @{ name = 'skip-below-cut-intercept'; old = 'if (window.HasConfirmedCut && IsCoinTokenBefore(token, window.ConfirmedCut))'; replacement = 'if (false)'; failure = 'C2-3-late-ghost-below-cut-never-remints' },
+        @{ name = 'drop-rejection-receipt'; old = "window.Active[token] = rejected;`n                window.InsertOrder.Enqueue(token);`n                CheckAnnounceWindowPressure(window, connection.assignedSlot);`n                coinAnnounceAssetMisses++;"; replacement = 'coinAnnounceAssetMisses++;'; failure = 'rejected-token-never-remints' },
+        @{ name = 'skip-step1-validity-gate'; old = "if (!IsValidCoinToken(token) || !IsValidCoinToken(minUnadoptedToken)`n                || !(minUnadoptedToken == token || IsCoinTokenBefore(minUnadoptedToken, token)))"; replacement = 'if (false)'; failure = 'C2-5-invalid-watermark-rejected' },
         @{ name = 'wrong-wallet-owner'; old = 'world.personalOwnerSlot = connection.assignedSlot;'; replacement = 'world.personalOwnerSlot = PersonalCoinRules.PersonalOwnerSlot(clientOrdinal);'; failure = 'wallet-owner-comes-from-connection' },
         @{ name = 'ignore-namespace'; old = 'if (acknowledgement || generation == coinNamespace) return true;'; replacement = 'if (true) return true;'; failure = 'old-namespace-request-cannot-mint' },
-        @{ name = 'small-history-512'; old = 'CoinAnnounceKeyHistory = 4096;'; replacement = 'CoinAnnounceKeyHistory = 512;'; failure = 'token-513-accepted-after-expansion' },
-        @{ name = 'capacity-destroys-coin'; old = 'coinAnnounceCapacityRejects++;'; replacement = 'coinAnnounceCapacityRejects++; SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle); return;'; failure = 'capacity-still-constrained-no-fifo' },
+        @{ name = 'no-bucket-cap-prune'; old = 'PruneInactiveAnnounceWindows();'; replacement = ''; failure = 'C2-8-bucket-count-capped-at-max-peers' },
+        @{ name = 'capacity-destroys-coin'; old = 'coinAnnounceCapacityRejects++;'; replacement = 'coinAnnounceCapacityRejects++; SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle); return;'; failure = 'C2-9-active-cap-16384-defers-and-floor-recovers' },
         @{ name = 'ignore-defer-backoff'; old = 'if (revision == 1u && announced.adoptedCoinId == 0u)'; replacement = 'if (false)'; failure = 'capacity-defer-preserves-coin-and-backs-off' }
     )
 }

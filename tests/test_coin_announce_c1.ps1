@@ -10,9 +10,9 @@ Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.dll)
 Add-Type -Path (Join-Path $PSHOME Microsoft.CodeAnalysis.CSharp.dll)
 $parts = [ordered]@{
     EtgMultiplayerCurrency = @(
-        'AnnouncedCoin','RejectedCoinRef','AnnounceReceipt','AnnounceKey','WorldCoin','announcedCoins','pendingAnnounceSendQueue',
+        'AnnouncedCoin','RejectedCoinRef','AnnounceReceipt','AnnounceWindow','WorldCoin','announcedCoins','pendingAnnounceSendQueue',
         'coinAnnounceScratchKeys','coinAnnounceDeadKeys','rejectedCoinObjects','rejectedCoinRefs','minUnadoptedCoinToken',
-        'coinAnnounceRetryCursor','coinAnnounceLastWakeAt','rejectedCoinPruneAt','announcedByKey','announcedKeyOrder',
+        'coinAnnounceRetryCursor','coinAnnounceLastWakeAt','rejectedCoinPruneAt','announceWindows','announcePruneScratch','announceBucketPruneScratch',
         'worldCoins','coinIdByObject','coinTerminals','incomeLedger','localCollectedMetaCoins',
         'CoinAnnounceRetryBudgetPerFrame','CoinAnnounceNewBudgetPerFrame','CoinAnnounceTotalBudgetPerFrame',
         'CoinAnnounceWakeThrottleSeconds','CoinAnnounceInactiveGraceSeconds','RejectedCoinPruneSeconds',
@@ -20,7 +20,7 @@ $parts = [ordered]@{
         'ObserveWorldCoin','ContainsAnnouncedCoin','HandleCoinAdopt',
         'TryCompleteAdoptedCoin','RecomputeMinUnadoptedCoinToken','TryWakeHeadOfLineAnnounce',
         'PruneRejectedCoinObjects','TickClientAnnounces',
-        'BuildCoinAnnounce','BuildCoinAdopt','CoinAnnounceKeyHistory','CoinAnnouncePacketSize','CoinAdoptPacketSize',
+        'BuildCoinAnnounce','BuildCoinAdopt','MaxActiveAnnounceWindow','CoinAnnouncePacketSize','CoinAdoptPacketSize',
         'CoinAnnounceRetrySeconds','CoinPhaseGrounded','MsgCoinAnnounce','MsgCoinAdopt','MsgCoinGrant','CoinGrantPacketSize',
         'WorldCoinReset','ClearWorldCoins','CoinFlight','coinFlights'
     )

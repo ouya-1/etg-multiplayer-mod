@@ -241,7 +241,7 @@ namespace EtgMultiplayer
             {
                 ReleaseSteamParticipant(held.participantId);
                 participants.Remove(held.participantId);
-                if (held.handle.IsValid) peers.Remove(held.handle);
+                if (held.handle.IsValid) RemovePeerAndRetire(held.handle);
             }
             RemoveRemotePlayer(slot);
             lobbyNames.Remove(slot);
@@ -291,7 +291,7 @@ namespace EtgMultiplayer
             if (steamId.Length > 0) lobbyRemovedSteamIds.Add(steamId);
             NoteLobbyEvent(MenuText("Removed ", "已移出 ") + "P" + (slot + 1));
             QueueLobbyRemoval(member.participantId, member.admissionAttempt, handle, slot, false);
-            peers.Remove(handle);
+            RemovePeerAndRetire(handle);
             DropConnection(handle, member, "removed");
             ReleaseDepartedSeat(member, "lobby-removed");
             lobbyMembers = ConnectedLobbyMembers();
