@@ -74,6 +74,8 @@ namespace EtgMultiplayer
             public byte pedestalVariant;
             public RewardPedestal pedestal;
             public RainbowLootGroup rainbowGroup;
+            public bool pendingGroundAlignment;
+            public List<Renderer> hiddenDropRenderers;
         }
 
         private sealed class LocalDrop
@@ -1090,7 +1092,15 @@ namespace EtgMultiplayer
             entry.state = state;
             entry.owner = owner;
             entry.position = position;
-            debris.OnGrounded += delegate { AlignSharedPickup(entry); };
+            entry.pendingGroundAlignment = !debris.Static;
+            debris.OnGrounded += delegate
+            {
+                if (IsClient || entry.pendingGroundAlignment) AlignSharedPickup(entry);
+                else if (entry.pickup != null && !entry.pickup.IsBeingSold)
+                    entry.position = entry.pickup.transform.position;
+                entry.pendingGroundAlignment = false;
+                if (entry.hiddenDropRenderers != null) DetachPickupInteraction(entry.pickup);
+            };
             TrackPickup(entry);
             if (IsClient && GameManager.HasInstance && GameManager.Instance.Dungeon != null
                 && GameManager.Instance.Dungeon.data != null)
@@ -1467,6 +1477,21 @@ namespace EtgMultiplayer
             connection.lastDropOperation = Math.Max(connection.lastDropOperation, window.highest);
             if (created != null)
             {
+                if (!heartDrop && created.pickup.CanBeSold && state.kind >= 1 && state.kind <= 3)
+                {
+                    GameObject root = created.debris != null ? created.debris.gameObject : created.pickup.gameObject;
+                    created.pickup.enabled = false;
+                    Gun droppedGun = created.pickup as Gun;
+                    if (droppedGun != null) droppedGun.GetRidOfMinimapIcon();
+                    created.hiddenDropRenderers = new List<Renderer>();
+                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (!renderer.enabled) continue;
+                        created.hiddenDropRenderers.Add(renderer);
+                        renderer.enabled = false;
+                    }
+                    root.SetActive(true);
+                }
                 GameObject sellObject = GameObject.FindGameObjectWithTag("SellCellController");
                 SellCellController sellCell = sellObject != null ? sellObject.GetComponent<SellCellController>() : null;
                 if (sellCell != null) sellCell.AttemptSellItem(created.pickup);
@@ -1626,7 +1651,7 @@ namespace EtgMultiplayer
                     if (entry.pedestalVariant == 0)
                     {
                         if (entry.pickup == null) { CommitHostPickup(entry, 255); continue; }
-                        entry.position = entry.pickup.transform.position;
+                        if (!entry.pendingGroundAlignment) entry.position = entry.pickup.transform.position;
                     }
                     PublishPickupDefinition(entry);
                 }
