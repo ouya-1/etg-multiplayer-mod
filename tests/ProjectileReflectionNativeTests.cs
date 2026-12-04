@@ -64,7 +64,13 @@ public static class DrawSmoothing
 }
 public sealed class BulletScriptSource { public void Initialize() { } public void Update() { } public void OnDestroy() { } }
 public sealed class ExplosiveModifier { public void Explode(Vector2 normal) { } }
-public class GameActor { public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
+public class GameActor
+{
+    public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public readonly Transform transform = new Transform();
+}
+public struct Position { public float UnitX, UnitY; }
+public enum ColliderType { HitBox }
 public sealed partial class PlayerController : GameActor
 {
     // Legacy helper for the compatibility profile, not the shipped two-argument API.
@@ -81,6 +87,14 @@ public sealed class GameManager
 public sealed class AIShooter { public Action<Projectile> PostProcessProjectile; }
 public sealed partial class SpeculativeRigidbody
 {
+    public Position m_position;
+    public Position Position { get { return m_position; } }
+    public Vector2 UnitCenter;
+    public void UpdateColliderPositions() { UnitCenter = new Vector2(m_position.UnitX, m_position.UnitY); }
+    public Vector2 GetUnitCenter(ColliderType type) { return UnitCenter; }
+    public readonly HashSet<SpeculativeRigidbody> exceptions = new HashSet<SpeculativeRigidbody>();
+    public void DeregisterSpecificCollisionException(SpeculativeRigidbody body) { exceptions.Remove(body); }
+    public void RegisterSpecificCollisionException(SpeculativeRigidbody body) { exceptions.Add(body); }
     public bool enabled = true;
     public Vector2 Velocity = new Vector2(10f, 0f);
     public int reinitialized;
@@ -136,8 +150,22 @@ public sealed partial class Projectile
     public AgunimReflectProjectile[] agunimComponents = new AgunimReflectProjectile[0];
     public T[] GetComponents<T>() where T : class
     { return typeof(T) == typeof(AgunimReflectProjectile) ? (T[])(object)agunimComponents : new T[0]; }
-    public GameActor Owner;
+    private GameActor owner;
+    public GameActor Owner
+    {
+        get { return owner; }
+        set { owner = value; EtgMultiplayer.EtgMultiplayerPlugin.ShadowProjectileOwnerSet(this, value); }
+    }
     public SpeculativeRigidbody Shooter;
+    public bool allowSelfShooting = true;
+    public int bulletScriptRemovals;
+    public void RemoveBulletScriptControl() { bulletScriptRemovals++; }
+    public void SetNewShooter(SpeculativeRigidbody shooter)
+    {
+        specRigidbody.DeregisterSpecificCollisionException(Shooter);
+        if (!allowSelfShooting) specRigidbody.RegisterSpecificCollisionException(shooter);
+        Shooter = shooter;
+    }
     public CoreDamageTypes damageTypes;
     public bool enabled = true, collidesWithPlayer = true, collidesWithEnemies, collidesWithProjectiles;
     public bool IsBlackBullet;
@@ -181,7 +209,13 @@ public sealed partial class Projectile
     public bool receivedRetarget;
     public float receivedMinimum, receivedScale, receivedDamage, receivedSpread;
     public int collisionMaskUpdates;
-    public void UpdateCollisionMask() { collisionMaskUpdates++; }
+    public bool maskHitsPlayers, maskHitsEnemies;
+    public void UpdateCollisionMask()
+    {
+        collisionMaskUpdates++;
+        maskHitsPlayers = collidesWithPlayer;
+        maskHitsEnemies = collidesWithEnemies;
+    }
     public void BecomeBlackBullet() { IsBlackBullet = true; }
     public void ReturnFromBlackBullet() { IsBlackBullet = false; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Update() { updates++; }
@@ -293,6 +327,11 @@ namespace EtgMultiplayer
         private readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks =
             new Dictionary<AIShooter, Action<Projectile>>();
         private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
+        private sealed class ShadowPeerRig { public PlayerController pc; }
+        private readonly Dictionary<int, ShadowPeerRig> shadowPeers = new Dictionary<int, ShadowPeerRig>();
+        private static readonly HashSet<PlayerController> shadowPlayerSet = new HashSet<PlayerController>();
+        private static int shadowActionDepth;
+        private static void NeutralizeShadowProjectile(Projectile projectile) { projectile.baseData.damage = 0f; }
         private HashSet<uint> removedProjectileIds = new HashSet<uint>();
         private readonly HashSet<uint> localProjectileContacts = new HashSet<uint>();
         private readonly Dictionary<uint, object> pendingProjectileContacts = new Dictionary<uint, object>();
