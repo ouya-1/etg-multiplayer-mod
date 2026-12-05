@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.390.3](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.3) (2026-12-05)
+
+- **左侧掉落/NPC 信息图鉴支持一键开关与改键**：默认按 **`F8`** 一键隐藏或重新显示左侧图鉴（附 1.8 秒非侵入式状态提示，状态持久化至 `UI/DropInfoEnabled` / `UI/DropInfoToggleKey`）；同步在 `F9` 设置面板增加勾选开关、在原生 `ESC → 选项 → 键盘设置` 新增第 5 项联机热键绑定（含冲突检测），并在图鉴底栏提示 `[F8] 隐藏图鉴`。
+- **NPC 图鉴接入中文 Wiki 实战要点**：整理 35 位功能 NPC 外加 2 种嚼枪怪共 **37 条** 独立条目，每条精炼为 3~5 行实战要点（触发条件、花费代价、收益与避坑提示）；商店类 NPC 优先按 `BaseShopController.AdditionalShopType` 枚举精确识别，辅以别名最长匹配与父节点回退。
+- **兼容性与验证**：协议兼容代保持 **`390`**（与 `v0.390.0`、`v0.390.1`、`v0.390.2` 兼容），已完成全量编译、18/18 核心离线回归门禁与图鉴/键位/NPC Wiki 专项离线测试（实机联机待验）。
+
 ## [v0.390.2](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.2) (2026-12-05)
 
 - **修复切房后铁匠等非锁定对话 NPC 按 `E` 没反应（#2174 / PR #2175）**：补充 `TalkDoerLite.OnDisable` 非锁定会话释放逻辑，并在 `NpcTalkAdmissionPrefix` 加入 `ReleaseStaleTalkPartner`，当先前互动的非锁定 NPC 已销毁、随房间切出失活或处于 `Passive` 状态时自动自愈让位（同时严格保护活跃锁定对话与正常外部活跃对话），彻底消除切房后对铁匠等 NPC 按 `E` 被静默拦截的问题。

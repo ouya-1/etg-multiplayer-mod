@@ -326,13 +326,17 @@ namespace EtgMultiplayer
                 UiSkin.ShadowLabel(cueRect, cueText, dropInfoScrollCueStyle);
             }
 
-            // 多候选切换底栏
+            // 底部提示栏（多候选切换 + 快捷键隐藏提示）
+            string hideHint = DropInfoHideHintText();
             if (showCycleHint)
             {
                 UiTheme.Fill(new Rect(panel.x + pad, footerStart, fullWidth, unit), UiTheme.Line);
                 Rect cycleRect = new Rect(panel.x + pad, footerStart + 4f * scale, fullWidth, hintHeight);
                 dropInfoHintStyle.normal.textColor = UiTheme.Muted;
-                UiSkin.ShadowLabel(cycleRect, DropInfoTextCycleHint(), dropInfoHintStyle);
+                string footerText = !string.IsNullOrEmpty(hideHint)
+                    ? DropInfoTextCycleHint() + " · " + hideHint
+                    : DropInfoTextCycleHint();
+                UiSkin.ShadowLabel(cycleRect, footerText, dropInfoHintStyle);
             }
 
             // 实时 F 共享浮框
@@ -367,6 +371,7 @@ namespace EtgMultiplayer
 
         private bool DropInfoPanelGate()
         {
+            if (!DropInfoEnabled) return false;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel || gm.IsPaused) return false;
             // 调试窗口固定在 (12,12)，与卡片同角 ⇒ 打开时整块跳过；结算页是全屏遮罩 ⇒ 也跳过。

@@ -13,7 +13,7 @@ namespace EtgMultiplayer
         // same native "press a key" modal the game uses; the pressed key is
         // committed through CommitRebindKey and persisted to the config.
         private KeyboardBindingMenuOption multiplayerKeyPanelRow, multiplayerKeyShareRow;
-        private KeyboardBindingMenuOption multiplayerKeyInviteRow, multiplayerKeyCycleRow;
+        private KeyboardBindingMenuOption multiplayerKeyInviteRow, multiplayerKeyCycleRow, multiplayerKeyDropInfoRow;
         private FullOptionsMenuController multiplayerOptionsMenu;
         private int nativeRebindTarget = -1;
         private float nativeRebindArmedAt;
@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         private void RemoveMultiplayerKeyRows()
         {
             foreach (KeyboardBindingMenuOption row in new[] { multiplayerKeyPanelRow, multiplayerKeyShareRow,
-                multiplayerKeyInviteRow, multiplayerKeyCycleRow })
+                multiplayerKeyInviteRow, multiplayerKeyCycleRow, multiplayerKeyDropInfoRow })
             {
                 if (row == null) continue;
                 // These rows are not in the native m_keyboardBindingLines list,
@@ -66,7 +66,8 @@ namespace EtgMultiplayer
                 row.gameObject.SetActive(false);
                 UnityEngine.Object.Destroy(row.gameObject);
             }
-            multiplayerKeyPanelRow = multiplayerKeyShareRow = multiplayerKeyInviteRow = multiplayerKeyCycleRow = null;
+            multiplayerKeyPanelRow = multiplayerKeyShareRow = multiplayerKeyInviteRow
+                = multiplayerKeyCycleRow = multiplayerKeyDropInfoRow = null;
             nativeRebindTarget = -1;
         }
 
@@ -142,9 +143,11 @@ namespace EtgMultiplayer
                 "EtgmKeyBindingRow_invite", MultiplayerKeyRowLabel(2), 2, multiplayerKeyShareRow);
             multiplayerKeyCycleRow = BuildMultiplayerKeyRow(parent, prefab,
                 "EtgmKeyBindingRow_cycle", MultiplayerKeyRowLabel(3), 3, multiplayerKeyInviteRow);
+            multiplayerKeyDropInfoRow = BuildMultiplayerKeyRow(parent, prefab,
+                "EtgmKeyBindingRow_dropinfo", MultiplayerKeyRowLabel(4), 4, multiplayerKeyCycleRow);
             RefreshMultiplayerKeyRows();
             LinkMultiplayerKeyRows(options);
-            LogBoth("Multiplayer key rows added to the native options menu: panel, share, invite, pickup cycle.");
+            LogBoth("Multiplayer key rows added to the native options menu: panel, share, invite, pickup cycle, info panel.");
         }
 
         private static string MultiplayerKeyRowLabel(int target)
@@ -154,7 +157,8 @@ namespace EtgMultiplayer
                 case 0: return MenuText("Network Panel (Co-op)", "网络面板（联机）");
                 case 1: return MenuText("Share Loadout (Co-op)", "装备公开（联机）");
                 case 2: return MenuText("Invite Friends (Steam)", "邀请好友（Steam）");
-                default: return MenuText("Cycle Drop (Co-op)", "切换掉落物（联机）");
+                case 3: return MenuText("Cycle Drop (Co-op)", "切换掉落物（联机）");
+                default: return MenuText("Toggle Info Panel (Co-op)", "左侧图鉴开关（联机）");
             }
         }
 
@@ -163,7 +167,8 @@ namespace EtgMultiplayer
             KeyboardBindingMenuOption previous = null;
             foreach (KeyboardBindingMenuOption row in options.TabKeyboardBindings.GetComponentsInChildren<KeyboardBindingMenuOption>(true))
                 if (row != null && row != multiplayerKeyPanelRow && row != multiplayerKeyShareRow
-                    && row != multiplayerKeyInviteRow && row != multiplayerKeyCycleRow)
+                    && row != multiplayerKeyInviteRow && row != multiplayerKeyCycleRow
+                    && row != multiplayerKeyDropInfoRow)
                     previous = row;
             if (previous != null)
             {
@@ -171,10 +176,10 @@ namespace EtgMultiplayer
                 previous.AltKeyButton.GetComponent<UIKeyControls>().down = multiplayerKeyPanelRow.KeyButton;
                 multiplayerKeyPanelRow.KeyButton.GetComponent<UIKeyControls>().up = previous.KeyButton;
             }
-            multiplayerKeyCycleRow.KeyButton.GetComponent<UIKeyControls>().down = options.PrimaryConfirmButton;
-            options.PrimaryConfirmButton.GetComponent<UIKeyControls>().up = multiplayerKeyCycleRow.KeyButton;
-            options.PrimaryCancelButton.GetComponent<UIKeyControls>().up = multiplayerKeyCycleRow.KeyButton;
-            options.PrimaryResetDefaultsButton.GetComponent<UIKeyControls>().up = multiplayerKeyCycleRow.KeyButton;
+            multiplayerKeyDropInfoRow.KeyButton.GetComponent<UIKeyControls>().down = options.PrimaryConfirmButton;
+            options.PrimaryConfirmButton.GetComponent<UIKeyControls>().up = multiplayerKeyDropInfoRow.KeyButton;
+            options.PrimaryCancelButton.GetComponent<UIKeyControls>().up = multiplayerKeyDropInfoRow.KeyButton;
+            options.PrimaryResetDefaultsButton.GetComponent<UIKeyControls>().up = multiplayerKeyDropInfoRow.KeyButton;
         }
 
         private KeyboardBindingMenuOption BuildMultiplayerKeyRow(dfControl parent, GameObject prefab,
@@ -293,6 +298,13 @@ namespace EtgMultiplayer
                     multiplayerKeyCycleRow.CommandLabel.Text = MultiplayerKeyRowLabel(3);
                 if (multiplayerKeyCycleRow.KeyButton != null)
                     multiplayerKeyCycleRow.KeyButton.Text = cfgPickupCycleKey.Value.ToString();
+            }
+            if (multiplayerKeyDropInfoRow != null)
+            {
+                if (multiplayerKeyDropInfoRow.CommandLabel != null)
+                    multiplayerKeyDropInfoRow.CommandLabel.Text = MultiplayerKeyRowLabel(4);
+                if (multiplayerKeyDropInfoRow.KeyButton != null)
+                    multiplayerKeyDropInfoRow.KeyButton.Text = DropInfoToggleKey.ToString();
             }
         }
     }
