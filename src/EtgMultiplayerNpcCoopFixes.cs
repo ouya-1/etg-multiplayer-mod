@@ -12,6 +12,30 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class LocalShrineConversationLease
+        {
+            public MonoBehaviour shrine;
+            public PlayerController interactor;
+            public Transform talkPoint;
+            public FieldInfo useCountField;
+            public FieldInfo parentRoomField;
+            public bool restoreOnAbort, completed, closed;
+            public GameUIRoot ui;
+            public long capturedBarGen;
+            public IEnumerator optionsRoutine;
+        }
+
+        private sealed class LocalDoctorActionLease
+        {
+            public SmashTentController tent;
+            public PlayerController player;
+            public bool isSmash, completed, closed;
+        }
+
+        private readonly List<LocalShrineConversationLease> localShrineLeases = new List<LocalShrineConversationLease>();
+        private readonly List<LocalDoctorActionLease> localDoctorLeases = new List<LocalDoctorActionLease>();
+        [ThreadStatic] private static LocalShrineConversationLease activeLocalShrineLease;
+
         private static readonly FieldInfo NpcFoyerFlagActiveField =
             AccessTools.Field(typeof(FoyerCharacterSelectFlag), "m_active");
         private static readonly MethodInfo NpcFoyerToggleSelfMethod =
@@ -120,6 +144,9 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks, "NpcBeholsterShrineConversationPostfix"));
             harmony.Patch(AccessTools.Method(typeof(BeholsterShrineController), "HandleSpentText", playerArg),
                 postfix: new HarmonyMethod(hooks, "NpcBeholsterShrineSpentPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "WarpToPoint",
+                    new Type[] { typeof(Vector2), typeof(bool), typeof(bool) }),
+                prefix: new HarmonyMethod(hooks, "NpcBeforeLocalWarpPrefix"));
         }
 
         public static bool NpcCoopCultistUpdatePrefix(FoyerCharacterSelectFlag __instance)
@@ -354,6 +381,180 @@ namespace EtgMultiplayer
             return false;
         }
 
+        public static void NpcBeforeLocalWarpPrefix(PlayerController __instance, Vector2 __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+            bool isPrimary = GameManager.HasInstance && GameManager.Instance != null
+                && ReferenceEquals(__instance, GameManager.Instance.PrimaryPlayer);
+            bool bossBoarding = plugin.applyingBossBoarding || plugin.localBossBoardingKey != 0;
+            bool leavingRoom = false;
+            if (isPrimary && !bossBoarding && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null)
+            {
+                DungeonData data = GameManager.Instance.Dungeon.data;
+                IntVector2 cell = __0.ToIntVector2(VectorConversions.Floor);
+                if (data.CheckInBoundsAndValid(cell))
+                    leavingRoom = !ReferenceEquals(data.GetAbsoluteRoomFromPosition(cell), __instance.CurrentRoom);
+            }
+            if (!NpcCoopRules.ShouldCleanupBeforeLocalWarp(plugin.sessionStarted, isPrimary, bossBoarding, leavingRoom))
+                return;
+            plugin.AbortNpcCoopLeasesForWarp();
+            TalkDoerLite partner = __instance.TalkPartner;
+            if (!object.ReferenceEquals(partner, null))
+            {
+                if (!(bool)partner)
+                {
+                    __instance.TalkPartner = null;
+                    __instance.IsTalking = false;
+                }
+                else if (ReferenceEquals(partner.TalkingPlayer, __instance))
+                {
+                    try { EndConversation.ForceEndConversation(partner); }
+                    catch (Exception e) { plugin.ReportNpcInteractionError(e); }
+                    TalkDoerLite remaining = __instance.TalkPartner;
+                    if (!object.ReferenceEquals(remaining, null) && (bool)remaining
+                        && !remaining.HasPlayerLocked && ReferenceEquals(remaining.TalkingPlayer, __instance))
+                    {
+                        remaining.TalkingPlayer = null;
+                    }
+                }
+            }
+        }
+
+        partial void ObserveNpcCoopBarOpening(GameUIRoot ui, long generation)
+        {
+            LocalShrineConversationLease lease = activeLocalShrineLease;
+            if (lease != null && !lease.closed && generation != 0)
+            {
+                lease.ui = ui;
+                lease.capturedBarGen = generation;
+            }
+        }
+
+        partial void ObserveNpcCoopBarRoutine(GameUIRoot ui, ref IEnumerator routine)
+        {
+            LocalShrineConversationLease lease = activeLocalShrineLease;
+            if (lease != null && !lease.closed && lease.ui == ui && lease.capturedBarGen == conversationBarGeneration)
+                lease.optionsRoutine = routine;
+        }
+
+        partial void TickNpcCoopInteractionLeases(bool reset)
+        {
+            if (localShrineLeases.Count > 0)
+            {
+                List<LocalShrineConversationLease> snapshot = new List<LocalShrineConversationLease>(localShrineLeases);
+                for (int i = 0; i < snapshot.Count; i++)
+                {
+                    LocalShrineConversationLease lease = snapshot[i];
+                    bool shrineAlive = lease.shrine != null && lease.shrine.gameObject.activeInHierarchy;
+                    bool canUse = CanUseLocalNpc(lease.interactor);
+                    bool bossBoarding = localBossBoardingKey != 0 || applyingBossBoarding;
+                    if (reset || NpcCoopRules.ShouldAbortShrineConversation(
+                            sessionStarted, canUse, bossBoarding, shrineAlive))
+                    {
+                        CloseLocalShrineLease(lease, !reset && shrineAlive);
+                    }
+                }
+            }
+            if (localDoctorLeases.Count > 0)
+            {
+                List<LocalDoctorActionLease> snapshot = new List<LocalDoctorActionLease>(localDoctorLeases);
+                for (int i = 0; i < snapshot.Count; i++)
+                {
+                    LocalDoctorActionLease lease = snapshot[i];
+                    bool tentAlive = lease.tent != null && lease.tent.gameObject.activeInHierarchy;
+                    bool canUse = CanUseLocalNpc(lease.player);
+                    bool bossBoarding = localBossBoardingKey != 0 || applyingBossBoarding;
+                    bool hasSmashed = lease.isSmash && lease.tent != null && NpcSmashTentHasSmashedField != null
+                        && (bool)NpcSmashTentHasSmashedField.GetValue(lease.tent);
+                    if (reset || NpcCoopRules.ShouldAbortDoctorSmash(
+                            sessionStarted, canUse, bossBoarding, tentAlive, hasSmashed))
+                    {
+                        CloseLocalDoctorLease(lease);
+                    }
+                }
+            }
+        }
+
+        private void AbortNpcCoopLeasesForWarp()
+        {
+            if (localShrineLeases.Count > 0)
+            {
+                List<LocalShrineConversationLease> snapshot = new List<LocalShrineConversationLease>(localShrineLeases);
+                for (int i = 0; i < snapshot.Count; i++)
+                {
+                    LocalShrineConversationLease lease = snapshot[i];
+                    bool shrineAlive = lease.shrine != null && lease.shrine.gameObject.activeInHierarchy;
+                    CloseLocalShrineLease(lease, shrineAlive);
+                }
+            }
+            if (localDoctorLeases.Count > 0)
+            {
+                List<LocalDoctorActionLease> snapshot = new List<LocalDoctorActionLease>(localDoctorLeases);
+                for (int i = 0; i < snapshot.Count; i++)
+                {
+                    LocalDoctorActionLease lease = snapshot[i];
+                    bool tentAlive = lease.tent != null && lease.tent.gameObject.activeInHierarchy;
+                    bool hasSmashed = lease.isSmash && lease.tent != null && NpcSmashTentHasSmashedField != null
+                        && (bool)NpcSmashTentHasSmashedField.GetValue(lease.tent);
+                    if (!hasSmashed || !tentAlive)
+                        CloseLocalDoctorLease(lease);
+                }
+            }
+        }
+
+        private void CloseLocalShrineLease(LocalShrineConversationLease lease, bool restoreIfEligible)
+        {
+            if (lease == null || lease.closed) return;
+            lease.closed = true;
+            localShrineLeases.Remove(lease);
+            if (!lease.completed)
+            {
+                try { if (lease.interactor != null) lease.interactor.ClearInputOverride("shrineConversation"); }
+                catch (Exception e) { ReportNpcInteractionError(e); }
+                try { if (lease.talkPoint != null) TextBoxManager.ClearTextBox(lease.talkPoint); }
+                catch (Exception e) { ReportNpcInteractionError(e); }
+                GameUIRoot ui = lease.ui != null ? lease.ui : (GameUIRoot.HasInstance ? GameUIRoot.Instance : null);
+                if (lease.capturedBarGen != 0 && ui != null)
+                    CloseOwnedConversationBar(ui, lease.capturedBarGen, lease.optionsRoutine);
+                if (restoreIfEligible && lease.restoreOnAbort && lease.shrine != null)
+                {
+                    try
+                    {
+                        if (lease.useCountField != null)
+                        {
+                            int count = (int)lease.useCountField.GetValue(lease.shrine);
+                            if (count > 0) lease.useCountField.SetValue(lease.shrine, count - 1);
+                        }
+                        if (lease.parentRoomField != null)
+                        {
+                            RoomHandler parentRoom = lease.parentRoomField.GetValue(lease.shrine) as RoomHandler;
+                            IPlayerInteractable interactable = lease.shrine as IPlayerInteractable;
+                            if (parentRoom != null && interactable != null && !parentRoom.IsRegistered(interactable))
+                                parentRoom.RegisterInteractable(interactable);
+                        }
+                    }
+                    catch (Exception e) { ReportNpcInteractionError(e); }
+                }
+            }
+        }
+
+        private void CloseLocalDoctorLease(LocalDoctorActionLease lease)
+        {
+            if (lease == null || lease.closed) return;
+            lease.closed = true;
+            localDoctorLeases.Remove(lease);
+            if (!lease.completed)
+            {
+                try
+                {
+                    if (lease.isSmash) CleanupAbortedDoctorSmash(lease.tent, lease.player);
+                    else if (lease.player != null) lease.player.usingForcedInput = false;
+                }
+                catch (Exception e) { ReportNpcInteractionError(e); }
+            }
+        }
+
         public static void NpcDoctorSmashSafetyPostfix(
             SmashTentController __instance, PlayerController targetPlayer, ref IEnumerator __result)
         {
@@ -367,11 +568,13 @@ namespace EtgMultiplayer
         private static IEnumerator ObserveDoctorSmashSafety(
             EtgMultiplayerPlugin plugin, IEnumerator native, SmashTentController tent, PlayerController player)
         {
-            bool completed = false;
+            LocalDoctorActionLease lease = new LocalDoctorActionLease { tent = tent, player = player, isSmash = true };
+            plugin.localDoctorLeases.Add(lease);
             try
             {
                 while (true)
                 {
+                    if (lease.closed) yield break;
                     bool hasSmashed = tent != null && NpcSmashTentHasSmashedField != null
                         && (bool)NpcSmashTentHasSmashedField.GetValue(tent);
                     bool tentAlive = tent != null && tent.gameObject.activeInHierarchy;
@@ -383,13 +586,13 @@ namespace EtgMultiplayer
                     if (!native.MoveNext()) break;
                     yield return native.Current;
                 }
-                completed = true;
+                lease.completed = true;
             }
             finally
             {
                 IDisposable disposable = native as IDisposable;
                 if (disposable != null) disposable.Dispose();
-                if (!completed) CleanupAbortedDoctorSmash(tent, player);
+                plugin.CloseLocalDoctorLease(lease);
             }
         }
 
@@ -440,11 +643,13 @@ namespace EtgMultiplayer
         private static IEnumerator ObserveDoctorWaitPosition(
             EtgMultiplayerPlugin plugin, IEnumerator native, SmashTentController tent, PlayerController player)
         {
-            bool completed = false;
+            LocalDoctorActionLease lease = new LocalDoctorActionLease { tent = tent, player = player, isSmash = false };
+            plugin.localDoctorLeases.Add(lease);
             try
             {
                 while (true)
                 {
+                    if (lease.closed) yield break;
                     bool tentAlive = tent != null && tent.gameObject.activeInHierarchy;
                     bool canUse = ReferenceEquals(Instance, plugin) && plugin.CanUseLocalNpc(player);
                     bool bossBoarding = plugin.localBossBoardingKey != 0;
@@ -454,13 +659,13 @@ namespace EtgMultiplayer
                     if (!native.MoveNext()) break;
                     yield return native.Current;
                 }
-                completed = true;
+                lease.completed = true;
             }
             finally
             {
                 IDisposable disposable = native as IDisposable;
                 if (disposable != null) disposable.Dispose();
-                if (!completed && player != null) player.usingForcedInput = false;
+                plugin.CloseLocalDoctorLease(lease);
             }
         }
 
@@ -529,61 +734,52 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin, IEnumerator native, MonoBehaviour shrine, PlayerController interactor,
             Transform talkPoint, FieldInfo useCountField, FieldInfo parentRoomField, bool restoreOnAbort)
         {
-            long capturedBarGen = 0;
-            bool exitedNormally = false;
-            bool abortedForRule = false;
+            LocalShrineConversationLease lease = new LocalShrineConversationLease
+            {
+                shrine = shrine,
+                interactor = interactor,
+                talkPoint = talkPoint,
+                useCountField = useCountField,
+                parentRoomField = parentRoomField,
+                restoreOnAbort = restoreOnAbort
+            };
+            plugin.localShrineLeases.Add(lease);
+            bool restoreEligible = false;
             try
             {
                 while (true)
                 {
+                    if (lease.closed) yield break;
                     bool shrineAlive = shrine != null && shrine.gameObject.activeInHierarchy;
                     bool canUse = ReferenceEquals(Instance, plugin) && plugin.CanUseLocalNpc(interactor);
                     bool bossBoarding = plugin.localBossBoardingKey != 0;
                     if (NpcCoopRules.ShouldAbortShrineConversation(
                             plugin.sessionStarted, canUse, bossBoarding, shrineAlive))
                     {
-                        abortedForRule = true;
-                        break;
+                        restoreEligible = shrineAlive;
+                        yield break;
                     }
-                    if (!native.MoveNext())
-                    {
-                        exitedNormally = true;
-                        break;
-                    }
-                    if (capturedBarGen == 0 && GameUIRoot.HasInstance && GameUIRoot.Instance != null
+                    LocalShrineConversationLease previousLease = activeLocalShrineLease;
+                    activeLocalShrineLease = lease;
+                    bool running;
+                    try { running = native.MoveNext(); }
+                    finally { activeLocalShrineLease = previousLease; }
+                    if (!running) break;
+                    if (lease.capturedBarGen == 0 && GameUIRoot.HasInstance && GameUIRoot.Instance != null
                         && GameUIRoot.Instance.DisplayingConversationBar)
                     {
-                        capturedBarGen = plugin.conversationBarGeneration;
+                        lease.ui = GameUIRoot.Instance;
+                        lease.capturedBarGen = plugin.conversationBarGeneration;
                     }
                     yield return native.Current;
                 }
+                lease.completed = true;
             }
             finally
             {
                 IDisposable disposable = native as IDisposable;
                 if (disposable != null) disposable.Dispose();
-                if (!exitedNormally)
-                {
-                    if (interactor != null) interactor.ClearInputOverride("shrineConversation");
-                    if (talkPoint != null) TextBoxManager.ClearTextBox(talkPoint);
-                    if (capturedBarGen != 0 && GameUIRoot.HasInstance && GameUIRoot.Instance != null)
-                        plugin.CloseOwnedConversationBar(GameUIRoot.Instance, capturedBarGen, null);
-                    if (restoreOnAbort && abortedForRule && shrine != null)
-                    {
-                        if (useCountField != null)
-                        {
-                            int count = (int)useCountField.GetValue(shrine);
-                            if (count > 0) useCountField.SetValue(shrine, count - 1);
-                        }
-                        if (parentRoomField != null)
-                        {
-                            RoomHandler parentRoom = parentRoomField.GetValue(shrine) as RoomHandler;
-                            IPlayerInteractable interactable = shrine as IPlayerInteractable;
-                            if (parentRoom != null && interactable != null && !parentRoom.IsRegistered(interactable))
-                                parentRoom.RegisterInteractable(interactable);
-                        }
-                    }
-                }
+                plugin.CloseLocalShrineLease(lease, restoreEligible);
             }
         }
     }
