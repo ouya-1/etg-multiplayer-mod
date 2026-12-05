@@ -22,20 +22,69 @@ namespace EtgMultiplayer
         [ThreadStatic] private static NpcTalkAdmission npcTalkAdmission;
         private bool npcTalkAdmissionReady;
 
+        partial void LogNpcTalkAdmissionRejection(TalkDoerLite npc, PlayerController player, string reason);
+        partial void LogNpcTalkAdmissionRecovery(TalkDoerLite target, TalkDoerLite stalePartner, string reason);
+
         partial void InstallNpcTalkAdmissionHooks(Harmony harmony)
         {
             MethodInfo interact = AccessTools.DeclaredMethod(typeof(TalkDoerLite), "Interact",
                 new Type[] { typeof(PlayerController) });
             if (interact == null) throw new MissingMemberException("TalkDoerLite.Interact");
+            MethodInfo onDisable = AccessTools.DeclaredMethod(typeof(TalkDoerLite), "OnDisable");
+            if (onDisable == null) throw new MissingMemberException("TalkDoerLite.OnDisable");
             harmony.Patch(interact,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcTalkAdmissionPrefix"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcTalkAdmissionTranspiler"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcTalkAdmissionFinalizer"));
+            harmony.Patch(onDisable,
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcTalkOnDisablePostfix"));
             harmony.Patch(AccessTools.PropertySetter(typeof(TalkDoerLite), "TalkingPlayer"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcTalkAssociationPrefix"));
             harmony.Patch(AccessTools.Method(typeof(TalkDoerLite), "SendPlaymakerEvent", new Type[] { typeof(string) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcTalkEventPrefix"));
             npcTalkAdmissionReady = true;
+        }
+
+        public static void NpcTalkOnDisablePostfix(TalkDoerLite __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __instance.HasPlayerLocked) return;
+            try
+            {
+                PlayerController talking = __instance.TalkingPlayer;
+                if (talking == null) return;
+                if (ReferenceEquals(talking.TalkPartner, __instance))
+                {
+                    __instance.TalkingPlayer = null;
+                    plugin.LogNpcTalkAdmissionRecovery(null, __instance, "on-disable-unlocked");
+                }
+            }
+            catch (Exception e) { plugin.ReportNpcInteractionError(e); }
+        }
+
+        private static void ReleaseStaleTalkPartner(EtgMultiplayerPlugin plugin, TalkDoerLite target, PlayerController player)
+        {
+            if (player == null) return;
+            TalkDoerLite partner = player.TalkPartner;
+            if (object.ReferenceEquals(partner, null)) return;
+            if (!(bool)partner)
+            {
+                player.TalkPartner = null;
+                player.IsTalking = false;
+                plugin.LogNpcTalkAdmissionRecovery(target, partner, "destroyed-partner");
+                return;
+            }
+            if (ReferenceEquals(partner, target) || partner.HasPlayerLocked) return;
+            bool inactive = partner.gameObject == null || !partner.gameObject.activeInHierarchy;
+            bool passive = ReferenceEquals(partner.TalkingPlayer, player) && partner.State == TalkDoerLite.TalkingState.Passive;
+            if (!inactive && !passive) return;
+            if (ReferenceEquals(partner.TalkingPlayer, player)) partner.TalkingPlayer = null;
+            if (ReferenceEquals(player.TalkPartner, partner))
+            {
+                player.TalkPartner = null;
+                player.IsTalking = false;
+            }
+            plugin.LogNpcTalkAdmissionRecovery(target, partner, inactive ? "inactive-partner" : "passive-partner");
         }
 
         public static bool NpcTalkAdmissionPrefix(TalkDoerLite __instance, PlayerController __0, out object __state)
@@ -46,15 +95,42 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return true;
             try
             {
-                if (!plugin.npcTalkAdmissionReady || !plugin.CanUseLocalNpc(__0) || __instance == null
-                    || (__instance.TalkingPlayer != null && !ReferenceEquals(__instance.TalkingPlayer, __0))
-                    || (__0.TalkPartner != null && !ReferenceEquals(__0.TalkPartner, __instance))
-                    || (__0.IsTalking && __0.TalkPartner == null)) return false;
+                if (!plugin.npcTalkAdmissionReady)
+                {
+                    plugin.LogNpcTalkAdmissionRejection(__instance, __0, "hooks-not-ready");
+                    return false;
+                }
+                if (!plugin.CanUseLocalNpc(__0) || __instance == null)
+                {
+                    plugin.LogNpcTalkAdmissionRejection(__instance, __0,
+                        __instance == null ? "null-npc" : "local-npc-denied");
+                    return false;
+                }
+                ReleaseStaleTalkPartner(plugin, __instance, __0);
+                if (__instance.TalkingPlayer != null && !ReferenceEquals(__instance.TalkingPlayer, __0))
+                {
+                    plugin.LogNpcTalkAdmissionRejection(__instance, __0, "npc-busy-other-player");
+                    return false;
+                }
+                if (__0.TalkPartner != null && !ReferenceEquals(__0.TalkPartner, __instance))
+                {
+                    plugin.LogNpcTalkAdmissionRejection(__instance, __0, "player-has-active-partner");
+                    return false;
+                }
+                if (__0.IsTalking && __0.TalkPartner == null)
+                {
+                    plugin.LogNpcTalkAdmissionRejection(__instance, __0, "player-talking-no-partner");
+                    return false;
+                }
                 NpcTalkAdmission entry = new NpcTalkAdmission { plugin = plugin, npc = __instance, player = __0,
                     dungeon = GameManager.Instance.Dungeon, epoch = plugin.sessionEpoch,
                     floor = plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter,
                     wasAssociated = ReferenceEquals(__instance.TalkingPlayer, __0) };
-                if (!NpcTalkAdmissionCurrent(entry)) return false;
+                if (!NpcTalkAdmissionCurrent(entry))
+                {
+                    plugin.LogNpcTalkAdmissionRejection(__instance, __0, "admission-not-current");
+                    return false;
+                }
                 npcTalkAdmission = entry;
                 __state = entry;
                 return true;
