@@ -994,11 +994,13 @@ namespace EtgMultiplayer
         private const int GhostProfilePlayers = 0;
         private const int GhostProfileCompanions = 1;
         private const int GhostProfileEnemies = 2;
-        private static readonly string[] GhostProfileNames = { "players", "companions", "enemies" };
-        private readonly long[] ghostProfileCount = new long[3];
-        private readonly double[] ghostProfileTotalMs = new double[3];
-        private readonly double[] ghostProfileMaxMs = new double[3];
-        private readonly int[] ghostProfilePeakFrame = new int[3];
+        private const int GhostProfileEnemyStatus = 3;
+        private const int GhostProfileCorpseAndMisc = 4;
+        private static readonly string[] GhostProfileNames = { "players", "companions", "enemies", "enemyStatus", "corpseMisc" };
+        private readonly long[] ghostProfileCount = new long[5];
+        private readonly double[] ghostProfileTotalMs = new double[5];
+        private readonly double[] ghostProfileMaxMs = new double[5];
+        private readonly int[] ghostProfilePeakFrame = new int[5];
 
         private long ProfileGhostBegin()
         {
