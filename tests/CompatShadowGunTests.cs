@@ -84,9 +84,25 @@ public class GameManager { public static GameManager Instance = new GameManager(
     public PlayerController[] cached; public PlayerController[] AllPlayers {get{var args=new object[]{cached,cached};Harmony.InvokeHook(typeof(GameManager),"get_AllPlayers",true,args);cached=(PlayerController[])args[1];return (PlayerController[])args[0];}} }
 public static class BraveTime { public static float DeltaTime = 0.016f; }
 public class BraveInput { public static int created; public static float ControllerFakeSemiAutoCooldown = 0.25f; public static bool HasInstanceForPlayer(int id){return false;} public static BraveInput GetInstanceForPlayer(int id){if(!Harmony.Allows(typeof(BraveInput),"GetInstanceForPlayer",id))return null;created++;return new BraveInput();} }
-public class InputGuidedProjectile : Projectile {} public class CerebralBoreProjectile : Projectile {} public class ExplosiveModifier {}
+public static class BraveUtility { public static void Swap<T>(ref T a, ref T b) { T t = a; a = b; b = t; } }
+public enum GunHandedness { AutoDetect, TwoHanded, OneHanded, HiddenOneHanded }
+public class ParticleSystem { public void Stop(bool clear) {} }
+public class InputGuidedProjectile : Projectile {}
+public class CerebralBoreProjectile : Projectile { public ExplosionData explosionData; public bool m_hasExploded; public object m_targetEnemy; public ParticleSystem SparksSystem; }
+public class ExplosiveModifier { public bool doExplosion, doDistortionWave, enabled = true; public ExplosionData explosionData; }
+public class BlackHoleDoer { public bool affectsBullets, destroysBullets, affectsEnemies, affectsPlayer, affectsDebris, destroysDebris, enabled = true; public float damageToEnemiesPerSecond, damageToPlayerPerSecond; }
+public class SpawnProjModifier { public bool spawnProjectilesInFlight, spawnProjectilesOnCollision, spawnProjecitlesOnDieInAir, spawnCollisionProjectilesOnBounce, enabled = true; }
+public class ProjectileData { public float damage = 1f, force = 1f, speed = 10f, range = 10f; }
+public class PhysicsEngine { public static bool HasInstance = false; public static PhysicsEngine Instance = new PhysicsEngine(); public void Deregister(SpeculativeRigidbody body) {} }
 public class ScreenShakeSettings {} public class CameraController { public void DoGunScreenShake(ScreenShakeSettings s,Vector2 v,Vector2? d,PlayerController p){} }
-public class PlayerStats {} public class CollisionData {} public class KnockbackDoer {} public class MinorBreakable {} public class MajorBreakable {} public class DeadlyDeadlyGoopManager {} public class Exploder {} public class ExplosionData {} public enum CoreDamageTypes {} public enum TrackedStats {} public class GameStatsManager {} public class Component {}
+public class PlayerStats { public int recalculateCalls; public void RecalculateStats(PlayerController owner) { recalculateCalls++; } }
+public class CollisionData {} public class KnockbackDoer {} public class ActiveKnockbackData {} public class MinorBreakable {} public class MajorBreakable {} public class DeadlyDeadlyGoopManager {} public class Exploder {}
+public class ExplosionData {
+    public bool useDefaultExplosion, doDamage, doForce, doDestroyProjectiles, doScreenShake, doExplosionRing, playDefaultSFX, breakSecretWalls, doStickyFriction;
+    public float damage, damageToPlayer; public object effect;
+    public void CopyFrom(ExplosionData source) {}
+}
+public enum CoreDamageTypes {} public enum TrackedStats {} public class GameStatsManager {} public class Component {}
 public class Renderer { public bool enabled = true; }
 public class tk2dSpriteCollectionData { public string name = "fixture-collection"; }
 public class Mesh
@@ -104,21 +120,37 @@ public class tk2dBaseSprite {
 public class tk2dTiledSprite : tk2dBaseSprite { }
 public class SpeculativeRigidbody {
     public PixelCollider HitboxPixelCollider; public class PixelCollider {public Vector3 UnitCenter;}
-    public Action<SpeculativeRigidbody,Vector2,IntVector2> OnPostRigidbodyMovement; public Projectile projectile; }
-public class TrailController { public SpeculativeRigidbody specRigidbody; public tk2dBaseSprite sprite = new tk2dBaseSprite(); public T GetComponent<T>() where T:class { return sprite as T; } }
+    public Action<SpeculativeRigidbody,Vector2,IntVector2> OnPostRigidbodyMovement; public Projectile projectile;
+    public Vector2 Velocity; public bool CollideWithOthers, CollideWithTileMap, enabled = true; }
+public class TrailController { public bool enabled = true; public SpeculativeRigidbody specRigidbody; public tk2dBaseSprite sprite = new tk2dBaseSprite(); public T GetComponent<T>() where T:class { return sprite as T; } }
 public class ChainLightningModifier { public Projectile projectile; }
-public class BeamController : UnityEngine.Object { public Gun Gun; public GameActor Owner; }
-public class BasicBeamController:BeamController{public void Update(){}public void LateUpdatePosition(){}public void FrameUpdate(){}public void HandleBeamFrame(){}}
+public class BeamController : UnityEngine.Object {
+    public Gun Gun; public GameActor Owner; public bool HitsPlayers = true;
+    public int ceaseCalls, destroyCalls; public List<string> callOrder;
+    public void CeaseAttack() { ceaseCalls++; if (callOrder != null) callOrder.Add("CeaseAttack"); }
+    public void DestroyBeam() { destroyCalls++; if (callOrder != null) callOrder.Add("DestroyBeam"); }
+}
+public class BasicBeamController:BeamController{ public bool angularKnockback = true; public void Update(){}public void LateUpdatePosition(){}public void FrameUpdate(){}public void HandleBeamFrame(){}}
 public class RaidenBeamController:BeamController{public void Update(){} public void LateUpdatePosition(){} public void HandleBeamFrame(){}}
 public class ReverseBeamController:BeamController{public void Update(){} public void LateUpdatePosition(){} public void HandleBeamFrame(){}}
+public class ModuleShootData {
+    public bool onCooldown, needsReload;
+    public int numberShotsFired, numberShotsFiredThisBurst, beamKnockbackID;
+    public BeamController beam;
+}
 public class Projectile {
     public string name = "fixture-bullet"; public GameActor Owner; public Gun PossibleSourceGun; public BeamController beam;
     public tk2dBaseSprite sprite = new tk2dTiledSprite(); public GameObject gameObject = new GameObject(); public bool SkipDistanceElapsedCheck;
     public bool requiresAuthoritativeRelay;
+    public ProjectileData baseData = new ProjectileData();
+    public SpeculativeRigidbody specRigidbody;
+    public bool enabled = true, SuppressHitEffects, collidesWithPlayer = true, collidesWithEnemies = true, collidesWithProjectiles = true, pierceMinorBreakables = true;
+    public bool AppliesPoison, AppliesFire, AppliesFreeze, AppliesStun, AppliesBleed, AppliesCheese, AppliesCharm;
+    public Action<Projectile> OnDestruction;
     public T GetComponent<T>() where T:class { return beam as T; }
     public T GetComponentInChildren<T>(bool inactive) where T:class { return sprite as T; }
     public T[] GetComponentsInChildren<T>(bool inactive) where T:class { return new T[] { sprite as T }; }
-    public void GetComponentsInChildren<T>(bool inactive,List<T> list) where T:class { list.Add(sprite as T); }
+    public void GetComponentsInChildren<T>(bool inactive,List<T> list) where T:class { if (sprite is T) list.Add(sprite as T); }
 }
 public class ProjectileModule {
     public enum ShootStyle { SemiAutomatic, Charged, Beam, Automatic }
@@ -129,6 +161,9 @@ public class ProjectileModule {
 public class ProjectileVolleyData { public List<ProjectileModule> projectiles; }
 public class EncounterTrackable { public string EncounterGuid; }
 public class PickupObject {
+    static int nextInstanceId = 1;
+    readonly int instanceId = nextInstanceId++;
+    public int GetInstanceID() { return instanceId; }
     public int PickupObjectId; public EncounterTrackable encounterTrackable;
     public T GetComponent<T>() where T:class { return encounterTrackable as T; }
     // Unity's destroyed native object compares equal to null; the managed wrapper survives.
@@ -147,25 +182,60 @@ public class PlayerItem : PickupObject { }
 public class PassiveItem : PickupObject { }
 public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
 public class Gun : PickupObject {
-    public bool IsTrickGun, RequiresFundsToShoot, IsHeroSword;
+    public bool IsTrickGun, TrickGunAlternatesHandedness, RequiresFundsToShoot, IsHeroSword;
     public int CurrencyCostPerShot;
+    public string gunSwitchGroup, alternateSwitchGroup, reloadAnimation, alternateReloadAnimation, shootAnimation, alternateShootAnimation, idleAnimation, alternateIdleAnimation;
+    public GunHandedness m_cachedGunHandedness = GunHandedness.OneHanded;
+    public GunHandedness Handedness { get { return m_cachedGunHandedness; } }
+    public IntVector2 carryPixelOffset;
     public Gun Original; public Projectile LastProjectile { get; set; } public GameActor CurrentOwner;
     public readonly GameObject gameObject = new GameObject(); public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public bool HasBeenPickedUp, LocalInfiniteAmmo, blankDuringReload, reflectDuringReload, ceased;
-    public ProjectileVolleyData RawSourceVolley, alternateVolley; public ProjectileModule singleModule = new ProjectileModule();
+    public ProjectileVolleyData rawVolley, modifiedVolley, alternateVolley;
+    public ProjectileVolleyData RawSourceVolley { get { return rawVolley; } set { rawVolley = value; } }
+    public ProjectileVolleyData Volley { get { return modifiedVolley ?? rawVolley; } }
+    public ProjectileModule singleModule = new ProjectileModule();
+    private Dictionary<ProjectileModule, ModuleShootData> m_moduleData;
+    public Dictionary<ProjectileModule, ModuleShootData> RuntimeModuleData { get { return m_moduleData; } set { m_moduleData = value; } }
+    private List<ModuleShootData> m_activeBeams = new List<ModuleShootData>();
+    public List<ModuleShootData> ActiveBeams { get { return m_activeBeams; } }
+    public int clearBeamsCalls; public bool strictModuleDataCheck;
     public Gun(int id) { PickupObjectId=id; gameObject.gun=this; encounterTrackable=new EncounterTrackable { EncounterGuid="guid-"+id }; }
     public Transform transform {get{return gameObject.transform;}}
-    public ProjectileModule DefaultModule {get{return RawSourceVolley==null?singleModule:RawSourceVolley.projectiles[0];}}
-    public bool HasShootStyle(ProjectileModule.ShootStyle s){return RawSourceVolley==null?singleModule.shootStyle==s:RawSourceVolley.projectiles.Any(m=>m!=null && m.shootStyle==s);}
+    public ProjectileModule DefaultModule {get{var v=Volley; return v==null?singleModule:v.projectiles[0];}}
+    public bool HasShootStyle(ProjectileModule.ShootStyle s){var v=Volley; return v==null?singleModule.shootStyle==s:v.projectiles.Any(m=>m!=null && m.shootStyle==s);}
     public int ammo,AdjustedMaxAmmo,ClipCapacity,ClipShotsRemaining,attacks,continues,stops;
     public bool IsFiring,IsReloading,shakeBeforeProjectile,throwOnAttack;
     public Vector3 lastBirth; float angle; float barrelY=0.25f;
     public void HandleSpriteFlip(bool mirror){sprite.FlipY=mirror;barrelY=mirror?-0.25f:0.25f;transform.localPosition=new Vector3(.25f,.25f,0);}
     public void HandleAimRotation(Vector3 target,bool mouse,float blend){var hand=transform.parent.position;angle=(float)Math.Atan2(target.y-hand.y,target.x-hand.x);}
+    private void ClearBeams() {
+        clearBeamsCalls++;
+        for (int i = 0; i < m_activeBeams.Count; i++) {
+            if (m_activeBeams[i] != null && m_activeBeams[i].beam != null) {
+                m_activeBeams[i].beamKnockbackID = -1;
+                m_activeBeams[i].beam.CeaseAttack();
+            }
+        }
+        m_activeBeams.Clear();
+    }
+    private void CheckHasLoadedModule() {
+        if (!strictModuleDataCheck) return;
+        if (m_moduleData == null) throw new NullReferenceException("m_moduleData null");
+        var v = Volley;
+        if (v != null && v.projectiles != null) {
+            for (int i = 0; i < v.projectiles.Count; i++) {
+                var unused = m_moduleData[v.projectiles[i]];
+            }
+        } else {
+            var unused = m_moduleData[singleModule];
+        }
+    }
     public enum AttackResult { Success, Fail }
     public AttackResult Attack(object a,object b){
         if(!gameObject.activeSelf) return AttackResult.Fail;
         if(throwOnAttack) throw new InvalidOperationException("unexpected gun attack failure");
+        CheckHasLoadedModule();
         if(shakeBeforeProjectile && Harmony.Allows(typeof(CameraController),"DoGunScreenShake",null,default(Vector2),null,CurrentOwner)) throw new InvalidOperationException("shadow vibration before projectile");
         attacks++; IsFiring=true;
         Vector3 origin=transform.parent.position+transform.localPosition;
@@ -173,7 +243,8 @@ public class Gun : PickupObject {
         return AttackResult.Success;
     }
     public void ContinueAttack(bool held,object p){continues++;}
-    public void MoveBulletsIntoClip(int amount){ClipShotsRemaining=amount;} public void ClearReloadData(){IsReloading=false;}
+    public void MoveBulletsIntoClip(int amount){ CheckHasLoadedModule(); ClipShotsRemaining=amount; }
+    public void ClearReloadData(){IsReloading=false;}
     public void Initialize(PlayerController owner) { CurrentOwner=owner; }
     public void CeaseAttack(bool force, object target) { ceased=true;stops++;IsFiring=false; }
     public bool Reload(){return true;}
@@ -188,7 +259,10 @@ public class PlayerController : GameActor {
     public HealthHaver healthHaver = new HealthHaver();
     public int PlayerIDX; public bool IsPrimaryPlayer {get{return PlayerIDX==0;}} public Vector2 unadjustedAimPoint;
     public GunInventory inventory = new GunInventory(); public Transform gunAttachPoint, secondaryPivot;
-    public Transform SecondaryGunPivot {get{return secondaryPivot??(secondaryPivot=new Transform{parent=gunAttachPoint.parent});}}
+    public Transform SecondaryGunPivot {get{if(secondaryPivot==null){secondaryPivot=new GameObject("SecondaryGunPivot").transform;secondaryPivot.parent=gunAttachPoint.parent;}return secondaryPivot;}}
+    public PlayerStats stats = new PlayerStats();
+    public int handAttachmentCalls;
+    public void ProcessHandAttachment() { handAttachmentCalls++; }
     public Gun CurrentGun { get { return inventory.m_currentGun; } }
     public Gun CurrentSecondaryGun { get { return inventory.m_currentSecondaryGun; } }
     public void DoVibration(){} public void DoScreenShakeVibration(){} public void DoSustainedVibration(){}
@@ -247,12 +321,10 @@ namespace EtgMultiplayer {
             ShadowInvSecondaryGunField = AccessTools.Field(typeof(GunInventory), "m_currentSecondaryGun");
         sealed class PlayerVitals { public float maximum, health; }
         readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
-        static void SwapShadowTrickGunForm(ShadowPeerRig rig, Gun gun, bool wantAlt, ref bool currentAlt, ref bool wasFiring)
-        { throw new Exception("Trick-gun transition outside shadow compatibility fixture"); }
+        bool hosting;
         void DestroyShadowPeer(int slot) { shadowPeers.Remove(slot); }
         ShadowPeerRig CreateShadowPeerRig(Peer p,GameObject ghost) { return new ShadowPeerRig { pc = new PlayerController(), root = new GameObject(), charIdentity=p.charIdentity }; }
         static void PruneDeadShadowObjects() {} static void SyncShadowBodyPosition(PlayerController pc, Vector3 position) {}
-        static void NeutralizeShadowProjectile(Projectile p) { throw new Exception("unexpected shadow projectile"); }
         static bool ShadowShotRequiresAuthoritativeRelay(Projectile p) { return p != null && p.beam == null && p.requiresAuthoritativeRelay; }
         static void ForgetShadowProjectile(Projectile p) {} void RetireProjectileReflectionLease(Projectile p) {} void RetireHostProjectileReflection(Projectile p, bool destroyUnsettled = true) {}
         readonly Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>(); void RemoveHostProjectile(uint id) {}
@@ -545,7 +617,7 @@ namespace EtgMultiplayer {
             Check((gun.transform.parent!=second.transform.parent)==!old,"independent-pivots/old="+old);
             Check((Math.Abs(gun.lastBirth.x-6)<.001 && Math.Abs(gun.lastBirth.y-7.25)<.001 && gun.sprite.FlipY)==!old,"rotated-mirrored-birth/old="+old);
             Check((Math.Abs(second.lastBirth.x-5)<.001 && Math.Abs(second.lastBirth.y-6.25)<.001)==!old,"offhand-world-birth/old="+old);
-            gun.gameObject.SetActive(true); gun.IsFiring=false;int before=gun.attacks;tick();
+            gun.gameObject.SetActive(true); gun.IsFiring=false;Time.unscaledTime+=0.2f;int before=gun.attacks;tick();
             Check(gun.attacks-before==(old?0:1),"nondefault-beam-restarted/old="+old);
             main.RawSourceVolley=gun.RawSourceVolley=null; gun.singleModule.shootStyle=ProjectileModule.ShootStyle.Automatic;
             peer.remoteGunState=0;remoteSecondarySamples[1]=new RemoteSecondarySample{present=true};tick();
@@ -584,7 +656,102 @@ namespace EtgMultiplayer {
                 for(int i=0;i<3;i++){byte state=secondaryShot.Sample(off,PhaseIdle,ref secId,secId);remoteSecondarySamples[1]=new RemoteSecondarySample{present=true,state=state,operationId=secId};tick();}
                 Check(second.attacks==secBefore+2 && !second.IsFiring,"two-taps-between-poses-no-volley-duplicates");
                 Time.frameCount++;Fire(player,off,new Projectile());Check(secondaryShot.Sample(main,PhaseIdle,ref secId,secId)==0 && secondaryShot.Sample(off,PhaseIdle,ref secId,secId)==0,"swap-drops-unpublished-shot");
-                Time.frameCount++;Fire(player,off,new Projectile());Check(secondaryShot.Sample(off,PhaseReload,ref secId,secId)==0 && secondaryShot.Sample(off,PhaseIdle,ref secId,secId)==0,"reload-not-an-attack");
+                Time.frameCount++;Fire(player,off,new Projectile());Check(secondaryShot.Sample(off,PhaseReload,ref secId,secId)==ShadowShotBit,"last-bullet-reload-preserves-shot-pulse");
+                Time.frameCount++;Fire(player,off,new Projectile());Check(secondaryShot.Sample(off,PhaseThrownOut,ref secId,secId)==0 && secondaryShot.Sample(off,PhaseIdle,ref secId,secId)==0,"thrown-out-drops-shot-pulse");
+            }
+        }
+        void TrickGunCase(string slots) {
+            var db = Mixed(slots);
+            // 1) Shellegun-style (primary volley -> alternate beam volley -> back to primary)
+            var prefab464 = (Gun)db.Objects[Safe];
+            var primaryMod = new ProjectileModule { shootStyle = ProjectileModule.ShootStyle.SemiAutomatic };
+            var altBeamMod = new ProjectileModule { shootStyle = ProjectileModule.ShootStyle.Beam };
+            var primaryVolley = new ProjectileVolleyData { projectiles = new List<ProjectileModule> { primaryMod } };
+            var altVolley = new ProjectileVolleyData { projectiles = new List<ProjectileModule> { altBeamMod } };
+            prefab464.IsTrickGun = true;
+            prefab464.TrickGunAlternatesHandedness = true;
+            prefab464.rawVolley = primaryVolley;
+            prefab464.alternateVolley = altVolley;
+            prefab464.reloadAnimation = "shell_reload";
+            prefab464.alternateReloadAnimation = "beam_reload";
+            prefab464.gunSwitchGroup = "shotgun";
+            prefab464.alternateSwitchGroup = "laser";
+
+            var shadow = new PlayerController { PlayerIDX = -1 };
+            shadowPlayerSet.Add(shadow);
+            var rig = new ShadowPeerRig { pc = shadow, root = new GameObject() };
+            var gun464 = new Gun(Safe) {
+                CurrentOwner = shadow,
+                IsTrickGun = true,
+                TrickGunAlternatesHandedness = true,
+                rawVolley = primaryVolley,
+                alternateVolley = altVolley,
+                reloadAnimation = "shell_reload",
+                alternateReloadAnimation = "beam_reload",
+                gunSwitchGroup = "shotgun",
+                alternateSwitchGroup = "laser",
+                ClipCapacity = 6,
+                ClipShotsRemaining = 0,
+                strictModuleDataCheck = true,
+                RuntimeModuleData = new Dictionary<ProjectileModule, ModuleShootData> {
+                    { primaryMod, new ModuleShootData { needsReload = true, numberShotsFired = 6 } }
+                }
+            };
+            gun464.transform.parent = new Transform();
+
+            // Sender-side stateless IsLocalTrickGunAlternate check (no dict entry)
+            Check(!IsLocalTrickGunAlternate(gun464), "trickgun-local-primary-false");
+            // Swap to alternate beam form + fire in same DriveShadowGun tick (MoveBulletsIntoClip + Attack)
+            DriveShadowGun(1, rig, gun464, ref rig.wasFiring, ref rig.lastPrimaryShot, Vector3.zero, 0, Vector2.zero, (byte)(64 | 1), PhaseFire, 1);
+            Check(rig.primaryTrickAlternate && gun464.attacks == 1 && gun464.Volley == altVolley, "trickgun-464-swap-to-alt-fires-without-keynotfound");
+            Check(gun464.RuntimeModuleData.ContainsKey(altBeamMod) && !gun464.RuntimeModuleData[altBeamMod].needsReload && gun464.RuntimeModuleData[altBeamMod].beamKnockbackID == -1, "trickgun-464-alt-module-data-backfilled");
+            Check(shadow.stats.recalculateCalls == 0 && shadow.handAttachmentCalls == 1, "trickgun-464-no-recalculate-and-handedness-updated");
+            Check(IsLocalTrickGunAlternate(gun464), "trickgun-local-alt-true-stateless");
+
+            // Attach an active Dissipate/Persist beam before swapping back to primary
+            var order = new List<string>();
+            var activeBeam = new BasicBeamController { Gun = gun464, Owner = shadow, callOrder = order };
+            shadowBeams.Add(activeBeam);
+            gun464.ActiveBeams.Add(new ModuleShootData { beam = activeBeam, beamKnockbackID = 42 });
+
+            DriveShadowGun(1, rig, gun464, ref rig.wasFiring, ref rig.lastPrimaryShot, Vector3.zero, 0, Vector2.zero, 1, PhaseFire, 2);
+            Check(!rig.primaryTrickAlternate && gun464.attacks == 2 && gun464.Volley == primaryVolley, "trickgun-464-swap-back-to-primary-fires");
+            Check(gun464.clearBeamsCalls == 2 && gun464.ActiveBeams.Count == 0 && !shadowBeams.Contains(activeBeam), "trickgun-464-active-beam-cleared-and-untracked");
+            Check(order.Count == 2 && order[0] == "CeaseAttack" && order[1] == "DestroyBeam", "trickgun-464-clearbeams-before-destroybeam");
+
+            // 2) Combine Rifle-style (519): modifiedVolley stale + MoveBulletsIntoClip with ClipShotsRemaining=0
+            var mod519A = new ProjectileModule { shootStyle = ProjectileModule.ShootStyle.Automatic };
+            var mod519B = new ProjectileModule { shootStyle = ProjectileModule.ShootStyle.Charged };
+            var gun519 = new Gun(519) {
+                CurrentOwner = shadow,
+                IsTrickGun = true,
+                rawVolley = new ProjectileVolleyData { projectiles = new List<ProjectileModule> { mod519A } },
+                modifiedVolley = new ProjectileVolleyData { projectiles = new List<ProjectileModule> { mod519A } },
+                alternateVolley = new ProjectileVolleyData { projectiles = new List<ProjectileModule> { mod519B } },
+                ClipCapacity = 30,
+                ClipShotsRemaining = 0,
+                strictModuleDataCheck = true,
+                RuntimeModuleData = new Dictionary<ProjectileModule, ModuleShootData> { { mod519A, new ModuleShootData() } }
+            };
+            gun519.transform.parent = new Transform();
+            bool firing519 = false; ushort shot519 = 0; rig.primaryTrickAlternate = false;
+            DriveShadowGun(1, rig, gun519, ref firing519, ref shot519, Vector3.zero, 0, Vector2.zero, (byte)(64 | 1), PhaseFire, 3);
+            Check(gun519.modifiedVolley == null && gun519.ClipShotsRemaining == 30 && gun519.attacks == 1, "trickgun-519-clears-modified-volley-and-reloads-clip");
+
+            // 3) NeutralizeShadowProjectile: shadow beams exempt from discard even when shadowDiscardActiveShot is true
+            bool prevDiscard = shadowDiscardActiveShot;
+            shadowDiscardActiveShot = true;
+            try {
+                var beamObj = new BasicBeamController { Gun = gun464, Owner = shadow };
+                var beamProj = new Projectile { beam = beamObj, requiresAuthoritativeRelay = true };
+                NeutralizeShadowProjectile(beamProj);
+                Check(beamProj.enabled && beamProj.gameObject.activeInHierarchy && shadowBeams.Contains(beamObj) && !beamObj.HitsPlayers && !beamObj.angularKnockback, "trickgun-shadow-beam-exempt-from-discard");
+
+                var normalRelayProj = new Projectile { requiresAuthoritativeRelay = true };
+                NeutralizeShadowProjectile(normalRelayProj);
+                Check(!normalRelayProj.enabled && !normalRelayProj.gameObject.activeInHierarchy, "trickgun-nonbeam-relay-still-discarded");
+            } finally {
+                shadowDiscardActiveShot = prevDiscard;
             }
         }
         static int Main(string[] args) {
@@ -596,11 +763,12 @@ namespace EtgMultiplayer {
                 case "equip":plugin.EquipCase(slots);break; case "routes":plugin.RoutesCase(slots);break;
                 case "isolate":case "c384-isolate":plugin.ShadowIsolation(slots,args[0].StartsWith("c384"));break;
                 case "drive":case "c384-drive":plugin.ShadowDriveCase(slots,args[0].StartsWith("c384"));break;
+                case "trickgun":plugin.TrickGunCase(slots);break;
                 case "modules":plugin.ModuleCase(slots);break; case "reuse":plugin.ReuseCase(slots);break; default:throw new ArgumentException("unknown case");
             }
             Console.WriteLine("{0}: checks={1} failures={2}",args[0],checks,failures); return failures==0?0:1;
             } catch (Exception error) {
-                Console.WriteLine("ERROR " + args[0] + " " + error.GetType().Name + ": " + error.Message);
+                Console.WriteLine("ERROR " + args[0] + " " + error.GetType().Name + ": " + error.Message + "\n" + error.StackTrace);
                 return 2;
             }
         }

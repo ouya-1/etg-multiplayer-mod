@@ -233,24 +233,108 @@ namespace EtgMultiplayer
             foreach (float value in values) writer.Write(value);
         }
 
-        private static float[] ReadFloats(BinaryReader reader)
+        private struct ByteReader
         {
-            int count = ReadCount(reader, 131072, 4);
-            if (count == 0) return Empty<float>.Items;
-            float[] values = new float[count];
-            for (int index = 0; index < count; index++)
+            private readonly byte[] data;
+            private readonly int length;
+            public int Position;
+
+            public ByteReader(byte[] data, int length)
             {
-                float value = reader.ReadSingle();
-                if (float.IsNaN(value) || float.IsInfinity(value)) throw new InvalidDataException();
-                values[index] = value;
+                this.data = data;
+                this.length = length;
+                Position = 0;
             }
-            return values;
+
+            public int Remaining { get { return length - Position; } }
+            public int Length { get { return length; } }
+
+            public byte ReadByte()
+            {
+                if (Position >= length) throw new EndOfStreamException();
+                return data[Position++];
+            }
+
+            public bool ReadBoolean()
+            {
+                return ReadByte() != 0;
+            }
+
+            public int ReadInt32()
+            {
+                if (Position + 4 > length) throw new EndOfStreamException();
+                int p = Position;
+                Position = p + 4;
+                return data[p] | (data[p + 1] << 8) | (data[p + 2] << 16) | (data[p + 3] << 24);
+            }
+
+            public string ReadString()
+            {
+                int byteLen = 0;
+                int shift = 0;
+                while (true)
+                {
+                    if (shift >= 35) throw new InvalidDataException();
+                    byte b = ReadByte();
+                    byteLen |= (b & 0x7F) << shift;
+                    if ((b & 0x80) == 0) break;
+                    shift += 7;
+                }
+                if (byteLen < 0 || byteLen > Remaining) throw new EndOfStreamException();
+                if (byteLen == 0) return string.Empty;
+                string s = Encoding.UTF8.GetString(data, Position, byteLen);
+                Position += byteLen;
+                return s;
+            }
+
+            public byte[] ReadBytes(int count)
+            {
+                if (count == 0) return Empty<byte>.Items;
+                if (count < 0 || count > Remaining) throw new EndOfStreamException();
+                byte[] copy = new byte[count];
+                Buffer.BlockCopy(data, Position, copy, 0, count);
+                Position += count;
+                return copy;
+            }
+
+            public float[] ReadFloatArray(int count)
+            {
+                if (count == 0) return Empty<float>.Items;
+                int bytes = count * 4;
+                if (count < 0 || bytes > Remaining) throw new EndOfStreamException();
+                float[] values = new float[count];
+                Buffer.BlockCopy(data, Position, values, 0, bytes);
+                Position += bytes;
+                for (int i = 0; i < count; i++)
+                {
+                    float value = values[i];
+                    if (float.IsNaN(value) || float.IsInfinity(value)) throw new InvalidDataException();
+                }
+                return values;
+            }
+
+            public int[] ReadInt32Array(int count)
+            {
+                if (count == 0) return Empty<int>.Items;
+                int bytes = count * 4;
+                if (count < 0 || bytes > Remaining) throw new EndOfStreamException();
+                int[] values = new int[count];
+                Buffer.BlockCopy(data, Position, values, 0, bytes);
+                Position += bytes;
+                return values;
+            }
         }
 
-        private static int ReadCount(BinaryReader reader, int maximum, int width)
+        private static float[] ReadFloats(ref ByteReader reader)
+        {
+            int count = ReadCount(ref reader, 131072, 4);
+            return reader.ReadFloatArray(count);
+        }
+
+        private static int ReadCount(ref ByteReader reader, int maximum, int width)
         {
             int count = reader.ReadInt32();
-            if (count < 0 || count > maximum || count * (long)width > reader.BaseStream.Length - reader.BaseStream.Position)
+            if (count < 0 || count > maximum || count * (long)width > reader.Remaining)
                 throw new InvalidDataException();
             return count;
         }
@@ -262,34 +346,32 @@ namespace EtgMultiplayer
 
         private static Frame Decode(byte[] body, int bodyLength, byte kind, ushort floor, uint id, uint sequence)
         {
-            using (MemoryStream stream = new MemoryStream(body, 0, bodyLength, false))
-            using (BinaryReader reader = new BinaryReader(stream, Encoding.UTF8))
+            ByteReader reader = new ByteReader(body, bodyLength);
             {
                 Frame frame = new Frame { Kind = kind, Floor = floor, Id = id, Sequence = sequence,
                     Visible = reader.ReadBoolean(), Layer = reader.ReadInt32(), SortingLayer = reader.ReadInt32(),
                     SortingOrder = reader.ReadInt32(), Source = reader.ReadString(), Text = reader.ReadString(),
-                    Values = ReadFloats(reader), Vertices = ReadFloats(reader), Uv = ReadFloats(reader), Uv2 = ReadFloats(reader),
-                    Normals = ReadFloats(reader) };
-                int colorCount = ReadCount(reader, MaxFrameBytes, 1);
+                    Values = ReadFloats(ref reader), Vertices = ReadFloats(ref reader), Uv = ReadFloats(ref reader), Uv2 = ReadFloats(ref reader),
+                    Normals = ReadFloats(ref reader) };
+                int colorCount = ReadCount(ref reader, MaxFrameBytes, 1);
                 frame.Colors = colorCount == 0 ? Empty<byte>.Items : reader.ReadBytes(colorCount);
-                frame.Triangles = ReadArray<int[]>(ReadCount(reader, 32, 4));
+                frame.Triangles = ReadArray<int[]>(ReadCount(ref reader, 32, 4));
                 for (int submesh = 0; submesh < frame.Triangles.Length; submesh++)
                 {
-                    int[] triangles = ReadArray<int>(ReadCount(reader, 131072, 4));
-                    for (int index = 0; index < triangles.Length; index++) triangles[index] = reader.ReadInt32();
-                    frame.Triangles[submesh] = triangles;
+                    int triCount = ReadCount(ref reader, 131072, 4);
+                    frame.Triangles[submesh] = reader.ReadInt32Array(triCount);
                 }
-                frame.Materials = ReadArray<MaterialState>(ReadCount(reader, 32, 4));
+                frame.Materials = ReadArray<MaterialState>(ReadCount(ref reader, 32, 4));
                 for (int index = 0; index < frame.Materials.Length; index++)
                 {
                     MaterialState material = new MaterialState { Shader = reader.ReadString(), Texture = reader.ReadString() };
-                    material.Keywords = ReadArray<string>(ReadCount(reader, 128, 1));
+                    material.Keywords = ReadArray<string>(ReadCount(ref reader, 128, 1));
                     for (int keyword = 0; keyword < material.Keywords.Length; keyword++) material.Keywords[keyword] = reader.ReadString();
-                    material.Properties = ReadArray<Property>(ReadCount(reader, 64, 1));
+                    material.Properties = ReadArray<Property>(ReadCount(ref reader, 64, 1));
                     for (int property = 0; property < material.Properties.Length; property++)
                     {
                         Property value = new Property { Name = reader.ReadString(), Type = reader.ReadByte(),
-                            Values = ReadFloats(reader), Texture = reader.ReadString() };
+                            Values = ReadFloats(ref reader), Texture = reader.ReadString() };
                         if (value.Type > 2 || (value.Type == 0 && value.Values.Length != 1)
                             || (value.Type == 1 && value.Values.Length != 4)
                             || (value.Type == 2 && value.Values.Length != 0)) throw new InvalidDataException();
@@ -297,7 +379,7 @@ namespace EtgMultiplayer
                     }
                     frame.Materials[index] = material;
                 }
-                if (stream.Position != stream.Length || frame.Layer < 0 || frame.Layer > 31) return null;
+                if (reader.Position != reader.Length || frame.Layer < 0 || frame.Layer > 31) return null;
                 int expected = kind == View ? 26 : kind == Warp ? 3 : kind == FloorBreak ? 2
                     : kind == Outcome ? 6 : kind == Clockhair ? 8 : kind == Dialogue ? 4 : kind == Label ? 6
                     : kind == Credits ? 8 : kind == End ? 0 : kind == Door ? 2 : kind == Camera ? 21

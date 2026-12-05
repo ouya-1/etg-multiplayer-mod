@@ -127,7 +127,9 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.389.0";
+        // 0.390.1 = #2171 兼容 Thunderstore/r2modman 插件子目录自动加载 Steam 原生桥接（compat 390 / wire 255 不变）。
+        public const string PluginVersion = "0.390.1";
+        private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -2351,7 +2353,8 @@ namespace EtgMultiplayer
             TickCompanionPetting();
             TickBabyDragun();
             ghostMark = ProfileGhostBegin(); TickEnemySync(dt); ProfileGhostPart(GhostProfileEnemies, ghostMark);
-            TickEnemyStatus(dt);
+            ghostMark = ProfileGhostBegin(); TickEnemyStatus(dt); ProfileGhostPart(GhostProfileEnemyStatus, ghostMark);
+            ghostMark = ProfileGhostBegin();
             TickStatusCrystals(dt);
             // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
             TickMagnificence(dt);
@@ -2363,6 +2366,7 @@ namespace EtgMultiplayer
             TickLordOfTheJammed(dt);
             // R11：尸体运动归权威端（反例 §11.67：A moved=4.20 对客户端 0.00）。
             TickCorpseSync(dt);
+            ProfileGhostPart(GhostProfileCorpseAndMisc, ghostMark);
             ProfileMark("ghosts");
             ProfileCombatBegin();
             TickCombat(dt);

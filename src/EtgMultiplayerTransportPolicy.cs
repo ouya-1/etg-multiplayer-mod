@@ -383,6 +383,7 @@ namespace EtgMultiplayer
             Row(0xA9, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyFoyerReady"),   // MsgLobbyFoyerReady
             Row(0xAA, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyGameplayBegin"),   // MsgLobbyGameplayBegin
             Row(0xAB, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgLobbyKick"),   // MsgLobbyKick
+            Row(0xC5, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFoyerShortcutSync"),   // #2166 foyer shortcut/Boss Rush elevator sync
             Row(0xAC, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossParts"),   // MsgBossParts
             Row(0xAD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossChildren"),   // MsgBossChildren
             Row(0xAE, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGenAuthority"),   // MsgGenAuthority

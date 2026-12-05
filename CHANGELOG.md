@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.390.1](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.1) (2026-12-05)
+
+- **Thunderstore / r2modman 原生兼容（PR #2172 / #2171）**：`SteamSocketsBridgeRoot()` 优先读取 `EtgMultiplayerMod.dll` 同级 `etgm_native/` 目录，缺失时回退 `BepInEx/plugins/etgm_native/`，使用 r2modman / Thunderstore Mod Manager 安装后 LAN/UDP 与 Steam Sockets 开箱即用。
+- **附带 Thunderstore 标准发行包**：新增 `ouya_1-EtgMultiplayerMod-0.390.1.zip`（含正式 Logo、manifest 与完整插件产物）。兼容代保持 **`390`**（与 `v0.390.0` 兼容）。
+
+## [v0.390.0](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.0) (2026-12-05)
+
+- **协议兼容代升级 389 → 390（PR #2170 / #2166）**：新增 `MsgFoyerShortcutSync (0xC5)`，大厅捷径/Boss Rush 入口电梯支持主机与客机双向同步，并保护客机本地存档选项不被污染；与 `v0.389.0` 及更早版本不兼容，全员需同步升级。
+- **变形枪（TrickGun）影子同步与射线清理（PR #2167 / #2163）**：修复远端队友切换双形态武器时缺少 `m_moduleData` 引发的崩溃及射线残留。
+- **过去场景 `0xF5` 同步风暴治理与解码减负（PR #2168 / #2164）**：为变化发布增加 `0.10s` 最小间隔，`PastSceneWire` 改栈上零拷贝解码，细化卡顿打点并去重缓存日志。
+- **Boss Rush 客机首枪保底与 9 基座越界防护（PR #2169 / #2165）**：为每层客机增加个人首枪硬保底与跨槽位软优先分配，修复 `GetNextBossReward` 9 基座越界崩溃。注：本版已完成全量编译、18/18 核心离线回归门禁与专项离线测试，实机待验。
+
 ## [v0.389.0](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.389.0) (2026-12-04)
 
 - **协议兼容代升级 388 → 389（PR #2159）**：`CompatibilityRevision` 升至 `389`、`PluginVersion` 升至 `0.389.0`（原生桥仍为 ABI 5 / `buildId=2026120301`），与 `v0.388.x` 及更早版本不兼容，联机全员需同步升级。

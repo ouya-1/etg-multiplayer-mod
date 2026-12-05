@@ -23,7 +23,7 @@ $members = @(
     Get-Members 'EtgMultiplayerIdentity.cs' @('LocalContentFingerprint','pickupWireMap','contentFingerprintReady','contentFingerprint','contentFingerprintDetail','contentFingerprintError')
     Get-Members 'EtgMultiplayerWeapons.cs' @('NoRemoteGun','ToWireGunId','FromWireGunId','ResolveWireGun','PhaseFire','PhaseThrownOut','RemoteSecondarySample','RemoteWeaponDescriptor','RemoteGunVisual','remoteGunVisuals','remoteSecondaryGunVisuals','ShadowShotBit','ShadowShotPulse','primaryShot','MirrorGun','BrakeAngle180')
     Get-Members 'EtgMultiplayerShadowPlayer.cs' @('ShadowPeerRig','ShadowPlayerGunsEnabled','shadowActionDepth','shadowDiscardActiveShot','StepSemiAutoHoldTimer','shadowPeers','shadowDriveErrorGunIds','TickShadowPlayer','EquipShadowGun','DriveShadowGun','IsShadowPlayer','shadowPlayerSet','creatingShadowPlayer','shadowEffectDepth','ShadowEffectVoidPrefix','ShadowFilterAllPlayers','ShadowInputPrefix','ShadowGunShakePrefix','ShadowVibrationPrefix','ShadowReloadPrefix','ShadowProjectileOwnerSet')
-    Get-Members 'EtgMultiplayerShadowPlayer.cs' @('InstallShadowPlayerHooks','IsShadowBeam','shadowBeams','shadowEffectFrames','ShadowBeamEffectEnter','ShadowBeamEffectExit')
+    Get-Members 'EtgMultiplayerShadowPlayer.cs' @('InstallShadowPlayerHooks','IsShadowBeam','shadowBeams','shadowBeamsCreated','shadowProjectiles','shadowProjectilesCreated','shadowEffectFrames','ShadowBeamEffectEnter','ShadowBeamEffectExit','localTrickGunAlternate','GunCachedHandednessField','GunCarryPixelOffsetField','GunRawVolleyField','GunModuleDataField','GunClearBeamsMethod','IsLocalTrickGunAlternate','ResetOrAddShadowModuleShootData','EnsureShadowGunModuleData','SwapShadowTrickGunForm','ShouldDiscardShadowProjectile','NeutralizeShadowProjectile','ShadowProjOnDestructionField','shadowSilentNoOpExplosion','MakeSilentNoOpExplosion','MakeVisualOnlyExplosion','DisarmShadowCerebralBore','shadowDiscardTrailsScratch','shadowDiscardRenderersScratch')
     # Run the real C384 consumer with the new state byte as well as C384's original installer/equip/drive.
     (Get-Members 'EtgMultiplayerShadowPlayer.cs' @('InstallShadowPlayerHooks','TickShadowPlayer','EquipShadowGun','DriveShadowGun') -C384) -creplace '(InstallShadowPlayerHooks|TickShadowPlayer|EquipShadowGun|DriveShadowGun)\(', 'C384$1('
     # The rejected fix7 writer stretched real trigger bits for three samples. Execute both
@@ -61,7 +61,7 @@ function Build-Fixture([string]$body, [string]$rules) {
 try {
     Build-Fixture $projection $policy
     $failedCases = [Collections.Generic.List[string]]::new()
-    foreach ($case in 'stock','warm','replaced','mixed','compat','equip','routes','modules','reuse','isolate','c384-isolate','drive','c384-drive') {
+    foreach ($case in 'stock','warm','replaced','mixed','compat','equip','routes','modules','reuse','isolate','c384-isolate','drive','c384-drive','trickgun') {
         & $exe $case $slots
         if ($LASTEXITCODE) { $failedCases.Add($case) }
     }

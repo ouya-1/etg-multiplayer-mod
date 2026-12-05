@@ -97,6 +97,7 @@ namespace EtgMultiplayer
         private long enemyMissingClears;
         private float enemyCacheMaintainAt;
         private float enemyCacheLogAt;
+        private long lastEnemyCacheLogTotal;
         private float enemyRecoveryTimer;
         private long enemyRecoveryRequestsSent;
         // P3-2：陈旧复制体回收请求数（诊断用）。
@@ -302,9 +303,11 @@ namespace EtgMultiplayer
                 enemySpawnEvictions++;
             }
             if (missingEnemyIds.Count > MaxMissingEnemyIds) { missingEnemyIds.Clear(); enemyMissingClears++; }
-            if (enemyPoseExpiries + enemyPoseRejects + enemySpawnEvictions + enemyTombstoneEvictions + enemyMissingClears > 0
+            long cacheEventTotal = enemyPoseExpiries + enemyPoseRejects + enemySpawnEvictions + enemyTombstoneEvictions + enemyMissingClears;
+            if (cacheEventTotal > lastEnemyCacheLogTotal
                 && now - enemyCacheLogAt > 10f)
             {
+                lastEnemyCacheLogTotal = cacheEventTotal;
                 enemyCacheLogAt = now;
                 LogBoth("enemy cache: poses=" + pendingEnemyPoses.Count + " spawns=" + pendingEnemySpawns.Count
                     + " tombstones=" + removedEnemyIds.Count + " missing=" + missingEnemyIds.Count

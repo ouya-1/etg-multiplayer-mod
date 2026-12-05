@@ -28,6 +28,7 @@ namespace EtgMultiplayer
         internal sealed class PastSceneSource
         {
             internal const int HazardTransitionRetransmits = 3;
+            internal const float MinChangeIntervalSeconds = 0.10f;
             internal const float StaticRefreshSeconds = 1.0f;
             internal const float DamagingRefreshSeconds = 0.25f;
             internal const float MeshRefreshSeconds = 2.0f;
@@ -42,6 +43,7 @@ namespace EtgMultiplayer
             public bool LastVisible;
             public bool LastDamaging;
             public ulong LastHash;
+            public float LastPublishAt;
             public float NextRefreshAt;
             public int HazardRetransmitRemaining;
             public float NextSampleAt;
@@ -192,8 +194,11 @@ namespace EtgMultiplayer
                 bool hazardTransition = IsRogueBeam && HasSent && (LastDamaging != damagingNow);
                 if (hazardTransition) HazardRetransmitRemaining = HazardTransitionRetransmits;
                 bool forcedRetransmit = !hazardTransition && HazardRetransmitRemaining > 0;
+                bool visibleChanged = HasSent && LastVisible != frame.Visible;
+                bool hashChanged = LastHash != frameHash;
+                bool changeAllowed = hashChanged && (!HasSent || visibleChanged || now >= LastPublishAt + MinChangeIntervalSeconds);
                 if (!HasSent || hazardTransition || forcedRetransmit
-                    || LastHash != frameHash || now >= NextRefreshAt)
+                    || changeAllowed || now >= NextRefreshAt)
                 {
                     bool replayMesh = CacheMeshSnapshots && frame.Kind == PastSceneWire.Mesh && !IsRogueBeam;
                     LastPublishWasRefresh = replayMesh && HasSent && LastHash == frameHash;
@@ -202,6 +207,7 @@ namespace EtgMultiplayer
                     LastVisible = frame.Visible;
                     LastDamaging = damagingNow;
                     LastHash = frameHash;
+                    LastPublishAt = now;
                     NextRefreshAt = now + (damagingNow ? DamagingRefreshSeconds : replayMesh ? MeshRefreshSeconds : StaticRefreshSeconds);
                     return true;
                 }

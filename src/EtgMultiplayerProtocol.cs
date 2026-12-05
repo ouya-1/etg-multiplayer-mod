@@ -713,7 +713,8 @@ namespace EtgMultiplayer
         // #1556: compatibility 358 adds AlarmMushroom, BabyDragunJailController, SimpleSecretRoomTrigger sync plus WarpPointHandler/PortalGun/SlideSurface guards; wire255 unchanged.
         // #1564: compatibility 359 adds deterministic InvisibleBridgeMaker seeding/regen sync, TrapEnemyConfigurator remote-room authority and GungeonEggItem sync; wire255 unchanged.
         // #1570: compatibility 360 converts dropped meta currency (Hegemony Credits) to per-player personal pickups without global removal and blocks ghost/remote-attract interference; wire255 unchanged.
-        public const int CompatibilityRevision = 389; // Hybrid LAN+Steam transport, unified lobby roster, cross-transport recovery, and safe mid-run hot-join; wire byte 255 unchanged.
+        // #2166: compatibility 390 adds MsgFoyerShortcutSync (0xC5) bidirectional foyer shortcut/Boss Rush elevator state sync; wire byte 255 unchanged.
+        public const int CompatibilityRevision = 390; // Hybrid LAN+Steam transport, unified lobby roster, cross-transport recovery, safe mid-run hot-join, and foyer shortcut elevator sync; wire byte 255 unchanged.
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -814,6 +815,7 @@ namespace EtgMultiplayer
             0xA9, // MsgLobbyFoyerReady
             0xAA, // MsgLobbyGameplayBegin
             0xAB, // MsgLobbyKick
+            0xC5, // MsgFoyerShortcutSync
         };
         public static byte ScopeOf(byte innerType)
         {
