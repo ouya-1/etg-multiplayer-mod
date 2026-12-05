@@ -41,6 +41,7 @@ namespace EtgMultiplayer
         private ResourcefulRatController hostRatControllerCache;
         private float hostRatControllerLookupAt;
         private readonly List<RatBossRoomFrame> hostRatMouseTraps = new List<RatBossRoomFrame>();
+        private readonly List<BasicTrapController> hostRatMouseTrapInstances = new List<BasicTrapController>();
         private ResourcefulRatController clientRatControllerCache;
         private float clientRatControllerLookupAt, clientMouseTrapRetryAt;
         private readonly HashSet<uint> clientRatMouseTrapSequences = new HashSet<uint>();
@@ -322,6 +323,9 @@ namespace EtgMultiplayer
             }
             for (int i = 0; i < hostRatMouseTraps.Count; i++)
             {
+                BasicTrapController trapObj = i < hostRatMouseTrapInstances.Count ? hostRatMouseTrapInstances[i] : null;
+                if (trapObj == null || trapObj.gameObject == null || !trapObj.gameObject.activeInHierarchy
+                    || trapObj.m_state != BasicTrapController.State.Ready) continue;
                 RatBossRoomFrame trap = hostRatMouseTraps[i];
                 SendWorldPacket(RatBossRoomWire.WriteMouseTrap(trap.RoomKey, trap.Sequence, trap.FlagsOrVariant,
                     trap.X, trap.Y, Magic, ProtocolRevision), target);
@@ -368,6 +372,7 @@ namespace EtgMultiplayer
                 Y = pos.y
             };
             plugin.hostRatMouseTraps.Add(frame);
+            plugin.hostRatMouseTrapInstances.Add(__instance);
             plugin.BroadcastWorldPacket(RatBossRoomWire.WriteMouseTrap(frame.RoomKey, frame.Sequence,
                 frame.FlagsOrVariant, frame.X, frame.Y, Magic, ProtocolRevision));
         }
@@ -731,6 +736,7 @@ namespace EtgMultiplayer
             hostRatControllerCache = null;
             hostRatControllerLookupAt = clientRatControllerLookupAt = clientMouseTrapRetryAt = 0f;
             hostRatMouseTraps.Clear();
+            hostRatMouseTrapInstances.Clear();
             clientRatControllerCache = null;
             clientRatMouseTrapSequences.Clear();
             clientPendingRatMouseTraps.Clear();

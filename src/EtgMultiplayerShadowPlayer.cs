@@ -1341,7 +1341,7 @@ namespace EtgMultiplayer
                 if (gun.sprite != null && gun.sprite.renderer != null && gun.sprite.renderer.enabled)
                     gun.sprite.renderer.enabled = false;
 
-                bool held = (state & 1) != 0 || phase == PhaseFire || phase == PhaseCharge || phase == PhaseSlash;
+                bool held = phase != PhaseReload && ((state & 1) != 0 || phase == PhaseFire || phase == PhaseCharge || phase == PhaseSlash);
                 bool shot = (state & ShadowShotBit) != 0 && operationId != 0 && operationId != lastShot;
                 if (shot) lastShot = operationId;
                 try

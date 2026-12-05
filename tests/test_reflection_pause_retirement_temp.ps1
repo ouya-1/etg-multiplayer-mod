@@ -244,9 +244,23 @@ function Read-Members([string]$Control, [string]$Relative, [string]$Text, [strin
         $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
     })
     $selectedSpans = [Collections.Generic.HashSet[int]]::new()
-    if ($Relative -ceq 'src/EtgMultiplayerProjectileReflectionNative.cs' -and
-        @($members | Where-Object { $_.Identifier.ValueText -ceq 'TrySendPendingProjectileReflectionGrant' }).Count -eq 1) {
-        $Names += 'TrySendPendingProjectileReflectionGrant'
+    if ($Relative -ceq 'src/EtgMultiplayerProjectileReflectionNative.cs') {
+        foreach ($opt in @('TrySendPendingProjectileReflectionGrant', 'TryResolveReflectionActor',
+            'TryResolveReflectionShooter', 'PruneClientReflectionReports',
+            'clientReflectionReportSweepAt', 'ForgetClientReflectionReport')) {
+            if (@($members | Where-Object {
+                if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                    return $_.Declaration.Variables.Identifier.ValueText -ccontains $opt
+                }
+                return $_.Identifier.ValueText -ceq $opt
+            }).Count -eq 1) {
+                $Names += $opt
+            }
+        }
+    }
+    if ($Relative -ceq 'src/EtgMultiplayerVitals.cs' -and $Text.Contains('ProjectileContactRetrySeconds')) {
+        $Names += @('ProjectileContactRetrySeconds', 'ProjectileContactLifetime',
+            'expiredProjectileContacts', 'TickProjectileContactRetries')
     }
     if ($Relative -ceq 'src/EtgMultiplayerProjectiles.cs' -and $Text.Contains('private byte[] ProjectileChunkScratch')) {
         $Names = @($Names | Where-Object { $_ -notin @('perfArmsProjectileChunks','perfArmsProjectileRemove','PerfArmsProjectileChunkScratch') })
@@ -335,9 +349,9 @@ function Write-ScalarStubs {
             if ($MeleeBlank) {
                 $piece = $piece.Replace('public struct Vector3', 'public partial struct Vector3').Replace(
                     'public sealed class tk2dSpriteAnimator', 'public sealed partial class tk2dSpriteAnimator')
-                if ($node.Identifier.ValueText -ceq 'SpeculativeRigidbody') {
+                if ($node.Identifier.ValueText -ceq 'SpeculativeRigidbody' -or $node.Identifier.ValueText -ceq 'Projectile') {
                     $component = @($node.Members | Where-Object { $_.Identifier.ValueText -ceq 'GetComponent' })
-                    if ($component.Count -ne 1) { throw 'Cannot replace scalar GetComponent model.' }
+                    if ($component.Count -ne 1) { throw "Cannot replace scalar GetComponent model on $($node.Identifier.ValueText)." }
                     $piece = $piece.Remove($component[0].Span.Start - $node.Span.Start, $component[0].Span.Length)
                 }
             }
@@ -350,6 +364,11 @@ function Write-ScalarStubs {
     $pieces.Add('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $relative = 'tests/ProjectileReflectionTransportTests.cs'
     foreach ($piece in (Read-Members 'shared-fixture' $relative (Read-Source $relative '') @('Peer', 'Readiness', 'FindPeerBySlot'))) {
+        if ($piece.Contains('private sealed class Peer')) {
+            $piece = $piece.Replace('private sealed class Peer {', 'private sealed class Peer { public bool hasPos; public Vector3 netPos;')
+            $piece = $piece.Replace("private sealed class Peer`r`n        {", "private sealed class Peer`r`n        { public bool hasPos; public Vector3 netPos;")
+            $piece = $piece.Replace("private sealed class Peer`n        {", "private sealed class Peer`n        { public bool hasPos; public Vector3 netPos;")
+        }
         $pieces.Add($piece)
     }
     $pieces.Add('} }')

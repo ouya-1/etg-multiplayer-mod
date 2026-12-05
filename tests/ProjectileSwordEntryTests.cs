@@ -10,14 +10,6 @@ namespace UnityEngine
     {
         public static float SqrMagnitude(Vector2 value) { return value.sqrMagnitude; }
     }
-    public static partial class Mathf
-    {
-        public static float DeltaAngle(float current, float target)
-        {
-            float delta = Repeat(target - current, 360f);
-            return delta > 180f ? delta - 360f : delta;
-        }
-    }
 }
 
 public static class SwordVectorBoundary
@@ -50,7 +42,12 @@ public sealed partial class Projectile
     public HitEffectHandler hitEffects = new HitEffectHandler();
     public bool ImmuneToBlanks, ImmuneToSustainedBlanks, isFakeBullet;
     public ChainLightningModifier chain;
-    public T GetComponent<T>() where T : class { return chain as T; }
+    public T GetComponent<T>() where T : class
+    {
+        if (typeof(T) == typeof(AgunimReflectProjectile) && agunimComponents != null && agunimComponents.Length > 0)
+            return agunimComponents[0] as T;
+        return chain as T;
+    }
 #endif
 }
 public sealed partial class AIActor
@@ -68,7 +65,6 @@ public sealed partial class Sprite
 }
 public sealed partial class SpeculativeRigidbody
 {
-    public Vector2 UnitCenter;
     public bool CollideWithTileMap;
     public static implicit operator bool(SpeculativeRigidbody value) { return value != null; }
     public void AddCollisionLayerIgnoreOverride(int mask) { }
@@ -83,7 +79,6 @@ public sealed partial class SpeculativeRigidbody
         if (typeof(T) == typeof(AIActor) || typeof(T) == typeof(GameActor)) return aiActor as T;
         return health as T;
     }
-    public Vector2 GetUnitCenter(ColliderType type) { return UnitCenter; }
 #endif
 }
 public enum CollisionLayer { HighObstacle, LowObstacle, EnemyCollider, EnemyHitBox }
@@ -166,7 +161,6 @@ namespace UnityEngine
     }
 }
 public enum DamageCategory { Normal }
-public enum ColliderType { HitBox }
 public sealed partial class tk2dSpriteAnimator
 {
     public bool playing;

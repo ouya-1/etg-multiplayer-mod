@@ -275,8 +275,13 @@ namespace EtgMultiplayer
             NetworkProjectile state;
             if (hostProjectiles.TryGetValue(id, out state))
             {
-                RetireHostProjectileAfterNativeDeath(id, false, (packet[6] & 1) != 0);
-                projectileContactsAccepted++;
+                bool reflectedFriendly = state.projectile != null
+                    && !state.projectile.collidesWithPlayer && state.projectile.collidesWithEnemies;
+                if (!reflectedFriendly)
+                {
+                    RetireHostProjectileAfterNativeDeath(id, false, (packet[6] & 1) != 0);
+                    projectileContactsAccepted++;
+                }
             }
             byte[] ack = BuildPacket(MsgProjectileContactAck, 0, Vector3.zero);
             ProjectileWire.WriteUInt32(ack, 8, id);
