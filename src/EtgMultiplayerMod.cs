@@ -2351,7 +2351,8 @@ namespace EtgMultiplayer
             TickCompanionPetting();
             TickBabyDragun();
             ghostMark = ProfileGhostBegin(); TickEnemySync(dt); ProfileGhostPart(GhostProfileEnemies, ghostMark);
-            TickEnemyStatus(dt);
+            ghostMark = ProfileGhostBegin(); TickEnemyStatus(dt); ProfileGhostPart(GhostProfileEnemyStatus, ghostMark);
+            ghostMark = ProfileGhostBegin();
             TickStatusCrystals(dt);
             // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
             TickMagnificence(dt);
@@ -2363,6 +2364,7 @@ namespace EtgMultiplayer
             TickLordOfTheJammed(dt);
             // R11：尸体运动归权威端（反例 §11.67：A moved=4.20 对客户端 0.00）。
             TickCorpseSync(dt);
+            ProfileGhostPart(GhostProfileCorpseAndMisc, ghostMark);
             ProfileMark("ghosts");
             ProfileCombatBegin();
             TickCombat(dt);

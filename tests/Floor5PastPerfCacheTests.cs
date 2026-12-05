@@ -284,6 +284,64 @@ namespace EtgMultiplayer
             Check(beam.ShouldPublishFrame(beamIdle, 15.10f) && beam.ShouldPublishFrame(beamIdle, 15.15f)
                 && beam.ShouldPublishFrame(beamIdle, 15.20f), "beam dissipating OFF completes 3 retransmits");
 
+            // Dynamic non-hazard prop changing every frame: throttled to MinChangeIntervalSeconds (0.10s),
+            // while visibility toggles publish immediately.
+            PastSceneSource animProp = new PastSceneSource { Id = 88, Identity = "helicopter/rotor", IsRogueBeam = false };
+            PastSceneWire.Frame animF1 = new PastSceneWire.Frame { Kind = PastSceneWire.Mesh, Id = 88, Visible = true, Source = "helicopter/rotor", Text = "f1", Values = new float[] { 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f } };
+            PastSceneWire.Frame animF2 = new PastSceneWire.Frame { Kind = PastSceneWire.Mesh, Id = 88, Visible = true, Source = "helicopter/rotor", Text = "f2", Values = new float[] { 2f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f } };
+            PastSceneWire.Frame animF3 = new PastSceneWire.Frame { Kind = PastSceneWire.Mesh, Id = 88, Visible = true, Source = "helicopter/rotor", Text = "f3", Values = new float[] { 3f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f } };
+            PastSceneWire.Frame animHide = new PastSceneWire.Frame { Kind = PastSceneWire.Mesh, Id = 88, Visible = false, Source = "helicopter/rotor", Text = "f3", Values = new float[] { 3f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f } };
+            Check(animProp.ShouldPublishFrame(animF1, 20.00f), "dynamic prop publishes initial frame");
+            Check(!animProp.ShouldPublishFrame(animF2, 20.02f), "dynamic prop hash change throttled within MinChangeIntervalSeconds");
+            Check(!animProp.ShouldPublishFrame(animF2, 20.09f), "dynamic prop hash change still throttled at +90ms");
+            Check(animProp.ShouldPublishFrame(animF2, 20.10f), "dynamic prop publishes changed hash at +100ms");
+            Check(animProp.ShouldPublishFrame(animHide, 20.12f), "dynamic prop visibility toggle publishes immediately within cooldown");
+            Check(!animProp.ShouldPublishFrame(animF3, 20.15f) == false, "dynamic prop re-show visibility toggle publishes immediately");
+
+            // PastSceneWire ByteReader round-trip decode check for Mesh frame with vertices/uv/triangles/materials
+            PastSceneWire.Frame meshOrig = new PastSceneWire.Frame
+            {
+                Kind = PastSceneWire.Mesh,
+                Floor = 5,
+                Id = 901,
+                Sequence = 7,
+                Visible = true,
+                Layer = 0,
+                SortingLayer = 1,
+                SortingOrder = 2,
+                Source = "past-mesh/test",
+                Text = "rotor",
+                Values = new float[] { 1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f },
+                Vertices = new float[] { 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f },
+                Uv = new float[] { 0f, 0f, 1f, 0f, 0f, 1f },
+                Uv2 = new float[0],
+                Normals = new float[0],
+                Colors = new byte[0],
+                Triangles = new int[][] { new int[] { 0, 1, 2 } },
+                Materials = new PastSceneWire.MaterialState[]
+                {
+                    new PastSceneWire.MaterialState
+                    {
+                        Shader = "tk2d/BlendVertexColor",
+                        Texture = "atlas0",
+                        Keywords = new string[] { "BRIGHTNESS_CLAMP_ON" },
+                        Properties = new PastSceneWire.Property[]
+                        {
+                            new PastSceneWire.Property { Name = "_Color", Type = 1, Values = new float[] { 1f, 0.5f, 0.25f, 1f }, Texture = "" }
+                        }
+                    }
+                }
+            };
+            byte[][] encodedMesh = PastSceneWire.Encode(meshOrig, 255);
+            PastSceneWire.Assembler assembler = new PastSceneWire.Assembler();
+            PastSceneWire.Frame decodedMesh = null;
+            for (int pi = 0; pi < encodedMesh.Length; pi++)
+                decodedMesh = assembler.Accept(encodedMesh[pi]);
+            Check(decodedMesh != null && decodedMesh.Id == 901 && decodedMesh.Source == "past-mesh/test"
+                && decodedMesh.Vertices.Length == 9 && decodedMesh.Triangles.Length == 1 && decodedMesh.Triangles[0][2] == 2
+                && decodedMesh.Materials.Length == 1 && decodedMesh.Materials[0].Properties[0].Values[1] == 0.5f,
+                "PastSceneWire ByteReader round-trip mesh decode exact");
+
             Console.WriteLine("FLOOR5_PAST_PERF_CACHE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
