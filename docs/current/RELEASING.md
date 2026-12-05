@@ -4,6 +4,12 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
+## 2026-12-05 v0.390.0正式发行
+
+- 覆盖自 `v0.389.0` 起按 Batch 1 → 4 顺序以 merge commit 合入的 4 个 PR：**PR #2167**（`#2163` Batch 1 变形枪影子同步、`Gun.ClearBeams()` + 残留射线 `DestroyBeam()` 清理、`m_moduleData` 补键与夹具真投影）、**PR #2168**（`#2164` Batch 2 过去场景 `0xF5` `MinChangeIntervalSeconds = 0.10f` 节流、`PastSceneWire` 栈上 `ByteReader`/`Buffer.BlockCopy` 零拷贝解码、5 段 `GhostProfile` 与 `enemy cache:` 日志去重）、**PR #2169**（`#2165` Batch 3 `EtgMultiplayerBossRushDrops.cs` 客机每层首枪硬保底/跨槽位软优先分配与 `FloorRewardManifest.GetNextBossReward` 9 基座越界防护）、**PR #2170**（`#2166` Batch 4 `EtgMultiplayerFoyerBossRush.cs` 与 `MsgFoyerShortcutSync (0xC5)` 大厅电梯双向同步、`EnumeratorMoveNext` Transpiler 保护本地 `lastUsedShortcutTarget`、协议兼容代 **389 → 390** 与版本 `0.389.0 → 0.390.0`，不向后兼容旧客户端），兼容代 **390 / wire255**，tag `v0.390.0` 固定 `5d79fe0c8941123d3904c9dff0c7ddd42e58a208`。[发布说明（大白话版）](RELEASE-v0.390.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.389.0/EtG-Multiplayer-v0.389.0-full-20261204.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,043,584` B，SHA256 `9F8FEBAF9BC41C4E4AC3F67C832DDF5DD544EC8421EE1B97EB0A705A800696AB`）；4 个 PR 均通过 18 套核心离线回归 **18/18** 及对应批次专项测试；**未执行实机联机验证**；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=37` 上传 asset 84（`EtG-Multiplayer-v0.390.0.zip`，`3,045,090` B，SHA256 `BDA267737FBB462B83D570BE0BAD1F8B73134FE8C659AE856B1926D0349CCAB1`）与 asset 85（`EtG-Multiplayer-v0.390.0-full-20261205.zip`，`3,640,864` B，SHA256 `CDC326162BC60334825FB76BF4B31C16E462E5DBA994A8B7CA643741FD3B0927`），下载回读复验 SHA256 逐字节一致且 `Verify` 460/460 通过，`draft=false`、`prerelease=false`，并已核对 `README.md` 首页三条链接与 Gitea 回读完全一致。
+
 ## 2026-12-04 v0.389.0正式发行
 
 - 覆盖自 `v0.388.9` 起按依赖顺序以 merge commit 合入的 7 个 PR：**PR #2155**（第一轮审查修复 B1–B4/H2/H3/M1/M5 及 `boss_boarding_ownership` 夹具同步）、**PR #2156**（第二轮审查修复 R1–R5）、**PR #2157**（机制 B `DeferredRewardLedger`）、**PR #2158**（机制 C 阶段 1 金币通告队列/每帧预算/HOL 唤醒）、**PR #2159**（协议兼容代 **388 → 389** 与版本 `0.388.9 → 0.389.0`，不向后兼容旧客户端）、**PR #2160**（机制 A Channel A 拟态清壳）、**PR #2161**（机制 C 阶段 2 38B 滑动水位与 `RemovePeerAndRetire` 收口），兼容代 **389 / wire255**，tag `v0.389.0` 固定 `25596be66a0ce93d7ce5ade03be16cf041ae1d61`。[发布说明（大白话版）](RELEASE-v0.389.0.md)。

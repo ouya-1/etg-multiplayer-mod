@@ -4,12 +4,13 @@
 
 ## 最新下载
 
-[v0.389.0 正式发布 · 2026-12-04](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.389.0)。**联机的所有玩家都要同步升级到 0.389.0**（兼容代已由 `388` 升级为 **`389`**，**旧版本客户端无法联机**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.388.9` 相同）。
+[v0.390.0 正式发布 · 2026-12-05](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.390.0)。**联机的所有玩家都要同步升级到 0.390.0**（兼容代已由 `389` 升级为 **`390`**，**旧版本客户端无法联机**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.389.0` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.389.0/EtG-Multiplayer-v0.389.0-full-20261204.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.389.0/EtG-Multiplayer-v0.389.0.zip)。退出游戏，如从 **`v0.388.4` 或更早版本升级**，**务必把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起替换到 `BepInEx/plugins/`**——千万不要只换 DLL（原生桥已于 `v0.388.5` 升级至 **`2026120301`**，不换 `etgm_native/` 会被旧桥检查拦住，无需替换外部加载器）；从 `v0.388.5`～`v0.388.9` 升级同样覆盖更新，且须与所有联机队友一起升级到 `v0.389.0`。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.0/EtG-Multiplayer-v0.390.0-full-20261205.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.0/EtG-Multiplayer-v0.390.0.zip)。退出游戏，如从 **`v0.388.4` 或更早版本升级**，**务必把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一起替换到 `BepInEx/plugins/`**——千万不要只换 DLL（原生桥已于 `v0.388.5` 升级至 **`2026120301`**，不换 `etgm_native/` 会被旧桥检查拦住，无需替换外部加载器）；从 `v0.388.5`～`v0.389.0` 升级同样覆盖更新，且须与所有联机队友一起升级到 `v0.390.0`。
 
-[本版大白话说明](docs/current/RELEASE-v0.389.0.md)（[上一版 v0.388.9 说明](docs/current/RELEASE-v0.388.9.md)）介绍了 **`v0.389.0`** 合并的 7 个 PR（#2155～#2161，实机未验证）：
+[本版大白话说明](docs/current/RELEASE-v0.390.0.md)（[上一版 v0.389.0 说明](docs/current/RELEASE-v0.389.0.md)）介绍了 **`v0.390.0`** 合并的 4 个批次 PR（#2167～#2170，实机未验证）：
+- **变形枪 / 过去场景 0xF5 / Boss Rush 掉落与大厅电梯双向同步（兼容代 389→390，实机未验证）**：合入 Batch 1 变形枪影子同步与射线清理/防假绿回归（PR #2167 / `#2163`）、Batch 2 过去场景 `0xF5` 最小间隔节流与 `PastSceneWire` 零拷贝解码/5 段 `GhostProfile` 打点（PR #2168 / `#2164`）、Batch 3 Boss Rush 客机每层首枪硬保底/软优先分配与 9 基座越界防护（PR #2169 / `#2165`）、Batch 4 大厅 Boss Rush 入口电梯双向同步（`MsgFoyerShortcutSync 0xC5`）与协议兼容代升级 `389→390`（PR #2170 / `#2166`）。全量编译 0 错误、离线核心门禁 18/18 及全部 4 批次专项离线测试通过；**尚未执行实机联机验收**。
 - **三机制治本 + 两轮审查修复（兼容代 388→389，实机未验证）**：合入三人审查两轮修复与 `boss_boarding_ownership` 夹具同步（PR #2155/#2156）、机制 B `DeferredRewardLedger` 延迟奖励账本（PR #2157）、机制 C 阶段 1 金币通告先入表后入队与每帧预算/队头唤醒（PR #2158）、协议兼容代升级 388→389（PR #2159）、机制 A Channel A 主机权威拟态箱清壳（PR #2160）与机制 C 阶段 2 38B 金币滑动水位及 `RemovePeerAndRetire` 收口（PR #2161）。全量编译 0 错误、离线核心门禁 18/18 及全部机制专项测试通过；**尚未执行实机联机验收**。
 - **Batch H1–H4 全量审校缺陷修复 + 1–6 层实战全通**：修复客机遥控地雷与诱饵/感应雷软锁残留、Boss 集结等待倒地/中途玩家软锁及跨房复活、无伤跟踪与个人胜者底座；修复 `CustomChest` 零分配校验、主机退席/客机心跳超时/半开握手句柄泄漏、道具过早标记 `attempted` 卡 20 秒切层、心仓冷回退解冻、客机开箱钥匙托管退还与主机环境账本；收敛 Goop/Charm/Speed/冰冻/击退客户端权威、修复远端空响弹反弹敌弹重复反转销毁、主机未结算反射弹残留、死亡流首包宽限与 `NeedBaseline`、Clone/Gun Soul/过去场景/逃生绳/传送眼/NPC 枪械清理；完成弹幕扫描、隔离体障碍、武器与敌怪状态容错与零分配收口。离线 18/18 与 34 项跨批回归全通，同机双开完成 1–6 层（`Castle -> Forge -> EndTimes -> Bullet Hell`）`-CombatCapture` 实机全通（双端指纹、布局哈希、Boss 集结与 Goop 检查点完全一致，0 NRE / 0 异常 / 0 `unresolved=1`）。
 
