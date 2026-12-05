@@ -59,11 +59,12 @@ public static class CultistPastFfaTests
 
         Run("bullet-coop-past-fallback-gun", () =>
         {
-            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 6, 0, false, new[] { 417 }, new[] { 813 }) == 417, "default Blasphemy 417 in fs_coop");
-            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 6, 0, true, new[] { 417 }, new[] { 813 }) == 813, "alt Blasphemy 813 in fs_coop");
-            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(false, 6, 0, false, new[] { 417 }, new[] { 813 }) == -1, "never outside fs_coop");
-            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 6, 1, false, new[] { 417 }, new[] { 813 }) == -1, "never when gun already present");
-            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 0, 0, false, new[] { 89 }, null) == -1, "never for non-Bullet");
+            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 8, 0, false, new[] { 417 }, new[] { 813 }) == 417, "default Blasphemy 417 in fs_coop");
+            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 8, 0, true, new[] { 417 }, new[] { 813 }) == 813, "alt Blasphemy 813 in fs_coop");
+            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(false, 8, 0, false, new[] { 417 }, new[] { 813 }) == -1, "never outside fs_coop");
+            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 8, 1, false, new[] { 417 }, new[] { 813 }) == -1, "never when gun already present");
+            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 6, 0, false, new[] { 99 }, null) == -1, "never for Guide (6)");
+            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 0, 0, false, new[] { 89 }, null) == -1, "never for Pilot (0)");
         });
 
         Run("number-two-duel-suppression", () =>

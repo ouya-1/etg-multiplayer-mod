@@ -186,7 +186,7 @@ namespace EtgMultiplayer
         public static int ResolveBulletCoopPastFallbackGunId(bool isCoopPast, int characterIdentity,
             int currentGunCount, bool usingAlternateStartingGuns, int[] startingGunIds, int[] startingAlternateGunIds)
         {
-            const int BulletIdentity = 6; // PlayableCharacters.Bullet
+            const int BulletIdentity = 8; // PlayableCharacters.Bullet (0=Pilot..6=Guide,7=CoopCultist,8=Bullet)
             const int BlasphemyDefaultId = 417;
             const int BlasphemyAltId = 813;
             if (!isCoopPast || characterIdentity != BulletIdentity || currentGunCount > 0) return -1;

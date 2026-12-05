@@ -806,6 +806,14 @@ namespace EtgMultiplayer
             }
         }
 
+        private Transform ResolveDuelDialogueAnchor()
+        {
+            if (coopPastController != null) return coopPastController.transform;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.PrimaryPlayer != null) return gm.PrimaryPlayer.transform;
+            return null;
+        }
+
         private void ShowDuelDialogueLine(bool isIntro, byte step, int speakerSlot)
         {
             string key = ResolveDialogueKey(isIntro, step);
@@ -814,20 +822,36 @@ namespace EtgMultiplayer
                 ClearDuelDialogueBox();
                 return;
             }
-            string text = StringTableManager.GetString(key);
-            if (string.IsNullOrEmpty(text)) text = key;
+            string text = key;
+            try
+            {
+                string resolved = StringTableManager.GetString(key);
+                if (!string.IsNullOrEmpty(resolved)) text = resolved;
+            }
+            catch
+            {
+                text = key;
+            }
             coopPastDuelActiveDialogueText = text;
             Vector2 speakerPos = coopPastDuelArenaCenter;
             Vector2 resolvedPos;
             if (TryGetDuelSlotPosition(speakerSlot, out resolvedPos)) speakerPos = resolvedPos;
-            TextBoxManager.ClearTextBox(null);
-            TextBoxManager.ShowTextBox(speakerPos + new Vector2(0f, 1.8f), null, -1f, text, string.Empty, false);
+            Transform anchor = ResolveDuelDialogueAnchor();
+            if (anchor != null)
+            {
+                TextBoxManager.ClearTextBox(anchor);
+                TextBoxManager.ShowTextBox(speakerPos + new Vector2(0f, 1.8f), anchor, -1f, text, string.Empty, false);
+            }
         }
 
         private void ClearDuelDialogueBox()
         {
             coopPastDuelActiveDialogueText = null;
-            TextBoxManager.ClearTextBox(null);
+            Transform anchor = ResolveDuelDialogueAnchor();
+            if (anchor != null)
+            {
+                TextBoxManager.ClearTextBox(anchor);
+            }
         }
 
         private bool LocalPressedDialogueAdvance()

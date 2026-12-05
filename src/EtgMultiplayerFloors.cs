@@ -572,7 +572,8 @@ namespace EtgMultiplayer
 
         private void ApplyCoopPastLoadoutAndCleanup(PlayerController player)
         {
-            if (player == null || !GameManager.IsCoopPast) return;
+            bool inCoopPast = GameManager.IsCoopPast || IsCoopPastScene();
+            if (player == null || !inCoopPast) return;
             // Spec §7.3: Gun Soul hollow cleanup on fs_coop entry.
             if (player.healthHaver != null && (player.IsDarkSoulsHollow || player.healthHaver.CursedMaximum < float.MaxValue))
             {
@@ -587,7 +588,7 @@ namespace EtgMultiplayer
             if (player.inventory == null) return;
             // Spec §7.3: Bullet finalFightGunIds=[-1] leaves 0 guns in fs_coop; fall back to 417 / 813.
             int bulletGunId = CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(
-                GameManager.IsCoopPast,
+                inCoopPast,
                 (int)player.characterIdentity,
                 player.inventory.AllGuns != null ? player.inventory.AllGuns.Count : 0,
                 player.UsingAlternateStartingGuns,
