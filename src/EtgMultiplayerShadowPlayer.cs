@@ -547,6 +547,10 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(Gun), "carryPixelOffset");
         private static readonly FieldInfo GunRawVolleyField =
             AccessTools.Field(typeof(Gun), "rawVolley");
+        private static readonly FieldInfo GunModuleDataField =
+            AccessTools.Field(typeof(Gun), "m_moduleData");
+        private static readonly MethodInfo GunClearBeamsMethod =
+            AccessTools.Method(typeof(Gun), "ClearBeams");
 
         public static void LocalGunFinishReloadPostfix(Gun __instance, bool __1)
         {
@@ -563,8 +567,72 @@ namespace EtgMultiplayer
         internal bool IsLocalTrickGunAlternate(Gun gun)
         {
             if (gun == null || !gun.IsTrickGun) return false;
+            Gun prefab = PickupObjectDatabase.GetById(gun.PickupObjectId) as Gun;
+            if (prefab != null)
+            {
+                if (GunRawVolleyField != null && prefab.alternateVolley != null)
+                {
+                    ProjectileVolleyData raw = GunRawVolleyField.GetValue(gun) as ProjectileVolleyData;
+                    if (raw != null)
+                    {
+                        if (ReferenceEquals(raw, prefab.alternateVolley)) return true;
+                        ProjectileVolleyData prefabRaw = GunRawVolleyField.GetValue(prefab) as ProjectileVolleyData;
+                        if (prefabRaw != null && ReferenceEquals(raw, prefabRaw)) return false;
+                    }
+                }
+                if (!string.IsNullOrEmpty(prefab.alternateReloadAnimation))
+                {
+                    if (string.Equals(gun.reloadAnimation, prefab.alternateReloadAnimation, StringComparison.Ordinal))
+                        return true;
+                    if (string.Equals(gun.reloadAnimation, prefab.reloadAnimation, StringComparison.Ordinal))
+                        return false;
+                }
+            }
             bool alt;
             return localTrickGunAlternate.TryGetValue(gun.GetInstanceID(), out alt) && alt;
+        }
+
+        private static void ResetOrAddShadowModuleShootData(
+            Dictionary<ProjectileModule, ModuleShootData> moduleData, ProjectileModule mod)
+        {
+            ModuleShootData data;
+            if (!moduleData.TryGetValue(mod, out data) || data == null)
+            {
+                data = new ModuleShootData();
+                moduleData[mod] = data;
+            }
+            data.needsReload = false;
+            data.numberShotsFired = 0;
+            data.numberShotsFiredThisBurst = 0;
+            data.beam = null;
+            data.onCooldown = false;
+            data.beamKnockbackID = -1;
+        }
+
+        private static void EnsureShadowGunModuleData(Gun gun)
+        {
+            if (gun == null) return;
+            Dictionary<ProjectileModule, ModuleShootData> moduleData = gun.RuntimeModuleData;
+            if (moduleData == null)
+            {
+                moduleData = new Dictionary<ProjectileModule, ModuleShootData>();
+                if (GunModuleDataField != null)
+                    GunModuleDataField.SetValue(gun, moduleData);
+            }
+            ProjectileVolleyData volley = gun.Volley;
+            if (volley != null && volley.projectiles != null)
+            {
+                for (int i = 0; i < volley.projectiles.Count; i++)
+                {
+                    ProjectileModule mod = volley.projectiles[i];
+                    if (mod == null) continue;
+                    ResetOrAddShadowModuleShootData(moduleData, mod);
+                }
+            }
+            else if (gun.singleModule != null)
+            {
+                ResetOrAddShadowModuleShootData(moduleData, gun.singleModule);
+            }
         }
 
         private static void SwapShadowTrickGunForm(ShadowPeerRig rig, Gun gun, bool wantAlt, ref bool currentAlt, ref bool wasFiring)
@@ -572,6 +640,38 @@ namespace EtgMultiplayer
             if (gun == null || !gun.IsTrickGun || wantAlt == currentAlt) return;
             gun.CeaseAttack(false, null);
             wasFiring = false;
+            List<BeamController> activeBeamSnapshot = null;
+            List<ModuleShootData> activeBeams = gun.ActiveBeams;
+            if (activeBeams != null && activeBeams.Count > 0)
+            {
+                activeBeamSnapshot = new List<BeamController>(activeBeams.Count);
+                for (int i = 0; i < activeBeams.Count; i++)
+                {
+                    ModuleShootData entry = activeBeams[i];
+                    if (entry != null && entry.beam != null)
+                        activeBeamSnapshot.Add(entry.beam);
+                }
+            }
+            if (GunClearBeamsMethod != null)
+            {
+                try { GunClearBeamsMethod.Invoke(gun, null); }
+                catch (Exception) { }
+            }
+            if (activeBeams != null && activeBeams.Count > 0)
+                activeBeams.Clear();
+            if (activeBeamSnapshot != null)
+            {
+                for (int i = 0; i < activeBeamSnapshot.Count; i++)
+                {
+                    BeamController beam = activeBeamSnapshot[i];
+                    if (beam != null)
+                    {
+                        try { beam.DestroyBeam(); }
+                        catch (Exception) { }
+                        shadowBeams.Remove(beam);
+                    }
+                }
+            }
             if (!string.IsNullOrEmpty(gun.gunSwitchGroup) && !string.IsNullOrEmpty(gun.alternateSwitchGroup))
                 BraveUtility.Swap(ref gun.gunSwitchGroup, ref gun.alternateSwitchGroup);
             BraveUtility.Swap(ref gun.reloadAnimation, ref gun.alternateReloadAnimation);
@@ -584,9 +684,11 @@ namespace EtgMultiplayer
                 GunRawVolleyField.SetValue(gun, gun.alternateVolley);
                 gun.alternateVolley = oldRaw;
             }
+            gun.modifiedVolley = null;
+            EnsureShadowGunModuleData(gun);
+            gun.ClearReloadData();
             if (rig != null && rig.pc != null)
             {
-                if (rig.pc.stats != null) rig.pc.stats.RecalculateStats(rig.pc);
                 if (gun.TrickGunAlternatesHandedness && GunCachedHandednessField != null)
                 {
                     if (gun.Handedness == GunHandedness.OneHanded)
@@ -786,7 +888,8 @@ namespace EtgMultiplayer
         private static void NeutralizeShadowProjectile(Projectile p)
         {
             if (shadowProjectiles.Add(p)) shadowProjectilesCreated++;
-            bool discard = ShouldDiscardShadowProjectile(
+            BeamController beam = p.GetComponent<BeamController>();
+            bool discard = beam == null && ShouldDiscardShadowProjectile(
                 ShadowShotRequiresAuthoritativeRelay(p), shadowDiscardActiveShot);
 
             if (p.baseData != null)
@@ -888,7 +991,6 @@ namespace EtgMultiplayer
 
             p.SkipDistanceElapsedCheck = true;
 
-            BeamController beam = p.GetComponent<BeamController>();
             if (beam != null)
             {
                 if (shadowBeams.Add(beam)) shadowBeamsCreated++;
@@ -1165,7 +1267,7 @@ namespace EtgMultiplayer
                 // (e.g. Blasphemy / HeroSword StartCoroutine(HandleSlash())) actually execute.
                 for (Transform t = parent; t != null; t = t.parent)
                 {
-                    if (!t.gameObject.activeSelf) t.gameObject.SetActive(true);
+                    if (t.gameObject != null && !t.gameObject.activeSelf) t.gameObject.SetActive(true);
                     if (t == rig.root.transform) break;
                 }
                 gunGo.transform.parent = parent;
@@ -1239,18 +1341,17 @@ namespace EtgMultiplayer
                 if (gun.sprite != null && gun.sprite.renderer != null && gun.sprite.renderer.enabled)
                     gun.sprite.renderer.enabled = false;
 
-                if (gun.IsTrickGun && rig != null)
-                {
-                    bool wantAlt = (state & 64) != 0;
-                    if (isSecondary) SwapShadowTrickGunForm(rig, gun, wantAlt, ref rig.secondaryTrickAlternate, ref wasFiring);
-                    else SwapShadowTrickGunForm(rig, gun, wantAlt, ref rig.primaryTrickAlternate, ref wasFiring);
-                }
-
                 bool held = (state & 1) != 0 || phase == PhaseFire || phase == PhaseCharge || phase == PhaseSlash;
                 bool shot = (state & ShadowShotBit) != 0 && operationId != 0 && operationId != lastShot;
                 if (shot) lastShot = operationId;
                 try
                 {
+                    if (gun.IsTrickGun && rig != null)
+                    {
+                        bool wantAlt = (state & 64) != 0;
+                        if (isSecondary) SwapShadowTrickGunForm(rig, gun, wantAlt, ref rig.secondaryTrickAlternate, ref wasFiring);
+                        else SwapShadowTrickGunForm(rig, gun, wantAlt, ref rig.primaryTrickAlternate, ref wasFiring);
+                    }
                     if (held || shot)
                     {
                         gun.LocalInfiniteAmmo = true;

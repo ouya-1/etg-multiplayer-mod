@@ -189,10 +189,29 @@ namespace EtgMultiplayer
                 LogRemoteGunPresentation(slot, "skip no-native-gun gun=" + peer.remoteGunId + " op=" + operation);
                 return;
             }
-            ProjectileModule module = null;
-            try { module = gun.DefaultModule; }
+            bool hasBeamModule = false;
+            try
+            {
+                ProjectileModule module = gun.DefaultModule;
+                if (module != null && module.shootStyle == ProjectileModule.ShootStyle.Beam)
+                {
+                    hasBeamModule = true;
+                }
+                else if (gun.IsTrickGun && gun.alternateVolley != null && gun.alternateVolley.projectiles != null)
+                {
+                    for (int i = 0; i < gun.alternateVolley.projectiles.Count; i++)
+                    {
+                        ProjectileModule altMod = gun.alternateVolley.projectiles[i];
+                        if (altMod != null && altMod.shootStyle == ProjectileModule.ShootStyle.Beam)
+                        {
+                            hasBeamModule = true;
+                            break;
+                        }
+                    }
+                }
+            }
             catch (Exception) { }
-            if (module == null || module.shootStyle != ProjectileModule.ShootStyle.Beam)
+            if (!hasBeamModule)
             {
                 // Non-beam guns are deliberately out of this ticket's scope: their per-shot muzzle
                 // flash is not a continuous loop the receiver has to retire.
