@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.390.5](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.5) (2026-12-05)
+
+- **Blasphemy（英雄剑）防护闪光与近战消弹联机修复（#2180–#2182 / PR #2185）**：
+  - **客机近战消弹不再误杀主机已反射弹丸（#2180）**：客机 `BlankSkipsProjectile` 跳过已反射为友方的远端弹丸副本（`!collidesWithPlayer && collidesWithEnemies`）；主机 `HandleProjectileContact` 收到 `0x32` 接触消弹包时豁免已反射友方弹丸不予退休，并照常回复 `0x33` ACK。
+  - **武器帧事件音效不再被回环守卫吞掉（#2181）**：非敌人武器动画帧事件音效（如 Blasphemy 换弹防护闪光音效）在原生播放收尾且回环深度归零后，转发给 `AuthoredAudioObserveGunPost` 捕获并同步给队友。
+  - **影子端换弹预输入误挥砍、PhaseSlash 脉冲与空池 VFX 计数修复（#2182）**：影子端 `PhaseReload` 期间屏蔽开火预输入误挥砍；`ShadowShotPulse.Sample` 放行 `PhaseSlash`；空/None 换弹特效池提前返回，不再误增 `gunVfxDropped`。
+- **鼠王捕鼠夹重连重放与离线测试修复（#2183–#2184 / PR #2185）**：
+  - 主机记录鼠王房生成的捕鼠夹实例，晚加入/重连重放时跳过已失效或已触发（非 `Ready`）的夹具；修复 `test_reflection_pause_retirement_temp.ps1 -EarlyDeath` 重复桩冲突并新增 `tests/test_blasphemy_guard_flash_fixes.ps1`。
+- **兼容性与验证**：协议兼容代保持 **`390`**（与 `v0.390.0`～`v0.390.4` 兼容），全量编译、18/18 核心离线回归、Blasphemy 防护闪光（14/14）、H4 武器（63/63）、近战相位（18/18）与反射早死离线回归全部通过（实机联机待验）。
 ## [v0.390.4](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.4) (2026-12-05)
 
 - **修复锁定 NPC / 神龛 / 医生帐篷中断及切房传送残留锁（#2178 / PR #2179）**：

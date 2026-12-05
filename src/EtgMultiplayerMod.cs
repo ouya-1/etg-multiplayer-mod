@@ -128,7 +128,8 @@ namespace EtgMultiplayer
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
         // 0.390.4 = #2178 修复锁定 NPC/神龛/医生帐篷中断及传送残留锁、同房空闲/孤立 TalkPartner 卡死（compat 390 / wire 255 不变）。
-        public const string PluginVersion = "0.390.4";
+        // 0.390.5 = #2180-#2184 修复 Blasphemy 防护闪光客机消弹误杀已反射弹丸、武器帧事件音效回环吞音、影子换弹预输入误挥砍/PhaseSlash脉冲/空池VFX计数及鼠王捕鼠夹重连重放（compat 390 / wire 255 不变）。
+        public const string PluginVersion = "0.390.5";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
