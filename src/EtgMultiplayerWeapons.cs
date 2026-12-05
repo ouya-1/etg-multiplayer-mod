@@ -748,7 +748,7 @@ namespace EtgMultiplayer
                 // shot pulse across that transition instead of dropping it.
                 bool reloadWithShot = phase == PhaseReload
                     && (pending > 0 || (copies > 0 && operationId == sentId));
-                if (gun != inHand || (phase != PhaseFire && phase != PhaseIdle && !reloadWithShot))
+                if (gun != inHand || (phase != PhaseFire && phase != PhaseIdle && phase != PhaseSlash && !reloadWithShot))
                 {
                     this = default(ShadowShotPulse);
                     return 0;
@@ -4056,6 +4056,7 @@ namespace EtgMultiplayer
             VFXPool pool = template.reloadEffects;
             if (empty && GunVfxPoolUsable(template.emptyReloadEffects))
                 pool = template.emptyReloadEffects;
+            if (pool == null || pool.type == VFXPoolType.None) return;
             if (!GunVfxPoolUsable(pool)) { gunVfxDropped++; return; }
             Transform templateAnchor = template.reloadOffset;
             if (templateAnchor == null) { gunVfxDropped++; return; }

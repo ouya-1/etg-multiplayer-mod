@@ -41,6 +41,11 @@ namespace EtgMultiplayer
         private sealed class GunSoulPlan { public bool worldStarted; public GunSoulFrame frame = new GunSoulFrame(); }
         private GunSoulPlan gunSoulReset;
         private static void ForgetShadowProjectile(Projectile projectile) { }
+        internal static void ShadowProjectileOwnerSet(Projectile projectile, GameActor owner) { }
+        private sealed class ShadowPeerRig { public PlayerController pc; }
+        private readonly Dictionary<int, ShadowPeerRig> shadowPeers = new Dictionary<int, ShadowPeerRig>();
+        private static void SyncShadowBodyPosition(PlayerController pc, Vector3 worldPos) { }
+        private bool TryCoalesceWorldSend(byte[] packet, PeerHandle target) { return false; }
         private bool hosting = true, IsClient, sessionStarted = true, TransportReady = true;
         private bool localSessionLeftNatively, gameOverRequested, settlementFinalized, ClientRecoveryBlocked;
         private uint sessionEpoch = 1, binding = 7;
@@ -202,8 +207,9 @@ namespace EtgMultiplayer
             {
                 Peer connection = new Peer { handle = new PeerHandle { id = 100 + slot },
                     participantId = Guid.NewGuid(), incarnationId = Guid.NewGuid(), originBinding = (uint)(20 + slot),
-                    connectionGeneration = 1, assignedSlot = slot, loadedFloor = 1, contentVerified = true };
+                    connectionGeneration = 1, assignedSlot = slot, loadedFloor = 1, contentVerified = true, hasPos = true };
                 host.peers.Add(connection.handle, connection);
+                host.shadowPeers[slot] = new ShadowPeerRig { pc = new PlayerController() };
                 ReflectionTransportPeer added = host.GetReflectionTransportPeer(connection.handle);
                 Setup(added != null, "current modeled connection");
                 added.delivery = new ProjectileReflectionMessageDelivery(new ProjectileReflectionDeliveryRoute(

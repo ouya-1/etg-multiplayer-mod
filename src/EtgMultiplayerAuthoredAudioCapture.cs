@@ -728,18 +728,17 @@ namespace EtgMultiplayer
             if (journal != null && owner.state != null && emitterOwner.lease != null)
                 journal.Reserve(sequence);
             if (origin.plugin != null) origin.plugin.authoredAudioPostsInFlight++;
+            uint playingId;
             try
             {
                 // #372：站点 1..4 的 transpiler 把原生 `PostEvent` **替换**成这里，而这里最后仍要
                 // 调真的 `PostEvent`。全局 enemies-script 捕获（`EnemyScriptAudioPrefix`）看的正是
                 // 那个真调用，所以这里必须标成"已经在站点路径里处理过"，否则同一次事件会被记两条。
                 // 复用的是既有的 `authoredAudioNativePlaybackDepth`（客机重放也用它挡住回环）。
-                uint playingId;
                 AuthoredAudioBeginNativePlayback();
                 try { playingId = AkSoundEngine.PostEvent(eventName, emitter); }
                 finally { AuthoredAudioEndNativePlayback(); }
                 if (origin.plugin != null) origin.plugin.ObserveAuthoredAudio(origin, eventName, emitter, source, site, playingId, owner, emitterOwner, sequence);
-                return playingId;
             }
             finally
             {
@@ -751,6 +750,11 @@ namespace EtgMultiplayer
                     plugin.aaHookCalls++;
                 }
             }
+            if (plugin != null && owner.state == null && authoredAudioNativePlaybackDepth == 0
+                && authoredAudioGunHooksReady && plugin.authoredAudioPostsInFlight == 0
+                && !string.IsNullOrEmpty(eventName) && emitter != null && eventName.Length <= AuthoredAudioNameLimit)
+                plugin.AuthoredAudioObserveGunPost(eventName, emitter);
+            return playingId;
         }
 
         private static bool IsQuarantinedAuthoredAudioSource(UnityEngine.Object source)

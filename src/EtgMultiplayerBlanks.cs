@@ -514,8 +514,16 @@ namespace EtgMultiplayer
 
         private static bool BlankSkipsProjectile(Projectile projectile)
         {
-            return projectile.ImmuneToBlanks || (remoteBlankReflections.Count != 0 && !projectile.collidesWithPlayer && projectile.collidesWithEnemies
-                && projectile.Owner == null && remoteBlankReflections.Contains(projectile));
+            if (projectile.ImmuneToBlanks) return true;
+            if (!projectile.collidesWithPlayer && projectile.collidesWithEnemies)
+            {
+                if (remoteBlankReflections.Count != 0 && projectile.Owner == null && remoteBlankReflections.Contains(projectile))
+                    return true;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin != null && plugin.IsClient && !plugin.hosting && plugin.remoteProjectileIds.ContainsKey(projectile))
+                    return true;
+            }
+            return false;
         }
 
         private static void ForgetBlankReflection(Projectile __0)
