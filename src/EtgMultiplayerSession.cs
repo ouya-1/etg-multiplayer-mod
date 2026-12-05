@@ -309,6 +309,11 @@ namespace EtgMultiplayer
                     AcceptLobbyKick(data);
                     return;
                 }
+                if (type == MsgFoyerShortcutSync)
+                {
+                    HandleFoyerShortcutSyncClient(data);
+                    return;
+                }
                 if (IsPlayerPacket(type))
                 {
                     ApplyRemotePlayerPacket(data, data[5], from);
@@ -339,6 +344,7 @@ namespace EtgMultiplayer
             if (type == MsgLobbyAck) { AcceptLobbyAck(data, from); return; }
             if (type == MsgLobbyName) { AcceptLobbyName(data, from); return; }
             if (type == MsgLobbyFoyerReady) { AcceptFoyerReady(data, from); return; }
+            if (type == MsgFoyerShortcutSync) { HandleFoyerShortcutSyncHost(data, from); return; }
             if (type == MsgRecoveryHandshake)
             {
                 HandleRecoveryHandshake(data, from);

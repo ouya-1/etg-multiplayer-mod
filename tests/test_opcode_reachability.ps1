@@ -763,7 +763,7 @@ function Invoke-TransportPolicyCheck {
         0x12 = 'Control'; 0x15 = 'Control'; 0x46 = 'Control'; 0x47 = 'Control'; 0x50 = 'Control'
         0x54 = 'Control'; 0x62 = 'Control'; 0x63 = 'Control'; 0x8C = 'Control'; 0x98 = 'Control'
         0x99 = 'Control'; 0x9A = 'Control'; 0x9B = 'Control'; 0xA0 = 'Control'; 0xA1 = 'Control'
-        0xA2 = 'Control'; 0xA3 = 'Control'
+        0xA2 = 'Control'; 0xA3 = 'Control'; 0xC5 = 'Control'
         0x22 = 'State'; 0x34 = 'State'; 0x45 = 'State'; 0x60 = 'State'; 0x70 = 'State'
         0x71 = 'State'; 0x74 = 'State'; 0x7D = 'State'; 0x81 = 'State'; 0x82 = 'State'
         0x87 = 'State'; 0x8B = 'State'; 0x8D = 'State'; 0x8E = 'State'; 0x91 = 'State'

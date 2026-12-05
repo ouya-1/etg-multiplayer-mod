@@ -549,6 +549,7 @@ namespace EtgMultiplayer
             lobbyFoyerMask |= bit;
             lobbyRevision++;
             SendLobbyState();
+            SendFoyerShortcutStateToPeer(peer);
         }
 
         private void AcceptLobbyState(byte[] packet)
