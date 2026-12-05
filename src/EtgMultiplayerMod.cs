@@ -608,6 +608,8 @@ namespace EtgMultiplayer
         // R13.2：开局之后的邀请入口。房间只在主菜单创建，但好友常常是在房主已经进前厅
         // 之后才被叫来的——所以邀请必须在对局里也能按。
         private ConfigEntry<KeyCode> cfgInviteKey;
+        private ConfigEntry<bool> cfgDropInfoEnabled;
+        private ConfigEntry<KeyCode> cfgDropInfoToggleKey;
         private ConfigEntry<bool> cfgDebugMode;
         // V-1 遗留①：全帧序列采样开关（默认关）。见 `EtgMultiplayerProfiler` 的同名字段注释。
         private ConfigEntry<bool> cfgProfileFrameSeries;
@@ -1475,6 +1477,10 @@ namespace EtgMultiplayer
                 "Key that cycles between nearby ground pickups.");
             cfgInviteKey = Config.Bind("UI", "InviteKey", KeyCode.F10,
                 "Key that opens the Steam invite dialog for the current Steam room.");
+            cfgDropInfoEnabled = Config.Bind("UI", "DropInfoEnabled", true,
+                "Whether the left-side drop & NPC info panel is visible.");
+            cfgDropInfoToggleKey = Config.Bind("UI", "DropInfoToggleKey", KeyCode.F8,
+                "Key to toggle the left-side drop & NPC info panel.");
             cfgDebugFakeJoin = Config.Bind("Debug", "SteamBoardFakeJoin", false,
                 "单设备调试：主菜单 Steam 房间页用 F7/F8 增减假人格子，预览四格大厅填充效果（只改显示，不影响真实联机）。");
             cfgDebugForceTurbo = Config.Bind("Debug", "ForceTurbo", false,
@@ -2268,6 +2274,11 @@ namespace EtgMultiplayer
             if (nativeRebindTarget < 0 && cfgInviteKey != null && Input.GetKeyDown(cfgInviteKey.Value))
             {
                 SteamInviteFromGame();
+            }
+            if (nativeRebindTarget < 0 && !(dfGUIManager.ActiveControl is dfTextbox)
+                && cfgDropInfoToggleKey != null && Input.GetKeyDown(cfgDropInfoToggleKey.Value))
+            {
+                ToggleDropInfoPanelEnabled();
             }
 
             coopCommsHud.Tick(this);
@@ -10484,6 +10495,7 @@ namespace EtgMultiplayer
             DrawRecoveryNotice();
             DrawHostCheckpointNotice();
             DrawKeyConflictNotice();
+            DrawDropInfoToggleNotice();
             if (panelOpen)
             {
                 // 联机面板用统一主题皮肤（src/EtgMultiplayerUiTheme.cs）；窗口函数沿用调用 GUI.Window 时的皮肤。
@@ -10515,6 +10527,7 @@ namespace EtgMultiplayer
             else if (target == 1) cfgShareKey.Value = pressed;
             else if (target == 2) cfgInviteKey.Value = pressed;
             else if (target == 3) cfgPickupCycleKey.Value = pressed;
+            else if (target == 4) cfgDropInfoToggleKey.Value = pressed;
             else return;
             try { Config.Save(); }
             catch (Exception e) { LogBoth("保存按键设置失败: " + e.Message); }
@@ -10533,6 +10546,10 @@ namespace EtgMultiplayer
                 bool godMode = GUILayout.Toggle(DebugGodModeSelected, MenuText("God Mode", "\u89d2\u8272\u65e0\u654c"));
                 if (godMode != DebugGodModeSelected) SetDebugGodMode(godMode);
             }
+            bool dropInfoOn = DropInfoEnabled;
+            bool nextDropInfoOn = GUILayout.Toggle(dropInfoOn,
+                MenuText("Left Info Panel (" + DropInfoToggleKey + ")", "左侧图鉴面板 (" + DropInfoToggleKey + ")"));
+            if (nextDropInfoOn != dropInfoOn) SetDropInfoPanelEnabled(nextDropInfoOn);
 
             // ---- session header ----
             bool isClient = HasManualPeer;
