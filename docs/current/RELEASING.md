@@ -28,6 +28,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-05 v0.390.4正式发行
+
+- 覆盖自 `v0.390.3` 起合入的 **PR #2179**（`#2178` 修复锁定 NPC 对话不可逆中断残留 `HasPlayerLocked`/输入/UI/相机/小地图锁、神龛对话与医生帐篷改由插件跟踪幂等租约并接入 `PlayerController.WarpToPoint` 传送前预清理、`ReleaseStaleTalkPartner` 孤立 `IsTalking` 与同房 `TalkingState.None` 让位、以及直接赋值 `TalkingPlayer` 释放前任未锁定关联），兼容代保持 **390 / wire255**（与 `v0.390.0`～`v0.390.3` 兼容），tag `v0.390.4` 固定 `55229149be1346142a04ca195d76f6f7feda4fa3`。[发布说明（大白话版）](RELEASE-v0.390.4.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.390.3/EtG-Multiplayer-v0.390.3-full-20261205.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,079,424` B，SHA256 `EF78B867DD05B9E1F2A1777EAC22DB3CDB2BA39434B9341A6B2B92DB7AA8CF65`）；核心 18 套离线回归 **18/18**、`test_npc_conversation_locks` **78/0（18 变异全拦截）**、`test_npc_talk_admission` **117/0（11 变异全拦截）** 与 `test_npc_coop_fixes` 9 组回归全部通过；**未执行实机联机验证**；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=41` 上传 asset 95（`EtG-Multiplayer-v0.390.4.zip`，`3,057,984` B，SHA256 `AB33CC481214EA957E1B030DEDE3D2C84FFBD8C16754712A69E07D6638D797D3`）、asset 96（`EtG-Multiplayer-v0.390.4-full-20261205.zip`，`3,653,758` B，SHA256 `71DC07594ED53A80D600CFE8F5021E06E3020D7DF06F3CA186FAECC09F8CA99E`）与 asset 97（`ouya_1-EtgMultiplayerMod-0.390.4.zip`，`3,149,699` B，SHA256 `1FE0F1AEFBFDE54A963B7CBDE34204BAB4930B575D06985D67A1B0F3CC2E44F7`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`，并已核对 `README.md` 首页下载链接与 Gitea 回读完全一致。
+
 ## 2026-12-05 v0.390.3正式发行
 
 - 覆盖自 `v0.390.2` 起合入的 **PR #2177**（`#2176` 左侧掉落/NPC 图鉴支持 `F8` 一键开关、`F9` 开关与原生键盘第 5 项改键，并接入基于中文 Wiki「分类-NPC」精炼的 37 条 3~5 行 NPC 实战要点与 `BaseShopController` 枚举优先识别），兼容代保持 **390 / wire255**（与 `v0.390.0`～`v0.390.2` 兼容），tag `v0.390.3` 固定 `5653bb642b512fb2fb6481121dfcd3046ec00cd0`。[发布说明（大白话版）](RELEASE-v0.390.3.md)。

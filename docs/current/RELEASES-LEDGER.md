@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-05 v0.390.4 正式发行
+
+- 覆盖自 `v0.390.3` 起合入的 **PR #2179**（Fixes `#2178`：锁定 NPC 对话不可逆中断清理原生锁/相机/小地图、神龛与医生帐篷插件托管幂等租约 + `WarpToPoint` 传送前预清理、`ReleaseStaleTalkPartner` 孤立 `IsTalking` 与同房 `TalkingState.None` 让位及直接赋值 `TalkingPlayer` 前任清理）。产品 `0.390.4` / `compat=390` / `wire=255`；tag `v0.390.4` 固定 `55229149be1346142a04ca195d76f6f7feda4fa3`，[大白话发布说明](RELEASE-v0.390.4.md)。
+- 依据 `build/release-v0.390.3/EtG-Multiplayer-v0.390.3-full-20261205.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,079,424` B，SHA256 `EF78B867DD05B9E1F2A1777EAC22DB3CDB2BA39434B9341A6B2B92DB7AA8CF65`）、核心 **18/18**、`test_npc_conversation_locks`（78/0，18 变异全拦截）、`test_npc_talk_admission`（117/0，11 变异全拦截）、`test_npc_coop_fixes` 9 组回归、`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；**未执行实机联机验证**，未永久部署。
+- Release `id=41`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.4/EtG-Multiplayer-v0.390.4.zip)（asset 95，`3,057,984` B，SHA256 `AB33CC481214EA957E1B030DEDE3D2C84FFBD8C16754712A69E07D6638D797D3`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.4/EtG-Multiplayer-v0.390.4-full-20261205.zip)（asset 96，`3,653,758` B，SHA256 `71DC07594ED53A80D600CFE8F5021E06E3020D7DF06F3CA186FAECC09F8CA99E`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.4/ouya_1-EtgMultiplayerMod-0.390.4.zip)（asset 97，`3,149,699` B，SHA256 `1FE0F1AEFBFDE54A963B7CBDE34204BAB4930B575D06985D67A1B0F3CC2E44F7`）。
+
 ## 2026-12-05 v0.390.3 正式发行
 
 - 覆盖自 `v0.390.2` 起合入的 **PR #2177**（Fixes `#2176`：左侧掉落/NPC 图鉴支持 `F8` 一键开关、`F9` 面板勾选、原生 `ESC -> 选项 -> 键盘设置` 第 5 项绑定与 1.8s 提示及底栏 `[F8] 隐藏图鉴`；基于中文 Wiki「分类-NPC」接入 35 位功能 NPC + 2 种嚼枪怪共 37 条 3~5 行实战要点，并以 `BaseShopController` 枚举优先+别名最长匹配+父节点回退精确识别）。产品 `0.390.3` / `compat=390` / `wire=255`；tag `v0.390.3` 固定 `5653bb642b512fb2fb6481121dfcd3046ec00cd0`，[大白话发布说明](RELEASE-v0.390.3.md)。
