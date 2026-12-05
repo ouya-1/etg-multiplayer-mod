@@ -16,6 +16,8 @@ namespace EtgMultiplayer
             new Dictionary<BasicInteractItemGiver, NpcGiverReceipt>();
         private NpcGiverReceipt npcGiving;
         private int npcInteractionErrors;
+        private float npcTalkDiagLastLogAt;
+        private int npcTalkDiagSuppressed;
 
         private sealed class NpcGiverReceipt
         {
@@ -113,6 +115,53 @@ namespace EtgMultiplayer
         {
             if (npcInteractionErrors++ < 8)
                 try { LogBoth("NPC interaction outcome requires review: " + e); } catch { }
+        }
+
+        private static string DescribeTalkDoerForLog(TalkDoerLite talk)
+        {
+            if (object.ReferenceEquals(talk, null)) return "null";
+            if (!(bool)talk) return "destroyed";
+            string name = talk.name ?? "unnamed";
+            bool active = talk.gameObject != null && talk.gameObject.activeInHierarchy;
+            return name + "(active=" + active + ",state=" + talk.State
+                + ",locked=" + talk.HasPlayerLocked + ",interactable=" + talk.IsInteractable
+                + ",forceNon=" + talk.ForceNonInteractable + ",prevent=" + talk.PreventInteraction
+                + ",talking=" + (talk.TalkingPlayer != null) + ")";
+        }
+
+        partial void LogNpcTalkAdmissionRejection(TalkDoerLite npc, PlayerController player, string reason)
+        {
+            try
+            {
+                float now = Time.unscaledTime;
+                if (now - npcTalkDiagLastLogAt < 1.0f)
+                {
+                    npcTalkDiagSuppressed++;
+                    return;
+                }
+                int suppressed = npcTalkDiagSuppressed;
+                npcTalkDiagSuppressed = 0;
+                npcTalkDiagLastLogAt = now;
+                TalkDoerLite partner = player != null ? player.TalkPartner : null;
+                string suffix = suppressed > 0 ? " (+" + suppressed + " suppressed)" : "";
+                LogBoth("NPC talk rejected reason=" + reason
+                    + " target=" + DescribeTalkDoerForLog(npc)
+                    + " partner=" + DescribeTalkDoerForLog(partner)
+                    + " playerTalking=" + (player != null && player.IsTalking)
+                    + suffix);
+            }
+            catch { }
+        }
+
+        partial void LogNpcTalkAdmissionRecovery(TalkDoerLite target, TalkDoerLite stalePartner, string reason)
+        {
+            try
+            {
+                LogBoth("NPC talk cleared stale partner reason=" + reason
+                    + " stale=" + DescribeTalkDoerForLog(stalePartner)
+                    + " target=" + DescribeTalkDoerForLog(target));
+            }
+            catch { }
         }
 
         private bool NpcReceiptCurrent(NpcGiverReceipt receipt, PlayerController player)
