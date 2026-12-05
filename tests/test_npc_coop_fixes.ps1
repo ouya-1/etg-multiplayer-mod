@@ -67,7 +67,11 @@ foreach ($needle in @(
     'NpcLocalInteractGatePrefix',
     'HandleShrineConversation',
     'HandleSpentText',
-    'shrineConversation'
+    'shrineConversation',
+    'WarpToPoint',
+    'NpcBeforeLocalWarpPrefix',
+    'TickNpcCoopInteractionLeases',
+    'ObserveNpcCoopBarOpening'
 )) {
     if ($fixesText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_NPC_COOP_FIXES_WIRING_$needle"

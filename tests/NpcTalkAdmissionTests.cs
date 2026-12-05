@@ -198,6 +198,16 @@ internal static class NpcTalkAdmissionTests
         npc.Interact(player);
         Check(npc.events == 0 && ReferenceEquals(oldNpc.TalkingPlayer, player) && ReferenceEquals(player.TalkPartner, oldNpc),
             "active locked foreign partner remains protected");
+        Fresh(); player.IsTalking = true; npc.Interact(player);
+        Check(npc.events == 1 && ReferenceEquals(player.TalkPartner, npc) && player.IsTalking,
+            "orphan player IsTalking without TalkPartner self-heals on NPC interaction");
+        Fresh(); oldNpc = new TalkDoerLite(); oldNpc.TalkingPlayer = player; oldNpc.m_talkingState = TalkDoerLite.TalkingState.None;
+        npc.Interact(player);
+        Check(npc.events == 1 && oldNpc.TalkingPlayer == null && ReferenceEquals(player.TalkPartner, npc) && player.IsTalking,
+            "active unlocked idle talk partner yields to new NPC interaction");
+        Fresh(); oldNpc = new TalkDoerLite(); oldNpc.TalkingPlayer = player; npc.TalkingPlayer = player;
+        Check(oldNpc.TalkingPlayer == null && ReferenceEquals(npc.TalkingPlayer, player) && ReferenceEquals(player.TalkPartner, npc) && player.IsTalking,
+            "direct TalkingPlayer assignment releases previous unlocked partner");
         Fresh(); PlayerController other = new PlayerController(); npc.TalkingPlayer = other; npc.Interact(player);
         Check(npc.events == 0 && ReferenceEquals(npc.TalkingPlayer, other) && other.IsTalking, "another player cannot lose NPC association");
         Fresh(); npc.TalkingPlayer = player; npc.m_talkingState = TalkDoerLite.TalkingState.Passive; npc.Interact(player);
