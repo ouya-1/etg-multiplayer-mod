@@ -278,11 +278,23 @@ namespace EtgMultiplayer
 
         // ---- 安装/卸载 -----------------------------------------------------
 
-        // bridge 只从 Mod 自己的插件依赖目录加载（计划 §284）：受信根 = `BepInEx/plugins/etgm_native`。
-        // 真实路径由 `SteamSocketsNative.TryLoad` 再校验一次（必须在根下、stamp 一致、架构一致、
-        // 导出齐全），所以这里既不做"当前目录/PATH 搜索"，也不接受任意路径。
+        // bridge 只从 Mod 自己的插件依赖目录加载（计划 §284）：优先插件 DLL 同级 `etgm_native/`
+        // （兼容 Thunderstore/r2modman 的 `BepInEx/plugins/<Team>-<Mod>/` 安装结构），
+        // 找不到时回退 `BepInEx/plugins/etgm_native`。真实路径由 `SteamSocketsNative.TryLoad`
+        // 再校验一次（必须在根下、stamp 一致、架构一致、导出齐全），不做当前目录/PATH 搜索。
         private static string SteamSocketsBridgeRoot()
         {
+            string assemblyLocation = typeof(EtgMultiplayerPlugin).Assembly.Location;
+            if (!string.IsNullOrEmpty(assemblyLocation))
+            {
+                string pluginDir = Path.GetDirectoryName(assemblyLocation);
+                if (!string.IsNullOrEmpty(pluginDir))
+                {
+                    string adjacentRoot = Path.Combine(pluginDir, "etgm_native");
+                    if (File.Exists(Path.Combine(adjacentRoot, SteamSocketsNative.ModuleFileName)))
+                        return adjacentRoot;
+                }
+            }
             return Path.Combine(BepInEx.Paths.PluginPath, "etgm_native");
         }
 
