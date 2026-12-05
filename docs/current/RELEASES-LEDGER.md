@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-06 v0.391.0 正式发行
+
+- 覆盖自 `v0.390.5` 起合入的 **PR #2186**（异教徒大厅普通联机选角与生命周期、单人终点拦截、2–4 人同场混战异教徒过去：`0xFB` `aliveMask` 多人掩码、安全出生点与旧门拦截、默认影子枪全武器 PvP 与空响弹、五处死亡隔离与同批裁决/加时重赛、相机与最终对白/片尾交接、`0xE9` 按 `participantId` 定向发奖与 3 秒落盘退厅收口，以及实机验收期间同步修复的 4 项联机缺陷）。产品 `0.391.0` / `compat=391` / `wire=255`（与 `v0.390.x` 不兼容）；tag `v0.391.0` 固定 `69fd518026abb1f6e2c5e416c6d1776b2821ea4e`，[大白话发布说明](RELEASE-v0.391.0.md)。
+- 依据 `build/release-v0.390.5/EtG-Multiplayer-v0.390.5-full-20261205.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,115,776` B，SHA256 `C1C788A8D8AA1071985CD1698142DBC719B8F4FAE7046DAE84940815ABF3B365`）、阶段 A/B 全量离线回归通过、**三端真实 `EtG.exe` LAN 实机验收通过（0 错误 0 异常）**，`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；未永久部署。
+- Release `id=43`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.0/EtG-Multiplayer-v0.391.0.zip)（asset 101，`3,074,129` B，SHA256 `0ADC904355EFD2C92589FD59DF0B66289DB0D8FCA35C02029BFEC70DED1184BA`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.0/EtG-Multiplayer-v0.391.0-full-20261206.zip)（asset 102，`3,669,903` B，SHA256 `B49DE485A4E741121C9649A0DBB52D591B878CA2BA40ABBC022F3E4C628440A0`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.0/ouya_1-EtgMultiplayerMod-0.391.0.zip)（asset 103，`3,151,144` B，SHA256 `A0C03F09D76D2AD7FF8A59A5F4BC58EEA41C67AE582C8C895D5E6F24A11A9BBE`）。
+
 ## 2026-12-05 v0.390.5 正式发行
 
 - 覆盖自 `v0.390.4` 起合入的 **PR #2185**（Fixes `#2180`–`#2184`：客机近战消弹与主机 `0x32` 接触退休豁免已反射友方弹丸、非敌人武器帧事件音效在回环归零后转发枪械捕获管线、影子端 `PhaseReload` 屏蔽预输入挥砍、`ShadowShotPulse.Sample` 放行 `PhaseSlash`、空/None 特效池提前返回不误增 `gunVfxDropped`、鼠王捕鼠夹晚加入/重连过滤已触发夹具，以及修复 `test_reflection_pause_retirement_temp.ps1 -EarlyDeath` 并新增 `tests/test_blasphemy_guard_flash_fixes.ps1`）。产品 `0.390.5` / `compat=390` / `wire=255`；tag `v0.390.5` 固定 `d053d2af4afa80f502a45b23382ec4b4cb1d004d`，[大白话发布说明](RELEASE-v0.390.5.md)。

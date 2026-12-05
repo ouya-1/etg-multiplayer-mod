@@ -28,6 +28,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-06 v0.391.0正式发行
+
+- 覆盖自 `v0.390.5` 起合入的 **PR #2186**（异教徒大厅选角、单人终点拦截与 2–4 人同场混战异教徒过去完整支持 + 4 项实机缺陷修复），兼容代升级为 **391 / wire255**（与 `v0.390.x` 不兼容），tag `v0.391.0` 固定 `69fd518026abb1f6e2c5e416c6d1776b2821ea4e`。[发布说明（大白话版）](RELEASE-v0.391.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.390.5/EtG-Multiplayer-v0.390.5-full-20261205.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly -NoDeploy` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,115,776` B，SHA256 `C1C788A8D8AA1071985CD1698142DBC719B8F4FAE7046DAE84940815ABF3B365`）；阶段 A/B 全量离线回归通过，**三端真实 `EtG.exe` LAN 实机验收通过（0 错误 0 异常）**；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=43` 上传 asset 101（`EtG-Multiplayer-v0.391.0.zip`，`3,074,129` B，SHA256 `0ADC904355EFD2C92589FD59DF0B66289DB0D8FCA35C02029BFEC70DED1184BA`）、asset 102（`EtG-Multiplayer-v0.391.0-full-20261206.zip`，`3,669,903` B，SHA256 `B49DE485A4E741121C9649A0DBB52D591B878CA2BA40ABBC022F3E4C628440A0`）与 asset 103（`ouya_1-EtgMultiplayerMod-0.391.0.zip`，`3,151,144` B，SHA256 `A0C03F09D76D2AD7FF8A59A5F4BC58EEA41C67AE582C8C895D5E6F24A11A9BBE`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-05 v0.390.5正式发行
 
 - 覆盖自 `v0.390.4` 起合入的 **PR #2185**（`#2180`–`#2184` 修复 Blasphemy 防护闪光客机消弹误杀已反射弹丸、武器帧事件音效回环吞音、影子换弹预输入误挥砍/PhaseSlash脉冲/空池VFX计数、鼠王捕鼠夹重连重放及离线测试夹具），兼容代保持 **390 / wire255**（与 `v0.390.0`～`v0.390.4` 兼容），tag `v0.390.5` 固定 `d053d2af4afa80f502a45b23382ec4b4cb1d004d`。[发布说明（大白话版）](RELEASE-v0.390.5.md)。
