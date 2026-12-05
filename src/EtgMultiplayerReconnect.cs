@@ -496,6 +496,9 @@ namespace EtgMultiplayer
             if (pauseLock) player.ClearInputOverride(PersonalPauseSource);
             bool waiting = Instance != null && Instance.reconnectWait.LockedPlayer == player;
             if (waiting) player.ClearInputOverride(ReconnectWait.InputKey);
+            bool coopPastDuelLock = Instance != null && Instance.coopPastDuelInputLocked
+                && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == player;
+            if (coopPastDuelLock) player.ClearInputOverride("coop_past_duel");
             try
             {
                 PlayerInputState input = player.CurrentInputState;
@@ -523,6 +526,7 @@ namespace EtgMultiplayer
             }
             finally
             {
+                if (coopPastDuelLock) player.SetInputOverride("coop_past_duel");
                 if (waiting) player.SetInputOverride(ReconnectWait.InputKey);
                 if (pauseLock) player.SetInputOverride(PersonalPauseSource);
                 if (gunSelectLock) player.SetInputOverride("metal gear");

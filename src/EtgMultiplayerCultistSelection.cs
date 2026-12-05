@@ -923,6 +923,12 @@ namespace EtgMultiplayer
                 ShowSoloCultistPastBlockedNotice();
                 return false;
             }
+            // Spec §7.1: Online host with any queued team past (including non-Cultist bulletless host
+            // launching a teammate's past or fs_coop) uses the short tunnel instead of full credits.
+            if (sessionActive && !plugin.IsClient && plugin.HasQueuedSequentialPast())
+                return true;
+            if (sessionActive && !plugin.IsClient && shotPlayer.characterIdentity == PlayableCharacters.CoopCultist)
+                return false; // Alone in online session -> no queued fs_coop.
             return shotPlayer.characterIdentity == PlayableCharacters.CoopCultist;
         }
 
@@ -939,6 +945,14 @@ namespace EtgMultiplayer
                     (int)shotPlayer.characterIdentity, sessionActive, isLocalCoop, hasSecondary))
             {
                 ShowSoloCultistPastBlockedNotice();
+                return false;
+            }
+            if (sessionActive && !plugin.IsClient)
+            {
+                if (plugin.FirstQueuedPastIsCoopPast())
+                    return true;
+                // Spec §7.1: Redirecting to a non-Cultist past first -> explicitly clear IsCoopPast.
+                GameManager.IsCoopPast = false;
                 return false;
             }
             return shotPlayer.characterIdentity == PlayableCharacters.CoopCultist;

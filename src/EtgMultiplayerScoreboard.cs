@@ -531,7 +531,7 @@ namespace EtgMultiplayer
 
         private bool RosterAllDead()
         {
-            if (!LocalVitalsReady()) return false;
+            if (!LocalVitalsReady() || CoopPastDuelActive()) return false;
             bool any = false;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
@@ -1124,7 +1124,7 @@ namespace EtgMultiplayer
             }
             // gameOverRequested：本端已判定全灭并进入多人结算（按状态或死亡边沿），即使花名册里
             // 某一位的倒地记账还没落地，也必须开始结算，否则客户端永远等不到结算表。
-            if (!settlementPending && (RosterAllDead() || gameOverRequested))
+            if (!settlementPending && !CoopPastDuelActive() && (RosterAllDead() || gameOverRequested))
             {
                 if (hostFloorLoading || teamCloneSlot != 0 || TryBeginHeroSacrifice()
                     || TryBeginTeamClone() || TryBeginGunSoulReset()) return;

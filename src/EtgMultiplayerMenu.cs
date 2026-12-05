@@ -365,6 +365,21 @@ namespace EtgMultiplayer
 
         private void LeaveMultiplayerToMainMenu()
         {
+            LeaveMultiplayerToMainMenuInternal(false);
+        }
+
+        private void LeaveMultiplayerToMainMenuInternal(bool skipRewardAckWait)
+        {
+            if (!skipRewardAckWait && hosting && !IsClient)
+            {
+                int unconfirmed;
+                if (HasPendingCoopPastRewardAcks(out unconfirmed))
+                {
+                    if (coopPastExitWaitRoutine == null)
+                        coopPastExitWaitRoutine = StartCoroutine(WaitCoopPastRewardsThenExitCR(false));
+                    return;
+                }
+            }
             if (leavingSession) return;
             leavingSession = true;
             try

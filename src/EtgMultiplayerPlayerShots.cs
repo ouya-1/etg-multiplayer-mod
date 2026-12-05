@@ -566,7 +566,11 @@ namespace EtgMultiplayer
             if (projectile.Owner != GameManager.Instance.PrimaryPlayer) { playerShotForeignOwner++; return; }
             // Split/secondary shots may bypass the player's post-process callback.
             projectile.SkipDistanceElapsedCheck = true;
-            if (ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile)) return;
+            if (ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile))
+            {
+                TrackCoopPastDuelShadowProjectile(projectile);
+                return;
+            }
             // Beams are carried by the mesh channel (0x79/0x7A) on purpose, so they are skipped
             // here to avoid drawing the same thing twice - counted so "why is my shot missing
             // from 0x77" is answerable.

@@ -958,6 +958,8 @@ namespace EtgMultiplayer
             { HandlePlayerItemPoofUplink(packet, connection); return; }
             if (packet[4] == CompatAttachedVfxWire.Message)
             { HandleCompatAttachedVfxUplink(packet, connection); return; }
+            if (packet[4] == CoopPastDuelWire.Message)
+            { HandleCoopPastDuelUplink(packet, connection); return; }
             // PR17：客机固定世界坐标一次性物品特效上行（0x3F）；主机本地播一次 + 转发给其余客机。
             if (packet[4] == CompatWorldPointVfxWire.Message)
             { HandleCompatWorldPointVfxUplink(packet, connection); return; }

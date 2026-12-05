@@ -228,9 +228,13 @@ namespace EtgMultiplayer
             List<SequentialPastEntry> entries = new List<SequentialPastEntry>();
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null) return entries;
+            int connectedCount = 0;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+                if (CoopSlotConnected(slot)) connectedCount++;
+            SequentialPastEntry coopTail = null;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
-                if (!CoopSlotConnected(slot) || !SlotHoldsPastBullet(slot)) continue;
+                if (!CoopSlotConnected(slot)) continue;
                 PlayableCharacters character;
                 if (slot == 0)
                 {
@@ -244,11 +248,22 @@ namespace EtgMultiplayer
                         continue;
                     character = (PlayableCharacters)peer.charIdentity;
                 }
+                bool isCultist = character == PlayableCharacters.CoopCultist;
+                // Spec §7.1: Cultist is exempt from Past Bullet, requires >=2 connected players,
+                // and fs_coop appears at most once at the tail of the queue.
+                if (isCultist)
+                {
+                    if (connectedCount < 2 || coopTail != null) continue;
+                }
+                else if (!SlotHoldsPastBullet(slot))
+                {
+                    continue;
+                }
                 string scene, displayName;
                 bool isCoop, isGunslinger;
                 if (!TryMapCharacterToPastScene(character, out scene, out isCoop, out isGunslinger, out displayName))
                     continue;
-                entries.Add(new SequentialPastEntry
+                SequentialPastEntry entry = new SequentialPastEntry
                 {
                     slot = slot,
                     character = character,
@@ -256,9 +271,22 @@ namespace EtgMultiplayer
                     isCoopPast = isCoop,
                     isGunslingerPast = isGunslinger,
                     displayName = displayName
-                });
+                };
+                if (isCoop) coopTail = entry;
+                else entries.Add(entry);
             }
+            if (coopTail != null) entries.Add(coopTail);
             return entries;
+        }
+
+        internal bool HasQueuedSequentialPast()
+        {
+            return hostSequentialPastQueue.Count > 0;
+        }
+
+        internal bool FirstQueuedPastIsCoopPast()
+        {
+            return hostSequentialPastQueue.Count > 0 && hostSequentialPastQueue[0].isCoopPast;
         }
 
         private void PrepareSequentialPastQueueOnArk()
@@ -373,6 +401,7 @@ namespace EtgMultiplayer
             hostSequentialPastTransitioning = false;
             preArkLoadoutSnapshot = null;
             preArkLoadoutClearedByPriorPast = false;
+            cachedParadoxInfiniteStarterGunId = -1;
         }
     }
 }
