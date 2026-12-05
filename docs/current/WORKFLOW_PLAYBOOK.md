@@ -77,6 +77,8 @@
    - 删除临时发版目录 `build/notes-v<Version>`、`build/verify-local-v<Version>`、`build/download-v<Version>`、`build/verify-download-v<Version>`（**保留** `build/release-v<Version>` 中的全包作为下一版的 `PreviousFullZip`）。
    - 新增当版大白话说明 `docs/current/RELEASE-v<Version>.md`，并同步更新 [PROJECT_STATUS.md](PROJECT_STATUS.md)、[NEXT_GOAL.md](NEXT_GOAL.md)、[RELEASES-LEDGER.md](RELEASES-LEDGER.md)、[RELEASING.md](RELEASING.md) 记明精确 commit、tag、Release ID、附件字节数、验证矩阵与未覆盖边界。
    - 提交文档更新、跑 `gitea_sync.py check --revision HEAD` 并 push `main`，最后确认 `git status --short` 干净且无残留 `EtG.exe`。
+5. **三端同步发布（Gitea + GitHub + Thunderstore）**：
+   - 每次 Gitea 发版除整包/插件升级包外，必须同步打包并附带 Thunderstore 标准包 `ouya_1-EtgMultiplayerMod-<Version>.zip`（Logo 取 `Enter the Gungeon\logo\logo.png`），随后按 [RELEASING.md](RELEASING.md) 顶部的固定同步清单完成公开 GitHub 仓库（`C:\workbase\github-migration-etg-mod\repo`）5 步同步与 Thunderstore 上传。
 
 ---
 

@@ -63,7 +63,7 @@
 - `docs/current`保当前摘要/专题，`docs/README.md`和`docs/history/INDEX.md`导航。更新已有摘要，不逐轮追加历史，不新增竞争的根目录进度。
 - NEXT_GOAL≤4 KiB、PROJECT_STATUS≤8 KiB；开场不展开专题/历史全文。旧内容从当前树移除，原件通过不可变Git提交查阅，不复制另一套旧计划；必要兼容输入留tests/fixtures。
 - 不改写冻结检查点、失败或旧验收来伪装成功。Git克隆不是工作区备份；退役产物不保证原样重放，新验证须重新生成缺失输入。
-- 发行保持插件包/整包安装用途；累计说明覆盖上一Release到本版的所有合入会话，分产品、工具和未验收边界。取消哈希不取消运行依赖或累计内容；细节按需读发布流程。
+- 发行保持插件包/整包/Thunderstore包三包用途；每次 Gitea 发版必须附带 `ouya_1-EtgMultiplayerMod-<Version>.zip`（Logo 用游戏目录 `logo\logo.png`），并按 `docs/current/RELEASING.md` 同步更新公开 GitHub 仓库（`ouya-1/etg-multiplayer-mod`）与 Thunderstore。累计说明覆盖上一Release到本版的所有合入会话，分产品、工具和未验收边界。
 
 ## 逐轮清理
 

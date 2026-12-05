@@ -2,7 +2,31 @@
 
 ## 公开后核对首页
 
-公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
+公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包、插件升级包和 Thunderstore 标准包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；入口全部一致才算下载导航更新完成。
+
+## 每次 Gitea 发版后的固定同步清单（三包发布 + GitHub + Thunderstore）
+
+每次在本地 Gitea 发布新版本，**必须**同步完成以下三件事（`v0.390.1` 起固定执行）：
+
+### 1. Gitea Release 必须附带 Thunderstore `.zip`（三包齐发）
+- 除常规 `EtG-Multiplayer-v<Version>.zip`（插件升级包）和 `EtG-Multiplayer-v<Version>-full-<Date>.zip`（首次安装整包）外，每次发版同步打包并上传 Thunderstore 标准包 **`ouya_1-EtgMultiplayerMod-<Version>.zip`**。
+- Thunderstore 打包源目录：`C:\workbase\github-migration-etg-mod\thunderstore\stage\`：
+  - `icon.png`：使用 `C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\logo\logo.png`（`256x256` PNG）。
+  - `manifest.json`：更新 `version_number` 为 `<Version>`，保持 `name="EtgMultiplayerMod"` 与 `dependencies=["BepInEx-BepInExPack_EtG-5.4.2101"]`。
+  - `README.md` / `CHANGELOG.md`：更新版本号与本次变更摘要（避免 PowerShell 双引号 here-string 转义乱码）。
+  - `plugins/`：放入当版 `EtgMultiplayerMod.dll` 与 `etgm_native/etgm_steamnet_bridge.dll` + `.build.txt`。
+  - 压缩时**直接以 `stage/` 内文件为 zip 根目录**（不得多套外层目录，路径用正斜杠）。
+
+### 2. 同步公开 GitHub 仓库（`ouya-1/etg-multiplayer-mod`）
+本地同步仓库位于 `C:\workbase\github-migration-etg-mod\repo`（`origin` 为本地 Gitea `http://192.168.5.4:51873/admin/etg-multiplayer-mod.git`，`github` 为公开 GitHub 仓库；两边 API 令牌均保存在本地 `git credential store`，**操作过程中严禁打印令牌**）。自动对比 `origin` 与 `github` 的最新提交和 Release 标签，严格按以下 5 步执行：
+1. **干净合并代码**：`git fetch origin main --tags` 后，将 `origin/main` 合并到公开 `main`（使用 `--no-commit --no-ff`）。**严格剔除所有内部文件**（`docs/current/`、`local/`、`AGENTS.md`、`codegraph.json` 等），严禁提交或推送到 GitHub。
+2. **维护公开文档**：保留 GitHub 现有的公开版 `README.md` 与 `README.en.md`（不要被 Gitea 版 `README.md` 覆盖），将其中的最新版本号与 Release 下载链接更新为本次同步的最新版本（若存在旧版本的临时 Bug 回退警告且新版已恢复稳定，一并清理），并在 `CHANGELOG.md` 顶部补充本次版本的大白话更新摘要。
+3. **推送代码与同步 Release**：将 `main` 及所有新增 Tag 推送到 `github`。通过 Gitea API 拉取 GitHub 尚缺的新版本 Release 说明与附件，脱敏替换所有内网地址（`192.168.5.4:51873`）后，在 GitHub 创建对应 Release 并上传全部附件（含 Thunderstore `.zip`）。
+4. **增量同步 Issues / PRs（如有新增）**：检查 Gitea 上晚于 GitHub 已迁移最新编号的已关闭 Issue 与已合并 PR，脱敏后按原有 `gitea-migrated` / `pr-archive` / `pr-merged` 标签及折叠评论格式增量补传到 GitHub。
+5. **完成后汇报**：列出推送后的提交哈希、GitHub Release 链接、已上传附件清单以及新增同步的 Issue/PR 数量。
+
+### 3. 同步上传 Thunderstore（Enter the Gungeon）
+- 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
 ## 2026-12-05 v0.390.1正式发行
 
