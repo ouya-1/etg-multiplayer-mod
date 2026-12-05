@@ -28,6 +28,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-05 v0.390.2正式发行
+
+- 覆盖自 `v0.390.1` 起合入的 **PR #2175**（`#2174` 修复非锁定对话 NPC 随房间禁用时未清理 `TalkingPlayer` 导致后续在铁匠等 NPC 按 `E` 被 `NpcTalkAdmissionPrefix` 静默拦截：`TalkDoerLite.OnDisable` 非锁定释放 + `ReleaseStaleTalkPartner` 对已销毁/非锁定失活/非锁定 `Passive` 对象自愈让位 + 1.0 秒节流诊断日志与 6 项回归测试），兼容代保持 **390 / wire255**（与 `v0.390.0`、`v0.390.1` 兼容），tag `v0.390.2` 固定 `77584f724d0ec77c049ff321f8837f8913b24169`。[发布说明（大白话版）](RELEASE-v0.390.2.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.390.1/EtG-Multiplayer-v0.390.1-full-20261205.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,046,656` B，SHA256 `DEE0DDC1D1E4C297949358EDEFB39A548C91EEF147D5E8F6BE33D559DD85804E`）；核心 18 套离线回归 **18/18**、`test_npc_talk_admission` **111/0（11 变异全拦截）** 与 `test_npc_conversation_locks` **74/0（18 变异全拦截）** 全部通过；**未执行实机联机验证**；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=39` 上传 asset 89（`EtG-Multiplayer-v0.390.2.zip`，`3,044,482` B，SHA256 `5CB9F389A5053F2BCC6FCEE1CB3617D73ED6B52672C9F42F191C0ED2FD162847`）、asset 90（`EtG-Multiplayer-v0.390.2-full-20261205.zip`，`3,640,256` B，SHA256 `D9152851AB258993708ACE162B076E69319E4DA0DD4C673AFB62640090B56D2B`）与 asset 91（`ouya_1-EtgMultiplayerMod-0.390.2.zip`，`3,133,961` B，SHA256 `F912F489572070D969B4E7410A02A8B7F08A71D49C8C7165148E38866E47B1B9`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`，并已核对 `README.md` 首页下载链接与 Gitea 回读完全一致。
+
 ## 2026-12-05 v0.390.1正式发行
 
 - 覆盖自 `v0.390.0` 起合入的 **PR #2172**（`#2171` `EtgMultiplayerSteamBridge.SteamSocketsBridgeRoot()` 优先读取插件同级 `etgm_native/`、缺失时回退 `BepInEx/plugins/etgm_native/`，兼容 Thunderstore / r2modman 插件子目录安装）并首次在 Release 附带 Thunderstore 标准包 `ouya_1-EtgMultiplayerMod-0.390.1.zip`（含 `256x256` 正式 Logo `icon.png`）；兼容代保持 **390 / wire255**（与 `v0.390.0` 兼容），tag `v0.390.1` 固定 `091ea83c72b5e867b063a88ec759cdecee755a14`。[发布说明（大白话版）](RELEASE-v0.390.1.md)。
