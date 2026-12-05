@@ -20,35 +20,6 @@ namespace EtgMultiplayer
 
         private static readonly InteractableInfoEntry[] KnownInteractableInfos = new InteractableInfoEntry[]
         {
-            new InteractableInfoEntry { key = "evilmuncher", title = "邪恶吞枪怪", titleEn = "Evil Muncher", category = "NPC", categoryEn = "NPC", summary = "喂食多把枪械后吐出高品质枪械（每位玩家独立计算，首次解锁需累计喂食 10 把）。", summaryEn = "Feed multiple guns to receive a high-tier gun (tracked per player; feeding 10 total first unlocks the reward)." },
-            new InteractableInfoEntry { key = "muncher", title = "吞枪怪", titleEn = "Gun Muncher", category = "NPC", categoryEn = "NPC", summary = "喂食 2 把枪械后吐出 1 把新枪械，新枪品质与所喂枪械品质相关。", summaryEn = "Feed 2 guns to spit out 1 new gun whose quality scales with what you fed." },
-            new InteractableInfoEntry { key = "blacksmith", title = "铁匠", titleEn = "Blacksmith", category = "NPC", categoryEn = "NPC", summary = "售卖锻造层商品；集齐四件「过去的子弹」材料后可在此免费锻造「抹杀过去的子弹」。", summaryEn = "Sells Forge goods and forges the Bullet That Can Kill The Past for free once all 4 parts are gathered." },
-            new InteractableInfoEntry { key = "shopkeep", title = "贝洛（商店老板）", titleEn = "Bello (Shopkeeper)", category = "NPC", categoryEn = "NPC", summary = "出售心、护甲、钥匙、空响弹与武器/道具。在店内开火会惹怒老板并涨价或关店。", summaryEn = "Sells hearts, armor, keys, blanks, and gear. Firing inside angers him, raising prices or closing the shop." },
-            new InteractableInfoEntry { key = "cursula", title = "诅咒女巫（Cursula）", titleEn = "Cursula", category = "NPC", categoryEn = "NPC", summary = "低价出售诅咒系强力武器与道具，但购买每件商品都会增加 2.5 点诅咒值。", summaryEn = "Sells strong cursed items at a steep discount, adding +2.5 Curse per purchase." },
-            new InteractableInfoEntry { key = "flynt", title = "钥匙商人（Flynt）", titleEn = "Flynt", category = "NPC", categoryEn = "NPC", summary = "用钥匙而非子弹壳交易，出售宝箱与钥匙相关稀有道具。", summaryEn = "Trades in Keys instead of Shells, stocking chest and key-related gear." },
-            new InteractableInfoEntry { key = "goopton", title = "史莱姆商人（Goopton）", titleEn = "Professor Goopton", category = "NPC", categoryEn = "NPC", summary = "出售毒液、火焰、冰冻等元素与液体主题武器和道具。", summaryEn = "Sells poison, fire, ice, goop, and status-themed guns and items." },
-            new InteractableInfoEntry { key = "trorc", title = "军火商（Trorc）", titleEn = "Trorc", category = "NPC", categoryEn = "NPC", summary = "出售现代枪械、火箭筒与军事主题装备。", summaryEn = "Sells modern firearms, launchers, and military-themed gear." },
-            new InteractableInfoEntry { key = "oldred", title = "老红（Old Red）", titleEn = "Old Red", category = "NPC", categoryEn = "NPC", summary = "出售空响弹与空响弹强化类道具。", summaryEn = "Sells Blanks and ammolet / Blank-synergy items." },
-            new InteractableInfoEntry { key = "vampire", title = "吸血鬼", titleEn = "Vampire", category = "NPC", categoryEn = "NPC", summary = "消耗半颗红心换取子弹壳，可多次交易。", summaryEn = "Buys half a red heart in exchange for Shells; repeatable." },
-            new InteractableInfoEntry { key = "sellcreep", title = "回收怪（地下商人）", titleEn = "Sell Creep", category = "NPC", categoryEn = "NPC", summary = "把武器或道具扔进格栅可换取子弹壳；第 4 层喂满 1 把精通弹 + 2 件道具可开启隐藏层。", summaryEn = "Drop guns or items onto the grate for Shells. In Chamber 4, feeding 1 Master Round + 2 pickups opens the secret floor." },
-            new InteractableInfoEntry { key = "synergrace", title = "协同女神（Synergrace）", titleEn = "Synergrace", category = "NPC", categoryEn = "NPC", summary = "花费子弹壳召唤一个协同宝箱，极高概率开出与你现有装备触发协同的道具。", summaryEn = "Pay Shells to spawn a Synergy Chest likely to yield an item that synergizes with your loadout." },
-            new InteractableInfoEntry { key = "winchester", title = "温彻斯特（射击小游戏）", titleEn = "Winchester", category = "NPC", categoryEn = "NPC", summary = "付费参加靶场挑战，击中全部 4 个靶子可获得黑/红品质奖励宝箱。", summaryEn = "Pay to play his target minigame; hit all 4 targets to earn a Red or Black chest." },
-            new InteractableInfoEntry { key = "gunslingking", title = "枪斗之王", titleEn = "Gunsling King", category = "NPC", categoryEn = "NPC", summary = "接受特殊挑战（如无伤、不翻滚、指定武器清房），完成后领取武器或道具奖励。", summaryEn = "Offers room challenges (no damage, no dodge roll, specific weapon) for a gear reward." },
-            new InteractableInfoEntry { key = "patches", title = "补丁与门迪（医生）", titleEn = "Patches & Mendy", category = "NPC", categoryEn = "NPC", summary = "对话可免费恢复全部红心生命值（每局遇到一次）。", summaryEn = "Talk to fully restore your red hearts for free (once per encounter)." },
-            new InteractableInfoEntry { key = "witch", title = "女巫坩埚", titleEn = "Witches' Cauldron", category = "NPC", categoryEn = "NPC", summary = "将手持枪械投入锅中，随机炼出一把同品质或更高品质的新枪（附带少许诅咒）。", summaryEn = "Toss your held gun in to transmute a random gun of equal or higher tier (adds +2 Curse)." },
-            new InteractableInfoEntry { key = "albern", title = "阿尔伯恩兄弟", titleEn = "Brother Albern", category = "NPC", categoryEn = "NPC", summary = "回答他的问题后可免费开启身旁的真相宝箱。", summaryEn = "Answer his question to unlock his Lies/Truth Chest beside him." },
-            new InteractableInfoEntry { key = "lostadventurer", title = "迷路冒险家", titleEn = "Lost Adventurer", category = "NPC", categoryEn = "NPC", summary = "探索完本层除隐藏房外的全部房间后与他对话，可领取一份装备奖励。", summaryEn = "Talk after mapping every non-secret room on the floor to claim a free item reward." },
-            new InteractableInfoEntry { key = "frifle", title = "弗里弗与灰毛瑟（狩猎任务）", titleEn = "Frifle & Mauser", category = "NPC", categoryEn = "NPC", summary = "在裂隙接取悬赏狩猎任务，击杀指定数量的特定怪物后回来汇报可解锁强力武器/道具。", summaryEn = "In the Breach, accept hunting quests to unlock strong gear by defeating target enemies." },
-            new InteractableInfoEntry { key = "mauser", title = "弗里弗与灰毛瑟（狩猎任务）", titleEn = "Frifle & Mauser", category = "NPC", categoryEn = "NPC", summary = "在裂隙接取悬赏狩猎任务，击杀指定数量的特定怪物后回来汇报可解锁强力武器/道具。", summaryEn = "In the Breach, accept hunting quests to unlock strong gear by defeating target enemies." },
-            new InteractableInfoEntry { key = "cadence", title = "凯登丝与奥克斯（商店升级）", titleEn = "Cadence & Ox", category = "NPC", categoryEn = "NPC", summary = "在裂隙使用霸权币购买新武器/道具并加入地牢掉落池。", summaryEn = "In the Breach, spend Hegemony Credits to unlock new items in the Gungeon drop pool." },
-            new InteractableInfoEntry { key = "ox", title = "凯登丝与奥克斯（商店升级）", titleEn = "Cadence & Ox", category = "NPC", categoryEn = "NPC", summary = "在裂隙使用霸权币购买新武器/道具并加入地牢掉落池。", summaryEn = "In the Breach, spend Hegemony Credits to unlock new items in the Gungeon drop pool." },
-            new InteractableInfoEntry { key = "ledgegoblin", title = "崖边哥布林", titleEn = "Ledge Goblin", category = "NPC", categoryEn = "NPC", summary = "在地牢中被踢下深渊 3 次后回到裂隙，可在裂隙与其对话解锁道具并领取霸权币。", summaryEn = "Kick her helmet into the pit 3 times across runs to unlock items and Hegemony Credits in the Breach." },
-            new InteractableInfoEntry { key = "monstermanuel", title = "怪物曼努埃尔（教学NPC）", titleEn = "Ser Manuel", category = "NPC", categoryEn = "NPC", summary = "教程关卡的指引者，可重复挑战基础地牢教学并击败布洛克纳。", summaryEn = "Tutorial guide in the Halls of Knowledge where you can replay training and face Blockner." },
-            new InteractableInfoEntry { key = "manservantes", title = "仆从（Manservantes）", titleEn = "Manservantes", category = "NPC", categoryEn = "NPC", summary = "枪斗之王的随从，协助说明当前房间的特殊挑战规则。", summaryEn = "The Gunsling King's attendant explaining the current wager's rules." },
-            new InteractableInfoEntry { key = "bowler", title = "彩虹模式 NPC（Bowler）", titleEn = "Bowler (Rainbow Mode)", category = "NPC", categoryEn = "NPC", summary = "在裂隙开启或关闭彩虹模式（每层开局给一个彩虹箱，其余箱子不可开）。", summaryEn = "Toggles Rainbow Mode in the Breach (1 Rainbow Chest per floor; other chests give nothing)." },
-            new InteractableInfoEntry { key = "daisuke", title = "大辅（挑战模式）", titleEn = "Daisuke (Challenge Mode)", category = "NPC", categoryEn = "NPC", summary = "在裂隙开启或关闭挑战模式，为每个战斗房间附带随机词缀。", summaryEn = "Toggles Challenge Mode in the Breach, adding random room modifiers to combat." },
-            new InteractableInfoEntry { key = "tonic", title = "高速刺猬（Tonic）", titleEn = "Tonic (Turbo Mode)", category = "NPC", categoryEn = "NPC", summary = "在裂隙开启或关闭加速模式（Turbo Mode），大幅提升整体移动与战斗节奏。", summaryEn = "Toggles Turbo Mode in the Breach, noticeably speeding up gameplay." },
-            new InteractableInfoEntry { key = "sorceress", title = "女巫（祝福模式）", titleEn = "The Sorceress (Blessed Run)", category = "NPC", categoryEn = "NPC", summary = "在裂隙开启祝福模式：手持枪械会随输出随机切换为地牢中的任意枪械。", summaryEn = "Toggles Blessed Mode in the Breach: your gun randomly morphs as you deal damage." },
             new InteractableInfoEntry { key = "heartdispenser", title = "存心机（心形分配器）", titleEn = "Heart Dispenser", category = "设施", categoryEn = "Station", summary = "满血时地面红心可按交互键存进这里，受伤后随时回来取出回血（联机各自独立槽位）。", summaryEn = "Stores spare red hearts picked up at full HP for later use (each player has a separate balance in co-op)." },
             new InteractableInfoEntry { key = "mirror", title = "魔法镜子", titleEn = "Magic Mirror", category = "设施", categoryEn = "Station", summary = "照镜子可立刻免费生成 1 个黑/红品质隐藏宝箱，但会增加诅咒值且镜子破碎。", summaryEn = "Reflects a hidden Red/Black chest inside; opening it shatters the mirror and adds Curse." },
             new InteractableInfoEntry { key = "crestdoor", title = "旧王冠祭坛门", titleEn = "Old Crest Altar", category = "设施", categoryEn = "Station", summary = "在第 2 层将第一隐藏层取得的「古老盾徽」放置于此，可开启通往修道院的隐藏通道。", summaryEn = "Place the Old Crest from the Oubliette here in Chamber 2 to open the Abbey of the True Gun." },
@@ -114,7 +85,10 @@ namespace EtgMultiplayer
             string displayTitle = FitDropInfoMultiline(interactableInfoTitle, titleW, titleH);
             float summaryH = DropInfoTextHeight(dropInfoSummaryStyle, interactableInfoSummary, textWidth);
             float headerH = pad + titleH + 6f * scale;
-            float totalH = Mathf.Min(available, headerH + 6f * scale + summaryH + pad);
+            string hideHint = DropInfoHideHintText();
+            float hintH = !string.IsNullOrEmpty(hideHint) ? DropInfoLineHeight(dropInfoHintStyle) : 0f;
+            float footerH = hintH > 0f ? hintH + 8f * scale : 0f;
+            float totalH = Mathf.Min(available, headerH + 6f * scale + summaryH + footerH + pad);
 
             Rect panel = new Rect(x, top, width, totalH);
             UiTheme.Panel(panel, UiTheme.WithAlpha(UiTheme.Surface, 0.94f), UiTheme.Border, unit);
@@ -136,9 +110,17 @@ namespace EtgMultiplayer
                 UiSkin.ShadowLabel(new Rect(chip.x + 6f * scale, chip.y + 1f * scale, badgeW - 12f * scale, chip.height),
                     interactableInfoCategory, dropInfoBadgeStyle);
             }
-            UiSkin.ShadowLabel(new Rect(panel.x + pad, panel.y + headerH + 6f * scale, textWidth,
-                Mathf.Max(0f, totalH - headerH - 6f * scale - pad * 0.5f)),
+            float bodyH = Mathf.Max(0f, totalH - headerH - 6f * scale - footerH - pad * 0.5f);
+            UiSkin.ShadowLabel(new Rect(panel.x + pad, panel.y + headerH + 6f * scale, textWidth, bodyH),
                 interactableInfoSummary, dropInfoSummaryStyle);
+            if (footerH > 0f)
+            {
+                float footerY = panel.yMax - footerH;
+                UiTheme.Fill(new Rect(panel.x + pad, footerY, textWidth, unit), UiTheme.Line);
+                dropInfoHintStyle.normal.textColor = UiTheme.Muted;
+                UiSkin.ShadowLabel(new Rect(panel.x + pad, footerY + 4f * scale, textWidth, hintH),
+                    hideHint, dropInfoHintStyle);
+            }
             RecordDropInfoRect(Mathf.RoundToInt(panel.x), Mathf.RoundToInt(panel.y),
                 Mathf.RoundToInt(panel.width), Mathf.RoundToInt(panel.height), scale);
             return true;
@@ -262,18 +244,18 @@ namespace EtgMultiplayer
                 ?? mb.GetComponentInParent<GunberMuncherController>();
             if (muncher != null)
             {
-                FillKnownInteractable(muncher.RequiredNumberOfGuns > 2 ? "evilmuncher" : "muncher",
+                FillNpcWikiById(muncher.RequiredNumberOfGuns > 2 ? "evilmuncher" : "muncher",
                     out title, out category, out summary);
                 return;
             }
             if (mb.GetComponentInParent<WitchCauldronController>() != null)
             {
-                FillKnownInteractable("witch", out title, out category, out summary);
+                FillNpcWikiById("witches", out title, out category, out summary);
                 return;
             }
             if (mb.GetComponentInParent<SellCellController>() != null)
             {
-                FillKnownInteractable("sellcreep", out title, out category, out summary);
+                FillNpcWikiById("sellcreep", out title, out category, out summary);
                 return;
             }
             if (mb is MirrorController || mb.GetComponentInParent<MirrorController>() != null)
@@ -364,6 +346,20 @@ namespace EtgMultiplayer
                     return;
                 }
             }
+            // 商店类 NPC 优先通过 BaseShopController 枚举精准识别，避免被通用对象名误判。
+            BaseShopController shop = mb as BaseShopController ?? mb.GetComponentInParent<BaseShopController>();
+            if (shop != null && (mb is TalkDoerLite || mb is TalkDoer || mb is BaseShopController))
+            {
+                string shopNpcId = ResolveShopNpcWikiId(shop);
+                if (!string.IsNullOrEmpty(shopNpcId) && FillNpcWikiById(shopNpcId, out title, out category, out summary))
+                    return;
+            }
+            NpcWikiEntry wikiByName = NpcWikiCatalog.FindByRawName(rawName);
+            if (wikiByName != null)
+            {
+                FillNpcWikiEntry(wikiByName, out title, out category, out summary);
+                return;
+            }
             if (mb is AdvancedShrineController || mb is ShrineController
                 || mb is BeholsterShrineController || mb is ChallengeShrineController)
             {
@@ -374,10 +370,62 @@ namespace EtgMultiplayer
             }
             if (mb is TalkDoerLite || mb is TalkDoer)
             {
+                // 尝试父节点名匹配（部分 NPC 对话节点挂在子节点上，真实名称在父对象上）。
+                if (mb.transform != null && mb.transform.parent != null)
+                {
+                    NpcWikiEntry parentWiki = NpcWikiCatalog.FindByRawName(mb.transform.parent.name);
+                    if (parentWiki != null)
+                    {
+                        FillNpcWikiEntry(parentWiki, out title, out category, out summary);
+                        return;
+                    }
+                }
                 title = CleanInteractableName(rawName, MenuText("Dungeon NPC", "地牢 NPC"));
                 category = "NPC";
                 summary = MenuText("Interact to speak, trade, or start a quest or special event.", "靠近按交互键与其对话，可触发交易、任务或特殊事件。");
             }
+        }
+
+        private static string ResolveShopNpcWikiId(BaseShopController shop)
+        {
+            if (shop == null) return null;
+            if (shop.IsBeetleMerchant) return "doug";
+            switch (shop.baseShopType)
+            {
+                case BaseShopController.AdditionalShopType.CURSE: return "cursula";
+                case BaseShopController.AdditionalShopType.KEY: return "flynt";
+                case BaseShopController.AdditionalShopType.GOOP: return "goopton";
+                case BaseShopController.AdditionalShopType.TRUCK: return "trorc";
+                case BaseShopController.AdditionalShopType.BLANK: return "oldred";
+                case BaseShopController.AdditionalShopType.BLACKSMITH: return "blacksmith";
+                case BaseShopController.AdditionalShopType.FOYER_META: return "oxcadence";
+                case BaseShopController.AdditionalShopType.RESRAT_SHORTCUT: return "resrat";
+                case BaseShopController.AdditionalShopType.NONE: return "shopkeep";
+                default: return null;
+            }
+        }
+
+        private static bool FillNpcWikiById(string id, out string title, out string category, out string summary)
+        {
+            NpcWikiEntry entry = NpcWikiCatalog.FindById(id);
+            if (entry == null)
+            {
+                title = "";
+                category = "";
+                summary = "";
+                return false;
+            }
+            FillNpcWikiEntry(entry, out title, out category, out summary);
+            return true;
+        }
+
+        private static void FillNpcWikiEntry(NpcWikiEntry entry,
+            out string title, out string category, out string summary)
+        {
+            bool english = !UiLanguageIsChinese();
+            title = english && !string.IsNullOrEmpty(entry.titleEn) ? entry.titleEn : entry.title;
+            category = english && !string.IsNullOrEmpty(entry.categoryEn) ? entry.categoryEn : entry.category;
+            summary = english && !string.IsNullOrEmpty(entry.summaryEn) ? entry.summaryEn : entry.summary;
         }
 
         private static void FillKnownInteractableEntry(InteractableInfoEntry entry,

@@ -14,11 +14,12 @@ namespace EtgMultiplayer
                 case 0: return MenuText("Network Panel", "网络面板");
                 case 1: return MenuText("Share Loadout", "装备公开");
                 case 2: return MenuText("Invite Friends", "邀请好友");
-                default: return MenuText("Cycle Drop", "切换掉落物");
+                case 3: return MenuText("Cycle Drop", "切换掉落物");
+                default: return MenuText("Toggle Info Panel", "左侧图鉴开关");
             }
         }
 
-        private readonly string[] multiplayerKeyConflicts = new string[4];
+        private readonly string[] multiplayerKeyConflicts = new string[5];
         private float keyConflictScanAt, keyConflictNoticeUntil;
         private string keyConflictNotice;
         private GUIStyle keyConflictNoticeStyle;
@@ -26,7 +27,8 @@ namespace EtgMultiplayer
         private KeyCode MultiplayerKey(int target)
         {
             return target == 0 ? cfgToggleKey.Value : target == 1 ? cfgShareKey.Value
-                : target == 2 ? cfgInviteKey.Value : cfgPickupCycleKey.Value;
+                : target == 2 ? cfgInviteKey.Value : target == 3 ? cfgPickupCycleKey.Value
+                : DropInfoToggleKey;
         }
 
         private static bool NativeGameplayAction(GungeonActions.GungeonActionType type)
