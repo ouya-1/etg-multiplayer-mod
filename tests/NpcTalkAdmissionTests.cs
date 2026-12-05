@@ -69,11 +69,15 @@ public static class AkSoundEngine { public static int calls; public static void 
 public partial class TalkDoerLite : BraveBehaviour
 {
     public enum TalkingState { None, Passive, Conversation }
-    public bool PreventCoopInteraction, IsInteractable = true, ForceNonInteractable, PreventInteraction;
+    public bool PreventCoopInteraction, IsInteractable = true, ForceNonInteractable, PreventInteraction, HasPlayerLocked;
     public TalkingState m_talkingState;
     public UnityEngine.Component m_extantOverheadUIElement;
     public int m_numTimesSpokenTo;
     private PlayerController m_talkingPlayer;
+    public TalkingState State { get { return m_talkingState; } set { m_talkingState = value; } }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void OnDisable() {}
+    public void SimulateDisable() { gameObject.activeInHierarchy = false; OnDisable(); }
 }
 namespace EtgMultiplayer
 {
@@ -169,6 +173,31 @@ internal static class NpcTalkAdmissionTests
         Rejected(delegate { npc.PreventCoopInteraction = true; player.IsPrimaryPlayer = false; }, "native coop restriction unchanged");
         Fresh(); player.TalkPartner = new TalkDoerLite(); player.IsTalking = true; npc.Interact(player);
         Check(npc.events == 0 && player.TalkPartner != npc && player.IsTalking, "foreign conversation association retained");
+        Fresh(); TalkDoerLite oldNpc = new TalkDoerLite(); oldNpc.TalkingPlayer = player; oldNpc.m_talkingState = TalkDoerLite.TalkingState.Passive;
+        oldNpc.SimulateDisable();
+        Check(oldNpc.TalkingPlayer == null && player.TalkPartner == null && !player.IsTalking, "deactivated unlocked NPC releases player talk partner on OnDisable");
+        npc.Interact(player);
+        Check(npc.events == 1 && ReferenceEquals(player.TalkPartner, npc) && player.IsTalking, "player can interact with new NPC after old unlocked NPC disabled");
+        Fresh(); oldNpc = new TalkDoerLite(); oldNpc.TalkingPlayer = player; oldNpc.HasPlayerLocked = true; oldNpc.SimulateDisable();
+        Check(ReferenceEquals(oldNpc.TalkingPlayer, player) && ReferenceEquals(player.TalkPartner, oldNpc), "OnDisable leaves locked conversation to conversation lock owner");
+        npc.Interact(player);
+        Check(npc.events == 0 && ReferenceEquals(player.TalkPartner, oldNpc), "locked foreign talk partner still blocks unrelated NPC interaction");
+        Fresh(); oldNpc = new TalkDoerLite(); oldNpc.TalkingPlayer = player; oldNpc.m_talkingState = TalkDoerLite.TalkingState.Conversation;
+        oldNpc.gameObject.activeInHierarchy = false; npc.Interact(player);
+        Check(npc.events == 1 && oldNpc.TalkingPlayer == null && ReferenceEquals(player.TalkPartner, npc) && player.IsTalking,
+            "inactive unlocked stale talk partner self-heals on new NPC interaction");
+        Fresh(); oldNpc = new TalkDoerLite(); oldNpc.TalkingPlayer = player; oldNpc.m_talkingState = TalkDoerLite.TalkingState.Passive;
+        npc.Interact(player);
+        Check(npc.events == 1 && oldNpc.TalkingPlayer == null && ReferenceEquals(player.TalkPartner, npc) && player.IsTalking,
+            "active unlocked passive talk partner yields to new NPC interaction");
+        Fresh(); oldNpc = new TalkDoerLite(); player.TalkPartner = oldNpc; player.IsTalking = true; oldNpc.destroyed = true;
+        npc.Interact(player);
+        Check(npc.events == 1 && ReferenceEquals(player.TalkPartner, npc) && player.IsTalking,
+            "destroyed stale talk partner self-heals on new NPC interaction");
+        Fresh(); oldNpc = new TalkDoerLite(); oldNpc.TalkingPlayer = player; oldNpc.HasPlayerLocked = true; oldNpc.m_talkingState = TalkDoerLite.TalkingState.Passive;
+        npc.Interact(player);
+        Check(npc.events == 0 && ReferenceEquals(oldNpc.TalkingPlayer, player) && ReferenceEquals(player.TalkPartner, oldNpc),
+            "active locked foreign partner remains protected");
         Fresh(); PlayerController other = new PlayerController(); npc.TalkingPlayer = other; npc.Interact(player);
         Check(npc.events == 0 && ReferenceEquals(npc.TalkingPlayer, other) && other.IsTalking, "another player cannot lose NPC association");
         Fresh(); npc.TalkingPlayer = player; npc.m_talkingState = TalkDoerLite.TalkingState.Passive; npc.Interact(player);

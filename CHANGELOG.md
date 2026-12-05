@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.390.2](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.2) (2026-12-05)
+
+- **修复切房后铁匠等非锁定对话 NPC 按 `E` 没反应（#2174 / PR #2175）**：补充 `TalkDoerLite.OnDisable` 非锁定会话释放逻辑，并在 `NpcTalkAdmissionPrefix` 加入 `ReleaseStaleTalkPartner`，当先前互动的非锁定 NPC 已销毁、随房间切出失活或处于 `Passive` 状态时自动自愈让位（同时严格保护活跃锁定对话与正常外部活跃对话），彻底消除切房后对铁匠等 NPC 按 `E` 被静默拦截的问题。
+- **准入诊断日志与离线回归验证**：补充 1.0 秒节流的对话准入拒绝/自愈日志及 6 项离线回归测试；兼容代保持 **`390`**（与 `v0.390.0`、`v0.390.1` 兼容），全量编译、18/18 核心离线回归门禁与 NPC 专项/变异回归全部通过（实机联机待验）。
+
 ## [v0.390.1](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.1) (2026-12-05)
 
 - **Thunderstore / r2modman 原生兼容（PR #2172 / #2171）**：`SteamSocketsBridgeRoot()` 优先读取 `EtgMultiplayerMod.dll` 同级 `etgm_native/` 目录，缺失时回退 `BepInEx/plugins/etgm_native/`，使用 r2modman / Thunderstore Mod Manager 安装后 LAN/UDP 与 Steam Sockets 开箱即用。
