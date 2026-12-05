@@ -37,8 +37,23 @@ namespace EtgMultiplayer
 
         private void RestartToFoyer()
         {
+            RestartToFoyerInternal(false);
+        }
+
+        private void RestartToFoyerInternal(bool skipRewardAckWait)
+        {
             GameManager gm = GameManager.Instance;
             if (!hosting || IsClient || !sessionStarted || gm == null || gm.IsLoadingLevel) return;
+            if (!skipRewardAckWait)
+            {
+                int unconfirmed;
+                if (HasPendingCoopPastRewardAcks(out unconfirmed))
+                {
+                    if (coopPastExitWaitRoutine == null)
+                        coopPastExitWaitRoutine = StartCoroutine(WaitCoopPastRewardsThenExitCR(true));
+                    return;
+                }
+            }
             if (enteringFoyerRestart) return;
             enteringFoyerRestart = true;
             try

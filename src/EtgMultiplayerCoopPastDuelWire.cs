@@ -11,6 +11,17 @@ namespace EtgMultiplayer
         public const byte KindHit = 2;
         public const byte KindWinner = 3;
         public const byte KindClear = 4;
+        public const byte KindDialogueAdvance = 5;
+        public const byte KindAttack = 6;
+
+        public const byte FlagOvertimeReset = 1;
+        public const byte FlagFinalDialogueHostDeadExempt = 2;
+        public const byte FlagCreditsStarted = 4;
+        public const byte KnownFlags = FlagOvertimeReset | FlagFinalDialogueHostDeadExempt | FlagCreditsStarted;
+
+        public const byte AttackProjectile = 0;
+        public const byte AttackMelee = 1;
+        public const byte AttackBeam = 2;
 
         public const byte PhaseWaiting = 0;
         public const byte PhaseIntro = 1;
@@ -23,10 +34,11 @@ namespace EtgMultiplayer
         public struct Packet
         {
             public byte Kind;
+            public byte Flags;
             public uint Sequence;
             public ushort Round;
-            public byte SlotA;
-            public byte SlotB;
+            public byte AliveMask;
+            public byte ParticipantMask;
             public byte ConnectedMask;
             public byte SpectatorMask;
             public byte Phase;
@@ -40,48 +52,90 @@ namespace EtgMultiplayer
             public float DirectionY;
             public float HitX;
             public float HitY;
+            public byte DialogueStep;
+            public byte DialogueSpeaker;
+            public byte OvertimeMask;
+            public byte AttackKind;
+            public uint HitStep;
         }
 
-        public static byte[] BuildState(uint sequence, ushort round, int slotA, int slotB,
-            byte connectedMask, byte phase, int winner, byte revision)
+        public static byte[] BuildState(uint sequence, ushort round, byte aliveMask, byte participantMask,
+            byte connectedMask, byte phase, int winner, byte flags, byte dialogueStep, int dialogueSpeaker,
+            byte overtimeMask, byte revision)
         {
-            if (!ValidPair(slotA, slotB, connectedMask) || round == 0
-                || phase < PhaseIntro || phase > PhaseComplete) return null;
+            if (!ValidMasks(aliveMask, participantMask, connectedMask) || round == 0
+                || phase < PhaseIntro || phase > PhaseComplete
+                || (flags & ~KnownFlags) != 0 || (overtimeMask & 0xF0) != 0) return null;
             if ((phase == PhaseOutro || phase == PhaseComplete)
-                ? !ValidWinner(winner, slotA, slotB, connectedMask)
+                ? !ValidWinner(winner, participantMask, connectedMask)
                 : winner != NoSlot) return null;
-            return Build(KindState, sequence, round, slotA, slotB, connectedMask, phase, winner,
-                NoSlot, NoSlot, 0u, 0f, 0, 0f, 0f, 0f, 0f, revision);
+            if (dialogueSpeaker != NoSlot && (dialogueSpeaker < 0 || dialogueSpeaker > 3)) return null;
+            return Build(KindState, flags, sequence, round, aliveMask, participantMask, connectedMask,
+                phase, winner, NoSlot, NoSlot, 0u, 0f, 0, 0f, 0f, 0f, 0f,
+                dialogueStep, dialogueSpeaker, overtimeMask, AttackProjectile, 0u, revision);
         }
 
-        public static byte[] BuildHit(uint sequence, ushort round, int slotA, int slotB,
+        public static byte[] BuildHit(uint sequence, ushort round, byte aliveMask, byte participantMask,
             byte connectedMask, int attacker, int target, uint shotId, float damage, int damageTypes,
-            float directionX, float directionY, float hitX, float hitY, byte revision)
+            float directionX, float directionY, float hitX, float hitY, byte attackKind, uint hitStep,
+            byte revision)
         {
-            if (!ValidConnectedPair(slotA, slotB, connectedMask) || round == 0
-                || !ValidDuelSlot(attacker, slotA, slotB, connectedMask)
-                || !ValidDuelSlot(target, slotA, slotB, connectedMask)
-                || attacker == target || shotId == 0u || !Finite(damage) || damage <= 0f
-                || damage > 1000000f || !Finite(directionX) || !Finite(directionY)
+            if (!ValidMasks(aliveMask, participantMask, connectedMask) || round == 0
+                || !ValidAliveSlot(attacker, aliveMask, connectedMask)
+                || !ValidAliveSlot(target, aliveMask, connectedMask)
+                || attacker == target || shotId == 0u || attackKind > AttackBeam
+                || !Finite(damage) || damage <= 0f || damage > 1000000f
+                || !Finite(directionX) || !Finite(directionY)
                 || !Finite(hitX) || !Finite(hitY)) return null;
-            return Build(KindHit, sequence, round, slotA, slotB, connectedMask, PhaseFight, NoSlot,
-                attacker, target, shotId, damage, damageTypes, directionX, directionY, hitX, hitY, revision);
+            return Build(KindHit, 0, sequence, round, aliveMask, participantMask, connectedMask,
+                PhaseFight, NoSlot, attacker, target, shotId, damage, damageTypes,
+                directionX, directionY, hitX, hitY, 0, NoSlot, 0, attackKind, hitStep, revision);
         }
 
-        public static byte[] BuildWinner(uint sequence, ushort round, int slotA, int slotB,
-            byte connectedMask, int winner, byte revision)
+        public static byte[] BuildAttack(uint sequence, ushort round, int attacker, int target,
+            uint shotId, float damage, int damageTypes, float directionX, float directionY,
+            float hitX, float hitY, byte attackKind, uint hitStep, byte revision)
         {
-            if (!ValidPair(slotA, slotB, connectedMask) || round == 0
-                || !ValidWinner(winner, slotA, slotB, connectedMask)) return null;
-            return Build(KindWinner, sequence, round, slotA, slotB, connectedMask, PhaseOutro, winner,
-                NoSlot, NoSlot, 0u, 0f, 0, 0f, 0f, 0f, 0f, revision);
+            if (sequence == 0u || round == 0 || attacker < 0 || attacker > 3
+                || target < 0 || target > 3 || attacker == target
+                || shotId == 0u || attackKind > AttackBeam
+                || !Finite(damage) || damage <= 0f || damage > 1000000f
+                || !Finite(directionX) || !Finite(directionY)
+                || !Finite(hitX) || !Finite(hitY)) return null;
+            byte mask = (byte)((1 << attacker) | (1 << target));
+            return Build(KindAttack, 0, sequence, round, mask, mask, mask,
+                PhaseFight, NoSlot, attacker, target, shotId, damage, damageTypes,
+                directionX, directionY, hitX, hitY, 0, NoSlot, 0, attackKind, hitStep, revision);
+        }
+
+        public static byte[] BuildWinner(uint sequence, ushort round, byte aliveMask, byte participantMask,
+            byte connectedMask, int winner, byte flags, byte dialogueStep, int dialogueSpeaker, byte revision)
+        {
+            if (!ValidMasks(aliveMask, participantMask, connectedMask) || round == 0
+                || !ValidWinner(winner, participantMask, connectedMask)
+                || (flags & ~KnownFlags) != 0) return null;
+            if (dialogueSpeaker != NoSlot && (dialogueSpeaker < 0 || dialogueSpeaker > 3)) return null;
+            return Build(KindWinner, flags, sequence, round, aliveMask, participantMask, connectedMask,
+                PhaseOutro, winner, NoSlot, NoSlot, 0u, 0f, 0, 0f, 0f, 0f, 0f,
+                dialogueStep, dialogueSpeaker, 0, AttackProjectile, 0u, revision);
+        }
+
+        public static byte[] BuildDialogueAdvance(uint sequence, ushort round, byte phase,
+            byte dialogueStep, int senderSlot, byte revision)
+        {
+            if (sequence == 0u || round == 0 || (phase != PhaseIntro && phase != PhaseOutro)
+                || senderSlot < 0 || senderSlot > 3) return null;
+            byte senderMask = (byte)(1 << senderSlot);
+            return Build(KindDialogueAdvance, 0, sequence, round, senderMask, senderMask, senderMask,
+                phase, NoSlot, senderSlot, NoSlot, 0u, 0f, 0, 0f, 0f, 0f, 0f,
+                dialogueStep, senderSlot, 0, AttackProjectile, 0u, revision);
         }
 
         public static byte[] BuildClear(uint sequence, byte revision)
         {
             if (sequence == 0u) return null;
-            return Build(KindClear, sequence, 0, NoSlot, NoSlot, 0, PhaseWaiting, NoSlot,
-                NoSlot, NoSlot, 0u, 0f, 0, 0f, 0f, 0f, 0f, revision);
+            return Build(KindClear, 0, sequence, 0, 0, 0, 0, PhaseWaiting, NoSlot,
+                NoSlot, NoSlot, 0u, 0f, 0, 0f, 0f, 0f, 0f, 0, NoSlot, 0, AttackProjectile, 0u, revision);
         }
 
         public static bool TryRead(byte[] data, byte revision, out Packet packet)
@@ -93,40 +147,70 @@ namespace EtgMultiplayer
         {
             packet = new Packet();
             if (data.Length != Size || data.ReadUInt32(0) != WireProtocol.Magic
-                || data[4] != Message || data[6] != 0 || data[7] != revision) return false;
+                || data[4] != Message || data[7] != revision) return false;
             byte kind = data[5];
-            if (kind < KindState || kind > KindClear) return false;
+            byte flags = data[6];
+            if (kind < KindState || kind > KindAttack || (flags & ~KnownFlags) != 0) return false;
             uint sequence = data.ReadUInt32(8);
             if (sequence == 0u) return false;
             ushort round = data.ReadUInt16(12);
-            byte slotA = data[14];
-            byte slotB = data[15];
+            byte aliveMask = data[14];
+            byte participantMask = data[15];
             byte connectedMask = data[16];
             byte spectatorMask = data[17];
             byte phase = data[18];
             byte winner = data[19];
+            byte dialogueStep = data[50];
+            byte dialogueSpeaker = data[51];
+            byte overtimeMask = data[52];
+            byte attackKind = data[53];
+            uint hitStep = data.ReadUInt32(54);
+            if ((overtimeMask & 0xF0) != 0 || attackKind > AttackBeam) return false;
+            if (dialogueSpeaker != NoSlot && dialogueSpeaker > 3) return false;
+
             if (kind == KindClear)
             {
-                if (round != 0 || slotA != NoSlot || slotB != NoSlot || connectedMask != 0
-                    || spectatorMask != 0 || phase != PhaseWaiting || winner != NoSlot) return false;
+                if (round != 0 || aliveMask != 0 || participantMask != 0 || connectedMask != 0
+                    || spectatorMask != 0 || phase != PhaseWaiting || winner != NoSlot || flags != 0) return false;
+            }
+            else if (kind == KindDialogueAdvance)
+            {
+                if (round == 0 || (phase != PhaseIntro && phase != PhaseOutro)
+                    || data[20] > 3 || winner != NoSlot) return false;
+            }
+            else if (kind == KindAttack)
+            {
+                if (round == 0 || phase != PhaseFight || winner != NoSlot) return false;
+                byte attacker = data[20];
+                byte target = data[21];
+                uint shotId = data.ReadUInt32(22);
+                float damage = data.ReadSingle(26);
+                float directionX = data.ReadSingle(34);
+                float directionY = data.ReadSingle(38);
+                float hitX = data.ReadSingle(42);
+                float hitY = data.ReadSingle(46);
+                if (attacker > 3 || target > 3 || attacker == target || shotId == 0u
+                    || !Finite(damage) || damage <= 0f || damage > 1000000f
+                    || !Finite(directionX) || !Finite(directionY)
+                    || !Finite(hitX) || !Finite(hitY)) return false;
             }
             else
             {
-                if (!ValidPair(slotA, slotB, connectedMask)
-                    || spectatorMask != SpectatorMask(slotA, slotB, connectedMask)) return false;
+                if (round == 0 || !ValidMasks(aliveMask, participantMask, connectedMask)
+                    || spectatorMask != ComputeSpectatorMask(aliveMask, connectedMask)) return false;
                 if (kind == KindState)
                 {
                     if (phase < PhaseIntro || phase > PhaseComplete) return false;
                     if (phase == PhaseOutro || phase == PhaseComplete)
                     {
-                        if (!ValidWinner(winner, slotA, slotB, connectedMask)) return false;
+                        if (!ValidWinner(winner, participantMask, connectedMask)) return false;
                     }
                     else if (winner != NoSlot) return false;
                 }
                 else if (kind == KindWinner)
                 {
                     if (phase != PhaseOutro && phase != PhaseComplete) return false;
-                    if (!ValidWinner(winner, slotA, slotB, connectedMask)) return false;
+                    if (!ValidWinner(winner, participantMask, connectedMask)) return false;
                 }
                 else
                 {
@@ -139,18 +223,19 @@ namespace EtgMultiplayer
                     float directionY = data.ReadSingle(38);
                     float hitX = data.ReadSingle(42);
                     float hitY = data.ReadSingle(46);
-                    if (!ValidDuelSlot(attacker, slotA, slotB, connectedMask)
-                        || !ValidDuelSlot(target, slotA, slotB, connectedMask)
+                    if (!ValidAliveSlot(attacker, aliveMask, connectedMask)
+                        || !ValidAliveSlot(target, aliveMask, connectedMask)
                         || attacker == target || shotId == 0u || !Finite(damage) || damage <= 0f
                         || damage > 1000000f || !Finite(directionX) || !Finite(directionY)
                         || !Finite(hitX) || !Finite(hitY)) return false;
                 }
             }
             packet.Kind = kind;
+            packet.Flags = flags;
             packet.Sequence = sequence;
             packet.Round = round;
-            packet.SlotA = slotA;
-            packet.SlotB = slotB;
+            packet.AliveMask = aliveMask;
+            packet.ParticipantMask = participantMask;
             packet.ConnectedMask = connectedMask;
             packet.SpectatorMask = spectatorMask;
             packet.Phase = phase;
@@ -164,6 +249,11 @@ namespace EtgMultiplayer
             packet.DirectionY = data.ReadSingle(38);
             packet.HitX = data.ReadSingle(42);
             packet.HitY = data.ReadSingle(46);
+            packet.DialogueStep = dialogueStep;
+            packet.DialogueSpeaker = dialogueSpeaker;
+            packet.OvertimeMask = overtimeMask;
+            packet.AttackKind = attackKind;
+            packet.HitStep = hitStep;
             return true;
         }
 
@@ -178,24 +268,26 @@ namespace EtgMultiplayer
             return TryReadSlice(data, revision, out packet);
         }
 
-        private static byte[] Build(byte kind, uint sequence, ushort round, int slotA, int slotB,
-            byte connectedMask, byte phase, int winner, int attacker, int target, uint shotId,
-            float damage, int damageTypes, float directionX, float directionY, float hitX, float hitY,
-            byte revision)
+        private static byte[] Build(byte kind, byte flags, uint sequence, ushort round,
+            byte aliveMask, byte participantMask, byte connectedMask, byte phase, int winner,
+            int attacker, int target, uint shotId, float damage, int damageTypes,
+            float directionX, float directionY, float hitX, float hitY,
+            byte dialogueStep, int dialogueSpeaker, byte overtimeMask, byte attackKind,
+            uint hitStep, byte revision)
         {
             if (sequence == 0u) return null;
             byte[] packet = new byte[Size];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
             packet[4] = Message;
             packet[5] = kind;
-            packet[6] = 0;
+            packet[6] = flags;
             packet[7] = revision;
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(round), 0, packet, 12, 2);
-            packet[14] = (byte)slotA;
-            packet[15] = (byte)slotB;
+            packet[14] = aliveMask;
+            packet[15] = participantMask;
             packet[16] = connectedMask;
-            packet[17] = SpectatorMask(slotA, slotB, connectedMask);
+            packet[17] = ComputeSpectatorMask(aliveMask, connectedMask);
             packet[18] = phase;
             packet[19] = (byte)winner;
             packet[20] = (byte)attacker;
@@ -207,38 +299,38 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(directionY), 0, packet, 38, 4);
             Array.Copy(BitConverter.GetBytes(hitX), 0, packet, 42, 4);
             Array.Copy(BitConverter.GetBytes(hitY), 0, packet, 46, 4);
+            packet[50] = dialogueStep;
+            packet[51] = (byte)dialogueSpeaker;
+            packet[52] = overtimeMask;
+            packet[53] = attackKind;
+            Array.Copy(BitConverter.GetBytes(hitStep), 0, packet, 54, 4);
             return packet;
         }
 
-        private static bool ValidPair(int slotA, int slotB, byte connectedMask)
+        private static bool ValidMasks(byte aliveMask, byte participantMask, byte connectedMask)
         {
             if (connectedMask == 0 || (connectedMask & 0xF0) != 0) return false;
-            if (slotA < 0 || slotA > 3 || slotB < 0 || slotB > 3 || slotA == slotB) return false;
+            if ((aliveMask & 0xF0) != 0 || (participantMask & 0xF0) != 0) return false;
+            if (participantMask == 0 || (aliveMask & ~participantMask) != 0) return false;
             return true;
         }
 
-        private static bool ValidConnectedPair(int slotA, int slotB, byte connectedMask)
+        private static bool ValidAliveSlot(int slot, byte aliveMask, byte connectedMask)
         {
-            return ValidPair(slotA, slotB, connectedMask)
-                && (connectedMask & (1 << slotA)) != 0 && (connectedMask & (1 << slotB)) != 0;
-        }
-
-        private static bool ValidDuelSlot(int slot, int slotA, int slotB, byte connectedMask)
-        {
-            return (slot == slotA || slot == slotB) && slot >= 0 && slot <= 3
+            return slot >= 0 && slot <= 3
+                && (aliveMask & (1 << slot)) != 0
                 && (connectedMask & (1 << slot)) != 0;
         }
 
-        private static bool ValidWinner(int winner, int slotA, int slotB, byte connectedMask)
+        private static bool ValidWinner(int winner, byte participantMask, byte connectedMask)
         {
             if (winner == NoSlot) return true;
-            return winner >= 0 && winner <= 3 && (connectedMask & (1 << winner)) != 0;
+            return winner >= 0 && winner <= 3 && (participantMask & (1 << winner)) != 0;
         }
 
-        private static byte SpectatorMask(int slotA, int slotB, byte connectedMask)
+        public static byte ComputeSpectatorMask(byte aliveMask, byte connectedMask)
         {
-            if (slotA < 0 || slotA > 3 || slotB < 0 || slotB > 3) return 0;
-            return (byte)(connectedMask & ~(1 << slotA) & ~(1 << slotB) & 0x0F);
+            return (byte)(connectedMask & ~aliveMask & 0x0F);
         }
 
         private static bool Finite(float value)

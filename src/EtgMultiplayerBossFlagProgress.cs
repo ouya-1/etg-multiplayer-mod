@@ -12,6 +12,9 @@ namespace EtgMultiplayer
         private const byte MsgBossFlagProgress = 0xE9;
         private const byte MsgBossFlagProgressAck = 0xEA;
         private const byte NormalLichParadoxProgress = 11;
+        private const byte CoopPastCultistRewardProgress = 12;
+        private readonly HashSet<uint> pendingCoopPastRewardEvents = new HashSet<uint>();
+        private Coroutine coopPastExitWaitRoutine;
         private const float BossFlagProgressRetryInterval = 0.35f;
         private static readonly HashSet<GungeonFlags> sharedBossFlags = new HashSet<GungeonFlags> {
             GungeonFlags.TUTORIAL_KILLED_MANFREDS_RIVAL,
@@ -68,6 +71,7 @@ namespace EtgMultiplayer
             WireSessionKey current = new WireSessionKey(wireSessionId, sessionEpoch);
             if (bossFlagProgressRun.Equals(current)) return;
             pendingBossFlagProgress.Clear();
+            pendingCoopPastRewardEvents.Clear();
             appliedBossFlagProgress.Clear();
             bossFlagProgressEvent = 0u;
             bossFlagProgressRun = current;
@@ -300,18 +304,88 @@ namespace EtgMultiplayer
             return BossFlagProgressPacketValidSlice(new PacketSlice(data));
         }
 
+        // Spec §7.7: Directed Cultist Past completion reward mapped by fixed participantId -> current originBinding.
+        private void PublishCoopPastCultistRewardToParticipant(Guid targetParticipantId, bool grantAltCostume)
+        {
+            if (IsClient || !hosting || targetParticipantId == Guid.Empty) return;
+            RefreshBossFlagProgressRun();
+            PeerHandle targetHandle = default(PeerHandle);
+            Peer targetPeer = null;
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+            {
+                Peer p = connection.Value;
+                if (p != null && p.assignedSlot > 0 && p.participantId == targetParticipantId
+                    && p.lastRx < PeerTimeout && PeerSendable(connection.Key))
+                {
+                    targetHandle = connection.Key;
+                    targetPeer = p;
+                    break;
+                }
+            }
+            if (targetPeer == null || targetPeer.originBinding == 0u) return;
+            uint eventId = ++bossFlagProgressEvent;
+            byte[] packet = new byte[20];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgBossFlagProgress;
+            packet[5] = CoopPastCultistRewardProgress;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(targetPeer.originBinding), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(grantAltCostume ? 1 : 0), 0, packet, 16, 4);
+            Dictionary<PeerHandle, BossFlagProgressRecipient> recipients =
+                new Dictionary<PeerHandle, BossFlagProgressRecipient>();
+            recipients.Add(targetHandle, new BossFlagProgressRecipient
+            {
+                binding = targetPeer.originBinding,
+                packet = packet,
+                nextSend = Time.unscaledTime + BossFlagProgressRetryInterval
+            });
+            pendingBossFlagProgress.Add(eventId, recipients);
+            pendingCoopPastRewardEvents.Add(eventId);
+            SendWorldPacket(packet, targetHandle);
+        }
+
+        private bool HasPendingCoopPastRewardAcks(out int unconfirmedCount)
+        {
+            unconfirmedCount = 0;
+            if (IsClient || !hosting || pendingCoopPastRewardEvents.Count == 0) return false;
+            HashSet<PeerHandle> waiting = new HashSet<PeerHandle>();
+            foreach (uint eventId in pendingCoopPastRewardEvents)
+            {
+                Dictionary<PeerHandle, BossFlagProgressRecipient> recipients;
+                if (!pendingBossFlagProgress.TryGetValue(eventId, out recipients)) continue;
+                foreach (PeerHandle handle in recipients.Keys) waiting.Add(handle);
+            }
+            unconfirmedCount = waiting.Count;
+            return unconfirmedCount > 0;
+        }
+
+        private static bool ApplyLocalCoopPastCultistRewardAndSave(bool grantAltCostume)
+        {
+            GameStatsManager manager = GameStatsManager.HasInstance ? GameStatsManager.Instance : null;
+            if (manager == null) return false;
+            manager.SetFlag(GungeonFlags.COOP_PAST_REACHED, true);
+            manager.SetFlag(GungeonFlags.ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK, true);
+            manager.SetCharacterSpecificFlag(PlayableCharacters.CoopCultist, CharacterSpecificGungeonFlags.KILLED_PAST, true);
+            if (grantAltCostume)
+                manager.SetCharacterSpecificFlag(PlayableCharacters.CoopCultist, CharacterSpecificGungeonFlags.KILLED_PAST_ALTERNATE_COSTUME, true);
+            return GameStatsManager.Save();
+        }
+
         private static bool BossFlagProgressPacketValidSlice(PacketSlice data)
         {
-            if (data[7] != ProtocolRevision || data[5] > NormalLichParadoxProgress || data[6] != 0) return false;
+            if (data[7] != ProtocolRevision || data[5] > CoopPastCultistRewardProgress || data[6] != 0) return false;
             if (data[4] == MsgBossFlagProgressAck) return data.Length == 12 && data.ReadUInt32(8) != 0u;
+            int payload = data.ReadInt32(16);
             return data.Length == 20 && data.ReadUInt32(8) != 0u && data.ReadUInt32(12) != 0u
-                && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)data.ReadInt32(16))
-                    : data[5] == 1 ? (Achievement)data.ReadInt32(16) == Achievement.KILL_BOSS_WITH_GLITTER
-                    : data[5] == 2 ? data.ReadInt32(16) == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
-                    : data[5] == 3 ? data.ReadInt32(16) == (int)TrackedStats.META_CURRENCY
-                    : data[5] == 5 ? data.ReadInt32(16) == (int)TrackedStats.TIMES_KILLED_PAST
-                    : data[5] == NormalLichParadoxProgress ? data.ReadInt32(16) == (int)GungeonFlags.FLAG_EEVEE_UNLOCKED
-                    : data.ReadInt32(16) == (int)CharacterSpecificGungeonFlags.KILLED_PAST);
+                && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)payload)
+                    : data[5] == 1 ? (Achievement)payload == Achievement.KILL_BOSS_WITH_GLITTER
+                    : data[5] == 2 ? payload == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
+                    : data[5] == 3 ? payload == (int)TrackedStats.META_CURRENCY
+                    : data[5] == 5 ? payload == (int)TrackedStats.TIMES_KILLED_PAST
+                    : data[5] == NormalLichParadoxProgress ? payload == (int)GungeonFlags.FLAG_EEVEE_UNLOCKED
+                    : data[5] == CoopPastCultistRewardProgress ? (payload == 0 || payload == 1)
+                    : payload == (int)CharacterSpecificGungeonFlags.KILLED_PAST);
         }
 
         private void HandleBossFlagProgress(byte[] packet)
@@ -331,6 +405,12 @@ namespace EtgMultiplayer
                 else if (packet[5] == 9) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Robot, CharacterSpecificGungeonFlags.KILLED_PAST, true);
                 else if (packet[5] == 10) GameStatsManager.Instance.SetCharacterSpecificFlag(CharacterSpecificGungeonFlags.KILLED_PAST, true);
                 else if (packet[5] == NormalLichParadoxProgress) ApplyNormalLichParadoxProgress();
+                else if (packet[5] == CoopPastCultistRewardProgress)
+                {
+                    // Spec §7.7: Only ACK after permanent character flags + Save() actually succeed (no early EndSession).
+                    if (!ApplyLocalCoopPastCultistRewardAndSave(BitConverter.ToInt32(packet, 16) == 1))
+                        return;
+                }
                 else if (packet[5] == 3 || packet[5] == 5)
                 {
                     GameStatsManager manager = GameStatsManager.Instance;
@@ -375,7 +455,11 @@ namespace EtgMultiplayer
                 || !recipients.TryGetValue(connection.handle, out recipient)
                 || recipient.binding != currentEnvelopeBinding || recipient.binding != connection.originBinding) return;
             recipients.Remove(connection.handle);
-            if (recipients.Count == 0) pendingBossFlagProgress.Remove(eventId);
+            if (recipients.Count == 0)
+            {
+                pendingBossFlagProgress.Remove(eventId);
+                pendingCoopPastRewardEvents.Remove(eventId);
+            }
         }
 
         private void TickBossFlagProgress()

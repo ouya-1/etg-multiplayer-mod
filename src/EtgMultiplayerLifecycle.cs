@@ -366,6 +366,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.CoopPastDuelActive()) return false;
             GameManager gm = GameManager.Instance;
             if (plugin.gameOverRequested) return false;
             if (gm != null && gm.PrimaryPlayer != null && gm.PrimaryPlayer.healthHaver.IsDead)
@@ -1431,7 +1432,7 @@ namespace EtgMultiplayer
 
         private void TickTeamWipeRelease(float dt)
         {
-            if (!sessionStarted || gameOverRequested)
+            if (!sessionStarted || gameOverRequested || CoopPastDuelActive())
             {
                 wipeHoldSeconds = 0f;
                 return;

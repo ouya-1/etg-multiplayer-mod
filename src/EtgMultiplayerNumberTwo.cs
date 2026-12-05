@@ -10,14 +10,21 @@ namespace EtgMultiplayer
         private PlayerController numberTwoPlayer;
         private bool numberTwoActive;
 
+        partial void CheckNumberTwoDuelSuppression(ref bool suppressed);
+
         public static bool NumberTwoActive(PlayerController owner)
         {
             GameManager manager = GameManager.Instance;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.sessionStarted && manager.PrimaryPlayer == owner
                 && (plugin.IsClient ? plugin.mySlot > 0 : plugin.hosting))
-                return owner.HasActiveBonusSynergy(CustomSynergyType.THE_TRUE_HERO)
-                    || plugin.CoopTeamWiped(plugin.IsClient ? plugin.mySlot : 0);
+            {
+                if (owner.HasActiveBonusSynergy(CustomSynergyType.THE_TRUE_HERO)) return true;
+                bool suppressed = false;
+                plugin.CheckNumberTwoDuelSuppression(ref suppressed);
+                if (suppressed) return false;
+                return plugin.CoopTeamWiped(plugin.IsClient ? plugin.mySlot : 0);
+            }
             return manager.CurrentGameType == GameManager.GameType.SINGLE_PLAYER
                 || (manager.PrimaryPlayer.healthHaver != null && manager.PrimaryPlayer.healthHaver.IsDead)
                 || owner.HasActiveBonusSynergy(CustomSynergyType.THE_TRUE_HERO);

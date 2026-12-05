@@ -339,6 +339,7 @@ namespace EtgMultiplayer
                 sessionEpoch = epoch; hostSeed = checkpoint.hostSeed;
                 EnsureHostDeathHooks();
                 hosting = sessionStarted = true;
+                OnCultistSessionJoinedInFoyer();
                 if (SteamHasLobby && SteamIsHostSide()) UseHybridHostTransport();
                 hostFloorCounter = checkpoint.floor.generation - 1;
                 myFloor = 0; startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;
@@ -431,6 +432,7 @@ namespace EtgMultiplayer
             if (Foyer.DoMainMenu || Foyer.Instance == null || GameManager.Instance.PrimaryPlayer != null) return false;
             // 旗标一面都没摆出来：既不该选人，也不该报"本机没有这个角色"（那是把"还没准备好"
             // 误判成"本机没有这个角色"），等下一帧再看。
+            PrepareCultistFoyerFlagForRecovery(character);
             FoyerCharacterSelectFlag[] flags = UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>();
             if (flags.Length == 0) return false;
             string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)character);

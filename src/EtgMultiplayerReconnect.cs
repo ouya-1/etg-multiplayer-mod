@@ -496,6 +496,9 @@ namespace EtgMultiplayer
             if (pauseLock) player.ClearInputOverride(PersonalPauseSource);
             bool waiting = Instance != null && Instance.reconnectWait.LockedPlayer == player;
             if (waiting) player.ClearInputOverride(ReconnectWait.InputKey);
+            bool coopPastDuelLock = Instance != null && Instance.coopPastDuelInputLocked
+                && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer == player;
+            if (coopPastDuelLock) player.ClearInputOverride("coop_past_duel");
             try
             {
                 PlayerInputState input = player.CurrentInputState;
@@ -523,6 +526,7 @@ namespace EtgMultiplayer
             }
             finally
             {
+                if (coopPastDuelLock) player.SetInputOverride("coop_past_duel");
                 if (waiting) player.SetInputOverride(ReconnectWait.InputKey);
                 if (pauseLock) player.SetInputOverride(PersonalPauseSource);
                 if (gunSelectLock) player.SetInputOverride("metal gear");
@@ -770,6 +774,7 @@ namespace EtgMultiplayer
             recoveryFlagSearchFoyer = Foyer.Instance;
             recoveryFlagSearchJournal = pendingClientJournal;
             recoveryFlagSearchAt = now + 0.25f;
+            PrepareCultistFoyerFlagForRecovery(pendingClientJournal.inventory.character);
             FoyerCharacterSelectFlag[] flags = UnityEngine.Object.FindObjectsOfType<FoyerCharacterSelectFlag>();
             // 一面旗标都找不到 = 大厅还没把选人界面摆出来。这一帧既不该选人，也不该报
             // "角色不可用"（那是把"还没准备好"误判成"本机没有这个角色"），等下一帧再看。
