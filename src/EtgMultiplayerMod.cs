@@ -127,8 +127,8 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        // 0.390.2 = #2174 修复非锁定/失活 NPC 离开房间后残留 TalkPartner 导致铁匠等 NPC 按 E 无反应（compat 390 / wire 255 不变）。
-        public const string PluginVersion = "0.390.2";
+        // 0.390.3 = #2176 左侧图鉴支持 F8 一键开关与原生改键，并结合中文 Wiki 补全精炼 37 条 NPC 实战要点与精准识别（compat 390 / wire 255 不变）。
+        public const string PluginVersion = "0.390.3";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
