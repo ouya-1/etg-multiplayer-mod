@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-05 v0.390.5 正式发行
+
+- 覆盖自 `v0.390.4` 起合入的 **PR #2185**（Fixes `#2180`–`#2184`：客机近战消弹与主机 `0x32` 接触退休豁免已反射友方弹丸、非敌人武器帧事件音效在回环归零后转发枪械捕获管线、影子端 `PhaseReload` 屏蔽预输入挥砍、`ShadowShotPulse.Sample` 放行 `PhaseSlash`、空/None 特效池提前返回不误增 `gunVfxDropped`、鼠王捕鼠夹晚加入/重连过滤已触发夹具，以及修复 `test_reflection_pause_retirement_temp.ps1 -EarlyDeath` 并新增 `tests/test_blasphemy_guard_flash_fixes.ps1`）。产品 `0.390.5` / `compat=390` / `wire=255`；tag `v0.390.5` 固定 `d053d2af4afa80f502a45b23382ec4b4cb1d004d`，[大白话发布说明](RELEASE-v0.390.5.md)。
+- 依据 `build/release-v0.390.4/EtG-Multiplayer-v0.390.4-full-20261205.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,079,936` B，SHA256 `B668682ED2A1520D1A03108694D692FE2FD832289A4ED6CA834CB641CB34CD2C`）、核心 **18/18**、`test_blasphemy_guard_flash_fixes`（14/14）、`test_h4_weapon_failures`（63/63）、`test_dual_wield_operation_temp -Suite MeleePhase -CandidateOnly`（18/18）、`test_reflection_pause_retirement_temp -EarlyDeath`（57+23 候选与 14+4 基线负控）、`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；**未执行实机联机验证**，未永久部署。
+- Release `id=42`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.5/EtG-Multiplayer-v0.390.5.zip)（asset 98，`3,058,459` B，SHA256 `3693D89999D48FA451107AD9A9E739691E6C53128D5A75BAA8A188FF5220A495`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.5/EtG-Multiplayer-v0.390.5-full-20261205.zip)（asset 99，`3,654,233` B，SHA256 `FFC7A7F949CFFDEE18CF45CBEC568C9215CF34E2B211609153BAA963CB39CB8A`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.5/ouya_1-EtgMultiplayerMod-0.390.5.zip)（asset 100，`3,188,692` B，SHA256 `D0B2BF4CB849834227E5D03AA062F56DB3CE8F5D0EC90E8EDDE82EBED639DBC2`）。
+
 ## 2026-12-05 v0.390.4 正式发行
 
 - 覆盖自 `v0.390.3` 起合入的 **PR #2179**（Fixes `#2178`：锁定 NPC 对话不可逆中断清理原生锁/相机/小地图、神龛与医生帐篷插件托管幂等租约 + `WarpToPoint` 传送前预清理、`ReleaseStaleTalkPartner` 孤立 `IsTalking` 与同房 `TalkingState.None` 让位及直接赋值 `TalkingPlayer` 前任清理）。产品 `0.390.4` / `compat=390` / `wire=255`；tag `v0.390.4` 固定 `55229149be1346142a04ca195d76f6f7feda4fa3`，[大白话发布说明](RELEASE-v0.390.4.md)。

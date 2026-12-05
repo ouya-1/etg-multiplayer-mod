@@ -4,13 +4,14 @@
 
 ## 最新下载
 
-[v0.390.4 正式发布 · 2026-12-05](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.390.4)。兼容代保持 **`390`**（与 `v0.390.0`～`v0.390.3` 兼容；**`v0.389.0` 及更早版本无法联机**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.390.3` 相同）。
+[v0.390.5 正式发布 · 2026-12-05](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.390.5)。兼容代保持 **`390`**（与 `v0.390.0`～`v0.390.4` 兼容；**`v0.389.0` 及更早版本无法联机**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.390.4` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.4/EtG-Multiplayer-v0.390.4-full-20261205.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.4/EtG-Multiplayer-v0.390.4.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.4/ouya_1-EtgMultiplayerMod-0.390.4.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，可直接上传 Thunderstore 或在 r2modman 中本地导入）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.5/EtG-Multiplayer-v0.390.5-full-20261205.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.5/EtG-Multiplayer-v0.390.5.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.390.5/ouya_1-EtgMultiplayerMod-0.390.5.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，可直接上传 Thunderstore 或在 r2modman 中本地导入）。
 
-[本版大白话说明](docs/current/RELEASE-v0.390.4.md)（[上一版 v0.390.3 说明](docs/current/RELEASE-v0.390.3.md)）介绍了 **`v0.390.4`** 修复的锁定 NPC/神龛/医生帐篷中断及切房传送残留锁与同房 `TalkPartner` 卡死问题（#2178 / PR #2179，实机未验证），累计内容延续 `v0.390.3` / `v0.390.2` / `v0.390.1` / `v0.390.0`：
+[本版大白话说明](docs/current/RELEASE-v0.390.5.md)（[上一版 v0.390.4 说明](docs/current/RELEASE-v0.390.4.md)）介绍了 **`v0.390.5`** 修复的 Blasphemy 防护闪光客机消弹误杀已反射弹丸、武器帧事件音效回环吞音、影子换弹预输入误挥砍/PhaseSlash脉冲/空池VFX计数与鼠王捕鼠夹重连重放问题（#2180–#2184 / PR #2185，实机未验证），累计内容延续 `v0.390.4` / `v0.390.3` / `v0.390.2` / `v0.390.1` / `v0.390.0`：
+- **锁定 NPC/神龛/医生帐篷中断及切房传送残留锁修复（v0.390.4，实机未验证）**：彻底清理锁定对话锁与神龛/医生托管租约及同房 `TalkPartner` 卡死（#2178 / PR #2179）。
 - **左侧图鉴 `F8` 一键开关与中文 Wiki 精炼 NPC 图鉴（v0.390.3，实机未验证）**：支持 `F8` 快捷键、`F9` 勾选与原生键位设置，接入 37 条精炼 NPC 要点（#2176 / PR #2177）。
 - **非锁定对话 NPC 切房后按 E 无反应修复（v0.390.2，实机未验证）**：补充 `TalkDoerLite.OnDisable` 释放与 `ReleaseStaleTalkPartner` 自愈让位（#2174 / PR #2175）。
 - **Thunderstore / r2modman 原生兼容（v0.390.1，实机未验证）**：`SteamSocketsBridgeRoot()` 优先读取插件同级 `etgm_native/` 目录，缺失时回退 `BepInEx/plugins/etgm_native/`（#2171 / PR #2172）。

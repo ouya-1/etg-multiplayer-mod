@@ -28,6 +28,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-05 v0.390.5正式发行
+
+- 覆盖自 `v0.390.4` 起合入的 **PR #2185**（`#2180`–`#2184` 修复 Blasphemy 防护闪光客机消弹误杀已反射弹丸、武器帧事件音效回环吞音、影子换弹预输入误挥砍/PhaseSlash脉冲/空池VFX计数、鼠王捕鼠夹重连重放及离线测试夹具），兼容代保持 **390 / wire255**（与 `v0.390.0`～`v0.390.4` 兼容），tag `v0.390.5` 固定 `d053d2af4afa80f502a45b23382ec4b4cb1d004d`。[发布说明（大白话版）](RELEASE-v0.390.5.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.390.4/EtG-Multiplayer-v0.390.4-full-20261205.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,079,936` B，SHA256 `B668682ED2A1520D1A03108694D692FE2FD832289A4ED6CA834CB641CB34CD2C`）；核心 18 套离线回归 **18/18**、`test_blasphemy_guard_flash_fixes` **14/14**、`test_h4_weapon_failures` **63/63**、`test_dual_wield_operation_temp -Suite MeleePhase` **18/18** 与 `test_reflection_pause_retirement_temp -EarlyDeath`（57+23 候选与 14+4 基线负控）全部通过；**未执行实机联机验证**；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=42` 上传 asset 98（`EtG-Multiplayer-v0.390.5.zip`，`3,058,459` B，SHA256 `3693D89999D48FA451107AD9A9E739691E6C53128D5A75BAA8A188FF5220A495`）、asset 99（`EtG-Multiplayer-v0.390.5-full-20261205.zip`，`3,654,233` B，SHA256 `FFC7A7F949CFFDEE18CF45CBEC568C9215CF34E2B211609153BAA963CB39CB8A`）与 asset 100（`ouya_1-EtgMultiplayerMod-0.390.5.zip`，`3,188,692` B，SHA256 `D0B2BF4CB849834227E5D03AA062F56DB3CE8F5D0EC90E8EDDE82EBED639DBC2`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-05 v0.390.4正式发行
 
 - 覆盖自 `v0.390.3` 起合入的 **PR #2179**（`#2178` 修复锁定 NPC 对话不可逆中断残留 `HasPlayerLocked`/输入/UI/相机/小地图锁、神龛对话与医生帐篷改由插件跟踪幂等租约并接入 `PlayerController.WarpToPoint` 传送前预清理、`ReleaseStaleTalkPartner` 孤立 `IsTalking` 与同房 `TalkingState.None` 让位、以及直接赋值 `TalkingPlayer` 释放前任未锁定关联），兼容代保持 **390 / wire255**（与 `v0.390.0`～`v0.390.3` 兼容），tag `v0.390.4` 固定 `55229149be1346142a04ca195d76f6f7feda4fa3`。[发布说明（大白话版）](RELEASE-v0.390.4.md)。
