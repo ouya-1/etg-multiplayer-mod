@@ -28,6 +28,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-05 v0.390.3正式发行
+
+- 覆盖自 `v0.390.2` 起合入的 **PR #2177**（`#2176` 左侧掉落/NPC 图鉴支持 `F8` 一键开关、`F9` 开关与原生键盘第 5 项改键，并接入基于中文 Wiki「分类-NPC」精炼的 37 条 3~5 行 NPC 实战要点与 `BaseShopController` 枚举优先识别），兼容代保持 **390 / wire255**（与 `v0.390.0`～`v0.390.2` 兼容），tag `v0.390.3` 固定 `5653bb642b512fb2fb6481121dfcd3046ec00cd0`。[发布说明（大白话版）](RELEASE-v0.390.3.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（从 `build/release-v0.390.2/EtG-Multiplayer-v0.390.2-full-20261205.zip` 继承）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.390.2/EtG-Multiplayer-v0.390.2-full-20261205.zip`。全量编译 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,073,792` B，SHA256 `859EE6F9F0E027CDB71A42A66D9C70C58638FAF55C1A9E8A6EF3D6BF60A13213`）；核心 18 套离线回归 **18/18**、`NpcWikiCatalogTests`（37 条）、`test_key_binding_navigation`（45/0）、`test_dropinfo_layout`（39/0）、`test_dropinfo_cycle_hint` 与 `test_version_badge`（42/0）全部通过；**未执行实机联机验证**；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=40` 上传 asset 92（`EtG-Multiplayer-v0.390.3.zip`，`3,055,258` B，SHA256 `DDE1D1C0534099E72663BD5CD9273794297F516A86D7C04D12CA898182C9457E`）、asset 93（`EtG-Multiplayer-v0.390.3-full-20261205.zip`，`3,651,032` B，SHA256 `19B0CEFF8E61CF265CB541B787F286F1DF0C86BBFC233BF240E26F2C624908C8`）与 asset 94（`ouya_1-EtgMultiplayerMod-0.390.3.zip`，`3,184,815` B，SHA256 `6CAFBD2A6D378129DB981CD9E12D5CA8FD22607AB27E995FA07777E5DE197C59`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-05 v0.390.2正式发行
 
 - 覆盖自 `v0.390.1` 起合入的 **PR #2175**（`#2174` 修复非锁定对话 NPC 随房间禁用时未清理 `TalkingPlayer` 导致后续在铁匠等 NPC 按 `E` 被 `NpcTalkAdmissionPrefix` 静默拦截：`TalkDoerLite.OnDisable` 非锁定释放 + `ReleaseStaleTalkPartner` 对已销毁/非锁定失活/非锁定 `Passive` 对象自愈让位 + 1.0 秒节流诊断日志与 6 项回归测试），兼容代保持 **390 / wire255**（与 `v0.390.0`、`v0.390.1` 兼容），tag `v0.390.2` 固定 `77584f724d0ec77c049ff321f8837f8913b24169`。[发布说明（大白话版）](RELEASE-v0.390.2.md)。
