@@ -120,6 +120,7 @@ namespace EtgMultiplayer
             if (scope != null && scope.openingOptions && scope.ui == __instance)
                 scope.barGeneration = generation;
             plugin.ObserveNpcResponseBarOpening(__instance, generation);
+            plugin.ObserveNpcCoopBarOpening(__instance, generation);
         }
 
         public static void CrestOptionsRoutinePostfix(GameUIRoot __instance, ref IEnumerator __result)
@@ -132,11 +133,17 @@ namespace EtgMultiplayer
                 __result = new CrestOptionsEnumerator(plugin, scope, __result);
                 scope.optionsRoutine = __result;
             }
-            if (plugin != null) plugin.ObserveNpcResponseRoutine(__instance, ref __result);
+            if (plugin != null)
+            {
+                plugin.ObserveNpcResponseRoutine(__instance, ref __result);
+                plugin.ObserveNpcCoopBarRoutine(__instance, ref __result);
+            }
         }
 
         partial void ObserveNpcResponseBarOpening(GameUIRoot ui, long generation);
         partial void ObserveNpcResponseRoutine(GameUIRoot ui, ref IEnumerator routine);
+        partial void ObserveNpcCoopBarOpening(GameUIRoot ui, long generation);
+        partial void ObserveNpcCoopBarRoutine(GameUIRoot ui, ref IEnumerator routine);
 
         private bool CrestConversationValid(CrestConversation scope)
         {

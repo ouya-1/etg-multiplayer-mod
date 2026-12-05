@@ -40,6 +40,7 @@ namespace EtgMultiplayer
 
         [ThreadStatic] private static NpcConversationCall npcConversationCall;
         [ThreadStatic] private static NpcConversationLockWrite npcConversationLockWrite;
+        partial void TickNpcCoopInteractionLeases(bool reset);
         private readonly Dictionary<TalkDoerLite, NpcConversationLock> npcConversationLocks =
             new Dictionary<TalkDoerLite, NpcConversationLock>();
         private readonly List<NpcConversationLock> npcConversationLockSnapshot = new List<NpcConversationLock>();
@@ -342,18 +343,67 @@ namespace EtgMultiplayer
             try { action(); return true; } catch (Exception e) { ReportNpcInteractionError(e); return false; }
         }
 
+        private static bool NpcConversationLockIrreversiblyEnded(NpcConversationLock lease, bool reset)
+        {
+            return reset || lease.npc == null || !lease.npc.gameObject.activeInHierarchy
+                || lease.fsm == null || !lease.fsm.Active || lease.fsm.Finished;
+        }
+
+        private void ReleaseIrreversibleNpcConversationLock(NpcConversationLock lease)
+        {
+            if (!lease.ownsNativeLock) return;
+            bool aliveNpc = lease.npc != null;
+            bool sameAssociation = aliveNpc
+                ? ReferenceEquals(lease.npc.TalkingPlayer, lease.player)
+                : (lease.player != null && object.ReferenceEquals(lease.player.TalkPartner, lease.npc));
+            lease.ownsNativeLock = false;
+            if (!sameAssociation) return;
+            if (aliveNpc)
+            {
+                NpcConversationCleanup(delegate { lease.npc.HasPlayerLocked = false; });
+                NpcConversationCleanup(delegate { lease.npc.IsTalking = false; });
+                NpcConversationCleanup(delegate {
+                    if (ReferenceEquals(lease.npc.TalkingPlayer, lease.player)) lease.npc.TalkingPlayer = null;
+                });
+            }
+            else if (lease.player != null && object.ReferenceEquals(lease.player.TalkPartner, lease.npc))
+            {
+                NpcConversationCleanup(delegate {
+                    lease.player.TalkPartner = null;
+                    lease.player.IsTalking = false;
+                });
+            }
+            NpcConversationCleanup(delegate {
+                if (Minimap.Instance != null) Minimap.Instance.TemporarilyPreventMinimap = false;
+            });
+            NpcConversationCleanup(delegate {
+                if (Pixelator.Instance != null)
+                {
+                    Pixelator.Instance.LerpToLetterbox(0.5f, 0.25f);
+                    Pixelator.Instance.DoFinalNonFadedLayer = false;
+                }
+            });
+            NpcConversationCleanup(delegate {
+                if (GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
+                    GameManager.Instance.MainCameraController.SetManualControl(false);
+            });
+        }
+
         private void TickNpcConversationLocks(bool reset)
         {
             if (tickingNpcConversationLocks) return;
             tickingNpcConversationLocks = true;
             try
             {
+                TickNpcCoopInteractionLeases(reset);
                 npcConversationLockSnapshot.Clear();
                 npcConversationLockSnapshot.AddRange(npcConversationLocks.Values);
                 foreach (NpcConversationLock lease in npcConversationLockSnapshot)
                 {
+                    bool irreversible = NpcConversationLockIrreversiblyEnded(lease, reset);
                     if (reset || !NpcConversationLockCurrent(lease)) CloseNpcConversationLock(lease);
-                    if (reset || lease.npc == null) npcConversationLocks.Remove(lease.npc);
+                    if (irreversible) ReleaseIrreversibleNpcConversationLock(lease);
+                    if (irreversible && !object.ReferenceEquals(lease.npc, null)) npcConversationLocks.Remove(lease.npc);
                 }
             }
             finally { npcConversationLockSnapshot.Clear(); tickingNpcConversationLocks = false; }

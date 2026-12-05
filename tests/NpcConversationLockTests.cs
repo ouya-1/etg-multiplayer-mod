@@ -428,6 +428,25 @@ internal static class NpcConversationLockTests
         Check(GameUIRoot.Instance.calls == calls && player.Locked, "healthy ticks leave native lock untouched");
         plugin.admitted = false; plugin.Tick(); calls = GameUIRoot.Instance.calls; plugin.Tick(); plugin.Tick();
         Check(GameUIRoot.Instance.calls == calls && Clean(), "closed cleanup does not animate HUD every frame");
+        Fresh(); begin.OnEnter(); npc.gameObject.activeInHierarchy = false; plugin.Tick();
+        Check(Clean() && !npc.HasPlayerLocked && npc.TalkingPlayer == null && player.TalkPartner == null
+            && !player.IsTalking && !Minimap.Instance.TemporarilyPreventMinimap && !GameManager.Instance.MainCameraController.manual,
+            "inactive locked NPC cleanup releases native lock, talk association, minimap, and camera");
+        TalkDoerLite secondNpc = new TalkDoerLite { gameObject = new GameObject() }; secondNpc.gameObject.component = secondNpc;
+        Fsm secondFsm = new Fsm { ActiveState = new FsmState() };
+        BeginConversation secondBegin = new BeginConversation { Fsm = secondFsm, State = secondFsm.ActiveState, Owner = secondNpc.gameObject };
+        secondBegin.OnEnter();
+        Check(secondBegin.Finished && secondNpc.HasPlayerLocked && ReferenceEquals(secondNpc.TalkingPlayer, player)
+            && ReferenceEquals(player.TalkPartner, secondNpc) && player.Locked,
+            "second NPC can lock player after deactivated NPC lock cleanup");
+        Fresh(); begin.OnEnter(); begin.Fsm.Finished = true; plugin.Tick();
+        Check(Clean() && !npc.HasPlayerLocked && npc.TalkingPlayer == null && player.TalkPartner == null
+            && !player.IsTalking && !Minimap.Instance.TemporarilyPreventMinimap && !GameManager.Instance.MainCameraController.manual,
+            "finished FSM releases locked NPC association and native globals");
+        Fresh(); begin.OnEnter(); plugin.Tick(true);
+        Check(Clean() && !npc.HasPlayerLocked && npc.TalkingPlayer == null && player.TalkPartner == null
+            && !player.IsTalking && !Minimap.Instance.TemporarilyPreventMinimap && !GameManager.Instance.MainCameraController.manual,
+            "session reset releases locked NPC association and native globals");
         Console.WriteLine("NPC-LOCKS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

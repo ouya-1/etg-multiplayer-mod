@@ -133,6 +133,17 @@ public static class NpcCoopRulesTests
             "Healthy local player conversing with live shrine continues");
         Require(!NpcCoopRules.ShouldAbortShrineConversation(false, false, true, false),
             "Offline solo preserves native shrine conversation");
+
+        Require(NpcCoopRules.ShouldCleanupBeforeLocalWarp(true, true, true, false),
+            "WarpToPoint during BossAssembly must pre-clean local NPC/shrine/doctor locks");
+        Require(NpcCoopRules.ShouldCleanupBeforeLocalWarp(true, true, false, true),
+            "Cross-room WarpToPoint must pre-clean local NPC/shrine/doctor locks before room deactivation");
+        Require(!NpcCoopRules.ShouldCleanupBeforeLocalWarp(true, true, false, false),
+            "Same-room non-boarding WarpToPoint leaves active locks untouched");
+        Require(!NpcCoopRules.ShouldCleanupBeforeLocalWarp(true, false, true, true),
+            "Non-primary WarpToPoint does not clean primary locks");
+        Require(!NpcCoopRules.ShouldCleanupBeforeLocalWarp(false, true, true, true),
+            "Offline solo leaves native WarpToPoint unchanged");
         Console.WriteLine("PASS shrine-heart-ledge-safety-rules");
 
         Console.WriteLine("SUMMARY PASS");

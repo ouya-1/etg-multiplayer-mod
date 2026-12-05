@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.390.4](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.4) (2026-12-05)
+
+- **修复锁定 NPC / 神龛 / 医生帐篷中断及切房传送残留锁（#2178 / PR #2179）**：
+  - **锁定对话不可逆中断收尾**：`TickNpcConversationLocks` 在 NPC 失活（如队友 Boss 集结传送）、FSM 结束或会话重置时彻底释放 `HasPlayerLocked`、`IsTalking`、`TalkingPlayer`/`TalkPartner`、`Minimap`、`Pixelator` 与手动相机，防止本层后续所有 NPC 按 `E` 全部失灵。
+  - **神龛与医生帐篷插件托管租约 + `WarpToPoint` 传送前预清理**：在 Boss 集结或跨房 `WarpToPoint` 停用房间前主动中止神龛/医生租约并结束对话，解决 Unity 强杀协程不触发 `finally` 导致 `shrineConversation` / `smash test` 永久锁操作的问题。
+  - **同房空闲 `TalkPartner`、孤立 `IsTalking` 与直接重绑定清理**：自动清理 `TalkingState.None` 同房旧绑定、自愈无 `TalkPartner` 的孤立 `IsTalking` 状态，并在温彻斯特等直接写入 `TalkingPlayer` 时断开旧未锁定关联。
+- **兼容性与验证**：协议兼容代保持 **`390`**（与 `v0.390.0`～`v0.390.3` 兼容），全量编译、18/18 核心离线回归、`test_npc_conversation_locks`（78/0，18 变异）、`test_npc_talk_admission`（117/0，11 变异）与 `test_npc_coop_fixes` 全部通过（实机联机待验）。
+
 ## [v0.390.3](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.390.3) (2026-12-05)
 
 - **左侧掉落/NPC 信息图鉴支持一键开关与改键**：默认按 **`F8`** 一键隐藏或重新显示左侧图鉴（附 1.8 秒非侵入式状态提示，状态持久化至 `UI/DropInfoEnabled` / `UI/DropInfoToggleKey`）；同步在 `F9` 设置面板增加勾选开关、在原生 `ESC → 选项 → 键盘设置` 新增第 5 项联机热键绑定（含冲突检测），并在图鉴底栏提示 `[F8] 隐藏图鉴`。

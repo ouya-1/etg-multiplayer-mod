@@ -20,6 +20,7 @@ namespace EtgMultiplayer
         }
 
         [ThreadStatic] private static NpcTalkAdmission npcTalkAdmission;
+        [ThreadStatic] private static bool releasingPreviousTalkPartner;
         private bool npcTalkAdmissionReady;
 
         partial void LogNpcTalkAdmissionRejection(TalkDoerLite npc, PlayerController player, string reason);
@@ -66,7 +67,15 @@ namespace EtgMultiplayer
         {
             if (player == null) return;
             TalkDoerLite partner = player.TalkPartner;
-            if (object.ReferenceEquals(partner, null)) return;
+            if (object.ReferenceEquals(partner, null))
+            {
+                if (player.IsTalking)
+                {
+                    player.IsTalking = false;
+                    plugin.LogNpcTalkAdmissionRecovery(target, null, "orphan-talking-flag");
+                }
+                return;
+            }
             if (!(bool)partner)
             {
                 player.TalkPartner = null;
@@ -76,15 +85,18 @@ namespace EtgMultiplayer
             }
             if (ReferenceEquals(partner, target) || partner.HasPlayerLocked) return;
             bool inactive = partner.gameObject == null || !partner.gameObject.activeInHierarchy;
-            bool passive = ReferenceEquals(partner.TalkingPlayer, player) && partner.State == TalkDoerLite.TalkingState.Passive;
-            if (!inactive && !passive) return;
+            bool samePlayerUnlocked = ReferenceEquals(partner.TalkingPlayer, player);
+            bool nonConversation = samePlayerUnlocked && partner.State != TalkDoerLite.TalkingState.Conversation;
+            if (!inactive && !nonConversation) return;
+            string reason = inactive ? "inactive-partner"
+                : partner.State == TalkDoerLite.TalkingState.Passive ? "passive-partner" : "idle-partner";
             if (ReferenceEquals(partner.TalkingPlayer, player)) partner.TalkingPlayer = null;
             if (ReferenceEquals(player.TalkPartner, partner))
             {
                 player.TalkPartner = null;
                 player.IsTalking = false;
             }
-            plugin.LogNpcTalkAdmissionRecovery(target, partner, inactive ? "inactive-partner" : "passive-partner");
+            plugin.LogNpcTalkAdmissionRecovery(target, partner, reason);
         }
 
         public static bool NpcTalkAdmissionPrefix(TalkDoerLite __instance, PlayerController __0, out object __state)
@@ -221,6 +233,23 @@ namespace EtgMultiplayer
         public static void NpcTalkAssociationPrefix(TalkDoerLite __instance, PlayerController __0)
         {
             NpcTalkAdmission entry = npcTalkAdmission;
+            if (entry == null && !releasingPreviousTalkPartner && __0 != null)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                TalkDoerLite previous = __0.TalkPartner;
+                if (plugin != null && plugin.sessionStarted && !object.ReferenceEquals(previous, null)
+                    && (bool)previous && !ReferenceEquals(previous, __instance)
+                    && !previous.HasPlayerLocked && ReferenceEquals(previous.TalkingPlayer, __0))
+                {
+                    releasingPreviousTalkPartner = true;
+                    try
+                    {
+                        previous.TalkingPlayer = null;
+                        plugin.LogNpcTalkAdmissionRecovery(__instance, previous, "direct-reassociate-previous");
+                    }
+                    finally { releasingPreviousTalkPartner = false; }
+                }
+            }
             if (entry == null || entry.setting) return;
             if (ReferenceEquals(entry.npc, __instance) || ReferenceEquals(entry.player, __0))
             {

@@ -529,7 +529,7 @@ namespace EtgMultiplayer
             Check(PlayerShotRecordSize == 52, "77-record-size-unchanged");
             Check(WireProtocol.Revision == 255, "wire255-unchanged");
 #if MAPPED_GUNS
-            Check(WireProtocol.CompatibilityRevision == 390 && PluginVersion == "0.390.3", "compat-plugin-current");
+            Check(WireProtocol.CompatibilityRevision == 390 && PluginVersion == "0.390.4", "compat-plugin-current");
 #else
             Check(PluginVersion == "0." + WireProtocol.CompatibilityRevision + ".0", "compat-plugin-current");
 #endif

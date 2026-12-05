@@ -108,5 +108,14 @@ namespace EtgMultiplayer
         {
             return sessionStarted && (!shrineAlive || !canUseLocalNpc || bossBoardingActive);
         }
+
+        /// <summary>
+        /// Returns true when local NPC/shrine/doctor state must be cleaned up before PlayerController.WarpToPoint.
+        /// </summary>
+        internal static bool ShouldCleanupBeforeLocalWarp(
+            bool sessionStarted, bool isPrimaryPlayer, bool bossBoardingActive, bool leavingRoom)
+        {
+            return sessionStarted && isPrimaryPlayer && (bossBoardingActive || leavingRoom);
+        }
     }
 }
