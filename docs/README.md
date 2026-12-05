@@ -28,6 +28,8 @@
 
 小怪/Boss具体缺项和对应链接集中在[PROJECT_STATUS](current/PROJECT_STATUS.md)，不在此复制状态。
 
+- 2026-12-05[特殊模式独立红队审查](current/special-modes-redteam-20261205.md)：四份方案证伪、真实FSM/IL与离线反例、统一协议建议及测试破坏面；[复现入口](current/special-modes-redteam-20261205-evidence.md)。
+
 - 2026-11-25[联机项目审查](current/project-review-20261125.md)：跨模块修复Issue/PR、独立离线证据、已发现未修项及实际覆盖边界。
 - 2026-11-26[黑洞同步](current/black-hole-presentation-20261126.md)：已合后处理、当前物理权威与行星吞噬候选、离线证据及实机边界。
 - 2026-11-26[瞬时单目标](current/instant-single-audit-20261126.md)：枪537暴击替换的原生选敌、伤害/击退与实际瞬时效果同步。
