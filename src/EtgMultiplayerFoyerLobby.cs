@@ -726,6 +726,7 @@ namespace EtgMultiplayer
 
         private void TickFoyerLobby(float dt)
         {
+            TickCultistFoyerOnlineState();
             TickTeamRoom();
             if (hosting && !IsClient && lobbyStage != 0
                 && GameManager.Instance != null && GameManager.Instance.IsPaused)

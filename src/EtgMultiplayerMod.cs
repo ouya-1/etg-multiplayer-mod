@@ -1937,6 +1937,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Result exit hooks failed: " + e); }
                 try { InstallNpcCoopFixesHooks(h); }
                 catch (Exception e) { LogBoth("NPC coop fixes hooks failed: " + e); }
+                try { InstallCultistSelectionHooks(h); }
+                catch (Exception e) { LogBoth("Cultist selection hooks failed: " + e); }
                 try { InstallMasteryAndHiddenFloorHooks(h); }
                 catch (Exception e) { LogBoth("Mastery and hidden floor hooks failed: " + e); }
                 try { InstallShadowPlayerHooks(h); }
@@ -9653,6 +9655,7 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            OnCultistSessionLeftInFoyer();
             ResetIncomeState();
             ResetHeartStorageSession();
             RefreshHuntProgressRun();
