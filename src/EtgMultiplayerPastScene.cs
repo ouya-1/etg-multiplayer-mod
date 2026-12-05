@@ -1432,7 +1432,9 @@ namespace EtgMultiplayer
             }
             // Isolate Lich Phase 2/3 live co-op combat: if the host dies while pastSceneActive is still set,
             // do not push dead-host lock/camera/invisibility onto surviving clients.
-            bool hostDeadNonArk = pastSceneArk == null && player.healthHaver != null && !player.healthHaver.IsAlive;
+            // Spec §7.6: Exempt fs_coop final dialogue & credits so clients still receive ending when host died first.
+            bool hostDeadNonArk = !CoopPastDuelFinalDialogueOrCreditsActive()
+                && pastSceneArk == null && player.healthHaver != null && !player.healthHaver.IsAlive;
             bool publishManual = !hostDeadNonArk && camera.ManualControl;
             bool publishLocked = !hostDeadNonArk && player.CurrentInputState == PlayerInputState.NoInput;
             bool publishVisible = hostDeadNonArk || player.IsVisible;
@@ -1501,6 +1503,7 @@ namespace EtgMultiplayer
         private void ApplyPastScenePlayer()
         {
             if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0) return;
+            if (CoopPastDuelOwnsCamera()) return;
             PastSceneWire.Frame frame = pastScenePlayerFrame;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (frame == null || player == null || !pastSceneLocked || player.IsFalling) return;
@@ -1980,6 +1983,7 @@ namespace EtgMultiplayer
 
         private void ApplyPastSceneView()
         {
+            if (CoopPastDuelOwnsCamera()) return;
             PastSceneWire.Frame frame = pastSceneViewFrame;
             GameManager manager = GameManager.Instance;
             if (frame == null || manager.PrimaryPlayer == null || manager.MainCameraController == null || !Pixelator.HasInstance) return;

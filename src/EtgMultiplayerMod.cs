@@ -129,7 +129,8 @@ namespace EtgMultiplayer
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
         // 0.390.4 = #2178 修复锁定 NPC/神龛/医生帐篷中断及传送残留锁、同房空闲/孤立 TalkPartner 卡死（compat 390 / wire 255 不变）。
         // 0.390.5 = #2180-#2184 修复 Blasphemy 防护闪光客机消弹误杀已反射弹丸、武器帧事件音效回环吞音、影子换弹预输入误挥砍/PhaseSlash脉冲/空池VFX计数及鼠王捕鼠夹重连重放（compat 390 / wire 255 不变）。
-        public const string PluginVersion = "0.390.5";
+        // 0.391.0 = 异教徒选角与过去 2-4 人同场混战版（compat 391 / wire 255 不变）。
+        public const string PluginVersion = "0.391.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -1937,6 +1938,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Result exit hooks failed: " + e); }
                 try { InstallNpcCoopFixesHooks(h); }
                 catch (Exception e) { LogBoth("NPC coop fixes hooks failed: " + e); }
+                try { InstallCultistSelectionHooks(h); }
+                catch (Exception e) { LogBoth("Cultist selection hooks failed: " + e); }
                 try { InstallMasteryAndHiddenFloorHooks(h); }
                 catch (Exception e) { LogBoth("Mastery and hidden floor hooks failed: " + e); }
                 try { InstallShadowPlayerHooks(h); }
@@ -9653,6 +9656,7 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            OnCultistSessionLeftInFoyer();
             ResetIncomeState();
             ResetHeartStorageSession();
             RefreshHuntProgressRun();

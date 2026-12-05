@@ -395,7 +395,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionOwnerTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "DestroyBulletsInRange"),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankRangeTranspiler"));
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankRangeTranspiler"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoopPastDuelBlankRangePostfix"));
             harmony.Patch(AccessTools.Method(typeof(StaticReferenceManager), "RemoveProjectile"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ForgetBlankReflection"));
             harmony.Patch(AccessTools.Method(typeof(StaticReferenceManager), "ForceClearAllStaticMemory"),
@@ -1260,7 +1261,7 @@ namespace EtgMultiplayer
             try
             {
                 ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
-                    pending.breaksWalls, pending.breaksObjects, true, pending.capability);
+                    pending.breaksWalls, pending.breaksObjects, true, pending.capability, pending.slot);
             }
             finally
             {
@@ -1295,7 +1296,7 @@ namespace EtgMultiplayer
             try
             {
                 ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
-                    pending.breaksWalls, pending.breaksObjects, false);
+                    pending.breaksWalls, pending.breaksObjects, false, null, pending.slot);
             }
             finally { replayingBlank = previousReplay; }
             // R2: the replay commits in the namespace it was admitted to, using
@@ -1315,13 +1316,17 @@ namespace EtgMultiplayer
         // no wall breaks - the host owns those - but enemy-projectile replicas
         // in range are destroyed so every screen really clears.
         internal static void ExecuteBlankEffect(Vector2 center, float radius, float timeAtMaxRadius,
-            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectSpec capability = null)
+            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectSpec capability = null,
+            int blankerSlot = -1)
         {
             GameObject silencerObject = null;
             try
             {
                 silencerObject = new GameObject("silencer");
                 SilencerInstance silencer = silencerObject.AddComponent<SilencerInstance>();
+                EtgMultiplayerPlugin duelPlugin = Instance;
+                if (duelPlugin != null && blankerSlot >= 0)
+                    duelPlugin.RegisterCoopPastDuelBlanker(silencer, blankerSlot);
                 GameObject vfx = null;
                 if (!silent)
                 {

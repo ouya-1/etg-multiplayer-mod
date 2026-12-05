@@ -773,7 +773,7 @@ namespace EtgMultiplayer
                                 vitalsBroadcastTimer = 0f;
                             }
                         }
-                        if (downAnchor.HasValue)
+                        if (downAnchor.HasValue && !CoopPastDuelActive())
                             ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
             ObserveBossFlawlessVitals(slot, previous, incoming);
                     }
@@ -797,7 +797,8 @@ namespace EtgMultiplayer
             stats.revision++;
             stats.deaths += incoming.deaths - (previous != null ? previous.deaths : 0);
             playerVitals[slot] = incoming;
-            ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
+            if (!CoopPastDuelActive())
+                ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
             ObserveBossFlawlessVitals(slot, previous, incoming);
             CoopLife life = GetCoopLife(slot);
             if (slot == heroSacrificeSlot && incoming.deaths == life.deaths && (incoming.flags & 16) != 0)

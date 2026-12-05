@@ -386,7 +386,12 @@ namespace EtgMultiplayer
             else
                 LogBoth("MovingPlatform.OnDestroy hook missing");
             harmony.Patch(AccessTools.Method(typeof(ArkController), "ResetPlayers"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ArkResetPlayersPrefix"));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ArkResetPlayersPrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ArkResetPlayersPostfix"));
+            MethodInfo foyerDoorTrigger = AccessTools.Method(typeof(FoyerGungeonDoor), "OnTriggered");
+            if (foyerDoorTrigger != null)
+                harmony.Patch(foyerDoorTrigger,
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FoyerGungeonDoorTriggeredPrefix"));
             MethodInfo guideDogMethod = AccessTools.Method(typeof(GuidePastController), "HandleDogGoingNuts", Type.EmptyTypes);
             if (guideDogMethod != null)
                 harmony.Patch(guideDogMethod,
@@ -525,9 +530,110 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private int cachedParadoxInfiniteStarterGunId = -1;
+
+        public static bool FoyerGungeonDoorTriggeredPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.CoopPastDuelActive())
+                return false;
+            return true;
+        }
+
+        private void CaptureParadoxInfiniteStarterGun(PlayerController player)
+        {
+            if (player == null || player.characterIdentity != PlayableCharacters.Eevee) return;
+            if (cachedParadoxInfiniteStarterGunId >= 0) return;
+            if (player.inventory != null && player.inventory.AllGuns != null)
+            {
+                for (int i = 0; i < player.inventory.AllGuns.Count; i++)
+                {
+                    Gun gun = player.inventory.AllGuns[i];
+                    if (gun != null && gun.InfiniteAmmo && (gun.PreventStartingOwnerFromDropping || !gun.CanBeDropped))
+                    {
+                        cachedParadoxInfiniteStarterGunId = gun.PickupObjectId;
+                        return;
+                    }
+                }
+            }
+            if (preArkLoadoutSnapshot != null && preArkLoadoutSnapshot.guns != null)
+            {
+                for (int i = 0; i < preArkLoadoutSnapshot.guns.Count; i++)
+                {
+                    Gun prefab = PickupObjectDatabase.GetById(preArkLoadoutSnapshot.guns[i].pickupId) as Gun;
+                    if (prefab != null && prefab.InfiniteAmmo && (prefab.PreventStartingOwnerFromDropping || !prefab.CanBeDropped))
+                    {
+                        cachedParadoxInfiniteStarterGunId = prefab.PickupObjectId;
+                        return;
+                    }
+                }
+            }
+        }
+
+        private void ApplyCoopPastLoadoutAndCleanup(PlayerController player)
+        {
+            bool inCoopPast = GameManager.IsCoopPast || IsCoopPastScene();
+            if (player == null || !inCoopPast) return;
+            // Spec §7.3: Gun Soul hollow cleanup on fs_coop entry.
+            if (player.healthHaver != null && (player.IsDarkSoulsHollow || player.healthHaver.CursedMaximum < float.MaxValue))
+            {
+                player.HandleDarkSoulsHollowTransition(false);
+                player.healthHaver.CursedMaximum = float.MaxValue;
+                if (player.stats != null) player.stats.RecalculateStats(player, true, false);
+                if (player.characterIdentity == PlayableCharacters.Robot)
+                    player.healthHaver.Armor = Mathf.Max(player.healthHaver.Armor, 6f);
+                else
+                    player.healthHaver.FullHeal();
+            }
+            if (player.inventory == null) return;
+            // Spec §7.3: Bullet finalFightGunIds=[-1] leaves 0 guns in fs_coop; fall back to 417 / 813.
+            int bulletGunId = CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(
+                inCoopPast,
+                (int)player.characterIdentity,
+                player.inventory.AllGuns != null ? player.inventory.AllGuns.Count : 0,
+                player.UsingAlternateStartingGuns,
+                player.startingGunIds != null ? player.startingGunIds.ToArray() : null,
+                player.startingAlternateGunIds != null ? player.startingAlternateGunIds.ToArray() : null);
+            if (bulletGunId >= 0)
+            {
+                Gun sword = PickupObjectDatabase.GetById(bulletGunId) as Gun;
+                if (sword != null)
+                {
+                    EncounterTrackable.SuppressNextNotification = true;
+                    player.inventory.AddGunToInventory(sword, true);
+                    EncounterTrackable.SuppressNextNotification = false;
+                }
+            }
+            // Spec §7.3: Paradox keeps rolled quality gun and regains this run's rolled infinite starter sidearm.
+            if (player.characterIdentity == PlayableCharacters.Eevee && cachedParadoxInfiniteStarterGunId >= 0)
+            {
+                bool hasInfinite = false;
+                if (player.inventory.AllGuns != null)
+                {
+                    for (int i = 0; i < player.inventory.AllGuns.Count; i++)
+                    {
+                        Gun g = player.inventory.AllGuns[i];
+                        if (g != null && g.InfiniteAmmo) { hasInfinite = true; break; }
+                    }
+                }
+                if (!hasInfinite)
+                {
+                    Gun sidearm = PickupObjectDatabase.GetById(cachedParadoxInfiniteStarterGunId) as Gun;
+                    if (sidearm != null)
+                    {
+                        EncounterTrackable.SuppressNextNotification = true;
+                        player.inventory.AddGunToInventory(sidearm, player.inventory.AllGuns == null || player.inventory.AllGuns.Count == 0);
+                        EncounterTrackable.SuppressNextNotification = false;
+                    }
+                }
+            }
+        }
+
         public static void ArkResetPlayersPrefix(bool isGunslingerPast)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && GameManager.HasInstance && GameManager.Instance != null)
+                plugin.CaptureParadoxInfiniteStarterGun(GameManager.Instance.PrimaryPlayer);
             if (plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient)
             {
                 plugin.pendingArkReset = isGunslingerPast ? (byte)2 : (byte)1;
@@ -535,15 +641,28 @@ namespace EtgMultiplayer
             }
         }
 
+        public static void ArkResetPlayersPostfix(bool isGunslingerPast)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || isGunslingerPast) return;
+            if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
+                plugin.ApplyCoopPastLoadoutAndCleanup(GameManager.Instance.PrimaryPlayer);
+        }
+
         private static void ResetArkPlayer(PlayerController player, byte reset)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.CaptureParadoxInfiniteStarterGun(player);
             ArkController.IsResettingPlayers = true;
             if (reset == 1)
             {
                 player.ResetToFactorySettings(true, true);
                 player.CharacterUsesRandomGuns = false;
-                if (plugin != null) plugin.preArkLoadoutClearedByPriorPast = true;
+                if (plugin != null)
+                {
+                    plugin.preArkLoadoutClearedByPriorPast = true;
+                    plugin.ApplyCoopPastLoadoutAndCleanup(player);
+                }
             }
             else if (reset == 2 && plugin != null)
             {
