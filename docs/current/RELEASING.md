@@ -4,6 +4,12 @@
 
 公开测试版后，从 Gitea 回读该次非草稿 Release。逐一对照仓库首页「最新下载」的发行页、首次安装整包和插件升级包：链接应分别等于本次 `html_url` 和相应用途附件的 `browser_download_url`。同时更新安装说明、兼容代、桥是否要一起更换、恢复格式和累计说明链接。ZIP 验证不检查首页；三条入口一致才算下载导航更新完成。
 
+## 2026-12-05 v0.390.1正式发行
+
+- 覆盖自 `v0.390.0` 起合入的 **PR #2172**（`#2171` `EtgMultiplayerSteamBridge.SteamSocketsBridgeRoot()` 优先读取插件同级 `etgm_native/`、缺失时回退 `BepInEx/plugins/etgm_native/`，兼容 Thunderstore / r2modman 插件子目录安装）并首次在 Release 附带 Thunderstore 标准包 `ouya_1-EtgMultiplayerMod-0.390.1.zip`（含 `256x256` 正式 Logo `icon.png`）；兼容代保持 **390 / wire255**（与 `v0.390.0` 兼容），tag `v0.390.1` 固定 `091ea83c72b5e867b063a88ec759cdecee755a14`。[发布说明（大白话版）](RELEASE-v0.390.1.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.390.0/EtG-Multiplayer-v0.390.0-full-20261205.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,044,096` B，SHA256 `844D5932D37D2D74657A7A57381BF4682EFB770119F5AD5F1E15EE3F51DFD8CF`）；核心离线回归 `tools/build_and_verify.ps1` **18/18** 通过；**未执行实机联机验证**；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=38` 上传 asset 86（`EtG-Multiplayer-v0.390.1.zip`，`3,043,205` B，SHA256 `7F551B492AA9EC0A85A13B301C1C4B332D9F4E74D38483F42AA3A4DDC809959E`）、asset 87（`EtG-Multiplayer-v0.390.1-full-20261205.zip`，`3,638,979` B，SHA256 `D82243CE1D51A74D1F24276E57E9A996A889C67B7E370B04A2A69F2BF3F3BD6C`）与 asset 88（`ouya_1-EtgMultiplayerMod-0.390.1.zip`，`3,172,538` B，SHA256 `5690904AAA1EE19D5B820AECBC826EBCDD0142903628A8C4E8A3F795DFC09C25`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`，并已核对 `README.md` 首页下载链接与 Gitea 回读完全一致。
+
 ## 2026-12-05 v0.390.0正式发行
 
 - 覆盖自 `v0.389.0` 起按 Batch 1 → 4 顺序以 merge commit 合入的 4 个 PR：**PR #2167**（`#2163` Batch 1 变形枪影子同步、`Gun.ClearBeams()` + 残留射线 `DestroyBeam()` 清理、`m_moduleData` 补键与夹具真投影）、**PR #2168**（`#2164` Batch 2 过去场景 `0xF5` `MinChangeIntervalSeconds = 0.10f` 节流、`PastSceneWire` 栈上 `ByteReader`/`Buffer.BlockCopy` 零拷贝解码、5 段 `GhostProfile` 与 `enemy cache:` 日志去重）、**PR #2169**（`#2165` Batch 3 `EtgMultiplayerBossRushDrops.cs` 客机每层首枪硬保底/跨槽位软优先分配与 `FloorRewardManifest.GetNextBossReward` 9 基座越界防护）、**PR #2170**（`#2166` Batch 4 `EtgMultiplayerFoyerBossRush.cs` 与 `MsgFoyerShortcutSync (0xC5)` 大厅电梯双向同步、`EnumeratorMoveNext` Transpiler 保护本地 `lastUsedShortcutTarget`、协议兼容代 **389 → 390** 与版本 `0.389.0 → 0.390.0`，不向后兼容旧客户端），兼容代 **390 / wire255**，tag `v0.390.0` 固定 `5d79fe0c8941123d3904c9dff0c7ddd42e58a208`。[发布说明（大白话版）](RELEASE-v0.390.0.md)。
