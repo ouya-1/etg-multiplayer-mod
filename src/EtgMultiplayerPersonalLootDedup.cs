@@ -114,6 +114,11 @@ namespace EtgMultiplayer
             InstallDedupPrefix(harmony, "RewardPedestal.DetermineContents", pedestalContents,
                 "RewardPedestalDetermineContentsPrefix");
 
+            MethodInfo manifestNextBoss = AccessTools.Method(typeof(FloorRewardManifest), "GetNextBossReward",
+                new Type[] { typeof(bool) });
+            InstallDedupPrefix(harmony, "FloorRewardManifest.GetNextBossReward", manifestNextBoss,
+                "FloorRewardManifestGetNextBossRewardPrefix");
+
             MethodInfo gungeonEgg = AccessTools.Method(typeof(GungeonEggItem), "CreateRewardItem", Type.EmptyTypes);
             InstallDedupPrefix(harmony, "GungeonEggItem.CreateRewardItem", gungeonEgg, "HostPrimaryPlayerLootPrefix");
 
@@ -129,6 +134,7 @@ namespace EtgMultiplayer
             MethodInfo wallMimic = AccessTools.Method(typeof(WallMimicController), "BecomeMimic", Type.EmptyTypes);
             InstallDedupPrefix(harmony, "WallMimicController.BecomeMimic", wallMimic, "HostPrimaryPlayerLootPrefix");
 
+            InstallBossRushDropHooks(harmony);
             personalLootDedupHooksInstalled = true;
         }
 
@@ -500,9 +506,62 @@ namespace EtgMultiplayer
             SyncHostLootPlayerDifferentiators(player);
         }
 
-        public static void RewardPedestalDetermineContentsPrefix(PlayerController player)
+        private static readonly FieldInfo ManifestBossGunIndexField =
+            AccessTools.Field(typeof(FloorRewardManifest), "m_bossGunIndex");
+        private static readonly FieldInfo ManifestBossIndexField =
+            AccessTools.Field(typeof(FloorRewardManifest), "m_bossIndex");
+
+        public static bool FloorRewardManifestGetNextBossRewardPrefix(
+            FloorRewardManifest __instance, bool forceGun, ref PickupObject __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || __instance == null) return true;
+            if (IsBossRushGameMode()) return true;
+            if (forceGun)
+            {
+                if (__instance.PregeneratedBossRewardsGunsOnly == null || ManifestBossGunIndexField == null) return true;
+                int idx = (int)ManifestBossGunIndexField.GetValue(__instance);
+                if (idx < 0 || idx >= __instance.PregeneratedBossRewardsGunsOnly.Count)
+                {
+                    __result = null;
+                    return false;
+                }
+            }
+            else
+            {
+                if (__instance.PregeneratedBossRewards == null || ManifestBossIndexField == null) return true;
+                int idx = (int)ManifestBossIndexField.GetValue(__instance);
+                if (idx < 0 || idx >= __instance.PregeneratedBossRewards.Count)
+                {
+                    __result = null;
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public static void RewardPedestalDetermineContentsPrefix(RewardPedestal __instance, PlayerController player)
         {
             SyncHostLootPlayerDifferentiators(player);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || __instance == null) return;
+            if (!__instance.IsBossRewardPedestal || __instance.contents != null || __instance.UsesSpecificItem) return;
+            if (!IsBossRushGameMode()) return;
+            if (!GameManager.HasInstance || GameManager.Instance == null || GameManager.Instance.Dungeon == null
+                || GameManager.Instance.RewardManager == null) return;
+            if (GameStatsManager.HasInstance && GameStatsManager.Instance != null
+                && GameStatsManager.Instance.IsRainbowRun) return;
+            if (__instance.lootTable != null && __instance.lootTable.lootTable != null) return;
+
+            bool hadBossrushGunBefore = GameManager.Instance.Dungeon.HasGivenBossrushGun;
+            GameObject rewardObj = GameManager.Instance.RewardManager.GetRewardObjectBossStyle(player);
+            if (rewardObj != null)
+            {
+                PickupObject picked = rewardObj.GetComponent<PickupObject>();
+                if (picked != null) __instance.contents = picked;
+            }
+            if (!hadBossrushGunBefore && GameManager.Instance.Dungeon.HasGivenBossrushGun)
+                plugin.bossRushGunGivenBySlot[0] = true;
         }
 
         public static void HostPrimaryPlayerLootPrefix()
