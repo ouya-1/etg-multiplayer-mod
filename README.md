@@ -4,13 +4,14 @@
 
 ## 最新下载
 
-[v0.391.2 正式发布 · 2026-12-06](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.391.2)。兼容代保持 **`391`**（**与 `v0.391.0` / `v0.391.1` 完全兼容互通，与 `v0.390.x` 及更早版本无法联机**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.391.1` 相同）。
+[v0.392.0 正式发布 · 2026-12-06](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.392.0)。兼容代升级为 **`392`**（**与 `v0.391.x` 及更早版本不再互通，全队需统一升级到 `v0.392.0`**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.391.2` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.2/EtG-Multiplayer-v0.391.2-full-20261206.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.2/EtG-Multiplayer-v0.391.2.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.2/ouya_1-EtgMultiplayerMod-0.391.2.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，可直接上传 Thunderstore 或在 r2modman 中本地导入）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.0/EtG-Multiplayer-v0.392.0-full-20261206.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.0/EtG-Multiplayer-v0.392.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.0/ouya_1-EtgMultiplayerMod-0.392.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，可直接上传 Thunderstore 或在 r2modman 中本地导入）。
 
-[本版大白话说明](docs/current/RELEASE-v0.391.2.md)（[上一版 v0.391.1 说明](docs/current/RELEASE-v0.391.1.md)）介绍了 **`v0.391.2`** 用大白话讲清的三项联机修复：隐藏房队友捡完钥匙/护甲后不再原地留“假影子”、队友“方向键”武器打空掉箱开出的物品不再凭空消失、以及房主用电钻钻普通清房给的宝箱打完怪后能正常离开电钻房（#2188，编译与离线校验通过，本补丁实机待复测），累计内容延续 `v0.391.1` / `v0.391.0` / `v0.390.5` / `v0.390.4` / `v0.390.3` / `v0.390.2` / `v0.390.1` / `v0.390.0`：
+[本版大白话说明](docs/current/RELEASE-v0.392.0.md)（[上一版 v0.391.2 说明](docs/current/RELEASE-v0.391.2.md)）介绍了 **`v0.392.0`** 用大白话讲清的 7 项联机修复与改进：断线重连后机器人冷却液灭火与丢弃不再受阻（注：原版自带冷却液本就不支持按 G 丢弃）、Boss 战中途加入幽灵改在安全入口可自由移动等待、中途加入钥匙与装备补偿仅直发加入者、异教徒过去全员空手公平开局且子弹人挥剑砍队友带受击闪白闪烁与音效、多个过去场景间改为 ~2 秒自绘短过场、以及全部结局统一采用带装备图标的自绘全队结算面板（#2189，全量编译与 11 套离线校验通过，**本版本实机待复测**），累计内容延续 `v0.391.2` / `v0.391.1` / `v0.391.0` / `v0.390.x`：
+- **隐藏房残影/方向键宝箱/电钻卡房修复（v0.391.2，实机待复测）**：隐藏房客机拾取不再留假影子、客机方向键武器掉箱物品不再消失、清房宝箱电钻打完可正常离房（#2188）。
 - **中途加入武器缺失与切枪卡死修复（v0.391.1，实机待复测）**：修复中途加入离厅/切层瞬间手上没枪且捡起地面武器也无法切换卡死，并将追赶补偿武器直接发放到加入玩家背包（#2187）。
 - **异教徒大厅选角与 2–4 人同场混战异教徒过去（v0.391.0，已三端实机验收）**：裂隙大厅异教徒普通选角、单人终点拦截与 2–4 人同场混战异教徒过去完整支持（PR #2186，**已完成三端真实 `EtG.exe` LAN 实机验收**）。
 - **Blasphemy 防护闪光消弹/帧事件音效/影子换弹与鼠王捕鼠夹修复（v0.390.5，实机未验证）**：修复客机消弹误杀已反射弹丸、武器帧事件音效回环吞音及鼠王房捕鼠夹重连重放（#2180–#2184 / PR #2185）。

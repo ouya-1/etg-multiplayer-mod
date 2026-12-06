@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-06 v0.392.0 正式发行
+
+- 覆盖自 `v0.391.2` 起合入的 **#2189**（针对实机日志 `20261206-6` 修复与改进 7 项：重连身份退役误判导致冷却液灭火/丢弃受阻 + 说明原版冷却液默认不可按 G 丢弃、Boss 战中途加入幽灵定位于安全入口且可移动、中途加入钥匙/枪械/被动改为单人 `CommitDirectHostPickup` 直发、异教徒过去移除子弹人/悖论兜底发枪全员空手公平开局、子弹人剑弧改 `CurrentAngle`/`alreadyHit`/唯一 `ShotId` 并触发远端队友闪白闪烁与音效、新增 `PastSceneWire.SequentialTransition=20` 自定义 ~2s 过去队列转场、以及全结局拦截 Ammonomicon 并清时空管道残影由带装备图标的 `DrawTeamSettlement` 统一结算）。产品 `0.392.0` / `compat=392` / `wire=255`（**与 `v0.391.x` 及更早版本不兼容**）；tag `v0.392.0` 固定 `32e6eab7be05997a1c6ba083ca6f6be6b438578a`，[大白话发布说明](RELEASE-v0.392.0.md)。
+- 依据 `build/release-v0.391.2/EtG-Multiplayer-v0.391.2-full-20261206.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,129,600` B，SHA256 `43E5FB1A91E4EEB696304A457E7EE64BF68F96A6A13A8B279444E7ED01E8C5E6`）、11 套离线回归（42/0、36/0、8/8、9/9、6/6、18 项、58/0、284 项、54/0、27/0、20/0）通过，`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；**本版本实机联机待复测**，未永久部署。
+- Release `id=46`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.0/EtG-Multiplayer-v0.392.0.zip)（asset 110，`3,081,545` B，SHA256 `8C92C0298030741F0BBDD6BFFA532C038B37ACD2B7B0311FB3246FC34AA348B7`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.0/EtG-Multiplayer-v0.392.0-full-20261206.zip)（asset 111，`3,677,319` B，SHA256 `036D854C98EC8F86EE723B133E1ED4DCC59C92BF57D4A1A4606DD165CFAC1C71`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.0/ouya_1-EtgMultiplayerMod-0.392.0.zip)（asset 112，`3,157,118` B，SHA256 `7A531715ED4C8263712BB17AA2FE8521B1233E906FCA347BB3DF3174E9B6009F`）。
+
 ## 2026-12-06 v0.391.2 正式发行
 
 - 覆盖自 `v0.391.1` 起合入的 **#2188**（针对实机日志 `20261206-5` 修复三项问题：隐藏房未激活本地拷贝清理与延迟标记已扫、客机方向键武器掉落宝箱挂载 `NpcPersonalRewardSource`、清房奖励宝箱同步 + `DrillParticipantsDistance` 过滤非目标房参与者）。产品 `0.391.2` / `compat=391` / `wire=255`（与 `v0.391.0`、`v0.391.1` 兼容互通）；tag `v0.391.2` 固定 `56cd340cd2f15a944951acce7459d38f54f4eb10`，[大白话发布说明](RELEASE-v0.391.2.md)。
