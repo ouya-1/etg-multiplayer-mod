@@ -42,6 +42,8 @@
 
 ## 三、离线回归与 3,120 帧双开实机验证清单
 
+> 单开隐藏私有桌面无感截图 / 局部 UI 验证的详细隔离配方与脚本模板，另见 [隔离实机测试指南](ISOLATED_LIVE_TESTING_GUIDE.md)。
+
 1. **PowerShell 执行纪律**：
    - 调用任何测试脚本一律使用 `pwsh -NoProfile -NonInteractive -File ...`，避免脚本缺参时在标准输入死等提示导致任务挂起。
    - 对需要 `-OutputDirectory` 的测试（如 `PastSceneOutcome` / `SendStates` / `Bursts`）在 `$env:TEMP` 建独占临时目录，跑完在 `finally` 中清理。

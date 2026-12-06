@@ -39,6 +39,7 @@
 | 按需文档 | 内容 |
 |---|---|
 | [开发验证](docs/current/DEVELOPMENT.md) | 构建、测试与本地依赖 |
+| [隔离实机测试指南](docs/current/ISOLATED_LIVE_TESTING_GUIDE.md) | 无感隐藏私有桌面启动、存档与插件三层隔离及 Agent 复用模板 |
 | [开发与发版工作流](docs/current/WORKFLOW_PLAYBOOK.md) | 多 Agent 审校、Publicized 去反射、双开实机与发版 SOP |
 | [Gitea协作](docs/current/GITEA_WORKFLOW.md) | API、明确路径提交与同步 |
 | [文档导航](docs/README.md) | 专题与授权入口 |
