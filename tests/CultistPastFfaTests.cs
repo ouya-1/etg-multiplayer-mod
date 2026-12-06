@@ -155,7 +155,7 @@ public static class CultistPastFfaTests
             Check(protocol.Contains("public const byte Revision = 255;"), "WireProtocol.Revision == 255");
 
             string mod = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerMod.cs"));
-            Check(mod.Contains("public const string PluginVersion = \"0.391.0\";"), "PluginVersion == 0.391.0");
+            Check(mod.Contains("public const string PluginVersion = \"0.391."), "PluginVersion in 0.391.x");
 
             string duel = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerCoopPastDuel.cs"));
             Check(duel.Contains("WriteLocalCoopPastArrivalFlags()"), "local arrival flags write");

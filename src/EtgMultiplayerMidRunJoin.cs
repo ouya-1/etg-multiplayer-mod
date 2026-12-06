@@ -423,10 +423,19 @@ namespace EtgMultiplayer
             MidRunCatchUpPackage pkg = MidRunJoinRules.GetFloorCatchUp(floorNumber);
             if (!pkg.HasRewards) return;
 
+            Guid winner = ParticipantForSlot(slot);
+            if (winner == Guid.Empty) return;
+
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController host = gm != null ? gm.PrimaryPlayer : null;
             RewardManager rewards = gm != null ? gm.RewardManager : null;
             if (host == null || rewards == null) return;
+
+            if (pkg.Guns > 0 && !HasHostPickupCapacity())
+            {
+                midRunCatchUpPendingSlots.Add(slot);
+                return;
+            }
 
             Vector2 spawnBase = anchorPos;
             if (room != null)
@@ -435,15 +444,14 @@ namespace EtgMultiplayer
                 if (clearSpot.HasValue) spawnBase = clearSpot.Value.ToCenterVector2();
             }
 
-            int total = pkg.Guns + pkg.Passives + pkg.Keys + (pkg.Shells > 0 ? 1 : 0);
-            for (int index = 0; index < total; index++)
+            int groundTotal = pkg.Passives + pkg.Keys + (pkg.Shells > 0 ? 1 : 0);
+            for (int index = 0; index < groundTotal; index++)
             {
                 Vector2 requested;
-                if (index < pkg.Guns) requested = spawnBase + new Vector2(-1f + index * 0.8f, 0.5f);
-                else if (index < pkg.Guns + pkg.Passives)
-                    requested = spawnBase + new Vector2(1f + (index - pkg.Guns) * 0.8f, 0.5f);
-                else if (index < pkg.Guns + pkg.Passives + pkg.Keys)
-                    requested = spawnBase + new Vector2(-0.4f + (index - pkg.Guns - pkg.Passives) * 0.8f, -0.9f);
+                if (index < pkg.Passives)
+                    requested = spawnBase + new Vector2(1f + index * 0.8f, 0.5f);
+                else if (index < pkg.Passives + pkg.Keys)
+                    requested = spawnBase + new Vector2(-0.4f + (index - pkg.Passives) * 0.8f, -0.9f);
                 else requested = spawnBase + new Vector2(0f, -0.6f);
                 if (!GroundDropPosition.TryResolve(room, requested, false, out midRunCatchUpPositions[index]))
                 {
@@ -455,23 +463,25 @@ namespace EtgMultiplayer
 
             try
             {
+                int gunsGranted = 0;
                 PickupObject.ItemQuality gunQuality = QualityFromIndex(pkg.GunQualityIndex);
                 for (int i = 0; i < pkg.Guns; i++)
                 {
                     GameObject gunObj = rewards.GetItemForPlayer(host, rewards.GunsLootTable, gunQuality, null);
-                    if (gunObj != null)
-                        LootEngine.SpawnItem(gunObj, midRunCatchUpPositions[i], Vector2.zero, 0f, true, false, false);
+                    Gun gunPrefab = gunObj != null ? gunObj.GetComponent<Gun>() : null;
+                    if (gunPrefab != null && CommitDirectHostPickup(gunPrefab, (byte)slot, anchorPos))
+                        gunsGranted++;
                 }
                 PickupObject.ItemQuality passiveQuality = QualityFromIndex(pkg.PassiveQualityIndex);
                 for (int i = 0; i < pkg.Passives; i++)
                 {
                     GameObject itemObj = rewards.GetItemForPlayer(host, rewards.ItemsLootTable, passiveQuality, null);
                     if (itemObj != null)
-                        LootEngine.SpawnItem(itemObj, midRunCatchUpPositions[pkg.Guns + i], Vector2.zero, 0f, true, false, false);
+                        LootEngine.SpawnItem(itemObj, midRunCatchUpPositions[i], Vector2.zero, 0f, true, false, false);
                 }
                 if (pkg.Shells > 0)
                 {
-                    LootEngine.SpawnCurrency(midRunCatchUpPositions[total - 1], pkg.Shells, false);
+                    LootEngine.SpawnCurrency(midRunCatchUpPositions[groundTotal - 1], pkg.Shells, false);
                 }
                 if (pkg.Keys > 0 && PickupObjectDatabase.HasInstance)
                 {
@@ -479,11 +489,12 @@ namespace EtgMultiplayer
                     if (keyPrefab != null)
                     {
                         for (int k = 0; k < pkg.Keys; k++)
-                            LootEngine.SpawnItem(keyPrefab.gameObject, midRunCatchUpPositions[pkg.Guns + pkg.Passives + k], Vector2.zero, 0f, true, false, false);
+                            LootEngine.SpawnItem(keyPrefab.gameObject, midRunCatchUpPositions[pkg.Passives + k], Vector2.zero, 0f, true, false, false);
                     }
                 }
                 LogBoth("MIDRUN-CATCHUP: slot=" + slot + " floor=" + floorNumber
-                    + " guns=" + pkg.Guns + " passives=" + pkg.Passives
+                    + " guns=" + gunsGranted + "/" + pkg.Guns + " (direct)"
+                    + " passives=" + pkg.Passives
                     + " shells=" + pkg.Shells + " keys=" + pkg.Keys);
             }
             catch (Exception error)

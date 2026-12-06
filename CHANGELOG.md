@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.391.1](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.391.1) (2026-12-06)
+
+- **中途加入武器缺失与切枪卡死修复（#2187）**：
+  - 修复客机中途加入刚选完角色离厅切层时，因下一帧 `HandleFrameDelayedEnteredFoyer` 仍触发 `Foyer.ProcessPlayerEnteredFoyer` 导致 `inventory.ForceNoGun` 被重锁为 `true`、手上无武器且拾取地面武器后也无法切换卡死的问题；切层前增加玩家背包初始化等待（`player-init-pending`），并在 `FLOOR-NATIVE-READY` 补充兜底解锁。
+  - 将中途加入的楼层追赶补偿武器改为通过可靠拾取结算通道直接发放到加入玩家背包并装备到手（`CommitDirectHostPickup`），不再掉落在地面或复制给主机与其他队友。
+- **兼容性与验证**：协议兼容代保持 **`391`**（`wire=255`，原生网络桥 ABI 5 / `buildId=2026120301`，与 `v0.391.0` 完全兼容互通，不兼容 `v0.390.x`）。全量编译 0 错误，离线回归（`test_hybrid_and_midrun_join` 30/0、`test_cultist_past_ffa` 8/0、`test_version_badge` 42/0）通过；本补丁实机联机效果待复测。
+
 ## [v0.391.0](https://github.com/ouya-1/etg-multiplayer-mod/releases/tag/v0.391.0) (2026-12-06)
 
 - **大厅异教徒（Cultist）选角与生命周期支持（PR #2186 阶段 A）**：

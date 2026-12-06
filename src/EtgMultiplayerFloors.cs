@@ -10,6 +10,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        partial void CheckClientPlayerReadyForFloorLoad(PlayerController player, ref bool ready);
+        partial void OnClientFloorNativeReady(GameManager gm);
+
         // <FLOOR-WINDOW-STATE-BEGIN>
         // #327：把换层窗口的 D1/D2 两段状态推进抽成无 Unity 依赖的纯函数，供离线门直接抽取编译。
         internal static class FloorWindowState
@@ -1884,6 +1887,7 @@ namespace EtgMultiplayer
                     + " epoch=" + clientLoadingFloor.epoch
                     + " waited=" + (Time.unscaledTime - clientNativeLoadStartedAt).ToString("0.0"));
                 TraceFloorTransition("native-ready");
+                OnClientFloorNativeReady(gm);
                 if (!corpseShadersPrewarmed) PrewarmCorpseShaders();
                 if (floorTimingClientFloor == clientLoadingFloor.generation)
                 {
@@ -1959,11 +1963,14 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            if (gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel)
+            bool playerInitReady = gm != null && gm.PrimaryPlayer != null;
+            if (playerInitReady) CheckClientPlayerReadyForFloorLoad(gm.PrimaryPlayer, ref playerInitReady);
+            if (gm == null || gm.PrimaryPlayer == null || !playerInitReady || gm.IsLoadingLevel)
             {
                 pendingStartSeen = true;
                 TraceFloorTransition(gm == null ? "game-missing"
-                    : gm.PrimaryPlayer == null ? "player-missing" : "already-loading");
+                    : gm.PrimaryPlayer == null ? "player-missing"
+                    : !playerInitReady ? "player-init-pending" : "already-loading");
                 return;
             }
             // #327 D1：只在 >0f 时递减；空闲哨兵 -1（或已到 0）不得被 Mathf.Max(0f, ...)

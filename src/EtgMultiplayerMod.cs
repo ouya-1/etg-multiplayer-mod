@@ -130,7 +130,8 @@ namespace EtgMultiplayer
         // 0.390.4 = #2178 修复锁定 NPC/神龛/医生帐篷中断及传送残留锁、同房空闲/孤立 TalkPartner 卡死（compat 390 / wire 255 不变）。
         // 0.390.5 = #2180-#2184 修复 Blasphemy 防护闪光客机消弹误杀已反射弹丸、武器帧事件音效回环吞音、影子换弹预输入误挥砍/PhaseSlash脉冲/空池VFX计数及鼠王捕鼠夹重连重放（compat 390 / wire 255 不变）。
         // 0.391.0 = 异教徒选角与过去 2-4 人同场混战版（compat 391 / wire 255 不变）。
-        public const string PluginVersion = "0.391.0";
+        // 0.391.1 = 修复中途加入前厅 ForceNoGun 延迟重锁导致无武器/切枪卡死，并将中途加入补偿武器改为直接发放到玩家身上（compat 391 / wire 255 不变）。
+        public const string PluginVersion = "0.391.1";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -1546,6 +1547,9 @@ namespace EtgMultiplayer
                         prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelHook")),
                         postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadNextLevelPostfix")),
                         finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NativeFloorLoadFinalizer")));
+                    TryInstallStartupHook("FoyerProcessPlayerEnteredPrefix", () => h.Patch(
+                        AccessTools.Method(typeof(Foyer), "ProcessPlayerEnteredFoyer", new Type[] { typeof(PlayerController) }),
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FoyerProcessPlayerEnteredPrefix"))));
                 }
                 catch (Exception e) { LogCritical("LoadNextLevel patch failed: " + e); }
                 try
@@ -2815,6 +2819,76 @@ namespace EtgMultiplayer
             }
         }
 
+        public static bool FoyerProcessPlayerEnteredPrefix(PlayerController p)
+        {
+            EtgMultiplayerPlugin inst = Instance;
+            if (inst != null && inst.sessionStarted && GameManager.HasInstance && GameManager.Instance != null
+                && (!GameManager.Instance.IsFoyer || GameManager.Instance.IsLoadingLevel))
+            {
+                return false;
+            }
+            return true;
+        }
+
+        internal int UnlockDepartedFoyerGuns(GameManager gm, bool onlyIfLocked = false)
+        {
+            if (gm == null || gm.AllPlayers == null) return 0;
+            int unlocked = 0;
+            for (int i = 0; i < gm.AllPlayers.Length; i++)
+            {
+                PlayerController p = gm.AllPlayers[i];
+                if (p == null || p.inventory == null) continue;
+                if (onlyIfLocked && !p.inventory.ForceNoGun) continue;
+                p.inventory.ForceNoGun = false;
+                List<Gun> allGuns = p.inventory.AllGuns;
+                Gun current = p.CurrentGun;
+                if (current == null && allGuns != null && allGuns.Count > 0)
+                {
+                    p.inventory.ChangeGun(1, false, true);
+                    current = p.CurrentGun;
+                }
+                if (allGuns != null)
+                {
+                    for (int g = 0; g < allGuns.Count; g++)
+                    {
+                        Gun gun = allGuns[g];
+                        if (gun == null) continue;
+                        bool shouldBeActive = gun == current
+                            || (p.inventory.DualWielding && gun == p.CurrentSecondaryGun);
+                        gun.gameObject.SetActive(shouldBeActive);
+                    }
+                }
+                else if (current != null)
+                {
+                    current.gameObject.SetActive(true);
+                }
+                p.ProcessHandAttachment();
+                p.ClearOverrideShader();
+                p.AlternateCostumeLibrary = null;
+                if (GameUIRoot.HasInstance && GameUIRoot.Instance != null && current != null
+                    && p.healthHaver != null && !p.healthHaver.IsDead)
+                {
+                    GameUIRoot.Instance.UpdateGunData(p.inventory, 0, p);
+                }
+                unlocked++;
+            }
+            return unlocked;
+        }
+
+        partial void CheckClientPlayerReadyForFloorLoad(PlayerController player, ref bool ready)
+        {
+            if (player == null || player.inventory == null) ready = false;
+        }
+
+        partial void OnClientFloorNativeReady(GameManager gm)
+        {
+            if (gm == null || gm.IsFoyer || gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER)
+                return;
+            int lateUnlocked = UnlockDepartedFoyerGuns(gm, true);
+            if (lateUnlocked > 0)
+                LogBoth("MIDRUN-GUN-UNLOCK: post-load ForceNoGun cleared for " + lateUnlocked + " player(s).");
+        }
+
         // the normal exit-from-foyer flow (Foyer.OnDepartedFoyer) clears the
         // foyer flag and re-arms every player; calling LoadNextLevel directly
         // skips it, leaving guns force-disabled in the dungeon
@@ -2829,17 +2903,8 @@ namespace EtgMultiplayer
                 ClearStalePlayerSupportingPlatforms(gm, null, true);
                 if (!gm.IsFoyer) return;
                 gm.IsFoyer = false;
-                for (int i = 0; i < gm.AllPlayers.Length; i++)
-                {
-                    PlayerController p = gm.AllPlayers[i];
-                    if (p == null || p.inventory == null) continue;
-                    p.inventory.ForceNoGun = false;
-                    if (p.CurrentGun != null) p.CurrentGun.gameObject.SetActive(true);
-                    p.ProcessHandAttachment();
-                    p.ClearOverrideShader();
-                    p.AlternateCostumeLibrary = null;
-                }
-                LogBoth("Departed foyer - guns unlocked for " + gm.AllPlayers.Length + " player(s).");
+                int unlocked = UnlockDepartedFoyerGuns(gm, false);
+                LogBoth("Departed foyer - guns unlocked for " + unlocked + " player(s).");
             }
             catch (Exception e) { LogBoth("DepartFoyer failed: " + e.Message); }
         }
