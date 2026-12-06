@@ -131,5 +131,15 @@ namespace EtgMultiplayer
         {
             return hasRenderer && pageMatches && hasStats && hasItems && !hasExistingCells;
         }
+
+        /// <summary>
+        /// Returns true when the custom IMGUI team settlement screen owns the display and
+        /// should keep the OS cursor visible/unlocked instead of letting GameCursorController hide it.
+        /// </summary>
+        internal static bool ShouldForceCustomSettlementSystemCursor(
+            bool settlementVisible, bool settlementPending, bool settlementFinalized, bool hasNativeDeathPage)
+        {
+            return settlementVisible && (settlementPending || settlementFinalized) && !hasNativeDeathPage;
+        }
     }
 }

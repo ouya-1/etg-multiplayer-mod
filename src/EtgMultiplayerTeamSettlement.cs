@@ -36,6 +36,8 @@ namespace EtgMultiplayer
         private void DrawTeamSettlement(SettlementViewModel view)
         {
             if (view == null) return;
+            UnityEngine.Cursor.visible = true;
+            UnityEngine.Cursor.lockState = UnityEngine.CursorLockMode.None;
             float s = PanelLayoutScale(new Vector2(Screen.width, Screen.height));
             Vector2 o = new Vector2((Screen.width - 1280f * s) / 2f, (Screen.height - 720f * s) / 2f);
             bool coopPastDuel = settlementReason == 3;
