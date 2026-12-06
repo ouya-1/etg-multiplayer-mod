@@ -83,5 +83,16 @@ Assert-Pattern 'EtgMultiplayerMenu' 'BeginUnifiedHostSession' 'Unified host sess
 Assert-Pattern 'EtgMultiplayerMenu' 'private void StartHostSession\(string source\)' 'StartHostSession signature preserved for LAN contracts'
 Assert-Pattern 'EtgMultiplayerLobbyPanel' 'networkLanSwitchButton' 'Multi-NIC LAN switcher button present on Hybrid lobby board'
 
+# 5. Mid-run joiner gun unlock (Foyer race guard) & direct-to-inventory catch-up weapon grant
+Assert-Pattern 'EtgMultiplayerMod' 'FoyerProcessPlayerEnteredPrefix[\s\S]*?!GameManager\.Instance\.IsFoyer\s*\|\|\s*GameManager\.Instance\.IsLoadingLevel' 'FoyerProcessPlayerEnteredPrefix blocks late ProcessPlayerEnteredFoyer after foyer departure'
+Assert-Pattern 'EtgMultiplayerMod' 'UnlockDepartedFoyerGuns[\s\S]*?p\.inventory\.ForceNoGun\s*=\s*false' 'UnlockDepartedFoyerGuns clears ForceNoGun'
+Assert-Pattern 'EtgMultiplayerFloors' 'CheckClientPlayerReadyForFloorLoad\(' 'TickExplicitFloor checks player inventory readiness before native floor load'
+Assert-Pattern 'EtgMultiplayerFloors' 'OnClientFloorNativeReady\(' 'TickExplicitFloor invokes post-load gun unlock hook at FLOOR-NATIVE-READY'
+Assert-Pattern 'EtgMultiplayerPickups' 'private bool CommitDirectHostPickup\(' 'CommitDirectHostPickup grants directly via MsgPickupRemove'
+Assert-Pattern 'EtgMultiplayerMidRunJoin' 'CommitDirectHostPickup\(gunPrefab' 'GrantMidRunFloorCatchUp grants catch-up guns directly onto joiner'
+$midRunText = Read-Product 'EtgMultiplayerMidRunJoin'
+$script:checks++
+if ($midRunText -match 'LootEngine\.SpawnItem\(\s*gunObj') { throw 'CONTRACT FAILED (EtgMultiplayerMidRunJoin): catch-up guns must not spawn on ground' }
+
 Write-Host "HYBRID_AND_MIDRUN_CONTRACTS checks=$checks failures=0"
 exit 0

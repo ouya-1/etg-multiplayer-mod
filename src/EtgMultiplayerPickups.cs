@@ -832,6 +832,40 @@ namespace EtgMultiplayer
                 + " item=" + entry.pickupObjectId + " floor=" + hostFloorCounter);
         }
 
+        private bool CommitDirectHostPickup(PickupObject prefab, byte slot, Vector2 position)
+        {
+            if (IsClient || prefab == null || slot == 0 || slot > MaxPeers) return false;
+            Guid winner = ParticipantForSlot(slot);
+            if (winner == Guid.Empty || !HasHostPickupCapacity()) return false;
+            PickupState captured = CapturePickupState(prefab);
+            if (captured == null) return false;
+            PickupState state = captured.CopyForAcquisition();
+            int netId = nextPickupNetId++;
+            byte[] packet = BuildPickupMessage(MsgPickupRemove, netId, state, position, winner, slot);
+            if (packet == null) return false;
+            PickupOutcome outcome = new PickupOutcome();
+            outcome.state = state;
+            outcome.slot = slot;
+            outcome.winner = winner;
+            outcome.packet = packet;
+            if (participantId != Guid.Empty) outcome.beneficiaries.Add(participantId);
+            foreach (Peer participant in participants.Values)
+                if (participant.assignedSlot > 0 && participant.participantId != Guid.Empty)
+                    outcome.beneficiaries.Add(participant.participantId);
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && peer.participantId != Guid.Empty)
+                    outcome.beneficiaries.Add(peer.participantId);
+            outcome.beneficiaries.Add(winner);
+            pickupOutcomes[netId] = outcome;
+            pickupOutcomeCapacityBlocked = false;
+            RecordHostPickupCommittedBossRush(slot, state);
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
+            LogBoth("Pickup direct-granted " + netId + " winner=" + slot
+                + " item=" + state.pickupId + " floor=" + hostFloorCounter);
+            return true;
+        }
+
         private bool HasHostPickupCapacity()
         {
             if (IsClient) return true;
