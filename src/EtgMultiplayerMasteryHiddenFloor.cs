@@ -8660,6 +8660,10 @@ namespace EtgMultiplayer
                 chest.IsLocked = false;
                 if (ChestIsMimicField != null) ChestIsMimicField.SetValue(chest, false);
                 if (ChestIsGlitchChestField != null) ChestIsGlitchChestField.SetValue(chest, false);
+                NpcPersonalRewardSource personal = chest.GetComponent<NpcPersonalRewardSource>();
+                if (personal == null) personal = chest.gameObject.AddComponent<NpcPersonalRewardSource>();
+                personal.player = owner;
+                personal.owner = Guid.Empty;
                 plugin.clientLocalGunDepletionChestIds.Add(chest.GetInstanceID());
             }
             if (owner.inventory != null) owner.inventory.RemoveGunFromInventory(gun);

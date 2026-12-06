@@ -545,7 +545,9 @@ foreach ($needle in @(
     'ClientStunCompanionBehaviorPrefix',
     'BehaviorSpeculator',
     'CerebralBoreProjectile',
-    'StunEnemiesBehavior'
+    'StunEnemiesBehavior',
+    'ClientGunDepletionChestPrefix',
+    'NpcPersonalRewardSource'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"

@@ -41,6 +41,12 @@ public static class Playtest20261201RegressionTests
         Check(worldLoot.Contains("SweepOpenedClientSecretRooms(clientGm);")
             && worldLoot.Contains("SweepOpenedClientSecretRooms(GameManager gm)"),
             "#2082 Client sweeps newly opened secret rooms for leftover preplaced duplicates");
+        Check(worldLoot.Contains("room.hierarchyParent.GetComponentsInChildren<PickupObject>(true)")
+            && worldLoot.Contains("TryDestroySecretRoomDuplicateCandidate"),
+            "Secret room duplicate cleanup scans inactive room hierarchy children");
+        Check(worldLoot.Contains("RoomClearRewardChestTranspiler")
+            && worldLoot.Contains("RoomClearRewardChestSpawn"),
+            "Room-clear reward chests are replicated to clients via RecordBossRewardChest");
 
         // #2083: Strict ownership & origin guard in secret room adoption, ground sweep, and local drop.
         Check(worldLoot.Contains("private static bool IsOwnedOrNonGroundPickup(PickupObject pickup)")

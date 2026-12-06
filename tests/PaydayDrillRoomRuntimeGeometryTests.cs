@@ -2158,6 +2158,28 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         plugin.PositionUnavailableSlots.Add(1);
         Check(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero) == float.MaxValue,
             "missing live peer position fails the original three-unit gate with float.MaxValue");
+        plugin.PositionUnavailableSlots.Clear();
+
+        Field(context.GetType(), "ParticipantsInTarget").SetValue(context, true);
+        peer.Room = source;
+        peer.netPos = new Vector2(200, 200);
+        IDictionary participants = (IDictionary)Read(context, "Participants");
+        object participant1 = participants[1];
+        FieldInfo stateField = Field(participant1.GetType(), "State");
+        stateField.SetValue(participant1, DrillParticipantState.Entered);
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero)
+                - (float)Math.Sqrt(2f)) < 0.001f,
+            "in-target gate skips a captured peer that never entered the target room");
+
+        stateField.SetValue(participant1, DrillParticipantState.Entered | DrillParticipantState.InTarget);
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero)
+                - (float)Math.Sqrt(2f)) < 0.001f,
+            "in-target gate skips a remote peer whose live room is not the target room");
+
+        peer.Room = target;
+        peer.netPos = new Vector2(106, 88);
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero) - 10f) < 0.001f,
+            "in-target gate still requires a remote peer inside the target room to gather");
     }
 
     private static void ClientParticipantTargeting()

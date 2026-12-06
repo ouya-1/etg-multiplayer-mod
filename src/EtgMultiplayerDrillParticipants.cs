@@ -281,6 +281,16 @@ namespace EtgMultiplayer
             {
                 if (!plugin.CoopSlotConnected(pair.Key) || plugin.IsCoopDown(pair.Key)
                     || plugin.ParticipantForSlot(pair.Key) != pair.Value.Identity) continue;
+                if (context.ParticipantsInTarget)
+                {
+                    if ((pair.Value.State & DrillParticipantState.InTarget) == 0) continue;
+                    Peer remote;
+                    if (pair.Key != 0 && context.Target != null && plugin.remotePlayers.TryGetValue(pair.Key, out remote))
+                    {
+                        RoomHandler liveRoom = plugin.ResolveRemoteRoom(remote);
+                        if (liveRoom != null && liveRoom != context.Target) continue;
+                    }
+                }
                 Vector2 position;
                 if (!plugin.TryCoopPosition(pair.Key, out position)) return float.MaxValue;
                 maximum = Mathf.Max(maximum, Vector2.Distance(context.Chest.specRigidbody.UnitCenter, position));
