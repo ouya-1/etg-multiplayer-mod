@@ -51,7 +51,11 @@ foreach ($needle in @(
     'SUPERBOSSRUSH',
     'SettlementFlowRules.IsCoordinatedFoyerRestart',
     'ApplyClientCoopPastDuelSettlement',
-    'SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement'
+    'SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement',
+    'TeamSettlementCursorPrefix',
+    'GameCursorController',
+    'ShouldForceCustomSettlementSystemCursor',
+    'CursorLockMode.None'
 )) {
     if ($exitText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_RESULT_EXIT_HOOK_$needle"
@@ -77,7 +81,7 @@ foreach ($replayPath in @($guidePath, $convictPath)) {
 }
 
 $teamText = [IO.File]::ReadAllText($teamPath)
-foreach ($needle in @('"解散房间"', '"退出房间"', 'LeaveMultiplayerToMainMenu();')) {
+foreach ($needle in @('"解散房间"', '"退出房间"', 'LeaveMultiplayerToMainMenu();', 'Cursor.visible = true;', 'CursorLockMode.None;')) {
     if ($teamText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_TEAM_SETTLEMENT_EXIT_$needle"
     }

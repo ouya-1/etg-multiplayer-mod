@@ -107,6 +107,19 @@ public static class SettlementFlowRulesTests
             "Missing cardItems must not refresh");
         Console.WriteLine("PASS batch2-duel-replay-summary-rules");
 
+        // 6. Custom team settlement system-cursor visibility guard
+        Require(SettlementFlowRules.ShouldForceCustomSettlementSystemCursor(true, true, false, false),
+            "Pending custom team settlement must keep OS cursor visible");
+        Require(SettlementFlowRules.ShouldForceCustomSettlementSystemCursor(true, false, true, false),
+            "Finalized custom team settlement must keep OS cursor visible");
+        Require(!SettlementFlowRules.ShouldForceCustomSettlementSystemCursor(true, true, true, true),
+            "Native death summary page must defer cursor back to GameCursorController");
+        Require(!SettlementFlowRules.ShouldForceCustomSettlementSystemCursor(false, true, true, false),
+            "Hidden settlement must not force OS cursor");
+        Require(!SettlementFlowRules.ShouldForceCustomSettlementSystemCursor(true, false, false, false),
+            "Inactive settlement state must not force OS cursor");
+        Console.WriteLine("PASS custom-settlement-system-cursor-rules");
+
         Console.WriteLine("SUMMARY PASS");
         return 0;
     }

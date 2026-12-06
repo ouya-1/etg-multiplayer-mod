@@ -6,6 +6,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private bool settlementCursorClipReleased;
+
         private void InstallResultExitHooks(Harmony harmony)
         {
             harmony.Patch(AccessTools.Method(typeof(AmmonomiconDeathPageController), "InitializeLeftPage"),
@@ -16,6 +18,46 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ResultMainMenuPrefix"));
             harmony.Patch(AccessTools.Method(typeof(GameManager), "QuickRestart", new[] { typeof(QuickRestartOptions) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoordinatedRestartBookCleanupPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(GameCursorController), "DrawCursor"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeamSettlementCursorPrefix"));
+        }
+
+        internal bool IsCustomTeamSettlementCursorActive()
+        {
+            return SettlementFlowRules.ShouldForceCustomSettlementSystemCursor(
+                settlementVisible, settlementPending, settlementFinalized, deathSummaryPage != null);
+        }
+
+        public static bool TeamSettlementCursorPrefix(GameCursorController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return true;
+            if (plugin.IsCustomTeamSettlementCursorActive())
+            {
+                if (!plugin.settlementCursorClipReleased)
+                {
+                    if (__instance != null)
+                    {
+                        try { __instance.ToggleClip(false); } catch (Exception) { }
+                    }
+                    plugin.settlementCursorClipReleased = true;
+                }
+                UnityEngine.Cursor.visible = true;
+                UnityEngine.Cursor.lockState = UnityEngine.CursorLockMode.None;
+                return false;
+            }
+            if (plugin.settlementCursorClipReleased)
+            {
+                plugin.settlementCursorClipReleased = false;
+                if (__instance != null
+                    && GameManager.HasInstance && GameManager.Instance != null
+                    && !GameManager.Instance.IsPaused && !plugin.personalPauseActive
+                    && GameManager.Options.CurrentFullscreenStyle == GameOptions.FullscreenStyle.BORDERLESS)
+                {
+                    try { __instance.ToggleClip(true); } catch (Exception) { }
+                }
+            }
+            return true;
         }
 
         public static void ResultPageExitLabelsPostfix(dfButton ___quickRestartButton, dfButton ___mainMenuButton)
@@ -204,8 +246,13 @@ namespace EtgMultiplayer
                             }
                         }
                     }
+                    try { GameCursorController.CursorOverride.RemoveOverride("ark"); } catch (Exception) { }
                     GameCursorController cursor = GameUIRoot.Instance.GetComponent<GameCursorController>();
-                    if (cursor != null) cursor.ToggleClip(false);
+                    if (cursor != null)
+                    {
+                        cursor.ToggleClip(false);
+                        settlementCursorClipReleased = true;
+                    }
                 }
             }
             catch (Exception) { }
@@ -221,7 +268,12 @@ namespace EtgMultiplayer
                 }
             }
             catch (Exception) { }
-            try { UnityEngine.Cursor.visible = true; } catch (Exception) { }
+            try
+            {
+                UnityEngine.Cursor.lockState = UnityEngine.CursorLockMode.None;
+                UnityEngine.Cursor.visible = true;
+            }
+            catch (Exception) { }
         }
     }
 }
