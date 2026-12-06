@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-06 v0.392.1 正式发行
+
+- 覆盖自 `v0.392.0` 起合入的 **#2190**（修复自绘“全队战绩结算面板”期间看不到鼠标指针问题：在 `SettlementFlowRules` 新增 `ShouldForceCustomSettlementSystemCursor`，通过 `GameCursorController.DrawCursor` 前缀 `TeamSettlementCursorPrefix` 在自绘团队结算激活时保持 `Cursor.visible = true` 与 `CursorLockMode.None` 并解除无边框窗口裁剪、退出时恢复，清理 `CursorOverride("ark")` 并在 `DrawTeamSettlement` 开头兜底）。产品 `0.392.1` / `compat=392` / `wire=255`（**与 `v0.392.0` 兼容互通**）；tag `v0.392.1` 固定 `b45109ce52c493bb589f792fad051fe6aa287685`，[大白话发布说明](RELEASE-v0.392.1.md)。
+- 依据 `build/release-v0.392.0/EtG-Multiplayer-v0.392.0-full-20261206.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,130,112` B，SHA256 `D2072B5B512346A1F6BE72B6E7CEDCE6140BA0F0275FA171E421BF4C417B8037`）、离线回归 `test_version_badge`（42/0）、`test_settlement_flow`（7/7）、`test_settlement_styles`（18 项）与 `test_past_scene_outcome`（54/0）通过，`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；**本补丁实机联机待复测**，未永久部署。
+- Release `id=47`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.1/EtG-Multiplayer-v0.392.1.zip)（asset 113，`3,079,527` B，SHA256 `EFFF7ECFD5B16308EBF7425D4EBF7AE092353E4510C7A5061BDD64A444949E34`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.1/EtG-Multiplayer-v0.392.1-full-20261206.zip)（asset 114，`3,675,301` B，SHA256 `2054F4D6070F02470CFF6C9A0F8770EC49F39943D3730C159A80648A29EC1286`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.392.1/ouya_1-EtgMultiplayerMod-0.392.1.zip)（asset 115，`3,157,818` B，SHA256 `39B4BD5E38CC5B044F2AC7A7D33811BDB006037FBC587EAD74B2AF340862E240`）。
+
 ## 2026-12-06 v0.392.0 正式发行
 
 - 覆盖自 `v0.391.2` 起合入的 **#2189**（针对实机日志 `20261206-6` 修复与改进 7 项：重连身份退役误判导致冷却液灭火/丢弃受阻 + 说明原版冷却液默认不可按 G 丢弃、Boss 战中途加入幽灵定位于安全入口且可移动、中途加入钥匙/枪械/被动改为单人 `CommitDirectHostPickup` 直发、异教徒过去移除子弹人/悖论兜底发枪全员空手公平开局、子弹人剑弧改 `CurrentAngle`/`alreadyHit`/唯一 `ShotId` 并触发远端队友闪白闪烁与音效、新增 `PastSceneWire.SequentialTransition=20` 自定义 ~2s 过去队列转场、以及全结局拦截 Ammonomicon 并清时空管道残影由带装备图标的 `DrawTeamSettlement` 统一结算）。产品 `0.392.0` / `compat=392` / `wire=255`（**与 `v0.391.x` 及更早版本不兼容**）；tag `v0.392.0` 固定 `32e6eab7be05997a1c6ba083ca6f6be6b438578a`，[大白话发布说明](RELEASE-v0.392.0.md)。
