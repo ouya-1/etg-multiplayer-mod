@@ -28,6 +28,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-06 v0.391.1正式发行
+
+- 覆盖自 `v0.391.0` 起合入的 **#2187**（针对实机日志 `20261206-4` 中途加入无武器/切枪卡死问题：新增 `FoyerProcessPlayerEnteredPrefix` 拦截离厅/切层期间的 `HandleFrameDelayedEnteredFoyer` 重锁 `ForceNoGun`、新增 `CheckClientPlayerReadyForFloorLoad` / `OnClientFloorNativeReady` / `UnlockDepartedFoyerGuns`、新增 `CommitDirectHostPickup` 将 `GrantMidRunFloorCatchUp` 补偿武器直接发放到加入玩家背包，不再掉落地面），兼容代保持 **391 / wire255**（与 `v0.391.0` 互通），tag `v0.391.1` 固定 `e66b9bf9cad1775815c83ab84006c3bed306ac70`。[发布说明（大白话版）](RELEASE-v0.391.1.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.391.0/EtG-Multiplayer-v0.391.0-full-20261206.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,118,336` B，SHA256 `2AF43781E815CE8863837A302B57F19B9B7522C00672CB72B103AFF4D55E38AF`）；离线回归 `test_hybrid_and_midrun_join`（30/0）、`test_cultist_past_ffa`（8/0）、`test_version_badge`（42/0）通过；**本补丁尚未执行实机联机复测**（已按用户指示部署至本地游戏 `BepInEx\plugins\`）；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=44` 上传 asset 104（`EtG-Multiplayer-v0.391.1.zip`，`3,073,397` B，SHA256 `980AF47DAE3E3B8BCB2356F30DBCFE024E34CF813D1969863788B3BF118E19E7`）、asset 105（`EtG-Multiplayer-v0.391.1-full-20261206.zip`，`3,669,171` B，SHA256 `661EB16D9E2576408CA3DEE122C2C1EB5B9E1B5E571AD601F40F1940E4482617`）与 asset 106（`ouya_1-EtgMultiplayerMod-0.391.1.zip`，`3,152,226` B，SHA256 `EC83361900B20344C2B3184A352ED32C91037EFE131CB49348A65112BCA674D5`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-06 v0.391.0正式发行
 
 - 覆盖自 `v0.390.5` 起合入的 **PR #2186**（异教徒大厅选角、单人终点拦截与 2–4 人同场混战异教徒过去完整支持 + 4 项实机缺陷修复），兼容代升级为 **391 / wire255**（与 `v0.390.x` 不兼容），tag `v0.391.0` 固定 `69fd518026abb1f6e2c5e416c6d1776b2821ea4e`。[发布说明（大白话版）](RELEASE-v0.391.0.md)。
