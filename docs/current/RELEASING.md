@@ -28,6 +28,12 @@
 ### 3. 同步上传 Thunderstore（Enter the Gungeon）
 - 将本次打出的 `ouya_1-EtgMultiplayerMod-<Version>.zip` 上传至 `https://thunderstore.io/c/enter-the-gungeon/`（Team：`ouya_1`；上传前确认版本号递增、压缩包根目录结构正确且 `manifest.json` 合法）。
 
+## 2026-12-06 v0.391.2正式发行
+
+- 覆盖自 `v0.391.1` 起合入的 **#2188**（针对实机日志 `20261206-5` 修复三项问题：1) `TryDestroySecretRoomDuplicateCandidate` + `room.hierarchyParent.GetComponentsInChildren<PickupObject>(true)` 清理队友远距未激活隐藏房预置拷贝并延后 `clientSweptSecretRooms` 标记，解决 P2 捡完钥匙/护甲后原地残影；2) `ClientGunDepletionChestPrefix` 为客机方向键武器宝箱挂载 `NpcPersonalRewardSource`，防止开出掉落物被 `drop-escrow` 销毁；3) 新增 `RoomClearRewardChestTranspiler` / `RoomClearRewardChestSpawn` 同步清房奖励宝箱并在 `DrillParticipantsDistance` 过滤非目标房队友，解决主机用电钻后被困电钻房间），兼容代保持 **391 / wire255**（与 `v0.391.0`、`v0.391.1` 互通），tag `v0.391.2` 固定 `56cd340cd2f15a944951acce7459d38f54f4eb10`。[发布说明（大白话版）](RELEASE-v0.391.2.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`，`PreviousFullZip` 传 `build/release-v0.391.1/EtG-Multiplayer-v0.391.1-full-20261206.zip`。全量编译 `.\build_and_run.ps1 -BuildOnly` 0 错误（`BUILD-OK NOT-DEPLOYED`，`EtgMultiplayerMod.dll` = `7,120,896` B，SHA256 `AF4F6A71D302CBE15F45C42CB168E3405BE6D9E1E2ED51863B751DF9820153FB`）；离线回归 `test_version_badge`（42/0）、`test_playtest_20261201_regressions`（34/0）、`test_mastery_hidden_floor`、`test_npc_jail_key`（23/109）与 `test_reward_passive_consumers`（58/0）及 CLR 运行时 IL/钻房校验通过；**本补丁尚未执行实机联机复测**，未部署至本地插件目录；`Build` 468 项、本地 `Verify` 460 项、上传回读下载 `Verify` 460 项均通过。
+- Release `id=45` 上传 asset 107（`EtG-Multiplayer-v0.391.2.zip`，`3,074,665` B，SHA256 `B2F24365A90FD44C82F294E8C0D3BE8BFE78B63C7CE3BC8385D9783E12FDAFFF`）、asset 108（`EtG-Multiplayer-v0.391.2-full-20261206.zip`，`3,670,439` B，SHA256 `C2D567D7B04C13417A723173D41753066293F163ACE2D724945AE1E995CEF5F7`）与 asset 109（`ouya_1-EtgMultiplayerMod-0.391.2.zip`，`3,206,489` B，SHA256 `8F9A8CC605FC110A61D7A982E84C1D4CA607A3A0FDBE297A9BF1081C05D50944`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 460/460 通过，`draft=false`、`prerelease=false`。
+
 ## 2026-12-06 v0.391.1正式发行
 
 - 覆盖自 `v0.391.0` 起合入的 **#2187**（针对实机日志 `20261206-4` 中途加入无武器/切枪卡死问题：新增 `FoyerProcessPlayerEnteredPrefix` 拦截离厅/切层期间的 `HandleFrameDelayedEnteredFoyer` 重锁 `ForceNoGun`、新增 `CheckClientPlayerReadyForFloorLoad` / `OnClientFloorNativeReady` / `UnlockDepartedFoyerGuns`、新增 `CommitDirectHostPickup` 将 `GrantMidRunFloorCatchUp` 补偿武器直接发放到加入玩家背包，不再掉落地面），兼容代保持 **391 / wire255**（与 `v0.391.0` 互通），tag `v0.391.1` 固定 `e66b9bf9cad1775815c83ab84006c3bed306ac70`。[发布说明（大白话版）](RELEASE-v0.391.1.md)。

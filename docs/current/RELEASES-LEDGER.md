@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-06 v0.391.2 正式发行
+
+- 覆盖自 `v0.391.1` 起合入的 **#2188**（针对实机日志 `20261206-5` 修复三项问题：隐藏房未激活本地拷贝清理与延迟标记已扫、客机方向键武器掉落宝箱挂载 `NpcPersonalRewardSource`、清房奖励宝箱同步 + `DrillParticipantsDistance` 过滤非目标房参与者）。产品 `0.391.2` / `compat=391` / `wire=255`（与 `v0.391.0`、`v0.391.1` 兼容互通）；tag `v0.391.2` 固定 `56cd340cd2f15a944951acce7459d38f54f4eb10`，[大白话发布说明](RELEASE-v0.391.2.md)。
+- 依据 `build/release-v0.391.1/EtG-Multiplayer-v0.391.1-full-20261206.zip` 并沿用 ABI 5 / `buildId=2026120301`（`build/bridge-2106-014704/etgm_steamnet_bridge.dll`）；全量编译 0 错（`BUILD-OK NOT-DEPLOYED`，主 DLL `7,120,896` B，SHA256 `AF4F6A71D302CBE15F45C42CB168E3405BE6D9E1E2ED51863B751DF9820153FB`）、离线回归 `test_version_badge`（42/0）、`test_playtest_20261201_regressions`（34/0）、`test_mastery_hidden_floor`、`test_npc_jail_key`（23/109）与 `test_reward_passive_consumers`（58/0）通过，`tools/release_packages.ps1` `Build` 468 项、本地 `Verify` 460 项与下载回读 `Verify` 460 项均通过；**本补丁实机联机待复测**，未永久部署。
+- Release `id=45`（`draft=false, prerelease=false`）：[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.2/EtG-Multiplayer-v0.391.2.zip)（asset 107，`3,074,665` B，SHA256 `B2F24365A90FD44C82F294E8C0D3BE8BFE78B63C7CE3BC8385D9783E12FDAFFF`）、[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.2/EtG-Multiplayer-v0.391.2-full-20261206.zip)（asset 108，`3,670,439` B，SHA256 `C2D567D7B04C13417A723173D41753066293F163ACE2D724945AE1E995CEF5F7`）与[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.391.2/ouya_1-EtgMultiplayerMod-0.391.2.zip)（asset 109，`3,206,489` B，SHA256 `8F9A8CC605FC110A61D7A982E84C1D4CA607A3A0FDBE297A9BF1081C05D50944`）。
+
 ## 2026-12-06 v0.391.1 正式发行
 
 - 覆盖自 `v0.391.0` 起合入的 **#2187**（针对实机日志 `20261206-4` 中途加入无武器/切枪卡死问题：新增 `FoyerProcessPlayerEnteredPrefix` 拦截离厅/切层期间延迟回调重锁 `ForceNoGun`、新增 `CheckClientPlayerReadyForFloorLoad` 与 `OnClientFloorNativeReady` 兜底解锁、新增 `CommitDirectHostPickup` 将 `GrantMidRunFloorCatchUp` 补偿武器通过 `MsgPickupRemove` 直接发放到加入玩家身上，不再掉落地面或复制给队友）。产品 `0.391.1` / `compat=391` / `wire=255`（与 `v0.391.0` 兼容互通）；tag `v0.391.1` 固定 `e66b9bf9cad1775815c83ab84006c3bed306ac70`，[大白话发布说明](RELEASE-v0.391.1.md)。
