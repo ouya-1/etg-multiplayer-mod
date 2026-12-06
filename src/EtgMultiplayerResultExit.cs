@@ -167,5 +167,61 @@ namespace EtgMultiplayer
                 LogBoth("Client CoopPast duel settlement setup failed: " + e.GetType().Name + " " + e.Message);
             }
         }
+
+        partial void OnCustomVictorySettlementCleanup()
+        {
+            ClearPastScene();
+            ClearBossDeathView();
+            ClearSequentialPastTransitionOverlay();
+            TimeTubeCreditsController.IsTimeTubing = false;
+            try { UnityEngine.Shader.SetGlobalFloat("_Tubiness", 0f); } catch (Exception) { }
+            try
+            {
+                if (GameUIRoot.HasInstance && GameUIRoot.Instance != null)
+                {
+                    GameUIRoot.Instance.ToggleUICamera(true);
+                    if (GameUIRoot.Instance.Manager != null)
+                    {
+                        UnityEngine.Transform uiRoot = GameUIRoot.Instance.Manager.transform;
+                        string[] panelNames = new[] {
+                            "PastGameCompletePanel", "StandardGameCompletePanel",
+                            "CreditsPanel", "CreditsTopBar", "CreditsBottomBar"
+                        };
+                        for (int i = 0; i < panelNames.Length; i++)
+                        {
+                            UnityEngine.Transform found = uiRoot.Find(panelNames[i]);
+                            if (found != null) found.gameObject.SetActive(false);
+                        }
+                        for (int i = 0; i < uiRoot.childCount; i++)
+                        {
+                            UnityEngine.Transform child = uiRoot.GetChild(i);
+                            if (child == null) continue;
+                            string n = child.name;
+                            if (n != null && (n.StartsWith("PastGameCompletePanel", StringComparison.Ordinal)
+                                || n.StartsWith("StandardGameCompletePanel", StringComparison.Ordinal)))
+                            {
+                                child.gameObject.SetActive(false);
+                            }
+                        }
+                    }
+                    GameCursorController cursor = GameUIRoot.Instance.GetComponent<GameCursorController>();
+                    if (cursor != null) cursor.ToggleClip(false);
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                if (Pixelator.HasInstance && Pixelator.Instance != null)
+                {
+                    Pixelator.Instance.ClearFreezeFrame();
+                    Pixelator.Instance.ClearCachedFrame();
+                    Pixelator.Instance.DoFinalNonFadedLayer = false;
+                    Pixelator.Instance.AdditionalCoreStackRenderPass = null;
+                    Pixelator.Instance.FadeToBlack(0f, true);
+                }
+            }
+            catch (Exception) { }
+            try { UnityEngine.Cursor.visible = true; } catch (Exception) { }
+        }
     }
 }

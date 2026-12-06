@@ -866,29 +866,36 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private bool HasHostPickupCapacity()
+        private bool HasHostPickupCapacity(int needed = 1)
         {
             if (IsClient) return true;
+            if (needed < 1) needed = 1;
             if (netPickupsById.Count >= PickupSpawnCapacity) return false;
-            if (netPickupsById.Count + pickupOutcomes.Count < PickupOutstandingCapacity) return true;
+            if (netPickupsById.Count + pickupOutcomes.Count + needed <= PickupOutstandingCapacity) return true;
             if (pickupOutcomeCapacityBlocked) return false;
-            int reclaim = 0;
-            foreach (KeyValuePair<int, PickupOutcome> pair in pickupOutcomes)
+            while (netPickupsById.Count + pickupOutcomes.Count + needed > PickupOutstandingCapacity)
             {
-                bool settled = true;
-                foreach (Guid identity in pair.Value.beneficiaries)
-                    if (identity != participantId && !pair.Value.acknowledged.Contains(identity))
-                    {
-                        settled = false;
-                        break;
-                    }
-                if (!settled) continue;
-                reclaim = pair.Key;
-                break;
+                int reclaim = 0;
+                foreach (KeyValuePair<int, PickupOutcome> pair in pickupOutcomes)
+                {
+                    bool settled = true;
+                    foreach (Guid identity in pair.Value.beneficiaries)
+                        if (identity != participantId && !pair.Value.acknowledged.Contains(identity))
+                        {
+                            settled = false;
+                            break;
+                        }
+                    if (!settled) continue;
+                    reclaim = pair.Key;
+                    break;
+                }
+                if (reclaim == 0 || !pickupOutcomes.Remove(reclaim))
+                {
+                    pickupOutcomeCapacityBlocked = true;
+                    return false;
+                }
             }
-            if (reclaim != 0) return pickupOutcomes.Remove(reclaim);
-            pickupOutcomeCapacityBlocked = true;
-            return false;
+            return true;
         }
 
         private static void DetachPickupInteraction(PickupObject pickup)

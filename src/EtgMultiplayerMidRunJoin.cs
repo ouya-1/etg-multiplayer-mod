@@ -76,7 +76,7 @@ namespace EtgMultiplayer
         private int clientHotJoinWarpFloor;
         private readonly HashSet<int> midRunGhostWaitSlots = new HashSet<int>();
         private readonly HashSet<int> midRunCatchUpPendingSlots = new HashSet<int>();
-        private readonly HashSet<int> midRunCatchUpGrantedSlots = new HashSet<int>();
+        private readonly Dictionary<Guid, int> midRunCatchUpGrantedFloorByParticipant = new Dictionary<Guid, int>();
 
         internal bool AllowMidRunJoin
         {
@@ -120,13 +120,12 @@ namespace EtgMultiplayer
             clientHotJoinWarpFloor = 0;
             midRunGhostWaitSlots.Clear();
             midRunCatchUpPendingSlots.Clear();
-            midRunCatchUpGrantedSlots.Clear();
+            midRunCatchUpGrantedFloorByParticipant.Clear();
         }
 
         private void NoteMidRunJoinAdmitted(int slot)
         {
             if (slot <= 0 || slot > MaxPeers) return;
-            midRunCatchUpGrantedSlots.Remove(slot);
             midRunGhostWaitSlots.Remove(slot);
             midRunCatchUpPendingSlots.Add(slot);
             LogBoth("MIDRUN-ADMIT: slot=" + slot + " floor=" + hostFloorCounter);
@@ -141,7 +140,8 @@ namespace EtgMultiplayer
                 bool activeEnemies = activeRoom.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
                 bool bossRoom = activeRoom.area != null
                     && activeRoom.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS;
-                if (MidRunJoinRules.ShouldEnterGhostWait(sealedRoom, activeEnemies, bossRoom))
+                bool bossActive = bossRoom && (sealedRoom || activeEnemies);
+                if (MidRunJoinRules.ShouldEnterGhostWait(sealedRoom, activeEnemies, bossActive))
                     return true;
             }
             foreach (KeyValuePair<int, Peer> pair in remotePlayers)
@@ -156,7 +156,8 @@ namespace EtgMultiplayer
                 bool activeEnemies = room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
                 bool bossRoom = room.area != null
                     && room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS;
-                if (MidRunJoinRules.ShouldEnterGhostWait(sealedRoom, activeEnemies, bossRoom))
+                bool bossActive = bossRoom && (sealedRoom || activeEnemies);
+                if (MidRunJoinRules.ShouldEnterGhostWait(sealedRoom, activeEnemies, bossActive))
                 {
                     activeRoom = room;
                     return true;
@@ -210,7 +211,7 @@ namespace EtgMultiplayer
                         midRunCatchUpPendingSlots.Remove(slot);
                         if (teamCombatActive)
                         {
-                            EnterMidRunGhostWait(slot, activeCombatRoom ?? hostRoom);
+                            EnterMidRunGhostWait(slot, activeCombatRoom ?? hostRoom, host);
                         }
                         else
                         {
@@ -261,19 +262,121 @@ namespace EtgMultiplayer
             }
         }
 
-        private void EnterMidRunGhostWait(int slot, RoomHandler watchRoom)
+        private static bool IsSafeBossAnchorCell(Dungeon dungeon, DungeonData data, RoomHandler watchRoom, IntVector2 cell)
+        {
+            if (!IsWalkableHotJoinCell(data, cell)) return false;
+            Vector2 center = cell.ToCenterVector2();
+            if (dungeon != null && dungeon.ShouldReallyFall(center)) return false;
+            return center.GetAbsoluteRoom() == watchRoom;
+        }
+
+        private static Vector2 SelectMidRunGhostWaitAnchor(RoomHandler watchRoom, PlayerController host)
+        {
+            if (watchRoom == null)
+                return host != null ? SafeHotJoinWarpPosition(host.CenterPosition) : Vector2.zero;
+            bool isBossRoom = watchRoom.area != null
+                && watchRoom.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS;
+            if (!isBossRoom)
+            {
+                Vector2 desired = host != null && host.CurrentRoom == watchRoom
+                    ? host.CenterPosition : watchRoom.GetCenterCell().ToCenterVector2();
+                return SafeHotJoinWarpPosition(desired);
+            }
+
+            IntVector2 rewardCell = watchRoom.GetCenterCell();
+            if (watchRoom.OverrideBossPedestalLocation.HasValue)
+                rewardCell = watchRoom.OverrideBossPedestalLocation.Value;
+            else if (watchRoom.area != null && !watchRoom.area.IsProceduralRoom
+                && watchRoom.area.runtimePrototypeData != null
+                && watchRoom.area.runtimePrototypeData.rewardChestSpawnPosition != IntVector2.NegOne)
+                rewardCell = watchRoom.area.basePosition + watchRoom.area.runtimePrototypeData.rewardChestSpawnPosition;
+            Vector2 rewardCenter = rewardCell.ToCenterVector2();
+
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            Dungeon dungeon = gm != null ? gm.Dungeon : null;
+            DungeonData data = dungeon != null ? dungeon.data : null;
+            if (data == null)
+                return watchRoom.GetCenterCell().ToCenterVector2();
+
+            Vector2 roomCenter = watchRoom.GetCenterCell().ToCenterVector2();
+            if (watchRoom.connectedDoors != null)
+            {
+                for (int d = 0; d < watchRoom.connectedDoors.Count; d++)
+                {
+                    DungeonDoorController door = watchRoom.connectedDoors[d];
+                    if (door == null) continue;
+                    RoomHandler otherRoom = door.upstreamRoom == watchRoom ? door.downstreamRoom : door.upstreamRoom;
+                    if (otherRoom != null && otherRoom.area != null
+                        && otherRoom.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.EXIT)
+                        continue;
+                    Vector2 doorPos = door.transform.position.XY();
+                    Vector2 inward = roomCenter - doorPos;
+                    if (inward.sqrMagnitude < 0.01f) continue;
+                    inward.Normalize();
+                    for (int step = 2; step <= 4; step++)
+                    {
+                        Vector2 probeWorld = doorPos + inward * step;
+                        IntVector2 baseCell = new IntVector2(Mathf.FloorToInt(probeWorld.x), Mathf.FloorToInt(probeWorld.y));
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            for (int dy = -1; dy <= 1; dy++)
+                            {
+                                IntVector2 candidateCell = new IntVector2(baseCell.x + dx, baseCell.y + dy);
+                                if (!IsSafeBossAnchorCell(dungeon, data, watchRoom, candidateCell)) continue;
+                                Vector2 candidatePos = candidateCell.ToCenterVector2();
+                                if (Vector2.Distance(candidatePos, rewardCenter) >= 5.0f)
+                                    return candidatePos;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (watchRoom.Cells != null)
+            {
+                float bestScore = -1f;
+                Vector2 bestPos = Vector2.zero;
+                for (int i = 0; i < watchRoom.Cells.Count; i++)
+                {
+                    IntVector2 cell = watchRoom.Cells[i];
+                    if (!IsSafeBossAnchorCell(dungeon, data, watchRoom, cell)) continue;
+                    Vector2 pos = cell.ToCenterVector2();
+                    float dist = Vector2.Distance(pos, rewardCenter);
+                    bool openNeighbors = IsWalkableHotJoinCell(data, cell + IntVector2.Left)
+                        && IsWalkableHotJoinCell(data, cell + IntVector2.Right)
+                        && IsWalkableHotJoinCell(data, cell + IntVector2.Up)
+                        && IsWalkableHotJoinCell(data, cell + IntVector2.Down);
+                    float score = dist + (openNeighbors ? 100f : 0f);
+                    if (dist >= 5.0f && score > bestScore)
+                    {
+                        bestScore = score;
+                        bestPos = pos;
+                    }
+                    else if (bestScore < 100f && dist > bestScore)
+                    {
+                        bestScore = dist;
+                        bestPos = pos;
+                    }
+                }
+                if (bestPos != Vector2.zero) return bestPos;
+            }
+
+            return SafeHotJoinWarpPosition(roomCenter);
+        }
+
+        private void EnterMidRunGhostWait(int slot, RoomHandler watchRoom, PlayerController host = null)
         {
             CoopLife life = GetCoopLife(slot);
             if (!life.downed)
             {
                 life.downed = true;
-                life.anchor = watchRoom != null ? watchRoom.GetCenterCell().ToCenterVector2() : Vector2.zero;
+                life.anchor = SelectMidRunGhostWaitAnchor(watchRoom, host);
                 life.anchorFloor = hostFloorCounter;
                 SetLifePhase(life, LifePhaseDowned, LifeReasonMidRunWait);
                 coopLifeSendTimer = 0f;
             }
             midRunGhostWaitSlots.Add(slot);
-            LogBoth("MIDRUN-GHOST-WAIT: slot=" + slot + " floor=" + hostFloorCounter);
+            LogBoth("MIDRUN-GHOST-WAIT: slot=" + slot + " floor=" + hostFloorCounter + " anchor=" + life.anchor);
         }
 
         private void ReleaseMidRunGhostWait(int slot, int floor)
@@ -314,13 +417,30 @@ namespace EtgMultiplayer
             {
                 RecoverCoopPitFall(player);
                 localDownAnchor = life.anchor;
+                Vector2 spawnPos = SafeHotJoinWarpPosition(life.anchor);
+                if (spawnPos != Vector2.zero && (spawnPos - player.CenterPosition).sqrMagnitude > 1f)
+                    player.WarpToPoint(spawnPos, false, true);
+                RoomHandler targetRoom = spawnPos != Vector2.zero ? spawnPos.GetAbsoluteRoom() : null;
+                if (targetRoom != null)
+                {
+                    ghostExploredRooms.Add(targetRoom);
+                    if (player.CurrentRoom != targetRoom) player.ForceChangeRoom(targetRoom);
+                }
+                if (gm.MainCameraController != null)
+                    gm.MainCameraController.ForceToPlayerPosition(player);
+                localGhostSpeed = ComputeLocalGhostSpeed(player);
                 localMidRunGhostWaiting = true;
                 clientHotJoinWarpPending = false;
                 ProtectCoopPlayer(player);
                 localDowned = true;
                 ApplyCoopDowningNative(player, null);
+                if (targetRoom != null)
+                {
+                    ghostExploredRooms.Add(targetRoom);
+                    ShowGhostRoom(targetRoom, player, true);
+                }
                 localLifePhase = LifePhaseDowned;
-                LogBoth("MIDRUN-CLIENT-GHOST-WAIT: slot=" + mySlot + " death=" + localVitals.deaths + " floor=" + myFloor);
+                LogBoth("MIDRUN-CLIENT-GHOST-WAIT: slot=" + mySlot + " death=" + localVitals.deaths + " floor=" + myFloor + " pos=" + player.CenterPosition);
                 return;
             }
 
@@ -413,53 +533,30 @@ namespace EtgMultiplayer
             return PickupObject.ItemQuality.A;
         }
 
-        private readonly Vector2[] midRunCatchUpPositions = new Vector2[6];
-
         private void GrantMidRunFloorCatchUp(int slot, RoomHandler room, Vector2 anchorPos)
         {
-            if (midRunCatchUpGrantedSlots.Contains(slot)) return;
-
             int floorNumber = hostFloorCounter > 0 ? hostFloorCounter : 1;
             MidRunCatchUpPackage pkg = MidRunJoinRules.GetFloorCatchUp(floorNumber);
             if (!pkg.HasRewards) return;
 
             Guid winner = ParticipantForSlot(slot);
             if (winner == Guid.Empty) return;
+            int prevFloor;
+            if (midRunCatchUpGrantedFloorByParticipant.TryGetValue(winner, out prevFloor) && prevFloor >= floorNumber)
+                return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController host = gm != null ? gm.PrimaryPlayer : null;
             RewardManager rewards = gm != null ? gm.RewardManager : null;
             if (host == null || rewards == null) return;
 
-            if (pkg.Guns > 0 && !HasHostPickupCapacity())
+            int totalDirect = pkg.Guns + pkg.Passives + pkg.Keys;
+            if (totalDirect > 0 && !HasHostPickupCapacity(totalDirect))
             {
                 midRunCatchUpPendingSlots.Add(slot);
                 return;
             }
-
-            Vector2 spawnBase = anchorPos;
-            if (room != null)
-            {
-                IntVector2? clearSpot = room.GetRandomVisibleClearSpot(2, 2);
-                if (clearSpot.HasValue) spawnBase = clearSpot.Value.ToCenterVector2();
-            }
-
-            int groundTotal = pkg.Passives + pkg.Keys + (pkg.Shells > 0 ? 1 : 0);
-            for (int index = 0; index < groundTotal; index++)
-            {
-                Vector2 requested;
-                if (index < pkg.Passives)
-                    requested = spawnBase + new Vector2(1f + index * 0.8f, 0.5f);
-                else if (index < pkg.Passives + pkg.Keys)
-                    requested = spawnBase + new Vector2(-0.4f + (index - pkg.Passives) * 0.8f, -0.9f);
-                else requested = spawnBase + new Vector2(0f, -0.6f);
-                if (!GroundDropPosition.TryResolve(room, requested, false, out midRunCatchUpPositions[index]))
-                {
-                    midRunCatchUpPendingSlots.Add(slot);
-                    return;
-                }
-            }
-            midRunCatchUpGrantedSlots.Add(slot);
+            midRunCatchUpGrantedFloorByParticipant[winner] = floorNumber;
 
             try
             {
@@ -472,30 +569,44 @@ namespace EtgMultiplayer
                     if (gunPrefab != null && CommitDirectHostPickup(gunPrefab, (byte)slot, anchorPos))
                         gunsGranted++;
                 }
+
+                int passivesGranted = 0;
                 PickupObject.ItemQuality passiveQuality = QualityFromIndex(pkg.PassiveQualityIndex);
                 for (int i = 0; i < pkg.Passives; i++)
                 {
-                    GameObject itemObj = rewards.GetItemForPlayer(host, rewards.ItemsLootTable, passiveQuality, null);
-                    if (itemObj != null)
-                        LootEngine.SpawnItem(itemObj, midRunCatchUpPositions[i], Vector2.zero, 0f, true, false, false);
+                    PickupObject passivePrefab = null;
+                    for (int attempt = 0; attempt < 6; attempt++)
+                    {
+                        GameObject itemObj = rewards.GetItemForPlayer(host, rewards.ItemsLootTable, passiveQuality, null);
+                        if (itemObj == null) continue;
+                        PassiveItem candidatePassive = itemObj.GetComponent<PassiveItem>();
+                        if (candidatePassive != null)
+                        {
+                            passivePrefab = candidatePassive;
+                            break;
+                        }
+                        if (passivePrefab == null) passivePrefab = itemObj.GetComponent<PickupObject>();
+                    }
+                    if (passivePrefab != null && CommitDirectHostPickup(passivePrefab, (byte)slot, anchorPos))
+                        passivesGranted++;
                 }
-                if (pkg.Shells > 0)
-                {
-                    LootEngine.SpawnCurrency(midRunCatchUpPositions[groundTotal - 1], pkg.Shells, false);
-                }
+
+                int keysGranted = 0;
                 if (pkg.Keys > 0 && PickupObjectDatabase.HasInstance)
                 {
                     PickupObject keyPrefab = PickupObjectDatabase.GetById(67);
                     if (keyPrefab != null)
                     {
                         for (int k = 0; k < pkg.Keys; k++)
-                            LootEngine.SpawnItem(keyPrefab.gameObject, midRunCatchUpPositions[pkg.Passives + k], Vector2.zero, 0f, true, false, false);
+                            if (CommitDirectHostPickup(keyPrefab, (byte)slot, anchorPos))
+                                keysGranted++;
                     }
                 }
+
                 LogBoth("MIDRUN-CATCHUP: slot=" + slot + " floor=" + floorNumber
                     + " guns=" + gunsGranted + "/" + pkg.Guns + " (direct)"
-                    + " passives=" + pkg.Passives
-                    + " shells=" + pkg.Shells + " keys=" + pkg.Keys);
+                    + " passives=" + passivesGranted + "/" + pkg.Passives + " (direct)"
+                    + " keys=" + keysGranted + "/" + pkg.Keys + " (direct)");
             }
             catch (Exception error)
             {

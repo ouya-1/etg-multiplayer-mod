@@ -50,6 +50,9 @@ namespace EtgMultiplayer
             public readonly uint[] reasonRevision = new uint[PresReasonCount];
             public bool visible = true;
             public float flashUntil;
+            public float hurtTriggeredAt = -10f;
+            public float hurtFlashUntil;
+            public float hurtBlinkUntil;
             public long flashes;
             public long applied;
             public Material ghostMaterial;
@@ -86,6 +89,30 @@ namespace EtgMultiplayer
         // while this measures the tick that is being claimed to be allocation-free.
         private long presentationAllocDeltaBytes, presentationAllocSamples;
         private float flashSeconds = 0.25f;
+        private const float HurtFlashSeconds = 0.14f;
+        private const float HurtBlinkSeconds = 0.85f;
+        private const float HurtBlinkInterval = 0.10f;
+        private const float HurtTriggerDedupeSeconds = 0.18f;
+
+        private void TriggerRemoteHurtPresentation(int slot)
+        {
+            if (slot < 0 || slot > MaxPeers) return;
+            RemotePresentation state = PresentationFor(slot);
+            float now = Time.unscaledTime;
+            if (now - state.hurtTriggeredAt < HurtTriggerDedupeSeconds) return;
+            state.hurtTriggeredAt = now;
+            state.hurtFlashUntil = now + HurtFlashSeconds;
+            state.hurtBlinkUntil = now + HurtBlinkSeconds;
+            state.flashUntil = now + flashSeconds;
+            state.flashes++;
+            presentationFlashes++;
+            GameObject ghost;
+            if (ghosts.TryGetValue(slot, out ghost) && ghost != null)
+            {
+                try { AkSoundEngine.PostEvent("Play_CHR_general_hurt_01", ghost); }
+                catch (Exception) { }
+            }
+        }
 
         private RemotePresentation PresentationFor(int slot)
         {
@@ -216,9 +243,7 @@ namespace EtgMultiplayer
                     {
                         if (vitals.damageTaken > seen + 0.001d)
                         {
-                            state.flashUntil = Time.unscaledTime + flashSeconds;
-                            state.flashes++;
-                            presentationFlashes++;
+                            TriggerRemoteHurtPresentation(peer.assignedSlot);
                         }
                     }
                     lastFlashDamage[peer.assignedSlot] = vitals.damageTaken;
@@ -258,11 +283,14 @@ namespace EtgMultiplayer
         {
             try
             {
+                bool hurtBlinkOff = !downed && visible && Time.unscaledTime < state.hurtBlinkUntil
+                    && (Mathf.FloorToInt((Time.unscaledTime - state.hurtTriggeredAt) / HurtBlinkInterval) & 1) == 1;
+                bool drawVisible = visible && !hurtBlinkOff;
                 tk2dBaseSprite body = BodySpriteFor(key, ghost);
                 if (body != null)
                 {
                     Renderer renderer = body.renderer;
-                    if (renderer != null && renderer.enabled != visible) renderer.enabled = visible;
+                    if (renderer != null && renderer.enabled != drawVisible) renderer.enabled = drawVisible;
                     Color tint = !downed && flash ? new Color(1f, 0.55f, 0.55f, 1f) : Color.white;
                     if (body.color != tint) body.color = tint;
                     if (downed && visible) presentationDownedGreyFrames++;
@@ -271,11 +299,11 @@ namespace EtgMultiplayer
                     if (metalSkinLast.ContainsKey(key) ? metalSkinLast[key] != peer.remoteMetalSkin
                         : peer.remoteMetalSkin)
                         ApplyRemoteMetalSkin(key, body, peer.remoteMetalSkin);
-                    ApplyRemoteHollowPresentation(state, body, peer.remoteHollow, visible);
+                    ApplyRemoteHollowPresentation(state, body, peer.remoteHollow, drawVisible);
                 }
-                SetRemoteOutlineVisible(peer.assignedSlot, visible);
-                ApplyScarfVisibility(peer.assignedSlot, visible);
-                if (SetRemoteGunVisible(peer, ghost, visible && !downed) && downed)
+                SetRemoteOutlineVisible(peer.assignedSlot, drawVisible);
+                ApplyScarfVisibility(peer.assignedSlot, drawVisible);
+                if (SetRemoteGunVisible(peer, ghost, drawVisible && !downed) && downed)
                     presentationDownedGunHidden++;
             }
             catch (Exception) { }

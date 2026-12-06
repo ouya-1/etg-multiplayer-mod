@@ -59,8 +59,8 @@ public static class CultistPastFfaTests
 
         Run("bullet-coop-past-fallback-gun", () =>
         {
-            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 8, 0, false, new[] { 417 }, new[] { 813 }) == 417, "default Blasphemy 417 in fs_coop");
-            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 8, 0, true, new[] { 417 }, new[] { 813 }) == 813, "alt Blasphemy 813 in fs_coop");
+            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 8, 0, false, new[] { 417 }, new[] { 813 }) == -1, "Bullet starts unarmed in fs_coop");
+            Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 8, 0, true, new[] { 417 }, new[] { 813 }) == -1, "Alt Bullet starts unarmed in fs_coop");
             Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(false, 8, 0, false, new[] { 417 }, new[] { 813 }) == -1, "never outside fs_coop");
             Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 8, 1, false, new[] { 417 }, new[] { 813 }) == -1, "never when gun already present");
             Check(CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(true, 6, 0, false, new[] { 99 }, null) == -1, "never for Guide (6)");
@@ -151,11 +151,11 @@ public static class CultistPastFfaTests
         Run("phase-b-source-wiring-contracts", () =>
         {
             string protocol = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerProtocol.cs"));
-            Check(protocol.Contains("public const int CompatibilityRevision = 391;"), "CompatibilityRevision == 391");
+            Check(protocol.Contains("public const int CompatibilityRevision = 392;"), "CompatibilityRevision == 392");
             Check(protocol.Contains("public const byte Revision = 255;"), "WireProtocol.Revision == 255");
 
             string mod = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerMod.cs"));
-            Check(mod.Contains("public const string PluginVersion = \"0.391."), "PluginVersion in 0.391.x");
+            Check(mod.Contains("public const string PluginVersion = \"0.392."), "PluginVersion in 0.392.x");
 
             string duel = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerCoopPastDuel.cs"));
             Check(duel.Contains("WriteLocalCoopPastArrivalFlags()"), "local arrival flags write");
@@ -163,6 +163,8 @@ public static class CultistPastFfaTests
             Check(duel.Contains("DebrisObject.SRB_Pits") && duel.Contains("ShouldReallyFall"), "custom pit collider safety check");
             Check(duel.Contains("AlignCoopLivesAfterDuelExit"), "align life.deaths & revivedDeaths on exit");
             Check(duel.Contains("WaitCoopPastRewardsThenExitCR"), "3s exit confirmation budget");
+            Check(duel.Contains("float aimAngle = __instance.CurrentAngle;"), "sword arc uses Gun.CurrentAngle");
+            Check(duel.Contains("TriggerRemoteHurtPresentation("), "duel hit triggers remote hurt presentation");
 
             string floors = File.ReadAllText(Path.Combine(repoRoot, "src", "EtgMultiplayerFloors.cs"));
             Check(floors.Contains("FoyerGungeonDoorTriggeredPrefix"), "FoyerGungeonDoor.OnTriggered intercepted");

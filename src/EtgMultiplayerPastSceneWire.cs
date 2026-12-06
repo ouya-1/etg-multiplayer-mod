@@ -31,6 +31,7 @@ namespace EtgMultiplayer
         public const byte PitTiles = 18;
         public const int MaxPitTileDimension = 256;
         public const byte Player = 19;
+        public const byte SequentialTransition = 20;
 
         [Flags]
         public enum ViewFlags
@@ -210,7 +211,7 @@ namespace EtgMultiplayer
                 || BitConverter.ToUInt32(packet, offset) != WireProtocol.Magic) return false;
             byte opcode = packet[offset + 4], kind = packet[offset + 5];
             if ((opcode != Message && opcode != MsgPastSceneControl)
-                || kind < View || kind > Player || opcode != (IsControl(kind) ? MsgPastSceneControl : Message)
+                || kind < View || kind > SequentialTransition || opcode != (IsControl(kind) ? MsgPastSceneControl : Message)
                 || packet[offset + 6] != 0 || packet[offset + 7] != revision
                 || BitConverter.ToUInt32(packet, offset + 8) == 0 || packet[offset + 22] != 0 || packet[offset + 23] != 0) return false;
             int length = BitConverter.ToInt32(packet, offset + 24);
@@ -224,7 +225,7 @@ namespace EtgMultiplayer
         public static bool IsControl(byte kind)
         {
             return kind == Warp || kind == FloorBreak || kind == Outcome || kind == End
-                || kind == Dialogue || kind == World || kind == PitTiles;
+                || kind == Dialogue || kind == World || kind == PitTiles || kind == SequentialTransition;
         }
 
         private static void WriteFloats(BinaryWriter writer, float[] values)
@@ -384,7 +385,7 @@ namespace EtgMultiplayer
                     : kind == Outcome ? 6 : kind == Clockhair ? 8 : kind == Dialogue ? 4 : kind == Label ? 6
                     : kind == Credits ? 8 : kind == End ? 0 : kind == Door ? 2 : kind == Camera ? 21
                     : kind == Rigidbody ? 6 : kind == Fog ? 3 : kind == World ? 2 : kind == Tunnel ? 23
-                    : kind == PitTiles ? 5 : kind == Player ? 5 : 9;
+                    : kind == PitTiles ? 5 : kind == Player ? 5 : kind == SequentialTransition ? 4 : 9;
                 if (frame.Values.Length != expected) return null;
                 if (kind == View && (frame.Values[25] < 0f || frame.Values[25] > 63f
                     || frame.Values[25] != (int)frame.Values[25])) return null;

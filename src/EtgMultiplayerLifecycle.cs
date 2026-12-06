@@ -358,8 +358,8 @@ namespace EtgMultiplayer
             }
             if (plugin.TryAdvanceToNextQueuedPast()) return false;
             plugin.PublishHostVictoryOutcome();
-            plugin.RequestVictorySettlement(nativeVictoryPage: true);
-            return true;
+            plugin.RequestVictorySettlement(2, nativeVictoryPage: false);
+            return false;
         }
 
         public static bool CoopGameOverPrefix()
@@ -516,18 +516,16 @@ namespace EtgMultiplayer
         private bool suppressWipeDeathAnimation;
         private long gameOverRequests, gameOverRequestFailures;
 
-        // Start the shared settlement that runs behind the result UI.  A normal
-        // victory that came from the native book leaves input and pause alone.
-        // The duel result and direct callers keep the custom page.
+        partial void OnCustomVictorySettlementCleanup();
+
+        // Start the shared settlement that runs behind the result UI.  All multiplayer
+        // victories and defeats now render via our custom brass-plum settlement view.
         private void RequestVictorySettlement(byte reason = 2, bool nativeVictoryPage = false)
         {
             if (victorySettlementRequested) return;
             bool settlementStarted = settlementPending || settlementFinalized;
             if (settlementStarted && !nativeVictoryPage) return;
             victorySettlementRequested = true;
-            // reason=3 is the co-op past duel result, which has no native
-            // result book.  Keep its custom page.  A normal victory only hands
-            // the screen to the native book when the Harmony entry opened it.
             bool customPage = reason == 3 || !nativeVictoryPage;
             nativeDeathPageOwnsSettlement = !customPage;
             settlementVisible = customPage;
@@ -540,6 +538,7 @@ namespace EtgMultiplayer
                     GameManager.Instance.PrimaryPlayer.ClearInputOverride(CoopResultsInput);
                 if (customPage)
                 {
+                    OnCustomVictorySettlementCleanup();
                     CaptureSettlementPortraits();
                     CaptureRuntimeWeaponIcons();
                     FreezeLocalRunControls();
@@ -550,8 +549,6 @@ namespace EtgMultiplayer
                 if (!IsClient) BeginSettlement(reason);
                 else
                 {
-                    // The client keeps its native victory page open and waits
-                    // for the host's frozen table in the background.
                     settlementPending = true;
                     LogBoth("Victory page intercepted on client; waiting for host settlement.");
                 }
@@ -570,25 +567,7 @@ namespace EtgMultiplayer
             if (!IsClient || victorySettlementRequested) return;
             ClearPastScene();
             ClearBossDeathView();
-            GameManager.Instance.PauseRaw(true);
-            clientVictoryPageOpening = true;
-            try
-            {
-                AmmonomiconController controller = AmmonomiconController.ForceInstance;
-                if (controller != null) controller.OpenAmmonomicon(true, true);
-                if (controller == null)
-                {
-                    // Without a real book there is nothing to own the screen; fall
-                    // back to the custom table instead of hiding every result.
-                    RequestVictorySettlement();
-                    return;
-                }
-            }
-            finally
-            {
-                clientVictoryPageOpening = false;
-            }
-            RequestVictorySettlement(nativeVictoryPage: true);
+            RequestVictorySettlement(2, nativeVictoryPage: false);
         }
 
         private void RequestCoopGameOver()

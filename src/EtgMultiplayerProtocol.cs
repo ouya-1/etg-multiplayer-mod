@@ -715,7 +715,8 @@ namespace EtgMultiplayer
         // #1570: compatibility 360 converts dropped meta currency (Hegemony Credits) to per-player personal pickups without global removal and blocks ghost/remote-attract interference; wire255 unchanged.
         // #2166: compatibility 390 adds MsgFoyerShortcutSync (0xC5) bidirectional foyer shortcut/Boss Rush elevator state sync; wire byte 255 unchanged.
         // Cultist Past FFA: compatibility 391 upgrades CoopPastDuelWire (0xFB) to 2-4 player FFA aliveMask + dialogue/attack uplinks and adds MsgBossFlagProgress (0xE9) kind 12 directed Cultist past reward + Save ACK; wire byte 255 unchanged.
-        public const int CompatibilityRevision = 391; // Hybrid LAN+Steam transport, unified lobby roster, cross-transport recovery, safe mid-run hot-join, foyer shortcut sync, and 2-4P Cultist Past FFA; wire byte 255 unchanged.
+        // Inter-Past transition & custom victory settlement: compatibility 392 adds PastSceneWire.SequentialTransition (20) synchronized custom transition between queued Pasts; wire byte 255 unchanged.
+        public const int CompatibilityRevision = 392; // Hybrid LAN+Steam transport, unified lobby roster, cross-transport recovery, safe mid-run hot-join, foyer shortcut sync, 2-4P Cultist Past FFA, and custom inter-Past transition; wire byte 255 unchanged.
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

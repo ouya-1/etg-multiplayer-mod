@@ -182,23 +182,11 @@ namespace EtgMultiplayer
             return ordered.ToArray();
         }
 
-        // Spec §7.3: Bullet's finalFightGunIds=[-1] leaves 0 guns in fs_coop; fall back to 417 / 813 ONLY in fs_coop.
+        // Vanilla fs_coop strips every character on arrival so all players pick up the arena weapon symmetrically.
         public static int ResolveBulletCoopPastFallbackGunId(bool isCoopPast, int characterIdentity,
             int currentGunCount, bool usingAlternateStartingGuns, int[] startingGunIds, int[] startingAlternateGunIds)
         {
-            const int BulletIdentity = 8; // PlayableCharacters.Bullet (0=Pilot..6=Guide,7=CoopCultist,8=Bullet)
-            const int BlasphemyDefaultId = 417;
-            const int BlasphemyAltId = 813;
-            if (!isCoopPast || characterIdentity != BulletIdentity || currentGunCount > 0) return -1;
-            if (usingAlternateStartingGuns)
-            {
-                if (startingAlternateGunIds != null && startingAlternateGunIds.Length > 0 && startingAlternateGunIds[0] >= 0)
-                    return startingAlternateGunIds[0];
-                return BlasphemyAltId;
-            }
-            if (startingGunIds != null && startingGunIds.Length > 0 && startingGunIds[0] >= 0)
-                return startingGunIds[0];
-            return BlasphemyDefaultId;
+            return -1;
         }
 
         // Spec §7.5: Evaluate FFA combat batch outcome after applying hits/departures to batch-start alive set.

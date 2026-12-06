@@ -849,12 +849,23 @@ namespace EtgMultiplayer
         private bool clientEndingAnthemPlayed;
         private bool hostEndingWatchdogActive;
 
+        partial void OnSequentialPastCreditsIntercept(ref bool intercepted, ref IEnumerator waitRoutine);
+        partial void OnClientSequentialPastTransitionFrame(PastSceneWire.Frame frame);
+
         public static bool PastSceneCreditsPrefix(ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             if (!plugin.IsClient)
             {
+                bool intercepted = false;
+                IEnumerator waitRoutine = null;
+                plugin.OnSequentialPastCreditsIntercept(ref intercepted, ref waitRoutine);
+                if (intercepted)
+                {
+                    __result = waitRoutine;
+                    return false;
+                }
                 // #12/#13: Stop boss music loop (e.g. Play_MUS_Lich_Transition_01) when
                 // TimeTube credits begin so the ending anthem plays cleanly without being
                 // overwritten, and arm a settlement watchdog for Double Lich / Lich endings.
@@ -917,13 +928,8 @@ namespace EtgMultiplayer
                     && !hostSequentialPastTransitioning && hostSequentialPastQueue.Count == 0)
                 {
                     LogBoth("ENDING-WATCHDOG: forcing victory settlement after Lich/Past credits completed.");
-                    if (AmmonomiconController.Instance != null)
-                        AmmonomiconController.Instance.OpenAmmonomicon(true, true);
-                    else
-                    {
-                        PublishHostVictoryOutcome();
-                        RequestVictorySettlement(nativeVictoryPage: true);
-                    }
+                    PublishHostVictoryOutcome();
+                    RequestVictorySettlement(2, nativeVictoryPage: false);
                 }
             }
             finally
@@ -1592,6 +1598,11 @@ namespace EtgMultiplayer
             {
                 pastSceneReceived++;
                 ApplyPastSceneFrame(frame);
+                return;
+            }
+            if (frame.Kind == PastSceneWire.SequentialTransition)
+            {
+                OnClientSequentialPastTransitionFrame(frame);
                 return;
             }
             if (!pastSceneActive) pastSceneDiscoverAt = 0f;

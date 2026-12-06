@@ -42,6 +42,15 @@ namespace EtgMultiplayer
         private PreArkLoadoutSnapshot preArkLoadoutSnapshot;
         private bool preArkLoadoutClearedByPriorPast;
         private static int cachedPastBulletPickupId = -1;
+        private bool seqPastTransitionVisible;
+        private float seqPastTransitionStartAt;
+        private float seqPastTransitionDuration = 2.4f;
+        private int seqPastTransitionNextSlot = -1;
+        private int seqPastTransitionRemaining;
+        private PlayableCharacters seqPastTransitionNextChar = PlayableCharacters.Pilot;
+        private string seqPastTransitionNextName = "";
+        private string seqPastTransitionNextScene = "";
+        private bool seqPastInputLocked;
 
         private void CapturePreArkLoadoutSnapshot()
         {
@@ -352,28 +361,136 @@ namespace EtgMultiplayer
             return true;
         }
 
+        partial void OnSequentialPastCreditsIntercept(ref bool intercepted, ref IEnumerator waitRoutine)
+        {
+            if (IsClient || !hosting || hostSequentialPastTransitioning || hostSequentialPastQueue.Count == 0)
+                return;
+            bool inEndTimes = pastSceneArk != null
+                || (GameManager.HasInstance && GameManager.Instance != null
+                    && GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES);
+            if (inEndTimes) return;
+            if (bossMusicPlaying)
+            {
+                bossMusicPlaying = false;
+                bossMusicTrack = "";
+                bossMusicVictoryEnding = true;
+                bossMusicStops++;
+                bossMusicNextSendAt = 0f;
+            }
+            if (!TryAdvanceToNextQueuedPast()) return;
+            intercepted = true;
+            waitRoutine = WaitSequentialPastTransitionCR();
+        }
+
+        private IEnumerator WaitSequentialPastTransitionCR()
+        {
+            while (sessionStarted && !IsClient && hostSequentialPastTransitioning)
+                yield return null;
+        }
+
+        partial void OnClientSequentialPastTransitionFrame(PastSceneWire.Frame frame)
+        {
+            ApplyClientSequentialPastTransition(frame);
+        }
+
+        private void ApplyClientSequentialPastTransition(PastSceneWire.Frame frame)
+        {
+            if (frame == null || !IsClient) return;
+            if (!frame.Visible || frame.Values == null || frame.Values.Length < 4)
+            {
+                ClearSequentialPastTransitionOverlay();
+                return;
+            }
+            if (convictEndingReplay != null)
+            {
+                convictEndingReplay = null;
+                clientEndingReplayAborted = true;
+            }
+            if (guideEndingReplay != null)
+            {
+                guideEndingReplay = null;
+                clientEndingReplayAborted = true;
+            }
+            ClearPastScene();
+            ClearBossDeathView();
+            ClearCoopPastDuel();
+            TimeTubeCreditsController.IsTimeTubing = false;
+            if (Pixelator.HasInstance && Pixelator.Instance != null)
+            {
+                Pixelator.Instance.ClearFreezeFrame();
+                Pixelator.Instance.DoFinalNonFadedLayer = false;
+            }
+            int nextSlot = Mathf.RoundToInt(frame.Values[0]);
+            PlayableCharacters nextChar = (PlayableCharacters)Mathf.RoundToInt(frame.Values[1]);
+            int remaining = Mathf.Max(0, Mathf.RoundToInt(frame.Values[2]));
+            float duration = Mathf.Clamp(frame.Values[3], 1.2f, 5f);
+            ShowSequentialPastTransitionOverlay(nextSlot, nextChar, frame.Text ?? "", frame.Source ?? "", remaining, duration);
+        }
+
+        private void ShowSequentialPastTransitionOverlay(int nextSlot, PlayableCharacters nextChar,
+            string nextName, string nextScene, int remaining, float duration)
+        {
+            seqPastTransitionVisible = true;
+            seqPastTransitionStartAt = Time.unscaledTime;
+            seqPastTransitionDuration = duration;
+            seqPastTransitionNextSlot = nextSlot;
+            seqPastTransitionNextChar = nextChar;
+            seqPastTransitionNextName = nextName ?? "";
+            seqPastTransitionNextScene = nextScene ?? "";
+            seqPastTransitionRemaining = remaining;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.PrimaryPlayer != null && !seqPastInputLocked)
+            {
+                gm.PrimaryPlayer.SetInputOverride("seq_past_transition");
+                seqPastInputLocked = true;
+            }
+        }
+
+        private void ClearSequentialPastTransitionOverlay()
+        {
+            seqPastTransitionVisible = false;
+            seqPastTransitionNextSlot = -1;
+            seqPastTransitionRemaining = 0;
+            seqPastTransitionNextName = "";
+            seqPastTransitionNextScene = "";
+            if (seqPastInputLocked)
+            {
+                seqPastInputLocked = false;
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (gm != null && gm.PrimaryPlayer != null)
+                    gm.PrimaryPlayer.ClearInputOverride("seq_past_transition");
+            }
+        }
+
         private IEnumerator AdvanceToNextQueuedPastCR(SequentialPastEntry next)
         {
             try
             {
                 TimeTubeCreditsController.IsTimeTubing = false;
-                if (Pixelator.HasInstance)
+                Shader.SetGlobalFloat("_Tubiness", 0f);
+                if (Pixelator.HasInstance && Pixelator.Instance != null)
                 {
                     Pixelator.Instance.ClearFreezeFrame();
+                    Pixelator.Instance.AdditionalCoreStackRenderPass = null;
                     Pixelator.Instance.DoFinalNonFadedLayer = false;
-                    Pixelator.Instance.LerpToLetterbox(1f, 0.25f);
-                    Pixelator.Instance.FadeToBlack(0.75f);
                 }
-                if (GameUIRoot.HasInstance && GameUIRoot.Instance.notificationController != null)
+                const float duration = 2.4f;
+                ShowSequentialPastTransitionOverlay(next.slot, next.character, next.displayName, next.scene,
+                    hostSequentialPastQueue.Count, duration);
+                PublishPastScene(new PastSceneWire.Frame
                 {
-                    string msg = MenuText("Next teammate's Past: ", "下一位队友的过去：") + next.displayName
-                        + (hostSequentialPastQueue.Count > 0
-                            ? MenuText(" (" + hostSequentialPastQueue.Count + " remaining)", "（剩余 " + hostSequentialPastQueue.Count + " 位）")
-                            : MenuText(" (final)", "（最后一位）"));
-                    try { GameUIRoot.Instance.notificationController.DoCustomNotification(MenuText("Kill The Past", "抹杀过去"), msg, null, -1, UINotificationController.NotificationColor.GOLD); }
-                    catch { }
-                }
-                yield return new WaitForSeconds(0.8f);
+                    Kind = PastSceneWire.SequentialTransition,
+                    Id = 20,
+                    Visible = true,
+                    Source = next.scene ?? "",
+                    Text = next.displayName ?? "",
+                    Values = new[] { (float)next.slot, (float)next.character, (float)hostSequentialPastQueue.Count, duration }
+                }, true);
+
+                float endWait = Time.unscaledTime + 2.0f;
+                while (Time.unscaledTime < endWait && sessionStarted && !IsClient)
+                    yield return null;
+
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 if (gm == null || !sessionStarted || IsClient) yield break;
                 ClearPastScene();
@@ -395,10 +512,96 @@ namespace EtgMultiplayer
             }
         }
 
+        private void DrawSequentialPastTransition()
+        {
+            if (!seqPastTransitionVisible || settlementVisible) return;
+            float elapsed = Mathf.Max(0f, Time.unscaledTime - seqPastTransitionStartAt);
+            if (elapsed > seqPastTransitionDuration + 15f)
+            {
+                ClearSequentialPastTransitionOverlay();
+                return;
+            }
+            float alpha = Mathf.Clamp01(elapsed / 0.25f);
+            float progress = Mathf.Clamp01(elapsed / Mathf.Max(0.5f, seqPastTransitionDuration));
+            float s = PanelLayoutScale(new Vector2(Screen.width, Screen.height));
+            Vector2 o = new Vector2((Screen.width - 1280f * s) / 2f, (Screen.height - 720f * s) / 2f);
+            Color before = GUI.color;
+
+            UiTheme.Fill(new Rect(0f, 0f, Screen.width, Screen.height), UiTheme.WithAlpha(UiTheme.Backdrop, 0.94f * alpha));
+            float line = Mathf.Max(1f, Mathf.Round(2f * s));
+            UiTheme.Fill(new Rect(0f, o.y + 132f * s, Screen.width, line), UiTheme.WithAlpha(UiTheme.Brass, 0.55f * alpha));
+            UiTheme.Fill(new Rect(0f, o.y + 588f * s, Screen.width, line), UiTheme.WithAlpha(UiTheme.Brass, 0.55f * alpha));
+
+            Rect card = new Rect(o.x + 290f * s, o.y + 188f * s, 700f * s, 344f * s);
+            UiTheme.Panel(card, UiTheme.SurfaceRaised, UiTheme.Brass, s);
+
+            Color slotCol = seqPastTransitionNextSlot >= 0 ? SlotColor(seqPastTransitionNextSlot) : (Color)UiTheme.Brass;
+            UiTheme.Fill(new Rect(card.x + 6f * s, card.y + 6f * s, card.width - 12f * s, 4f * s), slotCol);
+
+            UiTheme.ShadowedLabel(
+                new Rect(card.x + 28f * s, card.y + 24f * s, card.width - 56f * s, 38f * s),
+                MenuText("PAST KILLED  ·  NEXT TEAMMATE", "过去已改写  ·  前往下一位队友的过去"),
+                Mathf.Max(12, Mathf.RoundToInt(24f * s)), UiTheme.BrassBright, TextAnchor.MiddleCenter, true, s);
+
+            Rect portraitFrame = new Rect(card.x + 42f * s, card.y + 92f * s, 128f * s, 128f * s);
+            UiTheme.Fill(portraitFrame, UiTheme.Backdrop);
+            UiTheme.Frame(portraitFrame, slotCol, Mathf.Max(2f, Mathf.Round(2f * s)));
+            Texture portraitTex;
+            if (WikiSettlementPortraits.TryGet((byte)seqPastTransitionNextChar, out portraitTex) && portraitTex != null)
+            {
+                GUI.color = new Color(1f, 1f, 1f, alpha);
+                GUI.DrawTextureWithTexCoords(
+                    new Rect(portraitFrame.x + 4f * s, portraitFrame.y + 4f * s, 120f * s, 120f * s),
+                    portraitTex, new Rect(0f, 0f, 1f, 1f), true);
+                GUI.color = before;
+            }
+            else
+            {
+                UiTheme.Label(portraitFrame,
+                    seqPastTransitionNextSlot >= 0 ? "P" + (seqPastTransitionNextSlot + 1) : "?",
+                    Mathf.Max(14, Mathf.RoundToInt(32f * s)), UiTheme.Ink, TextAnchor.MiddleCenter, true);
+            }
+
+            if (seqPastTransitionNextSlot >= 0)
+            {
+                UiTheme.Chip(new Rect(card.x + 194f * s, card.y + 98f * s, 46f * s, 24f * s),
+                    "P" + (seqPastTransitionNextSlot + 1),
+                    Mathf.Max(10, Mathf.RoundToInt(14f * s)), slotCol, UiTheme.Backdrop);
+            }
+            string charTitle = !string.IsNullOrEmpty(seqPastTransitionNextName)
+                ? seqPastTransitionNextName : ShortNameOf((byte)seqPastTransitionNextChar);
+            UiTheme.Label(new Rect(card.x + 252f * s, card.y + 92f * s, card.width - 280f * s, 36f * s),
+                charTitle, Mathf.Max(12, Mathf.RoundToInt(26f * s)), UiTheme.Ink, TextAnchor.MiddleLeft, true);
+
+            string queueNote = seqPastTransitionRemaining > 0
+                ? MenuText(seqPastTransitionRemaining + " other teammate Past(s) queued after this",
+                    "之后还有 " + seqPastTransitionRemaining + " 位队友的过去")
+                : MenuText("Final Past in queue", "队列中的最后一位过去");
+            UiTheme.Label(new Rect(card.x + 194f * s, card.y + 142f * s, card.width - 224f * s, 28f * s),
+                queueNote, Mathf.Max(10, Mathf.RoundToInt(16f * s)), UiTheme.Muted, TextAnchor.MiddleLeft, false);
+
+            UiTheme.Label(new Rect(card.x + 194f * s, card.y + 178f * s, card.width - 224f * s, 24f * s),
+                MenuText("Entering: ", "即将进入：") + seqPastTransitionNextScene,
+                Mathf.Max(10, Mathf.RoundToInt(14f * s)), UiTheme.Faint, TextAnchor.MiddleLeft, false);
+
+            Rect barBg = new Rect(card.x + 42f * s, card.y + 264f * s, card.width - 84f * s, 14f * s);
+            UiTheme.Fill(barBg, UiTheme.Backdrop);
+            UiTheme.Frame(barBg, UiTheme.Border, Mathf.Max(1f, Mathf.Round(s)));
+            UiTheme.Fill(new Rect(barBg.x + 2f * s, barBg.y + 2f * s,
+                Mathf.Max(0f, (barBg.width - 4f * s) * progress), barBg.height - 4f * s), UiTheme.Brass);
+
+            UiTheme.Label(new Rect(card.x + 42f * s, card.y + 290f * s, card.width - 84f * s, 24f * s),
+                MenuText("Loading next Past...", "正在切换至下一段过去..."),
+                Mathf.Max(10, Mathf.RoundToInt(14f * s)), UiTheme.Muted, TextAnchor.MiddleCenter, false);
+
+            GUI.color = before;
+        }
+
         private void ResetSequentialPastQueue()
         {
             hostSequentialPastQueue.Clear();
             hostSequentialPastTransitioning = false;
+            ClearSequentialPastTransitionOverlay();
             preArkLoadoutSnapshot = null;
             preArkLoadoutClearedByPriorPast = false;
             cachedParadoxInfiniteStarterGunId = -1;

@@ -123,6 +123,17 @@ public static class PastSceneWireTests
         Check(ordered.Accept(PastSceneWire.Encode(earlier, WireProtocol.Revision)[0]) == null, "old sequence");
         ordered.Clear();
         Check(ordered.Accept(PastSceneWire.Encode(earlier, WireProtocol.Revision)[0]) != null, "reset sequence");
+        PastSceneWire.Frame seqTrans = Frame(PastSceneWire.SequentialTransition, 20);
+        seqTrans.Visible = true;
+        seqTrans.Source = "fs_pilot";
+        seqTrans.Text = "Pilot";
+        seqTrans.Values = new[] { 1f, 0f, 2f, 2.4f };
+        Check(PastSceneWire.IsControl(PastSceneWire.SequentialTransition), "SequentialTransition is control frame");
+        PastSceneWire.Frame seqOut = Complete(seqTrans);
+        Check(seqOut != null && seqOut.Kind == PastSceneWire.SequentialTransition && seqOut.Visible
+            && seqOut.Source == "fs_pilot" && seqOut.Text == "Pilot"
+            && seqOut.Values.Length == 4 && seqOut.Values[0] == 1f && seqOut.Values[2] == 2f,
+            "SequentialTransition roundtrip");
         Console.WriteLine("PastSceneWireTests PASS " + checks);
     }
 }
