@@ -588,48 +588,9 @@ namespace EtgMultiplayer
                 else
                     player.healthHaver.FullHeal();
             }
-            if (player.inventory == null) return;
-            // Spec §7.3: Bullet finalFightGunIds=[-1] leaves 0 guns in fs_coop; fall back to 417 / 813.
-            int bulletGunId = CoopPastDuelRules.ResolveBulletCoopPastFallbackGunId(
-                inCoopPast,
-                (int)player.characterIdentity,
-                player.inventory.AllGuns != null ? player.inventory.AllGuns.Count : 0,
-                player.UsingAlternateStartingGuns,
-                player.startingGunIds != null ? player.startingGunIds.ToArray() : null,
-                player.startingAlternateGunIds != null ? player.startingAlternateGunIds.ToArray() : null);
-            if (bulletGunId >= 0)
-            {
-                Gun sword = PickupObjectDatabase.GetById(bulletGunId) as Gun;
-                if (sword != null)
-                {
-                    EncounterTrackable.SuppressNextNotification = true;
-                    player.inventory.AddGunToInventory(sword, true);
-                    EncounterTrackable.SuppressNextNotification = false;
-                }
-            }
-            // Spec §7.3: Paradox keeps rolled quality gun and regains this run's rolled infinite starter sidearm.
-            if (player.characterIdentity == PlayableCharacters.Eevee && cachedParadoxInfiniteStarterGunId >= 0)
-            {
-                bool hasInfinite = false;
-                if (player.inventory.AllGuns != null)
-                {
-                    for (int i = 0; i < player.inventory.AllGuns.Count; i++)
-                    {
-                        Gun g = player.inventory.AllGuns[i];
-                        if (g != null && g.InfiniteAmmo) { hasInfinite = true; break; }
-                    }
-                }
-                if (!hasInfinite)
-                {
-                    Gun sidearm = PickupObjectDatabase.GetById(cachedParadoxInfiniteStarterGunId) as Gun;
-                    if (sidearm != null)
-                    {
-                        EncounterTrackable.SuppressNextNotification = true;
-                        player.inventory.AddGunToInventory(sidearm, player.inventory.AllGuns == null || player.inventory.AllGuns.Count == 0);
-                        EncounterTrackable.SuppressNextNotification = false;
-                    }
-                }
-            }
+            // Vanilla fs_coop sets StripPlayerOnArrival = true for every character so all players
+            // start unarmed and pick up the arena weapon symmetrically. Do not re-grant Bullet's
+            // Blasphemy or Paradox's starter sidearm here.
         }
 
         public static void ArkResetPlayersPrefix(bool isGunslingerPast)
@@ -1848,6 +1809,7 @@ namespace EtgMultiplayer
                 if (hostFloorLoading && NativeFloorReady(currentFloorDescriptor))
                 {
                     hostFloorLoading = false;
+                    ClearSequentialPastTransitionOverlay();
                     LogBoth("Host world ready: " + currentFloorDescriptor.generation + " " + currentFloorDescriptor.scene);
                     LogHostFloorTiming();
                 }

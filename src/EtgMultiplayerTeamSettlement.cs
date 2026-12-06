@@ -76,6 +76,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < view.rows.Count; i++)
                 if (TeamSettlementParticipant(view.rows[i])) count++;
             count = Mathf.Max(1, count);
+            PrepareSettlementItemIcons();
             ComputeSettlementBest(view, count);
             const float gap = 20f;
             float cardW = Mathf.Min(300f, (1208f - (count - 1) * gap) / count);
@@ -162,34 +163,36 @@ namespace EtgMultiplayer
                     UiTheme.CrimsonDeep, UiTheme.Ink);
 
             // 头像：暗底 + 槽位色描边，离线时整体压暗。
-            Rect frame = SettlementRect(o, s, x + (w - 112) / 2, y + 44, 112, 112);
+            Rect frame = SettlementRect(o, s, x + (w - 92) / 2, y + 40, 92, 92);
             UiTheme.Fill(frame, UiTheme.Backdrop);
             UiTheme.Frame(frame, UiTheme.WithAlpha(slot, offline ? 0.4f : 0.85f), Mathf.Round(2f * s));
-            DrawCardPortrait(row, SettlementRect(o, s, x + (w - 112) / 2 + 4, y + 48, 104, 104));
+            DrawCardPortrait(row, SettlementRect(o, s, x + (w - 92) / 2 + 4, y + 44, 84, 84));
             if (offline) UiTheme.Fill(frame, UiTheme.WithAlpha(UiTheme.Backdrop, 0.45f));
 
-            UiTheme.Label(SettlementRect(o, s, x + 12, y + 164, w - 24, 28), row.label, SettlementPx(20, s),
+            UiTheme.Label(SettlementRect(o, s, x + 12, y + 138, w - 24, 26), row.label, SettlementPx(19, s),
                 offline ? UiTheme.Muted : self ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleCenter, true);
             PlayerRunStats stats = RowStatsOf(row);
             string character = stats == null || stats.character == 255 ? "" : ShortNameOf((byte)stats.character);
-            UiTheme.Label(SettlementRect(o, s, x + 12, y + 192, w - 24, 20),
+            UiTheme.Label(SettlementRect(o, s, x + 12, y + 164, w - 24, 18),
                 character.Length > 0 ? character + "  ·  " + row.badge : row.badge,
                 SettlementPx(13, s), UiTheme.Muted, TextAnchor.MiddleCenter, false);
-            UiTheme.Fill(SettlementRect(o, s, x + 16, y + 220, w - 32, 1), UiTheme.Line);
+            UiTheme.Fill(SettlementRect(o, s, x + 16, y + 188, w - 32, 1), UiTheme.Line);
 
             float inner = w - 36;
             for (int n = 0; n < row.statLabels.Count && n < 6; n++)
             {
-                float ry = y + 228 + n * 34;
-                if (n % 2 == 1) UiTheme.Fill(SettlementRect(o, s, x + 8, ry, w - 16, 34), UiTheme.WithAlpha(UiTheme.Backdrop, 0.35f));
+                float ry = y + 194 + n * 30;
+                if (n % 2 == 1) UiTheme.Fill(SettlementRect(o, s, x + 8, ry, w - 16, 30), UiTheme.WithAlpha(UiTheme.Backdrop, 0.35f));
                 bool best = n < row.statNumbers.Count && !double.IsNaN(settlementBest[n])
                     && !double.IsNaN(row.statNumbers[n]) && row.statNumbers[n] >= settlementBest[n];
-                if (best) UiTheme.Fill(SettlementRect(o, s, x + 8, ry + 8, 3, 18), UiTheme.Brass);
-                UiTheme.Label(SettlementRect(o, s, x + 18, ry, inner * 0.6f, 34), row.statLabels[n],
-                    SettlementPx(14, s), UiTheme.Muted, TextAnchor.MiddleLeft, false);
-                UiTheme.Label(SettlementRect(o, s, x + 18 + inner * 0.4f, ry, inner * 0.6f, 34), row.statValues[n],
-                    SettlementPx(18, s), best ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleRight, true);
+                if (best) UiTheme.Fill(SettlementRect(o, s, x + 8, ry + 7, 3, 16), UiTheme.Brass);
+                UiTheme.Label(SettlementRect(o, s, x + 18, ry, inner * 0.6f, 30), row.statLabels[n],
+                    SettlementPx(13, s), UiTheme.Muted, TextAnchor.MiddleLeft, false);
+                UiTheme.Label(SettlementRect(o, s, x + 18 + inner * 0.4f, ry, inner * 0.6f, 30), row.statValues[n],
+                    SettlementPx(17, s), best ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleRight, true);
             }
+
+            DrawSettlementCardItems(row, x + 12, y + 380, w - 24, 48, s, o);
 
             string foot;
             if (row.hasResources)
@@ -204,6 +207,69 @@ namespace EtgMultiplayer
             else foot = MenuText("Active ", "参战 ") + row.participation;
             UiTheme.Label(SettlementRect(o, s, x + 12, y + h - 30, w - 24, 22), foot.Trim(), SettlementPx(12, s),
                 UiTheme.Faint, TextAnchor.MiddleCenter, false);
+        }
+
+        private void DrawSettlementCardItems(SettlementViewRow row, float x, float y, float w, float h,
+            float s, Vector2 o)
+        {
+            Rect box = SettlementRect(o, s, x, y, w, h);
+            UiTheme.Fill(box, UiTheme.WithAlpha(UiTheme.Backdrop, 0.55f));
+            UiTheme.Frame(box, UiTheme.Line, Mathf.Max(1f, Mathf.Round(s)));
+            if (row == null || row.items == null || row.items.Count == 0)
+            {
+                UiTheme.Label(box, MenuText("No gear recorded", "无装备记录"), SettlementPx(11, s),
+                    UiTheme.Faint, TextAnchor.MiddleCenter, false);
+                return;
+            }
+            const float cellSize = 28f;
+            const float gap = 4f;
+            int maxIcons = Mathf.Max(1, Mathf.FloorToInt((w - 12f + gap) / (cellSize + gap)));
+            bool overflow = row.items.Count > maxIcons;
+            int shown = overflow ? Mathf.Max(1, maxIcons - 1) : row.items.Count;
+            int slotsToDraw = shown + (overflow ? 1 : 0);
+            float totalW = slotsToDraw * cellSize + Mathf.Max(0, slotsToDraw - 1) * gap;
+            float startX = x + (w - totalW) * 0.5f;
+            float iconY = y + (h - cellSize) * 0.5f;
+            Color before = GUI.color;
+            for (int i = 0; i < shown; i++)
+            {
+                int pickupId = row.items[i];
+                Rect cellRect = SettlementRect(o, s, startX + i * (cellSize + gap), iconY, cellSize, cellSize);
+                UiTheme.Fill(cellRect, UiTheme.Surface);
+                UiTheme.Frame(cellRect, UiTheme.WithAlpha(UiTheme.Border, 0.7f), Mathf.Max(1f, Mathf.Round(s)));
+                SettlementIcon icon;
+                if (!settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon) || icon == null || icon.texture == null)
+                    settlementIcons.TryGetValue(pickupId, out icon);
+                if (icon != null && icon.texture != null)
+                {
+                    Rect innerRect = new Rect(cellRect.x + 2f * s, cellRect.y + 2f * s,
+                        cellRect.width - 4f * s, cellRect.height - 4f * s);
+                    float aspect = icon.aspect > 0.01f ? icon.aspect : 1f;
+                    if (aspect > 1f)
+                    {
+                        float nh = innerRect.height / aspect;
+                        innerRect.y += (innerRect.height - nh) * 0.5f;
+                        innerRect.height = nh;
+                    }
+                    else if (aspect < 1f)
+                    {
+                        float nw = innerRect.width * aspect;
+                        innerRect.x += (innerRect.width - nw) * 0.5f;
+                        innerRect.width = nw;
+                    }
+                    GUI.color = Color.white;
+                    try { GUI.DrawTextureWithTexCoords(innerRect, icon.texture, icon.uv, true); }
+                    catch (System.Exception) { }
+                    GUI.color = before;
+                }
+            }
+            if (overflow)
+            {
+                Rect moreRect = SettlementRect(o, s, startX + shown * (cellSize + gap), iconY, cellSize, cellSize);
+                UiTheme.Chip(moreRect, "+" + (row.items.Count - shown), SettlementPx(11, s),
+                    UiTheme.BrassDeep, UiTheme.BrassBright);
+            }
+            GUI.color = before;
         }
     }
 }

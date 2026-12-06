@@ -21,12 +21,9 @@ namespace EtgMultiplayer
         private float ghostSavedShaderFlag;
         private float localGhostSpeed;
 
-        public static void GhostDownSpeedPrefix(HealthHaver __instance)
+        private static float ComputeLocalGhostSpeed(PlayerController player)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (plugin == null || !plugin.OwnsCoopPlayerDeath(player) || plugin.localDowned
-                || player.healthHaver != __instance) return;
+            if (player == null || player.stats == null) return 7f * GhostMovementMultiplier;
             float speed = player.stats.MovementSpeed;
             if (!player.IsInCombat && GameManager.Options.IncreaseSpeedOutOfCombat)
             {
@@ -41,9 +38,21 @@ namespace EtgMultiplayer
             }
             Vector2 voluntary = Vector2.right * speed;
             Vector2 involuntary = Vector2.zero;
-            GameActor.MovementModifier modifiers = (GameActor.MovementModifier)GhostMovementModifiersField.GetValue(player);
+            GameActor.MovementModifier modifiers = GhostMovementModifiersField != null
+                ? (GameActor.MovementModifier)GhostMovementModifiersField.GetValue(player) : null;
             if (modifiers != null) modifiers(ref voluntary, ref involuntary);
-            plugin.localGhostSpeed = voluntary.magnitude * GhostMovementMultiplier;
+            float magnitude = voluntary.magnitude;
+            if (magnitude <= 0.01f) magnitude = Mathf.Max(speed, 7f);
+            return magnitude * GhostMovementMultiplier;
+        }
+
+        public static void GhostDownSpeedPrefix(HealthHaver __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin == null || !plugin.OwnsCoopPlayerDeath(player) || plugin.localDowned
+                || player.healthHaver != __instance) return;
+            plugin.localGhostSpeed = ComputeLocalGhostSpeed(player);
         }
 
         public static bool GhostMovementPrefix(GameActor __instance, ref Vector2 __result)

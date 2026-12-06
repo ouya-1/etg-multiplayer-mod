@@ -327,6 +327,29 @@ namespace EtgMultiplayer
             Check("host.departed-binding-rejected", !Known(host, 1, 11));
         }
 
+        private static void NonHostLeaveResetsAndIgnoresSlot0Retirement()
+        {
+            EtgMultiplayerPlugin host = Host();
+            EtgMultiplayerPlugin client = Client(host);
+            client.mySlot = 3;
+            client.participantId = Person(3);
+            client.localOriginBinding = 31;
+            Roster(host, client);
+            client.HandleIdentityAnnouncement(host.BuildIdentityPacket(0, 5, Person(0)), client.manualPeer);
+            Check("leave-reset.initial-host", Known(client, 0, 10));
+
+            // Simulate leaving session back to Listening state (not hosting, not IsClient):
+            // an expired stray slot-0 packet must NOT retire slot 0, and ResetIdentityAnnouncements
+            // must wipe retiredIdentityBindings so rejoining the same wireSessionId admits host again.
+            client.hosting = false;
+            client.ClearManualPeer();
+            client.RetireRemoteIdentity(0, null);
+            Check("leave-reset.nonhost-slot0-not-retired", client.retiredIdentityBindings[0] == 0);
+            client.retiredIdentityBindings[0] = 10;
+            client.ResetIdentityAnnouncements();
+            Check("leave-reset.reset-clears-retired", client.retiredIdentityBindings[0] == 0 && client.identityAnnouncementWire == Guid.Empty);
+        }
+
         public static int Main()
         {
             try
@@ -335,6 +358,7 @@ namespace EtgMultiplayer
                 Reconnect(true);
                 HostDeparture();
                 CustomAppearanceIdentity();
+                NonHostLeaveResetsAndIgnoresSlot0Retirement();
             }
             catch (Exception error)
             {

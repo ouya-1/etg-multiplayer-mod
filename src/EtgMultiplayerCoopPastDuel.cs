@@ -130,6 +130,8 @@ namespace EtgMultiplayer
         private float coopPastDuelLastAdvancePressAt = -10f;
         private uint coopPastDuelLocalAttackSeq;
         private uint coopPastDuelLocalSyntheticShotId = 0x80000000u;
+        private object duelLastSwordSlashToken;
+        private uint duelLastSwordSlashShotId;
 
         // Terminal-candidate hard window (Spec §7.5: 300-500ms, never extended by new packets).
         private bool coopPastDuelTerminalCandidateActive;
@@ -290,6 +292,8 @@ namespace EtgMultiplayer
             duelBatchHits.Clear();
             duelBeamLastStepAt.Clear();
             duelBeamStepCounter.Clear();
+            duelLastSwordSlashToken = null;
+            duelLastSwordSlashShotId = 0u;
             duelLockedParticipants.Clear();
             duelAssignedSpawns.Clear();
 
@@ -351,6 +355,8 @@ namespace EtgMultiplayer
             duelBatchHits.Clear();
             duelBeamLastStepAt.Clear();
             duelBeamStepCounter.Clear();
+            duelLastSwordSlashToken = null;
+            duelLastSwordSlashShotId = 0u;
             duelBlankerSlots.Clear();
             duelLockedParticipants.Clear();
             duelAssignedSpawns.Clear();
@@ -762,6 +768,8 @@ namespace EtgMultiplayer
             duelBatchHits.Clear();
             duelBeamLastStepAt.Clear();
             duelBeamStepCounter.Clear();
+            duelLastSwordSlashToken = null;
+            duelLastSwordSlashShotId = 0u;
 
             int localSlot = CoopPastLocalSlot();
             bool localAlive = CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, localSlot);
@@ -1039,6 +1047,8 @@ namespace EtgMultiplayer
             if (pkt != null) BroadcastWorldPacket(pkt);
             if (hit.Target == 0)
                 ApplyLocalDuelDamage(hit.Damage, hit.Direction, (CoreDamageTypes)hit.DamageTypes);
+            else
+                TriggerRemoteHurtPresentation(hit.Target);
         }
 
         private void ApplyLocalDuelDamage(float damage, Vector2 direction, CoreDamageTypes damageTypes)
@@ -1321,7 +1331,7 @@ namespace EtgMultiplayer
 
         // Sword melee PvP (Blasphemy / Casey) via Gun.DealDamageToEnemiesInArc postfix.
         public static void CoopPastDuelSwordArcPostfix(Gun __instance, Vector2 arcOrigin, float arcAngle,
-            float arcRadius, float overrideDamage)
+            float arcRadius, float overrideDamage, List<SpeculativeRigidbody> alreadyHit)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.CoopPastDuelFighting() || __instance == null) return;
@@ -1330,9 +1340,22 @@ namespace EtgMultiplayer
             int localSlot = plugin.CoopPastLocalSlot();
             if (!CoopPastDuelRules.IsSlotInMask(plugin.coopPastDuelAliveMask, localSlot)) return;
 
-            uint slashShotId = ++plugin.coopPastDuelLocalSyntheticShotId;
+            uint slashShotId;
+            if (alreadyHit != null && object.ReferenceEquals(alreadyHit, plugin.duelLastSwordSlashToken)
+                && plugin.duelLastSwordSlashShotId != 0u)
+            {
+                slashShotId = plugin.duelLastSwordSlashShotId;
+            }
+            else
+            {
+                slashShotId = ++plugin.coopPastDuelLocalSyntheticShotId;
+                plugin.duelLastSwordSlashToken = alreadyHit;
+                plugin.duelLastSwordSlashShotId = slashShotId;
+            }
             float dmg = overrideDamage > 0f ? overrideDamage : 0.5f;
             float radiusSq = (arcRadius + CoopPastDuelHitboxHalfWidth) * (arcRadius + CoopPastDuelHitboxHalfWidth);
+            float halfAngle = Mathf.Max(arcAngle, 65f);
+            float aimAngle = __instance.CurrentAngle;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 if (slot == localSlot || !CoopPastDuelRules.IsSlotInMask(plugin.coopPastDuelAliveMask, slot)) continue;
@@ -1341,7 +1364,7 @@ namespace EtgMultiplayer
                 Vector2 delta = targetPos - arcOrigin;
                 if (delta.sqrMagnitude > radiusSq) continue;
                 float angleToTarget = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
-                if (Mathf.Abs(Mathf.DeltaAngle(arcAngle, angleToTarget)) > 65f) continue;
+                if (Mathf.Abs(Mathf.DeltaAngle(aimAngle, angleToTarget)) > halfAngle) continue;
 
                 DuelPendingHit hit = new DuelPendingHit
                 {
@@ -1640,7 +1663,7 @@ namespace EtgMultiplayer
             BroadcastHostCoopPastDuelState(true);
             ReleaseCoopPastDuelCamera();
             AlignCoopLivesAfterDuelExit();
-            BeginSettlement(3);
+            RequestVictorySettlement(3, nativeVictoryPage: false);
         }
 
         private IEnumerator WaitCoopPastRewardsThenExitCR(bool toFoyer)
@@ -1746,6 +1769,8 @@ namespace EtgMultiplayer
             {
                 if (pkt.Target == mySlot)
                     ApplyLocalDuelDamage(pkt.Damage, new Vector2(pkt.DirectionX, pkt.DirectionY), (CoreDamageTypes)pkt.DamageTypes);
+                else
+                    TriggerRemoteHurtPresentation(pkt.Target);
                 return;
             }
 

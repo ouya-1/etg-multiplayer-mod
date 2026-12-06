@@ -132,7 +132,8 @@ namespace EtgMultiplayer
         // 0.391.0 = 异教徒选角与过去 2-4 人同场混战版（compat 391 / wire 255 不变）。
         // 0.391.1 = 修复中途加入前厅 ForceNoGun 延迟重锁导致无武器/切枪卡死，并将中途加入补偿武器改为直接发放到玩家身上（compat 391 / wire 255 不变）。
         // 0.391.2 = 修复隐藏房客机拾取残留、客机方向键宝箱掉落物消失与清房宝箱电钻卡房（compat 391 / wire 255 不变）。
-        public const string PluginVersion = "0.391.2";
+        // 0.392.0 = 修复中途加入重连身份锁死、Boss战幽灵位置/移动/尸体避让奖励、全补偿直发、异教徒过去空手开局与近战弧/受击动画、过去间自定义短过场与全结局自绘结算（compat 392 / wire 255 不变）。
+        public const string PluginVersion = "0.392.0";
         private const byte MsgFoyerShortcutSync = 0xC5;
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -2883,6 +2884,7 @@ namespace EtgMultiplayer
 
         partial void OnClientFloorNativeReady(GameManager gm)
         {
+            ClearSequentialPastTransitionOverlay();
             if (gm == null || gm.IsFoyer || gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER)
                 return;
             int lateUnlocked = UnlockDepartedFoyerGuns(gm, true);
@@ -7538,7 +7540,9 @@ namespace EtgMultiplayer
                 }
                 else
                 {
+                    bool hurtFlashing = !downed && Time.unscaledTime < presentation.hurtFlashUntil;
                     Color want = downed ? Color.clear
+                        : hurtFlashing ? new Color(1f, 1f, 1f, 0.85f)
                         : p.hasRemoteOverrideColor ? p.remoteOverrideColor : new Color(1f, 1f, 1f, 0f);
                     if (material.GetColor(RemoteOverrideColorId) != want) material.SetColor(RemoteOverrideColorId, want);
                     remoteOverrideColorApplied++;
@@ -9717,8 +9721,11 @@ namespace EtgMultiplayer
             ResetCombatSession();
             ClearEnemies();
             ResetFloorDescriptors();
+            ResetSequentialPastQueue();
             ClearPeerState();
             ClearManualPeer();
+            wireSessionId = Guid.Empty;
+            ResetIdentityAnnouncements();
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
@@ -10562,6 +10569,7 @@ namespace EtgMultiplayer
             DrawLobbyLoadNotice();
             DrawClientFloorWaitNotice();   // #243：客机等待主机加载楼层的提示（实现见 src/EtgMultiplayerFloors.cs）
             DrawLayoutNotice();
+            DrawSequentialPastTransition();
             DrawSettlement();
             DrawRecoveryNotice();
             DrawHostCheckpointNotice();

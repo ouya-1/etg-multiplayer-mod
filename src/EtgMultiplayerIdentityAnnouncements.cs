@@ -24,6 +24,17 @@ namespace EtgMultiplayer
         private byte identityRosterMask;
         private object identityRosterLease;
 
+        private void ResetIdentityAnnouncements()
+        {
+            identityAnnouncementWire = Guid.Empty;
+            Array.Clear(identityAnnouncements, 0, identityAnnouncements.Length);
+            Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
+            identityAnnouncementSequence = 0;
+            identityRosterMask = 0;
+            identityRosterLease = null;
+            hasRosterRevision = false;
+        }
+
         private bool EnsureIdentityAnnouncementNamespace()
         {
             if (wireSessionId == Guid.Empty) return false;
@@ -104,7 +115,8 @@ namespace EtgMultiplayer
 
         private void RetireRemoteIdentity(int slot, Peer expected)
         {
-            if (slot < 0 || slot > MaxPeers || identityAnnouncementWire != wireSessionId) return;
+            if ((!hosting && !IsClient) || slot < 0 || slot > MaxPeers || identityAnnouncementWire != wireSessionId) return;
+            if (!hosting && slot == 0 && expected == null) return;
             if (IsClient && !peers.ContainsKey(manualPeer)) return;
             IdentityAnnouncementCursor cursor = identityAnnouncements[slot];
             if (cursor == null || (expected != null && !object.ReferenceEquals(cursor.player, expected))) return;

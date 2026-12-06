@@ -1178,10 +1178,13 @@ namespace EtgMultiplayer
             else
             {
                 if (reason != "removed") CloseHostPeer(handle, reason);
-                RemoveRemotePlayer(old.assignedSlot);
-                lobbyNames.Remove(old.assignedSlot);
-                if (!sessionStarted && old.participantId != Guid.Empty) participants.Remove(old.participantId);
-                rosterRevision++;
+                if (hosting)
+                {
+                    if (old.assignedSlot > 0) RemoveRemotePlayer(old.assignedSlot);
+                    lobbyNames.Remove(old.assignedSlot);
+                    if (!sessionStarted && old.participantId != Guid.Empty) participants.Remove(old.participantId);
+                    rosterRevision++;
+                }
             }
             // 第 16 轮（会话丢失定性，纯读数）：超时这条路径必须先把现场固定下来再清理——
             // 清理会把 `peers` 里的记录摘掉，之后任何"它最后发来的是什么/我们还在不在发"都无从查起。

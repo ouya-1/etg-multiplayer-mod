@@ -90,9 +90,15 @@ Assert-Pattern 'EtgMultiplayerFloors' 'CheckClientPlayerReadyForFloorLoad\(' 'Ti
 Assert-Pattern 'EtgMultiplayerFloors' 'OnClientFloorNativeReady\(' 'TickExplicitFloor invokes post-load gun unlock hook at FLOOR-NATIVE-READY'
 Assert-Pattern 'EtgMultiplayerPickups' 'private bool CommitDirectHostPickup\(' 'CommitDirectHostPickup grants directly via MsgPickupRemove'
 Assert-Pattern 'EtgMultiplayerMidRunJoin' 'CommitDirectHostPickup\(gunPrefab' 'GrantMidRunFloorCatchUp grants catch-up guns directly onto joiner'
+Assert-Pattern 'EtgMultiplayerMidRunJoin' 'CommitDirectHostPickup\(passivePrefab' 'GrantMidRunFloorCatchUp grants catch-up passives directly onto joiner'
+Assert-Pattern 'EtgMultiplayerMidRunJoin' 'CommitDirectHostPickup\(keyPrefab' 'GrantMidRunFloorCatchUp grants catch-up keys directly onto joiner'
+Assert-Pattern 'EtgMultiplayerMidRunJoin' 'SelectMidRunGhostWaitAnchor' 'SelectMidRunGhostWaitAnchor chooses safe boss-room corpse/ghost position'
+Assert-Pattern 'EtgMultiplayerMidRunJoin' 'Vector2\.Distance\(candidatePos,\s*rewardCenter\)\s*>=\s*5\.0f' 'Boss-room anchor avoids reward pedestal center'
+Assert-Pattern 'EtgMultiplayerMidRunJoin' 'bool\s+bossActive\s*=\s*bossRoom\s*&&\s*\(sealedRoom\s*\|\|\s*activeEnemies\)' 'Cleared boss rooms do not block auto-revive'
+Assert-Pattern 'EtgMultiplayerMidRunJoin' 'localGhostSpeed\s*=\s*ComputeLocalGhostSpeed\(player\)' 'Ghost-wait initializes localGhostSpeed for movement'
 $midRunText = Read-Product 'EtgMultiplayerMidRunJoin'
 $script:checks++
-if ($midRunText -match 'LootEngine\.SpawnItem\(\s*gunObj') { throw 'CONTRACT FAILED (EtgMultiplayerMidRunJoin): catch-up guns must not spawn on ground' }
+if ($midRunText -match 'LootEngine\.SpawnItem|LootEngine\.SpawnCurrency') { throw 'CONTRACT FAILED (EtgMultiplayerMidRunJoin): catch-up rewards must not spawn on ground' }
 
 Write-Host "HYBRID_AND_MIDRUN_CONTRACTS checks=$checks failures=0"
 exit 0

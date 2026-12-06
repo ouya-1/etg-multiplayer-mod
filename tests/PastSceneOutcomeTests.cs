@@ -314,12 +314,12 @@ namespace EtgMultiplayer
                 "wire Outcome waits before clearing local ending controls");
             Time.unscaledTime = 25f;
             client.TickTerminalCoordination();
-            Check(client.victoryRequests == 1 && AmmonomiconController.opens == 1 && !manager.MainCameraController.ManualControl
+            Check(client.victoryRequests == 1 && AmmonomiconController.opens == 0 && !manager.MainCameraController.ManualControl
                 && manager.MainCameraController.TrackingStarts == 1 && player.input.SetEquals(new[] { "unrelated" })
-                && secondary.input.Count == 0, "wire Outcome deadline releases cameras and both players before fallback");
+                && secondary.input.Count == 0, "wire Outcome deadline releases cameras and both players before custom settlement");
             client.Receive(host.published.ToArray());
             client.TickTerminalCoordination();
-            Check(client.victoryRequests == 1 && AmmonomiconController.opens == 1, "wire Outcome fallback stays single-shot");
+            Check(client.victoryRequests == 1 && AmmonomiconController.opens == 0, "wire Outcome fallback stays single-shot");
         }
 #endif
         public static int Main()
@@ -343,18 +343,19 @@ namespace EtgMultiplayer
             foreach (bool isVictory in new[] { false, true })
             {
                 EtgMultiplayerPlugin host = Fresh(false);
-                Check(CoopVictoryPagePrefix(isDeath, isVictory), "host native call continues " + isDeath + "/" + isVictory);
                 bool actualVictory = isDeath && isVictory;
+                Check(CoopVictoryPagePrefix(isDeath, isVictory) == !actualVictory,
+                    "host native book suppressed on real victory " + isDeath + "/" + isVictory);
                 Check((host.published.Count > 0) == actualVictory,
                     "only real ending publishes result " + isDeath + "/" + isVictory);
                 EtgMultiplayerPlugin client = Fresh(true);
                 client.Receive(host.published.ToArray());
                 Check(client.victoryRequests == (actualVictory ? 1 : 0) && client.releases == (actualVictory ? 1 : 0)
-                    && client.nativeVictoryPage == actualVictory
-                    && AmmonomiconController.opens == (actualVictory ? 1 : 0)
-                    && AmmonomiconController.isDeath == actualVictory && AmmonomiconController.isVictory == actualVictory
+                    && client.nativeVictoryPage == false
+                    && AmmonomiconController.opens == 0
+                    && AmmonomiconController.isDeath == false && AmmonomiconController.isVictory == false
                     && !client.pastSceneApplyingControl,
-                    "host event reaches matching consumer " + isDeath + "/" + isVictory);
+                    "host event reaches custom settlement consumer " + isDeath + "/" + isVictory);
 
                 client = Fresh(true);
                 PastSceneWire.Frame legacy = new PastSceneWire.Frame { Kind = PastSceneWire.Outcome, Id = 4,
@@ -362,7 +363,7 @@ namespace EtgMultiplayer
                 client.Receive(PastSceneWire.Encode(legacy, WireProtocol.Revision));
                 Check(client.victoryRequests == (actualVictory ? 1 : 0)
                     && client.pastSceneBodies.Count == (actualVictory ? 0 : 1)
-                    && AmmonomiconController.opens == (actualVictory ? 1 : 0) && !client.pastSceneApplyingControl,
+                    && AmmonomiconController.opens == 0 && !client.pastSceneApplyingControl,
                     "encoded legacy nonvictory cannot retire or settle " + isDeath + "/" + isVictory);
             }
             EtgMultiplayerPlugin remote = Fresh(true);
@@ -397,8 +398,8 @@ namespace EtgMultiplayer
                     Id = 4, Sequence = 9, Floor = 6, Values = new[] { 0f, 1f, 1f, 0f, 0f, 0f } }, WireProtocol.Revision);
                 remote.Receive(outcome);
                 remote.Receive(outcome);
-                Check(remote.victoryRequests == 1 && remote.nativeVictoryPage && AmmonomiconController.opens == 1,
-                    "real Outcome receiver opens native page after settlement finalized=" + finalized);
+                Check(remote.victoryRequests == 1 && !remote.nativeVictoryPage && AmmonomiconController.opens == 0,
+                    "real Outcome receiver enters custom settlement finalized=" + finalized);
                 PlayerController.warps = 0;
                 GameManager.Instance.PrimaryPlayer = new PlayerController();
                 remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Warp,
