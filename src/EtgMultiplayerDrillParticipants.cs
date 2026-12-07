@@ -156,8 +156,18 @@ namespace EtgMultiplayer
             {
                 DrillParticipant member = pair.Value;
                 bool connected = CoopSlotConnected(pair.Key) && ParticipantForSlot(pair.Key) == member.Identity;
-                if (operation == DrillRoomOperation.ParticipantEnter && (!connected || IsCoopDown(pair.Key))) continue;
-                if (operation == DrillRoomOperation.ParticipantReturn && (member.State & DrillParticipantState.Entered) == 0) continue;
+                if (operation == DrillRoomOperation.ParticipantEnter)
+                {
+                    if (!connected || IsCoopDown(pair.Key)) continue;
+                }
+                else if (operation == DrillRoomOperation.ParticipantFade && !context.ParticipantsInTarget)
+                {
+                    if (!connected || IsCoopDown(pair.Key)) continue;
+                }
+                else if ((member.State & DrillParticipantState.Entered) == 0)
+                {
+                    continue;
+                }
                 Vector2 position = member.Position;
                 if (operation == DrillRoomOperation.ParticipantEnter)
                 {

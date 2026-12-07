@@ -295,10 +295,12 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+        private readonly HashSet<int> downedSlots = new HashSet<int>();
         private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
         private readonly List<byte[]> Sent = new List<byte[]>();
         private readonly List<NetworkProjectile> Shots = new List<NetworkProjectile>();
         private bool IsLivingLocalRoomOccupant(PlayerController player) { return player != null && player.CurrentRoom != null; }
+        private bool IsCoopDown(int slot) { return downedSlots.Contains(slot); }
         private RoomHandler ResolveRemoteRoom(Peer peer) { return peer.Room; }
         private bool IsPointNearDownedTeammate(Vector2 point) { return false; }
         private bool TryCoopPosition(int slot, out Vector2 position)
@@ -509,6 +511,37 @@ namespace EtgMultiplayer
             Check(hammer.ForceStops == 1 && hammer.Phase == (int)ForgeHammerPhase.Gone
                 && !hammer.specRigidbody.enabled && ForgeHammerMovementPrefix(hammer),
                 "host releases an in-flight network target through native ForceStop before offline tracking resumes");
+
+            // BUG-036 & BUG-037 regressions: missing playerVitals and downed remote teammates
+            plugin = Instance = new EtgMultiplayerPlugin();
+            GameManager.Instance.PrimaryPlayer.CurrentRoom = Room(80);
+            ForgeHammerController edgeHammer = new ForgeHammerController(room) { PlacedPosition = new IntVector2(21, 19) };
+            plugin.RegisterForgeHammer(edgeHammer, room);
+            ForgeHammerBinding edgeBinding = plugin.forgeHammers[edgeHammer];
+            plugin.remotePlayers[2] = new Peer { Room = room, netPos = new Vector2(18f, 18f) };
+            edgeHammer.Activate();
+            edgeHammer.m_state = ForgeHammerController.HammerState.PreSwing;
+            Check(!ForgeHammerStatePrefix(edgeHammer, ForgeHammerController.HammerState.PreSwing)
+                && !edgeHammer.Active && edgeHammer.m_state == ForgeHammerController.HammerState.Gone
+                && edgeBinding.TargetSlot == byte.MaxValue,
+                "remote occupant without playerVitals is skipped and deactivates instead of throwing KeyNotFoundException");
+            plugin.playerVitals[2] = new PlayerVitals { hitboxOffset = new Vector2(0.3f, 0.6f) };
+            edgeHammer.Activate();
+            edgeHammer.m_state = ForgeHammerController.HammerState.PreSwing;
+            Check(!ForgeHammerStatePrefix(edgeHammer, ForgeHammerController.HammerState.PreSwing)
+                && edgeBinding.TargetSlot == 2 && edgeHammer.Active,
+                "remote occupant with vitals can be targeted");
+            plugin.playerVitals.Remove(2);
+            edgeHammer.m_state = ForgeHammerController.HammerState.Swing;
+            edgeHammer.m_additionalTrackTimer = 0.5f;
+            ForgeHammerMovementPrefix(edgeHammer);
+            Check(Math.Abs(edgeBinding.TargetPosition.x - 18.3f) < 0.001f,
+                "TrackForgeHammer preserves prior target position instead of crashing when vitals disappear mid-swing");
+            plugin.playerVitals[2] = new PlayerVitals { hitboxOffset = new Vector2(0.3f, 0.6f) };
+            plugin.downedSlots.Add(2);
+            edgeHammer.m_state = ForgeHammerController.HammerState.Gone;
+            Check(!ForgeHammerUpdatePrefix(edgeHammer) && !edgeHammer.Active,
+                "downed remote occupant stops being targeted and allows hammer deactivation");
         }
         private static void LifecycleTests(RoomHandler room)
         {

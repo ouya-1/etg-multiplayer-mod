@@ -167,6 +167,7 @@ namespace EtgMultiplayer
         private int cartLocalRole = MineCartRoleNone;
         private MineCartController cartLocalRoleCart;
         private bool cartLocalDriverNative;   // 驾驶者身份已经落到原生（player.currentMineCart == 车）
+        private bool mineCartAuthorizingNativeBoard; // 仅本模组授权原生上车期间放行 BecomeOccupied
         private float cartLocalDriverSince;   // 被告知"你是驾驶者"的时刻（上车宽限计时）
 
         // 客户端未确认的上/下车请求（事务式：丢了就重发，直到权威表给出结论或超时）。
@@ -200,6 +201,11 @@ namespace EtgMultiplayer
             if (interact != null)
                 harmony.Patch(interact, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("MineCartInteractPrefix")));
+            MethodInfo becomeOccupied = AccessTools.Method(typeof(MineCartController), "BecomeOccupied",
+                new Type[] { typeof(PlayerController) });
+            if (becomeOccupied != null)
+                harmony.Patch(becomeOccupied, prefix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("MineCartBecomeOccupiedPrefix")));
             // 外观复述必须挂在**原生写完深度/轮速之后**：本 mod 把镜像端的 `PathMover.Paused` 钉住，
             // 原生 `LateUpdate` 那段 `if (!Paused) UpdateAnimations()` 因此整段不跑，而它的 EMPTY 分支
             // 又会每帧把深度改回"空车"那一套。用 prefix 直接接管该方法（值由本端按权威量写），
@@ -209,8 +215,41 @@ namespace EtgMultiplayer
                 harmony.Patch(lateUpdate, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("MineCartLateUpdatePrefix")));
             LogBoth("Mine cart hooks applied" + (interact != null ? "" : " [Interact missing]")
+                + (becomeOccupied != null ? "" : " [BecomeOccupied missing]")
                 + (lateUpdate != null ? "" : " [LateUpdate missing]")
                 + ": a cart carries 4 riders and the earliest rider drives.");
+        }
+
+        public static bool MineCartBecomeOccupiedPrefix(MineCartController __instance, PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || player == null) return true;
+            if (plugin.mineCartAuthorizingNativeBoard) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.PrimaryPlayer != player) return true;
+            return plugin.TryLocalCartBecomeOccupied(__instance, player);
+        }
+
+        private bool TryLocalCartBecomeOccupied(MineCartController cart, PlayerController player)
+        {
+            if (IsClient && mySlot <= 0) return true;
+            if (cart.occupation == MineCartController.CartOccupationState.ENEMY
+                || cart.occupation == MineCartController.CartOccupationState.CARGO) return true;
+            if (!IsMineCartKeyed(cart)) return true;
+            int key = MineCartKey(cart);
+            if (key <= 0) return true;
+            RegisterKeyedCart(cart, key);
+            if (player.currentMineCart == cart) return true;
+            int currentKey = LocalCartKey();
+            if (currentKey == key) return false;
+            if (currentKey != 0 && player.currentMineCart == null && cartLocalRole == MineCartRoleDriver && cartLocalDriverNative)
+            {
+                cartLocalDriverNative = false;
+                cartDriverNativeLeaves++;
+                SendOrApplyCartLeave(currentKey, cartLocalRoleCart);
+            }
+            SendOrApplyCartBoard(cart, key, player);
+            return false;
         }
 
         // 原生交互入口。这里决定这次按交互是"上车/下车请求"还是"交回原生"：
@@ -1332,8 +1371,10 @@ namespace EtgMultiplayer
                     && cart.occupation != MineCartController.CartOccupationState.ENEMY
                     && cart.occupation != MineCartController.CartOccupationState.CARGO)
                 {
+                    mineCartAuthorizingNativeBoard = true;
                     try { cart.BecomeOccupied(player); }
                     catch (Exception error) { MineCartLog("board-error", "Mine cart: native board failed: " + error.Message); }
+                    finally { mineCartAuthorizingNativeBoard = false; }
                 }
                 if (player.currentMineCart == cart)
                 {
@@ -1496,6 +1537,7 @@ namespace EtgMultiplayer
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             ReleaseLocalCartRole(gm != null ? gm.PrimaryPlayer : null);
+            mineCartAuthorizingNativeBoard = false;
             cartRiders.Clear();
             cartDrivers.Clear();
             cartAuthoritativePose.Clear();
