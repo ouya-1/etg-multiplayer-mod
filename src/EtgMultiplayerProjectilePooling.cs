@@ -60,11 +60,7 @@ namespace EtgMultiplayer
             SpeculativeRigidbody body = projectile.specRigidbody;
             if (body == null) return;
             List<PixelCollider> colliders = body.PixelColliders;
-            if (colliders == null || colliders.Count == 0)
-            {
-                body.AddCollisionLayerIgnoreOverride(mask);
-                return;
-            }
+            if (colliders == null || colliders.Count == 0) return;
             PooledCollisionIgnoreEntry entry;
             pooledCollisionIgnoreDeltas.TryGetValue(projectile, out entry);
             bool modified = false;
