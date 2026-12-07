@@ -1081,7 +1081,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (!GoopPublishAllowed(plugin, __instance)) return;
-            if (plugin.goopPrimitiveDepth > 0) return;
+            if (plugin.goopPrimitiveDepth > 0 || plugin.goopTransformDepth > 0) return;
             if (__instance.goopDefinition == null || !__instance.goopDefinition.CanBeElectrified) return;
             float cx = (__0.x + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;
             float cy = (__0.y + 0.5f) * DeadlyDeadlyGoopManager.GOOP_GRID_SIZE;

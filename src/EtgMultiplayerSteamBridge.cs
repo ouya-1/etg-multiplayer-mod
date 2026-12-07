@@ -1071,7 +1071,7 @@ namespace EtgMultiplayer
                 if (ReferenceEquals(activeTransport, steamTransport))
                 {
                     activeTransport = null;
-                    activeTransportKind = TransportKind.Udp;
+                    activeTransportKind = TransportKind.None;
                 }
                 try { steamTransport.Dispose(); }
                 catch (Exception error) { steamError = error.Message; }
