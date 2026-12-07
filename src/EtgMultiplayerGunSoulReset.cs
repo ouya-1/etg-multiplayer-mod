@@ -435,6 +435,8 @@ namespace EtgMultiplayer
             }
             if (gunSoulReset != null && GameManager.HasInstance)
             {
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                if (player != null) player.CurrentInputState = PlayerInputState.AllInput;
                 GameManager.Instance.ForceUnpause();
                 GameManager.Instance.PreventPausing = false;
                 Pixelator.Instance.FadeToBlack(0.5f, true);

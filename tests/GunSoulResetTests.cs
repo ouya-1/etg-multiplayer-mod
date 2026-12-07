@@ -504,6 +504,15 @@ namespace EtgMultiplayer
             node.plugin.ClearGunSoulReset();
             Check(node.plugin.gunSoulReset == null && node.plugin.routines.Count == 0 && !node.game.IsPaused,
                 "clear cancels only owned world and pause");
+            Node selectedHost = CreateNode(0, true); selectedHost.Enter();
+            selectedHost.game.PrimaryPlayer.CurrentInputState = PlayerInputState.AllInput;
+            Check(selectedHost.plugin.TryBeginGunSoulReset() && selectedHost.plugin.gunSoulReset.frame.selected == 0
+                && selectedHost.game.PrimaryPlayer.CurrentInputState == PlayerInputState.NoInput,
+                "selected local holder enters NoInput during Gun Soul reset");
+            selectedHost.plugin.ClearGunSoulReset();
+            Check(selectedHost.game.PrimaryPlayer.CurrentInputState == PlayerInputState.AllInput
+                && !selectedHost.game.IsPaused && selectedHost.pixels.reveal >= 1,
+                "clear gun soul reset restores player input alongside unpause");
             node = CreateNode(2, true); node.Enter();
             node.plugin.localGunSoulWaiting = false;
             Check(!NetworkGunSoulDeathPrefix(node.game.PrimaryPlayer, true, 1) && node.game.PrimaryPlayer.piles == 1

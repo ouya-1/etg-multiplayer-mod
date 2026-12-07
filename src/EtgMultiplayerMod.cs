@@ -6557,6 +6557,9 @@ namespace EtgMultiplayer
             ClearBigShotgunPresentation();
             ClearInstantSlow();
             HideSettlement();
+            // 敌人状态（待定记录 + 上次发过的样本 + 挂在敌人身上的状态 VFX）同样是楼层级，
+            // 必须在客户端销毁 enemyStates 里的 AIActor 之前回收，避免池化 stunVfx 随父对象销毁。
+            ResetEnemyStatusState();
             if (IsClient)
             {
                 foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
@@ -6610,8 +6613,6 @@ namespace EtgMultiplayer
             ClearCompatProjectileImpactVfx();
             // 尸体同步状态（认领/绑定/跟随者/移除墓碑）也是楼层级：换层或重开之后不许跟着进新楼层。
             ResetCorpseState("floor or session reset");
-            // 敌人状态（待定记录 + 上次发过的样本）同样是楼层级。
-            ResetEnemyStatusState();
             // #240：血量镜像的逐实体表（上次发过的值/已见的序号/待定读数/日志节流）同样是楼层级。
             ResetEnemyHealthState();
             // #207：子相位通道的待定记录/日志节流也是楼层级（逐实体字段随 EnemyState 一起清）。
